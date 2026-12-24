@@ -13,11 +13,10 @@ import {
 } from 'vitest'
 import yauzl from 'yauzl'
 
-// A database of its own: these tests claim every waiting export.
-const databaseUrl = process.env.FLARE_DATA_EXPORT_DATABASE_URL
-const suite = databaseUrl ? describe : describe.skip
+import { testDatabaseUrl } from '../helpers/database'
 
-vi.setConfig({ testTimeout: 30_000 })
+const databaseUrl = testDatabaseUrl('data_export', { connection_limit: '2' })
+const suite = databaseUrl ? describe : describe.skip
 
 /**
  * Storage as an export sees it: objects to read, and the ZIPs it writes kept
@@ -216,14 +215,7 @@ suite('data exports against disposable PostgreSQL', () => {
     prisma.dataExport.findUniqueOrThrow({ where: { userId: owner.id } })
 
   beforeAll(async () => {
-    const url = new URL(databaseUrl!)
-    if (
-      !['localhost', '127.0.0.1'].includes(url.hostname) ||
-      !url.pathname.endsWith('_test')
-    )
-      throw new Error('Use an explicitly named disposable local _test database')
-    url.searchParams.set('connection_limit', '2')
-    vi.stubEnv('DATABASE_URL', url.toString())
+    vi.stubEnv('DATABASE_URL', databaseUrl!)
     prisma = (await import('@/lib/database/prisma')).prisma
     jobs = await import('@/lib/users/export-jobs')
     config = await import('@/lib/config')
@@ -497,57 +489,24 @@ suite('data exports against disposable PostgreSQL', () => {
     expect(await row()).toMatchObject({ status: 'queued', attempts: 1 })
   })
 
-  it('frees the worker when saving the totals never answers', async () => {
+  it('tries again when a finished ZIP can’t be saved', async () => {
     await file('notes.txt', 'bytes')
     await start()
     const claimed = await claim()
     const update = prisma.dataExport.updateMany.bind(prisma.dataExport)
     const updateMany = vi
       .spyOn(prisma.dataExport, 'updateMany')
-      .mockImplementation(((args: { data: { stage?: string } }) =>
-        args.data.stage === 'files'
-          ? new Promise(() => {})
+      .mockImplementation(((args: { data: { status?: string } }) =>
+        args.data.status === 'ready'
+          ? Promise.reject(new Error('Connection reset'))
           : update(args as never)) as never)
-    try {
-      await jobs.runExport(claimed!, storage.provider as never, {
-        stallMs: 1_500,
-      })
-    } finally {
-      updateMany.mockRestore()
-    }
-    expect(await row()).toMatchObject({ status: 'queued', attempts: 1 })
-    // The same worker goes on to the next run.
-    await prisma.dataExport.update({
-      where: { id: claimed!.id },
-      data: { leaseUntil: new Date(Date.now() - 1) },
-    })
-    await work()
-    expect((await row()).status).toBe('ready')
-  })
-
-  it('keeps a finished ZIP through a short database blip', async () => {
-    await file('notes.txt', 'bytes')
-    await start()
-    const claimed = await claim()
-    const update = prisma.dataExport.updateMany.bind(prisma.dataExport)
-    let blipped = false
-    const updateMany = vi
-      .spyOn(prisma.dataExport, 'updateMany')
-      .mockImplementation(((args: { data: { status?: string } }) => {
-        // The first try at the final save fails; the next goes through.
-        if (args.data.status === 'ready' && !blipped) {
-          blipped = true
-          return Promise.reject(new Error('Connection reset'))
-        }
-        return update(args as never)
-      }) as never)
     try {
       await run(claimed)
     } finally {
       updateMany.mockRestore()
     }
-    expect((await row()).status).toBe('ready')
-    expect(storage.state.written.has(claimed!.path!)).toBe(true)
+    expect(await row()).toMatchObject({ status: 'queued', attempts: 1 })
+    expect(await queuedPaths()).toEqual([claimed!.path])
   })
 
   it('removes what it noted down when storage never opens a file', async () => {
@@ -766,12 +725,7 @@ suite('data exports against disposable PostgreSQL', () => {
     expect(await jobs.discardExport(owner.id, claimed!.id)).toBeNull()
     // The worker finds the export gone and writes nothing that is kept.
     await run(claimed)
-    // Deleted after the worker stops, and again a day later.
-    expect(await queuedPaths()).toEqual([claimed!.path, claimed!.path])
-    const [first, again] = (
-      await prisma.storageDeletion.findMany({ orderBy: { availableAt: 'asc' } })
-    ).map((job) => job.availableAt.getTime())
-    expect(again - first).toBe(jobs.LATE_WRITE_MS)
+    expect(await queuedPaths()).toEqual([claimed!.path])
     expect(await prisma.dataExport.count()).toBe(0)
   })
 
@@ -981,16 +935,11 @@ suite('data exports against disposable PostgreSQL', () => {
       await tx.user.delete({ where: { id: owner.id } })
     })
     await running
-    const zips = (
-      await prisma.storageDeletion.findMany({ orderBy: { availableAt: 'asc' } })
-    ).filter((job) => job.path === claimed!.path)
-    expect(zips).toHaveLength(2)
-    expect(zips[0].availableAt.getTime()).toBeGreaterThan(
+    const zip = await prisma.storageDeletion.findFirstOrThrow({
+      where: { path: claimed!.path! },
+    })
+    expect(zip.availableAt.getTime()).toBeGreaterThan(
       claimed!.leaseUntil!.getTime()
-    )
-    // Once more a day later, for a write that lands late.
-    expect(zips[1].availableAt.getTime() - zips[0].availableAt.getTime()).toBe(
-      jobs.LATE_WRITE_MS
     )
   })
 
@@ -1038,27 +987,6 @@ suite('data exports against disposable PostgreSQL', () => {
       .spyOn(storage.provider, 'getFileStream')
       .mockImplementationOnce((async () =>
         createReadStream('/nonexistent/flare-export.zip')) as never)
-    try {
-      const url = `https://flare.test/api/profile/export/prepared/download?id=${(await row()).id}`
-      expect((await download.GET(new Request(url))).status).toBe(404)
-    } finally {
-      getFileStream.mockRestore()
-    }
-  })
-
-  it('answers 404 when opening the ZIP takes it past its time', async () => {
-    await file('notes.txt', 'bytes')
-    await start()
-    await work()
-    await prisma.dataExport.updateMany({
-      data: { expiresAt: new Date(Date.now() + 1_500) },
-    })
-    const getFileStream = vi
-      .spyOn(storage.provider, 'getFileStream')
-      .mockImplementationOnce((async () => {
-        await new Promise((resolve) => setTimeout(resolve, 1_700))
-        return Readable.from([Buffer.from('zip')])
-      }) as never)
     try {
       const url = `https://flare.test/api/profile/export/prepared/download?id=${(await row()).id}`
       expect((await download.GET(new Request(url))).status).toBe(404)

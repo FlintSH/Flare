@@ -1,20 +1,19 @@
-'use client'
-
 import { useState } from 'react'
 
-import { AlertCircle, Info, MailCheck, TriangleAlert } from 'lucide-react'
+import { Info, MailCheck, TriangleAlert } from 'lucide-react'
 
 import { AuthFooter, authLinkClassName } from '@/components/auth/auth-shell'
 import { RoleBadges } from '@/components/roles/role-badges'
+import { ErrorAlert } from '@/components/shared/error-alert'
 import { Icons } from '@/components/shared/icons'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 
-import { signIn } from '@/lib/auth/client'
+import { signInWith } from '@/lib/auth/client'
 import { LOCAL_SIGN_IN_PATH, SIGN_IN_PATH } from '@/lib/auth/sign-in'
-import { RefusedRequest, apiRequest } from '@/lib/client/request'
+import { RefusedRequest, apiRequest, errorMessage } from '@/lib/client/request'
 import Link from '@/lib/router/link'
 import { useRouter } from '@/lib/router/navigation'
 import { ACCOUNT_PASSWORD_MIN_LENGTH } from '@/lib/users/account-rules'
@@ -31,22 +30,18 @@ async function registerAndSignIn(account: {
     { body: account, fallback: 'Couldn’t create your account. Try again.' }
   )
 
-  // react-doctor-disable-next-line react-doctor/server-sequential-independent-await -- signing in needs the account the request above creates
-  const result = await signIn('credentials', {
+  const result = await signInWith('credentials', {
     email: account.email,
     password: account.password,
-    redirect: false,
   }).catch(() => null)
 
-  return { nextAction, signedIn: Boolean(result?.ok && !result.error) }
+  return { nextAction, signedIn: Boolean(result?.ok) }
 }
 
 function registerError(error: unknown) {
   return error instanceof RefusedRequest && error.code?.startsWith('invite_')
     ? `${error.message} Ask the person who invited you for a new link.`
-    : error instanceof Error
-      ? error.message
-      : 'Couldn’t create your account. Try again.'
+    : errorMessage(error, 'Couldn’t create your account. Try again.')
 }
 
 export function RegisterForm({
@@ -113,7 +108,7 @@ export function RegisterForm({
     return (
       <div className="space-y-5">
         <Alert variant="info" role="status">
-          <Info aria-hidden="true" />
+          <Info />
           <AlertDescription>
             Account created. Sign in with your email and password.
           </AlertDescription>
@@ -129,7 +124,7 @@ export function RegisterForm({
     <form onSubmit={onSubmit} aria-busy={isLoading}>
       {notice && (
         <Alert variant="warning" role="status" className="mb-4">
-          <TriangleAlert aria-hidden="true" />
+          <TriangleAlert />
           <AlertDescription>{notice}</AlertDescription>
         </Alert>
       )}
@@ -141,7 +136,7 @@ export function RegisterForm({
       )}
       {verificationRequired && (
         <Alert variant="info" role="status" className="mb-4">
-          <MailCheck aria-hidden="true" />
+          <MailCheck />
           <AlertDescription>
             We’ll ask you to confirm your email before using your account.
           </AlertDescription>
@@ -149,9 +144,7 @@ export function RegisterForm({
       )}
       <div className="space-y-4">
         <div className="space-y-2">
-          <Label className="text-sm font-medium" htmlFor="name">
-            Username
-          </Label>
+          <Label htmlFor="name">Username</Label>
           <Input
             id="name"
             name="name"
@@ -163,9 +156,7 @@ export function RegisterForm({
           />
         </div>
         <div className="space-y-2">
-          <Label className="text-sm font-medium" htmlFor="email">
-            Email address
-          </Label>
+          <Label htmlFor="email">Email address</Label>
           <Input
             id="email"
             name="email"
@@ -178,9 +169,7 @@ export function RegisterForm({
           />
         </div>
         <div className="space-y-2">
-          <Label className="text-sm font-medium" htmlFor="password">
-            Password
-          </Label>
+          <Label htmlFor="password">Password</Label>
           <Input
             id="password"
             name="password"
@@ -200,9 +189,7 @@ export function RegisterForm({
           </p>
         </div>
         <div className="space-y-2">
-          <Label className="text-sm font-medium" htmlFor="confirmPassword">
-            Confirm password
-          </Label>
+          <Label htmlFor="confirmPassword">Confirm password</Label>
           <Input
             id="confirmPassword"
             name="confirmPassword"
@@ -213,18 +200,13 @@ export function RegisterForm({
             autoComplete="new-password"
           />
         </div>
-        {error && (
-          <Alert variant="destructive">
-            <AlertCircle aria-hidden="true" />
-            <AlertDescription>{error}</AlertDescription>
-          </Alert>
-        )}
+        <ErrorAlert error={error} />
       </div>
       <div className="pt-6">
         <Button type="submit" className="h-11 w-full" disabled={isLoading}>
           {isLoading ? (
             <>
-              <Icons.spinner className="animate-spin" aria-hidden="true" />
+              <Icons.spinner className="animate-spin" />
               Creating account…
             </>
           ) : (

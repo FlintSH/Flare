@@ -33,29 +33,16 @@ const MAX_REQUESTER_BUCKETS = 10_000
 
 type Bucket = {
   resetAt: number
-  failures: Set<string>
-  /** Checks admitted but still comparing, by attempt, with a count of copies. */
-  pending: Map<string, number>
-}
-type State = {
-  key: Buffer
-  files: Map<string, Bucket>
-  requesters: Map<string, Bucket>
-  verified: Map<string, number>
+  /** Counted passwords, each with how many checks of it still run. */
+  failures: Map<string, number>
 }
 
-// One process-wide state, whichever route bundle loads this module first.
-const stateKey = Symbol.for('flare.files.password-attempts')
-const processState = globalThis as typeof globalThis & {
-  [key: symbol]: unknown
-}
-const state = (processState[stateKey] ??= {
+const state = {
   key: randomBytes(32),
-  verified: new Map(),
-}) as State
-// A process can keep state created by an earlier module version (dev reloads).
-state.files ??= new Map()
-state.requesters ??= new Map()
+  files: new Map<string, Bucket>(),
+  requesters: new Map<string, Bucket>(),
+  verified: new Map<string, number>(),
+}
 
 // A keyed digest of a non-secret value, such as a client address, so the
 // value itself is never kept in the maps below.
@@ -118,8 +105,7 @@ function ensureBucket(scope: Scope, now: number) {
     if (!makeRoom(scope.table, now)) return undefined
     bucket = {
       resetAt: now + FILE_PASSWORD_ATTEMPTS.windowMs,
-      failures: new Set(),
-      pending: new Map(),
+      failures: new Map(),
     }
     scope.table.set(scope.key, bucket)
   }
@@ -182,13 +168,13 @@ export function filePasswordAttempt(fileId: string, password: string) {
 
 export type FilePasswordAdmission =
   | { admitted: false; retryAfterSeconds: number }
-  | { admitted: true; settle(correct: boolean, at?: number): void }
+  | { admitted: true; settle(correct: boolean): void }
 
 /**
- * Admit one password comparison. A full window pauses every check, even the
- * right password. Checks still comparing count against the allowance, so a
- * burst of different guesses can't all start before any of them has failed;
- * concurrent copies of one password count once. Call `settle` exactly once.
+ * Admit one password comparison. A full window pauses every new password, even
+ * the right one. Each counts as wrong until `settle` says otherwise, so a burst
+ * of different guesses can't all start before any of them has failed;
+ * concurrent copies of one password count once.
  */
 export function admitFilePasswordAttempt(
   fileId: string,
@@ -200,58 +186,52 @@ export function admitFilePasswordAttempt(
   let resetAt = 0
   for (const scope of limits) {
     const bucket = liveBucket(scope, now)
-    if (!bucket) continue
-    let used = bucket.failures.size
-    for (const pending of bucket.pending.keys())
-      if (!bucket.failures.has(pending)) used++
-    const known = bucket.failures.has(attempt) || bucket.pending.has(attempt)
-    if (bucket.failures.size >= scope.limit || (!known && used >= scope.limit))
+    if (
+      bucket &&
+      bucket.failures.size >= scope.limit &&
+      !bucket.failures.has(attempt)
+    )
       resetAt = Math.max(resetAt, bucket.resetAt)
   }
   if (resetAt) return { admitted: false, ...retryAfter(resetAt, now) }
 
-  const admittedBuckets: { scope: Scope; bucket: Bucket }[] = []
+  const counted: Bucket['failures'][] = []
   for (const scope of limits) {
-    const bucket = ensureBucket(scope, now)
-    if (!bucket)
+    const failures = ensureBucket(scope, now)?.failures
+    if (!failures)
       return { admitted: false, ...retryAfter(fileTableRoomAt(now), now) }
-    admittedBuckets.push({ scope, bucket })
+    failures.set(attempt, (failures.get(attempt) ?? 0) + 1)
+    counted.push(failures)
   }
-  for (const { bucket } of admittedBuckets) {
-    bucket.pending.set(attempt, (bucket.pending.get(attempt) ?? 0) + 1)
-  }
-  let settled = false
   return {
     admitted: true,
-    settle(correct, at = Date.now()) {
-      if (settled) return
-      settled = true
-      for (const { scope, bucket } of admittedBuckets) {
-        const remaining = (bucket.pending.get(attempt) ?? 1) - 1
-        if (remaining > 0) bucket.pending.set(attempt, remaining)
-        else bucket.pending.delete(attempt)
-        if (!correct) {
-          const live = ensureBucket(scope, at)
-          if (live && live.failures.size < scope.limit)
-            live.failures.add(attempt)
-        }
+    settle(correct) {
+      for (const failures of counted) {
+        const running = failures.get(attempt)
+        if (running) failures.set(attempt, running - 1)
       }
-      if (correct) clearFilePasswordFailures(fileId, requester)
+      if (!correct) return
+      state.files.get(fileId)?.failures.delete(attempt)
+      clearFilePasswordFailures(fileId, requester)
     },
   }
 }
 
-/** A correct password clears that client's own failures, not the file's. */
+/**
+ * A correct password clears that client's own failures, not the file's. Checks
+ * that still run stay counted.
+ */
 export function clearFilePasswordFailures(
   fileId: string,
   requester: string | null
 ) {
   if (!requester) return
   const key = requesterKey(fileId, requester)
-  const bucket = state.requesters.get(key)
-  if (!bucket) return
-  bucket.failures.clear()
-  if (bucket.pending.size === 0) state.requesters.delete(key)
+  const failures = state.requesters.get(key)?.failures
+  if (!failures) return
+  for (const [attempt, running] of failures)
+    if (!running) failures.delete(attempt)
+  if (!failures.size) state.requesters.delete(key)
 }
 
 // The stored hash is part of the key, so changing or removing the file's

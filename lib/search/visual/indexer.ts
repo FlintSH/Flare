@@ -1,7 +1,6 @@
 import { Prisma } from '@prisma/client'
 
-import { getConfig, readConfig } from '@/lib/config'
-import { lockSettings } from '@/lib/database/locks'
+import { getConfig } from '@/lib/config'
 import { prisma } from '@/lib/database/prisma'
 import { utc } from '@/lib/database/utc'
 import { loggers } from '@/lib/logger'
@@ -29,11 +28,17 @@ import {
   ensureModel,
   modelState,
 } from './model'
+import {
+  TEXT_IMAGES,
+  TEXT_NOT_CURRENT,
+  VISUAL_FILES,
+  WITHOUT_VECTORS,
+  waitingFor,
+} from './queue'
 import { quantize } from './vectors'
 
 const logger = loggers.visualSearch
 
-/** Files one worker run claims. */
 const BATCH = 16
 /**
  * How long a claim lasts. A worker that stops mid-batch, as in a restart,
@@ -83,13 +88,17 @@ function leaseUntil() {
  * The claim is the lease's end written on each file: whoever holds that
  * value holds the file, until Stop or another run's claim replaces it.
  */
-async function claim(limit: number, lease: Date): Promise<Claimed[]> {
+async function claim(
+  limit: number,
+  lease: Date,
+  waiting: Prisma.Sql
+): Promise<Claimed[]> {
   const claimed = await prisma.$queryRaw<Claimed[]>(Prisma.sql`
     UPDATE "File" SET "searchIndexPendingAt" = ${utc(lease)}
     WHERE id IN (
-      SELECT id FROM "File"
-      WHERE "searchIndexPendingAt" <= ${utc(new Date())}
-      ORDER BY "uploadedAt" DESC, id DESC
+      SELECT f.id FROM "File" f
+      WHERE f."searchIndexPendingAt" <= ${utc(new Date())} AND ${waiting}
+      ORDER BY f."uploadedAt" DESC, f.id DESC
       LIMIT ${limit}
       FOR UPDATE SKIP LOCKED
     )
@@ -157,15 +166,10 @@ async function indexVisually(file: Claimed): Promise<string | null> {
 }
 
 /**
- * Reads an image's text through the OCR queue, which joins recognition
- * already running for the file, as after an upload. While reading is still
- * queued or running, the worker keeps waiting and keeps its claims, so no
- * other process starts the same reading; `keep` renews them and answers
- * whether this run still holds the file. Answers 'later' when it no longer
- * does, or after `OCR_WAITS` waits, and when every place in the queue is
- * taken or the image failed moments ago. Throws when reading failed for a
- * reason that may pass, such as storage being away, so the file is tried
- * again; answers why when the image can't be read at all. Text an older model read stays either way.
+ * Reads an image's text through the OCR queue, which joins a reading already
+ * running for the file. `keep` renews this run's claims while it waits and
+ * answers whether it still holds the file. Throws when reading failed for a
+ * reason that may pass, so the file is tried again.
  */
 async function readText(
   file: Claimed,
@@ -222,7 +226,7 @@ async function readText(
 
 /**
  * Whether the file's text still needs reading: done by the current model,
- * or no longer asked for, as after Pause or turning OCR off.
+ * or no longer asked for, as after Pause.
  */
 async function textRequest(id: string) {
   const file = await prisma.file.findUnique({
@@ -271,18 +275,9 @@ async function release(
   text: {
     /** This run read its text, or found it can't be read. */
     done: boolean
-    /** Reading its text failed in this run. */
     failed: boolean
     /** Its text wasn't read this run, so a request still standing waits. */
     askable: boolean
-    /** Its picture wasn't looked at, though visual search could look. */
-    pictureLeft: boolean
-    /**
-     * Nothing was done for it this run, as when a switch went off or its
-     * request was dropped: it leaves the queue without counting as indexed,
-     * and its failure, if any, stays.
-     */
-    idle: boolean
   },
   startedAt: Date
 ) {
@@ -294,136 +289,57 @@ async function release(
       : retry
         ? new Date(Date.now() + LEASE_MS * attempts)
         : null
-  await prisma.$transaction(
-    async (tx) => {
-      // The settings lock comes before the file's row, as when switched-off
-      // work is dropped, so the two never wait on each other. Held only for
-      // this short transaction, and only for an image whose picture is left.
-      const askVisual = text.pictureLeft && !next
-      if (askVisual) await lockSettings(tx)
-      const { count } = await tx.file.updateMany({
-        where: { id: file.id, searchIndexPendingAt: held },
-        data: {
-          searchIndexPendingAt: next,
-          // A file waiting for a model isn't finished with, and a lapse that
-          // did nothing isn't indexed; one whose other part failed meanwhile
-          // shows under Just finished as to be tried again.
-          ...((outcome.ok !== 'later' || outcome.error) &&
-            !text.idle && {
-              searchIndexedAt: new Date(),
-            }),
-          // Done asking for its text once this run read it or gave up on
-          // it. Dropping a request is left to whatever dropped it, so one
-          // made since stands.
-          ...((text.done ||
-            (text.failed && outcome.ok === false && !retry)) && {
-            ocrQueued: false,
-          }),
+  await prisma.$transaction(async (tx) => {
+    const { count } = await tx.file.updateMany({
+      where: { id: file.id, searchIndexPendingAt: held },
+      data: {
+        searchIndexPendingAt: next,
+        // A file waiting for a model isn't finished with; one whose other
+        // part failed meanwhile shows under Just finished as to be tried
+        // again.
+        ...((outcome.ok !== 'later' || outcome.error) && {
+          searchIndexedAt: new Date(),
+        }),
+        // Done asking for its text once this run read it or gave up on it.
+        ...((text.done || (text.failed && outcome.ok === false && !retry)) && {
+          ocrQueued: false,
+        }),
+      },
+    })
+    // Everything that is on worked, so nothing tries a failed part again.
+    // Also when Pause took the file off the queue meanwhile, unless a newer
+    // run has recorded a failure since.
+    if (outcome.ok === true)
+      await tx.searchIndexFailure.deleteMany({
+        where: {
+          fileId: file.id,
+          ...(!count && { updatedAt: { lt: startedAt } }),
         },
       })
-      if (!count) {
-        // Pause took it off the queue while this run read it: what this run
-        // found stands, without queueing it again. Only while it is still
-        // off the queue, and only over records older than this run: after
-        // Index existing files, another run's word is newer.
-        if (outcome.ok === 'later' || text.idle) return
-        const { count: off } = await tx.file.updateMany({
-          where: {
-            id: file.id,
-            searchIndexPendingAt: null,
-            // Nor finished by a newer run, which leaves no record to compare.
-            OR: [
-              { searchIndexedAt: null },
-              { searchIndexedAt: { lt: startedAt } },
-            ],
-          },
-          data: { searchIndexedAt: new Date() },
-        })
-        if (!off) return
-        if (outcome.ok === true)
-          await tx.searchIndexFailure.deleteMany({
-            where: { fileId: file.id, updatedAt: { lt: startedAt } },
-          })
-        else if (outcome.ok === false) {
-          const existing = await tx.searchIndexFailure.findUnique({
-            where: { fileId: file.id },
-            select: { updatedAt: true },
-          })
-          if (!existing || existing.updatedAt < startedAt) {
-            const record = {
-              userId: file.userId,
-              attempts,
-              error: outcome.error,
-              gaveUpAt: retry ? null : new Date(),
-            }
-            await tx.searchIndexFailure.upsert({
-              where: { fileId: file.id },
-              create: { fileId: file.id, ...record },
-              update: record,
-            })
-          }
-        }
-        return
-      }
-      // Its text is asked for and wasn't read, as when Index existing files
-      // asked while this run held it: it waits for the next run.
-      if (text.askable && !next)
-        await tx.file.updateMany({
-          where: { id: file.id, ocrQueued: true, searchIndexPendingAt: null },
-          data: { searchIndexPendingAt: new Date() },
-        })
-      // The same for its picture, when visual search is on now. Read under
-      // the settings lock, so Index existing files after turning it on comes
-      // after this release, or this release sees it on.
-      if (askVisual) {
-        if ((await readConfig(tx)).settings.general.visualSearch.enabled)
-          await tx.file.updateMany({
-            where: { id: file.id, searchIndexPendingAt: null },
-            data: { searchIndexPendingAt: new Date() },
-          })
-      }
-      if (outcome.ok === 'later') {
-        // Not counted as a try, which the waiting part would use up, but
-        // listed, so a failure behind a missing model isn't hidden. An earlier
-        // failure stays until the whole file is done: the record doesn't say
-        // which part failed.
-        if (outcome.error) {
-          const record = {
-            userId: file.userId,
-            attempts: file.attempts ?? 0,
-            error: outcome.error,
-            gaveUpAt: null,
-          }
-          await tx.searchIndexFailure.upsert({
-            where: { fileId: file.id },
-            create: { fileId: file.id, ...record },
-            update: record,
-          })
-        }
-        return
-      }
-      if (outcome.ok) {
-        // Everything that is on worked, so nothing tries the failed part
-        // again: with OCR off, a failure reading text goes too.
-        if (file.attempts !== null && !text.idle)
-          await tx.searchIndexFailure.deleteMany({ where: { fileId: file.id } })
-        return
-      }
-      const record = {
-        userId: file.userId,
-        attempts,
-        error: outcome.error,
-        gaveUpAt: retry ? null : new Date(),
-      }
-      await tx.searchIndexFailure.upsert({
-        where: { fileId: file.id },
-        create: { fileId: file.id, ...record },
-        update: record,
+    if (!count) return
+    // Its text is asked for and wasn't read, as when Index existing files
+    // asked while this run held it: it waits for the next run.
+    if (text.askable && !next)
+      await tx.file.updateMany({
+        where: { id: file.id, ocrQueued: true, searchIndexPendingAt: null },
+        data: { searchIndexPendingAt: new Date() },
       })
-    },
-    // It may wait on the settings lock while switched-off work is dropped.
-    { maxWait: 10_000, timeout: 60_000 }
-  )
+    if (outcome.ok === true || !outcome.error) return
+    // A part that failed while another waits is listed, but doesn't use up a
+    // try.
+    const later = outcome.ok === 'later'
+    const record = {
+      userId: file.userId,
+      attempts: later ? (file.attempts ?? 0) : attempts,
+      error: outcome.error,
+      gaveUpAt: later || retry ? null : new Date(),
+    }
+    await tx.searchIndexFailure.upsert({
+      where: { fileId: file.id },
+      create: { fileId: file.id, ...record },
+      update: record,
+    })
+  })
 }
 
 /**
@@ -446,10 +362,11 @@ async function modelReady(
  * Starts a missing model's download. Neither kind waits for the other's.
  */
 async function runnable() {
-  const config = await getConfig()
-  const visual = config.settings.general.visualSearch.enabled
-  const ocr = config.settings.general.ocr.enabled
+  const { general } = (await getConfig()).settings
+  const visual = general.visualSearch.enabled
+  const ocr = general.ocr.enabled
   return {
+    waiting: waitingFor(general),
     visual,
     visualReady:
       visual && (await modelReady(modelState, downloadMayStart, ensureModel)),
@@ -460,22 +377,13 @@ async function runnable() {
   }
 }
 
-export { textReadable }
-
 /** One run: claims a batch and indexes it. Returns how many were claimed. */
 export async function indexPendingFiles(): Promise<number> {
   const can = await runnable()
-  if (!can.ocr || !can.visual) {
-    // A switch turned on since it was read: the next poll, within 15
-    // seconds, starts with it, rather than this one claiming files for work
-    // it would skip.
-    const on = await dropSwitchedOff()
-    if ((on.ocr && !can.ocr) || (on.visual && !can.visual)) return 0
-  }
   // Without a model there's nothing to do yet; queued files keep waiting.
   if (!can.visualReady && !can.ocrReady) return 0
   const held = leaseUntil()
-  const files = await claim(BATCH, held)
+  const files = await claim(BATCH, held, can.waiting)
   try {
     await indexClaimed(files, held, can)
   } finally {
@@ -487,32 +395,10 @@ export async function indexPendingFiles(): Promise<number> {
 async function indexClaimed(
   files: Claimed[],
   claimed: Date,
-  ran: Awaited<ReturnType<typeof runnable>>
+  can: Awaited<ReturnType<typeof runnable>>
 ) {
   let held = claimed
-  let can = ran
   for (const [index, file] of files.entries()) {
-    // A switch changed since the run began, here or in another process.
-    // Turned off: its waiting work is dropped now, and this run does no more
-    // of it. Turned on: the rest of the batch goes back to the queue for a
-    // run that does that work. Read for each file, which takes far longer.
-    const { ocr, visualSearch } = (await getConfig()).settings.general
-    if (ocr.enabled !== can.ocr || visualSearch.enabled !== can.visual) {
-      const on = await dropSwitchedOff()
-      if ((on.ocr && !can.ocr) || (on.visual && !can.visual)) {
-        await handBack(
-          files.slice(index).map(({ id }) => id),
-          held
-        )
-        return
-      }
-      can = {
-        ocr: can.ocr && on.ocr,
-        ocrReady: can.ocrReady && on.ocr,
-        visual: can.visual && on.visual,
-        visualReady: can.visualReady && on.visual,
-      }
-    }
     const lease = leaseUntil()
     const owned = await renew(
       files.slice(index).map(({ id }) => id),
@@ -597,6 +483,8 @@ async function indexClaimed(
           failed = fail(error)
         }
       }
+    // Pause dropped the request before anything was done for the file.
+    if (dropped && !visual) continue
     // Work still waiting keeps the file queued, whatever else happened: the
     // failed part is tried again with it, without using up a try.
     const outcome: Outcome =
@@ -609,12 +497,6 @@ async function indexClaimed(
         : failed
           ? { ok: false, ...failed }
           : { ok: true }
-    // Bytes the text reader found unreadable aren't tried again.
-    const pictureLeft =
-      !visual &&
-      !(failed && !failed.retry) &&
-      visuallyIndexable(file.mimeType) &&
-      !file.indexed
     try {
       await release(
         file,
@@ -623,14 +505,10 @@ async function indexClaimed(
         {
           done: textDone,
           failed: textFailed,
-          idle: !visual && (!text || dropped),
-          // Its text wasn't read: a request standing when it's let go, made
-          // since or never dropped, is the next run's.
           askable:
             !textDone &&
             textReadable(file.mimeType) &&
             file.ocrModel !== OCR_MODEL.id,
-          pictureLeft,
         },
         startedAt
       )
@@ -640,37 +518,12 @@ async function indexClaimed(
   }
 }
 
-/** Puts files this run still holds back in the queue, to be claimed now. */
-async function handBack(ids: string[], held: Date) {
-  await prisma.file.updateMany({
-    where: { id: { in: ids }, searchIndexPendingAt: held },
-    data: { searchIndexPendingAt: new Date() },
-  })
-}
-
-/**
- * Drops the waiting work of a switch that is off, on its own timer, so a
- * batch that takes long, such as one waiting on a slow image, doesn't hold
- * it up.
- */
-export async function dropWorkOfSwitchesOff() {
-  await dropSwitchedOff()
-}
-
 /**
  * Polls for waiting files, continuing a backlog without pausing between
- * batches, and drops the waiting work of a switch that is off.
+ * batches.
  */
 export function startSearchIndexWorker(): IntervalWorker {
-  const switches = startIntervalWorker({
-    key: 'search-index-switches',
-    everyMs: 15_000,
-    firstRunAfterMs: 5_000,
-    logger,
-    failure: 'Could not drop indexing work for a switch that is off.',
-    run: dropWorkOfSwitchesOff,
-  })
-  const indexing = startIntervalWorker({
+  return startIntervalWorker({
     key: 'search-index',
     everyMs: 15_000,
     firstRunAfterMs: 5_000,
@@ -680,59 +533,22 @@ export function startSearchIndexWorker(): IntervalWorker {
       if ((await indexPendingFiles()) === BATCH) worker.runAgainIn(50)
     },
   })
-  return {
-    wake: indexing.wake,
-    stop() {
-      switches.stop()
-      indexing.stop()
-    },
-  }
 }
-
-/** Image and video files visual search reads: not SVG. */
-const VISUAL_FILES = Prisma.sql`(
-  (f."mimeType" LIKE 'image/%' AND f."mimeType" <> 'image/svg+xml')
-  OR f."mimeType" LIKE 'video/%'
-)`
-
-/** Images OCR reads: not SVG. */
-const TEXT_IMAGES = Prisma.sql`(
-  f."mimeType" LIKE 'image/%' AND f."mimeType" <> 'image/svg+xml'
-)`
-
-/**
- * Images whose text the current model hasn't read: never read, couldn't be,
- * or read by an older model.
- */
-const TEXT_NOT_CURRENT = Prisma.sql`(
-  ${TEXT_IMAGES} AND f."ocrModel" IS DISTINCT FROM ${OCR_MODEL.id}
-)`
-
-// Files with nothing read last time are tried again: ffmpeg may have been
-// missing, or storage away.
-const WITHOUT_VECTORS = Prisma.sql`NOT EXISTS (
-  SELECT 1 FROM "FileVisualIndex" v
-  WHERE v."fileId" = f.id AND v.model = ${VISUAL_MODEL.id} AND v.frames > 0
-)`
 
 /**
  * Queues every existing file that the enabled kinds of search haven't read
  * yet. Files already waiting keep their place. Returns how many were added.
  */
 export async function queueExistingFiles(): Promise<number> {
+  const { general } = (await getConfig()).settings
+  const parts: Prisma.Sql[] = []
+  if (general.visualSearch.enabled)
+    parts.push(Prisma.sql`(${VISUAL_FILES} AND ${WITHOUT_VECTORS})`)
+  const text = general.ocr.enabled
+  if (text) parts.push(TEXT_NOT_CURRENT)
+  if (!parts.length) return 0
   return prisma.$transaction(
     async (tx) => {
-      // Take the settings lock before touching File rows, matching
-      // `dropSwitchedOff` and `release`, so disabling a feature never races
-      // with queueing work for it.
-      await lockSettings(tx)
-      const config = await readConfig(tx)
-      const parts: Prisma.Sql[] = []
-      if (config.settings.general.visualSearch.enabled)
-        parts.push(Prisma.sql`(${VISUAL_FILES} AND ${WITHOUT_VECTORS})`)
-      const text = config.settings.general.ocr.enabled
-      if (text) parts.push(TEXT_NOT_CURRENT)
-      if (!parts.length) return 0
       const now = utc(new Date())
       // Files the worker gave up on get a full round of tries again; their
       // reason stays until one works. One transaction, so no run claims a file
@@ -756,61 +572,12 @@ export async function queueExistingFiles(): Promise<number> {
         UPDATE "SearchIndexFailure" s SET attempts = 0, "gaveUpAt" = NULL
         FROM "File" f
         WHERE f.id = s."fileId" AND s."gaveUpAt" IS NOT NULL
-          AND f."searchIndexPendingAt" IS NOT NULL
+          AND ${waitingFor(general)}
       `)
       return queued
     },
     { maxWait: 10_000, timeout: 60_000 }
   )
-}
-
-/**
- * Drops the waiting work of a switch that is off: every request to read text
- * when OCR is off, and files left with nothing to do, which leave the queue
- * as with Pause. Files with a picture to look at while visual search is on
- * keep their place. Under the settings lock, and from the settings read
- * under it, so a switch turned back on meanwhile, and work queued after it,
- * is left alone. Returns which switches are on.
- */
-async function dropSwitchedOff() {
-  // Most instances keep a switch off: look before taking the lock, which
-  // is then taken only when there's something to drop.
-  const { ocr, visualSearch } = (await getConfig()).settings.general
-  const seen = { ocr: ocr.enabled, visual: visualSearch.enabled }
-  if (seen.ocr && seen.visual) return seen
-  const [{ any }] = await prisma.$queryRaw<{ any: boolean }[]>(
-    Prisma.sql`SELECT EXISTS (SELECT 1 FROM "File" f WHERE ${dropped(seen).where}) AS any`
-  )
-  if (!any) return seen
-  return prisma.$transaction(
-    async (tx) => {
-      await lockSettings(tx)
-      const { ocr, visualSearch } = (await readConfig(tx)).settings.general
-      const on = { ocr: ocr.enabled, visual: visualSearch.enabled }
-      if (on.ocr && on.visual) return on
-      const { asked, picture, where } = dropped(on)
-      await tx.$executeRaw(Prisma.sql`
-        UPDATE "File" f SET "ocrQueued" = ${asked},
-          "searchIndexPendingAt" = CASE WHEN ${asked} OR ${picture}
-            THEN f."searchIndexPendingAt" END
-        WHERE ${where}
-      `)
-      return on
-    },
-    // A large queue takes a while to drop.
-    { maxWait: 10_000, timeout: 60_000 }
-  )
-}
-
-/** What dropping a switched-off kind's work keeps, and the rows it changes. */
-function dropped(on: { ocr: boolean; visual: boolean }) {
-  const asked = on.ocr ? Prisma.sql`f."ocrQueued"` : Prisma.sql`false`
-  const picture = on.visual
-    ? Prisma.sql`(${VISUAL_FILES} AND ${WITHOUT_VECTORS})`
-    : Prisma.sql`false`
-  const where = Prisma.sql`((f."ocrQueued" AND NOT ${asked})
-    OR (f."searchIndexPendingAt" IS NOT NULL AND NOT (${asked} OR ${picture})))`
-  return { asked, picture, where }
 }
 
 /** Takes every file off the queue. Files being indexed right now finish. */
@@ -901,18 +668,13 @@ export interface SearchIndexFailureView {
   at: string
   /** Whether the worker will try it again on its own. */
   retrying: boolean
-  /** Not given up on, but taken off the queue by Pause. */
+  /** Not given up on, but off the queue by Pause or a switch that is off. */
   paused: boolean
 }
 
 /** Accounts and failures listed in Settings, at most. */
 const LISTED = 10
 
-/**
- * What Settings shows about indexing. A few counts over the files table.
- * With visual search on and no model yet, starts its download rather than
- * leave it to the worker's next poll.
- */
 /**
  * What the viewer may see beyond counts: accounts' names and emails, and
  * other accounts' file names. Settings readers see the counts either way.
@@ -922,13 +684,16 @@ export interface SearchIndexViewer {
   files: boolean
 }
 
+/**
+ * What Settings shows about indexing. A few counts over the files table.
+ */
 export async function searchIndexStatus(
   viewer: SearchIndexViewer = { accounts: false, files: false }
 ): Promise<SearchIndexStatus> {
   const config = await getConfig()
   // Starts a missing model's download now, rather than at the worker's next
   // poll.
-  await runnable()
+  const { waiting } = await runnable()
   const [counts] = await prisma.$queryRaw<
     {
       visual: bigint
@@ -951,7 +716,7 @@ export async function searchIndexStatus(
       count(*) FILTER (
         WHERE ${TEXT_NOT_CURRENT} AND f."ocrConfidence" IS NOT NULL
       ) AS older,
-      count(*) FILTER (WHERE f."searchIndexPendingAt" IS NOT NULL) AS queued
+      count(*) FILTER (WHERE ${waiting}) AS queued
     FROM "File" f
     LEFT JOIN "FileVisualIndex" v
       ON v."fileId" = f.id AND v.model = ${VISUAL_MODEL.id}
@@ -970,11 +735,11 @@ export async function searchIndexStatus(
         >(Prisma.sql`
       SELECT u.id, u.name, u.email, w.waiting, w.failed FROM (
         SELECT f."userId",
-          count(*) FILTER (WHERE f."searchIndexPendingAt" IS NOT NULL) AS waiting,
+          count(*) FILTER (WHERE ${waiting}) AS waiting,
           count(s."fileId") FILTER (WHERE s."gaveUpAt" IS NOT NULL) AS failed
         FROM "File" f
         LEFT JOIN "SearchIndexFailure" s ON s."fileId" = f.id
-        WHERE f."searchIndexPendingAt" IS NOT NULL OR s."gaveUpAt" IS NOT NULL
+        WHERE ${waiting} OR s."gaveUpAt" IS NOT NULL
         GROUP BY f."userId"
       ) w JOIN "User" u ON u.id = w."userId"
       ORDER BY w.waiting DESC, w.failed DESC, u.id
@@ -984,7 +749,7 @@ export async function searchIndexStatus(
       SELECT count(DISTINCT f."userId") AS count
       FROM "File" f
       LEFT JOIN "SearchIndexFailure" s ON s."fileId" = f.id
-      WHERE f."searchIndexPendingAt" IS NOT NULL OR s."gaveUpAt" IS NOT NULL
+      WHERE ${waiting} OR s."gaveUpAt" IS NOT NULL
     `),
     !viewer.files
       ? []
@@ -1000,7 +765,6 @@ export async function searchIndexStatus(
             file: {
               select: {
                 name: true,
-                searchIndexPendingAt: true,
                 user: { select: { id: true, name: true, email: true } },
               },
             },
@@ -1008,6 +772,11 @@ export async function searchIndexStatus(
         }),
     prisma.searchIndexFailure.count({ where: { gaveUpAt: { not: null } } }),
   ])
+  const listed = await prisma.$queryRaw<{ id: string }[]>(Prisma.sql`
+    SELECT f.id FROM "File" f
+    WHERE f.id = ANY(${failures.map(({ fileId }) => fileId)}) AND ${waiting}
+  `)
+  const queued = new Set(listed.map(({ id }) => id))
   return {
     visualSearch: {
       enabled: config.settings.general.visualSearch.enabled,
@@ -1043,10 +812,8 @@ export async function searchIndexStatus(
       error: failure.error,
       attempts: failure.attempts,
       at: failure.updatedAt.toISOString(),
-      retrying:
-        failure.gaveUpAt === null && failure.file.searchIndexPendingAt !== null,
-      paused:
-        failure.gaveUpAt === null && failure.file.searchIndexPendingAt === null,
+      retrying: !failure.gaveUpAt && queued.has(failure.fileId),
+      paused: !failure.gaveUpAt && !queued.has(failure.fileId),
     })),
   }
 }

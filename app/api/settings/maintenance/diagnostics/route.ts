@@ -4,7 +4,6 @@ import { buildRedactedDiagnostics } from '@/lib/maintenance/diagnostics'
 import { ADMIN_PERMISSIONS } from '@/lib/permissions/admin-actions'
 
 const api = routes('/api/settings/maintenance/diagnostics', {
-  headers: { 'Cache-Control': 'private, no-store' },
   failure: { message: 'Could not generate diagnostics report' },
 })
 

@@ -1,5 +1,3 @@
-'use client'
-
 import type { SecurityStatus } from '@/components/auth/security-api'
 
 import { useAccountQuery } from '@/hooks/use-account-query'

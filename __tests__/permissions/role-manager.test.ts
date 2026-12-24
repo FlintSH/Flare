@@ -2,16 +2,12 @@
 import { createElement } from 'react'
 
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import {
-  cleanup,
-  fireEvent,
-  render,
-  screen,
-  waitFor,
-} from '@testing-library/react'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { RoleManager } from '@/components/roles/role-manager'
+
+import { renderWithQueries } from '../helpers/ui'
 
 const harness = vi.hoisted(() => ({ toast: vi.fn() }))
 vi.mock('@/lib/auth/client', () => ({
@@ -35,7 +31,7 @@ vi.mock('@/lib/router/navigation', () => ({
   useLinkStatus: () => ({ pending: false }),
 }))
 vi.mock('@/hooks/use-toast', () => ({
-  useToast: () => ({ toast: harness.toast }),
+  toast: harness.toast,
 }))
 
 const role = (id: string, name: string, memberCount: number) => ({
@@ -60,19 +56,6 @@ let writes: string[]
 beforeEach(() => {
   vi.clearAllMocks()
   writes = []
-  Element.prototype.scrollIntoView = () => {}
-  vi.stubGlobal(
-    'ResizeObserver',
-    class {
-      observe() {}
-      unobserve() {}
-      disconnect() {}
-    }
-  )
-  vi.stubGlobal(
-    'matchMedia',
-    () => ({ matches: false }) as unknown as MediaQueryList
-  )
   vi.stubGlobal(
     'fetch',
     vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -89,19 +72,9 @@ beforeEach(() => {
     })
   )
 })
-afterEach(() => {
-  cleanup()
-  vi.unstubAllGlobals()
-})
 
 async function show() {
-  render(
-    createElement(
-      QueryClientProvider,
-      { client: new QueryClient() },
-      createElement(RoleManager)
-    )
-  )
+  renderWithQueries(createElement(RoleManager))
   await screen.findByRole('button', { name: /^Editors/ })
 }
 const button = (name: string | RegExp) => screen.getByRole('button', { name })
@@ -130,6 +103,28 @@ describe('roles page', () => {
     fireEvent.change(name, { target: { value: 'Reviewers' } })
     fireEvent.click(button('Create role'))
     await waitFor(() => expect(writes).toEqual(['POST /api/roles']))
+  })
+
+  it.each([
+    ['edits the role as it is now', true],
+    ['shows only why the roles could not be read', false],
+  ])('with a list kept from another page, %s', async (_outcome, answers) => {
+    if (!answers)
+      vi.mocked(fetch).mockResolvedValue(
+        Response.json({ error: 'Roles are away.' }, { status: 500 })
+      )
+    const client = new QueryClient()
+    client.setQueryData(
+      ['roles', 'alex', 'alex-browser', '/api/roles'],
+      { roles: [role('editors', 'Old name', 2)] },
+      { updatedAt: Date.now() - 1000 }
+    )
+    render(
+      createElement(QueryClientProvider, { client }, createElement(RoleManager))
+    )
+    if (answers) expect(await screen.findByDisplayValue('Editors')).toBeTruthy()
+    else expect(await screen.findByText('Roles are away.')).toBeTruthy()
+    expect(screen.queryByText('Old name')).toBeNull()
   })
 
   it('does not save the role when Enter is pressed in the permission search', async () => {

@@ -4,9 +4,6 @@ import { AUDIT_CATEGORY } from '@/lib/oauth/constants'
 import { clientRoutes, openPreflight, whileOn } from '@/lib/oauth/http'
 import { mcpResource, protectedResourceMetadata } from '@/lib/oauth/urls'
 
-export const runtime = 'nodejs'
-export const dynamic = 'force-dynamic'
-
 type Context = { params: Promise<{ resource?: string[] }> }
 
 const metadata = routes(

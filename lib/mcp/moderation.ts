@@ -44,13 +44,9 @@ const ambiguous = () =>
   )
 
 /**
- * The one account `reference` names, for the `account` argument of moderator
- * mode and for the user tools. A user ID wins outright, then an email, then
- * a name, each compared without regard to letter case except the ID. An
- * email or name that more than one account has is refused rather than
- * guessed: anyone can choose their name, so a name that copies another
- * account's never stands for it. The refusals name no account, since names
- * and emails are other people's text.
+ * The one account `reference` names: by user ID, then email, then name. One
+ * that several accounts share is refused rather than guessed, since anyone
+ * can choose their name, and no refusal names an account.
  */
 export async function resolveAccount(
   reference: string

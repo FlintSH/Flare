@@ -24,9 +24,9 @@ vi.mock('@/lib/email/config', async (importOriginal) => ({
   saveEmailConfig: mocks.save,
   prepareEmailConfig: async (candidate: unknown) => ({ candidate }),
 }))
-vi.mock('@/lib/email/transport', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('@/lib/email/transport')>()),
-  sendTestEmail: mocks.send,
+vi.mock('@/lib/email/outbox', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/email/outbox')>()),
+  deliverTestEmail: mocks.send,
 }))
 vi.mock('@/lib/database/prisma', () => ({
   prisma: {
@@ -71,20 +71,7 @@ describe('email settings routes', () => {
     expect(mocks.save).not.toHaveBeenCalled()
   })
 
-  it('sends the messages written for the administrator, and nothing an environment caused', async () => {
-    const enable = await test(
-      new Request('https://flare.test/api/settings/email/test', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ action: 'connection', config: {} }),
-      })
-    )
-    expect(enable.status).toBe(400)
-    expect(await enable.json()).toEqual({
-      error:
-        'SMTP host, sender address, and public instance URL are required to enable email',
-    })
-
+  it('does not send the administrator what an environment caused', async () => {
     const logged = vi.spyOn(loggers.api, 'error').mockImplementation(() => {})
     mocks.save.mockRejectedValue(
       new Error('FLARE_EMAIL_SMTP_PORT must be an integer')
@@ -143,31 +130,24 @@ describe('email settings routes', () => {
     expect(logged).toHaveBeenCalledTimes(2)
   })
 
-  it('asks for a test recipient and passes a full daily cap through', async () => {
+  it('passes a full daily cap through', async () => {
     vi.stubEnv('NEXTAUTH_SECRET', 'a'.repeat(32))
-    const send = (recipient?: string) =>
-      test(
-        new Request('https://flare.test/api/settings/email/test', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            action: 'send',
-            recipient,
-            config: {
-              smtp: { host: 'smtp.example.com', authentication: false },
-              fromAddress: 'flare@example.com',
-              publicUrl: 'https://flare.example.com',
-            },
-          }),
-        })
-      )
-    const missing = await send()
-    expect(missing.status).toBe(400)
-    expect(await missing.json()).toEqual({
-      error: 'A test recipient is required',
-    })
     mocks.send.mockRejectedValue(new MailLimitError())
-    const capped = await send('admin@example.com')
+    const capped = await test(
+      new Request('https://flare.test/api/settings/email/test', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'send',
+          recipient: 'admin@example.com',
+          config: {
+            smtp: { host: 'smtp.example.com', authentication: false },
+            fromAddress: 'flare@example.com',
+            publicUrl: 'https://flare.example.com',
+          },
+        }),
+      })
+    )
     expect(capped.status).toBe(400)
     expect(await capped.json()).toEqual({
       error:

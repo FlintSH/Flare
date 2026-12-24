@@ -1,6 +1,7 @@
 import { Prisma } from '@prisma/client'
 import { randomUUID } from 'node:crypto'
 
+import { loggers } from '@/lib/logger'
 import { withRequestScope } from '@/lib/runtime/request-scope'
 
 import { auditContext } from './context'
@@ -10,9 +11,11 @@ import type { AuditInput } from './types'
 
 export {
   markAuditOverload,
+  setAuditAction,
   setAuditActor,
   setAuditOutcome,
   setAuditTarget,
+  skipAuditSuccess,
 } from './context'
 export type { AuditInput, AuditOutcome } from './types'
 
@@ -29,34 +32,19 @@ const AUDIT_BATCH_SIZE = 500
  * every request once did, which slows requests down to what it can take.
  */
 const AUDIT_QUEUE_LIMIT = 2_000
-/**
- * Cap individual overload-shed events well below `AUDIT_QUEUE_LIMIT` so a
- * burst of `503` responses cannot fill the shared deferred queue and push
- * healthy reads back onto synchronous database inserts.
- */
-const OVERLOAD_AUDIT_QUEUE_LIMIT = 500
-const globalAudit = globalThis as typeof globalThis & {
-  flareAuditWriter?: AuditWriter
-  flareAuditBatchWriter?: AuditBatchWriter
-  flareAuditDeferred?: {
-    events: QueuedEvent[]
-    draining?: Promise<void>
-    omittedOverload?: number
-  }
-}
-// Route bundles each load their own copy of this module; they share one queue.
-const deferred = (globalAudit.flareAuditDeferred ??= {
+let writer: AuditWriter | undefined
+let batchWriter: AuditBatchWriter | undefined
+const deferred: { events: QueuedEvent[]; draining?: Promise<void> } = {
   events: [],
-  omittedOverload: 0,
-})
+}
 
 /** The base Prisma client is injected to avoid recursive audit interception. */
 export function configureAuditWriter(
   write: AuditWriter,
   writeMany?: AuditBatchWriter
 ) {
-  globalAudit.flareAuditWriter = write
-  globalAudit.flareAuditBatchWriter = writeMany
+  writer = write
+  batchWriter = writeMany
 }
 
 function reportAuditFailure(error: unknown) {
@@ -140,19 +128,12 @@ export async function recordAuditMany(
 ): Promise<void> {
   if (!inputs.length) return
   const context = auditContext.getStore()
-  let events: QueuedEvent[]
-  try {
-    events = inputs.map(inRequest)
-  } catch (error) {
-    reportAuditFailure(error)
-    return
-  }
+  const events = inputs.map(inRequest)
   if (context?.pending) {
     for (const event of events) context.pending.push(event)
     return
   }
   for (let offset = 0; offset < events.length; offset += AUDIT_BATCH_SIZE)
-    // react-doctor-disable-next-line react-doctor/async-await-in-loop -- batches are written in order to keep database load bounded
     await writeEvents(
       events.slice(offset, offset + AUDIT_BATCH_SIZE),
       events.length > 1
@@ -164,8 +145,8 @@ export async function recordAuditMany(
  * is reported and never thrown.
  */
 async function writeEvents(events: readonly QueuedEvent[], together: boolean) {
-  const write = globalAudit.flareAuditWriter
-  const writeMany = globalAudit.flareAuditBatchWriter
+  const write = writer
+  const writeMany = batchWriter
   if (!write) {
     reportAuditFailure(new Error('Audit writer unavailable'))
     return
@@ -179,7 +160,6 @@ async function writeEvents(events: readonly QueuedEvent[], together: boolean) {
     else
       for (const row of rows) {
         try {
-          // react-doctor-disable-next-line react-doctor/async-await-in-loop -- fallback writes one row at a time so one failure does not drop the rest
           await write(row)
         } catch (error) {
           reportAuditFailure(error)
@@ -195,29 +175,9 @@ async function drainDeferred() {
     // Start after the current turn, so the response that queued the first
     // event is on its way and events queued beside it share the write.
     await new Promise((resolve) => setImmediate(resolve))
-    while (deferred.events.length || (deferred.omittedOverload ?? 0) > 0) {
-      if (deferred.events.length) {
-        const events = deferred.events.splice(0, AUDIT_BATCH_SIZE)
-        await writeEvents(events, events.length > 1)
-        continue
-      }
-      const omitted = deferred.omittedOverload ?? 0
-      deferred.omittedOverload = 0
-      if (omitted > 0)
-        await writeEvents(
-          [
-            {
-              action: 'system.overload_audit_summarized',
-              category: 'system',
-              outcome: 'failure',
-              actorName: 'System',
-              status: 503,
-              details: { omitted },
-              createdAt: new Date(),
-            },
-          ],
-          false
-        )
+    while (deferred.events.length) {
+      const events = deferred.events.splice(0, AUDIT_BATCH_SIZE)
+      await writeEvents(events, events.length > 1)
     }
   } finally {
     // Whatever happened, the next event starts a new drain.
@@ -236,23 +196,8 @@ function recordAuditLater(input: AuditInput) {
   deferred.draining ??= auditContext.exit(drainDeferred)
 }
 
-/**
- * Capacity-shed responses never block on synchronous database writes: while
- * the deferred queue has room they batch normally, and past the limit they
- * roll into one summary counter flushed when the queue drains.
- */
-function recordOverloadAudit(input: AuditInput) {
-  if (deferred.events.length < OVERLOAD_AUDIT_QUEUE_LIMIT) {
-    recordAuditLater(input)
-    return
-  }
-  deferred.omittedOverload = (deferred.omittedOverload ?? 0) + 1
-  deferred.draining ??= auditContext.exit(drainDeferred)
-}
-
 /** Resolves once every event `recordAuditLater` queued has been written. */
 export async function auditSettled(): Promise<void> {
-  // react-doctor-disable-next-line react-doctor/async-await-in-loop -- waits until a drain that started meanwhile has finished too
   while (deferred.draining) await deferred.draining
 }
 
@@ -286,7 +231,6 @@ export async function recordCascadedDeletes(
   const column = (field: string) => {
     if (!fields.includes(field))
       throw new Error(`${model}.${field} is not an audited field`)
-    // react-doctor-disable-next-line react-doctor/raw-sql-injection-risk -- the field is checked against the audited model's fixed field list above
     return Prisma.raw(`"${field}"`)
   }
   const row = auditRow(
@@ -354,27 +298,34 @@ export async function auditRequest(
       withRequestScope(async () => {
         try {
           const response = await handle()
+          const context = auditContext.getStore()
+          if (context?.overloaded) {
+            loggers.api.warn('Too busy to answer a request', { action })
+            return response
+          }
           const outcome =
-            auditContext.getStore()?.outcome ??
+            context?.outcome ??
             (response.status === 401 || response.status === 403
               ? 'denied'
               : response.status >= 400
                 ? 'failure'
                 : 'success')
-          if (options.skipSuccess && outcome === 'success') return response
+          if (
+            (context?.skipSuccess ?? options.skipSuccess) &&
+            outcome === 'success'
+          )
+            return response
           const event = {
-            action,
+            action: context?.action ?? action,
             category,
             outcome,
             status: response.status,
             details: { durationMs: Date.now() - started },
           }
-          // Capacity-shed responses never block on per-request DB inserts.
           // A read that succeeded answers without waiting for its own log
           // entry, unless too many already wait. Changes, refusals and
           // failures are recorded first.
-          if (auditContext.getStore()?.deferOverload) recordOverloadAudit(event)
-          else if (
+          if (
             outcome === 'success' &&
             (options.read ?? (method === 'GET' || method === 'HEAD')) &&
             deferred.events.length < AUDIT_QUEUE_LIMIT

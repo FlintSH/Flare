@@ -1,9 +1,5 @@
 import { type FileAccessDenied, retryAfterMinutes } from '@/lib/files/access'
 
-/** Copy shared by every file password prompt. */
-export const FILE_PASSWORD_TITLE = 'Password-protected file'
-export const FILE_PASSWORD_DESCRIPTION = 'Use the password from the sender.'
-
 export type FilePasswordProblem =
   { kind: 'invalid'; message: string } | { kind: 'limited'; message: string }
 

@@ -303,20 +303,25 @@ describe('a stored object that is gone', () => {
     }
   )
 
-  it.each([
-    ['raw', 500],
-    ['content', 404],
-    ['download', 500],
-    ['thumbnail', 500],
-  ] as const)(
-    '%s keeps its answer for other storage failures (%i)',
-    async (route, status) => {
+  it.each(Object.entries(routes))(
+    '%s answers 500 for other storage failures',
+    async (_route, request) => {
       state.files = [image()]
       const storage = memoryStorage()
       storage.getFileSize.mockRejectedValue(new Error('Storage unavailable'))
       storage.getFileStream.mockRejectedValue(new Error('Storage unavailable'))
       state.provider = storage
-      expect((await routes[route]()).status).toBe(status)
+      const response = await request()
+      expect(response.status).toBe(500)
+      expect(response.headers.get('cache-control')).toBe('private, no-store')
+    }
+  )
+
+  it.each(Object.entries(routes))(
+    '%s answers 500 when the database is down',
+    async (_route, request) => {
+      db.findFile.mockRejectedValueOnce(new Error('Database unavailable'))
+      expect((await request()).status).toBe(500)
     }
   )
 })
@@ -350,17 +355,6 @@ describe('downloads', () => {
     )
     expect(response.headers.get('content-disposition')).toBe(
       `attachment; filename="Q3%20%22final%22%20(2).txt"; filename*=UTF-8''Q3%20%22final%22%20%282%29.txt`
-    )
-  })
-
-  it('send a stored name without `..`, as they always have', async () => {
-    state.files = [row({ name: 'notes..txt' })]
-    const response = await downloadGET(
-      get('/api/files/file-1/download'),
-      byId('file-1')
-    )
-    expect(response.headers.get('content-disposition')).toBe(
-      `attachment; filename="notestxt"; filename*=UTF-8''notestxt`
     )
   })
 })

@@ -1,6 +1,4 @@
-'use client'
-
-import { type ReactNode, useMemo, useState } from 'react'
+import { type ReactNode, useState } from 'react'
 
 import {
   AlertCircle,
@@ -12,16 +10,7 @@ import {
   WifiOff,
 } from 'lucide-react'
 
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-} from '@/components/ui/alert-dialog'
+import { ConfirmDialog } from '@/components/shared/confirm-dialog'
 import { Button } from '@/components/ui/button'
 import { Progress } from '@/components/ui/progress'
 
@@ -30,7 +19,6 @@ import { type LinkFormat } from '@/lib/uploads/link-formats'
 import type { PauseState, TrayFile, UploadTray } from '@/lib/uploads/tray'
 import { cn, formatBytes } from '@/lib/utils'
 
-import { useHydrated } from '@/hooks/use-hydrated'
 import { usePermissions } from '@/hooks/use-permissions'
 
 import {
@@ -92,8 +80,7 @@ function buildTrayItemProps({
   }
 }
 
-function platformHints(hydrated: boolean) {
-  if (!hydrated) return { copyKey: 'Ctrl+C', canShare: false }
+function platformHints() {
   return {
     copyKey: /Mac|iPhone|iPad/.test(navigator.userAgent) ? '⌘C' : 'Ctrl+C',
     canShare:
@@ -102,7 +89,6 @@ function platformHints(hydrated: boolean) {
   }
 }
 
-/** The active batch section: heading, aggregate progress, filter/view bar, and cards/rows. */
 export function BatchSection({
   summary,
   tray,
@@ -111,7 +97,6 @@ export function BatchSection({
   settings,
   format,
   onFormat,
-  announcement,
   canShareOption,
   actions,
   onReleaseHeld,
@@ -124,27 +109,21 @@ export function BatchSection({
   settings: IngestSettings
   format: LinkFormat
   onFormat: (next: LinkFormat) => void
-  announcement: string
   canShareOption: boolean
   actions: ReturnType<typeof useTrayActions>
   onReleaseHeld: () => void
   onRequestDelete: (file: TrayFile) => void
 }) {
-  const hydrated = useHydrated()
   const { can } = usePermissions()
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('all')
   const [viewMode, setViewMode] = useState<ViewMode>('auto')
   const canDelete = can('files.delete')
-  const { copyKey, canShare } = platformHints(hydrated)
+  const { copyKey, canShare } = platformHints()
   const viewState = deriveBatchViewState(summary, pause, statusFilter, viewMode)
-  const visibleFiles = useMemo(
-    () =>
-      filterTrayFiles(
-        summary.newest,
-        viewState.activeFilter,
-        viewState.pinActiveFirst
-      ),
-    [summary.newest, viewState.activeFilter, viewState.pinActiveFirst]
+  const visibleFiles = filterTrayFiles(
+    summary.newest,
+    viewState.activeFilter,
+    viewState.pinActiveFirst
   )
 
   const rowProps = (file: TrayFile): TrayItemProps =>
@@ -164,12 +143,7 @@ export function BatchSection({
   return (
     <section aria-labelledby="upload-batch-heading" className="space-y-3">
       <div className="flex min-h-9 flex-wrap items-center justify-between gap-x-3 gap-y-2">
-        <BatchHeading
-          summary={summary}
-          pause={pause}
-          speed={speed}
-          announcement={announcement}
-        />
+        <BatchHeading summary={summary} pause={pause} speed={speed} />
         <BatchActions
           summary={summary}
           tray={tray}
@@ -247,20 +221,20 @@ export function EmptyDropZone({
   return (
     <div
       className={cn(
-        'flex flex-col items-center justify-center px-4 py-12 text-center transition-colors motion-reduce:transition-none sm:py-16',
+        'flex flex-col items-center justify-center px-4 py-12 text-center transition-colors sm:py-16',
         dragging && 'bg-primary/5'
       )}
     >
       <span
         className={cn(
-          'mb-4 flex h-12 w-12 items-center justify-center rounded-full bg-muted text-muted-foreground transition-transform motion-reduce:transition-none',
+          'mb-4 flex h-12 w-12 items-center justify-center rounded-full bg-muted text-muted-foreground transition-transform',
           dragging && 'scale-110 bg-primary text-primary-foreground'
         )}
       >
         {scanning ? (
-          <Loader2 className="h-5 w-5 animate-spin" aria-hidden="true" />
+          <Loader2 className="h-5 w-5 animate-spin" />
         ) : (
-          <Upload className="h-5 w-5" aria-hidden="true" />
+          <Upload className="h-5 w-5" />
         )}
       </span>
       <h2 className="text-balance text-lg font-semibold tracking-tight [@media(pointer:coarse)]:sr-only">
@@ -283,11 +257,11 @@ export function EmptyDropZone({
       ) : (
         <div className="mt-4 flex flex-wrap items-center justify-center gap-2 [@media(pointer:coarse)]:mt-0">
           <Button type="button" onClick={onChooseFiles}>
-            <Plus className="h-4 w-4" aria-hidden="true" />
+            <Plus className="h-4 w-4" />
             Choose files
           </Button>
           <Button type="button" variant="outline" onClick={onChooseFolder}>
-            <FolderPlus className="h-4 w-4" aria-hidden="true" />
+            <FolderPlus className="h-4 w-4" />
             Choose folder
           </Button>
         </div>
@@ -320,7 +294,7 @@ export function ChooseMore({
     return (
       <div className="flex min-h-14 items-center justify-between gap-2 px-3 text-sm sm:px-4">
         <span className="flex items-center gap-2 tabular-nums text-muted-foreground">
-          <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+          <Loader2 className="h-4 w-4 animate-spin" />
           Scanning folder… {scanning.found.toLocaleString('en-US')} found
         </span>
         <Button type="button" variant="ghost" size="sm" onClick={onCancelScan}>
@@ -332,7 +306,7 @@ export function ChooseMore({
   return (
     <div
       className={cn(
-        'flex min-h-14 items-center transition-colors motion-reduce:transition-none',
+        'flex min-h-14 items-center transition-colors',
         dragging && 'bg-primary/5'
       )}
     >
@@ -340,11 +314,11 @@ export function ChooseMore({
         type="button"
         onClick={onChooseFiles}
         className={cn(
-          'flex min-h-14 min-w-0 flex-1 items-center gap-2 px-3 text-left text-sm outline-none transition-colors hover:bg-muted/20 focus-visible:bg-muted/20 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring motion-reduce:transition-none sm:px-4',
+          'flex min-h-14 min-w-0 flex-1 items-center gap-2 px-3 text-left text-sm outline-none transition-colors hover:bg-muted/20 focus-visible:bg-muted/20 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring sm:px-4',
           dragging ? 'text-primary' : 'text-muted-foreground'
         )}
       >
-        <Plus className="h-4 w-4 shrink-0" aria-hidden="true" />
+        <Plus className="h-4 w-4 shrink-0" />
         {dragging ? (
           <span className="font-medium">Drop to upload</span>
         ) : (
@@ -366,7 +340,7 @@ export function ChooseMore({
           className="h-8 gap-1.5 text-muted-foreground hover:text-foreground"
           onClick={onChooseFolder}
         >
-          <FolderPlus className="h-4 w-4" aria-hidden="true" />
+          <FolderPlus className="h-4 w-4" />
           <span className="max-sm:sr-only">Add folder</span>
         </Button>
       </div>
@@ -378,15 +352,13 @@ function BatchHeading({
   summary,
   pause,
   speed,
-  announcement,
 }: {
   summary: BatchSummary
   pause: PauseState
   speed: number | null
-  announcement: string
 }) {
-  const { failed, going, held, done, newest } = summary
-  const [status, detail] = batchStatus(summary, pause, speed)
+  const { done, newest } = summary
+  const { state, title, detail } = batchStatus(summary, pause, speed)
   const paused = queueIsPaused(summary, pause)
   return (
     <>
@@ -396,18 +368,15 @@ function BatchHeading({
       >
         <span className="inline-flex items-center gap-1.5">
           {pause.kind === 'offline' && (
-            <WifiOff
-              className="h-4 w-4 text-muted-foreground"
-              aria-hidden="true"
-            />
+            <WifiOff className="h-4 w-4 text-muted-foreground" />
           )}
-          {status}
+          {title}
         </span>
         {detail && (
           <span
             className={cn(
               'text-xs font-normal tracking-normal',
-              failed && !going && !held.length && !paused
+              state === 'failed' && !paused
                 ? 'font-medium text-destructive'
                 : 'text-muted-foreground'
             )}
@@ -421,9 +390,6 @@ function BatchHeading({
         {done.length
           ? `${done.length} of ${filesLabel(newest.length)} uploaded`
           : ''}
-      </p>
-      <p className="sr-only" aria-live="polite">
-        {announcement}
       </p>
     </>
   )
@@ -442,10 +408,7 @@ function EarlierFiles({
   return (
     <details className="group !mt-6 border-t border-border/60 pt-4">
       <summary className="flex cursor-pointer list-none items-center gap-1.5 rounded-sm text-sm font-semibold outline-none hover:text-foreground/80 focus-visible:ring-2 focus-visible:ring-ring [&::-webkit-details-marker]:hidden">
-        <ChevronRight
-          className="h-4 w-4 text-muted-foreground transition-transform group-open:rotate-90 motion-reduce:transition-none"
-          aria-hidden="true"
-        />
+        <ChevronRight className="h-4 w-4 text-muted-foreground transition-transform group-open:rotate-90" />
         Earlier
         <span className="ml-1 text-xs font-normal tabular-nums text-muted-foreground">
           <span className="sr-only">, </span>
@@ -481,7 +444,7 @@ export function RefusedNote({
           role="alert"
           className="flex items-start gap-2 text-sm text-destructive"
         >
-          <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+          <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
           {refused === 1
             ? `Skipped one file over ${formatBytes(maxSize)}.`
             : `Skipped ${refused.toLocaleString('en-US')} files over ${formatBytes(maxSize)}.`}
@@ -492,7 +455,7 @@ export function RefusedNote({
           role="alert"
           className="flex items-start gap-2 text-sm text-destructive"
         >
-          <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+          <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
           {unreadable === 1
             ? 'Skipped one unreadable item in that folder.'
             : `Skipped ${unreadable.toLocaleString('en-US')} unreadable items in that folder.`}
@@ -512,33 +475,16 @@ export function DeleteDialog({
   onDelete: (file: TrayFile) => void
 }) {
   return (
-    <AlertDialog
+    <ConfirmDialog
       open={!!file}
-      onOpenChange={(open) => {
-        if (!open) onClose()
+      onOpenChange={onClose}
+      title={`Delete ${file ? textFileName(file) : 'this file'}?`}
+      description="Its link stops working for everyone. This can’t be undone."
+      confirmLabel="Delete"
+      destructive
+      onConfirm={() => {
+        if (file) onDelete(file)
       }}
-    >
-      <AlertDialogContent>
-        <AlertDialogHeader>
-          <AlertDialogTitle>
-            Delete {file ? textFileName(file) : 'this file'}?
-          </AlertDialogTitle>
-          <AlertDialogDescription>
-            Its link stops working for everyone. This can’t be undone.
-          </AlertDialogDescription>
-        </AlertDialogHeader>
-        <AlertDialogFooter>
-          <AlertDialogCancel>Cancel</AlertDialogCancel>
-          <AlertDialogAction
-            className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
-            onClick={() => {
-              if (file) onDelete(file)
-            }}
-          >
-            Delete
-          </AlertDialogAction>
-        </AlertDialogFooter>
-      </AlertDialogContent>
-    </AlertDialog>
+    />
   )
 }

@@ -1,19 +1,16 @@
-import { useEffect, useEffectEvent, useRef, useState } from 'react'
+import { useEffect, useEffectEvent, useState } from 'react'
 
 import { copyText } from '@/lib/client/clipboard'
-import { apiRequest } from '@/lib/client/request'
+import { apiRequest, errorMessage } from '@/lib/client/request'
 import { useRouter } from '@/lib/router/navigation'
 import { expiryLabel, pinnedUploadOptions } from '@/lib/uploads/choices'
 import { namePastedFile, pasteBelongsElsewhere } from '@/lib/uploads/clipboard'
-import {
-  type DropSnapshot,
-  captureDropSnapshot,
-} from '@/lib/uploads/drop-entries'
 import type { IngestSettings } from '@/lib/uploads/ingest'
 import { type LinkFormat, formatLink } from '@/lib/uploads/link-formats'
 import type { TrayFile, UploadTray } from '@/lib/uploads/tray'
 
-import { useToast } from '@/hooks/use-toast'
+import { toastError } from '@/hooks/toast-error'
+import { toast } from '@/hooks/use-toast'
 
 import { filesLabel, linksLabel } from './batch-summary'
 import { useUploadOptions } from './use-upload-options'
@@ -82,62 +79,6 @@ export function uploadSettings(
   }
 }
 
-/** Whether a component is still mounted, for work that finishes later. */
-export function useMounted() {
-  const mounted = useRef(true)
-  useEffect(() => {
-    mounted.current = true
-    return () => {
-      mounted.current = false
-    }
-  }, [])
-  return mounted
-}
-
-/** Files or folders dropped anywhere on the page; whether some are being dragged now. */
-export function useDropAnywhere(onSnapshot: (snapshot: DropSnapshot) => void) {
-  const [dragging, setDragging] = useState(false)
-  const handleDrop = useEffectEvent((snapshot: DropSnapshot) =>
-    onSnapshot(snapshot)
-  )
-  useEffect(() => {
-    let depth = 0
-    const carriesFiles = (event: DragEvent) =>
-      Array.from(event.dataTransfer?.types ?? []).includes('Files')
-    const enter = (event: DragEvent) => {
-      if (!carriesFiles(event)) return
-      depth += 1
-      setDragging(true)
-    }
-    const leave = (event: DragEvent) => {
-      if (!carriesFiles(event)) return
-      depth = Math.max(0, depth - 1)
-      if (!depth) setDragging(false)
-    }
-    const over = (event: DragEvent) => {
-      if (carriesFiles(event)) event.preventDefault()
-    }
-    const drop = (event: DragEvent) => {
-      if (!carriesFiles(event)) return
-      event.preventDefault()
-      depth = 0
-      setDragging(false)
-      handleDrop(captureDropSnapshot(event.dataTransfer))
-    }
-    document.addEventListener('dragenter', enter)
-    document.addEventListener('dragleave', leave)
-    document.addEventListener('dragover', over)
-    document.addEventListener('drop', drop)
-    return () => {
-      document.removeEventListener('dragenter', enter)
-      document.removeEventListener('dragleave', leave)
-      document.removeEventListener('dragover', over)
-      document.removeEventListener('drop', drop)
-    }
-  }, [])
-  return dragging
-}
-
 /** Upload owns files. Text and links bubble to the dashboard's paste card. */
 export function usePasteFiles(add: (selected: readonly File[]) => void) {
   useEffect(() => {
@@ -174,18 +115,15 @@ export function useTabTitleProgress(
 
 /** Copying, sharing, deleting and making private, with what each says. */
 export function useTrayActions(tray: UploadTray, format: LinkFormat) {
-  const { toast } = useToast()
   const router = useRouter()
-  const mounted = useMounted()
   const [copied, setCopied] = useState<ReadonlySet<number>>(new Set())
 
   const flash = (keys: readonly number[]) => {
     setCopied(new Set(keys))
     setTimeout(() => {
-      if (mounted.current)
-        setCopied((current) =>
-          keys.every((key) => current.has(key)) ? new Set() : current
-        )
+      setCopied((current) =>
+        keys.every((key) => current.has(key)) ? new Set() : current
+      )
     }, 2000)
   }
 
@@ -198,12 +136,7 @@ export function useTrayActions(tray: UploadTray, format: LinkFormat) {
         title:
           ready.length === 1 ? 'Copied' : `${linksLabel(ready.length)} copied`,
       })
-    } else
-      toast({
-        variant: 'destructive',
-        title: 'Couldn’t copy',
-        description: 'Open the file to copy its address.',
-      })
+    } else toastError('Couldn’t copy', 'Open the file to copy its address.')
   }
 
   const share = async (done: readonly TrayFile[]) => {
@@ -229,11 +162,7 @@ export function useTrayActions(tray: UploadTray, format: LinkFormat) {
       router.refresh()
       toast({ title: `Deleted ${textFileName(file)}` })
     } catch (failure) {
-      toast({
-        variant: 'destructive',
-        title: 'Couldn’t delete the file',
-        description: failure instanceof Error ? failure.message : 'Try again.',
-      })
+      toastError('Couldn’t delete the file', errorMessage(failure))
     }
   }
 
@@ -244,7 +173,6 @@ export function useTrayActions(tray: UploadTray, format: LinkFormat) {
     let made = 0
     for (const row of targets) {
       try {
-        // react-doctor-disable-next-line react-doctor/async-await-in-loop -- one at a time, stopping at the first file that can't be changed
         await apiRequest(`/api/files/${encodeURIComponent(row.result!.id!)}`, {
           method: 'PATCH',
           body: { visibility: 'PRIVATE' },
@@ -253,12 +181,10 @@ export function useTrayActions(tray: UploadTray, format: LinkFormat) {
         tray.amend(row.key, { visibility: 'PRIVATE' })
         made += 1
       } catch (failure) {
-        toast({
-          variant: 'destructive',
-          title: `Couldn’t make ${textFileName(row)} private`,
-          description:
-            failure instanceof Error ? failure.message : 'Try again.',
-        })
+        toastError(
+          `Couldn’t make ${textFileName(row)} private`,
+          errorMessage(failure)
+        )
         return
       }
     }
@@ -276,44 +202,33 @@ export function useTrayActions(tray: UploadTray, format: LinkFormat) {
 
 /**
  * Copying with nothing selected (Ctrl/⌘+C, or Edit › Copy) copies the newest
- * batch's links. Returns what it last said, for screen readers.
+ * batch's links.
  */
 export function useCopyShortcut(
   tray: UploadTray,
   format: LinkFormat,
   flash: (keys: readonly number[]) => void
 ) {
-  const { toast } = useToast()
-  const formatRef = useRef(format)
-  const flashRef = useRef(flash)
-  useEffect(() => {
-    formatRef.current = format
-    flashRef.current = flash
-  })
-  const [announcement, setAnnouncement] = useState('')
-  useEffect(() => {
-    const copying = (event: ClipboardEvent) => {
-      if (!event.clipboardData || copyBelongsElsewhere(event)) return
-      const state = tray.getState()
-      const ready = state.files.filter(
-        (file) => file.batch === state.batch && file.result
-      )
-      if (!ready.length) return
-      event.preventDefault()
-      event.clipboardData.setData(
-        'text/plain',
-        textFor(ready, formatRef.current)
-      )
-      if (ready.length <= 50) flashRef.current(ready.map((row) => row.key))
-      const said =
+  const copying = useEffectEvent((event: ClipboardEvent) => {
+    if (!event.clipboardData || copyBelongsElsewhere(event)) return
+    const state = tray.getState()
+    const ready = state.files.filter(
+      (file) => file.batch === state.batch && file.result
+    )
+    if (!ready.length) return
+    event.preventDefault()
+    event.clipboardData.setData('text/plain', textFor(ready, format))
+    if (ready.length <= 50) flash(ready.map((row) => row.key))
+    toast({
+      title:
         ready.length === 1
           ? 'Link copied'
-          : `${linksLabel(ready.length)} copied`
-      setAnnouncement(said)
-      toast({ title: said })
-    }
-    document.addEventListener('copy', copying)
-    return () => document.removeEventListener('copy', copying)
-  }, [tray, toast])
-  return announcement
+          : `${linksLabel(ready.length)} copied`,
+    })
+  })
+  useEffect(() => {
+    const copied = (event: ClipboardEvent) => copying(event)
+    document.addEventListener('copy', copied)
+    return () => document.removeEventListener('copy', copied)
+  }, [])
 }

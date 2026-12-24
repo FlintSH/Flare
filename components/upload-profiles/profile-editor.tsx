@@ -1,5 +1,3 @@
-'use client'
-
 import { useId, useRef, useState } from 'react'
 
 import { Upload } from 'lucide-react'
@@ -20,7 +18,8 @@ import {
   type UploadSettingsValue,
 } from '@/components/upload/upload-settings-editor'
 
-import { DEFAULT_PROFILE_NAME } from '@/lib/client/upload-settings'
+import { errorMessage } from '@/lib/client/request'
+import { DEFAULT_PROFILE_NAME, DEFAULT_USE } from '@/lib/client/upload-settings'
 import { type UploadSettingsOptions, sameSettings } from '@/lib/uploads/choices'
 import {
   PROFILE_NAME_MAX_LENGTH,
@@ -31,16 +30,8 @@ import {
 import { useFolders } from '@/hooks/use-folders'
 import { useTags } from '@/hooks/use-tags'
 
-import {
-  ACCOUNT_SETTINGS,
-  type AccountDefaults,
-  accountDefaultsBase,
-  accountDefaultsOptions,
-  namesInWords,
-  profileFromFile,
-} from './settings-list'
+import { namesInWords, profileFromFile } from './settings-list'
 
-/** What the editor is open on. */
 export type EditorTarget =
   /** A profile that doesn't exist yet. */
   | { kind: 'new'; copy?: UploadSettingsOptions }
@@ -48,14 +39,8 @@ export type EditorTarget =
   | { kind: 'profile'; profile: UploadProfileView; isDefault: boolean }
   /** The Default: the profile that holds it, or none when saving makes it. */
   | { kind: 'default'; profile: UploadProfileView | null }
-  /** The Default of a role without upload profiles: the account's own. */
-  | { kind: 'account'; account: AccountDefaults }
 
 export type EditorDraft = { name: string; options: UploadSettingsOptions }
-
-/** Said under the title wherever the Default is being changed. */
-const DEFAULT_USE =
-  'Uploads, pastes and tools without their own settings use it.'
 
 /**
  * The one editor every row of the list opens: the name, for a profile, and
@@ -77,7 +62,7 @@ export function ProfileEditor({
   onCloseAutoFocus?: (event: Event) => void
 }) {
   const [busy, setBusy] = useState(false)
-  const described = !!target && !!editorDescription(target)
+  const described = target && editorDescription(target)
   return (
     <Dialog open={open} onOpenChange={(next) => !busy && onOpenChange(next)}>
       {target && (
@@ -119,22 +104,13 @@ function editorDescription(target: EditorTarget) {
   return DEFAULT_USE
 }
 
-/** What the editor opens with: the name and the settings saved now. */
 function savedDraft(target: EditorTarget): EditorDraft {
-  if (target.kind === 'account')
-    return { name: '', options: accountDefaultsOptions(target.account) }
   if (target.kind === 'new') return { name: '', options: target.copy ?? {} }
   return {
     name: target.kind === 'profile' ? target.profile.name : '',
     options: target.profile?.options ?? {},
   }
 }
-
-/** Whether the editor is on the Default, whichever profile holds it. */
-const isDefaultTarget = (target: EditorTarget) =>
-  target.kind === 'default' ||
-  target.kind === 'account' ||
-  (target.kind === 'profile' && target.isDefault)
 
 function EditorBody({
   target,
@@ -171,11 +147,7 @@ function EditorBody({
     try {
       await onSave(target, { name: name.trim(), options: value.options })
     } catch (failure) {
-      setMessage(
-        failure instanceof Error
-          ? failure.message
-          : 'Couldn’t save the profile. Try again.'
-      )
+      setMessage(errorMessage(failure, 'Couldn’t save the profile. Try again.'))
     }
     onBusyChange(false)
   }
@@ -195,11 +167,14 @@ function EditorBody({
         />
       )}
       <div className="space-y-2">
-        <SettingsChips
-          target={target}
+        <UploadSettingsEditor
           value={value}
           onChange={setValue}
           disabled={busy}
+          inherits={
+            target.kind === 'new' ||
+            (target.kind === 'profile' && !target.isDefault)
+          }
         />
         <EditorNotes target={target} leftOut={leftOut} />
       </div>
@@ -271,45 +246,6 @@ function NameField({
   )
 }
 
-/**
- * The chips for what the editor is on. The Default is not set over
- * anything a person can see, so its chips offer no way back to an
- * inherited value; the account's own Default has only what the account
- * holds.
- */
-function SettingsChips({
-  target,
-  value,
-  onChange,
-  disabled,
-}: {
-  target: EditorTarget
-  value: UploadSettingsValue
-  onChange: (value: UploadSettingsValue) => void
-  disabled: boolean
-}) {
-  if (target.kind === 'account')
-    return (
-      <UploadSettingsEditor
-        value={value}
-        onChange={onChange}
-        disabled={disabled}
-        base={accountDefaultsBase(target.account)}
-        only={ACCOUNT_SETTINGS}
-        inherits={false}
-      />
-    )
-  return (
-    <UploadSettingsEditor
-      value={value}
-      onChange={onChange}
-      disabled={disabled}
-      inherits={!isDefaultTarget(target)}
-    />
-  )
-}
-
-/** What the editor says under the chips, when there is something to say. */
 function EditorNotes({
   target,
   leftOut,
@@ -331,13 +267,13 @@ function EditorNotes({
           Used by {namesInWords(usedBy.map((use) => use.name))}.
         </p>
       )}
-      {target.kind === 'account' && (
-        <p className="text-pretty text-sm text-muted-foreground">
-          Other settings need the “Manage upload profiles” permission.
-        </p>
-      )}
     </>
   )
+}
+
+async function readProfile(file: File) {
+  const { uploadRecipeSchema } = await import('@/lib/uploads/schema')
+  return uploadRecipeSchema.parse(JSON.parse(await file.text())).profile
 }
 
 /**
@@ -362,7 +298,7 @@ function ImportFromFile({
   const read = async (file: File) => {
     try {
       onRead(
-        profileFromFile(JSON.parse(await file.text()), {
+        profileFromFile(await readProfile(file), {
           // A list that hasn't loaded can't say what is missing.
           tagIds:
             tags.loading || tags.error ? null : tags.tags.map(({ id }) => id),

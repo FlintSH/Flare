@@ -3,7 +3,6 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { emailRoutes } from '@/lib/email/http'
 import { limitEmailRequest } from '@/lib/email/rate-limit'
-import { DEFAULT_EMAIL_CONFIG } from '@/lib/email/schema'
 import { routes } from '@/lib/http/route'
 
 type Bucket = { count: number; resetsIn: number }
@@ -13,7 +12,6 @@ const database = vi.hoisted(() => ({
 }))
 vi.mock('@/lib/auth/server', () => ({ getServerSession: async () => null }))
 vi.mock('@/lib/auth', () => ({
-  authOptions: {},
   getAccessSession: async () => null,
 }))
 vi.mock('@/lib/database/prisma', () => ({
@@ -42,7 +40,7 @@ function limitedRequest() {
     '/api/auth/email/resend',
     emailRoutes
   )(async () => {
-    await limitEmailRequest(request, DEFAULT_EMAIL_CONFIG, address)
+    await limitEmailRequest(request, address)
     return { message: 'Verification email queued.' }
   })(request)
 }

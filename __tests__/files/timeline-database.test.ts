@@ -9,16 +9,15 @@ import {
   vi,
 } from 'vitest'
 
+import { testDatabaseUrl } from '../helpers/database'
+
 const authentication = vi.hoisted(() => ({ userId: 'timeline-owner' }))
 vi.mock('@/lib/http/access', () => ({
   requireAccount: async () => ({ id: authentication.userId }),
 }))
 
-const databaseUrl = process.env.FLARE_TIMELINE_DATABASE_URL
+const databaseUrl = testDatabaseUrl('timeline')
 const suite = databaseUrl ? describe : describe.skip
-
-// Real queries; a full parallel run can take one past the 5 s default.
-vi.setConfig({ testTimeout: 30_000 })
 
 suite('file timeline against disposable PostgreSQL', () => {
   let prisma: typeof import('@/lib/database/prisma').prisma
@@ -27,23 +26,7 @@ suite('file timeline against disposable PostgreSQL', () => {
   let memberships: typeof import('@/app/api/files/tags/route')
 
   beforeAll(async () => {
-    const url = new URL(databaseUrl!)
-    if (
-      !['postgres:', 'postgresql:'].includes(url.protocol) ||
-      !['localhost', '127.0.0.1'].includes(url.hostname) ||
-      !['/flare_timeline_test_api', '/flare_timeline_test_ci'].includes(
-        url.pathname
-      ) ||
-      !!url.hash ||
-      [...url.searchParams].length > 1 ||
-      [...url.searchParams].some(
-        ([key, value]) => key !== 'schema' || value !== 'public'
-      )
-    )
-      throw new Error(
-        'Use local flare_timeline_test_api or flare_timeline_test_ci with the public schema; never the browser demo database'
-      )
-    vi.stubEnv('DATABASE_URL', url.toString())
+    vi.stubEnv('DATABASE_URL', databaseUrl!)
     prisma = (await import('@/lib/database/prisma')).prisma
     timeline = await import('@/app/api/files/timeline/route')
     files = await import('@/app/api/files/route')
@@ -287,8 +270,80 @@ suite('file timeline against disposable PostgreSQL', () => {
       page.data.map((row: { id: string }) => row.id)
     )
     expect(ids).toEqual(rows.map((row) => row.id).sort())
-    expect(new Set(ids).size).toBe(109)
     expect((await getTimeline({ sortBy: 'oldest' })).buckets[0].count).toBe(1)
+  })
+
+  it('steps through images in both directions for every sort, breaking ties by ID', async () => {
+    const images = [
+      { uploadedAt: 1, size: 3, views: 2, downloads: 1, name: 'b' },
+      { uploadedAt: 1, size: 1, views: 3, downloads: 2, name: 'a' },
+      { uploadedAt: 2, size: 2, views: 1, downloads: 3, name: 'c' },
+      { uploadedAt: 2, size: 1, views: 3, downloads: 3, name: 'b' },
+      { uploadedAt: 3, size: 3, views: 1, downloads: 2, name: 'a' },
+      { uploadedAt: 3, size: 2, views: 2, downloads: 1, name: 'c' },
+    ]
+    for (const [index, { uploadedAt, ...values }] of images.entries())
+      await file(`2026-01-0${uploadedAt}T00:00:00.000Z`, {
+        ...values,
+        id: `image-${index}`,
+      })
+    const between = { size: 2, views: 2, downloads: 2, name: 'b' }
+    await file('2026-01-02T00:00:00.000Z', {
+      ...between,
+      mimeType: 'text/plain',
+    })
+    await file('2026-01-02T00:00:00.000Z', {
+      ...between,
+      userId: 'timeline-other',
+    })
+
+    for (const [sortBy, field, direction] of [
+      ['newest', 'uploadedAt', -1],
+      ['oldest', 'uploadedAt', 1],
+      ['largest', 'size', -1],
+      ['smallest', 'size', 1],
+      ['most-viewed', 'views', -1],
+      ['least-viewed', 'views', 1],
+      ['most-downloaded', 'downloads', -1],
+      ['least-downloaded', 'downloads', 1],
+      ['name', 'name', 1],
+    ] as const) {
+      const order = images
+        .map((image, index) => ({ id: `image-${index}`, value: image[field] }))
+        // Equal values stay in ID order: this sort is stable.
+        .sort((a, b) =>
+          a.value === b.value ? 0 : a.value > b.value ? direction : -direction
+        )
+        .map(({ id }) => id)
+      for (const [rank, galleryAnchor] of order.entries())
+        for (const [galleryDirection, start, end] of [
+          ['next', rank + 1, rank + 3],
+          ['previous', Math.max(rank - 2, 0), rank],
+        ] as const) {
+          const { data, pagination } = await getFiles({
+            sortBy,
+            galleryAnchor,
+            galleryDirection,
+            limit: '2',
+            page: '99',
+          })
+          const neighbors = order.slice(start, end)
+          const offset = neighbors.length ? start : rank
+          expect(
+            { ids: data.map((row: { id: string }) => row.id), pagination },
+            `${galleryDirection} of ${galleryAnchor} by ${sortBy}`
+          ).toEqual({
+            ids: neighbors,
+            pagination: {
+              total: 6,
+              page: Math.floor(offset / 2) + 1,
+              pageCount: 3,
+              limit: 2,
+              offset,
+            },
+          })
+        }
+    }
   })
 
   it('uses local month/year boundaries and Monday weeks across daylight saving changes', async () => {

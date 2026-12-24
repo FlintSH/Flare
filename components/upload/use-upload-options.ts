@@ -1,19 +1,19 @@
-'use client'
+import { useState } from 'react'
 
-import { useMemo, useState } from 'react'
+import type { ExpiryAction } from '@/types/events'
 
-import { DEFAULT_PROFILE_NAME } from '@/lib/client/upload-settings'
+import { DEFAULT_PROFILE_NAME, DEFAULT_ROW } from '@/lib/client/upload-settings'
 import { filePasswordHint } from '@/lib/files/password-rules'
 import { EXPIRY_EFFECTS, allows } from '@/lib/permissions/actions'
 import {
   type EffectiveUploadSettings,
-  type ExpiryAction,
   NO_CHOICES,
   type UploadChoices,
   accountSettings,
   effectiveUpload,
   expiryProblem,
   uploadOptionsFor,
+  uploadSettingsParts,
 } from '@/lib/uploads/choices'
 import type { SavedUploadSettings } from '@/lib/uploads/saved-settings'
 
@@ -35,8 +35,6 @@ export function useUploadAbilities() {
     chooseFolder: !user || allows(user, 'fileIntoFolder'),
     tag: can('tags.manage'),
     chooseProfile: can('uploadProfiles.manage'),
-    /** Save a choice as the account's own default. */
-    saveDefaults: can('profile.update'),
   }
 }
 
@@ -127,9 +125,6 @@ function profileInEffect(
   return (id && data.profiles.find((profile) => profile.id === id)) || null
 }
 
-/** The Profile menu's first row: follow the Default, no profile chosen. */
-export const FOLLOW_DEFAULT = 'default'
-
 /**
  * The Profile menu on Upload and Paste: the Default first, which is what
  * applies with nothing chosen, then the other profiles by name. The default
@@ -161,7 +156,7 @@ export function profileMenu({
   return {
     others,
     /** The row ticked: a profile's id, the Default's, or neither. */
-    value: chosen?.id ?? (none ? '' : FOLLOW_DEFAULT),
+    value: chosen?.id ?? (none ? '' : DEFAULT_ROW),
     /** What the chip says is in effect. */
     chipValue:
       unavailable && !data
@@ -186,6 +181,20 @@ export function withoutMissingFolder(
   return gone ? { ...settings, folderId: null } : settings
 }
 
+/** Settings in the words of the profiles list's rows. */
+export function useSettingsSummary(canShare: boolean | undefined) {
+  const list = useFolders()
+  const { tags } = useTags()
+  return (settings: EffectiveUploadSettings) => {
+    const shown = withoutMissingFolder(settings, list)
+    return uploadSettingsParts(shown, {
+      canShare,
+      folderName: list.folders.find(({ id }) => id === shown.folderId)?.name,
+      tagName: (id) => tags.find((tag) => tag.id === id)?.name,
+    })
+  }
+}
+
 /**
  * The folder in effect, and whether it is known to be gone. A saved folder
  * the list can't vouch for, because the list failed to load, is neither:
@@ -198,7 +207,7 @@ function folderInEffect(
   list: FolderList
 ) {
   const selected = list.folders.find(({ id }) => id === folderId)
-  const unchecked = !!folderId && !selected && !!list.error && !picked
+  const unchecked = !!folderId && !selected && list.error && !picked
   return {
     selected,
     missing: !!folderId && !selected && !list.loading && !unchecked,
@@ -228,45 +237,23 @@ export function useUploadOptions(
   const data = profiles.data
 
   const gone = profileGone(data, picks.profileId)
-  const choices = useMemo(
-    () => (gone ? { ...picks, profileId: undefined } : picks),
-    [picks, gone]
-  )
+  const choices = gone ? { ...picks, profileId: undefined } : picks
   // The account's own settings come with the page, so they are right
   // before the profile list loads, and if it never does.
-  const account = useMemo(
-    (): EffectiveUploadSettings =>
-      data ? accountSettings(data) : saved.account,
-    [data, saved.account]
-  )
+  const account = data ? accountSettings(data) : saved.account
   const profile = profileInEffect(data, choices.profileId)
   const defaultProfile = profileInEffect(data, undefined)
-  const folderList = useMemo(
-    () => ({
-      folders: folders.folders,
-      loading: folders.loading,
-      error: folders.error,
-    }),
-    [folders.folders, folders.loading, folders.error]
-  )
   // What the Default comes to: the default profile's settings over the
   // account's. Before the list loads, the page knows.
-  const defaultSettings = useMemo(
-    () =>
-      withoutMissingFolder(
-        data ? { ...account, ...defaultProfile?.options } : saved.effective,
-        folderList
-      ),
-    [data, account, defaultProfile, saved.effective, folderList]
+  const defaultSettings = withoutMissingFolder(
+    data ? { ...account, ...defaultProfile?.options } : saved.effective,
+    folders
   )
   // What the choices sit over: the profile's settings over the account's.
-  const base = useMemo(
-    () =>
-      choices.profileId === undefined
-        ? defaultSettings
-        : withoutMissingFolder({ ...account, ...profile?.options }, folderList),
-    [choices.profileId, defaultSettings, account, profile, folderList]
-  )
+  const base =
+    choices.profileId === undefined
+      ? defaultSettings
+      : withoutMissingFolder({ ...account, ...profile?.options }, folders)
 
   const settled = effectiveUpload(base, choices, can.share)
   const folder = folderInEffect(
@@ -303,7 +290,7 @@ export function useUploadOptions(
     problem: sendProblem({
       passwordProblem,
       folderMissing: folder.missing,
-      foldersFailed: !!folders.error,
+      foldersFailed: folders.error,
       untaggable: !!effective.tagIds.length && !can.tag,
       canChooseProfile: can.chooseProfile,
       expiry: () => expiryProblem(effective, can.act),

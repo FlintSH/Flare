@@ -1,5 +1,3 @@
-'use client'
-
 import { Github } from 'lucide-react'
 
 import { pagePanelClassName } from '@/components/layout/page-header'
@@ -37,7 +35,7 @@ export function Footer({ compact = false }: { compact?: boolean }) {
             target="_blank"
             rel="noopener noreferrer"
           >
-            <Github aria-hidden="true" />
+            <Github />
             View on GitHub
           </Link>
         </Button>

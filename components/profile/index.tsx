@@ -1,6 +1,4 @@
-'use client'
-
-import { Suspense, lazy, useCallback } from 'react'
+import { Suspense, lazy } from 'react'
 
 import { ProfileClientProps } from '@/types/components/profile'
 import {
@@ -31,26 +29,22 @@ import {
 import { Skeleton } from '@/components/ui/skeleton'
 
 import { allows } from '@/lib/permissions/actions'
-import {
-  PROFILE_ANCHOR_ALIASES,
-  PROFILE_SECTIONS,
-  PROFILE_SECTION_ALIASES,
-} from '@/lib/preferences/navigation'
+import { PROFILE_SECTIONS } from '@/lib/preferences/navigation'
 import { useRouter } from '@/lib/router/navigation'
 import { cn } from '@/lib/utils'
 
 import { usePermissions } from '@/hooks/use-permissions'
 import { usePreferenceSection } from '@/hooks/use-preference-section'
 
-import { ProfileAccount } from './account'
+import { ProfileAccount } from './account/profile-account'
 import { VanityUrl } from './account/vanity-url'
-import { ProfileExport } from './export'
+import { ProfileExport } from './export/profile-export'
 import { LogoutButton } from './logout-button'
 import { ProfileDeleteAccount } from './profile-delete-account'
-import { ProfileSecurity } from './security'
+import { ProfileSecurity } from './security/profile-security'
 import { ProfileSessions } from './security/profile-sessions'
 import { SignInSecurity } from './security/sign-in-security'
-import { ProfileStorage } from './storage'
+import { ProfileStorage } from './storage/profile-storage'
 
 const SectionFallback = () => <Skeleton className="h-48 w-full rounded-xl" />
 
@@ -60,9 +54,9 @@ const IntegrationsPanel = lazy(() =>
   }))
 )
 
-const UploadsSection = lazy(() =>
-  import('./uploads-section').then((module) => ({
-    default: module.UploadsSection,
+const ProfileManager = lazy(() =>
+  import('@/components/upload-profiles/profile-manager').then((module) => ({
+    default: module.ProfileManager,
   }))
 )
 
@@ -72,7 +66,6 @@ export function ProfileClient({
   formattedQuota,
   formattedUsed,
   usagePercentage,
-  initialSection,
   initialEmbed,
   appearance,
   invitesInUsers,
@@ -81,13 +74,8 @@ export function ProfileClient({
   const permissions = usePermissions()
   const { can } = permissions
   const router = useRouter()
-  const [activeSection, setSection] = usePreferenceSection(
-    PROFILE_SECTIONS,
-    initialSection,
-    PROFILE_SECTION_ALIASES,
-    PROFILE_ANCHOR_ALIASES
-  )
-  const handleRefresh = useCallback(() => router.refresh(), [router])
+  const [activeSection, setSection] = usePreferenceSection(PROFILE_SECTIONS)
+  const handleRefresh = () => router.refresh()
 
   const { visibleSections, exportAccount } = profileSections(
     permissions,
@@ -117,9 +105,7 @@ export function ProfileClient({
               </CardDescription>
             </CardHeader>
             <CardContent className="space-y-6">
-              <div>
-                <ProfileAccount user={user} onUpdate={handleRefresh} />
-              </div>
+              <ProfileAccount user={user} onUpdate={handleRefresh} />
               <div className="border-t pt-6">
                 <VanityUrl user={user} onUpdate={handleRefresh} />
               </div>
@@ -158,14 +144,21 @@ export function ProfileClient({
 
       <PreferencesPanel active={displayedSection === 'uploads'}>
         <Suspense fallback={<SectionFallback />}>
-          <UploadsSection user={user} onUpdate={handleRefresh} />
+          {can('uploadProfiles.manage') ? (
+            <Card id="upload-profiles" className="scroll-mt-28 p-4 sm:p-6">
+              <ProfileManager />
+            </Card>
+          ) : (
+            <p className="text-sm text-muted-foreground">
+              Your role can’t change upload settings.
+            </p>
+          )}
         </Suspense>
       </PreferencesPanel>
 
       <PreferencesPanel active={displayedSection === 'integrations'}>
         <Suspense fallback={<SectionFallback />}>
           <IntegrationsPanel
-            embedded
             active={displayedSection === 'integrations'}
             uploadBase={uploadBase}
           />
@@ -190,50 +183,48 @@ export function ProfileClient({
       </PreferencesPanel>
 
       <PreferencesPanel active={displayedSection === 'data'}>
-        <div className="space-y-6">
-          <Card id="storage" className="scroll-mt-28">
+        <Card id="storage" className="scroll-mt-28">
+          <CardHeader>
+            <CardTitle>Storage</CardTitle>
+          </CardHeader>
+          <CardContent>
+            <ProfileStorage
+              quotasEnabled={quotasEnabled}
+              formattedQuota={formattedQuota}
+              formattedUsed={formattedUsed}
+              usagePercentage={usagePercentage}
+              fileCount={user.fileCount}
+              shortUrlCount={user.shortUrlCount}
+            />
+          </CardContent>
+        </Card>
+        {exportAccount && (
+          <Card id="export" className="scroll-mt-28">
             <CardHeader>
-              <CardTitle>Storage</CardTitle>
+              <CardTitle>Export</CardTitle>
+              <CardDescription>
+                Your files and account details in a ZIP.
+              </CardDescription>
             </CardHeader>
             <CardContent>
-              <ProfileStorage
-                quotasEnabled={quotasEnabled}
-                formattedQuota={formattedQuota}
-                formattedUsed={formattedUsed}
-                usagePercentage={usagePercentage}
-                fileCount={user.fileCount}
-                shortUrlCount={user.shortUrlCount}
-              />
+              <ProfileExport />
             </CardContent>
           </Card>
-          {exportAccount && (
-            <Card id="export" className="scroll-mt-28">
-              <CardHeader>
-                <CardTitle>Export</CardTitle>
-                <CardDescription>
-                  Your files and account details in a ZIP.
-                </CardDescription>
-              </CardHeader>
-              <CardContent>
-                <ProfileExport />
-              </CardContent>
-            </Card>
-          )}
-          <PermissionGate permission="profile.update">
-            <Card id="delete-account" className="scroll-mt-28 border-danger/30">
-              <CardHeader>
-                <CardTitle>Delete your account</CardTitle>
-                <CardDescription>
-                  This permanently deletes your account and its data.
-                  {exportAccount && ' Export what you need first.'}
-                </CardDescription>
-              </CardHeader>
-              <CardContent>
-                <ProfileDeleteAccount canExport={exportAccount} />
-              </CardContent>
-            </Card>
-          </PermissionGate>
-        </div>
+        )}
+        <PermissionGate permission="profile.update">
+          <Card id="delete-account" className="scroll-mt-28 border-danger/30">
+            <CardHeader>
+              <CardTitle>Delete your account</CardTitle>
+              <CardDescription>
+                This permanently deletes your account and its data.
+                {exportAccount && ' Export what you need first.'}
+              </CardDescription>
+            </CardHeader>
+            <CardContent>
+              <ProfileDeleteAccount canExport={exportAccount} />
+            </CardContent>
+          </Card>
+        </PermissionGate>
       </PreferencesPanel>
     </PreferencesShell>
   )

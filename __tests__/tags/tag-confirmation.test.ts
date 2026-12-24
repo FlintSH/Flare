@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
 import { createElement } from 'react'
 
-import { cleanup, fireEvent, render, screen } from '@testing-library/react'
-import { afterEach, expect, it, vi } from 'vitest'
+import { fireEvent, render, screen } from '@testing-library/react'
+import { expect, it, vi } from 'vitest'
 
 import { TagManager } from '@/components/tags/tag-manager'
 
@@ -20,24 +20,11 @@ vi.mock('@/hooks/use-permissions', () => ({
   usePermissions: () => ({ user: { permissions } }),
 }))
 
-afterEach(() => {
-  cleanup()
-  vi.unstubAllGlobals()
-})
-
 it.each([true, false])(
   'resets the deletion choice and restores the draft on cancel (can delete files: %s)',
   (canDelete) => {
     permissions.length = 0
     if (canDelete) permissions.push('files.delete')
-    vi.stubGlobal(
-      'ResizeObserver',
-      class {
-        observe() {}
-        unobserve() {}
-        disconnect() {}
-      }
-    )
     render(
       createElement(TagManager, {
         open: true,

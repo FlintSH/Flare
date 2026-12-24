@@ -27,9 +27,6 @@ import {
 import { browserRoutes, redirectTo, whileOn } from '@/lib/oauth/http'
 import { issuer } from '@/lib/oauth/urls'
 
-export const runtime = 'nodejs'
-export const dynamic = 'force-dynamic'
-
 /** Where an account that must confirm its email address is sent, as every page sends it. */
 const VERIFY_EMAIL_PATH = '/auth/verify-email'
 

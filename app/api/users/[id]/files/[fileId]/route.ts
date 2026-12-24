@@ -8,7 +8,6 @@ import { requireSession } from '@/lib/http/access'
 import { HttpError } from '@/lib/http/errors'
 import { readJson } from '@/lib/http/request'
 import { routes } from '@/lib/http/route'
-import { loggers } from '@/lib/logger'
 
 type Context = { params: Promise<{ id: string; fileId: string }> }
 
@@ -18,8 +17,6 @@ const settingsSchema = fileSettingsSchema.strict()
 const api = routes('/api/users/[id]/files/[fileId]', {
   invalid: (error) =>
     new HttpError(400, filePasswordIssue(error) ?? 'Invalid file settings'),
-  failure: { message: 'Internal Server Error' },
-  logger: loggers.files,
 })
 
 export const DELETE = api(async (request, { params }: Context) => {

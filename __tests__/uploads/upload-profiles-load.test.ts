@@ -8,10 +8,7 @@ import {
 import { renderToStaticMarkup } from 'react-dom/server'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import {
-  ProfilePicker,
-  useUploadProfiles,
-} from '@/components/upload-profiles/profile-picker'
+import { useUploadProfiles } from '@/components/upload-profiles/profile-picker'
 
 const session = vi.hoisted(() => ({ permissions: ['uploadProfiles.manage'] }))
 
@@ -78,41 +75,12 @@ beforeEach(() => {
 
 afterEach(() => {
   client.clear()
-  vi.unstubAllGlobals()
 })
 
 describe('loading upload profiles', () => {
-  it('does not request or advertise profiles without their permission', async () => {
+  it('does not request profiles without their permission', async () => {
     session.permissions = ['files.read', 'files.upload', 'profile.update']
     expect(await load()).toEqual({ data: null, error: '' })
-    const html = renderToStaticMarkup(
-      createElement(
-        QueryClientProvider,
-        { client },
-        createElement(ProfilePicker, { value: null, onChange: vi.fn() })
-      )
-    )
-    expect(fetchMock).not.toHaveBeenCalled()
-    expect(html).not.toContain('Upload profile')
-    expect(html).not.toContain('combobox')
-    expect(html).not.toContain('Could not load')
-  })
-
-  it('keeps the explicit private archive fallback without profile access', () => {
-    session.permissions = ['files.read', 'files.upload']
-    const html = renderToStaticMarkup(
-      createElement(
-        QueryClientProvider,
-        { client },
-        createElement(ProfilePicker, {
-          value: null,
-          onChange: vi.fn(),
-        })
-      )
-    )
-    expect(html).toContain('Private · no expiry · original filenames.')
-    expect(html).toContain('No upload profile or account defaults are applied.')
-    expect(html).not.toContain('combobox')
     expect(fetchMock).not.toHaveBeenCalled()
   })
 
@@ -153,7 +121,7 @@ describe('loading upload profiles', () => {
     )
   })
 
-  it('keeps its own message for a refusal and passes network failures through', async () => {
+  it('keeps its own message for a refusal and a lost connection', async () => {
     fetchMock.mockResolvedValueOnce(
       Response.json({ error: 'Permission denied' }, { status: 403 })
     )
@@ -163,7 +131,9 @@ describe('loading upload profiles', () => {
 
     client.clear()
     fetchMock.mockRejectedValueOnce(new TypeError('Failed to fetch'))
-    expect((await load()).error).toBe('Failed to fetch')
+    expect((await load()).error).toBe(
+      'Couldn’t load upload profiles. Try again.'
+    )
     // A failed read is not asked again on its own.
     expect(fetchMock).toHaveBeenCalledTimes(2)
   })

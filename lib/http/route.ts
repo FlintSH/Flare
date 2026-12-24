@@ -1,7 +1,7 @@
 import type { ZodError } from 'zod'
 
 import { auditRequest } from '@/lib/audit'
-import { type Logger, loggers } from '@/lib/logger'
+import { loggers } from '@/lib/logger'
 
 import { type CorsKind, applyCors } from './cors'
 import { AccessError, HttpError, InvalidInput } from './errors'
@@ -28,9 +28,11 @@ export interface RouteContract {
   translate?: (error: unknown) => HttpError | undefined
   /** Word a 400 for request input; defaults to the first issue's message. */
   invalid?: (error: ZodError) => HttpError
-  /** The message of the 500 for anything else. The error itself is logged, never sent. */
-  failure: { message: string }
-  logger?: Logger
+  /**
+   * The message of the 500 for anything else, 'Internal server error' unless
+   * given. The error itself is logged, never sent.
+   */
+  failure?: { message: string }
   audit?: {
     /** The audit action, when it depends on the request rather than only its method. */
     action?: string | ((request: Request) => string)
@@ -51,7 +53,7 @@ type RouteHandler<Context> = unknown extends Context
  * Each handler authenticates, checks and answers by returning a response or
  * data, or by throwing; errors become the family's error responses.
  */
-export function routes(template: string, contract: RouteContract) {
+export function routes(template: string, contract: RouteContract = {}) {
   return function handler<Context = unknown>(
     handle: Handler<Context>,
     overrides: Partial<RouteContract> = {}
@@ -110,7 +112,6 @@ export function errorResponse(
   contract: RouteContract,
   label = 'Request'
 ): Response {
-  const logger = contract.logger ?? loggers.api
   let answer =
     contract.translate?.(error) ??
     (error instanceof InvalidInput
@@ -119,10 +120,13 @@ export function errorResponse(
         ? error
         : undefined)
   if (!answer) {
-    logger.error(`${label} failed`, error)
-    answer = new HttpError(500, contract.failure.message)
+    loggers.api.error(`${label} failed`, error)
+    answer = new HttpError(
+      500,
+      contract.failure?.message ?? 'Internal server error'
+    )
   } else if (answer.status >= 500 && answer.cause !== undefined)
-    logger.error(`${label} failed`, answer.cause)
+    loggers.api.error(`${label} failed`, answer.cause)
   return Response.json(
     {
       ...(contract.envelope === 'api' && !(answer instanceof AccessError)

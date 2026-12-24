@@ -8,9 +8,10 @@ import { getEmailConfig } from '@/lib/email/config'
 import { requiresEmailVerification } from '@/lib/email/policy'
 import { limitEmailRequest } from '@/lib/email/rate-limit'
 import { HttpError } from '@/lib/http/errors'
-import { parseInput, readJson } from '@/lib/http/request'
+import { readJson } from '@/lib/http/request'
 import { routes } from '@/lib/http/route'
 import { InviteError, redeemInvite } from '@/lib/invites/service'
+import { hashPassword } from '@/lib/security/password-hash'
 import { authLimiter, rateLimit } from '@/lib/security/rate-limit'
 import { isSetupComplete } from '@/lib/setup/status'
 import {
@@ -19,7 +20,6 @@ import {
   accountPasswordSchema,
 } from '@/lib/users/account-policy'
 import { createAccount, verifiesNewAccounts } from '@/lib/users/create-account'
-import { hashAccountPassword } from '@/lib/users/credentials'
 
 const registerSchema = z.object({
   email: accountEmailSchema,
@@ -35,44 +35,31 @@ const api = routes('/api/auth/register', {
           body: { code: `invite_${error.reason}` },
         })
       : undefined,
-  failure: { message: 'Internal server error' },
 })
 
 export const POST = api(async (request) => {
-  const limited = await rateLimit(request, authLimiter)
-  if (limited) return limited
+  await rateLimit(request, authLimiter)
 
+  const body = await readJson(request, registerSchema)
   const [config, setupComplete] = await Promise.all([
     getConfig(),
     isSetupComplete(),
   ])
-  // react-doctor-disable-next-line react-doctor/server-sequential-independent-await -- the settings are read before the body, so a settings failure answers before a 413
-  const json = await readJson(request).catch((error: unknown) => {
-    // Unreadable JSON is answered after the registration check below.
-    if (error instanceof HttpError && error.status === 413) throw error
-    return null
-  })
-  const invite =
-    json && typeof json === 'object' && 'invite' in json
-      ? json.invite
-      : undefined
   // Until setup has created the first administrator, registration is closed,
   // invites included, and createAccount refuses any other first account. An
   // invite is the only way to create an account while registration is closed.
   if (
     !setupComplete ||
-    (!config.settings.general.registrations.enabled && invite === undefined)
+    (!config.settings.general.registrations.enabled &&
+      body.invite === undefined)
   ) {
     return new Response(null, { status: 404 })
   }
-  if (!json || typeof json !== 'object' || Array.isArray(json))
-    throw new HttpError(400, 'Provide a JSON object')
-  const body = parseInput(registerSchema, json)
   const emailConfig = await getEmailConfig()
   if (verifiesNewAccounts(emailConfig))
-    await limitEmailRequest(request, emailConfig, body.email)
+    await limitEmailRequest(request, body.email)
 
-  const hashedPassword = await hashAccountPassword(body.password)
+  const hashedPassword = await hashPassword(body.password)
 
   const outcome = await prisma.$transaction(async (tx) => {
     await lockRoleChanges(tx)

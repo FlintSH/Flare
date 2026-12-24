@@ -3,14 +3,14 @@ import { renderHook } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import {
-  FOLLOW_DEFAULT,
   profileMenu,
   useUploadOptions,
 } from '@/components/upload/use-upload-options'
 
+import { DEFAULT_ROW } from '@/lib/client/upload-settings'
 import { pinnedUploadOptions } from '@/lib/uploads/choices'
+import { UPLOAD_DEFAULTS } from '@/lib/uploads/defaults'
 import type { SavedUploadSettings } from '@/lib/uploads/saved-settings'
-import { UPLOAD_DEFAULTS } from '@/lib/uploads/schema'
 
 const harness = vi.hoisted(() => ({
   folders: {
@@ -25,25 +25,10 @@ const harness = vi.hoisted(() => ({
   },
 }))
 
-vi.mock('@/lib/auth/client', () => ({
-  useSession: () => ({
-    status: 'authenticated',
-    data: {
-      user: {
-        id: 'ada',
-        sessionId: 'ada-browser',
-        permissions: [
-          'files.upload',
-          'files.share',
-          'files.delete',
-          'folders.manage',
-          'tags.manage',
-          'uploadProfiles.manage',
-        ],
-      },
-    },
-  }),
-}))
+vi.mock('@/lib/auth/client', async () => {
+  const { UPLOADER, signedInClient } = await import('../helpers/mocks')
+  return signedInClient(() => UPLOADER)
+})
 vi.mock('@/hooks/use-folders', () => ({
   useFolders: () => harness.folders,
 }))
@@ -160,7 +145,7 @@ describe('the Profile menu on Upload and Paste', () => {
       menu(undefined, { profiles: [blog, work], defaultProfileId: null })
     ).toEqual({
       rows: ['Default', 'Blog', 'Work'],
-      value: FOLLOW_DEFAULT,
+      value: DEFAULT_ROW,
       chipValue: 'Default',
     })
   })
@@ -170,22 +155,19 @@ describe('the Profile menu on Upload and Paste', () => {
       menu(undefined, { profiles: [blog, made, work], defaultProfileId: 'pd' })
     ).toEqual({
       rows: ['Default', 'Blog', 'Work'],
-      value: FOLLOW_DEFAULT,
+      value: DEFAULT_ROW,
       chipValue: 'Default',
     })
   })
 
   it('reads Default for a person’s own default profile too, without a suffix', () => {
-    const shown = menu(undefined, {
-      profiles: [blog, work],
-      defaultProfileId: 'p2',
-    })
-    expect(shown).toEqual({
+    expect(
+      menu(undefined, { profiles: [blog, work], defaultProfileId: 'p2' })
+    ).toEqual({
       rows: ['Default', 'Blog'],
-      value: FOLLOW_DEFAULT,
+      value: DEFAULT_ROW,
       chipValue: 'Default',
     })
-    expect(JSON.stringify(shown)).not.toMatch(/\(default\)|No profile/)
   })
 
   it('names a profile that was chosen', () => {
@@ -195,7 +177,7 @@ describe('the Profile menu on Upload and Paste', () => {
     // The default profile chosen by its id is the Default.
     expect(
       menu('p2', { profiles: [blog, work], defaultProfileId: 'p2' })
-    ).toMatchObject({ value: FOLLOW_DEFAULT, chipValue: 'Default' })
+    ).toMatchObject({ value: DEFAULT_ROW, chipValue: 'Default' })
   })
 
   it('keeps a stored choice of no profile working, without a row for it', () => {

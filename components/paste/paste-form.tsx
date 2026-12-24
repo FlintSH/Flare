@@ -1,20 +1,15 @@
-'use client'
-
 import {
   type ComponentProps,
-  type ReactNode,
   Suspense,
   lazy,
   useDeferredValue,
   useEffect,
   useId,
-  useMemo,
   useRef,
   useState,
 } from 'react'
 
 import {
-  AlertCircle,
   ArrowUpRight,
   Check,
   ChevronDown,
@@ -25,7 +20,7 @@ import {
   ShieldAlert,
 } from 'lucide-react'
 
-import { Alert, AlertDescription } from '@/components/ui/alert'
+import { ErrorAlert } from '@/components/shared/error-alert'
 import { Button } from '@/components/ui/button'
 import {
   DropdownMenu,
@@ -41,6 +36,7 @@ import { openFileSheet } from '@/lib/client/file-sheet'
 import { credentialIn } from '@/lib/client/give'
 import { handOff, onHandoff, takeHandoff } from '@/lib/client/handoff'
 import { claimPaste } from '@/lib/client/paste-claim'
+import { errorMessage } from '@/lib/client/request'
 import { detectLanguage, suggestPasteName } from '@/lib/files/detect-language'
 import {
   LANGUAGES,
@@ -58,11 +54,10 @@ import { useRouter } from '@/lib/router/navigation'
 import { expiryLabel } from '@/lib/uploads/choices'
 import { uploadPaste } from '@/lib/uploads/client'
 import type { SavedUploadSettings } from '@/lib/uploads/saved-settings'
-import { cn } from '@/lib/utils'
 
-import { useHydrated } from '@/hooks/use-hydrated'
+import { toastError } from '@/hooks/toast-error'
 import { usePermissions } from '@/hooks/use-permissions'
-import { useToast } from '@/hooks/use-toast'
+import { toast } from '@/hooks/use-toast'
 
 import { UploadOptionsBar } from '../upload/options-bar'
 import { useUploadOptions } from '../upload/use-upload-options'
@@ -96,7 +91,7 @@ const LANGUAGE_CHOICES = [...LANGUAGES].sort((a, b) =>
 )
 
 type Created = {
-  /** The paste's file, for its sheet; missing from servers that don't send it. */
+  /** The paste's file, for its sheet. */
   id?: string
   name: string
   url: string
@@ -131,7 +126,6 @@ function useDetectedLanguage(content: string) {
 }
 
 function usePasteResult() {
-  const { toast } = useToast()
   const [created, setCreated] = useState<Created | null>(null)
   const [copied, setCopied] = useState(false)
   const copyLink = async () => {
@@ -140,11 +134,10 @@ function usePasteResult() {
       setCopied(true)
     } else {
       setCopied(false)
-      toast({
-        title: 'Couldn’t copy the link',
-        description: 'Select the link to copy it manually.',
-        variant: 'destructive',
-      })
+      toastError(
+        'Couldn’t copy the link',
+        'Select the link to copy it manually.'
+      )
     }
   }
 
@@ -158,8 +151,8 @@ function usePasteResult() {
 
 /**
  * The Paste page: the text in the share page's own code view, read as it
- * arrives (its language, a name, a credential that shouldn't be public, a
- * lone link) and saved as a file with the same options as an upload.
+ * arrives (its language, a name, a credential that shouldn't be public) and
+ * saved as a file with the same options as an upload.
  * Creating it copies its link.
  */
 export function PasteForm({
@@ -170,7 +163,7 @@ export function PasteForm({
   /** The signed-in account, whose draft this page keeps. */
   owner: string
 }) {
-  const mac = useApple()
+  const mac = /Mac|iPhone|iPad/.test(navigator.userAgent)
   const options = useUploadOptions(saved)
   const { setChoices } = options
   const { can, user } = usePermissions()
@@ -186,15 +179,12 @@ export function PasteForm({
   if (keepPrivate !== madePrivate) {
     setMadePrivate(keepPrivate)
     if (keepPrivate && chosenVisibility === undefined)
-      // react-doctor-disable-next-line react-doctor/no-prop-callback-in-render -- setChoices is this component's own useState setter (from useUploadOptions), adjusted during render as React recommends
       setChoices((current) => ({ ...current, visibility: 'PRIVATE' }))
   }
-  const handOffs = useRef(0)
   const { created, setCreated, copied, setCopied, copyLink, status } =
     usePasteResult()
   // Pastes on this page go into its editor, not the dashboard's card.
   useEffect(() => claimPaste(), [])
-  const { toast } = useToast()
   // Text handed over by Upload, taken once the page is on screen. A draft
   // already here is kept, with the new text after it.
   useEffect(() => {
@@ -219,8 +209,6 @@ export function PasteForm({
 
       // Shown at once, in place of a paste just made; one still being made
       // leaves this draft alone when it finishes.
-      handOffs.current += 1
-      // react-doctor-disable-next-line react-doctor/no-adjust-state-on-prop-change -- answers the handoff store, read once the page is on screen, not a prop change
       setCreated(null)
       if (kept.content.trim())
         toast({ title: 'Added to the end of your draft' })
@@ -228,7 +216,7 @@ export function PasteForm({
     take()
     // Handed over while this page is open (Find used here).
     return onHandoff(take)
-  }, [owner, toast, setChoices, setCreated])
+  }, [owner, setChoices, setCreated])
   const [submitting, setSubmitting] = useState(false)
   const [error, setError] = useState('')
   const [passwordRequest, setPasswordRequest] = useState(0)
@@ -242,10 +230,8 @@ export function PasteForm({
     })
 
   const detected = useDetectedLanguage(draft.content)
-  const typed = draft.name.trim()
-  const named = !!typed && namesLanguage(extensionOf(typed))
+  const { language, named, fileName, suffix } = settle(draft, detected)
   const auto = !named && !draft.language
-  const { language, fileName, suffix } = settle(draft, detected)
 
   const empty = !draft.content.trim()
   const blocked = submitting || empty || !!options.problem || options.pending
@@ -254,13 +240,9 @@ export function PasteForm({
     options.effective.visibility === 'PUBLIC' && !options.passwordSet
   // Read behind typing, so a long paste never slows a key press.
   const reading = useDeferredValue(draft.content)
-  const secret = useMemo(
-    () =>
-      publicWithoutPassword
-        ? (findSecret(reading) ?? credentialIn(reading))
-        : null,
-    [publicWithoutPassword, reading]
-  )
+  const secret = publicWithoutPassword
+    ? (findSecret(reading) ?? credentialIn(reading))
+    : null
 
   const create = () => {
     if (blocked) {
@@ -278,7 +260,6 @@ export function PasteForm({
       type: 'text/plain',
     })
     const summary = pasteSummary(language, options)
-    const handOffsAtSubmit = handOffs.current
     const making = uploadPaste(file, options.options)
     // Asked for within the click or key press, written once the link exists.
     const copying = copyWhenReady(
@@ -287,16 +268,11 @@ export function PasteForm({
     making.then(
       async (paste) => {
         const copiedNow = await copying
-        // Text handed over meanwhile is the editor's now: it stays.
-        if (handOffs.current !== handOffsAtSubmit) {
-          // What was just published comes off the front of the draft; what
-          // was handed over stays, so it isn't published twice.
-          const next = afterPublishing(readDraft(owner), submitted)
-          writeDraft(owner, next)
-          setDraft(next)
+        options.clearPassword()
+        setSubmitting(false)
+        // Text handed over meanwhile keeps the draft open.
+        if (readDraft(owner).content !== submitted.content) {
           toast({ title: copiedNow ? 'Link copied' : 'Paste created' })
-          options.clearPassword()
-          setSubmitting(false)
           return
         }
         setCreated({
@@ -310,14 +286,13 @@ export function PasteForm({
         setCopied(copiedNow)
         clearDraft(submitted)
         setDraft({ content: '', name: '' })
-        options.clearPassword()
-        setSubmitting(false)
       },
       (failure) => {
         setError(
-          failure instanceof Error
-            ? failure.message
-            : 'Couldn’t create the paste. Your draft is still here. Try again.'
+          errorMessage(
+            failure,
+            'Couldn’t create the paste. Your draft is still here. Try again.'
+          )
         )
         setSubmitting(false)
       }
@@ -363,10 +338,7 @@ export function PasteForm({
           }}
         >
           <div className="flex items-center gap-2 border-b border-border/60 py-1.5 pl-3 pr-1.5">
-            <FileCode2
-              className="h-4 w-4 shrink-0 text-muted-foreground"
-              aria-hidden="true"
-            />
+            <FileCode2 className="h-4 w-4 shrink-0 text-muted-foreground" />
             <FileNameField
               name={draft.name}
               placeholder={fileName}
@@ -388,7 +360,7 @@ export function PasteForm({
                 }
                 // A typed name follows the language; otherwise the choice
                 // is kept apart, and the name is suggested from it.
-                if (typed)
+                if (draft.name.trim())
                   update({
                     name: renameForLanguage(draft.name, next),
                     language: undefined,
@@ -410,7 +382,6 @@ export function PasteForm({
           />
           <PasteNotes
             secret={secret}
-            canShare={options.can.share}
             onAddPassword={() => setPasswordRequest((count) => count + 1)}
             onMakePrivate={() =>
               options.setChoices((current) => ({
@@ -440,21 +411,10 @@ export function PasteForm({
           its link.
         </p>
 
-        {error && (
-          <Alert variant="destructive">
-            <AlertCircle aria-hidden="true" />
-            <AlertDescription>{error}</AlertDescription>
-          </Alert>
-        )}
+        <ErrorAlert error={error} />
       </form>
     </>
   )
-}
-
-/** Apple keyboards say ⌘; known only once the page runs in the browser. */
-function useApple() {
-  const hydrated = useHydrated()
-  return hydrated && /Mac|iPhone|iPad/.test(navigator.userAgent)
 }
 
 function pasteSummary(
@@ -468,29 +428,6 @@ function pasteSummary(
     ...(options.passwordSet ? ['Password'] : []),
     expiryLabel(effective.expiry, effective.expiryAction),
   ].join(' · ')
-}
-
-/**
- * The draft after a paste made from `submitted`, when text was handed over
- * meanwhile: what was published comes off the front; what was handed over
- * stays, so it isn't published twice.
- */
-function afterPublishing(kept: PasteDraft, submitted: PasteDraft) {
-  // (Appending trimmed the end of the draft, so compare that way.)
-  const published = submitted.content.replace(/\s+$/, '')
-  // Only the joiner goes with it, so the handed text keeps its own leading
-  // indentation.
-  const rest = kept.content.startsWith(`${published}\n\n`)
-    ? kept.content.slice(published.length + 2)
-    : kept.content.startsWith(published)
-      ? kept.content.slice(published.length).replace(/^\n+/, '')
-      : kept.content
-  // The name was the published paste's.
-  return {
-    ...kept,
-    content: rest,
-    name: kept.name === submitted.name ? '' : kept.name,
-  }
 }
 
 /** A copied file or screenshot is an upload, not text. */
@@ -548,9 +485,9 @@ function CreatedPaste({
         <div className="grid shrink-0 grid-cols-2 gap-2 sm:flex">
           <Button onClick={onCopy} className="col-span-2 sm:col-span-1">
             {copied ? (
-              <Check className="h-4 w-4" aria-hidden="true" />
+              <Check className="h-4 w-4" />
             ) : (
-              <Copy className="h-4 w-4" aria-hidden="true" />
+              <Copy className="h-4 w-4" />
             )}
             {copied ? 'Copied' : 'Copy link'}
           </Button>
@@ -574,13 +511,11 @@ function CreatedPaste({
               }}
             >
               {sheetId ? 'Manage' : 'Open'}
-              {!sheetId && (
-                <ArrowUpRight className="h-4 w-4" aria-hidden="true" />
-              )}
+              {!sheetId && <ArrowUpRight className="h-4 w-4" />}
             </a>
           </Button>
           <Button variant="ghost" onClick={onNew}>
-            <Plus className="h-4 w-4" aria-hidden="true" />
+            <Plus className="h-4 w-4" />
             New paste
           </Button>
         </div>
@@ -599,35 +534,35 @@ function CreatedPaste({
   )
 }
 
+const NOTE_ACTION =
+  'rounded-sm font-medium text-foreground underline underline-offset-4 outline-none focus-visible:ring-2 focus-visible:ring-ring'
+
 function PasteNotes({
   secret,
-  canShare,
   onAddPassword,
   onMakePrivate,
 }: {
   secret: string | null
-  canShare: boolean
   onAddPassword: () => void
   onMakePrivate: () => void
 }) {
   if (!secret) return null
   return (
-    <div className="space-y-1 border-t border-border/60 px-3 py-2 sm:px-4">
-      <Note
-        icon={ShieldAlert}
-        tone="warning"
-        actions={
-          canShare
-            ? [
-                { label: 'Add a password', run: onAddPassword },
-                { label: 'Make private', run: onMakePrivate },
-              ]
-            : []
-        }
-      >
+    <p
+      role="alert"
+      className="flex flex-wrap items-center gap-x-2 gap-y-1 border-t border-border/60 px-3 py-2 text-sm text-warning sm:px-4"
+    >
+      <ShieldAlert className="h-4 w-4 shrink-0" />
+      <span>
         This may contain {secret}. Anyone with the link could read it.
-      </Note>
-    </div>
+      </span>
+      <button type="button" onClick={onAddPassword} className={NOTE_ACTION}>
+        Add a password
+      </button>
+      <button type="button" onClick={onMakePrivate} className={NOTE_ACTION}>
+        Make private
+      </button>
+    </p>
   )
 }
 
@@ -703,7 +638,7 @@ function LanguageMenu({
               Auto
             </span>
           )}
-          <ChevronDown className="h-3.5 w-3.5" aria-hidden="true" />
+          <ChevronDown className="h-3.5 w-3.5" />
         </Button>
       </DropdownMenuTrigger>
       <DropdownMenuContent
@@ -751,12 +686,10 @@ function CreateButton({
 }) {
   return (
     <Button type="submit" disabled={blocked}>
-      {submitting && (
-        <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
-      )}
+      {submitting && <Loader2 className="h-4 w-4 animate-spin" />}
       {submitting ? 'Creating…' : 'Create paste'}
       {!submitting && (
-        <kbd className="opacity-80 ml-1 hidden rounded border border-current/30 px-1 font-sans text-xs [@media(pointer:fine)]:sm:inline">
+        <kbd className="opacity-80 ml-1 hidden rounded border border-current px-1 font-sans text-xs [@media(pointer:fine)]:sm:inline">
           {mac ? '⌘' : 'Ctrl'} ↵
         </kbd>
       )}
@@ -785,41 +718,5 @@ function settle(draft: PasteDraft, detected: Language) {
     : typed
       ? `${typed}${suffix}`
       : suggestPasteName(draft.content, language)
-  return { language, fileName, suffix }
-}
-
-/** One thing noticed about the text, with what to do about it. */
-function Note({
-  icon: Icon,
-  tone,
-  actions = [],
-  children,
-}: {
-  icon: typeof ShieldAlert
-  tone?: 'warning'
-  actions?: readonly { label: string; run: () => void }[]
-  children: ReactNode
-}) {
-  return (
-    <p
-      className={cn(
-        'flex flex-wrap items-center gap-x-2 gap-y-1 text-sm',
-        tone === 'warning' ? 'text-warning' : 'text-muted-foreground'
-      )}
-      role={tone === 'warning' ? 'alert' : undefined}
-    >
-      <Icon className="h-4 w-4 shrink-0" aria-hidden="true" />
-      <span>{children}</span>
-      {actions.map((action) => (
-        <button
-          key={action.label}
-          type="button"
-          onClick={action.run}
-          className="rounded-sm font-medium text-foreground underline underline-offset-4 outline-none focus-visible:ring-2 focus-visible:ring-ring"
-        >
-          {action.label}
-        </button>
-      ))}
-    </p>
-  )
+  return { language, named, fileName, suffix }
 }

@@ -1,16 +1,13 @@
-'use client'
+import { useEffect, useRef, useState } from 'react'
 
-import { useEffect, useMemo, useRef, useState } from 'react'
+import type { UploadPageData } from '@/client/bootstrap'
 
 import { onHandoff, takeHandoff } from '@/lib/client/handoff'
-import { apiRequest } from '@/lib/client/request'
 import { folderDestination } from '@/lib/library/contract'
-import { useRouter, useSearchParams } from '@/lib/router/navigation'
-import type { SavedUploadSettings } from '@/lib/uploads/saved-settings'
+import { useSearchParams } from '@/lib/router/navigation'
 import type { TrayFile } from '@/lib/uploads/tray'
 import { cn } from '@/lib/utils'
 
-import { useToast } from '@/hooks/use-toast'
 import { useUploadTray } from '@/hooks/use-upload-tray'
 
 import { batchSummary, queueIsPaused } from './batch-summary'
@@ -23,18 +20,27 @@ import {
   EmptyDropZone,
   RefusedNote,
 } from './upload-batch'
-import { UploadTips, type UploadTipsShown } from './upload-tips'
+import { UploadTips } from './upload-tips'
+import { useDropAnywhere } from './use-drop-anywhere'
 import {
   uploadSettings,
   useCopyShortcut,
-  useDropAnywhere,
-  useMounted,
   usePasteFiles,
   useTabTitleProgress,
   useTrayActions,
 } from './use-upload-form'
 import { useUploadIngestion } from './use-upload-ingestion'
 import { useUploadOptions } from './use-upload-options'
+
+const TIPS_HIDDEN_KEY = 'flare:upload-tips-hidden'
+
+function readTipsHidden() {
+  try {
+    return localStorage.getItem(TIPS_HIDDEN_KEY) !== null
+  } catch {
+    return false
+  }
+}
 
 /**
  * The Upload page. Files and entire folders go up the moment they land, with
@@ -45,17 +51,8 @@ export function UploadForm({
   maxSize,
   saved,
   folder,
-  tips: initialTips = null,
-}: {
-  /** Maximum file size in bytes, or null when unlimited. */
-  maxSize: number | null
-  saved: SavedUploadSettings
-  /** The folder a link to Upload names, when it is the account's. */
-  folder?: { id: string; name: string } | null
-  /** The tips to show while nothing is listed, unless the account hid them. */
-  tips?: UploadTipsShown | null
-}) {
-  const mounted = useMounted()
+  tips,
+}: Omit<UploadPageData, 'kind'>) {
   const searchParams = useSearchParams()
   const requested = folderDestination(searchParams.get('folder'))
   const options = useUploadOptions(
@@ -77,17 +74,12 @@ export function UploadForm({
   } = useUploadTray()
   const [format, setFormat] = useLinkFormat()
   const [deleting, setDeleting] = useState<TrayFile | null>(null)
-  const [tips, setTips] = useState(initialTips)
+  const [tipsHidden, setTipsHidden] = useState(readTipsHidden)
   const fileInput = useRef<HTMLInputElement>(null)
   const folderInput = useRef<HTMLInputElement>(null)
-  const { toast } = useToast()
-  const router = useRouter()
 
   const savedProfileId = saved.profile?.id ?? null
-  const settings = useMemo(
-    () => uploadSettings(options, savedProfileId),
-    [options, savedProfileId]
-  )
+  const settings = uploadSettings(options, savedProfileId)
 
   const ingestion = useUploadIngestion({
     tray,
@@ -95,7 +87,6 @@ export function UploadForm({
     settings,
     canCreateFolders: options.can.chooseFolder,
     baseFolderId: options.effective.folderId,
-    mounted,
   })
 
   useEffect(() => {
@@ -122,36 +113,21 @@ export function UploadForm({
   }, [tray, maxSize, setRefused])
 
   const dragging = useDropAnywhere(ingestion.handleDropSnapshot)
-  usePasteFiles(ingestion.addFlatFiles)
+  usePasteFiles(ingestion.addFiles)
 
-  const summary = useMemo(
-    () => batchSummary(trayFiles, batch, batchRootFolder),
-    [trayFiles, batch, batchRootFolder]
-  )
+  const summary = batchSummary(trayFiles, batch, batchRootFolder)
   const isPaused = queueIsPaused(summary, pause)
   useTabTitleProgress(summary.going, isPaused, summary.sent, summary.total)
 
   const actions = useTrayActions(tray, format)
-  const announcement = useCopyShortcut(tray, format, actions.flash)
+  useCopyShortcut(tray, format, actions.flash)
 
-  const hideTips = async () => {
-    const shown = tips
-    setTips(null)
+  const hideTips = () => {
+    setTipsHidden(true)
     try {
-      await apiRequest('/api/profile/tips', {
-        method: 'POST',
-        body: { hide: 'upload' },
-        fallback: 'Try again.',
-      })
-      router.refresh()
-    } catch (failure) {
-      if (!mounted.current) return
-      setTips(shown)
-      toast({
-        variant: 'destructive',
-        title: 'Couldn’t hide the tips',
-        description: failure instanceof Error ? failure.message : 'Try again.',
-      })
+      localStorage.setItem(TIPS_HIDDEN_KEY, '1')
+    } catch {
+      /* Hidden on this page only. */
     }
   }
 
@@ -167,7 +143,7 @@ export function UploadForm({
         multiple
         hidden
         onChange={(event) => {
-          ingestion.addFlatFiles(Array.from(event.target.files ?? []))
+          ingestion.addFiles(Array.from(event.target.files ?? []))
           event.target.value = ''
         }}
       />
@@ -177,13 +153,13 @@ export function UploadForm({
         multiple
         hidden
         onChange={(event) => {
-          ingestion.addPickedFolder(event.target.files)
+          ingestion.addFiles(Array.from(event.target.files ?? []))
           event.target.value = ''
         }}
       />
       <div
         className={cn(
-          'overflow-hidden rounded-xl border bg-background/40 transition-[border-color,box-shadow] motion-reduce:transition-none',
+          'overflow-hidden rounded-xl border bg-background/40 transition-[border-color,box-shadow]',
           dragging &&
             'border-primary shadow-[0_0_0_3px_hsl(var(--primary)/0.15)]'
         )}
@@ -197,7 +173,8 @@ export function UploadForm({
             onChooseFiles={chooseFiles}
             onChooseFolder={chooseFolder}
             tips={
-              tips && <UploadTips shown={tips} onHide={() => void hideTips()} />
+              tips &&
+              !tipsHidden && <UploadTips shown={tips} onHide={hideTips} />
             }
           />
         ) : (
@@ -223,7 +200,6 @@ export function UploadForm({
           settings={settings}
           format={format}
           onFormat={setFormat}
-          announcement={announcement}
           canShareOption={options.can.share}
           actions={actions}
           onReleaseHeld={ingestion.releaseHeld}

@@ -1,7 +1,7 @@
 import { Prisma } from '@prisma/client'
 
 import { getConfig, readConfig } from '@/lib/config'
-import { lockRoleChanges, lockUploadProfiles } from '@/lib/database/locks'
+import { lockUploadProfiles } from '@/lib/database/locks'
 import { prisma } from '@/lib/database/prisma'
 import { validateOwnedFolderId } from '@/lib/folders/service'
 import { HttpError } from '@/lib/http/errors'
@@ -12,19 +12,18 @@ import {
 import { validateOwnedTagIds } from '@/lib/tags/service'
 
 import {
-  accountUploadOptions,
-  effectiveUploadRevision,
-} from './effective-settings'
-import { savedSettings } from './saved-references'
-import {
   UPLOAD_DEFAULTS,
   type UploadProfileInput,
   type UploadProfileOptions,
   type UploadProfileUse,
-  mergeUploadOptions,
-  uploadProfileOptionsSchema,
   uploadRecipe,
-} from './schema'
+} from './defaults'
+import {
+  accountUploadOptions,
+  effectiveUploadRevision,
+} from './effective-settings'
+import { savedSettings } from './saved-references'
+import { mergeUploadOptions, uploadProfileOptionsSchema } from './schema'
 
 export function profileView(profile: {
   id: string
@@ -48,7 +47,7 @@ export class ProfileNotFoundError extends HttpError {
   }
 }
 
-/** Uploads and the uploader clients have always named the kind of profile. */
+/** Uploads have always named the kind of profile. */
 export const missingUploadProfile = () =>
   new ProfileNotFoundError('Upload profile not found.')
 
@@ -65,20 +64,6 @@ export async function findOwnedProfile(
   const profile = await db.uploadProfile.findFirst({ where: { id, userId } })
   if (!profile) throw missing()
   return profile
-}
-
-export async function generatorProfile(
-  userId: string,
-  selected?: string | null
-) {
-  if (!selected) return null
-  const { id, name } = await findOwnedProfile(
-    prisma,
-    userId,
-    selected,
-    missingUploadProfile
-  )
-  return { id, name }
 }
 
 /**
@@ -152,23 +137,11 @@ export async function listProfiles(user: PermissionSubject & { id: string }) {
   }
 }
 
-/**
- * Runs before a profile write, with the role lock and the account's profiles
- * held, and throws to refuse it: a caller with rules of its own judges the
- * state the write will change, and the roles, which no other write can
- * change before it commits.
- */
-export type ProfileCheck = (tx: Prisma.TransactionClient) => Promise<void>
-
-/** `checked` says the change runs a `ProfileCheck`, which needs the role lock. */
 function changeProfiles<T>(
   userId: string,
-  change: (tx: Prisma.TransactionClient) => Promise<T>,
-  checked = false
+  change: (tx: Prisma.TransactionClient) => Promise<T>
 ) {
   return prisma.$transaction(async (tx) => {
-    // The role lock goes before row locks.
-    if (checked) await lockRoleChanges(tx)
     await lockUploadProfiles(tx, userId)
     return change(tx)
   })
@@ -220,10 +193,8 @@ async function updateIn(
   revision: string,
   { name, options }: UploadProfileInput
 ) {
-  const revisionDate = new Date(revision)
-  if (Number.isNaN(revisionDate.getTime())) return null
   const result = await tx.uploadProfile.updateMany({
-    where: { id, userId, updatedAt: revisionDate },
+    where: { id, userId, updatedAt: new Date(revision) },
     data: { name, options: await withOwnedReferences(tx, userId, options) },
   })
   if (!result.count) return null
@@ -250,35 +221,12 @@ async function clearDefaultIn(tx: Tx, userId: string, id: string) {
 const staleProfile = () =>
   new HttpError(409, 'Profile changed or was removed. Reload it before saving.')
 
-export async function createProfile(userId: string, input: UploadProfileInput) {
-  return profileView(
-    await changeProfiles(userId, (tx) => createIn(tx, userId, input))
-  )
-}
-
-/** Saves only while the profile is at `revision`, the `updatedAt` its editor loaded. */
-export async function updateProfile(
-  userId: string,
-  id: string,
-  revision: string,
-  input: UploadProfileInput
-) {
-  const profile = await changeProfiles(userId, (tx) =>
-    updateIn(tx, userId, id, revision, input)
-  )
-  if (!profile) throw staleProfile()
-  return profileView(profile)
-}
-
 /**
  * Creates a profile (`id` null) or saves one, and makes it the default or
  * stops it being the default, in one transaction, so a refusal of either
- * leaves both as they were. A profile with an `id` is refused as stale
- * unless it is still at `revision`, when one is given, even when nothing
- * about it changes; `input` left out leaves its fields as they are, and
- * changing them needs a `revision`. `makeDefault` left out leaves the
- * default alone. `check` runs once the profile is known to be current and
- * before anything is written. Answers the profile and the default after.
+ * leaves both as they were. A profile that is no longer at `revision`, the
+ * `updatedAt` its editor loaded, is refused even when nothing about it
+ * changes, and `input` needs a `revision`. What is left out stays as it is.
  */
 export async function saveProfileAndDefault(
   userId: string,
@@ -287,41 +235,35 @@ export async function saveProfileAndDefault(
     revision?: string
     input?: UploadProfileInput
     makeDefault?: boolean
-  },
-  check?: ProfileCheck
+  }
 ) {
-  return changeProfiles(
-    userId,
-    async (tx) => {
-      if (save.id && save.revision !== undefined) {
-        const current = await tx.uploadProfile.findFirst({
-          where: { id: save.id, userId },
-          select: { updatedAt: true },
-        })
-        if (current?.updatedAt.getTime() !== new Date(save.revision).getTime())
-          throw staleProfile()
-      }
-      await check?.(tx)
-      const profile = !save.id
-        ? await createIn(tx, userId, save.input!)
-        : save.input
-          ? await updateIn(tx, userId, save.id, save.revision!, save.input)
-          : await findOwnedProfile(tx, userId, save.id)
-      if (!profile) throw staleProfile()
-      if (save.makeDefault) await setDefaultIn(tx, userId, profile.id)
-      else if (save.makeDefault === false)
-        await clearDefaultIn(tx, userId, profile.id)
-      const { defaultUploadProfileId } = await tx.user.findUniqueOrThrow({
-        where: { id: userId },
-        select: { defaultUploadProfileId: true },
+  return changeProfiles(userId, async (tx) => {
+    if (save.id && save.revision !== undefined) {
+      const current = await tx.uploadProfile.findFirst({
+        where: { id: save.id, userId },
+        select: { updatedAt: true },
       })
-      return {
-        profile: profileView(profile),
-        defaultId: defaultUploadProfileId,
-      }
-    },
-    Boolean(check)
-  )
+      if (current?.updatedAt.getTime() !== new Date(save.revision).getTime())
+        throw staleProfile()
+    }
+    const profile = !save.id
+      ? await createIn(tx, userId, save.input!)
+      : save.input
+        ? await updateIn(tx, userId, save.id, save.revision!, save.input)
+        : await findOwnedProfile(tx, userId, save.id)
+    if (!profile) throw staleProfile()
+    if (save.makeDefault) await setDefaultIn(tx, userId, profile.id)
+    else if (save.id && save.makeDefault === false)
+      await clearDefaultIn(tx, userId, profile.id)
+    const { defaultUploadProfileId } = await tx.user.findUniqueOrThrow({
+      where: { id: userId },
+      select: { defaultUploadProfileId: true },
+    })
+    return {
+      profile: profileView(profile),
+      defaultId: defaultUploadProfileId,
+    }
+  })
 }
 
 const SETTING_KEYS = Object.keys(uploadProfileOptionsSchema.shape)
@@ -371,14 +313,10 @@ async function accountOverDefaultIn(
 
 /**
  * Hands a deleted profile's settings to the tokens bound to it, so each goes
- * on uploading exactly as it did: its own settings stay over the profile's,
- * and a token without any takes the profile's. Where the profile left a
- * setting to the account and the default profile saves one, the token keeps
- * the account's. Every bound token ends with settings of its own, which
- * still fix what it uploads with, so deleting a profile never lets a token
- * choose more than it could, or publish more. The caller holds
- * `lockUploadProfiles`, which every write of a token's profile or settings
- * takes too, and has already taken the profile out of the default.
+ * on uploading exactly as it did. Every bound token ends with settings of its
+ * own, which still fix what it uploads with, so deleting a profile never lets
+ * a token choose more than it could, or publish more. The caller holds
+ * `lockUploadProfiles` and has already taken the profile out of the default.
  */
 async function handSettingsToTokensIn(
   tx: Tx,
@@ -395,7 +333,6 @@ async function handSettingsToTokensIn(
     ...storedSettings(profile.options),
   }
   for (const { id, uploadOptions } of tokens)
-    // react-doctor-disable-next-line react-doctor/async-await-in-loop -- updates run inside the transaction, which runs one query at a time
     await tx.apiToken.update({
       where: { id },
       data: {
@@ -407,33 +344,27 @@ async function handSettingsToTokensIn(
 
 /**
  * Answers whether a profile was deleted; false for one that was not there.
- * The tokens bound to it keep its settings as their own. A token that names
- * a profile deleted before tokens kept anything stays as it is, and its
- * uploads stay refused.
+ * The tokens bound to it keep its settings as their own. `check` runs under
+ * the lock and throws to refuse.
  */
 export async function deleteProfile(
   userId: string,
   id: string,
-  check?: ProfileCheck
+  check?: (tx: Tx) => Promise<void>
 ): Promise<boolean> {
-  return changeProfiles(
-    userId,
-    async (tx) => {
-      await check?.(tx)
-      await clearDefaultIn(tx, userId, id)
-      const profile = await tx.uploadProfile.findFirst({
-        where: { id, userId },
-        select: { id: true, options: true },
-      })
-      // react-doctor-disable-next-line react-doctor/server-sequential-independent-await -- the row is read before it is deleted, in one transaction
-      const { count } = await tx.uploadProfile.deleteMany({
-        where: { id, userId },
-      })
-      if (count && profile) await handSettingsToTokensIn(tx, userId, profile)
-      return count > 0
-    },
-    Boolean(check)
-  )
+  return changeProfiles(userId, async (tx) => {
+    await check?.(tx)
+    await clearDefaultIn(tx, userId, id)
+    const profile = await tx.uploadProfile.findFirst({
+      where: { id, userId },
+      select: { id: true, options: true },
+    })
+    const { count } = await tx.uploadProfile.deleteMany({
+      where: { id, userId },
+    })
+    if (count && profile) await handSettingsToTokensIn(tx, userId, profile)
+    return count > 0
+  })
 }
 
 /** The profile uploads use when they select none; null for account settings only. */

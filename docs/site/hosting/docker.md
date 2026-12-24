@@ -77,7 +77,7 @@ volumes:
   uploads:
 ```
 
-Compose waits for the database health check before starting Flare. Flare's entrypoint also waits for the database, applies the migrations in `/app/prisma/migrations`, stores the default settings, hashes file passwords left from the first releases, and starts `/app/dist/server/index.mjs` directly with Bun via `Bun.serve` (serving the Hono server, API routes, server-rendered share pages, and Vite-built frontend assets from `/app/dist/client`). One program, `/app/dist/server/prepare.mjs`, does everything before the server and installs or downloads nothing. It keeps Prisma's own history table and takes Prisma's own lock while it migrates, so several containers can start at once: one migrates, and the others wait up to 10 seconds for it. It retries only the connection, 60 times at 2-second intervals; the migration step creates the database named in `DATABASE_URL` if the server doesn't have it yet. A `DATABASE_URL` that Flare can't read stops the start at once. If any step fails, the container exits before starting Flare, and its log ends with that step's error. One file password that can't be hashed doesn't stop the start: the log names the file, and its password won't open it until a later start hashes it or its owner sets a new one. Moving from a Node.js image, 3.2.0 or earlier, keeps the `nextjs:nodejs` (UID/GID `1001:1001`) `/app/uploads` ownership, environment variables, and browser sessions, and the entrypoint applies the new migrations itself; read [Upgrading from 3.2.0 to 3.2.1](./maintenance#upgrading-from-3-2-0-to-3-2-1) before switching, because going back needs your backup. The image keeps `/app/server.js` as a symlink to `/app/dist/server/index.mjs` (and includes Bun's `node` compatibility shim) so custom startup overrides that still point there continue to work. [Docker documents the dependency behavior](https://docs.docker.com/compose/how-tos/startup-order/).
+Compose waits for the database health check before starting Flare. Flare's entrypoint then connects to the database, trying 60 times at 2-second intervals, applies the migrations, and starts the server. Several containers can start at once: one migrates, and the others wait up to 10 seconds for it. If a step fails, the container exits and its log ends with that step's error. Moving from 3.2.0 or earlier keeps your uploads, environment variables, and browser sessions; read [Upgrading from 3.2.0 to 3.2.1](./maintenance#upgrading-from-3-2-0-to-3-2-1) first, because going back needs your backup. [Docker documents the dependency behavior](https://docs.docker.com/compose/how-tos/startup-order/).
 
 ## 3. Start Flare
 
@@ -175,7 +175,7 @@ cd Flare
 docker build -t flare:local .
 ```
 
-Use `flare:local` as `FLARE_IMAGE` in your deployment. The build takes two to three minutes on four cores, most of it to compile ffmpeg, and needs internet access for packages from npm, Debian, and GitHub. The handbook, screenshots, CI files, and tests are left out of the build context, so a build needs none of them. To identify a custom rolling build in Settings:
+Use `flare:local` as `FLARE_IMAGE` in your deployment. The build takes two to three minutes on four cores, most of it to compile ffmpeg, and needs Docker 25 or later and internet access for packages from npm, Debian, and GitHub. The handbook, screenshots, CI files, and tests are left out of the build context, so a build needs none of them. To identify a custom rolling build in Settings:
 
 ```sh
 docker build \
@@ -188,16 +188,16 @@ For a source checkout outside Docker, use Bun 1.5 or later (CI and the official 
 
 ```sh
 bun install --frozen-lockfile
-bun x prisma migrate deploy
-bun scripts/migrate-config.js
-bun scripts/hash-file-passwords.js
+bun server/prepare.ts
 bun run build
 bun run start
 ```
 
+`bun server/prepare.ts` readies the database, as the image does when it starts: it waits up to two minutes for PostgreSQL, applies the migrations, and hashes file passwords left from the first releases. Run it again after every update. Up to 3.2.2 this took `bun x prisma migrate deploy`, `scripts/migrate-config.js`, and `scripts/hash-file-passwords.js`; the two scripts are gone from the source.
+
 Install ffmpeg too, for example with `apt install ffmpeg`, so video cards and link previews show a frame from the video. Flare runs `ffmpeg` from the `PATH`, or the program named by [`FLARE_FFMPEG_PATH`](./configuration#core-environment-variables). Without it Flare still starts and plays videos; their cards keep a video icon and their link previews show a generic picture, and the log says `Video thumbnails are off` once. The official image includes ffmpeg.
 
-Each command exits with a non-zero status when it fails, so stop there and fix the reported error before running the next one. `bun run start` runs `bun dist/server/index.mjs` (using native `Bun.serve`), needs a completed `bun run build`, and requires an always-running process manager. It listens on `PORT` (3000) on every IPv4 and IPv6 address; to accept only local connections, for a proxy on the same machine, set [`FLARE_LISTEN_HOST`](./configuration#container-and-framework-variables)`=127.0.0.1`. An IP address in `HOSTNAME` does the same, but a name there is ignored, because some login shells set it to the machine's name. If another program already holds the port, on IPv4 or IPv6, Flare logs `Failed to start Flare server` with `Is port 3000 in use?` and exits with status 1. On `SIGTERM` or `SIGINT`, Flare stops accepting connections, lets every request in flight finish, however long its upload or download takes, and exits with status 0. Your process manager decides how long it waits before killing the process, such as systemd's `TimeoutStopSec`, 90 seconds by default. A second signal stops Flare at once. Run from the project root with writable `uploads` and `tmp` directories; `bun run start` reads both from there. Builds write only `dist/client/` and `dist/server/` and never copy `uploads`. Supply production environment variables directly to the process manager or shell. For development use `bun run dev` after setting up the database; it runs the Bun Hono server and proxies Vite dev assets and HMR on port 3000.
+Each command exits with a non-zero status when it fails, so stop there and fix the reported error before running the next one. `bun run start` needs a completed `bun run build`, a process manager that keeps it running, and writable `uploads` and `tmp` directories in the project root. It listens on `PORT` (3000) on every IPv4 and IPv6 address; to accept only local connections, for a proxy on the same machine, set [`FLARE_LISTEN_HOST`](./configuration#container-and-framework-variables)`=127.0.0.1`. On `SIGTERM` or `SIGINT`, Flare lets the requests in progress finish and exits with status 0; your process manager decides how long it waits, such as systemd's `TimeoutStopSec`. A second signal stops Flare at once. For development use `bun run dev` after setting up the database.
 
 ### What the image contains
 
@@ -262,59 +262,9 @@ This file names its services `app` and `postgres`, where the rest of this handbo
 
 For remote access, follow [HTTPS and reverse proxies](/hosting/reverse-proxy) with a proxy on this host (it reaches `127.0.0.1:3000`), or attach a proxy container to the Compose network and point it at `app:3000`. Publishing port 3000 on every interface lets clients skip the proxy and send their own forwarded-IP headers, which Flare uses for rate limits.
 
-### Upgrade from the earlier repository Compose file
+If your copy of `docker-compose.yml` is from before 3.0.1, it published PostgreSQL to the network with a password that is public in this repository. Follow [the upgrade steps in the 3.0.1 handbook](https://flintsh.github.io/Flare/versions/v3.0.1/hosting/docker.html#upgrade-from-the-earlier-repository-compose-file), which keep your data and replace that password and the public `NEXTAUTH_SECRET`.
 
-Earlier versions of `docker-compose.yml` published PostgreSQL on port 5432 of every host interface with the password `flarepassword`, published the app on every interface, and set `NEXTAUTH_SECRET=your-secret-key-here`. That password and secret are public in this repository. The current file keeps the same service and volume names, so your data carries over, but it needs a `.env` file first.
-
-1. [Make a backup](/hosting/maintenance#make-a-consistent-local-backup) with these substitutions: the services `app` and `postgres`, your uploads volume from `docker volume ls` (for example `flare_uploads`), and `docker-compose.yml` in place of `compose.yaml .env`, since `.env` does not exist yet.
-2. Create `.env` next to `docker-compose.yml`:
-
-   ```dotenv
-   POSTGRES_PASSWORD=flarepassword
-   NEXTAUTH_SECRET=REPLACE_WITH_GENERATED_VALUE
-   NEXTAUTH_URL=http://localhost:3000
-   ```
-
-   - `POSTGRES_PASSWORD` must match the password stored in your existing database volume. PostgreSQL applies it only when it initializes an empty data directory, so use the value your old file had (`flarepassword` unless you edited it). Step 5 changes it.
-   - If your old file still had `your-secret-key-here`, generate a new `NEXTAUTH_SECRET` with `openssl rand -hex 32`. That example value is 20 characters, below the 32 Flare requires for encryption, so no authenticator, saved SMTP password, webhook secret, or invite link was encrypted with it. Replacing it signs everyone out once. If you had set your own secret, keep it: changing a secret in use makes enrolled authenticators unreadable. See [secrets and key rotation](/hosting/maintenance#secrets-and-key-rotation).
-   - Set `NEXTAUTH_URL` to the public origin you already use.
-
-3. Update the checkout (`git pull`; resolve any local edits you made to `docker-compose.yml`), then start it:
-
-   ```sh
-   docker compose config --quiet
-   docker compose up -d --build
-   docker compose ps
-   ```
-
-   Run it from the same directory as before, and do not add a top-level `name:` or rename the services. The project name prefixes the volume names, so a different one starts with empty volumes. `docker compose ps` should list the app as `127.0.0.1:3000->3000/tcp` and PostgreSQL with no host port.
-
-4. Sign in again and confirm your files and settings are present.
-5. Replace the database password, which was public while the port was published. Generate a value with `openssl rand -hex 32`, then open `psql` inside the container (local connections there do not need the old password):
-
-   ```sh
-   docker compose exec postgres psql -U flare -d flare
-   ```
-
-   At the `flare=#` prompt, run `\password flare`, enter the new value twice, then `\q`. Put the same value in `POSTGRES_PASSWORD` in `.env` and apply it:
-
-   ```sh
-   docker compose up -d
-   docker compose logs --tail=50 app
-   ```
-
-   Compose recreates both containers with the new value. The database volume and its data are unchanged.
-
-PostgreSQL is no longer reachable from the host. Use `docker compose exec postgres psql -U flare -d flare` or `docker compose exec -T postgres pg_dump ...` for maintenance. If a tool on the host must connect, publish it on loopback only, in a `docker-compose.override.yml` next to the main file:
-
-```yaml
-services:
-  postgres:
-    ports:
-      - '127.0.0.1:5432:5432'
-```
-
-The app is now published on loopback only, so other machines can no longer open `http://your-server:3000`. Put a reverse proxy in front, as described in the previous section. If you must publish port 3000 on every interface anyway, replace the mapping in a `docker-compose.override.yml` (the `!override` tag needs Docker Compose 2.24.4 or later), and firewall the port so only your proxy or trusted clients reach it:
+The app is published on loopback only, so other machines can't open `http://your-server:3000` without the proxy above. If you must publish port 3000 on every interface anyway, replace the mapping in a `docker-compose.override.yml` (the `!override` tag needs Docker Compose 2.24.4 or later), and firewall the port so only your proxy or trusted clients reach it:
 
 ```yaml
 services:

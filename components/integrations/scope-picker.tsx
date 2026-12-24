@@ -1,5 +1,3 @@
-'use client'
-
 import { useId, useState } from 'react'
 
 import { SetupOption } from '@/components/shared/setup-option'
@@ -22,7 +20,6 @@ import {
   offeredScopes,
 } from './scope-catalog'
 
-/** The catalog's groups, as the picker names them. Agent access stands alone. */
 const GROUPS = [
   { id: 'files', label: 'Files' },
   { id: 'links', label: 'Short links' },
@@ -31,17 +28,10 @@ const GROUPS = [
 ] as const
 
 /**
- * The checkboxes for a token's scopes, limited to what the account's role
- * can use. While the MCP server is off this is the plain list of REST scopes.
- * While it is on, either Agent access is a checkbox that reveals the scopes
- * only agents use (`agent="optional"`, the token form), or the token is for
- * an agent and all of them show (`agent="always"`); with those scopes in view
- * the list is long enough to group under Files, Short links, Account and,
- * while administration through MCP is on, Administration.
- *
- * `held` is what an existing token holds. Each of those stays listed while
- * it is ticked, even when it is no longer offered (the server went off, or
- * the role changed), so it can always be taken away.
+ * The checkboxes for a token's scopes, limited to what the account's role can
+ * use. The scopes only agents use show once Agent access is ticked, or always
+ * with `agent="always"`. A scope in `held` stays listed while it is ticked
+ * even when it is no longer offered, so it can always be taken away.
  */
 export function ScopePicker({
   selected,
@@ -59,15 +49,12 @@ export function ScopePicker({
   selected: readonly string[]
   onChange: (scopes: string[]) => void
   can: (permission: Permission) => boolean
-  /** Whether the MCP server is on. */
   mcp: boolean
-  /** Whether administration through MCP is on. */
   administration: boolean
   credential: ScopeCredential
   agent?: 'optional' | 'always'
   /** Show no scope outside this list, such as what a sign-in asked for. */
   only?: readonly string[]
-  /** What the token being edited holds, shown while ticked even if not offered. */
   held?: readonly string[]
   /** Scopes shown that cannot be ticked; see `LOCKED_REASON`. */
   locked?: readonly string[]
@@ -81,7 +68,6 @@ export function ScopePicker({
   const offered = new Set(
     offeredScopes(can, mcp, administration).map(({ scope }) => scope)
   )
-  /** Held by the token and not yet unticked. */
   const stillHeld = (scope: string) =>
     held.includes(scope) && selected.includes(scope)
   const shown = API_SCOPE_CATALOG.filter(
@@ -237,9 +223,7 @@ export function useAgentScopes(
     preset,
     custom,
     setCustom: setTicked,
-    /** What to grant. */
     scopes,
-    /** Whether there is something to pick and nothing is picked. */
     incomplete: offered.length > 0 && scopes.length === 0,
     /** Whether the role, not the request, is why nothing is offered. */
     roleAllowsNothing: available.length === 0,
@@ -253,26 +237,18 @@ export function useAgentScopes(
   }
 }
 
-/**
- * `only` already holds what the role can use and the instance allows, so
- * nothing more is filtered.
- */
+/** For `can`: `only` already holds just what the role can use. */
 const everything = () => true
 
-/** The presets and Custom, with the checkboxes Custom opens. */
 export function AgentScopes({
   picker,
-  credential,
   locked,
   disabled,
   narrow = false,
 }: {
   picker: ReturnType<typeof useAgentScopes>
-  credential: ScopeCredential
-  /** Scopes shown that cannot be ticked; see `SIGN_IN_ONLY_REASON`. */
   locked?: readonly string[]
   disabled?: boolean
-  /** One column at every width, for a card too narrow for two. */
   narrow?: boolean
 }) {
   const id = useId()
@@ -332,7 +308,7 @@ export function AgentScopes({
             // Like the role, whether administration is on is already in
             // `only`: its scopes are there only while it is.
             administration
-            credential={credential}
+            credential="connection"
             agent="always"
             only={offered}
             locked={locked}

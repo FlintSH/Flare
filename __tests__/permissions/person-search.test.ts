@@ -1,18 +1,12 @@
 // @vitest-environment jsdom
 import { createElement } from 'react'
 
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import {
-  act,
-  cleanup,
-  fireEvent,
-  render,
-  screen,
-  waitFor,
-} from '@testing-library/react'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { act, fireEvent, screen, waitFor } from '@testing-library/react'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { PersonSearch } from '@/components/roles/person-search'
+
+import { renderWithQueries } from '../helpers/ui'
 
 vi.mock('@/lib/auth/client', () => ({
   useSession: () => ({
@@ -34,7 +28,6 @@ let release: (() => void) | null = null
 
 beforeEach(() => {
   release = null
-  Element.prototype.scrollIntoView = () => {}
   vi.stubGlobal(
     'fetch',
     vi.fn(async (path: string) => {
@@ -52,18 +45,10 @@ beforeEach(() => {
     })
   )
 })
-afterEach(() => {
-  cleanup()
-  vi.unstubAllGlobals()
-})
 
 function show(onPick: (picked: { id: string }) => void) {
-  render(
-    createElement(
-      QueryClientProvider,
-      { client: new QueryClient() },
-      createElement(PersonSearch, { label: 'Add people', onPick })
-    )
+  renderWithQueries(
+    createElement(PersonSearch, { label: 'Add people', onPick })
   )
   return screen.getByRole('combobox', { name: 'Add people' })
 }

@@ -26,30 +26,15 @@ export interface IntervalWorkerOptions {
 
 export interface IntervalWorkerStatus {
   key: string
-  everyMs: number
   running: boolean
   lastStartedAt: string | null
   lastFinishedAt: string | null
   lastSucceededAt: string | null
   lastFailedAt: string | null
-  runs: number
-  failures: number
 }
 
-// One registry per process, shared by every route bundle that loads this module.
-const registryKey = Symbol.for('flare.runtime.interval-workers')
-const statusKey = Symbol.for('flare.runtime.interval-worker-status')
-const processState = globalThis as typeof globalThis & {
-  [key: symbol]: unknown
-}
-const workers = (processState[registryKey] ??= new Map()) as Map<
-  string,
-  IntervalWorker
->
-const workerStatuses = (processState[statusKey] ??= new Map()) as Map<
-  string,
-  IntervalWorkerStatus
->
+const workers = new Map<string, IntervalWorker>()
+const workerStatuses = new Map<string, IntervalWorkerStatus>()
 
 /**
  * Calls `run` every `everyMs` until stopped. Runs never overlap: a run that
@@ -69,14 +54,11 @@ export function startIntervalWorker({
 
   const status: IntervalWorkerStatus = {
     key,
-    everyMs,
     running: false,
     lastStartedAt: null,
     lastFinishedAt: null,
     lastSucceededAt: null,
     lastFailedAt: null,
-    runs: 0,
-    failures: 0,
   }
   workerStatuses.set(key, status)
 
@@ -123,12 +105,10 @@ export function startIntervalWorker({
       busy = true
       status.running = true
       status.lastStartedAt = new Date().toISOString()
-      status.runs++
       try {
         await run(controls)
         status.lastSucceededAt = new Date().toISOString()
       } catch {
-        status.failures++
         status.lastFailedAt = new Date().toISOString()
         logger.warn(failure)
       } finally {

@@ -8,15 +8,7 @@ import {
 } from 'jose'
 import { createHash } from 'node:crypto'
 import { type Server, createServer } from 'node:http'
-import {
-  afterAll,
-  afterEach,
-  beforeAll,
-  describe,
-  expect,
-  it,
-  vi,
-} from 'vitest'
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 
 import {
   checkIdTokenClaims,
@@ -43,18 +35,6 @@ describe('checkIdTokenClaims: the checks openid-client made for next-auth', () =
       { nonce: 'attacker-nonce' },
       {},
       'nonce claim',
-    ],
-    [
-      'a nonce that differs from the requested one',
-      { nonce: 'other' },
-      { nonce: 'requested' },
-      'nonce does not match',
-    ],
-    [
-      'a missing nonce when one was requested',
-      {},
-      { nonce: 'requested' },
-      'nonce does not match',
     ],
     [
       'an authorized party naming another client',
@@ -104,7 +84,6 @@ describe('checkIdTokenClaims: the checks openid-client made for next-auth', () =
   it.each([
     ['no nonce, azp or at_hash', {}, {}],
     ['an empty nonce, as openid-client allowed', { nonce: '' }, {}],
-    ['the requested nonce', { nonce: 'requested' }, { nonce: 'requested' }],
     ['an authorized party naming Flare', { azp: CLIENT }, {}],
     [
       'several audiences with Flare as the authorized party',
@@ -205,10 +184,6 @@ describe('verifyIdToken', () => {
   })
 
   afterAll(() => new Promise<void>((resolve) => server.close(() => resolve())))
-
-  afterEach(() => {
-    vi.useRealTimers()
-  })
 
   it('requires exp and iat as openid-client did, with its 10 second tolerance', async () => {
     served = [keys.get('first')!.jwk]

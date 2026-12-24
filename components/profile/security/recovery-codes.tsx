@@ -1,11 +1,10 @@
-'use client'
-
 import { useState } from 'react'
 
 import { Check, Copy, Download, ShieldCheck } from 'lucide-react'
 
 import { Button } from '@/components/ui/button'
 
+import { copyText } from '@/lib/client/clipboard'
 import { saveBlobAsFile } from '@/lib/client/save-file'
 
 export function RecoveryCodes({
@@ -23,13 +22,9 @@ export function RecoveryCodes({
   const [copyError, setCopyError] = useState(false)
 
   async function copyCodes() {
-    try {
-      await navigator.clipboard.writeText(codes.join('\n'))
-      setCopied(true)
-      setCopyError(false)
-    } catch {
-      setCopyError(true)
-    }
+    const done = await copyText(codes.join('\n'))
+    if (done) setCopied(true)
+    setCopyError(!done)
   }
 
   function downloadCodes() {
@@ -53,10 +48,7 @@ export function RecoveryCodes({
   return (
     <div className="space-y-5">
       <div className="flex gap-3 rounded-xl border border-primary/20 bg-primary/5 p-4">
-        <ShieldCheck
-          className="mt-0.5 h-5 w-5 shrink-0 text-primary"
-          aria-hidden="true"
-        />
+        <ShieldCheck className="mt-0.5 h-5 w-5 shrink-0 text-primary" />
         <p className="text-sm leading-relaxed">
           Save these codes privately, for example in a password manager.
           {passkey
@@ -81,15 +73,14 @@ export function RecoveryCodes({
       <div className="flex flex-wrap gap-2">
         <Button type="button" variant="outline" onClick={copyCodes}>
           {copied ? (
-            <Check className="mr-2 h-4 w-4" aria-hidden="true" />
+            <Check className="mr-2 h-4 w-4" />
           ) : (
-            <Copy className="mr-2 h-4 w-4" aria-hidden="true" />
+            <Copy className="mr-2 h-4 w-4" />
           )}
           {copied ? 'Copied' : 'Copy codes'}
         </Button>
         <Button type="button" variant="outline" onClick={downloadCodes}>
-          <Download className="mr-2 h-4 w-4" aria-hidden="true" /> Download
-          codes
+          <Download className="mr-2 h-4 w-4" /> Download codes
         </Button>
       </div>
       {copyError && (

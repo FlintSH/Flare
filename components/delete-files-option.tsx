@@ -1,5 +1,3 @@
-'use client'
-
 import { useState } from 'react'
 
 import { allows } from '@/lib/permissions/actions'

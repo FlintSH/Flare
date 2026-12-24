@@ -1,6 +1,4 @@
-'use client'
-
-import { type FormEvent, useEffect, useRef, useState } from 'react'
+import { type FormEvent, useRef, useState } from 'react'
 
 import { type UseQueryResult } from '@tanstack/react-query'
 import { formatDistanceToNow } from 'date-fns'
@@ -18,24 +16,17 @@ import {
 import { useAppearance } from '@/components/providers/appearance-context'
 import { RoleBadges } from '@/components/roles/role-badges'
 import { RolePicker } from '@/components/roles/role-picker'
+import { ConfirmDialog } from '@/components/shared/confirm-dialog'
+import { copyAndSay } from '@/components/shared/copy-and-say'
+import { FormError } from '@/components/shared/form-error'
 import {
-  destructiveActionClassName,
   formDialogBodyClassName,
   formDialogClassName,
   formDialogFooterClassName,
 } from '@/components/shared/form-styles'
 import { MetaLine } from '@/components/shared/meta-line'
+import { Pager } from '@/components/shared/pager'
 import { Alert, AlertDescription } from '@/components/ui/alert'
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-} from '@/components/ui/alert-dialog'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { CardDescription, CardTitle } from '@/components/ui/card'
@@ -57,7 +48,8 @@ import {
   SelectValue,
 } from '@/components/ui/select'
 
-import { apiRequest } from '@/lib/client/request'
+import { copyText } from '@/lib/client/clipboard'
+import { apiRequest, errorMessage } from '@/lib/client/request'
 import {
   INVITE_NOTE_MAX,
   type InvitePolicyView,
@@ -69,20 +61,23 @@ import {
   usesOptionsFor,
 } from '@/lib/invites/rules'
 import { canGrantRole } from '@/lib/permissions/policy'
-import { cn } from '@/lib/utils'
+import { cn, shortDateTime } from '@/lib/utils'
 import { scrollFadeRef } from '@/lib/utils/scroll-fade'
 
+import { toastError } from '@/hooks/toast-error'
 import { SessionScoped, useAccountQuery } from '@/hooks/use-account-query'
 import { useNewIntent } from '@/hooks/use-new-intent'
 import { usePermissions } from '@/hooks/use-permissions'
-import { type ListedRole, useRoles } from '@/hooks/use-roles'
-import { useToast } from '@/hooks/use-toast'
+import { useRoles } from '@/hooks/use-roles'
+import { toast } from '@/hooks/use-toast'
 
 type ListResponse = {
   invites: InviteView[]
   pagination: { total: number; pageCount: number; page: number; limit: number }
   policy: InvitePolicyView
 }
+/** Only the answer to creating an invite is sure to carry its token. */
+type CreatedInviteView = InviteView & { token: string }
 type Scope = 'mine' | 'all'
 type StatusFilter = 'active' | 'ended' | 'all'
 
@@ -105,13 +100,6 @@ const statusLabels: Record<InviteStatus, string> = {
 
 function StatusPill({ status }: { status: InviteStatus }) {
   return <Badge variant={statusVariants[status]}>{statusLabels[status]}</Badge>
-}
-
-function absolute(value: string) {
-  return new Date(value).toLocaleString(undefined, {
-    dateStyle: 'medium',
-    timeStyle: 'short',
-  })
 }
 
 function lifetime(invite: InviteView) {
@@ -150,7 +138,6 @@ function InviteWorkspace({
   context: 'profile' | 'users'
 }) {
   const { can } = usePermissions()
-  const { toast } = useToast()
   const manageAll = context === 'users' && can('invites.manage')
   const [scope, setScope] = useState<Scope>(manageAll ? 'all' : 'mine')
   const [status, setStatus] = useState<StatusFilter>('active')
@@ -158,15 +145,6 @@ function InviteWorkspace({
   const [creating, setCreating] = useState(false)
   const [revoking, setRevoking] = useState<InviteView | null>(null)
   const [busy, setBusy] = useState(false)
-  const lifecycle = useRef<AbortController | null>(null)
-  useEffect(() => {
-    const controller = new AbortController()
-    lifecycle.current = controller
-    return () => {
-      controller.abort()
-      if (lifecycle.current === controller) lifecycle.current = null
-    }
-  }, [])
   const list = useAccountQuery<ListResponse>(
     'invites',
     `/api/invites?scope=${scope}&status=${status}&page=${page}&limit=20`,
@@ -192,52 +170,30 @@ function InviteWorkspace({
     !!policy
   )
 
-  function revoke() {
-    const controller = lifecycle.current
-    if (!revoking || busy || !controller || controller.signal.aborted) return
-    const active = () =>
-      lifecycle.current === controller && !controller.signal.aborted
+  async function revoke() {
+    if (!revoking || busy) return
     setBusy(true)
-    void apiRequest(`/api/invites/${encodeURIComponent(revoking.id)}`, {
-      method: 'DELETE',
-      signal: controller.signal,
-      fallback: 'Try again.',
-    })
-      .then(async () => {
-        if (!active()) return
-        setRevoking(null)
-        toast({
-          title: 'Invite revoked',
-        })
-        await list.refetch()
+    try {
+      await apiRequest(`/api/invites/${encodeURIComponent(revoking.id)}`, {
+        method: 'DELETE',
+        fallback: 'Try again.',
       })
-      .catch((error: unknown) => {
-        if (!active()) return
-        toast({
-          title: 'Couldn’t revoke the invite',
-          description: error instanceof Error ? error.message : 'Try again.',
-          variant: 'destructive',
-        })
-      })
-      .finally(() => {
-        if (active()) setBusy(false)
-      })
+      setRevoking(null)
+      toast({ title: 'Invite revoked' })
+      await list.refetch()
+    } catch (error) {
+      toastError('Couldn’t revoke the invite', errorMessage(error))
+    }
+    setBusy(false)
   }
 
-  async function copy(invite: InviteView) {
+  function copy(invite: InviteView) {
     if (!invite.token) return
-    try {
-      await navigator.clipboard.writeText(
-        inviteUrl(window.location.origin, invite.token)
-      )
-      toast({ title: 'Invite link copied' })
-    } catch {
-      toast({
-        title: 'Couldn’t copy the link',
-        description: 'Your browser blocked clipboard access.',
-        variant: 'destructive',
-      })
-    }
+    void copyAndSay(inviteUrl(window.location.origin, invite.token), {
+      done: 'Invite link copied',
+      failed: 'Couldn’t copy the link',
+      hint: 'Your browser blocked clipboard access.',
+    })
   }
 
   return (
@@ -280,7 +236,7 @@ function InviteWorkspace({
         userId={userId}
         busy={busy}
         onRetry={() => void list.refetch()}
-        onCopy={(invite) => void copy(invite)}
+        onCopy={copy}
         onRevoke={setRevoking}
         onPage={setPage}
       />
@@ -298,11 +254,26 @@ function InviteWorkspace({
         />
       )}
 
-      <RevokeInviteDialog
-        revoking={revoking}
+      <ConfirmDialog
+        open={Boolean(revoking)}
+        onOpenChange={() => setRevoking(null)}
+        title="Revoke this invite?"
+        description={
+          <>
+            {revoking?.note ? (
+              <span className="font-medium text-foreground">
+                “{revoking.note}”
+              </span>
+            ) : (
+              'This link'
+            )}{' '}
+            stops working immediately. Existing accounts keep their access.
+          </>
+        }
+        confirmLabel="Revoke invite"
+        destructive
         busy={busy}
-        onCancel={() => setRevoking(null)}
-        onConfirm={revoke}
+        onConfirm={() => void revoke()}
       />
     </div>
   )
@@ -319,97 +290,16 @@ function CreateInviteDialog({
   policy: InvitePolicyView
   onCreated: () => void
 }) {
-  const { user } = usePermissions()
-  const { brand } = useAppearance()
-  const expiryOptions = expiryOptionsFor(policy.limits)
-  const usesOptions = usesOptionsFor(policy.limits)
-  const defaultExpiry =
-    [...expiryOptions]
-      .reverse()
-      .find((option) => option.hours !== null && option.hours <= 168)?.hours ??
-    expiryOptions[0].hours
-  const [note, setNote] = useState('')
-  const [uses, setUses] = useState(String(usesOptions[0]))
-  const [expiry, setExpiry] = useState(String(defaultExpiry))
-  const [roleIds, setRoleIds] = useState<string[]>([])
-  const [error, setError] = useState('')
   const [saving, setSaving] = useState(false)
-  const [created, setCreated] = useState<InviteView | null>(null)
-  const [link, setLink] = useState('')
-  const { toast } = useToast()
-  const copyRequest = useRef<symbol | null>(null)
-  const roles = useRoles({ enabled: open && policy.canGrantRoles })
-  const grantable = (roles.data?.roles ?? []).filter((role) =>
-    canGrantRole(user, role)
-  )
-  const chosen = new Set(roleIds)
-  const grantsAdministrator = grantable.some(
-    (role) => chosen.has(role.id) && role.permissions.includes('administrator')
-  )
+  const [created, setCreated] = useState<CreatedInviteView | null>(null)
 
-  function reset() {
-    setNote('')
-    setUses(String(usesOptions[0]))
-    setExpiry(String(defaultExpiry))
-    setRoleIds([])
-    setError('')
+  function close() {
+    onOpenChange(false)
     setCreated(null)
-    setLink('')
-    copyRequest.current = null
-  }
-
-  async function submit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault()
-    setSaving(true)
-    setError('')
-    try {
-      const result = await apiRequest<{ invite: InviteView }>('/api/invites', {
-        body: {
-          note,
-          maxUses: uses === 'unlimited' ? null : Number(uses),
-          expiresInHours: expiry === 'never' ? null : Number(expiry),
-          roleIds,
-        },
-        fallback: CREATE_FAILED,
-      })
-      setCreated(result.invite)
-      setLink(
-        result.invite.token
-          ? inviteUrl(window.location.origin, result.invite.token)
-          : ''
-      )
-      onCreated()
-    } catch (error) {
-      setError(error instanceof Error ? error.message : CREATE_FAILED)
-    }
-    setSaving(false)
-  }
-
-  async function copyLink() {
-    const request = Symbol()
-    copyRequest.current = request
-    try {
-      await navigator.clipboard.writeText(link)
-      // A late clipboard result must not close a subsequent invite.
-      if (copyRequest.current !== request) return
-      onOpenChange(false)
-      reset()
-      toast({ title: 'Invite link copied' })
-    } catch {
-      if (copyRequest.current !== request) return
-      setError('Your browser blocked clipboard access. Select and copy it.')
-    }
   }
 
   return (
-    <Dialog
-      open={open}
-      onOpenChange={(next) => {
-        if (saving) return
-        onOpenChange(next)
-        if (!next) reset()
-      }}
-    >
+    <Dialog open={open} onOpenChange={(next) => !next && !saving && close()}>
       {/* The form keeps its actions in view while the fields scroll; the
           short result view scrolls as a whole, like other dialogs. */}
       {/* Only the result view has a description. */}
@@ -418,36 +308,17 @@ function CreateInviteDialog({
         {...(created ? {} : { 'aria-describedby': undefined })}
       >
         {created ? (
-          <CreatedInvite
-            created={created}
-            link={link}
-            error={error}
-            brandName={brand.name}
-            onCopy={() => void copyLink()}
-          />
+          <CreatedInvite created={created} onClose={close} />
         ) : (
           <InviteForm
             policy={policy}
-            note={note}
-            onNoteChange={setNote}
-            uses={uses}
-            onUsesChange={setUses}
-            usesOptions={usesOptions}
-            expiry={expiry}
-            onExpiryChange={setExpiry}
-            expiryOptions={expiryOptions}
-            roles={roles}
-            grantable={grantable}
-            roleIds={roleIds}
-            onRoleIdsChange={setRoleIds}
-            grantsAdministrator={grantsAdministrator}
-            error={error}
             saving={saving}
-            onSubmit={submit}
-            onCancel={() => {
-              onOpenChange(false)
-              reset()
+            onSavingChange={setSaving}
+            onCreated={(invite) => {
+              setCreated(invite)
+              onCreated()
             }}
+            onCancel={close}
           />
         )}
       </DialogContent>
@@ -484,7 +355,7 @@ function InviteHeader({
       <div className="flex shrink-0 flex-wrap gap-2 self-start">
         {canCreate && (
           <Button onClick={onCreate} disabled={atLimit}>
-            <Plus aria-hidden="true" />
+            <Plus />
             New invite
           </Button>
         )}
@@ -494,10 +365,7 @@ function InviteHeader({
           disabled={fetching}
           aria-label="Refresh invites"
         >
-          <RefreshCw
-            className={cn(fetching && 'animate-spin')}
-            aria-hidden="true"
-          />
+          <RefreshCw className={cn(fetching && 'animate-spin')} />
           Refresh
         </Button>
       </div>
@@ -515,16 +383,8 @@ function InviteLimits({
   atLimit: boolean
 }) {
   return (
-    <Alert
-      variant={atLimit ? 'warning' : 'info'}
-      role="status"
-      data-testid="invite-limits"
-    >
-      {atLimit ? (
-        <TriangleAlert aria-hidden="true" />
-      ) : (
-        <InfoIcon aria-hidden="true" />
-      )}
+    <Alert variant={atLimit ? 'warning' : 'info'} role="status">
+      {atLimit ? <TriangleAlert /> : <InfoIcon />}
       <AlertDescription>
         {atLimit
           ? `You’ve reached the limit of ${policy.activeCount} active ${policy.activeCount === 1 ? 'invite' : 'invites'}. Revoke one or wait for a link to expire or run out of uses.`
@@ -601,10 +461,7 @@ function EmptyInvites({
 }) {
   return (
     <div className="rounded-xl border border-dashed p-8 text-center">
-      <Link2
-        className="mx-auto mb-3 h-6 w-6 text-muted-foreground"
-        aria-hidden="true"
-      />
+      <Link2 className="mx-auto mb-3 h-6 w-6 text-muted-foreground" />
       <p className="text-sm font-medium">
         {status === 'ended' ? 'No ended invites' : 'No invites yet'}
       </p>
@@ -630,15 +487,14 @@ function usageItems(invite: InviteView) {
       key: 'lifetime',
       text: lifetime(invite),
       title: invite.revokedAt
-        ? absolute(invite.revokedAt)
+        ? shortDateTime(invite.revokedAt)
         : invite.expiresAt
-          ? absolute(invite.expiresAt)
+          ? shortDateTime(invite.expiresAt)
           : undefined,
     },
   ]
 }
 
-/** Who created the invite (when listing everyone's) and when. */
 function creationItems(
   invite: InviteView,
   showCreator: boolean,
@@ -659,7 +515,7 @@ function creationItems(
       text: `Created ${formatDistanceToNow(new Date(invite.createdAt), {
         addSuffix: true,
       })}`,
-      title: absolute(invite.createdAt),
+      title: shortDateTime(invite.createdAt),
     },
   ]
 }
@@ -732,7 +588,7 @@ function InviteRow({
             onClick={onCopy}
             aria-label={`Copy link for ${invite.note || 'invite'}`}
           >
-            <Copy aria-hidden="true" />
+            <Copy />
             Copy link
           </Button>
         )}
@@ -753,104 +609,30 @@ function InviteRow({
   )
 }
 
-function InvitePager({
-  pagination,
-  fetching,
-  onPage,
-}: {
-  pagination: ListResponse['pagination']
-  fetching: boolean
-  onPage: (page: number) => void
-}) {
-  return (
-    <nav
-      aria-label="Invite pages"
-      className="flex items-center justify-between gap-3 text-sm"
-    >
-      <Button
-        variant="outline"
-        size="sm"
-        disabled={pagination.page <= 1 || fetching}
-        onClick={() => onPage(pagination.page - 1)}
-      >
-        Previous
-      </Button>
-      <span className="text-muted-foreground">
-        Page {pagination.page} of {pagination.pageCount}
-      </span>
-      <Button
-        variant="outline"
-        size="sm"
-        disabled={pagination.page >= pagination.pageCount || fetching}
-        onClick={() => onPage(pagination.page + 1)}
-      >
-        Next
-      </Button>
-    </nav>
-  )
-}
-
-function RevokeInviteDialog({
-  revoking,
-  busy,
-  onCancel,
-  onConfirm,
-}: {
-  revoking: InviteView | null
-  busy: boolean
-  onCancel: () => void
-  onConfirm: () => void
-}) {
-  return (
-    <AlertDialog
-      open={Boolean(revoking)}
-      onOpenChange={(open) => !open && !busy && onCancel()}
-    >
-      <AlertDialogContent>
-        <AlertDialogHeader>
-          <AlertDialogTitle>Revoke this invite?</AlertDialogTitle>
-          <AlertDialogDescription className="break-words">
-            {revoking?.note ? (
-              <span className="font-medium text-foreground">
-                “{revoking.note}”
-              </span>
-            ) : (
-              'This link'
-            )}{' '}
-            stops working immediately. Existing accounts keep their access.
-          </AlertDialogDescription>
-        </AlertDialogHeader>
-        <AlertDialogFooter>
-          <AlertDialogCancel disabled={busy}>Cancel</AlertDialogCancel>
-          <AlertDialogAction
-            onClick={(event) => {
-              event.preventDefault()
-              onConfirm()
-            }}
-            disabled={busy}
-            className={destructiveActionClassName}
-          >
-            {busy ? 'Revoking…' : 'Revoke invite'}
-          </AlertDialogAction>
-        </AlertDialogFooter>
-      </AlertDialogContent>
-    </AlertDialog>
-  )
-}
-
 function CreatedInvite({
   created,
-  link,
-  error,
-  brandName,
-  onCopy,
+  onClose,
 }: {
-  created: InviteView
-  link: string
-  error: string
-  brandName: string
-  onCopy: () => void
+  created: CreatedInviteView
+  onClose: () => void
 }) {
+  const { brand } = useAppearance()
+  const [error, setError] = useState('')
+  const linkRef = useRef<HTMLInputElement>(null)
+  const link = inviteUrl(window.location.origin, created.token)
+
+  async function copy() {
+    const copied = await copyText(link)
+    // A late clipboard result must not close a subsequent invite.
+    if (!linkRef.current) return
+    if (!copied)
+      return setError(
+        'Your browser blocked clipboard access. Select and copy it.'
+      )
+    onClose()
+    toast({ title: 'Invite link copied' })
+  }
+
   return (
     <>
       <DialogHeader>
@@ -862,6 +644,7 @@ function CreatedInvite({
       <div className="space-y-3">
         <Label htmlFor="created-invite-link">Invite link</Label>
         <Input
+          ref={linkRef}
           id="created-invite-link"
           readOnly
           value={link}
@@ -875,7 +658,7 @@ function CreatedInvite({
             {
               key: 'expires',
               text: created.expiresAt
-                ? `Expires ${absolute(created.expiresAt)}`
+                ? `Expires ${shortDateTime(created.expiresAt)}`
                 : 'Never expires',
             },
             ...(created.roles.length > 0
@@ -889,29 +672,24 @@ function CreatedInvite({
               : []),
           ]}
         />
-        {error && (
-          <p role="alert" className="text-sm text-destructive">
-            {error}
-          </p>
-        )}
+        <FormError error={error} />
       </div>
       <DialogFooter>
-        {typeof navigator !== 'undefined' &&
-          typeof navigator.share === 'function' && (
-            <Button
-              variant="outline"
-              onClick={() =>
-                void navigator
-                  .share({ title: `Join ${brandName}`, url: link })
-                  .catch(() => {})
-              }
-            >
-              <Share2 className="h-4 w-4" aria-hidden="true" />
-              Share…
-            </Button>
-          )}
-        <Button onClick={onCopy}>
-          <Copy aria-hidden="true" />
+        {typeof navigator.share === 'function' && (
+          <Button
+            variant="outline"
+            onClick={() =>
+              void navigator
+                .share({ title: `Join ${brand.name}`, url: link })
+                .catch(() => {})
+            }
+          >
+            <Share2 className="h-4 w-4" />
+            Share…
+          </Button>
+        )}
+        <Button onClick={() => void copy()}>
+          <Copy />
           Copy and close
         </Button>
       </DialogFooter>
@@ -921,49 +699,67 @@ function CreatedInvite({
 
 function InviteForm({
   policy,
-  note,
-  onNoteChange,
-  uses,
-  onUsesChange,
-  usesOptions,
-  expiry,
-  onExpiryChange,
-  expiryOptions,
-  roles,
-  grantable,
-  roleIds,
-  onRoleIdsChange,
-  grantsAdministrator,
-  error,
   saving,
-  onSubmit,
+  onSavingChange,
+  onCreated,
   onCancel,
 }: {
   policy: InvitePolicyView
-  note: string
-  onNoteChange: (note: string) => void
-  uses: string
-  onUsesChange: (uses: string) => void
-  usesOptions: ReturnType<typeof usesOptionsFor>
-  expiry: string
-  onExpiryChange: (expiry: string) => void
-  expiryOptions: ReturnType<typeof expiryOptionsFor>
-  roles: ReturnType<typeof useRoles>
-  grantable: ListedRole[]
-  roleIds: string[]
-  onRoleIdsChange: (roleIds: string[]) => void
-  grantsAdministrator: boolean
-  error: string
   saving: boolean
-  onSubmit: (event: FormEvent<HTMLFormElement>) => void
+  onSavingChange: (saving: boolean) => void
+  onCreated: (invite: CreatedInviteView) => void
   onCancel: () => void
 }) {
+  const { user } = usePermissions()
+  const expiryOptions = expiryOptionsFor(policy.limits)
+  const usesOptions = usesOptionsFor(policy.limits)
+  const defaultExpiry =
+    [...expiryOptions]
+      .reverse()
+      .find((option) => option.hours !== null && option.hours <= 168)?.hours ??
+    expiryOptions[0].hours
+  const [note, setNote] = useState('')
+  const [uses, setUses] = useState(String(usesOptions[0]))
+  const [expiry, setExpiry] = useState(String(defaultExpiry))
+  const [roleIds, setRoleIds] = useState<string[]>([])
+  const [error, setError] = useState('')
+  const roles = useRoles({ enabled: policy.canGrantRoles })
+  const grantable = (roles.data?.roles ?? []).filter((role) =>
+    canGrantRole(user, role)
+  )
+  const chosen = new Set(roleIds)
+  const grantsAdministrator = grantable.some(
+    (role) => chosen.has(role.id) && role.permissions.includes('administrator')
+  )
+
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    onSavingChange(true)
+    setError('')
+    const body = {
+      note,
+      maxUses: uses === 'unlimited' ? null : Number(uses),
+      expiresInHours: expiry === 'never' ? null : Number(expiry),
+      roleIds,
+    }
+    try {
+      const { invite } = await apiRequest<{ invite: CreatedInviteView }>(
+        '/api/invites',
+        { body, fallback: CREATE_FAILED }
+      )
+      onCreated(invite)
+    } catch (error) {
+      setError(errorMessage(error, CREATE_FAILED))
+    }
+    onSavingChange(false)
+  }
+
   return (
     <>
       <DialogHeader className="shrink-0">
         <DialogTitle>New invite</DialogTitle>
       </DialogHeader>
-      <form onSubmit={onSubmit} className="flex min-h-0 flex-1 flex-col">
+      <form onSubmit={submit} className="flex min-h-0 flex-1 flex-col">
         <div ref={scrollFadeRef} className={formDialogBodyClassName}>
           <div className="space-y-2">
             <Label htmlFor="invite-note">
@@ -975,7 +771,7 @@ function InviteForm({
             <Input
               id="invite-note"
               value={note}
-              onChange={(event) => onNoteChange(event.target.value)}
+              onChange={(event) => setNote(event.target.value)}
               maxLength={INVITE_NOTE_MAX}
               placeholder="Who is this for?"
               autoComplete="off"
@@ -987,7 +783,7 @@ function InviteForm({
           <div className="grid gap-4 sm:grid-cols-2">
             <div className="space-y-2">
               <Label htmlFor="invite-uses">Uses</Label>
-              <Select value={uses} onValueChange={onUsesChange}>
+              <Select value={uses} onValueChange={setUses}>
                 <SelectTrigger id="invite-uses">
                   <SelectValue />
                 </SelectTrigger>
@@ -1009,7 +805,7 @@ function InviteForm({
             </div>
             <div className="space-y-2">
               <Label htmlFor="invite-expiry">Expires after</Label>
-              <Select value={expiry} onValueChange={onExpiryChange}>
+              <Select value={expiry} onValueChange={setExpiry}>
                 <SelectTrigger id="invite-expiry">
                   <SelectValue />
                 </SelectTrigger>
@@ -1040,11 +836,7 @@ function InviteForm({
               {roles.isPending && (
                 <p className="text-sm text-muted-foreground">Loading roles…</p>
               )}
-              {roles.isError && (
-                <p role="alert" className="text-sm text-destructive">
-                  {roles.error.message}
-                </p>
-              )}
+              <FormError error={roles.error?.message} />
               {roles.isSuccess && grantable.length === 0 && (
                 <p className="text-sm text-muted-foreground">
                   You can’t grant additional roles.
@@ -1053,11 +845,11 @@ function InviteForm({
               <RolePicker
                 roles={grantable}
                 selected={roleIds}
-                onChange={onRoleIdsChange}
+                onChange={setRoleIds}
               />
               {grantsAdministrator && (
                 <Alert variant="destructive">
-                  <TriangleAlert aria-hidden="true" />
+                  <TriangleAlert />
                   <AlertDescription>
                     Anyone who uses this link becomes a full administrator.
                     Choose one use and a short expiry.
@@ -1126,7 +918,7 @@ function InviteList({
       )}
       {list.isError && (
         <Alert variant="destructive">
-          <AlertCircle aria-hidden="true" />
+          <AlertCircle />
           <AlertDescription className="flex flex-wrap items-center justify-between gap-3">
             <span>{list.error.message}</span>
             <Button variant="outline" size="sm" onClick={onRetry}>
@@ -1154,9 +946,11 @@ function InviteList({
         </ul>
       )}
       {pagination && pagination.pageCount > 1 && (
-        <InvitePager
-          pagination={pagination}
-          fetching={list.isFetching}
+        <Pager
+          label="Invite pages"
+          page={pagination.page}
+          pages={pagination.pageCount}
+          busy={list.isFetching}
           onPage={onPage}
         />
       )}

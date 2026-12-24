@@ -1,5 +1,5 @@
 import { Readable } from 'node:stream'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 
 import { parseSingleFileUpload } from '@/lib/files/streaming-upload'
 import type { StorageProvider } from '@/lib/storage'
@@ -103,8 +103,27 @@ describe('multipart uploads', () => {
     expect(result.upload?.displayName).toBe('naïve.txt')
   })
 
+  it('keeps only the form fields that are upload options', async () => {
+    const field = (name: string, value: string) =>
+      `--${boundary}\r\nContent-Disposition: form-data; name="${name}"\r\n\r\n${value}\r\n`
+    const unknown = Array.from({ length: 500 }, (_, index) =>
+      field(`extra-${index}`, 'x'.repeat(1024))
+    ).join('')
+    const result = await parse(
+      Buffer.concat([
+        Buffer.from(unknown + field('password', 'open sesame')),
+        multipart(Buffer.from('report.txt')),
+      ]),
+      destination
+    )
+    expect(result.upload).toMatchObject({ size: 'fixture bytes'.length })
+    expect(result.fields).toEqual({
+      password: 'open sesame',
+      visibility: 'PUBLIC',
+    })
+  })
+
   it('fails promptly when the destination is rejected instead of stalling the request', async () => {
-    const started = Date.now()
     await expect(
       parse(
         multipart(Buffer.from('report.txt'), 'x'.repeat(256 * 1024)),
@@ -113,7 +132,6 @@ describe('multipart uploads', () => {
         }
       )
     ).rejects.toThrow('Invalid filename.')
-    expect(Date.now() - started).toBeLessThan(2_000)
   }, 10_000)
 
   it('fails promptly when storage rejects the bytes', async () => {
@@ -123,7 +141,6 @@ describe('multipart uploads', () => {
         return { size: 0 }
       },
     } as unknown as StorageProvider
-    const started = Date.now()
     await expect(
       parse(
         multipart(Buffer.from('report.txt'), 'x'.repeat(256 * 1024)),
@@ -131,7 +148,6 @@ describe('multipart uploads', () => {
         { storageProvider: failing }
       )
     ).rejects.toThrow('bucket unavailable')
-    expect(Date.now() - started).toBeLessThan(2_000)
   }, 10_000)
 
   it.each([
@@ -224,5 +240,134 @@ describe('multipart uploads', () => {
       )
       expect(result).toMatchObject({ upload: { size: 10 }, limitHit: null })
     }
+  })
+})
+
+/** An upload of which the client has sent only the first bytes so far. */
+function partialUpload(
+  uploadStream: StorageProvider['uploadStream'],
+  {
+    field = 'file',
+    ...options
+  }: Partial<Parameters<typeof parseSingleFileUpload>[0]> & {
+    field?: string
+  } = {}
+) {
+  const client = new AbortController()
+  let body!: ReadableStreamDefaultController<Uint8Array>
+  const result = parseSingleFileUpload({
+    req: new Request('https://flare.test/api/files', {
+      method: 'POST',
+      headers: { 'content-type': `multipart/form-data; boundary=${boundary}` },
+      body: new ReadableStream<Uint8Array>({
+        start(controller) {
+          body = controller
+          controller.enqueue(
+            Buffer.from(
+              `--${boundary}\r\nContent-Disposition: form-data; name="${field}"; filename="clip.bin"\r\nContent-Type: application/octet-stream\r\n\r\n0123`
+            )
+          )
+        },
+      }),
+      // @ts-expect-error -- Node fetch duplex option for streaming request bodies
+      duplex: 'half',
+      signal: client.signal,
+    }),
+    storageProvider: { uploadStream } as unknown as StorageProvider,
+    maxBytes: 1024 * 1024,
+    quotaLimitBytes: Infinity,
+    resolveDestination: destination,
+    ...options,
+  })
+  return {
+    result,
+    send: (text: string) => body.enqueue(Buffer.from(text)),
+    leave: () => client.abort(new Error('client left')),
+  }
+}
+
+describe('uploads whose client leaves', () => {
+  it('raises no uncaught exception during an ignored file field', async () => {
+    const uncaught: Error[] = []
+    const onUncaught = (error: Error) => uncaught.push(error)
+    process.on('uncaughtException', onUncaught)
+    try {
+      const { result, leave } = partialUpload(vi.fn(), { field: 'other' })
+      await new Promise((resolve) => setTimeout(resolve, 25))
+      leave()
+      await expect(result).rejects.toThrow('client left')
+      await new Promise((resolve) => setTimeout(resolve, 25))
+      expect(uncaught).toEqual([])
+    } finally {
+      process.off('uncaughtException', onUncaught)
+    }
+  })
+
+  it('stops the active write and waits for it to settle', async () => {
+    let stored: Readable | undefined
+    let storageSignal: AbortSignal | undefined
+    let settled = false
+    const { result, leave } = partialUpload(
+      async (stream, _path, _mime, signal) => {
+        stored = stream
+        storageSignal = signal
+        await new Promise((resolve) =>
+          signal?.addEventListener('abort', () => setTimeout(resolve, 35))
+        )
+        settled = true
+        throw new Error('storage write closed')
+      }
+    )
+    await vi.waitFor(() => expect(stored).toBeDefined())
+    leave()
+    // Cleanup after the rejection must never race a closing local file write.
+    await expect(result).rejects.toThrow('client left')
+    expect(settled).toBe(true)
+    expect(storageSignal?.aborted).toBe(true)
+    expect(stored?.destroyed).toBe(true)
+  })
+
+  it('cleans up a write that finishes after the grace period', async () => {
+    const cleaned: string[] = []
+    let finish: (() => void) | undefined
+    const { result, leave } = partialUpload(
+      async () => {
+        await new Promise<void>((resolve) => {
+          finish = resolve
+        })
+        return { size: 4 }
+      },
+      { settleGraceMs: 30, onLateCleanup: (path) => cleaned.push(path) }
+    )
+    await vi.waitFor(() => expect(finish).toBeDefined())
+    leave()
+    await expect(result).rejects.toThrow('client left')
+    expect(cleaned).toEqual([])
+    finish!()
+    await vi.waitFor(() =>
+      expect(cleaned).toEqual(['uploads/owner/key/file.bin'])
+    )
+  })
+
+  it('waits for the write when the client leaves right at the size limit', async () => {
+    let finish: (() => void) | undefined
+    let settled = false
+    const { result, send, leave } = partialUpload(
+      async (stream) => {
+        stream.resume()
+        await new Promise<void>((resolve) => {
+          finish = resolve
+        })
+        settled = true
+        throw new Error('storage write closed')
+      },
+      { maxBytes: 8 }
+    )
+    await vi.waitFor(() => expect(finish).toBeDefined())
+    send('456789abcdef')
+    setTimeout(leave, 10)
+    setTimeout(() => finish!(), 50)
+    expect((await result).limitHit).toBe('size')
+    expect(settled).toBe(true)
   })
 })

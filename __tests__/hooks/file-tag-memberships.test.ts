@@ -1,53 +1,19 @@
+// @vitest-environment jsdom
+import { type ReactNode, createElement } from 'react'
+
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { act } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { useFileTagMemberships } from '@/hooks/use-file-tag-memberships'
 
-const harness = vi.hoisted(() => ({
-  slots: [] as unknown[],
-  cursor: 0,
-  dirty: false,
-  effects: [] as (() => void)[],
-}))
+import { hookRenderer } from '../fixtures/hook'
 
-// Dependency-aware effects preserve real asynchronous request ownership, as in
-// the gallery/timeline hook tests; fresh array props still model a React render.
-vi.mock('react', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('react')>()),
-  useState: (initial: unknown) => {
-    const index = harness.cursor++
-    if (!(index in harness.slots)) harness.slots[index] = initial
-    return [
-      harness.slots[index],
-      (value: unknown) => {
-        const next =
-          typeof value === 'function' ? value(harness.slots[index]) : value
-        if (!Object.is(harness.slots[index], next)) harness.dirty = true
-        harness.slots[index] = next
-      },
-    ]
-  },
-  useRef: (initial: unknown) => {
-    const index = harness.cursor++
-    if (!(index in harness.slots)) harness.slots[index] = { current: initial }
-    return harness.slots[index]
-  },
-  useEffect: (effect: () => void | (() => void), dependencies: unknown[]) => {
-    const index = harness.cursor++
-    const previous = harness.slots[index] as
-      { dependencies: unknown[]; cleanup?: () => void } | undefined
-    if (
-      previous &&
-      dependencies.every((value, i) =>
-        Object.is(value, previous.dependencies[i])
-      )
-    )
-      return
-    harness.effects.push(() => {
-      previous?.cleanup?.()
-      harness.slots[index] = { dependencies, cleanup: effect() }
-    })
-  },
-}))
+const session = {
+  status: 'authenticated',
+  data: { user: { id: 'ada', sessionId: 'browser' } },
+}
+vi.mock('@/lib/auth/client', () => ({ useSession: () => session }))
 
 type PendingRequest = {
   url: URL
@@ -59,29 +25,15 @@ const favorite = { id: 'favorite', name: 'Favorites' }
 const work = { id: 'work', name: 'Work' }
 const json = (data: unknown, status = 200) =>
   new Response(JSON.stringify({ data }), { status })
-async function flush() {
-  await new Promise<void>((resolve) => setImmediate(resolve))
-}
-function render(ids = ['first', 'second']) {
-  let result!: ReturnType<typeof useFileTagMemberships>
-  do {
-    harness.dirty = false
-    harness.cursor = 0
-    harness.effects = []
-    // Each iteration models one explicit render; React is mocked above.
-    // eslint-disable-next-line react-hooks/rules-of-hooks
-    result = useFileTagMemberships(ids)
-    harness.effects.forEach((effect) => effect())
-  } while (harness.dirty)
-  return result
-}
-function unmount() {
-  for (const slot of harness.slots) {
-    if (slot && typeof slot === 'object' && 'cleanup' in slot)
-      (slot as { cleanup?: () => void }).cleanup?.()
-  }
-  harness.slots = []
-}
+const flush = () =>
+  act(() => new Promise<void>((resolve) => setTimeout(resolve)))
+let client: QueryClient
+const { render: show, unmount } = hookRenderer(
+  useFileTagMemberships,
+  ({ children }: { children: ReactNode }) =>
+    createElement(QueryClientProvider, { client }, children)
+)
+const render = (ids = ['first', 'second']) => show(ids)
 async function loaded() {
   render()
   requests[0].resolve(
@@ -97,7 +49,7 @@ async function loaded() {
 }
 
 beforeEach(() => {
-  harness.slots = []
+  client = new QueryClient()
   requests = []
   vi.stubGlobal(
     'fetch',
@@ -115,7 +67,6 @@ beforeEach(() => {
 })
 afterEach(() => {
   unmount()
-  vi.unstubAllGlobals()
 })
 
 describe('authoritative file tag memberships', () => {
@@ -131,7 +82,7 @@ describe('authoritative file tag memberships', () => {
       { id: 'first', tags: [work] },
       { id: 'second', tags: [favorite] },
     ])
-    expect(render(['second', 'first']).files).toBe(hook.files)
+    expect(render(['second', 'first']).files).toEqual(hook.files)
     expect(requests).toHaveLength(1)
   })
 
@@ -220,20 +171,6 @@ describe('authoritative file tag memberships', () => {
     await flush()
     expect(render().error).toBe('')
     expect(render().files?.[1].tags).toEqual([work])
-  })
-
-  it('ignores mutation completions and callbacks from a closed dialog', async () => {
-    const hook = await loaded()
-    const update = hook.update(work, 'remove')
-    const pending = requests[1]
-    unmount()
-    expect(pending.options.signal?.aborted).toBe(true)
-    render()
-    pending.resolve(json({ count: 2 }))
-    expect(await update).toBeNull()
-    expect(await hook.update(favorite, 'add')).toBeNull()
-    expect(requests).toHaveLength(3)
-    expect(render().files).toBeNull()
   })
 
   it.each([

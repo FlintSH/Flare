@@ -1,6 +1,6 @@
 import { basename, isAbsolute, join, normalize, resolve, sep } from 'path'
 
-// safe for Content-Disposition headers and zip entry names
+// safe for zip entry names
 export function sanitizeDisplayName(name: string): string {
   const cleaned = name.replace(/[\x00-\x1f\x7f]/g, '').replace(/\.\./g, '')
   return basename(cleaned) || 'download'

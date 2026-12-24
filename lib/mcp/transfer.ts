@@ -6,7 +6,6 @@ import { ARCHIVE_BROWSE_LIMITS } from '@/lib/archives/shared'
 import { lockUserRow } from '@/lib/database/locks'
 import { prisma } from '@/lib/database/prisma'
 import { hashApiToken } from '@/lib/integrations/tokens'
-import { SWEEP_BATCH, inBatches } from '@/lib/oauth/cleanup'
 import { isLinkToken, newLinkToken } from '@/lib/security/link-token'
 import type { UploadRequestOptions } from '@/lib/uploads/schema'
 
@@ -14,10 +13,9 @@ import type { AgentPrincipal } from './auth'
 import { ToolError } from './tool'
 
 /**
- * What a transfer URL is for. `download` sends one file and `archive-entry`
- * one file inside an archive; both can be used again until they expire.
- * `upload` takes one file and `export` sends the account's data export; each
- * is used once.
+ * What a transfer URL is for. `download` sends one file, `archive-entry` one
+ * file inside an archive and `export` the account's data export; all can be
+ * used again until they expire. `upload` takes one file, once.
  */
 export type TransferKind = 'download' | 'archive-entry' | 'upload' | 'export'
 
@@ -33,13 +31,8 @@ export const UPLOAD_MINUTES = 15
  * are for starting, and a large file can take far longer to arrive.
  */
 export const UPLOAD_HOLD_HOURS = 24
-/** How long an export URL waits for its one download to start. */
+/** How long an export URL can start a download. */
 export const EXPORT_MINUTES = 15
-/**
- * How long an export URL is kept for the download that took it. Its minutes
- * are for starting, and a large account can take far longer to send.
- */
-export const EXPORT_HOLD_HOURS = 24
 /**
  * The transfer URLs of one kind a credential may have outstanding. Download
  * links, upload URLs and export URLs are counted apart, so reading many files
@@ -57,10 +50,8 @@ export class TransferLimitError extends ToolError {
     super(
       kind === 'upload'
         ? `This connection already has ${MAX_OUTSTANDING_TRANSFERS} upload URLs waiting. Use them, or wait: one that was never used expires ${UPLOAD_MINUTES} minutes after it was made, and one whose upload never finished after ${UPLOAD_HOLD_HOURS} hours.`
-        : kind === 'export'
-          ? `This connection already has ${MAX_OUTSTANDING_TRANSFERS} export URLs waiting. Use one, or wait: one that was never used expires ${EXPORT_MINUTES} minutes after it was made.`
-          : // A download link can be used again and again, so using one frees nothing.
-            `This connection already has ${MAX_OUTSTANDING_TRANSFERS} download links waiting. Wait a few minutes for them to expire.`
+        : // These can be used again and again, so using one frees nothing.
+          `This connection already has ${MAX_OUTSTANDING_TRANSFERS} ${kind === 'export' ? 'export URLs' : 'download links'} waiting. Wait a few minutes for them to expire.`
     )
     this.name = 'TransferLimitError'
   }
@@ -218,8 +209,8 @@ export function entryOf(transfer: TransferRow): ArchiveEntrySelector | null {
 }
 
 /**
- * A URL that downloads the account's data export, once. It fixes nothing but
- * whose export it is: the export is built when the download starts.
+ * A URL that downloads the account's data export for the next few minutes. It
+ * fixes nothing but whose export it is: each download builds its own.
  */
 export function createExportUrl(principal: AgentPrincipal, origin: string) {
   return createTransfer(principal, origin, EXPORT_MINUTES, { kind: 'export' })
@@ -258,104 +249,47 @@ export async function findTransfer(
 }
 
 /**
- * Take a single-use URL for one request, and keep its row for `holdHours`.
- * One conditional write decides, so only one request gets the URL: a second
- * one, even a simultaneous one, is refused. When `claimedAt` is supplied it
- * is stored as the claim fence so `release`, `endExport` and `consumeUpload`
- * act only on the claim this request took.
+ * Take an upload URL for this request, and keep its row while the file
+ * arrives: publication has to find it, so the sweep of expired URLs must not
+ * take it. One conditional write decides, so only one request gets the URL: a
+ * second one, even a simultaneous one, is refused. `claimedAt` is stored as
+ * the claim fence, so `releaseUpload` and `consumeUpload` act only on the
+ * claim this request took.
  */
-async function claim(
+export async function claimUpload(
   id: string,
-  holdHours: number,
-  claimedAt = new Date()
+  claimedAt: Date
 ): Promise<boolean> {
   const { count } = await prisma.agentTransfer.updateMany({
     where: { id, claimedAt: null, expiresAt: { gt: claimedAt } },
     data: {
       claimedAt,
-      expiresAt: new Date(claimedAt.getTime() + holdHours * 3_600_000),
+      expiresAt: new Date(claimedAt.getTime() + UPLOAD_HOLD_HOURS * 3_600_000),
     },
   })
   return count === 1
 }
 
 /**
- * Give a single-use URL back, with the `minutes` it had from when it was
- * made: it can be used again until then. Fenced on `claimedAt` so a delayed
- * or duplicate release never clears a different request's active claim or
- * rewinds its expiry into the past.
+ * Give an upload URL back when its upload failed before a file was
+ * published, with the time it had: it can be used again until then. Fenced on
+ * `claimedAt` so a delayed or duplicate release never clears a different
+ * request's active claim or rewinds its expiry into the past.
  */
-async function release(
-  id: string,
-  minutes: number,
-  claimedAt?: Date
+export async function releaseUpload(
+  { id, createdAt }: Pick<TransferRow, 'id' | 'createdAt'>,
+  claimedAt: Date
 ): Promise<void> {
   try {
-    const held = await prisma.agentTransfer.findUnique({
-      where: { id },
-      select: { createdAt: true, claimedAt: true },
-    })
-    if (!held?.claimedAt) return
-    const fence = claimedAt ?? held.claimedAt
-    if (held.claimedAt.getTime() !== fence.getTime()) return
     await prisma.agentTransfer.updateMany({
-      where: { id, claimedAt: fence },
+      where: { id, claimedAt },
       data: {
         claimedAt: null,
-        expiresAt: new Date(held.createdAt.getTime() + minutes * 60_000),
+        expiresAt: new Date(createdAt.getTime() + UPLOAD_MINUTES * 60_000),
       },
     })
   } catch {
     // A URL that cannot be given back stays taken until it is swept.
-  }
-}
-
-/**
- * Take an upload URL for this request. Only one request gets it: a second
- * one, even a simultaneous one, is refused. From here the row is kept for the
- * upload using it: publication has to find it, so the sweep of expired URLs
- * must not take it from under a file that is still arriving.
- */
-export function claimUpload(id: string, claimedAt?: Date): Promise<boolean> {
-  return claim(id, UPLOAD_HOLD_HOURS, claimedAt)
-}
-
-/**
- * Give an upload URL back when its upload failed before a file was
- * published, with the time it had: it can be used again until then.
- */
-export function releaseUpload(id: string, claimedAt?: Date): Promise<void> {
-  return release(id, UPLOAD_MINUTES, claimedAt)
-}
-
-/**
- * Take an export URL for this request, as an upload URL is taken: only one
- * request gets it. The row is kept while the export is sent, so the URL
- * stays taken, and counted, for as long as its download runs.
- */
-export function claimExport(id: string, claimedAt?: Date): Promise<boolean> {
-  return claim(id, EXPORT_HOLD_HOURS, claimedAt)
-}
-
-/**
- * Give an export URL back when its export failed before a byte of it was
- * sent, with the time it had: it can be used again until then.
- */
-export function releaseExport(id: string, claimedAt?: Date): Promise<void> {
-  return release(id, EXPORT_MINUTES, claimedAt)
-}
-
-/**
- * Remove an export URL once its download has ended, whether it finished or
- * broke off part way: either way the URL is used up.
- */
-export async function endExport(id: string, claimedAt?: Date): Promise<void> {
-  try {
-    await prisma.agentTransfer.deleteMany({
-      where: claimedAt ? { id, claimedAt } : { id },
-    })
-  } catch {
-    // A row that cannot be removed stays taken until it is swept.
   }
 }
 
@@ -366,22 +300,18 @@ export function uploadOf(transfer: TransferRow): UploadTransfer {
 
 /**
  * Removes expired transfer URLs; the periodic maintenance runs it. Like
- * every sweep it takes only rows nobody else holds and leaves the rest to
- * its next run (see `inBatches`), and it compares times as UTC without a
- * zone, as Prisma keeps them.
+ * `cleanUpSignIn` it never waits for a row somebody holds.
  */
 export async function deleteExpiredTransfers(now = new Date()) {
-  return inBatches(
-    () => prisma.$executeRaw`
-      WITH gone AS MATERIALIZED (
-        SELECT "id" FROM "AgentTransfer"
-        WHERE "expiresAt" <= (${now}::timestamptz AT TIME ZONE 'UTC')
-        ORDER BY "id" LIMIT ${SWEEP_BATCH} FOR UPDATE SKIP LOCKED
-      )
-      DELETE FROM "AgentTransfer" USING gone
-      WHERE "AgentTransfer"."id" = gone."id"
-    `
-  )
+  return prisma.$executeRaw`
+    WITH gone AS MATERIALIZED (
+      SELECT "id" FROM "AgentTransfer"
+      WHERE "expiresAt" <= (${now}::timestamptz AT TIME ZONE 'UTC')
+      ORDER BY "id" FOR UPDATE SKIP LOCKED
+    )
+    DELETE FROM "AgentTransfer" USING gone
+    WHERE "AgentTransfer"."id" = gone."id"
+  `
 }
 
 /**
@@ -395,10 +325,10 @@ export async function deleteExpiredTransfers(now = new Date()) {
 export async function consumeUpload(
   tx: Prisma.TransactionClient,
   id: string,
-  claimedAt?: Date
+  claimedAt: Date
 ): Promise<boolean> {
   const { count } = await tx.agentTransfer.deleteMany({
-    where: claimedAt ? { id, claimedAt } : { id },
+    where: { id, claimedAt },
   })
   return count === 1
 }

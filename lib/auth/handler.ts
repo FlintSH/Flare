@@ -1,17 +1,12 @@
 import { getConfig } from '@/lib/config'
 import { isOidcProviderConfigured } from '@/lib/config/oidc'
+import { HttpError } from '@/lib/http/errors'
+import { readBody } from '@/lib/http/request'
 import { createLogger } from '@/lib/logger'
-import {
-  getRequestContext,
-  parseCookieHeader,
-  withRequestContext,
-} from '@/lib/runtime/request-scope'
+import { parseCookieHeader } from '@/lib/runtime/request-scope'
+import { publicOrigin } from '@/lib/security/public-origin'
 
-import {
-  type AuthUser,
-  type CredentialsProviderConfig,
-  getAuthOptions,
-} from './index'
+import { credentialSignIns, resolveSsoSignIn, startSession } from './index'
 import {
   type AuthJWT,
   type CookieSerializeOptions,
@@ -24,7 +19,7 @@ import {
   parseCsrfCookie,
   resolveAuthSecret,
   serializeCookie,
-  setChunkedCookieHeaders,
+  setAuthCookieHeaders,
   shouldUseSecureAuthCookies,
   verifyCsrfToken,
 } from './jwt'
@@ -33,20 +28,16 @@ import {
   completeOidcCallback,
   startOidcAuthorization,
 } from './oidc'
-import type { SessionUser } from './server'
-import { BROWSER_SESSION_SECONDS } from './sessions'
-import { SIGN_IN_PATH } from './sign-in'
-
-export interface AuthHandlerOptions {
-  secret?: string
-}
+import { sessionFor } from './server'
+import { BROWSER_SESSION_SECONDS, signOutBrowserSession } from './sessions'
+import { SIGN_IN_PATH, SignInError } from './sign-in'
 
 const logger = createLogger('auth')
 
 /**
- * Records why an SSO sign-in failed, at the error level next-auth used. The
- * person only sees a generic message, so this line is how an operator finds
- * the cause. Only the reason's message is written: never tokens or secrets.
+ * Records why an SSO sign-in failed. The person only sees a generic message,
+ * so this line is how an operator finds the cause. Only the reason's message
+ * is written: never tokens or secrets.
  */
 function logSsoFailure(
   step: 'start' | 'callback',
@@ -60,15 +51,7 @@ function logSsoFailure(
 }
 
 function resolveBaseUrl(request: Request): string {
-  const configured = process.env.NEXTAUTH_URL
-  if (configured) {
-    try {
-      return new URL(configured).origin
-    } catch {
-      // Fall back to the request origin if NEXTAUTH_URL is malformed.
-    }
-  }
-  return new URL(request.url).origin
+  return (publicOrigin() ?? new URL(request.url)).origin
 }
 
 function resolveCallbackUrl(
@@ -79,72 +62,38 @@ function resolveCallbackUrl(
   const trimmed = candidate.trim()
   if (!trimmed) return baseUrl
   if (trimmed.startsWith('/') && !trimmed.startsWith('//')) {
-    return `${baseUrl.replace(/\/$/, '')}${trimmed}`
+    return `${baseUrl}${trimmed}`
   }
-  try {
-    const parsed = new URL(trimmed)
-    if (parsed.origin === new URL(baseUrl).origin) {
-      return parsed.toString()
-    }
-  } catch {
-    // Reject malformed URLs.
-  }
-  return baseUrl
+  const parsed = URL.parse(trimmed)
+  return parsed?.origin === baseUrl ? parsed.href : baseUrl
 }
 
-function parseActionSegments(
-  request: Request,
-  explicitSegments?: string[]
-): string[] {
-  if (explicitSegments && explicitSegments.length > 0) return explicitSegments
-  const pathname = new URL(request.url).pathname
-  const prefix = '/api/auth/'
-  const rest = pathname.startsWith(prefix)
-    ? pathname.slice(prefix.length)
-    : pathname.replace(/^\/+/, '')
-  return rest.split('/').filter(Boolean)
-}
+/** A passkey response may hold 64 KiB of JSON, up to three times that in a form. */
+const AUTH_BODY_LIMIT = 256 * 1024
 
 async function readBodyParams(
   request: Request
 ): Promise<Record<string, string>> {
   const contentType = request.headers.get('content-type')?.toLowerCase() ?? ''
-  if (contentType.includes('application/json')) {
-    try {
-      const parsed = (await request.json()) as Record<string, unknown>
-      const out: Record<string, string> = {}
-      if (parsed && typeof parsed === 'object') {
-        for (const [key, value] of Object.entries(parsed)) {
-          if (typeof value === 'string') out[key] = value
-          else if (typeof value === 'number' || typeof value === 'boolean')
-            out[key] = String(value)
-        }
-      }
-      return out
-    } catch {
-      return {}
-    }
-  }
   try {
-    const text = await request.text()
-    if (!text) return {}
-    const params = new URLSearchParams(text)
+    const text = (await readBody(request, AUTH_BODY_LIMIT)).toString('utf8')
+    if (!contentType.includes('application/json')) {
+      return Object.fromEntries(new URLSearchParams(text))
+    }
+    const parsed = JSON.parse(text) as Record<string, unknown>
     const out: Record<string, string> = {}
-    for (const [key, value] of params.entries()) {
-      out[key] = value
+    if (parsed && typeof parsed === 'object') {
+      for (const [key, value] of Object.entries(parsed)) {
+        if (typeof value === 'string') out[key] = value
+        else if (typeof value === 'number' || typeof value === 'boolean')
+          out[key] = String(value)
+      }
     }
     return out
-  } catch {
+  } catch (error) {
+    if (error instanceof HttpError) throw error
     return {}
   }
-}
-
-function headerRecordFromRequest(request: Request): Record<string, string> {
-  const record: Record<string, string> = {}
-  request.headers.forEach((value, key) => {
-    record[key.toLowerCase()] = value
-  })
-  return record
 }
 
 function wantsJsonRedirect(
@@ -176,6 +125,35 @@ function csrfCookieOptions(secure: boolean): CookieSerializeOptions {
   }
 }
 
+/** The cookie that signs a browser in, in place of any it sent. */
+async function sessionCookies(
+  { id, sessionVersion, sessionId, authTime, authMethod }: AuthJWT,
+  cookies: Map<string, string>,
+  secret: string,
+  secure: boolean
+): Promise<string[]> {
+  const value = await encodeJwt({
+    // Cookies of earlier versions also copied account fields. Leave them out.
+    token: { id, sessionVersion, sessionId, authTime, authMethod },
+    secret,
+    maxAge: BROWSER_SESSION_SECONDS,
+  })
+  return setAuthCookieHeaders(
+    authCookieNames(secure).sessionToken,
+    value,
+    sessionCookieOptions(secure),
+    cookies.keys()
+  )
+}
+
+function clearedSessionCookies(cookies: Map<string, string>, secure: boolean) {
+  return clearChunkedCookieHeaders(
+    authCookieNames(secure).sessionToken,
+    sessionCookieOptions(secure),
+    cookies.keys()
+  )
+}
+
 function appendCookies(headers: Headers, setCookies: string[]) {
   for (const cookie of setCookies) {
     headers.append('set-cookie', cookie)
@@ -199,15 +177,14 @@ function jsonResponse(
 
 function redirectResponse(
   location: string,
-  setCookies: string[] = [],
-  status = 302
+  setCookies: string[] = []
 ): Response {
   const headers = new Headers({
     location,
     'cache-control': 'no-store',
   })
   appendCookies(headers, setCookies)
-  return new Response(null, { status, headers })
+  return new Response(null, { status: 302, headers })
 }
 
 function redirectOrJson(
@@ -244,28 +221,30 @@ async function handleCsrf(
 }
 
 async function handleProviders(baseUrl: string): Promise<Response> {
-  const options = await getAuthOptions()
-  const origin = baseUrl.replace(/\/$/, '')
-  const result: Record<
-    string,
-    {
-      id: string
-      name: string
-      type: string
-      signinUrl: string
-      callbackUrl: string
-    }
-  > = {}
-  for (const provider of options.providers) {
-    result[provider.id] = {
-      id: provider.id,
-      name: provider.name,
-      type: provider.type,
-      signinUrl: `${origin}/api/auth/signin/${provider.id}`,
-      callbackUrl: `${origin}/api/auth/callback/${provider.id}`,
-    }
-  }
-  return jsonResponse(result)
+  const { oidc } = (await getConfig()).settings.general
+  const providers = credentialSignIns.map(({ id, name }) => ({
+    id,
+    name,
+    type: 'credentials',
+  }))
+  if (isOidcProviderConfigured(oidc))
+    providers.push({
+      id: 'oidc',
+      name: oidc.buttonText || 'SSO',
+      type: 'oauth',
+    })
+  return jsonResponse(
+    Object.fromEntries(
+      providers.map((provider) => [
+        provider.id,
+        {
+          ...provider,
+          signinUrl: `${baseUrl}/api/auth/signin/${provider.id}`,
+          callbackUrl: `${baseUrl}/api/auth/callback/${provider.id}`,
+        },
+      ])
+    )
+  )
 }
 
 async function handleSession(
@@ -290,46 +269,16 @@ async function handleSession(
     return jsonResponse({})
   }
 
-  const decoded = await decodeJwt({ token: rawCookie, secret })
-  if (!decoded?.id) {
-    const cleared = clearChunkedCookieHeaders(
-      names.sessionToken,
-      sessionCookieOptions(secure),
-      cookies.keys()
+  const token = await decodeJwt({ token: rawCookie, secret })
+  const session = token?.id ? await sessionFor(token) : null
+  if (!token || !session)
+    return jsonResponse(
+      {},
+      { setCookies: clearedSessionCookies(cookies, secure) }
     )
-    return jsonResponse({}, { setCookies: cleared })
-  }
-
-  const options = await getAuthOptions()
-  try {
-    const updatedToken = await options.callbacks.jwt({
-      token: { ...decoded },
-      ...(request.method === 'POST' ? { trigger: 'update' } : {}),
-    })
-    const session = await options.callbacks.session({
-      session: { user: {} as SessionUser, expires: '' },
-      token: updatedToken,
-    })
-    const reencoded = await encodeJwt({
-      token: updatedToken,
-      secret,
-      maxAge: BROWSER_SESSION_SECONDS,
-    })
-    const setCookies = setChunkedCookieHeaders(
-      names.sessionToken,
-      reencoded,
-      sessionCookieOptions(secure),
-      cookies.keys()
-    )
-    return jsonResponse(session, { setCookies })
-  } catch {
-    const cleared = clearChunkedCookieHeaders(
-      names.sessionToken,
-      sessionCookieOptions(secure),
-      cookies.keys()
-    )
-    return jsonResponse({}, { setCookies: cleared })
-  }
+  return jsonResponse(session, {
+    setCookies: await sessionCookies(token, cookies, secret, secure),
+  })
 }
 
 async function handleCredentialsCallback(
@@ -345,15 +294,11 @@ async function handleCredentialsCallback(
   const names = authCookieNames(secure)
 
   if (!verifyCsrfToken(cookies.get(names.csrfToken), body.csrfToken, secret)) {
-    const errorUrl = `${baseUrl.replace(/\/$/, '')}${SIGN_IN_PATH}?csrf=true`
+    const errorUrl = `${baseUrl}${SIGN_IN_PATH}?csrf=true`
     return redirectOrJson(errorUrl, returnJson, { statusForJson: 403 })
   }
 
-  const options = await getAuthOptions()
-  const provider = options.providers.find(
-    (item): item is CredentialsProviderConfig =>
-      item.type === 'credentials' && item.id === providerId
-  )
+  const provider = credentialSignIns.find(({ id }) => id === providerId)
   if (!provider) {
     return jsonResponse({ error: 'Unknown provider' }, { status: 400 })
   }
@@ -363,18 +308,17 @@ async function handleCredentialsCallback(
     baseUrl
   )
   const errorRedirect = (code: string) =>
-    `${baseUrl.replace(/\/$/, '')}${SIGN_IN_PATH}?error=${encodeURIComponent(code)}`
+    `${baseUrl}${SIGN_IN_PATH}?error=${encodeURIComponent(code)}`
 
-  let user: AuthUser | null
+  let user
   try {
-    user = await provider.options.authorize(body, {
-      headers: headerRecordFromRequest(request),
-    })
+    user = await provider.authorize(body, request.headers)
   } catch (error) {
-    const code =
-      error instanceof Error && error.message
-        ? error.message
-        : 'CredentialsSignin'
+    const code = Object.values(SignInError).find(
+      (known) => error instanceof Error && error.message === known
+    )
+    // Not an answer to the sign-in, such as a database failure.
+    if (!code) throw error
     return redirectOrJson(errorRedirect(code), returnJson, {
       statusForJson: 401,
     })
@@ -386,36 +330,9 @@ async function handleCredentialsCallback(
     })
   }
 
-  const account = { provider: provider.id, type: 'credentials' as const }
-  const allowed = await options.callbacks.signIn({ user, account })
-  if (allowed === false) {
-    return redirectOrJson(errorRedirect('AccessDenied'), returnJson, {
-      statusForJson: 403,
-    })
-  }
-  if (typeof allowed === 'string') {
-    return redirectOrJson(allowed, returnJson, { statusForJson: 401 })
-  }
-
-  const newToken = await options.callbacks.jwt({
-    token: {} as AuthJWT,
-    user,
-    account,
-  })
-  const encoded = await encodeJwt({
-    token: newToken,
-    secret,
-    maxAge: BROWSER_SESSION_SECONDS,
-  })
-  const setCookies = setChunkedCookieHeaders(
-    names.sessionToken,
-    encoded,
-    sessionCookieOptions(secure),
-    cookies.keys()
-  )
+  const token = await startSession(user, provider.id, request.headers)
   return redirectOrJson(callbackUrl, returnJson, {
-    statusForJson: 200,
-    setCookies,
+    setCookies: await sessionCookies(token, cookies, secret, secure),
   })
 }
 
@@ -431,7 +348,7 @@ async function handleSignOut(
   const names = authCookieNames(secure)
 
   if (!verifyCsrfToken(cookies.get(names.csrfToken), body.csrfToken, secret)) {
-    const errorUrl = `${baseUrl.replace(/\/$/, '')}${SIGN_IN_PATH}?csrf=true`
+    const errorUrl = `${baseUrl}${SIGN_IN_PATH}?csrf=true`
     return redirectOrJson(errorUrl, returnJson, { statusForJson: 403 })
   }
 
@@ -441,28 +358,20 @@ async function handleSignOut(
   )
   const rawToken = getChunkedCookie(cookies, names.sessionToken)
   if (rawToken) {
-    const decoded = await decodeJwt({ token: rawToken, secret })
-    if (decoded) {
-      const options = await getAuthOptions()
-      await options.events.signOut({ token: decoded })
-    }
+    const token = await decodeJwt({ token: rawToken, secret })
+    if (token?.id && token.sessionId)
+      await signOutBrowserSession(token.id, token.sessionId)
   }
 
-  const cleared = clearChunkedCookieHeaders(
-    names.sessionToken,
-    sessionCookieOptions(secure),
-    cookies.keys()
-  )
   return redirectOrJson(callbackUrl, returnJson, {
-    statusForJson: 200,
-    setCookies: cleared,
+    setCookies: clearedSessionCookies(cookies, secure),
   })
 }
 
 /**
- * `GET /api/auth/signin[/<provider>]`: next-auth's sign-in page, which is
- * Flare's login page. It never starts a sign-in; like next-auth, it passes on
- * the callback URL and an `error`, which defaults to the provider ID.
+ * `GET /api/auth/signin[/<provider>]` leads to the login page and never starts
+ * a sign-in. It passes on the callback URL and an `error`, which defaults to
+ * the provider ID.
  */
 function handleSignInPage(
   request: Request,
@@ -497,7 +406,7 @@ async function handleOidcSignIn(
   const body = await readBodyParams(request)
   const returnJson = wantsJsonRedirect(request, body)
   if (!verifyCsrfToken(cookies.get(names.csrfToken), body.csrfToken, secret)) {
-    const errorUrl = `${baseUrl.replace(/\/$/, '')}${SIGN_IN_PATH}?csrf=true`
+    const errorUrl = `${baseUrl}${SIGN_IN_PATH}?csrf=true`
     return redirectOrJson(errorUrl, returnJson, { statusForJson: 403 })
   }
 
@@ -598,42 +507,11 @@ async function handleOidcCallback(
     )
   }
 
-  const options = await getAuthOptions()
-  const user: AuthUser = {
-    id: profile.sub,
-    name: profile.name ?? null,
-    email: profile.email ?? null,
-    image: profile.picture ?? null,
-  }
-  const account = { provider: 'oidc', type: 'oauth' as const }
+  const signIn = await resolveSsoSignIn(profile, request.headers)
+  if ('refusal' in signIn)
+    return redirectResponse(signIn.refusal, clearedTransient)
 
-  const allowed = await options.callbacks.signIn({ user, account, profile })
-  if (typeof allowed === 'string') {
-    return redirectResponse(allowed, clearedTransient)
-  }
-  if (!allowed) {
-    return redirectResponse(
-      `${SIGN_IN_PATH}?error=AccessDenied`,
-      clearedTransient
-    )
-  }
-
-  const newToken = await options.callbacks.jwt({
-    token: {} as AuthJWT,
-    user,
-    account,
-  })
-  const encoded = await encodeJwt({
-    token: newToken,
-    secret,
-    maxAge: BROWSER_SESSION_SECONDS,
-  })
-  const sessionCookies = setChunkedCookieHeaders(
-    names.sessionToken,
-    encoded,
-    sessionCookieOptions(secure),
-    cookies.keys()
-  )
+  const token = await startSession(signIn.user, 'oidc', request.headers)
   const callbackUrl = resolveCallbackUrl(
     cookies.get(names.callbackUrl),
     baseUrl
@@ -650,21 +528,24 @@ async function handleOidcCallback(
   return redirectResponse(callbackUrl, [
     ...clearedTransient,
     clearCallbackCookie,
-    ...sessionCookies,
+    ...(await sessionCookies(token, cookies, secret, secure)),
   ])
 }
 
-async function dispatchAuthRequest(
-  request: Request,
-  actionSegments: string[],
-  handlerOptions: AuthHandlerOptions
-): Promise<Response> {
-  const [action, providerId] = actionSegments
+/**
+ * Answers all `/api/auth/*` endpoints (`csrf`, `providers`, `session`,
+ * `callback/:provider`, `signout`, `signin`, `signin/oidc`, `callback/oidc`,
+ * `error`).
+ */
+async function answerAuthRequest(request: Request): Promise<Response> {
+  const [action, providerId] = new URL(request.url).pathname
+    .slice('/api/auth/'.length)
+    .split('/')
   const method = request.method.toUpperCase()
   const cookies = parseCookieHeader(request.headers.get('cookie'))
   const baseUrl = resolveBaseUrl(request)
   const secure = shouldUseSecureAuthCookies()
-  const secret = resolveAuthSecret(handlerOptions.secret)
+  const secret = resolveAuthSecret()
 
   if (action === 'csrf' && method === 'GET') {
     return handleCsrf(cookies, secret, secure)
@@ -713,21 +594,12 @@ async function dispatchAuthRequest(
   return jsonResponse({ error: 'Unknown auth action' }, { status: 404 })
 }
 
-/**
- * Handles all `/api/auth/*` endpoints (`csrf`, `providers`, `session`,
- * `callback/:provider`, `signout`, `signin`, `signin/oidc`, `callback/oidc`,
- * `error`).
- */
-export async function handleAuthRequest(
-  request: Request,
-  actionSegments?: string[],
-  options: AuthHandlerOptions = {}
-): Promise<Response> {
-  const segments = parseActionSegments(request, actionSegments)
-  if (getRequestContext()) {
-    return dispatchAuthRequest(request, segments, options)
+export async function handleAuthRequest(request: Request): Promise<Response> {
+  try {
+    return await answerAuthRequest(request)
+  } catch (error) {
+    if (error instanceof HttpError && error.status === 413)
+      return jsonResponse({ error: error.message }, { status: 413 })
+    throw error
   }
-  return withRequestContext(request, () =>
-    dispatchAuthRequest(request, segments, options)
-  )
 }

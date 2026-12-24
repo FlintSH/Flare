@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { z } from 'zod'
 
 import { HttpError, unavailable } from '@/lib/http/errors'
@@ -28,8 +28,6 @@ const answer = (handle: (request: Request) => Promise<unknown>) =>
       body: JSON.stringify({ name: 5 }),
     })
   )
-
-afterEach(() => vi.restoreAllMocks())
 
 describe('the route kernel', () => {
   it('words request input the family way and logs nothing', async () => {

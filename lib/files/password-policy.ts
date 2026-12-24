@@ -2,13 +2,7 @@ import { z } from 'zod'
 
 import { PASSWORD_MAX_BYTES } from '@/lib/users/account-rules'
 
-import {
-  FILE_PASSWORD_MIN_LENGTH,
-  filePasswordHint,
-  filePasswordProblem,
-} from './password-rules'
-
-export { FILE_PASSWORD_MIN_LENGTH, filePasswordHint }
+import { FILE_PASSWORD_MIN_LENGTH, filePasswordProblem } from './password-rules'
 
 /**
  * A new file password. An empty string keeps its existing meaning: no
@@ -26,7 +20,6 @@ export const newFilePasswordSchema = z.string().superRefine((value, ctx) => {
     })
 })
 
-/** The message for a rejected password field, if that is what failed. */
 export function filePasswordIssue(error: unknown): string | null {
   if (!(error instanceof z.ZodError)) return null
   const issue = error.issues.find((entry) => entry.path.at(-1) === 'password')

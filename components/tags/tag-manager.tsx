@@ -1,17 +1,10 @@
-'use client'
-
 import { useState } from 'react'
 
 import { ArrowRight, Loader2, Plus, Sparkles, Tag } from 'lucide-react'
 
 import { useDeleteFilesOption } from '@/components/delete-files-option'
-import {
-  type RuleSource,
-  deleteTagQuestion,
-  ruleAppliedToast,
-  ruleOfferLine,
-  savesNewRule,
-} from '@/components/tags/tag-rules'
+import { FormError } from '@/components/shared/form-error'
+import { ruleAppliedToast, savesNewRule } from '@/components/tags/tag-rules'
 import { Button } from '@/components/ui/button'
 import {
   Dialog,
@@ -32,9 +25,10 @@ import {
 } from '@/components/ui/select'
 import { Switch } from '@/components/ui/switch'
 
-import { apiRequest } from '@/lib/client/request'
+import { apiRequest, errorMessage } from '@/lib/client/request'
 import { allows } from '@/lib/permissions/actions'
 import {
+  type RuleSource,
   TAG_NAME_MAX_LENGTH,
   TAG_RULE_MAX_LENGTH,
   type TagView,
@@ -44,7 +38,7 @@ import { usePermissions } from '@/hooks/use-permissions'
 import { useRequestLifetime } from '@/hooks/use-request-lifetime'
 import { useUsedBy } from '@/hooks/use-saved-uses'
 import { TAG_REQUEST_FAILED, useTags } from '@/hooks/use-tags'
-import { useToast } from '@/hooks/use-toast'
+import { toast } from '@/hooks/use-toast'
 
 type RequestLifetime = ReturnType<typeof useRequestLifetime>
 
@@ -73,7 +67,7 @@ async function runTagRequest(
     await work(signal)
   } catch (error) {
     if (!signal.aborted) {
-      setError(error instanceof Error ? error.message : fallback)
+      setError(errorMessage(error, fallback))
     }
   }
   if (!signal.aborted) setBusy(false)
@@ -168,92 +162,38 @@ export function TagManager({
         {...(editing && !offer ? { 'aria-describedby': undefined } : {})}
       >
         <ManagerHeading offer={offer} editing={editing} />
-        <ManagerBody
-          offer={offer}
-          editing={editing}
-          lifetime={lifetime}
-          busy={busy}
-          setBusy={setBusy}
-          changed={changed}
-          search={search}
-          onSearchChange={setSearch}
-          onSelect={setEditing}
-          onDeleted={onDeleted}
-          onOffer={setOffer}
-          leaveLabel={startNew ? 'Cancel' : 'Back'}
-          onLeave={leave}
-          onDone={() => onOpenChange(false)}
-        />
+        {offer ? (
+          <RuleOfferActions
+            offer={offer}
+            lifetime={lifetime}
+            busy={busy}
+            setBusy={setBusy}
+            changed={changed}
+            onDone={leave}
+          />
+        ) : editing ? (
+          <TagEditor
+            key={editing === 'new' ? 'new' : editing.id}
+            existing={editing === 'new' ? null : editing}
+            lifetime={lifetime}
+            busy={busy}
+            setBusy={setBusy}
+            changed={changed}
+            onDeleted={onDeleted}
+            onOffer={setOffer}
+            leaveLabel={startNew ? 'Cancel' : 'Back'}
+            onLeave={leave}
+          />
+        ) : (
+          <TagList
+            search={search}
+            onSearchChange={setSearch}
+            onSelect={setEditing}
+            onDone={() => onOpenChange(false)}
+          />
+        )}
       </DialogContent>
     </Dialog>
-  )
-}
-
-/** The active step inside the dialog: the rule offer, the tag form, or the list. */
-function ManagerBody({
-  offer,
-  editing,
-  lifetime,
-  busy,
-  setBusy,
-  changed,
-  search,
-  onSearchChange,
-  onSelect,
-  onDeleted,
-  onOffer,
-  leaveLabel,
-  onLeave,
-  onDone,
-}: {
-  offer: RuleOffer | null
-  editing: Editing
-  lifetime: RequestLifetime
-  busy: boolean
-  setBusy: (busy: boolean) => void
-  changed: () => unknown
-  search: string
-  onSearchChange: (search: string) => void
-  onSelect: (tag: TagView | 'new') => void
-  onDeleted: (id: string) => void
-  onOffer: (offer: RuleOffer) => void
-  leaveLabel: string
-  onLeave: () => void
-  onDone: () => void
-}) {
-  if (offer)
-    return (
-      <RuleOfferActions
-        offer={offer}
-        lifetime={lifetime}
-        busy={busy}
-        setBusy={setBusy}
-        changed={changed}
-        onDone={onLeave}
-      />
-    )
-  if (editing)
-    return (
-      <TagEditor
-        key={editing === 'new' ? 'new' : editing.id}
-        existing={editing === 'new' ? null : editing}
-        lifetime={lifetime}
-        busy={busy}
-        setBusy={setBusy}
-        changed={changed}
-        onDeleted={onDeleted}
-        onOffer={onOffer}
-        leaveLabel={leaveLabel}
-        onLeave={onLeave}
-      />
-    )
-  return (
-    <TagListView
-      search={search}
-      onSearchChange={onSearchChange}
-      onSelect={onSelect}
-      onDone={onDone}
-    />
   )
 }
 
@@ -270,7 +210,7 @@ function ManagerHeading({
       <DialogHeader>
         <DialogTitle>Apply rule to existing files?</DialogTitle>
         <DialogDescription className="break-words">
-          {ruleOfferLine(offer.tag)}
+          Files you already have that match get “{offer.tag.name}” too.
         </DialogDescription>
       </DialogHeader>
     )
@@ -287,43 +227,6 @@ function ManagerHeading({
         Group files across folders. Each file can have several tags.
       </DialogDescription>
     </DialogHeader>
-  )
-}
-
-/** The tags, to pick one to edit, and the way to a new one. */
-function TagListView({
-  search,
-  onSearchChange,
-  onSelect,
-  onDone,
-}: {
-  search: string
-  onSearchChange: (search: string) => void
-  onSelect: (tag: TagView | 'new') => void
-  onDone: () => void
-}) {
-  const { tags, loading, error, reload } = useTags()
-  return (
-    <>
-      <TagList
-        tags={tags}
-        loading={loading}
-        loadError={error}
-        onRetry={() => void reload()}
-        search={search}
-        onSearchChange={onSearchChange}
-        onSelect={onSelect}
-      />
-      <DialogFooter>
-        <Button variant="ghost" onClick={onDone}>
-          Done
-        </Button>
-        <Button onClick={() => onSelect('new')}>
-          <Plus className="mr-2 h-4 w-4" />
-          Create tag
-        </Button>
-      </DialogFooter>
-    </>
   )
 }
 
@@ -346,7 +249,6 @@ function RuleOfferActions({
   changed: () => unknown
   onDone: () => void
 }) {
-  const { toast } = useToast()
   const [error, setError] = useState('')
   const apply = () =>
     runTagRequest(
@@ -364,11 +266,7 @@ function RuleOfferActions({
     )
   return (
     <>
-      {error && (
-        <p role="alert" className="text-sm text-destructive">
-          {error}
-        </p>
-      )}
+      <FormError error={error} />
       <DialogFooter>
         <Button variant="ghost" disabled={busy} onClick={onDone}>
           Not now
@@ -408,7 +306,6 @@ function TagEditor({
   /** Saved, deleted or given up: the form is finished with. */
   onLeave: () => void
 }) {
-  const { toast } = useToast()
   const { user } = usePermissions()
   const canApply = allows(user, 'applyTagRule')
   // Asked for as the form opens, so the confirm is whole when it shows.
@@ -522,11 +419,7 @@ function TagEditor({
           busy={busy}
         />
       )}
-      {error && (
-        <p role="alert" className="text-sm text-destructive">
-          {error}
-        </p>
-      )}
+      <FormError error={error} />
       {confirmDelete && existing ? (
         <DeleteTagConfirm
           tag={existing}
@@ -610,12 +503,40 @@ function SavedRuleActions({
   }
   if (!canApply) return null
   return (
-    <ApplyRuleControl
-      confirming={confirming}
-      onConfirmingChange={onConfirmingChange}
-      onApply={onApply}
-      busy={busy}
-    />
+    <div className="space-y-2">
+      {confirming ? (
+        <div className="rounded-lg bg-muted/50 p-3 text-sm">
+          <p>
+            Apply this rule to existing files? Other tags stay in place. Removed
+            tags stay removed.
+          </p>
+          <div className="mt-3 flex gap-2">
+            <Button type="button" size="sm" onClick={onApply} disabled={busy}>
+              Apply to existing files
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              variant="ghost"
+              onClick={() => onConfirmingChange(false)}
+              disabled={busy}
+            >
+              Cancel
+            </Button>
+          </div>
+        </div>
+      ) : (
+        <Button
+          type="button"
+          variant="link"
+          className="h-auto p-0 text-sm"
+          disabled={busy}
+          onClick={() => onConfirmingChange(true)}
+        >
+          Apply rule to existing files…
+        </Button>
+      )}
+    </div>
   )
 }
 
@@ -671,55 +592,6 @@ function TagRuleFields({
   )
 }
 
-function ApplyRuleControl({
-  confirming,
-  onConfirmingChange,
-  onApply,
-  busy,
-}: {
-  confirming: boolean
-  onConfirmingChange: (confirming: boolean) => void
-  onApply: () => void
-  busy: boolean
-}) {
-  return (
-    <div className="space-y-2">
-      {confirming ? (
-        <div className="rounded-lg bg-muted/50 p-3 text-sm">
-          <p>
-            Apply this rule to existing files? Other tags stay in place. Removed
-            tags stay removed.
-          </p>
-          <div className="mt-3 flex gap-2">
-            <Button type="button" size="sm" onClick={onApply} disabled={busy}>
-              Apply to existing files
-            </Button>
-            <Button
-              type="button"
-              size="sm"
-              variant="ghost"
-              onClick={() => onConfirmingChange(false)}
-              disabled={busy}
-            >
-              Cancel
-            </Button>
-          </div>
-        </div>
-      ) : (
-        <Button
-          type="button"
-          variant="link"
-          className="h-auto p-0 text-sm"
-          disabled={busy}
-          onClick={() => onConfirmingChange(true)}
-        >
-          Apply rule to existing files…
-        </Button>
-      )}
-    </div>
-  )
-}
-
 function DeleteTagConfirm({
   tag,
   usedBy,
@@ -741,7 +613,10 @@ function DeleteTagConfirm({
   )
   return (
     <div className="rounded-lg border border-destructive/30 p-3 text-sm">
-      <p>{deleteTagQuestion(tag, deleting)}</p>
+      <p>
+        Delete “{tag.name}”{tag.ruleSource && ' and its rule'}?
+        {!deleting && ' Files with this tag aren’t deleted.'}
+      </p>
       {usedBy && <p className="mt-1">{usedBy}</p>}
       {option && <div className="mt-3">{option}</div>}
       <div className="mt-3 flex flex-wrap gap-2">
@@ -769,23 +644,19 @@ function DeleteTagConfirm({
   )
 }
 
+/** The tags, to pick one to edit, and the way to a new one. */
 function TagList({
-  tags,
-  loading,
-  loadError,
-  onRetry,
   search,
   onSearchChange,
   onSelect,
+  onDone,
 }: {
-  tags: TagView[]
-  loading: boolean
-  loadError: boolean
-  onRetry: () => void
   search: string
   onSearchChange: (search: string) => void
-  onSelect: (tag: TagView) => void
+  onSelect: (tag: TagView | 'new') => void
+  onDone: () => void
 }) {
+  const { tags, loading, error, reload } = useTags()
   return (
     <>
       {tags.length > 5 && (
@@ -797,89 +668,66 @@ function TagList({
         />
       )}
       <div className="max-h-[50vh] overflow-y-auto">
-        <TagListBody
-          tags={tags}
-          loading={loading}
-          loadError={loadError}
-          onRetry={onRetry}
-          search={search}
-          onSelect={onSelect}
-        />
+        {loading ? (
+          <p className="py-6 text-center text-sm text-muted-foreground">
+            Loading tags…
+          </p>
+        ) : error ? (
+          <Button variant="outline" onClick={() => void reload()}>
+            Retry loading tags
+          </Button>
+        ) : !tags.length ? (
+          <div className="py-8 text-center">
+            <Tag className="mx-auto mb-3 h-7 w-7 text-muted-foreground" />
+            <p className="text-sm font-medium">No tags yet</p>
+            <p className="mx-auto mt-2 max-w-xs text-sm leading-6 text-muted-foreground">
+              Tag files by hand or set a rule for new uploads.
+            </p>
+          </div>
+        ) : (
+          <div className="space-y-1">
+            {tags
+              .filter((tag) =>
+                tag.name.toLowerCase().includes(search.toLowerCase())
+              )
+              .map((tag) => (
+                <button
+                  key={tag.id}
+                  onClick={() => onSelect(tag)}
+                  className="flex w-full items-center gap-3 rounded-lg px-3 py-3 text-left hover:bg-muted/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                >
+                  <Tag className="h-4 w-4 shrink-0 text-muted-foreground" />
+                  <span className="min-w-0 flex-1">
+                    <span className="block truncate text-sm font-semibold">
+                      {tag.name}
+                    </span>
+                    <span className="mt-0.5 flex items-center gap-1.5 text-xs tabular-nums text-muted-foreground">
+                      {tag.fileCount.toLocaleString('en-US')}{' '}
+                      {tag.fileCount === 1 ? 'file' : 'files'}
+                      {tag.ruleSource && (
+                        <>
+                          <span>·</span>
+                          <Sparkles className="h-3 w-3" />
+                          Automatic
+                        </>
+                      )}
+                    </span>
+                  </span>
+                  <ArrowRight className="h-4 w-4 text-muted-foreground" />
+                </button>
+              ))}
+          </div>
+        )}
       </div>
+      <DialogFooter>
+        <Button variant="ghost" onClick={onDone}>
+          Done
+        </Button>
+        <Button onClick={() => onSelect('new')}>
+          <Plus className="mr-2 h-4 w-4" />
+          Create tag
+        </Button>
+      </DialogFooter>
     </>
-  )
-}
-
-function TagListBody({
-  tags,
-  loading,
-  loadError,
-  onRetry,
-  search,
-  onSelect,
-}: {
-  tags: TagView[]
-  loading: boolean
-  loadError: boolean
-  onRetry: () => void
-  search: string
-  onSelect: (tag: TagView) => void
-}) {
-  if (loading) {
-    return (
-      <p className="py-6 text-center text-sm text-muted-foreground">
-        Loading tags…
-      </p>
-    )
-  }
-  if (loadError) {
-    return (
-      <Button variant="outline" onClick={onRetry}>
-        Retry loading tags
-      </Button>
-    )
-  }
-  if (!tags.length) {
-    return (
-      <div className="py-8 text-center">
-        <Tag className="mx-auto mb-3 h-7 w-7 text-muted-foreground" />
-        <p className="text-sm font-medium">No tags yet</p>
-        <p className="mx-auto mt-2 max-w-xs text-sm leading-6 text-muted-foreground">
-          Tag files by hand or set a rule for new uploads.
-        </p>
-      </div>
-    )
-  }
-  return (
-    <div className="space-y-1">
-      {tags
-        .filter((tag) => tag.name.toLowerCase().includes(search.toLowerCase()))
-        .map((tag) => (
-          <button
-            key={tag.id}
-            onClick={() => onSelect(tag)}
-            className="flex w-full items-center gap-3 rounded-lg px-3 py-3 text-left hover:bg-muted/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-          >
-            <Tag className="h-4 w-4 shrink-0 text-muted-foreground" />
-            <span className="min-w-0 flex-1">
-              <span className="block truncate text-sm font-semibold">
-                {tag.name}
-              </span>
-              <span className="mt-0.5 flex items-center gap-1.5 text-xs tabular-nums text-muted-foreground">
-                {tag.fileCount.toLocaleString('en-US')}{' '}
-                {tag.fileCount === 1 ? 'file' : 'files'}
-                {tag.ruleSource && (
-                  <>
-                    <span>·</span>
-                    <Sparkles className="h-3 w-3" />
-                    Automatic
-                  </>
-                )}
-              </span>
-            </span>
-            <ArrowRight className="h-4 w-4 text-muted-foreground" />
-          </button>
-        ))}
-    </div>
   )
 }

@@ -9,7 +9,7 @@ import {
   screen,
   within,
 } from '@testing-library/react'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { FilterPanel } from '@/components/dashboard/file-grid/filter-panel'
 import { SearchField } from '@/components/dashboard/file-grid/search-field'
@@ -17,9 +17,6 @@ import { SearchField } from '@/components/dashboard/file-grid/search-field'
 import { type LibraryFilters, readLibraryFilters } from '@/lib/library/contract'
 import { type Narrowing, filterTokens } from '@/lib/library/narrowing'
 
-vi.mock('@/components/find/find-host', () => ({
-  useFindHost: () => ({ features: {}, manageTags: () => {} }),
-}))
 // The list of suggestions has its own checks in the browser suite. Here it
 // only keeps what the field hands it, so a test can do what a list would.
 const list = vi.hoisted(() => ({
@@ -69,19 +66,18 @@ const view = (query = '') => readLibraryFilters(new URLSearchParams(query))
 function Library({
   start = view(),
   onSearch,
-  onListed,
   types = fileTypes,
-  placeholder,
+  placeholder = 'Search your files',
 }: {
   start?: LibraryFilters
   placeholder?: string
   onSearch?: (words: string) => void
-  onListed?: (listed: boolean) => void
   types?: string[]
 }) {
   const [filters, setFilters] = useState(start)
   const [filtering, setFiltering] = useState(false)
   const box = useRef<HTMLDivElement>(null)
+  const input = useRef<HTMLInputElement>(null)
   const narrow = (changes: Narrowing) =>
     setFilters((current) => ({ ...current, ...changes }))
   const context = { tags, fileTypes: types }
@@ -92,6 +88,7 @@ function Library({
     // eslint-disable-next-line react-hooks/refs -- createElement hands the ref object through as a prop, as JSX would; nothing reads .current here
     createElement(SearchField, {
       boxRef: box,
+      inputRef: input,
       filters,
       tokens,
       onSearch: (words: string) => {
@@ -99,7 +96,6 @@ function Library({
         narrow({ search: words })
       },
       onNarrow: narrow,
-      onListed,
       placeholder,
       // eslint-disable-next-line react-hooks/refs -- createElement hands the ref object through as a prop, as JSX would; nothing reads .current here
       children: createElement(FilterPanel, {
@@ -113,6 +109,11 @@ function Library({
         onManageTags: () => {},
       }),
     }),
+    createElement(
+      'button',
+      { onClick: () => narrow({ search: '' }) },
+      'Reset elsewhere'
+    ),
     createElement(
       'output',
       { 'data-testid': 'filters' },
@@ -137,17 +138,13 @@ const openPanel = () => {
   fireEvent.click(
     screen.getByRole('button', { name: /^Filter(, \d+ applied)?$/ })
   )
-  return within(screen.getByRole('dialog'))
+  return within(screen.getByRole('dialog', { name: 'Filters' }))
 }
 
 beforeEach(() => {
   vi.useFakeTimers()
   // jsdom has no media queries: a wide screen with a mouse.
   window.matchMedia = vi.fn().mockReturnValue({ matches: false })
-})
-afterEach(() => {
-  cleanup()
-  vi.useRealTimers()
 })
 
 describe('the library’s search field', () => {
@@ -215,30 +212,30 @@ describe('the library’s search field', () => {
   })
 
   it('says while its list is showing, and when it is put away', async () => {
-    const onListed = vi.fn()
-    render(createElement(Library, { onListed, start: view('folder=f1') }))
+    render(createElement(Library, { start: view('folder=f1') }))
+    const listed = () => field().getAttribute('aria-expanded')
     fireEvent.focus(field())
     type('canyon')
     await act(async () => {
       await vi.dynamicImportSettled()
     })
     // Words alone show nothing: the list has to have something to offer.
-    expect(onListed.mock.calls.at(-1)).toEqual([false])
+    expect(listed()).toBe('false')
     act(() => list.props?.onState({ expanded: true }))
-    expect(onListed.mock.calls.at(-1)).toEqual([true])
+    expect(listed()).toBe('true')
     act(() => list.props?.onState({ expanded: false }))
-    expect(onListed.mock.calls.at(-1)).toEqual([false])
+    expect(listed()).toBe('false')
     act(() => list.props?.onState({ expanded: true }))
     // Esc puts the list away and keeps the words.
     fireEvent.keyDown(field(), { key: 'Escape' })
-    expect(onListed.mock.calls.at(-1)).toEqual([false])
+    expect(listed()).toBe('false')
     expect(field().value).toBe('canyon')
     // New words bring it back; leaving the field puts it away.
     type('canyons')
     act(() => list.props?.onState({ expanded: true }))
-    expect(onListed.mock.calls.at(-1)).toEqual([true])
+    expect(listed()).toBe('true')
     fireEvent.blur(field())
-    expect(onListed.mock.calls.at(-1)).toEqual([false])
+    expect(listed()).toBe('false')
   })
 
   it('keeps the keys when a row that went nowhere puts the list away', async () => {
@@ -282,16 +279,6 @@ describe('the library’s search field', () => {
     expect(filters().search).toBe('canyon')
     expect(field().value).toBe('canyon')
     expect(document.activeElement).not.toBe(field())
-  })
-
-  it('searches for a filter’s name like any other words', () => {
-    const onSearch = vi.fn()
-    render(createElement(Library, { onSearch }))
-    fireEvent.focus(field())
-    type('public')
-    rest()
-    expect(onSearch.mock.calls).toEqual([['public']])
-    expect(tokens()).toEqual([])
   })
 
   it('shows each filter as a token that comes out on its own', () => {
@@ -389,20 +376,6 @@ describe('the library’s search field', () => {
     cleanup()
     render(createElement(Library, { start: view('visibility=public&tag=t1') }))
     expect(crowded()).toBe(true)
-    // The tokens hide and the Filter button's count shows, on phones only.
-    const [token] = screen.getAllByRole('button', {
-      name: /^Remove .* filter$/,
-    })
-    expect(token.className).toContain(
-      'group-data-[crowded]/field:max-sm:hidden'
-    )
-    const count = within(
-      screen.getByRole('button', { name: 'Filter, 2 applied' })
-    ).getByText('2')
-    expect(count.className).toContain(
-      'group-data-[crowded]/field:max-sm:inline'
-    )
-    expect(count.className).toContain('hidden')
     cleanup()
     // Words alone crowd nothing.
     render(createElement(Library, { start: view('search=canyon') }))
@@ -449,22 +422,14 @@ describe('the library’s search field', () => {
   })
 
   it('follows a search that changed somewhere else', () => {
-    const { rerender } = render(
-      createElement(Library, { key: 'a', start: view('search=one') })
-    )
+    render(createElement(Library, { start: view('search=one') }))
     expect(field().value).toBe('one')
-    rerender(createElement(Library, { key: 'b', start: view() }))
+    fireEvent.click(screen.getByRole('button', { name: 'Reset elsewhere' }))
     expect(field().value).toBe('')
   })
 })
 
 describe('the Filter panel', () => {
-  it('has a name', () => {
-    render(createElement(Library))
-    openPanel()
-    expect(screen.getByRole('dialog', { name: 'Filters' })).toBeTruthy()
-  })
-
   it('chooses kinds of file, each a whole group of types', () => {
     render(createElement(Library))
     const panel = openPanel()
@@ -500,18 +465,11 @@ describe('the Filter panel', () => {
           choice.textContent,
           choice.getAttribute('aria-pressed'),
         ])
-    // The tint a chosen choice has: what's in the results.
-    const tinted = () =>
-      documents
-        .getAllByRole('button')
-        .filter((choice) => choice.className.includes('bg-primary/10'))
-        .map((choice) => choice.textContent)
-    // None marked: the kind is all of them, and they all show as in.
+    // None marked: the kind is all of them.
     expect(marked()).toEqual([
       ['PDF', 'false'],
       ['Plain text', 'false'],
     ])
-    expect(tinted()).toEqual(['PDF', 'Plain text'])
     expect(tokens()).toEqual(['Videos', 'Documents'])
     // From the whole kind, choosing a type is that type alone.
     fireEvent.click(documents.getByRole('button', { name: 'Plain text' }))
@@ -519,7 +477,6 @@ describe('the Filter panel', () => {
       ['PDF', 'false'],
       ['Plain text', 'true'],
     ])
-    expect(tinted()).toEqual(['Plain text'])
     expect(tokens()).toEqual(['Videos', 'Plain text'])
     expect(
       type
@@ -532,7 +489,6 @@ describe('the Filter panel', () => {
       ['PDF', 'false'],
       ['Plain text', 'false'],
     ])
-    expect(tinted()).toEqual(['PDF', 'Plain text'])
     expect(tokens()).toEqual(['Videos', 'Documents'])
   })
 

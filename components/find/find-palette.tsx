@@ -1,19 +1,17 @@
-'use client'
-
 import { useEffect, useEffectEvent, useId, useRef, useState } from 'react'
 
 import { Loader2, Search } from 'lucide-react'
 
 import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog'
 
-import { asLink, linkCarriesCredential, searchHold } from '@/lib/client/give'
+import { pasteIsWhole } from '@/lib/client/give'
 import type { InstanceFeatures } from '@/lib/navigation/places'
 
 import { usePermissions } from '@/hooks/use-permissions'
 
 import { optionId, useChoice } from './find-choice'
 import { FindList } from './find-list'
-import { ownKeys, peekLastFind, takeLastFind } from './find-memory'
+import { forgetLastFind, ownKeys, peekLastFind } from './find-memory'
 import { useFind } from './use-find'
 
 /**
@@ -35,10 +33,10 @@ function focusedOrItsButton() {
 }
 
 /**
- * Search, brought to wherever you are: ⌘K on a page that has no search field
- * of its own in view. A card over the page on wide screens, the whole screen
- * on a phone. Typed words are searched once they could mean something; pasted
- * secrets, links and long text never are.
+ * Search over any page, opened with ⌘K or from the account menu. A card over
+ * the page on wide screens, the whole screen on a phone. Typed words are
+ * searched once they could mean something; pasted secrets, links and long text
+ * never are.
  */
 export function FindPalette({
   onClose,
@@ -64,12 +62,10 @@ export function FindPalette({
   // the result chosen, so the next match is a key away. Once.
   const [opened] = useState(() => {
     const resumed = peekLastFind(user?.id)
-    return { query: resumed?.query ?? '', row: resumed?.row ?? null }
+    return { query: resumed?.query ?? '', row: resumed?.row }
   })
-  // Taken once mounted (not in the initializer, which React may run twice).
-  useEffect(() => {
-    takeLastFind(user?.id)
-  }, [user?.id])
+  // Not in the initializer, which React may run twice.
+  useEffect(forgetLastFind, [])
   const [query, setQuery] = useState(opened.query)
   // Enter pressed while the words were still being searched: it runs the
   // first row of their answer, not of the one before.
@@ -86,14 +82,8 @@ export function FindPalette({
     leaving: () => {},
     onManageTags,
   })
-  const choice = useChoice(find, true)
-  // What Enter runs: the row picked, the result it reopened with once that
-  // search is back, or the answer's first row.
-  const resumedRow =
-    !choice.picked && opened.row && query === opened.query
-      ? find.choosable.find((row) => row.value === opened.row)
-      : undefined
-  const active = resumedRow ?? choice.active
+  const choice = useChoice(find, true, opened.row)
+  const { active } = choice
   const runActive = useEffectEvent(() => void active?.run())
   useEffect(() => {
     if (!enterWaiting.current || find.searching) return
@@ -153,13 +143,7 @@ export function FindPalette({
               event.preventDefault()
               // A row chosen now is what Enter means, not the answer awaited.
               enterWaiting.current = false
-              // From the row it reopened on, not from the top.
-              if (resumedRow) {
-                const at = find.choosable.indexOf(resumedRow)
-                const step = event.key === 'ArrowDown' ? 1 : -1
-                const rows = find.choosable
-                choice.pick(rows[(at + step + rows.length) % rows.length].value)
-              } else choice.move(event.key === 'ArrowDown' ? 1 : -1)
+              choice.move(event.key === 'ArrowDown' ? 1 : -1)
               return
             }
             if (event.key !== 'Enter') return
@@ -180,10 +164,7 @@ export function FindPalette({
         >
           <DialogTitle className="sr-only">Search</DialogTitle>
           <div className="flex items-center gap-2 border-b border-border/70 px-4">
-            <Search
-              className="h-4 w-4 shrink-0 text-primary"
-              aria-hidden="true"
-            />
+            <Search className="h-4 w-4 shrink-0 text-primary" />
             <input
               ref={input}
               role="combobox"
@@ -209,18 +190,7 @@ export function FindPalette({
                 // An input keeps one line of what's pasted; search keeps
                 // the whole text so it can offer Paste instead.
                 const pasted = event.clipboardData.getData('text/plain')
-                // A pasted secret (or credential link) replaces what's
-                // there, so it's judged, and held back, on its own.
-                const alone = searchHold(pasted).reason
-                const credentialLink =
-                  alone === 'link' &&
-                  Boolean(linkCarriesCredential(asLink(pasted.trim()) ?? ''))
-                if (
-                  !/\n/.test(pasted.trim()) &&
-                  alone !== 'secret' &&
-                  !credentialLink
-                )
-                  return
+                if (!pasteIsWhole(pasted)) return
                 event.preventDefault()
                 type(pasted)
               }}

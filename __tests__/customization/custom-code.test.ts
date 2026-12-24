@@ -1,8 +1,10 @@
 import { renderCustomHeadHtml, renderSpaShell } from '@/server/html/shell'
-import { readFileSync } from 'node:fs'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { customStylesheet, headElements } from '@/lib/customization/custom-code'
+import {
+  customHeadHtml,
+  customStylesheet,
+} from '@/lib/customization/custom-code'
 
 const advanced = vi.hoisted(() => ({ customCSS: '', customHead: '' }))
 
@@ -96,59 +98,35 @@ describe('custom CSS', () => {
 })
 
 describe('custom head HTML', () => {
-  it('keeps the head elements, in order, with React’s attribute names', () => {
+  it('keeps the head elements in order and as written', () => {
+    const elements = [
+      '<meta name="google-site-verification" content="abc" />',
+      '<script async src="https://example.com/gtag.js?id=G-1&amp;l=dl"></script>',
+      '<script>window.dataLayer = window.dataLayer || []; if (a < b) document.write("</div>")</script>',
+      `<link rel="preload" as="style" href="/f.css" onload="this.rel='stylesheet'" crossorigin>`,
+      '<title>Files &amp; more</title>',
+      '<meta charset=utf-8>',
+    ]
     expect(
-      headElements(
-        `<!-- analytics -->
-        <meta name="google-site-verification" content="abc" />
-        <script async src="https://example.com/gtag.js?id=G-1&amp;l=dl"></script>
-        <script>window.dataLayer = window.dataLayer || []; if (a < b) document.write("</div>")</script>
-        <link rel="preload" as="style" href="/f.css" onload="this.rel='stylesheet'" crossorigin>
-        <title>Files &amp; more</title>
-        <meta charset=utf-8><meta http-equiv="x-ua-compatible" content="ie=edge" class=one style="color: red">`
-      )
-    ).toEqual([
-      {
-        tag: 'meta',
-        props: { name: 'google-site-verification', content: 'abc' },
-      },
-      {
-        tag: 'script',
-        props: { async: true, src: 'https://example.com/gtag.js?id=G-1&l=dl' },
-        content: '',
-      },
-      {
-        tag: 'script',
-        props: {},
-        content:
-          'window.dataLayer = window.dataLayer || []; if (a < b) document.write("</div>")',
-      },
-      {
-        tag: 'link',
-        props: { rel: 'preload', as: 'style', href: '/f.css', crossOrigin: '' },
-      },
-      { tag: 'title', props: {}, content: 'Files & more' },
-      { tag: 'meta', props: { charSet: 'utf-8' } },
-      {
-        tag: 'meta',
-        props: {
-          httpEquiv: 'x-ua-compatible',
-          content: 'ie=edge',
-          className: 'one',
-        },
-      },
-    ])
+      customHeadHtml(`<!-- analytics -->\n${elements.join('\n')} text`)
+    ).toBe(elements.join(''))
   })
 
   it('leaves out what would end the head, but not head elements inside it', () => {
     expect(
-      headElements(
+      customHeadHtml(
         '<div class="banner">Hello <meta name="theme-color" content="#000"></div> text <iframe><script>alert(1)</script></iframe><svg><title>Logo</title></svg><noscript><img src="/pixel.gif"></noscript>'
       )
-    ).toEqual([
-      { tag: 'meta', props: { name: 'theme-color', content: '#000' } },
-      { tag: 'noscript', props: {}, content: '<img src="/pixel.gif">' },
-    ])
+    ).toBe(
+      '<meta name="theme-color" content="#000"><noscript><img src="/pixel.gif"></noscript>'
+    )
+  })
+
+  it('leaves out a tag that never ends and ends an open element', () => {
+    const kept = '<meta name="a" content="b">'
+    expect(customHeadHtml(`${kept}<link href="/a.css>`)).toBe(kept)
+    expect(customHeadHtml(`${kept}<link href="/a.css"`)).toBe(kept)
+    expect(customHeadHtml('<script>start()')).toBe('<script>start()</script>')
   })
 })
 
@@ -183,13 +161,5 @@ describe('custom code on the page', () => {
     advanced.customCSS = 'code { font-family: monospace }'
     expect(await bodyClassOf()).toBe('min-h-screen flex flex-col')
     expect(await bodyClassOf(true)).toBe('font-sans min-h-screen flex flex-col')
-
-    // Inter @font-face and --font-inter remain defined in globals.css.
-    const stylesheet = readFileSync('app/globals.css', 'utf8')
-    expect(stylesheet).toContain("src: url('./fonts/Inter-latin.woff2')")
-    expect(stylesheet).toContain("src: url('./fonts/Inter-other.woff2')")
-    expect(stylesheet).toMatch(
-      /:root \{[^}]*--font-inter: 'Inter', 'Inter Fallback', ui-sans-serif, system-ui, sans-serif;/
-    )
   })
 })

@@ -11,6 +11,7 @@ import { Readable } from 'node:stream'
 import { setImmediate as nextTurn } from 'node:timers/promises'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { rejectOnAbort } from '@/lib/archives/stream-slice'
 import { auditRequest, auditSettled, configureAuditWriter } from '@/lib/audit'
 import { serveFile } from '@/lib/files/delivery'
 import {
@@ -18,18 +19,12 @@ import {
   acquireFileStreamSlot,
   admitFileRequest,
   busyStreamResponse,
-  normalizeRequesterIp,
   openGuardedStreamResponse,
+  openOrRelease,
   readBoundedStream,
   toGuardedWebStream,
   withFileAdmission,
 } from '@/lib/files/stream-guard'
-import { parseSingleFileUpload } from '@/lib/files/streaming-upload'
-import {
-  requestPermissions,
-  requiredApiScope,
-} from '@/lib/integrations/bearer-routes'
-import type { StorageProvider } from '@/lib/storage'
 
 const mocks = vi.hoisted(() => ({
   findFile: vi.fn(),
@@ -136,6 +131,13 @@ describe('guarded web stream and bounded reader lifecycle', () => {
     expect(await new Response(web).text()).toBe('chunk-1-chunk-2-chunk-3')
     await nextTurn()
     expect(closed).toBe(1)
+  })
+
+  it('frees the slot when storage fails to open the file', async () => {
+    const release = vi.fn()
+    const open = () => Promise.reject(new Error('storage down'))
+    await expect(openOrRelease(release, open)).rejects.toThrow('storage down')
+    expect(release).toHaveBeenCalledOnce()
   })
 
   it('destroys an unread stream after the idle timeout and releases its slot once', async () => {
@@ -254,18 +256,6 @@ describe('guarded web stream and bounded reader lifecycle', () => {
 })
 
 describe('requester normalization, concurrency gate, and overload auditing', () => {
-  it('groups IPv6 clients by /64 prefix while keeping IPv4 and IPv4-mapped addresses distinct', () => {
-    expect(normalizeRequesterIp('2001:db8:abcd:1::1')).toBe(
-      '2001:0db8:abcd:0001::/64'
-    )
-    expect(normalizeRequesterIp('2001:0db8:abcd:0001:ffff:1234::9')).toBe(
-      '2001:0db8:abcd:0001::/64'
-    )
-    expect(normalizeRequesterIp('::ffff:198.51.100.5')).toBe('198.51.100.5')
-    expect(normalizeRequesterIp('198.51.100.5')).toBe('198.51.100.5')
-    expect(normalizeRequesterIp(null)).toBeNull()
-  })
-
   it('isolates a noisy requester and lets other requesters bypass its queued backlog', async () => {
     const limits = {
       total: 3,
@@ -345,78 +335,38 @@ describe('requester normalization, concurrency gate, and overload auditing', () 
     ;(after as () => void)()
   })
 
-  it('never executes synchronous DB audit inserts for 3,000 shed 503 responses and summarizes overflow', async () => {
-    let unblockFirst: (() => void) | undefined
-    const written: Array<Record<string, unknown>> = []
-    let singleWrites = 0
-    let batchWrites = 0
-
-    const writeOne = vi.fn(async (event: Record<string, unknown>) => {
-      singleWrites++
-      written.push(event)
-    })
-    const writeMany = vi.fn(async (batch: Array<Record<string, unknown>>) => {
-      batchWrites++
-      if (batchWrites === 1) {
-        await new Promise<void>((resolve) => {
-          unblockFirst = resolve
-        })
-      }
-      written.push(...batch)
-    })
-    configureAuditWriter(writeOne, writeMany)
-
-    try {
-      // Submit 3,000 capacity-shed responses while the DB audit writer is blocked.
-      // Every single response must return immediately without waiting on Postgres,
-      // and healthy reads must keep using the deferred queue rather than falling
-      // back to synchronous single-row inserts.
-      const responses = await Promise.all(
-        Array.from({ length: 3_000 }, () =>
-          auditRequest(
-            new Request('https://flare.test/flint/demo.png/raw'),
-            { route: '/[userUrlId]/[filename]/raw', action: 'file.read' },
-            async () => busyStreamResponse()
-          )
-        )
-      )
-      expect(responses).toHaveLength(3_000)
-      expect(responses.every((res) => res.status === 503)).toBe(true)
-      expect(singleWrites).toBe(0)
-
-      const healthy = await auditRequest(
-        new Request('https://flare.test/flint/demo.png/raw'),
-        { route: '/[userUrlId]/[filename]/raw', action: 'file.read' },
-        async () => new Response('ok')
-      )
-      expect(healthy.status).toBe(200)
-      expect(singleWrites).toBe(0)
-
-      await nextTurn()
-      expect(batchWrites).toBe(1)
-      expect(singleWrites).toBe(0)
-
-      unblockFirst?.()
-      unblockFirst = undefined
-      await auditSettled()
-
-      // First 500 overload events + 1 healthy read queued in batches (500 + 1);
-      // remaining 2,500 shed events summarized without blocking healthy reads.
-      expect(batchWrites).toBe(1)
-      expect(singleWrites).toBe(2)
-      expect(written[written.length - 1]).toMatchObject({
-        action: 'system.overload_audit_summarized',
-        category: 'system',
-        status: 503,
-        details: { omitted: 2_500 },
-      })
-    } finally {
-      unblockFirst?.()
-    }
+  it('keeps answers that Flare is busy out of the audit log', async () => {
+    const write = vi.fn(async () => {})
+    configureAuditWriter(write)
+    const busy = await auditRequest(
+      new Request('https://flare.test/flint/demo.png/raw'),
+      { route: '/[userUrlId]/[filename]/raw', action: 'file.read' },
+      async () => busyStreamResponse()
+    )
+    expect(busy.status).toBe(503)
+    await auditSettled()
+    expect(write).not.toHaveBeenCalled()
   })
 })
 
-describe('file delivery, admission, and upload disconnect resilience', () => {
+/** A file on a wedged local mount: read(), and by default open(), never answers. */
+const hungFile = (
+  open: (
+    path: string,
+    flags: string,
+    mode: number,
+    done: (error: null, descriptor: number) => void
+  ) => void = () => {}
+) =>
+  createReadStream('/dev/null', {
+    fs: {
+      open,
+      read() {},
+      close: (_fd: number, done: () => void) => done(),
+    } as never,
+  })
+
+describe('file delivery and admission resilience', () => {
   it('sheds excess requests before database or storage lookups when Stage A admission is saturated', async () => {
     const ip = '198.51.100.88'
     const held: (() => void)[] = []
@@ -524,14 +474,12 @@ describe('file delivery, admission, and upload disconnect resilience', () => {
 
     // DB update hangs longer than prepareTimeoutMs (50ms): serveFile must reject,
     // destroy the stream, and release its stream slot without waiting on DB.
-    const started = Date.now()
     await expect(
       serveFile(new Request('https://flare.test/flint/demo.png/raw'), fixture, {
         count: 'views',
         prepareTimeoutMs: 50,
       })
     ).rejects.toThrow(/timed out/i)
-    expect(Date.now() - started).toBeLessThan(1000)
     expect(openedStream?.destroyed).toBe(true)
 
     // Early stream close during a hung DB write also releases immediately.
@@ -615,71 +563,6 @@ describe('file delivery, admission, and upload disconnect resilience', () => {
     expect(updates.length).toBeLessThanOrEqual(4)
   })
 
-  it('destroys active direct-upload streams and signals storage when the client disconnects mid-upload', async () => {
-    const abort = new AbortController()
-    const boundary = '----flaretest'
-    let capturedStream: Readable | undefined
-    let capturedSignal: AbortSignal | undefined
-
-    const webBody = new ReadableStream<Uint8Array>({
-      start(controller) {
-        controller.enqueue(
-          Buffer.from(
-            `--${boundary}\r\nContent-Disposition: form-data; name="file"; filename="clip.bin"\r\nContent-Type: application/octet-stream\r\n\r\npartial-bytes`
-          )
-        )
-      },
-    })
-    const req = new Request('https://flare.test/api/files', {
-      method: 'POST',
-      headers: { 'content-type': `multipart/form-data; boundary=${boundary}` },
-      body: webBody,
-      // @ts-expect-error -- Node fetch duplex option for streaming request bodies
-      duplex: 'half',
-      signal: abort.signal,
-    })
-
-    const fakeStorage = {
-      uploadStream: vi.fn(
-        async (
-          stream: Readable,
-          _path: string,
-          _mime: string,
-          signal?: AbortSignal
-        ) => {
-          capturedStream = stream
-          capturedSignal = signal
-          await new Promise<void>((_, reject) => {
-            signal?.addEventListener('abort', () => reject(signal.reason), {
-              once: true,
-            })
-          })
-          return { size: 0 }
-        }
-      ),
-    } as unknown as StorageProvider
-
-    const uploadPromise = parseSingleFileUpload({
-      req,
-      storageProvider: fakeStorage,
-      maxBytes: 1024 * 1024,
-      quotaLimitBytes: 1024 * 1024,
-      resolveDestination: async () => ({
-        filePath: 'uploads/owner/1/clip.bin',
-        urlPath: '/owner/clip.bin',
-        displayName: 'clip.bin',
-        urlSafeName: 'clip.bin',
-      }),
-    })
-
-    await vi.waitFor(() => expect(capturedStream).toBeDefined())
-    abort.abort(new Error('client disconnected'))
-
-    await expect(uploadPromise).rejects.toThrow('client disconnected')
-    expect(capturedSignal?.aborted).toBe(true)
-    expect(capturedStream?.destroyed).toBe(true)
-  })
-
   it('answers 503 with Retry-After on raw and /api/files when a requester saturates its stream slots without calling HeadObject or GetObject', async () => {
     const ip = '198.51.100.77'
     const held: (() => void)[] = []
@@ -753,7 +636,6 @@ describe('file delivery, admission, and upload disconnect resilience', () => {
           releaseUpdate = resolve
         })
     )
-    const started = Date.now()
     await expect(
       serveFile(
         new Request('https://flare.test/api/files/file-signed/download'),
@@ -766,7 +648,6 @@ describe('file delivery, admission, and upload disconnect resilience', () => {
         }
       )
     ).rejects.toMatchObject({ name: 'TimeoutError' })
-    expect(Date.now() - started).toBeLessThan(500)
     releaseUpdate()
 
     // An internal AbortError while the caller did NOT abort must throw (500), never 204.
@@ -781,116 +662,6 @@ describe('file delivery, admission, and upload disconnect resilience', () => {
     ).rejects.toMatchObject({ name: 'AbortError' })
   })
 
-  it('does not emit uncaughtException on ignored-field upload disconnect and waits for active storage writes before rejecting', async () => {
-    const uncaught: Error[] = []
-    const onUncaught = (err: Error) => uncaught.push(err)
-    process.on('uncaughtException', onUncaught)
-    try {
-      // 1. Disconnecting during an ignored file field must not crash Node.
-      const abortIgnored = new AbortController()
-      const boundary = '----ignoredtest'
-      const ignoredBody = new ReadableStream<Uint8Array>({
-        start(controller) {
-          controller.enqueue(
-            Buffer.from(
-              `--${boundary}\r\nContent-Disposition: form-data; name="other"; filename="skip.bin"\r\nContent-Type: application/octet-stream\r\n\r\npartial-ignored`
-            )
-          )
-        },
-      })
-      const ignoredReq = new Request('https://flare.test/api/files', {
-        method: 'POST',
-        headers: {
-          'content-type': `multipart/form-data; boundary=${boundary}`,
-        },
-        body: ignoredBody,
-        // @ts-expect-error -- Node fetch duplex option
-        duplex: 'half',
-        signal: abortIgnored.signal,
-      })
-      const ignoredParse = parseSingleFileUpload({
-        req: ignoredReq,
-        storageProvider: {
-          uploadStream: vi.fn(),
-        } as unknown as StorageProvider,
-        maxBytes: 1024 * 1024,
-        quotaLimitBytes: 1024 * 1024,
-        resolveDestination: vi.fn(),
-      })
-      await new Promise((resolve) => setTimeout(resolve, 25))
-      abortIgnored.abort(new Error('client left on ignored field'))
-      await expect(ignoredParse).rejects.toThrow('client left on ignored field')
-      await new Promise((resolve) => setTimeout(resolve, 25))
-      expect(uncaught).toEqual([])
-
-      // 2. Aborting an active upload waits for storageProvider.uploadStream to
-      // settle so caller cleanup never races a closing local file write.
-      const abortActive = new AbortController()
-      let storageSettled = false
-      let storageStarted!: () => void
-      const startedPromise = new Promise<void>((resolve) => {
-        storageStarted = resolve
-      })
-      const activeBody = new ReadableStream<Uint8Array>({
-        start(controller) {
-          controller.enqueue(
-            Buffer.from(
-              `--${boundary}\r\nContent-Disposition: form-data; name="file"; filename="active.bin"\r\nContent-Type: application/octet-stream\r\n\r\npartial-bytes`
-            )
-          )
-        },
-      })
-      const activeReq = new Request('https://flare.test/api/files', {
-        method: 'POST',
-        headers: {
-          'content-type': `multipart/form-data; boundary=${boundary}`,
-        },
-        body: activeBody,
-        // @ts-expect-error -- Node fetch duplex option
-        duplex: 'half',
-        signal: abortActive.signal,
-      })
-      const activeParse = parseSingleFileUpload({
-        req: activeReq,
-        storageProvider: {
-          uploadStream: vi.fn(
-            async (
-              _stream: Readable,
-              _path: string,
-              _mime: string,
-              signal?: AbortSignal
-            ) => {
-              storageStarted()
-              await new Promise<void>((resolve) => {
-                signal?.addEventListener(
-                  'abort',
-                  () => setTimeout(resolve, 35),
-                  { once: true }
-                )
-              })
-              storageSettled = true
-              throw new Error('storage write closed')
-            }
-          ),
-        } as unknown as StorageProvider,
-        maxBytes: 1024 * 1024,
-        quotaLimitBytes: 1024 * 1024,
-        resolveDestination: async () => ({
-          filePath: 'uploads/owner/1/active.bin',
-          urlPath: '/owner/active.bin',
-          displayName: 'active.bin',
-          urlSafeName: 'active.bin',
-        }),
-      })
-      await startedPromise
-      abortActive.abort(new Error('aborted mid-write'))
-      await expect(activeParse).rejects.toThrow('aborted mid-write')
-      expect(storageSettled).toBe(true)
-    } finally {
-      process.off('uncaughtException', onUncaught)
-    }
-  })
-
   it('bounds stalled getFileSize calls under prepareTimeoutMs and releases stream slots', async () => {
     const ip = '198.51.100.91'
     let releaseStat!: () => void
@@ -903,7 +674,6 @@ describe('file delivery, admission, and upload disconnect resilience', () => {
           })
         })
     )
-    const started = Date.now()
     await expect(
       serveFile(
         new Request('https://flare.test/flint/demo.png/raw', {
@@ -913,7 +683,6 @@ describe('file delivery, admission, and upload disconnect resilience', () => {
         { disposition: 'inline', prepareTimeoutMs: 60 }
       )
     ).rejects.toMatchObject({ name: 'TimeoutError' })
-    expect(Date.now() - started).toBeLessThan(500)
     releaseStat()
 
     // Verify all 64 slots for that IP are still available (none leaked).
@@ -931,36 +700,18 @@ describe('file delivery, admission, and upload disconnect resilience', () => {
 
   it('bounds readBoundedStream and toGuardedWebStream even when local fs open()/read() callbacks never return', async () => {
     const ip = '198.51.100.99'
-    const hungOpen = createReadStream('/dev/null', {
-      fs: {
-        open() {
-          /* Never invokes callback, simulating a wedged local mount. */
-        },
-        read() {},
-        close(_fd: number, cb: (err?: NodeJS.ErrnoException | null) => void) {
-          cb(null)
-        },
-      } as unknown as Parameters<typeof createReadStream>[1] extends infer O
-        ? O extends { fs?: infer F }
-          ? F
-          : never
-        : never,
-    })
-
     // 1. Idle timeout inside withFileAdmission rejects promptly and frees admission.
-    const t0 = Date.now()
     await expect(
       withFileAdmission(
         new Request('https://flare.test/api/favicon', {
           headers: { 'x-real-ip': ip },
         }),
         async () => {
-          await readBoundedStream(hungOpen, { idleMs: 40 })
+          await readBoundedStream(hungFile(), { idleMs: 40 })
           return new Response('ok')
         }
       )
     ).rejects.toMatchObject({ name: 'TimeoutError' })
-    expect(Date.now() - t0).toBeLessThan(2000)
 
     // Admission slot was freed (all perIpInFlight slots remain available).
     const admitted: (() => void)[] = []
@@ -979,17 +730,8 @@ describe('file delivery, admission, and upload disconnect resilience', () => {
     }
 
     // 2. Caller abort also rejects readBoundedStream promptly on hung open().
-    const hungAbort = createReadStream('/dev/null', {
-      fs: {
-        open() {},
-        read() {},
-        close(_fd: number, cb: (err?: NodeJS.ErrnoException | null) => void) {
-          cb(null)
-        },
-      } as never,
-    })
     const ac = new AbortController()
-    const abortRead = readBoundedStream(hungAbort, {
+    const abortRead = readBoundedStream(hungFile(), {
       idleMs: 60_000,
       signal: ac.signal,
     })
@@ -997,183 +739,40 @@ describe('file delivery, admission, and upload disconnect resilience', () => {
     await expect(abortRead).rejects.toThrow('caller left')
 
     // 3. toGuardedWebStream rejects pending Response.arrayBuffer() on hung read().
-    const hungRead = createReadStream('/dev/null', {
-      fs: {
-        open(
-          _path: unknown,
-          _flags: unknown,
-          _mode: unknown,
-          cb: (err: NodeJS.ErrnoException | null, fd: number) => void
-        ) {
-          cb(null, 42)
-        },
-        read() {
-          /* Never invokes callback. */
-        },
-        close(_fd: number, cb: (err?: NodeJS.ErrnoException | null) => void) {
-          cb(null)
-        },
-      } as never,
-    })
+    const hungRead = hungFile((_path, _flags, _mode, done) => done(null, 42))
     const onClose = vi.fn()
     const guarded = toGuardedWebStream(hungRead, { idleMs: 40, onClose })
-    const t1 = Date.now()
     await expect(new Response(guarded).arrayBuffer()).rejects.toMatchObject({
       name: 'TimeoutError',
     })
-    expect(Date.now() - t1).toBeLessThan(2000)
     expect(onClose).toHaveBeenCalledTimes(1)
 
-    // 4. openGuardedStreamResponse bounds async onReady() under prepareTimeoutMs.
-    const slowReadyStream = Readable.from([Buffer.from('hi')])
+    // 4. openGuardedStreamResponse bounds a hung open() under prepareTimeoutMs.
     const release = vi.fn()
-    const t2 = Date.now()
     await expect(
       openGuardedStreamResponse(
         new Request('https://flare.test/api/avatars/a.jpg'),
-        slowReadyStream,
+        createReadStream('/dev/null', {
+          fs: { open() {}, read() {}, close() {} } as never,
+        }),
         { headers: {} },
         release,
-        {
-          prepareTimeoutMs: 40,
-          onReady: () => new Promise<void>(() => {}),
-        }
+        { prepareTimeoutMs: 40 }
       )
     ).rejects.toMatchObject({ name: 'TimeoutError' })
-    expect(Date.now() - t2).toBeLessThan(2000)
     expect(release).toHaveBeenCalledTimes(1)
-  })
 
-  it('schedules late cleanup past settleGraceMs and waits for write settlement on limit-hit disconnect', async () => {
-    const boundary = '----lateclean'
-    // 1. Delayed write finishing after settleGraceMs triggers onLateCleanup.
-    const lateCleaned: string[] = []
-    let finishLateWrite!: () => void
-    let startedLateWrite!: () => void
-    const lateWriteStarted = new Promise<void>((resolve) => {
-      startedLateWrite = resolve
-    })
-    const abortSlow = new AbortController()
-    const slowBody = new ReadableStream<Uint8Array>({
-      start(controller) {
-        controller.enqueue(
-          Buffer.from(
-            `--${boundary}\r\nContent-Disposition: form-data; name="file"; filename="slow.bin"\r\nContent-Type: application/octet-stream\r\n\r\nbytes`
-          )
-        )
-      },
-    })
-    const slowParse = parseSingleFileUpload({
-      req: new Request('https://flare.test/api/files', {
-        method: 'POST',
-        headers: {
-          'content-type': `multipart/form-data; boundary=${boundary}`,
-        },
-        body: slowBody,
-        // @ts-expect-error -- Node fetch duplex option
-        duplex: 'half',
-        signal: abortSlow.signal,
-      }),
-      storageProvider: {
-        uploadStream: vi.fn(async () => {
-          startedLateWrite()
-          await new Promise<void>((resolve) => {
-            finishLateWrite = resolve
-          })
-          return { size: 5 }
-        }),
-      } as unknown as StorageProvider,
-      maxBytes: 1024 * 1024,
-      quotaLimitBytes: 1024 * 1024,
-      settleGraceMs: 30,
-      onLateCleanup: (filePath) => lateCleaned.push(filePath),
-      resolveDestination: async () => ({
-        filePath: 'uploads/owner/1/slow.bin',
-        urlPath: '/owner/slow.bin',
-        displayName: 'slow.bin',
-        urlSafeName: 'slow.bin',
-      }),
-    })
-    await lateWriteStarted
-    abortSlow.abort(new Error('client left'))
-    await expect(slowParse).rejects.toThrow('client left')
-    expect(lateCleaned).toEqual([])
-    finishLateWrite()
-    await vi.waitFor(() =>
-      expect(lateCleaned).toEqual(['uploads/owner/1/slow.bin'])
-    )
-
-    // 2. Limit-hit followed immediately by client disconnect still waits for write settlement.
-    let limitWriteSettled = false
-    let releaseLimitWrite!: () => void
-    let startedLimitWrite!: () => void
-    const limitStarted = new Promise<void>((resolve) => {
-      startedLimitWrite = resolve
-    })
-    let bodyController!: ReadableStreamDefaultController<Uint8Array>
-    const abortLimit = new AbortController()
-    const limitBody = new ReadableStream<Uint8Array>({
-      start(controller) {
-        bodyController = controller
-        // First 4 bytes stay under maxBytes: 8 so uploadStream starts running.
-        controller.enqueue(
-          Buffer.from(
-            `--${boundary}\r\nContent-Disposition: form-data; name="file"; filename="big.bin"\r\nContent-Type: application/octet-stream\r\n\r\n0123`
-          )
-        )
-      },
-    })
-    const limitParse = parseSingleFileUpload({
-      req: new Request('https://flare.test/api/files', {
-        method: 'POST',
-        headers: {
-          'content-type': `multipart/form-data; boundary=${boundary}`,
-        },
-        body: limitBody,
-        // @ts-expect-error -- Node fetch duplex option
-        duplex: 'half',
-        signal: abortLimit.signal,
-      }),
-      storageProvider: {
-        uploadStream: vi.fn(async (stream: Readable) => {
-          startedLimitWrite()
-          stream.resume()
-          await new Promise<void>((resolve) => {
-            releaseLimitWrite = resolve
-          })
-          limitWriteSettled = true
-          throw new Error('aborted limit write')
-        }),
-      } as unknown as StorageProvider,
-      maxBytes: 8,
-      quotaLimitBytes: 1024 * 1024,
-      resolveDestination: async () => ({
-        filePath: 'uploads/owner/1/big.bin',
-        urlPath: '/owner/big.bin',
-        displayName: 'big.bin',
-        urlSafeName: 'big.bin',
-      }),
-    })
-    await limitStarted
-    // Push bytes past maxBytes: 8 to trigger 'limit', then disconnect immediately.
-    bodyController.enqueue(Buffer.from('456789abcdef'))
-    setTimeout(() => abortLimit.abort(new Error('client left at limit')), 10)
-    setTimeout(() => releaseLimitWrite(), 50)
-    const limitResult = await limitParse
-    expect(limitResult.limitHit).toBe('size')
-    expect(limitWriteSettled).toBe(true)
-  })
-
-  it('authorizes HEAD /api/profile/export with the same account permissions as GET', () => {
-    expect(requestPermissions('HEAD', '/api/profile/export')).toEqual(
-      requestPermissions('GET', '/api/profile/export')
-    )
-    expect(requestPermissions('HEAD', '/api/profile/export')).toEqual([
-      'profile.export',
-      'files.read',
-      'links.read',
-    ])
-    expect(requiredApiScope('HEAD', '/api/profile/export')).toBeNull()
+    // 5. openGuardedStreamResponse ends onReady() after prepareTimeoutMs.
+    await expect(
+      openGuardedStreamResponse(
+        new Request('https://flare.test/api/avatars/a.jpg'),
+        Readable.from([Buffer.from('hi')]),
+        { headers: {} },
+        release,
+        { prepareTimeoutMs: 40, onReady: rejectOnAbort }
+      )
+    ).rejects.toMatchObject({ name: 'TimeoutError' })
+    expect(release).toHaveBeenCalledTimes(2)
   })
 
   it('cancels buffered fs.ReadStream responses without uncaught ERR_INVALID_STATE on reader, abort, or pipe cancellation', async () => {

@@ -1,12 +1,16 @@
 // @vitest-environment jsdom
 import { createElement } from 'react'
 
-import { act, cleanup, render, screen } from '@testing-library/react'
+import { act, render, screen } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { onDemand } from '@/components/shared/on-demand'
 
-const toast = vi.hoisted(() => vi.fn())
+const { toast, reloadPage } = vi.hoisted(() => ({
+  toast: vi.fn(),
+  reloadPage: vi.fn(),
+}))
+vi.mock('@/client/chunk-recovery', () => ({ reloadPage }))
 vi.mock('@/hooks/use-toast', () => ({ toast }))
 
 function Dialog({ title }: { title: string }) {
@@ -29,7 +33,6 @@ function loader() {
 }
 
 afterEach(() => {
-  cleanup()
   toast.mockClear()
 })
 
@@ -87,6 +90,10 @@ describe('onDemand', () => {
     expect(toast).toHaveBeenCalledWith(
       expect.objectContaining({ title: 'Couldn’t open that' })
     )
+    // After an update only a reload can find the code; nothing reloads unasked.
+    expect(reloadPage).not.toHaveBeenCalled()
+    toast.mock.calls[0][0].action.props.onClick()
+    expect(reloadPage).toHaveBeenCalledOnce()
 
     Lazy.show(open)
     expect(load).toHaveBeenCalledTimes(2)

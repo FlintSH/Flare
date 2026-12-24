@@ -1,84 +1,78 @@
-'use client'
+import { Suspense, lazy } from 'react'
 
-import { useEffect, useRef } from 'react'
+import { VIDEO_POSTER_SIZE, fileUrls, thumbnailLoader } from '@/lib/files/urls'
 
-import { useHydrated } from '@/hooks/use-hydrated'
-
-import { FileViewerContent } from './file-viewer-content'
 import type { FileViewerFile } from './types'
 
-interface FileViewerProps {
-  file: FileViewerFile
-  /** Sent with every request for the file's content. */
-  password?: string
-  /** The owner looking at their own file (its sheet): no view is counted. */
-  ownView?: boolean
-}
+// Each viewer is a chunk of its own, so a sheet downloads the code for the
+// kind of file it shows and no other.
+const AudioViewer = lazy(() =>
+  import('./viewers/audio-viewer').then((module) => ({
+    default: module.AudioViewer,
+  }))
+)
+const CsvViewer = lazy(() =>
+  import('./viewers/csv-viewer').then((module) => ({
+    default: module.CsvViewer,
+  }))
+)
+const PdfViewer = lazy(() =>
+  import('./viewers/pdf-viewer').then((module) => ({
+    default: module.PdfViewer,
+  }))
+)
+const TextContent = lazy(() =>
+  import('./components/text-content').then((module) => ({
+    default: module.TextContent,
+  }))
+)
+const VideoViewer = lazy(() =>
+  import('./viewers/video-viewer').then((module) => ({
+    default: module.VideoViewer,
+  }))
+)
 
-/** Smaller changes than this, in pixels, aren't worth easing. */
-const SETTLE_THRESHOLD = 8
-
-/**
- * Eases the preview to its new height when its content changes size: a
- * loading state giving way to a picture of another shape, or an archive's
- * file list arriving. The panel is centred on the page, so without this the
- * whole card would jump. Resizing the window changes the height at once.
- */
-function useSettledHeight() {
-  const frame = useRef<HTMLDivElement>(null)
-
-  useEffect(() => {
-    const element = frame.current
-    if (!element || typeof ResizeObserver === 'undefined') return
-    let height = element.getBoundingClientRect().height
-    let width = window.innerWidth
-    const observer = new ResizeObserver(() => {
-      const next = element.getBoundingClientRect().height
-      const resized = window.innerWidth !== width
-      const previous = height
-      height = next
-      width = window.innerWidth
-      if (
-        resized ||
-        Math.abs(next - previous) < SETTLE_THRESHOLD ||
-        typeof element.animate !== 'function' ||
-        // Its own animation is what changed the height.
-        element.getAnimations().length > 0 ||
-        window.matchMedia('(prefers-reduced-motion: reduce)').matches
-      )
-        return
-      element.animate(
-        [
-          // react-doctor-disable-next-line react-doctor/no-layout-property-animation -- the frame's real height has to change so the centred card moves with it; a transform would stretch the preview
-          { height: `${previous}px`, overflow: 'hidden' },
-          // react-doctor-disable-next-line react-doctor/no-layout-property-animation -- the frame's real height has to change so the centred card moves with it; a transform would stretch the preview
-          { height: `${next}px`, overflow: 'hidden' },
-        ],
-        { duration: 220, easing: 'cubic-bezier(0.2, 0, 0, 1)' }
-      )
-    })
-    observer.observe(element)
-    return () => observer.disconnect()
-  }, [])
-
-  return frame
-}
-
-export function FileViewer({ file, password, ownView }: FileViewerProps) {
-  // PDFs and audio load once hydrated: whether a PDF shows inline depends on
-  // the browser, and the audio player must be listening before its file
-  // starts to load. An image doesn't wait; its viewer reads how it ended.
-  const hydrated = useHydrated()
-  const frame = useSettledHeight()
-
+/** A PDF, a recording or text in its owner's file sheet; no view is counted. */
+export function FileViewer({ file }: { file: FileViewerFile }) {
   return (
-    <div ref={frame} className="flex min-w-0 items-center justify-center">
-      <FileViewerContent
-        file={file}
-        password={password}
-        hydrated={hydrated}
-        ownView={ownView}
-      />
+    <div className="flex min-w-0 items-center justify-center">
+      <Suspense fallback={null}>
+        <Viewer file={file} />
+      </Suspense>
     </div>
   )
+}
+
+function Viewer({ file }: { file: FileViewerFile }) {
+  const { content, thumbnail } = fileUrls(file)
+  switch (file.kind) {
+    case 'pdf':
+      return <PdfViewer name={file.name} src={content} />
+    case 'video':
+      return (
+        <VideoViewer
+          name={file.name}
+          src={content}
+          poster={thumbnailLoader({ src: thumbnail, width: VIDEO_POSTER_SIZE })}
+        />
+      )
+    case 'audio':
+      return <AudioViewer name={file.name} src={content} />
+    case 'csv':
+      return (
+        <CsvViewer url={content} bytes={file.size} delimiter={file.delimiter} />
+      )
+    case 'code':
+    case 'text':
+      return (
+        <TextContent
+          name={file.name}
+          url={content}
+          language={file.language}
+          bytes={file.size}
+        />
+      )
+    default:
+      return null
+  }
 }

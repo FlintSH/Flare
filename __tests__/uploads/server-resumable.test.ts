@@ -11,7 +11,6 @@ import {
   maxUploadLimitBytes,
   sizeLimitBytes,
 } from '@/lib/config/limits'
-import { sanitizeFolderSegment } from '@/lib/folders/service'
 import { HttpError } from '@/lib/http/errors'
 import { LocalStorageProvider } from '@/lib/storage/providers/local'
 import { formatFileSize } from '@/lib/utils/size'
@@ -19,8 +18,8 @@ import { formatFileSize } from '@/lib/utils/size'
 describe('upload size limits (MB, GB, TB, Unlimited)', () => {
   it('supports MB, GB, TB, and unlimited per-file upload limits', () => {
     expect(sizeLimitBytes({ value: 2, unit: 'TB' })).toBe(2 * 1024 ** 4)
-    expect(formatFileSize(1024 * 1024)).toBe('1.00 TB')
-    expect(formatFileSize(1024 * 1024 * 1024)).toBe('1.00 PB')
+    expect(formatFileSize(1024 * 1024)).toBe('1 TB')
+    expect(formatFileSize(1024 * 1024 * 1024)).toBe('1 PB')
 
     const unlimitedConfig = {
       ...DEFAULT_CONFIG,
@@ -37,16 +36,6 @@ describe('upload size limits (MB, GB, TB, Unlimited)', () => {
     }
     expect(maxUploadBytes(unlimitedConfig)).toBe(Infinity)
     expect(maxUploadLimitBytes(unlimitedConfig)).toBeNull()
-  })
-})
-
-describe('folder segment sanitization', () => {
-  it('sanitizes slashes, control characters, reserved names, and long directory names', () => {
-    expect(sanitizeFolderSegment('  Vacation 2026  ')).toBe('Vacation 2026')
-    expect(sanitizeFolderSegment('..')).toBe('Folder')
-    expect(sanitizeFolderSegment('.')).toBe('Folder')
-    expect(sanitizeFolderSegment('a/b\\c\x00d')).toBe('a b cd')
-    expect(sanitizeFolderSegment('x'.repeat(120)).length).toBe(80)
   })
 })
 
@@ -114,6 +103,35 @@ describe('LocalStorageProvider streaming multipart & resume listing', () => {
     )
     // Parts directory removed after successful completion.
     expect(await provider.listUploadedParts(path, uploadId)).toEqual([])
+  })
+
+  it('never replaces a joined file when a slower join of the same upload ends', async () => {
+    const provider = new LocalStorageProvider()
+    const path = 'uploads/u1/k2/joined-twice.bin'
+    const uploadId = await provider.initializeMultipartUpload(
+      path,
+      'application/octet-stream'
+    )
+    const part = (n: number, text: string) =>
+      provider.uploadPart(path, uploadId, n, Buffer.from(text))
+    const [one, two, three] = await Promise.all([
+      part(1, 'one'),
+      part(2, 'two'),
+      part(3, 'three'),
+    ])
+    const select = (...tags: { ETag: string }[]) =>
+      tags.map(({ ETag }) => ({
+        ETag,
+        PartNumber: Number(ETag.split('-').at(-2)),
+      }))
+
+    await provider.completeMultipartUpload(path, uploadId, select(one, two))
+    await Promise.all([part(1, 'one'), part(3, 'three')])
+    for (const parts of [select(one, three), select(three)])
+      await expect(
+        provider.completeMultipartUpload(path, uploadId, parts)
+      ).rejects.toMatchObject({ code: 'EEXIST' })
+    expect(await provider.getFileSize(path)).toBe(6)
   })
 
   it('completes single-part uploads via O(1) rename and enforces part size limits', async () => {
@@ -243,7 +261,6 @@ describe('authorizeUploadRequest rate limiting', () => {
     if (originalEnv === undefined) delete process.env.FLARE_UPLOAD_RATE_LIMIT
     else process.env.FLARE_UPLOAD_RATE_LIMIT = originalEnv
     vi.resetModules()
-    vi.restoreAllMocks()
   })
 
   it('allows 100+ rapid authenticated uploads without 429 while still throttling unauthenticated floods at 30/min', async () => {
@@ -265,8 +282,7 @@ describe('authorizeUploadRequest rate limiting', () => {
 
     // 100 rapid authenticated uploads from one IP succeed with zero 429s.
     for (let i = 0; i < 100; i++) {
-      const result = await authorizeUploadRequest(makeReq('198.51.100.201'))
-      expect(result).not.toBeInstanceOf(Response)
+      await authorizeUploadRequest(makeReq('198.51.100.201'))
     }
 
     // Unauthenticated flood from another IP is blocked after 30 failed attempts.
@@ -276,21 +292,17 @@ describe('authorizeUploadRequest rate limiting', () => {
         authorizeUploadRequest(makeReq('198.51.100.202'))
       ).rejects.toMatchObject({ status: 401 })
     }
-    const blocked = await authorizeUploadRequest(makeReq('198.51.100.202'))
-    expect(blocked).toBeInstanceOf(Response)
-    expect((blocked as Response).status).toBe(429)
+    await expect(
+      authorizeUploadRequest(makeReq('198.51.100.202'))
+    ).rejects.toMatchObject({ status: 429 })
 
     // Optional operator FLARE_UPLOAD_RATE_LIMIT caps authenticated accounts when configured.
     authed = true
     process.env.FLARE_UPLOAD_RATE_LIMIT = '2'
-    expect(
-      await authorizeUploadRequest(makeReq('198.51.100.203'))
-    ).not.toBeInstanceOf(Response)
-    expect(
-      await authorizeUploadRequest(makeReq('198.51.100.203'))
-    ).not.toBeInstanceOf(Response)
-    const acctBlocked = await authorizeUploadRequest(makeReq('198.51.100.203'))
-    expect(acctBlocked).toBeInstanceOf(Response)
-    expect((acctBlocked as Response).status).toBe(429)
+    await authorizeUploadRequest(makeReq('198.51.100.203'))
+    await authorizeUploadRequest(makeReq('198.51.100.203'))
+    await expect(
+      authorizeUploadRequest(makeReq('198.51.100.203'))
+    ).rejects.toMatchObject({ status: 429 })
   })
 })

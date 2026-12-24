@@ -2,17 +2,11 @@ import { describe, expect, it } from 'vitest'
 
 import { LocalStorageProvider } from '@/lib/storage/providers/local'
 import { S3StorageProvider } from '@/lib/storage/providers/s3'
-import {
-  captureStorageTarget,
-  parseStorageTarget,
-  sameStorageTarget,
-} from '@/lib/storage/targets'
+import { parseStorageTarget, sameStorageTarget } from '@/lib/storage/targets'
 
 describe('stored object provenance', () => {
-  it('captures local fallback as local without consulting configured storage', () => {
-    expect(captureStorageTarget(new LocalStorageProvider())).toEqual({
-      provider: 'local',
-    })
+  it('names local storage without consulting configured storage', () => {
+    expect(new LocalStorageProvider().target).toEqual({ provider: 'local' })
   })
 
   it('captures immutable S3 identity without credentials', () => {
@@ -24,7 +18,7 @@ describe('stored object provenance', () => {
     }
     const provider = new S3StorageProvider(config)
     config.bucket = 'replacement-bucket'
-    expect(captureStorageTarget(provider)).toEqual({
+    expect(provider.target).toEqual({
       provider: 's3',
       bucket: 'original-bucket',
       region: 'us-east-1',
@@ -35,12 +29,9 @@ describe('stored object provenance', () => {
     expect(JSON.stringify(provider.target)).not.toContain('fixture-')
   })
 
-  it('fails closed for unknown or contradictory provider identity', () => {
+  it('fails closed for an unknown provider identity', () => {
     for (const value of [null, {}, { provider: 's3', bucket: 'old' }])
       expect(parseStorageTarget(value)).toBeNull()
-    expect(() =>
-      captureStorageTarget({ kind: 's3', target: { provider: 'local' } })
-    ).toThrow('actual target')
   })
 
   it('distinguishes every nonsecret S3 target setting', () => {

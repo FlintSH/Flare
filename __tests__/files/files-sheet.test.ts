@@ -1,7 +1,6 @@
 import { type ReactNode, createElement } from 'react'
 
 import type { FileType } from '@/types/components/file'
-import { ExpiryAction } from '@/types/events'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it, vi } from 'vitest'
 
@@ -77,9 +76,9 @@ describe('the sheet for several files', () => {
       ],
       ...all
     )
-    expect(html).toContain('<h2>5 files</h2>')
+    expect(html).toContain('<h2>5\u00a0files</h2>')
     expect(html).toContain('<p>a.png, b.png, c.png and 2 more</p>')
-    expect(sheet([file('a.png')], ...all)).toContain('<h2>1 file</h2>')
+    expect(sheet([file('a.png')], ...all)).toContain('<h2>1\u00a0file</h2>')
   })
 
   it('has the file sheet’s Access and Expires rows, and no others', () => {
@@ -116,7 +115,7 @@ describe('the sheet for several files', () => {
 
   it('says when the files expire', () => {
     const at = '2099-01-31T18:00:00.000Z'
-    const expiring = { expiresAt: at, expiryAction: ExpiryAction.DELETE }
+    const expiring = { expiresAt: at, expiryAction: 'DELETE' as const }
     expect(sheet([file('a.png'), file('b.png')], ...all)).toContain('>Never<')
     expect(
       sheet([file('a.png', expiring), file('b.png', expiring)], ...all)
@@ -126,11 +125,11 @@ describe('the sheet for several files', () => {
         [
           file('a.png', {
             ...expiring,
-            expiryAction: ExpiryAction.SET_PRIVATE,
+            expiryAction: 'SET_PRIVATE',
           }),
           file('b.png', {
             ...expiring,
-            expiryAction: ExpiryAction.SET_PRIVATE,
+            expiryAction: 'SET_PRIVATE',
           }),
         ],
         ...all

@@ -2,7 +2,7 @@ import { z } from 'zod'
 
 import { requireSession } from '@/lib/http/access'
 import { HttpError } from '@/lib/http/errors'
-import { isWrite } from '@/lib/http/request'
+import { isWrite, readJson } from '@/lib/http/request'
 import type { RouteContract } from '@/lib/http/route'
 
 import { SECURITY_CODE_MAX_LENGTH } from './policy'
@@ -48,5 +48,15 @@ export async function securitySession(request: Request) {
   return { session, user: account }
 }
 
-/** Security writes are small JSON documents. */
-export const SECURITY_BODY_LIMIT = 64 * 1024
+const SECURITY_BODY_LIMIT = 64 * 1024
+
+/** The session of an account security write and its body, read in that order. */
+export async function securityWrite<Schema extends z.ZodType>(
+  request: Request,
+  schema: Schema
+) {
+  const { session } = await securitySession(request)
+  // The session check must pass before the body is read.
+  const body = await readJson(request, schema, { limit: SECURITY_BODY_LIMIT })
+  return { session, body }
+}

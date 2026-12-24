@@ -4,7 +4,7 @@ import { loggers } from '@/lib/logger'
 
 import { embedText } from './embedder'
 import { modelPresent } from './model'
-import { forgetDeleted, scoreAccount } from './store'
+import { forgetAccount, scoreAccount } from './store'
 import { MATCH_FLOOR, type Scored, selectMatches } from './vectors'
 
 const logger = loggers.visualSearch
@@ -23,12 +23,7 @@ const REMEMBERED_QUERIES = 256
 /** The best-scoring files checked against the files table, at most. */
 const CANDIDATES = 2_000
 
-const stateKey = Symbol.for('flare.search.visualQueries')
-const processState = globalThis as typeof globalThis & {
-  [stateKey]?: Map<string, Promise<Float32Array>>
-}
-const queries: Map<string, Promise<Float32Array>> = (processState[stateKey] ??=
-  new Map())
+const queries = new Map<string, Promise<Float32Array>>()
 
 function queryVector(text: string): Promise<Float32Array> {
   const known = queries.get(text)
@@ -68,7 +63,7 @@ async function liveOnly(userId: string, scored: Scored[]) {
     ).map(({ id }) => id)
   )
   if (live.size === candidates.length) return candidates
-  forgetDeleted(userId)
+  forgetAccount(userId)
   return candidates.filter(({ fileId }) => live.has(fileId))
 }
 
@@ -127,7 +122,7 @@ export async function visualMatches(
     )
   } catch (error) {
     logger.debug('Visual search unavailable for a query', {
-      error: error instanceof Error ? error.message : String(error),
+      error,
     })
     return []
   } finally {

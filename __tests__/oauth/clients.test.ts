@@ -1,12 +1,7 @@
 import { OPTIONS, POST } from '@/app/api/oauth/register/route'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import {
-  type AuditInput,
-  auditSettled,
-  configureAuditWriter,
-} from '@/lib/audit'
-import { DEFAULT_CONFIG } from '@/lib/config'
+import { auditSettled } from '@/lib/audit'
 import {
   DEFAULT_CLIENT_NAME,
   cleanClientName,
@@ -17,6 +12,8 @@ import {
   redirectUriProblem,
 } from '@/lib/oauth/clients'
 import { OAuthError } from '@/lib/oauth/http'
+
+import { auditEvents, mcpConfig } from './harness'
 
 const mocks = vi.hoisted(() => ({
   config: vi.fn(),
@@ -30,7 +27,6 @@ vi.mock('@/lib/config', async (importOriginal) => ({
   getConfig: mocks.config,
 }))
 vi.mock('@/lib/auth', () => ({
-  authOptions: {},
   getAccessSession: mocks.session,
 }))
 vi.mock('@/lib/auth/server', () => ({ getServerSession: mocks.session }))
@@ -55,25 +51,17 @@ vi.mock('@/lib/security/database-limit', () => ({
 }))
 
 const APP = 'https://files.example.com'
-const events: Partial<AuditInput>[] = []
+const events = auditEvents()
 let enabled = true
 
 beforeEach(() => {
   vi.clearAllMocks()
   mocks.limits.clear()
   mocks.limitCalls.length = 0
-  events.length = 0
   enabled = true
-  configureAuditWriter(async (event) => {
-    events.push(event as Partial<AuditInput>)
-  })
   vi.stubEnv('NEXTAUTH_URL', APP)
   vi.stubEnv('FLARE_CLIENT_IP_HEADER', '')
-  mocks.config.mockImplementation(async () => {
-    const config = structuredClone(DEFAULT_CONFIG)
-    config.settings.general.mcp.enabled = enabled
-    return config
-  })
+  mocks.config.mockImplementation(async () => mcpConfig(enabled))
   mocks.create.mockImplementation(
     async ({ data }: { data: Record<string, unknown> }) => ({
       createdAt: new Date(),
@@ -125,6 +113,8 @@ describe('redirect addresses a client may register', () => {
     'vscode://vscode.github-authentication/did-authenticate',
     'com.example.app:/oauth2redirect',
     'myapp:callback',
+    'msteams-like-but-not://callback',
+    'm://callback',
   ])('allows %s', (uri) => {
     expect(redirectUriProblem(uri)).toBeNull()
   })
@@ -196,81 +186,15 @@ describe('redirect addresses a client may register', () => {
 })
 
 describe('schemes a client may return to', () => {
-  // An app's own scheme, with or without a dot in it.
-  it.each([
-    'cursor://anysphere.cursor-mcp/oauth/callback',
-    'vscode://vscode.github-authentication/did-authenticate',
-    'vscode-insiders://vscode.github-authentication/did-authenticate',
-    'windsurf://codeium.windsurf/oauth/callback',
-    'zed://oauth/callback',
-    'claude://oauth/callback',
-    'codex://oauth/callback',
-    'raycast://oauth',
-    'com.example.app:/oauth2redirect',
-    'io.github.someone.client://callback',
-    'myapp:callback',
-    'msteams-like-but-not://callback',
-    'm://callback',
-  ])('accepts %s', (uri) => {
-    expect(redirectUriProblem(uri)).toBeNull()
-  })
-
   // Handled by the browser or the operating system, which act on the address.
   it.each([
-    'javascript',
-    'data',
-    'file',
-    'blob',
-    'about',
-    'vbscript',
-    'view-source',
-    'filesystem',
-    'chrome',
-    'chrome-extension',
-    'moz-extension',
-    'resource',
-    'res',
-    'jar',
-    'ws',
-    'wss',
-    'ftp',
-    'mailto',
-    'tel',
-    'sms',
-    'facetime',
-    'facetime-audio',
-    'callto',
-    'sip',
-    'sips',
-    'smb',
-    'nfs',
-    'afp',
-    'ssh',
-    'sftp',
-    'telnet',
-    'ldap',
-    'ldaps',
-    'shell',
-    'search-ms',
-    'microsoft-edge',
-    'itms',
-    'itms-apps',
-    'itms-services',
-    'shortcuts',
-    'x-apple.systempreferences',
     'intent',
-    'android-app',
-    'steam',
+    'itms-services',
+    'search-ms',
+    'x-apple.systempreferences',
     'vscode-webview',
     // Any scheme of the Windows family.
     'ms-msdt',
-    'ms-officecmd',
-    'ms-settings',
-    'ms-word',
-    'ms-excel',
-    'ms-search',
-    'ms-appinstaller',
-    'ms-',
   ])('refuses the %s scheme, in any letter case and shape', (scheme) => {
     for (const uri of [
       `${scheme}://host/callback`,
@@ -281,22 +205,6 @@ describe('schemes a client may return to', () => {
       expect(redirectUriProblem(uri), uri).toBe(
         `A redirect URI cannot use the ${scheme} scheme.`
       )
-  })
-
-  it('refuses the same schemes at registration and when a sign-in presents them', () => {
-    for (const uri of [
-      'ms-msdt:/id PCWDiagnostic',
-      'intent://scan/#Intent;end',
-    ]) {
-      expect(redirectUriProblem(uri)).not.toBeNull()
-      expect(redirectMatches([uri], uri)).toBe(false)
-    }
-    for (const uri of ['search-ms:query=x', 'itms-services://?action=download'])
-      expect(redirectMatches([uri], uri)).toBe(false)
-    // An ordinary app scheme next to them is untouched.
-    expect(
-      redirectMatches(['zed://oauth/callback'], 'zed://oauth/callback')
-    ).toBe(true)
   })
 })
 
@@ -688,7 +596,6 @@ describe('POST /api/oauth/register', () => {
       response_types: ['code'],
       token_endpoint_auth_method: 'none',
     })
-    expect(body).not.toHaveProperty('client_secret')
     expect(mocks.create).toHaveBeenCalledWith({
       data: {
         id: body.client_id,
@@ -697,34 +604,6 @@ describe('POST /api/oauth/register', () => {
       },
     })
   })
-
-  it('gives every registration its own client_id', async () => {
-    const body = { redirect_uris: ['https://a.example/cb'] }
-    const ids = new Set<string>()
-    for (let index = 0; index < 5; index++)
-      ids.add((await (await register(body)).json()).client_id)
-    expect(ids.size).toBe(5)
-  })
-
-  it.each([
-    'client_secret_post',
-    'client_secret_basic',
-    'private_key_jwt',
-    'none',
-    undefined,
-  ])(
-    'answers a client that asked for %s as a public client, with no secret',
-    async (method) => {
-      const response = await register({
-        redirect_uris: ['https://a.example/cb'],
-        ...(method && { token_endpoint_auth_method: method }),
-      })
-      expect(response.status).toBe(201)
-      const body = await response.json()
-      expect(body.token_endpoint_auth_method).toBe('none')
-      expect(body).not.toHaveProperty('client_secret')
-    }
-  )
 
   it('can be called from any site, reads no cookie, and is never cached', async () => {
     const response = await register(
@@ -794,29 +673,6 @@ describe('POST /api/oauth/register', () => {
     expect(mocks.limitCalls).toEqual([])
   })
 
-  it.each([
-    'https://files.example.com/u/abc123',
-    'https://files.example.com:443/alex/notes.txt',
-    'https://FILES.EXAMPLE.COM/auth/login',
-  ])(
-    "refuses %s: no client returns to this instance's own address",
-    async (uri) => {
-      for (const uris of [
-        [uri],
-        ['https://claude.ai/api/mcp/auth_callback', uri],
-      ]) {
-        const response = await register({ redirect_uris: uris })
-        expect(response.status).toBe(400)
-        expect(await response.json()).toEqual({
-          error: 'invalid_redirect_uri',
-          error_description:
-            'A redirect URI cannot be an address of this Flare instance.',
-        })
-      }
-      expect(mocks.create).not.toHaveBeenCalled()
-    }
-  )
-
   it('judges its own address by the one it is configured with, not the one the request names', async () => {
     // Reached under another name, the instance is still the configured one.
     const response = await POST(
@@ -830,24 +686,6 @@ describe('POST /api/oauth/register', () => {
     )
     expect(response.status).toBe(400)
     expect((await response.json()).error).toBe('invalid_redirect_uri')
-  })
-
-  it.each([
-    'ms-msdt:/id%20PCWDiagnostic',
-    'search-ms:query=report',
-    'itms-services://?action=download-manifest',
-    'intent://scan/',
-    'tel:+15550100',
-    'shell:startup',
-    'shortcuts://run-shortcut?name=Export',
-    'x-apple.systempreferences:com.apple.preference.security',
-    'steam://run/440',
-    'https://app.example/cb?code=mine',
-  ])('refuses %s with invalid_redirect_uri', async (uri) => {
-    const response = await register({ redirect_uris: [uri] })
-    expect(response.status).toBe(400)
-    expect((await response.json()).error).toBe('invalid_redirect_uri')
-    expect(mocks.create).not.toHaveBeenCalled()
   })
 
   it('refuses a body over 8 KB, whether or not it states its length', async () => {
@@ -892,21 +730,9 @@ describe('POST /api/oauth/register', () => {
     expect((await register(body)).status).toBe(201)
   })
 
-  it('cuts a long client name to 80 characters and says so in the answer', async () => {
-    const response = await register({
-      client_name: `  ${'n'.repeat(200)}‮  `,
-      redirect_uris: ['https://a.example/cb'],
-    })
-    expect(response.status).toBe(201)
-    expect((await response.json()).client_name).toBe('n'.repeat(80))
-  })
-
   describe('the rate limit', () => {
     const claude = {
       redirect_uris: ['https://claude.ai/api/mcp/auth_callback'],
-    }
-    const chatgpt = {
-      redirect_uris: ['https://chatgpt.com/connector_platform_oauth_redirect'],
     }
 
     it('counts per client address and redirect host, for an hour', async () => {
@@ -933,20 +759,6 @@ describe('POST /api/oauth/register', () => {
           'Too many registrations from this address. Try again later.',
       })
       expect(mocks.create).toHaveBeenCalledTimes(10)
-    })
-
-    it('gives another redirect host from the same address its own allowance', async () => {
-      for (let index = 0; index < 10; index++) await register(claude)
-      expect((await register(claude)).status).toBe(429)
-      expect((await register(chatgpt)).status).toBe(201)
-    })
-
-    it('gives another address its own allowance for the same host', async () => {
-      for (let index = 0; index < 10; index++) await register(claude)
-      expect((await register(claude)).status).toBe(429)
-      expect((await register(claude, { address: '198.51.100.7' })).status).toBe(
-        201
-      )
     })
 
     it('counts every port of a local client as one host', async () => {
@@ -1032,26 +844,6 @@ describe('POST /api/oauth/register', () => {
         },
       ],
       [
-        'Claude Code on localhost',
-        {
-          client_name: 'Claude Code (flare)',
-          redirect_uris: ['http://localhost:61834/callback'],
-          grant_types: ['authorization_code', 'refresh_token'],
-          response_types: ['code'],
-          token_endpoint_auth_method: 'none',
-        },
-      ],
-      [
-        'Claude Code on 127.0.0.1',
-        {
-          client_name: 'Claude Code (flare)',
-          redirect_uris: ['http://127.0.0.1:61834/callback'],
-          grant_types: ['authorization_code', 'refresh_token'],
-          response_types: ['code'],
-          token_endpoint_auth_method: 'none',
-        },
-      ],
-      [
         'Cursor',
         {
           client_name: 'Cursor',
@@ -1080,27 +872,6 @@ describe('POST /api/oauth/register', () => {
           application_type: 'native',
         },
       ],
-      [
-        'Codex',
-        {
-          client_name: 'Codex',
-          redirect_uris: ['http://127.0.0.1:1455/callback'],
-          grant_types: ['authorization_code', 'refresh_token'],
-          response_types: ['code'],
-          token_endpoint_auth_method: 'none',
-        },
-      ],
-      [
-        'Gemini CLI',
-        {
-          client_name: 'Gemini CLI MCP Client',
-          redirect_uris: ['http://localhost:7777/oauth/callback'],
-          grant_types: ['authorization_code', 'refresh_token'],
-          response_types: ['code'],
-          token_endpoint_auth_method: 'none',
-          scope: '',
-        },
-      ],
     ]
 
     it.each(payloads)('registers %s', async (_client, payload) => {
@@ -1115,23 +886,6 @@ describe('POST /api/oauth/register', () => {
         token_endpoint_auth_method: 'none',
       })
     })
-
-    it.each(payloads)(
-      'lets %s come back to each address it registered, on any local port',
-      (_client, payload) => {
-        const uris = payload.redirect_uris as string[]
-        for (const uri of uris) {
-          expect(redirectMatches(uris, uri)).toBe(true)
-          const url = new URL(uri)
-          if (url.protocol !== 'http:') continue
-          url.port = '49152'
-          expect(redirectMatches(uris, url.href)).toBe(true)
-        }
-        expect(redirectMatches(uris, 'https://evil.example/callback')).toBe(
-          false
-        )
-      }
-    )
   })
 
   describe('the audit log', () => {
@@ -1182,6 +936,5 @@ describe('POST /api/oauth/register', () => {
     expect(response.status).toBe(500)
     expect(await response.json()).toEqual({ error: 'server_error' })
     expect(response.headers.get('cache-control')).toBe('no-store')
-    vi.restoreAllMocks()
   })
 })

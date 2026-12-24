@@ -1,12 +1,12 @@
 import { createHash } from 'node:crypto'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { z } from 'zod'
 
 import {
-  SECURITY_BODY_LIMIT,
   securityRoutes,
   securitySession,
+  securityWrite,
 } from '@/lib/auth/security/http'
-import { readJson } from '@/lib/http/request'
 import { routes } from '@/lib/http/route'
 
 const state = vi.hoisted(() => ({
@@ -90,8 +90,7 @@ describe('account security HTTP boundary', () => {
         method: 'POST',
         ...init,
       })
-      await securitySession(request)
-      return readJson(request, { limit: SECURITY_BODY_LIMIT })
+      return (await securityWrite(request, z.looseObject({}))).body
     }
     await expect(body({ body: '{}' })).rejects.toMatchObject({
       status: 415,

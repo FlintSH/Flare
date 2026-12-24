@@ -6,12 +6,7 @@ import {
   runIntegrationCommand,
 } from '@/lib/integrations/service'
 
-// Answers are private to the account, and command results can carry new secrets.
-const noStore = { 'cache-control': 'no-store' }
-
-const api = routes('/api/integrations', {
-  failure: { message: 'Internal server error' },
-})
+const api = routes('/api/integrations')
 
 // The panel reloads this every five seconds while it is open.
 export const GET = api(
@@ -20,9 +15,7 @@ export const GET = api(
       'tokens.manage',
       'webhooks.manage',
     ])
-    return Response.json(await listIntegrations(user), {
-      headers: noStore,
-    })
+    return listIntegrations(user)
   },
   { audit: { skipSuccess: true } }
 )
@@ -31,9 +24,7 @@ export const POST = api(
   async (request) => {
     const { user } = await requireSession(request)
     const body = await readJson(request, { limit: 16_384 })
-    return Response.json(await runIntegrationCommand(user, body), {
-      headers: noStore,
-    })
+    return runIntegrationCommand(user, body)
   },
   {
     failure: {

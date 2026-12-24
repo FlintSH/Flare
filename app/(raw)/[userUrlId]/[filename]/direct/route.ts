@@ -6,10 +6,7 @@ import { getStorageProvider } from '@/lib/storage'
 
 type Context = { params: Promise<{ userUrlId: string; filename: string }> }
 
-const api = routes('/[userUrlId]/[filename]/direct', {
-  failure: { message: 'Internal server error' },
-  cors: 'file',
-})
+const api = routes('/[userUrlId]/[filename]/direct', { cors: 'file' })
 
 export const GET = api(
   async (request, { params }: Context) => {

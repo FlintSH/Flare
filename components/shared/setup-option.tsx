@@ -1,5 +1,3 @@
-'use client'
-
 import type { ReactNode } from 'react'
 
 import { RadioGroupItem } from '@/components/ui/radio-group'
@@ -59,7 +57,7 @@ export function SetupOption({
           id={id}
           value={value}
           className={cn(
-            'shrink-0 focus-visible:ring-0 focus-visible:ring-offset-0',
+            'shrink-0 focus-visible:outline-none',
             !visual && 'mt-0.5'
           )}
         />

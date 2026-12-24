@@ -15,9 +15,8 @@ function hint(...permissions: string[]) {
       narrowed: true,
       tags: [{ id: 't1', name: 'client' }],
       user: { permissions },
-      empty: { title: 'No files', action: 'Clear filters', changes: {} },
-      listOpen: false,
-      onWayOut: () => {},
+      empty: { title: 'No files', action: 'Clear filters' },
+      onClear: () => {},
       onAllFiles: () => {},
     })
   )

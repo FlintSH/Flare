@@ -2,7 +2,6 @@ import type { Prisma } from '@prisma/client'
 
 type Row = Record<string, unknown>
 
-/** How writes to one model become audit events. */
 export interface AuditedModel {
   category: string
   /** The events' `targetType`, and the start of their action, such as `file.update`. */
@@ -208,9 +207,9 @@ export const auditedModels: Record<Prisma.ModelName, AuditedModel | null> = {
   },
   // Not audited. Credentials and sign-in challenges stay out of the log, and
   // rate limits are counters. Sign-ins, sessions, storage cleanup and file
-  // expiry jobs record their own events. Nothing writes event handlers any
-  // more, and the log doesn't record writes to itself. Video frames are made
-  // from a file when its preview is asked for, which that request records.
+  // expiry jobs record their own events. The log doesn't record writes to
+  // itself. Video frames are made from a file when its preview is asked for,
+  // which that request records.
   RecoveryCode: null,
   PasskeyRecoveryCode: null,
   EmailToken: null,
@@ -221,7 +220,6 @@ export const auditedModels: Record<Prisma.ModelName, AuditedModel | null> = {
   BrowserSession: null,
   StorageDeletion: null,
   Event: null,
-  EventHandler: null,
   AuditEvent: null,
   VideoFrame: null,
   // Derived from the file's bytes; the file's own events cover it.

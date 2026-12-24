@@ -1,6 +1,4 @@
-'use client'
-
-import { type RefObject, useCallback, useEffect, useRef, useState } from 'react'
+import { type RefObject, useEffect, useRef, useState } from 'react'
 
 import {
   AlertCircle,
@@ -15,24 +13,14 @@ import {
 } from 'lucide-react'
 
 import { PageHeader, pagePanelClassName } from '@/components/layout/page-header'
-import { destructiveActionClassName } from '@/components/shared/form-styles'
+import { ConfirmDialog } from '@/components/shared/confirm-dialog'
 import { SaveBar } from '@/components/shared/save-bar'
 import { Alert, AlertDescription } from '@/components/ui/alert'
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-} from '@/components/ui/alert-dialog'
 import { Button } from '@/components/ui/button'
 import { cardTitleClassName } from '@/components/ui/card'
 
 import { useSession } from '@/lib/auth/client'
-import { apiRequest } from '@/lib/client/request'
+import { apiRequest, errorMessage } from '@/lib/client/request'
 import {
   canGrantPermissions,
   isEveryoneRole,
@@ -42,8 +30,8 @@ import { useRouter } from '@/lib/router/navigation'
 import { cn } from '@/lib/utils'
 
 import { useNewIntent } from '@/hooks/use-new-intent'
-import { type ListedRole as Role, readRoles } from '@/hooks/use-roles'
-import { useToast } from '@/hooks/use-toast'
+import { type ListedRole as Role, useRoles } from '@/hooks/use-roles'
+import { toast } from '@/hooks/use-toast'
 
 import {
   type Draft,
@@ -94,15 +82,20 @@ export function RoleManager() {
   const { data: session, update } = useSession()
   const actor = session?.user
   const router = useRouter()
-  const { toast } = useToast()
-  const [roles, setRoles] = useState<Role[]>([])
+  const list = useRoles({ retry: false })
+  const loading = !list.isFetchedAfterMount
+  // Saving sends the whole role, so a list kept from an earlier page would
+  // undo what somebody changed since: only one read here counts.
+  const [openedAt] = useState(Date.now)
+  const roles =
+    list.data && list.dataUpdatedAt >= openedAt ? list.data.roles : []
   const [selectedId, setSelectedId] = useState<string | null>(null)
   const [draft, setDraft] = useState<Draft | null>(null)
   const [savedDraft, setSavedDraft] = useState('')
   // A new number clears the permission search and closes its groups.
   const [editorKey, setEditorKey] = useState(0)
   const [error, setError] = useState('')
-  const [loading, setLoading] = useState(true)
+  const problem = error || (!draft && list.error?.message)
   const [busy, setBusy] = useState(false)
   const [deleting, setDeleting] = useState(false)
   const [pendingSelection, setPendingSelection] = useState<Role | 'new' | null>(
@@ -118,6 +111,7 @@ export function RoleManager() {
   // hand focus back to the button that opened it as it closes.
   const focusNameOnClose = useRef(false)
   const selected = roles.find((role) => role.id === selectedId)
+  const members = selected?.memberCount ?? 0
   const isEveryone = isEveryoneRole(selected)
   const editable = canEditRole(actor, selected)
   const canToggle = (permission: string) =>
@@ -129,37 +123,19 @@ export function RoleManager() {
       ? rolePositionProblem(actor, draft.position)
       : null
 
-  const select = useCallback((role: Role | 'new') => {
+  function select(role: Role | 'new') {
     const next = draftFor(role)
     setSelectedId(role === 'new' ? null : role.id)
     setDraft(next)
     setSavedDraft(JSON.stringify(next))
     setError('')
     setEditorKey((key) => key + 1)
-  }, [])
-  async function load() {
-    const { roles } = await readRoles()
-    setRoles(roles)
-    return roles
   }
-  useEffect(() => {
-    let cancelled = false
-    readRoles()
-      .then(({ roles: loaded }) => {
-        if (cancelled) return
-        setRoles(loaded)
-        if (loaded[0]) select(loaded[0])
-      })
-      .catch((error) => {
-        if (!cancelled) setError(error.message)
-      })
-      .finally(() => {
-        if (!cancelled) setLoading(false)
-      })
-    return () => {
-      cancelled = true
-    }
-  }, [select])
+  if (!draft && roles[0]) select(roles[0])
+  async function load() {
+    const { data } = await list.refetch({ throwOnError: true })
+    return data?.roles ?? []
+  }
 
   function open(role: Role | 'new') {
     select(role)
@@ -191,9 +167,7 @@ export function RoleManager() {
     try {
       const savedId = await saveRole(selectedId, isEveryone, draft)
       const loaded = await load()
-      const saved =
-        loaded.find((role) => role.id === savedId) ||
-        loaded.find((role) => role.name === draft.name)
+      const saved = loaded.find((role) => role.id === savedId)
       if (saved) select(saved)
       await update()
       router.refresh()
@@ -203,9 +177,7 @@ export function RoleManager() {
           'Existing sessions and integrations use the new permissions immediately.',
       })
     } catch (error) {
-      setError(
-        error instanceof Error ? error.message : 'Couldn’t save this role.'
-      )
+      setError(errorMessage(error, 'Couldn’t save this role.'))
     }
     setBusy(false)
   }
@@ -230,9 +202,7 @@ export function RoleManager() {
             : undefined,
       })
     } catch (error) {
-      setError(
-        error instanceof Error ? error.message : 'Couldn’t delete this role.'
-      )
+      setError(errorMessage(error, 'Couldn’t delete this role.'))
     }
     setBusy(false)
     setDeleting(false)
@@ -270,14 +240,13 @@ export function RoleManager() {
             onSelect={requestSelection}
           />
           <div className="min-w-0 space-y-5">
-            {error && (
+            {problem && (
               <Alert variant="destructive">
-                <AlertCircle aria-hidden="true" />
-                <AlertDescription>{error}</AlertDescription>
+                <AlertCircle />
+                <AlertDescription>{problem}</AlertDescription>
               </Alert>
             )}
             {draft && (
-              // react-doctor-disable-next-line react-doctor/no-prevent-default -- a client editor that saves through the API and keeps its draft when a save fails
               <form
                 id="role-editor"
                 ref={editorRef}
@@ -305,12 +274,8 @@ export function RoleManager() {
                     role={selected}
                     // The member counts beside each role.
                     onChanged={() =>
-                      void load().catch((error: unknown) =>
-                        setError(
-                          error instanceof Error
-                            ? error.message
-                            : 'Couldn’t load roles.'
-                        )
+                      void load().catch((error: Error) =>
+                        setError(error.message)
                       )
                     }
                   />
@@ -342,26 +307,36 @@ export function RoleManager() {
           </div>
         </div>
       )}
-      <DeleteRoleDialog
+      <ConfirmDialog
         open={deleting}
         onOpenChange={setDeleting}
-        selected={selected}
+        title={`Delete ${selected?.name ?? ''}?`}
+        description={`${
+          members > 0
+            ? `This removes the role from ${members.toLocaleString('en-US')} ${members === 1 ? 'member' : 'members'}. They keep permissions from Everyone and their other roles. `
+            : ''
+        }This cannot be undone.`}
+        confirmLabel="Delete role"
+        destructive
         busy={busy}
         onConfirm={() => void remove()}
       />
-      <DiscardChangesDialog
+      <ConfirmDialog
         open={pendingSelection !== null}
-        onCancel={() => setPendingSelection(null)}
+        onOpenChange={() => setPendingSelection(null)}
+        title="Discard unsaved changes?"
+        description="You’ll lose your edits to this role."
+        confirmLabel="Discard changes"
+        cancelLabel="Keep editing"
+        onConfirm={() => {
+          focusNameOnClose.current = pendingSelection === 'new'
+          if (pendingSelection) open(pendingSelection)
+        }}
         onCloseAutoFocus={(event) => {
           if (!focusNameOnClose.current) return
           focusNameOnClose.current = false
           event.preventDefault()
           nameRef.current?.focus()
-        }}
-        onDiscard={() => {
-          focusNameOnClose.current = pendingSelection === 'new'
-          if (pendingSelection) open(pendingSelection)
-          setPendingSelection(null)
         }}
       />
     </div>
@@ -409,7 +384,7 @@ function RoleList({
             disabled={busy}
             aria-current={selectedId === role.id ? 'page' : undefined}
             className={cn(
-              'flex w-full items-center gap-3 rounded-xl border px-3 py-3 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background',
+              'flex w-full items-center gap-3 rounded-xl border px-3 py-3 text-left transition-colors',
               selectedId === role.id
                 ? 'border-border bg-card shadow-sm'
                 : 'border-transparent hover:bg-muted/40'
@@ -430,10 +405,7 @@ function RoleList({
                   : `${role.memberCount} ${role.memberCount === 1 ? 'member' : 'members'}`}
               </span>
             </span>
-            <ChevronRight
-              className="h-4 w-4 text-muted-foreground"
-              aria-hidden="true"
-            />
+            <ChevronRight className="h-4 w-4 text-muted-foreground" />
           </button>
         ))}
       </nav>
@@ -450,7 +422,7 @@ function RoleGuidance({ className }: { className: string }) {
         'border-t border-border/60 px-3.5 pt-6 text-xs leading-relaxed text-muted-foreground'
       )}
     >
-      <ShieldCheck className="mb-3 h-5 w-5" aria-hidden="true" />
+      <ShieldCheck className="mb-3 h-5 w-5" />
       <p>
         Permissions add up. A permission stays active if Everyone or another
         role grants it.
@@ -494,14 +466,14 @@ function RoleDetails({
         {/* Other roles list their members below. */}
         {isEveryone && (
           <span className="inline-flex items-center gap-1.5 text-xs text-muted-foreground">
-            <Users className="h-4 w-4" aria-hidden="true" />
+            <Users className="h-4 w-4" />
             Applies to every account
           </span>
         )}
       </div>
       {!editable && (
         <Alert variant="info" role="status" className="mb-5">
-          <Lock aria-hidden="true" />
+          <Lock />
           <AlertDescription>
             {selected?.permissions.includes('administrator')
               ? 'Only an administrator can edit this role.'
@@ -559,7 +531,7 @@ function RoleSaveBar({
           disabled={busy}
           onClick={onDelete}
         >
-          <Trash2 aria-hidden="true" />
+          <Trash2 />
           Delete
         </Button>
       )}
@@ -567,92 +539,9 @@ function RoleSaveBar({
         type="submit"
         disabled={busy || !editable || !dirty || !!positionProblem}
       >
-        {busy ? (
-          <Loader2 className="animate-spin" aria-hidden="true" />
-        ) : (
-          <Save aria-hidden="true" />
-        )}
+        {busy ? <Loader2 className="animate-spin" /> : <Save />}
         {selected ? 'Save role' : 'Create role'}
       </Button>
     </SaveBar>
-  )
-}
-
-function DeleteRoleDialog({
-  open,
-  onOpenChange,
-  selected,
-  busy,
-  onConfirm,
-}: {
-  open: boolean
-  onOpenChange: (open: boolean) => void
-  selected: Role | undefined
-  busy: boolean
-  onConfirm: () => void
-}) {
-  const members = selected?.memberCount ?? 0
-  return (
-    <AlertDialog open={open} onOpenChange={onOpenChange}>
-      <AlertDialogContent>
-        <AlertDialogHeader>
-          <AlertDialogTitle>Delete {selected?.name}?</AlertDialogTitle>
-          <AlertDialogDescription>
-            {members > 0 &&
-              `This removes the role from ${members.toLocaleString('en-US')} ${members === 1 ? 'member' : 'members'}. They keep permissions from Everyone and their other roles. `}
-            This cannot be undone.
-          </AlertDialogDescription>
-        </AlertDialogHeader>
-        <AlertDialogFooter>
-          <AlertDialogCancel disabled={busy}>Cancel</AlertDialogCancel>
-          <AlertDialogAction
-            disabled={busy}
-            className={destructiveActionClassName}
-            onClick={(event) => {
-              event.preventDefault()
-              onConfirm()
-            }}
-          >
-            Delete role
-          </AlertDialogAction>
-        </AlertDialogFooter>
-      </AlertDialogContent>
-    </AlertDialog>
-  )
-}
-
-function DiscardChangesDialog({
-  open,
-  onCancel,
-  onCloseAutoFocus,
-  onDiscard,
-}: {
-  open: boolean
-  onCancel: () => void
-  onCloseAutoFocus: (event: Event) => void
-  onDiscard: () => void
-}) {
-  return (
-    <AlertDialog
-      open={open}
-      onOpenChange={(open) => {
-        if (!open) onCancel()
-      }}
-    >
-      <AlertDialogContent onCloseAutoFocus={onCloseAutoFocus}>
-        <AlertDialogHeader>
-          <AlertDialogTitle>Discard unsaved changes?</AlertDialogTitle>
-          <AlertDialogDescription>
-            You’ll lose your edits to this role.
-          </AlertDialogDescription>
-        </AlertDialogHeader>
-        <AlertDialogFooter>
-          <AlertDialogCancel>Keep editing</AlertDialogCancel>
-          <AlertDialogAction onClick={onDiscard}>
-            Discard changes
-          </AlertDialogAction>
-        </AlertDialogFooter>
-      </AlertDialogContent>
-    </AlertDialog>
   )
 }

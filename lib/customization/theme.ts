@@ -49,5 +49,5 @@ export function themeStyles(document: AppearanceDocument): string {
       : theme.font === 'system'
         ? 'system-ui,sans-serif'
         : 'var(--font-inter)'
-  return `:root,.light{${declarations(theme.light)};--radius:${theme.radius}rem;--flare-font:${font}}.dark{${declarations(theme.dark)}}body,.flare-text{font-family:var(--flare-font)}[data-flare-surface]{border-radius:var(--radius)}@media(prefers-reduced-motion:reduce){*,*::before,*::after{animation-duration:0.01ms!important;transition-duration:0.01ms!important}}`
+  return `:root,.light{${declarations(theme.light)};--radius:${theme.radius}rem;--flare-font:${font}}.dark{${declarations(theme.dark)}}body,.flare-text{font-family:var(--flare-font)}[data-flare-surface]{border-radius:var(--radius)}`
 }

@@ -1,39 +1,22 @@
 import { EncryptJWT, jwtDecrypt } from 'jose'
-import {
-  createHash,
-  hkdfSync,
-  randomBytes,
-  randomUUID,
-  timingSafeEqual,
-} from 'node:crypto'
+import { createHash, hkdfSync, randomBytes, randomUUID } from 'node:crypto'
 
 import { parseCookieHeader } from '@/lib/runtime/request-scope'
+import { publicOrigin } from '@/lib/security/public-origin'
+import { safeEqual } from '@/lib/security/safe-equal'
 
 import { BROWSER_SESSION_DAYS } from './security/policy'
 
 const DEFAULT_MAX_AGE_SECONDS = BROWSER_SESSION_DAYS * 24 * 60 * 60
 const CLOCK_TOLERANCE_SECONDS = 15
 
-/**
- * Maximum cookie byte length per chunk, matching `next-auth` v4's `SessionStore`
- * (`4096 - 163 = 3933` bytes including cookie name and attributes).
- */
-export const AUTH_COOKIE_CHUNK_SIZE = 3933
-
+/** What a sign-in cookie holds; everything else about the account is read live. */
 export interface AuthJWT extends Record<string, unknown> {
   id: string
   sessionVersion: number
   sessionId?: string
-  sessionExpiresAt?: string
-  name?: string | null
-  email?: string | null
-  image?: string | null
-  emailAccessRequired?: boolean
   authTime?: number
   authMethod?: string
-  iat?: number
-  exp?: number
-  jti?: string
 }
 
 export interface CookieSerializeOptions {
@@ -54,8 +37,7 @@ export interface AuthCookieNames {
 }
 
 export function resolveAuthSecret(explicit?: string): string {
-  const secret =
-    explicit ?? process.env.NEXTAUTH_SECRET ?? process.env.AUTH_SECRET
+  const secret = explicit ?? process.env.NEXTAUTH_SECRET
   if (!secret) {
     throw new Error('NEXTAUTH_SECRET is not set')
   }
@@ -67,7 +49,7 @@ export function resolveAuthSecret(explicit?: string): string {
  * HKDF-SHA256 (`info = "NextAuth.js Generated Encryption Key"`, empty salt for
  * session cookies).
  */
-export function deriveNextAuthKey(secret: string, salt = ''): Uint8Array {
+function deriveNextAuthKey(secret: string, salt = ''): Uint8Array {
   const info = `NextAuth.js Generated Encryption Key${salt ? ` (${salt})` : ''}`
   return new Uint8Array(hkdfSync('sha256', secret, salt, info, 32))
 }
@@ -119,7 +101,7 @@ export async function decodeJwt(params: {
 
 export function shouldUseSecureAuthCookies(): boolean {
   if (process.env.NEXTAUTH_URL !== undefined) {
-    return process.env.NEXTAUTH_URL.startsWith('https://')
+    return publicOrigin()?.protocol === 'https:'
   }
   return Boolean(process.env.VERCEL)
 }
@@ -137,13 +119,6 @@ export function authCookieNames(
   }
 }
 
-function toCookieMap(
-  cookies: Map<string, string> | Record<string, string>
-): Map<string, string> {
-  if (cookies instanceof Map) return cookies
-  return new Map(Object.entries(cookies))
-}
-
 function escapeRegExp(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 }
@@ -153,16 +128,15 @@ function escapeRegExp(value: string): string {
  * cookies (`${name}.0`, `${name}.1`, ...) in numeric index order when present.
  */
 export function getChunkedCookie(
-  cookies: Map<string, string> | Record<string, string>,
+  cookies: Map<string, string>,
   name: string
 ): string | undefined {
-  const map = toCookieMap(cookies)
-  const direct = map.get(name)
+  const direct = cookies.get(name)
   if (direct) return direct
 
   const chunkPattern = new RegExp(`^${escapeRegExp(name)}\\.(\\d+)$`)
   const chunks: Array<{ index: number; value: string }> = []
-  for (const [key, value] of map.entries()) {
+  for (const [key, value] of cookies.entries()) {
     const match = chunkPattern.exec(key)
     if (!match) continue
     chunks.push({ index: Number(match[1]), value })
@@ -222,63 +196,28 @@ export function serializeCookie(
 }
 
 /**
- * Builds `Set-Cookie` header strings for a single or chunked auth cookie,
- * clearing any obsolete chunks from earlier requests.
+ * Builds the `Set-Cookie` headers that set an auth cookie and clear the chunks
+ * an earlier Flare split it into.
  */
-export function setChunkedCookieHeaders(
+export function setAuthCookieHeaders(
   name: string,
   value: string,
   options: CookieSerializeOptions,
-  existingCookieNames: Iterable<string> = []
+  existingCookieNames: Iterable<string>
 ): string[] {
-  const existing = new Set(
-    matchingChunkedCookieNames(existingCookieNames, name)
+  const chunks = matchingChunkedCookieNames(existingCookieNames, name).filter(
+    (existing) => existing !== name
   )
-  const clearOptions: CookieSerializeOptions = {
-    ...options,
-    maxAge: 0,
-    expires: new Date(0),
-  }
-
-  const singleHeader = serializeCookie(name, value, options)
-  if (Buffer.byteLength(singleHeader, 'utf8') <= AUTH_COOKIE_CHUNK_SIZE) {
-    const headers = [singleHeader]
-    for (const stale of existing) {
-      if (stale !== name) {
-        headers.push(serializeCookie(stale, '', clearOptions))
-      }
-    }
-    return headers
-  }
-
-  // Reserve room for `${name}.999` + attribute overhead.
-  const emptyChunkSize = Buffer.byteLength(
-    serializeCookie(`${name}.999`, '', options),
-    'utf8'
-  )
-  const chunkPayloadSize = Math.max(1, AUTH_COOKIE_CHUNK_SIZE - emptyChunkSize)
-  const headers: string[] = []
-  const written = new Set<string>()
-  let index = 0
-  for (let offset = 0; offset < value.length; offset += chunkPayloadSize) {
-    const chunkName = `${name}.${index}`
-    written.add(chunkName)
-    headers.push(
-      serializeCookie(
-        chunkName,
-        value.slice(offset, offset + chunkPayloadSize),
-        options
-      )
-    )
-    index += 1
-  }
-
-  for (const stale of existing) {
-    if (!written.has(stale)) {
-      headers.push(serializeCookie(stale, '', clearOptions))
-    }
-  }
-  return headers
+  return [
+    serializeCookie(name, value, options),
+    ...chunks.map((chunk) =>
+      serializeCookie(chunk, '', {
+        ...options,
+        maxAge: 0,
+        expires: new Date(0),
+      })
+    ),
+  ]
 }
 
 /**
@@ -304,123 +243,42 @@ export function clearChunkedCookieHeaders(
   )
 }
 
-function readCookieHeaderFromRequest(
-  req:
-    | Request
-    | {
-        headers?: Headers | Record<string, string | string[] | undefined>
-        cookies?: Map<string, string> | Record<string, string>
-      }
-): Map<string, string> {
-  if ('cookies' in req && req.cookies) {
-    if (req.cookies instanceof Map) return req.cookies
-    if (typeof (req.cookies as { getAll?: unknown }).getAll === 'function') {
-      const map = new Map<string, string>()
-      for (const entry of (
-        req.cookies as unknown as {
-          getAll(): Array<{ name: string; value: string }>
-        }
-      ).getAll()) {
-        if (!map.has(entry.name)) map.set(entry.name, entry.value)
-      }
-      return map
-    }
-    return toCookieMap(req.cookies as Record<string, string>)
-  }
-
-  const headers = req.headers
-  if (!headers) return new Map()
-  if (headers instanceof Headers || typeof headers.get === 'function') {
-    return parseCookieHeader((headers as Headers).get('cookie'))
-  }
-  const raw =
-    (headers as Record<string, string | string[] | undefined>).cookie ??
-    (headers as Record<string, string | string[] | undefined>).Cookie
-  const headerValue = Array.isArray(raw) ? raw.join('; ') : (raw ?? null)
-  return parseCookieHeader(headerValue)
-}
-
-/**
- * Decodes the `next-auth` v4 session cookie (including chunked cookies) from a
- * Web `Request` without hitting the database.
- */
-export async function getToken(params: {
-  req:
-    | Request
-    | {
-        headers?: Headers | Record<string, string | string[] | undefined>
-        cookies?: Map<string, string> | Record<string, string>
-      }
-  secret?: string
-  secureCookie?: boolean
-  cookieName?: string
-}): Promise<AuthJWT | null> {
-  const cookies = readCookieHeaderFromRequest(params.req)
-  const secure = params.secureCookie ?? shouldUseSecureAuthCookies()
-  const cookieName = params.cookieName ?? authCookieNames(secure).sessionToken
-  const rawToken = getChunkedCookie(cookies, cookieName)
-  if (!rawToken) return null
-  return decodeJwt({ token: rawToken, secret: params.secret })
+/** Decodes a request's sign-in cookie, without reading the database. */
+export async function getToken(request: Request): Promise<AuthJWT | null> {
+  const token = getChunkedCookie(
+    parseCookieHeader(request.headers.get('cookie')),
+    authCookieNames().sessionToken
+  )
+  return decodeJwt({ token })
 }
 
 function csrfHash(token: string, secret: string): string {
   return createHash('sha256').update(`${token}${secret}`).digest('hex')
 }
 
-function safeEqualUtf8(a: string, b: string): boolean {
-  const bufA = Buffer.from(a, 'utf8')
-  const bufB = Buffer.from(b, 'utf8')
-  if (bufA.length !== bufB.length) return false
-  return timingSafeEqual(bufA, bufB)
-}
-
 /**
  * Generates a `next-auth` v4 double-submit CSRF token and signed cookie value
  * (`${csrfToken}|${sha256(csrfToken + secret)}`).
  */
-export function createCsrfToken(secret?: string): {
+export function createCsrfToken(secret: string): {
   csrfToken: string
   cookieValue: string
 } {
-  const resolvedSecret = resolveAuthSecret(secret)
   const csrfToken = randomBytes(32).toString('hex')
-  const cookieValue = `${csrfToken}|${csrfHash(csrfToken, resolvedSecret)}`
+  const cookieValue = `${csrfToken}|${csrfHash(csrfToken, secret)}`
   return { csrfToken, cookieValue }
 }
 
-/**
- * Parses and validates a `next-auth.csrf-token` cookie value, supporting both
- * raw `|` and percent-encoded `%7C` separators.
- */
+/** Parses and validates a decoded `next-auth.csrf-token` cookie value. */
 export function parseCsrfCookie(
   cookieValue: string | undefined,
-  secret?: string
+  secret: string
 ): { csrfToken: string; valid: boolean } {
-  if (!cookieValue) return { csrfToken: '', valid: false }
-  let resolvedSecret: string
-  try {
-    resolvedSecret = resolveAuthSecret(secret)
-  } catch {
-    return { csrfToken: '', valid: false }
-  }
-  const delimiter = cookieValue.includes('|')
-    ? '|'
-    : cookieValue.includes('%7C')
-      ? '%7C'
-      : cookieValue.includes('%7c')
-        ? '%7c'
-        : null
-  if (!delimiter) return { csrfToken: '', valid: false }
-
-  const splitIndex = cookieValue.indexOf(delimiter)
-  const csrfToken = cookieValue.slice(0, splitIndex)
-  const providedHash = cookieValue.slice(splitIndex + delimiter.length)
-  if (!csrfToken || !providedHash) return { csrfToken: '', valid: false }
-
-  const expectedHash = csrfHash(csrfToken, resolvedSecret)
+  const [csrfToken = '', providedHash = ''] = cookieValue?.split('|') ?? []
   return {
     csrfToken,
-    valid: safeEqualUtf8(expectedHash, providedHash),
+    valid:
+      csrfToken !== '' && safeEqual(csrfHash(csrfToken, secret), providedHash),
   }
 }
 
@@ -430,11 +288,10 @@ export function parseCsrfCookie(
  */
 export function verifyCsrfToken(
   cookieValue: string | undefined,
-  submittedToken: string | undefined | null,
-  secret?: string
+  submittedToken: string | undefined,
+  secret: string
 ): boolean {
   if (!submittedToken) return false
   const parsed = parseCsrfCookie(cookieValue, secret)
-  if (!parsed.valid) return false
-  return safeEqualUtf8(parsed.csrfToken, submittedToken)
+  return parsed.valid && safeEqual(parsed.csrfToken, submittedToken)
 }

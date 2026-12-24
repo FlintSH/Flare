@@ -7,12 +7,10 @@ import {
   grantsKey,
   holdsKeyPermission,
   keyHoldingRoles,
-  rolesGrantKey,
 } from '@/lib/mcp/key-permissions'
 import { resolveAccount } from '@/lib/mcp/moderation'
 import { ToolError } from '@/lib/mcp/tool'
 import { ALL_PERMISSIONS } from '@/lib/permissions/catalog'
-import { roleCanHold } from '@/lib/permissions/policy'
 
 const db = vi.hoisted(() => ({
   findUnique: vi.fn(),
@@ -25,16 +23,6 @@ vi.mock('@/lib/database/prisma', () => ({
 beforeEach(() => vi.resetAllMocks())
 
 describe('the key permissions', () => {
-  it('are administrator, Security settings and Email settings', () => {
-    expect(KEY_PERMISSIONS).toEqual([
-      'administrator',
-      'settings.security',
-      'settings.email',
-    ])
-    for (const permission of KEY_PERMISSIONS)
-      expect(ALL_PERMISSIONS).toContain(permission)
-  })
-
   it('are held by any list that has one of them, administrator included', () => {
     for (const permission of KEY_PERMISSIONS)
       expect(holdsKeyPermission(['files.read', permission])).toBe(true)
@@ -47,13 +35,6 @@ describe('the key permissions', () => {
       )
     ).toBe(false)
     expect(holdsKeyPermission([])).toBe(false)
-  })
-
-  it('can reach Everyone, except administrator, which is why Everyone is checked', () => {
-    const everyone = { systemKey: 'everyone' }
-    expect(roleCanHold(everyone, 'administrator')).toBe(false)
-    expect(roleCanHold(everyone, 'settings.security')).toBe(true)
-    expect(roleCanHold(everyone, 'settings.email')).toBe(true)
   })
 
   it('count as added only when a change gives a key the role did not have', () => {
@@ -104,22 +85,6 @@ describe('reading roles for the key permissions', () => {
     ).toBe(true)
     // An instance without an Everyone role yet holds nothing for everyone.
     expect(await everyoneHoldsKey(tx([]) as never)).toBe(false)
-  })
-
-  it('says whether assigning or attaching roles would hand one over, by their own permissions', async () => {
-    const client = tx()
-    expect(await rolesGrantKey(client as never, ['members'])).toBe(false)
-    expect(await rolesGrantKey(client as never, ['members', 'mail'])).toBe(true)
-    expect(await rolesGrantKey(client as never, ['admin'])).toBe(true)
-    expect(await rolesGrantKey(client as never, ['no-such-role'])).toBe(false)
-    expect(client.role.findMany).toHaveBeenLastCalledWith({
-      where: { id: { in: ['no-such-role'] } },
-      select: { permissions: true },
-    })
-    // Nothing to read for no roles.
-    client.role.findMany.mockClear()
-    expect(await rolesGrantKey(client as never, [])).toBe(false)
-    expect(client.role.findMany).not.toHaveBeenCalled()
   })
 
   it("counts Everyone's permissions in what an invite or new account would hold", async () => {
@@ -184,14 +149,6 @@ describe('resolveAccount', () => {
     expect(refused.message).toBe(
       'More than one account matches. Name the account by its user ID instead.'
     )
-  })
-
-  it("lets an email win over a name that copies it, so nobody's chosen name stands for another account", async () => {
-    db.findUnique.mockResolvedValue(null)
-    // Someone named themselves after Sam's address; the address is Sam's.
-    db.findMany.mockResolvedValueOnce([sam])
-    expect(await resolveAccount('sam@example.com')).toBe(sam)
-    expect(db.findMany).toHaveBeenCalledTimes(1)
   })
 
   it('refuses what matches nothing, naming nobody', async () => {

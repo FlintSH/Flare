@@ -1,20 +1,16 @@
-'use client'
-
-import { type ReactNode, type Ref, useEffect, useRef, useState } from 'react'
+import {
+  type ReactNode,
+  type RefObject,
+  useEffect,
+  useRef,
+  useState,
+} from 'react'
 
 import { AlertCircle, MoreHorizontal, Plus } from 'lucide-react'
 
+import { ConfirmDialog } from '@/components/shared/confirm-dialog'
 import { MetaLine } from '@/components/shared/meta-line'
 import { Alert, AlertDescription } from '@/components/ui/alert'
-import {
-  AlertDialog,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-} from '@/components/ui/alert-dialog'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { cardTitleClassName } from '@/components/ui/card'
@@ -27,16 +23,10 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
 import { useSaveDefaults } from '@/components/upload/save-defaults'
-import {
-  useUploadAbilities,
-  withoutMissingFolder,
-} from '@/components/upload/use-upload-options'
+import { useSettingsSummary } from '@/components/upload/use-upload-options'
 
-import {
-  defaultsWritten,
-  setDefaultProfile,
-  updateProfile,
-} from '@/lib/client/profile'
+import { setDefaultProfile } from '@/lib/client/profile'
+import { errorMessage } from '@/lib/client/request'
 import {
   DEFAULT_NAME_TAKEN,
   DEFAULT_PROFILE_NAME,
@@ -46,20 +36,15 @@ import {
   saveDefaultUploadSettings,
   saveUploadProfile,
 } from '@/lib/client/upload-settings'
-import { useRouter } from '@/lib/router/navigation'
 import {
   type EffectiveUploadSettings,
   accountSettings,
-  effectiveSettings,
-  uploadSettingsParts,
 } from '@/lib/uploads/choices'
 
+import { toastError } from '@/hooks/toast-error'
 import { useAccountRefresh } from '@/hooks/use-account-query'
-import { useFolders } from '@/hooks/use-folders'
 import { useNewIntent } from '@/hooks/use-new-intent'
-import { usePermissions } from '@/hooks/use-permissions'
-import { useTags } from '@/hooks/use-tags'
-import { useToast } from '@/hooks/use-toast'
+import { dismissToast, toast } from '@/hooks/use-toast'
 
 import {
   type EditorDraft,
@@ -68,41 +53,13 @@ import {
 } from './profile-editor'
 import { UPLOAD_PROFILES, useUploadProfiles } from './profile-picker'
 import {
-  type AccountDefaults,
-  DEFAULT_ROW,
   type SettingsRow,
-  accountDefaultsBase,
-  accountDefaultsOptions,
-  accountDefaultsPatch,
   deleteConsequences,
   isPlainDefault,
   settingsRows,
 } from './settings-list'
 
 const SAVE_FAILED = 'Couldn’t save your changes. Try again.'
-
-/**
- * Upload settings as one list: the Default first, then the saved profiles.
- * Every row says what uploads get in one line and opens the same editor.
- *
- * A role without upload profiles has the Default alone, which is then the
- * account's own settings: `account`, where the page has them.
- */
-export function ProfileManager({
-  account,
-  onAccountSaved,
-}: {
-  /** The account's own upload defaults, on Profile. */
-  account?: AccountDefaults
-  /** They were saved: read the page's data again. */
-  onAccountSaved?: () => void
-}) {
-  const { can } = usePermissions()
-  if (can('uploadProfiles.manage')) return <Profiles />
-  if (account && can('profile.update'))
-    return <AccountDefault account={account} onSaved={onAccountSaved} />
-  return null
-}
 
 /** The editor's state: what it is open on, and where the focus goes after. */
 function useEditor() {
@@ -126,17 +83,12 @@ function useEditor() {
   }
 }
 
-/** What a row's editor opens on. */
 function editorTarget(row: SettingsRow): EditorTarget {
   return !row.profile || isPlainDefault(row)
     ? { kind: 'default', profile: row.profile }
     : { kind: 'profile', profile: row.profile, isDefault: row.isDefault }
 }
 
-const failureMessage = (failure: unknown) =>
-  failure instanceof Error ? failure.message : SAVE_FAILED
-
-/** Runs `work` with the busy flag up, and takes it down however that ends. */
 async function whileBusy(
   setBusy: (busy: boolean) => void,
   work: () => Promise<void>
@@ -166,14 +118,15 @@ const takesDefaultName = (target: EditorTarget, draft: EditorDraft) =>
   draft.name !== target.profile.name &&
   isDefaultName(draft.name)
 
-function Profiles() {
+/**
+ * Upload settings as one list: the Default first, then the saved profiles.
+ * Every row says what uploads get in one line and opens the same editor.
+ */
+export function ProfileManager() {
   const { data, error } = useUploadProfiles()
-  const folders = useFolders()
-  const { tags } = useTags()
-  const { toast } = useToast()
-  const router = useRouter()
   const refreshProfiles = useAccountRefresh(UPLOAD_PROFILES)
-  const defaults = useSaveDefaults()
+  const { settle, saveDefault } = useSaveDefaults()
+  const summary = useSettingsSummary(data?.canShare)
   const editor = useEditor()
   // The row asked about stays while its dialog closes.
   const [deleting, setDeleting] = useState<SettingsRow | null>(null)
@@ -214,13 +167,6 @@ function Profiles() {
     focusNext.current = null
   }, [busy])
 
-  // Shown everywhere once saved: this list, then the dashboard's paste card
-  // and drop overlay, which have the saved settings from the layout.
-  const settle = async () => {
-    await refreshProfiles().catch(() => {})
-    router.refresh()
-  }
-
   const save = async (target: EditorTarget, draft: EditorDraft) => {
     if (takesDefaultName(target, draft)) throw new Error(DEFAULT_NAME_TAKEN)
     try {
@@ -228,15 +174,15 @@ function Profiles() {
         const made = await createUploadProfile(draft)
         toast({ title: `${made.name} saved` })
       } else if (target.kind === 'profile') {
-        // An Undo offered for the Default before this stands down.
-        if (target.isDefault) defaultsWritten.profile += 1
         const saved = await saveUploadProfile(
           target.profile,
           draft.options,
           draft.name
         )
         toast({ title: `${saved.name} saved` })
-      } else if (target.kind === 'default') {
+      } else {
+        // An Undo still offered for an earlier save could delete this one.
+        dismissToast()
         await saveDefaultUploadSettings(
           // The profile as the editor opened it, so a change made elsewhere
           // since then is refused instead of written over.
@@ -252,7 +198,7 @@ function Profiles() {
       }
     } catch (failure) {
       // What is saved may not be what the list shows any more.
-      void refreshProfiles().catch(() => {})
+      void refreshProfiles()
       throw failure
     }
     await settle()
@@ -270,14 +216,11 @@ function Profiles() {
     focusNext.current = profile.id
     await whileBusy(setBusy, async () => {
       if (plain) {
-        const saved = await defaults.saveDefault(
-          data,
-          profile.options,
-          () => {},
-          { title: `Default now matches ${profile.name}` }
-        )
+        const saved = await saveDefault(data, profile.options, () => {}, {
+          title: `Default now matches ${profile.name}`,
+        })
         // What is saved may not be what the list shows any more.
-        if (!saved) await refreshProfiles().catch(() => {})
+        if (!saved) await refreshProfiles()
         return
       }
       try {
@@ -288,11 +231,10 @@ function Profiles() {
             : `${profile.name} is no longer the default`,
         })
       } catch (failure) {
-        toast({
-          title: 'Couldn’t change the default',
-          description: failureMessage(failure),
-          variant: 'destructive',
-        })
+        toastError(
+          'Couldn’t change the default',
+          errorMessage(failure, SAVE_FAILED)
+        )
       }
       await settle()
     })
@@ -304,34 +246,25 @@ function Profiles() {
     setDeleteError('')
     void whileBusy(setBusy, async () => {
       try {
-        // Deleting the default clears it: an Undo offered for it before must
-        // not bring the profile back (counted as it starts, like every write).
-        if (deleting.isDefault) defaultsWritten.profile += 1
         await deleteUploadProfile(profile.id)
         toast({ title: `${profile.name} deleted` })
         await settle()
         setConfirming(false)
       } catch (failure) {
-        setDeleteError(failureMessage(failure))
+        setDeleteError(errorMessage(failure, SAVE_FAILED))
       }
-    })
-  }
-
-  const summary = (settings: EffectiveUploadSettings) => {
-    const shown = withoutMissingFolder(settings, folders)
-    return uploadSettingsParts(shown, {
-      canShare: data?.canShare,
-      folderName: folders.folders.find(({ id }) => id === shown.folderId)?.name,
-      tagName: (id) => tags.find((tag) => tag.id === id)?.name,
     })
   }
 
   return (
     <div className="space-y-4">
-      <ListHeading
-        title="Upload profiles"
-        description="Uploads use your Default unless you choose another profile."
-      >
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+        <div className="min-w-0 space-y-1.5">
+          <h3 className={cardTitleClassName}>Upload profiles</h3>
+          <p className="max-w-prose text-pretty text-sm leading-relaxed text-muted-foreground">
+            Uploads use your Default unless you choose another profile.
+          </p>
+        </div>
         <Button
           ref={newProfile}
           variant="outline"
@@ -341,10 +274,10 @@ function Profiles() {
           <Plus />
           New profile
         </Button>
-      </ListHeading>
+      </div>
       {error && (
         <Alert variant="destructive">
-          <AlertCircle aria-hidden="true" />
+          <AlertCircle />
           <AlertDescription>{error}</AlertDescription>
         </Alert>
       )}
@@ -393,109 +326,30 @@ function Profiles() {
         onSave={save}
         onCloseAutoFocus={editor.onCloseAutoFocus}
       />
-      <DeleteDialog
+      <ConfirmDialog
         open={confirming}
-        name={deleting?.profile?.name ?? ''}
-        lines={
+        onOpenChange={setConfirming}
+        title={`Delete ${deleting?.profile?.name ?? ''}?`}
+        description={
           deleting?.profile && data
             ? deleteConsequences({
                 usedBy: deleting.profile.usedBy ?? [],
                 isDefault: deleting.isDefault,
                 account: accountSettings(data),
                 canShare: data.canShare,
-              })
-            : []
+              }).join(' ')
+            : ''
         }
         busy={busy}
         error={deleteError}
-        onCancel={() => setConfirming(false)}
-        onDelete={remove}
+        confirmLabel="Delete"
+        destructive
+        onConfirm={remove}
         onCloseAutoFocus={(event) => {
           event.preventDefault()
           if (deleting?.profile) menuButton(deleting.profile.id)?.focus()
         }}
       />
-    </div>
-  )
-}
-
-/**
- * The Default for a role that can edit its account but has no upload
- * profiles: the account's own settings, in the same row and editor.
- */
-function AccountDefault({
-  account,
-  onSaved,
-}: {
-  account: AccountDefaults
-  onSaved?: () => void
-}) {
-  const can = useUploadAbilities()
-  const { toast } = useToast()
-  const editor = useEditor()
-  const list = useRef<HTMLUListElement>(null)
-  useNewIntent('default', () =>
-    editor.show({ kind: 'account', account }, firstRow(list.current))
-  )
-  const row: SettingsRow = {
-    key: DEFAULT_ROW,
-    profile: null,
-    isDefault: true,
-    name: DEFAULT_PROFILE_NAME,
-    settings: effectiveSettings(
-      accountDefaultsBase(account),
-      accountDefaultsOptions(account)
-    ),
-  }
-  return (
-    <div className="space-y-4">
-      <ListHeading title="Default upload settings" />
-      <SettingsList
-        listRef={list}
-        rows={[row]}
-        summary={(settings) =>
-          uploadSettingsParts(settings, { canShare: can.share })
-        }
-        onOpen={(_row, from) => editor.show({ kind: 'account', account }, from)}
-      />
-      <ProfileEditor
-        open={editor.open}
-        target={editor.target}
-        onOpenChange={editor.setOpen}
-        onSave={async (_target, draft) => {
-          const patch = accountDefaultsPatch(account, draft.options)
-          if (patch) await updateProfile(patch, SAVE_FAILED)
-          toast({ title: 'Default saved' })
-          onSaved?.()
-          editor.setOpen(false)
-        }}
-        onCloseAutoFocus={editor.onCloseAutoFocus}
-      />
-    </div>
-  )
-}
-
-/** The list's title, with its action at the top right (below on phones). */
-function ListHeading({
-  title,
-  description,
-  children,
-}: {
-  title: string
-  description?: string
-  children?: ReactNode
-}) {
-  return (
-    <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
-      <div className="min-w-0 space-y-1.5">
-        <h3 className={cardTitleClassName}>{title}</h3>
-        {description && (
-          <p className="max-w-prose text-pretty text-sm leading-relaxed text-muted-foreground">
-            {description}
-          </p>
-        )}
-      </div>
-      {children}
     </div>
   )
 }
@@ -512,11 +366,11 @@ function SettingsList({
   onOpen,
   menu,
 }: {
-  listRef?: Ref<HTMLUListElement>
+  listRef: RefObject<HTMLUListElement | null>
   rows: readonly SettingsRow[]
   summary: (settings: EffectiveUploadSettings) => string[]
   onOpen: (row: SettingsRow, from: HTMLElement) => void
-  menu?: (row: SettingsRow) => ReactNode
+  menu: (row: SettingsRow) => ReactNode
 }) {
   return (
     <ul
@@ -546,7 +400,7 @@ function SettingsList({
               items={summary(row.settings).map((text) => ({ key: text, text }))}
             />
           </button>
-          {menu?.(row)}
+          {menu(row)}
         </li>
       ))}
     </ul>
@@ -625,53 +479,5 @@ function RowMenu({
         </DropdownMenuItem>
       </DropdownMenuContent>
     </DropdownMenu>
-  )
-}
-
-/** Asks before a profile is deleted, and says what that changes. */
-function DeleteDialog({
-  open,
-  name,
-  lines,
-  busy,
-  error,
-  onCancel,
-  onDelete,
-  onCloseAutoFocus,
-}: {
-  open: boolean
-  name: string
-  lines: readonly string[]
-  busy: boolean
-  error: string
-  onCancel: () => void
-  onDelete: () => void
-  onCloseAutoFocus: (event: Event) => void
-}) {
-  return (
-    <AlertDialog
-      open={open}
-      onOpenChange={(next) => !next && !busy && onCancel()}
-    >
-      <AlertDialogContent onCloseAutoFocus={onCloseAutoFocus}>
-        <AlertDialogHeader>
-          <AlertDialogTitle className="break-words">
-            Delete {name}?
-          </AlertDialogTitle>
-          <AlertDialogDescription>{lines.join(' ')}</AlertDialogDescription>
-        </AlertDialogHeader>
-        {error && (
-          <p role="alert" className="text-sm text-destructive">
-            {error}
-          </p>
-        )}
-        <AlertDialogFooter>
-          <AlertDialogCancel disabled={busy}>Cancel</AlertDialogCancel>
-          <Button variant="destructive" disabled={busy} onClick={onDelete}>
-            {busy ? 'Deleting…' : 'Delete'}
-          </Button>
-        </AlertDialogFooter>
-      </AlertDialogContent>
-    </AlertDialog>
   )
 }

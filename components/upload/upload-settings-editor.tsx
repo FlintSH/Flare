@@ -1,8 +1,7 @@
-'use client'
-
 import { useId } from 'react'
 
-import { DEFAULT_PROFILE_NAME } from '@/lib/client/upload-settings'
+import { DEFAULT_PROFILE_NAME, DEFAULT_ROW } from '@/lib/client/upload-settings'
+import { folderValue } from '@/lib/folders/navigation'
 import {
   type EffectiveUploadSettings,
   type UploadSettingsOptions,
@@ -14,9 +13,8 @@ import {
   savedExpiry,
   settingsBase,
   settingsSetHere,
-  uploadSettingsParts,
 } from '@/lib/uploads/choices'
-import { PROFILE_TAG_LIMIT, UPLOAD_DEFAULTS } from '@/lib/uploads/defaults'
+import { UPLOAD_DEFAULTS } from '@/lib/uploads/defaults'
 
 import { useFolders } from '@/hooks/use-folders'
 import { useTags } from '@/hooks/use-tags'
@@ -39,14 +37,10 @@ import {
 } from './option-chips'
 import {
   type UploadAbilities,
+  useSettingsSummary,
   useUploadAbilities,
   withoutMissingFolder,
 } from './use-upload-options'
-
-export {
-  uploadSettingsParts,
-  uploadSettingsSummary,
-} from '@/lib/uploads/choices'
 
 /** Saved upload settings: a connection's, a profile's or the Default's. */
 export type UploadSettingsValue = {
@@ -112,21 +106,9 @@ function inheritance({
 }
 
 /**
- * The Upload page's chips as an editor for saved settings. Each chip shows
- * the value in effect; one set here carries a dot and can go back to the
- * inherited value. Nothing is saved from here: `onChange` gives the caller
- * the next value.
- *
- * Without `base`, a setting left out is inherited from the account's own
- * settings, or with `withProfile` from the chosen profile over them (the
- * default profile when none is chosen). A `base` replaces all of that.
- *
- * `only` limits the chips to the settings that can be saved where the value
- * goes, such as the three the account itself holds.
- *
- * `inherits={false}` is for the Default, which everything else inherits
- * from: its chips show their values with no dot, and none offers “Use
- * inherited setting”.
+ * The Upload page's chips as an editor for saved settings. Without `base`, a
+ * setting left out is inherited from the account's own settings, or with
+ * `withProfile` from the chosen profile over them.
  */
 export function UploadSettingsEditor({
   value,
@@ -134,7 +116,6 @@ export function UploadSettingsEditor({
   withProfile = false,
   disabled = false,
   base,
-  only,
   inherits = true,
 }: {
   value: UploadSettingsValue
@@ -144,8 +125,6 @@ export function UploadSettingsEditor({
   disabled?: boolean
   /** What the settings are inherited from, when not the account's. */
   base?: EffectiveUploadSettings
-  /** The settings that can be set here, when not all: the rest get no chip. */
-  only?: readonly Setting[]
   /** False for the Default: nothing is marked as set here or can go back. */
   inherits?: boolean
 }) {
@@ -182,8 +161,6 @@ export function UploadSettingsEditor({
     inherit: (...settings) => emit(inheritSettings(options, ...settings)),
   }
   const sharedFolder = sharedFolderName(editing.effective, can, folders)
-  const offers = (setting: Setting) => !only || only.includes(setting)
-  const more = moreOffered(offers)
 
   return (
     <ChipWordingContext value={inherits ? SETTINGS_WORDING : DEFAULT_WORDING}>
@@ -200,21 +177,16 @@ export function UploadSettingsEditor({
               profileId={profileId}
               disabled={editing.disabled}
               canShare={can.share}
-              folders={folders}
               onChange={(profile) => emit(options, profile)}
             />
           )}
-          {offers('visibility') && (
-            <EditorAccess id={id} editing={editing} canShare={can.share} />
-          )}
-          {offers('expiration') && (
-            <EditorExpiry editing={editing} canAct={can.act} />
-          )}
-          {offers('folderId') && can.chooseFolder && (
+          <EditorAccess id={id} editing={editing} canShare={can.share} />
+          <EditorExpiry editing={editing} canAct={can.act} />
+          {can.chooseFolder && (
             <EditorFolder editing={editing} folders={folders} />
           )}
-          {offers('tagIds') && can.tag && <EditorTags editing={editing} />}
-          {more.shown && <EditorMore editing={editing} only={more.only} />}
+          {can.tag && <EditorTags editing={editing} />}
+          <EditorMore editing={editing} />
         </div>
         {sharedFolder && <SharedFolderNote name={sharedFolder} />}
         {error && !base && (
@@ -247,9 +219,6 @@ function sharedFolderName(
   return folder?.shareToken ? folder.name : null
 }
 
-/** The Default's row in the Profile menu, which is no profile's id. */
-const DEFAULT_ROW = 'default'
-
 /**
  * Which profile the settings start from: the Default first, then the other
  * profiles by name. The profile that is the default is the Default's row,
@@ -260,7 +229,6 @@ function EditorProfile({
   profileId,
   disabled,
   canShare,
-  folders,
   onChange,
 }: {
   data: ProfilesData | null | undefined
@@ -268,21 +236,11 @@ function EditorProfile({
   profileId: string | null | undefined
   disabled: boolean
   canShare: boolean
-  folders: Folders
   onChange: (profileId: string | null) => void
 }) {
-  const { tags } = useTags()
-  // In the words of the profile list's rows.
-  const summary = (id: string | null) => {
-    const settings = data ? settingsBase(data, id) : UPLOAD_DEFAULTS
-    return uploadSettingsParts(settings, {
-      canShare,
-      folderName: folders.folders.find(
-        (folder) => folder.id === settings.folderId
-      )?.name,
-      tagName: (tagId) => tags.find((tag) => tag.id === tagId)?.name,
-    })
-  }
+  const summary = useSettingsSummary(canShare)
+  const comesTo = (id: string | null) =>
+    summary(data ? settingsBase(data, id) : UPLOAD_DEFAULTS)
   const others = (data?.profiles ?? []).filter(
     (profile) => profile.id !== data?.defaultProfileId
   )
@@ -293,19 +251,18 @@ function EditorProfile({
         {
           value: DEFAULT_ROW,
           name: DEFAULT_PROFILE_NAME,
-          summary: summary(null),
+          summary: comesTo(null),
         },
         ...others.map((profile) => ({
           value: profile.id,
           name: profile.name,
-          summary: summary(profile.id),
+          summary: comesTo(profile.id),
         })),
       ]}
       value={chosen?.id ?? DEFAULT_ROW}
       onValueChange={(next) => onChange(next === DEFAULT_ROW ? null : next)}
       chipValue={chosen?.name ?? DEFAULT_PROFILE_NAME}
       empty={!chosen}
-      label={DEFAULT_PROFILE_NAME}
       disabled={disabled}
     />
   )
@@ -381,27 +338,15 @@ function EditorFolder({
   return (
     <FolderChip
       folderId={folderId}
-      value={folderValue(folderId, name(folderId), gone, folders.loading)}
+      value={gone ? 'Folder unavailable' : folderValue(folderId, folders)}
       picked={editing.set.folder}
       invalid={gone}
       disabled={editing.disabled}
-      saved={name(editing.under.folderId) ?? 'Unfiled'}
+      saved={folderValue(editing.under.folderId, folders)}
       onChange={(next) => editing.change({ folderId: next })}
       onReset={() => editing.inherit('folderId')}
     />
   )
-}
-
-/** What the folder chip says: the folder's name, or why there is none. */
-function folderValue(
-  folderId: string | null,
-  name: string | undefined,
-  gone: boolean,
-  loading: boolean
-) {
-  if (gone) return 'Folder unavailable'
-  if (!folderId) return 'Unfiled'
-  return name ?? (loading ? 'Loading folder…' : 'Folder')
 }
 
 function EditorTags({ editing }: { editing: Editing }) {
@@ -413,39 +358,16 @@ function EditorTags({ editing }: { editing: Editing }) {
       picked={editing.set.tags}
       disabled={editing.disabled}
       saved={editing.under.tagIds}
-      limit={PROFILE_TAG_LIMIT}
       onChange={(tagIds) => editing.change({ tagIds })}
       onReset={() => editing.inherit('tagIds')}
     />
   )
 }
 
-/** Whether the More chip has anything to offer, and the one thing if so. */
-function moreOffered(offers: (setting: Setting) => boolean) {
-  const naming = offers('randomizeFileUrls')
-  const page = offers('shareStyle')
-  return {
-    shown: naming || page,
-    only:
-      naming && page
-        ? undefined
-        : naming
-          ? ('naming' as const)
-          : ('page' as const),
-  }
-}
-
-function EditorMore({
-  editing,
-  only,
-}: {
-  editing: Editing
-  only?: 'naming' | 'page'
-}) {
+function EditorMore({ editing }: { editing: Editing }) {
   const { effective, under } = editing
   return (
     <MoreChip
-      only={only}
       randomNames={effective.randomizeFileUrls}
       shareStyle={effective.shareStyle}
       set={{ naming: editing.set.naming, page: editing.set.page }}

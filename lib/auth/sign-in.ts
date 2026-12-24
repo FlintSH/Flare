@@ -3,7 +3,7 @@ import { SECURITY_LIMIT_MINUTES } from './security/policy'
 // What the login page and the server's sign-in steps say to each other: the
 // errors a sign-in reports and the page's parameters. Browser-safe.
 
-/** Errors the credentials providers throw; NextAuth hands the form the code as `error`. */
+/** Errors a sign-in throws; the form gets the code as `error`. */
 export const SignInError = {
   /** The password is right, and the account also needs its authenticator. */
   TwoFactorRequired: 'TwoFactorRequired',
@@ -15,6 +15,8 @@ export const SignInError = {
 export type SignInError = (typeof SignInError)[keyof typeof SignInError]
 
 export const TOO_MANY_SIGN_IN_ATTEMPTS = `Too many sign-in attempts. Wait ${SECURITY_LIMIT_MINUTES} minutes before trying again.`
+
+export const SSO_START_FAILED = 'Couldn’t start sign-in. Try again.'
 
 export const SIGN_IN_PATH = '/auth/login'
 /** The local sign-in form, which stays reachable when sign-in otherwise goes straight to SSO. */

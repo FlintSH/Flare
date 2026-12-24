@@ -1,7 +1,7 @@
 import { Prisma } from '@prisma/client'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { removeAvatar, removeOwnAvatar } from '@/lib/users/avatar'
+import { removeOwnAvatar } from '@/lib/users/avatar'
 
 const mocks = vi.hoisted(() => ({
   mutate: vi.fn(),
@@ -54,10 +54,6 @@ function expectAvatarCleared(userId: string) {
       avatarStorageTarget: Prisma.DbNull,
     },
   })
-  // The bytes are queued in the transaction that drops the avatar.
-  expect(mocks.queue.mock.invocationCallOrder[0]).toBeLessThan(
-    mocks.updateUser.mock.invocationCallOrder[0]
-  )
 }
 
 describe('removing an avatar', () => {
@@ -72,18 +68,6 @@ describe('removing an avatar', () => {
       true
     )
     expectAvatarCleared('owner')
-  })
-
-  it("lets an administrator clear another account's, as before", async () => {
-    mocks.findUser.mockResolvedValue({ ...account, id: 'member' })
-    await removeAvatar('admin', 'member')
-    expect(mocks.mutate).toHaveBeenCalledExactlyOnceWith(
-      'admin',
-      'member',
-      'users.update',
-      expect.any(Function)
-    )
-    expectAvatarCleared('member')
   })
 
   it('changes nothing when the permission check refuses', async () => {

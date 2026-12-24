@@ -2,7 +2,7 @@ import { randomBytes } from 'node:crypto'
 import * as z from 'zod'
 
 import { prisma } from '@/lib/database/prisma'
-import { clientIp } from '@/lib/security/client-ip'
+import { clientNetwork } from '@/lib/security/client-ip'
 import { consumeLimit } from '@/lib/security/database-limit'
 
 import {
@@ -25,19 +25,13 @@ export const RESPONSE_TYPES = ['code'] as const
 const LOOPBACK_HOSTS = ['localhost', '127.0.0.1', '[::1]']
 
 /**
- * Schemes no client may return to, in one place.
+ * Schemes no client may return to. They belong to the browser or the
+ * operating system, and several act on what the address says: run a script on
+ * Flare's own page, open a file, install an app, start a call. Flare sends the
+ * browser to the address on Cancel as well as on Allow.
  *
- * A private scheme belongs to an app: `cursor://`, `vscode://`, `zed://`.
- * These belong to the browser or the operating system instead, and several
- * have handlers that act on what the address says: run a script, open a
- * file or a network share, install an app, start a search, a call or a
- * message. Flare is the page the person trusts at that moment, and it sends
- * the browser to the address when they choose Cancel as well as when they
- * choose Allow, so a client must not be able to make that address one of
- * these. `javascript:` would run on Flare's own page.
- *
- * It is a list of what is refused, because an app's scheme can be any word:
- * Cursor's has no dot in it.
+ * It lists what is refused because an app's own scheme can be any word, such
+ * as `cursor`.
  */
 const REFUSED_SCHEMES = [
   // Handled by the browser itself.
@@ -109,14 +103,6 @@ const ANSWER_PARAMETERS = [
   'error_uri',
 ]
 
-function parsed(value: string): URL | null {
-  try {
-    return new URL(value)
-  } catch {
-    return null
-  }
-}
-
 const isLoopback = (url: URL) =>
   url.protocol === 'http:' && LOOPBACK_HOSTS.includes(url.hostname)
 
@@ -128,8 +114,8 @@ const isLoopback = (url: URL) =>
  * short link or a shared file on it can lead anywhere.
  */
 export function onOwnOrigin(redirectUri: string, issuer: string): boolean {
-  const own = parsed(issuer)
-  const url = parsed(redirectUri)
+  const own = URL.parse(issuer)
+  const url = URL.parse(redirectUri)
   if (!own || !url) return false
   // An instance served on this computer answers to every name of it.
   if (isLoopback(own) && isLoopback(url)) return own.port === url.port
@@ -160,7 +146,7 @@ export function redirectUriProblem(
   if (!value || /[\s\\\u0000-\u001f\u007f]/.test(value))
     return 'A redirect URI holds a space, a backslash or a control character.'
   if (value.includes('#')) return 'A redirect URI must not have a fragment.'
-  const url = parsed(value)
+  const url = URL.parse(value)
   if (!url) return 'A redirect URI is not an absolute URL.'
   const taken = ANSWER_PARAMETERS.find((name) => url.searchParams.has(name))
   if (taken)
@@ -196,11 +182,11 @@ export function redirectMatches(
   // The rules first, as they stand now, whatever was registered under them.
   if (redirectUriProblem(presented)) return false
   if (registered.includes(presented)) return true
-  const url = parsed(presented)
+  const url = URL.parse(presented)
   if (!url || !isLoopback(url)) return false
   const wanted = withoutPort(url)
   return registered.some((candidate) => {
-    const known = parsed(candidate)
+    const known = URL.parse(candidate)
     return known !== null && isLoopback(known) && withoutPort(known) === wanted
   })
 }
@@ -284,7 +270,7 @@ export function readRegistration(
 
 /** The host a registration's limit is counted under: where it returns to. */
 function redirectHost(uri: string): string {
-  const url = parsed(uri)
+  const url = URL.parse(uri)
   if (!url) return 'unknown'
   return url.protocol === 'http:' || url.protocol === 'https:'
     ? url.hostname
@@ -302,7 +288,7 @@ const HOUR = 60 * 60
  * and processes.
  */
 async function limitRegistration(request: Request, redirectUri: string) {
-  const address = clientIp(request.headers) ?? 'unknown'
+  const address = clientNetwork(request.headers) ?? 'unknown'
   const limits = [
     {
       key: `oauth-register:${address}:${redirectHost(redirectUri)}`,
@@ -314,7 +300,7 @@ async function limitRegistration(request: Request, redirectUri: string) {
     },
   ]
   for (const { key, limit } of limits) {
-    // react-doctor-disable-next-line react-doctor/async-await-in-loop -- stops at the first exhausted limit without charging the next one
+    // One at a time: an exhausted limit does not charge the next one.
     const { allowed, resetsIn } = await consumeLimit(
       'AuthRateLimit',
       key,

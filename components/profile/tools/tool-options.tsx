@@ -1,8 +1,6 @@
-'use client'
-
 import { type ReactNode, useId } from 'react'
 
-import { Camera, Monitor, Video } from 'lucide-react'
+import { Camera, Monitor, Terminal, Video } from 'lucide-react'
 
 import Image from '@/components/shared/image'
 import { Label } from '@/components/ui/label'
@@ -16,7 +14,6 @@ import {
   uploaderClientCatalog,
 } from '@/lib/uploads/uploader-clients/catalog'
 
-import { DependencyNotice } from './tool-parts'
 import type { ToolSwitches } from './tool-switches'
 
 /** One on/off option in a tool's settings list. */
@@ -57,7 +54,7 @@ function OptionLogo({ src }: { src: string }) {
   return (
     <div className="relative h-5 w-5 shrink-0">
       {/* The label beside it names the desktop. */}
-      <Image src={src} alt="" fill sizes="20px" className="object-contain" />
+      <Image src={src} alt="" fill className="object-contain" />
     </div>
   )
 }
@@ -70,6 +67,28 @@ function Group({ title, children }: { title: string; children: ReactNode }) {
         {title}
       </p>
       {children}
+    </div>
+  )
+}
+
+/** The commands the generated script checks for. */
+function DependencyNotice({ commands }: { commands: string[] }) {
+  return (
+    <div className="flex items-start gap-3 rounded-xl border border-info/30 bg-info/5 p-3">
+      <Terminal className="mt-0.5 h-4 w-4 flex-shrink-0 text-info" />
+      <div className="text-sm text-muted-foreground">
+        <p className="font-medium text-foreground">Required commands</p>
+        <div className="mt-1.5 flex flex-wrap gap-1.5">
+          {commands.map((command) => (
+            <span
+              key={command}
+              className="inline-flex items-center rounded-md bg-muted px-2 py-0.5 font-mono text-xs text-foreground"
+            >
+              {command}
+            </span>
+          ))}
+        </div>
+      </div>
     </div>
   )
 }
@@ -162,14 +181,14 @@ function SpectacleOptions({
             value="screenshot"
             className="flex cursor-pointer items-center gap-2 text-sm font-medium"
           >
-            <Camera className="h-4 w-4" aria-hidden="true" />
+            <Camera className="h-4 w-4" />
             Screenshot
           </RadioRow>
           <RadioRow
             value="recording"
             className="flex cursor-pointer items-center gap-2 text-sm font-medium"
           >
-            <Video className="h-4 w-4" aria-hidden="true" />
+            <Video className="h-4 w-4" />
             Screen recording
           </RadioRow>
         </RadioGroup>
@@ -229,7 +248,7 @@ function SpectacleOptions({
             disabled={disabled}
           />
           <SwitchRow
-            icon={<Monitor className="h-5 w-5 shrink-0" aria-hidden="true" />}
+            icon={<Monitor className="h-5 w-5 shrink-0" />}
             label="Include mouse pointer"
             checked={value.includePointer}
             onCheckedChange={(includePointer) =>

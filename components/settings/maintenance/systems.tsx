@@ -6,9 +6,9 @@ import type {
   StorageProbeResult,
   SystemCheck,
 } from '@/lib/maintenance/types'
-import { formatBytes } from '@/lib/utils'
+import { formatBytes, shortDateTime } from '@/lib/utils'
 
-import { duration, timestamp } from './format'
+import { duration } from './format'
 import { ActionButton, type Controls, Disclosure, Dot } from './shared'
 
 type SystemData = MaintenanceSnapshot['systems']
@@ -19,7 +19,7 @@ function Probe({ probe }: { probe: StorageProbeResult }) {
     <p className="mt-1 text-xs leading-5 text-muted-foreground">
       Write {ms(probe.writeMs)} · Read {ms(probe.readMs)} · Delete{' '}
       {ms(probe.deleteMs)}
-      <span className="block">Tested {timestamp(probe.checkedAt)}</span>
+      <span className="block">Tested {shortDateTime(probe.checkedAt)}</span>
     </p>
   )
 }
@@ -27,16 +27,9 @@ function Probe({ probe }: { probe: StorageProbeResult }) {
 function Database({ database }: { database: SystemData['database'] }) {
   return (
     <div className="space-y-2 pb-3 text-xs">
-      <p>
-        Version {database.version ?? 'unknown'} ·{' '}
-        {database.latencyMs === null
-          ? 'Latency unknown'
-          : `${database.latencyMs} ms`}{' '}
-        ·{' '}
-        {database.sizeBytes === null
-          ? 'Size unknown'
-          : formatBytes(database.sizeBytes)}
-      </p>
+      {database.sizeBytes !== null && (
+        <p>{formatBytes(database.sizeBytes)} in total</p>
+      )}
       {database.largestTables.length > 0 && (
         <>
           <h4 className="font-medium">Largest tables</h4>
@@ -60,24 +53,12 @@ function Runtime({ runtime }: { runtime: RuntimeInfo }) {
       'Flare',
       [runtime.flareVersion, runtime.commit].filter(Boolean).join(' · '),
     ],
-    [
-      runtime.nodeVersion.startsWith('Bun ') ? 'Runtime' : 'Node.js',
-      runtime.nodeVersion,
-    ],
+    ['Runtime', runtime.nodeVersion],
     ['Uptime', duration(runtime.uptimeSeconds)],
     ['Resident memory (RSS)', formatBytes(runtime.rssBytes)],
     [
       'Heap',
       `${formatBytes(runtime.heapUsedBytes)} used of ${formatBytes(runtime.heapTotalBytes)} allocated`,
-    ],
-    ['Heap warning threshold', formatBytes(runtime.heapWarningBytes)],
-    ['Public origin', runtime.publicOrigin ?? 'Not set'],
-    [
-      'Audit retention',
-      runtime.auditRetentionError ??
-        (runtime.auditRetentionDays === null
-          ? 'Keep indefinitely'
-          : `${runtime.auditRetentionDays} days`),
     ],
   ]
   return (

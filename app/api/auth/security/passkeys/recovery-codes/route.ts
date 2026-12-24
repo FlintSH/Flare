@@ -1,18 +1,12 @@
 import { z } from 'zod'
 
-import {
-  SECURITY_BODY_LIMIT,
-  securityRoutes,
-  securitySession,
-} from '@/lib/auth/security/http'
+import { securityRoutes, securityWrite } from '@/lib/auth/security/http'
 import { rotatePasskeyRecoveryCodes } from '@/lib/auth/security/required-passkeys'
-import { readJson } from '@/lib/http/request'
 import { routes } from '@/lib/http/route'
 
 const api = routes('/api/auth/security/passkeys/recovery-codes', securityRoutes)
 
 export const POST = api(async (request) => {
-  const { session } = await securitySession(request)
-  await readJson(request, z.strictObject({}), { limit: SECURITY_BODY_LIMIT })
+  const { session } = await securityWrite(request, z.strictObject({}))
   return rotatePasskeyRecoveryCodes(session)
 })

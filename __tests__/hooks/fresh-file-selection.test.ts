@@ -1,66 +1,10 @@
+// @vitest-environment jsdom
 import type { FileType } from '@/types/components/file'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { useFreshFileSelection } from '@/hooks/use-fresh-file-selection'
 
-const harness = vi.hoisted(() => ({
-  slots: [] as unknown[],
-  cursor: 0,
-  dirty: false,
-  effects: [] as (() => void)[],
-}))
-// Keep concurrent fetches independently controllable while honoring hook effects.
-vi.mock('react', () => ({
-  useState: (initial: unknown) => {
-    const index = harness.cursor++
-    if (!(index in harness.slots)) harness.slots[index] = initial
-    return [
-      harness.slots[index],
-      (value: unknown) => {
-        const next =
-          typeof value === 'function' ? value(harness.slots[index]) : value
-        if (!Object.is(harness.slots[index], next)) harness.dirty = true
-        harness.slots[index] = next
-      },
-    ]
-  },
-  useRef: (initial: unknown) => {
-    const index = harness.cursor++
-    if (!(index in harness.slots)) harness.slots[index] = { current: initial }
-    return harness.slots[index]
-  },
-  useCallback: (callback: unknown, dependencies: unknown[]) => {
-    const index = harness.cursor++
-    const previous = harness.slots[index] as
-      { callback: unknown; dependencies: unknown[] } | undefined
-    if (
-      !previous ||
-      dependencies.some(
-        (value, i) => !Object.is(value, previous.dependencies[i])
-      )
-    ) {
-      harness.slots[index] = { callback, dependencies }
-      return callback
-    }
-    return previous.callback
-  },
-  useEffect: (effect: () => void | (() => void), dependencies: unknown[]) => {
-    const index = harness.cursor++
-    const previous = harness.slots[index] as
-      { dependencies: unknown[]; cleanup?: () => void } | undefined
-    if (
-      previous &&
-      dependencies.every((value, i) =>
-        Object.is(value, previous.dependencies[i])
-      )
-    )
-      return
-    harness.effects.push(() => {
-      previous?.cleanup?.()
-      harness.slots[index] = { dependencies, cleanup: effect() }
-    })
-  },
-}))
+import { hookRenderer } from '../fixtures/hook'
 
 const oldFiles = [
   {
@@ -80,18 +24,10 @@ const initial: Props = {
   files: oldFiles,
   scope: { folder: 'work', tag: 'review', snapshot: 'old' },
 }
-function render(props = initial) {
-  let result!: ReturnType<typeof useFreshFileSelection>
-  do {
-    harness.dirty = false
-    harness.cursor = 0
-    harness.effects = []
-    // eslint-disable-next-line react-hooks/rules-of-hooks
-    result = useFreshFileSelection(props.files, props.scope)
-    harness.effects.forEach((effect) => effect())
-  } while (harness.dirty)
-  return result
-}
+const hook = hookRenderer(({ files, scope }: Props) =>
+  useFreshFileSelection(files, scope)
+)
+const render = (props = initial) => hook.render(props)
 type RequestState = {
   url: URL
   signal: AbortSignal
@@ -104,7 +40,6 @@ function complete(index: number, data: unknown = freshFiles, status = 200) {
   requests[index].resolve(new Response(JSON.stringify({ data }), { status }))
 }
 beforeEach(() => {
-  harness.slots = []
   requests = []
   vi.stubGlobal(
     'fetch',
@@ -121,7 +56,7 @@ beforeEach(() => {
     )
   )
 })
-afterEach(() => vi.unstubAllGlobals())
+afterEach(() => hook.unmount())
 
 describe('fresh retained file selections', () => {
   it('fetches every retained ID without view filters and uses current tags, names, and sizes in selection order', async () => {
@@ -184,22 +119,21 @@ describe('fresh retained file selections', () => {
     expect(render().loading).toBe(false)
   })
   it('cancels outstanding hydration on unmount', async () => {
-    const hook = render()
-    const pending = hook.refresh()
-    for (const slot of harness.slots)
-      (slot as { cleanup?: () => void })?.cleanup?.()
+    const view = render()
+    const pending = view.refresh()
+    hook.unmount()
     expect(requests[0].signal.aborted).toBe(true)
     complete(0)
     expect(await pending).toBeNull()
-    expect(await hook.refresh()).toBeNull()
+    expect(await view.refresh()).toBeNull()
     expect(requests).toHaveLength(1)
   })
   it('rejects the old selection callback and delayed data after an account/session scope change', async () => {
-    const hook = render({ ...initial, scope: ['alice', 'first-session'] })
-    const pending = hook.refresh()
+    const view = render({ ...initial, scope: ['alice', 'first-session'] })
+    const pending = view.refresh()
     render({ ...initial, scope: ['alice', 'replacement-session'] })
     expect(requests[0].signal.aborted).toBe(true)
-    expect(await hook.refresh()).toBeNull()
+    expect(await view.refresh()).toBeNull()
     complete(0)
     expect(await pending).toBeNull()
     expect(requests).toHaveLength(1)

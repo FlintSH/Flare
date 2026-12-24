@@ -2,6 +2,7 @@ import { useRef } from 'react'
 
 import { ArrowUpDown, CalendarDays } from 'lucide-react'
 
+import { moveAlongRow } from '@/components/shared/move-along-row'
 import { Button } from '@/components/ui/button'
 import {
   DropdownMenu,
@@ -19,22 +20,8 @@ import {
   GROUP_OPTIONS,
   SORT_OPTIONS,
   type SortOption,
+  librarySort,
 } from '@/lib/library/contract'
-
-/** What follows the order on the button once files are grouped. */
-const GROUPED: Record<Exclude<FileGrouping, 'none'>, string> = {
-  week: 'by week',
-  month: 'by month',
-  year: 'by year',
-}
-
-/** The grouping choices side by side, so the menu fits a phone's screen. */
-const GROUP_NAMES: Record<FileGrouping, string> = {
-  none: 'None',
-  week: 'Week',
-  month: 'Month',
-  year: 'Year',
-}
 
 /**
  * The library's order and its grouping by upload date. Where the date rail
@@ -57,25 +44,21 @@ export function SortMenu({
   // Browse by date was chosen: its dialog opens once the menu has closed
   // and handed focus back to the button, where the dialog returns it.
   const browsing = useRef(false)
-  const label =
-    SORT_OPTIONS.find((option) => option.value === sortBy)?.label ?? sortBy
+  const { label } = librarySort(sortBy)
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
         <Button
           variant="outline"
-          aria-label={`Sort files: ${label}${groupBy === 'none' ? '' : `, ${GROUPED[groupBy]}`}`}
+          aria-label={`Sort files: ${label}${groupBy === 'none' ? '' : `, by ${groupBy}`}`}
           title="Sort and group"
           className="h-11 shrink-0 gap-2 rounded-xl bg-background/70 px-3 text-sm font-medium data-[state=open]:bg-accent max-sm:w-11 max-sm:px-0"
         >
-          <ArrowUpDown
-            className="h-4 w-4 text-muted-foreground"
-            aria-hidden="true"
-          />
+          <ArrowUpDown className="h-4 w-4 text-muted-foreground" />
           <span className="hidden sm:inline">{label}</span>
           {groupBy !== 'none' && (
             <span className="hidden font-normal text-muted-foreground lg:inline">
-              {GROUPED[groupBy]}
+              by {groupBy}
             </span>
           )}
         </Button>
@@ -99,10 +82,7 @@ export function SortMenu({
                 browsing.current = true
               }}
             >
-              <CalendarDays
-                className="text-muted-foreground"
-                aria-hidden="true"
-              />
+              <CalendarDays className="text-muted-foreground" />
               Browse by date…
             </DropdownMenuItem>
             <DropdownMenuSeparator />
@@ -127,25 +107,7 @@ export function SortMenu({
           onValueChange={(value) => onGroupChange(value as FileGrouping)}
           className="flex gap-1 px-1 pb-1"
           // Side by side, so the side arrows move along the row too.
-          onKeyDown={(event) => {
-            const step =
-              event.key === 'ArrowRight'
-                ? 1
-                : event.key === 'ArrowLeft'
-                  ? -1
-                  : 0
-            if (!step) return
-            const choices = [
-              ...event.currentTarget.querySelectorAll<HTMLElement>(
-                '[role="menuitemradio"]'
-              ),
-            ]
-            const next =
-              choices[choices.indexOf(event.target as HTMLElement) + step]
-            if (!next) return
-            event.preventDefault()
-            next.focus()
-          }}
+          onKeyDown={moveAlongRow}
         >
           {GROUP_OPTIONS.map((option) => (
             <DropdownMenuRadioItem
@@ -154,7 +116,7 @@ export function SortMenu({
               // One of a row: the border marks the choice, not a dot.
               className="flex-1 justify-center rounded-md border border-transparent px-1 text-muted-foreground data-[state=checked]:border-primary data-[state=checked]:bg-primary/10 data-[state=checked]:font-medium data-[state=checked]:text-foreground [&>span:first-child]:hidden"
             >
-              {GROUP_NAMES[option.value]}
+              {option.label}
             </DropdownMenuRadioItem>
           ))}
         </DropdownMenuRadioGroup>

@@ -1,40 +1,27 @@
 import { execFileSync } from 'node:child_process'
 import { posix } from 'node:path'
 
-export const repository = 'FlintSH/Flare'
+const repository = 'FlintSH/Flare'
 const stableTag = /^v(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/
+
+// The handbook begins with 2.1.0; there is nothing to publish for older tags.
+function hasHandbook(tag) {
+  const [major, minor] = tag.slice(1).split('.').map(Number)
+  return major > 2 || (major === 2 && minor >= 1)
+}
 
 export function selectReleases(latest, releases) {
   const stable = releases.filter(
     (release) =>
       !release.draft &&
       !release.prerelease &&
-      stableTag.test(release.tag_name || '')
+      stableTag.test(release.tag_name) &&
+      hasHandbook(release.tag_name)
   )
-  const seen = new Set()
-  for (const release of stable) {
-    if (seen.has(release.tag_name))
-      throw new Error(`Duplicate release ${release.tag_name}`)
-    seen.add(release.tag_name)
-    if (
-      !release.published_at ||
-      !Number.isFinite(Date.parse(release.published_at))
-    )
-      throw new Error(`Missing publication date for ${release.tag_name}`)
-  }
-  if (
-    !latest ||
-    latest.draft ||
-    latest.prerelease ||
-    !stableTag.test(latest.tag_name || '') ||
-    !seen.has(latest.tag_name)
-  )
+  if (!stable.some((release) => release.tag_name === latest.tag_name))
     throw new Error(
       'GitHub latest release must be a published stable vX.Y.Z tag'
     )
-  const matched = stable.find((release) => release.tag_name === latest.tag_name)
-  if (matched.published_at !== latest.published_at)
-    throw new Error('Latest release changed during discovery; retry the build')
   return stable.sort((a, b) => {
     const left = a.tag_name.slice(1).split('.').map(BigInt)
     const right = b.tag_name.slice(1).split('.').map(BigInt)
@@ -62,7 +49,6 @@ export async function discoverReleases({ token, fetchImpl = fetch } = {}) {
   }
   const latest = await request('releases/latest')
   const rolling = await request('releases/tags/rolling')
-  rollingIdentity(rolling)
   const releases = []
   for (let page = 1; ; page++) {
     const batch = await request(`releases?per_page=100&page=${page}`)
@@ -74,7 +60,7 @@ export async function discoverReleases({ token, fetchImpl = fetch } = {}) {
   return { latest, rolling, releases: selectReleases(latest, releases) }
 }
 
-export function git(repo, args) {
+function git(repo, args) {
   return execFileSync('git', args, {
     cwd: repo,
     encoding: 'utf8',
@@ -83,8 +69,7 @@ export function git(repo, args) {
   }).trimEnd()
 }
 
-export function readSource(repo, commit, path) {
-  // Do not trim: comparison downloads preserve the exact source bytes as text.
+function readSource(repo, commit, path) {
   return execFileSync('git', ['show', `${commit}:${path}`], {
     cwd: repo,
     encoding: 'utf8',
@@ -92,48 +77,37 @@ export function readSource(repo, commit, path) {
   })
 }
 
-export function titleFor(path, content) {
+function titleFor(path, content) {
   const frontmatter =
     content.match(/^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/)?.[1] || ''
   return (
     frontmatter.match(/^title:\s*['"]?(.+?)['"]?\s*$/m)?.[1] ||
     content.match(/^#\s+(.+)$/m)?.[1] ||
-    (path === 'README.md'
-      ? 'Release README'
-      : posix.basename(path).replace(/\.(?:md|vue|json)$/, ''))
+    posix.basename(path, '.md')
   )
 }
 
 function inspectSource(repo, commit) {
   const version = JSON.parse(readSource(repo, commit, 'package.json')).version
-  const paths = git(repo, ['ls-tree', '-r', '--name-only', commit]).split('\n')
-  const kind = paths.includes('docs/site/.vitepress/config.mjs')
-    ? 'handbook'
-    : 'legacy'
-  const pageSources = paths.filter((path) =>
-    kind === 'handbook'
-      ? path.startsWith('docs/site/') &&
+  const pages = git(repo, ['ls-tree', '-r', '--name-only', commit])
+    .split('\n')
+    .filter(
+      (path) =>
+        path.startsWith('docs/site/') &&
         path.endsWith('.md') &&
         !path.includes('/.vitepress/') &&
         !path.includes('/node_modules/')
-      : path === 'README.md' || /^docs\/[^/]+\.md$/.test(path)
-  )
-  const pages = pageSources.map((source) => ({
-    path:
-      kind === 'handbook'
-        ? source.slice('docs/site/'.length).replace(/\.md$/, '.html')
-        : source === 'README.md'
-          ? 'index.html'
-          : source.replace(/\.md$/, '.html'),
-    source,
-    title: titleFor(source, readSource(repo, commit, source)),
-  }))
-  return { version, paths, kind, pageSources, pages }
+    )
+    .map((source) => ({
+      path: source.slice('docs/site/'.length).replace(/\.md$/, '.html'),
+      source,
+      title: titleFor(source, readSource(repo, commit, source)),
+    }))
+  return { version, pages }
 }
 
 export function releaseSource(repo, release, { latest = false } = {}) {
   const tag = release.tag_name
-  if (!stableTag.test(tag)) throw new Error(`Invalid stable release tag ${tag}`)
   const resolve = () =>
     git(repo, ['rev-parse', '--verify', `refs/tags/${tag}^{commit}`])
   let commit
@@ -156,64 +130,22 @@ export function releaseSource(repo, release, { latest = false } = {}) {
       )
     }
   }
-  const { version, paths, kind, pageSources, pages } = inspectSource(
-    repo,
-    commit
-  )
-  if (!stableTag.test(`v${version}`))
-    throw new Error(`${tag} has an invalid source package version: ${version}`)
+  const { version, pages } = inspectSource(repo, commit)
   if (latest && version !== tag.slice(1))
     throw new Error(
       `${tag} package version is ${version}; refusing mislabeled docs`
     )
-  const metadata = {
+  return {
     tag,
     version,
     publishedAt: new Date(release.published_at).toISOString(),
     commit,
     path: `versions/${tag}/`,
-    kind,
     pages,
   }
-  const compared = new Set(pageSources)
-  if (kind === 'handbook')
-    for (const path of paths) {
-      if (
-        /^docs\/site\/\.vitepress\/theme\/components\/[^/]+\.vue$/.test(path) ||
-        /^docs\/site\/public\/[^/]+\.json$/.test(path)
-      )
-        compared.add(path)
-    }
-  const files = Object.fromEntries(
-    [...compared].sort().map((path) => {
-      const content = readSource(repo, commit, path)
-      const page = pages.find((entry) => entry.source === path)
-      return [
-        path,
-        {
-          title: titleFor(path, content),
-          content,
-          url: page
-            ? `${metadata.path}${page.path}`
-            : `https://github.com/${repository}/blob/${commit}/${path}`,
-        },
-      ]
-    })
-  )
-  return { metadata, snapshot: { tag, files } }
 }
 
 export function rollingIdentity(release) {
-  if (
-    release?.tag_name !== 'rolling' ||
-    release.draft !== false ||
-    release.prerelease !== true
-  )
-    throw new Error(
-      'Rolling documentation requires the published rolling prerelease'
-    )
-  if (!release.updated_at || !Number.isFinite(Date.parse(release.updated_at)))
-    throw new Error('Rolling release has no valid update date')
   // Match the application's rolling-update contract in lib/releases.ts. The
   // publish workflow updates this marker after images ship; target_commitish
   // and the movable rolling tag can still point to a previous build.
@@ -234,34 +166,17 @@ export function rollingIdentity(release) {
 
 export function rollingSource(repo, release) {
   const { commit, updatedAt } = rollingIdentity(release)
-  let resolved
   try {
-    resolved = git(repo, ['rev-parse', '--verify', `${commit}^{commit}`])
+    git(repo, ['cat-file', '-e', `${commit}^{commit}`])
   } catch {
     // Fetch the published immutable object without moving a local rolling tag.
     git(repo, ['fetch', '--no-tags', 'origin', commit])
-    resolved = git(repo, ['rev-parse', '--verify', `${commit}^{commit}`])
   }
-  if (resolved !== commit)
-    throw new Error('Rolling release marker must identify a Git commit object')
-  const { version, kind, pages } = inspectSource(repo, commit)
-  if (typeof version !== 'string' || !version)
-    throw new Error('Rolling source has no package version')
-  if (kind !== 'handbook')
-    throw new Error('Published rolling release does not contain the handbook')
-  return { path: 'rolling/', commit, version, updatedAt, pages, kind }
-}
-
-export function rollingBuildInfo(rolling, renderer, builtAt) {
   return {
-    version: rolling.version,
-    commit: rolling.commit,
-    shortCommit: rolling.commit.slice(0, 8),
-    dirty: false,
-    builtAt,
-    channel: 'rolling',
-    rolling: { updatedAt: rolling.updatedAt },
-    renderer: { commit: renderer.commit, dirty: renderer.dirty },
+    path: 'rolling/',
+    commit,
+    updatedAt,
+    ...inspectSource(repo, commit),
   }
 }
 
@@ -272,11 +187,30 @@ export function releaseBuildInfo(release, latest, renderer, builtAt) {
     shortCommit: release.commit.slice(0, 8),
     dirty: false,
     builtAt,
-    release: {
-      tag: release.tag,
-      publishedAt: release.publishedAt,
-      latest: release.tag === latest,
-    },
+    ...(release.tag
+      ? {
+          release: {
+            tag: release.tag,
+            publishedAt: release.publishedAt,
+            latest: release.tag === latest,
+          },
+        }
+      : { channel: 'rolling', rolling: { updatedAt: release.updatedAt } }),
     renderer: { commit: renderer.commit, dirty: renderer.dirty },
   }
+}
+
+/**
+ * Archived pages use parts the shared stylesheet no longer covers, such as an
+ * older homepage. Add the release's own rules for classes missing from it.
+ */
+export function withReleaseStyles(shared, original) {
+  const classes = (css) => css.match(/\.[a-z][\w-]*/gi) || []
+  const known = new Set(classes(shared))
+  const own = original
+    .replace(/\/\*[\s\S]*?\*\//g, '')
+    .replace(/([^{}]+)\{[^{}]*\}/g, (rule, selector) =>
+      classes(selector).some((name) => !known.has(name)) ? rule : ''
+    )
+  return shared + own
 }

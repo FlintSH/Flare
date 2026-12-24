@@ -1,5 +1,3 @@
-'use client'
-
 import {
   type FormEvent,
   type ReactNode,
@@ -8,20 +6,10 @@ import {
   useState,
 } from 'react'
 
-import { TOOL_COPY } from '@/components/profile/tools/tool-catalog'
+import { TOOL_COPY, toolName } from '@/components/profile/tools/tool-catalog'
 import { ToolOptions } from '@/components/profile/tools/tool-options'
 import { switchesFor } from '@/components/profile/tools/tool-switches'
-import {
-  formDialogBodyClassName,
-  formDialogFooterClassName,
-} from '@/components/shared/form-styles'
 import { Button } from '@/components/ui/button'
-import {
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from '@/components/ui/dialog'
 
 import { saveBlobAsFile } from '@/lib/client/save-file'
 import { holdsAdminScope } from '@/lib/integrations/bearer-routes'
@@ -29,16 +17,14 @@ import {
   UPLOADER_CLIENT_IDS,
   type UploaderClientId,
 } from '@/lib/uploads/uploader-clients/catalog'
-import { scrollFadeRef } from '@/lib/utils/scroll-fade'
 
-import { useToast } from '@/hooks/use-toast'
+import { toast } from '@/hooks/use-toast'
 
 import { ChipRadio } from './chip-radio'
-import { sendCommand, useRefreshAfter, whileBusy } from './commands'
+import { runInDialog, sendCommand, useRefreshAfter } from './commands'
 import { ConnectAgent } from './connect-agent'
 import {
   ExpiryField,
-  FormError,
   NO_NAME,
   NameField,
   UploadSettingsField,
@@ -50,13 +36,13 @@ import {
   settingsFields,
   startingDraft,
 } from './connection-model'
+import { DialogStep } from './dialog-step'
 import { offeredScopes } from './scope-catalog'
 import { ScopePicker } from './scope-picker'
 import { type DialogState, SecretDialog, useCloseGuard } from './secret-dialog'
 import { SecretStep, UploadExample } from './secret-step'
 import { allowedLifetime, tokenExpiry } from './shared'
 import type { ConnectionsEnv, ToolDownload } from './types'
-import { useOrigin } from './use-origin'
 
 /** What a new connection can be: a plain token, a screenshot tool, or an agent. */
 export type NewKind = 'token' | 'agent' | UploaderClientId
@@ -65,7 +51,6 @@ const CREATE_FAILED = 'Couldn’t create the token. Try again.'
 const CONNECT_FAILED = 'Couldn’t connect the tool. Try again.'
 const NO_SCOPES = 'Choose at least one allowed action.'
 
-/** The kinds this account can start, in the order the dialog offers them. */
 function offeredKinds(
   env: ConnectionsEnv
 ): { value: NewKind; label: string }[] {
@@ -74,7 +59,7 @@ function offeredKinds(
     ...(env.tools
       ? UPLOADER_CLIENT_IDS.map((tool) => ({
           value: tool,
-          label: TOOL_COPY[tool].name,
+          label: toolName(tool),
         }))
       : []),
     ...(env.mcpOn && env.agentUrl
@@ -83,7 +68,6 @@ function offeredKinds(
   ]
 }
 
-/** Whether the role may give a token the upload permission. */
 const mayUpload = (env: ConnectionsEnv) =>
   offeredScopes(env.can, env.mcpOn, env.administration).some(
     ({ scope }) => scope === UPLOAD_SCOPE
@@ -93,9 +77,6 @@ const mayUpload = (env: ConnectionsEnv) =>
  * The one way to start a connection: pick what to connect, fill in its form,
  * and finish with one button. A token ends on its secret, shown once; a
  * screenshot tool ends with its file saved.
- *
- * `children` holds the `DialogTrigger` that opens it, so focus returns to
- * that button when the dialog closes, however it was opened.
  */
 export function NewConnectionDialog({
   open,
@@ -105,7 +86,6 @@ export function NewConnectionDialog({
   children,
 }: {
   open: boolean
-  /** What the dialog opens on. */
   start: NewKind
   onOpenChange: (open: boolean) => void
   env: ConnectionsEnv
@@ -163,11 +143,6 @@ function NewConnection({
     value: string
     uploads: boolean
   } | null>(null)
-  // The address an agent's setup was written with once its token shows. The
-  // setup stays on screen even if the server is turned off under it.
-  const [setupUrl, setSetupUrl] = useState<string | null>(null)
-  const origin = useOrigin()
-  const refresh = useRefreshAfter(env.refresh)
 
   if (secret)
     return (
@@ -175,9 +150,7 @@ function NewConnection({
         secret={{ kind: 'token', value: secret.value }}
         onDone={dialog.close}
       >
-        {secret.uploads && (
-          <UploadExample origin={origin} token={secret.value} />
-        )}
+        {secret.uploads && <UploadExample token={secret.value} />}
       </SecretStep>
     )
 
@@ -186,10 +159,9 @@ function NewConnection({
     ? active
     : kinds[0].value
   const tool = kind === 'token' || kind === 'agent' ? null : kind
-  const unsaved = draftUnsaved(draft, opened, tool ? TOOL_COPY[tool].name : '')
+  const unsaved = draftUnsaved(draft, opened, tool ? toolName(tool) : '')
   const lead = kinds.length > 1 && (
     <ChipRadio
-      compact
       label="What to connect"
       value={kind}
       onValueChange={(next) => {
@@ -201,19 +173,12 @@ function NewConnection({
     />
   )
 
-  const agentUrl = setupUrl ?? env.agentUrl
-  if (active === 'agent' && agentUrl)
+  if (kind === 'agent' && env.agentUrl)
     return (
       <ConnectAgent
-        url={agentUrl}
-        administration={env.administration}
+        url={env.agentUrl}
         dialog={dialog}
         unsaved={unsaved}
-        onCreated={() => {
-          setSetupUrl(agentUrl)
-          dialog.onSecret()
-          void refresh()
-        }}
         lead={lead}
       />
     )
@@ -238,7 +203,6 @@ function NewConnection({
   )
 }
 
-/** The form for an API token, or for a screenshot tool. */
 function NewForm({
   tool,
   lead,
@@ -254,13 +218,11 @@ function NewForm({
 }: {
   /** The screenshot tool to connect; null for an API token. */
   tool: UploaderClientId | null
-  /** The choice of what to connect. */
   lead: ReactNode
   env: ConnectionsEnv
   dialog: DialogState
   nameRef: RefObject<HTMLInputElement | null>
   draft: ConnectionDraft
-  /** Whether closing now would lose something. */
   unsaved: boolean
   error: string
   onError: (error: string) => void
@@ -270,12 +232,11 @@ function NewForm({
   const { busy } = dialog
   // "Upload files" was ticked by hand, so its settings open below the tick.
   const [revealed, setRevealed] = useState(false)
-  const { toast } = useToast()
   const refresh = useRefreshAfter(env.refresh)
   useCloseGuard(dialog, { unsaved })
 
   const { scopes, settings, switches } = draft
-  const name = draft.name ?? (tool ? TOOL_COPY[tool].name : '')
+  const name = draft.name ?? (tool ? toolName(tool) : '')
   const uploads = scopes.includes(UPLOAD_SCOPE)
 
   async function createToken() {
@@ -321,99 +282,23 @@ function NewForm({
     event.preventDefault()
     if (!name.trim()) return onError(NO_NAME)
     if (!tool && !scopes.length) return onError(NO_SCOPES)
-    onError('')
-    onError(
-      await whileBusy(
-        dialog,
-        () => (tool ? connectTool(tool) : createToken()),
-        tool ? CONNECT_FAILED : CREATE_FAILED
-      )
+    await runInDialog(dialog, onError, () =>
+      tool ? connectTool(tool) : createToken()
     )
   }
 
   return (
-    <>
-      <DialogHeader className="shrink-0">
-        <DialogTitle>New connection</DialogTitle>
-        <DialogDescription>
-          {tool
-            ? TOOL_COPY[tool].about
-            : 'For apps and scripts. You’ll see the token only once.'}
-        </DialogDescription>
-      </DialogHeader>
-      <form
-        onSubmit={submit}
-        noValidate
-        className="flex min-h-0 flex-1 flex-col"
-      >
-        <div ref={scrollFadeRef} className={formDialogBodyClassName}>
-          {lead}
-          <NameField
-            value={name}
-            onChange={(next) => onChange({ name: next })}
-            placeholder={tool ? undefined : 'My automation script'}
-            disabled={busy}
-            inputRef={nameRef}
-          />
-          {tool ? (
-            <>
-              <ToolOptions
-                tool={tool}
-                name={name}
-                switches={switches}
-                onSwitchesChange={(next) => onChange({ switches: next })}
-                disabled={busy}
-              />
-              <UploadSettingsField
-                value={settings}
-                onChange={(next) => onChange({ settings: next })}
-                base={env.uploadBase}
-                profiles={env.profiles}
-                disabled={busy}
-              />
-              <p className="text-pretty text-sm text-muted-foreground">
-                The file includes this connection’s token. Keep it private.
-              </p>
-            </>
-          ) : (
-            <>
-              <fieldset disabled={busy}>
-                <legend className="mb-2 text-sm font-semibold">
-                  Allowed actions
-                </legend>
-                <ScopePicker
-                  selected={scopes}
-                  onChange={(next) => {
-                    setRevealed(next.includes(UPLOAD_SCOPE) && !uploads)
-                    onChange({ scopes: next })
-                  }}
-                  can={env.can}
-                  mcp={env.mcpOn}
-                  administration={env.administration}
-                  credential="token"
-                />
-              </fieldset>
-              {uploads && (
-                <UploadSettingsField
-                  value={settings}
-                  onChange={(next) => onChange({ settings: next })}
-                  base={env.uploadBase}
-                  profiles={env.profiles}
-                  disabled={busy}
-                  revealed={revealed}
-                />
-              )}
-              <ExpiryField
-                value={draft.lifetime}
-                onChange={(next) => onChange({ lifetime: next })}
-                scopes={scopes}
-                disabled={busy}
-              />
-            </>
-          )}
-          <FormError error={error} />
-        </div>
-        <DialogFooter className={formDialogFooterClassName}>
+    <DialogStep
+      title="New connection"
+      description={
+        tool
+          ? TOOL_COPY[tool].about
+          : 'For apps and scripts. You’ll see the token only once.'
+      }
+      onSubmit={submit}
+      error={error}
+      footer={
+        <>
           <Button
             type="button"
             variant="outline"
@@ -431,8 +316,73 @@ function NewForm({
                 ? 'Creating…'
                 : 'Create token'}
           </Button>
-        </DialogFooter>
-      </form>
-    </>
+        </>
+      }
+    >
+      {lead}
+      <NameField
+        value={name}
+        onChange={(next) => onChange({ name: next })}
+        placeholder={tool ? undefined : 'My automation script'}
+        disabled={busy}
+        inputRef={nameRef}
+      />
+      {tool ? (
+        <>
+          <ToolOptions
+            tool={tool}
+            name={name}
+            switches={switches}
+            onSwitchesChange={(next) => onChange({ switches: next })}
+            disabled={busy}
+          />
+          <UploadSettingsField
+            value={settings}
+            onChange={(next) => onChange({ settings: next })}
+            base={env.uploadBase}
+            profiles={env.profiles}
+            disabled={busy}
+          />
+          <p className="text-pretty text-sm text-muted-foreground">
+            The file includes this connection’s token. Keep it private.
+          </p>
+        </>
+      ) : (
+        <>
+          <fieldset disabled={busy}>
+            <legend className="mb-2 text-sm font-semibold">
+              Allowed actions
+            </legend>
+            <ScopePicker
+              selected={scopes}
+              onChange={(next) => {
+                setRevealed(next.includes(UPLOAD_SCOPE) && !uploads)
+                onChange({ scopes: next })
+              }}
+              can={env.can}
+              mcp={env.mcpOn}
+              administration={env.administration}
+              credential="token"
+            />
+          </fieldset>
+          {uploads && (
+            <UploadSettingsField
+              value={settings}
+              onChange={(next) => onChange({ settings: next })}
+              base={env.uploadBase}
+              profiles={env.profiles}
+              disabled={busy}
+              revealed={revealed}
+            />
+          )}
+          <ExpiryField
+            value={draft.lifetime}
+            onChange={(next) => onChange({ lifetime: next })}
+            scopes={scopes}
+            disabled={busy}
+          />
+        </>
+      )}
+    </DialogStep>
   )
 }

@@ -1,15 +1,14 @@
 import { auditRequest, setAuditOutcome } from '@/lib/audit'
 import { auditContext } from '@/lib/audit/context'
 import { applyCors, originAllowed, preflight } from '@/lib/http/cors'
+import { HttpError } from '@/lib/http/errors'
+import { readBody } from '@/lib/http/request'
 import { authenticateAgent } from '@/lib/mcp/auth'
 import { TOOL_CATALOG, type ToolName } from '@/lib/mcp/catalog'
 import { type McpRequestExtra, mcpHandler } from '@/lib/mcp/server'
 import { mcpEnabled, mcpNotFound } from '@/lib/mcp/settings'
 import { bearerChallenge } from '@/lib/oauth/urls'
 import { publicOrigin } from '@/lib/security/public-origin'
-
-export const runtime = 'nodejs'
-export const dynamic = 'force-dynamic'
 
 const ROUTE = '/api/mcp'
 /** MCP requests are small JSON documents; file bytes travel by transfer URL. */
@@ -20,29 +19,6 @@ const json = (status: number, body: unknown, headers: HeadersInit = {}) =>
     status,
     headers: { 'Cache-Control': 'no-store', ...headers },
   })
-
-/**
- * The request's body as text, or null once it passes the limit. The body is
- * read as it arrives and abandoned at the limit: a sender that states no
- * length, or never finishes, cannot make the server hold more than that.
- */
-async function boundedText(request: Request): Promise<string | null> {
-  if (!request.body) return ''
-  const reader = request.body.getReader()
-  const chunks: Uint8Array[] = []
-  let size = 0
-  for (;;) {
-    const { done, value } = await reader.read()
-    if (done) break
-    size += value.byteLength
-    if (size > MAX_BODY_BYTES) {
-      await reader.cancel().catch(() => {})
-      return null
-    }
-    chunks.push(value)
-  }
-  return Buffer.concat(chunks).toString('utf8')
-}
 
 /** A request body as JSON, or undefined when it is not JSON. */
 function parsed(body: string): unknown {
@@ -102,12 +78,13 @@ async function serve(request: Request): Promise<Response> {
       request,
       json(405, { error: 'Method not allowed.' }, { Allow: 'POST' })
     )
-  const tooLarge = () =>
-    refuse(request, json(413, { error: 'Request body too large.' }))
-  if (Number(request.headers.get('content-length')) > MAX_BODY_BYTES)
-    return tooLarge()
-  const body = await boundedText(request)
-  if (body === null) return tooLarge()
+  let body: string
+  try {
+    body = (await readBody(request, MAX_BODY_BYTES)).toString('utf8')
+  } catch (error) {
+    if (!(error instanceof HttpError) || error.status !== 413) throw error
+    return refuse(request, json(413, { error: 'Request body too large.' }))
+  }
   const message = parsed(body)
   // Batches left the protocol in 2025-06-18. Serving one would run several
   // tool calls under a single audit entry that names none of them.

@@ -1,44 +1,20 @@
-'use client'
-
 import { useLayoutEffect, useRef, useState } from 'react'
 
 import { useWindowVirtualizer } from '@tanstack/react-virtual'
-import {
-  AlertCircle,
-  Check,
-  Clock,
-  Copy,
-  File as FileIcon,
-  Folder,
-  KeyRound,
-  Loader2,
-  Lock,
-  Pause,
-  Play,
-  RotateCw,
-  X,
-} from 'lucide-react'
+import { AlertCircle, Folder } from 'lucide-react'
 
-import Image from '@/components/shared/image'
-import { Button } from '@/components/ui/button'
-
-import { LINK_FORMAT_NAMES } from '@/lib/uploads/link-formats'
 import type { TrayFile } from '@/lib/uploads/tray'
 import { cn } from '@/lib/utils'
 
+import { endingOf, progressLine, progressOf } from './tray-display'
 import {
-  endingOf,
-  fileExtension,
-  progressLine,
-  progressOf,
-} from './tray-display'
-import {
+  Badges,
   EndFirst,
   TileName,
   TrayFileMenu,
   type TrayItemProps,
 } from './tray-tile'
-import { useLazyPreview } from './use-lazy-preview'
+import { FileThumb, ProgressRail, RowActions } from './upload-row'
 
 const ROW_HEIGHT = 60
 
@@ -90,7 +66,6 @@ export function VirtualTrayList({
       ref={container}
       className="overflow-hidden rounded-xl border border-border bg-card"
     >
-      {/* react-doctor-disable-next-line react-doctor/prefer-tag-over-role -- virtualized positioned row wrappers sit between the list and its items */}
       <div
         role="list"
         aria-label="Uploaded files"
@@ -101,7 +76,6 @@ export function VirtualTrayList({
           const file = files[virtualRow.index]
           if (!file) return null
           return (
-            // react-doctor-disable-next-line react-doctor/prefer-tag-over-role -- virtualized listitem inside role="list"
             <div
               key={virtualRow.key}
               role="listitem"
@@ -124,80 +98,44 @@ export function VirtualTrayList({
 }
 
 function TrayRow(props: TrayItemProps) {
-  const { file, liveFile, copied } = props
+  const { file, liveFile, format, copied, onCopy } = props
   const { sending, paused, failed } = progressOf(file)
   const showBar = sending || (paused && file.uploaded > 0)
 
   return (
     <div
       className={cn(
-        'relative flex min-h-[60px] items-center gap-3 px-3 py-2 transition-colors motion-reduce:transition-none',
+        'relative flex min-h-[60px] items-center gap-3 px-3 py-2 transition-colors',
         failed && 'bg-destructive/5',
         copied && 'bg-primary/5'
       )}
     >
-      <RowThumb file={file} liveFile={liveFile} />
+      <FileThumb file={file} liveFile={liveFile} />
 
       <div className="min-w-0 flex-1">
         <div className="flex items-center gap-1.5">
           <div className="min-w-0 truncate">
             <TileName file={file} />
           </div>
-          {file.result && file.outcome && <RowBadges outcome={file.outcome} />}
+          <span className="inline-flex shrink-0 items-center gap-1 text-muted-foreground">
+            <Badges file={file} />
+          </span>
         </div>
         <RowStatusLine file={file} />
       </div>
 
-      <RowActions {...props} />
-
-      {showBar && (
-        <span
-          aria-hidden="true"
-          className={cn(
-            'pointer-events-none absolute bottom-0 left-0 h-0.5 transition-[width] duration-200 ease-out motion-reduce:transition-none',
-            paused ? 'bg-muted-foreground/50' : 'bg-primary'
-          )}
-          style={{ width: `${file.progress}%` }}
+      <RowActions {...props}>
+        <TrayFileMenu
+          file={file}
+          format={format}
+          onCopy={onCopy}
+          onDelete={props.onDelete}
+          onMakePrivate={props.onMakePrivate}
+          compact
         />
-      )}
-    </div>
-  )
-}
+      </RowActions>
 
-function RowThumb({
-  file,
-  liveFile,
-}: {
-  file: TrayFile
-  liveFile: File | null
-}) {
-  const preview = useLazyPreview(file, liveFile)
-  const [brokenUrl, setBrokenUrl] = useState<string | null>(null)
-  const showPreview = Boolean(preview && brokenUrl !== preview)
-  const ext = fileExtension(file.name)
-
-  return (
-    <div className="relative flex h-9 w-9 shrink-0 items-center justify-center overflow-hidden rounded-md border border-border/50 bg-muted/60">
-      {showPreview && preview ? (
-        <Image
-          src={preview}
-          alt=""
-          fill
-          unoptimized
-          sizes="36px"
-          onError={() => setBrokenUrl(preview)}
-          className="object-cover"
-        />
-      ) : ext ? (
-        <span className="max-w-full truncate text-xs font-semibold tracking-tight text-muted-foreground">
-          {ext}
-        </span>
-      ) : (
-        <FileIcon
-          className="h-4 w-4 text-muted-foreground"
-          aria-hidden="true"
-        />
-      )}
+      {showBar && <ProgressRail percent={file.progress} paused={paused} />}
     </div>
   )
 }
@@ -211,7 +149,7 @@ function RowStatusLine({ file }: { file: TrayFile }) {
           className="hidden max-w-[45%] items-center gap-1 truncate sm:inline-flex"
           title={file.folderPath}
         >
-          <Folder className="h-3 w-3 shrink-0" aria-hidden="true" />
+          <Folder className="h-3 w-3 shrink-0" />
           <span className="truncate">{file.folderPath}</span>
         </span>
       )}
@@ -220,7 +158,7 @@ function RowStatusLine({ file }: { file: TrayFile }) {
           className="inline-flex min-w-0 flex-1 items-center gap-1 truncate text-destructive"
           title={file.reason}
         >
-          <AlertCircle className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+          <AlertCircle className="h-3.5 w-3.5 shrink-0" />
           <span className="truncate">{file.reason}</span>
         </span>
       ) : file.result ? (
@@ -234,156 +172,5 @@ function RowStatusLine({ file }: { file: TrayFile }) {
         </span>
       )}
     </div>
-  )
-}
-
-function RowActions({
-  file,
-  format,
-  copied,
-  onCopy,
-  onPause,
-  onResume,
-  onCancel,
-  onRetry,
-  onRemove,
-  onDelete,
-  onMakePrivate,
-}: TrayItemProps) {
-  const { sending, paused, finishing, going, failed } = progressOf(file)
-  const canPause = (sending && !finishing) || file.status === 'waiting'
-
-  if (file.result) {
-    return (
-      <div className="flex shrink-0 items-center gap-1">
-        <Button
-          type="button"
-          variant="ghost"
-          size="icon"
-          className="h-8 w-8"
-          aria-label={`Copy ${LINK_FORMAT_NAMES[format].toLowerCase()} for ${file.name}`}
-          title={copied ? 'Copied' : 'Copy'}
-          onClick={() => onCopy(format)}
-        >
-          {copied ? (
-            <Check className="h-4 w-4 text-success" aria-hidden="true" />
-          ) : (
-            <Copy className="h-4 w-4" aria-hidden="true" />
-          )}
-        </Button>
-        <TrayFileMenu
-          file={file}
-          format={format}
-          onCopy={onCopy}
-          onDelete={onDelete}
-          onMakePrivate={onMakePrivate}
-          compact
-        />
-      </div>
-    )
-  }
-
-  if (failed) {
-    return (
-      <div className="flex shrink-0 items-center gap-1">
-        {!file.final && (
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            className="h-7 px-2"
-            onClick={onRetry}
-          >
-            <RotateCw className="h-3.5 w-3.5" aria-hidden="true" />
-            Retry
-          </Button>
-        )}
-        <Button
-          type="button"
-          variant="ghost"
-          size="icon"
-          className="h-8 w-8 text-muted-foreground"
-          aria-label={`Remove ${file.name}`}
-          title="Remove from the list"
-          onClick={onRemove}
-        >
-          <X className="h-4 w-4" aria-hidden="true" />
-        </Button>
-      </div>
-    )
-  }
-
-  return (
-    <div className="flex shrink-0 items-center gap-1">
-      {canPause && (
-        <Button
-          type="button"
-          variant="ghost"
-          size="icon"
-          className="h-8 w-8"
-          aria-label={`Pause ${file.name}`}
-          title="Pause"
-          onClick={onPause}
-        >
-          <Pause className="h-4 w-4" aria-hidden="true" />
-        </Button>
-      )}
-      {paused && (
-        <Button
-          type="button"
-          variant="ghost"
-          size="icon"
-          className="h-8 w-8"
-          aria-label={`Resume ${file.name}`}
-          title="Resume"
-          onClick={onResume}
-        >
-          <Play className="h-4 w-4" aria-hidden="true" />
-        </Button>
-      )}
-      {going &&
-        (finishing ? (
-          <span className="flex h-8 w-8 items-center justify-center text-muted-foreground">
-            <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
-          </span>
-        ) : (
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon"
-            className="h-8 w-8 text-muted-foreground"
-            aria-label={`Cancel ${file.name}`}
-            title="Cancel"
-            onClick={onCancel}
-          >
-            <X className="h-4 w-4" aria-hidden="true" />
-          </Button>
-        ))}
-    </div>
-  )
-}
-
-function RowBadges({ outcome }: { outcome: NonNullable<TrayFile['outcome']> }) {
-  return (
-    <span className="inline-flex shrink-0 items-center gap-1 text-muted-foreground">
-      {outcome.visibility === 'PRIVATE' && (
-        <span title="Private">
-          <Lock className="h-3 w-3" aria-hidden="true" />
-          <span className="sr-only">Private</span>
-        </span>
-      )}
-      {outcome.password && (
-        <span title="Password">
-          <KeyRound className="h-3 w-3" aria-hidden="true" />
-          <span className="sr-only">Password</span>
-        </span>
-      )}
-      {outcome.expires && (
-        <span title={outcome.expires}>
-          <Clock className="h-3 w-3" aria-hidden="true" />
-          <span className="sr-only">{outcome.expires}</span>
-        </span>
-      )}
-    </span>
   )
 }

@@ -23,15 +23,15 @@ export interface ReadDropResult {
   readonly hadFolders: boolean
 }
 
-type WebkitDataTransferItem = DataTransferItem & {
-  webkitGetAsEntry?: () => FileSystemEntry | null
-}
-
 function normalizeRelativePath(raw: string | null | undefined): string | null {
   if (!raw) return null
   const trimmed = raw.replace(/^\/+/, '').replace(/\\/g, '/')
   return trimmed.includes('/') ? trimmed : null
 }
+
+/** Whether a drag brings files, not only text or a link. */
+export const carriesFiles = (event: DragEvent) =>
+  Array.from(event.dataTransfer?.types ?? []).includes('Files')
 
 /**
  * Must be called synchronously inside the `drop` event handler: browsers clear
@@ -42,18 +42,11 @@ export function captureDropSnapshot(
 ): DropSnapshot {
   if (!dataTransfer) return { entries: [], files: [] }
   const entries: FileSystemEntry[] = []
-  if (dataTransfer.items) {
-    for (let i = 0; i < dataTransfer.items.length; i++) {
-      const item = dataTransfer.items[i] as WebkitDataTransferItem | undefined
-      if (!item || item.kind !== 'file') continue
-      const entry =
-        typeof item.webkitGetAsEntry === 'function'
-          ? item.webkitGetAsEntry()
-          : null
-      if (entry) entries.push(entry)
-    }
+  for (const item of dataTransfer.items) {
+    const entry = item.kind === 'file' ? item.webkitGetAsEntry() : null
+    if (entry) entries.push(entry)
   }
-  const files = Array.from(dataTransfer.files ?? [])
+  const files = Array.from(dataTransfer.files)
   return { entries, files }
 }
 
@@ -151,9 +144,7 @@ export async function readDropSnapshot(
         const file = await readFileEntry(entry as FileSystemFileEntry)
         items.push({
           file,
-          relativePath: prefix
-            ? path
-            : normalizeRelativePath(file.webkitRelativePath),
+          relativePath: prefix ? path : null,
         })
         sinceYield += 1
         if (sinceYield >= YIELD_EVERY) {
@@ -168,16 +159,61 @@ export async function readDropSnapshot(
   }
 
   while (cursor < queue.length && !signal?.aborted) {
-    const batch: QueueEntry[] = []
-    while (batch.length < DIRECTORY_CONCURRENCY && cursor < queue.length) {
-      batch.push(queue[cursor++]!)
-    }
-    // react-doctor-disable-next-line react-doctor/async-await-in-loop -- drains a growing BFS directory queue in bounded parallel waves
+    const batch = queue.slice(cursor, cursor + DIRECTORY_CONCURRENCY)
+    cursor += batch.length
     await Promise.all(batch.map(processOne))
   }
 
   reportProgress()
   return { items, unreadable, hadFolders }
+}
+
+/**
+ * Reads drops side by side, so a second folder never costs the files of the
+ * first. `show` gets how many files the scans still running have found, once
+ * one takes long enough to mention, and null when none is left.
+ */
+export function createDropScans(
+  show: (scan: { found: number } | null) => void
+) {
+  let controller = new AbortController()
+  const running = new Map<DropSnapshot, number>()
+  const update = () =>
+    show(
+      running.size
+        ? { found: [...running.values()].reduce((sum, count) => sum + count) }
+        : null
+    )
+  return {
+    /** What was dropped, or null when it was cancelled. */
+    async read(snapshot: DropSnapshot): Promise<ReadDropResult | null> {
+      const { signal } = controller
+      const count = (found: number) => {
+        if (signal.aborted) return
+        running.set(snapshot, found)
+        update()
+      }
+      const reveal = setTimeout(() => count(0), 150)
+      try {
+        const result = await readDropSnapshot(snapshot, {
+          signal,
+          onProgress: (found) => {
+            if (running.has(snapshot)) count(found)
+          },
+        })
+        return signal.aborted ? null : result
+      } finally {
+        clearTimeout(reveal)
+        if (running.delete(snapshot)) update()
+      }
+    },
+    cancel() {
+      controller.abort()
+      controller = new AbortController()
+      running.clear()
+      update()
+    },
+  }
 }
 
 /** Normalizes a FileList or File[] (including `<input webkitdirectory>`). */
@@ -187,9 +223,7 @@ export function itemsFromFileList(
   const list = Array.from(files)
   return list.map((file) => ({
     file,
-    relativePath: normalizeRelativePath(
-      (file as File & { webkitRelativePath?: string }).webkitRelativePath
-    ),
+    relativePath: normalizeRelativePath(file.webkitRelativePath),
   }))
 }
 

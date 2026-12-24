@@ -1,5 +1,3 @@
-'use client'
-
 import { useEffect } from 'react'
 
 import { UserList } from '@/components/dashboard/user-list'

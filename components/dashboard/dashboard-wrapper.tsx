@@ -1,5 +1,7 @@
 import { Suspense } from 'react'
 
+import type { DashboardShellData } from '@/client/bootstrap'
+
 import { GlobalDropZone } from '@/components/dashboard/global-drop-zone'
 import { DashboardNav } from '@/components/dashboard/nav'
 import { UserNav } from '@/components/dashboard/user-nav'
@@ -12,25 +14,13 @@ import { PermissionGate } from '@/components/roles/permission-gate'
 import { UploadDock } from '@/components/upload/upload-dock'
 import { UploadTraySync } from '@/components/upload/upload-tray-sync'
 
-import type { InstanceFeatures } from '@/lib/navigation/places'
-import type { SavedUploadSettings } from '@/lib/uploads/saved-settings'
-
-interface DashboardWrapperProps {
-  children: React.ReactNode
-  showFooter: boolean
-  maxUploadSize: number | null
-  /** What a plain upload gets, which drop and paste say before they start. */
-  saved: SavedUploadSettings | null
-  features: InstanceFeatures
-}
-
 export function DashboardWrapper({
   children,
   showFooter,
   maxUploadSize,
   saved,
   features,
-}: DashboardWrapperProps) {
+}: DashboardShellData & { children: React.ReactNode }) {
   return (
     <FindHost features={features}>
       <div className="relative flex flex-col flex-1 min-h-screen">
@@ -47,7 +37,7 @@ export function DashboardWrapper({
 
         <a
           href="#main-content"
-          className="fixed left-6 top-6 z-[100] -translate-y-[200%] rounded-lg bg-primary px-4 py-3 text-primary-foreground outline-none focus:translate-y-0 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
+          className="fixed left-6 top-6 z-[100] -translate-y-[200%] rounded-lg bg-primary px-4 py-3 text-primary-foreground focus:translate-y-0"
         >
           Skip to content
         </a>

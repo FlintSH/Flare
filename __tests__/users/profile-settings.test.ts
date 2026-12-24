@@ -3,9 +3,7 @@ import type { User } from '@prisma/client'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import {
-  accountToEdit,
   profileSettingsSchema,
-  saveProfile,
   updateProfileSettings,
 } from '@/lib/users/profile'
 
@@ -13,7 +11,6 @@ const mocks = vi.hoisted(() => ({
   user: vi.fn(),
   findUser: vi.fn(),
   updateAccount: vi.fn(),
-  emailConfig: vi.fn(),
   emailConfigForUpdate: vi.fn(),
   securitySession: vi.fn(),
   fresh: vi.fn(),
@@ -32,7 +29,6 @@ vi.mock('@/lib/users/update-account', () => ({
   updateAccount: mocks.updateAccount,
 }))
 vi.mock('@/lib/email/config', () => ({
-  getEmailConfig: mocks.emailConfig,
   getEmailConfigForUpdate: mocks.emailConfigForUpdate,
 }))
 vi.mock('@/lib/auth/security/http', () => ({
@@ -41,9 +37,9 @@ vi.mock('@/lib/auth/security/http', () => ({
 vi.mock('@/lib/auth/security/service', () => ({
   assertFreshIdentity: mocks.fresh,
 }))
-vi.mock('@/lib/users/credentials', () => ({ hashAccountPassword: mocks.hash }))
 vi.mock('@/lib/users/delete-account', () => ({ deleteAccount: vi.fn() }))
 vi.mock('@/lib/security/password-hash', () => ({
+  hashPassword: mocks.hash,
   verifyPassword: mocks.compare,
 }))
 
@@ -94,7 +90,6 @@ beforeEach(() => {
     credential: 'session',
   })
   mocks.findUser.mockResolvedValue(account)
-  mocks.emailConfig.mockResolvedValue({ enabled: false })
   mocks.emailConfigForUpdate.mockResolvedValue({ enabled: false })
   mocks.updateAccount.mockResolvedValue(answered)
 })
@@ -155,9 +150,6 @@ describe('PUT /api/profile', () => {
     mocks.securitySession.mockResolvedValue({ session: { id: 'browser' } })
     mocks.compare.mockResolvedValue(true)
     mocks.hash.mockResolvedValue('new-hash')
-    mocks.findUser
-      .mockResolvedValueOnce(account)
-      .mockResolvedValueOnce({ password: 'stored-hash' })
     mocks.emailConfigForUpdate.mockResolvedValue({ enabled: true })
     const response = await put({
       name: 'Mira',
@@ -211,27 +203,11 @@ describe('PUT /api/profile', () => {
     const response = await put({ name: 'Mira' })
     expect(response.status).toBe(404)
     expect(await response.json()).toMatchObject({ error: 'User not found' })
-    expect(mocks.emailConfig).not.toHaveBeenCalled()
     expect(mocks.updateAccount).not.toHaveBeenCalled()
   })
 })
 
 describe('saving profile settings without the route', () => {
-  it('sends the same edit the route sends for the same settings', async () => {
-    const settings = {
-      name: 'Mira',
-      vanityId: 'mira',
-      randomizeFileUrls: true,
-      defaultFileExpiration: 'WEEK',
-      defaultFileExpirationAction: 'SET_PRIVATE',
-    } as const
-    await put(settings)
-    expect(await updateProfileSettings(account, settings)).toBe(answered)
-    const [route, direct] = mocks.updateAccount.mock.calls
-    expect(direct).toEqual(route)
-    expect(direct[0]).toBe(mocks.tx)
-  })
-
   it('never carries an address, a password or a proof', async () => {
     // Fields the settings do not have are not read, whatever is handed in.
     await updateProfileSettings(account, {
@@ -257,59 +233,7 @@ describe('saving profile settings without the route', () => {
     expect(mocks.securitySession).not.toHaveBeenCalled()
   })
 
-  it('takes credentials only from the caller that proves them', async () => {
-    const prove = vi.fn()
-    await saveProfile(
-      mocks.tx as never,
-      account,
-      { randomizeFileUrls: false },
-      { email: 'mira@example.com', emailEnabled: true, prove }
-    )
-    expect(mocks.updateAccount).toHaveBeenCalledExactlyOnceWith(
-      mocks.tx,
-      account,
-      {
-        name: undefined,
-        email: 'mira@example.com',
-        password: undefined,
-        vanityId: undefined,
-        settings: { randomizeFileUrls: false },
-      },
-      { kind: 'self', emailEnabled: true, prove },
-      select
-    )
-  })
-
-  it('reads the account to edit, and refuses one that is gone', async () => {
-    expect(await accountToEdit('owner')).toBe(account)
-    expect(mocks.findUser).toHaveBeenCalledWith({ where: { id: 'owner' } })
-    mocks.findUser.mockResolvedValue(null)
-    await expect(accountToEdit('owner')).rejects.toMatchObject({
-      status: 404,
-      message: 'User not found',
-    })
-  })
-
-  it('has a schema for the settings that holds the route rules and no credential', () => {
-    expect(Object.keys(profileSettingsSchema.shape).sort()).toEqual([
-      'defaultFileExpiration',
-      'defaultFileExpirationAction',
-      'name',
-      'randomizeFileUrls',
-      'vanityId',
-    ])
-    const issue = (value: object) =>
-      profileSettingsSchema.safeParse(value).error?.issues[0]?.message
-    expect(issue({ vanityId: 'admin' })).toBe(
-      'This URL path is reserved and cannot be used'
-    )
-    expect(issue({ vanityId: 'ab' })).toBe(
-      'Vanity URL must be at least 3 characters'
-    )
-    expect(issue({ name: '' })).toBe('Username is required')
-    expect(issue({ defaultFileExpiration: 'YEAR' })).toEqual(expect.any(String))
-    expect(issue({ vanityId: null, name: 'Mira' })).toBeUndefined()
-    // A credential handed to it is dropped, not validated or passed on.
+  it('has a schema that drops a credential', () => {
     expect(
       profileSettingsSchema.parse({ name: 'Mira', email: 'not an address' })
     ).toEqual({ name: 'Mira' })

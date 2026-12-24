@@ -1,8 +1,5 @@
-'use client'
-
 import { type ReactNode, useRef, useState } from 'react'
 
-import { onDemand } from '@/components/shared/on-demand'
 import { Button } from '@/components/ui/button'
 import {
   DropdownMenuItem,
@@ -10,26 +7,27 @@ import {
 } from '@/components/ui/dropdown-menu'
 import { Input } from '@/components/ui/input'
 import { Popover, PopoverAnchor, PopoverContent } from '@/components/ui/popover'
-import { useListProfile } from '@/components/upload-profiles/profile-picker'
+import {
+  ProfileManagerDialog,
+  useListProfile,
+} from '@/components/upload-profiles/profile-picker'
 
+import { errorMessage } from '@/lib/client/request'
 import {
   DEFAULT_PROFILE_NAME,
+  DEFAULT_ROW,
   type SavedProfiles,
   createUploadProfile,
 } from '@/lib/client/upload-settings'
+import { folderValue } from '@/lib/folders/navigation'
 import {
-  type EffectiveUploadSettings,
   expiryLabel,
   sameSettings,
   savableSettings,
-  uploadSettingsParts,
 } from '@/lib/uploads/choices'
-import {
-  PROFILE_NAME_MAX_LENGTH,
-  PROFILE_TAG_LIMIT,
-} from '@/lib/uploads/defaults'
+import { PROFILE_NAME_MAX_LENGTH } from '@/lib/uploads/defaults'
 
-import { useToast } from '@/hooks/use-toast'
+import { toast } from '@/hooks/use-toast'
 
 import {
   AccessChip,
@@ -42,21 +40,12 @@ import {
 } from './option-chips'
 import { useSaveDefaults } from './save-defaults'
 import {
-  FOLLOW_DEFAULT,
   type UploadOptionsState,
   profileMenu,
-  withoutMissingFolder,
+  useSettingsSummary,
 } from './use-upload-options'
 
-/** Fetched the first time Manage profiles is chosen. */
-const ProfileManagerDialog = onDemand(() =>
-  import('@/components/upload-profiles/profile-manager-dialog').then(
-    (module) => module.ProfileManagerDialog
-  )
-)
-
 type Choices = UploadOptionsState['choices']
-type SaveDefaults = ReturnType<typeof useSaveDefaults>
 
 /**
  * Unpicks these chips once their choice is saved, unless they changed since:
@@ -100,9 +89,6 @@ export function UploadOptionsBar({
   const saved = state.unpicked
   const set = (change: Partial<Choices>) =>
     setChoices((current) => ({ ...current, ...change }))
-  const defaults = useSaveDefaults()
-  const folderName = (id: string | null | undefined) =>
-    id ? folders.folders.find((folder) => folder.id === id)?.name : undefined
 
   // The page says which lists exist, so chips don't appear as they load.
   // Each chip the role can use is always there, so profiles, folders and
@@ -117,12 +103,7 @@ export function UploadOptionsBar({
           className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5 sm:gap-2"
         >
           {can.chooseProfile && (
-            <BarProfileChip
-              state={state}
-              disabled={disabled}
-              defaults={defaults}
-              folderName={folderName}
-            />
+            <BarProfileChip state={state} disabled={disabled} />
           )}
 
           {can.share ? (
@@ -154,15 +135,6 @@ export function UploadOptionsBar({
             onChange={(expiry, expiryAction) => set({ expiry, expiryAction })}
             onReset={() => set({ expiry: undefined, expiryAction: undefined })}
             fixedDate
-            footer={
-              // With profiles, Save as default is on the Profile chip.
-              !can.chooseProfile && (
-                <AccountExpiryFooter
-                  state={state}
-                  saveExpiry={defaults.saveExpiry}
-                />
-              )
-            }
           />
 
           {can.chooseFolder && (
@@ -172,7 +144,7 @@ export function UploadOptionsBar({
               picked={effective.picked.folder}
               invalid={folders.missing}
               disabled={disabled}
-              saved={folderName(saved.folderId) ?? 'Unfiled'}
+              saved={folderValue(saved.folderId, folders)}
               // The saved folder chosen again is no choice at all.
               onChange={(folderId) =>
                 set({
@@ -194,7 +166,6 @@ export function UploadOptionsBar({
               picked={effective.picked.tags}
               disabled={disabled}
               saved={saved.tagIds}
-              limit={PROFILE_TAG_LIMIT}
               // The saved tags ticked again are no choice at all.
               onChange={(tagIds) =>
                 set({
@@ -242,9 +213,9 @@ function leftOut({ effective, passwordSet }: UploadOptionsState) {
  * Saving what the chips show now: as a new profile, which is then the one
  * chosen, or as the Default.
  */
-function useProfileSaving(state: UploadOptionsState, defaults: SaveDefaults) {
+function useProfileSaving(state: UploadOptionsState) {
   const { choices, setChoices, effective, profiles } = state
-  const { toast } = useToast()
+  const { settle, saveDefault } = useSaveDefaults()
   const listProfile = useListProfile()
   const data = profiles.data
   // What saving holds: the profile in effect with each pick over it.
@@ -275,13 +246,13 @@ function useProfileSaving(state: UploadOptionsState, defaults: SaveDefaults) {
         profileId: created.id,
       }))
       toast({ title: `Saved as ${created.name}`, description: note })
-      void defaults.settle().catch(() => {})
+      void settle()
     },
     saveAsDefault() {
       if (!data) return
       const submitted = savedPicks()
       const chosen = choices.profileId
-      void defaults.saveDefault(
+      void saveDefault(
         data,
         options,
         () =>
@@ -298,7 +269,6 @@ function useProfileSaving(state: UploadOptionsState, defaults: SaveDefaults) {
   }
 }
 
-/** What the Default holds now: the default profile's settings, or none. */
 function defaultOptions(data: SavedProfiles) {
   return (
     data.profiles.find(({ id }) => id === data.defaultProfileId)?.options ?? {}
@@ -313,15 +283,11 @@ function defaultOptions(data: SavedProfiles) {
 function BarProfileChip({
   state,
   disabled,
-  defaults,
-  folderName,
 }: {
   state: UploadOptionsState
   disabled?: boolean
-  defaults: SaveDefaults
-  folderName: (id: string | null | undefined) => string | undefined
 }) {
-  const { setChoices, can } = state
+  const { setChoices } = state
   const chip = useRef<HTMLButtonElement>(null)
   // The name field opens as the menu closes, which must not take the focus
   // back to the chip.
@@ -334,24 +300,15 @@ function BarProfileChip({
     unavailable: !!state.profiles.error,
     savedDefaultId: state.saved.profile?.id ?? null,
   })
-  const saving = useProfileSaving(state, defaults)
-  // What a profile comes to, in the words the profiles list uses.
-  const summary = (settings: EffectiveUploadSettings) => {
-    const kept = withoutMissingFolder(settings, state.folders)
-    return uploadSettingsParts(kept, {
-      canShare: can.share,
-      folderName: folderName(kept.folderId),
-      tagName: (id) => state.tags.tags.find((tag) => tag.id === id)?.name,
-    })
-  }
-
+  const saving = useProfileSaving(state)
+  const summary = useSettingsSummary(state.can.share)
   return (
     <>
       <ProfileChip
         chipRef={chip}
         rows={[
           {
-            value: FOLLOW_DEFAULT,
+            value: DEFAULT_ROW,
             name: DEFAULT_PROFILE_NAME,
             summary: summary(state.defaultSettings),
           },
@@ -366,12 +323,11 @@ function BarProfileChip({
         onValueChange={(value) =>
           setChoices((current) => ({
             ...current,
-            profileId: value === FOLLOW_DEFAULT ? undefined : value,
+            profileId: value === DEFAULT_ROW ? undefined : value,
           }))
         }
         chipValue={shown.chipValue}
         empty={false}
-        label="Profile"
         disabled={disabled}
         onCloseAutoFocus={(event) => {
           if (!handingOff.current) return
@@ -451,11 +407,7 @@ function ProfileNameForm({
     try {
       await onSave(wanted)
     } catch (failure) {
-      setError(
-        failure instanceof Error
-          ? failure.message
-          : 'Couldn’t save your changes. Try again.'
-      )
+      setError(errorMessage(failure, 'Couldn’t save your changes. Try again.'))
       setBusy(false)
     }
   }
@@ -496,67 +448,6 @@ function ProfileNameForm({
         </p>
       )}
     </div>
-  )
-}
-
-/**
- * Ends the expiry menu for a role without upload profiles: saving the choice
- * as the account's own default expiry, which is the only default it has.
- */
-function AccountExpiryFooter({
-  state,
-  saveExpiry,
-}: {
-  state: UploadOptionsState
-  saveExpiry: SaveDefaults['saveExpiry']
-}) {
-  const { choices, setChoices, effective, can } = state
-  const accountOnly = state.account
-  const accountExpiry =
-    effective.expiry.kind === 'never'
-      ? ('DISABLED' as const)
-      : effective.expiry.kind === 'after'
-        ? effective.expiry.after
-        : null
-  // Offered only for a pick the role could save that differs from the
-  // account's default, and only while no default profile decides it.
-  const savable =
-    can.saveDefaults &&
-    !state.saved.profile &&
-    !!accountExpiry &&
-    (accountExpiry !== accountOnly.expiration ||
-      (accountExpiry !== 'DISABLED' &&
-        effective.expiryAction !== accountOnly.expiryAction))
-  if (!savable || !accountExpiry) return null
-  return (
-    <>
-      <DropdownMenuSeparator />
-      <DropdownMenuItem
-        onSelect={() =>
-          void saveExpiry(
-            {
-              expiration: accountExpiry,
-              action: effective.expiryAction,
-              label: expiryLabel(effective.expiry, effective.expiryAction),
-            },
-            {
-              expiration: accountOnly.expiration,
-              action: accountOnly.expiryAction,
-            },
-            // Cleared only if it's still the choice that was saved.
-            () =>
-              setChoices(
-                unpick({
-                  expiry: choices.expiry,
-                  expiryAction: choices.expiryAction,
-                })
-              )
-          )
-        }
-      >
-        Save as default
-      </DropdownMenuItem>
-    </>
   )
 }
 

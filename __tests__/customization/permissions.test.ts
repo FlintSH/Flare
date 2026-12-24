@@ -32,6 +32,15 @@ beforeEach(() => {
   })
 })
 
+const post = (body: unknown, headers: HeadersInit = {}) =>
+  POST(
+    new Request('http://flare.test/api/customization', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', ...headers },
+      body: JSON.stringify(body),
+    })
+  )
+
 describe('appearance permission boundary', () => {
   it('rejects cross-origin session writes on every appearance mutation endpoint', async () => {
     mocks.session.mockResolvedValue({
@@ -65,29 +74,20 @@ describe('appearance permission boundary', () => {
     mocks.session.mockResolvedValue({
       user: { id: 'admin', permissions: ['administrator'] },
     })
-    const response = await POST(
-      new Request('http://flare.test/api/customization', {
-        method: 'POST',
-        headers: { 'Content-Type': 'text/plain' },
-        body: JSON.stringify({
-          action: 'publish',
-          revision: 0,
-          document: DEFAULT_APPEARANCE,
-        }),
-      })
+    const response = await post(
+      {
+        action: 'publish',
+        revision: 0,
+        document: DEFAULT_APPEARANCE,
+      },
+      { 'Content-Type': 'text/plain' }
     )
     expect(response.status).toBe(415)
     expect(mocks.save).not.toHaveBeenCalled()
   })
   it('requires a browser session even for a supplied upload bearer token', async () => {
     mocks.session.mockResolvedValue(null)
-    const response = await POST(
-      new Request('http://flare.test/api/customization', {
-        method: 'POST',
-        headers: { Authorization: 'Bearer upload-token' },
-        body: '{}',
-      })
-    )
+    const response = await post({}, { Authorization: 'Bearer upload-token' })
     expect(response.status).toBe(401)
     expect(mocks.save).not.toHaveBeenCalled()
   })
@@ -100,17 +100,11 @@ describe('appearance permission boundary', () => {
       await GET(new Request('http://localhost/api/customization'))
     ).json()
     expect(visible.data).toEqual({ published: DEFAULT_APPEARANCE })
-    const response = await POST(
-      new Request('http://flare.test/api/customization', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          action: 'publish',
-          revision: 0,
-          document: DEFAULT_APPEARANCE,
-        }),
-      })
-    )
+    const response = await post({
+      action: 'publish',
+      revision: 0,
+      document: DEFAULT_APPEARANCE,
+    })
     expect(response.status).toBe(403)
     expect(mocks.save).not.toHaveBeenCalled()
   })
@@ -119,17 +113,11 @@ describe('appearance permission boundary', () => {
     mocks.session.mockResolvedValue({
       user: { id: 'admin', permissions: ['administrator'] },
     })
-    const response = await POST(
-      new Request('http://flare.test/api/customization', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          action: 'import',
-          revision: 0,
-          pack: { kind: 'flare.appearance', version: 99 },
-        }),
-      })
-    )
+    const response = await post({
+      action: 'import',
+      revision: 0,
+      pack: { kind: 'flare.appearance', version: 99 },
+    })
     expect(response.status).toBe(400)
     expect(mocks.save).not.toHaveBeenCalled()
   })
@@ -144,13 +132,7 @@ describe('appearance permission boundary', () => {
       revision: 0,
       document: DEFAULT_APPEARANCE,
     }
-    const response = await POST(
-      new Request('http://flare.test/api/customization', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(command),
-      })
-    )
+    const response = await post(command)
     expect(response.status).toBe(200)
     expect(mocks.save).toHaveBeenCalledWith(command)
   })

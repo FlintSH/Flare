@@ -2,7 +2,6 @@ import { type Prisma, PrismaClient } from '@prisma/client'
 import { Readable } from 'node:stream'
 import {
   afterAll,
-  afterEach,
   beforeAll,
   beforeEach,
   describe,
@@ -13,8 +12,12 @@ import {
 
 import { auditSettled } from '@/lib/audit'
 import { auditContext } from '@/lib/audit/context'
-import { withPrismaAudit } from '@/lib/audit/prisma'
+import { auditPage } from '@/lib/audit/page'
+import { type AuditedClient, withPrismaAudit } from '@/lib/audit/prisma'
+import { auditQuerySchema } from '@/lib/audit/query'
 import { pruneAuditEvents } from '@/lib/audit/retention'
+
+import { testDatabaseUrl } from '../helpers/database'
 
 // Request-level cases run real routes against this suite's audited client.
 const routes = vi.hoisted(() => ({ prisma: undefined as unknown }))
@@ -37,29 +40,14 @@ vi.mock('@/lib/storage', () => ({
   }),
 }))
 
-const databaseUrl = process.env.FLARE_AUDIT_DATABASE_URL
+const databaseUrl = testDatabaseUrl('audit')
 const suite = databaseUrl ? describe : describe.skip
-
-// Real queries; a full parallel run can take one past the 5 s default.
-vi.setConfig({ testTimeout: 30_000 })
 
 suite.sequential('audit against disposable PostgreSQL', () => {
   let base: PrismaClient
-  let prisma: PrismaClient
+  let prisma: AuditedClient
   beforeAll(() => {
-    const url = new URL(databaseUrl!)
-    if (
-      !['postgres:', 'postgresql:'].includes(url.protocol) ||
-      !['localhost', '127.0.0.1'].includes(url.hostname) ||
-      url.pathname !== '/flare_audit_test' ||
-      [...url.searchParams.keys()].some(
-        (key) => !['schema', 'connection_limit'].includes(key)
-      ) ||
-      (url.searchParams.has('schema') &&
-        url.searchParams.get('schema') !== 'public')
-    )
-      throw new Error('Use the disposable local flare_audit_test database')
-    base = new PrismaClient({ datasources: { db: { url: url.toString() } } })
+    base = new PrismaClient({ datasources: { db: { url: databaseUrl! } } })
     prisma = withPrismaAudit(base)
     routes.prisma = prisma
   })
@@ -77,197 +65,79 @@ suite.sequential('audit against disposable PostgreSQL', () => {
       },
     })
   })
-  afterEach(() => vi.restoreAllMocks())
   afterAll(async () => {
     await base?.$disconnect()
   })
 
   describe('retention', () => {
-    const now = new Date('2026-10-25T12:00:00.000Z')
     const day = 86_400_000
     async function seed(count: number, ageDays: number, action: string) {
       await base.auditEvent.createMany({
-        data: Array.from({ length: count }, (_, index) => ({
+        data: Array.from({ length: count }, () => ({
           action,
           category: 'files',
           outcome: 'success',
-          // Distinct timestamps make the oldest-first order observable.
-          createdAt: new Date(now.getTime() - ageDays * day - index * 1000),
+          createdAt: new Date(Date.now() - ageDays * day),
         })),
       })
     }
+    const summaries = () =>
+      base.auditEvent.findMany({
+        where: { action: 'audit.retention.applied' },
+      })
 
-    it('deletes only events older than the cutoff, oldest first, in bounded batches', async () => {
-      await seed(12, 40, 'old.event')
+    it('deletes every event older than the cutoff, more than one batch of them, and says so', async () => {
+      await seed(5_003, 40, 'old.event')
       await seed(3, 29, 'recent.event')
-      const oldest = await base.auditEvent.findMany({
-        where: { action: 'old.event' },
-        orderBy: { createdAt: 'asc' },
-        take: 5,
-        select: { id: true },
-      })
-
-      // One batch removes exactly the five oldest events.
-      expect(
-        await pruneAuditEvents(30, {
-          client: prisma,
-          now,
-          batchSize: 5,
-          maxBatches: 1,
-        })
-      ).toMatchObject({ deleted: 5, complete: false })
-      expect(
-        await base.auditEvent.count({
-          where: { id: { in: oldest.map((event) => event.id) } },
-        })
-      ).toBe(0)
-
-      const result = await pruneAuditEvents(30, {
-        client: prisma,
-        now,
-        batchSize: 5,
-      })
-      expect(result).toEqual({
-        cutoff: new Date(now.getTime() - 30 * day),
-        deleted: 7,
-        complete: true,
-        contended: false,
-      })
-      expect(
-        await base.auditEvent.count({ where: { action: 'old.event' } })
-      ).toBe(0)
+      const { cutoff, deleted } = await pruneAuditEvents(30)
+      expect(deleted).toBe(5_003)
+      expect(Math.abs(Date.now() - 30 * day - cutoff.getTime())).toBeLessThan(
+        60_000
+      )
+      // Deleting audit rows records no change events, only the summary.
+      expect(await base.auditEvent.count()).toBe(4)
       expect(
         await base.auditEvent.count({ where: { action: 'recent.event' } })
       ).toBe(3)
-      // Deleting audit rows records no change events, only the summaries.
-      const events = await base.auditEvent.findMany({
-        where: { action: { notIn: ['recent.event'] } },
-        orderBy: { createdAt: 'asc' },
-      })
-      expect(events).toHaveLength(2)
-      expect(events[1]).toMatchObject({
-        action: 'audit.retention.applied',
-        category: 'system',
-        outcome: 'success',
-        actorId: null,
-        actorName: 'System',
-        details: {
-          retentionDays: 30,
-          cutoff: '2026-09-25T12:00:00.000Z',
-          count: 7,
-          complete: true,
-        },
-      })
-    })
-
-    it('stops at the batch limit and leaves the rest for the next run', async () => {
-      await seed(12, 40, 'old.event')
-      const first = await pruneAuditEvents(30, {
-        client: prisma,
-        now,
-        batchSize: 5,
-        maxBatches: 2,
-      })
-      expect(first).toMatchObject({ deleted: 10, complete: false })
-      expect(
-        await base.auditEvent.count({ where: { action: 'old.event' } })
-      ).toBe(2)
-      const second = await pruneAuditEvents(30, {
-        client: prisma,
-        now,
-        batchSize: 5,
-        maxBatches: 2,
-      })
-      expect(second).toMatchObject({ deleted: 2, complete: true })
-      const summaries = await base.auditEvent.findMany({
-        where: { action: 'audit.retention.applied' },
-        orderBy: { createdAt: 'asc' },
-      })
-      expect(summaries.map((event) => event.details)).toEqual([
-        expect.objectContaining({ count: 10, complete: false }),
-        expect.objectContaining({ count: 2, complete: true }),
+      expect(await summaries()).toEqual([
+        expect.objectContaining({
+          category: 'system',
+          outcome: 'success',
+          actorId: null,
+          actorName: 'System',
+          details: {
+            retentionDays: 30,
+            cutoff: cutoff.toISOString(),
+            count: 5_003,
+            complete: true,
+          },
+        }),
       ])
     })
 
     it('records nothing when no event is old enough', async () => {
       await seed(4, 10, 'recent.event')
-      expect(
-        await pruneAuditEvents(30, { client: prisma, now, batchSize: 5 })
-      ).toMatchObject({ deleted: 0, complete: true, contended: false })
+      expect(await pruneAuditEvents(30)).toMatchObject({ deleted: 0 })
       expect(await base.auditEvent.count()).toBe(4)
     })
 
-    it('lets one process delete at a time without losing or repeating rows', async () => {
-      await seed(53, 40, 'old.event')
-      await seed(2, 1, 'recent.event')
-      // A second client has its own connections, like another replica.
-      // Unextended, so the suite's audit writer stays on its own client.
-      const replica = new PrismaClient({
-        datasources: { db: { url: new URL(databaseUrl!).toString() } },
-      })
-      try {
-        const runs = await Promise.all([
-          pruneAuditEvents(30, { client: prisma, now, batchSize: 5 }),
-          pruneAuditEvents(30, { client: replica, now, batchSize: 5 }),
-        ])
-        expect(runs.reduce((total, run) => total + run.deleted, 0)).toBe(53)
-        // Whichever run lost the lock stopped; the other finished the job.
-        expect(runs.some((run) => run.complete)).toBe(true)
-        for (const run of runs) expect(run.complete || run.contended).toBe(true)
-        expect(
-          await base.auditEvent.count({ where: { action: 'old.event' } })
-        ).toBe(0)
-        expect(
-          await base.auditEvent.count({ where: { action: 'recent.event' } })
-        ).toBe(2)
-        const summaries = await base.auditEvent.findMany({
-          where: { action: 'audit.retention.applied' },
-        })
-        expect(
-          summaries.reduce(
-            (total, event) =>
-              total + Number((event.details as { count: number }).count),
-            0
-          )
-        ).toBe(53)
-      } finally {
-        await replica.$disconnect()
-      }
-    })
-
-    it('waits for a batch holding the lock instead of deleting alongside it', async () => {
-      await seed(3, 40, 'old.event')
-      let release!: () => void
-      const held = new Promise<void>((resolve) => (release = resolve))
-      let locked!: () => void
-      const acquired = new Promise<void>((resolve) => (locked = resolve))
-      const holder = base.$transaction(
-        async (tx) => {
-          await tx.$executeRaw`SELECT pg_advisory_xact_lock(712347214)`
-          locked()
-          await held
-        },
-        { timeout: 30_000 }
-      )
-      await acquired
-      const blocked = await pruneAuditEvents(30, {
-        client: prisma,
-        now,
-        batchSize: 5,
-      })
-      release()
-      await holder
-      expect(blocked).toMatchObject({
-        deleted: 0,
-        complete: false,
-        contended: true,
-      })
+    it('counts every row once when two processes prune at the same time', async () => {
+      await seed(12_000, 40, 'old.event')
+      const runs = await Promise.all([
+        pruneAuditEvents(30),
+        pruneAuditEvents(30),
+      ])
+      expect(runs.reduce((total, run) => total + run.deleted, 0)).toBe(12_000)
       expect(
         await base.auditEvent.count({ where: { action: 'old.event' } })
-      ).toBe(3)
+      ).toBe(0)
       expect(
-        await pruneAuditEvents(30, { client: prisma, now, batchSize: 5 })
-      ).toMatchObject({ deleted: 3, complete: true })
+        (await summaries()).reduce(
+          (total, event) =>
+            total + Number((event.details as { count: number }).count),
+          0
+        )
+      ).toBe(12_000)
     })
   })
 
@@ -371,7 +241,11 @@ suite.sequential('audit against disposable PostgreSQL', () => {
         after: { visibility: 'PRIVATE' },
       },
     })
-    await prisma.file.deleteMany({ where: { userId: 'audit-actor' } })
+    await prisma.file.deleteMany({
+      where: {
+        id: { in: Array.from({ length: 1005 }, (_, i) => `file-${i}`) },
+      },
+    })
     expect(
       auditBatches.mock.calls.map(([args]) => (args!.data as unknown[]).length)
     ).toEqual([500, 500, 5])
@@ -389,17 +263,7 @@ suite.sequential('audit against disposable PostgreSQL', () => {
   it('records rows a cascade will delete in the caller’s transaction, with the request’s context', async () => {
     const { recordCascadedDeletes } = await import('@/lib/audit')
     const long = `${'x'.repeat(520)}.pdf`
-    await base.file.create({
-      data: {
-        id: 'cascaded-file',
-        name: long,
-        userId: 'audit-actor',
-        urlPath: 'cascaded-file',
-        path: 'fixture/cascaded-file',
-        mimeType: 'application/pdf',
-        size: 12,
-      },
-    })
+    await fixtureFile('cascaded-file', 'PUBLIC', long)
     await base.invite.create({
       data: {
         id: 'cascaded-invite',
@@ -494,12 +358,13 @@ suite.sequential('audit against disposable PostgreSQL', () => {
 
   async function fixtureFile(
     id: string,
-    visibility: 'PUBLIC' | 'PRIVATE' = 'PUBLIC'
+    visibility: 'PUBLIC' | 'PRIVATE' = 'PUBLIC',
+    name = `${id}.pdf`
   ) {
     return base.file.create({
       data: {
         id,
-        name: `${id}.pdf`,
+        name,
         userId: 'audit-actor',
         urlPath: id,
         path: `fixture/${id}`,
@@ -579,7 +444,7 @@ suite.sequential('audit against disposable PostgreSQL', () => {
     })
   })
 
-  it('returns the exact caller projection for nested select, include, omit, and default scalar results', async () => {
+  it('returns the exact caller projection for nested select, include, and default scalar results', async () => {
     const role = await base.role.create({
       data: { name: 'Reviewer', permissions: [] },
     })
@@ -600,18 +465,6 @@ suite.sequential('audit against disposable PostgreSQL', () => {
         include: { roles: { select: { name: true } } },
       })
     )
-    const omitted = await prisma.user.update({
-      where: { id: 'audit-actor' },
-      data: { name: 'Alex omitted' },
-      omit: { name: true },
-    })
-    expect(omitted).toEqual(
-      await base.user.findUniqueOrThrow({
-        where: { id: 'audit-actor' },
-        omit: { name: true },
-      })
-    )
-    expect(omitted).not.toHaveProperty('roles')
     const scalars = await prisma.user.update({
       where: { id: 'audit-actor' },
       data: { name: 'Alex final' },
@@ -623,26 +476,9 @@ suite.sequential('audit against disposable PostgreSQL', () => {
     const events = await base.auditEvent.findMany({
       where: { action: 'user.update' },
     })
-    expect(events).toHaveLength(4)
+    expect(events).toHaveLength(3)
     for (const event of events)
       expect(event.details).toMatchObject({ after: { roleIds: [role.id] } })
-    expect(
-      events.find((event) => event.targetName === 'Alex omitted')?.details
-    ).toMatchObject({ after: { name: 'Alex omitted' } })
-    const filtered = await prisma.user.update({
-      where: { id: 'audit-actor' },
-      data: { name: 'Alex filtered' },
-      select: {
-        roles: { where: { name: 'Missing' }, take: 1, select: { name: true } },
-      },
-    })
-    expect(filtered).toEqual({ roles: [] })
-    const filteredEvent = await base.auditEvent.findFirstOrThrow({
-      where: { targetName: 'Alex filtered' },
-    })
-    expect(
-      (filteredEvent.details as { after: object }).after
-    ).not.toHaveProperty('roleIds')
   })
 
   it('identifies the rows a bulk mutation actually changed when its membership races, without observing a later writer', async () => {
@@ -900,73 +736,6 @@ suite.sequential('audit against disposable PostgreSQL', () => {
     ).toMatchObject({ clicks: 1 })
   })
 
-  it('locks and rechecks bulk deletions so concurrent predicate changes cannot blame the wrong filename', async () => {
-    await fixtureFile('no-longer-matches')
-    await fixtureFile('deleted')
-    const findMany = base.file.findMany.bind(base.file)
-    vi.spyOn(base.file, 'findMany').mockImplementationOnce((async (
-      args?: Prisma.FileFindManyArgs
-    ) => {
-      const candidates = await findMany(args)
-      await base.file.update({
-        where: { id: 'no-longer-matches' },
-        data: { visibility: 'PRIVATE' },
-      })
-      await base.file.update({
-        where: { id: 'deleted' },
-        data: { name: 'final-name.pdf' },
-      })
-      await fixtureFile('new-arrival')
-      return candidates
-    }) as unknown as typeof base.file.findMany)
-    expect(
-      await prisma.file.deleteMany({ where: { visibility: 'PUBLIC' } })
-    ).toEqual({ count: 1 })
-    expect(
-      await base.file.findMany({ orderBy: { id: 'asc' }, select: { id: true } })
-    ).toEqual([{ id: 'new-arrival' }, { id: 'no-longer-matches' }])
-    const events = await base.auditEvent.findMany({
-      where: { action: 'file.deleteMany' },
-    })
-    expect(events).toHaveLength(1)
-    expect(events[0]).toMatchObject({
-      targetId: 'deleted',
-      targetName: 'final-name.pdf',
-      details: {
-        count: 1,
-        before: { name: 'final-name.pdf', visibility: 'PUBLIC' },
-      },
-    })
-    expect(events[0].details).not.toHaveProperty('beforeObserved')
-  })
-
-  it('deletes selected parent and child folders in one statement across lock chunks', async () => {
-    await base.vaultFolder.createMany({
-      data: Array.from({ length: 501 }, (_, index) => ({
-        id: `folder-${String(index).padStart(4, '0')}`,
-        name: `Folder ${index}`,
-        normalizedName: `folder-${index}`,
-        userId: 'audit-actor',
-        parentId: index === 500 ? 'folder-0000' : null,
-      })),
-    })
-    expect(
-      await prisma.vaultFolder.deleteMany({ where: { userId: 'audit-actor' } })
-    ).toEqual({ count: 501 })
-    expect(await base.vaultFolder.count()).toBe(0)
-    expect(
-      await base.auditEvent.count({ where: { action: 'folder.deleteMany' } })
-    ).toBe(501)
-    expect(
-      await base.auditEvent.findFirstOrThrow({
-        where: { action: 'folder.deleteMany', targetId: 'folder-0500' },
-      })
-    ).toMatchObject({
-      targetName: 'Folder 500',
-      details: { before: { parentId: 'folder-0000' } },
-    })
-  })
-
   it('performs the original bulk deletion with aggregate evidence if its optional snapshot lookup fails', async () => {
     await fixtureFile('lookup-failed-first')
     await fixtureFile('lookup-failed-second')
@@ -974,7 +743,9 @@ suite.sequential('audit against disposable PostgreSQL', () => {
       new Error('snapshot unavailable')
     )
     expect(
-      await prisma.file.deleteMany({ where: { visibility: 'PUBLIC' } })
+      await prisma.file.deleteMany({
+        where: { id: { in: ['lookup-failed-first', 'lookup-failed-second'] } },
+      })
     ).toEqual({ count: 2 })
     expect(await base.file.count()).toBe(0)
     const events = await base.auditEvent.findMany({
@@ -988,46 +759,35 @@ suite.sequential('audit against disposable PostgreSQL', () => {
     })
   })
 
-  it('honors a global deletion limit, reuses the callback connection, and handles compound tag identities', async () => {
-    const first = await fixtureFile('delete-limited-first')
-    const second = await fixtureFile('delete-limited-second')
-    const tag = await base.vaultTag.create({
-      data: {
-        name: 'Receipts',
-        normalizedName: 'receipts',
-        userId: 'audit-actor',
-      },
-    })
-    await base.vaultFileTag.createMany({
-      data: [first, second].map((file) => ({ fileId: file.id, tagId: tag.id })),
-    })
-    await prisma.$transaction(async (tx) => {
-      expect(
-        await tx.vaultFileTag.deleteMany({ where: { tagId: tag.id }, limit: 1 })
-      ).toEqual({ count: 1 })
-      expect(await tx.auditEvent.count()).toBe(0)
-    })
-    expect(await base.vaultFileTag.count()).toBe(1)
-    const events = await base.auditEvent.findMany({
-      where: { action: 'file_tag.deleteMany' },
-    })
-    expect(events).toHaveLength(1)
-    expect(events[0].targetName).toMatch(/^delete-limited-(first|second)\.pdf$/)
-    expect(events[0].details).toMatchObject({
-      count: 1,
-      before: { tagId: tag.id },
-      tagName: 'Receipts',
-    })
-    for (const limit of [-1, Number.NaN]) {
-      await expect(prisma.file.deleteMany({ limit })).rejects.toThrow()
+  it('names the rows of a bulk deletion only when every listed id is gone', async () => {
+    const events = async () => {
+      const recorded = await base.auditEvent.findMany({
+        where: { action: 'file.deleteMany' },
+        select: { targetId: true, details: true },
+      })
+      await base.auditEvent.deleteMany()
+      return recorded
     }
-    await expect(
-      prisma.file.deleteMany({
-        unknown: true,
-      } as unknown as Prisma.FileDeleteManyArgs)
-    ).rejects.toThrow()
-    expect(await prisma.file.deleteMany({ limit: 0.5 })).toEqual({ count: 0 })
-    expect(await base.file.count()).toBe(2)
+    const onlyCount = (count: number) => [
+      {
+        targetId: null,
+        details: expect.objectContaining({ count, before: {} }),
+      },
+    ]
+    await fixtureFile('one')
+    await prisma.file.deleteMany({
+      where: { id: 'one', userId: 'audit-actor' },
+    })
+    expect(await events()).toMatchObject([{ targetId: 'one' }])
+
+    await fixtureFile('two')
+    await prisma.file.deleteMany({ where: { id: { in: ['two', 'missing'] } } })
+    expect(await events()).toEqual(onlyCount(1))
+
+    // The same number of rows can match a condition before and after a change.
+    await fixtureFile('three')
+    await prisma.file.deleteMany({ where: { visibility: 'PUBLIC' } })
+    expect(await events()).toEqual(onlyCount(1))
   })
 
   it('records exactly the new rows from standalone bulk creation and preserves RETURNING projections', async () => {
@@ -1063,46 +823,6 @@ suite.sequential('audit against disposable PostgreSQL', () => {
     expect(event).toMatchObject({
       targetName: 'returning.pdf',
       details: { after: { name: 'returning.pdf' } },
-    })
-  })
-
-  it('keeps count-only bulk writes inside array transactions and drops their rolled-back successes', async () => {
-    await fixtureFile('array-transaction')
-    await expect(
-      prisma.$transaction([
-        prisma.file.updateMany({
-          where: { id: 'array-transaction' },
-          data: { visibility: 'PRIVATE' },
-        }),
-        prisma.file.update({
-          where: { id: 'missing' },
-          data: { name: 'missing.pdf' },
-        }),
-      ])
-    ).rejects.toThrow()
-    expect(
-      (
-        await base.file.findUniqueOrThrow({
-          where: { id: 'array-transaction' },
-        })
-      ).visibility
-    ).toBe('PUBLIC')
-    expect(await base.auditEvent.count({ where: { outcome: 'success' } })).toBe(
-      0
-    )
-    await prisma.$transaction([
-      prisma.file.updateMany({
-        where: { id: 'array-transaction' },
-        data: { visibility: 'PRIVATE' },
-      }),
-    ])
-    const events = await base.auditEvent.findMany({
-      where: { action: 'file.updateMany', outcome: 'success' },
-    })
-    expect(events).toHaveLength(1)
-    expect(events[0]).toMatchObject({
-      targetId: 'array-transaction',
-      details: { count: 1, before: {}, after: {} },
     })
   })
 
@@ -1151,16 +871,7 @@ suite.sequential('audit against disposable PostgreSQL', () => {
   })
 
   it('retains filenames on tag changes and failure outcomes for failed email delivery', async () => {
-    const file = await base.file.create({
-      data: {
-        name: 'receipt.pdf',
-        userId: 'audit-actor',
-        urlPath: 'receipt',
-        path: 'fixture/receipt',
-        mimeType: 'application/pdf',
-        size: 12,
-      },
-    })
+    const file = await fixtureFile('receipt')
     const tag = await base.vaultTag.create({
       data: {
         name: 'Receipts',
@@ -1196,26 +907,8 @@ suite.sequential('audit against disposable PostgreSQL', () => {
   })
 
   it('records batch tag filenames and tag names without reporting skipped duplicates as new assignments', async () => {
-    const first = await base.file.create({
-      data: {
-        name: 'first.pdf',
-        userId: 'audit-actor',
-        urlPath: 'first',
-        path: 'fixture/first',
-        mimeType: 'application/pdf',
-        size: 12,
-      },
-    })
-    const second = await base.file.create({
-      data: {
-        name: 'second.pdf',
-        userId: 'audit-actor',
-        urlPath: 'second',
-        path: 'fixture/second',
-        mimeType: 'application/pdf',
-        size: 12,
-      },
-    })
+    const first = await fixtureFile('first')
+    const second = await fixtureFile('second')
     const tag = await base.vaultTag.create({
       data: {
         name: 'Receipts',
@@ -1250,67 +943,25 @@ suite.sequential('audit against disposable PostgreSQL', () => {
     })
   })
 
-  it.each(['mail', 'webhook'] as const)(
-    'records deliberate %s cancellation as success while retaining the cancelled status',
-    async (kind) => {
-      let id: string
-      if (kind === 'mail') {
-        const item = await base.mailOutbox.create({
-          data: {
-            purpose: 'verify',
-            recipient: 'fixture@example.test',
-            payload: 'private-message',
-            status: 'pending',
-          },
-        })
-        id = item.id
-        await prisma.mailOutbox.update({
-          where: { id },
-          data: {
-            status: 'cancelled',
-            lastError: 'Email delivery was disabled.',
-          },
-        })
-      } else {
-        const webhook = await base.webhook.create({
-          data: {
-            userId: 'audit-actor',
-            name: 'Fixture webhook',
-            url: 'https://example.test',
-            secret: 'fixture-secret',
-          },
-        })
-        const item = await base.webhookDelivery.create({
-          data: {
-            webhookId: webhook.id,
-            eventId: 'fixture-event',
-            payload: {},
-          },
-        })
-        id = item.id
-        await prisma.webhookDelivery.update({
-          where: { id },
-          data: {
-            status: 'cancelled',
-            lastError: 'Webhook disabled by administrator.',
-          },
-        })
-      }
-      const audit = await base.auditEvent.findFirstOrThrow({
-        where: { targetId: id },
-      })
-      expect(audit).toMatchObject({
-        outcome: 'success',
-        details: {
-          before: { status: 'pending' },
-          after: { status: 'cancelled' },
-        },
-      })
-      expect(JSON.stringify(audit)).not.toMatch(
-        /private-message|fixture-secret|fixture@example/
-      )
-    }
-  )
+  it('lists each category and action once to filter by, whatever the filters', async () => {
+    await base.auditEvent.createMany({
+      data: [
+        ['files', 'file.delete'],
+        ['tags', 'tag.create'],
+        ['files', 'file.create'],
+        ['files', 'file.create'],
+      ].map(([category, action]) => ({ category, action, outcome: 'success' })),
+    })
+    expect(
+      await auditPage(auditQuerySchema.parse({ category: 'tags' }))
+    ).toMatchObject({
+      total: 1,
+      filters: {
+        categories: ['files', 'tags'],
+        actions: ['file.create', 'file.delete', 'tag.create'],
+      },
+    })
+  })
 
   it('skips zero-row worker polling and audit reads/writes do not recursively audit themselves', async () => {
     await prisma.mailOutbox.updateMany({

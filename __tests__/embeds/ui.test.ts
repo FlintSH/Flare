@@ -3,14 +3,13 @@ import { createElement, useState } from 'react'
 
 import {
   act,
-  cleanup,
   fireEvent,
   render,
   screen,
   waitFor,
   within,
 } from '@testing-library/react'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 
 import { EmbedCardFields } from '@/components/embeds/embed-fields'
 import { EmbedPreview } from '@/components/embeds/embed-preview'
@@ -22,12 +21,7 @@ import {
   DEFAULT_EMBED_CARD,
   DEFAULT_PERSONAL_EMBED,
   type EmbedCardTemplates,
-} from '@/lib/embeds/schema'
-
-afterEach(() => {
-  cleanup()
-  vi.restoreAllMocks()
-})
+} from '@/lib/embeds/defaults'
 
 function Fields({
   initial,

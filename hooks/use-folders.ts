@@ -1,13 +1,10 @@
-'use client'
-
 import { apiRequest } from '@/lib/client/request'
+import type { FolderView } from '@/lib/folders/constants'
 import { folderTrail } from '@/lib/folders/navigation'
-import type { FolderView } from '@/lib/folders/schema'
 import { LIBRARY_LISTS } from '@/lib/library/changes'
 
 import { useLibraryList } from '@/hooks/use-library-list'
 
-/** What a folder request that gives no reason fails with. */
 export const FOLDER_REQUEST_FAILED = 'Couldn’t update folders. Try again.'
 
 export function useFolders() {

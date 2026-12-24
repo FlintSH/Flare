@@ -1,27 +1,15 @@
 import { z } from 'zod'
 
-import { getConfig } from '@/lib/config'
 import { requireSession } from '@/lib/http/access'
 import { HttpError } from '@/lib/http/errors'
 import { readJson } from '@/lib/http/request'
 import { routes } from '@/lib/http/route'
-import { everyoneCanInvite, setEveryoneCanInvite } from '@/lib/invites/service'
+import { setEveryoneCanInvite } from '@/lib/invites/service'
 import { ADMIN_PERMISSIONS } from '@/lib/permissions/admin-actions'
 
 const policySchema = z.strictObject({ everyoneCanInvite: z.boolean() })
 
-const api = routes('/api/settings/invites', {
-  failure: { message: 'Internal server error' },
-})
-
-export const GET = api(async (request) => {
-  await requireSession(request, ADMIN_PERMISSIONS.readSettings)
-  const config = await getConfig()
-  return {
-    everyoneCanInvite: await everyoneCanInvite(),
-    limits: config.settings.general.registrations.inviteLimits,
-  }
-})
+const api = routes('/api/settings/invites')
 
 export const PUT = api(
   async (request) => {

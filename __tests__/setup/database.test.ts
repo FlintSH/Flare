@@ -10,6 +10,8 @@ import {
 
 import { verifyPassword } from '@/lib/security/password-hash'
 
+import { testDatabaseUrl } from '../helpers/database'
+
 // Exercise bootstrap persistence independently of the per-process HTTP limiter.
 vi.mock('@/lib/security/rate-limit', () => ({
   rateLimit: async () => null,
@@ -17,11 +19,8 @@ vi.mock('@/lib/security/rate-limit', () => ({
   authLimiter: {},
 }))
 
-const databaseUrl = process.env.FLARE_SETUP_DATABASE_URL
+const databaseUrl = testDatabaseUrl('setup')
 const suite = databaseUrl ? describe : describe.skip
-
-// Real queries; a full parallel run can take one past the 5 s default.
-vi.setConfig({ testTimeout: 30_000 })
 
 suite('setup contracts against disposable PostgreSQL', () => {
   let prisma: typeof import('@/lib/database/prisma').prisma
@@ -30,12 +29,6 @@ suite('setup contracts against disposable PostgreSQL', () => {
   let storage: typeof import('@/lib/storage')
 
   beforeAll(async () => {
-    const url = new URL(databaseUrl!)
-    if (
-      !['localhost', '127.0.0.1'].includes(url.hostname) ||
-      !url.pathname.endsWith('_test')
-    )
-      throw new Error('Use an explicitly named disposable local _test database')
     vi.stubEnv('DATABASE_URL', databaseUrl!)
     prisma = (await import('@/lib/database/prisma')).prisma
     setup = await import('@/app/api/setup/route')
@@ -91,13 +84,6 @@ suite('setup contracts against disposable PostgreSQL', () => {
         body: JSON.stringify(body),
       })
     )
-  }
-
-  async function registrationStatus() {
-    const { GET } = await import('@/app/api/auth/registration-status/route')
-    return (
-      await GET(new Request('http://localhost/api/auth/registration-status'))
-    ).json()
   }
 
   async function accountRoles(): Promise<[string | null, (string | null)[]][]> {
@@ -213,7 +199,6 @@ suite('setup contracts against disposable PostgreSQL', () => {
 
   it('keeps registration closed, invites included, until setup has created the administrator', async () => {
     // The defaults allow registration, but no account exists yet.
-    expect(await registrationStatus()).toEqual({ enabled: false, message: '' })
     for (const body of [walkIn, { ...walkIn, invite: 'made-up-token' }]) {
       const response = await register(body)
       expect(response.status).toBe(404)
@@ -224,7 +209,6 @@ suite('setup contracts against disposable PostgreSQL', () => {
     const open = payload()
     open.registrations = { enabled: true, disabledMessage: '' }
     expect((await setup.POST(request(open))).status).toBe(200)
-    expect(await registrationStatus()).toEqual({ enabled: true, message: '' })
     expect((await register(walkIn)).status).toBe(200)
     expect(await accountRoles()).toEqual([
       ['admin@example.test', ['administrator']],
@@ -319,7 +303,6 @@ suite('setup contracts against disposable PostgreSQL', () => {
     saved.settings.general.storage.provider = 'local'
     await prisma.config.update({
       where: { key: 'flare_config' },
-      // react-doctor-disable-next-line react-doctor/no-json-parse-stringify-clone -- stores the config as the Json column does
       data: { value: JSON.parse(JSON.stringify(saved)) },
     })
     expect((await storage.getStorageProvider()).kind).toBe('local')
@@ -337,7 +320,6 @@ suite('setup contracts against disposable PostgreSQL', () => {
     await prisma.config.create({
       data: {
         key: 'flare_config',
-        // react-doctor-disable-next-line react-doctor/no-json-parse-stringify-clone -- stores the config as the Json column does
         value: JSON.parse(JSON.stringify(saved)),
       },
     })

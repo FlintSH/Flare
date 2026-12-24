@@ -1,8 +1,4 @@
-'use client'
-
 import { type FormEvent, type ReactNode, useState } from 'react'
-
-import { AlertTriangle } from 'lucide-react'
 
 import { TOOL_COPY, toolName } from '@/components/profile/tools/tool-catalog'
 import { ToolOptions } from '@/components/profile/tools/tool-options'
@@ -10,31 +6,17 @@ import {
   DEFAULT_TOOL_SWITCHES,
   switchesFor,
 } from '@/components/profile/tools/tool-switches'
-import {
-  formDialogBodyClassName,
-  formDialogFooterClassName,
-} from '@/components/shared/form-styles'
-import { Alert, AlertDescription } from '@/components/ui/alert'
+import { ConfirmDialog } from '@/components/shared/confirm-dialog'
 import { Button } from '@/components/ui/button'
-import {
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from '@/components/ui/dialog'
 
 import { saveBlobAsFile } from '@/lib/client/save-file'
 import { ADMIN_SCOPES } from '@/lib/integrations/bearer-routes'
-import { cn } from '@/lib/utils'
-import { scrollFadeRef } from '@/lib/utils/scroll-fade'
 
-import { useToast } from '@/hooks/use-toast'
+import { toast } from '@/hooks/use-toast'
 
-import { sendCommand, useRefreshAfter, whileBusy } from './commands'
-import { ConfirmButton } from './confirm-button'
+import { runInDialog, sendCommand, useRefreshAfter } from './commands'
 import {
   ExpiryField,
-  FormError,
   NO_NAME,
   NameField,
   UploadSettingsField,
@@ -44,15 +26,14 @@ import {
   KEEP_EXPIRY,
   UPLOAD_SCOPE,
   connectionSettings,
-  profileGone,
   tokenChanges,
   tokenTool,
 } from './connection-model'
+import { DialogStep } from './dialog-step'
 import { ScopePicker } from './scope-picker'
 import { type DialogState, SecretDialog, useCloseGuard } from './secret-dialog'
 import { SecretStep, UploadExample } from './secret-step'
 import type { ConnectionsEnv, Token, ToolDownload } from './types'
-import { useOrigin } from './use-origin'
 
 const SAVE_FAILED = 'Couldn’t save the connection. Try again.'
 const REPLACE_FAILED = 'Couldn’t replace the token. Try again.'
@@ -64,10 +45,6 @@ const NO_SCOPES = 'Choose at least one allowed action.'
  * One connection, opened from its row: change what it is called, what it may
  * do, what its uploads get and when it expires, without changing its token.
  * From here it can also get a new token (a tool: a new file) or be deleted.
- *
- * `children` holds the `DialogTrigger`, the row itself, so focus returns to
- * the row when the dialog closes. Once the connection is deleted the row is
- * gone, and `onDeleted` takes the focus instead.
  */
 export function EditConnectionDialog({
   token,
@@ -77,7 +54,6 @@ export function EditConnectionDialog({
 }: {
   token: Token
   env: ConnectionsEnv
-  /** The connection is gone, and its row with it. */
   onDeleted: () => void
   children: ReactNode
 }) {
@@ -120,16 +96,12 @@ function EditConnection({
   const [form, setForm] = useState<ConnectionForm>(() => ({
     name: token.name,
     scopes: token.scopes,
-    settings: connectionSettings(token, env.profiles),
+    settings: connectionSettings(token),
     expiry: KEEP_EXPIRY,
   }))
-  // What saving would send before anyone changes anything: nothing, or the
-  // move off a profile that is gone. That much is not a change to lose.
-  const [untouched] = useState(() => JSON.stringify(tokenChanges(token, form)))
   const [view, setView] = useState<'form' | 'renew'>('form')
   const [error, setError] = useState('')
   const [secret, setSecret] = useState('')
-  const origin = useOrigin()
 
   const changes = tokenChanges(token, form)
   const show = (next: typeof view) => {
@@ -137,7 +109,7 @@ function EditConnection({
     setError('')
   }
   useCloseGuard(dialog, {
-    unsaved: JSON.stringify(changes) !== untouched,
+    unsaved: !!changes,
     back: view === 'renew' ? () => show('form') : undefined,
   })
 
@@ -148,7 +120,7 @@ function EditConnection({
         onDone={dialog.close}
       >
         {token.scopes.includes(UPLOAD_SCOPE) && (
-          <UploadExample origin={origin} token={secret} />
+          <UploadExample token={secret} />
         )}
       </SecretStep>
     )
@@ -209,72 +181,52 @@ function RenewStep({
   const { busy } = dialog
   const tool = tokenTool(token)
   const [switches, setSwitches] = useState(DEFAULT_TOOL_SWITCHES)
-  const { toast } = useToast()
   const refresh = useRefreshAfter(env.refresh)
   const failed = tool ? DOWNLOAD_FAILED : REPLACE_FAILED
 
   async function renew(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
-    onError('')
-    onError(
-      await whileBusy(
-        dialog,
-        async () => {
-          const result = await sendCommand<{
-            secret?: string
-            download?: ToolDownload
-          }>(
-            {
-              action: 'rotate-token',
-              id: token.id,
-              toolOptions: tool ? switchesFor(tool, switches) : undefined,
-            },
-            failed
-          )
-          void refresh()
-          if (result.download && tool) {
-            saveBlobAsFile(
-              new Blob([result.download.content], {
-                type: result.download.contentType,
-              }),
-              result.download.filename
-            )
-            toast(TOOL_COPY[tool].downloaded)
-            return dialog.close()
-          }
-          if (!result.secret) throw new Error(failed)
-          dialog.onSecret()
-          onSecret(result.secret)
+    await runInDialog(dialog, onError, async () => {
+      const result = await sendCommand<{
+        secret?: string
+        download?: ToolDownload
+      }>(
+        {
+          action: 'rotate-token',
+          id: token.id,
+          toolOptions: tool ? switchesFor(tool, switches) : undefined,
         },
         failed
       )
-    )
+      void refresh()
+      if (result.download && tool) {
+        saveBlobAsFile(
+          new Blob([result.download.content], {
+            type: result.download.contentType,
+          }),
+          result.download.filename
+        )
+        toast(TOOL_COPY[tool].downloaded)
+        return dialog.close()
+      }
+      if (!result.secret) throw new Error(failed)
+      dialog.onSecret()
+      onSecret(result.secret)
+    })
   }
 
   return (
-    <>
-      <DialogHeader className="shrink-0">
-        <DialogTitle>{tool ? 'Download again' : 'Replace token'}</DialogTitle>
-        <DialogDescription>
-          {tool
-            ? 'Makes a new file. The one you downloaded before stops working.'
-            : 'Makes a new token. The one you have now stops working.'}
-        </DialogDescription>
-      </DialogHeader>
-      <form onSubmit={renew} className="flex min-h-0 flex-1 flex-col">
-        <div ref={scrollFadeRef} className={formDialogBodyClassName}>
-          {tool && (
-            <ToolOptions
-              tool={tool}
-              name={token.name}
-              switches={switches}
-              onSwitchesChange={setSwitches}
-              disabled={busy}
-            />
-          )}
-          <FormError error={error} />
-        </div>
-        <DialogFooter className={formDialogFooterClassName}>
+    <DialogStep
+      title={tool ? 'Download again' : 'Replace token'}
+      description={
+        tool
+          ? 'Makes a new file. The one you downloaded before stops working.'
+          : 'Makes a new token. The one you have now stops working.'
+      }
+      onSubmit={renew}
+      error={error}
+      footer={
+        <>
           <Button
             type="button"
             variant="outline"
@@ -286,13 +238,22 @@ function RenewStep({
           <Button type="submit" disabled={busy}>
             {renewLabel(tool, busy, switches)}
           </Button>
-        </DialogFooter>
-      </form>
-    </>
+        </>
+      }
+    >
+      {tool && (
+        <ToolOptions
+          tool={tool}
+          name={token.name}
+          switches={switches}
+          onSwitchesChange={setSwitches}
+          disabled={busy}
+        />
+      )}
+    </DialogStep>
   )
 }
 
-/** The button that makes the new token, or the tool's new file. */
 function renewLabel(
   tool: ReturnType<typeof tokenTool>,
   busy: boolean,
@@ -302,7 +263,6 @@ function renewLabel(
   return busy ? 'Downloading…' : TOOL_COPY[tool].download(switches)
 }
 
-/** The connection's fields, with Save and the ways to renew or delete it. */
 function EditForm({
   token,
   env,
@@ -331,7 +291,6 @@ function EditForm({
   // A screenshot tool's connection only uploads; its permissions are fixed.
   const forTool = token.tool !== null
   const tool = tokenTool(token)
-  const { toast } = useToast()
   const refresh = useRefreshAfter(env.refresh)
   const uploads = (forTool ? token.scopes : form.scopes).includes(UPLOAD_SCOPE)
 
@@ -340,124 +299,54 @@ function EditForm({
     if (!changes) return
     if (!form.name.trim()) return onError(NO_NAME)
     if (!forTool && !form.scopes.length) return onError(NO_SCOPES)
-    onError('')
-    onError(
-      await whileBusy(
-        dialog,
-        async () => {
-          await sendCommand(
-            { action: 'update-token', id: token.id, ...changes },
-            SAVE_FAILED
-          )
-          toast({ title: 'Connection saved' })
-          void refresh()
-          dialog.close()
-        },
+    await runInDialog(dialog, onError, async () => {
+      await sendCommand(
+        { action: 'update-token', id: token.id, ...changes },
         SAVE_FAILED
       )
-    )
+      toast({ title: 'Connection saved' })
+      void refresh()
+      dialog.close()
+    })
   }
 
-  async function remove() {
-    onError('')
-    onError(
-      await whileBusy(
-        dialog,
-        async () => {
-          await sendCommand(
-            { action: 'delete-token', id: token.id },
-            DELETE_FAILED
-          )
-          toast({ title: 'Connection deleted' })
-          void refresh()
-          dialog.closeTo(onDeleted)
-        },
-        DELETE_FAILED
-      )
-    )
-  }
+  const remove = () =>
+    runInDialog(dialog, onError, async () => {
+      await sendCommand({ action: 'delete-token', id: token.id }, DELETE_FAILED)
+      toast({ title: 'Connection deleted' })
+      void refresh()
+      dialog.closeTo(onDeleted)
+    })
 
   return (
-    <>
-      <DialogHeader className="shrink-0">
-        <DialogTitle>Edit connection</DialogTitle>
-        {forTool && (
-          <DialogDescription>
-            The file you downloaded keeps working.
-          </DialogDescription>
-        )}
-      </DialogHeader>
-      <form onSubmit={save} noValidate className="flex min-h-0 flex-1 flex-col">
-        <div ref={scrollFadeRef} className={formDialogBodyClassName}>
-          {uploads && profileGone(token, env.profiles) && (
-            <Alert variant="warning" role="status">
-              <AlertTriangle aria-hidden="true" />
-              <AlertDescription>
-                Its upload profile was deleted, so uploads fail. Save to upload
-                with the settings below.
-              </AlertDescription>
-            </Alert>
-          )}
-          <NameField
-            value={form.name}
-            onChange={(name) => onChange({ name })}
-            disabled={busy}
-          />
-          {!forTool && (
-            <fieldset disabled={busy}>
-              <legend className="mb-2 text-sm font-semibold">
-                Allowed actions
-              </legend>
-              <ScopePicker
-                selected={form.scopes}
-                onChange={(scopes) => onChange({ scopes })}
-                can={env.can}
-                mcp={env.mcpOn}
-                administration={env.administration}
-                credential="token"
-                held={token.scopes}
-                // An administration permission is granted only when a token
-                // is created, so one this token lacks cannot be added.
-                locked={ADMIN_SCOPES.filter(
-                  (scope) => !token.scopes.includes(scope)
-                )}
-              />
-            </fieldset>
-          )}
-          {uploads && (
-            <UploadSettingsField
-              value={form.settings}
-              onChange={(settings) => onChange({ settings })}
-              base={env.uploadBase}
-              profiles={env.profiles}
-              disabled={busy}
-            />
-          )}
-          {/* A tool's connection is made without an expiry and keeps none. */}
-          {!forTool && (
-            <ExpiryField
-              value={form.expiry}
-              onChange={(expiry) => onChange({ expiry })}
-              scopes={form.scopes}
-              token={token}
-              disabled={busy}
-            />
-          )}
-          <FormError error={error} />
-        </div>
-        <DialogFooter
-          className={cn(formDialogFooterClassName, 'sm:justify-between')}
-        >
+    <DialogStep
+      title="Edit connection"
+      description={forTool && 'The file you downloaded keeps working.'}
+      onSubmit={save}
+      error={error}
+      footerClassName="sm:justify-between"
+      footer={
+        <>
           <div className="grid grid-cols-2 gap-2 sm:flex">
-            <ConfirmButton
-              label="Delete"
+            <ConfirmDialog
+              trigger={
+                <Button
+                  type="button"
+                  variant="ghost"
+                  className="text-destructive hover:bg-danger/10 hover:text-destructive"
+                  disabled={busy}
+                >
+                  Delete
+                </Button>
+              }
+              confirmLabel="Delete"
+              destructive
               title={`Delete ${token.name}?`}
               description={
                 forTool
                   ? `${toolName(tool)} stops uploading with the file you downloaded.`
                   : 'Anything that uses its token stops working.'
               }
-              disabled={busy}
               onConfirm={() => void remove()}
             />
             {/* A tool this version does not know has no file to make again. */}
@@ -485,8 +374,54 @@ function EditForm({
               {busy ? 'Saving…' : 'Save'}
             </Button>
           </div>
-        </DialogFooter>
-      </form>
-    </>
+        </>
+      }
+    >
+      <NameField
+        value={form.name}
+        onChange={(name) => onChange({ name })}
+        disabled={busy}
+      />
+      {!forTool && (
+        <fieldset disabled={busy}>
+          <legend className="mb-2 text-sm font-semibold">
+            Allowed actions
+          </legend>
+          <ScopePicker
+            selected={form.scopes}
+            onChange={(scopes) => onChange({ scopes })}
+            can={env.can}
+            mcp={env.mcpOn}
+            administration={env.administration}
+            credential="token"
+            held={token.scopes}
+            // An administration permission is granted only when a token
+            // is created, so one this token lacks cannot be added.
+            locked={ADMIN_SCOPES.filter(
+              (scope) => !token.scopes.includes(scope)
+            )}
+          />
+        </fieldset>
+      )}
+      {uploads && (
+        <UploadSettingsField
+          value={form.settings}
+          onChange={(settings) => onChange({ settings })}
+          base={env.uploadBase}
+          profiles={env.profiles}
+          disabled={busy}
+        />
+      )}
+      {/* A tool's connection is made without an expiry and keeps none. */}
+      {!forTool && (
+        <ExpiryField
+          value={form.expiry}
+          onChange={(expiry) => onChange({ expiry })}
+          scopes={form.scopes}
+          token={token}
+          disabled={busy}
+        />
+      )}
+    </DialogStep>
   )
 }

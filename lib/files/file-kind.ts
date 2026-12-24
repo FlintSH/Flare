@@ -75,7 +75,7 @@ const byLanguage = (groups: Partial<Record<Language, string[]>>) =>
 
 /**
  * Source code and markup types, with the grammar for each. Types under `text`
- * are code Flare shows without colouring.
+ * are code Flare shows without colouring; any other `text/*` type opens as text.
  */
 const CODE_TYPES = byLanguage({
   html: [
@@ -149,57 +149,14 @@ const CODE_TYPES = byLanguage({
     'text/x-java-properties',
   ],
   text: [
-    'text/x-ruby',
     'application/x-ruby',
-    'text/ruby',
-    'text/x-kotlin',
-    'text/kotlin',
-    'text/x-swift',
-    'text/swift',
-    'text/x-scala',
-    'text/scala',
-    'text/x-perl',
     'application/x-perl',
-    'text/x-lua',
     'application/x-lua',
-    'text/x-rst',
-    'text/x-latex',
     'application/x-latex',
     'application/x-tex',
-    'text/x-haskell',
-    'text/x-literate-haskell',
-    'text/x-erlang',
-    'text/x-elixir',
-    'text/x-clojure',
-    'text/x-fsharp',
-    'text/x-r',
-    'text/r',
-    'text/x-matlab',
-    'text/x-octave',
-    'text/x-dart',
     'application/dart',
-    'text/x-groovy',
-    'text/groovy',
-    'text/x-julia',
     'application/graphql',
-    'text/x-graphql',
-    'text/x-protobuf',
-    'text/x-dockerfile',
     'application/vnd.docker.dockerfile',
-    'text/x-git-config',
-    'text/x-git',
-    'text/x-handlebars',
-    'text/x-mustache',
-    'text/x-twig',
-    'text/twig',
-    'text/x-jinja',
-    'text/jinja',
-    'text/x-velocity',
-    'text/velocity',
-    'text/x-asm',
-    'text/x-nasm',
-    'text/x-masm',
-    'text/x-gas',
   ],
 })
 
@@ -208,7 +165,7 @@ const CODE_TYPES = byLanguage({
  * names the grammar.
  */
 const EXTENSION_LANGUAGES = byLanguage({
-  html: ['html', 'htm'],
+  html: ['html', 'htm', 'xhtml'],
   css: ['css'],
   javascript: ['js', 'mjs', 'cjs'],
   jsx: ['jsx'],
@@ -223,7 +180,7 @@ const EXTENSION_LANGUAGES = byLanguage({
   xml: ['xml', 'svg'],
   wasm: ['wat'],
   c: ['c', 'h'],
-  cpp: ['cpp', 'cc', 'hpp'],
+  cpp: ['cpp', 'cc', 'cxx', 'hpp'],
   rust: ['rs'],
   php: ['php'],
   go: ['go'],
@@ -283,8 +240,10 @@ const PLAIN_TEXT_EXTENSIONS = new Set([
 
 /** Text files commonly shared without an extension. */
 const PLAIN_TEXT_NAMES = new Set([
-  ...['dockerfile', 'makefile', 'license', 'readme', 'changelog', 'authors'],
-  ...['notice', 'gemfile', 'procfile', 'caddyfile', 'jenkinsfile'],
+  ...['dockerfile', 'makefile', 'license', 'licence', 'copying', 'readme'],
+  ...['changelog', 'changes', 'todo', 'authors', 'contributors', 'notice'],
+  ...['gemfile', 'rakefile', 'procfile', 'caddyfile', 'justfile'],
+  ...['jenkinsfile', 'vagrantfile'],
 ])
 
 const GENERIC_TYPES = new Set([
@@ -410,6 +369,16 @@ const TYPE_LABELS = new Map(
       'Excel spreadsheet',
     'application/vnd.openxmlformats-officedocument.presentationml.presentation':
       'PowerPoint presentation',
+    'application/msword': 'Word document',
+    'application/vnd.ms-excel': 'Excel spreadsheet',
+    'application/vnd.ms-powerpoint': 'PowerPoint presentation',
+    'application/vnd.oasis.opendocument.text': 'OpenDocument text',
+    'application/vnd.oasis.opendocument.spreadsheet':
+      'OpenDocument spreadsheet',
+    'application/vnd.oasis.opendocument.presentation':
+      'OpenDocument presentation',
+    'application/rtf': 'Rich text document',
+    'application/epub+zip': 'EPUB book',
     'application/octet-stream': 'Other file',
     'text/plain': 'Plain text',
     'image/svg+xml': 'SVG',
@@ -497,21 +466,6 @@ const MEDIA_FORMATS = new Map(
   })
 )
 
-const DOCUMENT_TYPES = new Map(
-  Object.entries({
-    'application/msword': 'Word document',
-    'application/vnd.ms-excel': 'Excel spreadsheet',
-    'application/vnd.ms-powerpoint': 'PowerPoint presentation',
-    'application/vnd.oasis.opendocument.text': 'OpenDocument text',
-    'application/vnd.oasis.opendocument.spreadsheet':
-      'OpenDocument spreadsheet',
-    'application/vnd.oasis.opendocument.presentation':
-      'OpenDocument presentation',
-    'application/rtf': 'Rich text document',
-    'application/epub+zip': 'EPUB book',
-  })
-)
-
 /**
  * An extension short and plain enough to name a format, in capitals. One made
  * only of digits, as on a rotated `app.log.1` or a `backup.001`, names nothing.
@@ -568,8 +522,7 @@ export function fileTypeDescription(file: FileTypeInput): string {
     case 'unsupported-archive':
       return `${/rar/i.test(`${extensionOf(name)}${file.mimeType}`) ? 'RAR' : '7z'} archive`
     default: {
-      const known =
-        DOCUMENT_TYPES.get(file.mimeType) ?? TYPE_LABELS.get(file.mimeType)
+      const known = TYPE_LABELS.get(file.mimeType)
       if (known && known !== 'Other file') return known
       const format = formatFromName(name)
       return format ? `${format} file` : 'File'

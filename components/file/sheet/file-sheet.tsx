@@ -1,5 +1,3 @@
-'use client'
-
 import {
   type KeyboardEvent,
   useCallback,
@@ -11,53 +9,44 @@ import {
 import { FileType } from '@/types/components/file'
 import { useQueryClient } from '@tanstack/react-query'
 import { formatDistanceToNowStrict } from 'date-fns'
-import { ArrowUpRight, Download, Loader2, Trash2 } from 'lucide-react'
+import { ArrowUpRight, Download, Trash2 } from 'lucide-react'
 
 import { fileActionAllowed } from '@/components/dashboard/file-card/actions'
 import { ArchiveBrowserDialog } from '@/components/dashboard/library-dialogs'
 import { useFileActions } from '@/components/file/actions/use-file-actions'
-import { keepForInlineEditor } from '@/components/file/sheet/row-helpers'
+import { saveAccess } from '@/components/file/sheet/row-helpers'
 import {
   AccessSegments,
   PasswordRow,
   Row,
   rowTextClassName,
-  sheetClassName,
-  sheetOverlayClassName,
 } from '@/components/file/sheet/rows'
+import {
+  SheetFrame,
+  SheetPlaceholder,
+  type SheetStatus,
+} from '@/components/file/sheet/sheet-frame'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
-import {
-  Sheet,
-  SheetContent,
-  SheetDescription,
-  SheetTitle,
-} from '@/components/ui/sheet'
+import { SheetDescription, SheetTitle } from '@/components/ui/sheet'
 
 import { sheetNeighbor, sheetSeed } from '@/lib/client/file-sheet'
 import { isEditable } from '@/lib/client/paste-claim'
-import { RefusedRequest, apiRequest } from '@/lib/client/request'
+import { apiRequest, errorMessage, refusedFor } from '@/lib/client/request'
 import { fileTypeDescription } from '@/lib/files/file-kind'
 import { renameExtension } from '@/lib/files/name'
 import { fileUrls } from '@/lib/files/urls'
 import { libraryChanged, onLibraryChange } from '@/lib/library/changes'
 import { uploadTray } from '@/lib/uploads/tray'
-import { cn, formatFileSize } from '@/lib/utils'
+import { cn, countOf, formatFileSize } from '@/lib/utils'
 
+import { toastError } from '@/hooks/toast-error'
 import { usePermissions } from '@/hooks/use-permissions'
-import { useToast } from '@/hooks/use-toast'
+import { toast } from '@/hooks/use-toast'
 
 import { FileExpiryRow, FolderRow, TagsRow } from './file-rows'
 import { LinkBar, SheetPreview } from './sheet-preview'
 
-const problem = (failure: unknown) =>
-  failure instanceof RefusedRequest || failure instanceof Error
-    ? failure.message
-    : 'Try again.'
-
-type SheetStatus = 'loading' | 'ready' | 'missing' | 'failed'
-
-/** Asks Flare for one file: the file and what to show, or only the state. */
 async function requestSheetFile(
   id: string,
   signal?: AbortSignal
@@ -73,13 +62,7 @@ async function requestSheetFile(
       : undefined
     return { file: found ?? null, state: found ? 'ready' : 'missing' }
   } catch (failure) {
-    // Refused for what was asked (a malformed id): there's no such file.
-    const refused =
-      failure instanceof RefusedRequest &&
-      failure.status >= 400 &&
-      failure.status < 500 &&
-      failure.status !== 429
-    return { state: refused ? 'missing' : 'failed' }
+    return { state: refusedFor(failure) ? 'missing' : 'failed' }
   }
 }
 
@@ -115,50 +98,6 @@ function stepKey(
   // stays on the sheet, so the arrows keep stepping.
   event.currentTarget.focus()
   onStep(next)
-}
-
-/** Opening, missing, or failed: what the sheet shows without a file. */
-function SheetPlaceholder({
-  status,
-  onRetry,
-}: {
-  status: SheetStatus
-  onRetry: () => void
-}) {
-  return (
-    <div
-      className={cn(
-        'flex flex-1 flex-col items-center justify-center gap-2 p-8 text-center',
-        status === 'loading' && 'animate-reveal'
-      )}
-    >
-      <SheetTitle className="text-base">
-        {status === 'missing'
-          ? 'File unavailable'
-          : status === 'failed'
-            ? 'Couldn’t open this file'
-            : 'Opening…'}
-      </SheetTitle>
-      <SheetDescription>
-        {status === 'missing'
-          ? 'This file may have been deleted or belong to another account.'
-          : status === 'failed'
-            ? 'Check your connection and try again.'
-            : ' '}
-      </SheetDescription>
-      {status === 'failed' && (
-        <Button variant="outline" size="sm" onClick={onRetry}>
-          Try again
-        </Button>
-      )}
-      {status === 'loading' && (
-        <Loader2
-          className="h-5 w-5 animate-spin text-muted-foreground"
-          aria-hidden="true"
-        />
-      )}
-    </div>
-  )
 }
 
 /**
@@ -227,87 +166,73 @@ export function FileSheet({
   // A change made anywhere (a card, a dialog, another tab's action here)
   // shows here too.
   // Not once it's deleted from here: it's leaving, and there'd be nothing.
-  const deleted = useRef(false)
-  // Deleting was about the file shown then, not the one after it.
-  useEffect(() => {
-    deleted.current = false
-  }, [id])
+  const deleted = useRef<string>(undefined)
   useEffect(
     () =>
       onLibraryChange(() => {
-        if (!deleted.current) void load()
+        if (deleted.current !== id) void load()
       }),
-    [load]
+    [id, load]
   )
 
   return (
-    <Sheet open={open} onOpenChange={(open) => !open && onClose()}>
-      <SheetContent
-        ref={panelRef}
-        inert={!open}
-        side="right"
-        overlayClassName={sheetOverlayClassName}
-        // Esc in a field being edited closes that field, not the sheet.
-        onEscapeKeyDown={(event) => {
-          if (keepForInlineEditor(event)) event.preventDefault()
-        }}
-        // The sheet itself takes focus, not its close button.
-        onOpenAutoFocus={(event) => {
-          event.preventDefault()
-          ;(event.currentTarget as HTMLElement | null)?.focus()
-        }}
-        tabIndex={-1}
-        // Busy while the next file loads over the one before.
-        aria-busy={status === 'loading'}
-        // ← and → step through the library's files, outside fields.
-        onKeyDown={(event) => stepKey(event, id, onStep)}
-        className={sheetClassName}
-      >
-        {file &&
-        (file.id === id ? status !== 'missing' : status === 'loading') ? (
-          // While the next file loads, the one before stays in view but
-          // can't be acted on: its controls would change the wrong file.
-          <div className="contents" inert={file.id !== id}>
-            <FileSheetBody
-              key={file.id}
-              file={file}
-              onClose={onClose}
-              onDeleted={() => {
-                deleted.current = true
-              }}
-              onSaved={(saved) =>
-                setFile((current) =>
-                  current?.id === file.id ? { ...current, ...saved } : current
-                )
-              }
-            />
-          </div>
-        ) : (
-          <SheetPlaceholder
-            status={status}
-            onRetry={() => {
-              // The file before isn't shown again while this one retries.
-              if (file && file.id !== id) setFile(null)
-              setAnswer({ for: id, state: 'loading' })
-              void load()
+    <SheetFrame
+      ref={panelRef}
+      open={open}
+      onClose={onClose}
+      // Busy while the next file loads over the one before.
+      aria-busy={status === 'loading'}
+      onKeyDown={(event) => stepKey(event, id, onStep)}
+    >
+      {file &&
+      (file.id === id ? status !== 'missing' : status === 'loading') ? (
+        // While the next file loads, the one before stays in view but
+        // can't be acted on: its controls would change the wrong file.
+        <div className="contents" inert={file.id !== id}>
+          <FileSheetBody
+            key={file.id}
+            file={file}
+            onClose={onClose}
+            onDeleted={() => {
+              deleted.current = file.id
             }}
+            onSaved={(saved) =>
+              setFile((current) =>
+                current?.id === file.id ? { ...current, ...saved } : current
+              )
+            }
           />
-        )}
-      </SheetContent>
-    </Sheet>
+        </div>
+      ) : (
+        <SheetPlaceholder
+          status={status}
+          missing={{
+            title: 'File unavailable',
+            description:
+              'This file may have been deleted or belong to another account.',
+          }}
+          failed="Couldn’t open this file"
+          onRetry={() => {
+            // The file before isn't shown again while this one retries.
+            if (file && file.id !== id) setFile(null)
+            setAnswer({ for: id, state: 'loading' })
+            void load()
+          }}
+        />
+      )}
+    </SheetFrame>
   )
 }
 
 /**
  * Saves one change, `key` busy while it runs; true once it saved. `done` is
- * what the toast says, worked out once it saved when it is a function. With
- * no `done` the caller says how it went itself: nothing is toasted, and a
- * failure is thrown to it.
+ * what the toast says. With no `done` the caller says how it went itself:
+ * nothing is toasted, and a failure is thrown to it.
  */
 export type Run = (
   key: string,
   work: () => Promise<Partial<FileType> | void>,
-  done: string | (() => string) | null
+  done: string | null
 ) => Promise<boolean | undefined>
 
 export type FileActions = ReturnType<typeof useFileActions>
@@ -440,79 +365,48 @@ function FileSheetBody({
   onSaved: (saved: Partial<FileType>) => void
 }) {
   const { user } = usePermissions()
-  const { toast } = useToast()
   const client = useQueryClient()
   const [busy, setBusy] = useState<string | null>(null)
   const [browsing, setBrowsing] = useState(false)
   const can = (id: Parameters<typeof fileActionAllowed>[1]) =>
     fileActionAllowed(user, id)
-  // Every open library reloads, this sheet included.
-  const changed = () => libraryChanged(client)
   const actions = useFileActions(file, {
     ocr: true,
     onDelete: () => {
       onDeleted()
       // Upload's list no longer offers a link that's gone.
       uploadTray().forgetFile(file.id)
-      void libraryChanged(client)
       onClose()
     },
   })
 
   // A save that went through shows at once, from what was saved, even if
   // the reload after it fails; `work` answers with what changed.
-  const running = useRef(false)
   const run: Run = (key, work, done) => {
-    // A ref as well as the state: two clicks in one frame both see `busy`
-    // unset, but not this.
-    if (busy || running.current) return Promise.resolve(undefined)
-    running.current = true
+    if (busy) return Promise.resolve(undefined)
     setBusy(key)
     return work()
       .then((saved) => {
         if (saved) onSaved(saved)
         // The lists elsewhere catch up in the background; this sheet already
         // shows what was saved, so it doesn't wait for them.
-        void changed()
-        if (done) toast({ title: typeof done === 'function' ? done() : done })
+        void libraryChanged(client)
+        if (done) toast({ title: done })
         return true
       })
       .catch((failure: unknown) => {
         if (!done) throw failure
-        toast({
-          title: 'Couldn’t save changes',
-          description: problem(failure),
-          variant: 'destructive',
-        })
+        toastError('Couldn’t save changes', errorMessage(failure))
         return false
       })
       .finally(() => {
-        running.current = false
         setBusy(null)
       })
   }
   const patch = (key: string, body: object, done: string) =>
-    run(
-      key,
-      async () => {
-        const updated = await apiRequest<
-          Pick<FileType, 'visibility' | 'hasPassword'>
-        >(`/api/files/${file.id}`, {
-          method: 'PATCH',
-          body,
-          fallback: 'Try again.',
-        })
-        return {
-          visibility: updated.visibility,
-          hasPassword: updated.hasPassword,
-        }
-      },
-      done
-    )
+    run(key, () => saveAccess(file.id, body), done)
 
-  const link = fileUrls(file, {
-    origin: typeof window === 'undefined' ? '' : window.location.origin,
-  }).page
+  const link = fileUrls(file, { origin: window.location.origin }).page
 
   return (
     <>
@@ -580,10 +474,8 @@ function FileSheetBody({
                 'tabular-nums text-muted-foreground'
               )}
             >
-              {file.views.toLocaleString('en-US')}{' '}
-              {file.views === 1 ? 'view' : 'views'} ·{' '}
-              {file.downloads.toLocaleString('en-US')}{' '}
-              {file.downloads === 1 ? 'download' : 'downloads'}
+              {countOf(file.views, 'view')} ·{' '}
+              {countOf(file.downloads, 'download')}
             </p>
           </Row>
         </dl>
@@ -593,7 +485,11 @@ function FileSheetBody({
 
       {actions.dialogs}
       {browsing && (
-        <ArchiveBrowserDialog file={file} onClose={() => setBrowsing(false)} />
+        <ArchiveBrowserDialog
+          key={file.id}
+          file={file}
+          onClose={() => setBrowsing(false)}
+        />
       )}
     </>
   )
@@ -611,13 +507,13 @@ function SheetFooter({
     <footer className="flex shrink-0 flex-wrap items-center gap-2 border-t border-border/60 bg-overlay px-5 py-4">
       <Button variant="outline" size="sm" asChild>
         <a href={urls.page} target="_blank" rel="noopener noreferrer">
-          <ArrowUpRight className="h-4 w-4" aria-hidden="true" />
+          <ArrowUpRight className="h-4 w-4" />
           Share page
         </a>
       </Button>
       <Button variant="outline" size="sm" asChild>
         <a href={urls.download} download={file.name}>
-          <Download className="h-4 w-4" aria-hidden="true" />
+          <Download className="h-4 w-4" />
           Download
         </a>
       </Button>
@@ -628,7 +524,7 @@ function SheetFooter({
           className="ml-auto text-destructive hover:bg-danger/10 hover:text-destructive"
           onClick={actions.offered('delete')?.run}
         >
-          <Trash2 className="h-4 w-4" aria-hidden="true" />
+          <Trash2 className="h-4 w-4" />
           Delete
         </Button>
       )}

@@ -15,7 +15,7 @@ import {
 } from '@/lib/customization/state'
 import { themeStyles } from '@/lib/customization/theme'
 import { renderEmbedCard } from '@/lib/embeds/card'
-import { instanceEmbedCard } from '@/lib/embeds/schema'
+import { instanceEmbedCard } from '@/lib/embeds/defaults'
 
 describe('appearance migration and portable packs', () => {
   it('preserves legacy appearance while adding disabled studio defaults', () => {
@@ -41,7 +41,7 @@ describe('appearance migration and portable packs', () => {
     design.theme.enabled = true
     design.theme.dark.primary = '#a78bfa'
     const pack = appearancePackSchema.parse(
-      // react-doctor-disable-next-line react-doctor/no-json-parse-stringify-clone -- a pack is imported from its downloaded JSON text
+      // A pack is imported from its downloaded JSON text
       JSON.parse(JSON.stringify(exportAppearancePack(design)))
     )
     const imported = transitionAppearance(DEFAULT_CUSTOMIZATION, {

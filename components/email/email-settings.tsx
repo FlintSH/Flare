@@ -1,16 +1,10 @@
-'use client'
-
 import { type ReactNode, useCallback, useEffect, useId, useState } from 'react'
 
 import { deepEqual } from 'fast-equals'
-import {
-  AlertCircle,
-  ArrowRight,
-  CheckCircle2,
-  Loader2,
-  Save,
-} from 'lucide-react'
+import { ArrowRight, CheckCircle2, Loader2, Save } from 'lucide-react'
 
+import { ErrorAlert } from '@/components/shared/error-alert'
+import { FormError } from '@/components/shared/form-error'
 import {
   colorSwatchClassName,
   numberFieldClassName,
@@ -22,6 +16,7 @@ import {
   setupSecondaryActionClassName,
 } from '@/components/shared/setup-actions'
 import { SetupOption } from '@/components/shared/setup-option'
+import { SwitchRow } from '@/components/shared/switch-row'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import {
@@ -35,12 +30,15 @@ import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { NativeSelect } from '@/components/ui/native-select'
 import { RadioGroup } from '@/components/ui/radio-group'
-import { Switch } from '@/components/ui/switch'
 import { Textarea } from '@/components/ui/textarea'
 
-import { apiRequest } from '@/lib/client/request'
+import { apiRequest, errorMessage } from '@/lib/client/request'
 import type { EmailConfig } from '@/lib/email/schema'
 import { cn } from '@/lib/utils'
+import { readPath, withValue } from '@/lib/utils/path'
+import { countOf } from '@/lib/utils/text'
+
+import { useFormRequest } from '@/hooks/use-form-request'
 
 interface SettingsResponse {
   config: EmailConfig
@@ -59,7 +57,6 @@ interface EmailDiagnostics {
     status: string
     attempts: number
     createdAt: string
-    sentAt: string | null
     lastError: string | null
   }[]
 }
@@ -96,32 +93,9 @@ async function readSettings(): Promise<SettingsRead> {
     }
   } catch (error) {
     return {
-      error:
-        error instanceof Error
-          ? error.message
-          : 'Couldn’t load email settings.',
+      error: errorMessage(error, 'Couldn’t load email settings.'),
     }
   }
-}
-
-function readPath(config: EmailConfig, path: string): unknown {
-  return path
-    .split('.')
-    .reduce<unknown>(
-      (value, key) => (value as Record<string, unknown>)[key],
-      config
-    )
-}
-
-/** A copy of `config` with the setting at `path` set to `value`. */
-function withValue(config: EmailConfig, path: string, value: FieldValue) {
-  const next = structuredClone(config)
-  const keys = path.split('.')
-  let target = next as unknown as Record<string, unknown>
-  for (const key of keys.slice(0, -1))
-    target = target[key] as Record<string, unknown>
-  target[keys[keys.length - 1]] = value
-  return next
 }
 
 /** Tests the settings as they stand; returns what to tell the person. */
@@ -172,55 +146,50 @@ function presetFor(config: EmailConfig) {
   return ''
 }
 
+/** The accounts a policy affects, or null when they couldn't be counted. */
+function countImpact(config: EmailConfig): Promise<Impact | null> {
+  return apiRequest<Impact>('/api/settings/email/impact', {
+    body: { config },
+  }).catch(() => null)
+}
+
 /**
  * How many accounts requiring verification of everyone would affect, for the
  * settings as they stand. Read again shortly after they change; a count or
  * an Apply choice made for other settings never carries over.
  */
-function usePolicyImpact(config: EmailConfig | null, clearPassword: boolean) {
+function usePolicyImpact(config: EmailConfig | null) {
   const [counted, setCounted] = useState<{
-    config: EmailConfig | null
-    clearPassword: boolean
+    config: EmailConfig
     impact: Impact | null
   } | null>(null)
-  const [applied, setApplied] = useState<{
-    config: EmailConfig | null
-    clearPassword: boolean
-    checked: boolean
-  } | null>(null)
-  const current = (entry: {
-    config: EmailConfig | null
-    clearPassword: boolean
-  }) => entry.config === config && entry.clearPassword === clearPassword
+  const [applied, setApplied] = useState<EmailConfig | null>(null)
 
   useEffect(() => {
     if (config?.verification.mode !== 'all_users') return
     let active = true
-    const timer = setTimeout(() => {
-      apiRequest<Impact>('/api/settings/email/impact', {
-        body: { config, clearPassword },
-      })
-        .then((result) => {
-          if (active) setCounted({ config, clearPassword, impact: result })
-        })
-        .catch(() => {
-          if (active) setCounted({ config, clearPassword, impact: null })
-        })
+    const timer = setTimeout(async () => {
+      const impact = await countImpact(config)
+      if (active) setCounted({ config, impact })
     }, 300)
     return () => {
       active = false
       clearTimeout(timer)
     }
-  }, [config, clearPassword])
+  }, [config])
 
   return {
     // Undefined while the current draft is being checked, null after a failed check.
-    impact: counted && current(counted) ? counted.impact : undefined,
-    setImpact: (impact: Impact | null) =>
-      setCounted({ config, clearPassword, impact }),
-    applyToExisting: applied && current(applied) ? applied.checked : false,
+    impact: counted?.config === config ? counted?.impact : undefined,
+    recount: async () => {
+      if (!config) return
+      const impact = await countImpact(config)
+      setCounted({ config, impact })
+      return impact
+    },
+    applyToExisting: config !== null && applied === config,
     setApplyToExisting: (checked: boolean) =>
-      setApplied({ config, clearPassword, checked }),
+      setApplied(checked ? config : null),
   }
 }
 
@@ -305,7 +274,6 @@ function Field({
   )
 }
 
-/** The switch row used across Settings: a 14px description, no inset box. */
 function Toggle({
   kit,
   path,
@@ -318,23 +286,16 @@ function Toggle({
   hint?: string
 }) {
   return (
-    <div className="flex items-center justify-between gap-4">
-      <div className="min-w-0 flex-1 space-y-0.5">
-        <Label htmlFor={`${kit.id}-${path}`}>{label}</Label>
-        {hint && (
-          <p className="max-w-prose text-pretty text-sm leading-relaxed text-muted-foreground">
-            {hint}
-          </p>
-        )}
-        <FieldNote kit={kit} path={path} />
-      </div>
-      <Switch
-        id={`${kit.id}-${path}`}
-        checked={Boolean(readPath(kit.config, path))}
-        onCheckedChange={(value) => kit.change(path, value)}
-        disabled={kit.disabled(path)}
-      />
-    </div>
+    <SwitchRow
+      id={`${kit.id}-${path}`}
+      label={label}
+      hint={hint}
+      checked={Boolean(readPath(kit.config, path))}
+      onCheckedChange={(value) => kit.change(path, value)}
+      disabled={kit.disabled(path)}
+    >
+      <FieldNote kit={kit} path={path} />
+    </SwitchRow>
   )
 }
 
@@ -433,8 +394,8 @@ export function EmailSettings({
   const [settings, setSettings] = useState<SettingsResponse | null>(null)
   const [config, setConfig] = useState<EmailConfig | null>(null)
   const [clearPassword, setClearPassword] = useState(false)
-  const { impact, setImpact, applyToExisting, setApplyToExisting } =
-    usePolicyImpact(config, clearPassword)
+  const { impact, recount, applyToExisting, setApplyToExisting } =
+    usePolicyImpact(config)
   const [recipient, setRecipient] = useState('')
   const [busy, setBusy] = useState<string | null>(null)
   const [error, setError] = useState('')
@@ -502,13 +463,10 @@ export function EmailSettings({
       setSettings(result)
       setConfig(result.config)
       setClearPassword(false)
-      setApplyToExisting(false)
       setMessage('Email settings saved.')
       onComplete?.(result.config)
     } catch (error) {
-      setError(
-        error instanceof Error ? error.message : 'Couldn’t save email settings.'
-      )
+      setError(errorMessage(error, 'Couldn’t save email settings.'))
     }
     setBusy(null)
   }
@@ -532,22 +490,14 @@ export function EmailSettings({
         })
       )
     } catch (error) {
-      setError(error instanceof Error ? error.message : 'Email test failed.')
+      setError(errorMessage(error, 'Email test failed.'))
     }
     setBusy(null)
   }
 
   const refreshImpact = async () => {
-    try {
-      setImpact(
-        await apiRequest('/api/settings/email/impact', {
-          body: { config, clearPassword },
-        })
-      )
-    } catch {
+    if ((await recount()) === null)
       setError('Couldn’t refresh the affected-user count.')
-      setImpact(null)
-    }
   }
 
   const enablingAll = startsRequiringVerification(config, settings.config)
@@ -564,7 +514,7 @@ export function EmailSettings({
           onClick={onSkip}
         >
           Skip for now
-          <ArrowRight aria-hidden="true" />
+          <ArrowRight />
         </Button>
       )}
       <FeaturesCard
@@ -592,7 +542,8 @@ export function EmailSettings({
           )
         }
       />
-      {!setup && (
+      {/* In setup, only to confirm a policy the environment sets for all users. */}
+      {(!setup || enablingAll) && (
         <AccountFeaturesCard
           kit={kit}
           busy={Boolean(busy)}
@@ -617,14 +568,14 @@ export function EmailSettings({
           onDiscard={() => {
             setConfig(structuredClone(settings.config))
             setClearPassword(false)
-            setApplyToExisting(false)
             setError('')
             setMessage('')
           }}
           diagnostics={settings.diagnostics}
           onRefreshDiagnostics={async () => {
             const result = await apiRequest<SettingsResponse>(
-              '/api/settings/email'
+              '/api/settings/email',
+              { fallback: 'Couldn’t refresh delivery status.' }
             )
             setSettings((current) =>
               current ? { ...current, diagnostics: result.diagnostics } : result
@@ -670,11 +621,7 @@ function EditorFooter({
           Discard
         </Button>
         <Button type="submit" disabled={Boolean(busy) || !dirty || blocked}>
-          {busy === 'save' ? (
-            <Loader2 className="animate-spin" aria-hidden="true" />
-          ) : (
-            <Save aria-hidden="true" />
-          )}
+          {busy === 'save' ? <Loader2 className="animate-spin" /> : <Save />}
           {busy === 'save' ? 'Saving…' : 'Save email settings'}
         </Button>
       </SaveBar>
@@ -691,11 +638,7 @@ function EditorFooter({
 function TestFeedback({ error, message }: { error: string; message: string }) {
   return (
     <div aria-live="polite">
-      {error && (
-        <p className="text-sm text-destructive" role="alert">
-          {error}
-        </p>
-      )}
+      <FormError error={error} />
       {message && <p className="text-sm">{message}</p>}
     </div>
   )
@@ -704,15 +647,10 @@ function TestFeedback({ error, message }: { error: string; message: string }) {
 function SaveFeedback({ error, message }: { error: string; message: string }) {
   return (
     <div aria-live="polite" className="space-y-2">
-      {error && (
-        <Alert variant="destructive">
-          <AlertCircle aria-hidden="true" />
-          <AlertDescription>{error}</AlertDescription>
-        </Alert>
-      )}
+      <ErrorAlert error={error} />
       {message && (
         <Alert variant="success" role="status">
-          <CheckCircle2 aria-hidden="true" />
+          <CheckCircle2 />
           <AlertDescription>{message}</AlertDescription>
         </Alert>
       )}
@@ -749,13 +687,13 @@ function SetupFooter({
       >
         {busy === 'save' ? (
           <>
-            <Loader2 className="animate-spin" aria-hidden="true" />
+            <Loader2 className="animate-spin" />
             Saving…
           </>
         ) : (
           <>
             Save and continue
-            <ArrowRight aria-hidden="true" />
+            <ArrowRight />
           </>
         )}
       </Button>
@@ -1050,7 +988,6 @@ function AccountFeaturesCard({
             {config.verification.graceEndsAt && (
               <p className="max-w-prose text-pretty text-sm leading-relaxed text-muted-foreground">
                 The current grace period ends{' '}
-                {/* react-doctor-disable-next-line react-doctor/no-locale-format-in-render -- the settings are fetched in the browser, so this never renders on the server */}
                 {new Date(config.verification.graceEndsAt).toLocaleString()}.
               </p>
             )}
@@ -1123,22 +1060,6 @@ function AdvancedSettings({ kit }: { kit: FormKit }) {
         <section className="space-y-4">
           <h3 className="font-medium">Security and account policy</h3>
           <div className="grid gap-4 sm:grid-cols-2">
-            <Field
-              kit={kit}
-              path="recovery.tokenMinutes"
-              label="Reset link lifetime (minutes)"
-              type="number"
-              min={5}
-              max={120}
-            />
-            <Field
-              kit={kit}
-              path="verification.tokenHours"
-              label="Verification link lifetime (hours)"
-              type="number"
-              min={1}
-              max={168}
-            />
             <Choice
               kit={kit}
               path="verification.adminCreated"
@@ -1164,32 +1085,8 @@ function AdvancedSettings({ kit }: { kit: FormKit }) {
           />
         </section>
         <section className="space-y-4">
-          <h3 className="font-medium">Sending limits</h3>
+          <h3 className="font-medium">Delivery</h3>
           <div className="grid gap-4 sm:grid-cols-2">
-            <Field
-              kit={kit}
-              path="limits.resendSeconds"
-              label="Resend cooldown (seconds)"
-              type="number"
-              min={30}
-              max={3600}
-            />
-            <Field
-              kit={kit}
-              path="limits.addressPerHour"
-              label="Messages per address per hour"
-              type="number"
-              min={1}
-              max={100}
-            />
-            <Field
-              kit={kit}
-              path="limits.ipPerHour"
-              label="Requests per IP per hour"
-              type="number"
-              min={1}
-              max={1000}
-            />
             <Field
               kit={kit}
               path="limits.dailyLimit"
@@ -1197,51 +1094,6 @@ function AdvancedSettings({ kit }: { kit: FormKit }) {
               type="number"
               min={1}
               max={100000}
-            />
-          </div>
-        </section>
-        <section className="space-y-4">
-          <h3 className="font-medium">Delivery</h3>
-          <div className="grid gap-4 sm:grid-cols-2">
-            <Field
-              kit={kit}
-              path="delivery.maxAttempts"
-              label="Maximum delivery attempts"
-              type="number"
-              min={1}
-              max={10}
-            />
-            <Field
-              kit={kit}
-              path="delivery.retrySeconds"
-              label="Initial retry delay (seconds)"
-              type="number"
-              min={10}
-              max={3600}
-            />
-            <Field
-              kit={kit}
-              path="delivery.concurrency"
-              label="Concurrent deliveries"
-              type="number"
-              min={1}
-              max={10}
-            />
-            <Field
-              kit={kit}
-              path="delivery.retentionDays"
-              label="Delivery history retention (days)"
-              type="number"
-              min={1}
-              max={90}
-            />
-            <Field
-              kit={kit}
-              path="smtp.timeoutSeconds"
-              label="SMTP timeout (seconds)"
-              type="number"
-              min={3}
-              max={120}
             />
           </div>
           <div className="space-y-2">
@@ -1336,14 +1188,9 @@ function DeliveryStatus({
   diagnostics: EmailDiagnostics
   onRefresh: () => Promise<void>
 }) {
-  const [busy, setBusy] = useState(false)
-  const [message, setMessage] = useState('')
-  const [error, setError] = useState('')
-  const refresh = async (retryId?: string) => {
-    setBusy(true)
-    setError('')
-    setMessage('')
-    try {
+  const { busy, error, message, setMessage, run } = useFormRequest()
+  const refresh = (retryId?: string) =>
+    run(async () => {
       if (retryId) {
         const result = await apiRequest<{ message: string }>(
           '/api/settings/email/retry',
@@ -1352,15 +1199,7 @@ function DeliveryStatus({
         setMessage(result.message)
       }
       await onRefresh()
-    } catch (error) {
-      setError(
-        error instanceof Error
-          ? error.message
-          : 'Couldn’t refresh delivery status.'
-      )
-    }
-    setBusy(false)
-  }
+    })
   const labels = {
     disabled: 'Email disabled',
     configured: 'Configured',
@@ -1409,12 +1248,8 @@ function DeliveryStatus({
                   </span>
                 </div>
                 <p className="text-xs tabular-nums text-muted-foreground">
-                  {/* react-doctor-disable-next-line react-doctor/no-locale-format-in-render -- the delivery history is fetched in the browser, so this never renders on the server */}
                   {new Date(entry.createdAt).toLocaleString()} ·{' '}
-                  {entry.attempts}{' '}
-                  {entry.attempts === 1
-                    ? 'delivery attempt'
-                    : 'delivery attempts'}
+                  {countOf(entry.attempts, 'delivery attempt')}
                 </p>
                 {entry.lastError && (
                   <p className="text-sm text-destructive [overflow-wrap:anywhere]">
@@ -1449,11 +1284,7 @@ function DeliveryStatus({
           </Button>
           <div aria-live="polite" className="min-w-0">
             {message && <p className="text-sm">{message}</p>}
-            {error && (
-              <p className="text-sm text-destructive" role="alert">
-                {error}
-              </p>
-            )}
+            <FormError error={error} />
           </div>
         </div>
       </CardContent>

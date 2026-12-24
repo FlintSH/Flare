@@ -9,16 +9,15 @@ import {
 
 import Link from '@/lib/router/link'
 
-/** Which tips the Upload page shows, before the account hides them. */
-export type UploadTipsShown = {
+/** Which tips the Upload page shows, before they are hidden. */
+type UploadTipsShown = {
   /** The role can choose upload profiles and the account has none yet. */
   createProfile: boolean
   /** The role can download the screenshot tools. */
   tools: boolean
 }
 
-const linkClassName =
-  'block rounded-sm px-2 py-2 text-sm hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring'
+const linkClassName = 'block rounded-sm px-2 py-2 text-sm hover:bg-muted'
 
 export function UploadTips({
   shown,
@@ -36,7 +35,7 @@ export function UploadTips({
           size="sm"
           className="mt-2 text-xs text-muted-foreground"
         >
-          <CircleHelp className="h-3.5 w-3.5" aria-hidden="true" />
+          <CircleHelp className="h-3.5 w-3.5" />
           Upload tips
         </Button>
       </PopoverTrigger>
@@ -63,11 +62,9 @@ export function UploadTips({
           variant="ghost"
           size="sm"
           className="w-full justify-start px-2 text-xs text-muted-foreground"
-          aria-label="Hide these tips"
-          title="Hide these tips"
           onClick={onHide}
         >
-          Hide these tips <X className="h-3.5 w-3.5" aria-hidden="true" />
+          Hide these tips <X className="h-3.5 w-3.5" />
         </Button>
       </PopoverContent>
     </Popover>

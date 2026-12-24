@@ -29,7 +29,6 @@ import { getUserAccess } from '@/lib/permissions/server'
 import { queueUpload } from '@/lib/search/visual/indexer'
 import { validateFileType } from '@/lib/security/file-validation'
 import type { StorageProvider } from '@/lib/storage'
-import { captureStorageTarget } from '@/lib/storage/targets'
 import { applyAutomaticTags, applyProfileTags } from '@/lib/tags/service'
 import { TYPE_MISMATCH } from '@/lib/uploads/refusals'
 import { bytesToMB } from '@/lib/utils/size'
@@ -44,17 +43,14 @@ export async function prepareUploadDestination(
   filename: string,
   options: ResolvedUploadOptions
 ) {
-  const displayName = filename
   // A taken URL gets its suffix when the upload is published, under the lock.
   const urlSafeName = urlSafeFilename(filename, options.randomizeFileUrls)
-  if (!urlSafeName || urlSafeName.includes('/') || urlSafeName.includes('\\'))
-    throw new UploadError('Invalid filename.')
-  setAuditTarget({ type: 'file', name: displayName })
+  setAuditTarget({ type: 'file', name: filename })
   // Independent object keys prevent simultaneous same-name uploads overwriting bytes.
   return {
     filePath: `uploads/${user.urlId}/${randomUUID()}/${urlSafeName}`,
     urlPath: `/${user.urlId}/${urlSafeName}`,
-    displayName,
+    displayName: filename,
     urlSafeName,
   }
 }
@@ -78,17 +74,9 @@ type UploadInput = {
    * account, role and token have been read again. Throw to refuse the upload.
    */
   authorize?: (tx: Prisma.TransactionClient) => Promise<void>
-  /**
-   * Store the type the bytes are when the sender named none
-   * (`application/octet-stream` or empty). Enabled by default so browsers and
-   * CLI tools can upload formats without a registered OS MIME type (`.mkv`,
-   * `.7z`, `.heic`, `.psd`, `.wasm`, etc.) while explicit cross-family claims
-   * are still rejected.
-   */
-  adoptDetectedType?: boolean
 }
 
-/** What a sender that names no type sends. */
+/** What browsers and curl send for formats they have no type for (`.mkv`, `.7z`). */
 const UNNAMED_TYPE = 'application/octet-stream'
 
 /**
@@ -129,11 +117,10 @@ export async function prepareUpload(
   const normalizedClaim =
     mimeType.split(';', 1)[0]?.trim().toLowerCase() || UNNAMED_TYPE
   const type = await validateFileType(sample, normalizedClaim)
+  // Browsers and curl name no type for formats they don't know (`.mkv`, `.7z`,
+  // `.heic`): those get the type their bytes are.
   const adoptUnnamed =
-    !type.valid &&
-    input.adoptDetectedType !== false &&
-    normalizedClaim === UNNAMED_TYPE &&
-    type.detectedType
+    !type.valid && normalizedClaim === UNNAMED_TYPE && type.detectedType
   if (!type.valid && !adoptUnnamed)
     throw new UploadError(
       `${TYPE_MISMATCH}: detected ${type.detectedType}, claimed ${mimeType}`
@@ -158,7 +145,7 @@ export async function publishPreparedUpload(input: PreparedUpload) {
   if (!input[validatedUpload]) throw new UploadError('Upload is not validated.')
   const { user, storage, filePath, displayName, mimeType, size, options } =
     input
-  const storageTarget = captureStorageTarget(storage)
+  const storageTarget = storage.target
   const passwordHash = input.passwordHash
   const expiry = fileExpiry(options.expiresAt, options.expiryAction)
   const persist = async (tx: Prisma.TransactionClient) => {
@@ -188,10 +175,6 @@ export async function publishPreparedUpload(input: PreparedUpload) {
         'Your role does not allow the selected expiration action. Disable expiration or ask for the required permission.',
         403
       )
-    const existing = await tx.file.findFirst({
-      where: { userId: user.id, path: filePath },
-    })
-    if (existing) return { file: existing, created: false }
     // Folder mutations take the same user lock, keeping this ownership check
     // and file publication atomic with folder removal.
     const folderId = await validateOwnedFolderId(
@@ -200,10 +183,8 @@ export async function publishPreparedUpload(input: PreparedUpload) {
       tx
     )
     if (user.apiToken) {
-      // The token's row is held to the commit, so revoking it either
-      // finished before this read, and is seen by it, or waits until the
-      // file is published. Reading alone would let a revocation commit in
-      // between, and the file after it.
+      // Held to the commit, so revoking the token is either seen by this read
+      // or waits until the file is published.
       await tx.$queryRaw`SELECT "id" FROM "ApiToken" WHERE "id" = ${user.apiToken.id} FOR SHARE`
       const token = await tx.apiToken.findUnique({
         where: { id: user.apiToken.id },
@@ -273,17 +254,17 @@ export async function publishPreparedUpload(input: PreparedUpload) {
     })
     if (expiry) await queueFileExpiration(tx, file, expiry)
     await enqueueFileReady(tx, file)
-    return { file, created: true }
+    return file
   }
   // The file is already stored, so a busy moment is worth waiting out: with
   // the default two seconds, uploads that arrived together and found every
   // connection taken were answered 500 and their bytes thrown away.
-  const result = input.transaction
+  const file = input.transaction
     ? await persist(input.transaction)
     : await prisma.$transaction(persist, { maxWait: PUBLISH_WAIT_MS })
-  setAuditTarget({ type: 'file', id: result.file.id, name: result.file.name })
-  if (result.created && !input.transaction) enqueueUploadProcessing(result.file)
-  return result.file
+  setAuditTarget({ type: 'file', id: file.id, name: file.name })
+  if (!input.transaction) enqueueUploadProcessing(file)
+  return file
 }
 
 export async function finalizeUpload(input: UploadInput) {
@@ -304,9 +285,7 @@ export function enqueueUploadProcessing(file: {
   if (textReadable(file.mimeType)) {
     void ocrQueue
       .add({ filePath: file.path, fileId: file.id })
-      .catch((error) =>
-        loggers.files.error('Background OCR failed', error as Error)
-      )
+      .catch((error) => loggers.files.error('Background OCR failed', error))
   }
   // The search index worker picks it up; a file missed here is queued again
   // by indexing existing files from Settings.
@@ -314,7 +293,7 @@ export function enqueueUploadProcessing(file: {
   void queueUpload(file).catch((error) =>
     loggers.files.warn('Could not queue an upload for visual search', {
       fileId: file.id,
-      error: error instanceof Error ? error.message : String(error),
+      error,
     })
   )
 }

@@ -15,7 +15,7 @@ export function readPalette(source, name) {
   return Object.fromEntries(entries.map(([, key, value]) => [key, value]))
 }
 
-export function paletteCSS(source) {
+function paletteCSS(source) {
   return [
     ['LIGHT_PALETTE', ':root'],
     ['DARK_PALETTE', '.dark'],

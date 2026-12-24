@@ -1,5 +1,3 @@
-'use client'
-
 import { useCallback, useEffect, useRef, useState } from 'react'
 
 import { ArrowDownToLine, Loader2 } from 'lucide-react'
@@ -28,6 +26,7 @@ import {
   archiveEntryHref,
   archiveEntryName,
   archiveErrorMessage,
+  archiveParent,
   archivePreviewKind,
 } from './archive-utils'
 
@@ -37,7 +36,7 @@ function Waiting({ label }: { label: string }) {
       role="status"
       className="flex items-center gap-2 text-sm text-muted-foreground"
     >
-      <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+      <Loader2 className="h-4 w-4 animate-spin" />
       {label}
     </p>
   )
@@ -139,21 +138,6 @@ function MediaPreview({
   )
 }
 
-/**
- * Cancels the previous read, so only the latest one updates the preview.
- * Each read also ends with the preview (`mounted`).
- */
-function replaceController(
-  ref: { current: AbortController | null },
-  mounted: AbortSignal | undefined
-) {
-  ref.current?.abort()
-  const current = new AbortController()
-  mounted?.addEventListener('abort', () => current.abort(), { once: true })
-  ref.current = current
-  return current
-}
-
 async function fetchTextChunk(
   src: string,
   offset: number,
@@ -180,53 +164,52 @@ function TextPreview({ src, size }: { src: string; size: number }) {
   >('loading')
   const [error, setError] = useState<{ message: string; retry: boolean }>()
   const decoder = useRef<TextDecoder | null>(null)
-  const controller = useRef<AbortController | null>(null)
-  const mounted = useRef<AbortController | null>(null)
+  const mounted = useRef<AbortSignal | null>(null)
   // An empty entry has nothing to fetch.
   const shown = size ? state : 'ready'
 
   const read = useCallback(
-    async (offset: number, current: AbortController) => {
-      try {
-        const bytes = await fetchTextChunk(src, offset, current.signal)
-        if (current.signal.aborted) return
-        if (!offset && bytes.subarray(0, 8000).includes(0)) {
-          setState('binary')
-          return
-        }
-        const end = offset + bytes.length
-        if (!decoder.current) decoder.current = new TextDecoder()
-        const chunk = decoder.current.decode(bytes, { stream: end < size })
-        setText((previous) => (offset ? previous + chunk : chunk))
-        setLoaded(end)
-        setState('ready')
-      } catch (cause) {
-        if (current.signal.aborted) return
-        setError({
-          message: archiveErrorMessage(cause),
-          // Damaged or unsupported entries fail the same way every time.
-          retry: retryable(cause),
+    (offset: number, signal: AbortSignal) =>
+      fetchTextChunk(src, offset, signal)
+        .then((bytes) => {
+          if (signal.aborted) return
+          if (!offset && bytes.subarray(0, 8000).includes(0)) {
+            setState('binary')
+            return
+          }
+          const end = offset + bytes.length
+          if (!decoder.current) decoder.current = new TextDecoder()
+          const chunk = decoder.current.decode(bytes, { stream: end < size })
+          setText((previous) => (offset ? previous + chunk : chunk))
+          setLoaded(end)
+          setState('ready')
         })
-        setState('failed')
-      }
-    },
+        .catch((cause) => {
+          if (signal.aborted) return
+          setError({
+            message: archiveErrorMessage(cause),
+            // Damaged or unsupported entries fail the same way every time.
+            retry: retryable(cause),
+          })
+          setState('failed')
+        }),
     [src, size]
   )
 
   const load = (offset: number) => {
-    const current = replaceController(controller, mounted.current?.signal)
+    if (!mounted.current) return
     setState(offset ? 'more' : 'loading')
     setError(undefined)
-    void read(offset, current)
+    void read(offset, mounted.current)
   }
 
   // The parent keys this by entry, so the first chunk loads once per mount.
   useEffect(() => {
     if (!size) return
     const alive = new AbortController()
-    mounted.current = alive
+    mounted.current = alive.signal
     decoder.current = new TextDecoder()
-    void read(0, replaceController(controller, alive.signal))
+    void read(0, alive.signal)
     return () => alive.abort()
   }, [read, size])
 
@@ -270,9 +253,7 @@ function TextPreview({ src, size }: { src: string; size: number }) {
               disabled={shown === 'more'}
               onClick={() => load(loaded)}
             >
-              {shown === 'more' && (
-                <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
-              )}
+              {shown === 'more' && <Loader2 className="h-4 w-4 animate-spin" />}
               Load more
             </Button>
           </div>
@@ -294,10 +275,8 @@ export function ArchiveEntryPreview({
   onExpandImage?: () => void
 }) {
   const name = archiveEntryName(entry.path)
-  const folder = entry.path.includes('/')
-    ? entry.path.slice(0, entry.path.lastIndexOf('/'))
-    : ''
-  const kind = entry.issue ? null : archivePreviewKind(entry.path)?.type
+  const folder = archiveParent(entry.path)
+  const kind = entry.issue ? null : archivePreviewKind(entry.path)
   const inline = archiveEntryHref(file.id, source, entry.position, {
     inline: true,
   })
@@ -319,7 +298,7 @@ export function ArchiveEntryPreview({
         {!entry.issue && (
           <Button variant="outline" size="sm" asChild>
             <a href={download} download={name}>
-              <ArrowDownToLine className="h-4 w-4" aria-hidden="true" />
+              <ArrowDownToLine className="h-4 w-4" />
               Download entry
             </a>
           </Button>

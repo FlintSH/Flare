@@ -42,10 +42,8 @@ export type AgentPrincipal = {
 type Policy = Awaited<ReturnType<typeof accountPolicy>>
 
 /**
- * The scopes a credential may use now: while administration through MCP is
- * off, none of the `admin:*` ones, whatever a row still holds. Turning it off
- * removes them from every row; this holds even for one that kept them. The
- * settings are read only for a credential that holds such a scope.
+ * The scopes a credential may use now: no `admin:*` one while administration
+ * through MCP is off, even if a row still holds it.
  */
 async function usableScopes(scopes: string[]): Promise<string[]> {
   if (!holdsAdminScope(scopes) || (await administrationOn())) return scopes
@@ -93,10 +91,9 @@ type ConnectionAccount = Prisma.AgentConnectionGetPayload<{
 }>
 
 /**
- * The principal behind a connection that has not been ended, or null. Its
- * scopes are what the person granted, within the ceiling of the token pair
- * the request came with; without a pair, the whole grant. A connection that
- * holds an administration scope has ended 30 days after it was authorized.
+ * The principal behind a connection that has not ended, or null. Its scopes
+ * are what the person granted, within the ceiling of the token pair the
+ * request came with; without a pair, the whole grant.
  */
 async function connectionPrincipal(
   connection: ConnectionAccount | null,
@@ -127,7 +124,6 @@ async function connectionPrincipal(
   }
 }
 
-/** A request's bearer value under a named token: the PR 1 path, unchanged. */
 async function authenticateToken(
   supplied: string
 ): Promise<AgentPrincipal | null> {
@@ -147,7 +143,6 @@ async function authenticateToken(
   return principal
 }
 
-/** A request's bearer value as the access token of a sign-in, until it expires. */
 async function authenticateAccessToken(
   supplied: string
 ): Promise<AgentPrincipal | null> {
@@ -173,13 +168,9 @@ async function authenticateAccessToken(
 
 /**
  * Who a request to the MCP endpoint acts as, or null. Only an
- * `Authorization: Bearer` header authenticates: session cookies are never
- * read, and the legacy upload token is never tried. A named token must carry
- * the `mcp` marker, so a token made for a script cannot drive an agent. An
- * access token from a sign-in works until it expires or its connection ends.
- * As on the REST API, an account that still has to verify its email is
- * refused. While administration through MCP is off, no `admin:*` scope a
- * credential still holds is used.
+ * `Authorization: Bearer` header authenticates: session cookies and the
+ * legacy upload token are never read, and a named token must carry the `mcp`
+ * marker, so a token made for a script cannot drive an agent.
  */
 export async function authenticateAgent(
   request: Request
@@ -195,11 +186,9 @@ export async function authenticateAgent(
 }
 
 /**
- * The principal a transfer URL was made for, as it stands now: null once the
- * credential is revoked, expired or no longer marked for MCP, an
- * administration connection is past its 30 days, or the account must verify
- * its email; without its `admin:*` scopes while administration is off. A URL is made for a connection, not for one of its
- * access tokens, so it outlives a refresh and holds the connection's grant.
+ * The principal a transfer URL was made for, as it stands now, or null. A URL
+ * is made for a connection, not for one of its access tokens, so it outlives
+ * a refresh and holds the connection's grant.
  */
 export async function credentialPrincipal(
   credentialKey: string

@@ -1,5 +1,3 @@
-'use client'
-
 import { useState } from 'react'
 
 import {
@@ -14,28 +12,20 @@ import {
 
 import { FileSettingsDialog } from '@/components/dashboard/file-settings-dialog'
 import { PageControls } from '@/components/dashboard/page-controls'
-import type {
-  UserFiles,
-  UserUrls,
-} from '@/components/dashboard/use-user-content'
-import { countOf } from '@/components/dashboard/user-list-utils'
-import { FileTypeIcon } from '@/components/file/file-type-icon'
 import {
-  destructiveActionClassName,
+  type UserFiles,
+  type UserUrls,
+  useUserFiles,
+  useUserUrls,
+} from '@/components/dashboard/use-user-content'
+import { accountName } from '@/components/dashboard/user-list-utils'
+import { FileTypeIcon } from '@/components/file/file-type-icon'
+import { ConfirmDialog } from '@/components/shared/confirm-dialog'
+import {
   formDialogBodyClassName,
   formDialogClassName,
 } from '@/components/shared/form-styles'
 import Image from '@/components/shared/image'
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-} from '@/components/ui/alert-dialog'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import {
@@ -71,10 +61,10 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 
 import { hasThumbnail } from '@/lib/files/file-kind'
 import type { AccountFile } from '@/lib/files/manage'
-import { fileUrls, thumbnailLoader } from '@/lib/files/urls'
+import { fileUrls } from '@/lib/files/urls'
 import { type AccountShortLink, shortLinkUrl } from '@/lib/links/url'
 import type { Permission } from '@/lib/permissions/catalog'
-import { cn, formatFileSize } from '@/lib/utils'
+import { cn, countOf, formatFileSize } from '@/lib/utils'
 import { scrollFadeRef } from '@/lib/utils/scroll-fade'
 
 import type { User } from '@/hooks/use-user-management'
@@ -99,38 +89,27 @@ function VisibilityBadge({
   const isPrivate = file.visibility === 'PRIVATE'
   return (
     <Badge variant={isPrivate ? 'warning' : 'neutral'} className={className}>
-      <Icon aria-hidden="true" />
+      <Icon />
       {isProtected ? 'Password' : isPrivate ? 'Private' : 'Public'}
     </Badge>
   )
 }
 
 // A hairline keeps light screenshots from dissolving into the row.
-function FilePreview({
-  file,
-  failed,
-  onFailed,
-}: {
-  file: AccountFile
-  failed: boolean
-  onFailed: () => void
-}) {
+function FilePreview({ file }: { file: AccountFile }) {
+  const [failed, setFailed] = useState(false)
   if (hasThumbnail(file) && !failed) {
     return (
       <div className="relative flex h-10 w-10 items-center justify-center overflow-hidden rounded-md border bg-muted/30">
         <Image
-          // Flare's own resizer reads the file with this browser's session,
-          // which moderation previews need.
-          loader={thumbnailLoader}
+          resized
           src={fileUrls(file).thumbnail}
           alt={file.name}
           fill
           className="object-cover"
           sizes="40px"
-          priority={false}
-          loading="lazy"
           // A video without a frame keeps its icon.
-          onError={onFailed}
+          onError={() => setFailed(true)}
         />
       </div>
     )
@@ -142,90 +121,85 @@ function FilePreview({
   )
 }
 
-/**
- * One user's files and short links, for a moderator to review, with the
- * file dialogs it opens.
- */
+/** One user's files and short links, for a moderator to review. */
 export function UserContentDialog({
   user,
-  files,
-  urls,
+  open,
   can,
   onClose,
   onCloseAutoFocus,
 }: {
+  /** Stays while the dialog closes, so it doesn't empty on its way out. */
   user: User | null
-  files: UserFiles
-  urls: UserUrls
+  open: boolean
   can: Can
   onClose: () => void
   onCloseAutoFocus: (event: Event) => void
 }) {
+  return (
+    <Dialog
+      open={open}
+      onOpenChange={(open) => {
+        if (!open) onClose()
+      }}
+    >
+      <DialogContent
+        onCloseAutoFocus={onCloseAutoFocus}
+        className={cn(formDialogClassName, 'max-w-4xl')}
+      >
+        <DialogHeader className="shrink-0">
+          <DialogTitle>{user && accountName(user)}&apos;s content</DialogTitle>
+          <DialogDescription className="break-all">
+            {user?.email}
+          </DialogDescription>
+        </DialogHeader>
+        {/* Mounted with each opening, so it starts without filters. */}
+        {user && <UserContent key={user.id} user={user} can={can} />}
+      </DialogContent>
+    </Dialog>
+  )
+}
+
+/** The two lists, and the file dialogs they open. */
+function UserContent({ user, can }: { user: User; can: Can }) {
+  const files = useUserFiles(user.id)
+  const urls = useUserUrls(user.id)
   const [selectedFile, setSelectedFile] = useState<AccountFile | null>(null)
   const [isFileSettingsOpen, setIsFileSettingsOpen] = useState(false)
   const [isFileDeleteDialogOpen, setIsFileDeleteDialogOpen] = useState(false)
 
   return (
     <>
-      <Dialog
-        open={Boolean(user)}
-        onOpenChange={(open) => {
-          if (!open) onClose()
-        }}
-      >
-        <DialogContent
-          onCloseAutoFocus={onCloseAutoFocus}
-          className={cn(formDialogClassName, 'max-w-4xl')}
-        >
-          <DialogHeader className="shrink-0">
-            <DialogTitle>{user?.name}&apos;s content</DialogTitle>
-            <DialogDescription className="break-all">
-              {user?.email}
-            </DialogDescription>
-          </DialogHeader>
+      {/* The tables scroll under the title, with a fade while more
+          rows follow. */}
+      <div ref={scrollFadeRef} className={formDialogBodyClassName}>
+        <Tabs defaultValue="files" className="w-full">
+          <TabsList className="grid w-full grid-cols-2 sm:inline-grid sm:w-auto">
+            <TabsTrigger value="files">Files{totalOf(files)}</TabsTrigger>
+            <TabsTrigger value="urls">Links{totalOf(urls)}</TabsTrigger>
+          </TabsList>
 
-          {/* The tables scroll under the title, with a fade while more
-              rows follow. */}
-          <div ref={scrollFadeRef} className={formDialogBodyClassName}>
-            <Tabs defaultValue="files" className="w-full">
-              <TabsList className="grid w-full grid-cols-2 sm:inline-grid sm:w-auto">
-                <TabsTrigger value="files">
-                  Files
-                  {files.pagination &&
-                    !files.loading &&
-                    ` (${files.pagination.total.toLocaleString('en-US')})`}
-                </TabsTrigger>
-                <TabsTrigger value="urls">
-                  Links
-                  {urls.pagination &&
-                    !urls.loading &&
-                    ` (${urls.pagination.total.toLocaleString('en-US')})`}
-                </TabsTrigger>
-              </TabsList>
+          <TabsContent value="files" tabIndex={-1}>
+            <UserFilesTab
+              owner={accountName(user)}
+              files={files}
+              can={can}
+              onSettings={(file) => {
+                setSelectedFile(file)
+                setIsFileSettingsOpen(true)
+              }}
+              onDelete={(file) => {
+                setSelectedFile(file)
+                setIsFileDeleteDialogOpen(true)
+              }}
+            />
+          </TabsContent>
 
-              <TabsContent value="files" tabIndex={-1}>
-                <UserFilesTab
-                  owner={user?.name}
-                  files={files}
-                  can={can}
-                  onSettings={(file) => {
-                    setSelectedFile(file)
-                    setIsFileSettingsOpen(true)
-                  }}
-                  onDelete={(file) => {
-                    setSelectedFile(file)
-                    setIsFileDeleteDialogOpen(true)
-                  }}
-                />
-              </TabsContent>
-
-              <TabsContent value="urls" tabIndex={-1}>
-                <UserUrlsTab owner={user?.name} urls={urls} can={can} />
-              </TabsContent>
-            </Tabs>
-          </div>
-        </DialogContent>
-      </Dialog>
+          <TabsContent value="urls" tabIndex={-1}>
+            <UserUrlsTab owner={accountName(user)} urls={urls} can={can} />
+          </TabsContent>
+        </Tabs>
+      </div>
 
       <FileSettingsDialog
         file={selectedFile}
@@ -239,68 +213,45 @@ export function UserContentDialog({
         }
       />
 
-      <AlertDialog
+      <ConfirmDialog
         open={isFileDeleteDialogOpen}
         onOpenChange={setIsFileDeleteDialogOpen}
-      >
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>Delete this file?</AlertDialogTitle>
-            <AlertDialogDescription className="break-words">
-              <span className="font-medium text-foreground">
-                {selectedFile?.name}
-              </span>{' '}
-              will be deleted permanently. Its link will stop working.
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel
-              onClick={() => {
-                setSelectedFile(null)
-                setIsFileDeleteDialogOpen(false)
-              }}
-            >
-              Cancel
-            </AlertDialogCancel>
-            <AlertDialogAction
-              className={destructiveActionClassName}
-              onClick={() => {
-                if (selectedFile) {
-                  void files.remove(selectedFile.id)
-                }
-                setSelectedFile(null)
-                setIsFileDeleteDialogOpen(false)
-              }}
-            >
-              Delete file
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
+        title="Delete this file?"
+        description={
+          <>
+            <span className="font-medium text-foreground">
+              {selectedFile?.name}
+            </span>{' '}
+            will be deleted permanently. Its link will stop working.
+          </>
+        }
+        confirmLabel="Delete file"
+        destructive
+        onConfirm={() => {
+          if (selectedFile) void files.remove(selectedFile.id)
+        }}
+      />
     </>
   )
 }
 
+/** The count beside a tab's name, once it is known. */
+const totalOf = ({ page, loading }: UserFiles | UserUrls) =>
+  page && !loading ? ` (${page.pagination.total.toLocaleString('en-US')})` : ''
+
 function ContentFailure({
   kind,
-  page,
   onRetry,
 }: {
   kind: 'files' | 'links'
-  page: number
-  onRetry: (page: number) => void
+  onRetry: () => void
 }) {
   return (
     <div className="flex min-h-28 flex-col items-center justify-center gap-2 px-4 text-center text-sm">
       <p role="status" className="font-medium">
         Couldn’t load {kind}.
       </p>
-      <Button
-        type="button"
-        size="sm"
-        variant="outline"
-        onClick={() => onRetry(page)}
-      >
+      <Button type="button" size="sm" variant="outline" onClick={onRetry}>
         Try again
       </Button>
     </div>
@@ -314,21 +265,18 @@ function UserFilesTab({
   onSettings,
   onDelete,
 }: {
-  owner: string | undefined
+  owner: string
   files: UserFiles
   can: Can
   onSettings: (file: AccountFile) => void
   onDelete: (file: AccountFile) => void
 }) {
-  const { filters, pagination } = files
+  const { filters, page, loading } = files
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap gap-3">
         <div className="relative min-w-0 basis-full sm:flex-1 sm:basis-auto">
-          <Search
-            className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground"
-            aria-hidden="true"
-          />
+          <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
           <Input
             aria-label="Search this user’s files"
             placeholder="Search files…"
@@ -342,7 +290,7 @@ function UserFilesTab({
           onValueChange={(value) =>
             files.filter({
               visibility:
-                value === 'all' ? null : (value as 'PUBLIC' | 'PRIVATE'),
+                value === 'all' ? '' : (value as 'PUBLIC' | 'PRIVATE'),
             })
           }
         >
@@ -350,7 +298,7 @@ function UserFilesTab({
             aria-label="Filter user files by access"
             className="min-w-0 flex-1 sm:w-40 sm:flex-none"
           >
-            <SelectValue placeholder="Any access" />
+            <SelectValue />
           </SelectTrigger>
           <SelectContent>
             <SelectItem value="all">Any access</SelectItem>
@@ -368,13 +316,15 @@ function UserFilesTab({
             aria-label="Filter user files by type"
             className="min-w-0 flex-1 sm:w-40 sm:flex-none"
           >
-            <SelectValue placeholder="All file types" />
+            <SelectValue />
           </SelectTrigger>
           <SelectContent>
             <SelectItem value="all">All file types</SelectItem>
             <SelectItem value="image/">Images</SelectItem>
+            <SelectItem value="video/">Videos</SelectItem>
+            <SelectItem value="audio/">Audio</SelectItem>
             <SelectItem value="text/">Text</SelectItem>
-            <SelectItem value="application/">Documents</SelectItem>
+            <SelectItem value="application/">Other files</SelectItem>
           </SelectContent>
         </Select>
       </div>
@@ -384,7 +334,7 @@ function UserFilesTab({
           under the name and the menu stays on the right. */}
         <Table
           className="table-fixed"
-          aria-label={`Files uploaded by ${owner ?? 'this user'}`}
+          aria-label={`Files uploaded by ${owner}`}
         >
           {/* The screen-reader-only header cannot size mobile columns. */}
           <colgroup className="sm:hidden">
@@ -414,13 +364,11 @@ function UserFilesTab({
             </TableRow>
           </TableHeader>
           <TableBody>
-            {!files.loading &&
-              files.files.map((file) => (
+            {!loading &&
+              page?.files.map((file) => (
                 <UserFileRow
                   key={file.id}
                   file={file}
-                  previewFailed={files.failedPreviews.has(file.id)}
-                  onPreviewFailed={() => files.previewFailed(file.id)}
                   can={can}
                   onSettings={() => onSettings(file)}
                   onDelete={() => onDelete(file)}
@@ -430,19 +378,15 @@ function UserFilesTab({
         </Table>
         {/* Outside the table: a spanning cell would upset the
           fixed column widths when columns are hidden. */}
-        {files.failedPage !== null ? (
-          <ContentFailure
-            kind="files"
-            page={files.failedPage}
-            onRetry={files.showPage}
-          />
+        {files.failed ? (
+          <ContentFailure kind="files" onRetry={files.retry} />
         ) : (
-          (files.loading || files.files.length === 0) && (
+          (loading || !page?.files.length) && (
             <p
               role="status"
               className="grid h-28 place-items-center px-4 text-center text-sm text-muted-foreground"
             >
-              {files.loading
+              {loading
                 ? 'Loading files…'
                 : filters.search || filters.visibility || filters.type
                   ? 'No files match these filters.'
@@ -452,10 +396,10 @@ function UserFilesTab({
         )}
       </div>
 
-      {pagination && pagination.pages > 1 && (
+      {page && page.pagination.pages > 1 && (
         <PageControls
-          page={files.page}
-          pages={pagination.pages}
+          page={page.pagination.page}
+          pages={page.pagination.pages}
           noun="files"
           onPage={files.showPage}
         />
@@ -466,29 +410,20 @@ function UserFilesTab({
 
 function UserFileRow({
   file,
-  previewFailed,
-  onPreviewFailed,
   can,
   onSettings,
   onDelete,
 }: {
   file: AccountFile
-  previewFailed: boolean
-  onPreviewFailed: () => void
   can: Can
   onSettings: () => void
   onDelete: () => void
 }) {
-  // react-doctor-disable-next-line react-doctor/no-locale-format-in-render -- these rows only exist after a client fetch the moderator starts, so nothing here is server-rendered to mismatch
   const uploaded = new Date(file.uploadedAt).toLocaleDateString()
   return (
     <TableRow>
       <TableCell>
-        <FilePreview
-          file={file}
-          failed={previewFailed}
-          onFailed={onPreviewFailed}
-        />
+        <FilePreview file={file} />
       </TableCell>
       <TableCell className="py-3">
         <a
@@ -562,18 +497,15 @@ function UserUrlsTab({
   urls,
   can,
 }: {
-  owner: string | undefined
+  owner: string
   urls: UserUrls
   can: Can
 }) {
-  const { pagination } = urls
+  const { page, loading } = urls
   return (
     <div className="space-y-4">
       <div className="relative">
-        <Search
-          className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground"
-          aria-hidden="true"
-        />
+        <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
         <Input
           aria-label="Search this user’s links"
           placeholder="Search links…"
@@ -586,7 +518,7 @@ function UserUrlsTab({
       <div className="overflow-hidden rounded-xl border">
         <Table
           className="table-fixed"
-          aria-label={`Short links created by ${owner ?? 'this user'}`}
+          aria-label={`Short links created by ${owner}`}
         >
           <colgroup className="sm:hidden">
             <col />
@@ -610,8 +542,8 @@ function UserUrlsTab({
             </TableRow>
           </TableHeader>
           <TableBody>
-            {!urls.loading &&
-              urls.urls.map((url) => (
+            {!loading &&
+              page?.urls.map((url) => (
                 <UserUrlRow
                   key={url.id}
                   url={url}
@@ -621,19 +553,15 @@ function UserUrlsTab({
               ))}
           </TableBody>
         </Table>
-        {urls.failedPage !== null ? (
-          <ContentFailure
-            kind="links"
-            page={urls.failedPage}
-            onRetry={urls.showPage}
-          />
+        {urls.failed ? (
+          <ContentFailure kind="links" onRetry={urls.retry} />
         ) : (
-          (urls.loading || urls.urls.length === 0) && (
+          (loading || !page?.urls.length) && (
             <p
               role="status"
               className="grid h-28 place-items-center px-4 text-center text-sm text-muted-foreground"
             >
-              {urls.loading
+              {loading
                 ? 'Loading links…'
                 : urls.search
                   ? 'No matching links.'
@@ -643,10 +571,10 @@ function UserUrlsTab({
         )}
       </div>
 
-      {pagination && pagination.pages > 1 && (
+      {page && page.pagination.pages > 1 && (
         <PageControls
-          page={urls.page}
-          pages={pagination.pages}
+          page={page.pagination.page}
+          pages={page.pagination.pages}
           noun="links"
           onPage={urls.showPage}
         />
@@ -664,8 +592,8 @@ function UserUrlRow({
   canDelete: boolean
   onDelete: () => void
 }) {
-  // react-doctor-disable-next-line react-doctor/no-locale-format-in-render -- these rows only exist after a client fetch the moderator starts, so nothing here is server-rendered to mismatch
   const created = new Date(url.createdAt).toLocaleDateString()
+  const [confirming, setConfirming] = useState(false)
   return (
     <TableRow>
       <TableCell className="py-3 pl-4">
@@ -675,10 +603,7 @@ function UserUrlRow({
           rel="noopener noreferrer"
           className="inline-flex max-w-full items-center gap-2 rounded-sm font-mono font-semibold underline-offset-4 outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring"
         >
-          <Link2
-            className="h-4 w-4 shrink-0 text-muted-foreground"
-            aria-hidden="true"
-          />
+          <Link2 className="h-4 w-4 shrink-0 text-muted-foreground" />
           <span className="truncate">{url.shortCode}</span>
         </a>
         <div className="mt-1 space-y-0.5 text-xs text-muted-foreground md:hidden">
@@ -733,13 +658,29 @@ function UserUrlRow({
             <DropdownMenuItem
               disabled={!canDelete}
               className="text-destructive focus:text-destructive"
-              onClick={onDelete}
+              onClick={() => setConfirming(true)}
             >
               <Trash2 className="h-4 w-4" />
               Delete
             </DropdownMenuItem>
           </DropdownMenuContent>
         </DropdownMenu>
+        <ConfirmDialog
+          open={confirming}
+          onOpenChange={setConfirming}
+          title="Delete this link?"
+          description={
+            <>
+              <span className="break-all font-mono text-foreground">
+                {shortLinkUrl(url.shortCode)}
+              </span>{' '}
+              will stop working. Anyone on this instance can reuse its ending.
+            </>
+          }
+          confirmLabel="Delete link"
+          destructive
+          onConfirm={onDelete}
+        />
       </TableCell>
     </TableRow>
   )

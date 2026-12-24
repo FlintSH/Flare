@@ -1,29 +1,25 @@
-'use client'
-
-import {
-  type ReactNode,
-  useCallback,
-  useEffect,
-  useRef,
-  useState,
-  useSyncExternalStore,
-} from 'react'
+import { useEffect, useState } from 'react'
 
 import { formatDistanceToNowStrict } from 'date-fns'
-import { Check, Copy, Loader2, Trash2 } from 'lucide-react'
+import { Loader2, Trash2 } from 'lucide-react'
 
+import { CopyBar } from '@/components/file/sheet/copy-bar'
+import { Row, rowTextClassName } from '@/components/file/sheet/rows'
+import {
+  SheetFrame,
+  SheetPlaceholder,
+} from '@/components/file/sheet/sheet-frame'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
-import {
-  Sheet,
-  SheetContent,
-  SheetDescription,
-  SheetTitle,
-} from '@/components/ui/sheet'
+import { SheetDescription, SheetTitle } from '@/components/ui/sheet'
 
-import { copyText } from '@/lib/client/clipboard'
-import { LINKS_CHANGED, linkCarriesCredential } from '@/lib/client/give'
-import { RefusedRequest, apiRequest } from '@/lib/client/request'
+import { linkCarriesCredential } from '@/lib/client/give'
+import {
+  RefusedRequest,
+  apiRequest,
+  errorMessage,
+  refusedFor,
+} from '@/lib/client/request'
 import { withScheme } from '@/lib/links/compose'
 import {
   type ShortLink,
@@ -32,29 +28,12 @@ import {
 } from '@/lib/links/url'
 import { cn } from '@/lib/utils'
 
+import { toastError } from '@/hooks/toast-error'
 import { usePermissions } from '@/hooks/use-permissions'
-import { useToast } from '@/hooks/use-toast'
+import { useReturnFocus } from '@/hooks/use-return-focus'
+import { toast } from '@/hooks/use-toast'
 
-async function fetchLink(id: string, signal?: AbortSignal) {
-  const data = await apiRequest<{ urls?: ShortLink[] }>(
-    `/api/urls?${new URLSearchParams({ id })}`,
-    { signal }
-  )
-  return data.urls?.find((entry) => entry.id === id) ?? null
-}
-
-/**
- * Refused for what was asked (or by role): there's no such link to open,
- * not a connection to retry.
- */
-function refusedFor(failure: unknown) {
-  return (
-    failure instanceof RefusedRequest &&
-    failure.status >= 400 &&
-    failure.status < 500 &&
-    failure.status !== 429
-  )
-}
+import { useLinks } from './use-links'
 
 /**
  * One short link's home, in the same frame as a file's: the link to copy, a
@@ -71,108 +50,44 @@ export function LinkSheet({
   panelRef: React.Ref<HTMLDivElement>
   onClose: () => void
 }) {
-  const [link, setLink] = useState<ShortLink | null>(null)
-  const [missing, setMissing] = useState(false)
-  // A request that failed isn't a missing link: the sheet offers a retry.
-  const [failed, setFailed] = useState(false)
-
-  // Only the newest request answers, so a slow first load can't replace
-  // the refresh after a save.
-  const latestRequest = useRef(0)
-  const load = useCallback(
-    (signal?: AbortSignal) => {
-      const request = ++latestRequest.current
-      const stale = () => signal?.aborted || request !== latestRequest.current
-      return fetchLink(id, signal).then(
-        (found) => {
-          if (stale()) return
-          setLink(found)
-          setMissing(!found)
-          setFailed(false)
-        },
-        (failure) => {
-          if (stale()) return
-          if (refusedFor(failure)) setMissing(true)
-          else setFailed(true)
-        }
-      )
-    },
-    [id]
-  )
-  useEffect(() => {
-    const controller = new AbortController()
-    void load(controller.signal)
-    return () => controller.abort()
-  }, [load])
+  const { query, links, change, refreshList } = useLinks(id)
+  const link = links.find((entry) => entry.id === id)
+  const status = link
+    ? 'ready'
+    : query.isPending
+      ? 'loading'
+      : query.isError && !refusedFor(query.error)
+        ? 'failed'
+        : 'missing'
 
   return (
-    <Sheet open={open} onOpenChange={(open) => !open && onClose()}>
-      <SheetContent
-        ref={panelRef}
-        inert={!open}
-        side="right"
-        // A light scrim, no blur: the page you came from stays in view.
-        overlayClassName="bg-[color-mix(in_srgb,var(--scrim)_60%,transparent)] backdrop-blur-none"
-        tabIndex={-1}
-        // Esc in a field being edited closes that field, not the sheet.
-        onEscapeKeyDown={(event) => {
-          if (
-            (event.target as Element | null)?.closest?.('[data-inline-editor]')
-          )
-            event.preventDefault()
-        }}
-        onOpenAutoFocus={(event) => {
-          event.preventDefault()
-          ;(event.currentTarget as HTMLElement | null)?.focus()
-        }}
-        aria-busy={!link && !missing && !failed}
-        className="flex w-full flex-col gap-0 overflow-hidden p-0 outline-none sm:max-w-[30rem]"
-      >
-        {link ? (
-          <LinkSheetBody
-            link={link}
-            onChanged={load}
-            onSaved={setLink}
-            onClose={onClose}
-          />
-        ) : (
-          <div className="flex flex-1 flex-col items-center justify-center gap-2 p-8 text-center">
-            <SheetTitle className="text-base">
-              {missing
-                ? 'This link isn’t here'
-                : failed
-                  ? 'Couldn’t open it'
-                  : 'Opening…'}
-            </SheetTitle>
-            <SheetDescription>
-              {missing
-                ? 'It may have been deleted.'
-                : failed
-                  ? 'Check your connection and try again.'
-                  : ' '}
-            </SheetDescription>
-            {failed && !missing && (
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={() => {
-                  setFailed(false)
-                  void load()
-                }}
-              >
-                Try again
-              </Button>
-            )}
-            {!link && !missing && !failed && (
-              <Loader2
-                className="h-5 w-5 animate-spin text-muted-foreground"
-                aria-hidden="true"
-              />
-            )}
-          </div>
-        )}
-      </SheetContent>
-    </Sheet>
+    <SheetFrame
+      ref={panelRef}
+      open={open}
+      onClose={onClose}
+      aria-busy={status === 'loading'}
+    >
+      {link ? (
+        <LinkSheetBody
+          link={link}
+          onSaved={(saved) => change(() => [saved])}
+          onDeleted={() => {
+            refreshList()
+            onClose()
+          }}
+        />
+      ) : (
+        <SheetPlaceholder
+          status={status}
+          missing={{
+            title: 'This link isn’t here',
+            description: 'It may have been deleted.',
+          }}
+          failed="Couldn’t open it"
+          onRetry={() => void query.refetch()}
+        />
+      )}
+    </SheetFrame>
   )
 }
 
@@ -192,28 +107,6 @@ function destinationHost(url: string) {
   }
 }
 
-function Row({ label, children }: { label: string; children: ReactNode }) {
-  return (
-    <div className="grid grid-cols-[5.5rem_minmax(0,1fr)] items-start gap-3 px-5 py-2.5">
-      <dt className="flex min-h-8 items-center [@media(pointer:coarse)]:min-h-11 text-sm text-muted-foreground">
-        {label}
-      </dt>
-      <dd className="min-w-0">{children}</dd>
-    </div>
-  )
-}
-
-const noWatch = () => () => {}
-
-/** This page's origin; the sheet only opens in the browser. */
-function useOrigin() {
-  return useSyncExternalStore(
-    noWatch,
-    () => window.location.origin,
-    () => ''
-  )
-}
-
 /** Loaded on demand: most sheets never need a QR code made. */
 async function makeQrCode(text: string) {
   const QRCode = await import('qrcode')
@@ -225,55 +118,38 @@ async function makeQrCode(text: string) {
   })
 }
 
-function failureMessage(failure: unknown) {
-  return failure instanceof Error ? failure.message : undefined
-}
-
 function LinkSheetBody({
   link,
-  onChanged,
   onSaved,
-  onClose,
+  onDeleted,
 }: {
   link: ShortLink
-  onChanged: () => Promise<void> | void
   onSaved: (link: ShortLink) => void
-  onClose: () => void
+  onDeleted: () => void
 }) {
   const { can } = usePermissions()
-  const { toast } = useToast()
   const canEdit = can('links.create') && can('links.delete')
   const canDelete = can('links.delete')
-  const short = shortLinkUrl(link.shortCode, useOrigin())
+  const short = shortLinkUrl(link.shortCode, window.location.origin)
   const [destination, setDestination] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   const [invalid, setInvalid] = useState<string | null>(null)
-  // A ref as well as `busy`: two presses in one frame both see it unset.
-  const running = useRef(false)
   // Closing the field puts focus back on Change.
+  const [opener, returnFocus] = useReturnFocus(!busy)
   const closeDestination = () => {
     setDestination(null)
     setInvalid(null)
-    requestAnimationFrame(() =>
-      document
-        .querySelector<HTMLElement>('[data-edit-trigger="destination"]')
-        ?.focus()
-    )
+    returnFocus()
   }
 
-  const changed = async () => {
-    window.dispatchEvent(new Event(LINKS_CHANGED))
-    await onChanged()
-  }
   const save = async () => {
-    if (destination === null || busy || running.current) return
+    if (destination === null || busy) return
     // Checked here first, with the reason under the field.
     const invalidReason = validateShortLinkDestination(
       withScheme(destination.trim())
     )
     if (invalidReason) return setInvalid(invalidReason)
     setInvalid(null)
-    running.current = true
     setBusy(true)
     try {
       const updated = await apiRequest<ShortLink>(`/api/urls/${link.id}`, {
@@ -284,42 +160,30 @@ function LinkSheetBody({
       // Shown from what was saved, even if the reload after it fails.
       onSaved(updated)
       closeDestination()
-      // The sheet already shows what was saved; the lists catch up after.
-      void changed()
       toast({ title: 'Destination changed' })
     } catch (failure) {
-      toast({
-        title: 'Couldn’t save the destination',
-        description: failureMessage(failure),
-        variant: 'destructive',
-      })
+      toastError('Couldn’t save the destination', errorMessage(failure))
     }
-    running.current = false
     setBusy(false)
   }
   const remove = async () => {
-    if (running.current) return
-    running.current = true
+    if (busy) return
     setBusy(true)
     try {
       await apiRequest(`/api/urls/${link.id}`, {
         method: 'DELETE',
         fallback: 'Your link still works. Try again.',
       })
-      window.dispatchEvent(new Event(LINKS_CHANGED))
+      onDeleted()
       toast({ title: 'Link deleted' })
-      onClose()
     } catch (failure) {
-      running.current = false
       setBusy(false)
-      toast({
-        title: 'Couldn’t delete the link',
-        description:
-          failure instanceof RefusedRequest
-            ? failure.message
-            : 'Deletion unconfirmed. Refresh your links to check.',
-        variant: 'destructive',
-      })
+      toastError(
+        'Couldn’t delete the link',
+        failure instanceof RefusedRequest
+          ? failure.message
+          : 'Deletion unconfirmed. Refresh your links to check.'
+      )
     }
   }
 
@@ -341,12 +205,14 @@ function LinkSheetBody({
 
       {/* The header and footer stay; what is between them scrolls. */}
       <div className="min-h-0 flex-1 overflow-y-auto">
-        <CopyShortLink short={short} />
+        <div className="border-t border-border/60">
+          <CopyBar link={short} />
+        </div>
 
         <dl className="divide-y divide-border/60 border-t border-border/60">
           <Row label="Leads to">
             {destination === null ? (
-              <div className="flex min-h-8 items-center [@media(pointer:coarse)]:min-h-11 gap-1 text-sm">
+              <div className={cn(rowTextClassName, 'gap-1')}>
                 <a
                   href={link.targetUrl}
                   target="_blank"
@@ -360,7 +226,7 @@ function LinkSheetBody({
                     variant="ghost"
                     size="sm"
                     className="h-8"
-                    data-edit-trigger="destination"
+                    ref={opener}
                     disabled={busy}
                     onClick={() => setDestination(link.targetUrl)}
                   >
@@ -384,7 +250,12 @@ function LinkSheetBody({
             )}
           </Row>
           <Row label="Clicks">
-            <span className="flex min-h-8 items-center [@media(pointer:coarse)]:min-h-11 text-sm tabular-nums text-muted-foreground">
+            <span
+              className={cn(
+                rowTextClassName,
+                'tabular-nums text-muted-foreground'
+              )}
+            >
               {link.clicks.toLocaleString('en-US')}
             </span>
           </Row>
@@ -397,46 +268,6 @@ function LinkSheetBody({
       {/* Delete is the footer's one action; without it there's no footer. */}
       {canDelete && <DeleteFooter busy={busy} onDelete={() => void remove()} />}
     </>
-  )
-}
-
-function CopyShortLink({ short }: { short: string }) {
-  const { toast } = useToast()
-  const [copied, setCopied] = useState(false)
-  const copiedTimer = useRef<ReturnType<typeof setTimeout>>(undefined)
-  useEffect(() => () => clearTimeout(copiedTimer.current), [])
-  const copy = async () => {
-    if (await copyText(short)) {
-      setCopied(true)
-      // Each copy shows Copied for its own two seconds.
-      clearTimeout(copiedTimer.current)
-      copiedTimer.current = setTimeout(() => setCopied(false), 2000)
-      toast({ title: 'Link copied' })
-    } else
-      toast({
-        title: 'Couldn’t copy the link',
-        description: 'Select the link to copy it manually.',
-        variant: 'destructive',
-      })
-  }
-  return (
-    <div className="flex items-center gap-2 border-t border-border/60 px-5 py-4">
-      <code
-        className="min-w-0 flex-1 truncate rounded-lg border border-border/60 bg-background/60 px-3 py-2 font-mono text-xs text-muted-foreground"
-        title={short}
-      >
-        <span className="max-sm:hidden">{new URL(short).host}</span>
-        {new URL(short).pathname}
-      </code>
-      <Button size="sm" className="h-9" onClick={copy}>
-        {copied ? (
-          <Check className="h-4 w-4" aria-hidden="true" />
-        ) : (
-          <Copy className="h-4 w-4" aria-hidden="true" />
-        )}
-        {copied ? 'Copied' : 'Copy'}
-      </Button>
-    </div>
   )
 }
 
@@ -500,9 +331,7 @@ function DestinationEditor({
             withScheme(destination.trim()) === current
           }
         >
-          {busy && (
-            <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
-          )}
+          {busy && <Loader2 className="h-4 w-4 animate-spin" />}
           Save
         </Button>
         <Button
@@ -552,7 +381,7 @@ function QrCode({ short, shortCode }: { short: string; shortCode: string }) {
   return (
     <div className="flex items-start gap-3">
       {qr === 'failed' ? (
-        <span className="flex min-h-8 items-center text-sm text-muted-foreground [@media(pointer:coarse)]:min-h-11">
+        <span className={cn(rowTextClassName, 'text-muted-foreground')}>
           Couldn’t generate the QR code.
         </span>
       ) : qr ? (
@@ -611,7 +440,7 @@ function DeleteFooter({
           className="ml-auto text-destructive hover:bg-danger/10 hover:text-destructive"
           onClick={() => setConfirming(true)}
         >
-          <Trash2 className="h-4 w-4" aria-hidden="true" />
+          <Trash2 className="h-4 w-4" />
           Delete
         </Button>
       )}

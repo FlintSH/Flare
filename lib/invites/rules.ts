@@ -55,12 +55,6 @@ export interface InvitePolicyView {
   activeCount: number
 }
 
-export const DEFAULT_INVITE_LIMITS: InviteLimits = {
-  activeInvites: 5,
-  usesPerInvite: 1,
-  lifetimeDays: 30,
-}
-
 export const INVITE_EXPIRY_OPTIONS: readonly {
   hours: number | null
   label: string

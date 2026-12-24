@@ -1,8 +1,9 @@
 import { type JWTPayload, createRemoteJWKSet, errors, jwtVerify } from 'jose'
-import { createHash, randomBytes, timingSafeEqual } from 'node:crypto'
+import { createHash } from 'node:crypto'
 
-import type { FlareConfig } from '@/lib/config'
-import { oidcIssuer } from '@/lib/config/oidc'
+import { type OidcSettings, oidcIssuer } from '@/lib/config/oidc'
+import { newLinkToken } from '@/lib/security/link-token'
+import { safeEqual } from '@/lib/security/safe-equal'
 
 import {
   type CookieSerializeOptions,
@@ -14,9 +15,7 @@ import {
 } from './jwt'
 import type { OidcProfile } from './oidc-resolve-user'
 
-type OidcSettings = FlareConfig['settings']['general']['oidc']
-
-export interface OidcDiscoveryDocument {
+interface OidcDiscoveryDocument {
   issuer: string
   authorization_endpoint: string
   token_endpoint: string
@@ -36,39 +35,23 @@ const ID_TOKEN_CLOCK_TOLERANCE_SECONDS = 10
 // cached set. Fetch the set again then, at most once in this period.
 const JWKS_REFETCH_COOLDOWN_MS = 30_000
 
-const discoveryCacheKey = Symbol.for('flare.auth.oidc-discovery-cache')
-const jwksCacheKey = Symbol.for('flare.auth.oidc-jwks-cache')
-
-const processState = globalThis as typeof globalThis & {
-  [discoveryCacheKey]?: Map<
-    string,
-    { document: OidcDiscoveryDocument; expiresAt: number }
-  >
-  [jwksCacheKey]?: Map<string, ReturnType<typeof createRemoteJWKSet>>
-}
-
-function discoveryCache() {
-  return (processState[discoveryCacheKey] ??= new Map())
-}
-
-function jwksCache() {
-  return (processState[jwksCacheKey] ??= new Map())
-}
+const discoveryCache = new Map<
+  string,
+  { document: OidcDiscoveryDocument; expiresAt: number }
+>()
+const jwksCache = new Map<string, ReturnType<typeof createRemoteJWKSet>>()
 
 export function clearOidcDiscoveryCache() {
-  discoveryCache().clear()
-  jwksCache().clear()
+  discoveryCache.clear()
+  jwksCache.clear()
 }
 
 export async function fetchOidcDiscovery(
   issuerUrl: string
 ): Promise<OidcDiscoveryDocument> {
   const normalized = issuerUrl.replace(/\/+$/, '')
-  const cache = discoveryCache()
-  if (process.env.NODE_ENV !== 'test') {
-    const cached = cache.get(normalized)
-    if (cached && Date.now() < cached.expiresAt) return cached.document
-  }
+  const cached = discoveryCache.get(normalized)
+  if (cached && Date.now() < cached.expiresAt) return cached.document
 
   const response = await fetch(
     `${normalized}/.well-known/openid-configuration`,
@@ -109,12 +92,10 @@ export async function fetchOidcDiscovery(
       ? { authorization_response_iss_parameter_supported: true as const }
       : {}),
   }
-  if (process.env.NODE_ENV !== 'test') {
-    cache.set(normalized, {
-      document: validated,
-      expiresAt: Date.now() + DISCOVERY_TTL_MS,
-    })
-  }
+  discoveryCache.set(normalized, {
+    document: validated,
+    expiresAt: Date.now() + DISCOVERY_TTL_MS,
+  })
   return validated
 }
 
@@ -126,13 +107,11 @@ export function createOidcJwks(jwksUri: string) {
 }
 
 function getRemoteJwks(jwksUri: string) {
-  if (process.env.NODE_ENV === 'test') return createOidcJwks(jwksUri)
-  const cache = jwksCache()
-  let jwks = cache.get(jwksUri)
+  let jwks = jwksCache.get(jwksUri)
   if (!jwks) {
-    if (cache.size > 32) cache.clear()
+    if (jwksCache.size > 32) jwksCache.clear()
     jwks = createOidcJwks(jwksUri)
-    cache.set(jwksUri, jwks)
+    jwksCache.set(jwksUri, jwks)
   }
   return jwks
 }
@@ -193,7 +172,6 @@ export function checkIdTokenClaims(
   expected: {
     clientId: string
     alg: string
-    nonce?: string
     accessToken?: unknown
   }
 ) {
@@ -205,15 +183,8 @@ export function checkIdTokenClaims(
   if (payload.azp !== undefined && payload.azp !== expected.clientId) {
     throw new Error('OIDC ID token azp claim names another client')
   }
-  if (
-    (payload.nonce || expected.nonce !== undefined) &&
-    payload.nonce !== expected.nonce
-  ) {
-    throw new Error(
-      expected.nonce === undefined
-        ? 'OIDC ID token has a nonce claim, but Flare requested none'
-        : 'OIDC ID token nonce does not match the request'
-    )
+  if (payload.nonce) {
+    throw new Error('OIDC ID token has a nonce claim, but Flare requested none')
   }
   if (expected.accessToken && payload.at_hash !== undefined) {
     const computed =
@@ -244,13 +215,6 @@ function oidcCookieOptions(
   }
 }
 
-function safeEqual(a: string, b: string): boolean {
-  const bufA = Buffer.from(a, 'utf8')
-  const bufB = Buffer.from(b, 'utf8')
-  if (bufA.length !== bufB.length) return false
-  return timingSafeEqual(bufA, bufB)
-}
-
 export async function startOidcAuthorization(params: {
   oidc: OidcSettings
   baseUrl: string
@@ -261,13 +225,13 @@ export async function startOidcAuthorization(params: {
   const issuerUrl = oidcIssuer(params.oidc)
   const discovery = await fetchOidcDiscovery(issuerUrl)
 
-  const codeVerifier = randomBytes(32).toString('base64url')
+  const codeVerifier = newLinkToken()
   const codeChallenge = createHash('sha256')
     .update(codeVerifier)
     .digest('base64url')
-  const state = randomBytes(32).toString('base64url')
+  const state = newLinkToken()
 
-  const redirectUri = `${params.baseUrl.replace(/\/$/, '')}/api/auth/callback/oidc`
+  const redirectUri = `${params.baseUrl}/api/auth/callback/oidc`
   const authUrl = new URL(discovery.authorization_endpoint)
   authUrl.searchParams.set('client_id', params.oidc.clientId)
   authUrl.searchParams.set('scope', 'openid email profile')
@@ -442,7 +406,7 @@ export async function completeOidcCallback(params: {
   } else if (discovery.authorization_response_iss_parameter_supported) {
     throw new Error('OIDC authorization response is missing the iss parameter')
   }
-  const redirectUri = `${params.baseUrl.replace(/\/$/, '')}/api/auth/callback/oidc`
+  const redirectUri = `${params.baseUrl}/api/auth/callback/oidc`
 
   const supportedAuth = discovery.token_endpoint_auth_methods_supported
   const useClientSecretPost =

@@ -1,11 +1,4 @@
-import {
-  type PortConnection,
-  STALL_MS,
-  createDeliveryWatch,
-  openConnections,
-  readOpenConnections,
-  untilDelivered,
-} from '@/server/delivery'
+import { unacknowledgedBytes } from '@/server/delivery'
 import { describe, expect, it } from 'vitest'
 
 // Lines read from a Linux machine while Bun served a download on port 6447
@@ -33,168 +26,18 @@ const TCP = `  sl  local_address rem_address   st tx_queue rx_queue tr tm->when 
   52: 0100007F:1930 0100007F:D5A8 06 00000000:00000000 03:00001194 00000000     0        0 0 3 0000000000000000
 `
 
-const missing = () =>
-  Promise.reject(
-    Object.assign(new Error('ENOENT: no such file or directory'), {
-      code: 'ENOENT',
-    })
-  )
-
-describe('openConnections', () => {
+describe('unacknowledgedBytes', () => {
   it('lists the connections on the port in /proc/net/tcp6 that are still open', () => {
-    expect(openConnections(TCP6, 0x192f)).toEqual([
-      { state: 0x04, unacknowledged: 0x182a5b },
-      { state: 0x01, unacknowledged: 0x3a12c9 },
-      { state: 0x05, unacknowledged: 0 },
-    ])
+    expect(unacknowledgedBytes(TCP6, 0x192f)).toEqual([0x182a5b, 0x3a12c9, 0])
   })
 
   it('reads /proc/net/tcp the same way and skips the client side of each connection', () => {
-    expect(openConnections(TCP, 0x1930)).toEqual([
-      { state: 0x01, unacknowledged: 0x3de580 },
-      { state: 0x04, unacknowledged: 0x259aeb },
-    ])
+    expect(unacknowledgedBytes(TCP, 0x1930)).toEqual([0x3de580, 0x259aeb])
   })
 
   it('finds nothing for a port with only a listening socket or none', () => {
-    expect(openConnections(TCP6, 3000)).toEqual([])
-    expect(openConnections(TCP, 3000)).toEqual([])
-    expect(openConnections('', 3000)).toEqual([])
-  })
-})
-
-describe('readOpenConnections', () => {
-  it('reads both tables', async () => {
-    const tables: Record<string, string> = {
-      '/proc/net/tcp6': TCP6,
-      '/proc/net/tcp': TCP.replaceAll(':1930 ', ':192F '),
-    }
-    const connections = await readOpenConnections(0x192f, async (path) => {
-      if (!(path in tables)) throw new Error(`unexpected ${path}`)
-      return tables[path]
-    })
-    expect(connections).toHaveLength(5)
-  })
-
-  it('reads the one table a system without IPv6 has', async () => {
-    const connections = await readOpenConnections(0x1930, (path) =>
-      path === '/proc/net/tcp' ? Promise.resolve(TCP) : missing()
-    )
-    expect(connections).toEqual([
-      { state: 0x01, unacknowledged: 0x3de580 },
-      { state: 0x04, unacknowledged: 0x259aeb },
-    ])
-  })
-
-  it('answers null where neither table exists, as outside Linux', async () => {
-    expect(await readOpenConnections(3000, missing)).toBeNull()
-  })
-})
-
-const sending = (bytes: number): PortConnection => ({
-  state: 0x04,
-  unacknowledged: bytes,
-})
-const acknowledged: PortConnection = { state: 0x05, unacknowledged: 0 }
-
-describe('createDeliveryWatch', () => {
-  it('is over once no connection is open', () => {
-    const watch = createDeliveryWatch(1000)
-    expect(watch([], 0)).toBe('delivered')
-    expect(watch([sending(10)], 0)).toBe('waiting')
-    expect(watch([], 5000)).toBe('delivered')
-  })
-
-  it('keeps waiting while the unacknowledged bytes go down', () => {
-    const watch = createDeliveryWatch(1000)
-    expect(watch([sending(4_000_000)], 0)).toBe('waiting')
-    expect(watch([sending(3_000_000)], 900)).toBe('waiting')
-    expect(watch([sending(2_000_000)], 1800)).toBe('waiting')
-    expect(watch([sending(1)], 2700)).toBe('waiting')
-  })
-
-  it('stalls once nothing has moved for the interval', () => {
-    const watch = createDeliveryWatch(1000)
-    expect(watch([sending(2_000_000)], 0)).toBe('waiting')
-    expect(watch([sending(2_000_000)], 999)).toBe('waiting')
-    expect(watch([sending(2_000_000)], 1000)).toBe('stalled')
-  })
-
-  it('counts a connection closing as movement', () => {
-    const watch = createDeliveryWatch(1000)
-    expect(watch([acknowledged, acknowledged], 0)).toBe('waiting')
-    expect(watch([acknowledged], 900)).toBe('waiting')
-    expect(watch([acknowledged], 1800)).toBe('waiting')
-    expect(watch([acknowledged], 1900)).toBe('stalled')
-  })
-
-  it('waits for the other end to close after every byte is acknowledged', () => {
-    const watch = createDeliveryWatch(1000)
-    expect(watch([sending(500)], 0)).toBe('waiting')
-    expect(watch([acknowledged], 100)).toBe('waiting')
-    expect(watch([acknowledged], 1099)).toBe('waiting')
-    expect(watch([acknowledged], 1100)).toBe('stalled')
-  })
-
-  it('takes only a new low as movement', () => {
-    const watch = createDeliveryWatch(1000)
-    expect(watch([sending(2000)], 0)).toBe('waiting')
-    expect(watch([sending(3000)], 600)).toBe('waiting')
-    expect(watch([sending(2000)], 1000)).toBe('stalled')
-  })
-
-  it('stalls after five seconds by default', () => {
-    const watch = createDeliveryWatch()
-    expect(watch([sending(1)], 0)).toBe('waiting')
-    expect(watch([sending(1)], STALL_MS - 1)).toBe('waiting')
-    expect(watch([sending(1)], STALL_MS)).toBe('stalled')
-  })
-})
-
-describe('untilDelivered', () => {
-  // Readings in turn, 100 ms apart on a clock of its own.
-  function readings(...steps: (PortConnection[] | null)[]) {
-    let index = 0
-    let clock = 0
-    return {
-      read: async () => steps[Math.min(index++, steps.length - 1)],
-      now: () => (clock += 100),
-      reads: () => index,
-    }
-  }
-
-  it('returns at once where the system lists no sockets', async () => {
-    const source = readings(null)
-    expect(await untilDelivered(3000, { ...source, pollMs: 0 })).toEqual({
-      verdict: 'unsupported',
-      connections: [],
-    })
-    expect(source.reads()).toBe(1)
-  })
-
-  it('returns once the last connection has closed', async () => {
-    const source = readings(
-      [sending(3_000_000), acknowledged],
-      [sending(1_000_000), acknowledged],
-      [acknowledged],
-      []
-    )
-    const result = await untilDelivered(3000, { ...source, pollMs: 0 })
-    expect(result).toEqual({ verdict: 'delivered', connections: [] })
-    expect(source.reads()).toBe(4)
-  })
-
-  it('gives up on a client that stops reading', async () => {
-    const source = readings([sending(1_900_000)])
-    const result = await untilDelivered(3000, {
-      ...source,
-      pollMs: 0,
-      stallMs: 1000,
-    })
-    expect(result).toEqual({
-      verdict: 'stalled',
-      connections: [sending(1_900_000)],
-    })
-    expect(source.reads()).toBe(11)
+    expect(unacknowledgedBytes(TCP6, 3000)).toEqual([])
+    expect(unacknowledgedBytes(TCP, 3000)).toEqual([])
+    expect(unacknowledgedBytes('', 3000)).toEqual([])
   })
 })

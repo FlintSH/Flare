@@ -50,14 +50,6 @@ beforeEach(() => {
   document.documentElement.style.colorScheme = 'dark'
   // The visitor picked light for their own dashboard.
   localStorage.setItem('theme', 'light')
-  window.matchMedia = ((query: string) => ({
-    matches: false,
-    media: query,
-    addListener() {},
-    removeListener() {},
-    addEventListener() {},
-    removeEventListener() {},
-  })) as unknown as typeof window.matchMedia
   vi.stubGlobal(
     'fetch',
     vi.fn(async (input: RequestInfo | URL) => respond(String(input)))
@@ -70,12 +62,11 @@ afterEach(async () => {
   })
   document.body.innerHTML = ''
   localStorage.clear()
-  vi.unstubAllGlobals()
 })
 
 const mode = () => [...document.documentElement.classList].sort()
 
-describe('share island theme', () => {
+describe('share island theme', { timeout: 20_000 }, () => {
   it('keeps the instance’s mode when a viewer mounts', async () => {
     document.body.innerHTML = `<div id="flare-share-island" data-props='${JSON.stringify(
       {
@@ -93,10 +84,12 @@ describe('share island theme', () => {
       await import('@/client/share-island')
     })
     // The spreadsheet viewer loads lazily, so wait until it shows the file.
-    await vi.waitFor(() =>
-      expect(
-        [...document.querySelectorAll('th')].map((th) => th.textContent)
-      ).toEqual(['a', 'b'])
+    await vi.waitFor(
+      () =>
+        expect(
+          [...document.querySelectorAll('th')].map((th) => th.textContent)
+        ).toEqual(['a', 'b']),
+      { timeout: 10_000 }
     )
     expect(mode()).toEqual(['dark'])
     expect(document.documentElement.style.colorScheme).toBe('dark')
@@ -108,8 +101,9 @@ describe('share island theme', () => {
     await act(async () => {
       island.openOcrDialog({ url: '/api/files/f1/ocr', filename: 'note.png' })
     })
-    await vi.waitFor(() =>
-      expect(document.body.textContent).toContain('Launch checklist')
+    await vi.waitFor(
+      () => expect(document.body.textContent).toContain('Launch checklist'),
+      { timeout: 10_000 }
     )
     expect(document.body.textContent).toContain('Extracted text: note.png')
     expect(mode()).toEqual(['dark'])

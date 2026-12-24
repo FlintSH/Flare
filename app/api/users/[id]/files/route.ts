@@ -1,14 +1,10 @@
 import { listAccountFiles } from '@/lib/files/manage'
 import { requireSession } from '@/lib/http/access'
 import { routes } from '@/lib/http/route'
-import { loggers } from '@/lib/logger'
 
 type Context = { params: Promise<{ id: string }> }
 
-const api = routes('/api/users/[id]/files', {
-  failure: { message: 'Internal Server Error' },
-  logger: loggers.files,
-})
+const api = routes('/api/users/[id]/files')
 
 export const GET = api(async (request, { params }: Context) => {
   await requireSession(request, 'content.read')

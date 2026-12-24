@@ -1,6 +1,4 @@
-'use client'
-
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 
 import { useVirtualizer } from '@tanstack/react-virtual'
 import {
@@ -33,14 +31,13 @@ import {
   ARCHIVE_BROWSE_LIMITS,
   ARCHIVE_UNLOCK_SECONDS,
   type ArchiveEntry,
-  type ArchiveFormat,
   type ArchiveListing,
   type ArchiveManifest,
   detectArchiveFormat,
 } from '@/lib/archives/shared'
 import { retryable, sendRequest } from '@/lib/client/request'
 import { fileIdUrls } from '@/lib/files/urls'
-import { cn, formatBytes } from '@/lib/utils'
+import { cn, countOf, formatBytes } from '@/lib/utils'
 
 import { ArchiveEntryPreview } from './archive-entry-preview'
 import {
@@ -54,6 +51,7 @@ import {
   archiveErrorMessage,
   archiveFolderRows,
   archiveListingRequest,
+  archiveParent,
   archivePreviewKind,
   buildArchiveTree,
   loadArchiveListing,
@@ -62,8 +60,6 @@ import {
 
 const ROW_HEIGHT = 44
 const UNLOCK_RENEW_MS = (ARCHIVE_UNLOCK_SECONDS * 1000 * 3) / 4
-const count = (value: number, noun: string) =>
-  `${value.toLocaleString('en-US')} ${noun}${value === 1 ? '' : 's'}`
 
 type LoadState =
   | { status: 'loading' | 'busy' }
@@ -76,32 +72,31 @@ type LoadState =
 
 function IssueIcon({ issue }: { issue: NonNullable<ArchiveRow['issue']> }) {
   const className = 'h-4 w-4 shrink-0 text-muted-foreground'
-  if (issue === 'encrypted') return <Lock className={className} aria-hidden />
-  if (issue === 'link') return <Link2 className={className} aria-hidden />
-  return <AlertTriangle className="h-4 w-4 shrink-0 text-warning" aria-hidden />
+  if (issue === 'encrypted') return <Lock className={className} />
+  if (issue === 'link') return <Link2 className={className} />
+  return <AlertTriangle className="h-4 w-4 shrink-0 text-warning" />
 }
 
 function FileKindIcon({ path }: { path: string }) {
   const className = 'h-4 w-4 shrink-0 text-muted-foreground'
-  if (detectArchiveFormat(path))
-    return <FileArchive className={className} aria-hidden />
-  switch (archivePreviewKind(path)?.type) {
+  if (detectArchiveFormat(path)) return <FileArchive className={className} />
+  switch (archivePreviewKind(path)) {
     case 'image':
-      return <FileImage className={className} aria-hidden />
+      return <FileImage className={className} />
     case 'video':
-      return <FileVideo className={className} aria-hidden />
+      return <FileVideo className={className} />
     case 'audio':
-      return <FileAudio className={className} aria-hidden />
+      return <FileAudio className={className} />
     case 'text':
-      return <FileText className={className} aria-hidden />
+      return <FileText className={className} />
     default:
-      return <File className={className} aria-hidden />
+      return <File className={className} />
   }
 }
 
 function RowIcon({ row }: { row: ArchiveRow }) {
   if (row.type === 'directory')
-    return <Folder className="h-4 w-4 shrink-0 text-primary" aria-hidden />
+    return <Folder className="h-4 w-4 shrink-0 text-primary" />
   if (row.issue) return <IssueIcon issue={row.issue} />
   return <FileKindIcon path={row.path} />
 }
@@ -125,18 +120,14 @@ function truncationNotice(listing: ArchiveListing) {
 export function ArchiveBrowserContent({
   file,
   source = OWNER_ARCHIVE_SOURCE,
-  format,
   onExtract,
   active = true,
 }: {
   file: ArchiveFileRef
   source?: ArchiveSource
-  /** Detected from the real name; null means an archive Flare can’t open. */
-  format?: ArchiveFormat | null
   onExtract?: (manifest: ArchiveManifest) => void
   active?: boolean
 }) {
-  const unsupported = isUnsupported(format, file)
   const [state, setState] = useState<LoadState>({ status: 'loading' })
   const [attempt, setAttempt] = useState(0)
   const [directory, setDirectory] = useState('')
@@ -149,26 +140,7 @@ export function ArchiveBrowserContent({
   const sourceKind = source.kind
   const password = source.kind === 'share' ? source.password : undefined
 
-  function resetBrowser() {
-    setState({ status: 'loading' })
-    setSelected(null)
-    setDirectory('')
-    setSearch('')
-  }
-
-  // Another archive (or password) starts over, before the new read begins.
-  const [loadedFor, setLoadedFor] = useState({
-    id: file.id,
-    sourceKind,
-    password,
-  })
-  const loadKey = { id: file.id, sourceKind, password }
-  if (!sameLoad(loadedFor, loadKey)) {
-    setLoadedFor(loadKey)
-    resetBrowser()
-  }
-
-  useArchiveLoad(file.id, source, attempt, unsupported, setState)
+  useArchiveLoad(file.id, source, attempt, setState)
 
   useUnlockRenewal(
     file.id,
@@ -176,13 +148,9 @@ export function ArchiveBrowserContent({
     state.status === 'ready' ? state.listing.entries.length : null
   )
 
-  const entries = useMemo(() => loadedEntries(state), [state])
-  const tree = useMemo(() => buildArchiveTree(entries), [entries])
-  const rows = useMemo(
-    () => visibleRows(tree, search, directory),
-    [tree, directory, search]
-  )
-  const images = useMemo(() => previewableImages(rows), [rows])
+  const tree = buildArchiveTree(loadedEntries(state))
+  const rows = visibleRows(tree, search, directory)
+  const images = previewableImages(rows)
 
   function openDirectory(path: string) {
     setDirectory(path)
@@ -201,8 +169,6 @@ export function ArchiveBrowserContent({
   const indexing = state.status === 'indexing' ? state.update.progress : null
   const selectedEntry = asPreviewable(selected)
 
-  if (unsupported) return <UnsupportedArchive owner={sourceKind === 'owner'} />
-
   return (
     <div className="min-w-0 space-y-5">
       <ArchiveHeader
@@ -220,7 +186,10 @@ export function ArchiveBrowserContent({
           owner={sourceKind === 'owner'}
           retryable={state.retryable}
           onRetry={() => {
-            resetBrowser()
+            setState({ status: 'loading' })
+            setSelected(null)
+            setDirectory('')
+            setSearch('')
             setAttempt((value) => value + 1)
           }}
         />
@@ -277,7 +246,8 @@ export function ArchiveBrowserContent({
           file={file}
           source={source}
           gallery={gallery}
-          onIndexChange={(index) => {
+          onMove={(step) => {
+            const index = gallery.index + step
             setGallery({ ...gallery, index })
             setSelected(gallery.images[index])
           }}
@@ -285,20 +255,6 @@ export function ArchiveBrowserContent({
         />
       )}
     </div>
-  )
-}
-
-function UnsupportedArchive({ owner }: { owner: boolean }) {
-  return (
-    <PreviewPlaceholder
-      icon={FileArchive}
-      title="Archive preview unavailable"
-      description={
-        owner
-          ? 'To open RAR or 7z files, close this dialog and choose Download file from the file’s menu in Files.'
-          : 'Download RAR and 7z files to open them. Flare can browse ZIP, TAR, TAR.GZ (TGZ), and GZIP.'
-      }
-    />
   )
 }
 
@@ -321,13 +277,13 @@ function ArchiveGallery({
   file,
   source,
   gallery,
-  onIndexChange,
+  onMove,
   onClose,
 }: {
   file: ArchiveFileRef
   source: ArchiveSource
   gallery: Gallery
-  onIndexChange: (index: number) => void
+  onMove: (step: -1 | 1) => void
   onClose: () => void
 }) {
   return (
@@ -342,7 +298,7 @@ function ArchiveGallery({
         downloadUrl: archiveEntryHref(file.id, source, image.position),
       }))}
       index={gallery.index}
-      onIndexChange={onIndexChange}
+      onMove={onMove}
       onClose={onClose}
     />
   )
@@ -398,36 +354,16 @@ function ArchiveRowsPane({
   )
 }
 
-function isUnsupported(
-  format: ArchiveFormat | null | undefined,
-  file: ArchiveFileRef
-) {
-  if (format === null) return true
-  if (format !== undefined || file.mimeType === undefined) return false
-  return !detectArchiveFormat(file.name, file.mimeType)
-}
-
-function sameLoad(
-  a: { id: string; sourceKind: string; password?: string },
-  b: { id: string; sourceKind: string; password?: string }
-) {
-  return (
-    a.id === b.id && a.sourceKind === b.sourceKind && a.password === b.password
-  )
-}
-
 /** Reads the listing, streaming progress while the server indexes it. */
 function useArchiveLoad(
   fileId: string,
   source: ArchiveSource,
   attempt: number,
-  unsupported: boolean,
   setState: (state: LoadState) => void
 ) {
   const sourceKind = source.kind
   const password = source.kind === 'share' ? source.password : undefined
   useEffect(() => {
-    if (unsupported) return
     const controller = new AbortController()
     loadArchiveListing(
       fileId,
@@ -457,7 +393,7 @@ function useArchiveLoad(
         })
       })
     return () => controller.abort()
-  }, [fileId, sourceKind, password, attempt, unsupported, setState])
+  }, [fileId, sourceKind, password, attempt, setState])
 }
 
 function visibleRows(
@@ -486,7 +422,7 @@ function previewableImages(rows: ArchiveRow[]) {
       row.type === 'file' &&
       !row.issue &&
       row.position !== undefined &&
-      archivePreviewKind(row.path)?.type === 'image'
+      archivePreviewKind(row.path) === 'image'
   ) as PreviewableEntry[]
 }
 
@@ -516,7 +452,7 @@ function ArchiveReading({ busy }: { busy: boolean }) {
       role="status"
       className="flex min-h-56 items-center justify-center gap-3 text-sm text-muted-foreground md:min-h-64"
     >
-      <Loader2 className="h-5 w-5 animate-spin" aria-hidden="true" />
+      <Loader2 className="h-5 w-5 animate-spin" />
       {busy ? 'Waiting to read the archive…' : 'Reading archive…'}
     </div>
   )
@@ -581,9 +517,9 @@ function summaryText(
   sourceKind: ArchiveSource['kind']
 ) {
   if (listing)
-    return `${listing.format.toUpperCase()} · ${count(listing.fileCount, 'file')} · ${count(folderCount, 'folder')} · ${formatBytes(listing.totalBytes)} unpacked`
+    return `${listing.format.toUpperCase()} · ${countOf(listing.fileCount, 'file')} · ${countOf(folderCount, 'folder')} · ${formatBytes(listing.totalBytes)} unpacked`
   if (indexing)
-    return `Reading ${indexing.format.toUpperCase()}… ${count(indexing.entriesFound, 'entry').replace('entrys', 'entries')} found`
+    return `Reading ${indexing.format.toUpperCase()}… ${countOf(indexing.entriesFound, 'entry', 'entries')} found`
   if (state.status === 'busy')
     return 'Other archives are still loading. Retrying shortly…'
   if (sourceKind === 'share') return 'Loading file and folder details…'
@@ -634,7 +570,7 @@ function ArchiveHeader({
           {owner && (
             <Button variant="outline" size="sm" asChild>
               <a href={fileIdUrls(file.id).download} download={file.name}>
-                <ArrowDownToLine className="h-4 w-4" aria-hidden="true" />
+                <ArrowDownToLine className="h-4 w-4" />
                 Download archive
               </a>
             </Button>
@@ -647,7 +583,7 @@ function ArchiveHeader({
               }
               onClick={() => listing && extract(listing)}
             >
-              <FolderOpen className="h-4 w-4" aria-hidden="true" />
+              <FolderOpen className="h-4 w-4" />
               Extract all
             </Button>
           )}
@@ -675,7 +611,7 @@ function ArchiveLoadError({
 }) {
   return (
     <Alert variant="destructive">
-      <AlertTriangle aria-hidden="true" />
+      <AlertTriangle />
       <AlertTitle className="break-words leading-snug">{message}</AlertTitle>
       <AlertDescription>
         <p>
@@ -725,7 +661,7 @@ function TruncationNotice({ listing }: { listing: ArchiveListing | null }) {
   if (!notice) return null
   return (
     <Alert variant="warning" role="status">
-      <AlertTriangle aria-hidden="true" />
+      <AlertTriangle />
       <AlertDescription>{notice}</AlertDescription>
     </Alert>
   )
@@ -746,10 +682,7 @@ function ArchiveSearch({
 }) {
   return (
     <div className="relative">
-      <Search
-        className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground"
-        aria-hidden="true"
-      />
+      <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
       <Input
         value={search}
         onChange={(event) => onSearchChange(event.target.value)}
@@ -777,7 +710,7 @@ function ArchiveSearch({
           onClick={() => onSearchChange('')}
           className="absolute right-2 top-1/2 -translate-y-1/2 rounded p-1 text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
         >
-          <X className="h-4 w-4" aria-hidden="true" />
+          <X className="h-4 w-4" />
         </button>
       )}
     </div>
@@ -820,7 +753,7 @@ function ArchiveBreadcrumbs({
           key={crumb.path}
           className="inline-flex min-w-0 items-center gap-1"
         >
-          <ChevronRight className="h-3 w-3 shrink-0" aria-hidden="true" />
+          <ChevronRight className="h-3 w-3 shrink-0" />
           <button
             type="button"
             className="min-w-0 break-words rounded px-1 py-1 text-left hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
@@ -832,7 +765,7 @@ function ArchiveBreadcrumbs({
       ))}
       {search && (
         <span className="ml-auto py-1">
-          {count(resultCount, 'search result')} across archive
+          {countOf(resultCount, 'search result')} across archive
         </span>
       )}
     </nav>
@@ -942,9 +875,7 @@ function ArchiveRowButton({
   onChoose: (row: ArchiveRow) => void
 }) {
   const name = archiveEntryName(row.path)
-  const parent = row.path.includes('/')
-    ? row.path.slice(0, row.path.lastIndexOf('/'))
-    : ''
+  const parent = archiveParent(row.path)
   const directory = row.type === 'directory'
   return (
     <button
@@ -969,10 +900,7 @@ function ArchiveRowButton({
         )}
       </span>
       {directory ? (
-        <ChevronRight
-          className="h-4 w-4 shrink-0 text-muted-foreground"
-          aria-hidden="true"
-        />
+        <ChevronRight className="h-4 w-4 shrink-0 text-muted-foreground" />
       ) : (
         <span className="shrink-0 text-xs font-normal tabular-nums text-muted-foreground">
           {formatBytes(row.size)}

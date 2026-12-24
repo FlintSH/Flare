@@ -10,7 +10,7 @@ import { readArchiveUnlock } from '@/lib/archives/unlock'
 import { setAuditTarget } from '@/lib/audit'
 import { parseInput } from '@/lib/http/request'
 import { routes } from '@/lib/http/route'
-import { clientIp } from '@/lib/security/client-ip'
+import { clientNetwork } from '@/lib/security/client-ip'
 import { requesterKey } from '@/lib/security/rate-limit'
 
 type Context = { params: Promise<{ id: string }> }
@@ -24,8 +24,7 @@ export const GET = api(
   async (request, { params }: Context) => {
     const { id } = await params
     setAuditTarget({ type: 'file', id })
-    const limited = await sharedArchiveGuard(request, 'entry')
-    if (limited) return limited
+    await sharedArchiveGuard(request, 'entry')
     const query = new URL(request.url).searchParams
     const access = await authorizeSharedArchive(
       id,
@@ -40,22 +39,21 @@ export const GET = api(
   { audit }
 )
 
-/** Form or JSON download with the file password in the body. */
+/** JSON download with the file password in the body. */
 export const POST = api(
   async (request, { params }: Context) => {
     const { id } = await params
     setAuditTarget({ type: 'file', id })
-    const limited = await sharedArchiveGuard(request, 'entry')
-    if (limited) return limited
+    await sharedArchiveGuard(request, 'entry')
     const input = parseInput(
       sharedArchiveEntrySchema,
-      await sharedArchiveBody(request, true)
+      await sharedArchiveBody(request)
     )
     const access = await authorizeSharedArchive(
       id,
       input.password,
       readArchiveUnlock(request),
-      clientIp(request.headers)
+      clientNetwork(request.headers)
     )
     return readSharedArchiveEntry(access, { path: input.path }, request, {
       inline: false,

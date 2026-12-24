@@ -1,6 +1,4 @@
-'use client'
-
-import { useCallback, useLayoutEffect, useRef } from 'react'
+import { useLayoutEffect, useRef } from 'react'
 
 import { useQueryClient } from '@tanstack/react-query'
 
@@ -36,34 +34,27 @@ export function useLibraryList<T extends { id: string; name: string }>(
   useLayoutEffect(() => {
     currentScope.current = scopeKey
   }, [scopeKey])
-  const live = useCallback(
-    () =>
-      !!scope &&
-      currentScope.current === scope.key &&
-      !lifetime.current.signal.aborted,
-    [scope, lifetime]
-  )
-  const refetch = query.refetch
-  const reload = useCallback(async () => {
-    if (live()) return refetch()
-  }, [live, refetch])
-  const add = useCallback(
-    (item: T) => {
-      if (!live()) return
-      client.setQueryData<T[]>(accountKey(name, scope, path), (items) => {
-        if (!items || items.some(({ id }) => id === item.id)) return items
-        // In its place by name, where the list has it once it loads again.
-        const key = nameKey(item.name)
-        const at = items.findIndex(
-          (held) => nameKey(held.name).localeCompare(key) > 0
-        )
-        return at < 0
-          ? [...items, item]
-          : [...items.slice(0, at), item, ...items.slice(at)]
-      })
-    },
-    [client, live, name, path, scope]
-  )
+  const live = () =>
+    !!scope &&
+    currentScope.current === scope.key &&
+    !lifetime.current.signal.aborted
+  const reload = async () => {
+    if (live()) return query.refetch()
+  }
+  const add = (item: T) => {
+    if (!live()) return
+    client.setQueryData<T[]>(accountKey(name, scope, path), (items) => {
+      if (!items || items.some(({ id }) => id === item.id)) return items
+      // In its place by name, where the list has it once it loads again.
+      const key = nameKey(item.name)
+      const at = items.findIndex(
+        (held) => nameKey(held.name).localeCompare(key) > 0
+      )
+      return at < 0
+        ? [...items, item]
+        : [...items.slice(0, at), item, ...items.slice(at)]
+    })
+  }
   return {
     items: scope ? (query.data ?? []) : [],
     loading: !!scope && query.isPending,

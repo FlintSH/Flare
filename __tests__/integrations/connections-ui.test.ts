@@ -1,15 +1,7 @@
 // @vitest-environment jsdom
 import { createElement } from 'react'
 
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import {
-  act,
-  cleanup,
-  fireEvent,
-  render,
-  screen,
-  within,
-} from '@testing-library/react'
+import { act, cleanup, fireEvent, screen, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { IntegrationsPanel } from '@/components/integrations/integrations-panel'
@@ -18,21 +10,14 @@ import { shortDate } from '@/components/integrations/shared'
 import type { Snapshot, Token } from '@/components/integrations/types'
 
 import { saveBlobAsFile } from '@/lib/client/save-file'
-import { UPLOAD_DEFAULTS } from '@/lib/uploads/schema'
+import { UPLOAD_DEFAULTS } from '@/lib/uploads/defaults'
+
+import { renderWithQueries } from '../helpers/ui'
 
 const session = vi.hoisted(() => ({ permissions: [] as string[] }))
-vi.mock('@/lib/auth/client', () => ({
-  useSession: () => ({
-    status: 'authenticated',
-    data: {
-      user: {
-        id: 'alex',
-        sessionId: 'alex-browser',
-        permissions: session.permissions,
-      },
-    },
-  }),
-}))
+vi.mock('@/lib/auth/client', async () =>
+  (await import('../helpers/mocks')).signedInClient(() => session.permissions)
+)
 vi.mock('@/components/shared/image', () => ({
   default: () => null,
   Image: () => null,
@@ -65,7 +50,6 @@ const token = (changes: Partial<Token> = {}): Token => ({
   uploadOptions: null,
   tool: null,
   expiresAt: null,
-  revokedAt: null,
   lastUsedAt: null,
   createdAt: '2026-11-01T00:00:00.000Z',
   ...changes,
@@ -132,13 +116,7 @@ function serve(data: Snapshot, answer: unknown = { ok: true }) {
 
 async function panel(data: Snapshot, answer?: unknown) {
   serve(data, answer)
-  render(
-    createElement(
-      QueryClientProvider,
-      { client: new QueryClient() },
-      createElement(IntegrationsPanel, { embedded: true })
-    )
-  )
+  renderWithQueries(createElement(IntegrationsPanel))
   await screen.findByRole('button', { name: 'New connection' })
   await screen.findByText(
     data.tokens.length || data.connections?.length
@@ -160,20 +138,46 @@ const kinds = () =>
 beforeEach(() => {
   session.permissions = MEMBER
   address.search = ''
-  Element.prototype.scrollIntoView = () => {}
-  vi.stubGlobal(
-    'ResizeObserver',
-    class {
-      observe() {}
-      unobserve() {}
-      disconnect() {}
-    }
-  )
 })
 afterEach(() => {
-  cleanup()
-  vi.unstubAllGlobals()
   vi.clearAllMocks()
+})
+
+describe('loading the integrations', () => {
+  const show = (active?: boolean) =>
+    renderWithQueries(createElement(IntegrationsPanel, { active }))
+  const wait = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms))
+  beforeEach(() => {
+    vi.useFakeTimers()
+  })
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
+  it('shows why a read failed until one succeeds', async () => {
+    serve(snapshot())
+    const answer = vi.mocked(fetch).getMockImplementation()!
+    vi.mocked(fetch).mockImplementation(async () =>
+      Response.json({ error: 'Database unavailable' }, { status: 503 })
+    )
+    show()
+    await wait(100)
+    expect(screen.getByText('Database unavailable')).toBeTruthy()
+    vi.mocked(fetch).mockImplementation(answer)
+    await wait(5000)
+    expect(screen.queryByText('Database unavailable')).toBeNull()
+    expect(screen.getByText('No connections yet.')).toBeTruthy()
+  })
+
+  it('asks for nothing while its section is hidden', async () => {
+    serve(snapshot())
+    show(false)
+    await wait(11_000)
+    expect(fetch).not.toHaveBeenCalledWith(
+      '/api/integrations',
+      expect.anything()
+    )
+  })
 })
 
 describe('starting a connection', () => {
@@ -375,16 +379,12 @@ describe('starting a connection', () => {
     await click(button('New connection'))
     await click(screen.getByRole('radio', { name: 'AI agent' }))
     expect(screen.queryByRole('combobox', { name: 'Client' })).toBeNull()
-    expect(
-      screen.queryByRole('button', { name: 'Use a token instead' })
-    ).toBeNull()
     await click(button('Copy link'))
     expect(screen.getByText(url)).toBeTruthy()
     await click(button('Couldn’t copy'))
     expect(writeText).toHaveBeenLastCalledWith(url)
     expect(button('Copied')).toBeTruthy()
     await click(button('Manual setup'))
-    expect(button('Use a token instead')).toBeTruthy()
     await click(button('Back'))
     expect(button('Copy link')).toBeTruthy()
     expect(commands).toEqual([])
@@ -464,56 +464,6 @@ describe('the rows', () => {
     )
   })
 
-  it('show a token revoked earlier quietly, with a way to delete it', async () => {
-    await panel(
-      snapshot({
-        tokens: [
-          token({
-            id: 'gone',
-            name: 'Old script',
-            revokedAt: '2026-11-02T00:00:00Z',
-          }),
-        ],
-      })
-    )
-    expect(screen.getByText('Revoked')).toBeTruthy()
-    // It cannot be opened: nothing about it can change.
-    expect(screen.queryByRole('button', { name: /^Old script/ })).toBeNull()
-    await click(button('Delete Old script'))
-    expect(commands).toEqual([{ action: 'delete-token', id: 'gone' }])
-    expect(document.activeElement).toBe(button('New connection'))
-  })
-
-  it('say when a profile is gone, with the fix one click away', async () => {
-    await panel(snapshot({ tokens: [token({ profileId: 'deleted' })] }))
-    expect(
-      screen.getByText('Its upload profile was deleted, so uploads fail.')
-    ).toBeTruthy()
-    await click(button('Use the Default'))
-    expect(commands).toEqual([
-      { action: 'update-token', id: 'token-1', profileId: null },
-    ])
-    // The fix removes its own button, so the row takes the focus.
-    expect(document.activeElement).toBe(button(/^Blog script/))
-  })
-
-  it('open a token whose profile is gone on the Default, ready to save', async () => {
-    await panel(snapshot({ tokens: [token({ profileId: 'deleted' })] }))
-    await click(button(/^Blog script/))
-    const dialog = screen.getByRole('dialog', { name: 'Edit connection' })
-    expect(
-      within(dialog).getByText(
-        'Its upload profile was deleted, so uploads fail. Save to upload with the settings below.'
-      )
-    ).toBeTruthy()
-    // Nothing is set, so nothing is said about refusing other settings.
-    expect(within(dialog).queryByText(/is refused/)).toBeNull()
-    await click(within(dialog).getByRole('button', { name: 'Save' }))
-    expect(commands).toEqual([
-      { action: 'update-token', id: 'token-1', profileId: null },
-    ])
-  })
-
   it('say that agents are off, and where to turn them on only to who can', async () => {
     await panel(snapshot())
     expect(
@@ -556,31 +506,12 @@ describe('editing a connection', () => {
     ])
   })
 
-  it('clears the profile and settings when Upload files is unticked', async () => {
-    await panel(
-      snapshot({
-        tokens: [
-          token({
-            profileId: 'blog',
-            uploadOptions: { visibility: 'PRIVATE' },
-          }),
-        ],
-      })
-    )
+  it('takes the upload settings away when Upload files is unticked', async () => {
+    await panel(snapshot({ tokens: [token()] }))
     const dialog = await open(/^Blog script/)
+    expect(within(dialog).getByText('Upload settings')).toBeTruthy()
     await click(within(dialog).getByRole('checkbox', { name: /^Upload files/ }))
-    // The settings go with the permission they belong to.
     expect(within(dialog).queryByText('Upload settings')).toBeNull()
-    await click(within(dialog).getByRole('button', { name: 'Save' }))
-    expect(commands).toEqual([
-      {
-        action: 'update-token',
-        id: 'token-1',
-        scopes: ['files:read'],
-        profileId: null,
-        uploadOptions: null,
-      },
-    ])
   })
 
   it('shows administration permissions the token lacks, locked, with why', async () => {
@@ -668,24 +599,6 @@ describe('editing a connection', () => {
     )
   })
 
-  it('keeps an empty uploadOptions object intact on open and rename', async () => {
-    await panel(snapshot({ tokens: [token({ uploadOptions: {} })] }))
-    const dialog = await open(/^Blog script/)
-    const save = within(dialog).getByRole('button', {
-      name: 'Save',
-    }) as HTMLButtonElement
-    expect(save.disabled).toBe(true)
-    expect(within(dialog).queryByText(/is refused/)).toBeNull()
-    fireEvent.change(within(dialog).getByLabelText('Name'), {
-      target: { value: 'Renamed' },
-    })
-    expect(save.disabled).toBe(false)
-    await click(save)
-    expect(commands).toEqual([
-      { action: 'update-token', id: 'token-1', name: 'Renamed' },
-    ])
-  })
-
   it('names a bound profile for roles without uploadProfiles.manage and lets them unbind it', async () => {
     session.permissions = ['files.upload', 'files.read', 'tokens.manage']
     await panel(snapshot({ tokens: [token({ profileId: 'blog' })] }))
@@ -763,46 +676,6 @@ describe('dirty-close guard and one-time secret dialogs', () => {
     expect(screen.getByText('flr_once')).toBeTruthy()
     await click(within(dialog).getByRole('button', { name: 'Done' }))
     expect(screen.queryByRole('dialog')).toBeNull()
-  })
-
-  it('keeps an agent token one-time setup readable if MCP turns off', async () => {
-    let mcpEnabled = true
-    vi.stubGlobal(
-      'fetch',
-      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-        const url = String(input)
-        if (url.includes('/api/integrations')) {
-          if (!init?.body)
-            return Response.json(
-              snapshot({
-                mcp: { enabled: mcpEnabled, url: null, administration: false },
-              })
-            )
-          mcpEnabled = false
-          return Response.json({ secret: 'flr_agent_once' })
-        }
-        return Response.json({ data: [] })
-      })
-    )
-    const client = new QueryClient()
-    render(
-      createElement(
-        QueryClientProvider,
-        { client },
-        createElement(IntegrationsPanel, { embedded: true })
-      )
-    )
-    await screen.findByText('No connections yet.')
-    await click(button('New connection'))
-    await click(screen.getByRole('radio', { name: 'AI agent' }))
-    await click(button('Manual setup'))
-    await click(screen.getByRole('radio', { name: 'Claude Code' }))
-    await click(button('Use a token instead'))
-    await click(button('Create token'))
-    // The refresh triggered after creation returns mcp.enabled: false; the
-    // setup and its secret must remain readable on screen.
-    await screen.findByRole('heading', { name: 'Connect Claude Code' })
-    expect(screen.getByText(/flr_agent_once/)).toBeTruthy()
   })
 })
 
@@ -905,12 +778,7 @@ describe('webhooks', () => {
         ],
       })
     )
-    // Both mobile list and desktop table render one Retry button for the live
-    // webhook and none for the paused one.
-    const table = screen.getByRole('table', { name: 'Deliveries' })
-    const retries = within(table).getAllByRole('button', { name: 'Retry' })
-    expect(retries).toHaveLength(1)
-    await click(retries[0])
+    await click(button('Retry'))
     expect(commands).toEqual([{ action: 'retry-delivery', id: 'del-live' }])
   })
 

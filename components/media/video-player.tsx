@@ -1,5 +1,3 @@
-'use client'
-
 import { type RefObject, useEffect, useRef, useState } from 'react'
 
 import {
@@ -43,17 +41,11 @@ interface VideoPlayerProps {
   name: string
   /** A picture shown until the video plays. */
   poster?: string
-  /** Called when the browser can't play the file. */
   onError?: () => void
   /** Sizes the player, such as the tallest it may grow. */
   className?: string
 }
 
-/**
- * Flare's video player: the browser decodes and streams the file, and Flare
- * draws the controls, so they look the same in every browser and theme. The
- * controls sit over the picture and step aside while it plays.
- */
 /**
  * Full screen and picture-in-picture: whether the browser offers them, whether
  * the player is in them, and the buttons' actions.
@@ -267,7 +259,7 @@ function CenterButton({
         role="status"
         className="flex h-14 w-14 items-center justify-center rounded-full bg-black/55 [@container(min-width:30rem)]:h-16 [@container(min-width:30rem)]:w-16"
       >
-        <Loader2 className="h-6 w-6 animate-spin" aria-hidden="true" />
+        <Loader2 className="h-6 w-6 animate-spin" />
         <span className="sr-only">Loading video…</span>
       </span>
     )
@@ -385,9 +377,9 @@ function ControlBar({
             className={mediaButtonClassName('media')}
           >
             {fullscreen ? (
-              <Minimize className="h-[18px] w-[18px]" aria-hidden="true" />
+              <Minimize className="h-[18px] w-[18px]" />
             ) : (
-              <Maximize className="h-[18px] w-[18px]" aria-hidden="true" />
+              <Maximize className="h-[18px] w-[18px]" />
             )}
           </button>
         )}
@@ -408,11 +400,11 @@ function PlayButton({ media }: { media: MediaControls }) {
       className={mediaButtonClassName('media')}
     >
       {state.ended ? (
-        <RotateCcw className="h-[18px] w-[18px]" aria-hidden="true" />
+        <RotateCcw className="h-[18px] w-[18px]" />
       ) : state.playing ? (
-        <Pause className="h-[18px] w-[18px] fill-current" aria-hidden="true" />
+        <Pause className="h-[18px] w-[18px] fill-current" />
       ) : (
-        <Play className="h-[18px] w-[18px] fill-current" aria-hidden="true" />
+        <Play className="h-[18px] w-[18px] fill-current" />
       )}
     </button>
   )

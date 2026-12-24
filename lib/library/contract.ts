@@ -90,10 +90,10 @@ export function isDateOrder(sort: FileSort): boolean {
 }
 
 export const GROUP_OPTIONS = [
-  { value: 'none', label: 'No grouping' },
-  { value: 'week', label: 'By week' },
-  { value: 'month', label: 'By month' },
-  { value: 'year', label: 'By year' },
+  { value: 'none', label: 'None' },
+  { value: 'week', label: 'Week' },
+  { value: 'month', label: 'Month' },
+  { value: 'year', label: 'Year' },
 ] as const
 export type FileGrouping = (typeof GROUP_OPTIONS)[number]['value']
 
@@ -263,38 +263,29 @@ export function timelineWindow(
   page: number,
   pageSize: number
 ) {
-  const safePage = Number.isSafeInteger(page) && page >= 1 ? page : 1
-  const safePageSize =
-    Number.isFinite(pageSize) && pageSize > 0 ? Math.floor(pageSize) : 0
   const query = listQuery(filters)
-  query.set('page', String(safePage))
-  query.set('limit', String(Math.max(1, safePageSize)))
+  query.set('page', String(page))
+  query.set('limit', String(pageSize))
   query.set('snapshot', timeline.snapshot)
   if (bucket.from && bucket.to) {
-    const fromMs = Date.parse(bucket.from)
-    const toMs = Date.parse(bucket.to)
-    if (Number.isFinite(fromMs) && Number.isFinite(toMs)) {
-      const filterFrom = filters.dateFrom ? Date.parse(filters.dateFrom) : NaN
-      const filterTo = filters.dateTo ? Date.parse(filters.dateTo) : NaN
-      query.set(
-        'dateFrom',
-        new Date(
-          Math.max(fromMs, Number.isFinite(filterFrom) ? filterFrom : -Infinity)
-        ).toISOString()
-      )
-      query.set(
-        'dateTo',
-        new Date(
-          Math.min(toMs - 1, Number.isFinite(filterTo) ? filterTo : Infinity)
-        ).toISOString()
-      )
-    }
+    // A date in the address may be unreadable: the bucket's own stands then.
+    const from = Date.parse(bucket.from)
+    const to = Date.parse(bucket.to) - 1
+    query.set(
+      'dateFrom',
+      new Date(
+        Math.max(from, Date.parse(filters.dateFrom ?? '') || from)
+      ).toISOString()
+    )
+    query.set(
+      'dateTo',
+      new Date(
+        Math.min(to, Date.parse(filters.dateTo ?? '') || to)
+      ).toISOString()
+    )
   }
   return {
     query,
-    length: Math.max(
-      0,
-      Math.min(safePageSize, bucket.count - (safePage - 1) * safePageSize)
-    ),
+    length: Math.min(pageSize, bucket.count - (page - 1) * pageSize),
   }
 }

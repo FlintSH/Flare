@@ -19,14 +19,13 @@ import {
 } from '@/lib/database/migrations/connection'
 import { readMigrations } from '@/lib/database/migrations/history'
 import { withMigrationLock } from '@/lib/database/migrations/runner'
-import { migrateConfig } from '@/lib/startup/default-config'
 import { hashFilePasswords } from '@/lib/startup/file-passwords'
 
 // Readies the database for the server, which scripts/start.sh starts next:
-// waits for PostgreSQL, applies the migrations, stores the default settings
-// and hashes file passwords left from the first releases. The image has no
-// Prisma CLI, so docker/prisma.js brings its commands here too, as do the two
-// scripts that run one step each.
+// waits for PostgreSQL, applies the migrations and hashes file passwords left
+// from the first releases. The server stores the default settings when it first
+// needs them. The image has no Prisma CLI, so docker/prisma.js brings its
+// commands here too.
 
 // For a database that has to recover first. The image's health check leaves
 // time for it.
@@ -58,7 +57,6 @@ async function waitForDatabase(
   const stopped = new Promise<never>((_, reject) =>
     signal.addEventListener('abort', () => reject(signal.reason))
   )
-  stopped.catch(() => {})
 
   const deadline = Date.now() + WAIT_MINUTES * 60_000
   for (;;) {
@@ -106,10 +104,6 @@ async function prepare(signal: AbortSignal): Promise<boolean> {
       onWait: announceWait,
     })
 
-    failure = 'Failed to run config migrations'
-    console.log('Running config migrations...')
-    await migrateConfig(db)
-
     failure = 'Failed to run password migrations'
     console.log('Running password migrations...')
     await hashFilePasswords(db, signal)
@@ -126,33 +120,10 @@ async function prepare(signal: AbortSignal): Promise<boolean> {
   }
 }
 
-/** Runs one step on its own, for scripts/migrate-config.js and its sibling. */
-async function runStep(
-  step: (client: PrismaClient) => Promise<void>,
-  failure: string
-): Promise<number> {
-  let client: PrismaClient | undefined
-  try {
-    client = await connect(databaseUrl())
-    await step(client)
-    return 0
-  } catch (error) {
-    printError(error)
-    console.error(failure)
-    return 1
-  } finally {
-    await client?.$disconnect()
-  }
-}
-
 async function main([command, ...args]: string[]): Promise<number> {
   switch (command) {
     case 'prisma':
       return runPrismaCommand(args, projectRoot())
-    case 'config':
-      return runStep(migrateConfig, 'Failed to migrate config')
-    case 'passwords':
-      return runStep(hashFilePasswords, 'Failed to migrate file passwords')
     case undefined:
       break
     default:

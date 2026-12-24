@@ -1,5 +1,3 @@
-'use client'
-
 import { useState } from 'react'
 
 import { Loader2, Plus } from 'lucide-react'
@@ -19,10 +17,10 @@ import { resolvePermissions } from '@/lib/permissions/catalog'
 import { userManagementRefusal } from '@/lib/permissions/policy'
 import { useRouter } from '@/lib/router/navigation'
 
+import { toastError } from '@/hooks/toast-error'
 import { useAccountQuery, useAccountRefresh } from '@/hooks/use-account-query'
 import { usePermissions } from '@/hooks/use-permissions'
 import type { ListedRole } from '@/hooks/use-roles'
-import { useToast } from '@/hooks/use-toast'
 
 import { PEOPLE_SEARCH, type Person, initials } from './people'
 import { PersonSearch } from './person-search'
@@ -79,14 +77,11 @@ function useMembership(
   const { user: actor } = usePermissions()
   const { update: refreshSession } = useSession()
   const router = useRouter()
-  const { toast } = useToast()
   const refreshSearch = useAccountRefresh(PEOPLE_SEARCH)
   const [pendingId, setPendingId] = useState<string | null>(null)
   const [announcement, setAnnouncement] = useState('')
 
-  /** The member list and the search results, which never reject. */
-  const reloadLists = () =>
-    Promise.all([reload(), refreshSearch()]).catch(() => {})
+  const reloadLists = () => Promise.all([reload(), refreshSearch()])
 
   async function setMember(person: Person, member: boolean) {
     if (pendingId) return
@@ -101,21 +96,17 @@ function useMembership(
       await reloadLists()
       onChanged()
       if (person.id === actor?.id) {
-        // Their own permissions changed with it. The change is saved even
-        // if the session can't be read again now.
-        await refreshSession().catch((error: unknown) =>
-          console.error('Could not refresh the session:', error)
-        )
+        // Their own permissions changed with it.
+        await refreshSession()
         router.refresh()
       }
     } else {
-      toast({
-        title: member
+      toastError(
+        member
           ? `Couldn’t add ${person.name}`
           : `Couldn’t remove ${person.name}`,
-        description: failure,
-        variant: 'destructive',
-      })
+        failure
+      )
       // What the account holds now, to try again from.
       void reloadLists()
     }
@@ -178,7 +169,7 @@ function SavedRoleMembers({
           <Popover open={adding} onOpenChange={setAdding}>
             <PopoverTrigger asChild>
               <Button type="button" variant="outline" size="sm">
-                <Plus aria-hidden="true" />
+                <Plus />
                 Add people
               </Button>
             </PopoverTrigger>
@@ -312,7 +303,7 @@ function MemberList({
                     onClick={() => onRemove(person)}
                   >
                     {pendingId === person.id && (
-                      <Loader2 className="animate-spin" aria-hidden="true" />
+                      <Loader2 className="animate-spin" />
                     )}
                     Remove
                   </Button>

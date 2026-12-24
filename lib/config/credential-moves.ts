@@ -1,7 +1,7 @@
 import { HttpError } from '@/lib/http/errors'
 import { s3StorageTarget, sameStorageTarget } from '@/lib/storage/targets'
 
-import { type FlareConfig, configSchema } from './index'
+import { type FlareConfig, configSchema, isPlainObject } from './index'
 import { oidcIssuer } from './oidc'
 import type { SettingsPatch } from './patch'
 
@@ -22,8 +22,6 @@ const DESTINATION_FIELDS = [
   'endpoint',
   'forcePathStyle',
 ] as const
-
-export type StorageDestinationField = (typeof DESTINATION_FIELDS)[number]
 
 /** What a storage patch does to where files go. */
 export function storageChange(saved: Storage, patch: StoragePatch) {
@@ -62,17 +60,14 @@ export function storageChange(saved: Storage, patch: StoragePatch) {
   }
 }
 
-const isObject = (value: unknown): value is Record<string, unknown> =>
-  typeof value === 'object' && value !== null && !Array.isArray(value)
-
 /** Whether the destination fields a request sent have the types the schema saves. */
 function wellTypedStorage(storage: unknown): storage is StoragePatch {
-  if (!isObject(storage)) return false
+  if (!isPlainObject(storage)) return false
   if (storage.provider !== undefined && typeof storage.provider !== 'string')
     return false
   if (storage.s3 === undefined) return true
   const s3 = storage.s3
-  if (!isObject(s3)) return false
+  if (!isPlainObject(s3)) return false
   return (
     ['bucket', 'region', 'endpoint', 'accessKeyId', 'secretAccessKey'].every(
       (field) => s3[field] === undefined || typeof s3[field] === 'string'
@@ -125,7 +120,7 @@ export function refuseMovedCredentials(
   const oidc = patch.general?.oidc
   if (
     oidc &&
-    isObject(oidc) &&
+    isPlainObject(oidc) &&
     (oidc.issuer === undefined || typeof oidc.issuer === 'string') &&
     oidcSecretMoves(saved.general.oidc, oidc)
   )

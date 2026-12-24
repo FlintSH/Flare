@@ -26,11 +26,9 @@ Text that is only spaces or empty lines can't be created. While the paste is bei
 
 ### Your draft
 
-What you've written stays while you move around Flare: open **Files** and come back, and the text and name are still there. Reloading the page, closing the tab or signing out ends the draft, so while it has text the browser asks first, on whichever Flare page is open. A paste that finishes after you left and came back clears its own text only, not anything you typed since. Drafts are kept in the tab's memory only, never in browser storage, because pastes often hold logs, keys and other private text.
+What you've written stays while you move around Flare: open **Files** and come back, and the text and name are still there. Reloading the page, closing the tab or signing out ends the draft, so while it has text the browser asks first, on whichever Flare page is open. If the draft gains text while a paste is being created, all of it stays, including the text just published. Drafts are kept in the tab's memory only, never in browser storage, because pastes often hold logs, keys and other private text.
 
 Choose **Open in Paste** on [Upload](./uploading#upload-from-your-browser) or any other [paste card](./moving-around#paste-anywhere). If you already have a draft, Flare adds the text after a blank line and tells you. If the text appears to contain a credential, the whole draft starts private. Review it before sharing.
-
-Earlier versions used a plain text box, offered no expiration, folder or tag choice, and lost the text when you left the page. Before this version you named the language yourself, and creating a paste replaced the text with its link.
 
 ## Flare reads what you paste
 
@@ -65,7 +63,7 @@ The paste is saved as `text/plain`, and the share page picks the highlighting fr
 | Shell and patches | `.sh`, `.bash`, `.zsh`, `.diff`, `.patch`                                       |
 | Other languages   | `.py`, `.java`, `.c`, `.h`, `.cpp`, `.cc`, `.hpp`, `.rs`, `.php`, `.go`, `.wat` |
 
-Flare reads the last extension, in any case: `notes.MD` is Markdown and `report.final.py` is Python. Any other extension, including `.txt` and `.log`, shows plain text without coloring. Uploaded files with a code MIME type, such as `text/x-python` or `text/x-shellscript`, are highlighted by that type when it's one of the languages above. Code in other languages, such as Ruby or Kotlin, shows plain text. Earlier versions showed shell scripts, diffs, TOML and INI files as plain text too. Files with another text type, such as `text/x-csharp`, are highlighted by their extension, like a paste. The extension also helps a recipient open the download in the right application.
+Flare reads the last extension, in any case: `notes.MD` is Markdown and `report.final.py` is Python. Any other extension, including `.txt` and `.log`, shows plain text without coloring. Uploaded files with a code MIME type, such as `text/x-python` or `text/x-shellscript`, are highlighted by that type when it's one of the languages above. Code in other languages, such as Ruby or Kotlin, shows plain text. Files with another text type, such as `text/x-csharp`, are highlighted by their extension, like a paste. The extension also helps a recipient open the download in the right application.
 
 Markdown pastes wrap long lines to fit the screen, so they stay readable on a phone. Code, logs and other plain text keep their line breaks and scroll sideways, so columns stay aligned; the bottom edge fades while more lines follow.
 

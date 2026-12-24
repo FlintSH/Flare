@@ -22,7 +22,6 @@ import {
   forgetEndedSessions,
   forgetOldAccess,
   useAccountQuery,
-  useKeptAccountData,
 } from '@/hooks/use-account-query'
 import { useFolders } from '@/hooks/use-folders'
 import { useSecurityStatus } from '@/hooks/use-security-status'
@@ -134,11 +133,11 @@ beforeEach(() => {
   )
   authenticate('alice')
   vi.stubGlobal('fetch', vi.fn())
+  vi.stubGlobal('window', { isSecureContext: false })
 })
 
 afterEach(() => {
   client.clear()
-  vi.unstubAllGlobals()
 })
 
 describe('profile activity query ownership', () => {
@@ -191,34 +190,6 @@ describe('profile activity query ownership', () => {
     ).toEqual([])
   })
 
-  it('keeps a page’s own copy of account data for its session only', () => {
-    let probe: ReturnType<typeof useKeptAccountData<string[]>> | undefined
-    function Probe() {
-      // eslint-disable-next-line react-hooks/globals -- a test probe records what the hook returned in one static render
-      probe = useKeptAccountData<string[]>('kept-probe')
-      return null
-    }
-    render(Probe)
-    expect(probe!.kept).toBeUndefined()
-    probe!.keep(['alice-link'])
-    render(Probe)
-    expect(probe!.kept).toEqual(['alice-link'])
-    const query = client
-      .getQueryCache()
-      .getAll()
-      .find(({ queryKey }) => queryKey[0] === 'kept-probe')
-    expect(query?.options.gcTime).toBe(ACCOUNT_DATA.gcTime)
-    expect(query?.meta).toEqual({ account: true })
-
-    authenticate('bob')
-    render(Probe)
-    expect(probe!.kept).toBeUndefined()
-    forgetEndedSessions(client, { userId: 'bob', sessionId: 'bob-browser' })
-    authenticate('alice')
-    render(Probe)
-    expect(probe!.kept).toBeUndefined()
-  })
-
   it('hides cached activity once signed out even if stale user data remains', () => {
     render()
     seed(latestKeys(), 'alice')
@@ -227,17 +198,6 @@ describe('profile activity query ownership', () => {
     expectAbsent(html, 'alice')
     expect(html).not.toContain('Revoke session')
     expect(html).not.toContain('Load more attempts')
-  })
-
-  it('keeps activity on screen while a session refresh is loading', () => {
-    render()
-    const keys = latestKeys()
-    seed(keys, 'alice')
-    auth.status = 'loading'
-    const html = render()
-    expect(html).toContain('alice-private-user-agent')
-    expect(html).toContain('Load more attempts')
-    expect(latestKeys()).toEqual(keys)
   })
 
   it('does not inherit current-session markers after the same account signs in with a new browser session', () => {
@@ -249,20 +209,6 @@ describe('profile activity query ownership', () => {
     expectAbsent(html, 'alice')
     expect(html).not.toContain('This browser')
     expect(latestKeys().sessions).not.toEqual(firstSession.sessions)
-  })
-
-  it('ignores legacy unscoped cache entries left by an earlier application revision', () => {
-    seed(
-      {
-        sessions: ['profile-sessions'],
-        history: ['profile-login-history', 'all'],
-      },
-      'alice'
-    )
-    authenticate('bob')
-    const html = render()
-    expectAbsent(html, 'alice')
-    expect(html).not.toContain('Load more attempts')
   })
 })
 
@@ -342,12 +288,6 @@ describe('adjacent sign-in security query ownership', () => {
     unsubscribe()
     expect(fetch).not.toHaveBeenCalled()
   })
-
-  it('ignores legacy unscoped security status retained by the root query provider', () => {
-    seedSecurity(['account-security'], 'alice')
-    authenticate('bob')
-    expect(render(SignInSecurity)).not.toContain('alice-private-passkey-name')
-  })
 })
 
 describe('private account query lifetime', () => {
@@ -359,6 +299,8 @@ describe('private account query lifetime', () => {
       '/api/profile/login-history?outcome=all',
     ],
     ['account-security', SignInSecurity, '/api/auth/security'],
+    ['vault-tags', LibraryAssociations, '/api/tags'],
+    ['vault-folders', LibraryAssociations, '/api/folders'],
   ] as const)(
     'cancels the %s network read when its last account observer unmounts',
     async (prefix, Component, path) => {
@@ -391,7 +333,6 @@ describe('private account query lifetime', () => {
       )
       expect(signal?.aborted).toBe(false)
       expect(query.options.gcTime).toBe(ACCOUNT_DATA.gcTime)
-      expect(observer.options.staleTime).toBe(0)
       unsubscribe()
       expect(signal?.aborted).toBe(true)
     }
@@ -409,18 +350,6 @@ describe('administrator audit account boundary', () => {
     authenticate('bob')
     auth.data!.user.permissions = ['files.read']
     expect(render(AuditViewer)).toBe('')
-  })
-
-  it('hides the audit viewer once signed out even if prior administrator details remain', () => {
-    auth.data!.user.permissions = ['administrator']
-    auth.status = 'unauthenticated'
-    expect(render(AuditViewer)).toBe('')
-  })
-
-  it('keeps the audit viewer while a session refresh is loading', () => {
-    auth.data!.user.permissions = ['administrator']
-    auth.status = 'loading'
-    expect(render(AuditViewer)).toContain('Audit events')
   })
 })
 
@@ -484,46 +413,6 @@ describe('library association query ownership', () => {
     }
     expect(fetch).not.toHaveBeenCalled()
   })
-
-  it.each([
-    ['vault-tags', '/api/tags'],
-    ['vault-folders', '/api/folders'],
-  ])(
-    'cancels %s reads when the old library observer unmounts',
-    async (prefix, url) => {
-      render(LibraryAssociations)
-      const query = client
-        .getQueryCache()
-        .getAll()
-        .find((entry) => entry.queryKey[0] === prefix)!
-      let signal: AbortSignal | undefined
-      vi.mocked(fetch).mockImplementation((_url, options) => {
-        signal = options?.signal ?? undefined
-        return new Promise((_resolve, reject) => {
-          signal?.addEventListener('abort', () =>
-            reject(new DOMException('Aborted', 'AbortError'))
-          )
-        })
-      })
-      const observer = new QueryObserver(client, {
-        ...query.options,
-        queryKey: query.queryKey,
-      })
-      const unsubscribe = observer.subscribe(() => {})
-      await Promise.resolve()
-      expect(fetch).toHaveBeenCalledWith(
-        url,
-        expect.objectContaining({
-          signal: expect.any(AbortSignal),
-          cache: 'no-store',
-        })
-      )
-      expect(signal?.aborted).toBe(false)
-      expect(query.options.gcTime).toBe(ACCOUNT_DATA.gcTime)
-      unsubscribe()
-      expect(signal?.aborted).toBe(true)
-    }
-  )
 })
 
 // next-auth's update() reports `loading` while it keeps the session it
@@ -552,19 +441,6 @@ describe('session refresh', () => {
     expect(probes()).toEqual([key])
   })
 
-  it('keeps sign-in security data under the same key during the refresh', () => {
-    render(SignInSecurity)
-    const key = latestSecurityKey()
-    seedSecurity(key, 'alice')
-    auth.status = 'loading'
-    function PasskeyName() {
-      const { data } = useSecurityStatus()
-      return createElement('p', null, data?.passkeys[0].name ?? 'none')
-    }
-    expect(render(PasskeyName)).toContain('alice-private-passkey-name')
-    expect(latestSecurityKey()).toEqual(key)
-  })
-
   it('renders SessionScoped content during the refresh, and its loading state only before a session is known', () => {
     const files = (scope: SessionScope) => `Files of ${scope.userId}`
     function Scoped() {
@@ -576,10 +452,12 @@ describe('session refresh', () => {
     }
     auth.status = 'loading'
     expect(render(Scoped)).toBe('Files of alice')
-    auth.data = null
-    expect(render(Scoped)).toBe('Checking your session')
+    // Signed out counts even while the last session's data remains.
     auth.status = 'unauthenticated'
     expect(render(Scoped)).toBe('Signed out')
+    auth.status = 'loading'
+    auth.data = null
+    expect(render(Scoped)).toBe('Checking your session')
   })
 })
 

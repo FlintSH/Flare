@@ -13,13 +13,13 @@ import { formatFileSize } from '@/lib/utils'
 
 import { type EmbedCard, embedFileLabel, renderEmbedCard } from './card'
 import type { Crawler } from './crawlers'
-import type { EmbedDocument, EmbedMedia } from './document'
 import {
   type EmbedMode,
   type PersonalEmbed,
   embedLayout,
   resolveEmbedSettings,
-} from './schema'
+} from './defaults'
+import type { EmbedDocument, EmbedMedia } from './document'
 
 /** What a preview reads from the file and its owner. */
 export const embedFileFields = {

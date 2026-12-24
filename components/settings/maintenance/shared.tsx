@@ -61,15 +61,12 @@ export function Disclosure({
     <Collapsible>
       <CollapsibleTrigger
         className={cn(
-          'group flex min-h-11 w-full items-center justify-between gap-2 rounded-md text-left text-sm font-medium hover:text-primary focus-visible:ring-2 focus-visible:ring-ring',
+          'group flex min-h-11 w-full items-center justify-between gap-2 rounded-md text-left text-sm font-medium hover:text-primary',
           className
         )}
       >
         {label}
-        <ChevronDown
-          className="size-4 shrink-0 text-muted-foreground group-data-[state=open]:rotate-180"
-          aria-hidden
-        />
+        <ChevronDown className="size-4 shrink-0 text-muted-foreground group-data-[state=open]:rotate-180" />
       </CollapsibleTrigger>
       <CollapsibleContent className="pb-3">{children}</CollapsibleContent>
     </Collapsible>
@@ -82,7 +79,6 @@ export function SearchLink() {
     <ActionButton asChild>
       <Link
         href={href}
-        prefetch={false}
         onClick={(event) => {
           if (
             event.button !== 0 ||

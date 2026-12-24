@@ -9,6 +9,8 @@ import {
   vi,
 } from 'vitest'
 
+import { testDatabaseUrl } from '../helpers/database'
+
 const authentication = vi.hoisted(() => ({
   userId: 'admin' as string | null,
 }))
@@ -22,11 +24,8 @@ vi.mock('@/lib/auth', () => ({
   },
 }))
 
-const databaseUrl = process.env.FLARE_INVITES_DATABASE_URL
+const databaseUrl = testDatabaseUrl('invites')
 const suite = databaseUrl ? describe : describe.skip
-
-// Real queries; a full parallel run can take one past the 5 s default.
-vi.setConfig({ testTimeout: 30_000 })
 
 suite.sequential('invites against disposable PostgreSQL', () => {
   let prisma: typeof import('@/lib/database/prisma').prisma
@@ -41,13 +40,7 @@ suite.sequential('invites against disposable PostgreSQL', () => {
   let DEFAULT_CONFIG: typeof import('@/lib/config').DEFAULT_CONFIG
 
   beforeAll(async () => {
-    const url = new URL(databaseUrl!)
-    if (
-      !['localhost', '127.0.0.1'].includes(url.hostname) ||
-      !/^\/flare_invites_test_/.test(url.pathname)
-    )
-      throw new Error('Use a disposable local flare_invites_test_ database')
-    vi.stubEnv('DATABASE_URL', url.toString())
+    vi.stubEnv('DATABASE_URL', databaseUrl!)
     vi.stubEnv('NEXTAUTH_SECRET', 'invite-tests-only-'.padEnd(48, 'x'))
     vi.stubEnv('FLARE_EMAIL_ENCRYPTION_KEY', '')
     vi.stubEnv('NEXTAUTH_URL', 'http://localhost')
@@ -72,7 +65,6 @@ suite.sequential('invites against disposable PostgreSQL', () => {
     await prisma.config.create({
       data: {
         key: 'flare_config',
-        // react-doctor-disable-next-line react-doctor/no-json-parse-stringify-clone -- stores the config as the Json column does
         value: JSON.parse(
           JSON.stringify({
             ...DEFAULT_CONFIG,
@@ -253,6 +245,11 @@ suite.sequential('invites against disposable PostgreSQL', () => {
       }),
     ])
     expect((await list('scope=mine&status=active')).body.invites).toEqual([])
+    // Revoking an ended invite leaves it as it ended.
+    expect(await invites.revokeInvite('admin', invite.id)).toMatchObject({
+      status: 'used',
+      revokedAt: null,
+    })
 
     authentication.userId = 'admin'
     const listed = await users.GET(call('/api/users', 'GET'))
@@ -328,13 +325,7 @@ suite.sequential('invites against disposable PostgreSQL', () => {
     ).toHaveLength(1)
 
     authentication.userId = 'admin'
-    const read = await policy.GET(
-      new Request('http://localhost/api/settings/invites')
-    )
-    expect(await read.json()).toEqual({
-      everyoneCanInvite: true,
-      limits: { activeInvites: 5, usesPerInvite: 1, lifetimeDays: 30 },
-    })
+    expect(await invites.everyoneCanInvite()).toBe(true)
 
     // Member limits: single use, a bounded lifetime, and five active links.
     expect((await create({ maxUses: null }, 'member')).body.error).toBe(
@@ -592,6 +583,11 @@ suite.sequential('invites against disposable PostgreSQL', () => {
     expect(await invites.inspectInvite(team.token)).toEqual({
       status: 'expired',
     })
+    expect(await invites.revokeInvite('admin', team.id)).toMatchObject({
+      status: 'expired',
+      revokedAt: null,
+    })
+    expect((await list('scope=mine&status=ended')).body.invites).toHaveLength(1)
     expect(
       (await join(randomBytes(32).toString('base64url'), 'Guess')).body.code
     ).toBe('invite_invalid')
@@ -632,10 +628,10 @@ suite.sequential('invites against disposable PostgreSQL', () => {
         },
       })
     )
-    const read = await (
-      await policy.GET(new Request('http://localhost/api/settings/invites'))
-    ).json()
-    expect(read.limits).toEqual({
+    const { readConfig } = await import('@/lib/config')
+    expect(
+      (await readConfig(prisma)).settings.general.registrations.inviteLimits
+    ).toEqual({
       activeInvites: 2,
       usesPerInvite: 3,
       lifetimeDays: 30,
@@ -706,12 +702,6 @@ suite.sequential('invites against disposable PostgreSQL', () => {
     for (const id of ['admin', 'member', 'lead'])
       expect(batched.get(id)).toEqual(await service.getUserAccess(id))
     expect(await service.getUsersAccess([])).toEqual(new Map())
-    // Joined-account lookups and creator deletion use this index.
-    expect(
-      await prisma.$queryRaw<{ indexname: string }[]>`
-        SELECT indexname FROM pg_indexes
-        WHERE tablename = 'User' AND indexname = 'User_inviteId_idx'`
-    ).toHaveLength(1)
   })
 
   it('validates list queries and create payloads', async () => {

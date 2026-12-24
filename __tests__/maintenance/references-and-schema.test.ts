@@ -5,10 +5,7 @@ import {
   classifyStoragePath,
   normalizeCanonicalPath,
 } from '@/lib/maintenance/references'
-import {
-  maintenanceActionSchema,
-  maintenanceScanRequestSchema,
-} from '@/lib/maintenance/schema'
+import { maintenanceActionSchema } from '@/lib/maintenance/schema'
 
 describe('maintenance path normalization and classification', () => {
   it('normalizes canonical paths and rejects traversal', () => {
@@ -160,27 +157,12 @@ describe('maintenance path normalization and classification', () => {
 })
 
 describe('maintenance schemas', () => {
-  it('enforces the 24-hour minimum grace window on scan requests', () => {
-    expect(maintenanceScanRequestSchema.safeParse({}).success).toBe(true)
-    expect(
-      maintenanceScanRequestSchema.safeParse({ graceHours: 24 }).success
-    ).toBe(true)
-    expect(
-      maintenanceScanRequestSchema.safeParse({ graceHours: 12 }).success
-    ).toBe(false)
-    expect(
-      maintenanceScanRequestSchema.safeParse({ graceHours: 48, extra: true })
-        .success
-    ).toBe(false)
-  })
-
   it('validates discriminated action payloads strictly', () => {
     expect(
       maintenanceActionSchema.safeParse({
         action: 'delete_orphans',
         scanId: 'scan-1',
         candidateIds: ['cand-1'],
-        confirmCount: 1,
       }).success
     ).toBe(true)
 
@@ -189,21 +171,13 @@ describe('maintenance schemas', () => {
         action: 'delete_orphans',
         scanId: 'scan-1',
         candidateIds: [],
-        confirmCount: 0,
       }).success
     ).toBe(false)
 
     expect(
       maintenanceActionSchema.safeParse({
-        action: 'wake_worker',
-        worker: 'storage-deletion',
-      }).success
-    ).toBe(true)
-
-    expect(
-      maintenanceActionSchema.safeParse({
         action: 'delete_unused_models',
-        modelIds: ['../etc'],
+        path: '../etc',
       }).success
     ).toBe(false)
   })

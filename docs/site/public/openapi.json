@@ -4,7 +4,7 @@
     "title": "Flare named-token API",
     "version": "1.0.0",
     "summary": "Account-scoped file uploads, file metadata, short links, and outbound file-ready events.",
-    "description": "Documents the current unversioned routes in Flare, not an /api/v1 prefix. Replace the server URL with your own instance. Only named-token-supported endpoints appear under paths; browser-session/admin routes are documented separately. Bearer tokens use application scopes, not OAuth. Upload sizes are bytes; list-file sizes are MiB. Some responses intentionally omit success or data wrappers. The info version versions this document; webhook payload version is independently 1. Every operation requires both its token scope and the owner’s current role permission (x-flare-permissions), rechecked on each request. Role/user administration and authenticator/passkey management remain browser-session-only. Two-factor authentication and passkeys protect interactive sign-in. The optional account passkey requirement blocks password and SSO sign-in and has separate emergency recovery codes; its management and recovery flow are also browser-only. Dedicated recovery identifies the current email case-insensitively, requires an unambiguous account match, and rejects conflicting legacy addresses without consuming a code. API tokens remain independent credentials with the same scopes, limits, and verification requirements. Browser security routes are documented in the handbook at api/security, not in paths. Personal session history/revocation and instance audit queries also require a browser session; audit reads require audit.read. These routes never accept named tokens or the legacy upload credential. See the x-flare-browser-session-api extension and handbook api/activity. Revoking browser sessions does not revoke API credentials. Audit recording adds no webhook event type. Owner-library archive browsing, extraction, and creation require an owner browser session. Separate share-page listing and entry routes follow file visibility/password rules, allowing anonymous reads of unprotected public archives. The listing route and entry form submissions are POSTs that accept a file password only in the request body; entry GET and HEAD requests rely on a short-lived, path-scoped unlock cookie issued after a password check, never on a password in the URL. They do not provide extraction. Shared archive body validation and file authorization complete before archive-processing capacity is reserved; body reading has a separate five-second deadline and 16 KiB limit. All archive routes reject Authorization headers, are documented at api/archives, and are excluded from named-token paths and scopes. GET /api/files/tags reads current tag membership for dashboard selections; it accepts an account browser session or legacy upload credential, not named tokens, and is documented at api/files#read-current-tags-for-a-selection rather than in paths. Invite links (create, list, revoke, and the Everyone invite switch) are browser-session-only, require invites.create, invites.manage, or settings permissions, and are documented at api/invites rather than in paths. POST /api/auth/register accepts an optional invite token that permits account creation while registration is closed; it is not a named-token operation. Until setup has created the first administrator, it answers 404 with an empty body, invites included. Invite changes add no webhook event type.",
+    "description": "Replace the server URL with your own instance. Only the routes that accept a named token are listed here. Send the token as a bearer token. Each operation needs its scope (x-flare-scope) and the owner’s current role permission (x-flare-permissions), both checked on every request. Upload sizes are bytes; file sizes in lists are MiB. Some responses have no success or data wrapper.",
     "license": {
       "name": "MIT",
       "url": "https://github.com/FlintSH/Flare/blob/main/LICENSE"
@@ -35,7 +35,6 @@
         "summary": "List and search your files",
         "tags": ["Files"],
         "description": "Requires the files:read scope. Pagination is offset-based except for image-anchor requests. File sizes in this response are MiB, not bytes. Results include only this account and use Cache-Control: private, no-store. The token owner must currently have files.read; role revocation applies on the next request. The optional snapshot upload-time ceiling supports bounded timeline windows; it does not freeze deletions or edits.",
-        "security": [{ "BearerAuth": [] }],
         "x-flare-scope": "files:read",
         "responses": {
           "200": {
@@ -80,15 +79,6 @@
               }
             }
           },
-          "401": {
-            "description": "Unauthorized: missing/invalid token, expired/revoked token, missing scope, or required email verification.",
-            "content": {
-              "application/json": {
-                "schema": { "$ref": "#/components/schemas/Error" },
-                "example": { "error": "Unauthorized" }
-              }
-            }
-          },
           "400": {
             "description": "Invalid page, limit, gallery pair, date, snapshot, visibility, or selected-ID filter.",
             "content": {
@@ -97,6 +87,8 @@
               }
             }
           },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "403": { "$ref": "#/components/responses/PermissionMissing" },
           "404": {
             "description": "Owned resource or upload session not found.",
             "content": {
@@ -105,48 +97,10 @@
               }
             }
           },
-          "500": {
-            "description": "The operation could not be completed.",
-            "content": {
-              "application/json": {
-                "schema": { "$ref": "#/components/schemas/ApiError" }
-              }
-            }
-          },
-          "403": {
-            "description": "Authenticated account lacks the required current role permission.",
-            "content": {
-              "application/json": {
-                "schema": { "$ref": "#/components/schemas/Error" },
-                "example": {
-                  "error": "You do not have permission to perform this action."
-                }
-              }
-            }
-          }
+          "500": { "$ref": "#/components/responses/OperationFailed" }
         },
         "parameters": [
-          {
-            "name": "ids",
-            "in": "query",
-            "required": false,
-            "description": "One comma-separated list of 1–100 distinct file IDs, each 1–128 characters without whitespace or ASCII control characters. Repeated ids parameters, duplicates, and empty members are invalid. Combined with ownership and every other filter; missing and unowned IDs are omitted. Normal sort and pagination still apply; use limit=100 to refresh a full selection.",
-            "style": "form",
-            "explode": false,
-            "schema": {
-              "type": "array",
-              "minItems": 1,
-              "maxItems": 100,
-              "uniqueItems": true,
-              "items": {
-                "type": "string",
-                "minLength": 1,
-                "maxLength": 128,
-                "pattern": "^[^\\s,\\u0000-\\u001f\\u007f]+$"
-              }
-            },
-            "example": ["FILE_ID_1", "FILE_ID_2"]
-          },
+          { "$ref": "#/components/parameters/FileIds" },
           {
             "name": "page",
             "in": "query",
@@ -161,76 +115,14 @@
             "description": "Positive integer. Values above 100 are capped at 100.",
             "schema": { "type": "integer", "minimum": 1, "default": 24 }
           },
-          {
-            "name": "search",
-            "in": "query",
-            "required": false,
-            "description": "Case-insensitive filename or OCR-text match.",
-            "schema": { "type": "string" }
-          },
-          {
-            "name": "sortBy",
-            "in": "query",
-            "required": false,
-            "description": "Sort order; unknown values fall back to newest.",
-            "schema": {
-              "type": "string",
-              "default": "newest",
-              "enum": [
-                "newest",
-                "oldest",
-                "largest",
-                "smallest",
-                "name",
-                "most-viewed",
-                "least-viewed",
-                "most-downloaded",
-                "least-downloaded"
-              ]
-            }
-          },
-          {
-            "name": "types",
-            "in": "query",
-            "required": false,
-            "description": "Comma-separated exact MIME types, for example image/png,image/jpeg.",
-            "schema": { "type": "string" }
-          },
-          {
-            "name": "dateFrom",
-            "in": "query",
-            "required": false,
-            "description": "Inclusive uploaded-at lower bound; use an ISO 8601 timestamp with timezone.",
-            "schema": { "type": "string" }
-          },
-          {
-            "name": "dateTo",
-            "in": "query",
-            "required": false,
-            "description": "Inclusive upper bound. A date-only value includes the final day in server-local time; explicit timestamps preserve their instant.",
-            "schema": { "type": "string" }
-          },
-          {
-            "name": "visibility",
-            "in": "query",
-            "required": false,
-            "description": "Comma-separated public, private, hasPassword. Conditions within this filter are ORed.",
-            "schema": { "type": "string" }
-          },
-          {
-            "name": "folder",
-            "in": "query",
-            "required": false,
-            "description": "Owned folder ID or unfiled. Direct folder membership, without descendants.",
-            "schema": { "type": "string" }
-          },
-          {
-            "name": "tag",
-            "in": "query",
-            "required": false,
-            "description": "Owned tag ID or untagged. Excluded tags do not count.",
-            "schema": { "type": "string" }
-          },
+          { "$ref": "#/components/parameters/FileSearch" },
+          { "$ref": "#/components/parameters/FileSort" },
+          { "$ref": "#/components/parameters/FileTypes" },
+          { "$ref": "#/components/parameters/FileDateFrom" },
+          { "$ref": "#/components/parameters/FileDateTo" },
+          { "$ref": "#/components/parameters/FileVisibility" },
+          { "$ref": "#/components/parameters/FileFolder" },
+          { "$ref": "#/components/parameters/FileTag" },
           {
             "name": "galleryAnchor",
             "in": "query",
@@ -260,7 +152,6 @@
         "summary": "Upload one file",
         "tags": ["Files"],
         "description": "Requires the files:upload scope. Stream one multipart file. Select profile/folder in headers or query and naming in a profile or the account's default upload settings before sending bytes. All upload limits and quota apply; accounts with quotas.bypass or Administrator are exempt from the default quota but not file-size limits. No multipart idempotency key is implemented. The token owner must currently have files.upload; role revocation applies on the next request. Without files.share, new uploads are private. Expiration requires files.delete for DELETE or files.share for SET_PRIVATE, including inherited defaults; missing action permission returns 403. Uploads applying tags/folders need tags.manage/folders.manage.",
-        "security": [{ "BearerAuth": [] }],
         "x-flare-scope": "files:upload",
         "responses": {
           "200": {
@@ -292,23 +183,8 @@
               }
             }
           },
-          "401": {
-            "description": "Unauthorized: missing/invalid token, expired/revoked token, missing scope, or required email verification.",
-            "content": {
-              "application/json": {
-                "schema": { "$ref": "#/components/schemas/Error" },
-                "example": { "error": "Unauthorized" }
-              }
-            }
-          },
-          "400": {
-            "description": "Invalid request/options, part list, file type, or expiration.",
-            "content": {
-              "application/json": {
-                "schema": { "$ref": "#/components/schemas/Error" }
-              }
-            }
-          },
+          "400": { "$ref": "#/components/responses/InvalidUploadRequest" },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
           "403": {
             "description": "Required current role permission is missing. The token's upload settings (a bound profile or settings of its own) refuse a differing option, profile, folder, or expiresAt; or an ownership or final token validity check failed, or a profileId form field names another profile than the X-Upload-Profile header or profileId query chose.",
             "content": {
@@ -317,76 +193,16 @@
               }
             }
           },
-          "404": {
-            "description": "Owned resource or upload session not found.",
-            "content": {
-              "application/json": {
-                "schema": { "$ref": "#/components/schemas/Error" }
-              }
-            }
-          },
-          "413": {
-            "description": "File size, quota, or part-size limit exceeded.",
-            "content": {
-              "application/json": {
-                "schema": { "$ref": "#/components/schemas/Error" }
-              }
-            }
-          },
-          "500": {
-            "description": "The operation could not be completed.",
-            "content": {
-              "application/json": {
-                "schema": { "$ref": "#/components/schemas/Error" }
-              }
-            }
-          },
-          "429": {
-            "description": "Upload-start rate limit: 30 requests per minute per client IP for unauthenticated floods, or the optional FLARE_UPLOAD_RATE_LIMIT per-account cap.",
-            "content": {
-              "application/json": {
-                "schema": { "$ref": "#/components/schemas/Error" },
-                "example": { "error": "Too many requests" }
-              }
-            },
-            "headers": {
-              "Retry-After": {
-                "description": "Seconds to wait; currently 60.",
-                "schema": { "type": "string" },
-                "example": "60"
-              }
-            }
-          }
+          "404": { "$ref": "#/components/responses/UploadResourceNotFound" },
+          "413": { "$ref": "#/components/responses/UploadTooLarge" },
+          "429": { "$ref": "#/components/responses/UploadRateLimited" },
+          "500": { "$ref": "#/components/responses/UploadOperationFailed" }
         },
         "parameters": [
-          {
-            "name": "X-Upload-Profile",
-            "in": "header",
-            "required": false,
-            "description": "Owned profile ID; none bypasses default. Must agree with query/body selection.",
-            "schema": { "type": "string" }
-          },
-          {
-            "name": "X-Upload-Folder",
-            "in": "header",
-            "required": false,
-            "description": "Owned destination folder ID; none means no folder, even where saved settings name one. Omitted, the token's upload settings or the profile in use decide. Must agree with query/body selection.",
-            "schema": { "type": "string" }
-          },
-          {
-            "name": "profileId",
-            "in": "query",
-            "required": false,
-            "description": "Owned profile ID or none. Must agree with header.",
-            "schema": { "type": "string" }
-          },
-          {
-            "name": "folderId",
-            "in": "query",
-            "required": false,
-            "description": "Owned folder ID or none (no folder, even where saved settings name one). Must agree with header.",
-            "schema": { "type": "string" }
-          }
+          { "$ref": "#/components/parameters/UploadProfileHeader" },
+          { "$ref": "#/components/parameters/UploadFolderHeader" },
+          { "$ref": "#/components/parameters/UploadProfileQuery" },
+          { "$ref": "#/components/parameters/UploadFolderQuery" }
         ],
         "requestBody": {
           "required": true,
@@ -407,7 +223,6 @@
         "summary": "List MIME types present in your account",
         "tags": ["Files"],
         "description": "Requires the files:read scope. Sorted distinct stored MIME types, not an allowlist of permitted upload types. The token owner must currently have files.read; role revocation applies on the next request.",
-        "security": [{ "BearerAuth": [] }],
         "x-flare-scope": "files:read",
         "responses": {
           "200": {
@@ -428,34 +243,9 @@
               }
             }
           },
-          "401": {
-            "description": "Unauthorized: missing/invalid token, expired/revoked token, missing scope, or required email verification.",
-            "content": {
-              "application/json": {
-                "schema": { "$ref": "#/components/schemas/Error" },
-                "example": { "error": "Unauthorized" }
-              }
-            }
-          },
-          "500": {
-            "description": "The operation could not be completed.",
-            "content": {
-              "application/json": {
-                "schema": { "$ref": "#/components/schemas/ApiError" }
-              }
-            }
-          },
-          "403": {
-            "description": "Authenticated account lacks the required current role permission.",
-            "content": {
-              "application/json": {
-                "schema": { "$ref": "#/components/schemas/Error" },
-                "example": {
-                  "error": "You do not have permission to perform this action."
-                }
-              }
-            }
-          }
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "403": { "$ref": "#/components/responses/PermissionMissing" },
+          "500": { "$ref": "#/components/responses/OperationFailed" }
         },
         "x-flare-permissions": ["files.read"]
       }
@@ -465,8 +255,7 @@
         "operationId": "initializeChunkUpload",
         "summary": "Initialize a chunk upload",
         "tags": ["Files"],
-        "description": "Requires the files:upload scope. Size is positive bytes. Snapshots upload options. Unknown JSON properties are rejected except the retired copyFormat field, which is ignored. Sessions depend on application temporary storage. The token owner must currently have files.upload; role revocation applies on the next request. Without files.share, new uploads are private. Expiration requires files.delete for DELETE or files.share for SET_PRIVATE, including inherited defaults; missing action permission returns 403. Uploads applying tags/folders need tags.manage/folders.manage. Records the actual storage target in server-side session metadata; clients cannot override that provenance.",
-        "security": [{ "BearerAuth": [] }],
+        "description": "Requires the files:upload scope. Size is positive bytes. Snapshots upload options. Unknown JSON properties are rejected. Sessions depend on application temporary storage. The token owner must currently have files.upload; role revocation applies on the next request. Without files.share, new uploads are private. Expiration requires files.delete for DELETE or files.share for SET_PRIVATE, including inherited defaults; missing action permission returns 403. Uploads applying tags/folders need tags.manage/folders.manage. Records the actual storage target in server-side session metadata; clients cannot override that provenance.",
         "x-flare-scope": "files:upload",
         "responses": {
           "200": {
@@ -483,101 +272,19 @@
               }
             }
           },
-          "401": {
-            "description": "Unauthorized: missing/invalid token, expired/revoked token, missing scope, or required email verification.",
-            "content": {
-              "application/json": {
-                "schema": { "$ref": "#/components/schemas/Error" },
-                "example": { "error": "Unauthorized" }
-              }
-            }
-          },
-          "400": {
-            "description": "Invalid request/options, part list, file type, or expiration.",
-            "content": {
-              "application/json": {
-                "schema": { "$ref": "#/components/schemas/Error" }
-              }
-            }
-          },
-          "403": {
-            "description": "Required current role permission is missing. The token's upload settings (a bound profile or settings of its own) refuse a differing option, profile, folder, or expiresAt; or an ownership or final token validity check failed.",
-            "content": {
-              "application/json": {
-                "schema": { "$ref": "#/components/schemas/Error" }
-              }
-            }
-          },
-          "404": {
-            "description": "Owned resource or upload session not found.",
-            "content": {
-              "application/json": {
-                "schema": { "$ref": "#/components/schemas/Error" }
-              }
-            }
-          },
-          "413": {
-            "description": "File size, quota, or part-size limit exceeded.",
-            "content": {
-              "application/json": {
-                "schema": { "$ref": "#/components/schemas/Error" }
-              }
-            }
-          },
-          "500": {
-            "description": "The operation could not be completed.",
-            "content": {
-              "application/json": {
-                "schema": { "$ref": "#/components/schemas/Error" }
-              }
-            }
-          },
-          "429": {
-            "description": "Upload-start rate limit: 30 requests per minute per client IP for unauthenticated floods, or the optional FLARE_UPLOAD_RATE_LIMIT per-account cap.",
-            "content": {
-              "application/json": {
-                "schema": { "$ref": "#/components/schemas/Error" },
-                "example": { "error": "Too many requests" }
-              }
-            },
-            "headers": {
-              "Retry-After": {
-                "description": "Seconds to wait; currently 60.",
-                "schema": { "type": "string" },
-                "example": "60"
-              }
-            }
-          }
+          "400": { "$ref": "#/components/responses/InvalidUploadRequest" },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "403": { "$ref": "#/components/responses/UploadForbidden" },
+          "404": { "$ref": "#/components/responses/UploadResourceNotFound" },
+          "413": { "$ref": "#/components/responses/UploadTooLarge" },
+          "429": { "$ref": "#/components/responses/UploadRateLimited" },
+          "500": { "$ref": "#/components/responses/UploadOperationFailed" }
         },
         "parameters": [
-          {
-            "name": "X-Upload-Profile",
-            "in": "header",
-            "required": false,
-            "description": "Owned profile ID; none bypasses default. Must agree with query/body selection.",
-            "schema": { "type": "string" }
-          },
-          {
-            "name": "X-Upload-Folder",
-            "in": "header",
-            "required": false,
-            "description": "Owned destination folder ID; none means no folder, even where saved settings name one. Omitted, the token's upload settings or the profile in use decide. Must agree with query/body selection.",
-            "schema": { "type": "string" }
-          },
-          {
-            "name": "profileId",
-            "in": "query",
-            "required": false,
-            "description": "Owned profile ID or none. Must agree with header.",
-            "schema": { "type": "string" }
-          },
-          {
-            "name": "folderId",
-            "in": "query",
-            "required": false,
-            "description": "Owned folder ID or none (no folder, even where saved settings name one). Must agree with header.",
-            "schema": { "type": "string" }
-          }
+          { "$ref": "#/components/parameters/UploadProfileHeader" },
+          { "$ref": "#/components/parameters/UploadFolderHeader" },
+          { "$ref": "#/components/parameters/UploadProfileQuery" },
+          { "$ref": "#/components/parameters/UploadFolderQuery" }
         ],
         "requestBody": {
           "required": true,
@@ -595,7 +302,6 @@
         "summary": "Get a part upload URL (query form)",
         "tags": ["Files"],
         "description": "Requires the files:upload scope. Not an upload-status or list-parts route. Refreshes activity. Both url and presignedUrl contain the same value. Local storage returns a local:// marker; use the authenticated PUT-part route. The token owner must currently have files.upload; role revocation applies on the next request. Without files.share, new uploads are private. Expiration requires files.delete for DELETE or files.share for SET_PRIVATE, including inherited defaults; missing action permission returns 403. Uploads applying tags/folders need tags.manage/folders.manage. Returns 409 if the actual storage target changed or upload metadata lacks provenance (including sessions started before the provenance upgrade). Initialize a new upload and resend its parts; do not reuse the old uploadId.",
-        "security": [{ "BearerAuth": [] }],
         "x-flare-scope": "files:upload",
         "responses": {
           "200": {
@@ -608,55 +314,12 @@
               }
             }
           },
-          "401": {
-            "description": "Unauthorized: missing/invalid token, expired/revoked token, missing scope, or required email verification.",
-            "content": {
-              "application/json": {
-                "schema": { "$ref": "#/components/schemas/Error" },
-                "example": { "error": "Unauthorized" }
-              }
-            }
-          },
-          "400": {
-            "description": "Invalid request/options, part list, file type, or expiration.",
-            "content": {
-              "application/json": {
-                "schema": { "$ref": "#/components/schemas/Error" }
-              }
-            }
-          },
-          "403": {
-            "description": "Required current role permission is missing. The token's upload settings (a bound profile or settings of its own) refuse a differing option, profile, folder, or expiresAt; or an ownership or final token validity check failed.",
-            "content": {
-              "application/json": {
-                "schema": { "$ref": "#/components/schemas/Error" }
-              }
-            }
-          },
-          "404": {
-            "description": "Owned resource or upload session not found.",
-            "content": {
-              "application/json": {
-                "schema": { "$ref": "#/components/schemas/Error" }
-              }
-            }
-          },
-          "409": {
-            "description": "Storage configuration changed or upload already completed.",
-            "content": {
-              "application/json": {
-                "schema": { "$ref": "#/components/schemas/Error" }
-              }
-            }
-          },
-          "500": {
-            "description": "The operation could not be completed.",
-            "content": {
-              "application/json": {
-                "schema": { "$ref": "#/components/schemas/Error" }
-              }
-            }
-          }
+          "400": { "$ref": "#/components/responses/InvalidUploadRequest" },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "403": { "$ref": "#/components/responses/UploadForbidden" },
+          "404": { "$ref": "#/components/responses/UploadResourceNotFound" },
+          "409": { "$ref": "#/components/responses/UploadConflict" },
+          "500": { "$ref": "#/components/responses/UploadOperationFailed" }
         },
         "parameters": [
           {
@@ -681,7 +344,6 @@
         "summary": "Complete a chunk upload (wrapped response)",
         "tags": ["Files"],
         "description": "Requires the files:upload scope. Same finalization as the dedicated completion route but requires uploadId in JSON and wraps output in data. Completion retries return the same committed file while session metadata exists. Does not refresh the inactivity timestamp. The token owner must currently have files.upload; role revocation applies on the next request. Without files.share, new uploads are private. Expiration requires files.delete for DELETE or files.share for SET_PRIVATE, including inherited defaults; missing action permission returns 403. Uploads applying tags/folders need tags.manage/folders.manage. Returns 409 if the actual storage target changed or upload metadata lacks provenance (including sessions started before the provenance upgrade). Initialize a new upload and resend its parts; do not reuse the old uploadId.",
-        "security": [{ "BearerAuth": [] }],
         "x-flare-scope": "files:upload",
         "responses": {
           "200": {
@@ -711,63 +373,13 @@
               }
             }
           },
-          "401": {
-            "description": "Unauthorized: missing/invalid token, expired/revoked token, missing scope, or required email verification.",
-            "content": {
-              "application/json": {
-                "schema": { "$ref": "#/components/schemas/Error" },
-                "example": { "error": "Unauthorized" }
-              }
-            }
-          },
-          "400": {
-            "description": "Invalid request/options, part list, file type, or expiration.",
-            "content": {
-              "application/json": {
-                "schema": { "$ref": "#/components/schemas/Error" }
-              }
-            }
-          },
-          "403": {
-            "description": "Required current role permission is missing. The token's upload settings (a bound profile or settings of its own) refuse a differing option, profile, folder, or expiresAt; or an ownership or final token validity check failed.",
-            "content": {
-              "application/json": {
-                "schema": { "$ref": "#/components/schemas/Error" }
-              }
-            }
-          },
-          "404": {
-            "description": "Owned resource or upload session not found.",
-            "content": {
-              "application/json": {
-                "schema": { "$ref": "#/components/schemas/Error" }
-              }
-            }
-          },
-          "409": {
-            "description": "Storage configuration changed or upload already completed.",
-            "content": {
-              "application/json": {
-                "schema": { "$ref": "#/components/schemas/Error" }
-              }
-            }
-          },
-          "413": {
-            "description": "File size, quota, or part-size limit exceeded.",
-            "content": {
-              "application/json": {
-                "schema": { "$ref": "#/components/schemas/Error" }
-              }
-            }
-          },
-          "500": {
-            "description": "The operation could not be completed.",
-            "content": {
-              "application/json": {
-                "schema": { "$ref": "#/components/schemas/Error" }
-              }
-            }
-          }
+          "400": { "$ref": "#/components/responses/InvalidUploadRequest" },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "403": { "$ref": "#/components/responses/UploadForbidden" },
+          "404": { "$ref": "#/components/responses/UploadResourceNotFound" },
+          "409": { "$ref": "#/components/responses/UploadConflict" },
+          "413": { "$ref": "#/components/responses/UploadTooLarge" },
+          "500": { "$ref": "#/components/responses/UploadOperationFailed" }
         },
         "requestBody": {
           "required": true,
@@ -785,13 +397,7 @@
     },
     "/api/files/chunks/{uploadId}/part/{partNumber}": {
       "parameters": [
-        {
-          "name": "uploadId",
-          "in": "path",
-          "required": true,
-          "description": "Upload session ID. Expires after one hour of inactivity.",
-          "schema": { "type": "string", "pattern": "^[a-z0-9]{1,100}$" }
-        },
+        { "$ref": "#/components/parameters/UploadId" },
         {
           "name": "partNumber",
           "in": "path",
@@ -805,7 +411,6 @@
         "summary": "Get a part upload URL",
         "tags": ["Files"],
         "description": "Requires the files:upload scope. S3 URL expires after one hour. PUT bytes to it without the Flare bearer token and retain the ETag response header. Local storage returns a local:// marker; use PUT to this Flare route instead. Refreshes session activity. The token owner must currently have files.upload; role revocation applies on the next request. Without files.share, new uploads are private. Expiration requires files.delete for DELETE or files.share for SET_PRIVATE, including inherited defaults; missing action permission returns 403. Uploads applying tags/folders need tags.manage/folders.manage. Returns 409 if the actual storage target changed or upload metadata lacks provenance (including sessions started before the provenance upgrade). Initialize a new upload and resend its parts; do not reuse the old uploadId.",
-        "security": [{ "BearerAuth": [] }],
         "x-flare-scope": "files:upload",
         "responses": {
           "200": {
@@ -816,55 +421,12 @@
               }
             }
           },
-          "401": {
-            "description": "Unauthorized: missing/invalid token, expired/revoked token, missing scope, or required email verification.",
-            "content": {
-              "application/json": {
-                "schema": { "$ref": "#/components/schemas/Error" },
-                "example": { "error": "Unauthorized" }
-              }
-            }
-          },
-          "400": {
-            "description": "Invalid request/options, part list, file type, or expiration.",
-            "content": {
-              "application/json": {
-                "schema": { "$ref": "#/components/schemas/Error" }
-              }
-            }
-          },
-          "403": {
-            "description": "Required current role permission is missing. The token's upload settings (a bound profile or settings of its own) refuse a differing option, profile, folder, or expiresAt; or an ownership or final token validity check failed.",
-            "content": {
-              "application/json": {
-                "schema": { "$ref": "#/components/schemas/Error" }
-              }
-            }
-          },
-          "404": {
-            "description": "Owned resource or upload session not found.",
-            "content": {
-              "application/json": {
-                "schema": { "$ref": "#/components/schemas/Error" }
-              }
-            }
-          },
-          "409": {
-            "description": "Storage configuration changed or upload already completed.",
-            "content": {
-              "application/json": {
-                "schema": { "$ref": "#/components/schemas/Error" }
-              }
-            }
-          },
-          "500": {
-            "description": "The operation could not be completed.",
-            "content": {
-              "application/json": {
-                "schema": { "$ref": "#/components/schemas/Error" }
-              }
-            }
-          }
+          "400": { "$ref": "#/components/responses/InvalidUploadRequest" },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "403": { "$ref": "#/components/responses/UploadForbidden" },
+          "404": { "$ref": "#/components/responses/UploadResourceNotFound" },
+          "409": { "$ref": "#/components/responses/UploadConflict" },
+          "500": { "$ref": "#/components/responses/UploadOperationFailed" }
         },
         "x-flare-permissions": ["files.upload"]
       },
@@ -873,7 +435,6 @@
         "summary": "Upload raw part bytes through Flare",
         "tags": ["Files"],
         "description": "Requires the files:upload scope. Works with local and S3 storage. Streams up to 1 GiB per part on local storage or up to 64 MiB when proxying S3 parts through Flare (direct presigned S3 PUTs allow up to 1 GiB), and no more than declared total size. Parts for the same uploadId may upload concurrently. Save lowercase data.etag as uppercase ETag in the completion body. Refreshes session activity. The token owner must currently have files.upload; role revocation applies on the next request. Without files.share, new uploads are private. Expiration requires files.delete for DELETE or files.share for SET_PRIVATE, including inherited defaults; missing action permission returns 403. Uploads applying tags/folders need tags.manage/folders.manage. Returns 409 if the actual storage target changed or upload metadata lacks provenance (including sessions started before the provenance upgrade). Initialize a new upload and resend its parts; do not reuse the old uploadId.",
-        "security": [{ "BearerAuth": [] }],
         "x-flare-scope": "files:upload",
         "responses": {
           "200": {
@@ -885,63 +446,13 @@
               }
             }
           },
-          "401": {
-            "description": "Unauthorized: missing/invalid token, expired/revoked token, missing scope, or required email verification.",
-            "content": {
-              "application/json": {
-                "schema": { "$ref": "#/components/schemas/Error" },
-                "example": { "error": "Unauthorized" }
-              }
-            }
-          },
-          "400": {
-            "description": "Invalid request/options, part list, file type, or expiration.",
-            "content": {
-              "application/json": {
-                "schema": { "$ref": "#/components/schemas/Error" }
-              }
-            }
-          },
-          "403": {
-            "description": "Required current role permission is missing. The token's upload settings (a bound profile or settings of its own) refuse a differing option, profile, folder, or expiresAt; or an ownership or final token validity check failed.",
-            "content": {
-              "application/json": {
-                "schema": { "$ref": "#/components/schemas/Error" }
-              }
-            }
-          },
-          "404": {
-            "description": "Owned resource or upload session not found.",
-            "content": {
-              "application/json": {
-                "schema": { "$ref": "#/components/schemas/Error" }
-              }
-            }
-          },
-          "409": {
-            "description": "Storage configuration changed or upload already completed.",
-            "content": {
-              "application/json": {
-                "schema": { "$ref": "#/components/schemas/Error" }
-              }
-            }
-          },
-          "413": {
-            "description": "File size, quota, or part-size limit exceeded.",
-            "content": {
-              "application/json": {
-                "schema": { "$ref": "#/components/schemas/Error" }
-              }
-            }
-          },
-          "500": {
-            "description": "The operation could not be completed.",
-            "content": {
-              "application/json": {
-                "schema": { "$ref": "#/components/schemas/Error" }
-              }
-            }
-          }
+          "400": { "$ref": "#/components/responses/InvalidUploadRequest" },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "403": { "$ref": "#/components/responses/UploadForbidden" },
+          "404": { "$ref": "#/components/responses/UploadResourceNotFound" },
+          "409": { "$ref": "#/components/responses/UploadConflict" },
+          "413": { "$ref": "#/components/responses/UploadTooLarge" },
+          "500": { "$ref": "#/components/responses/UploadOperationFailed" }
         },
         "requestBody": {
           "required": true,
@@ -959,21 +470,12 @@
       }
     },
     "/api/files/chunks/{uploadId}/complete": {
-      "parameters": [
-        {
-          "name": "uploadId",
-          "in": "path",
-          "required": true,
-          "description": "Upload session ID. Expires after one hour of inactivity.",
-          "schema": { "type": "string", "pattern": "^[a-z0-9]{1,100}$" }
-        }
-      ],
+      "parameters": [{ "$ref": "#/components/parameters/UploadId" }],
       "post": {
         "operationId": "completeChunkUpload",
         "summary": "Complete a chunk upload (unwrapped response)",
         "tags": ["Files"],
         "description": "Requires the files:upload scope. Returns upload links directly without a data/success wrapper. Unique parts are sorted by PartNumber. Actual size must equal declared size. Profile, folder, and naming cannot change; allowed sharing overrides apply. Repeated completion returns the existing file while metadata remains valid. Cancel an unfinished session with DELETE /api/files/chunks/{uploadId}. The token owner must currently have files.upload; role revocation applies on the next request. Without files.share, new uploads are private. Expiration requires files.delete for DELETE or files.share for SET_PRIVATE, including inherited defaults; missing action permission returns 403. Uploads applying tags/folders need tags.manage/folders.manage. Returns 409 if the actual storage target changed or upload metadata lacks provenance (including sessions started before the provenance upgrade). Initialize a new upload and resend its parts; do not reuse the old uploadId.",
-        "security": [{ "BearerAuth": [] }],
         "x-flare-scope": "files:upload",
         "responses": {
           "200": {
@@ -995,63 +497,13 @@
               }
             }
           },
-          "401": {
-            "description": "Unauthorized: missing/invalid token, expired/revoked token, missing scope, or required email verification.",
-            "content": {
-              "application/json": {
-                "schema": { "$ref": "#/components/schemas/Error" },
-                "example": { "error": "Unauthorized" }
-              }
-            }
-          },
-          "400": {
-            "description": "Invalid request/options, part list, file type, or expiration.",
-            "content": {
-              "application/json": {
-                "schema": { "$ref": "#/components/schemas/Error" }
-              }
-            }
-          },
-          "403": {
-            "description": "Required current role permission is missing. The token's upload settings (a bound profile or settings of its own) refuse a differing option, profile, folder, or expiresAt; or an ownership or final token validity check failed.",
-            "content": {
-              "application/json": {
-                "schema": { "$ref": "#/components/schemas/Error" }
-              }
-            }
-          },
-          "404": {
-            "description": "Owned resource or upload session not found.",
-            "content": {
-              "application/json": {
-                "schema": { "$ref": "#/components/schemas/Error" }
-              }
-            }
-          },
-          "409": {
-            "description": "Storage configuration changed or upload already completed.",
-            "content": {
-              "application/json": {
-                "schema": { "$ref": "#/components/schemas/Error" }
-              }
-            }
-          },
-          "413": {
-            "description": "File size, quota, or part-size limit exceeded.",
-            "content": {
-              "application/json": {
-                "schema": { "$ref": "#/components/schemas/Error" }
-              }
-            }
-          },
-          "500": {
-            "description": "The operation could not be completed.",
-            "content": {
-              "application/json": {
-                "schema": { "$ref": "#/components/schemas/Error" }
-              }
-            }
-          }
+          "400": { "$ref": "#/components/responses/InvalidUploadRequest" },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "403": { "$ref": "#/components/responses/UploadForbidden" },
+          "404": { "$ref": "#/components/responses/UploadResourceNotFound" },
+          "409": { "$ref": "#/components/responses/UploadConflict" },
+          "413": { "$ref": "#/components/responses/UploadTooLarge" },
+          "500": { "$ref": "#/components/responses/UploadOperationFailed" }
         },
         "requestBody": {
           "required": true,
@@ -1066,21 +518,12 @@
       }
     },
     "/api/files/chunks/{uploadId}": {
-      "parameters": [
-        {
-          "name": "uploadId",
-          "in": "path",
-          "required": true,
-          "description": "Upload session ID. Expires after 24 hours of inactivity.",
-          "schema": { "type": "string", "pattern": "^[a-z0-9]{1,100}$" }
-        }
-      ],
+      "parameters": [{ "$ref": "#/components/parameters/UploadId" }],
       "get": {
         "operationId": "getChunkUploadStatus",
         "summary": "Inspect a resumable chunk upload",
         "tags": ["Files"],
         "description": "Requires the files:upload scope. Returns the session's metadata, part-size limits, expiry timestamp, completion state, and the parts currently received so paused or restarted clients can resume without re-uploading finished parts. Refreshes session activity.",
-        "security": [{ "BearerAuth": [] }],
         "x-flare-scope": "files:upload",
         "responses": {
           "200": {
@@ -1091,23 +534,8 @@
               }
             }
           },
-          "401": {
-            "description": "Unauthorized: missing/invalid token, expired/revoked token, missing scope, or required email verification.",
-            "content": {
-              "application/json": {
-                "schema": { "$ref": "#/components/schemas/Error" },
-                "example": { "error": "Unauthorized" }
-              }
-            }
-          },
-          "403": {
-            "description": "Required current role permission is missing, or the token is bound to another upload profile.",
-            "content": {
-              "application/json": {
-                "schema": { "$ref": "#/components/schemas/Error" }
-              }
-            }
-          },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "403": { "$ref": "#/components/responses/UploadSessionForbidden" },
           "404": {
             "description": "Upload session not found, expired, aborted, or started by another account.",
             "content": {
@@ -1124,14 +552,7 @@
               }
             }
           },
-          "500": {
-            "description": "The operation could not be completed.",
-            "content": {
-              "application/json": {
-                "schema": { "$ref": "#/components/schemas/Error" }
-              }
-            }
-          }
+          "500": { "$ref": "#/components/responses/UploadOperationFailed" }
         },
         "x-flare-permissions": ["files.upload"]
       },
@@ -1140,7 +561,6 @@
         "summary": "Cancel a chunk upload",
         "tags": ["Files"],
         "description": "Requires the files:upload scope. Ends an unfinished chunk session the token owner started: Flare forgets the session and storage discards its parts (S3 aborts the multipart upload; local storage deletes temporary parts). Returns 409 when the file was already created; delete that file instead. Sessions nobody cancels expire after 24 hours of inactivity and are cleaned up the same way.",
-        "security": [{ "BearerAuth": [] }],
         "x-flare-scope": "files:upload",
         "responses": {
           "200": {
@@ -1164,23 +584,8 @@
               }
             }
           },
-          "401": {
-            "description": "Unauthorized: missing/invalid token, expired/revoked token, missing scope, or required email verification.",
-            "content": {
-              "application/json": {
-                "schema": { "$ref": "#/components/schemas/Error" },
-                "example": { "error": "Unauthorized" }
-              }
-            }
-          },
-          "403": {
-            "description": "Required current role permission is missing, or the token is bound to another upload profile.",
-            "content": {
-              "application/json": {
-                "schema": { "$ref": "#/components/schemas/Error" }
-              }
-            }
-          },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "403": { "$ref": "#/components/responses/UploadSessionForbidden" },
           "404": {
             "description": "Upload session not found, expired, or started by another account.",
             "content": {
@@ -1197,14 +602,7 @@
               }
             }
           },
-          "500": {
-            "description": "The operation could not be completed.",
-            "content": {
-              "application/json": {
-                "schema": { "$ref": "#/components/schemas/Error" }
-              }
-            }
-          }
+          "500": { "$ref": "#/components/responses/UploadOperationFailed" }
         },
         "x-flare-permissions": ["files.upload"]
       }
@@ -1215,7 +613,6 @@
         "summary": "List your short links",
         "tags": ["Short links"],
         "description": "Requires the urls:read scope. Newest first, without pagination. With id (up to 64 characters; an empty or longer one matches nothing), returns only that link when the token owner owns it, or an empty list. The token owner must currently have links.read; role revocation applies on the next request.",
-        "security": [{ "BearerAuth": [] }],
         "x-flare-scope": "urls:read",
         "parameters": [
           {
@@ -1258,34 +655,9 @@
               }
             }
           },
-          "401": {
-            "description": "Unauthorized: missing/invalid token, expired/revoked token, missing scope, or required email verification.",
-            "content": {
-              "application/json": {
-                "schema": { "$ref": "#/components/schemas/Error" },
-                "example": { "error": "Unauthorized" }
-              }
-            }
-          },
-          "500": {
-            "description": "The operation could not be completed.",
-            "content": {
-              "application/json": {
-                "schema": { "$ref": "#/components/schemas/ApiError" }
-              }
-            }
-          },
-          "403": {
-            "description": "Authenticated account lacks the required current role permission.",
-            "content": {
-              "application/json": {
-                "schema": { "$ref": "#/components/schemas/Error" },
-                "example": {
-                  "error": "You do not have permission to perform this action."
-                }
-              }
-            }
-          }
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "403": { "$ref": "#/components/responses/PermissionMissing" },
+          "500": { "$ref": "#/components/responses/OperationFailed" }
         },
         "x-flare-permissions": ["links.read"]
       },
@@ -1294,7 +666,6 @@
         "summary": "Create a short link",
         "tags": ["Short links"],
         "description": "Requires the urls:write scope. Uses the chosen code, or generates a unique six-character code. Build the public link as instance origin + /u/ + shortCode. A code any link already uses, in any letter case, returns 409. No expiration or password parameter. Repeated creation can produce another link. Malformed JSON returns 400. The token owner must currently have links.create; role revocation applies on the next request.",
-        "security": [{ "BearerAuth": [] }],
         "x-flare-scope": "urls:write",
         "responses": {
           "200": {
@@ -1323,42 +694,16 @@
               }
             }
           },
-          "401": {
-            "description": "Unauthorized: missing/invalid token, expired/revoked token, missing scope, or required email verification.",
-            "content": {
-              "application/json": {
-                "schema": { "$ref": "#/components/schemas/Error" },
-                "example": { "error": "Unauthorized" }
-              }
-            }
-          },
           "400": {
-            "description": "Invalid request/options, part list, file type, or expiration.",
+            "description": "Invalid destination or code, or malformed JSON.",
             "content": {
               "application/json": {
                 "schema": { "$ref": "#/components/schemas/ApiError" }
               }
             }
           },
-          "500": {
-            "description": "The operation could not be completed.",
-            "content": {
-              "application/json": {
-                "schema": { "$ref": "#/components/schemas/ApiError" }
-              }
-            }
-          },
-          "403": {
-            "description": "Authenticated account lacks the required current role permission.",
-            "content": {
-              "application/json": {
-                "schema": { "$ref": "#/components/schemas/Error" },
-                "example": {
-                  "error": "You do not have permission to perform this action."
-                }
-              }
-            }
-          },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "403": { "$ref": "#/components/responses/PermissionMissing" },
           "409": {
             "description": "The chosen code is already used by a link, in some letter case.",
             "content": {
@@ -1370,7 +715,8 @@
                 }
               }
             }
-          }
+          },
+          "500": { "$ref": "#/components/responses/OperationFailed" }
         },
         "requestBody": {
           "required": true,
@@ -1396,17 +742,8 @@
         "summary": "Change where your short link leads",
         "tags": ["Short links"],
         "description": "Requires urls:write. Use the link record ID, not its shortCode. Only the destination changes: the code, and so every copy already shared, stays, and the click count is kept. Any field other than url returns 400. The token owner must currently have both links.create and links.delete, because a new destination retires the old redirect; role revocation applies on the next request.",
-        "security": [{ "BearerAuth": [] }],
         "x-flare-scope": "urls:write",
-        "parameters": [
-          {
-            "name": "id",
-            "in": "path",
-            "required": true,
-            "description": "Short-link record ID.",
-            "schema": { "type": "string" }
-          }
-        ],
+        "parameters": [{ "$ref": "#/components/parameters/ShortLinkId" }],
         "requestBody": {
           "required": true,
           "description": "JSON request.",
@@ -1454,15 +791,7 @@
               }
             }
           },
-          "401": {
-            "description": "Unauthorized: missing/invalid token, expired/revoked token, missing scope, or required email verification.",
-            "content": {
-              "application/json": {
-                "schema": { "$ref": "#/components/schemas/Error" },
-                "example": { "error": "Unauthorized" }
-              }
-            }
-          },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
           "403": {
             "description": "Required current role permissions are missing: both links.create and links.delete. Link belongs to another account.",
             "content": {
@@ -1472,23 +801,8 @@
               }
             }
           },
-          "404": {
-            "description": "Link does not exist.",
-            "content": {
-              "application/json": {
-                "schema": { "$ref": "#/components/schemas/ApiError" },
-                "example": { "success": false, "error": "URL not found" }
-              }
-            }
-          },
-          "500": {
-            "description": "Internal server error.",
-            "content": {
-              "application/json": {
-                "schema": { "$ref": "#/components/schemas/ApiError" }
-              }
-            }
-          }
+          "404": { "$ref": "#/components/responses/ShortLinkNotFound" },
+          "500": { "$ref": "#/components/responses/InternalServerError" }
         },
         "x-flare-permissions": ["links.create", "links.delete"]
       },
@@ -1497,28 +811,11 @@
         "summary": "Delete your short link",
         "tags": ["Short links"],
         "description": "Requires urls:write. Use the link record ID, not its shortCode. The token owner must currently have links.delete; role revocation applies on the next request.",
-        "security": [{ "BearerAuth": [] }],
         "x-flare-scope": "urls:write",
-        "parameters": [
-          {
-            "name": "id",
-            "in": "path",
-            "required": true,
-            "description": "Short-link record ID.",
-            "schema": { "type": "string" }
-          }
-        ],
+        "parameters": [{ "$ref": "#/components/parameters/ShortLinkId" }],
         "responses": {
           "204": { "description": "Deleted. No response body." },
-          "401": {
-            "description": "Unauthorized: missing/invalid token, expired/revoked token, missing scope, or required email verification.",
-            "content": {
-              "application/json": {
-                "schema": { "$ref": "#/components/schemas/Error" },
-                "example": { "error": "Unauthorized" }
-              }
-            }
-          },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
           "403": {
             "description": "Required current role permission is missing. Link belongs to another account.",
             "content": {
@@ -1528,23 +825,8 @@
               }
             }
           },
-          "404": {
-            "description": "Link does not exist.",
-            "content": {
-              "application/json": {
-                "schema": { "$ref": "#/components/schemas/ApiError" },
-                "example": { "success": false, "error": "URL not found" }
-              }
-            }
-          },
-          "500": {
-            "description": "Internal server error.",
-            "content": {
-              "application/json": {
-                "schema": { "$ref": "#/components/schemas/ApiError" }
-              }
-            }
-          }
+          "404": { "$ref": "#/components/responses/ShortLinkNotFound" },
+          "500": { "$ref": "#/components/responses/InternalServerError" }
         },
         "x-flare-permissions": ["links.delete"]
       }
@@ -1555,101 +837,18 @@
         "summary": "Count file timeline buckets across your account",
         "tags": ["Files"],
         "description": "Database-aggregated counts only; no file metadata. Uses the same account-scoped filters as GET /api/files. Returns a fresh upload-time snapshot ceiling and nonempty calendar buckets, ordered newest or oldest. For non-date sorts returns one undated bucket. Fetch each visible window through GET /api/files with the same filters, snapshot, and date range intersected with the bucket. The snapshot does not freeze edits, deletions, or backdated inserts.",
-        "security": [{ "BearerAuth": [] }],
         "x-flare-scope": "files:read",
         "x-flare-permissions": ["files.read"],
         "parameters": [
-          {
-            "name": "ids",
-            "in": "query",
-            "required": false,
-            "description": "One comma-separated list of 1–100 distinct file IDs, each 1–128 characters without whitespace or ASCII control characters. Repeated ids parameters, duplicates, and empty members are invalid. Combined with ownership and every other filter; missing and unowned IDs are omitted. Normal sort and pagination still apply; use limit=100 to refresh a full selection.",
-            "style": "form",
-            "explode": false,
-            "schema": {
-              "type": "array",
-              "minItems": 1,
-              "maxItems": 100,
-              "uniqueItems": true,
-              "items": {
-                "type": "string",
-                "minLength": 1,
-                "maxLength": 128,
-                "pattern": "^[^\\s,\\u0000-\\u001f\\u007f]+$"
-              }
-            },
-            "example": ["FILE_ID_1", "FILE_ID_2"]
-          },
-          {
-            "name": "search",
-            "in": "query",
-            "required": false,
-            "description": "Case-insensitive filename or OCR-text match.",
-            "schema": { "type": "string" }
-          },
-          {
-            "name": "sortBy",
-            "in": "query",
-            "required": false,
-            "description": "Sort order; unknown values fall back to newest.",
-            "schema": {
-              "type": "string",
-              "default": "newest",
-              "enum": [
-                "newest",
-                "oldest",
-                "largest",
-                "smallest",
-                "name",
-                "most-viewed",
-                "least-viewed",
-                "most-downloaded",
-                "least-downloaded"
-              ]
-            }
-          },
-          {
-            "name": "types",
-            "in": "query",
-            "required": false,
-            "description": "Comma-separated exact MIME types, for example image/png,image/jpeg.",
-            "schema": { "type": "string" }
-          },
-          {
-            "name": "dateFrom",
-            "in": "query",
-            "required": false,
-            "description": "Inclusive uploaded-at lower bound; use an ISO 8601 timestamp with timezone.",
-            "schema": { "type": "string" }
-          },
-          {
-            "name": "dateTo",
-            "in": "query",
-            "required": false,
-            "description": "Inclusive upper bound. A date-only value includes the final day in server-local time; explicit timestamps preserve their instant.",
-            "schema": { "type": "string" }
-          },
-          {
-            "name": "visibility",
-            "in": "query",
-            "required": false,
-            "description": "Comma-separated public, private, hasPassword. Conditions within this filter are ORed.",
-            "schema": { "type": "string" }
-          },
-          {
-            "name": "folder",
-            "in": "query",
-            "required": false,
-            "description": "Owned folder ID or unfiled. Direct folder membership, without descendants.",
-            "schema": { "type": "string" }
-          },
-          {
-            "name": "tag",
-            "in": "query",
-            "required": false,
-            "description": "Owned tag ID or untagged. Excluded tags do not count.",
-            "schema": { "type": "string" }
-          },
+          { "$ref": "#/components/parameters/FileIds" },
+          { "$ref": "#/components/parameters/FileSearch" },
+          { "$ref": "#/components/parameters/FileSort" },
+          { "$ref": "#/components/parameters/FileTypes" },
+          { "$ref": "#/components/parameters/FileDateFrom" },
+          { "$ref": "#/components/parameters/FileDateTo" },
+          { "$ref": "#/components/parameters/FileVisibility" },
+          { "$ref": "#/components/parameters/FileFolder" },
+          { "$ref": "#/components/parameters/FileTag" },
           {
             "name": "groupBy",
             "in": "query",
@@ -1708,15 +907,6 @@
               }
             }
           },
-          "401": {
-            "description": "Unauthorized: missing/invalid token, expired/revoked token, missing scope, or required email verification.",
-            "content": {
-              "application/json": {
-                "schema": { "$ref": "#/components/schemas/Error" },
-                "example": { "error": "Unauthorized" }
-              }
-            }
-          },
           "400": {
             "description": "Invalid groupBy, timezone, date, or visibility filter.",
             "content": {
@@ -1725,25 +915,9 @@
               }
             }
           },
-          "500": {
-            "description": "The operation could not be completed.",
-            "content": {
-              "application/json": {
-                "schema": { "$ref": "#/components/schemas/ApiError" }
-              }
-            }
-          },
-          "403": {
-            "description": "Authenticated account lacks the required current role permission.",
-            "content": {
-              "application/json": {
-                "schema": { "$ref": "#/components/schemas/Error" },
-                "example": {
-                  "error": "You do not have permission to perform this action."
-                }
-              }
-            }
-          }
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "403": { "$ref": "#/components/responses/PermissionMissing" },
+          "500": { "$ref": "#/components/responses/OperationFailed" }
         }
       }
     }
@@ -1789,11 +963,11 @@
           }
         },
         "responses": {
+          "408": { "description": "Timeout; retry eligible." },
+          "429": { "description": "Throttled; retry on Flare fixed schedule." },
           "2XX": {
             "description": "Event durably accepted (for example 204). Duplicate accepted events should also return 2xx."
           },
-          "408": { "description": "Timeout; retry eligible." },
-          "429": { "description": "Throttled; retry on Flare fixed schedule." },
           "5XX": { "description": "Receiver failure; retry eligible." },
           "default": {
             "description": "Other 3xx/4xx permanently fail this automatic cycle. Redirects are not followed."
@@ -1809,6 +983,260 @@
         "scheme": "bearer",
         "bearerFormat": "flr_…",
         "description": "Named API token from Profile → Integrations. Select files:read, files:upload, urls:read, urls:write as needed. Required scope is recorded in each operation description and x-flare-scope; HTTP bearer security arrays are empty because this is not OAuth. Missing scopes produce 401. Required owner permission is recorded in x-flare-permissions. Missing current role permission produces 403 after authentication succeeds. Administrator never expands token scopes."
+      }
+    },
+    "responses": {
+      "Unauthorized": {
+        "description": "Unauthorized: missing/invalid token, expired token, missing scope, or required email verification.",
+        "content": {
+          "application/json": {
+            "schema": { "$ref": "#/components/schemas/Error" },
+            "example": { "error": "Unauthorized" }
+          }
+        }
+      },
+      "PermissionMissing": {
+        "description": "Authenticated account lacks the required current role permission.",
+        "content": {
+          "application/json": {
+            "schema": { "$ref": "#/components/schemas/Error" },
+            "example": {
+              "error": "You do not have permission to perform this action."
+            }
+          }
+        }
+      },
+      "OperationFailed": {
+        "description": "The operation could not be completed.",
+        "content": {
+          "application/json": {
+            "schema": { "$ref": "#/components/schemas/ApiError" }
+          }
+        }
+      },
+      "InvalidUploadRequest": {
+        "description": "Invalid request/options, part list, file type, or expiration.",
+        "content": {
+          "application/json": {
+            "schema": { "$ref": "#/components/schemas/Error" }
+          }
+        }
+      },
+      "UploadResourceNotFound": {
+        "description": "Owned resource or upload session not found.",
+        "content": {
+          "application/json": {
+            "schema": { "$ref": "#/components/schemas/Error" }
+          }
+        }
+      },
+      "UploadTooLarge": {
+        "description": "File size, quota, or part-size limit exceeded.",
+        "content": {
+          "application/json": {
+            "schema": { "$ref": "#/components/schemas/Error" }
+          }
+        }
+      },
+      "UploadRateLimited": {
+        "description": "Upload-start rate limit: 30 requests per minute per client IP for unauthenticated floods, or the optional FLARE_UPLOAD_RATE_LIMIT per-account cap.",
+        "content": {
+          "application/json": {
+            "schema": { "$ref": "#/components/schemas/Error" },
+            "example": { "error": "Too many requests" }
+          }
+        },
+        "headers": {
+          "Retry-After": {
+            "description": "Seconds to wait; currently 60.",
+            "schema": { "type": "string" },
+            "example": "60"
+          }
+        }
+      },
+      "UploadOperationFailed": {
+        "description": "The operation could not be completed.",
+        "content": {
+          "application/json": {
+            "schema": { "$ref": "#/components/schemas/Error" }
+          }
+        }
+      },
+      "UploadForbidden": {
+        "description": "Required current role permission is missing. The token's upload settings (a bound profile or settings of its own) refuse a differing option, profile, folder, or expiresAt; or an ownership or final token validity check failed.",
+        "content": {
+          "application/json": {
+            "schema": { "$ref": "#/components/schemas/Error" }
+          }
+        }
+      },
+      "UploadConflict": {
+        "description": "Storage configuration changed or upload already completed.",
+        "content": {
+          "application/json": {
+            "schema": { "$ref": "#/components/schemas/Error" }
+          }
+        }
+      },
+      "UploadSessionForbidden": {
+        "description": "Required current role permission is missing, or the token is bound to another upload profile.",
+        "content": {
+          "application/json": {
+            "schema": { "$ref": "#/components/schemas/Error" }
+          }
+        }
+      },
+      "ShortLinkNotFound": {
+        "description": "Link does not exist.",
+        "content": {
+          "application/json": {
+            "schema": { "$ref": "#/components/schemas/ApiError" },
+            "example": { "success": false, "error": "URL not found" }
+          }
+        }
+      },
+      "InternalServerError": {
+        "description": "Internal server error.",
+        "content": {
+          "application/json": {
+            "schema": { "$ref": "#/components/schemas/ApiError" }
+          }
+        }
+      }
+    },
+    "parameters": {
+      "FileIds": {
+        "name": "ids",
+        "in": "query",
+        "required": false,
+        "description": "One comma-separated list of 1–100 distinct file IDs, each 1–128 characters without whitespace or ASCII control characters. Repeated ids parameters, duplicates, and empty members are invalid. Combined with ownership and every other filter; missing and unowned IDs are omitted. Normal sort and pagination still apply; use limit=100 to refresh a full selection.",
+        "style": "form",
+        "explode": false,
+        "schema": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 100,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "pattern": "^[^\\s,\\u0000-\\u001f\\u007f]+$"
+          }
+        },
+        "example": ["FILE_ID_1", "FILE_ID_2"]
+      },
+      "FileSearch": {
+        "name": "search",
+        "in": "query",
+        "required": false,
+        "description": "Case-insensitive filename or OCR-text match.",
+        "schema": { "type": "string" }
+      },
+      "FileSort": {
+        "name": "sortBy",
+        "in": "query",
+        "required": false,
+        "description": "Sort order; unknown values fall back to newest.",
+        "schema": {
+          "type": "string",
+          "default": "newest",
+          "enum": [
+            "newest",
+            "oldest",
+            "largest",
+            "smallest",
+            "name",
+            "most-viewed",
+            "least-viewed",
+            "most-downloaded",
+            "least-downloaded"
+          ]
+        }
+      },
+      "FileTypes": {
+        "name": "types",
+        "in": "query",
+        "required": false,
+        "description": "Comma-separated exact MIME types, for example image/png,image/jpeg.",
+        "schema": { "type": "string" }
+      },
+      "FileDateFrom": {
+        "name": "dateFrom",
+        "in": "query",
+        "required": false,
+        "description": "Inclusive uploaded-at lower bound; use an ISO 8601 timestamp with timezone.",
+        "schema": { "type": "string" }
+      },
+      "FileDateTo": {
+        "name": "dateTo",
+        "in": "query",
+        "required": false,
+        "description": "Inclusive upper bound. A date-only value includes the final day in server-local time; explicit timestamps preserve their instant.",
+        "schema": { "type": "string" }
+      },
+      "FileVisibility": {
+        "name": "visibility",
+        "in": "query",
+        "required": false,
+        "description": "Comma-separated public, private, hasPassword. Conditions within this filter are ORed.",
+        "schema": { "type": "string" }
+      },
+      "FileFolder": {
+        "name": "folder",
+        "in": "query",
+        "required": false,
+        "description": "Owned folder ID or unfiled. Direct folder membership, without descendants.",
+        "schema": { "type": "string" }
+      },
+      "FileTag": {
+        "name": "tag",
+        "in": "query",
+        "required": false,
+        "description": "Owned tag ID or untagged. Excluded tags do not count.",
+        "schema": { "type": "string" }
+      },
+      "UploadProfileHeader": {
+        "name": "X-Upload-Profile",
+        "in": "header",
+        "required": false,
+        "description": "Owned profile ID; none bypasses default. Must agree with query/body selection.",
+        "schema": { "type": "string" }
+      },
+      "UploadFolderHeader": {
+        "name": "X-Upload-Folder",
+        "in": "header",
+        "required": false,
+        "description": "Owned destination folder ID; none means no folder, even where saved settings name one. Omitted, the token's upload settings or the profile in use decide. Must agree with query/body selection.",
+        "schema": { "type": "string" }
+      },
+      "UploadProfileQuery": {
+        "name": "profileId",
+        "in": "query",
+        "required": false,
+        "description": "Owned profile ID or none. Must agree with header.",
+        "schema": { "type": "string" }
+      },
+      "UploadFolderQuery": {
+        "name": "folderId",
+        "in": "query",
+        "required": false,
+        "description": "Owned folder ID or none (no folder, even where saved settings name one). Must agree with header.",
+        "schema": { "type": "string" }
+      },
+      "UploadId": {
+        "name": "uploadId",
+        "in": "path",
+        "required": true,
+        "description": "Upload session ID. Expires after 24 hours of inactivity.",
+        "schema": { "type": "string", "pattern": "^[a-z0-9]{1,100}$" }
+      },
+      "ShortLinkId": {
+        "name": "id",
+        "in": "path",
+        "required": true,
+        "description": "Short-link record ID.",
+        "schema": { "type": "string" }
       }
     },
     "schemas": {
@@ -1866,95 +1294,69 @@
           "type": "image/png"
         }
       },
-      "UploadOptions": {
-        "type": "object",
-        "properties": {
-          "visibility": {
-            "type": "string",
-            "enum": ["PUBLIC", "PRIVATE"],
-            "description": "Public without a profile override. Private content requires an eligible browser session; this bearer token does not authorize content downloads."
-          },
-          "expiration": {
-            "type": "string",
-            "enum": ["DISABLED", "HOUR", "DAY", "WEEK", "MONTH"],
-            "description": "Relative expiration; omission inherits. DISABLED explicitly disables it. MONTH increments the UTC calendar month."
-          },
-          "expiryAction": {
-            "type": "string",
-            "enum": ["DELETE", "SET_PRIVATE"],
-            "description": "Action when expiration is processed. Inherits the profile/account default."
-          },
-          "randomizeFileUrls": {
-            "type": "boolean",
-            "description": "Select before bytes are written. Supported in chunk initialization; multipart uploads use the selected profile/account setting."
-          },
-          "shareStyle": {
-            "type": "string",
-            "enum": ["minimal", "framed", "delivery"]
-          },
-          "tagIds": {
-            "type": "array",
-            "items": { "type": "string", "minLength": 1, "maxLength": 100 },
-            "maxItems": 20,
-            "description": "Owned tag IDs. Omission inherits selected profile tags."
-          },
-          "profileId": {
-            "type": ["string", "null"],
-            "minLength": 1,
-            "maxLength": 100,
-            "description": "Owned profile ID, or null to bypass the account default. A token bound to a profile cannot name another, and a token with upload settings of its own can name only the account's default profile (or none when there is no default)."
-          },
-          "folderId": {
-            "type": ["string", "null"],
-            "minLength": 1,
-            "maxLength": 128,
-            "description": "Owned destination folder ID, or null for no folder, even where saved settings name one. Omitted, the folder saved in the token's upload settings, then in the profile in use, applies; a saved folder that was deleted, or that the role cannot use without folders.manage, is ignored. Fixed at initialization."
-          },
-          "password": {
-            "type": ["string", "null"],
-            "maxLength": 72,
-            "description": "At least 8 characters and at most 72 UTF-8 bytes; other non-empty values return 400. Empty or null clears password protection. Not a saved profile option."
-          },
-          "expiresAt": {
-            "type": ["string", "null"],
-            "format": "date-time",
-            "description": "Future ISO 8601 timestamp with timezone; null disables expiration. Overrides relative expiration. Forbidden for a token with upload settings."
-          },
-          "copyFormat": {
-            "deprecated": true,
-            "description": "Retired compatibility field. Any supplied value is discarded before validation."
-          }
-        },
-        "additionalProperties": false,
-        "description": "Omission inherits: from the token's upload settings, then the profile in use, then the account and instance defaults. A token with upload settings (a bound profile or settings of its own) refuses values that differ from them with 403; options are also fixed before bytes are written."
+      "UploadVisibility": {
+        "type": "string",
+        "enum": ["PUBLIC", "PRIVATE"],
+        "description": "Public without a profile override. Private content requires an eligible browser session; this bearer token does not authorize content downloads."
+      },
+      "UploadExpiration": {
+        "type": "string",
+        "enum": ["DISABLED", "HOUR", "DAY", "WEEK", "MONTH"],
+        "description": "Relative expiration; omission inherits. DISABLED explicitly disables it. MONTH increments the UTC calendar month."
+      },
+      "UploadExpiryAction": {
+        "type": "string",
+        "enum": ["DELETE", "SET_PRIVATE"],
+        "description": "Action when expiration is processed. Inherits the profile/account default."
+      },
+      "UploadRandomizeFileUrls": {
+        "type": "boolean",
+        "description": "Select before bytes are written. Supported in chunk initialization; multipart uploads use the selected profile/account setting."
+      },
+      "UploadShareStyle": {
+        "type": "string",
+        "enum": ["minimal", "framed", "delivery"]
+      },
+      "UploadTagIds": {
+        "type": "array",
+        "items": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "maxItems": 20,
+        "description": "Owned tag IDs. Omission inherits selected profile tags."
+      },
+      "UploadProfileId": {
+        "type": ["string", "null"],
+        "minLength": 1,
+        "maxLength": 100,
+        "description": "Owned profile ID, or null to bypass the account default. A token bound to a profile cannot name another, and a token with upload settings of its own can name only the account's default profile (or none when there is no default)."
+      },
+      "UploadFolderId": {
+        "type": ["string", "null"],
+        "minLength": 1,
+        "maxLength": 128,
+        "description": "Owned destination folder ID, or null for no folder, even where saved settings name one. Omitted, the folder saved in the token's upload settings, then in the profile in use, applies; a saved folder that was deleted, or that the role cannot use without folders.manage, is ignored. Fixed at initialization."
+      },
+      "UploadPassword": {
+        "type": ["string", "null"],
+        "maxLength": 72,
+        "description": "At least 8 characters and at most 72 UTF-8 bytes; other non-empty values return 400. Empty or null clears password protection. Not a saved profile option."
+      },
+      "UploadExpiresAt": {
+        "type": ["string", "null"],
+        "format": "date-time",
+        "description": "Future ISO 8601 timestamp with timezone; null disables expiration. Overrides relative expiration. Forbidden for a token with upload settings."
       },
       "MultipartUploadRequest": {
         "type": "object",
         "properties": {
-          "visibility": {
-            "type": "string",
-            "enum": ["PUBLIC", "PRIVATE"],
-            "description": "Public without a profile override. Private content requires an eligible browser session; this bearer token does not authorize content downloads."
-          },
-          "expiration": {
-            "type": "string",
-            "enum": ["DISABLED", "HOUR", "DAY", "WEEK", "MONTH"],
-            "description": "Relative expiration; omission inherits. DISABLED explicitly disables it. MONTH increments the UTC calendar month."
-          },
-          "expiryAction": {
-            "type": "string",
-            "enum": ["DELETE", "SET_PRIVATE"],
-            "description": "Action when expiration is processed. Inherits the profile/account default."
-          },
+          "visibility": { "$ref": "#/components/schemas/UploadVisibility" },
+          "expiration": { "$ref": "#/components/schemas/UploadExpiration" },
+          "expiryAction": { "$ref": "#/components/schemas/UploadExpiryAction" },
           "randomizeFileUrls": {
             "type": "string",
             "enum": ["true", "false"],
             "description": "May only repeat the already selected naming option; set naming in the profile/account before upload."
           },
-          "shareStyle": {
-            "type": "string",
-            "enum": ["minimal", "framed", "delivery"]
-          },
+          "shareStyle": { "$ref": "#/components/schemas/UploadShareStyle" },
           "tagIds": {
             "type": "string",
             "description": "JSON-encoded array of at most 20 owned tag IDs, for example [\"TAG_ID\"]."
@@ -1987,57 +1389,18 @@
       "ChunkInitRequest": {
         "type": "object",
         "properties": {
-          "visibility": {
-            "type": "string",
-            "enum": ["PUBLIC", "PRIVATE"],
-            "description": "Public without a profile override. Private content requires an eligible browser session; this bearer token does not authorize content downloads."
-          },
-          "expiration": {
-            "type": "string",
-            "enum": ["DISABLED", "HOUR", "DAY", "WEEK", "MONTH"],
-            "description": "Relative expiration; omission inherits. DISABLED explicitly disables it. MONTH increments the UTC calendar month."
-          },
-          "expiryAction": {
-            "type": "string",
-            "enum": ["DELETE", "SET_PRIVATE"],
-            "description": "Action when expiration is processed. Inherits the profile/account default."
-          },
+          "visibility": { "$ref": "#/components/schemas/UploadVisibility" },
+          "expiration": { "$ref": "#/components/schemas/UploadExpiration" },
+          "expiryAction": { "$ref": "#/components/schemas/UploadExpiryAction" },
           "randomizeFileUrls": {
-            "type": "boolean",
-            "description": "Select before bytes are written. Supported in chunk initialization; multipart uploads use the selected profile/account setting."
+            "$ref": "#/components/schemas/UploadRandomizeFileUrls"
           },
-          "shareStyle": {
-            "type": "string",
-            "enum": ["minimal", "framed", "delivery"]
-          },
-          "tagIds": {
-            "type": "array",
-            "items": { "type": "string", "minLength": 1, "maxLength": 100 },
-            "maxItems": 20,
-            "description": "Owned tag IDs. Omission inherits selected profile tags."
-          },
-          "profileId": {
-            "type": ["string", "null"],
-            "minLength": 1,
-            "maxLength": 100,
-            "description": "Owned profile ID, or null to bypass the account default. A token bound to a profile cannot name another, and a token with upload settings of its own can name only the account's default profile (or none when there is no default)."
-          },
-          "folderId": {
-            "type": ["string", "null"],
-            "minLength": 1,
-            "maxLength": 128,
-            "description": "Owned destination folder ID, or null for no folder, even where saved settings name one. Omitted, the folder saved in the token's upload settings, then in the profile in use, applies; a saved folder that was deleted, or that the role cannot use without folders.manage, is ignored. Fixed at initialization."
-          },
-          "password": {
-            "type": ["string", "null"],
-            "maxLength": 72,
-            "description": "At least 8 characters and at most 72 UTF-8 bytes; other non-empty values return 400. Empty or null clears password protection. Not a saved profile option."
-          },
-          "expiresAt": {
-            "type": ["string", "null"],
-            "format": "date-time",
-            "description": "Future ISO 8601 timestamp with timezone; null disables expiration. Overrides relative expiration. Forbidden for a token with upload settings."
-          },
+          "shareStyle": { "$ref": "#/components/schemas/UploadShareStyle" },
+          "tagIds": { "$ref": "#/components/schemas/UploadTagIds" },
+          "profileId": { "$ref": "#/components/schemas/UploadProfileId" },
+          "folderId": { "$ref": "#/components/schemas/UploadFolderId" },
+          "password": { "$ref": "#/components/schemas/UploadPassword" },
+          "expiresAt": { "$ref": "#/components/schemas/UploadExpiresAt" },
           "filename": { "type": "string", "minLength": 1, "maxLength": 255 },
           "mimeType": { "type": "string", "minLength": 1, "maxLength": 255 },
           "size": {
@@ -2049,10 +1412,6 @@
             "type": "integer",
             "minimum": 1,
             "description": "Optional client-selected part size in bytes, returned by session status checks for resume."
-          },
-          "copyFormat": {
-            "deprecated": true,
-            "description": "Retired compatibility field. Any supplied value is discarded before validation."
           }
         },
         "required": ["filename", "mimeType", "size"],
@@ -2069,10 +1428,7 @@
                 "type": "string",
                 "description": "Opaque internal storage key, not a public URL."
               },
-              "storageProvider": {
-                "type": "string",
-                "enum": ["local", "s3"]
-              },
+              "storageProvider": { "type": "string", "enum": ["local", "s3"] },
               "maxPartSize": {
                 "type": "integer",
                 "description": "Maximum part size in bytes accepted by Flare's authenticated part route."
@@ -2156,10 +1512,7 @@
                   },
                   "profileId": { "type": ["string", "null"] },
                   "folderId": { "type": ["string", "null"] },
-                  "tagIds": {
-                    "type": "array",
-                    "items": { "type": "string" }
-                  },
+                  "tagIds": { "type": "array", "items": { "type": "string" } },
                   "hasPassword": { "type": "boolean" }
                 }
               }
@@ -2181,57 +1534,18 @@
       "ChunkCompleteRequest": {
         "type": "object",
         "properties": {
-          "visibility": {
-            "type": "string",
-            "enum": ["PUBLIC", "PRIVATE"],
-            "description": "Public without a profile override. Private content requires an eligible browser session; this bearer token does not authorize content downloads."
-          },
-          "expiration": {
-            "type": "string",
-            "enum": ["DISABLED", "HOUR", "DAY", "WEEK", "MONTH"],
-            "description": "Relative expiration; omission inherits. DISABLED explicitly disables it. MONTH increments the UTC calendar month."
-          },
-          "expiryAction": {
-            "type": "string",
-            "enum": ["DELETE", "SET_PRIVATE"],
-            "description": "Action when expiration is processed. Inherits the profile/account default."
-          },
+          "visibility": { "$ref": "#/components/schemas/UploadVisibility" },
+          "expiration": { "$ref": "#/components/schemas/UploadExpiration" },
+          "expiryAction": { "$ref": "#/components/schemas/UploadExpiryAction" },
           "randomizeFileUrls": {
-            "type": "boolean",
-            "description": "Select before bytes are written. Supported in chunk initialization; multipart uploads use the selected profile/account setting."
+            "$ref": "#/components/schemas/UploadRandomizeFileUrls"
           },
-          "shareStyle": {
-            "type": "string",
-            "enum": ["minimal", "framed", "delivery"]
-          },
-          "tagIds": {
-            "type": "array",
-            "items": { "type": "string", "minLength": 1, "maxLength": 100 },
-            "maxItems": 20,
-            "description": "Owned tag IDs. Omission inherits selected profile tags."
-          },
-          "profileId": {
-            "type": ["string", "null"],
-            "minLength": 1,
-            "maxLength": 100,
-            "description": "Owned profile ID, or null to bypass the account default. A token bound to a profile cannot name another, and a token with upload settings of its own can name only the account's default profile (or none when there is no default)."
-          },
-          "folderId": {
-            "type": ["string", "null"],
-            "minLength": 1,
-            "maxLength": 128,
-            "description": "Owned destination folder ID, or null for no folder, even where saved settings name one. Omitted, the folder saved in the token's upload settings, then in the profile in use, applies; a saved folder that was deleted, or that the role cannot use without folders.manage, is ignored. Fixed at initialization."
-          },
-          "password": {
-            "type": ["string", "null"],
-            "maxLength": 72,
-            "description": "At least 8 characters and at most 72 UTF-8 bytes; other non-empty values return 400. Empty or null clears password protection. Not a saved profile option."
-          },
-          "expiresAt": {
-            "type": ["string", "null"],
-            "format": "date-time",
-            "description": "Future ISO 8601 timestamp with timezone; null disables expiration. Overrides relative expiration. Forbidden for a token with upload settings."
-          },
+          "shareStyle": { "$ref": "#/components/schemas/UploadShareStyle" },
+          "tagIds": { "$ref": "#/components/schemas/UploadTagIds" },
+          "profileId": { "$ref": "#/components/schemas/UploadProfileId" },
+          "folderId": { "$ref": "#/components/schemas/UploadFolderId" },
+          "password": { "$ref": "#/components/schemas/UploadPassword" },
+          "expiresAt": { "$ref": "#/components/schemas/UploadExpiresAt" },
           "uploadId": {
             "type": "string",
             "description": "Required for PUT /api/files/chunks; ignored in favor of path ID on the dedicated completion route."
@@ -2259,104 +1573,14 @@
             "minItems": 1,
             "maxItems": 10000,
             "description": "Unique part numbers. Flare sorts by PartNumber before assembling."
-          },
-          "copyFormat": {
-            "deprecated": true,
-            "description": "Retired compatibility field. Any supplied value is discarded before validation."
           }
         },
         "required": ["parts"],
         "additionalProperties": false
       },
       "ChunkCompleteCompatibilityRequest": {
-        "type": "object",
-        "properties": {
-          "visibility": {
-            "type": "string",
-            "enum": ["PUBLIC", "PRIVATE"],
-            "description": "Public without a profile override. Private content requires an eligible browser session; this bearer token does not authorize content downloads."
-          },
-          "expiration": {
-            "type": "string",
-            "enum": ["DISABLED", "HOUR", "DAY", "WEEK", "MONTH"],
-            "description": "Relative expiration; omission inherits. DISABLED explicitly disables it. MONTH increments the UTC calendar month."
-          },
-          "expiryAction": {
-            "type": "string",
-            "enum": ["DELETE", "SET_PRIVATE"],
-            "description": "Action when expiration is processed. Inherits the profile/account default."
-          },
-          "randomizeFileUrls": {
-            "type": "boolean",
-            "description": "Select before bytes are written. Supported in chunk initialization; multipart uploads use the selected profile/account setting."
-          },
-          "shareStyle": {
-            "type": "string",
-            "enum": ["minimal", "framed", "delivery"]
-          },
-          "tagIds": {
-            "type": "array",
-            "items": { "type": "string", "minLength": 1, "maxLength": 100 },
-            "maxItems": 20,
-            "description": "Owned tag IDs. Omission inherits selected profile tags."
-          },
-          "profileId": {
-            "type": ["string", "null"],
-            "minLength": 1,
-            "maxLength": 100,
-            "description": "Owned profile ID, or null to bypass the account default. A token bound to a profile cannot name another, and a token with upload settings of its own can name only the account's default profile (or none when there is no default)."
-          },
-          "folderId": {
-            "type": ["string", "null"],
-            "minLength": 1,
-            "maxLength": 128,
-            "description": "Owned destination folder ID, or null for no folder, even where saved settings name one. Omitted, the folder saved in the token's upload settings, then in the profile in use, applies; a saved folder that was deleted, or that the role cannot use without folders.manage, is ignored. Fixed at initialization."
-          },
-          "password": {
-            "type": ["string", "null"],
-            "maxLength": 72,
-            "description": "At least 8 characters and at most 72 UTF-8 bytes; other non-empty values return 400. Empty or null clears password protection. Not a saved profile option."
-          },
-          "expiresAt": {
-            "type": ["string", "null"],
-            "format": "date-time",
-            "description": "Future ISO 8601 timestamp with timezone; null disables expiration. Overrides relative expiration. Forbidden for a token with upload settings."
-          },
-          "uploadId": {
-            "type": "string",
-            "description": "Required for PUT /api/files/chunks; ignored in favor of path ID on the dedicated completion route."
-          },
-          "parts": {
-            "type": "array",
-            "items": {
-              "type": "object",
-              "properties": {
-                "ETag": {
-                  "type": "string",
-                  "minLength": 1,
-                  "maxLength": 512,
-                  "description": "Exact ETag returned by the provider, including any quote characters."
-                },
-                "PartNumber": {
-                  "type": "integer",
-                  "minimum": 1,
-                  "maximum": 10000
-                }
-              },
-              "required": ["ETag", "PartNumber"],
-              "additionalProperties": false
-            },
-            "minItems": 1,
-            "maxItems": 10000,
-            "description": "Unique part numbers. Flare sorts by PartNumber before assembling."
-          },
-          "copyFormat": {
-            "deprecated": true,
-            "description": "Retired compatibility field. Any supplied value is discarded before validation."
-          }
-        },
-        "required": ["uploadId", "parts"],
-        "additionalProperties": false
+        "allOf": [{ "$ref": "#/components/schemas/ChunkCompleteRequest" }],
+        "required": ["uploadId"]
       },
       "PartUrlResponse": {
         "type": "object",
@@ -2542,8 +1766,8 @@
           "id": { "type": "string" },
           "shortCode": {
             "type": "string",
-            "minLength": 6,
-            "maxLength": 6,
+            "minLength": 1,
+            "maxLength": 64,
             "description": "The public link is instance-origin + /u/ + shortCode."
           },
           "targetUrl": { "type": "string", "format": "uri" },
@@ -2704,51 +1928,5 @@
         }
       }
     }
-  },
-  "x-flare-browser-session-api": {
-    "handbook": "api/activity",
-    "authentication": "Interactive browser session only; no named API token or legacy upload credential.",
-    "operations": [
-      {
-        "method": "DELETE",
-        "path": "/api/folders/{id}",
-        "access": "Browser-only deleteFiles and deleteSubfolders confirm the total file and descendant counts. Requires folders.manage and files.delete to remove the entire tree. Omit both to keep files and promote subfolders. See api/files#delete-files-with-a-folder-or-tag."
-      },
-      {
-        "method": "DELETE",
-        "path": "/api/tags/{id}",
-        "access": "Browser-only option deleteFiles=<positive count> with tags.manage and files.delete deletes actively tagged files. Omit to keep files. See api/files#delete-files-with-a-folder-or-tag."
-      },
-      {
-        "method": "PATCH",
-        "path": "/api/files/{id}/name",
-        "access": "Own file with files.update. Send JSON with name including the unchanged extension. Returns id and name. See api/files#rename-a-file."
-      },
-      {
-        "method": "GET",
-        "path": "/api/profile/sessions",
-        "access": "Own account; independent of profile.update."
-      },
-      {
-        "method": "DELETE",
-        "path": "/api/profile/sessions",
-        "access": "Own account; revokes all browser sessions including current; JSON response."
-      },
-      {
-        "method": "DELETE",
-        "path": "/api/profile/sessions/{id}",
-        "access": "Own session only; JSON response reports whether current session ended."
-      },
-      {
-        "method": "GET",
-        "path": "/api/profile/login-history",
-        "access": "Own account; outcome and cursor query filters."
-      },
-      {
-        "method": "GET",
-        "path": "/api/audit",
-        "access": "audit.read permission; instance-wide filtered history."
-      }
-    ]
   }
 }

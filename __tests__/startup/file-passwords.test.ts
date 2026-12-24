@@ -1,17 +1,16 @@
 import type { PrismaClient } from '@prisma/client'
 import { hash as bcryptHash } from 'bcryptjs'
-import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { type MockInstance, beforeEach, expect, it, vi } from 'vitest'
 
 import { verifyPassword } from '@/lib/security/password-hash'
 import { hashFilePasswords } from '@/lib/startup/file-passwords'
 
-const log = vi.spyOn(console, 'log')
-const error = vi.spyOn(console, 'error')
+let log: MockInstance
+let error: MockInstance
 beforeEach(() => {
-  log.mockReset().mockImplementation(() => {})
-  error.mockReset().mockImplementation(() => {})
+  log = vi.spyOn(console, 'log').mockImplementation(() => {})
+  error = vi.spyOn(console, 'error').mockImplementation(() => {})
 })
-afterEach(() => vi.clearAllMocks())
 
 interface StoredFile {
   id: string
@@ -43,8 +42,7 @@ it('hashes plain passwords and leaves hashes and empty ones alone', async () => 
   // Only while it is still the password that was read.
   expect(where).toEqual({ id: 'plain', password: 'legacy secret' })
   expect(await verifyPassword('legacy secret', data.password)).toBe(true)
-  expect(log).toHaveBeenCalledWith('Hashed 1 file passwords')
-  expect(log).toHaveBeenCalledWith('Skipped 2 already hashed passwords')
+  expect(log).toHaveBeenCalledExactlyOnceWith('Hashed 1 file passwords')
 })
 
 it('goes on after a row it cannot store, and names the file', async () => {

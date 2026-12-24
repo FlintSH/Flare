@@ -1,30 +1,28 @@
-'use client'
-
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useEffect, useState } from 'react'
 
 import { useQueryClient } from '@tanstack/react-query'
 import { UploadIcon } from 'lucide-react'
 
+import { useDropAnywhere } from '@/components/upload/use-drop-anywhere'
+
 import { DEFAULT_PROFILE_NAME } from '@/lib/client/upload-settings'
 import { LIBRARY_LISTS } from '@/lib/library/changes'
 import { allows } from '@/lib/permissions/actions'
+import { usePathname } from '@/lib/router/navigation'
 import { setFolderScanActivity } from '@/lib/uploads/activity'
 import { quickUploadOptions, uploadSettingsParts } from '@/lib/uploads/choices'
-import {
-  type DropSnapshot,
-  captureDropSnapshot,
-  readDropSnapshot,
-} from '@/lib/uploads/drop-entries'
+import { type DropSnapshot, createDropScans } from '@/lib/uploads/drop-entries'
 import { ingestUploadItems } from '@/lib/uploads/ingest'
 import type { SavedUploadSettings } from '@/lib/uploads/saved-settings'
 import { uploadTray } from '@/lib/uploads/tray'
 import { cn, formatBytes } from '@/lib/utils'
 
+import { toastError } from '@/hooks/toast-error'
 import { useFolders } from '@/hooks/use-folders'
 import { useFreshDefaults } from '@/hooks/use-fresh-defaults'
 import { usePermissions } from '@/hooks/use-permissions'
 import { useTags } from '@/hooks/use-tags'
-import { useToast } from '@/hooks/use-toast'
+import { toast } from '@/hooks/use-toast'
 
 import { dropFolder } from './drop-folder'
 
@@ -34,206 +32,94 @@ interface GlobalDropZoneProps {
   saved: SavedUploadSettings | null
 }
 
-async function scanGlobalDropSnapshot(
-  snapshot: DropSnapshot,
-  controller: AbortController,
-  scanAbort: React.MutableRefObject<AbortController | null>
-) {
-  const cancel = () => controller.abort()
-  let shown = false
-  const revealTimer = setTimeout(() => {
-    if (!controller.signal.aborted) {
-      shown = true
-      setFolderScanActivity({ found: 0, cancel })
-    }
-  }, 150)
-
-  try {
-    return await readDropSnapshot(snapshot, {
-      signal: controller.signal,
-      onProgress: (found) => {
-        if (shown && !controller.signal.aborted) {
-          setFolderScanActivity({ found, cancel })
-        }
-      },
-    })
-  } finally {
-    clearTimeout(revealTimer)
-    if (scanAbort.current === controller) {
-      scanAbort.current = null
-      setFolderScanActivity(null)
-    }
-  }
-}
+const scans = createDropScans((scan) =>
+  setFolderScanActivity(scan && { ...scan, cancel: scans.cancel })
+)
 
 export function GlobalDropZone({ maxSize, saved }: GlobalDropZoneProps) {
-  const { toast } = useToast()
   const { user } = usePermissions()
   const queryClient = useQueryClient()
-  const [isDragging, setIsDragging] = useState(false)
   // Whether the overlay has shown at all on this page.
   const [opened, setOpened] = useState(false)
-  // Enter and leave fire for every child element; the zone hides when the
-  // count is back to zero.
-  const dragCount = useRef(0)
-  const scanAbort = useRef<AbortController | null>(null)
   const [folderId, setFolderId] = useState<string | null>(null)
   const { read: readDefaults, reading } = useFreshDefaults()
 
-  useEffect(() => {
-    return () => {
-      if (scanAbort.current) {
-        scanAbort.current.abort()
-        scanAbort.current = null
-        setFolderScanActivity(null)
+  useEffect(() => scans.cancel, [])
+
+  // The Upload page takes drops itself, with the settings chosen there.
+  const onUpload = usePathname().includes('/upload')
+
+  const upload = async (snapshot: DropSnapshot) => {
+    if (onUpload) return
+    if (!snapshot.entries.length && !snapshot.files.length) return
+
+    const openFolderId = dropFolder(window.location, user)
+    const dropped = await scans.read(snapshot)
+    if (!dropped) return
+    const { items, unreadable, hadFolders } = dropped
+
+    if (items.length === 0) {
+      if (hadFolders) {
+        toast({
+          title: 'That folder is empty',
+          description: 'No files were found inside it.',
+        })
       }
+      return
     }
-  }, [])
 
-  const handleDragEnter = useCallback(
-    (e: DragEvent) => {
-      e.preventDefault()
-      e.stopPropagation()
+    const baseFolderId = openFolderId ?? saved?.effective.folderId ?? null
+    const result = await ingestUploadItems({
+      items,
+      tray: uploadTray(),
+      maxSize,
+      settings: { options: quickUploadOptions(openFolderId) },
+      canCreateFolders: allows(user, 'fileIntoFolder'),
+      baseFolderId,
+    })
 
-      if (window.location.pathname.includes('/upload')) return
-
-      if (e.dataTransfer?.items && e.dataTransfer.items.length > 0) {
-        const hasFiles = Array.from(e.dataTransfer.items).some(
-          (item) => item.kind === 'file'
-        )
-        if (hasFiles) {
-          readDefaults()
-          setFolderId(dropFolder(window.location, user))
-          dragCount.current += 1
-          setIsDragging(true)
-          setOpened(true)
-        }
-      }
-    },
-    [user, readDefaults]
-  )
-
-  const handleDragLeave = useCallback((e: DragEvent) => {
-    e.preventDefault()
-    e.stopPropagation()
-
-    dragCount.current -= 1
-    if (dragCount.current === 0) {
-      setIsDragging(false)
-    }
-  }, [])
-
-  const handleDragOver = useCallback((e: DragEvent) => {
-    e.preventDefault()
-    e.stopPropagation()
-  }, [])
-
-  const handleDrop = useCallback(
-    async (e: DragEvent) => {
-      e.preventDefault()
-      e.stopPropagation()
-
-      dragCount.current = 0
-      setIsDragging(false)
-
-      if (window.location.pathname.includes('/upload')) {
-        return
-      }
-
-      const snapshot = captureDropSnapshot(e.dataTransfer)
-      if (!snapshot.entries.length && !snapshot.files.length) return
-
-      scanAbort.current?.abort()
-      const controller = new AbortController()
-      scanAbort.current = controller
-
-      const openFolderId = dropFolder(window.location, user)
-      const { items, unreadable, hadFolders } = await scanGlobalDropSnapshot(
-        snapshot,
-        controller,
-        scanAbort
-      )
-      if (controller.signal.aborted) return
-
-      if (items.length === 0) {
-        if (hadFolders) {
-          toast({
-            title: 'That folder is empty',
-            description: 'No files were found inside it.',
-          })
-        }
-        return
-      }
-
-      const baseFolderId = openFolderId ?? saved?.effective.folderId ?? null
-      const result = await ingestUploadItems({
-        items,
-        tray: uploadTray(),
-        maxSize,
-        settings: { options: quickUploadOptions(openFolderId) },
-        canCreateFolders: allows(user, 'fileIntoFolder'),
-        baseFolderId,
+    if (result.createdFolders) {
+      void queryClient.invalidateQueries({
+        queryKey: [LIBRARY_LISTS.folders],
       })
-
-      if (result.createdFolders) {
-        void queryClient.invalidateQueries({
-          queryKey: [LIBRARY_LISTS.folders],
-        })
-      }
-      if (result.folderError) {
-        toast({
-          title: 'Uploaded without subfolders',
-          description: result.folderError,
-          variant: 'destructive',
-        })
-      }
-      if (result.refused > 0 && maxSize !== null) {
-        toast({
-          title: `${result.refused.toLocaleString('en-US')} ${result.refused === 1 ? 'file' : 'files'} over ${formatBytes(maxSize)}`,
-          description: 'Those weren’t uploaded.',
-          variant: 'destructive',
-        })
-      }
-      if (unreadable > 0) {
-        toast({
-          title: `${unreadable.toLocaleString('en-US')} ${unreadable === 1 ? 'item' : 'items'} couldn’t be read`,
-          description: 'Those were skipped from the dropped folder.',
-          variant: 'destructive',
-        })
-      }
-    },
-    [maxSize, queryClient, saved, toast, user]
-  )
-
-  useEffect(() => {
-    document.addEventListener('dragenter', handleDragEnter)
-    document.addEventListener('dragleave', handleDragLeave)
-    document.addEventListener('dragover', handleDragOver)
-    document.addEventListener('drop', handleDrop)
-
-    return () => {
-      document.removeEventListener('dragenter', handleDragEnter)
-      document.removeEventListener('dragleave', handleDragLeave)
-      document.removeEventListener('dragover', handleDragOver)
-      document.removeEventListener('drop', handleDrop)
     }
-  }, [handleDragEnter, handleDragLeave, handleDragOver, handleDrop])
+    if (result.folderError) {
+      toastError('Uploaded without subfolders', result.folderError)
+    }
+    if (result.refused > 0 && maxSize !== null) {
+      toastError(
+        `${result.refused.toLocaleString('en-US')} ${result.refused === 1 ? 'file' : 'files'} over ${formatBytes(maxSize)}`,
+        'Those weren’t uploaded.'
+      )
+    }
+    if (unreadable > 0) {
+      toastError(
+        `${unreadable.toLocaleString('en-US')} ${unreadable === 1 ? 'item' : 'items'} couldn’t be read`,
+        'Those were skipped from the dropped folder.'
+      )
+    }
+  }
+
+  const dragging = useDropAnywhere(upload, () => {
+    if (onUpload) return
+    readDefaults()
+    setFolderId(dropFolder(window.location, user))
+    setOpened(true)
+  })
+  const isDragging = dragging && !onUpload
 
   return (
     <div
       aria-hidden={!isDragging}
       className={cn(
-        'fixed inset-0 z-[100] flex items-center justify-center bg-background/80 p-6 backdrop-blur-sm transition-opacity motion-reduce:transition-none',
+        'fixed inset-0 z-[100] flex items-center justify-center bg-background/80 p-6 backdrop-blur-sm transition-opacity',
         isDragging
           ? 'pointer-events-auto opacity-100'
           : 'pointer-events-none invisible opacity-0'
       )}
     >
       <div className="w-full max-w-2xl rounded-2xl border-2 border-dashed border-primary/50 bg-background/80 p-8 text-center shadow-xl backdrop-blur-xl sm:p-12">
-        <UploadIcon
-          className="mx-auto mb-6 h-16 w-16 text-primary"
-          aria-hidden="true"
-        />
+        <UploadIcon className="mx-auto mb-6 h-16 w-16 text-primary" />
         <h2 className="text-2xl font-semibold tracking-tight sm:text-3xl">
           Drop files or folders to upload
         </h2>

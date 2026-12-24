@@ -1,20 +1,16 @@
 import { PATCH as saveThemeMode } from '@/app/api/customization/preferences/route'
-import { POST as hideTipRoute } from '@/app/api/profile/tips/route'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { savePersonalAppearance } from '@/lib/customization/personal'
 import { DEFAULT_APPEARANCE } from '@/lib/customization/schema'
-import { personalEmbedsAllowed, savePersonalEmbed } from '@/lib/embeds/personal'
-import { DEFAULT_PERSONAL_EMBED } from '@/lib/embeds/schema'
+import { DEFAULT_PERSONAL_EMBED } from '@/lib/embeds/defaults'
+import { savePersonalEmbed } from '@/lib/embeds/personal'
 import { savePreference } from '@/lib/users/preferences'
-import { hideTip, readHiddenTips } from '@/lib/users/tips'
 
 const mocks = vi.hoisted(() => ({
   session: vi.fn(),
   findUser: vi.fn(),
   updateUser: vi.fn(),
   lock: vi.fn(),
-  personalEmbeds: true,
 }))
 vi.mock('@/lib/auth', () => ({ getAccessSession: mocks.session }))
 vi.mock('@/lib/database/prisma', () => {
@@ -31,13 +27,7 @@ vi.mock('@/lib/config', () => ({
   getConfig: async () => ({
     settings: {
       customization: {
-        published: {
-          ...DEFAULT_APPEARANCE,
-          sharing: {
-            ...DEFAULT_APPEARANCE.sharing,
-            personalEmbeds: mocks.personalEmbeds,
-          },
-        },
+        published: DEFAULT_APPEARANCE,
       },
     },
   }),
@@ -46,7 +36,6 @@ vi.mock('@/lib/config', () => ({
 beforeEach(() => {
   vi.resetAllMocks()
   vi.stubEnv('NEXTAUTH_URL', 'https://flare.example')
-  mocks.personalEmbeds = true
   mocks.findUser.mockResolvedValue({ preferences: {} })
 })
 
@@ -138,16 +127,6 @@ describe('the personal theme mode', () => {
       })
     )
 
-  it('is saved under `customization`, and answered as saved', async () => {
-    expect(
-      await savePersonalAppearance('owner', { themeMode: 'system' })
-    ).toEqual({ themeMode: 'system' })
-    expect(savedPreferences()).toEqual({
-      where: { id: 'owner' },
-      data: { preferences: { customization: { themeMode: 'system' } } },
-    })
-  })
-
   it.each(['inherit', 'system', 'light', 'dark'])(
     'is saved by the route as %s, beside the other preferences an account has',
     async (themeMode) => {
@@ -202,22 +181,6 @@ describe('the personal theme mode', () => {
 })
 
 describe('the personal embed', () => {
-  const embed = { ...DEFAULT_PERSONAL_EMBED, mode: 'rich' as const }
-
-  it('is saved under `embed`, and answered as saved', async () => {
-    mocks.findUser.mockResolvedValue({
-      preferences: { customization: { themeMode: 'dark' } },
-    })
-    expect(await personalEmbedsAllowed()).toBe(true)
-    expect(await savePersonalEmbed('owner', embed)).toEqual(embed)
-    expect(savedPreferences()).toEqual({
-      where: { id: 'owner' },
-      data: {
-        preferences: { customization: { themeMode: 'dark' }, embed },
-      },
-    })
-  })
-
   it('saves a change onto the embed as it stands, read as the embed route reads it', async () => {
     mocks.findUser.mockResolvedValue({
       preferences: { embed: { mode: 'direct', title: 'Browser' } },
@@ -233,81 +196,5 @@ describe('the personal embed', () => {
       author: 'Agent',
     })
     expect(savedPreferences().data.preferences).toEqual({ embed: saved })
-  })
-
-  it('is refused, before the account is read, where the instance uses one embed for every account', async () => {
-    mocks.personalEmbeds = false
-    expect(await personalEmbedsAllowed()).toBe(false)
-    await expect(savePersonalEmbed('owner', embed)).rejects.toMatchObject({
-      status: 403,
-      message: 'This instance uses one embed for every account.',
-    })
-    expect(mocks.lock).not.toHaveBeenCalled()
-    expect(mocks.findUser).not.toHaveBeenCalled()
-    expect(mocks.updateUser).not.toHaveBeenCalled()
-  })
-})
-
-describe('hidden tips', () => {
-  const hide = (body: unknown, origin = 'https://flare.example') =>
-    hideTipRoute(
-      new Request('https://flare.example/api/profile/tips', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', Origin: origin },
-        body: JSON.stringify(body),
-      })
-    )
-
-  it('reads only the tips Flare shows', () => {
-    expect(readHiddenTips({ hidden: ['upload', 'gone', 3] })).toEqual([
-      'upload',
-    ])
-    expect(readHiddenTips(undefined)).toEqual([])
-    expect(readHiddenTips({ hidden: 'upload' })).toEqual([])
-    expect(readHiddenTips(['upload'])).toEqual([])
-  })
-
-  it('are saved under `tips` once, beside the other preferences', async () => {
-    mocks.findUser.mockResolvedValue({
-      preferences: {
-        customization: { themeMode: 'dark' },
-        tips: { hidden: ['upload'] },
-      },
-    })
-    expect(await hideTip('owner', 'upload')).toEqual(['upload'])
-    expect(savedPreferences().data.preferences).toEqual({
-      customization: { themeMode: 'dark' },
-      tips: { hidden: ['upload'] },
-    })
-  })
-
-  it('are hidden by the route for any signed-in account', async () => {
-    // Hiding a tip changes only how Flare's pages look to the account, so
-    // it needs no permission.
-    mocks.session.mockResolvedValue({ user: { id: 'owner', permissions: [] } })
-    const response = await hide({ hide: 'upload' })
-    expect(response.status).toBe(200)
-    expect(await response.json()).toEqual({ data: { hidden: ['upload'] } })
-    expect(savedPreferences()).toEqual({
-      where: { id: 'owner' },
-      data: { preferences: { tips: { hidden: ['upload'] } } },
-    })
-  })
-
-  it('refuses unknown tips, other sites and signed-out visitors', async () => {
-    mocks.session.mockResolvedValue({ user: { id: 'owner', permissions: [] } })
-    for (const body of [{ hide: 'everything' }, {}, { hide: 'upload', x: 1 }]) {
-      const response = await hide(body)
-      expect(response.status).toBe(400)
-      expect(await response.json()).toEqual({
-        error: 'Choose a tip Flare shows.',
-      })
-    }
-    expect(
-      (await hide({ hide: 'upload' }, 'https://elsewhere.example')).status
-    ).toBe(403)
-    mocks.session.mockResolvedValue(null)
-    expect((await hide({ hide: 'upload' })).status).toBe(401)
-    expect(mocks.updateUser).not.toHaveBeenCalled()
   })
 })

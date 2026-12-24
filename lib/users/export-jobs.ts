@@ -11,6 +11,7 @@ import { wakeIntervalWorker } from '@/lib/runtime/interval-worker'
 import type { StorageProvider } from '@/lib/storage'
 import { queueStorageDeletion } from '@/lib/storage/deletion'
 import { parseStorageTarget } from '@/lib/storage/targets'
+import { untilAborted } from '@/lib/storage/unanswered'
 
 import {
   type ArchiveProgress,
@@ -35,14 +36,6 @@ export const EXPORT_PROGRESS_MS = 1_000
 /** Runs an export gets, counting ones a stopped process left unfinished. */
 export const EXPORT_ATTEMPTS = 3
 const RETRY_MS = 30_000
-/** How long one try at the final save may take; all of them fit in the claim. */
-export const WRITE_DEADLINE_MS = 25_000
-/**
- * When a ZIP a run may still have been writing is deleted once more: a write
- * storage completed after the run gave up on it, or a process frozen past
- * its claim, can make it reappear after the first deletion.
- */
-export const LATE_WRITE_MS = 24 * 60 * 60_000
 /**
  * A run whose progress has not moved for this long is failed, so a storage
  * read or write that never answers cannot hold a worker for good.
@@ -58,8 +51,7 @@ function view(row: DataExport, waiting = false): PreparedExport {
     status: row.status as ExportStatus,
     waiting,
     retrying: row.status === 'queued' && row.attempts > 0,
-    stage:
-      row.status === 'running' ? ((row.stage as ExportStage) ?? null) : null,
+    stage: row.status === 'running' ? (row.stage as ExportStage | null) : null,
     files: row.files,
     filesDone: row.filesDone,
     bytes: Number(row.bytes),
@@ -135,39 +127,17 @@ function afterWriter(row: Pick<DataExport, 'status' | 'leaseUntil'>) {
   )
 }
 
-/**
- * Queues a run's ZIP for deletion. One a run may still be writing is
- * deleted again a day later, through the same durable queue and on the
- * storage it was written to, in case a write lands after the first.
- */
-async function queueZipDeletion(
-  tx: Prisma.TransactionClient,
-  userId: string,
-  path: string,
-  storageTarget: Prisma.JsonValue,
-  { writer, availableAt }: { writer: boolean; availableAt?: Date }
-) {
-  const target = parseStorageTarget(storageTarget)
-  await queueStorageDeletion(tx, userId, path, target, availableAt)
-  if (writer)
-    await queueStorageDeletion(
-      tx,
-      userId,
-      path,
-      target,
-      new Date((availableAt ?? new Date()).getTime() + LATE_WRITE_MS)
-    )
-}
-
 /** Removes the export and queues its ZIP for deletion. */
 async function discard(tx: Prisma.TransactionClient, row: DataExport) {
   await tx.dataExport.delete({ where: { id: row.id } })
-  const availableAt = afterWriter(row)
   if (row.path)
-    await queueZipDeletion(tx, row.userId, row.path, row.storageTarget, {
-      writer: availableAt !== undefined,
-      availableAt,
-    })
+    await queueStorageDeletion(
+      tx,
+      row.userId,
+      row.path,
+      parseStorageTarget(row.storageTarget),
+      afterWriter(row)
+    )
 }
 
 /**
@@ -286,15 +256,12 @@ export async function claimExport(
     // The run that wrote it stopped renewing a full margin before its claim
     // ran out, and the claim has run out.
     if (previousPath)
-      await queueZipDeletion(
+      await queueStorageDeletion(
         tx,
         claimed.userId,
         previousPath,
-        previousTarget as Prisma.JsonValue,
-        {
-          writer: true,
-          availableAt: new Date(now.getTime() + LEASE_MARGIN_MS),
-        }
+        parseStorageTarget(previousTarget),
+        new Date(now.getTime() + LEASE_MARGIN_MS)
       )
     return claimed
   })
@@ -321,16 +288,6 @@ function progressData(progress: ArchiveProgress) {
  * Its part-written ZIP is queued for deletion; a retry writes a new one.
  */
 async function failRun(row: DataExport) {
-  // A database that doesn't answer can't hold the worker: the claim runs out
-  // and another process takes the export over.
-  await withDeadline(recordFailedRun(row), WRITE_DEADLINE_MS).catch((error) =>
-    logger.error('Could not record a failed data export run', error as Error, {
-      exportId: row.id,
-    })
-  )
-}
-
-async function recordFailedRun(row: DataExport) {
   const final = row.attempts >= EXPORT_ATTEMPTS
   const now = new Date()
   const lifetimeHours = final
@@ -340,12 +297,11 @@ async function recordFailedRun(row: DataExport) {
     const current = await lockExport(tx, { id: row.id })
     if (!current || current.leaseId !== row.leaseId) return
     if (current.path)
-      await queueZipDeletion(
+      await queueStorageDeletion(
         tx,
         current.userId,
         current.path,
-        current.storageTarget,
-        { writer: true }
+        parseStorageTarget(current.storageTarget)
       )
     await tx.dataExport.update({
       where: { id: row.id },
@@ -372,51 +328,6 @@ async function recordFailedRun(row: DataExport) {
       },
     })
   })
-}
-
-const delay = (ms: number) =>
-  new Promise((resolve) => setTimeout(resolve, ms).unref?.())
-
-/** `work`, or a failure once it has taken `ms`, so a hung query frees the worker. */
-export function withDeadline<T>(work: Promise<T>, ms: number): Promise<T> {
-  work.catch(() => {})
-  let timer: ReturnType<typeof setTimeout> | undefined
-  return Promise.race([
-    work,
-    new Promise<never>((_, reject) => {
-      timer = setTimeout(
-        () => reject(new Error('The database did not answer in time')),
-        ms
-      )
-      timer.unref?.()
-    }),
-  ]).finally(() => clearTimeout(timer))
-}
-
-/**
- * Tries `run` up to three times, each for at most 25 seconds, and never
- * past `until`, the time by when it must be done.
- */
-async function withRetries<T>(
-  run: () => Promise<T>,
-  until: number,
-  tries = 3
-): Promise<T> {
-  for (let attempt = 1; ; attempt++) {
-    // Past its time, a write is only a query nobody waits for.
-    if (until <= Date.now())
-      throw new Error('Ran out of time to save the export')
-    try {
-      return await withDeadline(
-        run(),
-        Math.min(WRITE_DEADLINE_MS, Math.max(0, until - Date.now()))
-      )
-    } catch (error) {
-      if (attempt >= tries || until - Date.now() < 1_000 * attempt + 1_000)
-        throw error
-      await delay(1_000 * attempt)
-    }
-  }
 }
 
 /**
@@ -450,8 +361,7 @@ export async function runExport(
   /** Bytes the ZIP has sent to storage, which move while the last parts go. */
   let sent = () => 0
   let renewedAt = Date.now()
-  let saving: Promise<unknown> = Promise.resolve()
-  let saveFailing = false
+  let saving = false
   const save = async () => {
     const asked = Date.now()
     try {
@@ -464,18 +374,10 @@ export async function runExport(
       })
       if (!count) return stop.abort(new RunStopped('The export was cancelled'))
       renewedAt = asked
-      saveFailing = false
-    } catch (error) {
-      // Retried on the next tick; the claim has minutes left.
-      if (!saveFailing)
-        logger.warn('Could not save a data export’s progress', {
-          exportId: row.id,
-          error: error instanceof Error ? error.name : 'unknown',
-        })
-      saveFailing = true
+    } catch {
+      // Tried again on the next tick; the claim has minutes left.
     }
   }
-  let inFlight = false
   let moved = ''
   let movedAt = Date.now()
   const ticker = setInterval(() => {
@@ -488,58 +390,36 @@ export async function runExport(
     if (now !== moved) {
       moved = now
       movedAt = Date.now()
-    } else if (Date.now() - movedAt > stallMs) {
-      // A save already in flight may still land, delaying a takeover by at
-      // most one claim; nothing new starts.
-      clearInterval(ticker)
+    } else if (Date.now() - movedAt > stallMs)
       return stop.abort(new Error('The export stopped making progress'))
-    }
     if (Date.now() - renewedAt > EXPORT_LEASE_MS - LEASE_MARGIN_MS) {
       logger.warn('Stopping a data export that could not renew its claim', {
         exportId: row.id,
       })
-      stop.abort(new RunStopped('The export’s claim ran out'))
-      return
+      return stop.abort(new RunStopped('The export’s claim ran out'))
     }
     // A slow database gets one save at a time, not a queue of them.
-    if (inFlight) return
-    inFlight = true
-    saving = save().finally(() => {
-      inFlight = false
+    if (saving) return
+    saving = true
+    void save().finally(() => {
+      saving = false
     })
   }, EXPORT_PROGRESS_MS)
   ticker.unref()
-  // A save that never answers can't hold the worker: the claim runs out.
-  const finish = async () => {
-    clearInterval(ticker)
-    await Promise.race([saving, delay(5_000)])
-  }
-  /** Waits for `work`, or fails as soon as the run is stopped. */
-  const untilStopped = <T>(work: Promise<T>) => {
-    if (stop.signal.aborted) {
-      work.catch(() => {})
-      return Promise.reject(stop.signal.reason)
-    }
-    work.catch(() => {})
-    let onAbort = () => {}
-    return Promise.race([
-      work,
-      new Promise<never>((_, reject) => {
-        onAbort = () => reject(stop.signal.reason)
-        stop.signal.addEventListener('abort', onAbort, { once: true })
-      }),
-    ]).finally(() => stop.signal.removeEventListener('abort', onAbort))
-  }
 
-  let account: Awaited<ReturnType<typeof findExportedAccount>>
-  let totals: Awaited<ReturnType<typeof archiveTotals>>
   try {
-    account = await untilStopped(findExportedAccount(row.userId))
+    const account = await untilAborted(
+      findExportedAccount(row.userId),
+      stop.signal
+    )
     // The account was deleted, and the export with it.
-    if (!account) return await finish()
+    if (!account) return
     // Counting a large library can take a while; the claim is renewed meanwhile.
-    totals = await untilStopped(archiveTotals(row.userId, row.snapshotAt))
-    const counted = await untilStopped(
+    const totals = await untilAborted(
+      archiveTotals(row.userId, row.snapshotAt),
+      stop.signal
+    )
+    const counted = await untilAborted(
       prisma.dataExport.updateMany({
         where: held(row),
         data: {
@@ -547,118 +427,67 @@ export async function runExport(
           files: totals.files,
           bytes: BigInt(totals.bytes),
         },
-      })
+      }),
+      stop.signal
     )
-    if (!counted.count) return await finish()
-    stop.signal.throwIfAborted()
-  } catch (error) {
-    await finish()
-    if (stop.signal.reason instanceof RunStopped) return
-    // Tried again in 30 seconds, not once the claim runs out.
-    logger.error('Data export could not start', error as Error, {
-      exportId: row.id,
+    if (!counted.count) return
+
+    const built = accountArchive(account, {
+      storage,
+      snapshotAt: row.snapshotAt,
+      signal: stop.signal,
     })
-    return failRun(row)
-  }
-
-  const built = accountArchive(account, {
-    storage,
-    snapshotAt: row.snapshotAt,
-    signal: stop.signal,
-  })
-  progress = built.progress
-  sent = () => built.archive.pointer()
-
-  let size: number
-  try {
-    ;({ size } = await storage.uploadStream(
+    progress = built.progress
+    sent = () => built.archive.pointer()
+    const { size } = await storage.uploadStream(
       built.archive,
       path,
       'application/zip',
       stop.signal,
       // ZIP headers and the account's metadata add a little to the files.
       totals.bytes * 1.05 + 64 * 1024 * 1024
-    ))
-    if (stop.signal.aborted) throw stop.signal.reason
+    )
+    stop.signal.throwIfAborted()
     if (!built.complete())
       throw new Error('The ZIP ended before it was complete')
+    clearInterval(ticker)
+
+    const { exportLifetimeHours } = (await getConfig()).settings.general.storage
+    const now = new Date()
+    const { count } = await prisma.dataExport.updateMany({
+      where: held(row),
+      data: {
+        ...progressData(built.progress),
+        status: 'ready',
+        stage: null,
+        current: null,
+        size: BigInt(size),
+        error: null,
+        leaseId: null,
+        leaseUntil: null,
+        finishedAt: now,
+        expiresAt: new Date(now.getTime() + hours(exportLifetimeHours)),
+      },
+    })
+    // Otherwise it was cancelled or taken over as it finished, which queued
+    // the ZIP's deletion.
+    if (count)
+      logger.info('Data export ready', {
+        exportId: row.id,
+        files: built.progress.filesDone,
+        skipped: built.progress.skipped,
+      })
   } catch (error) {
-    await finish()
-    const stopped = stop.signal.reason instanceof RunStopped
+    // Whoever cancelled it or took it over queued its ZIP for deletion.
+    if (stop.signal.reason instanceof RunStopped) return
     // Stops reading storage for an archive nothing will take any more.
     stop.abort()
-    // Whoever cancelled it or took it over queued its ZIP for deletion.
-    if (stopped) return
     logger.error('Data export failed', error as Error, { exportId: row.id })
-    return failRun(row)
+    // A save whose answer was lost left it ready, which this leaves alone.
+    await failRun(row)
+  } finally {
+    clearInterval(ticker)
   }
-  await finish()
-
-  // A finished ZIP is worth a few tries, inside the claim: renewed once
-  // more first, so the tries have what is left of a fresh one.
-  await withDeadline(save(), WRITE_DEADLINE_MS).catch(() => {})
-  if (stop.signal.aborted) {
-    logger.info('A data export finished after it was cancelled or taken over', {
-      exportId: row.id,
-    })
-    return
-  }
-  let saveFailed: unknown = null
-  const done = await withRetries(
-    async () => {
-      const now = new Date()
-      const { exportLifetimeHours } = (await getConfig()).settings.general
-        .storage
-      return prisma.dataExport.updateMany({
-        where: held(row),
-        data: {
-          ...progressData(progress),
-          status: 'ready',
-          stage: null,
-          current: null,
-          size: BigInt(size),
-          error: null,
-          leaseId: null,
-          leaseUntil: null,
-          finishedAt: now,
-          expiresAt: new Date(now.getTime() + hours(exportLifetimeHours)),
-        },
-      })
-    },
-    renewedAt + EXPORT_LEASE_MS - LEASE_MARGIN_MS
-  ).catch((error: unknown) => {
-    saveFailed = error
-    return { count: 0 }
-  })
-  // A try given up on can still have saved it, so a miss is looked up.
-  const ready =
-    done.count > 0 ||
-    (await withDeadline(
-      prisma.dataExport.findFirst({
-        where: { id: row.id, status: 'ready', path },
-        select: { id: true },
-      }),
-      WRITE_DEADLINE_MS
-    ).catch(() => null)) !== null
-  if (ready)
-    logger.info('Data export ready', {
-      exportId: row.id,
-      files: progress.filesDone,
-      skipped: progress.skipped,
-    })
-  // The claim runs out, and another process builds it again; the takeover
-  // deletes this ZIP.
-  else if (saveFailed)
-    logger.error(
-      'Could not save a finished data export; it will be built again',
-      saveFailed as Error,
-      { exportId: row.id }
-    )
-  // Cancelled or taken over as it finished: that queued the ZIP's deletion.
-  else
-    logger.info('A data export finished after it was cancelled or taken over', {
-      exportId: row.id,
-    })
 }
 
 /** Removes exports past their lifetime and queues their ZIPs for deletion. */

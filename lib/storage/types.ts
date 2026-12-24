@@ -9,7 +9,8 @@ export interface ListedStorageObject {
   modifiedAt: Date
 }
 
-export interface UnrecognizedPrefixSummary {
+/** What one top-level prefix holds, such as `avatars/`. */
+export interface PrefixSummary {
   prefix: string
   count: number
   bytes: number
@@ -29,7 +30,7 @@ export interface ListStorageObjectsResult {
   objects: ListedStorageObject[]
   truncated: boolean
   skippedSymlinks: number
-  unrecognizedPrefixes: UnrecognizedPrefixSummary[]
+  unrecognizedPrefixes: PrefixSummary[]
 }
 
 export interface IncompleteMultipartUpload {
@@ -37,6 +38,18 @@ export interface IncompleteMultipartUpload {
   path: string
   uploadId: string
   initiatedAt: Date
+}
+
+export interface ListIncompleteMultipartOptions {
+  maxUploads?: number
+  deadlineMs?: number
+  /** Known user `urlId` prefixes for filtering shared S3 buckets to Flare keys. */
+  knownUrlIds?: ReadonlySet<string>
+  /** Only return uploads initiated at or before this timestamp (skipped uploads do not count toward `maxUploads`). */
+  olderThan?: Date
+  /** Active upload IDs to skip before counting toward `maxUploads`. */
+  excludeUploadIds?: ReadonlySet<string>
+  signal?: AbortSignal
 }
 
 export interface ListIncompleteMultipartResult {
@@ -124,10 +137,10 @@ export interface StorageProvider {
     signal?: AbortSignal
   ): Promise<{ ETag: string; size: number }>
   /**
-   * Optional listing of already uploaded parts for a multipart upload, used to
-   * resume interrupted transfers after a pause or reload.
+   * Lists the parts a multipart upload already has, so a transfer can resume
+   * after a pause or reload.
    */
-  listUploadedParts?(
+  listUploadedParts(
     path: string,
     uploadId: string
   ): Promise<{ PartNumber: number; ETag: string; size: number }[]>
@@ -157,33 +170,23 @@ export interface StorageProvider {
     filename?: string,
     contentType?: string,
     /** How long a signed URL works, in seconds; six hours when not given. */
-    expiresIn?: number,
-    /** When `expiresIn` counts from; now when not given. */
-    signedAt?: Date
+    expiresIn?: number
   ): Promise<string | null>
   /** Close idle pooled connections after this provider is replaced. */
   retire?(): void
   /** Bounded listing of Flare-managed objects for maintenance scans. */
-  listObjects?(
+  listObjects(
     options?: ListStorageObjectsOptions
   ): Promise<ListStorageObjectsResult>
   /** Live metadata probe for re-verifying an object before deletion. */
-  getObjectInfo?(
+  getObjectInfo(
     path: string,
     signal?: AbortSignal
   ): Promise<StorageObjectInfo | null>
   /** Lists incomplete multipart uploads (S3); returns `supported: false` when unavailable. */
-  listIncompleteMultipartUploads?(options?: {
-    maxUploads?: number
-    deadlineMs?: number
-    /** Known user `urlId` prefixes for filtering shared S3 buckets to Flare keys. */
-    knownUrlIds?: ReadonlySet<string>
-    /** Only return uploads initiated at or before this timestamp (skipped uploads do not count toward `maxUploads`). */
-    olderThan?: Date
-    /** Active upload IDs to skip before counting toward `maxUploads`. */
-    excludeUploadIds?: ReadonlySet<string>
-    signal?: AbortSignal
-  }): Promise<ListIncompleteMultipartResult>
+  listIncompleteMultipartUploads?(
+    options?: ListIncompleteMultipartOptions
+  ): Promise<ListIncompleteMultipartResult>
   /** Removes now-empty parent directories inside `uploads/` after local deletion. */
   pruneEmptyDirectories?(path: string): Promise<void>
 }

@@ -1,5 +1,3 @@
-'use client'
-
 import * as React from 'react'
 
 import { ChevronLeft, ChevronRight } from 'lucide-react'
@@ -11,22 +9,16 @@ import { cn } from '@/lib/utils'
 
 import './touch-controls.css'
 
-export type CalendarProps = React.ComponentProps<typeof DayPicker>
-
 function Calendar({
   className,
   classNames,
   showOutsideDays = true,
   ...props
-}: CalendarProps) {
+}: React.ComponentProps<typeof DayPicker>) {
   return (
     <DayPicker
       showOutsideDays={showOutsideDays}
-      className={cn(
-        'flare-calendar p-3',
-        props.showWeekNumber && 'flare-calendar-weeknumbers',
-        className
-      )}
+      className={cn('flare-calendar p-3', className)}
       classNames={{
         months: 'flare-calendar-months flex flex-col gap-4 sm:flex-row',
         month: 'space-y-4',
@@ -55,7 +47,6 @@ function Calendar({
           buttonVariants({ variant: 'ghost' }),
           'flare-calendar-day h-8 w-8 p-0 font-normal tabular-nums aria-selected:opacity-100'
         ),
-        weeknumber: 'flare-calendar-day h-8 w-8 text-xs text-muted-foreground',
         day_range_start: 'day-range-start',
         day_range_end: 'day-range-end',
         day_selected:
@@ -87,6 +78,5 @@ function Calendar({
     />
   )
 }
-Calendar.displayName = 'Calendar'
 
 export { Calendar }

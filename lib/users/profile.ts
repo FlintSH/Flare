@@ -2,7 +2,6 @@ import { UpdateProfileSchema } from '@/types/dto/profile'
 import type { Prisma, User } from '@prisma/client'
 import type { z } from 'zod'
 
-import { lockRoleChanges } from '@/lib/database/locks'
 import { prisma } from '@/lib/database/prisma'
 import { HttpError } from '@/lib/http/errors'
 
@@ -24,7 +23,7 @@ export type ProfileSettings = z.infer<typeof profileSettingsSchema>
 /** A change to how the account signs in. Only the profile route makes one. */
 export interface CredentialChange {
   email?: string
-  /** A new password, as `hashAccountPassword` stores it. */
+  /** A new password, as `hashPassword` stores it. */
   password?: string
   /** Whether account email is enabled, which decides how an address is claimed. */
   emailEnabled: boolean
@@ -90,17 +89,8 @@ export function saveProfile(
 
 /**
  * Saves profile settings alone, for a caller that cannot change how the
- * account signs in: no address and no password. `prove` can still refuse the
- * settings, judged with the role lock and the account row held.
+ * account signs in: no address and no password.
  */
-export function updateProfileSettings(
-  seen: User,
-  settings: ProfileSettings,
-  prove?: AccountEditor['prove']
-) {
-  return prisma.$transaction(async (tx) => {
-    // The role lock goes before row locks, and a proof reads roles.
-    if (prove) await lockRoleChanges(tx)
-    return saveProfile(tx, seen, settings, { emailEnabled: false, prove })
-  })
+export function updateProfileSettings(seen: User, settings: ProfileSettings) {
+  return prisma.$transaction((tx) => saveProfile(tx, seen, settings))
 }

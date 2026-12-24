@@ -1,9 +1,7 @@
-'use client'
-
-import { useEffect, useRef } from 'react'
+import { useEffect, useEffectEvent } from 'react'
 
 import { useSearchParams } from '@/lib/router/navigation'
-import type { UploaderClientId } from '@/lib/uploads/uploader-clients'
+import type { UploaderClientId } from '@/lib/uploads/uploader-clients/catalog'
 
 /**
  * `?new=<kind>` asks the page that owns <kind> to open its form, so search
@@ -50,15 +48,12 @@ export function useNewIntent<Kind extends NewIntent>(
   const asked = (typeof kind === 'string' ? [kind] : kind).find(
     (intent) => intent === request
   )
-  const openRef = useRef(open)
-  useEffect(() => {
-    openRef.current = open
-  })
+  const openIntent = useEffectEvent(open)
   useEffect(() => {
     if (!asked || !enabled) return
     const url = new URL(window.location.href)
     url.searchParams.delete(NEW_INTENT_PARAM)
     window.history.replaceState(null, '', url.pathname + url.search + url.hash)
-    openRef.current(asked)
+    openIntent(asked)
   }, [asked, enabled])
 }

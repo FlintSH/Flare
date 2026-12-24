@@ -83,12 +83,7 @@ type PosterState = {
   warned: boolean
 }
 
-// Route bundles each load their own copy of this module; they share one cache.
-const stateKey = Symbol.for('flare.files.videoPosters')
-const processState = globalThis as typeof globalThis & {
-  [stateKey]?: PosterState
-}
-const state: PosterState = (processState[stateKey] ??= {
+const state: PosterState = {
   cached: new Map(),
   bytes: 0,
   failed: new Map(),
@@ -96,7 +91,9 @@ const state: PosterState = (processState[stateKey] ??= {
   running: 0,
   waiting: [],
   warned: false,
-})
+}
+/** For tests. */
+export { state as videoPosterState }
 
 /** The ffmpeg Flare runs: `FLARE_FFMPEG_PATH`, or `ffmpeg` on the PATH. */
 export function ffmpegCommand() {
@@ -209,7 +206,7 @@ function frame(
       return
     }
     const child = spawn(
-      /* turbopackIgnore: true */ ffmpegCommand(),
+      ffmpegCommand(),
       [
         ...['-nostdin', '-hide_banner', '-loglevel', 'error'],
         ...['-protocol_whitelist', source.protocols],
@@ -290,7 +287,7 @@ async function saved(file: {
     // Treated as unknown: the frame is made, as before there was a table.
     logger.debug('Saved video frame could not be read', {
       fileId: file.id,
-      error: error instanceof Error ? error.message : String(error),
+      error,
     })
     return undefined
   }
@@ -326,7 +323,7 @@ async function save(file: { id: string; path: string }, poster: Poster) {
     // made again when it is next asked for.
     logger.debug('Video frame could not be saved', {
       fileId: file.id,
-      error: error instanceof Error ? error.message : String(error),
+      error,
     })
   }
 }
@@ -349,13 +346,11 @@ export async function videoPosterWithin(
 }
 
 /**
- * A frame from a stored video, or null when there is none to show: ffmpeg
- * isn't installed, or the video can't be read or decoded in time or has no
- * picture. `busy` when too many frames are already waiting to be made.
- * ffmpeg runs once per video: the frame is saved with the file, and kept in
- * memory up to `CACHE_BYTES` in front of that. A video ffmpeg got no frame
- * from isn't tried again for `SAVED_FAILURE_MS`; one that failed otherwise,
- * as when ffmpeg is missing, for `RETRY_MS`.
+ * A frame from a stored video, or null when there is none to show. ffmpeg runs
+ * once per video: the frame is saved with the file, and kept in memory in front
+ * of that. A video ffmpeg got no frame from isn't tried again for
+ * `SAVED_FAILURE_MS`; one that failed otherwise, as when ffmpeg is missing, for
+ * `RETRY_MS`.
  *
  * `signal` is the request's: a frame every requester stopped waiting for
  * isn't made. Without one, the caller waits for the answer.
@@ -431,6 +426,8 @@ async function made(
     }
     logger.debug('Video frame could not be made', {
       fileId: file.id,
+      // The message alone: a spawn error also carries ffmpeg's arguments,
+      // which name a signed storage URL.
       error: error instanceof Error ? error.message : String(error),
     })
     return null
@@ -473,7 +470,7 @@ function duration(
 ): Promise<number | null> {
   return new Promise((resolve, reject) => {
     const child = spawn(
-      /* turbopackIgnore: true */ ffmpegCommand(),
+      ffmpegCommand(),
       [
         ...['-nostdin', '-hide_banner', '-loglevel', 'info'],
         ...['-protocol_whitelist', source.protocols],

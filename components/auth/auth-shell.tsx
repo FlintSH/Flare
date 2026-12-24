@@ -1,15 +1,13 @@
 import type { ReactNode } from 'react'
 
 import { InstanceBrand } from '@/components/customization/instance-brand'
-import { publicChipClassName } from '@/components/customization/share-layout'
 import { DynamicBackground } from '@/components/layout/dynamic-background'
+import { publicChipClassName } from '@/components/shared/public-classes'
 
 import Link from '@/lib/router/link'
 import { cn } from '@/lib/utils'
 
-/** The one link style on sign-in cards and public prompts. */
-export const authLinkClassName =
-  'rounded-sm font-medium text-foreground underline underline-offset-4 transition-colors hover:text-primary hover:decoration-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background'
+export { authLinkClassName } from '@/components/shared/public-classes'
 
 /** The centred closing line of a card, such as "New here? Create an account". */
 export function AuthFooter({ children }: { children: ReactNode }) {
@@ -21,21 +19,16 @@ export function AuthFooter({ children }: { children: ReactNode }) {
 }
 
 /**
- * The card shared by the sign-in pages, file password prompts and the
- * not-found page: one width, padding and title size.
+ * The card shared by the sign-in pages and the not-found page: one width,
+ * padding and title size.
  */
 export function AuthCard({
   titleId,
-  icon,
-  eyebrow,
   title,
   description,
   children,
 }: {
   titleId: string
-  /** Shown in a tile above the title, as on a shared file's card. */
-  icon?: ReactNode
-  eyebrow?: ReactNode
   title: ReactNode
   description?: ReactNode
   children: ReactNode
@@ -46,17 +39,7 @@ export function AuthCard({
       className="w-full max-w-[400px] rounded-2xl border border-border/60 bg-panel p-6 shadow-sm"
       data-flare-surface
     >
-      {icon && (
-        <div className="mx-auto mb-4 flex h-14 w-14 items-center justify-center rounded-2xl border bg-muted/30 text-foreground [&_svg]:h-6 [&_svg]:w-6">
-          {icon}
-        </div>
-      )}
       <div className="mb-6 space-y-2 text-center">
-        {eyebrow && (
-          <p className="text-xs font-semibold uppercase tracking-[0.1em] text-muted-foreground">
-            {eyebrow}
-          </p>
-        )}
         <h1
           id={titleId}
           className="text-balance text-2xl font-semibold tracking-tight"
@@ -96,7 +79,7 @@ export function AuthShell({
               href="/"
               className={cn(
                 publicChipClassName,
-                'pl-2.5 pr-3.5 transition-colors hover:bg-card focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background sm:pl-3.5 sm:pr-[1.125rem]'
+                'pl-2.5 pr-3.5 transition-colors hover:bg-card sm:pl-3.5 sm:pr-[1.125rem]'
               )}
             >
               <InstanceBrand />

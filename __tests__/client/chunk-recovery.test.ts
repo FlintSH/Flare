@@ -1,12 +1,10 @@
 // @vitest-environment jsdom
 import {
-  cameFromChunkReload,
-  installChunkRecovery,
   isChunkLoadError,
   reloadAfterChunkError,
   reloadPage,
 } from '@/client/chunk-recovery'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 let reload: ReturnType<typeof vi.fn>
 
@@ -22,19 +20,10 @@ function stubLocation(path: string) {
   })
 }
 
-/** Pretend this document's navigation began `ms` after now. */
-function documentStartsIn(ms: number) {
-  vi.spyOn(performance, 'timeOrigin', 'get').mockReturnValue(Date.now() + ms)
-}
-
 beforeEach(() => {
+  vi.useFakeTimers({ toFake: ['Date'] })
   window.sessionStorage.clear()
   stubLocation('/dashboard/profile?section=uploads')
-})
-
-afterEach(() => {
-  vi.restoreAllMocks()
-  vi.unstubAllGlobals()
 })
 
 describe('chunk load errors', () => {
@@ -52,64 +41,31 @@ describe('chunk load errors', () => {
     )
     expect(isChunkLoadError(null)).toBe(false)
   })
-
-  it('counts any import Vite reports through vite:preloadError', () => {
-    const uninstall = installChunkRecovery()
-    const error = new SyntaxError('Unexpected token')
-    window.dispatchEvent(
-      Object.assign(new Event('vite:preloadError', { cancelable: true }), {
-        payload: error,
-      })
-    )
-    uninstall()
-    expect(isChunkLoadError(error)).toBe(true)
-    expect(isChunkLoadError(new SyntaxError('Unexpected token'))).toBe(false)
-  })
 })
 
 describe('reloading after a chunk error', () => {
-  it('reloads once per address, then leaves the next document to show the error', () => {
-    expect(reloadAfterChunkError()).toBe(true)
+  it('reloads an address once, and again after a minute or for another one', () => {
+    reloadAfterChunkError()
     expect(reload).toHaveBeenCalledTimes(1)
 
-    documentStartsIn(40)
-    expect(cameFromChunkReload()).toBe(true)
-    expect(reloadAfterChunkError()).toBe(false)
+    vi.advanceTimersByTime(59_000)
+    reloadAfterChunkError()
     expect(reload).toHaveBeenCalledTimes(1)
-  })
 
-  it('counts time spent at a "Leave site?" prompt as part of the reload', () => {
+    vi.advanceTimersByTime(1_000)
     reloadAfterChunkError()
-    documentStartsIn(45_000)
-    expect(cameFromChunkReload()).toBe(true)
-  })
+    expect(reload).toHaveBeenCalledTimes(2)
 
-  it('reloads again for another address, an old record, or a refused reload', () => {
-    reloadAfterChunkError()
-    documentStartsIn(40)
-    stubLocation('/dashboard/users')
-    expect(reloadAfterChunkError()).toBe(true)
-
-    window.sessionStorage.clear()
     stubLocation('/dashboard/users')
     reloadAfterChunkError()
-    documentStartsIn(5 * 60_000)
-    expect(cameFromChunkReload()).toBe(false)
-
-    // The reload was asked for in this same document and didn't happen.
-    window.sessionStorage.clear()
-    vi.spyOn(performance, 'timeOrigin', 'get').mockReturnValue(
-      Date.now() - 10_000
-    )
-    reloadAfterChunkError()
-    expect(cameFromChunkReload()).toBe(false)
+    expect(reload).toHaveBeenCalledTimes(1)
   })
 
   it('does not reload by itself when session storage is unavailable', () => {
     vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
       throw new DOMException('denied', 'SecurityError')
     })
-    expect(reloadAfterChunkError()).toBe(false)
+    reloadAfterChunkError()
     expect(reload).not.toHaveBeenCalled()
 
     reloadPage()
@@ -119,7 +75,7 @@ describe('reloading after a chunk error', () => {
   it('records a reload someone asked for, so a failure after it shows the error', () => {
     reloadPage()
     expect(reload).toHaveBeenCalledTimes(1)
-    documentStartsIn(30)
-    expect(reloadAfterChunkError()).toBe(false)
+    reloadAfterChunkError()
+    expect(reload).toHaveBeenCalledTimes(1)
   })
 })

@@ -429,6 +429,7 @@ model ApiToken {
   // `flameshot`, `spectacle` or `bash`. Null for a plain API token.
   tool          String?
   expiresAt     DateTime?
+  // Only 3.2.2 and earlier set this: tokens are now deleted, not revoked.
   revokedAt     DateTime?
   lastUsedAt    DateTime?
   createdAt     DateTime  @default(now())
@@ -489,7 +490,6 @@ model OAuthCode {
   // The redirect address as the client sent it, which redeeming must repeat.
   redirectUri    String
   codeChallenge  String
-  resource       String
   scopes         String[]
   // The account's session version when the person approved. A code is good
   // only while the account is still on it: signing out everywhere moves on.
@@ -697,19 +697,6 @@ model Event {
   @@index([scheduledAt])
   @@index([createdAt])
   @@index([priority, scheduledAt])
-}
-
-model EventHandler {
-  id        String   @id @default(cuid())
-  eventType String
-  handler   String
-  enabled   Boolean  @default(true)
-  createdAt DateTime @default(now())
-  updatedAt DateTime @updatedAt
-
-  @@unique([eventType, handler])
-  @@index([eventType])
-  @@index([enabled])
 }
 
 // Historical snapshots deliberately have no foreign keys: deleting an account or

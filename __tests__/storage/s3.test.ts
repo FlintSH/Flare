@@ -30,10 +30,6 @@ describe('in-memory S3 backend', () => {
     return {
       provider,
       prefix: 'uploads/contract',
-      cleanup: async () => {
-        // Data persists across tests (unique paths avoid collisions); nothing
-        // to tear down between cases.
-      },
     }
   })
 })
@@ -43,7 +39,7 @@ describe('in-memory S3 backend', () => {
 // multipart uploads. Example:
 //   TEST_S3_ENDPOINT=http://localhost:9000 TEST_S3_BUCKET=flare-test \
 //   TEST_S3_REGION=us-east-1 TEST_S3_ACCESS_KEY=... TEST_S3_SECRET_KEY=... \
-//   TEST_S3_FORCE_PATH_STYLE=true pnpm test
+//   TEST_S3_FORCE_PATH_STYLE=true bun x vitest run __tests__/storage/s3.test.ts
 const realS3Configured = Boolean(
   process.env.TEST_S3_BUCKET &&
   process.env.TEST_S3_REGION &&
@@ -64,11 +60,8 @@ if (realS3Configured) {
 
     return {
       provider,
+      // Its own prefix in a test bucket, so nothing needs tearing down.
       prefix: `uploads/contract-${Date.now()}`,
-      cleanup: async () => {
-        // Objects live under a unique per-run prefix in a dedicated test
-        // bucket; no teardown required between cases.
-      },
     }
   })
 }

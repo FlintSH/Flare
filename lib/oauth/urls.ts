@@ -27,20 +27,10 @@ export function mcpResource(request: Request): string {
  * anything with a query, a fragment or credentials, or that is not a URL.
  */
 function comparable(resource: string): string | null {
-  let url: URL
-  try {
-    url = new URL(resource)
-  } catch {
+  const url = URL.parse(resource)
+  if (!url || url.search || url.hash || url.username || url.password)
     return null
-  }
-  if (url.search || url.hash || url.username || url.password) return null
   return `${url.origin}${url.pathname.replace(/\/+$/, '')}`
-}
-
-/** Whether two `resource` values name the same place. */
-export function sameResource(one: string, other: string): boolean {
-  const value = comparable(one)
-  return value !== null && value === comparable(other)
 }
 
 /**
@@ -48,7 +38,8 @@ export function sameResource(one: string, other: string): boolean {
  * the spelling of the host are the only differences allowed.
  */
 export function isMcpResource(value: string, request: Request): boolean {
-  return sameResource(value, mcpResource(request))
+  const place = comparable(value)
+  return place !== null && place === comparable(mcpResource(request))
 }
 
 /**
@@ -71,17 +62,13 @@ export function resourceMetadataUrl(request: Request): string {
 }
 
 /**
- * The challenge on a 401 from the MCP endpoint. It is what starts sign-in:
- * a client follows `resource_metadata` to the authorization server. It names
- * no scope on purpose. A client that copied one into its request would cap
- * what the consent screen can offer, and what an agent may do is for the
- * person to choose there, from everything their role allows.
+ * The challenge on a 401 from the MCP endpoint, which starts sign-in. It names
+ * no scope on purpose: a client that copied one into its request would cap
+ * what the person can choose on the consent screen.
  *
- * `refused` says the request did carry a bearer token and it was not
- * accepted: expired, revoked, unknown, or not one for this endpoint. RFC 6750
- * names that `invalid_token`, which tells a client to refresh or sign in
- * again instead of sending the same token once more. A request that carried
- * none gets the bare challenge.
+ * `refused` says the request carried a bearer token that was not accepted.
+ * RFC 6750's `invalid_token` tells a client to refresh or sign in again
+ * instead of sending the same token once more.
  */
 export function bearerChallenge(request: Request, refused = false): string {
   return `Bearer ${refused ? 'error="invalid_token", ' : ''}resource_metadata="${resourceMetadataUrl(request)}"`

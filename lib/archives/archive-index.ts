@@ -21,7 +21,6 @@ export interface IndexedEntry extends Omit<ArchiveEntry, 'diskPath'> {
   offset: number
   /** ZIP only. */
   method?: number
-  flags?: number
   crc32?: number
   compressedSize?: number
   /** ZIP data offset, resolved from the local header on first read. */
@@ -122,7 +121,6 @@ export class ArchiveIndex {
   }
 
   listingJson() {
-    if (!this.complete) throw new Error('The archive listing is incomplete.')
     this.encoded ??= new Blob([JSON.stringify(this.listing())])
     return this.encoded
   }
@@ -194,30 +192,11 @@ const ISSUE_REASONS: Record<ArchiveEntryIssue, string> = {
   incomplete: 'Flare couldn’t read the whole archive',
 }
 
-/** The strict extractor accepts only stored and deflated ZIP members. */
-const EXTRACTABLE_ZIP_METHODS = new Set([0, 8])
-
 function unavailable(reason: string): ArchiveExtraction {
   return {
     available: false,
     reason: `Extract all isn’t available because ${reason}. You can still preview and download individual files.`,
   }
-}
-
-function builderReason(message: string) {
-  if (/at most 1,000/.test(message))
-    return `it has more than ${ARCHIVE_LIMITS.entries.toLocaleString('en-US')} files and folders`
-  if (/duplicate or conflicting/.test(message))
-    return 'it contains duplicate or conflicting file and folder names'
-  if (/levels deep/.test(message))
-    return `it has paths more than ${ARCHIVE_LIMITS.pathDepth} levels deep`
-  if (/folder name/.test(message))
-    return 'a folder name is longer than 80 characters or uses characters Flare folders don’t allow'
-  if (/filename/.test(message))
-    return 'a filename is longer than 255 characters or uses unsafe characters'
-  if (/long path/.test(message))
-    return `it has a path that is unsafe or longer than ${ARCHIVE_LIMITS.pathLength.toLocaleString('en-US')} characters`
-  return message.charAt(0).toLowerCase() + message.slice(1).replace(/\.$/, '')
 }
 
 /** Explain before a request what the strict extractor would reject. */
@@ -231,35 +210,19 @@ export function assessExtraction(index: ArchiveIndex): ArchiveExtraction {
     )
   if (index.legacyTar)
     return unavailable('it uses an older TAR format Flare can’t extract')
-  let largest: IndexedEntry | null = null
-  for (const entry of index.entries) {
-    const issue =
-      entry.issue ??
-      (entry.type === 'file' &&
-      entry.method !== undefined &&
-      !EXTRACTABLE_ZIP_METHODS.has(entry.method)
-        ? 'compression'
-        : undefined)
-    if (issue) return unavailable(ISSUE_REASONS[issue])
-    if (entry.type === 'file' && entry.size > (largest?.size ?? -1))
-      largest = entry
-  }
-  if (largest && largest.size > ARCHIVE_LIMITS.fileBytes)
-    return unavailable(
-      `${largest.path} is ${formatBytes(largest.size)}, larger than the ${formatBytes(ARCHIVE_LIMITS.fileBytes)} limit for one file`
-    )
-  if (index.totalBytes > ARCHIVE_LIMITS.expandedBytes)
-    return unavailable(
-      `it unpacks to ${formatBytes(index.totalBytes)}, more than the ${formatBytes(ARCHIVE_LIMITS.expandedBytes)} extraction limit`
-    )
-  // The extractor's own path, count, and collision rules decide the rest.
+  const issue = index.entries.find((entry) => entry.issue)?.issue
+  if (issue) return unavailable(ISSUE_REASONS[issue])
+  // The extractor's own size, path, count, and collision rules decide the rest.
   const builder = new ManifestBuilder()
   try {
     for (const entry of index.entries)
       builder.add(entry.path, entry.type, entry.size)
   } catch (error) {
     if (error instanceof ArchiveError)
-      return unavailable(builderReason(error.message))
+      return {
+        available: false,
+        reason: `Extract all isn’t available. ${error.message} You can still preview and download individual files.`,
+      }
     throw error
   }
   return { available: true }

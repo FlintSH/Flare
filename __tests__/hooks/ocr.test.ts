@@ -1,51 +1,14 @@
+// @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { useOcr } from '@/hooks/use-ocr'
 
-// Keeps hook state across explicit renders without a browser renderer.
-const harness = vi.hoisted(() => ({
-  slots: [] as unknown[],
-  cursor: 0,
-  cleanups: [] as (() => void)[],
-}))
-
-vi.mock('react', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('react')>()),
-  useState: (initial: unknown) => {
-    const index = harness.cursor++
-    if (!(index in harness.slots))
-      harness.slots[index] = typeof initial === 'function' ? initial() : initial
-    return [
-      harness.slots[index],
-      (next: unknown) => {
-        harness.slots[index] =
-          typeof next === 'function' ? next(harness.slots[index]) : next
-      },
-    ]
-  },
-  useRef: (initial: unknown) => {
-    const index = harness.cursor++
-    if (!(index in harness.slots)) harness.slots[index] = { current: initial }
-    return harness.slots[index]
-  },
-  // Effects run once, when the hook first mounts.
-  useEffect: (effect: () => void | (() => void)) => {
-    const index = harness.cursor++
-    if (index in harness.slots) return
-    harness.slots[index] = true
-    const cleanup = effect()
-    if (cleanup) harness.cleanups.push(cleanup)
-  },
-  useContext: () => null,
-}))
+import { hookRenderer } from '../fixtures/hook'
 
 const fetchMock = vi.fn<typeof fetch>()
 
-function render() {
-  harness.cursor = 0
-  // eslint-disable-next-line react-hooks/rules-of-hooks
-  return useOcr('/api/files/cmfile0001/ocr')
-}
+const { render: show, unmount } = hookRenderer(useOcr)
+const render = () => show('/api/files/cmfile0001/ocr')
 
 /** Asks for text and answers with `response`; resolves to the hook after. */
 async function extract(response: Response | Error) {
@@ -56,13 +19,11 @@ async function extract(response: Response | Error) {
 }
 
 beforeEach(() => {
-  harness.slots = []
-  harness.cleanups = []
   fetchMock.mockReset()
   vi.stubGlobal('fetch', fetchMock)
 })
 
-afterEach(() => vi.unstubAllGlobals())
+afterEach(() => unmount())
 
 describe('extracting text from an image', () => {
   it('opens the dialog with the text once Flare answers', async () => {
@@ -131,9 +92,10 @@ describe('extracting text from an image', () => {
       new Promise<Response>((resolve) => (answer = resolve))
     )
     const pending = render().extract()
-    harness.cleanups.forEach((cleanup) => cleanup())
+    const { dialog } = render()
+    unmount()
     answer(Response.json({ success: true, text: 'Receipt', confidence: 91 }))
     await pending
-    expect(render().dialog.isOpen).toBe(false)
+    expect(dialog.isOpen).toBe(false)
   })
 })

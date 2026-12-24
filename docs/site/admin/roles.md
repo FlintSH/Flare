@@ -31,7 +31,7 @@ Everyone cannot be deleted, renamed, reordered, manually assigned, or granted Ad
 
 1. Choose **Admin → Roles**, then **New role**. Give it a clear name, such as **Content moderators**, a short description, and a distinguishable color. Until you save it, the role list shows the new role as **Not saved yet**.
 2. Under **Permissions**, choose a group to expand its switches, or use **Find a permission…** to open all matching groups. Each group starts collapsed and shows how many of its permissions this role explicitly grants. Choose individual permissions for a narrowly scoped role; **Enable group** / **Clear group** changes the grantable switches in that group. While searching, these actions are named **Enable matches** / **Clear matches** and affect only the matching grantable permissions. <kbd>Enter</kbd> in the search field only searches; it never saves the role.
-3. Set **Position** below the roles that should manage it. Higher positions mean higher authority for managing roles and accounts; position does not add feature permissions. Below Administrator, you can choose only positions under your own highest role. Another number shows the allowed range under the field and keeps **Create role** (**Save role** for a saved role) off until you correct it. Earlier versions locked the whole editor of a new role, including **Position** and **Save role**, once its number reached your highest role, so only discarding the role got you out.
+3. Set **Position** below the roles that should manage it. Higher positions mean higher authority for managing roles and accounts; position does not add feature permissions. Below Administrator, you can choose only positions under your own highest role. Another number shows the allowed range under the field and keeps **Create role** (**Save role** for a saved role) off until you correct it.
 4. Choose **Create role** in the bar at the end of the editor; for a role that is already saved, the button reads **Save role**. While the role has unsaved changes, that bar stays at the bottom of the screen as you scroll. Creating a role does not assign it to anyone.
 5. Assign it under **Members**, beside the editor: choose **Add people**, search by **Name or email…**, and pick each person. Each change adds or removes only this role inside the server's role lock, saving at once without overwriting another administrator's concurrent role changes; **Remove** takes the role away again. Your own row has no **Remove**, so one click can't lock you out of this page. If a change fails, **Couldn’t add …** or **Couldn’t remove …** gives the reason, and the list shows who holds the role now. You can also open **Edit user → Roles** in **Users** and select the role there. Everyone is already included automatically.
 6. Ask the person to refresh their workspace. Confirm that their intended workflow works and unrelated administrative actions are unavailable.
@@ -53,8 +53,6 @@ Permissions are **additive**. Flare combines Everyone and all assigned roles. If
 For example, removing **Upload files** from a **Readers** role will not stop uploads while Everyone still grants them. To make uploads opt-in, remove that permission from Everyone and grant it through a **Contributors** role. Existing files are not deleted when upload permission is removed. Without `files.share`, new uploads are forced private; removing that permission does not revoke existing public links.
 
 The **Administrator** permission is a wildcard with full access. A role named “Administrator” without that permission is just another role; a differently named role containing it has full administrator access. Grant it only to people trusted with the entire instance.
-
-<RoleLab />
 
 ## Permission reference
 
@@ -105,7 +103,7 @@ The file library shows each action only to roles with the permissions below; whe
 | **New folder**, **Rename folder**, **Move to…**, **New subfolder**, **Remove folder**         | `folders.manage`                                                                                                     |
 | **Share folder**                                                                              | `folders.share` and `folders.manage`                                                                                 |
 
-**Select** appears when a role allows any action for a selection: **Create archive**, **Move**, **Edit tags**, **Access and expiration**, or **Delete**. Earlier versions showed **Upload here** to roles with `files.upload` but not `folders.manage`, and **Share folder** to roles with `folders.share` but not `folders.manage`; the upload, or creating or disabling the link, then failed. Both now appear only when the action can succeed.
+**Select** appears when a role allows any action for a selection: **Create archive**, **Move**, **Edit tags**, **Access and expiration**, or **Delete**.
 
 Dashboard pages and Profile cards follow the same rule:
 
@@ -119,7 +117,7 @@ Dashboard pages and Profile cards follow the same rule:
 | **Admin → Roles**                                                        | `roles.manage`                                                                                                    |
 | **Admin → Audit log**                                                    | `audit.read`                                                                                                      |
 | **Admin → Settings**                                                     | `settings.read`                                                                                                   |
-| **Profile → Uploads**                                                    | `uploadProfiles.manage`, or `files.upload` and `profile.update`                                                   |
+| **Profile → Uploads**                                                    | `uploadProfiles.manage`                                                                                           |
 | **Profile → Integrations → Connections**                                 | `tokens.manage`                                                                                                   |
 | Screenshot tools in **New connection**, and **Older setups**             | `files.upload` and `tokens.manage`                                                                                |
 | **Profile → Integrations → Webhooks**                                    | `webhooks.manage`                                                                                                 |
@@ -129,7 +127,7 @@ Dashboard pages and Profile cards follow the same rule:
 | **Allow** on the **Connect an agent** screen an agent's sign-in opens    | `tokens.manage`, while the instance's MCP server is on                                                            |
 | **Connect an agent** in **Admin → Settings → Access**                    | `settings.read` and `tokens.manage`, once the MCP server is saved on                                              |
 
-Opening the address of a page without its permissions leads to **Profile**, which every account has, and a signed-out visitor to the sign-in page. Earlier versions sent people without `users.read` from **Users** to **Files** instead.
+Opening the address of a page without its permissions leads to **Profile**, which every account has, and a signed-out visitor to the sign-in page.
 
 Permissions do not transfer file ownership, create per-folder membership lists, encrypt content from operators, or create separate storage pools. A role does not have its own numeric quota. Public URLs retain their sharing behavior: removing dashboard access does not revoke a previously shared public file, folder link, or short URL.
 
@@ -170,35 +168,21 @@ The group summaries count stored grants in this role, including unsaved edits, a
 
 Three permissions hold the keys to the instance: **Administrator** (`administrator`), **Security settings** (`settings.security`), which covers registration, single sign-on, and the MCP server switch, and **Email settings** (`settings.email`), which covers the SMTP connection that account mail, password resets included, goes out through. With any of them an account can decide who administers the instance, how people get in, or where their mail goes.
 
-The delegation rules above already keep them a closed set: an account manages only accounts whose permissions it holds, and grants only permissions it holds. [AI agents](./agents#what-an-agent-can-never-do-whatever-it-was-granted) are held to a stricter rule. No agent can grant a key permission to anyone, whatever it was granted and whatever its account's role:
-
-- It cannot give a user, or attach to an invite, a role that holds one, and cannot add one to any role, Everyone included. A role that already holds one keeps it, and an agent may still edit or remove that role within the usual rules.
-- It cannot exempt an account that holds one from email verification.
-- **While Everyone holds one**, every account and every new account holds it, so agents cannot create users or invites, open registration, or let everyone invite, and see no invite links at all. Everyone can never hold Administrator, but you can give it **Security settings** or **Email settings** here; doing so stops those agent actions until you take it off.
-
-Agents can still give out roles with other powerful permissions, such as managing users or moderating content, where their account may. The [agent access](./agents#what-a-misled-agent-can-still-do) page explains what that means.
-
-### Manage permissions on a phone
-
-The same role groups and permission search are available on narrow screens. Open the navigation menu, choose **Roles** under **Admin**, then select a role or choose **New role**. The page scrolls down to the role's editor, below the role list. Expand a permission group or search for the permission, adjust its switches, then choose **Save role**, or **Create role** for a new one. Role hierarchy and validation are the same as on desktop.
-
-<div style="max-width: 390px; margin-inline: auto">
-<Screenshot src="/screenshots/roles/roles-mobile.webp" alt="Mobile role editor with separate View all content, Edit all content, and Delete all content switches" caption="Content reading, editing, and deletion remain separate choices on a phone." />
-</div>
+The delegation rules above already keep them a closed set: an account manages only accounts whose permissions it holds, and grants only permissions it holds. AI agents are held to a stricter rule: [no agent can grant one of these three](./agents#what-an-agent-can-never-do-whatever-it-was-granted), whatever its account's role. While **Everyone** holds **Security settings** or **Email settings**, agents also can't create users or invites.
 
 ## Changes take effect on the next request
 
-Saving a role changes only what you edited. An [API update](/api/roles#write-validation) that sends some fields, such as only a new color, keeps the role's other settings and permissions.
+Saving a role changes only what you edited.
 
 The server loads current permissions for authenticated requests. Removing a role or changing its permissions takes effect on the next request without waiting for a browser session to expire. A screen already open may still show old controls until refreshed; the server rejects actions that are no longer allowed. Once a signed-in browser sees the change, when it opens a page or the person comes back to the tab, it drops what it kept from other pages, so none of them shows what the old permissions allowed. Role, account, and email-policy changes saved at the same moment by different administrators apply one at a time, and each rechecks its author's current permissions when it runs.
 
-[Named API tokens](/api/authentication#scopes-and-account-roles) must satisfy both their selected scope and their owner's current role permissions. The integrations screen offers a scope only while the owner's roles allow at least one of its operations, and hides scope chips the owner can no longer use. An existing upload token stops authorizing uploads when its owner's upload permission is removed. Changing a role does not erase tokens or their stored scope choices; granting the permission again can restore access to an otherwise valid token. Revoke the token too when you intend permanent retirement. An [AI agent](/admin/agents) follows the same rule on every tool call, whether it signed in or uses a token: the scopes of its connection and its owner's current role permissions must both allow the tool, so a role change reaches a connected agent on its next call. Flare checks that a token is neither revoked nor past its expiry on every request, and again when it publishes an upload, so a token revoked while an upload is in progress can't publish it (`403 Upload token has expired or been revoked.`).
+[Named API tokens](/api/authentication#scopes-and-account-roles) must satisfy both their selected scope and their owner's current role permissions. The integrations screen offers a scope only while the owner's roles allow at least one of its operations, and hides scope chips the owner can no longer use. An existing upload token stops authorizing uploads when its owner's upload permission is removed. Changing a role does not erase tokens or their stored scope choices; granting the permission again can restore access to an otherwise valid token. Delete the token too when you intend permanent retirement. An [AI agent](/admin/agents) follows the same rule on every tool call, whether it signed in or uses a token: the scopes of its connection and its owner's current role permissions must both allow the tool, so a role change reaches a connected agent on its next call. Flare checks that a token still exists and is not past its expiry on every request, and again when it publishes an upload, so a token deleted while an upload is in progress can't publish it (`403 Upload token has expired or been revoked.`).
 
 The [continuous file library](/guide/library#scroll-through-your-library) and its date timeline use `files.read` for the signed-in account's own files. A named token can read that account's timeline only with both `files:read` scope and the owner's current `files.read` permission. Timeline counts and date ranges stay limited to owned files, including for administrators; reading another account's content uses the separate moderation workflow and permissions.
 
 The tag editor's [current-membership read](/api/files#read-current-tags-for-a-selection) also requires `files.read` and stays limited to owned files. Its shared authentication helper accepts browser sessions and the legacy upload credential, but not named tokens. Applying tag changes still requires both `files.update` and `tags.manage`; reading assignments does not grant editing permission.
 
-Removing `tokens.manage` stops credential management, including signing in or connecting new agents and editing or disconnecting existing ones, but existing tokens keep working while their scopes and the owner’s operation permissions allow them. That includes tokens agents already use and agents that already signed in. Revoke/rotate the credential, [revoke the account's sessions](./users#revoke-browser-sessions) to disconnect its signed-in agents, or remove those operation grants to stop its use. Saved profiles, preferences, and rules are not erased by removing their management permissions.
+Removing `tokens.manage` stops credential management, including signing in or connecting new agents and editing or disconnecting existing ones, but existing tokens keep working while their scopes and the owner’s operation permissions allow them. That includes tokens agents already use and agents that already signed in. Delete or replace the token, [revoke the account's sessions](./users#revoke-browser-sessions) to disconnect its signed-in agents, or remove those operation grants to stop its use. Saved profiles, preferences, and rules are not erased by removing their management permissions.
 
 Existing scheduled expiration actions continue after role revocation. Removing `webhooks.manage` stops management access, but enabled webhook destinations and queued deliveries continue. Disable/delete the destination to retire it. Existing public links and already-issued S3 signed URLs have their own lifetimes. Permission changes cannot retract bytes already downloaded. Review [storage access](/hosting/storage#private-files-and-signed-links) when revoking sensitive content access.
 
@@ -209,12 +193,6 @@ Flare refuses role and account changes that would leave no **accessible administ
 Before removing an administrator role, deleting an administrator account, or tightening email policy, establish and test another administrator's sign-in. Keep a local administrator login even if you use SSO. Verify its recovery address or maintain a deliberate policy exemption.
 
 If an action is refused, assign a role granting Administrator to another trusted account, confirm its sign-in and email access, then retry. Removing Everyone permissions cannot remove Administrator's wildcard. These safeguards protect supported application operations; they cannot repair direct database edits, lost credentials, or a failed identity provider. Restore a known-good [backup](/hosting/maintenance) when no administrator can sign in, and use the [email lockout recovery](/admin/email#recover-from-an-email-lockout) procedure only when email enforcement is the cause.
-
-## Upgrade an existing instance
-
-The database migration replaces the former `USER`/`ADMIN` field with role assignments. Existing `ADMIN` accounts receive the Admin role. All accounts receive Everyone automatically, preserving the former personal capabilities without assigning an extra role to every user. Files, ownership, tokens, profiles, and SSO identities stay in place.
-
-Existing dashboard clients must replace scalar `role` values with `roleIds` on create/update and `roles` in responses. The user-list filter becomes `roleId`. Legacy values are not a compatibility API. See the [session API contract](/api/roles) and [upgrade checklist](/hosting/maintenance#upgrading-to-roles).
 
 ## Troubleshoot access
 
@@ -227,35 +205,3 @@ Existing dashboard clients must replace scalar `role` values with `roleIds` on c
 | A saved token stops working                    | Check its scope, the owner's current role grants, token revocation/expiry, and email access.                                                 |
 | A user sees stale controls after a role change | Refresh the page. Authorization already uses current server permissions.                                                                     |
 | Removing a role or account is refused          | Establish another accessible administrator before retrying.                                                                                  |
-
-## Reproduce the permission checks locally
-
-Contributors can run the real browser/API regression script against an isolated local instance. Start Flare on `http://127.0.0.1:3060` (or set `FLARE_ROLES_TEST_ORIGIN` to another loopback origin), complete setup with the demonstration name **Alex**, email `alex@example.test`, and password `Roles-demo-only-2026!`. Use a disposable database and local storage; the script creates accounts, roles, tokens, and files and temporarily changes Everyone and edits instance settings. These credentials are public fixtures, never production credentials.
-
-From the repository root:
-
-```sh
-npm ci --prefix docs/site
-cd docs/site
-npx playwright install chromium
-cd ../..
-node scripts/roles/verify.cjs
-```
-
-Linux hosts also need Playwright's browser system libraries; a machine administrator can install those using `npx playwright install-deps chromium`. The script rejects non-loopback hostnames. `PW_CHROMIUM_EXECUTABLE_PATH` can select an existing Chromium binary.
-
-The checks exercise first-account grants, additive roles, role and account hierarchy, self-escalation rejection, administrator recovery guards, delegated settings writes, credential redaction, live session/token revocation, and private uploads without sharing permission. Review its JSON results and exit status. It restores Everyone's starting grants on completion but deliberately leaves demonstration fixtures for inspection; discard the whole isolated instance afterward. The [session request walkthrough](/api/roles#run-a-request-against-a-disposable-instance) provides a smaller manual create/assign/remove example.
-
-For the file-card and session-revocation UI checks, run this second script against the same disposable setup after the first script has finished:
-
-```sh
-node scripts/roles/verify-ui.cjs
-```
-
-It verifies that sharing-only roles can save a file password, editing-only roles can open expiration controls and cancel a schedule, and a real `204` session-revocation response closes the confirmation and signs out the target. It also injects a plain-text `403` and JSON `409` to test error rendering; those failure cases are simulations, clearly labeled in the result output. The script temporarily changes Everyone, restores its original grants, and removes its own fixture account and role. Run the scripts sequentially so their permission fixtures do not interfere.
-
-Set `FLARE_ROLES_UI_SCREENSHOTS=docs/images/roles` only when intentionally refreshing the three documented UI regression screenshots from a production build. Review the captured images before committing them.
-
-To check that the dashboard bar follows the same permissions, run `node scripts/navigation/verify-ui.cjs` against this instance afterward. [Navigation browser checks](/contributing#navigation-browser-checks) describes what it covers.
-
-The separate [PostgreSQL regression recipe](/contributing#database-permission-and-avatar-regression-tests) verifies transaction, cleanup, and avatar-upload races. Set both `FLARE_ROLES_DATABASE_URL` and `FLARE_AVATAR_DATABASE_URL` to separate disposable databases; omitting either skips its suite. These are separate from the running browser-demo instance above.

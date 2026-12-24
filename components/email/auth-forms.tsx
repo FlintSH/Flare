@@ -1,16 +1,9 @@
-'use client'
+import { useState } from 'react'
 
-import { useEffect, useState } from 'react'
-
-import {
-  AlertCircle,
-  ArrowRight,
-  CheckCircle2,
-  Info,
-  Loader2,
-} from 'lucide-react'
+import { ArrowRight, CheckCircle2, Loader2 } from 'lucide-react'
 
 import { AuthFooter, authLinkClassName } from '@/components/auth/auth-shell'
+import { ErrorAlert } from '@/components/shared/error-alert'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -24,21 +17,17 @@ import {
   PASSWORD_MAX_BYTES,
 } from '@/lib/users/account-rules'
 
+import { useFormRequest } from '@/hooks/use-form-request'
+
 import { AccountEmail, useAccountEmailStatus } from './account-email'
-import { fetchEmailCapabilities } from './api'
 
 function Feedback({ error, message }: { error: string; message: string }) {
   return (
     <div aria-live="polite" className="space-y-3 empty:sr-only">
-      {error && (
-        <Alert variant="destructive">
-          <AlertCircle aria-hidden="true" />
-          <AlertDescription>{error}</AlertDescription>
-        </Alert>
-      )}
+      <ErrorAlert error={error} />
       {message && (
         <Alert variant="success" role="status">
-          <CheckCircle2 aria-hidden="true" />
+          <CheckCircle2 />
           <AlertDescription>{message}</AlertDescription>
         </Alert>
       )}
@@ -46,84 +35,39 @@ function Feedback({ error, message }: { error: string; message: string }) {
   )
 }
 
-/** `recoveryEnabled` is the page's answer; without one, the browser asks. */
-export function ForgotPasswordForm({
-  recoveryEnabled: known = null,
-}: {
-  recoveryEnabled?: boolean | null
-}) {
-  const [recoveryEnabled, setRecoveryEnabled] = useState(known)
+export function ForgotPasswordForm() {
   const [email, setEmail] = useState('')
-  const [busy, setBusy] = useState(false)
-  const [message, setMessage] = useState('')
-  const [error, setError] = useState('')
-  useEffect(() => {
-    if (known !== null) return
-    fetchEmailCapabilities()
-      .then((capabilities) => setRecoveryEnabled(capabilities.recoveryEnabled))
-      .catch(() =>
-        setError('Couldn’t check recovery options. Try again later.')
-      )
-  }, [known])
-  const submit = async (event: React.FormEvent) => {
+  const { busy, error, message, setMessage, run } = useFormRequest()
+  const submit = (event: React.FormEvent) => {
     event.preventDefault()
-    setBusy(true)
-    setError('')
-    setMessage('')
-    try {
+    void run(async () => {
       const result = await apiRequest<{ message: string }>(
         '/api/auth/email/request-reset',
-        { body: { email } }
+        { body: { email }, fallback: 'Couldn’t request a password reset.' }
       )
       setMessage(result.message)
-    } catch (error) {
-      setError(
-        error instanceof Error
-          ? error.message
-          : 'Couldn’t request a password reset.'
-      )
-    }
-    setBusy(false)
+    })
   }
   return (
     <div className="space-y-5">
-      {recoveryEnabled ? (
-        <form className="space-y-4" onSubmit={submit} aria-busy={busy}>
-          <div className="space-y-2">
-            <Label htmlFor="recovery-email">Email address</Label>
-            <Input
-              className="h-11"
-              id="recovery-email"
-              type="email"
-              autoComplete="email"
-              value={email}
-              onChange={(event) => setEmail(event.target.value)}
-              required
-              disabled={busy}
-            />
-          </div>
-          <Button className="h-11 w-full" type="submit" disabled={busy}>
-            {busy ? 'Requesting…' : 'Send reset link'}
-          </Button>
-        </form>
-      ) : recoveryEnabled === false ? (
-        <Alert variant="info" role="status">
-          <Info aria-hidden="true" />
-          <AlertDescription>
-            Email recovery is off. Ask your administrator for help signing in.
-          </AlertDescription>
-        </Alert>
-      ) : (
-        !error && (
-          <p
-            className="flex items-center gap-2 text-sm text-muted-foreground"
-            role="status"
-          >
-            <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
-            Checking recovery options…
-          </p>
-        )
-      )}
+      <form className="space-y-4" onSubmit={submit} aria-busy={busy}>
+        <div className="space-y-2">
+          <Label htmlFor="recovery-email">Email address</Label>
+          <Input
+            className="h-11"
+            id="recovery-email"
+            type="email"
+            autoComplete="email"
+            value={email}
+            onChange={(event) => setEmail(event.target.value)}
+            required
+            disabled={busy}
+          />
+        </div>
+        <Button className="h-11 w-full" type="submit" disabled={busy}>
+          {busy ? 'Requesting…' : 'Send reset link'}
+        </Button>
+      </form>
       <Feedback error={error} message={message} />
       <AuthFooter>
         <Link href={LOCAL_SIGN_IN_PATH} className={authLinkClassName}>
@@ -135,83 +79,66 @@ export function ForgotPasswordForm({
 }
 
 export function ResetPasswordForm({ token }: { token: string }) {
-  const [busy, setBusy] = useState(false)
   const [complete, setComplete] = useState(false)
-  const [error, setError] = useState('')
-  const [message, setMessage] = useState('')
-  const submit = async (event: React.FormEvent<HTMLFormElement>) => {
+  const { busy, error, setError, message, setMessage, run } = useFormRequest()
+  const submit = (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault()
     const data = new FormData(event.currentTarget)
     if (data.get('password') !== data.get('confirmPassword')) {
       setError('Passwords do not match.')
       return
     }
-    setBusy(true)
-    setError('')
-    try {
+    void run(async () => {
       const result = await apiRequest<{ message: string }>(
         '/api/auth/email/reset',
-        { body: { token, password: data.get('password') } }
+        {
+          body: { token, password: data.get('password') },
+          fallback: 'Couldn’t reset your password.',
+        }
       )
       setComplete(true)
-      setMessage(
-        result.message || 'Password updated. Sign in with your new password.'
-      )
-    } catch (error) {
-      setError(
-        error instanceof Error ? error.message : 'Couldn’t reset your password.'
-      )
-    }
-    setBusy(false)
+      setMessage(result.message)
+    })
   }
   return (
     <div className="space-y-5">
-      {!token ? (
-        <Alert variant="destructive">
-          <AlertCircle aria-hidden="true" />
-          <AlertDescription>
-            This link is incomplete. Request a new reset link.
-          </AlertDescription>
-        </Alert>
-      ) : (
-        !complete && (
-          <form className="space-y-4" onSubmit={submit} aria-busy={busy}>
-            <div className="space-y-2">
-              <Label htmlFor="reset-password">New password</Label>
-              <Input
-                className="h-11"
-                id="reset-password"
-                name="password"
-                type="password"
-                autoComplete="new-password"
-                minLength={ACCOUNT_PASSWORD_MIN_LENGTH}
-                maxLength={PASSWORD_MAX_BYTES}
-                required
-                disabled={busy}
-              />
-              <p className="text-sm text-muted-foreground">
-                Use at least {ACCOUNT_PASSWORD_MIN_LENGTH} characters.
-              </p>
-            </div>
-            <div className="space-y-2">
-              <Label htmlFor="reset-confirm">Confirm new password</Label>
-              <Input
-                className="h-11"
-                id="reset-confirm"
-                name="confirmPassword"
-                type="password"
-                autoComplete="new-password"
-                minLength={ACCOUNT_PASSWORD_MIN_LENGTH}
-                maxLength={PASSWORD_MAX_BYTES}
-                required
-                disabled={busy}
-              />
-            </div>
-            <Button className="h-11 w-full" type="submit" disabled={busy}>
-              {busy ? 'Updating…' : 'Reset password'}
-            </Button>
-          </form>
-        )
+      {!complete && (
+        <form className="space-y-4" onSubmit={submit} aria-busy={busy}>
+          <div className="space-y-2">
+            <Label htmlFor="reset-password">New password</Label>
+            <Input
+              className="h-11"
+              id="reset-password"
+              name="password"
+              type="password"
+              autoComplete="new-password"
+              minLength={ACCOUNT_PASSWORD_MIN_LENGTH}
+              maxLength={PASSWORD_MAX_BYTES}
+              required
+              disabled={busy}
+            />
+            <p className="text-sm text-muted-foreground">
+              Use at least {ACCOUNT_PASSWORD_MIN_LENGTH} characters.
+            </p>
+          </div>
+          <div className="space-y-2">
+            <Label htmlFor="reset-confirm">Confirm new password</Label>
+            <Input
+              className="h-11"
+              id="reset-confirm"
+              name="confirmPassword"
+              type="password"
+              autoComplete="new-password"
+              minLength={ACCOUNT_PASSWORD_MIN_LENGTH}
+              maxLength={PASSWORD_MAX_BYTES}
+              required
+              disabled={busy}
+            />
+          </div>
+          <Button className="h-11 w-full" type="submit" disabled={busy}>
+            {busy ? 'Updating…' : 'Reset password'}
+          </Button>
+        </form>
       )}
       <Feedback error={error} message={message} />
       {complete ? (
@@ -234,27 +161,17 @@ export function ResetPasswordForm({ token }: { token: string }) {
 }
 
 export function VerifyEmailForm({ token }: { token: string }) {
-  const [busy, setBusy] = useState(false)
   const [complete, setComplete] = useState(false)
-  const [error, setError] = useState('')
-  const [message, setMessage] = useState('')
-  const submit = async () => {
-    setBusy(true)
-    setError('')
-    try {
+  const { busy, error, message, setMessage, run } = useFormRequest()
+  const submit = () =>
+    run(async () => {
       const result = await apiRequest<{ message: string }>(
         '/api/auth/email/verify',
-        { body: { token } }
+        { body: { token }, fallback: 'Couldn’t confirm your email.' }
       )
-      setMessage(result.message || 'Email confirmed.')
+      setMessage(result.message)
       setComplete(true)
-    } catch (error) {
-      setError(
-        error instanceof Error ? error.message : 'Couldn’t confirm your email.'
-      )
-    }
-    setBusy(false)
-  }
+    })
   if (!token) return <VerificationStatus />
   return (
     <div className="space-y-5">
@@ -278,7 +195,7 @@ export function VerifyEmailForm({ token }: { token: string }) {
         <Button asChild className="h-11 w-full">
           <Link href="/dashboard">
             Go to your files
-            <ArrowRight className="ml-2 h-4 w-4" aria-hidden="true" />
+            <ArrowRight className="ml-2 h-4 w-4" />
           </Link>
         </Button>
       ) : null}
@@ -304,10 +221,7 @@ function VerificationStatus() {
   if (error)
     return (
       <div className="space-y-4">
-        <Alert variant="destructive">
-          <AlertCircle aria-hidden="true" />
-          <AlertDescription>{error}</AlertDescription>
-        </Alert>
+        <ErrorAlert error={error} />
         <Button
           type="button"
           variant="outline"
@@ -329,7 +243,7 @@ function VerificationStatus() {
         className="flex items-center gap-2 text-sm text-muted-foreground"
         role="status"
       >
-        <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+        <Loader2 className="h-4 w-4 animate-spin" />
         Checking your email status…
       </p>
     )
@@ -340,7 +254,7 @@ function VerificationStatus() {
         <Button asChild className="h-11 w-full">
           <Link href="/dashboard">
             Go to your files
-            <ArrowRight className="ml-2 h-4 w-4" aria-hidden="true" />
+            <ArrowRight className="ml-2 h-4 w-4" />
           </Link>
         </Button>
       </div>
@@ -352,7 +266,7 @@ function VerificationStatus() {
         <Button asChild className="h-11 w-full">
           <Link href="/dashboard">
             Go to your files
-            <ArrowRight className="ml-2 h-4 w-4" aria-hidden="true" />
+            <ArrowRight className="ml-2 h-4 w-4" />
           </Link>
         </Button>
       </div>

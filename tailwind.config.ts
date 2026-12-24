@@ -61,13 +61,6 @@ export default {
         warning: 'hsl(var(--warning))',
         danger: 'hsl(var(--danger))',
         info: 'hsl(var(--info))',
-        chart: {
-          '1': 'hsl(var(--chart-1))',
-          '2': 'hsl(var(--chart-2))',
-          '3': 'hsl(var(--chart-3))',
-          '4': 'hsl(var(--chart-4))',
-          '5': 'hsl(var(--chart-5))',
-        },
       },
       // Destructive text keeps the destructive hue at a readable lightness
       // (see app/globals.css); fills and borders use the palette colour.
@@ -79,8 +72,12 @@ export default {
         md: 'calc(var(--radius) - 2px)',
         sm: 'calc(var(--radius) - 4px)',
       },
+      boxShadow: {
+        // Under the focus ring of a control that lies on a picture: the ring
+        // stands out from the page color, not from whatever the picture shows.
+        'focus-gap': '0 0 0 2px hsl(var(--background))',
+      },
       backgroundImage: {
-        'gradient-radial': 'radial-gradient(var(--tw-gradient-stops))',
         'radial-gradient':
           'radial-gradient(circle at center, var(--tw-gradient-stops))',
         // Moving stripes on a progress bar while work runs.

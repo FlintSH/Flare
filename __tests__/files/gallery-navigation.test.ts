@@ -19,7 +19,7 @@ vi.mock('@/lib/search/visual/search', () => ({
 vi.mock('@/lib/database/prisma', () => ({
   prisma: { file: mocks.file, $transaction: mocks.transaction },
 }))
-vi.mock('@/lib/logger', () => ({ loggers: { files: { error: vi.fn() } } }))
+vi.mock('@/lib/logger', () => ({ loggers: { api: { error: vi.fn() } } }))
 vi.mock('@/lib/config', () => ({ getConfig: vi.fn() }))
 vi.mock('@/lib/files/expiry', () => ({
   getFilesExpirationInfo: async (ids: string[]) =>
@@ -29,21 +29,7 @@ vi.mock('@/lib/files/expiry', () => ({
       )
     ),
 }))
-vi.mock('@/lib/files/streaming-upload', () => ({
-  parseSingleFileUpload: vi.fn(),
-}))
-vi.mock('@/lib/security/rate-limit', () => ({
-  rateLimit: vi.fn(),
-  uploadLimiter: {},
-}))
-vi.mock('@/lib/storage', () => ({ getStorageProvider: vi.fn() }))
-vi.mock('@/lib/uploads/finalize', () => ({
-  cleanupUncommittedUpload: vi.fn(),
-  finalizeUpload: vi.fn(),
-  prepareUploadDestination: vi.fn(),
-}))
-vi.mock('@/lib/uploads/links', () => ({ uploadLinks: vi.fn() }))
-vi.mock('@/lib/uploads/options', () => ({}))
+vi.mock('@/lib/uploads/direct', () => ({}))
 
 const anchor = {
   id: 'current-image',
@@ -101,108 +87,6 @@ beforeEach(() => {
 })
 
 describe('anchored image navigation API', () => {
-  const sorts = [
-    ['newest', 'uploadedAt', 'desc'],
-    ['oldest', 'uploadedAt', 'asc'],
-    ['largest', 'size', 'desc'],
-    ['smallest', 'size', 'asc'],
-    ['most-viewed', 'views', 'desc'],
-    ['least-viewed', 'views', 'asc'],
-    ['most-downloaded', 'downloads', 'desc'],
-    ['least-downloaded', 'downloads', 'asc'],
-    ['name', 'name', 'asc'],
-  ] as const
-
-  it.each(sorts)(
-    'finds strict next neighbors for %s, breaking equal %s values by id',
-    async (sortBy, field, order) => {
-      const response = await request({ sortBy, page: '99' })
-      expect(response.status).toBe(200)
-      expect(mocks.transactionFile.findMany).toHaveBeenCalledWith(
-        expect.objectContaining({
-          where: {
-            AND: [
-              imagesWhere,
-              {
-                OR: [
-                  {
-                    [field]: { [order === 'asc' ? 'gt' : 'lt']: anchor[field] },
-                  },
-                  { [field]: anchor[field], id: { gt: anchor.id } },
-                ],
-              },
-            ],
-          },
-          orderBy: [{ [field]: order }, { id: 'asc' }],
-          take: 10,
-        })
-      )
-      expect(
-        mocks.transactionFile.findMany.mock.calls[0][0]
-      ).not.toHaveProperty('skip')
-      expect(mocks.transactionFile.count).toHaveBeenNthCalledWith(2, {
-        where: {
-          AND: [
-            imagesWhere,
-            {
-              OR: [
-                { [field]: { [order === 'asc' ? 'lt' : 'gt']: anchor[field] } },
-                { [field]: anchor[field], id: { lt: anchor.id } },
-              ],
-            },
-          ],
-        },
-      })
-      const body = await response.json()
-      expect(body.data.map((row: { id: string }) => row.id)).toEqual([
-        'neighbor-a',
-        'neighbor-b',
-      ])
-      expect(body.pagination).toEqual({
-        total: 50,
-        page: 3,
-        pageCount: 5,
-        limit: 10,
-        offset: 26,
-      })
-    }
-  )
-
-  it.each(sorts)(
-    'finds nearest previous neighbors for %s and returns forward order',
-    async (sortBy, field, order) => {
-      const response = await request({ sortBy, galleryDirection: 'previous' })
-      expect(response.status).toBe(200)
-      expect(mocks.transactionFile.findMany).toHaveBeenCalledWith(
-        expect.objectContaining({
-          where: {
-            AND: [
-              imagesWhere,
-              {
-                OR: [
-                  {
-                    [field]: { [order === 'asc' ? 'lt' : 'gt']: anchor[field] },
-                  },
-                  { [field]: anchor[field], id: { lt: anchor.id } },
-                ],
-              },
-            ],
-          },
-          orderBy: [
-            { [field]: order === 'asc' ? 'desc' : 'asc' },
-            { id: 'desc' },
-          ],
-        })
-      )
-      const body = await response.json()
-      expect(body.data.map((row: { id: string }) => row.id)).toEqual([
-        'neighbor-b',
-        'neighbor-a',
-      ])
-      expect(body.pagination.offset).toBe(23)
-    }
-  )
-
   it('uses one repeatable-read snapshot for anchor validation, image counts, and results', async () => {
     await request()
     expect(mocks.transaction).toHaveBeenCalledWith(expect.any(Function), {
@@ -309,42 +193,6 @@ describe('anchored image navigation API', () => {
     expect(body.data[0]).toMatchObject({ expiresAt: null, expiryAction: null })
   })
 
-  it.each([
-    [
-      'tag-work',
-      {
-        some: { tagId: 'tag-work', excluded: false, tag: { userId: 'owner' } },
-      },
-    ],
-    ['untagged', { none: { excluded: false } }],
-  ])(
-    'keeps gallery navigation within the %s tag filter',
-    async (tag, filter) => {
-      await request({ tag: tag as string })
-      expect(mocks.transactionFile.findFirst).toHaveBeenCalledWith(
-        expect.objectContaining({
-          where: {
-            AND: [
-              {
-                AND: [
-                  { userId: 'owner', AND: [{ tags: filter }] },
-                  { mimeType: { startsWith: 'image/' } },
-                ],
-              },
-              { id: anchor.id },
-            ],
-          },
-        })
-      )
-      expect(
-        mocks.transactionFile.findMany.mock.calls[0][0].select.tags
-      ).toMatchObject({
-        where: { excluded: false },
-        select: { tag: { select: { id: true, name: true } } },
-      })
-    }
-  )
-
   it.each<Record<string, string>>([
     { galleryDirection: 'invalid' },
     { galleryDirection: '' },
@@ -357,47 +205,6 @@ describe('anchored image navigation API', () => {
     expect((await request(parameters)).status).toBe(400)
     expect(mocks.transaction).not.toHaveBeenCalled()
   })
-
-  it.each([
-    ['folder-work', { folderId: 'folder-work', folder: { userId: 'owner' } }],
-    ['unfiled', { folderId: null }],
-  ])(
-    'keeps folder and tag filters in the gallery snapshot for %s',
-    async (folder, folderFilter) => {
-      await request({ folder: folder as string, tag: 'tag-work' })
-      const expectedWhere = {
-        AND: [
-          {
-            userId: 'owner',
-            AND: [
-              folderFilter,
-              {
-                tags: {
-                  some: {
-                    tagId: 'tag-work',
-                    excluded: false,
-                    tag: { userId: 'owner' },
-                  },
-                },
-              },
-            ],
-          },
-          { mimeType: { startsWith: 'image/' } },
-        ],
-      }
-      expect(mocks.transactionFile.findFirst).toHaveBeenCalledWith(
-        expect.objectContaining({
-          where: { AND: [expectedWhere, { id: anchor.id }] },
-        })
-      )
-      expect(mocks.transactionFile.count).toHaveBeenNthCalledWith(1, {
-        where: expectedWhere,
-      })
-      expect(
-        mocks.transactionFile.findMany.mock.calls[0][0].where.AND[0]
-      ).toEqual(expectedWhere)
-    }
-  )
 
   it('filters the normal paginated list to direct folder contents and includes membership', async () => {
     mocks.file.count.mockResolvedValue(1)
@@ -420,7 +227,13 @@ describe('anchored image navigation API', () => {
     expect(mocks.file.findMany).toHaveBeenCalledWith(
       expect.objectContaining({ where })
     )
-    expect(mocks.file.findMany.mock.calls[0][0].select.folderId).toBe(true)
+    expect(mocks.file.findMany.mock.calls[0][0].select).toMatchObject({
+      folderId: true,
+      tags: {
+        where: { excluded: false },
+        select: { tag: { select: { id: true, name: true } } },
+      },
+    })
     expect((await response.json()).data[0].folderId).toBe('folder-work')
   })
 

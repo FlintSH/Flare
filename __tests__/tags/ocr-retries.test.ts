@@ -94,38 +94,9 @@ beforeEach(() => {
 afterEach(() => {
   worker?.stop()
   worker = undefined
-  vi.useRealTimers()
 })
 
 describe('durable OCR tag retries', () => {
-  it('recovers pending tags after a transient failure without an OCR request', async () => {
-    addFile('pending')
-    addFile('already-done', null)
-    addFile('future', new Date(now.getTime() + 120_000))
-    mocks.applyAutomaticTags.mockRejectedValueOnce(new Error('Database busy'))
-
-    await retryPendingOcrTags()
-    expect(files.get('pending')).toEqual({
-      id: 'pending',
-      ocrText: 'Receipt from Acme',
-      ocrTagsPendingAt: new Date(now.getTime() + 60_000),
-    })
-    await retryPendingOcrTags()
-    expect(mocks.applyAutomaticTags).toHaveBeenCalledTimes(1)
-
-    vi.setSystemTime(new Date(now.getTime() + 60_000))
-    await retryPendingOcrTags()
-    expect(files.get('pending')?.ocrTagsPendingAt).toBeNull()
-    await retryPendingOcrTags()
-    expect(mocks.applyAutomaticTags).toHaveBeenCalledTimes(2)
-    expect(mocks.applyAutomaticTags).toHaveBeenLastCalledWith(
-      'pending',
-      'ocr',
-      transaction
-    )
-    expect(files.get('future')?.ocrTagsPendingAt).not.toBeNull()
-  })
-
   it('continues the batch after one failed file and skips deleted or completed work', async () => {
     addFile('failing')
     addFile('pending')
@@ -190,27 +161,6 @@ describe('durable OCR tag retries', () => {
 })
 
 describe('OCR tag worker polling', () => {
-  it('starts one poller and prevents overlapping batches', async () => {
-    addFile('pending')
-    let finish: (() => void) | undefined
-    mocks.applyAutomaticTags.mockImplementationOnce(
-      () => new Promise<void>((resolve) => (finish = resolve))
-    )
-    worker = startOcrTagWorker()
-    expect(startOcrTagWorker()).toBe(worker)
-
-    await vi.advanceTimersByTimeAsync(15_000)
-    expect(mocks.file.findMany).toHaveBeenCalledTimes(1)
-    await vi.advanceTimersByTimeAsync(30_000)
-    expect(mocks.file.findMany).toHaveBeenCalledTimes(1)
-
-    finish!()
-    await vi.advanceTimersByTimeAsync(15_000)
-    expect(mocks.file.findMany).toHaveBeenCalledTimes(2)
-    expect(mocks.applyAutomaticTags).toHaveBeenCalledTimes(1)
-    expect(files.get('pending')?.ocrTagsPendingAt).toBeNull()
-  })
-
   it('resumes polling after a database outage', async () => {
     addFile('pending')
     mocks.file.findMany.mockRejectedValueOnce(

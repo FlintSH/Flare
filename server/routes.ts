@@ -1,28 +1,8 @@
-import * as rawDirectRoute from '@/app/(raw)/[userUrlId]/[filename]/direct/route'
-import * as rawEmbedRoute from '@/app/(raw)/[userUrlId]/[filename]/embed/route'
-import * as rawMediaRoute from '@/app/(raw)/[userUrlId]/[filename]/media/route'
-import * as rawFileRoute from '@/app/(raw)/[userUrlId]/[filename]/raw/route'
-import * as shortUrlRoute from '@/app/(shorturl)/u/[shortCode]/route'
-import * as auditRoute from '@/app/api/audit/route'
-import * as authNextAuthRoute from '@/app/api/auth/[...nextauth]/route'
-import * as filesIdDownloadRoute from '@/app/api/files/[id]/download/route'
-import * as filesIdRoute from '@/app/api/files/[id]/route'
-import * as filesIdThumbnailRoute from '@/app/api/files/[id]/thumbnail/route'
-import * as filesFoldersRoute from '@/app/api/files/folders/route'
-import * as filesRoute from '@/app/api/files/route'
-import * as filesTagsRoute from '@/app/api/files/tags/route'
-import * as filesTimelineRoute from '@/app/api/files/timeline/route'
-import * as filesTypesRoute from '@/app/api/files/types/route'
-import * as healthRoute from '@/app/api/health/route'
 import type { Context, Hono, Next } from 'hono'
 
-import { getRequestSession } from '@/lib/auth/server'
-import { SIGN_IN_PATH } from '@/lib/auth/sign-in'
+import { identifyCrawler } from '@/lib/embeds/crawlers'
 import { DOCUMENT_CACHE_CONTROL } from '@/lib/http/document'
-import { headResponse } from '@/lib/http/head'
 import { isFileUrlPath, isSharePagePath } from '@/lib/middleware/constants'
-import { SETUP_PATH, getSetupResumePath } from '@/lib/setup/navigation'
-import { isSetupComplete } from '@/lib/setup/status'
 
 import { escapeAttr } from './html/escape'
 import { renderNotFoundPage } from './html/not-found'
@@ -33,47 +13,8 @@ import {
 } from './html/share-folder'
 import { renderSpaShell } from './html/shell'
 
-let spaDataModule: Promise<typeof import('./spa-data')> | null = null
-
-function loadSpaDataModule(): Promise<typeof import('./spa-data')> {
-  if (!spaDataModule) {
-    const current = import('./spa-data').catch((error) => {
-      if (spaDataModule === current) {
-        spaDataModule = null
-      }
-      throw error
-    })
-    spaDataModule = current
-  }
-  return spaDataModule
-}
-
-type WebRouteHandler<
-  P extends Record<string, unknown> = Record<string, unknown>,
-> = (
-  request: Request,
-  context: { params: Promise<P> }
-) => Promise<Response> | Response
-
-export interface RouteModule<
-  P extends Record<string, unknown> = Record<string, unknown>,
-> {
-  GET?: WebRouteHandler<P>
-  POST?: WebRouteHandler<P>
-  PUT?: WebRouteHandler<P>
-  PATCH?: WebRouteHandler<P>
-  DELETE?: WebRouteHandler<P>
-  OPTIONS?: WebRouteHandler<P>
-  HEAD?: WebRouteHandler<P>
-}
-
-export type RouteModuleLoader<
-  P extends Record<string, unknown> = Record<string, unknown>,
-> = () => Promise<RouteModule<P>>
-
 const HTTP_METHODS = [
   'GET',
-  'HEAD',
   'POST',
   'PUT',
   'PATCH',
@@ -83,17 +24,246 @@ const HTTP_METHODS = [
 
 type HttpMethod = (typeof HTTP_METHODS)[number]
 
-function isHttpMethod(method: string): method is HttpMethod {
-  return (HTTP_METHODS as readonly string[]).includes(method)
+type RouteModule = Partial<
+  Record<
+    HttpMethod,
+    (
+      request: Request,
+      // Each route types its own params, which come from its path below.
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      context: { params: Promise<any> }
+    ) => Promise<Response> | Response
+  >
+>
+
+type RouteTable = Record<string, () => Promise<RouteModule>>
+
+/**
+ * Every route module by its path. The first match answers, so a path with a
+ * parameter or `*` comes after the ones it would also match.
+ */
+const ROUTES: RouteTable = {
+  '/favicon.ico': () => import('@/app/api/favicon/route'),
+  '/.well-known/oauth-authorization-server': () =>
+    import('@/app/.well-known/oauth-authorization-server/route'),
+  '/.well-known/oauth-protected-resource': () =>
+    import('@/app/.well-known/oauth-protected-resource/[[...resource]]/route'),
+  '/.well-known/oauth-protected-resource/*': () =>
+    import('@/app/.well-known/oauth-protected-resource/[[...resource]]/route'),
+
+  // Audit
+  '/api/audit': () => import('@/app/api/audit/route'),
+
+  // Auth
+  '/api/auth/email/cancel-change': () =>
+    import('@/app/api/auth/email/cancel-change/route'),
+  '/api/auth/email/capabilities': () =>
+    import('@/app/api/auth/email/capabilities/route'),
+  '/api/auth/email/change': () => import('@/app/api/auth/email/change/route'),
+  '/api/auth/email/enroll': () => import('@/app/api/auth/email/enroll/route'),
+  '/api/auth/email/request-reset': () =>
+    import('@/app/api/auth/email/request-reset/route'),
+  '/api/auth/email/resend': () => import('@/app/api/auth/email/resend/route'),
+  '/api/auth/email/reset': () => import('@/app/api/auth/email/reset/route'),
+  '/api/auth/email/status': () => import('@/app/api/auth/email/status/route'),
+  '/api/auth/email/verify': () => import('@/app/api/auth/email/verify/route'),
+  '/api/auth/passkeys/options': () =>
+    import('@/app/api/auth/passkeys/options/route'),
+  '/api/auth/register': () => import('@/app/api/auth/register/route'),
+  '/api/auth/security/passkeys/options': () =>
+    import('@/app/api/auth/security/passkeys/options/route'),
+  '/api/auth/security/passkeys/recovery-codes': () =>
+    import('@/app/api/auth/security/passkeys/recovery-codes/route'),
+  '/api/auth/security/passkeys/require': () =>
+    import('@/app/api/auth/security/passkeys/require/route'),
+  '/api/auth/security/passkeys/verify': () =>
+    import('@/app/api/auth/security/passkeys/verify/route'),
+  '/api/auth/security/passkeys/:id': () =>
+    import('@/app/api/auth/security/passkeys/[id]/route'),
+  '/api/auth/security/recovery-codes': () =>
+    import('@/app/api/auth/security/recovery-codes/route'),
+  '/api/auth/security/totp/disable': () =>
+    import('@/app/api/auth/security/totp/disable/route'),
+  '/api/auth/security/totp/enable': () =>
+    import('@/app/api/auth/security/totp/enable/route'),
+  '/api/auth/security/totp/setup': () =>
+    import('@/app/api/auth/security/totp/setup/route'),
+  '/api/auth/security': () => import('@/app/api/auth/security/route'),
+  '/api/auth/*': () => import('@/app/api/auth/[...nextauth]/route'),
+
+  // Avatars, Customization, Favicon
+  '/api/avatars/:filename': () => import('@/app/api/avatars/[filename]/route'),
+  '/api/customization/assets': () =>
+    import('@/app/api/customization/assets/route'),
+  '/api/customization/preferences': () =>
+    import('@/app/api/customization/preferences/route'),
+  '/api/customization': () => import('@/app/api/customization/route'),
+  '/api/favicon': () => import('@/app/api/favicon/route'),
+
+  // Files
+  '/api/files': () => import('@/app/api/files/route'),
+  '/api/files/archive': () => import('@/app/api/files/archive/route'),
+  '/api/files/chunks': () => import('@/app/api/files/chunks/route'),
+  '/api/files/chunks/:uploadId/complete': () =>
+    import('@/app/api/files/chunks/[uploadId]/complete/route'),
+  '/api/files/chunks/:uploadId/part/:partNumber': () =>
+    import('@/app/api/files/chunks/[uploadId]/part/[partNumber]/route'),
+  '/api/files/chunks/:uploadId': () =>
+    import('@/app/api/files/chunks/[uploadId]/route'),
+  '/api/files/folders': () => import('@/app/api/files/folders/route'),
+  '/api/files/tags': () => import('@/app/api/files/tags/route'),
+  '/api/files/timeline': () => import('@/app/api/files/timeline/route'),
+  '/api/files/types': () => import('@/app/api/files/types/route'),
+  '/api/files/:id/archive/entry': () =>
+    import('@/app/api/files/[id]/archive/entry/route'),
+  '/api/files/:id/archive/extract': () =>
+    import('@/app/api/files/[id]/archive/extract/route'),
+  '/api/files/:id/archive/share/entry': () =>
+    import('@/app/api/files/[id]/archive/share/entry/route'),
+  '/api/files/:id/archive/share': () =>
+    import('@/app/api/files/[id]/archive/share/route'),
+  '/api/files/:id/archive': () => import('@/app/api/files/[id]/archive/route'),
+  '/api/files/:id/download': () =>
+    import('@/app/api/files/[id]/download/route'),
+  '/api/files/:id/expiry': () => import('@/app/api/files/[id]/expiry/route'),
+  '/api/files/:id/name': () => import('@/app/api/files/[id]/name/route'),
+  '/api/files/:id/ocr': () => import('@/app/api/files/[id]/ocr/route'),
+  '/api/files/:id/thumbnail': () =>
+    import('@/app/api/files/[id]/thumbnail/route'),
+  '/api/files/:id': () => import('@/app/api/files/[id]/route'),
+  '/api/files/*': () => import('@/app/api/files/[...path]/route'),
+
+  // Folders
+  '/api/folders/ensure': () => import('@/app/api/folders/ensure/route'),
+  '/api/folders/:id': () => import('@/app/api/folders/[id]/route'),
+  '/api/folders': () => import('@/app/api/folders/route'),
+
+  // Health, Integrations, Invites
+  '/api/health': () => import('@/app/api/health/route'),
+  '/api/integrations': () => import('@/app/api/integrations/route'),
+  '/api/invites/:id': () => import('@/app/api/invites/[id]/route'),
+  '/api/invites': () => import('@/app/api/invites/route'),
+
+  // MCP & OAuth
+  '/api/mcp/transfer/:ticket': () =>
+    import('@/app/api/mcp/transfer/[ticket]/route'),
+  '/api/mcp': () => import('@/app/api/mcp/route'),
+  '/api/oauth/authorize/resume': () =>
+    import('@/app/api/oauth/authorize/resume/route'),
+  '/api/oauth/authorize': () => import('@/app/api/oauth/authorize/route'),
+  '/api/oauth/register': () => import('@/app/api/oauth/register/route'),
+  '/api/oauth/revoke': () => import('@/app/api/oauth/revoke/route'),
+  '/api/oauth/token': () => import('@/app/api/oauth/token/route'),
+  '/api/oembed': () => import('@/app/api/oembed/route'),
+
+  // Profile
+  '/api/profile/avatar': () => import('@/app/api/profile/avatar/route'),
+  '/api/profile/embed': () => import('@/app/api/profile/embed/route'),
+  '/api/profile/export/prepared/download': () =>
+    import('@/app/api/profile/export/prepared/download/route'),
+  '/api/profile/export/prepared': () =>
+    import('@/app/api/profile/export/prepared/route'),
+  '/api/profile/export': () => import('@/app/api/profile/export/route'),
+  '/api/profile/login-history': () =>
+    import('@/app/api/profile/login-history/route'),
+  '/api/profile/sessions/:id': () =>
+    import('@/app/api/profile/sessions/[id]/route'),
+  '/api/profile/sessions': () => import('@/app/api/profile/sessions/route'),
+  '/api/profile/upload-token': () =>
+    import('@/app/api/profile/upload-token/route'),
+  '/api/profile': () => import('@/app/api/profile/route'),
+
+  // Roles & Search
+  '/api/roles/:id': () => import('@/app/api/roles/[id]/route'),
+  '/api/roles': () => import('@/app/api/roles/route'),
+  '/api/search': () => import('@/app/api/search/route'),
+
+  // Settings
+  '/api/settings/email/impact': () =>
+    import('@/app/api/settings/email/impact/route'),
+  '/api/settings/email/retry': () =>
+    import('@/app/api/settings/email/retry/route'),
+  '/api/settings/email/test': () =>
+    import('@/app/api/settings/email/test/route'),
+  '/api/settings/email': () => import('@/app/api/settings/email/route'),
+  '/api/settings/favicon': () => import('@/app/api/settings/favicon/route'),
+  '/api/settings/invites': () => import('@/app/api/settings/invites/route'),
+  '/api/settings/maintenance/actions': () =>
+    import('@/app/api/settings/maintenance/actions/route'),
+  '/api/settings/maintenance/diagnostics': () =>
+    import('@/app/api/settings/maintenance/diagnostics/route'),
+  '/api/settings/maintenance/scan': () =>
+    import('@/app/api/settings/maintenance/scan/route'),
+  '/api/settings/maintenance': () =>
+    import('@/app/api/settings/maintenance/route'),
+  '/api/settings/search-index/live': () =>
+    import('@/app/api/settings/search-index/live/route'),
+  '/api/settings/search-index': () =>
+    import('@/app/api/settings/search-index/route'),
+  '/api/settings': () => import('@/app/api/settings/route'),
+
+  // Setup, Storage, Tags, Updates
+  '/api/setup/check': () => import('@/app/api/setup/check/route'),
+  '/api/setup': () => import('@/app/api/setup/route'),
+  '/api/tags/:id/apply': () => import('@/app/api/tags/[id]/apply/route'),
+  '/api/tags/:id': () => import('@/app/api/tags/[id]/route'),
+  '/api/tags': () => import('@/app/api/tags/route'),
+  '/api/updates/check': () => import('@/app/api/updates/check/route'),
+
+  // Upload profiles
+  '/api/upload-profiles/default': () =>
+    import('@/app/api/upload-profiles/default/route'),
+  '/api/upload-profiles/:id/export': () =>
+    import('@/app/api/upload-profiles/[id]/export/route'),
+  '/api/upload-profiles/:id': () =>
+    import('@/app/api/upload-profiles/[id]/route'),
+  '/api/upload-profiles': () => import('@/app/api/upload-profiles/route'),
+
+  // URLs
+  '/api/urls/:id': () => import('@/app/api/urls/[id]/route'),
+  '/api/urls': () => import('@/app/api/urls/route'),
+
+  // Users
+  '/api/users/:id/avatar': () => import('@/app/api/users/[id]/avatar/route'),
+  '/api/users/:id/email': () => import('@/app/api/users/[id]/email/route'),
+  '/api/users/:id/files/:fileId': () =>
+    import('@/app/api/users/[id]/files/[fileId]/route'),
+  '/api/users/:id/files': () => import('@/app/api/users/[id]/files/route'),
+  '/api/users/:id/sessions': () =>
+    import('@/app/api/users/[id]/sessions/route'),
+  '/api/users/:id/urls/:urlId': () =>
+    import('@/app/api/users/[id]/urls/[urlId]/route'),
+  '/api/users/:id/urls': () => import('@/app/api/users/[id]/urls/route'),
+  '/api/users/:id': () => import('@/app/api/users/[id]/route'),
+  '/api/users': () => import('@/app/api/users/route'),
+
+  // Short links
+  '/u/:shortCode': () => import('@/app/(shorturl)/u/[shortCode]/route'),
+}
+
+/** A public file's own routes, for the addresses `isFileUrlPath` accepts. */
+const FILE_ROUTES: RouteTable = {
+  '/:userUrlId/:filename/direct': () =>
+    import('@/app/(raw)/[userUrlId]/[filename]/direct/route'),
+  '/:userUrlId/:filename/embed': () =>
+    import('@/app/(raw)/[userUrlId]/[filename]/embed/route'),
+  '/:userUrlId/:filename/media': () =>
+    import('@/app/(raw)/[userUrlId]/[filename]/media/route'),
+  '/:userUrlId/:filename/raw': () =>
+    import('@/app/(raw)/[userUrlId]/[filename]/raw/route'),
+}
+
+/** The parameter that holds the rest of the path under each `*`. */
+const CATCH_ALL_PARAMS: Record<string, string> = {
+  '/.well-known/oauth-protected-resource/*': 'resource',
+  '/api/files/*': 'path',
 }
 
 /**
  * The `Allow` value for a route module: its methods, HEAD with GET, and
- * OPTIONS, which every route answers. Sorted, as Next.js listed them.
+ * OPTIONS, which every route answers.
  */
-function allowedMethodsFor<P extends Record<string, unknown>>(
-  mod: RouteModule<P>
-): string {
+function allowedMethodsFor(mod: RouteModule): string {
   const allowed = new Set<string>(['OPTIONS'])
   for (const method of HTTP_METHODS) {
     if (typeof mod[method] === 'function') allowed.add(method)
@@ -116,56 +286,6 @@ function unhandledMethod(method: string, allow: string): Response {
   })
 }
 
-/**
- * Memoizes a dynamic route module loader so each lazy chunk is imported once
- * on first request, concurrent requests share the in-flight promise, and
- * transient import failures clear the cache so subsequent requests can retry.
- */
-export function lazyRoute<
-  P extends Record<string, unknown> = Record<string, unknown>,
->(loader: RouteModuleLoader<P>): RouteModuleLoader<P> {
-  let cached: Promise<RouteModule<P>> | null = null
-  return () => {
-    if (!cached) {
-      let current: Promise<RouteModule<P>>
-      try {
-        current = Promise.resolve(loader()).catch((error) => {
-          if (cached === current) {
-            cached = null
-          }
-          throw error
-        })
-      } catch (error) {
-        return Promise.reject(error)
-      }
-      cached = current
-    }
-    return cached
-  }
-}
-
-async function dispatchRouteModule<P extends Record<string, unknown>>(
-  c: Context,
-  mod: RouteModule<P>,
-  getParams?: (c: Context) => P
-): Promise<Response> {
-  const method = c.req.method.toUpperCase()
-  const params = getParams ? getParams(c) : ({} as P)
-  const routeCtx = { params: Promise.resolve(params) }
-
-  if (isHttpMethod(method)) {
-    const direct = mod[method]
-    if (typeof direct === 'function') {
-      return direct(c.req.raw, routeCtx)
-    }
-    if (method === 'HEAD' && typeof mod.GET === 'function') {
-      return headResponse(await mod.GET(c.req.raw, routeCtx))
-    }
-  }
-
-  return unhandledMethod(method, allowedMethodsFor(mod))
-}
-
 function safeDecode(value: string): string {
   try {
     return decodeURIComponent(value)
@@ -178,47 +298,33 @@ function param(c: Context, name: string): string {
   return c.req.param(name) ?? ''
 }
 
-function splitTail(pathname: string, prefix: string): string[] {
-  const tail = pathname.slice(prefix.length).replace(/^\/+/, '')
-  if (!tail) return []
-  return tail.split('/').map(safeDecode)
+function routeParams(c: Context, path: string) {
+  const catchAll = CATCH_ALL_PARAMS[path]
+  if (!catchAll) return c.req.param()
+  const tail = new URL(c.req.raw.url).pathname.slice(path.length - 1)
+  return { [catchAll]: tail ? tail.split('/').map(safeDecode) : [] }
 }
 
 /**
- * Every method on `path` goes to `mod`, including ones it has no handler for,
- * so a request never falls through to a later route such as `/api/files/:id`.
+ * Every method on `path` goes to its module, including ones it has no handler
+ * for, so a request never falls through to a later route such as
+ * `/api/files/:id`.
  */
-function mount<P extends Record<string, unknown>>(
+function mount(
   app: Hono,
   path: string,
-  mod: RouteModule<P>,
-  getParams?: (c: Context) => P
+  load: RouteTable[string],
+  guard?: (pathname: string) => boolean
 ) {
-  app.all(path, (c) => dispatchRouteModule(c, mod, getParams))
-}
-
-export function mountLazy<P extends Record<string, unknown>>(
-  app: Hono,
-  path: string,
-  load: RouteModuleLoader<P>,
-  getParams?: (c: Context) => P
-) {
-  app.all(path, async (c) => {
+  app.all(path, async (c, next) => {
+    if (guard && !guard(new URL(c.req.raw.url).pathname)) return next()
     const mod = await load()
-    return dispatchRouteModule(c, mod, getParams)
-  })
-}
-
-function mountGated<P extends Record<string, unknown>>(
-  app: Hono,
-  path: string,
-  mod: RouteModule<P>,
-  guard: (pathname: string) => boolean,
-  getParams: (c: Context) => P
-) {
-  app.all(path, (c: Context, next: Next) => {
-    if (!guard(new URL(c.req.raw.url).pathname)) return next()
-    return dispatchRouteModule(c, mod, getParams)
+    const method = c.req.method.toUpperCase()
+    const context = { params: Promise.resolve(routeParams(c, path)) }
+    const handler = mod[method === 'HEAD' ? 'GET' : (method as HttpMethod)]
+    return handler
+      ? handler(c.req.raw, context)
+      : unhandledMethod(method, allowedMethodsFor(mod))
   })
 }
 
@@ -241,10 +347,7 @@ function page(
   })
 }
 
-/**
- * A page that sends the visitor elsewhere: a `307` that no cache keeps,
- * as Next.js answered `redirect()` from a page.
- */
+/** A page that sends the visitor elsewhere: a `307` that no cache keeps. */
 function pageRedirect(location: string): Response {
   return new Response(null, {
     status: 307,
@@ -257,7 +360,7 @@ function pageRedirect(location: string): Response {
 
 async function handleSpaPage(c: Context): Promise<Response> {
   const url = new URL(c.req.raw.url)
-  const { loadSpaBootstrap } = await loadSpaDataModule()
+  const { loadSpaBootstrap } = await import('./spa-data')
   const bootstrap = await loadSpaBootstrap(c.req.raw, url.pathname, url.search)
 
   if (bootstrap.redirectTo) {
@@ -290,58 +393,18 @@ async function handleSpaPage(c: Context): Promise<Response> {
 }
 
 /**
- * Registers all 128 Web-Standard route modules (16 hot-path eager routes and
- * 112 code-split lazy routes), internal SPA bootstrap routes, pure server
- * redirects, SPA shell routes, Zero-JS public share pages, and 404 fallback
- * onto `app` in strict precedence order.
+ * Registers the route modules, SPA pages, redirects, public share pages and
+ * the 404 page, in the order they match.
  */
 export function registerRoutes(app: Hono): void {
-  const faviconRoute = lazyRoute(() => import('@/app/api/favicon/route'))
-  const oauthProtectedResourceRoute = lazyRoute(
-    () =>
-      import('@/app/.well-known/oauth-protected-resource/[[...resource]]/route')
-  )
+  for (const [path, load] of Object.entries(ROUTES)) mount(app, path, load)
 
-  // ── 1. Favicon rewrite ────────────────────────────────────────────────────
-  app.all('/favicon.ico', async (c) => {
-    const mod = await faviconRoute()
-    return dispatchRouteModule(c, mod)
-  })
-
-  // ── 2. OAuth / MCP discovery (.well-known) ────────────────────────────────
-  mountLazy(
-    app,
-    '/.well-known/oauth-authorization-server',
-    lazyRoute(
-      () => import('@/app/.well-known/oauth-authorization-server/route')
-    )
-  )
-  mountLazy(
-    app,
-    '/.well-known/oauth-protected-resource',
-    oauthProtectedResourceRoute,
-    () => ({ resource: undefined })
-  )
-  mountLazy(
-    app,
-    '/.well-known/oauth-protected-resource/*',
-    oauthProtectedResourceRoute,
-    (c) => {
-      const pathname = new URL(c.req.raw.url).pathname
-      const segments = splitTail(
-        pathname,
-        '/.well-known/oauth-protected-resource/'
-      )
-      return { resource: segments.length > 0 ? segments : undefined }
-    }
-  )
-
-  // ── 3. Internal SPA bootstrap JSON endpoint ───────────────────────────────
+  // ── 1. Internal SPA bootstrap JSON endpoint ───────────────────────────────
   page(app, '/_flare/data', async (c) => {
     const url = new URL(c.req.raw.url)
     const targetPath = url.searchParams.get('path') || '/'
     const targetSearch = url.searchParams.get('search') || ''
-    const { loadSpaBootstrap } = await loadSpaDataModule()
+    const { loadSpaBootstrap } = await import('./spa-data')
     const bootstrap = await loadSpaBootstrap(
       c.req.raw,
       targetPath,
@@ -353,724 +416,16 @@ export function registerRoutes(app: Hono): void {
     })
   })
 
-  // ── 4. API routes (/api/**) ───────────────────────────────────────────────
-  // Audit
-  mount(app, '/api/audit', auditRoute)
+  // ── 2. Pure server redirects ──────────────────────────────────────────────
+  page(app, '/', () => pageRedirect('/dashboard'))
 
-  // Auth (specific routes BEFORE [...nextauth] catch-all!)
-  mountLazy(
-    app,
-    '/api/auth/email/cancel-change',
-    lazyRoute(() => import('@/app/api/auth/email/cancel-change/route'))
-  )
-  mountLazy(
-    app,
-    '/api/auth/email/capabilities',
-    lazyRoute(() => import('@/app/api/auth/email/capabilities/route'))
-  )
-  mountLazy(
-    app,
-    '/api/auth/email/change',
-    lazyRoute(() => import('@/app/api/auth/email/change/route'))
-  )
-  mountLazy(
-    app,
-    '/api/auth/email/enroll',
-    lazyRoute(() => import('@/app/api/auth/email/enroll/route'))
-  )
-  mountLazy(
-    app,
-    '/api/auth/email/request-reset',
-    lazyRoute(() => import('@/app/api/auth/email/request-reset/route'))
-  )
-  mountLazy(
-    app,
-    '/api/auth/email/resend',
-    lazyRoute(() => import('@/app/api/auth/email/resend/route'))
-  )
-  mountLazy(
-    app,
-    '/api/auth/email/reset',
-    lazyRoute(() => import('@/app/api/auth/email/reset/route'))
-  )
-  mountLazy(
-    app,
-    '/api/auth/email/status',
-    lazyRoute(() => import('@/app/api/auth/email/status/route'))
-  )
-  mountLazy(
-    app,
-    '/api/auth/email/verify',
-    lazyRoute(() => import('@/app/api/auth/email/verify/route'))
-  )
-  mountLazy(
-    app,
-    '/api/auth/passkeys/options',
-    lazyRoute(() => import('@/app/api/auth/passkeys/options/route'))
-  )
-  mountLazy(
-    app,
-    '/api/auth/register',
-    lazyRoute(() => import('@/app/api/auth/register/route'))
-  )
-  mountLazy(
-    app,
-    '/api/auth/registration-status',
-    lazyRoute(() => import('@/app/api/auth/registration-status/route'))
-  )
-  mountLazy(
-    app,
-    '/api/auth/security/passkeys/options',
-    lazyRoute(() => import('@/app/api/auth/security/passkeys/options/route'))
-  )
-  mountLazy(
-    app,
-    '/api/auth/security/passkeys/recovery-codes',
-    lazyRoute(
-      () => import('@/app/api/auth/security/passkeys/recovery-codes/route')
-    )
-  )
-  mountLazy(
-    app,
-    '/api/auth/security/passkeys/require',
-    lazyRoute(() => import('@/app/api/auth/security/passkeys/require/route'))
-  )
-  mountLazy(
-    app,
-    '/api/auth/security/passkeys/verify',
-    lazyRoute(() => import('@/app/api/auth/security/passkeys/verify/route'))
-  )
-  mountLazy(
-    app,
-    '/api/auth/security/passkeys/:id',
-    lazyRoute(() => import('@/app/api/auth/security/passkeys/[id]/route')),
-    (c) => ({
-      id: param(c, 'id'),
-    })
-  )
-  mountLazy(
-    app,
-    '/api/auth/security/recovery-codes',
-    lazyRoute(() => import('@/app/api/auth/security/recovery-codes/route'))
-  )
-  mountLazy(
-    app,
-    '/api/auth/security/totp/disable',
-    lazyRoute(() => import('@/app/api/auth/security/totp/disable/route'))
-  )
-  mountLazy(
-    app,
-    '/api/auth/security/totp/enable',
-    lazyRoute(() => import('@/app/api/auth/security/totp/enable/route'))
-  )
-  mountLazy(
-    app,
-    '/api/auth/security/totp/setup',
-    lazyRoute(() => import('@/app/api/auth/security/totp/setup/route'))
-  )
-  mountLazy(
-    app,
-    '/api/auth/security',
-    lazyRoute(() => import('@/app/api/auth/security/route'))
-  )
-  mount(app, '/api/auth/*', authNextAuthRoute, (c) => ({
-    nextauth: splitTail(new URL(c.req.raw.url).pathname, '/api/auth/'),
-  }))
-
-  // Avatars, Customization, Favicon
-  mountLazy(
-    app,
-    '/api/avatars/:filename',
-    lazyRoute(() => import('@/app/api/avatars/[filename]/route')),
-    (c) => ({
-      filename: param(c, 'filename'),
-    })
-  )
-  mountLazy(
-    app,
-    '/api/customization/assets',
-    lazyRoute(() => import('@/app/api/customization/assets/route'))
-  )
-  mountLazy(
-    app,
-    '/api/customization/preferences',
-    lazyRoute(() => import('@/app/api/customization/preferences/route'))
-  )
-  mountLazy(
-    app,
-    '/api/customization',
-    lazyRoute(() => import('@/app/api/customization/route'))
-  )
-  mountLazy(app, '/api/favicon', faviconRoute)
-
-  // Files (ALL specific routes BEFORE catch-all /api/files/*!)
-  mount(app, '/api/files', filesRoute)
-  mountLazy(
-    app,
-    '/api/files/archive',
-    lazyRoute(() => import('@/app/api/files/archive/route'))
-  )
-  mountLazy(
-    app,
-    '/api/files/chunks',
-    lazyRoute(() => import('@/app/api/files/chunks/route'))
-  )
-  mountLazy(
-    app,
-    '/api/files/chunks/:uploadId/complete',
-    lazyRoute(() => import('@/app/api/files/chunks/[uploadId]/complete/route')),
-    (c) => ({ uploadId: param(c, 'uploadId') })
-  )
-  mountLazy(
-    app,
-    '/api/files/chunks/:uploadId/part/:partNumber',
-    lazyRoute(
-      () => import('@/app/api/files/chunks/[uploadId]/part/[partNumber]/route')
-    ),
-    (c) => ({
-      uploadId: param(c, 'uploadId'),
-      partNumber: param(c, 'partNumber'),
-    })
-  )
-  mountLazy(
-    app,
-    '/api/files/chunks/:uploadId',
-    lazyRoute(() => import('@/app/api/files/chunks/[uploadId]/route')),
-    (c) => ({
-      uploadId: param(c, 'uploadId'),
-    })
-  )
-  mount(app, '/api/files/folders', filesFoldersRoute)
-  mount(app, '/api/files/tags', filesTagsRoute)
-  mount(app, '/api/files/timeline', filesTimelineRoute)
-  mount(app, '/api/files/types', filesTypesRoute)
-  mountLazy(
-    app,
-    '/api/files/:id/archive/entry',
-    lazyRoute(() => import('@/app/api/files/[id]/archive/entry/route')),
-    (c) => ({
-      id: param(c, 'id'),
-    })
-  )
-  mountLazy(
-    app,
-    '/api/files/:id/archive/extract',
-    lazyRoute(() => import('@/app/api/files/[id]/archive/extract/route')),
-    (c) => ({ id: param(c, 'id') })
-  )
-  mountLazy(
-    app,
-    '/api/files/:id/archive/share/entry',
-    lazyRoute(() => import('@/app/api/files/[id]/archive/share/entry/route')),
-    (c) => ({ id: param(c, 'id') })
-  )
-  mountLazy(
-    app,
-    '/api/files/:id/archive/share',
-    lazyRoute(() => import('@/app/api/files/[id]/archive/share/route')),
-    (c) => ({
-      id: param(c, 'id'),
-    })
-  )
-  mountLazy(
-    app,
-    '/api/files/:id/archive',
-    lazyRoute(() => import('@/app/api/files/[id]/archive/route')),
-    (c) => ({
-      id: param(c, 'id'),
-    })
-  )
-  mount(app, '/api/files/:id/download', filesIdDownloadRoute, (c) => ({
-    id: param(c, 'id'),
-  }))
-  mountLazy(
-    app,
-    '/api/files/:id/expiry',
-    lazyRoute(() => import('@/app/api/files/[id]/expiry/route')),
-    (c) => ({
-      id: param(c, 'id'),
-    })
-  )
-  mountLazy(
-    app,
-    '/api/files/:id/name',
-    lazyRoute(() => import('@/app/api/files/[id]/name/route')),
-    (c) => ({
-      id: param(c, 'id'),
-    })
-  )
-  mountLazy(
-    app,
-    '/api/files/:id/ocr',
-    lazyRoute(() => import('@/app/api/files/[id]/ocr/route')),
-    (c) => ({
-      id: param(c, 'id'),
-    })
-  )
-  mount(app, '/api/files/:id/thumbnail', filesIdThumbnailRoute, (c) => ({
-    id: param(c, 'id'),
-  }))
-  mount(app, '/api/files/:id', filesIdRoute, (c) => ({
-    id: param(c, 'id'),
-  }))
-  mountLazy(
-    app,
-    '/api/files/*',
-    lazyRoute(() => import('@/app/api/files/[...path]/route')),
-    (c) => ({
-      path: splitTail(new URL(c.req.raw.url).pathname, '/api/files/'),
-    })
-  )
-
-  // Folders
-  mountLazy(
-    app,
-    '/api/folders/ensure',
-    lazyRoute(() => import('@/app/api/folders/ensure/route'))
-  )
-  mountLazy(
-    app,
-    '/api/folders/:id',
-    lazyRoute(() => import('@/app/api/folders/[id]/route')),
-    (c) => ({
-      id: param(c, 'id'),
-    })
-  )
-  mountLazy(
-    app,
-    '/api/folders',
-    lazyRoute(() => import('@/app/api/folders/route'))
-  )
-
-  // Health, Integrations, Invites
-  mount(app, '/api/health', healthRoute)
-  mountLazy(
-    app,
-    '/api/integrations',
-    lazyRoute(() => import('@/app/api/integrations/route'))
-  )
-  mountLazy(
-    app,
-    '/api/invites/:id',
-    lazyRoute(() => import('@/app/api/invites/[id]/route')),
-    (c) => ({
-      id: param(c, 'id'),
-    })
-  )
-  mountLazy(
-    app,
-    '/api/invites',
-    lazyRoute(() => import('@/app/api/invites/route'))
-  )
-
-  // MCP & OAuth
-  mountLazy(
-    app,
-    '/api/mcp/transfer/:ticket',
-    lazyRoute(() => import('@/app/api/mcp/transfer/[ticket]/route')),
-    (c) => ({
-      ticket: param(c, 'ticket'),
-    })
-  )
-  mountLazy(
-    app,
-    '/api/mcp',
-    lazyRoute(() => import('@/app/api/mcp/route'))
-  )
-  mountLazy(
-    app,
-    '/api/oauth/authorize/resume',
-    lazyRoute(() => import('@/app/api/oauth/authorize/resume/route'))
-  )
-  mountLazy(
-    app,
-    '/api/oauth/authorize',
-    lazyRoute(() => import('@/app/api/oauth/authorize/route'))
-  )
-  mountLazy(
-    app,
-    '/api/oauth/register',
-    lazyRoute(() => import('@/app/api/oauth/register/route'))
-  )
-  mountLazy(
-    app,
-    '/api/oauth/revoke',
-    lazyRoute(() => import('@/app/api/oauth/revoke/route'))
-  )
-  mountLazy(
-    app,
-    '/api/oauth/token',
-    lazyRoute(() => import('@/app/api/oauth/token/route'))
-  )
-  mountLazy(
-    app,
-    '/api/oembed',
-    lazyRoute(() => import('@/app/api/oembed/route'))
-  )
-
-  // Profile
-  mountLazy(
-    app,
-    '/api/profile/avatar',
-    lazyRoute(() => import('@/app/api/profile/avatar/route'))
-  )
-  mountLazy(
-    app,
-    '/api/profile/bash',
-    lazyRoute(() => import('@/app/api/profile/bash/route'))
-  )
-  mountLazy(
-    app,
-    '/api/profile/embed',
-    lazyRoute(() => import('@/app/api/profile/embed/route'))
-  )
-  mountLazy(
-    app,
-    '/api/profile/export/prepared/download',
-    lazyRoute(() => import('@/app/api/profile/export/prepared/download/route'))
-  )
-  mountLazy(
-    app,
-    '/api/profile/export/prepared',
-    lazyRoute(() => import('@/app/api/profile/export/prepared/route'))
-  )
-  mountLazy(
-    app,
-    '/api/profile/export',
-    lazyRoute(() => import('@/app/api/profile/export/route'))
-  )
-  mountLazy(
-    app,
-    '/api/profile/flameshot',
-    lazyRoute(() => import('@/app/api/profile/flameshot/route'))
-  )
-  mountLazy(
-    app,
-    '/api/profile/itake',
-    lazyRoute(() => import('@/app/api/profile/itake/route'))
-  )
-  mountLazy(
-    app,
-    '/api/profile/login-history',
-    lazyRoute(() => import('@/app/api/profile/login-history/route'))
-  )
-  mountLazy(
-    app,
-    '/api/profile/sessions/:id',
-    lazyRoute(() => import('@/app/api/profile/sessions/[id]/route')),
-    (c) => ({
-      id: param(c, 'id'),
-    })
-  )
-  mountLazy(
-    app,
-    '/api/profile/sessions',
-    lazyRoute(() => import('@/app/api/profile/sessions/route'))
-  )
-  mountLazy(
-    app,
-    '/api/profile/sharex',
-    lazyRoute(() => import('@/app/api/profile/sharex/route'))
-  )
-  mountLazy(
-    app,
-    '/api/profile/spectacle',
-    lazyRoute(() => import('@/app/api/profile/spectacle/route'))
-  )
-  mountLazy(
-    app,
-    '/api/profile/tips',
-    lazyRoute(() => import('@/app/api/profile/tips/route'))
-  )
-  mountLazy(
-    app,
-    '/api/profile/upload-token',
-    lazyRoute(() => import('@/app/api/profile/upload-token/route'))
-  )
-  mountLazy(
-    app,
-    '/api/profile',
-    lazyRoute(() => import('@/app/api/profile/route'))
-  )
-
-  // Roles & Search
-  mountLazy(
-    app,
-    '/api/roles/:id',
-    lazyRoute(() => import('@/app/api/roles/[id]/route')),
-    (c) => ({
-      id: param(c, 'id'),
-    })
-  )
-  mountLazy(
-    app,
-    '/api/roles',
-    lazyRoute(() => import('@/app/api/roles/route'))
-  )
-  mountLazy(
-    app,
-    '/api/search',
-    lazyRoute(() => import('@/app/api/search/route'))
-  )
-
-  // Settings
-  mountLazy(
-    app,
-    '/api/settings/email/impact',
-    lazyRoute(() => import('@/app/api/settings/email/impact/route'))
-  )
-  mountLazy(
-    app,
-    '/api/settings/email/retry',
-    lazyRoute(() => import('@/app/api/settings/email/retry/route'))
-  )
-  mountLazy(
-    app,
-    '/api/settings/email/test',
-    lazyRoute(() => import('@/app/api/settings/email/test/route'))
-  )
-  mountLazy(
-    app,
-    '/api/settings/email',
-    lazyRoute(() => import('@/app/api/settings/email/route'))
-  )
-  mountLazy(
-    app,
-    '/api/settings/favicon',
-    lazyRoute(() => import('@/app/api/settings/favicon/route'))
-  )
-  mountLazy(
-    app,
-    '/api/settings/invites',
-    lazyRoute(() => import('@/app/api/settings/invites/route'))
-  )
-  mountLazy(
-    app,
-    '/api/settings/maintenance/actions',
-    lazyRoute(() => import('@/app/api/settings/maintenance/actions/route'))
-  )
-  mountLazy(
-    app,
-    '/api/settings/maintenance/diagnostics',
-    lazyRoute(() => import('@/app/api/settings/maintenance/diagnostics/route'))
-  )
-  mountLazy(
-    app,
-    '/api/settings/maintenance/scan',
-    lazyRoute(() => import('@/app/api/settings/maintenance/scan/route'))
-  )
-  mountLazy(
-    app,
-    '/api/settings/maintenance',
-    lazyRoute(() => import('@/app/api/settings/maintenance/route'))
-  )
-  mountLazy(
-    app,
-    '/api/settings/search-index/live',
-    lazyRoute(() => import('@/app/api/settings/search-index/live/route'))
-  )
-  mountLazy(
-    app,
-    '/api/settings/search-index',
-    lazyRoute(() => import('@/app/api/settings/search-index/route'))
-  )
-  mountLazy(
-    app,
-    '/api/settings',
-    lazyRoute(() => import('@/app/api/settings/route'))
-  )
-
-  // Setup, Storage, Tags, Updates
-  mountLazy(
-    app,
-    '/api/setup/check',
-    lazyRoute(() => import('@/app/api/setup/check/route'))
-  )
-  mountLazy(
-    app,
-    '/api/setup',
-    lazyRoute(() => import('@/app/api/setup/route'))
-  )
-  mountLazy(
-    app,
-    '/api/storage/type',
-    lazyRoute(() => import('@/app/api/storage/type/route'))
-  )
-  mountLazy(
-    app,
-    '/api/tags/:id/apply',
-    lazyRoute(() => import('@/app/api/tags/[id]/apply/route')),
-    (c) => ({
-      id: param(c, 'id'),
-    })
-  )
-  mountLazy(
-    app,
-    '/api/tags/:id',
-    lazyRoute(() => import('@/app/api/tags/[id]/route')),
-    (c) => ({
-      id: param(c, 'id'),
-    })
-  )
-  mountLazy(
-    app,
-    '/api/tags',
-    lazyRoute(() => import('@/app/api/tags/route'))
-  )
-  mountLazy(
-    app,
-    '/api/updates/check',
-    lazyRoute(() => import('@/app/api/updates/check/route'))
-  )
-
-  // Upload profiles
-  mountLazy(
-    app,
-    '/api/upload-profiles/default',
-    lazyRoute(() => import('@/app/api/upload-profiles/default/route'))
-  )
-  mountLazy(
-    app,
-    '/api/upload-profiles/:id/export',
-    lazyRoute(() => import('@/app/api/upload-profiles/[id]/export/route')),
-    (c) => ({ id: param(c, 'id') })
-  )
-  mountLazy(
-    app,
-    '/api/upload-profiles/:id',
-    lazyRoute(() => import('@/app/api/upload-profiles/[id]/route')),
-    (c) => ({
-      id: param(c, 'id'),
-    })
-  )
-  mountLazy(
-    app,
-    '/api/upload-profiles',
-    lazyRoute(() => import('@/app/api/upload-profiles/route'))
-  )
-
-  // URLs
-  mountLazy(
-    app,
-    '/api/urls/:id',
-    lazyRoute(() => import('@/app/api/urls/[id]/route')),
-    (c) => ({
-      id: param(c, 'id'),
-    })
-  )
-  mountLazy(
-    app,
-    '/api/urls',
-    lazyRoute(() => import('@/app/api/urls/route'))
-  )
-
-  // Users
-  mountLazy(
-    app,
-    '/api/users/:id/avatar',
-    lazyRoute(() => import('@/app/api/users/[id]/avatar/route')),
-    (c) => ({
-      id: param(c, 'id'),
-    })
-  )
-  mountLazy(
-    app,
-    '/api/users/:id/email',
-    lazyRoute(() => import('@/app/api/users/[id]/email/route')),
-    (c) => ({
-      id: param(c, 'id'),
-    })
-  )
-  mountLazy(
-    app,
-    '/api/users/:id/files/:fileId',
-    lazyRoute(() => import('@/app/api/users/[id]/files/[fileId]/route')),
-    (c) => ({
-      id: param(c, 'id'),
-      fileId: param(c, 'fileId'),
-    })
-  )
-  mountLazy(
-    app,
-    '/api/users/:id/files',
-    lazyRoute(() => import('@/app/api/users/[id]/files/route')),
-    (c) => ({
-      id: param(c, 'id'),
-    })
-  )
-  mountLazy(
-    app,
-    '/api/users/:id/login',
-    lazyRoute(() => import('@/app/api/users/[id]/login/route')),
-    (c) => ({
-      id: param(c, 'id'),
-    })
-  )
-  mountLazy(
-    app,
-    '/api/users/:id/sessions',
-    lazyRoute(() => import('@/app/api/users/[id]/sessions/route')),
-    (c) => ({
-      id: param(c, 'id'),
-    })
-  )
-  mountLazy(
-    app,
-    '/api/users/:id/urls/:urlId',
-    lazyRoute(() => import('@/app/api/users/[id]/urls/[urlId]/route')),
-    (c) => ({
-      id: param(c, 'id'),
-      urlId: param(c, 'urlId'),
-    })
-  )
-  mountLazy(
-    app,
-    '/api/users/:id/urls',
-    lazyRoute(() => import('@/app/api/users/[id]/urls/route')),
-    (c) => ({
-      id: param(c, 'id'),
-    })
-  )
-  mountLazy(
-    app,
-    '/api/users/:id',
-    lazyRoute(() => import('@/app/api/users/[id]/route')),
-    (c) => ({
-      id: param(c, 'id'),
-    })
-  )
-  mountLazy(
-    app,
-    '/api/users',
-    lazyRoute(() => import('@/app/api/users/route'))
-  )
-
-  // ── 5. Short URL redirect (/u/:shortCode) ─────────────────────────────────
-  mount(app, '/u/:shortCode', shortUrlRoute, (c) => ({
-    shortCode: param(c, 'shortCode'),
-  }))
-
-  // ── 6. Pure server redirects ──────────────────────────────────────────────
-  page(app, '/', async (c) => {
-    if (!(await isSetupComplete())) {
-      return pageRedirect(SETUP_PATH)
-    }
-    const session = await getRequestSession(c.req.raw)
-    if (!session?.user) {
-      return pageRedirect(SIGN_IN_PATH)
-    }
-    return pageRedirect('/dashboard')
-  })
-
-  page(app, '/setup/email', () => pageRedirect(getSetupResumePath('email')))
-
-  // ── 7. SPA shell routes (/setup, /auth/*, /dashboard, /dashboard/*) ───────
+  // ── 3. SPA shell routes (/setup, /auth/*, /dashboard, /dashboard/*) ───────
   page(app, '/setup', handleSpaPage)
   page(app, '/auth/*', handleSpaPage)
   page(app, '/dashboard', handleSpaPage)
   page(app, '/dashboard/*', handleSpaPage)
 
-  // ── 8. Zero-JS shared folder routes (/s/folders/*) ────────────────────────
+  // ── 4. Shared folder routes (/s/folders/*) ────────────────────────────────
   page(app, '/s/folders/:token', (c) =>
     renderSharedFolderPage(c.req.raw, { token: param(c, 'token') })
   )
@@ -1081,49 +436,29 @@ export function registerRoutes(app: Hono): void {
     })
   )
 
-  // ── 9. Public file routes (AFTER all reserved prefixes, gated by guard) ───
-  const fileParams = (c: Context) => ({
-    userUrlId: param(c, 'userUrlId'),
-    filename: param(c, 'filename'),
-  })
+  // ── 5. Public file routes (AFTER all reserved prefixes, gated by guard) ───
+  for (const [path, load] of Object.entries(FILE_ROUTES)) {
+    mount(app, path, load, isFileUrlPath)
+  }
 
-  mountGated(
-    app,
-    '/:userUrlId/:filename/direct',
-    rawDirectRoute,
-    isFileUrlPath,
-    fileParams
-  )
-  mountGated(
-    app,
-    '/:userUrlId/:filename/embed',
-    rawEmbedRoute,
-    isFileUrlPath,
-    fileParams
-  )
-  mountGated(
-    app,
-    '/:userUrlId/:filename/media',
-    rawMediaRoute,
-    isFileUrlPath,
-    fileParams
-  )
-  mountGated(
-    app,
-    '/:userUrlId/:filename/raw',
-    rawFileRoute,
-    isFileUrlPath,
-    fileParams
-  )
-
-  // Zero-JS public file share page
+  // Public file share page, or its preview for a link-preview crawler
   page(
     app,
     '/:userUrlId/:filename',
-    (c) => renderFileSharePage(c.req.raw, fileParams(c)),
+    async (c) => {
+      const params = {
+        userUrlId: param(c, 'userUrlId'),
+        filename: param(c, 'filename'),
+      }
+      if (!identifyCrawler(c.req.header('user-agent')))
+        return renderFileSharePage(c.req.raw, params)
+      const embed =
+        await import('@/app/(raw)/[userUrlId]/[filename]/embed/route')
+      return embed.GET(c.req.raw, { params: Promise.resolve(params) })
+    },
     isSharePagePath
   )
 
-  // ── 10. 404 fallback ──────────────────────────────────────────────────────
+  // ── 6. 404 fallback ───────────────────────────────────────────────────────
   app.notFound(() => renderNotFoundPage())
 }

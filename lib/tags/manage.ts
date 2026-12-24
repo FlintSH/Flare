@@ -2,12 +2,13 @@ import type { Prisma } from '@prisma/client'
 
 import { lockUploadProfiles } from '@/lib/database/locks'
 import { prisma } from '@/lib/database/prisma'
+import { HttpError } from '@/lib/http/errors'
 import { deleteAssociatedFiles } from '@/lib/library/delete-files'
 import { nameKey } from '@/lib/library/names'
 import { removeTagFromSavedSettings } from '@/lib/uploads/saved-references'
 
-import type { RuleSource, TagInput, TagView } from './schema'
-import { TagError } from './service'
+import type { RuleSource, TagView } from './constants'
+import type { TagInput } from './schema'
 
 // An account's tags themselves. Kept apart from service.ts because deleting a
 // tag edits upload profiles and tokens, which check their tags through
@@ -81,11 +82,11 @@ export async function deleteTag(
         where: { id, userId },
         select: { id: true },
       })
-      if (!owned) throw new TagError('Tag not found.', 404)
+      if (!owned) throw new HttpError(404, 'Tag not found.')
       await deleteAssociatedFiles(tx, userId, { tagId: id }, fileCount)
     }
     const removed = await tx.vaultTag.deleteMany({ where: { id, userId } })
-    if (!removed.count) throw new TagError('Tag not found.', 404)
+    if (!removed.count) throw new HttpError(404, 'Tag not found.')
     await removeTagFromSavedSettings(tx, userId, id)
   })
 }

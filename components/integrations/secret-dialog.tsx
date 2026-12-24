@@ -1,5 +1,3 @@
-'use client'
-
 import { type ReactNode, useEffect, useRef, useState } from 'react'
 
 import { formDialogClassName } from '@/components/shared/form-styles'
@@ -9,20 +7,16 @@ import { cn } from '@/lib/utils'
 
 /** What closing a dialog now would lose, as the form inside it says. */
 export type CloseGuard = {
-  /** The form holds changes that are not saved. */
   unsaved?: boolean
   /** Escape goes back a step: from a confirmation to the form it came from. */
   back?: () => void
 }
 
-/** What a form inside a `SecretDialog` works with. */
 export type DialogState = {
   /** A command is running; the dialog stays open until it ends. */
   busy: boolean
   onBusyChange: (busy: boolean) => void
-  /** A secret is now on screen. */
   onSecret: () => void
-  /** What closing would lose now. Forms say so with `useCloseGuard`. */
   onGuardChange: (guard: CloseGuard) => void
   close: () => void
   /**
@@ -47,16 +41,12 @@ export function useCloseGuard(
 }
 
 /**
- * A form dialog that can end on a secret shown once. It does not close while
- * a command runs. Escape and a click outside close a form nobody changed,
- * and nothing more: with unsaved changes they do nothing, and once a secret
- * shows only the step's own button closes it.
+ * A form dialog that can end on a secret shown once. Escape and a click
+ * outside close it only while nothing would be lost: not during a command,
+ * with unsaved changes or while a secret shows.
  *
- * Its top edge stays where it is while what it holds grows or shrinks.
- *
- * `trigger` holds the `DialogTrigger` that opens it, so focus returns there
- * when the dialog closes, however it was opened. `children` is mounted with
- * the dialog, so every opening starts over.
+ * `trigger` holds the `DialogTrigger`, so focus returns there when the dialog
+ * closes. `children` is mounted with the dialog, so every opening starts over.
  */
 export function SecretDialog({
   open,
@@ -71,7 +61,6 @@ export function SecretDialog({
   onOpenChange: (open: boolean) => void
   trigger: ReactNode
   className?: string
-  /** False for a dialog that opens on a title alone, with no line under it. */
   described?: boolean
   /** Where focus goes when the dialog opens, when not its first control. */
   onOpenAutoFocus?: (event: Event) => void

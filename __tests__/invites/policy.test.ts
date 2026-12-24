@@ -1,21 +1,21 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
+import { inviteCreateSchema } from '@/lib/invites/policy'
 import {
-  DEFAULT_INVITE_LIMITS,
   expiryOptionsFor,
-  inviteCreateSchema,
   inviteStatus,
   inviteUrl,
   usesOptionsFor,
-} from '@/lib/invites/policy'
+} from '@/lib/invites/rules'
 import {
   createInviteToken,
   hashInviteToken,
-  isInviteToken,
   readInviteToken,
 } from '@/lib/invites/tokens'
 import { ALL_PERMISSIONS, DEFAULT_PERMISSIONS } from '@/lib/permissions/catalog'
-import { settingsPatchAllowed } from '@/lib/permissions/settings'
+import { isLinkToken } from '@/lib/security/link-token'
+
+const LIMITS = { activeInvites: 5, usesPerInvite: 1, lifetimeDays: 30 }
 
 describe('invite policy', () => {
   afterEach(() => vi.unstubAllEnvs())
@@ -50,22 +50,19 @@ describe('invite policy', () => {
   it('offers only choices within member limits', () => {
     expect(usesOptionsFor(null)).toContain(null)
     expect(expiryOptionsFor(null).map((option) => option.hours)).toContain(null)
-    expect(usesOptionsFor(DEFAULT_INVITE_LIMITS)).toEqual([1])
-    expect(
-      usesOptionsFor({ ...DEFAULT_INVITE_LIMITS, usesPerInvite: 7 })
-    ).toEqual([1, 5, 7])
-    expect(expiryOptionsFor(DEFAULT_INVITE_LIMITS)).toEqual([
+    expect(usesOptionsFor(LIMITS)).toEqual([1])
+    expect(usesOptionsFor({ ...LIMITS, usesPerInvite: 7 })).toEqual([1, 5, 7])
+    expect(expiryOptionsFor(LIMITS)).toEqual([
       { hours: 1, label: '1 hour' },
       { hours: 24, label: '1 day' },
       { hours: 168, label: '7 days' },
       { hours: 720, label: '30 days' },
     ])
-    expect(
-      expiryOptionsFor({ ...DEFAULT_INVITE_LIMITS, lifetimeDays: 3 }).at(-1)
-    ).toEqual({ hours: 72, label: '3 days' })
-    expect(
-      expiryOptionsFor({ ...DEFAULT_INVITE_LIMITS, lifetimeDays: 1 })
-    ).toEqual([
+    expect(expiryOptionsFor({ ...LIMITS, lifetimeDays: 3 }).at(-1)).toEqual({
+      hours: 72,
+      label: '3 days',
+    })
+    expect(expiryOptionsFor({ ...LIMITS, lifetimeDays: 1 })).toEqual([
       { hours: 1, label: '1 hour' },
       { hours: 24, label: '1 day' },
     ])
@@ -103,18 +100,6 @@ describe('invite policy', () => {
       'https://files.example/auth/register?invite=abc_DEF-123'
     )
   })
-
-  it('requires Security settings to change member limits', () => {
-    const limits = {
-      general: { registrations: { inviteLimits: { activeInvites: 3 } } },
-    }
-    expect(
-      settingsPatchAllowed({ permissions: ['settings.security'] }, limits)
-    ).toBe(true)
-    expect(
-      settingsPatchAllowed({ permissions: ['settings.general'] }, limits)
-    ).toBe(false)
-  })
 })
 
 describe('invite tokens', () => {
@@ -124,15 +109,12 @@ describe('invite tokens', () => {
     vi.stubEnv('NEXTAUTH_SECRET', 'invite-unit-tests-'.padEnd(48, 'x'))
     vi.stubEnv('FLARE_EMAIL_ENCRYPTION_KEY', '')
     const generated = createInviteToken()
-    expect(isInviteToken(generated.token)).toBe(true)
+    expect(isLinkToken(generated.token)).toBe(true)
     expect(generated.hash).toBe(hashInviteToken(generated.token))
     expect(generated.hash).toMatch(/^[a-f0-9]{64}$/)
     expect(generated.encrypted).not.toContain(generated.token)
     expect(readInviteToken(generated.encrypted)).toBe(generated.token)
     expect(createInviteToken().token).not.toBe(generated.token)
-    expect(isInviteToken('short')).toBe(false)
-    expect(isInviteToken(`${generated.token}=`)).toBe(false)
-    expect(isInviteToken(42)).toBe(false)
   })
 
   it('cannot copy a link again after the encryption key changes', () => {

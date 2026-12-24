@@ -7,11 +7,12 @@ import {
   verifyAuthenticationResponse,
   verifyRegistrationResponse,
 } from '@simplewebauthn/server'
-import { randomBytes } from 'node:crypto'
 
 import type { Session } from '@/lib/auth/server'
 import { lockSettingsShared } from '@/lib/database/locks'
 import { prisma } from '@/lib/database/prisma'
+import { parseCookieHeader } from '@/lib/runtime/request-scope'
+import { newLinkToken } from '@/lib/security/link-token'
 
 import { securityHash, webauthnUserId } from './crypto'
 import { hasFallbackSignIn } from './fallback'
@@ -53,15 +54,9 @@ export function passkeyChallengeCookie(binding: string) {
 }
 
 /** The binding a request's `Cookie` header carries, or '' without one. */
-export function readPasskeyChallengeCookie(cookies: string | undefined) {
+export function readPasskeyChallengeCookie(cookies: string | null) {
   const { name } = challengeCookie()
-  return (
-    cookies
-      ?.split(';')
-      .map((value) => value.trim())
-      .find((value) => value.startsWith(`${name}=`))
-      ?.slice(name.length + 1) || ''
-  )
+  return parseCookieHeader(cookies ?? null).get(name) ?? ''
 }
 
 export async function registrationOptions(
@@ -182,7 +177,7 @@ export async function authenticationOptions() {
     rpID: rp.rpID,
     userVerification: 'required',
   })
-  const binding = randomBytes(32).toString('base64url')
+  const binding = newLinkToken()
   const challenge = await prisma.$transaction((tx) =>
     issueChallenge(tx, {
       purpose: 'passkey_login',

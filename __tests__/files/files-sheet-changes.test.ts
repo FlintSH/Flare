@@ -2,16 +2,8 @@
 import { createElement } from 'react'
 
 import type { FileType } from '@/types/components/file'
-import { ExpiryAction } from '@/types/events'
-import {
-  act,
-  cleanup,
-  fireEvent,
-  render,
-  screen,
-  waitFor,
-} from '@testing-library/react'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { FilesSheet } from '@/components/file/sheet/files-sheet'
 
@@ -19,20 +11,16 @@ const harness = vi.hoisted(() => ({
   toast: vi.fn(),
   libraryChanged: vi.fn(async () => {}),
 }))
-vi.mock('@/lib/auth/client', () => ({
-  useSession: () => ({
-    status: 'authenticated',
-    data: {
-      user: {
-        id: 'owner',
-        permissions: ['files.share', 'files.update', 'files.delete'],
-      },
-    },
-  }),
-}))
+vi.mock('@/lib/auth/client', async () =>
+  (await import('../helpers/mocks')).signedInClient(() => [
+    'files.share',
+    'files.update',
+    'files.delete',
+  ])
+)
 vi.mock('@tanstack/react-query', () => ({ useQueryClient: () => ({}) }))
 vi.mock('@/hooks/use-toast', () => ({
-  useToast: () => ({ toast: harness.toast }),
+  toast: harness.toast,
 }))
 vi.mock('@/lib/library/changes', () => ({
   libraryChanged: harness.libraryChanged,
@@ -93,7 +81,6 @@ beforeEach(() => {
   vi.clearAllMocks()
   asked = []
   answers = {}
-  Element.prototype.scrollIntoView = () => {}
   vi.spyOn(console, 'error').mockImplementation(() => {})
   vi.stubGlobal(
     'fetch',
@@ -111,12 +98,6 @@ beforeEach(() => {
       })
     })
   )
-})
-
-afterEach(() => {
-  cleanup()
-  vi.unstubAllGlobals()
-  vi.restoreAllMocks()
 })
 
 describe('changing several files in their sheet', () => {
@@ -138,7 +119,7 @@ describe('changing several files in their sheet', () => {
     ])
     expect(handedBack()).toEqual(['a PRIVATE', 'b PRIVATE', 'c PRIVATE'])
     expect(harness.toast).toHaveBeenCalledWith({
-      title: '3 files now private',
+      title: '3\u00a0files now private',
     })
     expect(harness.libraryChanged).toHaveBeenCalledTimes(1)
     expect(screen.queryByRole('alert')).toBeNull()
@@ -221,7 +202,7 @@ describe('changing several files in their sheet', () => {
   it('sets a deadline on every file, and removes only the ones set', async () => {
     const expiring = {
       expiresAt: '2099-01-31T18:00:00.000Z',
-      expiryAction: ExpiryAction.DELETE,
+      expiryAction: 'DELETE' as const,
     }
     const { rerender } = open(file('a', expiring), file('b'))
     press('Change')
@@ -242,7 +223,7 @@ describe('changing several files in their sheet', () => {
     ])
     expect(new Date(at as string).getTime()).toBeGreaterThan(Date.now())
     expect(harness.toast).toHaveBeenCalledWith({
-      title: 'Expiration set for 2 files',
+      title: 'Expiration set for 2\u00a0files',
     })
 
     // Never, on the files as they were: one deadline to remove.
@@ -265,8 +246,51 @@ describe('changing several files in their sheet', () => {
       )
     ).toEqual([null, undefined])
     expect(harness.toast).toHaveBeenLastCalledWith({
-      title: '2 files no longer expire',
+      title: '2\u00a0files no longer expire',
     })
+  })
+
+  it('takes a date of its own, but not an empty or past one', async () => {
+    open(file('a'))
+    press('Change')
+    choose('Then make private')
+    press('Date…')
+    const field = await screen.findByLabelText('Date and time')
+    const type = (value: string) =>
+      fireEvent.change(field, { target: { value } })
+    type('2099-01-31T18:00')
+    for (const value of ['', '2020-01-31T18:00']) {
+      type(value)
+      press('Set expiration')
+      expect(screen.getByRole('alert').textContent).toBe(
+        'Choose a date and time in the future.'
+      )
+    }
+    expect(asked).toEqual([])
+    type('2099-01-31T18:00')
+    press('Set expiration')
+    await waitFor(() => expect(onChanged).toHaveBeenCalled())
+    expect(asked).toEqual([
+      {
+        method: 'POST',
+        path: '/api/files/a/expiry',
+        body: {
+          expiresAt: new Date('2099-01-31T18:00').toISOString(),
+          action: 'SET_PRIVATE',
+        },
+      },
+    ])
+  })
+
+  it('keeps the seconds of a date that is saved unchanged', async () => {
+    const expiresAt = '2099-01-31T18:00:42.123Z'
+    open(file('a', { expiresAt, expiryAction: 'DELETE' }))
+    press('Change')
+    press('Date…')
+    await screen.findByLabelText('Date and time')
+    press('Set expiration')
+    await waitFor(() => expect(onChanged).toHaveBeenCalled())
+    expect(asked[0].body).toEqual({ expiresAt, action: 'DELETE' })
   })
 })
 

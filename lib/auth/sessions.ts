@@ -1,4 +1,4 @@
-import type { Prisma } from '@prisma/client'
+import type { BrowserSession, Prisma } from '@prisma/client'
 
 import { recordAudit } from '@/lib/audit'
 import { prisma } from '@/lib/database/prisma'
@@ -84,45 +84,20 @@ export async function findBrowserSession(
   })
 }
 
-/**
- * Refuses a session that is no longer signed in and notes a live one's
- * activity, at most once a minute. Pass `found` when `findBrowserSession`
- * already read the session, as a caller that reads it beside the account does.
- */
-export async function validateBrowserSession(
-  userId: string,
-  id: string | undefined,
-  sessionVersion: number,
-  found?: Awaited<ReturnType<typeof findBrowserSession>>
-) {
-  if (!id)
-    throw new SecurityError(
-      'Session invalidated: Sign in again after upgrading.',
-      401
-    )
-  const session =
-    found === undefined
-      ? await findBrowserSession(userId, id, sessionVersion)
-      : found
-  if (!session)
-    throw new SecurityError(
-      'Session invalidated: Session revoked or expired',
-      401
-    )
-  const now = new Date()
-  if (now.getTime() - session.lastSeenAt.getTime() >= 60_000) {
-    // Updating activity must never resurrect a concurrently revoked record.
-    await prisma.browserSession.updateMany({
-      where: {
-        id,
-        userId,
-        revokedAt: null,
-        lastSeenAt: { lt: new Date(now.getTime() - 60_000) },
-      },
-      data: { lastSeenAt: now },
-    })
-  }
-  return session
+/** Notes a live session's activity, at most once a minute. */
+export async function noteSessionActivity(session: BrowserSession) {
+  const now = Date.now()
+  if (now - session.lastSeenAt.getTime() < 60_000) return
+  // Updating activity must never resurrect a concurrently revoked record.
+  await prisma.browserSession.updateMany({
+    where: {
+      id: session.id,
+      userId: session.userId,
+      revokedAt: null,
+      lastSeenAt: { lt: new Date(now - 60_000) },
+    },
+    data: { lastSeenAt: new Date(now) },
+  })
 }
 
 /** Failed credentials are never retained. Unknown accounts remain anonymous. */
@@ -195,26 +170,37 @@ async function lockSessionOwner(
   return { user, current }
 }
 
-export async function revokeBrowserSessions(session: Session, id?: string) {
+/**
+ * Signs the account out of the browser session `target.id`, of every browser
+ * but the caller's, or of all of them. Only the last moves the account's
+ * session version, so after the others the caller keeps working and connected
+ * agents stay connected.
+ */
+export async function revokeBrowserSessions(
+  session: Session,
+  target: { id: string } | 'others' | 'all'
+) {
+  const id = typeof target === 'string' ? undefined : target.id
   const result = await prisma.$transaction(async (tx) => {
-    const { user } = await lockSessionOwner(tx, session)
+    const { user, current } = await lockSessionOwner(tx, session)
     const now = new Date()
-    const where = {
-      userId: user.id,
-      sessionVersion: user.sessionVersion,
-      revokedAt: null,
-      expiresAt: { gt: now },
-      ...(id ? { id } : {}),
-    }
     const revoked = await tx.browserSession.updateMany({
-      where,
+      where: {
+        userId: user.id,
+        sessionVersion: user.sessionVersion,
+        revokedAt: null,
+        expiresAt: { gt: now },
+        ...(target !== 'all' && {
+          id: target === 'others' ? { not: current.id } : target.id,
+        }),
+      },
       data: { revokedAt: now },
     })
     if (id && !revoked.count) throw new SecurityError('Session not found.', 404)
-    if (!id) await revokeSecuritySessions(tx, user.id)
+    if (target === 'all') await revokeSecuritySessions(tx, user.id)
     return {
       revokedCount: revoked.count,
-      signedOut: !id || id === session.user.sessionId,
+      signedOut: target === 'all' || id === current.id,
     }
   })
   await recordAudit({
@@ -229,57 +215,24 @@ export async function revokeBrowserSessions(session: Session, id?: string) {
   return result
 }
 
-/**
- * Signs the account out of every browser but the caller's. Unlike revoking
- * all sessions, the account's session version stays, so the caller keeps
- * working and connected agents stay connected.
- */
-export async function revokeOtherBrowserSessions(session: Session) {
-  const result = await prisma.$transaction(async (tx) => {
-    const { user, current } = await lockSessionOwner(tx, session)
-    const now = new Date()
-    const revoked = await tx.browserSession.updateMany({
-      where: {
-        userId: user.id,
-        sessionVersion: user.sessionVersion,
-        revokedAt: null,
-        expiresAt: { gt: now },
-        id: { not: current.id },
-      },
-      data: { revokedAt: now },
-    })
-    return { revokedCount: revoked.count, signedOut: false }
-  })
-  await recordAudit({
-    action: 'auth.sessions.revoked',
-    category: 'authentication',
-    actorId: session.user.id,
-    actorName: session.user.name || session.user.id,
-    targetType: 'session',
-    details: { count: result.revokedCount, includesCurrent: false },
-  })
-  return result
-}
-
-export async function signOutBrowserSession(
-  userId: string,
-  id?: string,
-  actorName?: string | null
-) {
-  if (!id) return
+export async function signOutBrowserSession(userId: string, id: string) {
   const result = await prisma.browserSession.updateMany({
     where: { id, userId, revokedAt: null },
     data: { revokedAt: new Date() },
   })
-  if (result.count)
-    await recordAudit({
-      action: 'auth.logout',
-      category: 'authentication',
-      actorId: userId,
-      actorName: actorName || userId,
-      targetType: 'session',
-      targetId: id,
-    })
+  if (!result.count) return
+  const user = await prisma.user.findUnique({
+    where: { id: userId },
+    select: { name: true },
+  })
+  await recordAudit({
+    action: 'auth.logout',
+    category: 'authentication',
+    actorId: userId,
+    actorName: user?.name || userId,
+    targetType: 'session',
+    targetId: id,
+  })
 }
 
 export async function listBrowserSessions(session: Session) {

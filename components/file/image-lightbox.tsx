@@ -1,5 +1,3 @@
-'use client'
-
 import {
   type PointerEvent,
   type RefObject,
@@ -30,10 +28,9 @@ import {
   checkerClassName,
   checkerToneFor,
 } from '@/components/file/checker-tone'
+import { copyAndSay } from '@/components/shared/copy-and-say'
 
 import { cn } from '@/lib/utils'
-
-import { useToast } from '@/hooks/use-toast'
 
 export interface LightboxImage {
   id: string
@@ -47,13 +44,12 @@ export interface LightboxImage {
 interface ImageLightboxProps {
   images: LightboxImage[]
   index: number
-  onIndexChange: (index: number) => void
+  /** Goes to the image before or after this one. */
+  onMove?: (step: -1 | 1) => void
   onClose: () => void
   fallbackFocusRef?: RefObject<HTMLElement | null>
   hasPrevious?: boolean
   hasNext?: boolean
-  onPrevious?: () => void
-  onNext?: () => void
   navigationPending?: boolean
   positionLabel?: string
   /** Offer Copy link; the library passes the viewer's `files.share` permission. */
@@ -76,19 +72,16 @@ const controlClass =
 export function ImageLightbox({
   images,
   index,
-  onIndexChange,
+  onMove,
   onClose,
   fallbackFocusRef,
   hasPrevious: hasPreviousProp,
   hasNext: hasNextProp,
-  onPrevious,
-  onNext,
   navigationPending = false,
   positionLabel,
   canCopyLink = false,
   copyAs,
 }: ImageLightboxProps) {
-  const { toast } = useToast()
   const hasPrevious = hasPreviousProp ?? index > 0
   const hasNext = hasNextProp ?? index < images.length - 1
   // What had focus when the viewer opened, read before the dialog (which
@@ -117,16 +110,10 @@ export function ImageLightbox({
   }, [])
   const current = images[index]
   const previous = () => {
-    if (!navigationPending && hasPrevious) {
-      if (onPrevious) onPrevious()
-      else onIndexChange(index - 1)
-    }
+    if (!navigationPending && hasPrevious) onMove?.(-1)
   }
   const next = () => {
-    if (!navigationPending && hasNext) {
-      if (onNext) onNext()
-      else onIndexChange(index + 1)
-    }
+    if (!navigationPending && hasNext) onMove?.(1)
   }
 
   if (!current) return null
@@ -194,24 +181,16 @@ export function ImageLightbox({
                 className={controlClass}
                 aria-label={copyAs?.label ?? 'Copy link'}
                 title={copyAs?.label ?? 'Copy link'}
-                onClick={async () => {
-                  try {
-                    const link = new URL(
-                      current.shareUrl!,
-                      window.location.origin
-                    ).href
-                    await navigator.clipboard.writeText(
-                      copyAs ? copyAs.text(link, current) : link
-                    )
-                    toast({ title: 'Link copied' })
-                  } catch {
-                    toast({
-                      title: 'Couldn’t copy the link',
-                      description:
-                        'Open the share page and copy its address from your browser.',
-                      variant: 'destructive',
-                    })
-                  }
+                onClick={() => {
+                  const link = new URL(
+                    current.shareUrl!,
+                    window.location.origin
+                  ).href
+                  void copyAndSay(copyAs ? copyAs.text(link, current) : link, {
+                    done: 'Link copied',
+                    failed: 'Couldn’t copy the link',
+                    hint: 'Open the share page and copy its address from your browser.',
+                  })
                 }}
               >
                 <Link className="h-5 w-5" />
@@ -535,83 +514,38 @@ function ImageStage({
           />
         )}
       </div>
-      <StageFooter
-        previous={previous}
-        next={next}
-        hasPrevious={hasPrevious}
-        hasNext={hasNext}
-        navigationPending={navigationPending}
-        ready={ready}
-        failed={failed}
-        zoom={zoom}
-        fit={fit}
-        scale={scale}
-        changeZoom={changeZoom}
-        setZoom={setZoom}
-      />
+      <footer className="flex shrink-0 items-center justify-center gap-2 px-2 pb-[max(1rem,env(safe-area-inset-bottom))] pt-4 sm:gap-6">
+        {(hasPrevious || hasNext) && (
+          <StepButton
+            onClick={previous}
+            disabled={!hasPrevious || navigationPending}
+            label="Previous image"
+            title="Previous image (←)"
+            icon={ChevronLeft}
+          />
+        )}
+        <ZoomControls
+          usable={ready && !failed}
+          zoom={zoom}
+          canZoomOut={scale > Math.min(fit, 0.25)}
+          canZoomIn={scale < 4}
+          changeZoom={changeZoom}
+          setZoom={setZoom}
+        />
+        {(hasPrevious || hasNext) && (
+          <StepButton
+            onClick={next}
+            disabled={!hasNext || navigationPending}
+            label="Next image"
+            title="Next image (→)"
+            icon={ChevronRight}
+          />
+        )}
+        <span className="sr-only" role="status">
+          {ready ? `Zoom ${Math.round(scale * 100)}%` : ''}
+        </span>
+      </footer>
     </div>
-  )
-}
-
-function StageFooter({
-  previous,
-  next,
-  hasPrevious,
-  hasNext,
-  navigationPending,
-  ready,
-  failed,
-  zoom,
-  fit,
-  scale,
-  changeZoom,
-  setZoom,
-}: {
-  previous: () => void
-  next: () => void
-  hasPrevious: boolean
-  hasNext: boolean
-  navigationPending: boolean
-  ready: boolean
-  failed: boolean
-  zoom: number | null
-  fit: number
-  scale: number
-  changeZoom: (direction: number) => void
-  setZoom: (zoom: number | null) => void
-}) {
-  return (
-    <footer className="flex shrink-0 items-center justify-center gap-2 px-2 pb-[max(1rem,env(safe-area-inset-bottom))] pt-4 sm:gap-6">
-      {(hasPrevious || hasNext) && (
-        <StepButton
-          onClick={previous}
-          disabled={!hasPrevious || navigationPending}
-          label="Previous image"
-          title="Previous image (←)"
-          icon={ChevronLeft}
-        />
-      )}
-      <ZoomControls
-        usable={ready && !failed}
-        zoom={zoom}
-        canZoomOut={scale > Math.min(fit, 0.25)}
-        canZoomIn={scale < 4}
-        changeZoom={changeZoom}
-        setZoom={setZoom}
-      />
-      {(hasPrevious || hasNext) && (
-        <StepButton
-          onClick={next}
-          disabled={!hasNext || navigationPending}
-          label="Next image"
-          title="Next image (→)"
-          icon={ChevronRight}
-        />
-      )}
-      <span className="sr-only" role="status">
-        {ready ? `Zoom ${Math.round(scale * 100)}%` : ''}
-      </span>
-    </footer>
   )
 }
 

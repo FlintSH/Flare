@@ -1,19 +1,14 @@
 import {
-  SECURITY_BODY_LIMIT,
   proofSchema,
   securityRoutes,
-  securitySession,
+  securityWrite,
 } from '@/lib/auth/security/http'
 import { setupTotp } from '@/lib/auth/security/service'
-import { readJson } from '@/lib/http/request'
 import { routes } from '@/lib/http/route'
 
 const api = routes('/api/auth/security/totp/setup', securityRoutes)
 
 export const POST = api(async (request) => {
-  const { session } = await securitySession(request)
-  return setupTotp(
-    session,
-    await readJson(request, proofSchema, { limit: SECURITY_BODY_LIMIT })
-  )
+  const { session, body } = await securityWrite(request, proofSchema)
+  return setupTotp(session, body)
 })

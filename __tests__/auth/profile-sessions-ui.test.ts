@@ -1,18 +1,13 @@
 // @vitest-environment jsdom
 import { createElement } from 'react'
 
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import {
-  cleanup,
-  fireEvent,
-  render,
-  screen,
-  waitFor,
-  within,
-} from '@testing-library/react'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { fireEvent, screen, waitFor, within } from '@testing-library/react'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { ProfileSessions } from '@/components/profile/security/profile-sessions'
+
+import { json } from '../helpers/mocks'
+import { renderWithQueries } from '../helpers/ui'
 
 const mocks = vi.hoisted(() => ({ toast: vi.fn(), signOut: vi.fn() }))
 vi.mock('@/lib/auth/client', () => ({
@@ -23,7 +18,7 @@ vi.mock('@/lib/auth/client', () => ({
   signOut: mocks.signOut,
 }))
 vi.mock('@/hooks/use-toast', () => ({
-  useToast: () => ({ toast: mocks.toast }),
+  toast: mocks.toast,
 }))
 
 const CHROME =
@@ -61,12 +56,6 @@ let writes: string[]
 /** What the next write answers instead of succeeding. */
 let refuse: Response | null
 
-const json = (body: unknown, status = 200) =>
-  new Response(JSON.stringify(body), {
-    status,
-    headers: { 'Content-Type': 'application/json' },
-  })
-
 beforeEach(() => {
   vi.clearAllMocks()
   writes = []
@@ -103,19 +92,9 @@ beforeEach(() => {
     })
   )
 })
-afterEach(() => {
-  cleanup()
-  vi.unstubAllGlobals()
-})
 
 async function open() {
-  render(
-    createElement(
-      QueryClientProvider,
-      { client: new QueryClient() },
-      createElement(ProfileSessions)
-    )
-  )
+  renderWithQueries(createElement(ProfileSessions))
   await screen.findByText('This browser')
   return document.getElementById('active-sessions')!
 }
@@ -225,17 +204,6 @@ describe('active sessions', () => {
           }) as HTMLButtonElement
         ).disabled
       ).toBe(false)
-    )
-  })
-
-  it('signs this browser out too if the server says its session ended', async () => {
-    await open()
-    refuse = json({ revokedCount: 1, signedOut: true })
-    fireEvent.click(screen.getAllByRole('button', { name: 'Sign out' })[0])
-    await waitFor(() =>
-      expect(mocks.signOut).toHaveBeenCalledWith({
-        callbackUrl: '/auth/login?local=1',
-      })
     )
   })
 })

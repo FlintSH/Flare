@@ -10,14 +10,13 @@ import {
 
 import { Search, X } from 'lucide-react'
 
-import { useFindHost } from '@/components/find/find-host'
 import type {
   SuggestionControls,
   SuggestionState,
 } from '@/components/find/library-suggestions'
 import { onDemand } from '@/components/shared/on-demand'
 
-import { asLink, linkCarriesCredential, searchHold } from '@/lib/client/give'
+import { pasteIsWhole, searchHold } from '@/lib/client/give'
 import type { LibraryFilters } from '@/lib/library/contract'
 import type { FilterToken, Narrowing } from '@/lib/library/narrowing'
 import { cn } from '@/lib/utils'
@@ -34,93 +33,18 @@ const APPLY_MS = 250
 const tokenClassName =
   'group inline-flex h-7 min-w-0 max-w-full items-center gap-1 rounded-md border border-border/70 bg-muted pl-2 pr-1.5 text-xs font-medium transition-colors hover:border-border hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring'
 
-/**
- * Whether a paste goes to the field whole: more than one line, a secret or
- * a link carrying a credential. A pasted secret (or credential link)
- * replaces what's there, so it's judged, and held back, on its own.
- */
-function fieldCrowded(
-  tokens: readonly FilterToken[],
-  text: string,
-  cut: string | undefined
-) {
-  const several = tokens.length > 1
-  return (
-    tokens.length > 0 && (several || Boolean(text) || cut === tokens[0].label)
-  )
-}
-
-function pasteIsWhole(pasted: string) {
-  const alone = searchHold(pasted).reason
-  const credentialLink =
-    alone === 'link' &&
-    Boolean(linkCarriesCredential(asLink(pasted.trim()) ?? ''))
-  return /\n/.test(pasted.trim()) || alone === 'secret' || credentialLink
-}
-
-/**
- * A token too long to show whole, by its label. A window that changed width
- * may have the room now: once it settles the token shows and is measured
- * again. A keyboard or an address bar changes the height alone, and nothing
- * about the fit.
- */
-function useTokenCut() {
-  const [cut, setCut] = useState<string>()
-  useEffect(() => {
-    if (!cut) return
-    const width = window.innerWidth
-    let settled: ReturnType<typeof setTimeout>
-    const again = () => {
-      clearTimeout(settled)
-      if (window.innerWidth !== width)
-        settled = setTimeout(() => setCut(undefined), 150)
-    }
-    window.addEventListener('resize', again)
-    return () => {
-      clearTimeout(settled)
-      window.removeEventListener('resize', again)
-    }
-  }, [cut])
-  return [cut, setCut] as const
-}
-
 /** Each filter in effect, as a token that takes it out. */
 function FilterTokens({
   tokens,
   onNarrow,
   input,
   trailing,
-  onCut,
 }: {
   tokens: readonly FilterToken[]
   onNarrow: (changes: Narrowing) => void
   input: RefObject<HTMLInputElement | null>
   trailing: RefObject<HTMLDivElement | null>
-  /** A token's label that doesn't fit whole. */
-  onCut: (label: string | undefined) => void
 }) {
-  const whole = useCallback(
-    (label: HTMLSpanElement | null) => {
-      if (!label || typeof ResizeObserver === 'undefined') return
-      const sizes = new ResizeObserver(() => {
-        // A hidden token has no width to go by: what it was stands.
-        if (!label.offsetParent) return
-        // The words' own width, to a fraction of a pixel: an ellipsis takes
-        // less than a whole one.
-        const words = document.createRange()
-        words.selectNodeContents(label)
-        if (
-          words.getBoundingClientRect().width -
-            label.getBoundingClientRect().width >
-          0.02
-        )
-          onCut(label.textContent ?? undefined)
-      })
-      sizes.observe(label)
-      return () => sizes.disconnect()
-    },
-    [onCut]
-  )
   return tokens.map((token) => (
     <button
       key={token.id}
@@ -145,13 +69,8 @@ function FilterTokens({
         'max-sm:max-w-[calc(100%-2.375rem)] max-sm:shrink-0 group-data-[crowded]/field:max-sm:hidden'
       )}
     >
-      <span ref={whole} className="truncate">
-        {token.label}
-      </span>
-      <X
-        className="h-3 w-3 shrink-0 text-muted-foreground group-hover:text-foreground"
-        aria-hidden="true"
-      />
+      <span className="truncate">{token.label}</span>
+      <X className="h-3 w-3 shrink-0 text-muted-foreground group-hover:text-foreground" />
     </button>
   ))
 }
@@ -172,7 +91,7 @@ function ClearSearchButton({
       title="Clear search"
       className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
     >
-      <X className="h-4 w-4" aria-hidden="true" />
+      <X className="h-4 w-4" />
     </button>
   )
 }
@@ -193,7 +112,6 @@ function useSearchDraft(
   const now = useRef(text)
   const write = useCallback((words: string) => {
     now.current = words
-    // react-doctor-disable-next-line react-doctor/no-derived-state -- the field's words are a draft seeded from the search; typing leads the address, which catches up after a pause
     setText(words)
   }, [])
   // The list waits for words typed in this visit to the field, and stays
@@ -209,7 +127,6 @@ function useSearchDraft(
 
   // A search that changed somewhere else (Back, a reset, the overlay) shows
   // in the field; its own words coming back from the address don't retype it.
-  // react-doctor-disable-next-line react-doctor/no-derived-state-effect -- only a change made elsewhere resets the draft, told apart by refs (the words applied, the pending timer) that only an effect may read
   useEffect(() => {
     if (search === applied.current) return
     applied.current = search
@@ -218,21 +135,17 @@ function useSearchDraft(
     pending.current = undefined
     held.current = false
     write(search)
-    // react-doctor-disable-next-line react-doctor/no-adjust-state-on-prop-change -- same reset: the list closes with words that came from elsewhere
     setSuggesting(false)
   }, [search, write])
   useEffect(() => () => clearTimeout(pending.current), [])
 
-  const apply = useCallback(
-    (words: string) => {
-      clearTimeout(pending.current)
-      pending.current = undefined
-      if (words === applied.current) return
-      applied.current = words
-      onSearch(words)
-    },
-    [onSearch]
-  )
+  const apply = (words: string) => {
+    clearTimeout(pending.current)
+    pending.current = undefined
+    if (words === applied.current) return
+    applied.current = words
+    onSearch(words)
+  }
   const type = (next: string) => {
     write(next)
     setSuggesting(true)
@@ -317,11 +230,10 @@ export function SearchField({
   tokens,
   onSearch,
   onNarrow,
-  onListed,
   children,
-  placeholder = 'Search your files',
+  placeholder,
   boxRef,
-  inputRef,
+  inputRef: input,
 }: {
   filters: LibraryFilters
   /** The filters in effect, as the field shows them. */
@@ -330,21 +242,18 @@ export function SearchField({
   onSearch: (words: string) => void
   /** Any other change to what the library shows. */
   onNarrow: (changes: Narrowing) => void
-  /** Whether the list under the field is showing. */
-  onListed?: (listed: boolean) => void
   /** The Filter button, at the field's end. */
   children: ReactNode
   /**
    * What the field searches, the open folder or everything: its name, and
    * what it says while it's empty.
    */
-  placeholder?: string
+  placeholder: string
   /** The field's box, which the Filter panel opens under. */
-  boxRef?: RefObject<HTMLDivElement | null>
+  boxRef: RefObject<HTMLDivElement | null>
   /** The input, for focus that comes back to the field. */
-  inputRef?: RefObject<HTMLInputElement | null>
+  inputRef: RefObject<HTMLInputElement | null>
 }) {
-  const { features, manageTags } = useFindHost()
   const {
     text,
     listable,
@@ -358,8 +267,6 @@ export function SearchField({
   } = useSearchDraft(filters.search, onSearch, onNarrow)
   const [focused, setFocused] = useState(false)
   const [list, setList] = useState<SuggestionState>({ expanded: false })
-  const ownInput = useRef<HTMLInputElement>(null)
-  const input = inputRef ?? ownInput
   const controls = useRef<SuggestionControls | null>(null)
   const trailing = useRef<HTMLDivElement>(null)
   const clear = useRef<HTMLButtonElement>(null)
@@ -367,14 +274,10 @@ export function SearchField({
 
   const showList = focused && listable
   const listed = showList && list.expanded
-  // react-doctor-disable-next-line react-doctor/no-pass-data-to-parent, react-doctor/no-pass-live-state-to-parent, react-doctor/no-prop-callback-in-effect -- whether the list is open depends on the suggestions' own state, reported after they render
-  useEffect(() => onListed?.(listed), [onListed, listed])
   // A phone's field has room for the words or for one token, not for both
   // and not for several: the Filter button counts the filters there instead
-  // (it reads `data-crowded`), and its panel shows which they are. A token
-  // too long to show whole is counted too, not cut short.
-  const [cut, setCut] = useTokenCut()
-  const crowded = fieldCrowded(tokens, text, cut)
+  // (it reads `data-crowded`), and its panel shows which they are.
+  const crowded = tokens.length > 1 || (tokens.length > 0 && Boolean(text))
 
   return (
     <div className="relative min-w-0 flex-1 sm:max-w-[32rem]">
@@ -391,12 +294,11 @@ export function SearchField({
           input.current?.focus()
         }}
         className={cn(
-          'group/field flex min-h-11 cursor-text items-start gap-1 rounded-xl border border-control bg-background/70 py-[3px] pl-3.5 pr-1 shadow-sm transition-[border-color,box-shadow] motion-reduce:transition-none',
+          'group/field flex min-h-11 cursor-text items-start gap-1 rounded-xl border border-control bg-background/70 py-[3px] pl-3.5 pr-1 shadow-sm transition-[border-color,box-shadow]',
           focused && 'border-ring ring-2 ring-ring/25'
         )}
       >
         <Search
-          aria-hidden="true"
           className={cn(
             'pointer-events-none mt-[9px] h-4 w-4 shrink-0 text-muted-foreground',
             (focused || text) && 'text-primary'
@@ -416,7 +318,6 @@ export function SearchField({
             onNarrow={onNarrow}
             input={input}
             trailing={trailing}
-            onCut={setCut}
           />
           <input
             ref={input}
@@ -476,8 +377,7 @@ export function SearchField({
               }
               if (event.key === 'Enter') {
                 event.preventDefault()
-                if (showList && (event.metaKey || event.ctrlKey))
-                  return controls.current?.copy()
+                if (showList && (event.metaKey || event.ctrlKey)) return
                 // The row the keys are on runs; otherwise the words are the
                 // search, and the list is put away.
                 if (showList && controls.current?.run()) return
@@ -538,8 +438,6 @@ export function SearchField({
           listId={listId}
           controlsRef={controls}
           onState={setList}
-          features={features}
-          onManageTags={manageTags}
           close={(restoreFocus) => {
             setSuggesting(false)
             // A row that went somewhere took the keys with it. One that

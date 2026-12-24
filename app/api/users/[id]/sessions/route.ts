@@ -3,15 +3,11 @@ import { lockUserRow } from '@/lib/database/locks'
 import { requireSession } from '@/lib/http/access'
 import { HttpError } from '@/lib/http/errors'
 import { routes } from '@/lib/http/route'
-import { loggers } from '@/lib/logger'
 import { mutateAccount } from '@/lib/permissions/account-mutations'
 
 type Context = { params: Promise<{ id: string }> }
 
-const api = routes('/api/users/[id]/sessions', {
-  failure: { message: 'Internal Server Error' },
-  logger: loggers.users,
-})
+const api = routes('/api/users/[id]/sessions')
 
 export const DELETE = api(async (request, { params }: Context) => {
   const { user } = await requireSession(request, 'users.sessions')

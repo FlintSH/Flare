@@ -23,8 +23,6 @@ With nothing typed, search lists your newest files. Pages, settings and actions 
 
 What search lists follows your roles: a page or setting your role can't open isn't offered. If your instance has switched a feature off, such as the [MCP server for agents](./agents), administrators who can turn it on see it marked **Off** with where to turn it on; other people don't see it at all.
 
-Earlier builds put search in the dashboard bar: a magnifier at the end of the bar's buttons turned the bar into the search field, and Files had no field of its own. The bar is navigation only now, and <kbd>Ctrl</kbd>+<kbd>K</kbd> opens the same search.
-
 When five or more files match, choose **All files matching “…”** after the files to see the full list. This works from **Files** too. The row tells you if it will leave a folder or clear filters. Links, detected secrets and long or multiline text never get this option.
 
 <Screenshot src="/screenshots/timeline/files-global-search.webp" alt="Global search on Files with five Highland results and a row to see all matches that warns it will leave Unfiled and clear the filter" caption="Choose the last row to search across folders." />
@@ -68,7 +66,7 @@ The grid below is the list of matching files, so the list that opens under the f
 
 <Screenshot src="/screenshots/library-search/suggestions.webp" alt="The library's search field with png typed: the grid already shows files with png in their names, and the list under the field offers one row under Filters, PNG, a file type" caption="Typing a filter's name offers the filter. The words stay a search until you choose it." />
 
-No row is chosen until you press <kbd>↓</kbd>, so <kbd>Enter</kbd> keeps your words as the library's search and puts the list away. That holds for a filter's name too: `png` finds files with "png" in their name until you choose the **PNG** row with <kbd>↓</kbd> and <kbd>Enter</kbd>. When the words find no file and are a filter's whole name, such as `today`, the empty library's button is the filter: **Filter by Today**.
+No row is chosen until you press <kbd>↓</kbd>, so <kbd>Enter</kbd> keeps your words as the library's search and puts the list away. That holds for a filter's name too: `png` finds files with "png" in their name until you choose the **PNG** row with <kbd>↓</kbd> and <kbd>Enter</kbd>.
 
 While the list is open, <kbd>Esc</kbd> puts it away and keeps your words. Pressed again, it undoes the words you typed since you entered the field, and once more leaves the field. When you enter a web address, the library keeps the search it had, and shows it again once you leave the field. Links to Files with `?search=` still work.
 
@@ -103,7 +101,7 @@ Copy files or text and press <kbd>Ctrl</kbd>+<kbd>V</kbd> (<kbd>⌘</kbd>+<kbd>V
 
 Press <kbd>Enter</kbd> or choose the action, or press <kbd>Esc</kbd> or **×** to dismiss the card. Nothing you pasted leaves the page until you choose the action. The settings it shows are your [Default](./upload-profiles#account-upload-defaults) as it is now, read again as the card opens (until they arrive it shows only the folder); the server applies the Default in effect when each upload starts, so a change made in another tab at that moment still wins. To stop a stray paste and Enter from doing something you didn't mean, Enter does nothing for the first moment after the card appears.
 
-**Text is never shared from the card.** It always opens in Paste first, where you choose who can open it. If it looks like it holds a secret (a key, a token, or a link that carries one), the card says what it found, for example **May contain a GitHub token**, shows no preview, and opens it in Paste as a private paste; that needs `pastes.create` and `files.share`, and without them the card only warns. Search does the same for long text.
+**Text is never shared from the card.** It always opens in Paste first, where you choose who can open it. If it looks like it holds a secret (a key, a token, or a link that carries one), the card says what it found, for example **May contain a GitHub token**, shows no preview, and opens it in Paste as a private paste. Search does the same for long text.
 
 Files dropped or pasted while **Files** has a folder open go into that folder when your role can organize folders (`folders.manage`), as dropping does. Anywhere else, they go where your Default says: its folder, or unfiled. Pasted text needs `pastes.create`.
 
@@ -156,9 +154,7 @@ Other pages, such as **Settings** and **Upload**, are read again when a link ope
 
 The first time something is fetched it can still need a loading outline. Those in **Files**, **Links**, **Paste**, **Profile**, a sheet and the full-screen viewer wait about a quarter of a second before fading in, so a quick answer never flashes one. What's kept lasts up to five minutes, belongs to one account and browser session, and is dropped as soon as you sign out or another account signs in here, in this tab or another. When your roles change, what's kept for other pages is dropped too, so they open with your new access, and the page you're on keeps your unsaved edits. Reloading the page starts fresh.
 
-Earlier versions showed a loading outline of the whole page on every move between pages, and reloaded **Files** from scratch after a sheet was closed with **Back**. Nothing needs changing on upgrade.
-
-A tab keeps the version of Flare it loaded. If Flare is updated while the tab is open, the next page you open that the tab hasn't shown yet loads from the updated Flare in a full page load, which looks like a reload. If an upload is still running or a paste isn't saved, the browser asks first; choose to stay and the page shows **Couldn’t load this page** instead, with **Try again** for when you're ready.
+A tab keeps the version of Flare it loaded. If Flare is updated while the tab is open, the next page you open that the tab hasn't shown yet loads from the updated Flare in a full page load, which looks like a reload; **Couldn’t load this page** can show for a moment first. If an upload is still running or a paste isn't saved, the browser asks first; choose to stay and the page shows **Couldn’t load this page** instead, with **Try again** for when you're ready.
 
 ## Change defaults where you use them
 
@@ -168,9 +164,7 @@ On **Upload** and **Paste**, the **Profile** chip's menu saves what the chips sh
 - **Save as default** saves them as your [Default](./upload-profiles#account-upload-defaults), which uploads, pastes, drops, pastes on other pages and connections without settings of their own use. It appears when that would change the Default.
 - **Manage profiles** opens your profiles over the page, so the chips keep what you chose.
 
-Without `uploadProfiles.manage`, the **Expires** menu ends with **Save as default** instead, which saves the expiry you picked (needs `profile.update`).
-
-Each save of the Default shows a notice with **Undo**, which puts back what was there before. After a later change to the Default in that tab (from the chips or **Profile**), an earlier notice's **Undo** does nothing and says **Nothing undone**, so it can't overwrite the newer choice. If **Undo** fails, its notice offers **Try again**, unless the server refused the old value (for example, a profile deleted since). See [the order of settings](./upload-profiles#understand-the-order-of-settings) for how the Default, profiles and one-off choices combine.
+Each save of the Default shows a notice with **Undo**, which puts back what was there before. If **Undo** fails, its notice says why and offers **Try again**. See [the order of settings](./upload-profiles#understand-the-order-of-settings) for how the Default, profiles and one-off choices combine.
 
 The folder, tags and profile chips appear whenever your role can use them, even before you have a folder, tag or profile. Their lists make the first one: **New folder** creates a folder and selects it, typing a new tag's name offers **Create “…”**, and **Save as profile…** saves your first profile.
 
@@ -195,6 +189,6 @@ Flare has no single-key shortcuts outside fields, so typing never triggers one b
 - **Nothing happens when I paste.** For a web address, open **Links**. For files or text, a field, menu or dialog may have focus. Paste and Links handle pastes themselves. Click an empty part of the page and paste again. Your role may also not allow what you pasted.
 - **Search shows "Couldn't search."** The search request failed; pages and settings still appear. Choose **Try again**. A very fast typist can reach the limit of 120 searches a minute; wait a moment.
 - **A page says "Couldn’t load this page".** Its code didn't reach your browser, usually because the connection dropped or Flare was updated after you opened the tab. Choose **Try again**, which loads the page from the server again, or open another page from the bar.
-- **A sheet says "Couldn’t open it".** The sheet's code didn't reach your browser, usually because the connection dropped. Choose **Try again**, or close the sheet and open the file or link again; either starts a fresh attempt.
+- **A sheet says "Couldn’t open it".** The sheet's code didn't reach your browser, usually because the connection dropped or Flare was updated after you opened the tab. Choose **Try again**. If you're online and the code still can't be loaded, Flare reloads the page and opens the sheet from the version now running; an unsaved paste or a running upload makes the browser ask before leaving.
 - **A sheet says "Couldn’t open this file".** Check your connection and choose **Try again**.
 - **A sheet says "File unavailable".** The file may have been deleted or belong to another account. Check the link and the account you’re signed in to.

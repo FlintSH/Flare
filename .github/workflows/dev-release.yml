@@ -3,7 +3,6 @@ name: Rolling Release
 on:
   push:
     branches: [main]
-    paths-ignore: ['package.json']
 
 # Publish each rolling image and its release metadata together before starting
 # another run, so overlapping builds cannot advertise different commits.
@@ -19,8 +18,6 @@ jobs:
       contents: read
     outputs:
       sha: ${{ steps.commit_info.outputs.sha }}
-      date: ${{ steps.commit_info.outputs.date }}
-      message: ${{ steps.commit_info.outputs.COMMIT_MSG }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -28,20 +25,24 @@ jobs:
 
       - name: Get commit info
         id: commit_info
-        run: |
-          COMMIT_SHA=$(git rev-parse --short HEAD)
-          COMMIT_MSG=$(git log -1 --pretty=%B)
-          COMMIT_DATE=$(git log -1 --pretty=%cd --date=short)
+        run: echo "sha=$(git rev-parse --short HEAD)" >> "$GITHUB_OUTPUT"
 
-          echo "sha=$COMMIT_SHA" >> $GITHUB_OUTPUT
-          echo "date=$COMMIT_DATE" >> $GITHUB_OUTPUT
-          echo "COMMIT_MSG<<EOF" >> $GITHUB_OUTPUT
-          echo "$COMMIT_MSG" >> $GITHUB_OUTPUT
-          echo "EOF" >> $GITHUB_OUTPUT
+  code-quality:
+    name: Code Quality
+    permissions:
+      contents: read
+    uses: ./.github/workflows/code-quality.yml
 
-  docker-amd64:
-    name: Build and Push Docker Image (AMD64)
-    runs-on: ubuntu-latest
+  docker:
+    name: Build and Push Docker Image (${{ matrix.arch }})
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-latest
+          - arch: arm64
+            runner: ubuntu-24.04-arm
     needs: [get-commit-info]
     permissions:
       packages: write
@@ -73,71 +74,34 @@ jobs:
           username: ${{ secrets.DOCKERHUB_USERNAME }}
           password: ${{ secrets.DOCKERHUB_TOKEN }}
 
-      - name: Build and push Docker image (AMD64)
+      - name: Build and push Docker image
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
-          platforms: linux/amd64
+          platforms: linux/${{ matrix.arch }}
           push: true
           build-args: |
             FLARE_RELEASE_CHANNEL=rolling
             FLARE_COMMIT_SHA=${{ github.sha }}
           tags: |
-            ghcr.io/flintsh/flare:rolling-amd64
-            ghcr.io/flintsh/flare:rolling-${{ needs.get-commit-info.outputs.sha }}-amd64
-            flintsh/flare:rolling-amd64
-            flintsh/flare:rolling-${{ needs.get-commit-info.outputs.sha }}-amd64
+            ghcr.io/flintsh/flare:rolling-${{ needs.get-commit-info.outputs.sha }}-${{ matrix.arch }}
+            flintsh/flare:rolling-${{ needs.get-commit-info.outputs.sha }}-${{ matrix.arch }}
 
-  docker-arm64:
-    name: Build and Push Docker Image (ARM64)
-    runs-on: ubuntu-24.04-arm
-    needs: [get-commit-info]
+  docker-test:
+    name: Docker Test
+    needs: [get-commit-info, docker]
     permissions:
-      packages: write
       contents: read
+    uses: ./.github/workflows/docker-test.yml
+    with:
+      image: ghcr.io/flintsh/flare:rolling-${{ needs.get-commit-info.outputs.sha }}
 
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-
-      - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
-        with:
-          # The runner is discarded after the job, so removing the builder
-          # first only adds time.
-          cleanup: false
-
-      - name: Login to GitHub Container Registry
-        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
-        with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Login to Docker Hub
-        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
-        with:
-          username: ${{ secrets.DOCKERHUB_USERNAME }}
-          password: ${{ secrets.DOCKERHUB_TOKEN }}
-
-      - name: Build and push Docker image (ARM64)
-        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
-        with:
-          context: .
-          platforms: linux/arm64
-          push: true
-          build-args: |
-            FLARE_RELEASE_CHANNEL=rolling
-            FLARE_COMMIT_SHA=${{ github.sha }}
-          tags: |
-            ghcr.io/flintsh/flare:rolling-arm64
-            ghcr.io/flintsh/flare:rolling-${{ needs.get-commit-info.outputs.sha }}-arm64
-            flintsh/flare:rolling-arm64
-            flintsh/flare:rolling-${{ needs.get-commit-info.outputs.sha }}-arm64
-
+  # The rolling tags move only after every check has passed, to the images that
+  # were tested.
   docker-manifest:
     name: Create Multi-Architecture Manifest
     runs-on: ubuntu-latest
-    needs: [get-commit-info, docker-amd64, docker-arm64]
+    needs: [get-commit-info, code-quality, docker-test]
     permissions:
       packages: write
       contents: read
@@ -157,22 +121,16 @@ jobs:
           password: ${{ secrets.DOCKERHUB_TOKEN }}
 
       - name: Create and push multi-arch manifests
+        env:
+          VERSION: rolling-${{ needs.get-commit-info.outputs.sha }}
         run: |
-          docker buildx imagetools create -t ghcr.io/flintsh/flare:rolling \
-            ghcr.io/flintsh/flare:rolling-${{ needs.get-commit-info.outputs.sha }}-amd64 \
-            ghcr.io/flintsh/flare:rolling-${{ needs.get-commit-info.outputs.sha }}-arm64
-
-          docker buildx imagetools create -t ghcr.io/flintsh/flare:rolling-${{ needs.get-commit-info.outputs.sha }} \
-            ghcr.io/flintsh/flare:rolling-${{ needs.get-commit-info.outputs.sha }}-amd64 \
-            ghcr.io/flintsh/flare:rolling-${{ needs.get-commit-info.outputs.sha }}-arm64
-
-          docker buildx imagetools create -t flintsh/flare:rolling \
-            flintsh/flare:rolling-${{ needs.get-commit-info.outputs.sha }}-amd64 \
-            flintsh/flare:rolling-${{ needs.get-commit-info.outputs.sha }}-arm64
-
-          docker buildx imagetools create -t flintsh/flare:rolling-${{ needs.get-commit-info.outputs.sha }} \
-            flintsh/flare:rolling-${{ needs.get-commit-info.outputs.sha }}-amd64 \
-            flintsh/flare:rolling-${{ needs.get-commit-info.outputs.sha }}-arm64
+          for image in ghcr.io/flintsh/flare flintsh/flare; do
+            docker buildx imagetools create -t "$image:rolling" -t "$image:$VERSION" \
+              "$image:$VERSION-amd64" "$image:$VERSION-arm64"
+            for arch in amd64 arm64; do
+              docker buildx imagetools create -t "$image:rolling-$arch" "$image:$VERSION-$arch"
+            done
+          done
 
   rolling-release:
     name: Create Rolling Release
@@ -180,7 +138,6 @@ jobs:
     needs: [get-commit-info, docker-manifest]
     permissions:
       contents: write
-      packages: write
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -191,9 +148,10 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           RELEASE_SHORT_SHA: ${{ needs.get-commit-info.outputs.sha }}
-          RELEASE_DATE: ${{ needs.get-commit-info.outputs.date }}
-          RELEASE_MESSAGE: ${{ needs.get-commit-info.outputs.message }}
         run: |
+          export RELEASE_DATE=$(git log -1 --pretty=%cd --date=short)
+          export RELEASE_MESSAGE=$(git log -1 --pretty=%B)
+
           # The full SHA marker is consumed by Flare's rolling update check.
           # Pass commit messages as data so their contents cannot become shell code.
           python3 - <<'PY'

@@ -1,21 +1,25 @@
 import type { Prisma } from '@prisma/client'
 
-import {
-  FILE_PASSWORD_DESCRIPTION,
-  FILE_PASSWORD_TITLE,
-  filePasswordProblem,
-} from '@/components/auth/file-password-problem'
+import { filePasswordProblem } from '@/components/auth/file-password-problem'
 import {
   type FileViewerFile,
   isCompactKind,
 } from '@/components/file/viewer/types'
+import {
+  publicChipClassName,
+  publicColumnClassName,
+} from '@/components/shared/public-classes'
 import { buttonVariants } from '@/components/ui/button-variants'
 
 import { recordAudit } from '@/lib/audit'
 import { getConfig } from '@/lib/config'
 import { resolveShareStyle } from '@/lib/customization/defaults'
 import type { AppearanceDocument, ShareStyle } from '@/lib/customization/schema'
-import { showsShareFooter } from '@/lib/customization/sharing'
+import {
+  FILE_PASSWORD_DESCRIPTION,
+  FILE_PASSWORD_TITLE,
+  showsShareFooter,
+} from '@/lib/customization/sharing'
 import { embedHeadHtml } from '@/lib/embeds/document'
 import { embedFileFields, fileEmbed } from '@/lib/embeds/file-embed'
 import { requestOrigin } from '@/lib/embeds/origin'
@@ -45,7 +49,7 @@ import { getStorageProvider } from '@/lib/storage'
 import { cn, formatFileSize } from '@/lib/utils'
 
 import { escapeAttr, escapeHtml } from './escape'
-import { fileTypeIconSvg, iconSvg } from './icons'
+import { fileTypeIconSvg, icon } from './icons'
 import {
   SHARE_ISLAND_OCR_EXPORT,
   getShareIslandAssets,
@@ -54,8 +58,6 @@ import {
 import { renderNotFoundPage } from './not-found'
 import {
   type PublicBackLinkTarget,
-  publicChipClassName,
-  publicColumnClassName,
   renderDynamicBackground,
   renderFilePasswordForm,
   renderFooter,
@@ -63,7 +65,7 @@ import {
   renderPublicHeader,
   renderPublicState,
 } from './public-chrome'
-import { normalizeShellConfig, renderZeroJsDocument } from './shell'
+import { renderZeroJsDocument } from './shell'
 
 const sharedFileFields = {
   ...embedFileFields,
@@ -85,12 +87,8 @@ const ISLAND_KINDS = new Set<FileKind>(['archive', 'csv', 'code', 'text'])
 /** Link-preview crawlers get an embed from the same URL. */
 const SHARE_PAGE_VARY = 'User-Agent'
 
-/**
- * Whether a file kind needs the progressive React viewer island (`archive`,
- * `csv`, `code`, `text`). Images, videos, audio, PDFs, and unsupported files
- * ship with zero external JS.
- */
-export function needsShareIsland(kind: FileKind): boolean {
+/** Whether a file kind needs the React viewer; the others load no app code. */
+function needsShareIsland(kind: FileKind): boolean {
   return ISLAND_KINDS.has(kind)
 }
 
@@ -99,7 +97,7 @@ export function needsShareIsland(kind: FileKind): boolean {
  * Never includes password hashes, owner IDs, storage paths, folder IDs,
  * upload profile IDs, or private uploader metadata.
  */
-export function buildShareViewerFile(
+function buildShareViewerFile(
   file: Pick<
     SharedFileRow,
     'id' | 'name' | 'urlPath' | 'visibility' | 'mimeType' | 'size'
@@ -171,10 +169,8 @@ function renderShareMeta({
     sharing.showSize ? size : null,
   ].filter((value): value is string => Boolean(value))
 
-  // On unless the instance turned it off; appearances saved before the
-  // setting existed have no value for it.
   const expiry =
-    sharing.showExpiry !== false && expiresAt ? expiryNotice(expiresAt) : null
+    sharing.showExpiry && expiresAt ? expiryNotice(expiresAt) : null
   if (facts.length === 0 && !expiry) return ''
 
   const parts: string[] = []
@@ -189,7 +185,7 @@ function renderShareMeta({
     const sep = facts.length > 0 ? '<span aria-hidden="true">·</span>' : ''
     const soonClass = expiresSoon(expiresAt) ? ' text-warning' : ''
     parts.push(
-      `<span class="inline-flex items-center gap-1.5">${sep}<time datetime="${escapeAttr(expiresAt.toISOString())}" title="${escapeAttr(expiresAt.toUTCString())}" class="inline-flex items-center gap-1 font-medium${soonClass}">${iconSvg.clock('h-3 w-3 shrink-0')}${escapeHtml(expiry)}</time></span>`
+      `<span class="inline-flex items-center gap-1.5">${sep}<time datetime="${escapeAttr(expiresAt.toISOString())}" title="${escapeAttr(expiresAt.toUTCString())}" class="inline-flex items-center gap-1 font-medium${soonClass}">${icon('clock', 'h-3 w-3 shrink-0')}${escapeHtml(expiry)}</time></span>`
     )
   }
 
@@ -243,30 +239,30 @@ function renderFileActions({
 
   // Copy link
   buttons.push(
-    `<button type="button" data-flare-control="" data-flare-action="copy-link" data-url="${escapeAttr(urls.page)}" aria-live="polite" title="Copy link" class="${secondaryClass}">${iconSvg.link('h-4 w-4')}${renderSecondaryLabel('Copy link', toolbar)}</button>`
+    `<button type="button" data-flare-control="" data-flare-action="copy-link" data-url="${escapeAttr(urls.page)}" aria-live="polite" title="Copy link" class="${secondaryClass}">${icon('link')}${renderSecondaryLabel('Copy link', toolbar)}</button>`
   )
 
   // Copy text (text/code/csv files)
   if (isTextBased) {
     buttons.push(
-      `<button type="button" data-flare-control="" data-flare-action="copy-text" data-url="${escapeAttr(urls.content)}" aria-live="polite" title="Copy text" class="${secondaryClass}">${iconSvg.copy('h-4 w-4')}${renderSecondaryLabel('Copy text', toolbar)}</button>`
+      `<button type="button" data-flare-control="" data-flare-action="copy-text" data-url="${escapeAttr(urls.content)}" aria-live="polite" title="Copy text" class="${secondaryClass}">${icon('copy')}${renderSecondaryLabel('Copy text', toolbar)}</button>`
     )
   }
 
   // Extract text (OCR on images; loads share-island only on click)
   if (showOcr) {
     buttons.push(
-      `<button type="button" data-flare-control="" data-flare-action="ocr" data-ocr-url="${escapeAttr(urls.ocr)}" data-ocr-name="${escapeAttr(viewerFile.name)}"${islandEntryUrl ? ` data-island-src="${escapeAttr(islandEntryUrl)}"` : ''} title="Extract text" class="${secondaryClass}">${iconSvg.scanText('h-4 w-4')}${renderSecondaryLabel('Extract text', toolbar)}</button>`
+      `<button type="button" data-flare-control="" data-flare-action="ocr" data-ocr-url="${escapeAttr(urls.ocr)}" data-ocr-name="${escapeAttr(viewerFile.name)}"${islandEntryUrl ? ` data-island-src="${escapeAttr(islandEntryUrl)}"` : ''} title="Extract text" class="${secondaryClass}">${icon('scanText')}${renderSecondaryLabel('Extract text', toolbar)}</button>`
     )
   }
 
-  // Open original (native anchor — works at 0 ms with zero JS)
+  // Open original
   buttons.push(
-    `<a href="${escapeAttr(urls.raw)}" target="_blank" rel="noopener noreferrer" data-flare-control="" title="Open original" class="${secondaryClass}">${iconSvg.externalLink('h-4 w-4')}${renderSecondaryLabel('Open original', toolbar, ' in a new tab')}</a>`
+    `<a href="${escapeAttr(urls.raw)}" target="_blank" rel="noopener noreferrer" data-flare-control="" title="Open original" class="${secondaryClass}">${icon('externalLink')}${renderSecondaryLabel('Open original', toolbar, ' in a new tab')}</a>`
   )
 
   return `<div class="${cn('flex w-full gap-2', toolbar ? 'items-center sm:w-auto' : 'flex-col')}" role="group" aria-label="File actions">
-<a href="${escapeAttr(urls.download)}" download="${escapeAttr(viewerFile.name)}" data-flare-control="" class="${primaryClass}">${iconSvg.download('h-4 w-4')}Download</a>
+<a href="${escapeAttr(urls.download)}" download="${escapeAttr(viewerFile.name)}" data-flare-control="" class="${primaryClass}">${icon('download')}Download</a>
 <div class="${toolbar ? 'contents' : 'grid grid-cols-2 gap-2'}">
 ${buttons.join('\n')}
 </div>
@@ -285,9 +281,9 @@ function renderPdfCard(href: string): string {
   )
   return `<div class="w-full p-4 sm:p-5" data-flare-pdf-card="">
 <div class="flex w-full flex-col items-center justify-center gap-2 rounded-xl border border-dashed bg-muted px-6 py-10 text-center dark:bg-muted/30">
-${iconSvg.text('mb-1 h-5 w-5 text-muted-foreground')}
+${icon('text', 'mb-1 h-5 w-5 text-muted-foreground')}
 <h2 class="text-balance text-sm font-semibold">Open this PDF in a new tab</h2>
-<a href="${escapeAttr(href)}" target="_blank" rel="noopener noreferrer" data-flare-control="" class="${buttonClass}">${iconSvg.externalLink()}Open PDF<span class="sr-only"> in a new tab</span></a>
+<a href="${escapeAttr(href)}" target="_blank" rel="noopener noreferrer" data-flare-control="" class="${buttonClass}">${icon('externalLink')}Open PDF<span class="sr-only"> in a new tab</span></a>
 </div>
 </div>`
 }
@@ -303,13 +299,11 @@ const PDF_CARD_SCRIPT =
   "<script>(function(){var s=document.getElementById('flare-pdf-stage');if(!s||navigator.pdfViewerEnabled!==false)return;var c=s.querySelector('[data-flare-pdf-card]');if(c)s.replaceWith(c);})();</script>"
 
 /**
- * Draws the checkerboard behind a see-through picture: the light board for dark
- * artwork, the dark one for light artwork, and none when only the corners or a
- * window's shadow let the page through. It waits until the picture is decoded,
- * because a board drawn earlier shows behind every picture that is still
- * loading. Share pages load no app code, so this repeats
- * components/file/checker-tone.ts; a test holds the two to the same answers.
- * Without JavaScript, or when the pixels can't be read, the theme's board stays.
+ * Draws the checkerboard behind a see-through picture, once it is decoded: a
+ * board drawn earlier shows behind every picture that is still loading. Share
+ * pages load no app code, so this repeats components/file/checker-tone.ts; a
+ * test holds the two to the same answers. Without JavaScript, or when the
+ * pixels can't be read, the theme's board stays.
  */
 const PICTURE_BOARD_SCRIPT = `<script>(function(){
 var i=document.getElementById('flare-share-picture');if(!i||!i.decode)return;
@@ -406,7 +400,7 @@ ${PDF_CARD_SCRIPT}`
       return `<div id="flare-share-island" data-props="${escapeAttr(JSON.stringify(islandProps))}">
 <div class="relative flex min-h-24 w-full items-center justify-center overflow-hidden p-6 bg-muted/60 dark:bg-muted/30 max-h-[var(--stage-max,60vh)]" role="status">
 <div class="absolute inset-0 animate-pulse bg-muted/50 dark:bg-muted/40" aria-hidden="true"></div>
-<p class="relative inline-flex items-center gap-2.5 rounded-full border border-border/60 bg-panel px-3.5 py-2 text-xs font-medium text-muted-foreground shadow-sm">${iconSvg.loader2('h-3.5 w-3.5 shrink-0 animate-spin')}${escapeHtml(loadingLabel)}</p>
+<p class="relative inline-flex items-center gap-2.5 rounded-full border border-border/60 bg-panel px-3.5 py-2 text-xs font-medium text-muted-foreground shadow-sm">${icon('loader2', 'h-3.5 w-3.5 shrink-0 animate-spin')}${escapeHtml(loadingLabel)}</p>
 </div>
 </div>`
     }
@@ -416,11 +410,7 @@ ${PDF_CARD_SCRIPT}`
   }
 }
 
-/**
- * Tiny inline progressive enhancement script (<1 KB) emitting only the handlers
- * applicable to the current file type (Copy Link, optional Copy Text, optional
- * on-demand OCR modal dynamic import).
- */
+/** The click handlers for the buttons this file type has. */
 function renderShareActionsScript({
   showOcr,
   isTextBased,
@@ -591,11 +581,9 @@ ${showFooter ? renderFooter(appearance) : ''}
 }
 
 /**
- * Render Flare's Zero-JS public file share page (`/[userUrlId]/[filename]`).
- * Loads zero external JS for images, video, audio, PDFs, unsupported files,
- * password prompts, and 404 responses. Mounts the progressive share island
- * only for interactive viewers (`archive`, `csv`, `code`, `text`) or when the
- * visitor clicks Extract text (OCR) on an image.
+ * Render a file's share page (`/[userUrlId]/[filename]`). It loads the share
+ * island only for the `archive`, `csv`, `code` and `text` viewers, or when the
+ * visitor clicks **Extract text** on an image.
  */
 export async function renderFileSharePage(
   request: Request,
@@ -606,7 +594,7 @@ export async function renderFileSharePage(
   // URLSearchParams.get() returns the first value when `password` is repeated.
   const providedPassword = url.searchParams.get('password') ?? undefined
 
-  const [rawConfig, file] = await Promise.all([
+  const [config, file] = await Promise.all([
     getConfig(),
     findFile({ userUrlId, filename }, sharedFileFields),
   ])
@@ -615,7 +603,6 @@ export async function renderFileSharePage(
     return renderNotFoundPage()
   }
 
-  const config = normalizeShellConfig(rawConfig)
   const appearance = config.settings.customization.published
   const showFooter = showsShareFooter(
     appearance,
@@ -654,24 +641,14 @@ export async function renderFileSharePage(
   // otherwise starts one for its player.
   const videoFrame =
     access.allowed && type.kind === 'video'
-      ? await readyVideoPoster(file).catch(() => null)
+      ? await readyVideoPoster(file)
       : null
   const personal = access.allowed
     ? await ownerEmbed(file, appearance.sharing).catch(() => null)
     : null
 
-  const embedInputFile = {
-    ...file,
-    views: file.views ?? 0,
-    uploadedAt: file.uploadedAt ?? new Date(0),
-    user: {
-      name: file.user?.name ?? null,
-      preferences: file.user?.preferences ?? null,
-    },
-  }
-
   const embed = fileEmbed({
-    file: embedInputFile,
+    file,
     ownerId: userUrlId,
     personal,
     access,
@@ -684,16 +661,13 @@ export async function renderFileSharePage(
   })
   const embedHead =
     embed.kind === 'document'
-      ? embedHeadHtml(embed.document, {
-          includeThemeColor: false,
-          includeVideoPosterCard: true,
-        })
+      ? embedHeadHtml(embed.document, { visitor: true })
       : ''
 
   if (!access.allowed) {
     const promptBody = renderPublicState({
       appearance,
-      iconHtml: iconSvg.lock('h-6 w-6'),
+      iconHtml: icon('lock', 'h-6 w-6'),
       title: FILE_PASSWORD_TITLE,
       description: FILE_PASSWORD_DESCRIPTION,
       showFooter,
@@ -760,8 +734,8 @@ export async function renderFileSharePage(
     size: formatFileSize(file.size),
     expiresAt: recordedExpiry(file.uploadOptions),
     uploader: {
-      name: file.user?.name || 'Anonymous',
-      image: file.user?.image || undefined,
+      name: file.user.name || 'Anonymous',
+      image: file.user.image || undefined,
     },
     compact,
     showFooter,

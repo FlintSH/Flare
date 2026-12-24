@@ -2,18 +2,22 @@
 import { createElement, useEffect } from 'react'
 
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { act, cleanup, render } from '@testing-library/react'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { act, render } from '@testing-library/react'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { OidcAutoRedirect } from '@/components/auth/oidc-auto-redirect'
 import { AuthProvider } from '@/components/providers/auth-provider'
 
 import {
   type SessionContextValue,
   SessionProvider,
   getSession,
+  signInWith,
   useSession,
 } from '@/lib/auth/client'
 import type { Session } from '@/lib/auth/server'
+
+import { json } from '../helpers/mocks'
 
 const session = {
   user: { id: 'u-1', sessionId: 's-1', name: 'Alex' },
@@ -24,16 +28,11 @@ const renamed = {
   user: { ...session.user, name: 'Alex Rivera' },
 } as unknown as Session
 
-const json = (body: unknown, status = 200) =>
-  new Response(JSON.stringify(body), {
-    status,
-    headers: { 'content-type': 'application/json' },
-  })
-
-type Answer = (init?: RequestInit) => Response | Promise<Response>
+type Answer = () => Response | Promise<Response>
 
 let calls: string[]
-let answers: { csrf: Answer; post: Answer; get: Answer }
+let answer: Answer
+let signInAnswer: Answer
 /** The session the server holds for this browser; null once it ended. */
 let serverSession: Session | null
 let seen: string[]
@@ -42,19 +41,15 @@ let current: SessionContextValue | null
 function stubServer() {
   calls = []
   serverSession = session
-  answers = {
-    csrf: () => json({ csrfToken: 'csrf-token' }),
-    post: () => json(serverSession ?? {}),
-    get: () => json(serverSession ?? {}),
-  }
+  answer = () => json(serverSession ?? {})
+  signInAnswer = () => json({ url: 'http://localhost:3000/dashboard' })
   vi.stubGlobal('fetch', async (input: string, init?: RequestInit) => {
     const path = String(input).replace(/^https?:\/\/[^/]+/, '')
     const method = init?.method ?? 'GET'
     calls.push(`${method} ${path}`)
-    if (path === '/api/auth/csrf') return answers.csrf(init)
-    if (path === '/api/auth/session')
-      return method === 'POST' ? answers.post(init) : answers.get(init)
-    return json({}, 404)
+    if (path === '/api/auth/csrf') return json({ csrfToken: 'csrf-token' })
+    if (/^\/api\/auth\/(callback|signin)\//.test(path)) return signInAnswer()
+    return path === '/api/auth/session' ? answer() : json({}, 404)
   })
 }
 
@@ -72,7 +67,6 @@ function mount() {
   render(
     createElement(SessionProvider, {
       session,
-      refetchOnWindowFocus: false,
       children: createElement(Probe),
     })
   )
@@ -99,67 +93,47 @@ beforeEach(() => {
   stubServer()
 })
 
-afterEach(() => {
-  cleanup()
-  vi.unstubAllGlobals()
-})
-
 describe('updating the session', () => {
   it('keeps the session when the server answers with an error', async () => {
-    answers.post = () =>
-      new Response('<html>503 Service Unavailable</html>', {
-        status: 503,
-        headers: { 'content-type': 'text/html' },
-      })
+    answer = () => json({ error: 'Internal server error' }, 500)
     mount()
     const otherTab = listenAsAnotherTab()
-    let result: unknown
     await act(async () => {
-      result = await current!.update()
+      await current!.update()
     })
     await settle()
     otherTab.close()
 
-    expect(result).toBeNull()
     expect(seen).not.toContain('unauthenticated:none')
     expect(seen.at(-1)).toBe('authenticated:Alex')
-    expect(calls).toEqual(['GET /api/auth/csrf', 'POST /api/auth/session'])
+    expect(calls).toEqual(['GET /api/auth/session'])
     expect(otherTab.messages).toEqual([])
   })
 
   it('keeps the session when the request never reaches the server', async () => {
-    for (const fail of ['csrf', 'post'] as const) {
-      cleanup()
-      seen = []
-      stubServer()
-      // The server is unreachable for whatever the tab asks next, too.
-      answers[fail] = () => Promise.reject(new TypeError('Failed to fetch'))
-      answers.get = () => Promise.reject(new TypeError('Failed to fetch'))
-      mount()
-      await act(async () => {
-        await current!.update()
-      })
-      await settle()
+    answer = () => Promise.reject(new TypeError('Failed to fetch'))
+    mount()
+    await act(async () => {
+      await current!.update()
+    })
+    await settle()
 
-      expect(seen, fail).not.toContain('unauthenticated:none')
-      expect(seen.at(-1), fail).toBe('authenticated:Alex')
-    }
+    expect(seen).not.toContain('unauthenticated:none')
+    expect(seen.at(-1)).toBe('authenticated:Alex')
   })
 
   it('shows the refreshed session and tells other tabs once', async () => {
     serverSession = renamed
     mount()
     const otherTab = listenAsAnotherTab()
-    let result: Session | null = null
     await act(async () => {
-      result = await current!.update()
+      await current!.update()
     })
     await settle()
     otherTab.close()
 
-    expect(result).toEqual(renamed)
     expect(seen.at(-1)).toBe('authenticated:Alex Rivera')
-    expect(calls).toEqual(['GET /api/auth/csrf', 'POST /api/auth/session'])
+    expect(calls).toEqual(['GET /api/auth/session'])
     expect(otherTab.messages).toHaveLength(1)
   })
 
@@ -215,5 +189,67 @@ describe('reading the session in one tab', () => {
     otherTab.close()
     await settle()
     expect(calls).toEqual(['GET /api/auth/session'])
+  })
+
+  it('works where the browser refuses a BroadcastChannel', async () => {
+    vi.stubGlobal(
+      'BroadcastChannel',
+      class {
+        constructor() {
+          throw new DOMException('The operation is insecure.', 'SecurityError')
+        }
+      }
+    )
+    serverSession = renamed
+    mount()
+    await act(async () => {
+      await current!.update()
+    })
+    expect(seen.at(-1)).toBe('authenticated:Alex Rivera')
+  })
+})
+
+describe('signing in', () => {
+  const password = () => signInWith('credentials', {})
+
+  it('reports why a sign-in was refused', async () => {
+    signInAnswer = () =>
+      json(
+        { url: 'http://localhost:3000/auth/login?error=CredentialsSignin' },
+        401
+      )
+    expect(await password()).toMatchObject({
+      ok: false,
+      error: 'CredentialsSignin',
+    })
+  })
+
+  it.each<[string, Answer]>([
+    [
+      'a proxy error page',
+      () => new Response('<html></html>', { status: 502 }),
+    ],
+    [
+      'a failure in the server',
+      () => json({ error: 'Internal server error' }, 500),
+    ],
+    [
+      'a refused CSRF token',
+      () => json({ url: 'http://localhost:3000/auth/login?csrf=true' }, 403),
+    ],
+  ])('fails on %s instead of passing for signed in', async (_case, answer) => {
+    signInAnswer = answer
+    await expect(password()).rejects.toThrow('Couldn’t sign in. Try again.')
+    expect(calls).not.toContain('GET /api/auth/session')
+  })
+
+  it('says so when SSO could not start on its own', async () => {
+    signInAnswer = () => new Response('<html></html>', { status: 502 })
+    const { findByRole } = render(
+      createElement(OidcAutoRedirect, { buttonText: 'Sign in with SSO' })
+    )
+    expect((await findByRole('alert')).textContent).toBe(
+      'Couldn’t start sign-in. Try again.'
+    )
   })
 })

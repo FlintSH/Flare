@@ -5,12 +5,13 @@ import AuthLoginPage from '@/client/pages/auth-login'
 import AuthRegisterPage from '@/client/pages/auth-register'
 import { loadSpaBootstrap } from '@/server/spa-data'
 import { renderToStaticMarkup } from 'react-dom/server'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { EmailCapabilities } from '@/lib/email/eligibility'
 
 const mocks = vi.hoisted(() => ({
   capabilities: vi.fn(),
+  session: vi.fn(),
   findFirst: vi.fn(),
   cookies: new Map<string, string>(),
 }))
@@ -19,6 +20,7 @@ vi.mock('@/lib/config', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/lib/config')>()
   const config = structuredClone(actual.DEFAULT_CONFIG)
   config.settings.general.registrations.enabled = true
+  config.settings.customization.published.brand.name = 'Acme Files'
   return {
     ...actual,
     getConfig: async () => config,
@@ -26,10 +28,7 @@ vi.mock('@/lib/config', async (importOriginal) => {
   }
 })
 vi.mock('@/lib/auth/server', () => ({
-  getRequestSession: async () => null,
-}))
-vi.mock('@/lib/customization/recovery', () => ({
-  isAppearanceRecovery: async () => false,
+  getServerSession: mocks.session,
 }))
 vi.mock('@/lib/email/config', () => ({
   getEmailCapabilities: mocks.capabilities,
@@ -42,7 +41,7 @@ vi.mock('@/lib/router/navigation', () => ({
   useRouter: () => ({ push: vi.fn(), refresh: vi.fn() }),
   useSearchParams: () => new URLSearchParams(),
 }))
-vi.mock('@/lib/auth/client', () => ({ signIn: vi.fn() }))
+vi.mock('@/lib/auth/client', () => ({ signInWith: vi.fn() }))
 vi.mock('@/components/customization/instance-brand', () => ({
   InstanceBrand: () => null,
 }))
@@ -54,7 +53,6 @@ const email: EmailCapabilities = {
   enabled: true,
   recoveryEnabled: true,
   verificationMode: 'new_users',
-  changesEnabled: false,
 }
 const recoveryLink = 'Forgot your password?'
 const agentNotice = 'Sign in to connect an agent to this account.'
@@ -100,12 +98,13 @@ beforeEach(() => {
   vi.clearAllMocks()
   mocks.cookies.clear()
   vi.stubGlobal('fetch', fetch)
+  vi.stubGlobal('window', {
+    isSecureContext: false,
+    location: { pathname: '/', search: '', hash: '' },
+  })
   mocks.capabilities.mockResolvedValue(email)
+  mocks.session.mockResolvedValue(null)
   mocks.findFirst.mockResolvedValue({ id: 'admin' })
-})
-
-afterEach(() => {
-  vi.unstubAllGlobals()
 })
 
 describe('sign-in pages', () => {
@@ -134,6 +133,16 @@ describe('sign-in pages', () => {
     expect(form).not.toContain(verificationNotice)
   })
 
+  it.each([
+    ['/auth/forgot-password', 'Reset your password · Acme Files'],
+    ['/auth/reset-password', 'Choose a new password · Acme Files'],
+    ['/auth/verify-email', 'Confirm your email · Acme Files'],
+    ['/auth/connect', 'Connect an agent · Acme Files'],
+  ])('title %s with the name of the instance', async (path, title) => {
+    const page = await loadSpaBootstrap(requestFor(path), path, '')
+    expect(page.title).toBe(title)
+  })
+
   it('send a new instance to setup instead of showing a form', async () => {
     mocks.findFirst.mockResolvedValue(null)
     await expect(login()).rejects.toThrow('REDIRECT /setup')
@@ -144,6 +153,16 @@ describe('sign-in pages', () => {
     mocks.findFirst.mockRejectedValue(new Error("Can't reach database"))
     expect(await login()).toContain('>Sign in</h1>')
     expect(await register()).toContain('Create an account')
+  })
+
+  it('still show, but no other page sends people there, when the session cannot be read', async () => {
+    const failure = new Error("Can't reach database")
+    mocks.session.mockRejectedValue(failure)
+    expect(await login()).toContain('>Sign in</h1>')
+    for (const path of ['/dashboard', '/auth/connect', '/setup'])
+      await expect(loadSpaBootstrap(requestFor(path), path, '')).rejects.toBe(
+        failure
+      )
   })
 
   it("say that an agent's sign-in is waiting, only while one is", async () => {

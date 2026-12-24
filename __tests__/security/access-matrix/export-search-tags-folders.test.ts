@@ -1,4 +1,3 @@
-import type { PrismaClient } from '@prisma/client'
 import { mkdir, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import {
@@ -11,6 +10,7 @@ import {
   vi,
 } from 'vitest'
 
+import type { AuditedClient } from '@/lib/audit/prisma'
 import { DEFAULT_PERMISSIONS } from '@/lib/permissions/catalog'
 import { VISUAL_MODEL } from '@/lib/search/visual/model'
 
@@ -19,9 +19,12 @@ import {
   MATRIX_ORIGIN,
   type MatrixWorld,
   createNamedToken,
+  loadMatrixApp,
   requireMatrixDatabaseUrl,
   resetMatrixDatabase,
+  send,
   sessionFor,
+  status,
 } from './helpers'
 
 const matrixDbUrl = requireMatrixDatabaseUrl('export')
@@ -38,51 +41,20 @@ vi.mock('@/lib/auth/server', async (importOriginal) => {
 })
 
 describeMatrix('access matrix: export, search, tags, and folders', () => {
-  let prisma: PrismaClient
+  let prisma: AuditedClient
   let world: MatrixWorld
   const tempPaths: string[] = []
-
-  let exportRoute: typeof import('@/app/api/profile/export/route')
-  let preparedRoute: typeof import('@/app/api/profile/export/prepared/route')
-  let preparedDownloadRoute: typeof import('@/app/api/profile/export/prepared/download/route')
-  let searchRoute: typeof import('@/app/api/search/route')
-  let filesRoute: typeof import('@/app/api/files/route')
-  let timelineRoute: typeof import('@/app/api/files/timeline/route')
-  let foldersRoute: typeof import('@/app/api/folders/route')
-  let foldersEnsureRoute: typeof import('@/app/api/folders/ensure/route')
-  let folderIdRoute: typeof import('@/app/api/folders/[id]/route')
-  let fileFoldersRoute: typeof import('@/app/api/files/folders/route')
-  let tagsRoute: typeof import('@/app/api/tags/route')
-  let tagIdRoute: typeof import('@/app/api/tags/[id]/route')
-  let tagApplyRoute: typeof import('@/app/api/tags/[id]/apply/route')
-  let fileTagsRoute: typeof import('@/app/api/files/tags/route')
   let visualStore: typeof import('@/lib/search/visual/store')
 
-  const ownerToken = 'flr_matrix_step4_owner_token_0123456789'
+  const ownerToken = 'flr_matrix_export_owner_token_0123456789'
 
   beforeAll(async () => {
     vi.stubEnv('DATABASE_URL', matrixDbUrl!)
     vi.stubEnv('NEXTAUTH_URL', MATRIX_ORIGIN)
     vi.stubEnv('NEXTAUTH_SECRET', 'matrix-test-secret-do-not-use-outside-tests')
 
-    const prismaMod = await import('@/lib/database/prisma')
-    prisma = prismaMod.prisma
-
-    exportRoute = await import('@/app/api/profile/export/route')
-    preparedRoute = await import('@/app/api/profile/export/prepared/route')
-    preparedDownloadRoute =
-      await import('@/app/api/profile/export/prepared/download/route')
-    searchRoute = await import('@/app/api/search/route')
-    filesRoute = await import('@/app/api/files/route')
-    timelineRoute = await import('@/app/api/files/timeline/route')
-    foldersRoute = await import('@/app/api/folders/route')
-    foldersEnsureRoute = await import('@/app/api/folders/ensure/route')
-    folderIdRoute = await import('@/app/api/folders/[id]/route')
-    fileFoldersRoute = await import('@/app/api/files/folders/route')
-    tagsRoute = await import('@/app/api/tags/route')
-    tagIdRoute = await import('@/app/api/tags/[id]/route')
-    tagApplyRoute = await import('@/app/api/tags/[id]/apply/route')
-    fileTagsRoute = await import('@/app/api/files/tags/route')
+    prisma = (await import('@/lib/database/prisma')).prisma
+    await loadMatrixApp()
     visualStore = await import('@/lib/search/visual/store')
   })
 
@@ -152,22 +124,10 @@ describeMatrix('access matrix: export, search, tags, and folders', () => {
       { ocrText: 'OTHER_OCR_EXPORT_CANARY' }
     )
 
-    // 1. Live streaming export: anonymous & named token rejected
+    // Live streaming export: anonymous & named token rejected
+    expect(await status('GET', '/api/profile/export')).toBe(401)
     expect(
-      (
-        await exportRoute.GET(
-          new Request(`${MATRIX_ORIGIN}/api/profile/export`)
-        )
-      ).status
-    ).toBe(401)
-    expect(
-      (
-        await exportRoute.GET(
-          new Request(`${MATRIX_ORIGIN}/api/profile/export`, {
-            headers: { authorization: `Bearer ${ownerToken}` },
-          })
-        )
-      ).status
+      await status('GET', '/api/profile/export', { token: ownerToken })
     ).toBe(401)
 
     // Missing any of profile.export / files.read / links.read -> 403
@@ -186,16 +146,8 @@ describeMatrix('access matrix: export, search, tags, and folders', () => {
         world.users.owner,
         DEFAULT_PERMISSIONS.filter((p) => p !== missingPerm)
       )
-      const headRes = await exportRoute.GET(
-        new Request(`${MATRIX_ORIGIN}/api/profile/export`, {
-          method: 'HEAD',
-        })
-      )
-      expect(headRes.status).toBe(403)
-      const prepGet = await preparedRoute.GET(
-        new Request(`${MATRIX_ORIGIN}/api/profile/export/prepared`)
-      )
-      expect(prepGet.status).toBe(403)
+      expect(await status('HEAD', '/api/profile/export')).toBe(403)
+      expect(await status('GET', '/api/profile/export/prepared')).toBe(403)
     }
 
     // Restore permissions
@@ -206,15 +158,11 @@ describeMatrix('access matrix: export, search, tags, and folders', () => {
 
     // Owner HEAD and GET live export succeed and contain only owner data
     currentSession = sessionFor(world.users.owner, DEFAULT_PERMISSIONS)
-    const headOk = await exportRoute.GET(
-      new Request(`${MATRIX_ORIGIN}/api/profile/export`, { method: 'HEAD' })
-    )
+    const headOk = await send('HEAD', '/api/profile/export')
     expect(headOk.status).toBe(200)
     expect(headOk.headers.get('content-type')).toBe('application/zip')
 
-    const zipRes = await exportRoute.GET(
-      new Request(`${MATRIX_ORIGIN}/api/profile/export`)
-    )
+    const zipRes = await send('GET', '/api/profile/export')
     expect(zipRes.status).toBe(200)
     const zipBytes = Buffer.from(await zipRes.arrayBuffer()).toString('latin1')
     expect(zipBytes).toContain('owner-secret.txt')
@@ -222,46 +170,29 @@ describeMatrix('access matrix: export, search, tags, and folders', () => {
     expect(zipBytes).not.toContain('OTHER_EXPORT_BODY_BETA')
     expect(zipBytes).not.toContain('OTHER_OCR_EXPORT_CANARY')
 
-    // 2. Prepared export: refuses API credentials EVEN WITH a valid browser session
-    const prepWithNamed = await preparedRoute.GET(
-      new Request(`${MATRIX_ORIGIN}/api/profile/export/prepared`, {
-        headers: { authorization: `Bearer ${ownerToken}` },
+    // Prepared export: refuses API credentials EVEN WITH a valid browser session
+    expect(
+      await status('GET', '/api/profile/export/prepared', { token: ownerToken })
+    ).toBe(401)
+
+    expect(
+      await status('GET', '/api/profile/export/prepared', {
+        token: world.users.owner.uploadToken,
       })
-    )
-    expect(prepWithNamed.status).toBe(401)
-    const prepWithLegacy = await preparedRoute.GET(
-      new Request(`${MATRIX_ORIGIN}/api/profile/export/prepared`, {
-        headers: {
-          authorization: `Bearer ${world.users.owner.uploadToken}`,
-        },
-      })
-    )
-    expect(prepWithLegacy.status).toBe(401)
+    ).toBe(401)
 
     // Cross-origin POST rejected
-    const evilPrepPost = await preparedRoute.POST(
-      new Request(`${MATRIX_ORIGIN}/api/profile/export/prepared`, {
-        method: 'POST',
-        headers: {
-          origin: EVIL_CORS_ORIGIN,
-          'content-type': 'application/json',
-        },
-        body: JSON.stringify({ replaces: null }),
+    expect(
+      await status('POST', '/api/profile/export/prepared', {
+        json: { replaces: null },
+        origin: EVIL_CORS_ORIGIN,
       })
-    )
-    expect(evilPrepPost.status).toBe(403)
+    ).toBe(403)
 
     // Owner creates a prepared export, then mark it ready with a real file on disk
-    const startRes = await preparedRoute.POST(
-      new Request(`${MATRIX_ORIGIN}/api/profile/export/prepared`, {
-        method: 'POST',
-        headers: {
-          origin: MATRIX_ORIGIN,
-          'content-type': 'application/json',
-        },
-        body: JSON.stringify({ replaces: null }),
-      })
-    )
+    const startRes = await send('POST', '/api/profile/export/prepared', {
+      json: { replaces: null },
+    })
     expect(startRes.status).toBe(202)
     const ownerExportId = (await startRes.json()).export.id as string
 
@@ -288,74 +219,62 @@ describeMatrix('access matrix: export, search, tags, and folders', () => {
 
     // Other user cannot see, delete, or download owner's prepared export
     currentSession = sessionFor(world.users.other, DEFAULT_PERMISSIONS)
-    const otherGet = await preparedRoute.GET(
-      new Request(`${MATRIX_ORIGIN}/api/profile/export/prepared`)
-    )
+    const otherGet = await send('GET', '/api/profile/export/prepared')
     expect(otherGet.status).toBe(200)
     expect((await otherGet.json()).export).toBeNull()
-
-    const otherDelete = await preparedRoute.DELETE(
-      new Request(
-        `${MATRIX_ORIGIN}/api/profile/export/prepared?id=${ownerExportId}`,
-        { method: 'DELETE', headers: { origin: MATRIX_ORIGIN } }
-      )
-    )
-    expect(otherDelete.status).toBe(200)
+    expect(
+      await status('DELETE', `/api/profile/export/prepared?id=${ownerExportId}`)
+    ).toBe(200)
     expect(
       await prisma.dataExport.findUnique({ where: { id: ownerExportId } })
     ).not.toBeNull()
 
-    const otherDownload = await preparedDownloadRoute.GET(
-      new Request(
-        `${MATRIX_ORIGIN}/api/profile/export/prepared/download?id=${ownerExportId}`
+    expect(
+      await status(
+        'GET',
+        `/api/profile/export/prepared/download?id=${ownerExportId}`
       )
-    )
-    expect(otherDownload.status).toBe(404)
+    ).toBe(404)
 
     // Owner CAN download with exact id, gets private no-store, and 404 with wrong id or API header
     currentSession = sessionFor(world.users.owner, DEFAULT_PERMISSIONS)
-    const dlWithBearer = await preparedDownloadRoute.GET(
-      new Request(
-        `${MATRIX_ORIGIN}/api/profile/export/prepared/download?id=${ownerExportId}`,
-        { headers: { authorization: `Bearer ${ownerToken}` } }
+    expect(
+      await status(
+        'GET',
+        `/api/profile/export/prepared/download?id=${ownerExportId}`,
+        { token: ownerToken }
       )
-    )
-    expect(dlWithBearer.status).toBe(401)
+    ).toBe(401)
 
-    const dlWrongId = await preparedDownloadRoute.GET(
-      new Request(
-        `${MATRIX_ORIGIN}/api/profile/export/prepared/download?id=wrong-id`
-      )
-    )
-    expect(dlWrongId.status).toBe(404)
+    expect(
+      await status('GET', '/api/profile/export/prepared/download?id=wrong-id')
+    ).toBe(404)
 
-    const dlOk = await preparedDownloadRoute.GET(
-      new Request(
-        `${MATRIX_ORIGIN}/api/profile/export/prepared/download?id=${ownerExportId}`
-      )
+    const dlOk = await send(
+      'GET',
+      `/api/profile/export/prepared/download?id=${ownerExportId}`
     )
     expect(dlOk.status).toBe(200)
     expect(dlOk.headers.get('cache-control')).toBe('private, no-store')
 
-    const dlHead = await preparedDownloadRoute.GET(
-      new Request(
-        `${MATRIX_ORIGIN}/api/profile/export/prepared/download?id=${ownerExportId}`,
-        { method: 'HEAD' }
+    expect(
+      await status(
+        'HEAD',
+        `/api/profile/export/prepared/download?id=${ownerExportId}`
       )
-    )
-    expect(dlHead.status).toBe(200)
+    ).toBe(200)
 
     // Expired prepared export returns 404
     await prisma.dataExport.update({
       where: { id: ownerExportId },
       data: { expiresAt: new Date(Date.now() - 1000) },
     })
-    const dlExpired = await preparedDownloadRoute.GET(
-      new Request(
-        `${MATRIX_ORIGIN}/api/profile/export/prepared/download?id=${ownerExportId}`
+    expect(
+      await status(
+        'GET',
+        `/api/profile/export/prepared/download?id=${ownerExportId}`
       )
-    )
-    expect(dlExpired.status).toBe(404)
+    ).toBe(404)
   })
 
   it('prevents cross-user OCR, filename, folder, link, and visual-index leakage in /api/search, /api/files, and visual store', async () => {
@@ -425,66 +344,31 @@ describeMatrix('access matrix: export, search, tags, and folders', () => {
       query
     )
     expect(otherScored.map((s) => s.fileId)).toEqual([otherFile.id])
-    expect(otherScored.map((s) => s.fileId)).not.toContain(ownerFile.id)
 
     // /api/search rejects anonymous, named token, legacy token, and cross-origin
+    expect(await status('POST', '/api/search', { json: { q: 'canary' } })).toBe(
+      401
+    )
     expect(
-      (
-        await searchRoute.POST(
-          new Request(`${MATRIX_ORIGIN}/api/search`, {
-            method: 'POST',
-            headers: {
-              origin: MATRIX_ORIGIN,
-              'content-type': 'application/json',
-            },
-            body: JSON.stringify({ q: 'canary' }),
-          })
-        )
-      ).status
-    ).toBe(401)
-    expect(
-      (
-        await searchRoute.POST(
-          new Request(`${MATRIX_ORIGIN}/api/search`, {
-            method: 'POST',
-            headers: {
-              authorization: `Bearer ${ownerToken}`,
-              origin: MATRIX_ORIGIN,
-              'content-type': 'application/json',
-            },
-            body: JSON.stringify({ q: 'canary' }),
-          })
-        )
-      ).status
+      await status('POST', '/api/search', {
+        json: { q: 'canary' },
+        token: ownerToken,
+        origin: MATRIX_ORIGIN,
+      })
     ).toBe(401)
 
     currentSession = sessionFor(world.users.owner, DEFAULT_PERMISSIONS)
     expect(
-      (
-        await searchRoute.POST(
-          new Request(`${MATRIX_ORIGIN}/api/search`, {
-            method: 'POST',
-            headers: {
-              origin: EVIL_CORS_ORIGIN,
-              'content-type': 'application/json',
-            },
-            body: JSON.stringify({ q: 'canary' }),
-          })
-        )
-      ).status
+      await status('POST', '/api/search', {
+        json: { q: 'canary' },
+        origin: EVIL_CORS_ORIGIN,
+      })
     ).toBe(403)
 
     // Owner finds own filename, OCR text, folder, and link
-    const ownerOcrSearch = await searchRoute.POST(
-      new Request(`${MATRIX_ORIGIN}/api/search`, {
-        method: 'POST',
-        headers: {
-          origin: MATRIX_ORIGIN,
-          'content-type': 'application/json',
-        },
-        body: JSON.stringify({ q: 'TOPSECRET_OCR_TOKEN_XYZ777' }),
-      })
-    )
+    const ownerOcrSearch = await send('POST', '/api/search', {
+      json: { q: 'TOPSECRET_OCR_TOKEN_XYZ777' },
+    })
     expect(ownerOcrSearch.status).toBe(200)
     expect((await ownerOcrSearch.json()).data.files).toHaveLength(1)
 
@@ -497,16 +381,7 @@ describeMatrix('access matrix: export, search, tags, and folders', () => {
       'owner-canary.example',
       'ownsec99',
     ]) {
-      const res = await searchRoute.POST(
-        new Request(`${MATRIX_ORIGIN}/api/search`, {
-          method: 'POST',
-          headers: {
-            origin: MATRIX_ORIGIN,
-            'content-type': 'application/json',
-          },
-          body: JSON.stringify({ q }),
-        })
-      )
+      const res = await send('POST', '/api/search', { json: { q } })
       expect(res.status).toBe(200)
       const body = await res.json()
       expect(body.data.files).toEqual([])
@@ -515,18 +390,16 @@ describeMatrix('access matrix: export, search, tags, and folders', () => {
     }
 
     // Other user searching via /api/files and /api/files/timeline with owner's OCR text -> zero leaks
-    const filesSearch = await filesRoute.GET(
-      new Request(
-        `${MATRIX_ORIGIN}/api/files?search=TOPSECRET_OCR_TOKEN_XYZ777`
-      )
+    const filesSearch = await send(
+      'GET',
+      '/api/files?search=TOPSECRET_OCR_TOKEN_XYZ777'
     )
     expect(filesSearch.status).toBe(200)
     expect((await filesSearch.json()).data).toEqual([])
 
-    const timelineSearch = await timelineRoute.GET(
-      new Request(
-        `${MATRIX_ORIGIN}/api/files/timeline?search=TOPSECRET_OCR_TOKEN_XYZ777`
-      )
+    const timelineSearch = await send(
+      'GET',
+      '/api/files/timeline?search=TOPSECRET_OCR_TOKEN_XYZ777'
     )
     expect(timelineSearch.status).toBe(200)
     expect((await timelineSearch.json()).data.total).toBe(0)
@@ -536,16 +409,9 @@ describeMatrix('access matrix: export, search, tags, and folders', () => {
       world.users.owner,
       DEFAULT_PERMISSIONS.filter((p) => p !== 'files.read')
     )
-    const noFilesRead = await searchRoute.POST(
-      new Request(`${MATRIX_ORIGIN}/api/search`, {
-        method: 'POST',
-        headers: {
-          origin: MATRIX_ORIGIN,
-          'content-type': 'application/json',
-        },
-        body: JSON.stringify({ q: 'ownsec99' }),
-      })
-    )
+    const noFilesRead = await send('POST', '/api/search', {
+      json: { q: 'ownsec99' },
+    })
     expect(noFilesRead.status).toBe(200)
     const noFilesBody = await noFilesRead.json()
     expect(noFilesBody.data.files).toBeNull()
@@ -568,115 +434,52 @@ describeMatrix('access matrix: export, search, tags, and folders', () => {
     )
 
     // Named tokens rejected on all folder routes (absent from named-token allowlist)
+    expect(await status('GET', '/api/folders', { token: ownerToken })).toBe(401)
     expect(
-      (
-        await foldersRoute.GET(
-          new Request(`${MATRIX_ORIGIN}/api/folders`, {
-            headers: { authorization: `Bearer ${ownerToken}` },
-          })
-        )
-      ).status
+      await status('POST', '/api/folders', {
+        json: { name: 'ViaToken' },
+        token: ownerToken,
+      })
     ).toBe(401)
     expect(
-      (
-        await foldersRoute.POST(
-          new Request(`${MATRIX_ORIGIN}/api/folders`, {
-            method: 'POST',
-            headers: {
-              authorization: `Bearer ${ownerToken}`,
-              'content-type': 'application/json',
-            },
-            body: JSON.stringify({ name: 'ViaToken' }),
-          })
-        )
-      ).status
-    ).toBe(401)
-    expect(
-      (
-        await foldersEnsureRoute.POST(
-          new Request(`${MATRIX_ORIGIN}/api/folders/ensure`, {
-            method: 'POST',
-            headers: {
-              authorization: `Bearer ${ownerToken}`,
-              'content-type': 'application/json',
-            },
-            body: JSON.stringify({ paths: [['A']] }),
-          })
-        )
-      ).status
+      await status('POST', '/api/folders/ensure', {
+        json: { paths: [['A']] },
+        token: ownerToken,
+      })
     ).toBe(401)
 
     // Owner creates parent & child folders; cross-origin browser write rejected
     currentSession = sessionFor(world.users.owner, DEFAULT_PERMISSIONS)
     expect(
-      (
-        await foldersRoute.POST(
-          new Request(`${MATRIX_ORIGIN}/api/folders`, {
-            method: 'POST',
-            headers: {
-              origin: EVIL_CORS_ORIGIN,
-              'content-type': 'application/json',
-            },
-            body: JSON.stringify({ name: 'CrossOrigin' }),
-          })
-        )
-      ).status
+      await status('POST', '/api/folders', {
+        json: { name: 'CrossOrigin' },
+        origin: EVIL_CORS_ORIGIN,
+      })
     ).toBe(403)
 
-    const parentRes = await foldersRoute.POST(
-      new Request(`${MATRIX_ORIGIN}/api/folders`, {
-        method: 'POST',
-        headers: {
-          origin: MATRIX_ORIGIN,
-          'content-type': 'application/json',
-        },
-        body: JSON.stringify({ name: 'Parent' }),
-      })
-    )
+    const parentRes = await send('POST', '/api/folders', {
+      json: { name: 'Parent' },
+    })
     expect(parentRes.status).toBe(200)
     const parentId = (await parentRes.json()).data.id as string
 
-    const childRes = await foldersRoute.POST(
-      new Request(`${MATRIX_ORIGIN}/api/folders`, {
-        method: 'POST',
-        headers: {
-          origin: MATRIX_ORIGIN,
-          'content-type': 'application/json',
-        },
-        body: JSON.stringify({ name: 'Child', parentId }),
-      })
-    )
+    const childRes = await send('POST', '/api/folders', {
+      json: { name: 'Child', parentId },
+    })
     expect(childRes.status).toBe(200)
     const childId = (await childRes.json()).data.id as string
 
     // Cycle prevention: moving parent into itself or its child -> 400
     expect(
-      (
-        await folderIdRoute.PATCH(
-          new Request(`${MATRIX_ORIGIN}/api/folders/${parentId}`, {
-            method: 'PATCH',
-            headers: {
-              origin: MATRIX_ORIGIN,
-              'content-type': 'application/json',
-            },
-            body: JSON.stringify({ parentId: childId }),
-          }),
-          { params: Promise.resolve({ id: parentId }) }
-        )
-      ).status
+      await status('PATCH', `/api/folders/${parentId}`, {
+        json: { parentId: childId },
+      })
     ).toBe(400)
 
     // /api/folders/ensure sanitizes traversal segments
-    const ensureRes = await foldersEnsureRoute.POST(
-      new Request(`${MATRIX_ORIGIN}/api/folders/ensure`, {
-        method: 'POST',
-        headers: {
-          origin: MATRIX_ORIGIN,
-          'content-type': 'application/json',
-        },
-        body: JSON.stringify({ paths: [['..', 'safe-leaf']] }),
-      })
-    )
+    const ensureRes = await send('POST', '/api/folders/ensure', {
+      json: { paths: [['..', 'safe-leaf']] },
+    })
     expect(ensureRes.status).toBe(200)
     const ensureData = (await ensureRes.json()).data.folders
     expect(ensureData['..'].name).toBe('Folder')
@@ -689,19 +492,9 @@ describeMatrix('access matrix: export, search, tags, and folders', () => {
       },
     })
     expect(
-      (
-        await folderIdRoute.PATCH(
-          new Request(`${MATRIX_ORIGIN}/api/folders/${parentId}`, {
-            method: 'PATCH',
-            headers: {
-              origin: MATRIX_ORIGIN,
-              'content-type': 'application/json',
-            },
-            body: JSON.stringify({ sharing: true }),
-          }),
-          { params: Promise.resolve({ id: parentId }) }
-        )
-      ).status
+      await status('PATCH', `/api/folders/${parentId}`, {
+        json: { sharing: true },
+      })
     ).toBe(403)
     await prisma.role.update({
       where: { id: world.roles.everyone.id },
@@ -711,94 +504,35 @@ describeMatrix('access matrix: export, search, tags, and folders', () => {
     // Cross-user IDOR checks as other user
     currentSession = sessionFor(world.users.other, DEFAULT_PERMISSIONS)
     expect(
-      (
-        await foldersRoute.POST(
-          new Request(`${MATRIX_ORIGIN}/api/folders`, {
-            method: 'POST',
-            headers: {
-              origin: MATRIX_ORIGIN,
-              'content-type': 'application/json',
-            },
-            body: JSON.stringify({ name: 'Hijack', parentId }),
-          })
-        )
-      ).status
+      await status('POST', '/api/folders', {
+        json: { name: 'Hijack', parentId },
+      })
     ).toBe(404)
 
     expect(
-      (
-        await foldersEnsureRoute.POST(
-          new Request(`${MATRIX_ORIGIN}/api/folders/ensure`, {
-            method: 'POST',
-            headers: {
-              origin: MATRIX_ORIGIN,
-              'content-type': 'application/json',
-            },
-            body: JSON.stringify({ parentId, paths: [['Sneak']] }),
-          })
-        )
-      ).status
+      await status('POST', '/api/folders/ensure', {
+        json: { parentId, paths: [['Sneak']] },
+      })
     ).toBe(404)
 
     expect(
-      (
-        await folderIdRoute.PATCH(
-          new Request(`${MATRIX_ORIGIN}/api/folders/${parentId}`, {
-            method: 'PATCH',
-            headers: {
-              origin: MATRIX_ORIGIN,
-              'content-type': 'application/json',
-            },
-            body: JSON.stringify({ name: 'Stolen' }),
-          }),
-          { params: Promise.resolve({ id: parentId }) }
-        )
-      ).status
+      await status('PATCH', `/api/folders/${parentId}`, {
+        json: { name: 'Stolen' },
+      })
     ).toBe(404)
 
-    expect(
-      (
-        await folderIdRoute.DELETE(
-          new Request(`${MATRIX_ORIGIN}/api/folders/${parentId}`, {
-            method: 'DELETE',
-            headers: { origin: MATRIX_ORIGIN },
-          }),
-          { params: Promise.resolve({ id: parentId }) }
-        )
-      ).status
-    ).toBe(404)
+    expect(await status('DELETE', `/api/folders/${parentId}`)).toBe(404)
 
     // Cannot move owner's file into null/other folder, nor other's file into owner's folder
     expect(
-      (
-        await fileFoldersRoute.POST(
-          new Request(`${MATRIX_ORIGIN}/api/files/folders`, {
-            method: 'POST',
-            headers: {
-              origin: MATRIX_ORIGIN,
-              'content-type': 'application/json',
-            },
-            body: JSON.stringify({ fileIds: [ownerFile.id], folderId: null }),
-          })
-        )
-      ).status
+      await status('POST', '/api/files/folders', {
+        json: { fileIds: [ownerFile.id], folderId: null },
+      })
     ).toBe(404)
     expect(
-      (
-        await fileFoldersRoute.POST(
-          new Request(`${MATRIX_ORIGIN}/api/files/folders`, {
-            method: 'POST',
-            headers: {
-              origin: MATRIX_ORIGIN,
-              'content-type': 'application/json',
-            },
-            body: JSON.stringify({
-              fileIds: [otherFile.id],
-              folderId: parentId,
-            }),
-          })
-        )
-      ).status
+      await status('POST', '/api/files/folders', {
+        json: { fileIds: [otherFile.id], folderId: parentId },
+      })
     ).toBe(404)
   })
 
@@ -818,169 +552,71 @@ describeMatrix('access matrix: export, search, tags, and folders', () => {
     )
 
     // Named tokens rejected on tag routes
+    expect(await status('GET', '/api/tags', { token: ownerToken })).toBe(401)
     expect(
-      (
-        await tagsRoute.GET(
-          new Request(`${MATRIX_ORIGIN}/api/tags`, {
-            headers: { authorization: `Bearer ${ownerToken}` },
-          })
-        )
-      ).status
-    ).toBe(401)
-    expect(
-      (
-        await fileTagsRoute.GET(
-          new Request(
-            `${MATRIX_ORIGIN}/api/files/tags?fileIds=${ownerFile.id}`,
-            {
-              headers: { authorization: `Bearer ${ownerToken}` },
-            }
-          )
-        )
-      ).status
+      await status('GET', `/api/files/tags?fileIds=${ownerFile.id}`, {
+        token: ownerToken,
+      })
     ).toBe(401)
 
     // Owner creates a tag with an OCR rule and applies it
     currentSession = sessionFor(world.users.owner, DEFAULT_PERMISSIONS)
-    const tagRes = await tagsRoute.POST(
-      new Request(`${MATRIX_ORIGIN}/api/tags`, {
-        method: 'POST',
-        headers: {
-          origin: MATRIX_ORIGIN,
-          'content-type': 'application/json',
-        },
-        body: JSON.stringify({
-          name: 'Invoices',
-          ruleSource: 'ocr',
-          ruleText: 'SECRET_TAG_RULE_MATCH',
-        }),
-      })
-    )
+    const tagRes = await send('POST', '/api/tags', {
+      json: {
+        name: 'Invoices',
+        ruleSource: 'ocr',
+        ruleText: 'SECRET_TAG_RULE_MATCH',
+      },
+    })
     expect(tagRes.status).toBe(200)
     const ownerTagId = (await tagRes.json()).data.id as string
 
     // Other user cannot edit, delete, apply, or read membership of owner's tag/file
     currentSession = sessionFor(world.users.other, DEFAULT_PERMISSIONS)
     expect(
-      (
-        await tagIdRoute.PATCH(
-          new Request(`${MATRIX_ORIGIN}/api/tags/${ownerTagId}`, {
-            method: 'PATCH',
-            headers: {
-              origin: MATRIX_ORIGIN,
-              'content-type': 'application/json',
-            },
-            body: JSON.stringify({ name: 'Hijacked' }),
-          }),
-          { params: Promise.resolve({ id: ownerTagId }) }
-        )
-      ).status
+      await status('PATCH', `/api/tags/${ownerTagId}`, {
+        json: { name: 'Hijacked' },
+      })
     ).toBe(404)
 
-    expect(
-      (
-        await tagIdRoute.DELETE(
-          new Request(`${MATRIX_ORIGIN}/api/tags/${ownerTagId}`, {
-            method: 'DELETE',
-            headers: { origin: MATRIX_ORIGIN },
-          }),
-          { params: Promise.resolve({ id: ownerTagId }) }
-        )
-      ).status
-    ).toBe(404)
+    expect(await status('DELETE', `/api/tags/${ownerTagId}`)).toBe(404)
 
-    expect(
-      (
-        await tagApplyRoute.POST(
-          new Request(`${MATRIX_ORIGIN}/api/tags/${ownerTagId}/apply`, {
-            method: 'POST',
-            headers: { origin: MATRIX_ORIGIN },
-          }),
-          { params: Promise.resolve({ id: ownerTagId }) }
-        )
-      ).status
-    ).toBe(404)
+    expect(await status('POST', `/api/tags/${ownerTagId}/apply`)).toBe(404)
 
     // Other user creates their own tag matching owner's OCR text -> apply affects 0 files
-    const otherTagRes = await tagsRoute.POST(
-      new Request(`${MATRIX_ORIGIN}/api/tags`, {
-        method: 'POST',
-        headers: {
-          origin: MATRIX_ORIGIN,
-          'content-type': 'application/json',
-        },
-        body: JSON.stringify({
-          name: 'Probe',
-          ruleSource: 'ocr',
-          ruleText: 'SECRET_TAG_RULE_MATCH',
-        }),
-      })
-    )
+    const otherTagRes = await send('POST', '/api/tags', {
+      json: {
+        name: 'Probe',
+        ruleSource: 'ocr',
+        ruleText: 'SECRET_TAG_RULE_MATCH',
+      },
+    })
     const otherTagId = (await otherTagRes.json()).data.id as string
-    const otherApply = await tagApplyRoute.POST(
-      new Request(`${MATRIX_ORIGIN}/api/tags/${otherTagId}/apply`, {
-        method: 'POST',
-        headers: { origin: MATRIX_ORIGIN },
-      }),
-      { params: Promise.resolve({ id: otherTagId }) }
-    )
+    const otherApply = await send('POST', `/api/tags/${otherTagId}/apply`)
     expect(otherApply.status).toBe(200)
     expect((await otherApply.json()).data.count).toBe(0)
 
     // GET /api/files/tags with owner's file ID or mixed IDs -> 404
+    expect(await status('GET', `/api/files/tags?fileIds=${ownerFile.id}`)).toBe(
+      404
+    )
     expect(
-      (
-        await fileTagsRoute.GET(
-          new Request(`${MATRIX_ORIGIN}/api/files/tags?fileIds=${ownerFile.id}`)
-        )
-      ).status
-    ).toBe(404)
-    expect(
-      (
-        await fileTagsRoute.GET(
-          new Request(
-            `${MATRIX_ORIGIN}/api/files/tags?fileIds=${otherFile.id},${ownerFile.id}`
-          )
-        )
-      ).status
+      await status(
+        'GET',
+        `/api/files/tags?fileIds=${otherFile.id},${ownerFile.id}`
+      )
     ).toBe(404)
 
     // PATCH /api/files/tags with owner's fileId or owner's tagId -> 404
     expect(
-      (
-        await fileTagsRoute.PATCH(
-          new Request(`${MATRIX_ORIGIN}/api/files/tags`, {
-            method: 'PATCH',
-            headers: {
-              origin: MATRIX_ORIGIN,
-              'content-type': 'application/json',
-            },
-            body: JSON.stringify({
-              fileIds: [ownerFile.id],
-              tagId: otherTagId,
-              action: 'add',
-            }),
-          })
-        )
-      ).status
+      await status('PATCH', '/api/files/tags', {
+        json: { fileIds: [ownerFile.id], tagId: otherTagId, action: 'add' },
+      })
     ).toBe(404)
     expect(
-      (
-        await fileTagsRoute.PATCH(
-          new Request(`${MATRIX_ORIGIN}/api/files/tags`, {
-            method: 'PATCH',
-            headers: {
-              origin: MATRIX_ORIGIN,
-              'content-type': 'application/json',
-            },
-            body: JSON.stringify({
-              fileIds: [otherFile.id],
-              tagId: ownerTagId,
-              action: 'add',
-            }),
-          })
-        )
-      ).status
+      await status('PATCH', '/api/files/tags', {
+        json: { fileIds: [otherFile.id], tagId: ownerTagId, action: 'add' },
+      })
     ).toBe(404)
 
     // Permission checks: removing tags.manage or files.update returns 403
@@ -992,22 +628,9 @@ describeMatrix('access matrix: export, search, tags, and folders', () => {
     })
     currentSession = sessionFor(world.users.owner, DEFAULT_PERMISSIONS)
     expect(
-      (
-        await fileTagsRoute.PATCH(
-          new Request(`${MATRIX_ORIGIN}/api/files/tags`, {
-            method: 'PATCH',
-            headers: {
-              origin: MATRIX_ORIGIN,
-              'content-type': 'application/json',
-            },
-            body: JSON.stringify({
-              fileIds: [ownerFile.id],
-              tagId: ownerTagId,
-              action: 'add',
-            }),
-          })
-        )
-      ).status
+      await status('PATCH', '/api/files/tags', {
+        json: { fileIds: [ownerFile.id], tagId: ownerTagId, action: 'add' },
+      })
     ).toBe(403)
   })
 })

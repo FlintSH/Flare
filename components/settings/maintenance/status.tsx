@@ -8,6 +8,7 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
 
+import { copyText } from '@/lib/client/clipboard'
 import { apiRequest } from '@/lib/client/request'
 import type {
   AttentionItem,
@@ -15,29 +16,19 @@ import type {
 } from '@/lib/maintenance/types'
 import { cn } from '@/lib/utils'
 
+import { toastError } from '@/hooks/toast-error'
 import { toast } from '@/hooks/use-toast'
 
-import { ActionButton, Dot, SearchLink } from './shared'
+import { ActionButton, Dot } from './shared'
 import { CleanUploads, type StorageActions } from './storage'
 
 const diagnostics = '/api/settings/maintenance/diagnostics'
 
 async function copyDiagnostics() {
-  try {
-    const report = await apiRequest(diagnostics)
-    await navigator.clipboard.writeText(JSON.stringify(report, null, 2))
+  const report = await apiRequest(diagnostics).catch(() => null)
+  if (report && (await copyText(JSON.stringify(report, null, 2))))
     toast({ title: 'Diagnostics copied' })
-  } catch {
-    toast({
-      title: 'Couldn’t copy diagnostics',
-      description: 'Try Download JSON instead.',
-      variant: 'destructive',
-    })
-  }
-}
-
-function plural(count: number, singular: string, pluralWord: string) {
-  return `${count} ${count === 1 ? singular : pluralWord}`
+  else toastError('Couldn’t copy diagnostics', 'Try Download JSON instead.')
 }
 
 function summarizeStatus(snapshot: MaintenanceSnapshot): {
@@ -74,13 +65,13 @@ function summarizeStatus(snapshot: MaintenanceSnapshot): {
   if (checkErrors > 0) {
     return {
       severity,
-      headline: `${plural(checkErrors, 'system check', 'system checks')} failing`,
+      headline: `${checkErrors} ${checkErrors === 1 ? 'system check' : 'system checks'} failing`,
     }
   }
   if (checkWarnings > 0) {
     return {
       severity,
-      headline: `${plural(checkWarnings, 'system check warning', 'system check warnings')}`,
+      headline: `${checkWarnings} ${checkWarnings === 1 ? 'system check warning' : 'system check warnings'}`,
     }
   }
   return { severity, headline: 'Everything looks healthy' }
@@ -114,17 +105,14 @@ export function StatusStrip({
       </div>
       <div className="flex flex-wrap gap-2">
         <ActionButton disabled={busy || refreshing} onClick={refresh}>
-          <RefreshCw
-            aria-hidden
-            className={cn(refreshing && 'motion-safe:animate-spin')}
-          />
+          <RefreshCw className={cn(refreshing && 'animate-spin')} />
           Refresh
         </ActionButton>
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
             <ActionButton>
               Diagnostics
-              <ChevronDown aria-hidden />
+              <ChevronDown />
             </ActionButton>
           </DropdownMenuTrigger>
           <DropdownMenuContent align="end">
@@ -201,24 +189,15 @@ function NextStep({
         </ActionButton>
       )
   }
-  if (item.target === 'search-index') return <SearchLink />
-  const href =
-    item.target === 'email'
-      ? '?section=email'
-      : `#${item.id === 'blocked-deletions' ? 'blocked-deletions' : item.target}`
   return (
     <ActionButton asChild>
-      <a href={href}>{item.actionLabel}</a>
+      <a
+        href={`#${item.id === 'blocked-deletions' ? 'blocked-deletions' : item.target}`}
+      >
+        {item.actionLabel}
+      </a>
     </ActionButton>
   )
-}
-
-const findingDetails: Record<string, string> = {
-  'missing-files':
-    'Flare found the database records but couldn’t find the files.',
-  'blocked-deletions':
-    'Check where these files were stored before dismissing jobs.',
-  orphans: 'No database record points to these older objects.',
 }
 
 export function Attention({
@@ -228,14 +207,11 @@ export function Attention({
   items: AttentionItem[]
   actions: StorageActions
 }) {
-  const ranked = [...items].sort(
-    (a, b) => Number(b.severity === 'error') - Number(a.severity === 'error')
-  )
   return (
     <section id="attention" className="scroll-mt-28">
       <CardTitle>Needs attention</CardTitle>
       <ul className="mt-2 divide-y border-y">
-        {ranked.map((item) => (
+        {items.map((item) => (
           <li
             key={item.id}
             className="flex items-center justify-between gap-3 py-3"
@@ -249,7 +225,7 @@ export function Attention({
                 </span>
               </p>
               <p className="ml-4 mt-0.5 text-pretty text-xs leading-5 text-muted-foreground">
-                {findingDetails[item.id] ?? item.detail}
+                {item.detail}
               </p>
             </div>
             <NextStep item={item} actions={actions} />

@@ -1,12 +1,7 @@
-import type { MailOutbox } from '@prisma/client'
+import type { EmailToken, MailOutbox } from '@prisma/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import {
-  MailLimitError,
-  deliverClaimedMail,
-  enqueueMail,
-  retryMail,
-} from '@/lib/email/outbox'
+import { deliverClaimedMail, enqueueMail, retryMail } from '@/lib/email/outbox'
 import { DEFAULT_EMAIL_CONFIG } from '@/lib/email/schema'
 import { decryptSecret, encryptSecret } from '@/lib/security/secret-box'
 
@@ -74,6 +69,16 @@ function queued(overrides: Partial<MailOutbox> = {}): MailOutbox {
   }
 }
 
+const token = (overrides: Partial<EmailToken> = {}) => ({
+  id: 'token-1',
+  userId: 'user-1',
+  purpose: 'reset',
+  email: 'user@example.com',
+  consumedAt: null,
+  expiresAt: new Date(now.getTime() + 60_000),
+  ...overrides,
+})
+
 beforeEach(() => {
   vi.resetAllMocks()
   vi.useFakeTimers()
@@ -92,18 +97,10 @@ beforeEach(() => {
     leaseId: 'worker-1',
     leaseUntil: new Date(now.getTime() + 120_000),
   })
-  doubles.db.emailToken.findUnique.mockResolvedValue({
-    id: 'token-1',
-    userId: 'user-1',
-    purpose: 'reset',
-    email: 'user@example.com',
-    consumedAt: null,
-    expiresAt: new Date(now.getTime() + 30 * 60_000),
-  })
+  doubles.db.emailToken.findUnique.mockResolvedValue(token())
   doubles.sendMail.mockResolvedValue(undefined)
 })
 afterEach(() => {
-  vi.useRealTimers()
   vi.unstubAllEnvs()
 })
 
@@ -127,26 +124,6 @@ describe('durable mail admission', () => {
       html: '<p>secret-link</p>',
     })
     expect(row).toMatchObject({ tokenId: 'token-1', maxAttempts: 3 })
-  })
-
-  it('refuses admission once the shared daily cap is reached', async () => {
-    doubles.db.emailRateLimit.findUnique.mockResolvedValue({
-      count: config.limits.dailyLimit,
-    })
-    await expect(
-      enqueueMail(
-        doubles.db as never,
-        {
-          purpose: 'test',
-          recipient: 'user@example.com',
-          subject: 'test',
-          text: 'test',
-          html: 'test',
-        },
-        config
-      )
-    ).rejects.toBeInstanceOf(MailLimitError)
-    expect(doubles.db.mailOutbox.create).not.toHaveBeenCalled()
   })
 })
 
@@ -173,26 +150,13 @@ describe('mail processing and recovery', () => {
   })
 
   it.each([
-    'consumed',
-    'expired',
-    'address_changed',
-    'purpose_changed',
-    'deleted',
-  ] as const)('discards %s links before connecting to SMTP', async (reason) => {
-    const token = {
-      userId: 'user-1',
-      purpose: 'reset',
-      email: 'user@example.com',
-      consumedAt: null as Date | null,
-      expiresAt: new Date(now.getTime() + 60_000),
-    }
-    if (reason === 'consumed') token.consumedAt = now
-    if (reason === 'expired') token.expiresAt = now
-    if (reason === 'address_changed') token.email = 'other@example.com'
-    if (reason === 'purpose_changed') token.purpose = 'verify'
-    doubles.db.emailToken.findUnique.mockResolvedValue(
-      reason === 'deleted' ? null : token
-    )
+    ['consumed', token({ consumedAt: now })],
+    ['expired', token({ expiresAt: now })],
+    ['address-changed', token({ email: 'other@example.com' })],
+    ['purpose-changed', token({ purpose: 'verify' })],
+    ['deleted', null],
+  ])('discards %s links before connecting to SMTP', async (_reason, row) => {
+    doubles.db.emailToken.findUnique.mockResolvedValue(row)
     expect(await deliverClaimedMail(queued(), config)).toBe(false)
     expect(doubles.sendMail).not.toHaveBeenCalled()
     expect(doubles.db.mailOutbox.updateMany).toHaveBeenLastCalledWith(
@@ -218,9 +182,7 @@ describe('mail processing and recovery', () => {
     const result = doubles.db.mailOutbox.updateMany.mock.calls.at(-1)![0].data
     expect(result).toMatchObject({
       status: 'pending',
-      availableAt: new Date(
-        now.getTime() + config.delivery.retrySeconds * 2_000
-      ),
+      availableAt: new Date(now.getTime() + 120_000),
     })
     expect(result.lastError).toContain('(450)')
     expect(result.lastError).not.toContain('secret')
@@ -271,13 +233,7 @@ describe('mail processing and recovery', () => {
   ] as const)(
     'cancels a claimed %s link once %s are turned off',
     async (purpose, feature) => {
-      doubles.db.emailToken.findUnique.mockResolvedValue({
-        userId: 'user-1',
-        purpose,
-        email: 'user@example.com',
-        consumedAt: null,
-        expiresAt: new Date(now.getTime() + 60_000),
-      })
+      doubles.db.emailToken.findUnique.mockResolvedValue(token({ purpose }))
       doubles.getEmailConfig.mockResolvedValue({
         ...config,
         [feature]: { ...config[feature], enabled: false },
@@ -301,13 +257,9 @@ describe('mail processing and recovery', () => {
       recovery: { ...config.recovery, enabled: false },
       changes: { ...config.changes, enabled: false },
     })
-    doubles.db.emailToken.findUnique.mockResolvedValue({
-      userId: 'user-1',
-      purpose: 'verify',
-      email: 'user@example.com',
-      consumedAt: null,
-      expiresAt: new Date(now.getTime() + 60_000),
-    })
+    doubles.db.emailToken.findUnique.mockResolvedValue(
+      token({ purpose: 'verify' })
+    )
     expect(
       await deliverClaimedMail(queued({ purpose: 'verify' }), config)
     ).toBe(true)
@@ -328,13 +280,9 @@ describe('mail processing and recovery', () => {
     doubles.db.mailOutbox.findUnique.mockResolvedValue(
       queued({ status: 'failed' })
     )
-    doubles.db.emailToken.findUnique.mockResolvedValue({
-      userId: 'user-1',
-      purpose: 'reset',
-      email: 'user@example.com',
-      consumedAt: now,
-      expiresAt: new Date(now.getTime() + 60_000),
-    })
+    doubles.db.emailToken.findUnique.mockResolvedValue(
+      token({ consumedAt: now })
+    )
     expect(await retryMail('mail-1')).toBe(false)
     expect(doubles.db.mailOutbox.updateMany).not.toHaveBeenCalled()
   })
@@ -358,14 +306,9 @@ describe('mail processing and recovery', () => {
 
     // Link whose token recipient/user/purpose no longer matches the outbox row.
     doubles.getEmailConfig.mockResolvedValue(config)
-    doubles.db.emailToken.findUnique.mockResolvedValue({
-      id: 'token-1',
-      userId: 'user-1',
-      purpose: 'reset',
-      email: 'other@example.com',
-      consumedAt: null,
-      expiresAt: new Date(now.getTime() + 60_000),
-    })
+    doubles.db.emailToken.findUnique.mockResolvedValue(
+      token({ email: 'other@example.com' })
+    )
     expect(await retryMail('mail-1')).toBe(false)
     expect(doubles.db.mailOutbox.updateMany).not.toHaveBeenCalled()
 

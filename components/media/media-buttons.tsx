@@ -1,5 +1,3 @@
-'use client'
-
 import { Volume1, Volume2, VolumeX } from 'lucide-react'
 
 import { cn } from '@/lib/utils'
@@ -29,7 +27,7 @@ export function MuteButton({
       title={`${label} (M)`}
       className={mediaButtonClassName(tone)}
     >
-      <Icon className="h-[18px] w-[18px]" aria-hidden="true" />
+      <Icon className="h-[18px] w-[18px]" />
     </button>
   )
 }

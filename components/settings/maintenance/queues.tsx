@@ -1,5 +1,6 @@
 import { useState } from 'react'
 
+import { ConfirmDialog } from '@/components/shared/confirm-dialog'
 import { CardTitle } from '@/components/ui/card'
 
 import type {
@@ -7,10 +8,9 @@ import type {
   MaintenanceSnapshot,
   QueueStatus,
 } from '@/lib/maintenance/types'
-import { cn } from '@/lib/utils'
+import { cn, shortDateTime } from '@/lib/utils'
 
-import { Confirm } from './confirm'
-import { age, timestamp } from './format'
+import { age } from './format'
 import { ActionButton, CheckRow, type Controls, SearchLink } from './shared'
 
 const reasons = {
@@ -51,10 +51,9 @@ function BlockedDeletions({
           return (
             <li key={item.id}>
               <CheckRow
-                checked={!inspectionOnly && selected.has(item.id)}
+                checked={selected.has(item.id)}
                 disabled={inspectionOnly || controls.storageDisabled}
                 onChange={(checked) => {
-                  if (inspectionOnly) return
                   const next = new Set(selected)
                   if (checked) next.add(item.id)
                   else next.delete(item.id)
@@ -72,7 +71,7 @@ function BlockedDeletions({
                     {item.path ?? 'Path redacted'}
                   </span>
                   <span className="text-xs text-muted-foreground">
-                    {item.provider} · {timestamp(item.createdAt)}
+                    {item.provider} · {shortDateTime(item.createdAt)}
                     {inspectionOnly &&
                       ' · Inspection only (stop writers before releasing via the operator runbook)'}
                   </span>
@@ -84,20 +83,22 @@ function BlockedDeletions({
       </ul>
       {dismissableItems.length > 0 && (
         <div className="flex justify-end py-2">
-          <Confirm
+          <ConfirmDialog
+            trigger={
+              <ActionButton disabled={disabled}>
+                Dismiss selected ({ids.length})
+              </ActionButton>
+            }
             disabled={disabled}
             title={`Dismiss ${ids.length} blocked ${ids.length === 1 ? 'deletion' : 'deletions'}?`}
             description="This removes the selected jobs from the queue. Their stored objects will not be deleted by Flare."
-            label="Dismiss"
+            confirmLabel="Dismiss"
+            destructive
             onConfirm={() => {
               controls.run({ action: 'dismiss_storage_deletions', ids })
               setSelected(new Set())
             }}
-          >
-            <ActionButton disabled={disabled}>
-              Dismiss selected ({ids.length})
-            </ActionButton>
-          </Confirm>
+          />
         </div>
       )}
     </details>
@@ -113,40 +114,18 @@ function QueueActions({
 }) {
   const id = queue.id
   if (id === 'search-index') return <SearchLink />
-  const disabled =
-    id === 'storage-deletion' || id === 'file-expiry' || id === 'data-exports'
-      ? controls.storageDisabled
-      : controls.disabled
-  const lastRunFailed = Boolean(
-    queue.lastFailedAt &&
-    (!queue.lastSucceededAt || queue.lastFailedAt > queue.lastSucceededAt)
-  )
-  const hasWork =
-    queue.pending > 0 ||
-    queue.processing > 0 ||
-    queue.failed > 0 ||
-    lastRunFailed
+  if (id === 'data-exports' || queue.failed === 0) return null
   return (
-    <>
-      {queue.failed > 0 && id !== 'data-exports' && (
-        <ActionButton
-          disabled={disabled}
-          onClick={() => controls.run({ action: 'retry_queue', queue: id })}
-        >
-          Retry failed
-        </ActionButton>
-      )}
-      {hasWork && (
-        <ActionButton
-          variant="ghost"
-          aria-label={`Wake ${queue.label}`}
-          disabled={disabled}
-          onClick={() => controls.run({ action: 'wake_worker', worker: id })}
-        >
-          Wake
-        </ActionButton>
-      )}
-    </>
+    <ActionButton
+      disabled={
+        id === 'storage-deletion' || id === 'file-expiry'
+          ? controls.storageDisabled
+          : controls.disabled
+      }
+      onClick={() => controls.run({ action: 'retry_queue', queue: id })}
+    >
+      Retry failed
+    </ActionButton>
   )
 }
 
@@ -194,14 +173,16 @@ function QueueRow({
         </td>
       ))}
       <td className="text-xs text-muted-foreground max-sm:col-start-4 max-sm:row-start-1 max-sm:text-right">
-        <span title={queue.lastRunAt ? timestamp(queue.lastRunAt) : undefined}>
+        <span
+          title={queue.lastRunAt ? shortDateTime(queue.lastRunAt) : undefined}
+        >
           {status}
         </span>
         {queue.processing > 0 && (
           <span className="block">{queue.processing} active</span>
         )}
         {queue.oldestPendingAt && (
-          <span className="block" title={timestamp(queue.oldestPendingAt)}>
+          <span className="block" title={shortDateTime(queue.oldestPendingAt)}>
             Oldest {age(queue.oldestPendingAt, checkedAt)}
           </span>
         )}

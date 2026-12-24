@@ -1,4 +1,4 @@
-import { type ComponentPropsWithoutRef, forwardRef, useState } from 'react'
+import type { ComponentProps } from 'react'
 
 import {
   AlertCircle,
@@ -15,7 +15,6 @@ import {
   MoreHorizontal,
   Pause,
   Play,
-  RotateCw,
   Trash2,
   X,
 } from 'lucide-react'
@@ -50,19 +49,20 @@ import {
   progressOf,
 } from './tray-display'
 import { UploadFilename } from './upload-filename'
+import { RetryButton, type UploadRowProps } from './upload-row'
 import { useLazyPreview } from './use-lazy-preview'
 
 /**
  * A button over the picture: small to look at, with a larger target around
  * it, so it covers little of the picture on a phone.
  */
-const OverlayButton = forwardRef<
-  HTMLButtonElement,
-  ComponentPropsWithoutRef<'button'> & { icon: typeof X }
->(function OverlayButton({ icon: Icon, className, ...props }, ref) {
+function OverlayButton({
+  icon: Icon,
+  className,
+  ...props
+}: ComponentProps<'button'> & { icon: typeof X }) {
   return (
     <button
-      ref={ref}
       type="button"
       className={cn(
         'group/overlay -m-1.5 flex h-10 w-10 items-center justify-center rounded-full outline-none',
@@ -70,12 +70,12 @@ const OverlayButton = forwardRef<
       )}
       {...props}
     >
-      <span className="flex h-7 w-7 items-center justify-center rounded-full border border-border/40 bg-background/85 shadow-sm backdrop-blur-sm transition-colors group-hover/overlay:bg-background group-focus-visible/overlay:ring-2 group-focus-visible/overlay:ring-ring group-data-[state=open]/overlay:bg-accent motion-reduce:transition-none">
-        <Icon className="h-4 w-4" aria-hidden="true" />
+      <span className="flex h-7 w-7 items-center justify-center rounded-full border border-border/40 bg-background/85 shadow-sm backdrop-blur-sm transition-colors group-hover/overlay:bg-background group-focus-visible/overlay:ring-2 group-focus-visible/overlay:ring-ring group-data-[state=open]/overlay:bg-accent">
+        <Icon className="h-4 w-4" />
       </span>
     </button>
   )
-})
+}
 
 /**
  * A link's ending, cut at its start, so the suffix that tells two apart and
@@ -93,17 +93,7 @@ export function EndFirst({ text }: { text: string }) {
 const overlayChip =
   'inline-flex h-6 items-center gap-1 rounded-md border border-border/40 bg-background/90 px-1.5 text-xs font-medium tracking-normal tabular-nums backdrop-blur-sm'
 
-export type TrayItemProps = {
-  file: TrayFile
-  liveFile: File | null
-  format: LinkFormat
-  copied: boolean
-  onCopy: (format: LinkFormat) => void
-  onPause: () => void
-  onResume: () => void
-  onCancel: () => void
-  onRetry: () => void
-  onRemove: () => void
+export type TrayItemProps = UploadRowProps & {
   /** Missing when the role can't delete files or the server sent no ID. */
   onDelete?: () => void
   /** Missing unless the file is public and the role can change that. */
@@ -133,7 +123,7 @@ export function TrayTile({
   return (
     <li
       className={cn(
-        'relative flex min-w-0 flex-col overflow-hidden rounded-xl border bg-card transition-shadow motion-reduce:transition-none',
+        'relative flex min-w-0 flex-col overflow-hidden rounded-xl border bg-card transition-shadow',
         failed && 'border-destructive/60',
         copied && 'ring-2 ring-primary/50'
       )}
@@ -157,7 +147,7 @@ export function TrayTile({
             className="flex items-center gap-1 truncate text-xs text-muted-foreground"
             title={file.folderPath}
           >
-            <Folder className="h-3 w-3 shrink-0" aria-hidden="true" />
+            <Folder className="h-3 w-3 shrink-0" />
             <span className="truncate">{file.folderPath}</span>
           </p>
         )}
@@ -173,7 +163,6 @@ export function TrayTile({
   )
 }
 
-/** The file's picture, with its controls and progress over it. */
 function TilePicture({
   file,
   liveFile,
@@ -219,21 +208,17 @@ function TileMedia({
 }) {
   const { sending } = progressOf(file)
   const ext = fileExtension(file.name)
-  const preview = useLazyPreview(file, liveFile)
-  const [brokenUrl, setBrokenUrl] = useState<string | null>(null)
-  const showPreview = Boolean(preview && brokenUrl !== preview)
+  const [preview, onError] = useLazyPreview(file, liveFile)
 
-  if (showPreview && preview) {
+  if (preview) {
     return (
       <Image
         src={preview}
         alt=""
         fill
-        unoptimized
-        sizes="(min-width: 1024px) 20vw, (min-width: 640px) 33vw, 50vw"
-        onError={() => setBrokenUrl(preview)}
+        onError={onError}
         className={cn(
-          'object-cover transition-opacity motion-reduce:transition-none',
+          'object-cover transition-opacity',
           !file.result && (sending ? 'opacity-70' : 'opacity-40')
         )}
       />
@@ -242,7 +227,7 @@ function TileMedia({
 
   return (
     <div className="flex h-full flex-col items-center justify-center gap-2">
-      <FileIcon className="h-9 w-9 text-muted-foreground" aria-hidden="true" />
+      <FileIcon className="h-9 w-9 text-muted-foreground" />
       {ext && (
         <span className="rounded-md border border-border bg-background/60 px-1.5 py-0.5 text-xs font-medium text-muted-foreground">
           {ext}
@@ -288,7 +273,7 @@ function TileTopControls({
       {going &&
         (finishing ? (
           <span className={overlayChip}>
-            <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+            <Loader2 className="h-3.5 w-3.5 animate-spin" />
           </span>
         ) : (
           <OverlayButton
@@ -336,7 +321,12 @@ function TileBottomBadges({ file }: { file: TrayFile }) {
           Not uploaded yet
         </span>
       )}
-      {file.result && <Badges file={file} />}
+      {file.result && (
+        <Badges
+          file={file}
+          className={cn(overlayChip, 'pointer-events-auto')}
+        />
+      )}
     </div>
   )
 }
@@ -357,7 +347,7 @@ function TileProgressBar({
       <span
         aria-hidden="true"
         className={cn(
-          'absolute bottom-0 left-0 h-1 transition-[width] duration-300 ease-out motion-reduce:transition-none',
+          'absolute bottom-0 left-0 h-1 transition-[width] duration-300 ease-out',
           paused ? 'bg-muted-foreground/60' : 'bg-primary'
         )}
         style={{ width: `${file.progress}%` }}
@@ -406,7 +396,6 @@ export function TileName({ file }: { file: TrayFile }) {
   )
 }
 
-/** What happened to the file: why it failed, its link, or how it's going. */
 function TileStatus({
   file,
   format,
@@ -452,26 +441,12 @@ function TileFailure({
         className="flex min-w-0 max-w-full items-start gap-1 text-xs leading-snug text-destructive"
         title={file.reason}
       >
-        <AlertCircle
-          className="mt-px h-3.5 w-3.5 shrink-0"
-          aria-hidden="true"
-        />
+        <AlertCircle className="mt-px h-3.5 w-3.5 shrink-0" />
         <Reason text={file.reason ?? ''} />
       </p>
       {/* Not for a refusal of its type or size: sending it again
           would only be refused again. */}
-      {!file.final && (
-        <Button
-          type="button"
-          variant="outline"
-          size="sm"
-          className="h-7 px-2"
-          onClick={onRetry}
-        >
-          <RotateCw className="h-3.5 w-3.5" aria-hidden="true" />
-          Retry
-        </Button>
-      )}
+      {!file.final && <RetryButton onClick={onRetry} />}
     </div>
   )
 }
@@ -507,9 +482,9 @@ function TileLink({
         onClick={() => onCopy(format)}
       >
         {copied ? (
-          <Check className="h-4 w-4 text-success" aria-hidden="true" />
+          <Check className="h-4 w-4 text-success" />
         ) : (
-          <Copy className="h-4 w-4" aria-hidden="true" />
+          <Copy className="h-4 w-4" />
         )}
       </Button>
     </div>
@@ -561,7 +536,7 @@ export function TrayFileMenu({
             className="h-8 w-8 shrink-0"
             aria-label={`More for ${file.name}`}
           >
-            <MoreHorizontal className="h-4 w-4" aria-hidden="true" />
+            <MoreHorizontal className="h-4 w-4" />
           </Button>
         ) : (
           <OverlayButton
@@ -582,19 +557,19 @@ export function TrayFileMenu({
         )}
         <DropdownMenuItem asChild>
           <a href={link} target="_blank" rel="noopener noreferrer">
-            <ArrowUpRight className="h-4 w-4" aria-hidden="true" />
+            <ArrowUpRight className="h-4 w-4" />
             Open
           </a>
         </DropdownMenuItem>
         {LINK_FORMATS.filter((choice) => choice !== format).map((choice) => (
           <DropdownMenuItem key={choice} onSelect={() => onCopy(choice)}>
-            <Copy className="h-4 w-4" aria-hidden="true" />
+            <Copy className="h-4 w-4" />
             Copy {LINK_FORMAT_NAMES[choice].toLowerCase()}
           </DropdownMenuItem>
         ))}
         {onMakePrivate && (
           <DropdownMenuItem onSelect={onMakePrivate}>
-            <EyeOff className="h-4 w-4" aria-hidden="true" />
+            <EyeOff className="h-4 w-4" />
             Make private
           </DropdownMenuItem>
         )}
@@ -605,7 +580,7 @@ export function TrayFileMenu({
               onSelect={onDelete}
               className="text-destructive focus:text-destructive"
             >
-              <Trash2 className="h-4 w-4" aria-hidden="true" />
+              <Trash2 className="h-4 w-4" />
               Delete…
             </DropdownMenuItem>
           </>
@@ -616,7 +591,13 @@ export function TrayFileMenu({
 }
 
 /** What the file was uploaded as, when that's more than public for good. */
-function Badges({ file }: { file: TrayFile }) {
+export function Badges({
+  file,
+  className,
+}: {
+  file: TrayFile
+  className?: string
+}) {
   const outcome = file.outcome
   if (!outcome) return null
   const badges = [
@@ -625,12 +606,8 @@ function Badges({ file }: { file: TrayFile }) {
     outcome.expires && { icon: Clock, label: outcome.expires },
   ].filter((badge) => !!badge)
   return badges.map(({ icon: Icon, label }) => (
-    <span
-      key={label}
-      title={label}
-      className={cn(overlayChip, 'pointer-events-auto')}
-    >
-      <Icon className="h-3 w-3" aria-hidden="true" />
+    <span key={label} title={label} className={className}>
+      <Icon className="h-3 w-3" />
       <span className="sr-only">{label}</span>
     </span>
   ))

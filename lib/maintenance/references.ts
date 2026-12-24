@@ -15,16 +15,8 @@ import type { UploadMetadata } from '@/lib/uploads/chunks'
 
 import type { BlockedStorageDeletionItem, OrphanCategory } from './types'
 
-export const CHUNK_TEMP_DIR = join(
-  /* turbopackIgnore: true */ process.cwd(),
-  'tmp',
-  'uploads'
-)
-export const LOCAL_MULTIPART_DIR = join(
-  /* turbopackIgnore: true */ process.cwd(),
-  'tmp',
-  'local-multipart'
-)
+export const CHUNK_TEMP_DIR = join(process.cwd(), 'tmp', 'uploads')
+export const LOCAL_MULTIPART_DIR = join(process.cwd(), 'tmp', 'local-multipart')
 
 export function normalizeCanonicalPath(raw: string): string | null {
   try {
@@ -76,15 +68,13 @@ export function classifyStoragePath(path: string): {
   return { category: 'upload', prefix }
 }
 
-export interface ActiveChunkSessionRef {
+interface ActiveChunkSessionRef {
   id: string
-  metadataPath: string
   fileKey: string | null
   s3UploadId: string
   lastActivity: number
   totalSize: number
   filename: string
-  userId: string
   storageTarget: unknown
 }
 
@@ -97,7 +87,7 @@ const RESERVED_STORAGE_PREFIXES = new Set([
   '.flare-health',
 ])
 
-export function extractUserStoragePrefix(
+function extractUserStoragePrefix(
   canonicalPath: string | null | undefined
 ): string | null {
   if (!canonicalPath) return null
@@ -111,7 +101,7 @@ export function extractUserStoragePrefix(
   return first
 }
 
-export interface ChunkSessionInventory {
+interface ChunkSessionInventory {
   sessions: ActiveChunkSessionRef[]
   unreadableCount: number
 }
@@ -120,7 +110,7 @@ export interface ChunkSessionInventory {
  * Reads all chunked upload session metadata files currently in `tmp/uploads`,
  * reporting how many session files could not be read or parsed safely.
  */
-export async function readChunkSessionInventory(): Promise<ChunkSessionInventory> {
+async function readChunkSessionInventory(): Promise<ChunkSessionInventory> {
   let entries: string[]
   try {
     entries = await readdir(CHUNK_TEMP_DIR)
@@ -136,7 +126,6 @@ export async function readChunkSessionInventory(): Promise<ChunkSessionInventory
     if (!/^meta-[a-z0-9]+$/.test(name)) continue
     try {
       const fullPath = safeJoin(CHUNK_TEMP_DIR, name)
-      // react-doctor-disable-next-line react-doctor/async-await-in-loop -- reads small JSON session metadata files sequentially
       const parsed = JSON.parse(
         await readFile(fullPath, 'utf8')
       ) as Partial<UploadMetadata>
@@ -150,13 +139,11 @@ export async function readChunkSessionInventory(): Promise<ChunkSessionInventory
       }
       sessions.push({
         id: name.slice('meta-'.length),
-        metadataPath: fullPath,
         fileKey: normalizeCanonicalPath(parsed.fileKey),
         s3UploadId: parsed.s3UploadId,
         lastActivity: parsed.lastActivity,
         totalSize: typeof parsed.totalSize === 'number' ? parsed.totalSize : 0,
         filename: typeof parsed.filename === 'string' ? parsed.filename : name,
-        userId: typeof parsed.userId === 'string' ? parsed.userId : '',
         storageTarget: parsed.storageTarget ?? null,
       })
     } catch (error) {
@@ -170,11 +157,6 @@ export async function readChunkSessionInventory(): Promise<ChunkSessionInventory
   return { sessions, unreadableCount }
 }
 
-export async function readChunkSessionRefs(): Promise<ActiveChunkSessionRef[]> {
-  const { sessions } = await readChunkSessionInventory()
-  return sessions
-}
-
 export interface ProtectedReferenceSet {
   /** Canonical `uploads/...` paths currently owned by DB rows, config, or active sessions. */
   paths: Set<string>
@@ -186,6 +168,8 @@ export interface ProtectedReferenceSet {
   activeUploadIds: Set<string>
   /** Every local chunk session file discovered in `tmp/uploads`. */
   chunkSessions: ActiveChunkSessionRef[]
+  /** Session files that could not be read, so what they own is unknown. */
+  unreadableSessions: number
 }
 
 /**
@@ -194,7 +178,7 @@ export interface ProtectedReferenceSet {
  * storage deletions (including `writePending`), and active chunked uploads.
  */
 export async function collectProtectedReferences(
-  activeTarget?: StorageTarget
+  activeTarget: StorageTarget
 ): Promise<ProtectedReferenceSet> {
   const [files, users, exportsRows, deletions, config, sessionInventory] =
     await Promise.all([
@@ -220,7 +204,6 @@ export async function collectProtectedReferences(
   const activeUploadIds = new Set<string>()
 
   const matchesActiveTarget = (rawTarget: unknown): boolean => {
-    if (!activeTarget) return true
     const parsed = parseStorageTarget(rawTarget)
     return parsed !== null && sameStorageTarget(parsed, activeTarget)
   }
@@ -258,13 +241,10 @@ export async function collectProtectedReferences(
         user.image.startsWith('http://') ||
         user.image.startsWith('https://')
       ) {
-        try {
-          const parsed = new URL(user.image)
-          const avatarMatch = /\/avatars\/([\w\-.]+)$/.exec(parsed.pathname)
-          if (avatarMatch?.[1]) add(`uploads/avatars/${avatarMatch[1]}`)
-        } catch {
-          /* Ignore malformed external URL. */
-        }
+        const avatarMatch = /\/avatars\/([\w\-.]+)$/.exec(
+          URL.parse(user.image)?.pathname ?? ''
+        )
+        if (avatarMatch?.[1]) add(`uploads/avatars/${avatarMatch[1]}`)
       }
     }
   }
@@ -288,7 +268,14 @@ export async function collectProtectedReferences(
     activeUploadIds.add(session.s3UploadId)
   }
 
-  return { paths, filePaths, knownUrlIds, activeUploadIds, chunkSessions }
+  return {
+    paths,
+    filePaths,
+    knownUrlIds,
+    activeUploadIds,
+    chunkSessions,
+    unreadableSessions: sessionInventory.unreadableCount,
+  }
 }
 
 /**
@@ -310,7 +297,7 @@ export async function isPathReferencedNow(path: string): Promise<boolean> {
   const withoutPrefix = canonical.slice('uploads/'.length)
   const pathVariants = [canonical, withoutPrefix]
 
-  const [fileHit, deletionHit, exportHit, config, chunkSessions] =
+  const [fileHit, deletionHit, exportHit, config, { sessions }] =
     await Promise.all([
       prisma.file.findFirst({
         where: { path: { in: pathVariants } },
@@ -325,17 +312,15 @@ export async function isPathReferencedNow(path: string): Promise<boolean> {
         select: { id: true },
       }),
       getConfig(),
-      readChunkSessionRefs(),
+      readChunkSessionInventory(),
     ])
 
   if (fileHit || deletionHit || exportHit) return true
 
-  // Check active chunk sessions.
-  if (chunkSessions.some((session) => session.fileKey === canonical)) {
+  if (sessions.some((session) => session.fileKey === canonical)) {
     return true
   }
 
-  // Check avatars (versioned & legacy).
   if (canonical.startsWith('uploads/avatars/')) {
     const filename = canonical.slice('uploads/avatars/'.length)
     const avatarHit = await prisma.user.findFirst({
@@ -351,7 +336,6 @@ export async function isPathReferencedNow(path: string): Promise<boolean> {
     if (avatarHit) return true
   }
 
-  // Check active & legacy favicon.
   if (
     canonical === 'uploads/favicon.png' ||
     canonical.startsWith('uploads/favicons/')

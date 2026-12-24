@@ -1,21 +1,15 @@
 import { RateLimiterMemory } from 'rate-limiter-flexible'
 
-import { clientIp } from './client-ip'
+import { HttpError } from '@/lib/http/errors'
 
-// per-process, resets on restart. TODO (maybe eventually): swap to Redis if folks are running multiple containers
+import { clientNetwork } from './client-ip'
 
-// Next can compile route handlers into separate bundles, each with its own
-// copy of a module, so the limiters live on globalThis instead.
-const processState = globalThis as typeof globalThis & {
-  [key: symbol]: unknown
-}
-const limiters = (processState[Symbol.for('flare.security.rate-limits')] ??=
-  new Map()) as Map<string, RateLimiterMemory>
+// Per process: they reset on restart, and replicas count separately.
+const limiters = new Map<string, RateLimiterMemory>()
 
 /**
- * The limiter called `name`, allowing `points` requests per client address
- * every `seconds`. Each process has one, whichever route module asks, so
- * routes that name the same limit spend one budget.
+ * The limiter called `name`, allowing `points` requests per key every
+ * `seconds`. Routes that name the same limit spend one budget.
  */
 export function requestLimit(name: string, points: number, seconds = 60) {
   let limiter = limiters.get(name)
@@ -40,7 +34,7 @@ export const generalLimiter = requestLimit('general', 60)
  * carry no usable address all count as one client, the loopback address.
  */
 function countedAddress(request: Request) {
-  return clientIp(request.headers) ?? '127.0.0.1'
+  return clientNetwork(request.headers) ?? '127.0.0.1'
 }
 
 /**
@@ -51,25 +45,22 @@ export function requesterKey(request: Request) {
   return `ip:${countedAddress(request)}`
 }
 
-/** A 429 response once this client has spent the limit, otherwise null. */
-export async function rateLimit(
-  request: Request,
-  limiter: RateLimiterMemory
-): Promise<Response | null> {
+/** Spends one of `key`'s requests, or refuses with a 429 when none are left. */
+export async function spendLimit(limiter: RateLimiterMemory, key: string) {
   try {
-    await limiter.consume(countedAddress(request))
-    return null
+    await limiter.consume(key)
   } catch {
-    return new Response(JSON.stringify({ error: 'Too many requests' }), {
-      status: 429,
-      headers: {
-        'Content-Type': 'application/json',
-        // A window opens with the client's first request, so after a whole
-        // window the client has its full budget again.
-        'Retry-After': String(limiter.duration),
-      },
+    // A window opens with the first request, so after a whole window the full
+    // budget is there again.
+    throw new HttpError(429, 'Too many requests', {
+      headers: { 'Retry-After': String(limiter.duration) },
     })
   }
+}
+
+/** Spends one of this client's requests, or refuses with a 429. */
+export async function rateLimit(request: Request, limiter: RateLimiterMemory) {
+  await spendLimit(limiter, countedAddress(request))
 }
 
 /**
@@ -77,22 +68,3 @@ export async function rateLimit(
  * a fast typist never spends another feature's requests.
  */
 export const findLimiter = requestLimit('find', 120)
-
-/** A 429 once this account has spent `limiter`, otherwise null. */
-export async function rateLimitAccount(
-  userId: string,
-  limiter: RateLimiterMemory
-): Promise<Response | null> {
-  try {
-    await limiter.consume(`user:${userId}`)
-    return null
-  } catch {
-    return new Response(JSON.stringify({ error: 'Too many requests' }), {
-      status: 429,
-      headers: {
-        'Content-Type': 'application/json',
-        'Retry-After': String(limiter.duration),
-      },
-    })
-  }
-}

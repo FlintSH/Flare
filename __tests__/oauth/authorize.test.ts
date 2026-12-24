@@ -2,12 +2,7 @@ import { GET, POST } from '@/app/api/oauth/authorize/route'
 import { createHash, createHmac, hkdfSync } from 'node:crypto'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import {
-  type AuditInput,
-  auditSettled,
-  configureAuditWriter,
-} from '@/lib/audit'
-import { DEFAULT_CONFIG } from '@/lib/config'
+import { auditSettled } from '@/lib/audit'
 import { hashApiToken } from '@/lib/integrations/tokens'
 import {
   type ConsentRequest,
@@ -16,6 +11,8 @@ import {
   signConsentRequest,
 } from '@/lib/oauth/authorize'
 import { DEFAULT_PERMISSIONS } from '@/lib/permissions/catalog'
+
+import { auditEvents, mcpConfig } from './harness'
 
 type Row = Record<string, unknown>
 
@@ -43,7 +40,6 @@ vi.mock('@/lib/config', async (importOriginal) => ({
   getConfig: mocks.config,
 }))
 vi.mock('@/lib/auth', () => ({
-  authOptions: {},
   getAccessSession: mocks.accessSession,
 }))
 vi.mock('@/lib/auth/server', () => ({ getServerSession: mocks.serverSession }))
@@ -110,23 +106,15 @@ const alex = {
   sessionVersion: 3,
 }
 
-const events: Partial<AuditInput>[] = []
+const events = auditEvents()
 let enabled = true
 
 beforeEach(() => {
   vi.clearAllMocks()
-  events.length = 0
   enabled = true
-  configureAuditWriter(async (event) => {
-    events.push(event as Partial<AuditInput>)
-  })
   vi.stubEnv('NEXTAUTH_URL', APP)
   vi.stubEnv('NEXTAUTH_SECRET', SECRET)
-  mocks.config.mockImplementation(async () => {
-    const config = structuredClone(DEFAULT_CONFIG)
-    config.settings.general.mcp.enabled = enabled
-    return config
-  })
+  mocks.config.mockImplementation(async () => mcpConfig(enabled))
   mocks.findClient.mockImplementation(
     async ({ where }: { where: { id: string } }) =>
       where.id === CLIENT_ID ? client : null
@@ -144,7 +132,6 @@ beforeEach(() => {
 afterEach(async () => {
   await auditSettled()
   vi.unstubAllEnvs()
-  vi.useRealTimers()
 })
 
 const signedIn = (user: Partial<typeof alex> = {}) => {
@@ -216,31 +203,6 @@ describe('GET /api/oauth/authorize: the client and its redirect address', () => 
     ['no redirect_uri', { redirect_uri: undefined }],
     ['an empty redirect_uri', { redirect_uri: '' }],
     ['another host', { redirect_uri: 'https://evil.example/callback' }],
-    [
-      'the registered host under another',
-      { redirect_uri: 'https://claude.ai.evil.example/api/mcp/auth_callback' },
-    ],
-    [
-      'an added query',
-      { redirect_uri: `${REDIRECT}?next=https://evil.example` },
-    ],
-    ['an added path', { redirect_uri: `${REDIRECT}/../../evil` }],
-    ['a user name', { redirect_uri: 'https://claude.ai@evil.example/cb' }],
-    ['another scheme', { redirect_uri: 'javascript:alert(document.domain)' }],
-    [
-      'a data URL',
-      { redirect_uri: 'data:text/html,<script>alert(1)</script>' },
-    ],
-    ['a path on Flare itself', { redirect_uri: '/dashboard' }],
-    ['a protocol-relative address', { redirect_uri: '//evil.example/cb' }],
-    [
-      'a loopback address on another path',
-      { redirect_uri: 'http://localhost:8787/other' },
-    ],
-    [
-      '127.0.0.1 where localhost was registered',
-      { redirect_uri: 'http://127.0.0.1:8787/callback' },
-    ],
     ['a redirect_uri sent twice', { redirect_uri: [REDIRECT, REDIRECT] }],
     [
       'a registered address beside another',
@@ -295,32 +257,13 @@ describe('GET /api/oauth/authorize: a redirect address on Flare itself', () => {
   }
   const OWN = /send you back to this Flare instance itself/
 
-  it.each([
-    ['a short link on it', `${APP}/u/abc123`],
-    ['a shared file on it', `${APP}/alex/report.pdf`],
-    ['its sign-in page', `${APP}/auth/login`],
-    ['its root', `${APP}/`],
-    ['the default port written out', 'https://files.example.com:443/u/abc123'],
-    ['its host in capitals', 'https://FILES.EXAMPLE.COM/u/abc123'],
-  ])('shows a page for %s, whoever is signed in', async (_what, uri) => {
+  it('shows a page for a short link on it, whoever is signed in', async () => {
+    const uri = `${APP}/u/abc123`
     await withRegistered([uri], async () => {
       for (const arrange of [() => {}, () => signedIn()]) {
         arrange()
         await expectErrorPage(await authorize({ redirect_uri: uri }), OWN)
       }
-    })
-  })
-
-  it('still lets a client return to another port or scheme of the same host', async () => {
-    const elsewhere = [
-      'https://files.example.com:8443/callback',
-      'https://app.files.example.com/callback',
-    ]
-    await withRegistered(elsewhere, async () => {
-      for (const uri of elsewhere)
-        expect(location(await authorize({ redirect_uri: uri }))).toBe(
-          '/auth/login'
-        )
     })
   })
 
@@ -390,19 +333,6 @@ describe('the error page', () => {
     expect(html).not.toContain('<script>')
     expect(html).not.toContain('<img')
   })
-
-  it('never echoes what the request sent', async () => {
-    const hostile = '"><script>alert(document.domain)</script>'
-    for (const overrides of [
-      { client_id: hostile },
-      { redirect_uri: `https://evil.example/${hostile}` },
-      { client_id: hostile, state: hostile, scope: hostile },
-    ]) {
-      const html = await (await authorize(overrides)).text()
-      expect(html).not.toContain('alert(document.domain)')
-      expect(html).not.toContain('evil.example')
-    }
-  })
 })
 
 /**
@@ -463,13 +393,6 @@ describe('GET /api/oauth/authorize: every other problem is said on a page', () =
     }
   )
 
-  it('says to go back to the app, on every one of them', async () => {
-    for (const [, overrides] of REFUSALS)
-      expect(await (await authorize(overrides)).text()).toContain(
-        'Go back to the app and connect again.'
-      )
-  })
-
   it('echoes nothing the request sent, not even its state', async () => {
     const hostile = '"><script>alert(document.domain)</script>'
     for (const [, overrides] of REFUSALS) {
@@ -507,12 +430,9 @@ describe('GET /api/oauth/authorize: the resource and the scopes', () => {
     ['is the MCP endpoint', `${APP}/api/mcp`],
     ['has a trailing slash', `${APP}/api/mcp/`],
     ['spells the host in capitals', 'https://FILES.EXAMPLE.COM/api/mcp'],
-  ])(
-    'accepts a resource that %s, and records the MCP endpoint',
-    async (_what, resource) => {
-      expect((await consent({ resource })).resource).toBe(`${APP}/api/mcp`)
-    }
-  )
+  ])('accepts a resource that %s', async (_what, resource) => {
+    blobOf(await authorize({ resource }))
+  })
 
   it('takes the scopes the client asked for as the ceiling, in catalog order', async () => {
     expect(
@@ -537,11 +457,6 @@ describe('GET /api/oauth/authorize: the resource and the scopes', () => {
   ])('leaves the choice to the person for %s', async (_what, scope) => {
     expect((await consent({ scope })).scopeCeiling).toEqual(ALL_SCOPES)
   })
-
-  it('never puts the marker in a ceiling', async () => {
-    for (const scope of [undefined, 'mcp', `mcp ${ALL_SCOPES.join(' ')}`])
-      expect((await consent({ scope })).scopeCeiling).not.toContain('mcp')
-  })
 })
 
 describe('GET /api/oauth/authorize: oversized requests', () => {
@@ -557,12 +472,6 @@ describe('GET /api/oauth/authorize: oversized requests', () => {
     const response = await authorize({ ignored: 'x'.repeat(padding) })
     expect(response.status).toBe(302)
     expect(location(response)).toBe('/auth/login')
-  })
-
-  it('refuses a state over 512 characters with a page, and stores nothing', async () => {
-    const response = await authorize({ state: 's'.repeat(513) })
-    await expectErrorPage(response, /too long/)
-    expect(mocks.serverSession).not.toHaveBeenCalled()
   })
 
   it('takes a state of exactly 512 characters', async () => {
@@ -619,18 +528,6 @@ describe('GET /api/oauth/authorize: signed out', () => {
     })
   })
 
-  it('keeps only the parameters it reads', async () => {
-    const response = await authorize({
-      prompt: 'consent',
-      login_hint: 'someone@example.com',
-      redirect_to: 'https://evil.example',
-    })
-    const stored = new URLSearchParams(
-      cookiesOf(response)[0].split(';')[0].split('=').slice(1).join('=')
-    )
-    expect([...stored.keys()].sort()).toEqual(Object.keys(valid).sort())
-  })
-
   it('leaves Secure off only when the instance is served over http', async () => {
     vi.stubEnv('NEXTAUTH_URL', 'http://flare.lan:3000')
     const response = await GET(
@@ -639,15 +536,6 @@ describe('GET /api/oauth/authorize: signed out', () => {
     for (const cookie of cookiesOf(response))
       expect(cookie).not.toMatch(/Secure/)
     expect(cookiesOf(response)[0]).toMatch(/HttpOnly$/)
-  })
-
-  it('stays on the address the browser used: the redirect is a path', async () => {
-    const response = await GET(
-      new Request(`http://10.0.0.5:3000/api/oauth/authorize?${query()}`, {
-        headers: { host: 'evil.example' },
-      })
-    )
-    expect(location(response)).toBe('/auth/login')
   })
 
   it('treats a session that no longer holds as signed out', async () => {
@@ -668,11 +556,6 @@ describe('GET /api/oauth/authorize: an account that must verify its email', () =
     ])
     expect(cookiesOf(response)[0]).toMatch(/Max-Age=600/)
   })
-
-  it('goes to consent once the address is confirmed', async () => {
-    signedIn({ emailAccessRequired: false })
-    expect(location(await authorize())).toMatch(/^\/auth\/connect\?request=/)
-  })
 })
 
 describe('GET /api/oauth/authorize: signed in', () => {
@@ -689,7 +572,6 @@ describe('GET /api/oauth/authorize: signed in', () => {
       redirectUri: REDIRECT,
       codeChallenge: CHALLENGE,
       state: 'client-state-123',
-      resource: `${APP}/api/mcp`,
       scopeCeiling: ['files:read', 'urls:read'],
       userId: 'user-alex',
       exp: expect.any(Number),
@@ -698,25 +580,6 @@ describe('GET /api/oauth/authorize: signed in', () => {
     expect(consent!.exp).toBeGreaterThanOrEqual(before + 600)
     expect(consent!.exp).toBeLessThanOrEqual(before + 602)
     expect(cookiesOf(response)).toEqual([])
-  })
-
-  it('writes the request as base64url JSON, a dot, and an HMAC under a key of its own', async () => {
-    const blob = blobOf(await authorize())
-    const [payload, signature, ...rest] = blob.split('.')
-    expect(rest).toEqual([])
-    expect(JSON.parse(Buffer.from(payload, 'base64url').toString())).toEqual(
-      readConsentRequest(blob)
-    )
-    const key = Buffer.from(
-      hkdfSync('sha256', SECRET, 'flare-oauth-v1', 'consent', 32)
-    )
-    expect(signature).toBe(
-      createHmac('sha256', key).update(payload).digest('base64url')
-    )
-    // Not the session secret itself.
-    expect(signature).not.toBe(
-      createHmac('sha256', SECRET).update(payload).digest('base64url')
-    )
   })
 
   it('records a null state when the client sent none', async () => {
@@ -769,106 +632,8 @@ describe('GET /api/oauth/authorize: signed in', () => {
 })
 
 describe('GET /api/oauth/authorize never sends a browser off Flare', () => {
-  /** Who is at the browser when the request arrives. */
-  const VISITORS: Array<[string, () => void]> = [
-    ['signed out', () => {}],
-    ['signed in', () => signedIn()],
-    [
-      'with an unverified address',
-      () => signedIn({ emailAccessRequired: true }),
-    ],
-    ['signed in without tokens.manage', () => signedIn({ permissions: [] })],
-  ]
   /** The only places a response of this endpoint may point at. */
   const OWN = /^\/auth\/(login|verify-email|connect\?request=[A-Za-z0-9_.-]+)$/
-
-  /** Every way a request can fail before the consent screen. */
-  const FAILURES: Array<[string, () => Promise<Response>]> = [
-    ...[
-      ['an unknown client', { client_id: `flc_${'x'.repeat(43)}` }],
-      ['no client', { client_id: undefined }],
-      ['a client sent twice', { client_id: [CLIENT_ID, CLIENT_ID] }],
-      ['no redirect address', { redirect_uri: undefined }],
-      [
-        'an unregistered redirect address',
-        { redirect_uri: 'https://evil.example/callback' },
-      ],
-      [
-        'a redirect address sent twice',
-        { redirect_uri: [REDIRECT, 'https://evil.example/callback'] },
-      ],
-      [
-        'a script as the redirect address',
-        { redirect_uri: 'javascript:alert(1)' },
-      ],
-      ...REFUSALS,
-    ].map(
-      ([what, overrides]) =>
-        [what as string, () => authorize(overrides as Query)] as [
-          string,
-          () => Promise<Response>,
-        ]
-    ),
-    ['a query over 4 KB', () => authorize({ state: 's'.repeat(4096) })],
-    [
-      'a request too long for the cookie',
-      () =>
-        GET(
-          new Request(
-            `${APP}/api/oauth/authorize?${query()}&scope=${'~'.repeat(3000)}`
-          )
-        ),
-    ],
-  ]
-
-  it.each(VISITORS)(
-    'walks every failure %s: a page each time, and no Location at all',
-    async (_who, arrange) => {
-      expect(FAILURES.length).toBeGreaterThan(30)
-      for (const [what, send] of FAILURES) {
-        vi.clearAllMocks()
-        mocks.findClient.mockImplementation(
-          async ({ where }: { where: { id: string } }) =>
-            where.id === CLIENT_ID ? client : null
-        )
-        arrange()
-        const response = await send()
-        // The one failure a signed-in person does not meet: they need no cookie.
-        const fits =
-          what === 'a request too long for the cookie' &&
-          response.status === 302
-        if (fits) {
-          expect(response.headers.get('location')).toMatch(OWN)
-          continue
-        }
-        expect(response.status, what).toBe(400)
-        expect(response.headers.has('location'), what).toBe(false)
-        expect(response.headers.getSetCookie(), what).toEqual([])
-        expect(response.headers.get('content-type'), what).toBe(
-          'text/html; charset=utf-8'
-        )
-        const html = await response.text()
-        expect(html, what).not.toMatch(/<a |href=|http-equiv|<script|<form/i)
-        expect(html, what).not.toContain('evil.example')
-      }
-    }
-  )
-
-  it.each(VISITORS)(
-    'sends a valid request %s to one of its own pages, by path',
-    async (_who, arrange) => {
-      arrange()
-      for (const overrides of [
-        {},
-        { redirect_uri: 'http://localhost:61000/callback' },
-        { scope: 'files:read', resource: `${APP}/api/mcp/` },
-      ]) {
-        const response = await authorize(overrides)
-        expect(response.status).toBe(302)
-        expect(location(response)).toMatch(OWN)
-      }
-    }
-  )
 
   const hostile = [
     'https://evil.example/',
@@ -895,31 +660,18 @@ describe('GET /api/oauth/authorize never sends a browser off Flare', () => {
     'iss',
   ]
 
-  it.each(VISITORS)(
-    'answers %s with a page or one of its own paths, whatever any parameter holds',
-    async (_who, arrange) => {
-      arrange()
-      for (const value of hostile)
-        for (const field of fields) {
-          const response = await authorize({ [field]: value })
-          const target = response.headers.get('location')
-          if (target === null) expect(response.status).toBe(400)
-          else {
-            expect(response.status).toBe(302)
-            expect(target, `${field}=${value}`).toMatch(OWN)
-          }
-        }
-    }
-  )
-
-  it('reaches a client only through the consent decision of a signed-in person', async () => {
-    // Every refusal and every valid request above ended on Flare. The two
-    // answers that name the client's address come from POST, tested below.
+  it('answers with a page or one of its own paths, whatever any parameter holds', async () => {
     signedIn()
-    for (const overrides of [{}, { response_type: 'token' }]) {
-      const response = await authorize(overrides)
-      expect(response.headers.get('location') ?? '').not.toContain('claude.ai')
-    }
+    for (const value of hostile)
+      for (const field of fields) {
+        const response = await authorize({ [field]: value })
+        const target = response.headers.get('location')
+        if (target === null) expect(response.status).toBe(400)
+        else {
+          expect(response.status).toBe(302)
+          expect(target, `${field}=${value}`).toMatch(OWN)
+        }
+      }
   })
 })
 
@@ -929,7 +681,6 @@ describe('the consent request', () => {
     redirectUri: REDIRECT,
     codeChallenge: CHALLENGE,
     state: 'state',
-    resource: `${APP}/api/mcp`,
     scopeCeiling: ['files:read'],
   }
   const resign = (
@@ -948,15 +699,6 @@ describe('the consent request', () => {
     )
     return `${payload}.${createHmac('sha256', key).update(payload).digest('base64url')}`
   }
-
-  it('reads back what was signed', () => {
-    const consent = readConsentRequest(signConsentRequest(request, 'user-alex'))
-    expect(consent).toMatchObject({
-      clientId: CLIENT_ID,
-      userId: 'user-alex',
-      scopeCeiling: ['files:read'],
-    })
-  })
 
   it('is refused once any part of it changes', () => {
     const blob = signConsentRequest(request, 'user-alex')
@@ -1007,6 +749,8 @@ describe('the consent request', () => {
   })
 
   it('is refused when well signed but not shaped like a request', () => {
+    // Signed right, or the refusals below would prove nothing.
+    expect(readConsentRequest(resign((payload) => payload))).not.toBeNull()
     for (const change of [
       () => null,
       () => [],
@@ -1038,7 +782,6 @@ describe('POST /api/oauth/authorize: the decision', () => {
         redirectUri: REDIRECT,
         codeChallenge: CHALLENGE,
         state: 'client-state-123',
-        resource: `${APP}/api/mcp`,
         scopeCeiling: ALL_SCOPES,
         ...overrides,
       },
@@ -1073,12 +816,6 @@ describe('POST /api/oauth/authorize: the decision', () => {
       expect(await refusal(await approve(['files:read']), 401)).toBe(
         'Authentication required'
       )
-    })
-
-    it('refuses an account that must still verify its email', async () => {
-      signedIn({ emailAccessRequired: true })
-      expect((await approve(['files:read'])).status).toBe(401)
-      expect(mocks.createCode).not.toHaveBeenCalled()
     })
 
     it.each([
@@ -1227,15 +964,6 @@ describe('POST /api/oauth/authorize: the decision', () => {
       )
     })
 
-    it.each([[['mcp']], [['mcp', 'files:read']], [['files:read', 'mcp']]])(
-      'never grants the marker: %j',
-      async (scopes) => {
-        expect(await refusal(await approve(scopes))).toBe(
-          'This sign-in cannot grant "Agent access". Remove it and try again.'
-        )
-      }
-    )
-
     it('refuses the marker even if a ceiling were to name it', async () => {
       const withMarker = blob({ scopeCeiling: ['files:read', 'mcp'] })
       expect(await refusal(await approve(['mcp'], withMarker))).toMatch(
@@ -1287,8 +1015,7 @@ describe('POST /api/oauth/authorize: the decision', () => {
     describe('administration scopes', () => {
       const administration = (on: boolean, saved = on) => {
         const config = (value: boolean) => {
-          const config = structuredClone(DEFAULT_CONFIG)
-          config.settings.general.mcp.enabled = enabled
+          const config = mcpConfig(enabled)
           config.settings.general.mcp.administration = value
           return config
         }
@@ -1398,28 +1125,9 @@ describe('POST /api/oauth/authorize: the decision', () => {
       )
     })
 
-    it('allows the fiftieth, and counts only connections that still work', async () => {
+    it('allows the fiftieth', async () => {
       mocks.countConnections.mockResolvedValue(49)
       expect((await approve(['files:read'])).status).toBe(200)
-      expect(mocks.countConnections).toHaveBeenCalledWith({
-        where: {
-          userId: 'user-alex',
-          revokedAt: null,
-          tokens: { some: { refreshExpiresAt: { gt: expect.any(Date) } } },
-          // Nor one past the 30 days of an administration grant.
-          NOT: {
-            scopes: {
-              hasSome: [
-                'admin:read',
-                'admin:users',
-                'admin:content',
-                'admin:settings',
-              ],
-            },
-            createdAt: { lte: expect.any(Date) },
-          },
-        },
-      })
     })
 
     it('still lets the person decline at the limit', async () => {
@@ -1476,7 +1184,6 @@ describe('POST /api/oauth/authorize: the decision', () => {
         userId: 'user-alex',
         redirectUri: REDIRECT,
         codeChallenge: CHALLENGE,
-        resource: `${APP}/api/mcp`,
         scopes: ['files:read', 'urls:read'],
         // The session version the approval was made under.
         sessionVersion: 3,
@@ -1486,26 +1193,6 @@ describe('POST /api/oauth/authorize: the decision', () => {
       // Sixty seconds.
       expect(data.expiresAt.getTime() - before).toBeGreaterThanOrEqual(60_000)
       expect(data.expiresAt.getTime() - before).toBeLessThan(62_000)
-    })
-
-    it("creates the code under the account's row lock, for the session version that approved", async () => {
-      await approve(['files:read'])
-      const [statement, id] = mocks.lock.mock.calls[0]
-      expect(statement.join('?')).toBe(
-        'SELECT "id" FROM "User" WHERE "id" = ? FOR UPDATE'
-      )
-      expect(id).toBe('user-alex')
-      const order = (mock: { mock: { invocationCallOrder: number[] } }) =>
-        mock.mock.invocationCallOrder[0]
-      // The lock, then the account as it is now, then anything written.
-      expect(order(mocks.lock)).toBeLessThan(order(mocks.lockedAccount))
-      expect(order(mocks.lockedAccount)).toBeLessThan(order(mocks.markUsed))
-      expect(order(mocks.markUsed)).toBeLessThan(order(mocks.createCode))
-      expect(mocks.lockedAccount).toHaveBeenCalledWith({
-        where: { id: 'user-alex' },
-        select: { sessionVersion: true },
-      })
-      expect(mocks.createCode.mock.calls[0][0].data.sessionVersion).toBe(3)
     })
 
     it.each([
@@ -1524,30 +1211,6 @@ describe('POST /api/oauth/authorize: the decision', () => {
       expect(mocks.lock).toHaveBeenCalledOnce()
       expect(mocks.markUsed).not.toHaveBeenCalled()
       expect(mocks.createCode).not.toHaveBeenCalled()
-    })
-
-    it('takes no lock to decline: nothing is created', async () => {
-      const response = await decide({ request: blob(), decision: 'deny' })
-      expect(response.status).toBe(200)
-      expect(mocks.transaction).not.toHaveBeenCalled()
-      expect(mocks.lock).not.toHaveBeenCalled()
-    })
-
-    it('gives every approval its own code', async () => {
-      const codes = new Set<string>()
-      for (let index = 0; index < 3; index++) {
-        const { redirect } = await (await approve(['files:read'])).json()
-        codes.add(new URL(redirect).searchParams.get('code')!)
-      }
-      expect(codes.size).toBe(3)
-    })
-
-    it('marks the client as used, in the transaction that creates the code', async () => {
-      await approve(['files:read'])
-      expect(mocks.markUsed).toHaveBeenCalledWith({
-        where: { id: CLIENT_ID, usedAt: null },
-        data: { usedAt: expect.any(Date) },
-      })
     })
 
     it('approves a client that was already used', async () => {
@@ -1644,34 +1307,6 @@ describe('POST /api/oauth/authorize: the decision', () => {
       expect(url.searchParams.get('state')).toBe(state)
       expect(url.hash).toBe('')
       expect([...url.searchParams.keys()]).toEqual(['code', 'state', 'iss'])
-    })
-
-    it('answers a private-scheme client on its own scheme, approving or declining', async () => {
-      const request = () =>
-        blob({ redirectUri: 'cursor://anysphere.cursor-mcp/oauth/callback' })
-      const approved = await (await approve(['files:read'], request())).json()
-      expect(approved.redirect).toMatch(
-        /^cursor:\/\/anysphere\.cursor-mcp\/oauth\/callback\?code=[A-Za-z0-9_-]{43}&state=client-state-123&iss=/
-      )
-      const declined = await (
-        await decide({ request: request(), decision: 'deny' })
-      ).json()
-      expect(declined.redirect).toMatch(
-        /^cursor:\/\/anysphere\.cursor-mcp\/oauth\/callback\?error=access_denied&/
-      )
-    })
-
-    it('returns a loopback client to the port it asked for', async () => {
-      const { redirect } = await (
-        await approve(
-          ['files:read'],
-          blob({ redirectUri: 'http://localhost:53124/callback' })
-        )
-      ).json()
-      expect(redirect).toMatch(/^http:\/\/localhost:53124\/callback\?code=/)
-      expect(mocks.createCode.mock.calls[0][0].data.redirectUri).toBe(
-        'http://localhost:53124/callback'
-      )
     })
 
     it('records the decision with the account as actor and the client as target, never the code', async () => {

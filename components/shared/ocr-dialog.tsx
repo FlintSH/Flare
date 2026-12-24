@@ -1,7 +1,6 @@
-'use client'
-
 import { Copy, RotateCw } from 'lucide-react'
 
+import { copyAndSay } from '@/components/shared/copy-and-say'
 import { Icons } from '@/components/shared/icons'
 import { Button } from '@/components/ui/button'
 import {
@@ -10,8 +9,6 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog'
-
-import { useToast } from '@/hooks/use-toast'
 
 interface OcrDialogProps {
   isOpen: boolean
@@ -38,22 +35,6 @@ export function OcrDialog({
   notice,
   onRetry,
 }: OcrDialogProps) {
-  const { toast } = useToast()
-
-  const handleCopy = async () => {
-    if (!text) return
-    try {
-      await navigator.clipboard.writeText(text)
-      toast({ title: 'Text copied' })
-    } catch {
-      toast({
-        title: 'Couldn’t copy the text',
-        description: 'Select the text above and copy it instead.',
-        variant: 'destructive',
-      })
-    }
-  }
-
   const dialogTitle = filename
     ? `Extracted text: ${filename}`
     : 'Extracted text'
@@ -130,7 +111,16 @@ export function OcrDialog({
                   </p>
                 </div>
               </div>
-              <Button className="w-full mt-4" onClick={handleCopy}>
+              <Button
+                className="w-full mt-4"
+                onClick={() =>
+                  void copyAndSay(text, {
+                    done: 'Text copied',
+                    failed: 'Couldn’t copy the text',
+                    hint: 'Select the text above and copy it instead.',
+                  })
+                }
+              >
                 <Copy className="h-4 w-4 mr-2" />
                 Copy text
               </Button>

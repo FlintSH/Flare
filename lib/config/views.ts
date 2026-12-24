@@ -1,5 +1,3 @@
-import type { PublicSettings } from '@/types/dto/settings'
-
 import { redactEmailConfig } from '@/lib/email/schema'
 
 import type { FlareConfig } from './index'
@@ -46,7 +44,7 @@ export function keepSavedCredentials(settings: Record<string, unknown>) {
 }
 
 /** What anyone, signed in or not, may read about the instance's settings. */
-export function publicSettings(config: FlareConfig): PublicSettings {
+export function publicSettings(config: FlareConfig) {
   return {
     version: config.version,
     settings: {

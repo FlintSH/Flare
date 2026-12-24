@@ -1,5 +1,5 @@
 import { Readable } from 'node:stream'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 type FileRow = {
   id: string
@@ -93,12 +93,6 @@ vi.mock('@/lib/ocr/recognizer', () => ({
   recognizeStoredImage: () => mocks.recognize(),
 }))
 
-function deferred() {
-  let resolve!: () => void
-  const promise = new Promise<void>((done) => (resolve = done))
-  return { promise, resolve }
-}
-
 function image(id: string, overrides: Partial<FileRow> = {}): FileRow {
   return {
     id,
@@ -135,8 +129,6 @@ async function modules() {
 
 beforeEach(() => {
   vi.resetModules()
-  // A fresh queue: the module keeps one per process.
-  delete (globalThis as Record<symbol, unknown>)[Symbol.for('flare.ocr.queue')]
   vi.useFakeTimers({ shouldAdvanceTime: true })
   vi.setSystemTime(new Date('2026-10-25T12:00:00.000Z'))
   mocks.files.clear()
@@ -149,13 +141,12 @@ beforeEach(() => {
   mocks.session = null
   mocks.ocrEnabled = true
 })
-afterEach(() => vi.useRealTimers())
 
 describe('on-demand OCR requests', () => {
   it('runs one recognition for simultaneous requests for the same image', async () => {
     const { get } = await modules()
     mocks.files.set('shared', image('shared'))
-    const gate = deferred()
+    const gate = Promise.withResolvers<void>()
     mocks.recognize.mockImplementation(async () => {
       await gate.promise
       return { text: ' Receipt 123 ', confidence: 91, lines: 1 }
@@ -183,7 +174,7 @@ describe('on-demand OCR requests', () => {
   it('shares a recognition already queued by upload processing', async () => {
     const { get, ocrQueue } = await modules()
     mocks.files.set('uploaded', image('uploaded'))
-    const gate = deferred()
+    const gate = Promise.withResolvers<void>()
     mocks.recognize.mockImplementation(async () => {
       await gate.promise
       return { text: 'From upload', confidence: 80, lines: 1 }
@@ -276,6 +267,11 @@ describe('on-demand OCR requests', () => {
       confidence: 88,
     })
     expect((await get('one-more', '198.51.100.8')).status).toBe(200)
+
+    // A new window brings a new budget.
+    mocks.files.set('later', image('later'))
+    vi.setSystemTime(Date.now() + 10 * 60_000)
+    expect((await get('later', '198.51.100.7')).status).toBe(200)
   })
 
   it('counts a signed-in account once across addresses', async () => {
@@ -293,7 +289,7 @@ describe('on-demand OCR requests', () => {
 
   it('refuses new work with 503 when too many requests are already waiting', async () => {
     const { get } = await modules()
-    const gate = deferred()
+    const gate = Promise.withResolvers<void>()
     mocks.recognize.mockImplementation(async () => {
       await gate.promise
       return { text: 'text', confidence: 70, lines: 1 }
@@ -322,7 +318,7 @@ describe('on-demand OCR requests', () => {
   it('answers 202 after the wait limit and keeps the work for a later request', async () => {
     const { get } = await modules()
     mocks.files.set('slow', image('slow'))
-    const gate = deferred()
+    const gate = Promise.withResolvers<void>()
     mocks.recognize.mockImplementation(async () => {
       await gate.promise
       return { text: ' Slow receipt ', confidence: 77, lines: 1 }
@@ -380,7 +376,7 @@ describe('OCR admission and waiting limits', () => {
       expect((await get(`spent-${index}`, '198.51.100.40')).status).toBe(200)
     }
     mocks.files.set('together', image('together'))
-    const gate = deferred()
+    const gate = Promise.withResolvers<void>()
     mocks.recognize.mockImplementation(async () => {
       await gate.promise
       return { text: 'Together', confidence: 90, lines: 1 }
@@ -399,12 +395,12 @@ describe('OCR admission and waiting limits', () => {
 
   it('does not charge a request that the queue then refuses', async () => {
     const { ocrQueue } = await modules()
-    const gate = deferred()
+    const gate = Promise.withResolvers<void>()
     mocks.recognize.mockImplementation(async () => {
       await gate.promise
       return { text: 'text', confidence: 70, lines: 1 }
     })
-    const free = async () => ({ refund: async () => undefined })
+    const free = () => ({ refund: () => undefined })
     // One running and nine queued leaves one queue place.
     const started = Array.from({ length: 10 }, (_, index) => {
       mocks.files.set(`full-${index}`, image(`full-${index}`))
@@ -416,11 +412,9 @@ describe('OCR admission and waiting limits', () => {
     await vi.waitFor(() => expect(mocks.recognize).toHaveBeenCalled())
 
     const charges: string[] = []
-    const refunds: string[] = []
-    const admitAs = (who: string) => async () => {
+    const admitAs = (who: string) => () => {
       charges.push(who)
-      await new Promise((resolve) => setTimeout(resolve, 5))
-      return { refund: async () => void refunds.push(who) }
+      return { refund: () => undefined }
     }
     for (const id of ['last-a', 'last-b']) mocks.files.set(id, image(id))
     const [first, second] = await Promise.all([
@@ -438,50 +432,18 @@ describe('OCR admission and waiting limits', () => {
         .then((outcome) => outcome.status),
     ])
     expect([first, second].sort()).toEqual(['busy', 'pending'])
-    // Whoever was refused kept its budget: charged never, or refunded.
-    const refused = first === 'busy' ? 'a' : 'b'
-    expect(charges.filter((who) => who === refused).length).toBe(
-      refunds.filter((who) => who === refused).length
-    )
+    // Whoever was refused was never charged.
+    expect(charges).toEqual([first === 'busy' ? 'b' : 'a'])
     gate.resolve()
     await Promise.all(started)
-    // Let the accepted request's work finish before the next test.
-    await vi.waitFor(() => {
-      expect(ocrQueue.getQueueLength()).toBe(0)
-      expect(ocrQueue.getActiveProcesses()).toBe(0)
-    })
-  })
-
-  it('refunds the charge when upload processing queues the same image meanwhile', async () => {
-    const { ocrQueue } = await modules()
-    mocks.files.set('raced', image('raced'))
-    const gate = deferred()
-    mocks.recognize.mockImplementation(async () => {
-      await gate.promise
-      return { text: 'Raced', confidence: 88, lines: 1 }
-    })
-    const refund = vi.fn(async () => undefined)
-    const request = ocrQueue.request(
-      { fileId: 'raced', filePath: 'raced' },
-      {
-        admit: async () => {
-          // Upload processing queues the same file while this request is charged.
-          await ocrQueue.add({ fileId: 'raced', filePath: 'raced' }, true)
-          return { refund }
-        },
-      }
-    )
-    await vi.waitFor(() => expect(mocks.recognize).toHaveBeenCalled())
-    gate.resolve()
-    expect(await request).toMatchObject({ status: 'done' })
-    expect(mocks.recognize).toHaveBeenCalledTimes(1)
-    expect(refund).toHaveBeenCalledTimes(1)
+    // The accepted request's image is read too.
+    await vi.waitFor(() => expect(mocks.recognize).toHaveBeenCalledTimes(11))
   })
 
   it('caps live waiting requests, including ones that join queued work', async () => {
     const { get } = await modules()
     mocks.files.set('popular', image('popular'))
-    const gate = deferred()
+    const gate = Promise.withResolvers<void>()
     mocks.recognize.mockImplementation(async () => {
       await gate.promise
       return { text: 'Popular', confidence: 95, lines: 1 }

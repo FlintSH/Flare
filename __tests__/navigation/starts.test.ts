@@ -1,5 +1,3 @@
-import { readFileSync, readdirSync, statSync } from 'node:fs'
-import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 
 import { canCreateRole } from '@/components/roles/role-editor'
@@ -13,6 +11,8 @@ import {
   startsFor,
 } from '@/lib/navigation/starts'
 import type { Permission } from '@/lib/permissions/catalog'
+
+import { componentSource } from './component-source'
 
 type Role = { position: number }
 const user = (...permissions: Permission[]) => ({
@@ -124,21 +124,6 @@ describe('startsFor', () => {
     expect(offered).toEqual(
       expect.arrayContaining(['new-token', 'connect-tool'])
     )
-  })
-
-  it('names what Connections and Webhooks start as their cards do', () => {
-    const titles = Object.fromEntries(all.map(({ id, title }) => [id, title]))
-    expect(titles).toMatchObject({
-      'new-token': 'New API token',
-      'connect-tool': 'Connect a screenshot tool',
-      'connect-agent': 'Connect an AI agent',
-      'new-webhook': 'New webhook',
-    })
-    expect(
-      all
-        .filter(({ id }) => /^(new-token|connect-)/.test(id))
-        .map(({ place }) => place)
-    ).toEqual(['connections', 'connections', 'connections'])
   })
 
   it('goes to the page that owns each form, asking for it', () => {
@@ -474,18 +459,6 @@ describe('startHref', () => {
 
 describe('every start opens a form', () => {
   // Each form Find asks for is one some page listens for.
-  const sources: string[] = []
-  const walk = (dir: string) => {
-    for (const name of readdirSync(dir)) {
-      const path = join(dir, name)
-      if (statSync(path).isDirectory()) walk(path)
-      else if (path.endsWith('.tsx')) sources.push(readFileSync(path, 'utf8'))
-    }
-  }
-  walk(join(__dirname, '../../components'))
-  walk(join(__dirname, '../../app'))
-  const source = sources.join('\n')
-
   it.each([
     ...all.flatMap(({ id, href }) => {
       const intent = href && new URL(href, 'http://flare.test').searchParams
@@ -498,22 +471,8 @@ describe('every start opens a form', () => {
     ),
   ])('%s → ?new=%s', (_id, kind) => {
     expect(
-      new RegExp(`useNewIntent\\(\\s*\\[?'${kind}'`).test(source),
+      new RegExp(`useNewIntent\\(\\s*\\[?'${kind}'`).test(componentSource),
       `no page calls useNewIntent('${kind}', …)`
-    ).toBe(true)
-  })
-
-  it('new-tag → the tag manager opens on its form', () => {
-    expect(all.find(({ id }) => id === 'new-tag')?.opens).toBe('tags')
-    // FindHost asks for it with `startNew`.
-    expect(
-      /\bstartNew\b/.test(
-        readFileSync(
-          join(__dirname, '../../components/tags/tag-manager.tsx'),
-          'utf8'
-        )
-      ),
-      'TagManager has no startNew prop'
     ).toBe(true)
   })
 })

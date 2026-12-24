@@ -1,5 +1,3 @@
-'use client'
-
 import { useState } from 'react'
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
@@ -13,12 +11,14 @@ import type {
   MaintenanceSnapshot,
   StorageScanReport,
 } from '@/lib/maintenance/types'
+import Link from '@/lib/router/link'
 import { formatBytes } from '@/lib/utils'
 
+import { toastError } from '@/hooks/toast-error'
 import { usePermissions } from '@/hooks/use-permissions'
 import { toast } from '@/hooks/use-toast'
 
-import { History, Hygiene } from './hygiene'
+import { Hygiene } from './hygiene'
 import { Queues } from './queues'
 import { type ReviewKind, StorageReview } from './review'
 import { ActionButton, type Controls } from './shared'
@@ -33,7 +33,7 @@ async function request(input: MaintenanceActionInput | 'scan') {
     return apiRequest<{
       scan: StorageScanReport
       snapshot: MaintenanceSnapshot
-    }>(`${endpoint}/scan`, { body: {} })
+    }>(`${endpoint}/scan`, { method: 'POST' })
   return apiRequest<MaintenanceActionResult>(`${endpoint}/actions`, {
     body: input,
   })
@@ -85,11 +85,7 @@ export function Maintenance({
       })
     },
     onError: (error) => {
-      toast({
-        title: 'Maintenance request failed',
-        description: error.message,
-        variant: 'destructive',
-      })
+      toastError('Maintenance request failed', error.message)
       void client.invalidateQueries({ queryKey })
     },
   })
@@ -172,7 +168,13 @@ export function Maintenance({
       <Queues snapshot={data} controls={controls} />
       <Systems systems={data.systems} controls={controls} />
       <Hygiene hygiene={data.hygiene} controls={controls} />
-      <History entries={data.history} />
+      {can('audit.read') && (
+        <ActionButton asChild>
+          <Link href="/dashboard/audit?category=settings&q=maintenance">
+            Past maintenance in the audit log
+          </Link>
+        </ActionButton>
+      )}
     </div>
   )
 }

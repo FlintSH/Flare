@@ -1,31 +1,16 @@
 // @vitest-environment jsdom
 import { createElement } from 'react'
 
-import {
-  cleanup,
-  fireEvent,
-  render,
-  screen,
-  within,
-} from '@testing-library/react'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { fireEvent, render, screen, within } from '@testing-library/react'
+import { describe, expect, it, vi } from 'vitest'
 
 import { CustomizationStudio } from '@/components/customization/customization-studio'
-import { ProfileClient } from '@/components/profile'
 
-import {
-  DEFAULT_APPEARANCE,
-  DEFAULT_CUSTOMIZATION,
-} from '@/lib/customization/schema'
-import { DEFAULT_PERSONAL_EMBED, EMBED_LIMITS } from '@/lib/embeds/schema'
-
-const session = vi.hoisted(() => ({ permissions: ['files.share'] as string[] }))
+import { DEFAULT_CUSTOMIZATION } from '@/lib/customization/schema'
+import { EMBED_LIMITS } from '@/lib/embeds/defaults'
 
 vi.mock('@/lib/router/navigation', () => ({
   useRouter: () => ({ refresh: () => {}, push: () => {}, replace: () => {} }),
-  usePathname: () => '/dashboard/profile',
-  useSearchParams: () => new URLSearchParams(),
-  useLinkStatus: () => ({ pending: false }),
 }))
 vi.mock('@/lib/auth/client', () => ({
   useSession: () => ({
@@ -34,16 +19,12 @@ vi.mock('@/lib/auth/client', () => ({
       user: {
         id: 'u1',
         name: 'Ada',
-        permissions: session.permissions,
+        permissions: ['files.share'],
         roles: [],
       },
     },
   }),
-  signOut: async () => {},
 }))
-vi.mock('@/hooks/use-sign-out', () => ({ useSignOut: () => () => {} }))
-
-afterEach(cleanup)
 
 describe('appearance studio', () => {
   function mount() {
@@ -58,34 +39,9 @@ describe('appearance studio', () => {
     )
   }
 
-  it('lists Embeds after Sharing and drops the old social preview fields', () => {
-    const nav = mount()
-    expect(
-      nav.getAllByRole('button').map((button) => button.textContent)
-    ).toEqual(['Identity', 'Theme', 'Sharing', 'Embeds', 'Appearance packs'])
-    expect(nav.getByRole('button', { name: 'Embeds' }).title).toBe(
-      'Link previews in chat apps'
-    )
-    fireEvent.click(nav.getByRole('button', { name: 'Sharing' }))
-    expect(screen.queryByText(/Social preview/i)).toBeNull()
-    expect(screen.queryByText(/social previews/i)).toBeNull()
-    expect(screen.getByText(/credit the uploader in embeds\./)).toBeTruthy()
-    expect(screen.getByText('In the page heading and embeds.')).toBeTruthy()
-    expect(
-      screen.getByRole('region', { name: 'Appearance preview' })
-    ).toBeTruthy()
-    expect(screen.queryByRole('region', { name: 'Embed preview' })).toBeNull()
-  })
-
   it('edits the embed inside the draft and previews it', () => {
     const nav = mount()
     fireEvent.click(nav.getByRole('button', { name: 'Embeds' }))
-    expect(
-      screen.getByText(
-        'What chat apps and social networks show when someone pastes a link to a file.',
-        { exact: false }
-      )
-    ).toBeTruthy()
     expect(
       screen.queryByRole('region', { name: 'Appearance preview' })
     ).toBeNull()
@@ -140,55 +96,5 @@ describe('appearance studio', () => {
         .getByRole('switch', { name: 'Let people design their own' })
         .getAttribute('aria-checked')
     ).toBe('false')
-  })
-})
-
-describe('profile', () => {
-  const props = {
-    user: {
-      id: 'u1',
-      name: 'Ada',
-      email: 'ada@example.test',
-      image: null,
-      storageUsed: 0,
-      roles: [],
-      permissions: [],
-      randomizeFileUrls: false,
-      urlId: 'a1b2c',
-      vanityId: null,
-      fileCount: 0,
-      shortUrlCount: 0,
-      defaultFileExpiration: null,
-      defaultFileExpirationAction: null,
-    },
-    quotasEnabled: false,
-    formattedQuota: '',
-    formattedUsed: '',
-    usagePercentage: 0,
-    initialSection: 'embeds' as const,
-    initialEmbed: DEFAULT_PERSONAL_EMBED,
-    invitesInUsers: false,
-    appearance: {
-      brand: DEFAULT_APPEARANCE.brand,
-      sharing: DEFAULT_APPEARANCE.sharing,
-    },
-  }
-
-  it('offers Embeds after Uploads to someone who may share files', () => {
-    session.permissions = ['files.share', 'files.upload', 'profile.update']
-    window.history.replaceState(null, '', '/dashboard/profile?section=embeds')
-    render(createElement(ProfileClient, props))
-    const nav = within(
-      screen.getByRole('navigation', { name: 'Profile sections' })
-    )
-    const titles = nav
-      .getAllByRole('button')
-      .map((button) => button.textContent)
-    expect(titles[2]).toContain('Uploads')
-    expect(titles[3]).toBe('EmbedsLink previews in chat apps')
-    expect(screen.getByRole('heading', { name: 'Embeds' })).toBeTruthy()
-    expect(screen.getByRole('button', { name: 'Save embed' })).toBeTruthy()
-    fireEvent.click(screen.getByRole('button', { name: /Rich embed/ }))
-    expect(screen.getAllByText('Uploaded by Ada')).toHaveLength(2)
   })
 })

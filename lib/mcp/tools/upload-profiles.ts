@@ -3,19 +3,19 @@ import * as z from 'zod'
 import { setAuditTarget } from '@/lib/audit'
 import { prisma } from '@/lib/database/prisma'
 import { HttpError } from '@/lib/http/errors'
+import {
+  PROFILE_NAME_MAX_LENGTH,
+  PROFILE_TAG_LIMIT,
+  type UploadProfileOptions,
+  type UploadProfileView,
+} from '@/lib/uploads/defaults'
 import { uploadProfileRoutes } from '@/lib/uploads/http'
 import {
   deleteProfile,
   profileView,
   saveProfileAndDefault,
 } from '@/lib/uploads/profiles'
-import {
-  PROFILE_NAME_MAX_LENGTH,
-  PROFILE_TAG_LIMIT,
-  type UploadProfileOptions,
-  type UploadProfileView,
-  uploadProfileInputSchema,
-} from '@/lib/uploads/schema'
+import { uploadProfileInputSchema } from '@/lib/uploads/schema'
 
 import type { AgentPrincipal } from '../auth'
 import { compact } from '../results'
@@ -25,27 +25,24 @@ import {
   EXPIRY,
   EXPIRY_ACTION,
   EXPIRY_NEEDS,
-  PROFILE_EFFECTS,
   expiry,
   expiryAction,
   fixedUploads,
-  profileProof,
-  requireNamedAction,
+  requireExpiry,
   wordFor,
 } from './profile'
 import {
-  NONE,
+  VISIBILITY,
   accountFolders,
   folderPathMap,
+  namedFolder,
   ownProfile,
-  pickFolder,
   pickTags,
   sentence,
   serviceInput,
+  visibility,
 } from './shared'
 
-const VISIBILITY = { public: 'PUBLIC', private: 'PRIVATE' } as const
-const visibility = z.enum(['public', 'private'])
 const shareStyle = z.enum(['minimal', 'framed', 'delivery'])
 
 /**
@@ -60,10 +57,6 @@ async function refuseFixedToken(principal: AgentPrincipal) {
       'denied'
     )
 }
-
-// ---------------------------------------------------------------------------
-// Upload profiles
-// ---------------------------------------------------------------------------
 
 /**
  * An upload profile with its settings, as `save_upload_profile` and
@@ -98,7 +91,7 @@ export const uploadProfileSchema = z.object({
       'The folder files uploaded with the profile go in, by path; absent when it names none'
     ),
 })
-export type UploadProfileRow = z.infer<typeof uploadProfileSchema>
+type UploadProfileRow = z.infer<typeof uploadProfileSchema>
 
 /** The names of the tags these profiles add, read from the account once. */
 export async function profileTagNames(
@@ -151,50 +144,9 @@ export function uploadProfileRow(
   })
 }
 
-/** Whether two sets of options save the same choices, tag order aside. */
-function sameOptions(a: UploadProfileOptions, b: UploadProfileOptions) {
-  const choices = (options: UploadProfileOptions) =>
-    JSON.stringify(
-      Object.entries({
-        ...options,
-        // No tags and an empty list of tags are one choice.
-        tagIds: options.tagIds?.length ? [...options.tagIds].sort() : undefined,
-        // As are no folder and a folder saved as none.
-        folderId: options.folderId ?? undefined,
-      })
-        .filter(([, value]) => value !== undefined)
-        .sort(([left], [right]) => left.localeCompare(right))
-    )
-  return choices(a) === choices(b)
-}
-
 /** A database error worded as the profile routes word it. */
 const asProfileRoutes = (error: unknown) =>
   uploadProfileRoutes.translate?.(error) ?? error
-
-/** Why an update was refused as stale, with where the profile stands now. */
-async function staleEdit(
-  userId: string,
-  profile: { id: string; name: string },
-  revision: string | undefined
-) {
-  const now = await prisma.uploadProfile.findFirst({
-    where: { id: profile.id, userId },
-    select: { updatedAt: true },
-  })
-  if (!now)
-    return new ToolError(
-      `Nothing was saved: the upload profile "${profile.name}" was deleted in the meantime. Call get_account to see the profiles that exist.`
-    )
-  return new ToolError(
-    revision
-      ? `Nothing was saved: the upload profile "${profile.name}" changed after revision ${revision}. It is now at revision ${now.updatedAt.toISOString()}. Call get_account to see its settings as they are, then call again with that revision, or without \`revision\` to change the profile as it now stands.`
-      : `Nothing was saved: the upload profile "${profile.name}" changed while this call ran. Call again.`
-  )
-}
-
-const BOUND_TOKENS_FOLLOW =
-  'Tokens bound to a profile follow its changes at once'
 
 /** The settings a call can put in a profile, each also removable with null. */
 const SETTING_ARGUMENTS = [
@@ -209,7 +161,7 @@ const SETTING_ARGUMENTS = [
 
 const saveUploadProfileTool = defineTool({
   name: 'save_upload_profile',
-  description: `Create an upload profile, or change the one \`profile\` names. A profile is a saved set of upload settings: uploads can name it, one can be the default, and a token can be bound to one. When changing one, settings left out stay as they are, and a setting given as null is taken out, so uploads follow the account's own setting for it. Changes apply to later uploads only, and a profile's expiry applies to every later upload that uses it. ${BOUND_TOKENS_FOLLOW}; a token bound to a profile cannot use this tool. Answers the profile with its new \`revision\`.`,
+  description: `Create an upload profile, or change the one \`profile\` names. A profile is a saved set of upload settings: uploads can name it, one can be the default, and a token can be bound to one. When changing one, settings left out stay as they are, and a setting given as null is taken out, so uploads follow the account's own setting for it. Changes apply to later uploads only, and a profile's expiry applies to every later upload that uses it. Tokens bound to a profile follow its changes at once; a token bound to a profile cannot use this tool. Answers the profile with its new \`revision\`.`,
   input: z.strictObject({
     profile: z
       .string()
@@ -232,7 +184,7 @@ const saveUploadProfileTool = defineTool({
       .nullable()
       .optional()
       .describe(
-        'Who can open the files; private means only the owner, and null takes it out, which leaves them public. Making later uploads public where they were private needs a connection that may change sharing'
+        'Who can open the files; private means only the owner, and null takes it out, which leaves them public. `public` and null need a connection that may change sharing'
       ),
     expiry: expiry
       .nullable()
@@ -244,7 +196,7 @@ const saveUploadProfileTool = defineTool({
       .nullable()
       .optional()
       .describe(
-        `What happens to a file when it expires: it is deleted permanently, or made private. ${ACTION_NEEDS}, also while no length is set. \`null\` leaves the action to the account, and needs the same for the account's action when that is the other one`
+        `What happens to a file when it expires: it is deleted permanently, or made private. ${ACTION_NEEDS}, also while no length is set. null leaves the action to the account and needs both`
       ),
     randomize_file_urls: z
       .boolean()
@@ -276,7 +228,7 @@ const saveUploadProfileTool = defineTool({
       .boolean()
       .optional()
       .describe(
-        'true: uploads that name no profile use this one. false: it stops being the default, and the account has none. Either changes how those uploads expire and whether they are public, which needs what `expiry` and `visibility` say'
+        'true: uploads that name no profile use this one. false: it stops being the default, and the account has none. Either changes how those uploads expire and whether they are public, so it needs a connection that may delete files and may change sharing'
       ),
     revision: z
       .string()
@@ -293,7 +245,15 @@ const saveUploadProfileTool = defineTool({
   async run(args, context) {
     const { principal } = context
     await refuseFixedToken(principal)
-    requireNamedAction(context, PROFILE_EFFECTS, args.expiry_action)
+    requireExpiry(
+      context,
+      { delete: 'expiry_delete', make_private: 'expiry_make_private' },
+      args.expiry,
+      args.expiry_action
+    )
+    if (args.visibility === 'public' || args.visibility === null)
+      context.requireEffect('visibility_public')
+    if (args.make_default !== undefined) context.requireEffect('make_default')
     const userId = principal.user.id
     const current =
       args.profile === undefined ? null : await ownProfile(userId, args.profile)
@@ -308,23 +268,15 @@ const saveUploadProfileTool = defineTool({
         )
     }
     const saved = current && profileView(current)
+    const changed =
+      !saved ||
+      args.name !== undefined ||
+      SETTING_ARGUMENTS.some((argument) => args[argument] !== undefined)
     if (saved) {
       setAuditTarget({ type: 'upload_profile', id: saved.id, name: saved.name })
-      const asks =
-        args.name !== undefined ||
-        args.make_default !== undefined ||
-        SETTING_ARGUMENTS.some((argument) => args[argument] !== undefined)
-      if (!asks)
+      if (!changed && args.make_default === undefined)
         throw new ToolError(
           'Nothing to change. Give a new `name`, a setting to change, or `make_default`.'
-        )
-      // The route takes the same form: the time the profile was last saved.
-      if (
-        args.revision !== undefined &&
-        !z.string().datetime().safeParse(args.revision).success
-      )
-        throw new ToolError(
-          '`revision` must be the value last answered for this profile, such as 2026-11-22T10:15:30.000Z. Leave it out to change the profile as it is now.'
         )
     }
 
@@ -358,61 +310,33 @@ const saveUploadProfileTool = defineTool({
           : null
       )
     if (args.folder !== undefined)
-      choose(
-        'folderId',
-        args.folder === null || args.folder.trim().toLowerCase() === NONE
-          ? null
-          : pickFolder(await accountFolders(userId), args.folder).id
-      )
+      choose('folderId', (await namedFolder(userId, args.folder))?.id ?? null)
     const input = serviceInput(
       uploadProfileInputSchema,
       { name: args.name ?? saved?.name, options },
       { name: 'name' }
     )
-    const changed =
-      !saved ||
-      input.name !== saved.name ||
-      !sameOptions(input.options, saved.options)
 
-    // The profile and the default are saved together, with the account
-    // locked, and judged together by what they do to every upload, so a
-    // refusal leaves both as they were.
-    const id = saved?.id ?? ''
+    // The profile and the default are saved together, so a refusal leaves
+    // both as they were.
     let result: Awaited<ReturnType<typeof saveProfileAndDefault>>
     try {
-      result = await saveProfileAndDefault(
-        userId,
-        {
-          id: saved?.id ?? null,
-          // A change to the fields is refused if the profile moved on since
-          // it was read here; a revision the call gives is always enforced.
-          revision:
-            args.revision ?? (saved && changed ? saved.updatedAt : undefined),
-          input: changed ? input : undefined,
-          makeDefault: args.make_default,
-        },
-        await profileProof(context, (state) => ({
-          ...state,
-          // A profile that does not exist yet has no ID to go by.
-          profiles: !saved
-            ? [...state.profiles, { id, ...input }]
-            : state.profiles.map((other) =>
-                other.id === id && changed ? { ...other, ...input } : other
-              ),
-          defaultProfileId:
-            args.make_default === true
-              ? id
-              : args.make_default === false && state.defaultProfileId === id
-                ? null
-                : state.defaultProfileId,
-        }))
-      )
+      result = await saveProfileAndDefault(userId, {
+        id: saved?.id ?? null,
+        // A change to the fields is refused if the profile moved on since
+        // it was read here; a revision the call gives is always enforced.
+        revision:
+          args.revision ?? (saved && changed ? saved.updatedAt : undefined),
+        input: changed ? input : undefined,
+        makeDefault: args.make_default,
+      })
     } catch (error) {
-      if (error instanceof ToolError) throw error
       // The service answers a conflict only for a profile that is no longer
       // at the revision; a name another profile has is the database's.
       if (saved && error instanceof HttpError && error.status === 409)
-        throw await staleEdit(userId, saved, args.revision)
+        throw new ToolError(
+          `Nothing was saved: the upload profile "${saved.name}" changed or was deleted. Read it with get_account, then call again.`
+        )
       const refusal = asProfileRoutes(error)
       if (refusal instanceof HttpError && refusal.status === 409)
         throw new ToolError(
@@ -446,7 +370,7 @@ const saveUploadProfileTool = defineTool({
 const deleteUploadProfileTool = defineTool({
   name: 'delete_upload_profile',
   description:
-    'Delete an upload profile. Files already uploaded with it stay as they are. Uploads that name the profile are refused afterwards. Tokens bound to it keep working and keep its settings, which become their own: their uploads do not change, and they still cannot choose their own options. If it was the default profile, the account has no default afterwards and uploads that name no profile follow the account settings; deleting, hiding or publishing them then needs Delete files or Change sharing. A deleted profile cannot be restored. A token whose upload settings are fixed cannot use this tool.',
+    'Delete an upload profile. Files already uploaded with it stay as they are. Uploads that name the profile are refused afterwards. Tokens bound to it keep working and keep its settings, which become their own: their uploads do not change, and they still cannot choose their own options. If it was the default profile, the account has no default afterwards and uploads that name no profile follow the account settings, so deleting it needs Delete files and Change sharing. A deleted profile cannot be restored. A token whose upload settings are fixed cannot use this tool.',
   input: z.strictObject({
     profile: z
       .string()
@@ -473,22 +397,17 @@ const deleteUploadProfileTool = defineTool({
       name: profile.name,
     })
     // Deleting the default hands uploads that name no profile back to the
-    // account's own settings, which the profile may have been holding off.
-    // The tokens bound to the profile keep its settings as their own, so
-    // nothing changes for their uploads.
+    // account's own settings, which may delete or publish them. The tokens
+    // bound to the profile keep its settings, so they need nothing.
     let wasDefault = false
-    const deleted = await deleteProfile(
-      userId,
-      profile.id,
-      await profileProof(context, (state) => {
-        wasDefault = state.defaultProfileId === profile.id
-        return {
-          ...state,
-          defaultProfileId: wasDefault ? null : state.defaultProfileId,
-          profiles: state.profiles.filter(({ id }) => id !== profile.id),
-        }
+    const deleted = await deleteProfile(userId, profile.id, async (tx) => {
+      const account = await tx.user.findUnique({
+        where: { id: userId },
+        select: { defaultUploadProfileId: true },
       })
-    )
+      wasDefault = account?.defaultUploadProfileId === profile.id
+      if (wasDefault) context.requireEffect('default_profile')
+    })
     // The owner may have deleted it after it was found here.
     if (!deleted)
       throw new ToolError(

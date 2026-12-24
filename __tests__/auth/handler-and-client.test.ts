@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { authOptions } from '@/lib/auth'
+import { credentialSignIns } from '@/lib/auth'
 import { handleAuthRequest } from '@/lib/auth/handler'
 import {
   authCookieNames,
@@ -229,6 +229,14 @@ describe('auth protocol handler (/api/auth/*)', () => {
     expect(
       ((await goodUpdate.json()) as { user: { id: string } }).user.id
     ).toBe('u-1')
+    // The new cookie leaves out the name an earlier version copied into it.
+    const [renewed] = goodUpdate.headers.getSetCookie()[0].split(';')
+    const kept = await decodeJwt({
+      token: renewed.slice(renewed.indexOf('=') + 1),
+      secret: SECRET,
+    })
+    expect(kept).toMatchObject({ id: 'u-1', sessionId: 'sess-1' })
+    expect(kept).not.toHaveProperty('name')
 
     const signout = await handleAuthRequest(
       new Request(`${APP}/api/auth/signout`, {
@@ -236,7 +244,7 @@ describe('auth protocol handler (/api/auth/*)', () => {
         headers: {
           'content-type': 'application/x-www-form-urlencoded',
           'x-auth-return-redirect': '1',
-          cookie: `${names.sessionToken}.0=${validJwe.slice(0, 20)}; ${names.sessionToken}.1=${validJwe.slice(20)}; ${names.csrfToken}=${cookieValue}`,
+          cookie: `${names.sessionToken}.0=${validJwe.slice(0, 20)}; ${names.sessionToken}.1=${validJwe.slice(20)}; ${names.csrfToken}=${encodeURIComponent(cookieValue)}`,
         },
         body: new URLSearchParams({
           csrfToken,
@@ -263,6 +271,57 @@ describe('auth protocol handler (/api/auth/*)', () => {
     expect(cleared.some((c) => c.startsWith(`${names.sessionToken}.1=;`))).toBe(
       true
     )
+  })
+
+  it.each([
+    ['session', 'application/json'],
+    ['signout', 'application/x-www-form-urlencoded'],
+    ['signin/oidc', 'application/x-www-form-urlencoded'],
+    ['callback/credentials', 'application/x-www-form-urlencoded'],
+  ])('stops reading a large body on POST /api/auth/%s', async (path, type) => {
+    const { cookieValue } = createCsrfToken(SECRET)
+    let sent = 0
+    const response = await handleAuthRequest(
+      new Request(`${APP}/api/auth/${path}`, {
+        method: 'POST',
+        headers: {
+          'content-type': type,
+          cookie: `${authCookieNames(false).csrfToken}=${cookieValue}`,
+        },
+        body: new ReadableStream({
+          pull(controller) {
+            if (sent === 64) return controller.close()
+            sent++
+            controller.enqueue(new Uint8Array(64 * 1024).fill(97))
+          },
+        }),
+        duplex: 'half',
+      } as RequestInit)
+    )
+    expect(response.status).toBe(413)
+    expect(await response.json()).toEqual({
+      error: 'Request body is too large.',
+    })
+    expect(sent).toBeLessThan(10)
+  })
+
+  it('reads a sign-in form with the largest passkey response', async () => {
+    const { csrfToken, cookieValue } = createCsrfToken(SECRET)
+    const passkey = credentialSignIns.find(({ id }) => id === 'passkey')!
+    const authorize = vi.spyOn(passkey, 'authorize').mockResolvedValueOnce(null)
+    const response = '"'.repeat(64 * 1024)
+    const answer = await handleAuthRequest(
+      new Request(`${APP}/api/auth/callback/passkey`, {
+        method: 'POST',
+        headers: {
+          cookie: `${authCookieNames(false).csrfToken}=${cookieValue}`,
+        },
+        body: new URLSearchParams({ csrfToken, json: 'true', response }),
+      })
+    )
+    expect(answer.status).toBe(401)
+    expect(authorize.mock.lastCall?.[0]).toMatchObject({ response })
+    authorize.mockRestore()
   })
 
   it('redirects /api/auth/error to /auth/login preserving query parameters', async () => {
@@ -332,12 +391,8 @@ describe('auth protocol handler (/api/auth/*)', () => {
     )
     expect(noCsrf.status).toBe(403)
 
-    const credentialsProvider = authOptions.providers[0]
-    if (credentialsProvider.type !== 'credentials') {
-      throw new Error('Expected credentials provider')
-    }
     const authorizeSpy = vi
-      .spyOn(credentialsProvider.options, 'authorize')
+      .spyOn(credentialSignIns[0], 'authorize')
       .mockResolvedValueOnce(null)
 
     const invalid = await handleAuthRequest(
@@ -362,6 +417,65 @@ describe('auth protocol handler (/api/auth/*)', () => {
     })
   })
 
+  describe('while the database fails', () => {
+    const failure = new Error("Can't reach database server at `db:5432`")
+
+    async function sessionRequest() {
+      const token = await encodeJwt({
+        token: { id: 'u-1', sessionVersion: 2, sessionId: 'sess-1' },
+        secret: SECRET,
+      })
+      return new Request(`${APP}/api/auth/session`, {
+        headers: { cookie: `next-auth.session-token=${token}` },
+      })
+    }
+
+    it('fails a session check, and signs out only a session that ended', async () => {
+      db.browserSession.findFirst.mockRejectedValue(failure)
+      await expect(handleAuthRequest(await sessionRequest())).rejects.toBe(
+        failure
+      )
+      await expect(getServerSession(await sessionRequest())).rejects.toBe(
+        failure
+      )
+
+      db.browserSession.findFirst.mockResolvedValue(null)
+      const ended = await handleAuthRequest(await sessionRequest())
+      expect(await ended.json()).toEqual({})
+      expect(ended.headers.getSetCookie()[0]).toContain('Max-Age=0')
+      expect(await getServerSession(await sessionRequest())).toBeNull()
+    })
+
+    it.each([
+      ['credentials', { email: 'alex@example.test', password: 'right' }],
+      ['passkey', { challengeId: 'c-1', response: '{"id":"key"}' }],
+      [
+        'passkey-recovery',
+        { email: 'alex@example.test', code: 'FPK-AAAAA-AAAAA' },
+      ],
+    ])(
+      'fails a %s sign-in without calling it refused',
+      async (provider, input) => {
+        db.$queryRaw.mockRejectedValue(failure)
+        db.$transaction.mockRejectedValue(failure)
+        const { csrfToken, cookieValue } = createCsrfToken(SECRET)
+        await expect(
+          handleAuthRequest(
+            new Request(`${APP}/api/auth/callback/${provider}`, {
+              method: 'POST',
+              headers: {
+                'content-type': 'application/x-www-form-urlencoded',
+                cookie: `${authCookieNames(false).csrfToken}=${cookieValue}`,
+              },
+              body: new URLSearchParams({ csrfToken, ...input }).toString(),
+            })
+          )
+        ).rejects.toBe(failure)
+        expect(mocks.recordAudit).not.toHaveBeenCalled()
+      }
+    )
+  })
+
   it('reads and memoizes session in getServerSession via RequestContext ALS', async () => {
     const validJwe = await encodeJwt({
       token: {
@@ -372,14 +486,12 @@ describe('auth protocol handler (/api/auth/*)', () => {
       },
       secret: SECRET,
     })
-    const decoded = await decodeJwt({ token: validJwe, secret: SECRET })
-    expect(decoded?.id).toBe('u-1')
 
     const req = new Request(`${APP}/dashboard`, {
       headers: { cookie: `next-auth.session-token=${validJwe}` },
     })
 
-    const [first, second] = await withRequestContext(req, () =>
+    const [first, second] = await withRequestContext(req, undefined, () =>
       Promise.all([getServerSession(), getServerSession()])
     )
     expect(first).toBe(second)

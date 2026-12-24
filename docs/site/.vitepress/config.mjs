@@ -1,16 +1,10 @@
 import { readFileSync } from 'node:fs'
 import { defineConfig } from 'vitepress'
-import { getBuildInfo } from '../scripts/build-info.mjs'
 import { productNavigation } from '../scripts/product-home.mjs'
 
-let buildInfo
-try {
-  buildInfo = JSON.parse(
-    readFileSync(new URL('../public/build-info.json', import.meta.url), 'utf8')
-  )
-} catch {
-  buildInfo = getBuildInfo()
-}
+const buildInfo = JSON.parse(
+  readFileSync(new URL('../public/build-info.json', import.meta.url), 'utf8')
+)
 
 const base = process.env.DOCS_BASE || '/'
 if (!base.startsWith('/') || !base.endsWith('/')) {
@@ -138,10 +132,6 @@ export default defineConfig({
         ['Webhooks', '/api/webhooks'],
         ['MCP server', '/api/mcp'],
         ['Recipes & examples', '/api/recipes'],
-        ['Roles & session contracts', '/api/roles'],
-        ['Sign-in security contracts', '/api/security'],
-        ['Sessions & audit contracts', '/api/activity'],
-        ['Invite contracts', '/api/invites'],
         ['Endpoint inventory', '/api/endpoint-inventory'],
       ]),
       group('Project', [

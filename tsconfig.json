@@ -31,7 +31,6 @@
     "hooks/**/*.ts",
     "hooks/**/*.tsx",
     "types/**/*.ts",
-    "verification/**/*.ts",
     "__tests__/**/*.ts",
     "vite.config.ts",
     "vitest.config.ts",

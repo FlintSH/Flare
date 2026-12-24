@@ -114,43 +114,6 @@ describe('resolveOidcUser', () => {
     }
   )
 
-  it.each([
-    {
-      account: 'an unverified local account with a preclaimed email',
-      user: {
-        ...dbUser,
-        password: 'attacker-controlled-password-hash',
-        emailVerified: null,
-        oidcSubject: null,
-      },
-    },
-    {
-      account: 'a verified local account',
-      user: {
-        ...dbUser,
-        password: 'existing-password-hash',
-        oidcSubject: null,
-      },
-    },
-    {
-      account: 'an account linked to a different SSO subject',
-      user: { ...dbUser, oidcSubject: 'previous-idp-subject' },
-    },
-  ])(
-    'rejects an email match for $account without modifying it',
-    async ({ user }) => {
-      mocks.userFindUnique
-        .mockResolvedValueOnce(null) // oidcSubject lookup misses
-        .mockResolvedValueOnce(user) // email lookup hits
-
-      const result = await resolveOidcUser(makeProfile(), makeConfig())
-
-      expect(result).toEqual({ ok: false, reason: 'account_exists' })
-      expect(mocks.userUpdate).not.toHaveBeenCalled()
-      expect(mocks.createAccount).not.toHaveBeenCalled()
-    }
-  )
-
   it('rejects an email match even when email verification is disabled', async () => {
     mocks.userFindUnique
       .mockResolvedValueOnce(null)

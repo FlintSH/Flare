@@ -3,21 +3,7 @@ import { z } from 'zod'
 import { BATCH_LIMIT } from '@/lib/library/contract'
 import { nameSchema } from '@/lib/library/names'
 
-import {
-  type RuleSource,
-  TAG_NAME_MAX_LENGTH,
-  TAG_RULE_MAX_LENGTH,
-  type TagView,
-  matchesTagRule,
-} from './constants'
-
-export {
-  type RuleSource,
-  TAG_NAME_MAX_LENGTH,
-  TAG_RULE_MAX_LENGTH,
-  type TagView,
-  matchesTagRule,
-}
+import { TAG_NAME_MAX_LENGTH, TAG_RULE_MAX_LENGTH } from './constants'
 
 export const tagNameSchema = nameSchema('tag', TAG_NAME_MAX_LENGTH)
 

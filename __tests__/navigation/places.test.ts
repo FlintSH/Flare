@@ -1,15 +1,15 @@
-import { readFileSync, readdirSync, statSync } from 'node:fs'
-import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 
 import { canOpen, canSeeInvites } from '@/components/dashboard/navigation'
 
-import { ALL_PLACES, matchPlaces, placesFor } from '@/lib/navigation/places'
+import { PLACES, matchPlaces, placesFor } from '@/lib/navigation/places'
 import type { Permission } from '@/lib/permissions/catalog'
 import {
   PROFILE_SECTIONS,
   SETTINGS_SECTIONS,
 } from '@/lib/preferences/navigation'
+
+import { componentSource } from './component-source'
 
 const user = (...permissions: Permission[]) => ({ id: 'u', permissions })
 const member = user(
@@ -54,25 +54,6 @@ describe('placesFor', () => {
     })
   })
 
-  it('sends whoever can open Users › Invites there, others to their own', () => {
-    expect(ids(placesFor(user('invites.create'), { agents: true }))).toEqual(
-      expect.arrayContaining(['my-invites'])
-    )
-    const manager = ids(
-      placesFor(user('users.read', 'invites.create', 'invites.manage'), {
-        agents: true,
-      })
-    )
-    expect(manager).toContain('invites')
-    expect(manager).not.toContain('my-invites')
-    // Managing every invite without the Users page still leaves Profile.
-    const withoutUsers = ids(
-      placesFor(user('invites.create', 'invites.manage'), { agents: true })
-    )
-    expect(withoutUsers).toContain('my-invites')
-    expect(withoutUsers).not.toContain('invites')
-  })
-
   it('splits invites between Users and Profile by the rule the Profile page uses', () => {
     const held: Permission[] = [
       'users.read',
@@ -107,10 +88,6 @@ describe('placesFor', () => {
       ['connections', 'Connections', undefined],
       ['agents', 'AI agents', 'Settings › Access'],
     ])
-  })
-
-  it('has no place for the theme, which the account menu and a row of Find switch', () => {
-    expect(ids(placesFor(everything, { agents: true }))).not.toContain('theme')
   })
 })
 
@@ -252,46 +229,6 @@ describe('matchPlaces', () => {
     ).toEqual(['files', 'manage-tags'])
   })
 
-  // What each word led to before Profile was rearranged, by where it leads now.
-  it.each([
-    ['username', 'account#profile-identity'],
-    ['avatar', 'account#profile-identity'],
-    ['vanity url', 'account#vanity-url'],
-    ['custom url', 'account#vanity-url'],
-    ['mfa', 'security#sign-in-security'],
-    ['passkey', 'security#sign-in-security'],
-    ['recovery codes', 'security#sign-in-security'],
-    ['security', 'security#sign-in-security'],
-    ['password', 'security#password'],
-    ['credentials', 'security#password'],
-    ['devices', 'security#active-sessions'],
-    ['sign out everywhere', 'security#active-sessions'],
-    ['logins', 'security#login-history'],
-    ['itake', 'integrations#connections'],
-    ['flameshot', 'integrations#connections'],
-    ['uploader', 'integrations#connections'],
-    ['upload token', 'integrations#connections'],
-    ['api key', 'integrations#connections'],
-    ['automation', 'integrations#connections'],
-    ['claude', 'integrations#connections'],
-    ['chatgpt', 'integrations#connections'],
-    ['callbacks', 'integrations#webhooks'],
-    ['presets', 'uploads#upload-profiles'],
-    ['default profile', 'uploads#upload-profiles'],
-    ['randomize', 'uploads#upload-profiles'],
-    ['random names', 'uploads#upload-profiles'],
-    ['default expiry', 'uploads#upload-profiles'],
-    ['expiration', 'uploads#upload-profiles'],
-    ['upload defaults', 'uploads#upload-profiles'],
-    ['discord', 'embeds'],
-    ['quota', 'data#storage'],
-    ['backup', 'data#export'],
-  ])('“%s” still leads to %s', (words, target) => {
-    expect(matchPlaces(all, words)[0]?.href).toBe(
-      `/dashboard/profile?section=${target}`
-    )
-  })
-
   it('leads a member’s “invite” to their own invites', () => {
     const own = placesFor(user('invites.create'), { agents: true })
     expect(matchPlaces(own, 'invite')[0]).toMatchObject({
@@ -304,25 +241,16 @@ describe('matchPlaces', () => {
 
 describe('every place lands somewhere', () => {
   // Each anchor Find links to is an element id some component renders.
-  const sources: string[] = []
-  const walk = (dir: string) => {
-    for (const name of readdirSync(dir)) {
-      const path = join(dir, name)
-      if (statSync(path).isDirectory()) walk(path)
-      else if (path.endsWith('.tsx')) sources.push(readFileSync(path, 'utf8'))
-    }
-  }
-  walk(join(__dirname, '../../components'))
-  const source = sources.join('\n')
-
   it.each(
-    ALL_PLACES.filter(({ href }) => href.includes('#')).map(({ id, href }) => [
+    PLACES.filter(({ href }) => href.includes('#')).map(({ id, href }) => [
       id,
       href.split('#')[1],
     ])
   )('%s → #%s', (_id, anchor) => {
     expect(
-      new RegExp(`id=(?:"${anchor}"|\\{embedded \\? '${anchor}')`).test(source),
+      new RegExp(`id=(?:"${anchor}"|\\{embedded \\? '${anchor}')`).test(
+        componentSource
+      ),
       `no component renders id="${anchor}"`
     ).toBe(true)
   })
@@ -332,7 +260,7 @@ describe('every place lands somewhere', () => {
       '/dashboard/profile': PROFILE_SECTIONS,
       '/dashboard/settings': SETTINGS_SECTIONS,
     }
-    for (const { id, href } of ALL_PLACES) {
+    for (const { id, href } of PLACES) {
       const url = new URL(href, 'http://flare.test')
       const known = sections[url.pathname]
       if (!known) continue

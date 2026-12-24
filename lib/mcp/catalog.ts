@@ -10,12 +10,19 @@ import {
   API_SCOPE_CATALOG,
   type ApiScope,
   isAdminScope,
-  requestPermissions,
   scopeUsable,
 } from '@/lib/integrations/bearer-routes'
-import { ACTION_PERMISSIONS, type Action } from '@/lib/permissions/actions'
+import {
+  ACTION_PERMISSIONS,
+  type Action,
+  routeNeeds,
+} from '@/lib/permissions/actions'
 import { ADMIN_PERMISSIONS } from '@/lib/permissions/admin-actions'
-import type { Permission } from '@/lib/permissions/catalog'
+import {
+  type Permission,
+  type PermissionSubject,
+  hasPermission,
+} from '@/lib/permissions/catalog'
 import { settingsFieldPermission } from '@/lib/permissions/settings'
 
 /** What a call, or one of its effects, needs on top of being authenticated. */
@@ -52,10 +59,8 @@ export type ToolRow = ToolNeeds & {
   /** What an argument needs when it makes the call do more. */
   effects?: Record<string, ToolNeeds>
   /**
-   * A second way to authorize the same tool: with its `account` argument it
-   * acts on that account's content as a moderator, and needs these instead
-   * of the row's own needs and effects. The tool is listed when either way
-   * is allowed; each call is checked against the way its arguments choose.
+   * What the tool needs, instead of the row's own needs and effects, to act
+   * on the content of the account its `account` argument names.
    */
   moderation?: ToolNeeds
   annotations: ToolAnnotations
@@ -92,13 +97,6 @@ const moderate = (permission: Permission): ToolNeeds => ({
   scopes: ['admin:content'],
   permissions: [permission],
 })
-
-/** The role permissions of the REST route a tool mirrors. */
-function route(method: string, path: string): readonly Permission[] {
-  const permissions = requestPermissions(method, path)
-  if (!permissions) throw new Error(`${method} ${path} is not an account route`)
-  return permissions
-}
 
 const read: ToolAnnotations = {
   readOnly: true,
@@ -148,7 +146,7 @@ export const TOOL_CATALOG = {
       // writes.
       profile_settings: {
         scopes: ['account:write'],
-        permissions: route('PUT', '/api/profile'),
+        permissions: routeNeeds('PUT', '/api/profile'),
       },
     },
     annotations: read,
@@ -177,13 +175,13 @@ export const TOOL_CATALOG = {
   list_folders: {
     title: 'List folders',
     scopes: ['files:read'],
-    permissions: route('GET', '/api/folders'),
+    permissions: routeNeeds('GET', '/api/folders'),
     annotations: read,
   },
   list_tags: {
     title: 'List tags',
     scopes: ['files:read'],
-    permissions: route('GET', '/api/tags'),
+    permissions: routeNeeds('GET', '/api/tags'),
     annotations: read,
   },
   list_short_links: {
@@ -260,7 +258,7 @@ export const TOOL_CATALOG = {
   delete_folder: {
     title: 'Delete a folder',
     scopes: ['files:organize'],
-    permissions: route('DELETE', '/api/folders/example'),
+    permissions: routeNeeds('DELETE', '/api/folders/example'),
     annotations: destroy,
   },
   set_folder_sharing: {
@@ -272,7 +270,7 @@ export const TOOL_CATALOG = {
   save_tag: {
     title: 'Create or change a tag',
     scopes: ['files:organize'],
-    permissions: route('POST', '/api/tags'),
+    permissions: routeNeeds('POST', '/api/tags'),
     effects: {
       apply_rule_to_existing_files: {
         scopes: [],
@@ -284,13 +282,13 @@ export const TOOL_CATALOG = {
   delete_tag: {
     title: 'Delete a tag',
     scopes: ['files:organize'],
-    permissions: route('DELETE', '/api/tags/example'),
+    permissions: routeNeeds('DELETE', '/api/tags/example'),
     annotations: destroy,
   },
   create_short_link: {
     title: 'Shorten a URL',
     scopes: ['urls:write'],
-    permissions: route('POST', '/api/urls'),
+    permissions: routeNeeds('POST', '/api/urls'),
     annotations: { ...add, openWorld: true },
   },
   // Everyone who has the short URL goes somewhere new, which the same
@@ -298,13 +296,13 @@ export const TOOL_CATALOG = {
   update_short_link: {
     title: 'Change where a short link leads',
     scopes: ['urls:write'],
-    permissions: route('PATCH', '/api/urls/example'),
+    permissions: routeNeeds('PATCH', '/api/urls/example'),
     annotations: { ...destroy, openWorld: true },
   },
   delete_short_link: {
     title: 'Delete a short link',
     scopes: ['urls:write'],
-    permissions: route('DELETE', '/api/urls/example'),
+    permissions: routeNeeds('DELETE', '/api/urls/example'),
     moderation: moderate('content.delete'),
     annotations: destroy,
   },
@@ -324,7 +322,7 @@ export const TOOL_CATALOG = {
   update_profile: {
     title: 'Change account settings',
     scopes: ['account:write'],
-    permissions: route('PUT', '/api/profile'),
+    permissions: routeNeeds('PUT', '/api/profile'),
     effects: {
       theme_mode: { scopes: [], permissions: ['appearance.personal'] },
       embed: { scopes: [], permissions: ['files.share'] },
@@ -358,7 +356,7 @@ export const TOOL_CATALOG = {
     scopes: ['account:write'],
     permissions: ['uploadProfiles.manage'],
     // A profile's expiry and visibility act on every later upload that uses
-    // it, so a change needs what it does to those uploads.
+    // it, so a change needs what it can do to those uploads.
     effects: {
       expiry_delete: {
         scopes: ['files:delete'],
@@ -371,6 +369,10 @@ export const TOOL_CATALOG = {
       visibility_public: {
         scopes: ['files:share'],
         permissions: action('shareFiles'),
+      },
+      make_default: {
+        scopes: ['files:delete', 'files:share'],
+        permissions: [...action('deleteFiles'), ...action('shareFiles')],
       },
     },
     annotations: { ...add, destructive: true },
@@ -383,17 +385,9 @@ export const TOOL_CATALOG = {
     // settings: an expiry the profile was holding off, or public uploads
     // where it kept them private.
     effects: {
-      expiry_delete: {
-        scopes: ['files:delete'],
-        permissions: action('deleteFiles'),
-      },
-      expiry_make_private: {
-        scopes: ['files:share'],
-        permissions: action('shareFiles'),
-      },
-      visibility_public: {
-        scopes: ['files:share'],
-        permissions: action('shareFiles'),
+      default_profile: {
+        scopes: ['files:delete', 'files:share'],
+        permissions: [...action('deleteFiles'), ...action('shareFiles')],
       },
     },
     annotations: destroy,
@@ -625,11 +619,7 @@ export function needsMet(needs: ToolNeeds, subject: ToolSubject): boolean {
   )
 }
 
-/**
- * Whether the subject may call the tool for its own account (owner mode);
- * effects are checked per call. Transfer URLs made in owner mode are
- * rechecked with this.
- */
+/** Whether the subject may call the tool for its own account; effects are checked per call. */
 export function toolAllowed(name: ToolName, subject: ToolSubject): boolean {
   return needsMet(TOOL_CATALOG[name], subject)
 }
@@ -643,10 +633,7 @@ export function moderationAllowed(
   return Boolean(moderation && needsMet(moderation, subject))
 }
 
-/**
- * Whether the tool is listed for the subject: it may call it in either
- * mode. Each call is still checked against the mode its arguments choose.
- */
+/** Whether the tool is listed: the subject may call it in either mode. */
 export function toolListed(name: ToolName, subject: ToolSubject): boolean {
   return toolAllowed(name, subject) || moderationAllowed(name, subject)
 }
@@ -687,3 +674,19 @@ export function scopeAvailable(
     )
   })
 }
+
+/** Of these scopes, those the account's role cannot use through MCP right now. */
+export const scopesBeyondRole = (
+  account: PermissionSubject,
+  scopes: readonly string[],
+  administration: boolean
+) =>
+  scopes.filter(
+    (scope) =>
+      !scopeAvailable(
+        scope,
+        (permission) => hasPermission(account, permission),
+        true,
+        administration
+      )
+  )

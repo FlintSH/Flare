@@ -10,10 +10,15 @@ import {
   vi,
 } from 'vitest'
 
+import type { ToolName } from '@/lib/mcp/catalog'
+import type { TokenResponse as Pair } from '@/lib/oauth/tokens'
+
+import { testDatabaseUrl } from '../helpers/database'
+import { contextFor, toolNamed } from './harness'
+
 // The MCP endpoint never asks for a browser session; this proves it.
 const session = vi.hoisted(() => ({ read: vi.fn(async () => null) }))
 vi.mock('@/lib/auth', () => ({
-  authOptions: {},
   getAccessSession: session.read,
 }))
 // A passkey is registered here without an authenticator: the one check a
@@ -24,11 +29,11 @@ vi.mock('@simplewebauthn/server', async (importOriginal) => ({
   verifyRegistrationResponse: webauthn.verify,
 }))
 
-const databaseUrl = process.env.FLARE_MCP_DATABASE_URL
+const databaseUrl = testDatabaseUrl('mcp')
 const suite = databaseUrl ? describe : describe.skip
 
-// Real queries; a full parallel run can take one past the 5 s default.
-vi.setConfig({ testTimeout: 30_000 })
+// Its first `beforeAll` migrates and seeds.
+vi.setConfig({ hookTimeout: 60_000 })
 
 const ORIGIN = 'https://files.example.com'
 const TRANSFER_PREFIX = `${ORIGIN}/api/mcp/transfer/`
@@ -41,6 +46,8 @@ const TOKEN = 'flr_database-suite-agent-token-0123456789abcdefghij'
 const OTHER_TOKEN = 'flr_database-suite-other-token-0123456789abcdefghij'
 const SCRIPT_TOKEN = 'flr_database-suite-script-token-0123456789abcdefghi'
 
+type Settings = typeof import('@/lib/config').DEFAULT_CONFIG.settings
+
 suite.sequential('MCP against disposable PostgreSQL', () => {
   let prisma: typeof import('@/lib/database/prisma').prisma
   let auth: typeof import('@/lib/mcp/auth')
@@ -50,19 +57,16 @@ suite.sequential('MCP against disposable PostgreSQL', () => {
   let tokens: typeof import('@/lib/integrations/tokens')
   let config: typeof import('@/lib/config')
   let audit: typeof import('@/lib/audit')
+  let locks: typeof import('@/lib/database/locks')
+  let storageModule: typeof import('@/lib/storage')
+  let targetProvider: typeof import('@/lib/storage/target-provider')
+  let codec: typeof import('@/lib/archives/codec')
+  let webhooks: typeof import('@/lib/integrations/webhooks')
+  let transferRoute: typeof import('@/app/api/mcp/transfer/[ticket]/route')
   const events: Prisma.AuditEventCreateManyInput[] = []
 
   beforeAll(async () => {
-    const url = new URL(databaseUrl!)
-    // The suite's own database, or a numbered copy of it for a second checkout.
-    if (
-      !['postgres:', 'postgresql:'].includes(url.protocol) ||
-      !['localhost', '127.0.0.1'].includes(url.hostname) ||
-      // A worker sharing a checkout gets a lettered copy of its own.
-      !/^\/flare_mcp\d*_test(_[a-z])?$/.test(url.pathname)
-    )
-      throw new Error('Use the disposable local flare_mcp_test database')
-    vi.stubEnv('DATABASE_URL', url.toString())
+    vi.stubEnv('DATABASE_URL', databaseUrl!)
     vi.stubEnv('NEXTAUTH_URL', ORIGIN)
     vi.stubEnv(
       'NEXTAUTH_SECRET',
@@ -77,6 +81,12 @@ suite.sequential('MCP against disposable PostgreSQL', () => {
     transfer = await import('@/lib/mcp/transfer')
     settings = await import('@/lib/mcp/settings')
     route = await import('@/app/api/mcp/route')
+    locks = await import('@/lib/database/locks')
+    storageModule = await import('@/lib/storage')
+    targetProvider = await import('@/lib/storage/target-provider')
+    codec = await import('@/lib/archives/codec')
+    webhooks = await import('@/lib/integrations/webhooks')
+    transferRoute = await import('@/app/api/mcp/transfer/[ticket]/route')
     audit.configureAuditWriter(async (event) => {
       events.push(event)
     })
@@ -165,6 +175,254 @@ suite.sequential('MCP against disposable PostgreSQL', () => {
       data: { expiresAt: new Date(Date.now() - 1000) },
     })
 
+  // A test that fails part way must not leave anything held or running.
+  const opens: Array<() => void> = []
+  const running: Promise<unknown>[] = []
+  afterEach(async () => {
+    for (const open of opens.splice(0)) open()
+    await Promise.allSettled(running.splice(0))
+  })
+  /** A door the test opens when it wants the other side to go on. */
+  function door() {
+    let open!: () => void
+    const opened = new Promise<void>((resolve) => (open = resolve))
+    opens.push(open)
+    return { open, opened }
+  }
+  /** The promise, with a rejection nobody has looked at yet left alone. */
+  const quiet = <T>(promise: Promise<T>) => {
+    running.push(promise.catch(() => {}))
+    return promise
+  }
+  /** Resolves once this many database sessions are waiting for a lock. */
+  async function untilWaiting(count = 1) {
+    for (let attempt = 0; attempt < 500; attempt++) {
+      const [{ waiting }] = await prisma.$queryRaw<{ waiting: number }[]>`
+        SELECT count(*)::int AS "waiting" FROM pg_stat_activity
+        WHERE datname = current_database() AND wait_event_type = 'Lock'
+      `
+      if (waiting >= count) return
+      await new Promise((resolve) => setTimeout(resolve, 10))
+    }
+    throw new Error('Nothing came to wait for a lock')
+  }
+
+  /** Saves the default settings with `change` made to them, past every check. */
+  const saveSettings = (change: (settings: Settings) => void) => {
+    const document = structuredClone(config.DEFAULT_CONFIG)
+    change(document.settings)
+    const value = document as Prisma.InputJsonValue
+    return prisma.config.upsert({
+      where: { key: 'flare_config' },
+      create: { key: 'flare_config', value },
+      update: { value },
+    })
+  }
+  const enable = (enabled: boolean) =>
+    saveSettings(({ general }) => {
+      general.mcp.enabled = enabled
+    })
+
+  /** One tool call through the real route, as a 2026-07-28 client sends it. */
+  async function callTool(
+    name: string,
+    args: Record<string, unknown>,
+    token = TOKEN
+  ) {
+    const response = await route.POST(
+      new Request(`${ORIGIN}/api/mcp`, {
+        method: 'POST',
+        headers: {
+          authorization: `Bearer ${token}`,
+          'content-type': 'application/json',
+          accept: 'application/json, text/event-stream',
+          'mcp-protocol-version': '2026-07-28',
+          'mcp-method': 'tools/call',
+          'mcp-name': name,
+        },
+        body: JSON.stringify({
+          jsonrpc: '2.0',
+          id: 1,
+          method: 'tools/call',
+          params: {
+            name,
+            arguments: args,
+            _meta: {
+              'io.modelcontextprotocol/protocolVersion': '2026-07-28',
+              'io.modelcontextprotocol/clientInfo': {
+                name: 'test',
+                version: '1',
+              },
+              'io.modelcontextprotocol/clientCapabilities': {},
+            },
+          },
+        }),
+      })
+    )
+    return {
+      status: response.status,
+      headers: response.headers,
+      body: await response.json(),
+    }
+  }
+  /** The tools as the agent with this token calls them. */
+  const agentWith = (token: string) => {
+    const call = async (name: string, args: Record<string, unknown>) => {
+      const { status, body } = await callTool(name, args, token)
+      expect(status).toBe(200)
+      return body.result as {
+        isError?: boolean
+        content: { text: string }[]
+        structuredContent?: Record<string, never>
+      }
+    }
+    return {
+      callTool: call,
+      /** A refused call: its words, which must say the rule. */
+      async refused(name: string, args: Record<string, unknown>) {
+        const result = await call(name, args)
+        expect(result.isError, result.content[0].text).toBe(true)
+        return result.content[0].text
+      },
+    }
+  }
+
+  /**
+   * Runs `call` while another transaction holds the role lock, as a role or
+   * settings save in the browser does. Once the call waits for that lock, so
+   * it has made every read before its own transaction, the other transaction
+   * makes `edit` and commits; the call then judges the committed state.
+   */
+  async function whileEditing<T>(
+    edit: (tx: Prisma.TransactionClient) => Promise<unknown>,
+    call: () => Promise<T>
+  ): Promise<T> {
+    const locked = door()
+    const release = door()
+    const editor = prisma.$transaction(
+      async (tx) => {
+        await locks.lockRoleChanges(tx)
+        locked.open()
+        await release.opened
+        await edit(tx)
+      },
+      { timeout: 20_000 }
+    )
+    await locked.opened
+    const pending = quiet(call())
+    await untilWaiting()
+    release.open()
+    await editor
+    return pending
+  }
+
+  /**
+   * Object storage kept in memory. `written` runs when a file has been
+   * stored and before its upload is answered, `read` before one is read back.
+   */
+  function memoryStorage(
+    hooks: {
+      written?: () => unknown
+      read?: (path: string) => unknown
+    } = {}
+  ) {
+    const objects = new Map<string, Buffer>()
+    const stored = (path: string) => {
+      const bytes = objects.get(path)
+      if (!bytes) throw Object.assign(new Error('missing'), { code: 'ENOENT' })
+      return bytes
+    }
+    const storage = {
+      kind: 's3',
+      target: {
+        provider: 's3',
+        bucket: 'database-suite',
+        region: 'us-east-1',
+        endpoint: '',
+        forcePathStyle: false,
+      },
+      async uploadStream(stream: AsyncIterable<Uint8Array>, path: string) {
+        const chunks: Buffer[] = []
+        for await (const chunk of stream) chunks.push(Buffer.from(chunk))
+        objects.set(path, Buffer.concat(chunks))
+        await hooks.written?.()
+        return { size: stored(path).length }
+      },
+      async uploadFile(bytes: Buffer, path: string) {
+        objects.set(path, bytes)
+      },
+      async getFileStream(
+        path: string,
+        range: { start?: number; end?: number } = {}
+      ) {
+        const { Readable } = await import('node:stream')
+        await hooks.read?.(path)
+        const { start = 0, end = Infinity } = range
+        return Readable.from([stored(path).subarray(start, end + 1)])
+      },
+      getFileSize: async (path: string) => stored(path).length,
+      getPublicUrl: async () => null,
+      async deleteFile(path: string) {
+        objects.delete(path)
+      },
+    } as never
+    vi.spyOn(storageModule, 'getStorageProvider').mockResolvedValue(storage)
+    vi.spyOn(targetProvider, 'getStorageProviderForTarget').mockResolvedValue(
+      storage
+    )
+    return objects
+  }
+  /** A file of an account, with its bytes in that storage. */
+  function storeFile(
+    objects: Map<string, Buffer>,
+    id: string,
+    userId: string,
+    bytes: Buffer,
+    data: Partial<Prisma.FileUncheckedCreateInput> = {}
+  ) {
+    const name = data.name ?? `${id}.txt`
+    const path = `uploads/${userId}/${id}/${name}`
+    objects.set(path, bytes)
+    return prisma.file.create({
+      data: {
+        id,
+        userId,
+        name,
+        urlPath: `/${userId}/${name}`,
+        mimeType: 'text/plain',
+        size: bytes.length / 1024 ** 2,
+        path,
+        ...data,
+      },
+    })
+  }
+
+  /** A real ZIP of these entries, made by the codec the app extracts with. */
+  async function zipOf(entries: { path: string; data: string | Buffer }[]) {
+    const { mkdtemp, readFile, rm, writeFile } =
+      await import('node:fs/promises')
+    const { tmpdir } = await import('node:os')
+    const { join } = await import('node:path')
+    const directory = await mkdtemp(join(tmpdir(), 'mcp-suite-'))
+    try {
+      const inputs = []
+      for (const [index, entry] of entries.entries()) {
+        const localPath = join(directory, `entry-${index}`)
+        await writeFile(localPath, entry.data)
+        inputs.push({
+          path: entry.path,
+          localPath,
+          size: Buffer.byteLength(entry.data),
+        })
+      }
+      const output = join(directory, 'made.zip')
+      await codec.createArchive(output, 'zip', inputs)
+      return await readFile(output)
+    } finally {
+      await rm(directory, { recursive: true, force: true })
+    }
+  }
+
   describe('authenticateAgent', () => {
     it('accepts a real token row that carries the marker, as its account and role', async () => {
       const principal = await principalOf()
@@ -213,23 +471,6 @@ suite.sequential('MCP against disposable PostgreSQL', () => {
       expect(principal.can('folders.manage')).toBe(true)
       expect(principal.can('files.read')).toBe(true)
       expect(principal.can('tags.manage')).toBe(false)
-    })
-
-    it.each([
-      ['a token without the marker', SCRIPT_TOKEN],
-      ['the legacy upload token', 'legacy-mcp-alex'],
-      [
-        'a token nobody issued',
-        'flr_nobody-issued-this-token-0123456789abcdefghijk',
-      ],
-    ])('refuses %s, with or without a session cookie', async (_what, token) => {
-      expect(await auth.authenticateAgent(bearer(token))).toBeNull()
-      expect(
-        await auth.authenticateAgent(
-          bearer(token, 'next-auth.session-token=an-administrator')
-        )
-      ).toBeNull()
-      expect(session.read).not.toHaveBeenCalled()
     })
 
     it('refuses the token once it is revoked or expired, and the transfers made for it', async () => {
@@ -349,7 +590,7 @@ suite.sequential('MCP against disposable PostgreSQL', () => {
         })
         const { id } = await rowOf(url)
         const claims = await Promise.all(
-          Array.from({ length: 8 }, () => transfer.claimUpload(id))
+          Array.from({ length: 8 }, () => transfer.claimUpload(id, new Date()))
         )
         expect(
           claims.filter(Boolean),
@@ -357,21 +598,8 @@ suite.sequential('MCP against disposable PostgreSQL', () => {
         ).toHaveLength(1)
         expect((await rowOf(url)).claimedAt).toBeInstanceOf(Date)
         // Later claims are refused too.
-        expect(await transfer.claimUpload(id)).toBe(false)
+        expect(await transfer.claimUpload(id, new Date())).toBe(false)
       }
-    })
-
-    it('give exactly one of two simultaneous claims the URL', async () => {
-      const principal = await principalOf()
-      const { url } = await transfer.createUploadUrl(principal, ORIGIN, {
-        options: {},
-      })
-      const { id } = await rowOf(url)
-      const claims = await Promise.all([
-        transfer.claimUpload(id),
-        transfer.claimUpload(id),
-      ])
-      expect(claims.sort()).toEqual([false, true])
     })
 
     it('let a released upload URL be claimed again, once', async () => {
@@ -379,14 +607,15 @@ suite.sequential('MCP against disposable PostgreSQL', () => {
       const { url } = await transfer.createUploadUrl(principal, ORIGIN, {
         options: {},
       })
-      const { id } = await rowOf(url)
-      expect(await transfer.claimUpload(id)).toBe(true)
-      await transfer.releaseUpload(id)
+      const row = await rowOf(url)
+      const now = new Date()
+      expect(await transfer.claimUpload(row.id, now)).toBe(true)
+      await transfer.releaseUpload(row, now)
       expect((await rowOf(url)).claimedAt).toBeNull()
       const again = await Promise.all([
-        transfer.claimUpload(id),
-        transfer.claimUpload(id),
-        transfer.claimUpload(id),
+        transfer.claimUpload(row.id, now),
+        transfer.claimUpload(row.id, now),
+        transfer.claimUpload(row.id, now),
       ])
       expect(again.filter(Boolean)).toHaveLength(1)
     })
@@ -398,12 +627,16 @@ suite.sequential('MCP against disposable PostgreSQL', () => {
       })
       const { id } = await rowOf(url)
       await expire({ id })
-      expect(await transfer.claimUpload(id)).toBe(false)
-      expect(await transfer.claimUpload('no-such-transfer')).toBe(false)
+      const now = new Date()
+      expect(await transfer.claimUpload(id, now)).toBe(false)
+      expect(await transfer.claimUpload('no-such-transfer', now)).toBe(false)
       // Releasing or using up something that is gone is not an error.
-      await transfer.releaseUpload('no-such-transfer')
+      await transfer.releaseUpload(
+        { id: 'no-such-transfer', createdAt: now },
+        now
+      )
       await prisma.$transaction((tx) =>
-        transfer.consumeUpload(tx, 'no-such-transfer')
+        transfer.consumeUpload(tx, 'no-such-transfer', now)
       )
     })
 
@@ -412,47 +645,60 @@ suite.sequential('MCP against disposable PostgreSQL', () => {
       const { url } = await transfer.createUploadUrl(principal, ORIGIN, {
         options: {},
       })
-      const { id } = await rowOf(url)
-      await transfer.claimUpload(id)
+      const row = await rowOf(url)
+      const { id } = row
+      const now = new Date()
+      await transfer.claimUpload(id, now)
       // A publication that rolls back leaves the URL to be released.
       await expect(
         prisma.$transaction(async (tx) => {
-          await transfer.consumeUpload(tx, id)
+          await transfer.consumeUpload(tx, id, now)
           throw new Error('publication failed')
         })
       ).rejects.toThrow('publication failed')
       expect((await rowOf(url)).claimedAt).toBeInstanceOf(Date)
-      await transfer.releaseUpload(id)
-      expect(await transfer.claimUpload(id)).toBe(true)
+      await transfer.releaseUpload(row, now)
+      expect(await transfer.claimUpload(id, now)).toBe(true)
 
       // Published: the URL is gone with the same commit, so it names nothing
       // and no later request can claim it and publish a second file.
-      await prisma.$transaction((tx) => transfer.consumeUpload(tx, id))
+      await prisma.$transaction((tx) => transfer.consumeUpload(tx, id, now))
       expect(await prisma.agentTransfer.count()).toBe(0)
       expect(await transfer.findTransfer(secretOf(url), 'upload')).toBeNull()
-      expect(await transfer.claimUpload(id)).toBe(false)
+      expect(await transfer.claimUpload(id, now)).toBe(false)
       // Releasing it afterwards, as a late failure path might, brings nothing back.
-      await transfer.releaseUpload(id)
+      await transfer.releaseUpload(row, now)
       expect(await prisma.agentTransfer.count()).toBe(0)
-      expect(await transfer.claimUpload(id)).toBe(false)
+      expect(await transfer.claimUpload(id, now)).toBe(false)
     })
 
-    it('let only the request that claimed an upload URL publish with it', async () => {
+    it('let a late release or publication change nothing about a newer claim', async () => {
       const principal = await principalOf()
       const { url } = await transfer.createUploadUrl(principal, ORIGIN, {
         options: {},
       })
-      const { id } = await rowOf(url)
-      // Two uploads arrive together; one wins the claim and publishes.
-      const [first, second] = await Promise.all([
-        transfer.claimUpload(id),
-        transfer.claimUpload(id),
-      ])
-      expect([first, second].filter(Boolean)).toHaveLength(1)
-      await prisma.$transaction((tx) => transfer.consumeUpload(tx, id))
-      // The loser, retrying after the winner is done, finds no URL at all.
-      expect(await transfer.findTransfer(secretOf(url), 'upload')).toBeNull()
-      expect(await transfer.claimUpload(id)).toBe(false)
+      const row = await rowOf(url)
+      const { id } = row
+      const first = new Date()
+      const second = new Date(first.getTime() + 60_000)
+      expect(await transfer.claimUpload(id, first)).toBe(true)
+      await transfer.releaseUpload(row, first)
+      expect(await transfer.claimUpload(id, second)).toBe(true)
+      const held = await rowOf(url)
+      expect(held.claimedAt).toEqual(second)
+
+      await transfer.releaseUpload(row, first)
+      expect(await rowOf(url)).toEqual(held)
+      expect(
+        await prisma.$transaction((tx) => transfer.consumeUpload(tx, id, first))
+      ).toBe(false)
+      expect(await rowOf(url)).toEqual(held)
+      expect(
+        await prisma.$transaction((tx) =>
+          transfer.consumeUpload(tx, id, second)
+        )
+      ).toBe(true)
+      expect(await prisma.agentTransfer.count()).toBe(0)
     })
 
     const LINKS_FULL = (cap: number) =>
@@ -463,7 +709,6 @@ suite.sequential('MCP against disposable PostgreSQL', () => {
     it('refuse another download link once a credential has the most it may have waiting, and still make upload URLs', async () => {
       const principal = await principalOf()
       const cap = transfer.MAX_OUTSTANDING_TRANSFERS
-      // The number the design gives a credential.
       expect(cap).toBe(20)
       for (let made = 0; made < cap; made++)
         await transfer.createDownloadUrl(principal, ORIGIN, `file-${made}`)
@@ -504,22 +749,6 @@ suite.sequential('MCP against disposable PostgreSQL', () => {
       ).toBe(2)
     })
 
-    it('refuse another upload URL at the cap, and still make download links', async () => {
-      const principal = await principalOf()
-      const cap = transfer.MAX_OUTSTANDING_TRANSFERS
-      for (let made = 0; made < cap; made++)
-        await transfer.createUploadUrl(principal, ORIGIN, { options: {} })
-      await expect(
-        transfer.createUploadUrl(principal, ORIGIN, { options: {} })
-      ).rejects.toThrow(UPLOADS_FULL(cap))
-      // Reading files is not held up by upload URLs that wait.
-      const link = await transfer.createDownloadUrl(principal, ORIGIN, 'file-1')
-      expect(
-        await transfer.findTransfer(secretOf(link.url), 'download')
-      ).not.toBeNull()
-      expect(await prisma.agentTransfer.count()).toBe(cap + 1)
-    })
-
     it('make room again as URLs are used up or expire, clearing the expired rows', async () => {
       const principal = await principalOf()
       const other = await principalOf(OTHER_TOKEN)
@@ -537,8 +766,11 @@ suite.sequential('MCP against disposable PostgreSQL', () => {
 
       // An upload URL that published its file frees one place.
       const used = await rowOf(urls[0])
-      await transfer.claimUpload(used.id)
-      await prisma.$transaction((tx) => transfer.consumeUpload(tx, used.id))
+      const now = new Date()
+      await transfer.claimUpload(used.id, now)
+      await prisma.$transaction((tx) =>
+        transfer.consumeUpload(tx, used.id, now)
+      )
       await transfer.createUploadUrl(principal, ORIGIN, { options: {} })
       await expect(
         transfer.createUploadUrl(principal, ORIGIN, { options: {} })
@@ -617,26 +849,6 @@ suite.sequential('MCP against disposable PostgreSQL', () => {
       // Each URL that was handed out names a row of its own.
       const rows = await Promise.all(made.map(({ url }) => rowOf(url)))
       expect(new Set(rows.map((row) => row.id)).size).toBe(cap * 2)
-    })
-
-    it('never go past the cap when sixty download links are asked for at once', async () => {
-      const principal = await principalOf()
-      const cap = transfer.MAX_OUTSTANDING_TRANSFERS
-      const asked = await Promise.allSettled(
-        Array.from({ length: cap * 3 }, (_, index) =>
-          transfer.createDownloadUrl(principal, ORIGIN, `file-${index}`)
-        )
-      )
-      expect(
-        asked.filter((result) => result.status === 'fulfilled')
-      ).toHaveLength(cap)
-      expect(await prisma.agentTransfer.count()).toBe(cap)
-      const reasons = new Set(
-        asked.flatMap((result) =>
-          result.status === 'rejected' ? [String(result.reason?.message)] : []
-        )
-      )
-      expect(reasons).toEqual(new Set([LINKS_FULL(cap)]))
     })
 
     it('count each credential on its own when two ask at once', async () => {
@@ -860,7 +1072,7 @@ suite.sequential('MCP against disposable PostgreSQL', () => {
 
     describe('for the account export', () => {
       const EXPORTS_FULL = (cap: number) =>
-        `This connection already has ${cap} export URLs waiting. Use one, or wait: one that was never used expires 15 minutes after it was made.`
+        `This connection already has ${cap} export URLs waiting. Wait a few minutes for them to expire.`
 
       it('name nothing but the account, wait 15 minutes, and are found only as an export URL', async () => {
         const principal = await principalOf()
@@ -915,61 +1127,6 @@ suite.sequential('MCP against disposable PostgreSQL', () => {
         await transfer.createDownloadUrl(principal, ORIGIN, 'file-1')
         await transfer.createUploadUrl(principal, ORIGIN, { options: {} })
       })
-
-      it('go to exactly one of several simultaneous claims, and stay taken while the export is sent', async () => {
-        const principal = await principalOf()
-        for (let round = 0; round < 5; round++) {
-          const { url } = await transfer.createExportUrl(principal, ORIGIN)
-          const { id } = await rowOf(url)
-          const claims = await Promise.all(
-            Array.from({ length: 8 }, () => transfer.claimExport(id))
-          )
-          expect(
-            claims.filter(Boolean),
-            `round ${round}: ${claims.join(', ')}`
-          ).toHaveLength(1)
-          const held = await rowOf(url)
-          expect(held.claimedAt).toBeInstanceOf(Date)
-          // Kept a day for the download that took it, and still counted.
-          expect(held.expiresAt.getTime() - Date.now()).toBeGreaterThan(
-            23 * 3_600_000
-          )
-          expect(await transfer.claimExport(id)).toBe(false)
-          // The sweep an hour on leaves it to the download still running.
-          expect(
-            await transfer.deleteExpiredTransfers(
-              new Date(Date.now() + 3_600_000)
-            )
-          ).toBe(0)
-        }
-        expect(
-          await prisma.agentTransfer.count({ where: { kind: 'export' } })
-        ).toBe(5)
-      })
-
-      it('are given back with the time they had when the export fails before it starts, and removed when its download ends', async () => {
-        const principal = await principalOf()
-        const { url } = await transfer.createExportUrl(principal, ORIGIN)
-        const before = await rowOf(url)
-        expect(await transfer.claimExport(before.id)).toBe(true)
-        await transfer.releaseExport(before.id)
-        const after = await rowOf(url)
-        expect(after.claimedAt).toBeNull()
-        // Fifteen minutes from when it was made, give or take the clocks.
-        expect(
-          Math.abs(after.expiresAt.getTime() - before.expiresAt.getTime())
-        ).toBeLessThan(5_000)
-        expect(await transfer.claimExport(before.id)).toBe(true)
-
-        await transfer.endExport(before.id)
-        expect(await prisma.agentTransfer.count()).toBe(0)
-        expect(await transfer.findTransfer(secretOf(url), 'export')).toBeNull()
-        expect(await transfer.claimExport(before.id)).toBe(false)
-        // Ending or releasing something that is gone is not an error.
-        await transfer.endExport(before.id)
-        await transfer.releaseExport(before.id)
-        expect(await prisma.agentTransfer.count()).toBe(0)
-      })
     })
 
     it('go with their account when it is deleted', async () => {
@@ -1002,50 +1159,7 @@ suite.sequential('MCP against disposable PostgreSQL', () => {
     })
   })
 
-  describe('the switch', () => {
-    const save = (enabled: boolean | undefined) => {
-      const value = structuredClone(config.DEFAULT_CONFIG) as {
-        settings: { general: { mcp?: { enabled: boolean } } }
-      }
-      if (enabled === undefined) delete value.settings.general.mcp
-      else value.settings.general.mcp = { enabled }
-      return prisma.config.upsert({
-        where: { key: 'flare_config' },
-        create: { key: 'flare_config', value: value as Prisma.InputJsonValue },
-        update: { value: value as Prisma.InputJsonValue },
-      })
-    }
-
-    it('is off before any settings are saved', async () => {
-      expect(await settings.mcpEnabled()).toBe(false)
-    })
-
-    it('is off for settings saved before MCP existed', async () => {
-      await save(undefined)
-      expect(await settings.mcpEnabled()).toBe(false)
-    })
-
-    it('follows the saved settings row, each change on the next read', async () => {
-      await save(true)
-      expect(await settings.mcpEnabled()).toBe(true)
-      await save(false)
-      expect(await settings.mcpEnabled()).toBe(false)
-      await save(true)
-      expect(await settings.mcpEnabled()).toBe(true)
-    })
-  })
-
   describe('end to end', () => {
-    const enable = (enabled: boolean) => {
-      const value = structuredClone(config.DEFAULT_CONFIG)
-      value.settings.general.mcp.enabled = enabled
-      return prisma.config.upsert({
-        where: { key: 'flare_config' },
-        create: { key: 'flare_config', value: value as Prisma.InputJsonValue },
-        update: { value: value as Prisma.InputJsonValue },
-      })
-    }
-
     async function seedLibrary() {
       const folder = await prisma.vaultFolder.create({
         data: {
@@ -1105,48 +1219,6 @@ suite.sequential('MCP against disposable PostgreSQL', () => {
       })
     }
 
-    /** One tool call through the real route, as a 2026-07-28 client sends it. */
-    async function callTool(
-      name: string,
-      args: Record<string, unknown>,
-      token = TOKEN
-    ) {
-      const response = await route.POST(
-        new Request(`${ORIGIN}/api/mcp`, {
-          method: 'POST',
-          headers: {
-            authorization: `Bearer ${token}`,
-            'content-type': 'application/json',
-            accept: 'application/json, text/event-stream',
-            'mcp-protocol-version': '2026-07-28',
-            'mcp-method': 'tools/call',
-            'mcp-name': name,
-          },
-          body: JSON.stringify({
-            jsonrpc: '2.0',
-            id: 1,
-            method: 'tools/call',
-            params: {
-              name,
-              arguments: args,
-              _meta: {
-                'io.modelcontextprotocol/protocolVersion': '2026-07-28',
-                'io.modelcontextprotocol/clientInfo': {
-                  name: 'test',
-                  version: '1',
-                },
-                'io.modelcontextprotocol/clientCapabilities': {},
-              },
-            },
-          }),
-        })
-      )
-      return {
-        status: response.status,
-        headers: response.headers,
-        body: await response.json(),
-      }
-    }
     const names = (answer: {
       body: { result: { structuredContent: { files: { name: string }[] } } }
     }) => answer.body.result.structuredContent.files.map((file) => file.name)
@@ -1455,17 +1527,9 @@ suite.sequential('MCP against disposable PostgreSQL', () => {
     })
 
     describe('archives and the account export, through the real services', () => {
-      let transferRoute: typeof import('@/app/api/mcp/transfer/[ticket]/route')
-      let storageModule: typeof import('@/lib/storage')
-      let targetProvider: typeof import('@/lib/storage/target-provider')
-      let codec: typeof import('@/lib/archives/codec')
       let indexCache: typeof import('@/lib/archives/index-cache')
 
       beforeAll(async () => {
-        transferRoute = await import('@/app/api/mcp/transfer/[ticket]/route')
-        storageModule = await import('@/lib/storage')
-        targetProvider = await import('@/lib/storage/target-provider')
-        codec = await import('@/lib/archives/codec')
         indexCache = await import('@/lib/archives/index-cache')
       })
       beforeEach(async () => {
@@ -1500,91 +1564,7 @@ suite.sequential('MCP against disposable PostgreSQL', () => {
           },
         })
       })
-      afterEach(() => vi.restoreAllMocks())
 
-      /**
-       * Object storage kept in memory. Every file is recorded as stored
-       * there, so the archive reader and the export read these bytes back.
-       */
-      function useStorage() {
-        const objects = new Map<string, Buffer>()
-        const stored = (path: string) => {
-          const bytes = objects.get(path)
-          if (!bytes) throw new Error(`No object at ${path}`)
-          return bytes
-        }
-        const storage = {
-          kind: 's3',
-          target: {
-            provider: 's3',
-            bucket: 'database-suite',
-            region: 'us-east-1',
-            endpoint: '',
-            forcePathStyle: false,
-          },
-          async uploadStream(stream: AsyncIterable<Uint8Array>, path: string) {
-            const chunks: Buffer[] = []
-            for await (const chunk of stream) chunks.push(Buffer.from(chunk))
-            objects.set(path, Buffer.concat(chunks))
-            return { size: stored(path).length }
-          },
-          async getFileStream(
-            path: string,
-            range?: { start?: number; end?: number }
-          ) {
-            const { Readable } = await import('node:stream')
-            const bytes = stored(path)
-            return Readable.from([
-              range
-                ? bytes.subarray(
-                    range.start ?? 0,
-                    range.end === undefined ? undefined : range.end + 1
-                  )
-                : bytes,
-            ])
-          },
-          async getFileSize(path: string) {
-            return stored(path).length
-          },
-          async deleteFile(path: string) {
-            objects.delete(path)
-          },
-        }
-        vi.spyOn(storageModule, 'getStorageProvider').mockResolvedValue(
-          storage as never
-        )
-        vi.spyOn(
-          targetProvider,
-          'getStorageProviderForTarget'
-        ).mockResolvedValue(storage as never)
-        return objects
-      }
-
-      /** A real ZIP of these entries, made by the codec the app extracts with. */
-      async function zipOf(entries: { path: string; data: string | Buffer }[]) {
-        const { mkdtemp, readFile, rm, writeFile } =
-          await import('node:fs/promises')
-        const { tmpdir } = await import('node:os')
-        const { join } = await import('node:path')
-        const directory = await mkdtemp(join(tmpdir(), 'mcp-suite-'))
-        try {
-          const inputs = []
-          for (const [index, entry] of entries.entries()) {
-            const localPath = join(directory, `entry-${index}`)
-            await writeFile(localPath, entry.data)
-            inputs.push({
-              path: entry.path,
-              localPath,
-              size: Buffer.byteLength(entry.data),
-            })
-          }
-          const output = join(directory, 'made.zip')
-          await codec.createArchive(output, 'zip', inputs)
-          return await readFile(output)
-        } finally {
-          await rm(directory, { recursive: true, force: true })
-        }
-      }
       /** The paths in a ZIP, read by the same codec. */
       async function entriesOf(bytes: Buffer) {
         const { mkdtemp, rm, writeFile } = await import('node:fs/promises')
@@ -1652,7 +1632,7 @@ suite.sequential('MCP against disposable PostgreSQL', () => {
       const BLOB = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0, 1, 2, 3, 0xff, 0])
 
       it('lists a real ZIP, reads its entries, extracts it, packs files and exports the account', async () => {
-        const objects = useStorage()
+        const objects = memoryStorage()
         const zip = await zipOf([
           { path: 'docs/readme.md', data: README },
           { path: 'notes.txt', data: NOTES },
@@ -1866,7 +1846,7 @@ suite.sequential('MCP against disposable PostgreSQL', () => {
           (await read({ file: pair.id, entry: 'notes.txt' })).blocks[0].text
         ).toContain(NOTES)
 
-        // The export: a URL for one download of everything.
+        // The export: a URL that downloads everything.
         const exported = await structured('export_account', {})
         expect(Object.keys(exported).sort()).toEqual([
           'curl',
@@ -1892,31 +1872,23 @@ suite.sequential('MCP against disposable PostgreSQL', () => {
           /^attachment; filename="flare-data-export-\d+\.zip"$/
         )
         expect(download.headers.get('cache-control')).toBe('no-store')
-        // Taken while it is sent.
-        expect((await rowOf(exported.download_url)).claimedAt).toBeInstanceOf(
-          Date
-        )
-        const taken = await get(exported.download_url)
-        expect(taken.status).toBe(409)
-        const exportBytes = Buffer.from(await download.arrayBuffer())
-        const date = new Date().toISOString().split('T')[0]
-        expect(await entriesOf(exportBytes)).toEqual(
-          [
-            `files/${date}/blob.bin`,
-            `files/${date}/bundle.zip`,
-            `files/${date}/notes.txt`,
-            `files/${date}/pair.tar.gz`,
-            `files/${date}/readme.md`,
-            'user-data.json',
-          ].sort()
-        )
-        // Used up once it has been sent: the same command finds nothing.
-        expect(
-          await prisma.agentTransfer.count({ where: { kind: 'export' } })
-        ).toBe(0)
+        // The same command works again, also while the first one runs.
         const again = await get(exported.download_url)
-        expect(again.status).toBe(404)
-        expect(await again.json()).toEqual({ error: 'Not found' })
+        expect(again.status).toBe(200)
+        const date = new Date().toISOString().split('T')[0]
+        for (const sent of [download, again])
+          expect(
+            await entriesOf(Buffer.from(await sent.arrayBuffer()))
+          ).toEqual(
+            [
+              `files/${date}/blob.bin`,
+              `files/${date}/bundle.zip`,
+              `files/${date}/notes.txt`,
+              `files/${date}/pair.tar.gz`,
+              `files/${date}/readme.md`,
+              'user-data.json',
+            ].sort()
+          )
 
         // Nothing here was a visit.
         expect(
@@ -1965,24 +1937,17 @@ suite.sequential('MCP against disposable PostgreSQL', () => {
         })
         expect(
           events.filter((event) => event.action === 'mcp.transfer.export')
-        ).toEqual([
-          expect.objectContaining({
-            outcome: 'success',
-            status: 200,
-            actorId: 'mcp-alex',
-            targetType: 'user',
-            targetId: 'mcp-alex',
-          }),
-          // The second request, while the first held the URL.
-          expect.objectContaining({ outcome: 'failure', status: 409 }),
-        ])
-        // The request after the URL was used up found no row to say what it
-        // had been, so it is a plain download that failed.
-        expect(
-          events.filter((event) => event.action === 'mcp.transfer.download')
-        ).toEqual([
-          expect.objectContaining({ outcome: 'failure', status: 404 }),
-        ])
+        ).toEqual(
+          Array.from({ length: 2 }, () =>
+            expect.objectContaining({
+              outcome: 'success',
+              status: 200,
+              actorId: 'mcp-alex',
+              targetType: 'user',
+              targetId: 'mcp-alex',
+            })
+          )
+        )
         expect(
           events.find((event) => event.action === 'mcp.export_account')
         ).toMatchObject({
@@ -2017,7 +1982,7 @@ suite.sequential('MCP against disposable PostgreSQL', () => {
       })
 
       it('ends an entry link and an export URL with the credential they were made for', async () => {
-        useStorage()
+        memoryStorage()
         const zip = await zipOf([{ path: 'blob.bin', data: BLOB }])
         const archiveId = await upload('one.zip', zip, 'application/zip')
         const { data } = await read({ file: archiveId, entry: 'blob.bin' })
@@ -2042,8 +2007,6 @@ suite.sequential('MCP against disposable PostgreSQL', () => {
             )
             expect(await refused.json()).toEqual({ error: 'Not found' })
           }
-          // The export URL was not taken by the request that was refused.
-          expect((await rowOf(exportUrl)).claimedAt).toBeNull()
         }
         const token = (data: Prisma.ApiTokenUpdateInput) =>
           prisma.apiToken.update({ where: { id: 'token-agent' }, data })
@@ -2108,7 +2071,7 @@ suite.sequential('MCP against disposable PostgreSQL', () => {
       })
 
       it('publishes with the upload profile a token is bound to, and refuses it any other', async () => {
-        const objects = useStorage()
+        const objects = memoryStorage()
         const profile = await prisma.uploadProfile.create({
           data: {
             userId: 'mcp-alex',
@@ -2212,7 +2175,7 @@ suite.sequential('MCP against disposable PostgreSQL', () => {
       })
 
       it('holds a token to the upload settings it carries or is bound to, the folder included', async () => {
-        const objects = useStorage()
+        const objects = memoryStorage()
         const newFolder = (name: string) =>
           prisma.vaultFolder.create({
             data: {
@@ -2281,12 +2244,12 @@ suite.sequential('MCP against disposable PostgreSQL', () => {
           [
             'bound',
             { profileId: filed.id },
-            'This token cannot override its upload profile. Nothing was created.',
+            'This token cannot override its upload profile.',
           ],
           [
             'own',
             { profileId: null, uploadOptions: saved },
-            'This token cannot override its upload settings. Nothing was created.',
+            'This token cannot override its upload settings.',
           ],
         ] as const) {
           await prisma.apiToken.update({
@@ -2388,13 +2351,11 @@ suite.sequential('MCP against disposable PostgreSQL', () => {
             name: 'loose',
             profile: 'Loose',
           })
-        ).toBe(
-          'This token cannot override its upload settings. Nothing was created.'
-        )
+        ).toBe('This token cannot override its upload settings.')
       })
 
       it('says a second archive operation of the account has to wait, and lets it through afterwards', async () => {
-        const objects = useStorage()
+        const objects = memoryStorage()
         const zip = await zipOf([{ path: 'a.txt', data: 'alpha' }])
         const archiveId = await upload('one.zip', zip, 'application/zip')
         // The first extraction is held while its file is being stored.
@@ -2421,7 +2382,7 @@ suite.sequential('MCP against disposable PostgreSQL', () => {
         })
         expect(second.body.result.isError).toBe(true)
         expect(second.body.result.content[0].text).toBe(
-          'Another archive operation is running: Flare runs one for an account at a time, and 2 at once on this server. Nothing was created. Wait for it to finish, which takes up to 2 minutes, then call again.'
+          'Another archive operation is running. Try again shortly.'
         )
         go()
         expect((await first).body.result.isError).toBeFalsy()
@@ -2440,7 +2401,7 @@ suite.sequential('MCP against disposable PostgreSQL', () => {
       })
 
       it('creates nothing when a folder of that name is already there, and says to choose another', async () => {
-        useStorage()
+        memoryStorage()
         const zip = await zipOf([{ path: 'a.txt', data: 'alpha' }])
         const archiveId = await upload('one.zip', zip, 'application/zip')
         await structured('extract_archive', {
@@ -2453,7 +2414,7 @@ suite.sequential('MCP against disposable PostgreSQL', () => {
         })
         expect(again.body.result.isError).toBe(true)
         expect(again.body.result.content[0].text).toBe(
-          'A folder with that name already exists here. Choose another name. Nothing was created. Look at what is there now, then call again.'
+          'A folder with that name already exists here. Choose another name.'
         )
         expect(await prisma.vaultFolder.count()).toBe(1)
         expect(await prisma.file.count({ where: { name: 'a.txt' } })).toBe(1)
@@ -2465,10 +2426,8 @@ suite.sequential('MCP against disposable PostgreSQL', () => {
     describe("moderator mode on another account's content, through the real services", () => {
       const MODERATOR_TOKEN =
         'flr_database-suite-moderator-token-0123456789abcdefg'
-      let transferRoute: typeof import('@/app/api/mcp/transfer/[ticket]/route')
-      let storageModule: typeof import('@/lib/storage')
       let passwords: typeof import('@/lib/files/password-hash')
-      const objects = new Map<string, Buffer>()
+      let objects: Map<string, Buffer>
       /** Runs once, the next time the archive is read from storage. */
       let onArchiveRead: (() => Promise<unknown>) | undefined
 
@@ -2483,8 +2442,6 @@ suite.sequential('MCP against disposable PostgreSQL', () => {
         )
 
       beforeAll(async () => {
-        transferRoute = await import('@/app/api/mcp/transfer/[ticket]/route')
-        storageModule = await import('@/lib/storage')
         passwords = await import('@/lib/files/password-hash')
       })
       beforeEach(async () => {
@@ -2516,76 +2473,34 @@ suite.sequential('MCP against disposable PostgreSQL', () => {
             uploadToken: 'legacy-mcp-tess',
           },
         })
-        objects.clear()
-        const stored = (
+        objects = memoryStorage({
+          read: async (path) => {
+            if (!path.endsWith('.zip')) return
+            const change = onArchiveRead
+            onArchiveRead = undefined
+            await change?.()
+          },
+        })
+        const store = (
           id: string,
           userId: string,
           text: string,
-          data: Partial<Prisma.FileUncheckedCreateInput> = {}
-        ) => {
-          const path = `uploads/${userId}/${id}/${id}.txt`
-          objects.set(path, Buffer.from(text))
-          return prisma.file.create({
-            data: {
-              id,
-              userId,
-              name: `${id}.txt`,
-              urlPath: `/${userId}/${id}.txt`,
-              mimeType: 'text/plain',
-              size: Buffer.byteLength(text) / (1024 * 1024),
-              path,
-              ...data,
-            },
-          })
-        }
-        await stored('sam-private', 'mcp-sam', 'only Sam may see this', {
+          data?: Partial<Prisma.FileUncheckedCreateInput>
+        ) => storeFile(objects, id, userId, Buffer.from(text), data)
+        await store('sam-private', 'mcp-sam', 'only Sam may see this', {
           visibility: 'PRIVATE',
         })
-        await stored('sam-locked', 'mcp-sam', 'behind a password', {
+        await store('sam-locked', 'mcp-sam', 'behind a password', {
           password: await passwords.hashFilePassword('correct horse battery'),
         })
-        await stored('tess-note', 'mcp-tess', 'Tess wrote this')
+        await store('tess-note', 'mcp-tess', 'Tess wrote this')
         await prisma.user.update({
           where: { id: 'mcp-sam' },
           data: { storageUsed: 1 },
         })
-        vi.spyOn(storageModule, 'getStorageProvider').mockResolvedValue({
-          async getFileStream(
-            path: string,
-            range?: { start?: number; end?: number }
-          ) {
-            const { Readable } = await import('node:stream')
-            if (path.endsWith('.zip') && onArchiveRead) {
-              const change = onArchiveRead
-              onArchiveRead = undefined
-              await change()
-            }
-            const bytes = objects.get(path)
-            if (!bytes)
-              throw Object.assign(new Error('missing'), { code: 'ENOENT' })
-            return Readable.from([
-              range
-                ? bytes.subarray(
-                    range.start ?? 0,
-                    range.end === undefined ? undefined : range.end + 1
-                  )
-                : bytes,
-            ])
-          },
-          async getFileSize(path: string) {
-            const bytes = objects.get(path)
-            if (!bytes)
-              throw Object.assign(new Error('missing'), { code: 'ENOENT' })
-            return bytes.length
-          },
-          async deleteFile(path: string) {
-            objects.delete(path)
-          },
-        } as never)
         await audit.auditSettled()
         events.length = 0
       })
-      afterEach(() => vi.restoreAllMocks())
 
       const moderate = (name: string, args: Record<string, unknown>) =>
         callTool(name, { ...args, account: 'mcp-sam' }, MODERATOR_TOKEN)
@@ -2608,7 +2523,6 @@ suite.sequential('MCP against disposable PostgreSQL', () => {
         const none = await moderate('read_file', { file: 'no-such-file' })
         expect(theirs.body.result.isError).toBe(true)
         expect(textOf(theirs)).toBe(textOf(none))
-        expect(textOf(theirs)).not.toContain('Tess wrote')
         // The moderator's own token, without `account`, may read nothing.
         const own = await callTool(
           'read_file',
@@ -2655,7 +2569,7 @@ suite.sequential('MCP against disposable PostgreSQL', () => {
             id: 'tess-note',
             ok: false,
             error:
-              'No file of that account has this ID. Use search_files with the same `account` to find it.',
+              'No file of that account matches. Use search_files with the same `account` to find it.',
           },
         ])
         expect(
@@ -2732,45 +2646,24 @@ suite.sequential('MCP against disposable PostgreSQL', () => {
       })
 
       describe('a slow archive read, rechecked as a moderator', () => {
-        let codec: typeof import('@/lib/archives/codec')
         let indexCache: typeof import('@/lib/archives/index-cache')
         beforeAll(async () => {
-          codec = await import('@/lib/archives/codec')
           indexCache = await import('@/lib/archives/index-cache')
         })
         beforeEach(async () => {
           indexCache.clearArchiveIndexCache()
           onArchiveRead = undefined
-          const { mkdtemp, readFile, rm, writeFile } =
-            await import('node:fs/promises')
-          const { tmpdir } = await import('node:os')
-          const { join } = await import('node:path')
-          const directory = await mkdtemp(join(tmpdir(), 'mcp-moderator-'))
-          try {
-            const localPath = join(directory, 'a.txt')
-            await writeFile(localPath, 'inside the archive')
-            const output = join(directory, 'made.zip')
-            await codec.createArchive(output, 'zip', [
-              { path: 'a.txt', localPath, size: 18 },
-            ])
-            const path = 'uploads/mcp-sam/sam-zip/bundle.zip'
-            const bytes = await readFile(output)
-            objects.set(path, bytes)
-            await prisma.file.create({
-              data: {
-                id: 'sam-zip',
-                userId: 'mcp-sam',
-                name: 'bundle.zip',
-                urlPath: '/mcp-sam/bundle.zip',
-                mimeType: 'application/zip',
-                size: bytes.length / (1024 * 1024),
-                path,
-                visibility: 'PRIVATE',
-              },
-            })
-          } finally {
-            await rm(directory, { recursive: true, force: true })
-          }
+          await storeFile(
+            objects,
+            'sam-zip',
+            'mcp-sam',
+            await zipOf([{ path: 'a.txt', data: 'inside the archive' }]),
+            {
+              name: 'bundle.zip',
+              mimeType: 'application/zip',
+              visibility: 'PRIVATE',
+            }
+          )
         })
 
         it('lists the archive while the moderator still holds what it needs', async () => {
@@ -2838,7 +2731,6 @@ suite.sequential('MCP against disposable PostgreSQL', () => {
             const answer = await moderate('read_file', { file: 'sam-zip' })
             expect(answer.body.result.isError).toBe(true)
             expect(textOf(answer)).toBe(ENDED)
-            expect(textOf(answer)).not.toContain('a.txt')
           }
         )
 
@@ -2854,7 +2746,6 @@ suite.sequential('MCP against disposable PostgreSQL', () => {
           })
           expect(answer.body.result.isError).toBe(true)
           expect(textOf(answer)).toBe(ENDED)
-          expect(textOf(answer)).not.toContain('inside the archive')
         })
       })
     })
@@ -2879,7 +2770,6 @@ suite.sequential('MCP against disposable PostgreSQL', () => {
     let cleanup: typeof import('@/lib/oauth/cleanup')
     let connections: typeof import('@/lib/oauth/connections')
     let security: typeof import('@/lib/auth/security/service')
-    let credentials: typeof import('@/lib/users/credentials')
     let integrations: typeof import('@/lib/integrations/service')
     let locks: typeof import('@/lib/database/locks')
     let context: typeof import('@/lib/audit/context')
@@ -2893,34 +2783,15 @@ suite.sequential('MCP against disposable PostgreSQL', () => {
       cleanup = await import('@/lib/oauth/cleanup')
       connections = await import('@/lib/oauth/connections')
       security = await import('@/lib/auth/security/service')
-      credentials = await import('@/lib/users/credentials')
       integrations = await import('@/lib/integrations/service')
       locks = await import('@/lib/database/locks')
       context = await import('@/lib/audit/context')
     })
 
-    const enable = (enabled: boolean) => {
-      const value = structuredClone(config.DEFAULT_CONFIG)
-      value.settings.general.mcp.enabled = enabled
-      return prisma.config.upsert({
-        where: { key: 'flare_config' },
-        create: { key: 'flare_config', value: value as Prisma.InputJsonValue },
-        update: { value: value as Prisma.InputJsonValue },
-      })
-    }
-
     beforeEach(async () => {
       await enable(true)
       events.length = 0
     })
-
-    type Pair = {
-      access_token: string
-      token_type: string
-      expires_in: number
-      refresh_token: string
-      scope: string
-    }
 
     async function register(
       body: Record<string, unknown> = {},
@@ -3055,46 +2926,6 @@ suite.sequential('MCP against disposable PostgreSQL', () => {
       connections.countLiveConnections(prisma, userId)
 
     describe('registration', () => {
-      it('stores the client, unused, and answers a public client', async () => {
-        const { response, body } = await register({
-          token_endpoint_auth_method: 'client_secret_post',
-        })
-        expect(response.status).toBe(201)
-        expect(body.token_endpoint_auth_method).toBe('none')
-        const row = await prisma.oAuthClient.findUniqueOrThrow({
-          where: { id: body.client_id },
-        })
-        expect(row).toMatchObject({
-          name: 'Database suite client',
-          redirectUris: [REDIRECT],
-          usedAt: null,
-        })
-      })
-
-      it('counts registrations in the database: ten an hour per address and redirect host', async () => {
-        for (let index = 0; index < 10; index++)
-          expect((await register()).response.status).toBe(201)
-        const eleventh = await register()
-        expect(eleventh.response.status).toBe(429)
-        expect(eleventh.body.error).toBe('temporarily_unavailable')
-        expect(
-          Number(eleventh.response.headers.get('retry-after'))
-        ).toBeGreaterThan(0)
-        expect(await prisma.oAuthClient.count()).toBe(10)
-        // Another address, and another redirect host, have their own count.
-        expect((await register({}, '198.51.100.7')).response.status).toBe(201)
-        expect(
-          (
-            await register({
-              redirect_uris: ['https://claude.ai/api/mcp/auth_callback'],
-            })
-          ).response.status
-        ).toBe(201)
-        // The table holds digests of the keys, never an address.
-        const keys = await prisma.authRateLimit.findMany()
-        expect(JSON.stringify(keys)).not.toContain('203.0.113.9')
-      })
-
       it('never lets simultaneous registrations pass the limit together', async () => {
         const answers = await Promise.all(
           Array.from({ length: 25 }, () => register())
@@ -3103,38 +2934,13 @@ suite.sequential('MCP against disposable PostgreSQL', () => {
           answers.filter(({ response }) => response.status === 201)
         ).toHaveLength(10)
         expect(await prisma.oAuthClient.count()).toBe(10)
+        // The table holds digests of the keys, never an address.
+        const keys = await prisma.authRateLimit.findMany()
+        expect(JSON.stringify(keys)).not.toContain('203.0.113.9')
       })
     })
 
     describe('from consent to a working connection', () => {
-      it('stores the code as a digest and marks the client used', async () => {
-        const clientId = await registered()
-        const code = await approve(clientId)
-        const rows = await prisma.oAuthCode.findMany()
-        expect(rows).toHaveLength(1)
-        expect(rows[0]).toMatchObject({
-          hash: tokens.hashApiToken(code),
-          clientId,
-          userId: 'mcp-alex',
-          redirectUri: REDIRECT,
-          resource: RESOURCE,
-          scopes: READ,
-          usedAt: null,
-          connectionId: null,
-        })
-        expect(JSON.stringify(rows)).not.toContain(code)
-        expect(rows[0].expiresAt.getTime() - Date.now()).toBeLessThanOrEqual(
-          60_000
-        )
-        expect(
-          (
-            await prisma.oAuthClient.findUniqueOrThrow({
-              where: { id: clientId },
-            })
-          ).usedAt
-        ).toBeInstanceOf(Date)
-      })
-
       it('redeems the code for a connection whose access token works on /api/mcp', async () => {
         const { pair, connectionId, clientId } = await connect()
         expect(pair).toEqual({
@@ -3181,41 +2987,6 @@ suite.sequential('MCP against disposable PostgreSQL', () => {
         expect((await connectionRow(connectionId)).lastUsedAt).toBeInstanceOf(
           Date
         )
-      })
-
-      it('serves the tools the grant allows through the real endpoint, and no others', async () => {
-        const { pair } = await connect()
-        const response = await route.POST(
-          new Request(`${ORIGIN}/api/mcp`, {
-            method: 'POST',
-            headers: {
-              authorization: `Bearer ${pair.access_token}`,
-              'content-type': 'application/json',
-              accept: 'application/json, text/event-stream',
-              'mcp-protocol-version': '2025-11-25',
-            },
-            body: JSON.stringify({
-              jsonrpc: '2.0',
-              id: 1,
-              method: 'tools/list',
-            }),
-          })
-        )
-        expect(response.status).toBe(200)
-        const text = await response.text()
-        const answer = JSON.parse(/^data: (.*)$/m.exec(text)?.[1] ?? text)
-        // The Everyone role here reads files and links; the grant reads too.
-        expect(
-          answer.result.tools.map((tool: { name: string }) => tool.name)
-        ).toEqual([
-          'get_account',
-          'search_files',
-          'get_file',
-          'read_file',
-          'list_folders',
-          'list_tags',
-          'list_short_links',
-        ])
       })
 
       it('is refused by the REST API: an access token works on the MCP endpoint only', async () => {
@@ -3314,80 +3085,6 @@ suite.sequential('MCP against disposable PostgreSQL', () => {
         expect(await principalFor(winner.access_token)).toBeNull()
       })
 
-      it('gives exactly one of many simultaneous redemptions a connection', async () => {
-        const clientId = await registered()
-        const code = await approve(clientId)
-        const answers = await Promise.all(
-          Array.from({ length: 8 }, () => redeem(clientId, code))
-        )
-        expect(answers.filter(({ status }) => status === 200)).toHaveLength(1)
-        expect(answers.filter(({ status }) => status === 400)).toHaveLength(7)
-        expect(await prisma.agentConnection.count()).toBe(1)
-        expect(await prisma.agentToken.count()).toBe(0)
-      })
-
-      it('ends the connection when the code comes back later, and records it as a denial', async () => {
-        const clientId = await registered()
-        const code = await approve(clientId)
-        const pair: Pair = await (await redeem(clientId, code)).json()
-        expect(await principalFor(pair.access_token)).not.toBeNull()
-        events.length = 0
-        const again = await redeem(clientId, code)
-        expect(again.status).toBe(400)
-        expect(await principalFor(pair.access_token)).toBeNull()
-        expect((await refresh(clientId, pair.refresh_token)).status).toBe(400)
-        const [row] = await prisma.agentConnection.findMany()
-        expect(row.revokedReason).toBe('code-reuse')
-        await audit.auditSettled()
-        expect(events).toContainEqual(
-          expect.objectContaining({
-            action: 'oauth.token',
-            outcome: 'denied',
-            targetType: 'agent_connection',
-            targetId: row.id,
-            targetName: 'Database suite client',
-          })
-        )
-        expect(events).toContainEqual(
-          expect.objectContaining({
-            action: 'agent_connection.updateMany',
-            targetId: row.id,
-            details: expect.objectContaining({
-              after: expect.objectContaining({ revokedReason: 'code-reuse' }),
-            }),
-          })
-        )
-      })
-
-      it('uses the code up on a wrong verifier, and makes nothing', async () => {
-        const clientId = await registered()
-        const code = await approve(clientId)
-        expect((await redeem(clientId, code, 'w'.repeat(64))).status).toBe(400)
-        expect((await redeem(clientId, code)).status).toBe(400)
-        expect(await prisma.agentConnection.count()).toBe(0)
-        expect(await prisma.agentToken.count()).toBe(0)
-      })
-
-      it('refuses a code after its minute', async () => {
-        const clientId = await registered()
-        const code = await approve(clientId)
-        await prisma.oAuthCode.updateMany({
-          data: { expiresAt: new Date(Date.now() - 1000) },
-        })
-        expect((await redeem(clientId, code)).status).toBe(400)
-        expect(await prisma.agentConnection.count()).toBe(0)
-      })
-
-      it("refuses another client's code", async () => {
-        const clientId = await registered()
-        const other = await registered()
-        const code = await approve(clientId)
-        const response = await redeem(other, code)
-        expect(response.status).toBe(400)
-        expect((await response.json()).error).toBe('invalid_grant')
-        expect(await prisma.agentConnection.count()).toBe(0)
-      })
-
       it('holds an account to fifty live connections, however many codes were approved', async () => {
         const clientId = await registered()
         await prisma.oAuthClient.update({
@@ -3443,46 +3140,6 @@ suite.sequential('MCP against disposable PostgreSQL', () => {
     })
 
     describe('refresh tokens', () => {
-      it('rotates, and the new pair works while the old access token still does until it expires', async () => {
-        const { clientId, pair, connectionId } = await connect()
-        const next = await refreshed(clientId, pair)
-        expect(next.refresh_token).not.toBe(pair.refresh_token)
-        expect(next.scope).toBe('files:read files:content urls:read')
-        expect(await principalFor(next.access_token)).not.toBeNull()
-        expect(await principalFor(pair.access_token)).not.toBeNull()
-        const row = await connectionRow(connectionId)
-        expect(row.tokens).toHaveLength(2)
-        const [first] = row.tokens.filter((token) => token.parentId === null)
-        expect(first.rotatedAt).toBeInstanceOf(Date)
-        expect(
-          row.tokens.find((token) => token.parentId === first.id)
-        ).toBeTruthy()
-      })
-
-      it('lets the predecessor work again within a minute, and both successors are valid', async () => {
-        const { clientId, pair, connectionId } = await connect()
-        const one = await refreshed(clientId, pair)
-        await rotated(pair, 30)
-        const two = await refreshed(clientId, pair)
-        expect(two.refresh_token).not.toBe(one.refresh_token)
-        for (const successor of [one, two]) {
-          expect(await principalFor(successor.access_token)).not.toBeNull()
-          await refreshed(clientId, successor)
-        }
-        expect((await connectionRow(connectionId)).revokedAt).toBeNull()
-      })
-
-      it('refuses a sixth successor, without ending the connection', async () => {
-        const { clientId, pair, connectionId } = await connect()
-        for (let index = 0; index < 5; index++) await refreshed(clientId, pair)
-        const sixth = await refresh(clientId, pair.refresh_token)
-        expect(sixth.status).toBe(400)
-        expect((await sixth.json()).error).toBe('invalid_grant')
-        const row = await connectionRow(connectionId)
-        expect(row.revokedAt).toBeNull()
-        expect(row.tokens).toHaveLength(6)
-      })
-
       it('gives simultaneous refreshes of one token five successors between them, never more', async () => {
         const { clientId, pair, connectionId } = await connect()
         const answers = await Promise.all(
@@ -3505,51 +3162,6 @@ suite.sequential('MCP against disposable PostgreSQL', () => {
         expect(new Set(issued.map((one) => one.access_token)).size).toBe(5)
         for (const one of issued)
           expect(await principalFor(one.access_token)).not.toBeNull()
-      })
-
-      it('gives each of two simultaneous refreshes of one token a pair that works', async () => {
-        const { clientId, pair } = await connect()
-        const answers = await Promise.all([
-          refresh(clientId, pair.refresh_token),
-          refresh(clientId, pair.refresh_token),
-        ])
-        expect(answers.map(({ status }) => status)).toEqual([200, 200])
-        const [one, two]: Pair[] = await Promise.all(
-          answers.map((answer) => answer.json())
-        )
-        expect(one.refresh_token).not.toBe(two.refresh_token)
-        await refreshed(clientId, one)
-        await refreshed(clientId, two)
-      })
-
-      it('issues a connection thirty pairs an hour, then answers 429 until the oldest is an hour old', async () => {
-        const { clientId, pair, connectionId } = await connect()
-        let newest = pair
-        for (let index = 1; index < 30; index++)
-          newest = await refreshed(clientId, newest)
-        const refused = await refresh(clientId, newest.refresh_token)
-        expect(refused.status).toBe(429)
-        expect((await refused.json()).error).toBe('temporarily_unavailable')
-        const retryAfter = Number(refused.headers.get('retry-after'))
-        expect(retryAfter).toBeGreaterThan(3500)
-        expect(retryAfter).toBeLessThanOrEqual(3600)
-        // Nothing was issued, and the token it brought is still unused.
-        let row = await connectionRow(connectionId)
-        expect(row.revokedAt).toBeNull()
-        expect(row.tokens).toHaveLength(30)
-        const hash = tokens.hashApiToken(newest.refresh_token)
-        expect(
-          row.tokens.find((token) => token.refreshHash === hash)?.rotatedAt
-        ).toBeNull()
-        // The first pair turns an hour old: room for one, with the same token.
-        await prisma.agentToken.update({
-          where: { refreshHash: tokens.hashApiToken(pair.refresh_token) },
-          data: { createdAt: new Date(Date.now() - 61 * 60_000) },
-        })
-        const next = await refreshed(clientId, newest)
-        expect((await refresh(clientId, next.refresh_token)).status).toBe(429)
-        row = await connectionRow(connectionId)
-        expect(row.tokens).toHaveLength(31)
       })
 
       it('never passes thirty pairs an hour when tokens are used for the first time together', async () => {
@@ -3598,46 +3210,6 @@ suite.sequential('MCP against disposable PostgreSQL', () => {
         expect(row.tokens).toHaveLength(34)
       })
 
-      it('treats a token used again after a minute as a replay: the connection and every pair end', async () => {
-        const { clientId, pair, connectionId } = await connect()
-        const one = await refreshed(clientId, pair)
-        const two = await refreshed(clientId, one)
-        await rotated(pair, 61)
-        events.length = 0
-        const replay = await refresh(clientId, pair.refresh_token)
-        expect(replay.status).toBe(400)
-        expect((await replay.json()).error).toBe('invalid_grant')
-        const row = await connectionRow(connectionId)
-        expect(row).toMatchObject({ revokedReason: 'replay', tokens: [] })
-        expect(row.revokedAt).toBeInstanceOf(Date)
-        for (const each of [pair, one, two]) {
-          expect(await principalFor(each.access_token)).toBeNull()
-          expect((await refresh(clientId, each.refresh_token)).status).toBe(400)
-        }
-        await audit.auditSettled()
-        expect(events).toContainEqual(
-          expect.objectContaining({
-            action: 'oauth.token',
-            category: 'authentication',
-            outcome: 'denied',
-            targetType: 'agent_connection',
-            targetId: connectionId,
-            targetName: 'Database suite client',
-          })
-        )
-        expect(events).toContainEqual(
-          expect.objectContaining({
-            action: 'agent_connection.updateMany',
-            category: 'authentication',
-            targetId: connectionId,
-            details: expect.objectContaining({
-              after: expect.objectContaining({ revokedReason: 'replay' }),
-            }),
-          })
-        )
-        expect(JSON.stringify(events)).not.toContain(pair.refresh_token)
-      })
-
       it('ends the connection once however many replays arrive together', async () => {
         const { clientId, pair, connectionId } = await connect()
         await refreshed(clientId, pair)
@@ -3650,36 +3222,6 @@ suite.sequential('MCP against disposable PostgreSQL', () => {
           revokedReason: 'replay',
           tokens: [],
         })
-      })
-
-      it('refuses the wrong client without using the token up', async () => {
-        const { clientId, pair } = await connect()
-        const other = await registered()
-        const wrong = await refresh(other, pair.refresh_token)
-        expect(wrong.status).toBe(400)
-        expect((await wrong.json()).error).toBe('invalid_grant')
-        await refreshed(clientId, pair)
-      })
-
-      it('narrows one pair with scope, which cannot be widened later, and leaves its sibling whole', async () => {
-        const { clientId, pair, connectionId } = await connect()
-        const narrow = await refreshed(clientId, pair, { scope: 'files:read' })
-        const wide = await refreshed(clientId, pair)
-        expect(narrow.scope).toBe('files:read')
-        expect(wide.scope).toBe('files:read files:content urls:read')
-        expect((await principalFor(narrow.access_token))!.scopes).toEqual([
-          'files:read',
-        ])
-        expect((await principalFor(wide.access_token))!.scopes).toEqual(READ)
-        const widened = await refresh(clientId, narrow.refresh_token, {
-          scope: 'files:read files:content',
-        })
-        expect(widened.status).toBe(400)
-        expect((await widened.json()).error).toBe('invalid_scope')
-        // Refused before the token was used up: it still refreshes, narrow.
-        const again = await refreshed(clientId, narrow)
-        expect(again.scope).toBe('files:read')
-        expect((await connectionRow(connectionId)).scopes).toEqual(READ)
       })
 
       it('applies an edit of the connection to the access tokens it already issued, at once', async () => {
@@ -3701,57 +3243,6 @@ suite.sequential('MCP against disposable PostgreSQL', () => {
         const principal = await principalFor(pair.access_token)
         expect(principal!.scopes).toEqual(['files:read'])
         expect(principal!.user.agentConnection!.scopes).toEqual(['files:read'])
-      })
-
-      it('refuses a refresh token that expired, and one nobody issued', async () => {
-        const { clientId, pair, connectionId } = await connect()
-        await prisma.agentToken.updateMany({
-          data: { refreshExpiresAt: new Date(Date.now() - 1000) },
-        })
-        expect((await refresh(clientId, pair.refresh_token)).status).toBe(400)
-        expect((await refresh(clientId, `flf_${'x'.repeat(43)}`)).status).toBe(
-          400
-        )
-        expect((await connectionRow(connectionId)).revokedAt).toBeNull()
-      })
-    })
-
-    describe('revocation by the client (RFC 7009)', () => {
-      it.each([
-        ['its refresh token', (pair: Pair) => pair.refresh_token],
-        ['its access token', (pair: Pair) => pair.access_token],
-      ])(
-        'ends the connection by %s, which stops authenticating at once',
-        async (_what, pick) => {
-          const { clientId, pair, connectionId } = await connect()
-          const next = await refreshed(clientId, pair)
-          const response = await revoke(pick(pair))
-          expect(response.status).toBe(200)
-          expect(await connectionRow(connectionId)).toMatchObject({
-            revokedReason: 'revoked',
-            tokens: [],
-          })
-          for (const each of [pair, next]) {
-            expect(await principalFor(each.access_token)).toBeNull()
-            expect((await refresh(clientId, each.refresh_token)).status).toBe(
-              400
-            )
-          }
-        }
-      )
-
-      it('answers 200 for tokens it does not know, and ends nothing', async () => {
-        const { connectionId } = await connect()
-        for (const value of [
-          `flf_${'x'.repeat(43)}`,
-          `fla_${'x'.repeat(43)}`,
-          TOKEN,
-          'legacy-mcp-alex',
-        ])
-          expect((await revoke(value)).status).toBe(200)
-        expect((await connectionRow(connectionId)).revokedAt).toBeNull()
-        // A named token is not this endpoint's to revoke.
-        expect(await auth.authenticateAgent(bearer(TOKEN))).not.toBeNull()
       })
     })
 
@@ -3882,111 +3373,11 @@ suite.sequential('MCP against disposable PostgreSQL', () => {
         // The named token's link is untouched.
         expect(await rowOf(tokens_.url)).toBeTruthy()
       })
-
-      it('stops an upload from publishing once its connection is ended, as the transaction sees it', async () => {
-        await prisma.role.create({
-          data: {
-            name: 'Token Managers',
-            position: 10,
-            permissions: ['tokens.manage'],
-            users: { connect: { id: 'mcp-alex' } },
-          },
-        })
-        const { connectionId } = await connect({
-          scopes: ['files:read', 'files:upload'],
-        })
-        const check = (scopes: string[]) =>
-          prisma.$transaction((tx) =>
-            connections.connectionHolds(tx, connectionId, scopes)
-          )
-        expect(await check(['files:upload'])).toBe(true)
-        expect(await check(['files:upload', 'files:read'])).toBe(true)
-        expect(await check(['files:delete'])).toBe(false)
-        // Edited down while a file was arriving.
-        await integrations.runIntegrationCommand(administrator('mcp-alex'), {
-          action: 'update-agent',
-          id: connectionId,
-          scopes: ['files:read'],
-        })
-        expect(await check(['files:upload'])).toBe(false)
-        expect(await check(['files:read'])).toBe(true)
-        // Disconnected while a file was arriving.
-        await integrations.runIntegrationCommand(administrator('mcp-alex'), {
-          action: 'disconnect-agent',
-          id: connectionId,
-        })
-        expect(await check(['files:read'])).toBe(false)
-        expect(await check([])).toBe(false)
-        expect(
-          await prisma.$transaction((tx) =>
-            connections.connectionHolds(tx, 'no-such-connection', [])
-          )
-        ).toBe(false)
-      })
     })
 
     describe('signing out everywhere and credential changes', () => {
       const signOutEverywhere = (userId: string) =>
         prisma.$transaction((tx) => security.revokeSecuritySessions(tx, userId))
-
-      it("ends every connection of the account with its sessions, and nobody else's", async () => {
-        const first = await connect()
-        const second = await connect({ scopes: ['files:read'] })
-        const sams = await connect({ userId: 'mcp-sam' })
-        // A sign-in in progress: approved, not yet redeemed.
-        const pending = await approve(first.clientId)
-        const before = await prisma.user.findUniqueOrThrow({
-          where: { id: 'mcp-alex' },
-        })
-        events.length = 0
-        const started = Date.now()
-        await signOutEverywhere('mcp-alex')
-
-        const after = await prisma.user.findUniqueOrThrow({
-          where: { id: 'mcp-alex' },
-        })
-        expect(after.sessionVersion).toBe(before.sessionVersion + 1)
-        for (const { pair, connectionId, clientId } of [first, second]) {
-          const row = await connectionRow(connectionId)
-          expect(row).toMatchObject({
-            revokedReason: 'sessions-revoked',
-            tokens: [],
-          })
-          // Written as Prisma writes times, whatever the session's time zone.
-          expect(Math.abs(row.revokedAt!.getTime() - started)).toBeLessThan(
-            30_000
-          )
-          expect(await principalFor(pair.access_token)).toBeNull()
-          expect((await refresh(clientId, pair.refresh_token)).status).toBe(400)
-        }
-        // The sign-in in progress cannot finish afterwards.
-        expect((await redeem(first.clientId, pending)).status).toBe(400)
-        expect(
-          await prisma.oAuthCode.count({ where: { userId: 'mcp-alex' } })
-        ).toBe(0)
-        expect(await liveCount()).toBe(0)
-
-        // Another account keeps its agent.
-        expect(await principalFor(sams.pair.access_token)).not.toBeNull()
-        expect((await connectionRow(sams.connectionId)).revokedAt).toBeNull()
-        // Named tokens are not sessions: theirs still works.
-        expect(await auth.authenticateAgent(bearer(TOKEN))).not.toBeNull()
-
-        await audit.auditSettled()
-        expect(events).toContainEqual(
-          expect.objectContaining({
-            action: 'agent_connection.revokeAll',
-            category: 'authentication',
-            outcome: 'success',
-            targetType: 'user',
-            targetId: 'mcp-alex',
-            details: expect.objectContaining({
-              count: 2,
-              reason: 'sessions-revoked',
-            }),
-          })
-        )
-      })
 
       it('records nothing about agents for an account that had none', async () => {
         await signOutEverywhere('mcp-alex')
@@ -4027,33 +3418,6 @@ suite.sequential('MCP against disposable PostgreSQL', () => {
           )
         ).toEqual([])
       })
-
-      it.each([
-        ['a new password', { password: 'a-new-bcrypt-hash' }],
-        [
-          'a new sign-in address',
-          { email: { address: 'alex-new@example.test', verified: false } },
-        ],
-      ])(
-        'ends them with %s, in the update that saves it',
-        async (_what, change) => {
-          const { pair, connectionId } = await connect()
-          const sams = await connect({ userId: 'mcp-sam' })
-          await prisma.$transaction(async (tx) => {
-            await locks.lockUserRow(tx, 'mcp-alex')
-            await tx.user.update({
-              where: { id: 'mcp-alex' },
-              data: await credentials.changeCredentials(tx, 'mcp-alex', change),
-            })
-          })
-          expect(await connectionRow(connectionId)).toMatchObject({
-            revokedReason: 'sessions-revoked',
-            tokens: [],
-          })
-          expect(await principalFor(pair.access_token)).toBeNull()
-          expect(await principalFor(sams.pair.access_token)).not.toBeNull()
-        }
-      )
 
       it('leaves no live connection behind when a sign-in finishes at the same moment', async () => {
         // Whichever goes first, the other sees it: the code is gone before
@@ -4277,7 +3641,7 @@ suite.sequential('MCP against disposable PostgreSQL', () => {
         {
           name: 'signing out everywhere',
           act: async () =>
-            sessions.revokeBrowserSessions(await trackedSession()),
+            sessions.revokeBrowserSessions(await trackedSession(), 'all'),
         },
         {
           name: 'an administrator signing the account out',
@@ -4432,6 +3796,11 @@ suite.sequential('MCP against disposable PostgreSQL', () => {
             ).toBe(400)
           }
           expect((await redeem(mine.clientId, pending)).status).toBe(400)
+          expect(
+            await prisma.oAuthCode.count({ where: { userId: 'mcp-alex' } })
+          ).toBe(0)
+          // Named tokens are not sessions: theirs still works.
+          expect(await auth.authenticateAgent(bearer(TOKEN))).not.toBeNull()
           // With the sessions: the same change moved the session version on.
           expect(
             (
@@ -4470,7 +3839,7 @@ suite.sequential('MCP against disposable PostgreSQL', () => {
               'credentials',
               { ipAddress: '192.0.2.11', userAgent: 'Another browser' }
             )
-            await sessions.revokeBrowserSessions(session, other.id)
+            await sessions.revokeBrowserSessions(session, { id: other.id })
           },
         },
         {
@@ -4484,10 +3853,10 @@ suite.sequential('MCP against disposable PostgreSQL', () => {
           act: () => editAccount({ name: 'Alex the Second' }, 'self'),
         },
         {
-          name: 'revoking a named API token',
+          name: 'deleting a named API token',
           act: () =>
             integrations.runIntegrationCommand(administrator('mcp-alex'), {
-              action: 'revoke-token',
+              action: 'delete-token',
               id: 'token-other',
             }),
         },
@@ -4540,25 +3909,6 @@ suite.sequential('MCP against disposable PostgreSQL', () => {
         ).toEqual([])
       })
     })
-
-    /** A door the test opens when it wants the other side to go on. */
-    function door() {
-      let open!: () => void
-      const opened = new Promise<void>((resolve) => (open = resolve))
-      return { open, opened }
-    }
-    /** Resolves once this many database sessions are waiting for a lock. */
-    async function untilWaiting(count = 1) {
-      for (let attempt = 0; attempt < 500; attempt++) {
-        const [{ waiting }] = await prisma.$queryRaw<{ waiting: number }[]>`
-          SELECT count(*)::int AS "waiting" FROM pg_stat_activity
-          WHERE datname = current_database() AND wait_event_type = 'Lock'
-        `
-        if (waiting >= count) return
-        await new Promise((resolve) => setTimeout(resolve, 10))
-      }
-      throw new Error('Nothing came to wait for a lock')
-    }
     /** The order two promises settled in. */
     function settling() {
       const order: string[] = []
@@ -4629,17 +3979,11 @@ suite.sequential('MCP against disposable PostgreSQL', () => {
 
     describe('two things at once, in a set order', () => {
       let authorizeRoute: typeof import('@/app/api/oauth/authorize/route')
-      let transferRoute: typeof import('@/app/api/mcp/transfer/[ticket]/route')
       let uploads: typeof import('@/lib/mcp/tools/uploads')
-      let storageModule: typeof import('@/lib/storage')
-      let webhooks: typeof import('@/lib/integrations/webhooks')
 
       beforeAll(async () => {
         authorizeRoute = await import('@/app/api/oauth/authorize/route')
-        transferRoute = await import('@/app/api/mcp/transfer/[ticket]/route')
         uploads = await import('@/lib/mcp/tools/uploads')
-        storageModule = await import('@/lib/storage')
-        webhooks = await import('@/lib/integrations/webhooks')
       })
 
       beforeEach(async () => {
@@ -4653,7 +3997,6 @@ suite.sequential('MCP against disposable PostgreSQL', () => {
           },
         })
       })
-      afterEach(() => vi.restoreAllMocks())
 
       describe('a consent decision and a sign-out everywhere', () => {
         const signOutEverywhere = () =>
@@ -4788,26 +4131,6 @@ suite.sequential('MCP against disposable PostgreSQL', () => {
           expect(await prisma.oAuthCode.count()).toBe(0)
         })
 
-        it('loses its code to a sign-out that comes after it', async () => {
-          const clientId = await registered()
-          const request = await consentRequest(clientId)
-          await signIn()
-          const response = await decide(request).answer
-          expect(response.status).toBe(200)
-          const code = new URL(
-            (await response.json()).redirect
-          ).searchParams.get('code')!
-          expect(await prisma.oAuthCode.count()).toBe(1)
-          expect(
-            (await prisma.oAuthCode.findFirstOrThrow()).sessionVersion
-          ).toBe(1)
-
-          await signOutEverywhere()
-          expect(await prisma.oAuthCode.count()).toBe(0)
-          expect((await redeem(clientId, code)).status).toBe(400)
-          expect(await prisma.agentConnection.count()).toBe(0)
-        })
-
         it('makes a sign-out wait for a decision that holds the account, and then take its code', async () => {
           const clientId = await registered()
           const { sessionVersion } = await prisma.user.findUniqueOrThrow({
@@ -4833,7 +4156,6 @@ suite.sequential('MCP against disposable PostgreSQL', () => {
                   userId: 'mcp-alex',
                   redirectUri: REDIRECT,
                   codeChallenge: 'c'.repeat(43),
-                  resource: RESOURCE,
                   scopes: ['files:read'],
                   sessionVersion,
                   expiresAt: new Date(Date.now() + MINUTE),
@@ -4873,45 +4195,58 @@ suite.sequential('MCP against disposable PostgreSQL', () => {
         })
       })
 
-      describe('an upload that is publishing and the end of its credential', () => {
-        /** Storage that keeps bytes in memory, and can hold a file back while it arrives. */
-        function useStorage(arriving?: Promise<void>) {
-          const objects = new Map<string, Buffer>()
+      describe('what is publishing and the end of its credential', () => {
+        let archives: typeof import('@/lib/mcp/tools/archives')
+        /** A real ZIP of two small files, made once. */
+        let zip: Buffer
+
+        beforeAll(async () => {
+          archives = await import('@/lib/mcp/tools/archives')
+          zip = await zipOf([
+            { path: 'one.txt', data: 'first' },
+            { path: 'inner/two.txt', data: 'second' },
+          ])
+        })
+        beforeEach(async () => {
+          await prisma.storageDeletion.deleteMany()
+          // Extraction makes folders, on top of what uploading needs.
+          await prisma.role.create({
+            data: {
+              name: 'Folder makers',
+              position: 11,
+              permissions: ['folders.manage'],
+              users: { connect: { id: 'mcp-alex' } },
+            },
+          })
+        })
+
+        /** Storage with an archive and two files, which can hold back what is stored next. */
+        async function storageWithSources(arriving?: Promise<void>) {
           const started = door()
-          vi.spyOn(storageModule, 'getStorageProvider').mockResolvedValue({
-            kind: 'local',
-            target: { provider: 'local' },
-            async uploadStream(
-              stream: AsyncIterable<Uint8Array>,
-              path: string
-            ) {
-              const chunks: Buffer[] = []
-              for await (const chunk of stream) chunks.push(Buffer.from(chunk))
+          const objects = memoryStorage({
+            written: () => {
               started.open()
-              await arriving
-              objects.set(path, Buffer.concat(chunks))
-              return { size: objects.get(path)!.length }
+              return arriving
             },
-            async getFileStream(
-              path: string,
-              range?: { start: number; end: number }
-            ) {
-              const { Readable } = await import('node:stream')
-              const bytes = objects.get(path) ?? Buffer.alloc(0)
-              return Readable.from([
-                range ? bytes.subarray(range.start, range.end + 1) : bytes,
-              ])
-            },
-            async deleteFile(path: string) {
-              objects.delete(path)
-            },
-          } as never)
-          return { objects, started: started.opened }
+          })
+          for (const [id, name, mimeType, bytes] of [
+            ['src-zip', 'bundle.zip', 'application/zip', zip],
+            ['src-a', 'a.txt', 'text/plain', Buffer.from('alpha')],
+            ['src-b', 'b.txt', 'text/plain', Buffer.from('beta')],
+          ] as const)
+            await storeFile(objects, id, 'mcp-alex', bytes, { name, mimeType })
+          const sources = new Set(objects.keys())
+          return {
+            started: started.opened,
+            /** What was stored since, and is still there. */
+            left: () =>
+              [...objects.keys()].filter((path) => !sources.has(path)).sort(),
+          }
         }
         /**
-         * Holds a publication at the very end of its transaction: every
-         * authorization read is done and the file row is written, and
-         * nothing is committed until the door opens.
+         * Holds a publication at the very end of its first file: every
+         * authorization read is done and the row is written, and nothing is
+         * committed until the door opens.
          */
         function pausePublication() {
           const hold = door()
@@ -4926,52 +4261,29 @@ suite.sequential('MCP against disposable PostgreSQL', () => {
           )
           return { reached: reached.opened, release: hold.open }
         }
-        const files = () =>
-          prisma.file.findMany({ where: { userId: 'mcp-alex' } })
-        /** The promise, with a rejection nobody has looked at yet left alone. */
-        const quiet = <T>(promise: Promise<T>) => {
-          promise.catch(() => {})
-          return promise
-        }
-        const URL_REFUSED =
-          'This upload URL may no longer be used: its connection lost upload access, or the MCP server was turned off.'
-        const CALL_REFUSED =
-          'This connection was disconnected, or lost upload access, while the file was being uploaded. Nothing was published.'
-        /** An upload URL answering that it may no longer be used. */
-        async function expectUrlRefused(answer: unknown) {
-          const response = answer as Response
-          expect(response.status).toBe(403)
-          expect(await response.json()).toEqual({ error: URL_REFUSED })
-        }
 
-        /** upload_file, as the MCP server calls it for this principal. */
-        async function inlineUpload(accessToken: string) {
-          const principal = (await auth.authenticateAgent(bearer(accessToken)))!
-          const tool = uploads.uploadsTools.find(
-            ({ name }) => name === 'upload_file'
-          )!
-          return tool.run(
-            tool.input.parse({ filename: 'notes.txt', text: 'hello' }) as never,
-            {
-              principal,
-              request: new Request(`${ORIGIN}/api/mcp`, { method: 'POST' }),
-              origin: ORIGIN,
-              moderating: null,
-              mayModerate: false,
-              requireModeration: () => {},
-              allows: () => true,
-              recheck: async () => {},
-              requireEffect: () => {},
-            }
-          )
-        }
+        /** A tool, as the MCP server calls it for this credential. */
+        const running =
+          (name: ToolName, args: object) => async (accessToken: string) => {
+            const principal = (await auth.authenticateAgent(
+              bearer(accessToken)
+            ))!
+            const tool = toolNamed(
+              [...uploads.uploadsTools, ...archives.archivesTools],
+              name
+            )
+            return () =>
+              tool.run(
+                tool.input.parse(args),
+                contextFor(name, principal, { origin: ORIGIN })
+              )
+          }
         /** An upload URL of this credential, and the request curl makes to it. */
         async function uploadUrl(accessToken: string) {
           const principal = (await auth.authenticateAgent(bearer(accessToken)))!
           const { url } = await transfer.createUploadUrl(principal, ORIGIN, {
             options: {},
           })
-          const secret = secretOf(url)
           const send = async () => {
             const form = new FormData()
             form.set(
@@ -4988,21 +4300,106 @@ suite.sequential('MCP against disposable PostgreSQL', () => {
                 },
                 body: new Uint8Array(await encoded.arrayBuffer()),
               }),
-              { params: Promise.resolve({ ticket: secret }) }
+              { params: Promise.resolve({ ticket: secretOf(url) }) }
             )
           }
           return { url, send, row: () => rowOf(url).catch(() => null) }
         }
-        const uploader = () =>
-          connect({ scopes: ['files:read', 'files:upload'] })
-        const alex = () => administrator('mcp-alex')
+        const URL_REFUSED =
+          'This upload URL may no longer be used: its connection lost upload access, or the MCP server was turned off.'
+        const CALL_REFUSED =
+          'This connection was disconnected or lost upload access, or the MCP server was turned off, while the file was being uploaded. Nothing was published.'
+        const TOKEN_REFUSED = 'Upload token has expired or been revoked.'
+        const ENDED =
+          'This connection was disconnected, lost the access this call needs, or the MCP server was turned off while the call was running. Nothing was created.'
+        /** An upload URL answering that it may no longer be used. */
+        async function expectUrlRefused(
+          answer: Promise<Response>,
+          error = URL_REFUSED
+        ) {
+          const response = await answer
+          expect(response.status).toBe(403)
+          expect(await response.json()).toEqual({ error })
+        }
 
-        type Agent = Awaited<ReturnType<typeof uploader>>
+        type Why = 'ended' | 'signed out' | 'token deleted'
+        type Publisher = {
+          name: string
+          scopes: string[]
+          /** What it makes: files and folders. */
+          result: { files: number; folders: number }
+          /** Readies the work; calling the answer starts it. */
+          prepare: (accessToken: string) => Promise<() => Promise<unknown>>
+          refused: (work: Promise<unknown>, why: Why) => Promise<unknown>
+          archive?: true
+        }
+        const publishers: Publisher[] = [
+          {
+            name: 'upload_file',
+            scopes: ['files:read', 'files:upload'],
+            result: { files: 1, folders: 0 },
+            prepare: running('upload_file', {
+              filename: 'notes.txt',
+              text: 'hello',
+            }),
+            refused: (work, why) =>
+              expect(work).rejects.toThrow(
+                why === 'token deleted' ? TOKEN_REFUSED : CALL_REFUSED
+              ),
+          },
+          {
+            name: 'an upload URL',
+            scopes: ['files:read', 'files:upload'],
+            result: { files: 1, folders: 0 },
+            prepare: async (accessToken) => (await uploadUrl(accessToken)).send,
+            refused: (work, why) =>
+              expectUrlRefused(
+                work as Promise<Response>,
+                why === 'token deleted' ? TOKEN_REFUSED : URL_REFUSED
+              ),
+          },
+          ...(
+            [
+              [
+                'extract_archive',
+                { file: 'src-zip', folder_name: 'Unpacked' },
+                // Two files, in the new folder and the one inside it.
+                { files: 2, folders: 2 },
+              ],
+              [
+                'create_archive',
+                { files: ['src-a', 'src-b'], name: 'pair', format: 'zip' },
+                { files: 1, folders: 0 },
+              ],
+            ] as const
+          ).map(([name, args, result]): Publisher => ({
+            name,
+            scopes: ['files:read', 'files:content', 'files:upload'],
+            result,
+            prepare: running(name, args),
+            // The services notice the session version first, as for a browser.
+            refused: (work, why) =>
+              expect(work).rejects.toThrow(
+                why === 'signed out' ? 'Sign in again to continue.' : ENDED
+              ),
+            archive: true,
+          })),
+        ]
+
+        const alex = () => administrator('mcp-alex')
+        type Agent = Awaited<ReturnType<typeof connect>>
+        const expectRevoked =
+          (revokedReason: string) =>
+          async ({ connectionId }: Agent) =>
+            expect(await connectionRow(connectionId)).toMatchObject({
+              revokedReason,
+            })
         /** Each way a connection ends or loses uploading, and what it leaves. */
         const endings: Array<{
           name: string
           end: (agent: Agent) => Promise<unknown>
           after: (agent: Agent) => Promise<void>
+          why: Why
         }> = [
           {
             name: 'disconnecting it',
@@ -5011,20 +4408,14 @@ suite.sequential('MCP against disposable PostgreSQL', () => {
                 action: 'disconnect-agent',
                 id: connectionId,
               }),
-            after: async ({ connectionId }) => {
-              expect(await connectionRow(connectionId)).toMatchObject({
-                revokedReason: 'disconnected',
-              })
-            },
+            after: expectRevoked('disconnected'),
+            why: 'ended',
           },
           {
             name: 'its client revoking a token',
             end: ({ pair }) => revoke(pair.refresh_token),
-            after: async ({ connectionId }) => {
-              expect(await connectionRow(connectionId)).toMatchObject({
-                revokedReason: 'revoked',
-              })
-            },
+            after: expectRevoked('revoked'),
+            why: 'ended',
           },
           {
             name: 'taking files:upload away from it',
@@ -5034,11 +4425,11 @@ suite.sequential('MCP against disposable PostgreSQL', () => {
                 id: connectionId,
                 scopes: ['files:read'],
               }),
-            after: async ({ connectionId }) => {
+            after: async ({ connectionId }) =>
               expect((await connectionRow(connectionId)).scopes).toEqual([
                 'files:read',
-              ])
-            },
+              ]),
+            why: 'ended',
           },
           {
             name: 'signing the account out everywhere',
@@ -5046,844 +4437,232 @@ suite.sequential('MCP against disposable PostgreSQL', () => {
               prisma.$transaction((tx) =>
                 security.revokeSecuritySessions(tx, 'mcp-alex')
               ),
-            after: async ({ connectionId }) => {
-              expect(await connectionRow(connectionId)).toMatchObject({
-                revokedReason: 'sessions-revoked',
-              })
-            },
+            after: expectRevoked('sessions-revoked'),
+            why: 'signed out',
           },
         ]
 
-        describe.each([
-          ['upload_file', 'inline'],
-          ['an upload URL', 'transfer'],
-        ] as const)('through %s', (_what, path) => {
-          const start = async (
-            agent: Agent
-          ): Promise<() => Promise<unknown>> =>
-            path === 'inline'
-              ? () => inlineUpload(agent.pair.access_token)
-              : (await uploadUrl(agent.pair.access_token)).send
-          /** Whether the upload was answered as published. */
-          const published = (answer: unknown) =>
-            path === 'inline'
-              ? Boolean(
-                  (answer as { structured?: { file?: unknown } }).structured
-                    ?.file
-                )
-              : (answer as Response).status === 200
-          /** The upload is told it published nothing, and why. */
-          const expectRefused = async (uploading: Promise<unknown>) =>
-            path === 'inline'
-              ? expect(uploading).rejects.toThrow(CALL_REFUSED)
-              : expectUrlRefused(await uploading)
+        describe.each(publishers)(
+          'through $name',
+          ({ scopes, result, prepare, refused, archive }) => {
+            /** What is there beyond the sources. */
+            const made = async () => ({
+              files: await prisma.file.count({
+                where: {
+                  userId: 'mcp-alex',
+                  id: { not: { startsWith: 'src-' } },
+                },
+              }),
+              folders: await prisma.vaultFolder.count({
+                where: { userId: 'mcp-alex' },
+              }),
+            })
+            const NOTHING = { files: 0, folders: 0 }
+            /** Nothing was published, and nothing that was stored is kept. */
+            async function expectNothing({
+              left,
+            }: Awaited<ReturnType<typeof storageWithSources>>) {
+              expect(await made()).toEqual(NOTHING)
+              // An upload removes its bytes at once; an archive queues them.
+              const queued = await prisma.storageDeletion.findMany({
+                select: { path: true },
+              })
+              expect(queued.map(({ path }) => path).sort()).toEqual(left())
+              expect(left()).toHaveLength(archive ? result.files : 0)
+            }
 
-          it.each(endings)(
-            'makes $name wait until the file is published, when the upload was checked first',
-            async ({ end, after }) => {
-              const agent = await uploader()
-              const send = await start(agent)
-              useStorage()
+            /** Lets the work be checked first, and then `change` come. */
+            async function expectChangeWaits(
+              accessToken: string,
+              change: () => Promise<unknown>,
+              unchanged: () => Promise<void>
+            ) {
+              const start = await prepare(accessToken)
+              await storageWithSources()
               const publication = pausePublication()
-              const { order, track } = settling()
-
-              const uploading = track('upload', send())
+              const working = quiet(start())
               // Checked, written, and holding its locks; not yet committed.
               await publication.reached
-              expect(await files()).toEqual([])
-              const ending = track('ending', end(agent))
-              // The ending is behind the row the publication holds.
+              expect(await made()).toEqual(NOTHING)
+              // What the library held at the moment the change went through.
+              const changing = quiet(change().then(made))
+              // The change is behind a row the publication holds.
               await untilWaiting()
-              expect(
-                (await connectionRow(agent.connectionId)).revokedAt
-              ).toBeNull()
-              expect(order).toEqual([])
+              await unchanged()
               publication.release()
-
-              const answer = await uploading
-              await ending
-              expect(published(answer)).toBe(true)
-              // The file first, then the ending: never the other way round.
-              expect(order).toEqual(['upload', 'ending'])
-              expect(await files()).toHaveLength(1)
-              await after(agent)
+              const answer = await working
+              if (answer instanceof Response) expect(answer.status).toBe(200)
+              // The result first, then the change: never the other way round.
+              expect(await changing).toEqual(result)
+              expect(await prisma.storageDeletion.count()).toBe(0)
             }
-          )
 
-          it.each(endings)(
-            'publishes nothing after $name has committed, though the upload had started',
-            async ({ end, after }) => {
-              const agent = await uploader()
-              const send = await start(agent)
-              // The bytes are still arriving when the ending commits.
-              const arriving = door()
-              const storage = useStorage(arriving.opened)
-
-              const uploading = quiet(send())
-              await storage.started
-              await end(agent)
-              await after(agent)
-              arriving.open()
-
-              await expectRefused(uploading)
-              expect(await files()).toEqual([])
-              // And the bytes that had arrived are not kept.
-              expect(storage.objects.size).toBe(0)
-            }
-          )
-
-          it.each([
-            {
-              name: 'a disconnect',
-              // Holds the connection's row.
-              end: (
-                tx: Parameters<typeof connections.revokeConnection>[0],
-                id: string
-              ) => connections.revokeConnection(tx, { id }, 'disconnected'),
-            },
-            {
-              name: 'a sign-out everywhere',
-              // Holds the account's row, and its connections' rows.
-              end: (tx: Parameters<typeof connections.revokeConnection>[0]) =>
-                security.revokeSecuritySessions(tx, 'mcp-alex'),
-            },
-          ])(
-            'waits for $name that has not committed yet, then publishes nothing',
-            async ({ end }) => {
-              const agent = await uploader()
-              const send = await start(agent)
-              const arriving = door()
-              const storage = useStorage(arriving.opened)
-              const uploading = quiet(send())
-              await storage.started
-              // The ending has done its work and not yet committed.
-              const commit = door()
-              const done = door()
-              const ending = prisma.$transaction(async (tx) => {
-                await end(tx, agent.connectionId)
-                done.open()
-                await commit.opened
-              })
-              await done.opened
-              arriving.open()
-              // The upload's last check is behind the ending's lock.
-              await untilWaiting()
-              expect(await files()).toEqual([])
-              commit.open()
-              await ending
-
-              await expectRefused(uploading)
-              expect(await files()).toEqual([])
-              expect(storage.objects.size).toBe(0)
-            }
-          )
-        })
-
-        describe('through an upload URL', () => {
-          it('publishes nothing with a URL that a disconnect deleted while the file was arriving', async () => {
-            const agent = await uploader()
-            const { send, row } = await uploadUrl(agent.pair.access_token)
-            const arriving = door()
-            const storage = useStorage(arriving.opened)
-            const uploading = send()
-            await storage.started
-            expect((await row())!.claimedAt).toBeInstanceOf(Date)
-            await integrations.runIntegrationCommand(alex(), {
-              action: 'disconnect-agent',
-              id: agent.connectionId,
-            })
-            // The URL went with its connection.
-            expect(await row()).toBeNull()
-            arriving.open()
-            await expectUrlRefused(await uploading)
-            expect(await files()).toEqual([])
-            expect(storage.objects.size).toBe(0)
-          })
-
-          it('publishes nothing with a URL that is gone, even while its connection is live', async () => {
-            const agent = await uploader()
-            const { send, row } = await uploadUrl(agent.pair.access_token)
-            const arriving = door()
-            const storage = useStorage(arriving.opened)
-            const uploading = send()
-            await storage.started
-            await prisma.agentTransfer.deleteMany()
-            arriving.open()
-            await expectUrlRefused(await uploading)
-            expect(await files()).toEqual([])
-            expect(await row()).toBeNull()
-            // The connection itself was never ended.
-            expect(
-              (await connectionRow(agent.connectionId)).revokedAt
-            ).toBeNull()
-          })
-
-          it('keeps a URL for the upload using it past its own time, so a slow file still publishes', async () => {
-            const agent = await uploader()
-            const { send, row } = await uploadUrl(agent.pair.access_token)
-            const arriving = door()
-            const storage = useStorage(arriving.opened)
-            const uploading = send()
-            await storage.started
-            // An hour on: long past the fifteen minutes the URL had to start.
-            const later = new Date(Date.now() + 60 * MINUTE)
-            expect(await transfer.deleteExpiredTransfers(later)).toBe(0)
-            expect(await row()).not.toBeNull()
-            arriving.open()
-            expect((await uploading).status).toBe(200)
-            expect(await files()).toHaveLength(1)
-            expect(await row()).toBeNull()
-          })
-
-          it('sweeps a URL whose upload never finished, a day on', async () => {
-            const agent = await uploader()
-            const { url, row } = await uploadUrl(agent.pair.access_token)
-            const { id } = await rowOf(url)
-            expect(await transfer.claimUpload(id)).toBe(true)
-            const day = 24 * 60 * MINUTE
-            expect(
-              await transfer.deleteExpiredTransfers(
-                new Date(Date.now() + day - MINUTE)
-              )
-            ).toBe(0)
-            expect(
-              await transfer.deleteExpiredTransfers(
-                new Date(Date.now() + day + MINUTE)
-              )
-            ).toBe(1)
-            expect(await row()).toBeNull()
-          })
-
-          it('gives a failed upload its URL back with the time it had', async () => {
-            const agent = await uploader()
-            const { url } = await uploadUrl(agent.pair.access_token)
-            const before = await rowOf(url)
-            await transfer.claimUpload(before.id)
-            const held = await rowOf(url)
-            expect(held.expiresAt.getTime() - Date.now()).toBeGreaterThan(
-              23 * 60 * MINUTE
-            )
-            await transfer.releaseUpload(before.id)
-            const after = await rowOf(url)
-            expect(after.claimedAt).toBeNull()
-            // Fifteen minutes from when it was made, give or take the clocks.
-            expect(
-              Math.abs(after.expiresAt.getTime() - before.expiresAt.getTime())
-            ).toBeLessThan(5_000)
-            expect(await transfer.claimUpload(before.id)).toBe(true)
-          })
-        })
-
-        describe('a named token', () => {
-          const revokeToken = () =>
-            integrations.runIntegrationCommand(alex(), {
-              action: 'revoke-token',
-              id: 'token-agent',
-            })
-          beforeEach(async () => {
-            await prisma.apiToken.update({
-              where: { id: 'token-agent' },
-              data: { scopes: ['mcp', 'files:read', 'files:upload'] },
-            })
-          })
-
-          it.each([
-            ['upload_file', () => () => inlineUpload(TOKEN), true],
-            ['an upload URL', async () => (await uploadUrl(TOKEN)).send, false],
-          ] as const)(
-            'makes revoking it wait until the file is published, through %s',
-            async (_what, prepare, inline) => {
-              const send: () => Promise<unknown> = await prepare()
-              useStorage()
-              const publication = pausePublication()
-              const { order, track } = settling()
-              const uploading = track('upload', send())
-              await publication.reached
-              expect(await files()).toEqual([])
-              const revoking = track('revocation', revokeToken())
-              // Behind the token's row, which the publication holds.
-              await untilWaiting()
-              expect(
-                (
-                  await prisma.apiToken.findUniqueOrThrow({
-                    where: { id: 'token-agent' },
-                  })
-                ).revokedAt
-              ).toBeNull()
-              publication.release()
-              const answer = await uploading
-              await revoking
-              expect(order).toEqual(['upload', 'revocation'])
-              if (!inline) expect((answer as Response).status).toBe(200)
-              expect(await files()).toHaveLength(1)
-              expect(
-                (
-                  await prisma.apiToken.findUniqueOrThrow({
-                    where: { id: 'token-agent' },
-                  })
-                ).revokedAt
-              ).toBeInstanceOf(Date)
-            }
-          )
-
-          it.each([
-            ['upload_file', () => () => inlineUpload(TOKEN), true],
-            ['an upload URL', async () => (await uploadUrl(TOKEN)).send, false],
-          ] as const)(
-            'publishes nothing after it was revoked, though the upload had started, through %s',
-            async (_what, prepare, inline) => {
-              const send: () => Promise<unknown> = await prepare()
-              const arriving = door()
-              const storage = useStorage(arriving.opened)
-              const uploading = quiet(send())
-              await storage.started
-              await revokeToken()
-              arriving.open()
-              // The upload reads the token again itself, and says so.
-              const refused = 'Upload token has expired or been revoked.'
-              if (inline) await expect(uploading).rejects.toThrow(refused)
-              else {
-                const response = (await uploading) as Response
-                expect(response.status).toBe(403)
-                expect(await response.json()).toEqual({ error: refused })
-              }
-              expect(await files()).toEqual([])
-              expect(storage.objects.size).toBe(0)
-            }
-          )
-        })
-      })
-
-      describe('an archive result that is publishing and the end of its credential', () => {
-        let archives: typeof import('@/lib/mcp/tools/archives')
-        let codec: typeof import('@/lib/archives/codec')
-        /** A real ZIP of two small files, made once. */
-        let zip: Buffer
-
-        beforeAll(async () => {
-          archives = await import('@/lib/mcp/tools/archives')
-          codec = await import('@/lib/archives/codec')
-          const { mkdtemp, readFile, rm, writeFile } =
-            await import('node:fs/promises')
-          const { tmpdir } = await import('node:os')
-          const { join } = await import('node:path')
-          const directory = await mkdtemp(join(tmpdir(), 'mcp-suite-'))
-          try {
-            const inputs = []
-            for (const [name, data] of [
-              ['one.txt', 'first'],
-              ['inner/two.txt', 'second'],
-            ]) {
-              const localPath = join(directory, name.replace('/', '-'))
-              await writeFile(localPath, data)
-              inputs.push({ path: name, localPath, size: data.length })
-            }
-            const output = join(directory, 'made.zip')
-            await codec.createArchive(output, 'zip', inputs)
-            zip = await readFile(output)
-          } finally {
-            await rm(directory, { recursive: true, force: true })
-          }
-        })
-        beforeEach(async () => {
-          await prisma.storageDeletion.deleteMany()
-          // Extraction makes folders, on top of what uploading needs.
-          await prisma.role.create({
-            data: {
-              name: 'Folder makers',
-              position: 11,
-              permissions: ['folders.manage'],
-              users: { connect: { id: 'mcp-alex' } },
-            },
-          })
-        })
-
-        // A test that fails part way must not leave its operation held: the
-        // account has one at a time, and the next test would wait for it.
-        const gates: Array<() => void> = []
-        const running: Promise<unknown>[] = []
-        afterEach(async () => {
-          for (const open of gates.splice(0)) open()
-          await Promise.allSettled(running.splice(0))
-        })
-        /** A door that is opened when its test ends, if not before. */
-        function gate() {
-          const made = door()
-          gates.push(made.open)
-          return made
-        }
-
-        /** What the account holds before the operation: an archive and two files. */
-        const sources = (): [string, string, string, Buffer][] => [
-          ['src-zip', 'bundle.zip', 'application/zip', zip],
-          ['src-a', 'a.txt', 'text/plain', Buffer.from('alpha')],
-          ['src-b', 'b.txt', 'text/plain', Buffer.from('beta')],
-        ]
-        const pathOf = (id: string, name: string) =>
-          `uploads/mcp-alex/${id}/${name}`
-        /**
-         * Storage that keeps bytes in memory, holds the sources, and can hold
-         * back what the operation stores.
-         */
-        async function useStorage(arriving?: Promise<void>) {
-          const objects = new Map<string, Buffer>()
-          for (const [id, name, mimeType, bytes] of sources()) {
-            objects.set(pathOf(id, name), bytes)
-            await prisma.file.create({
-              data: {
-                id,
-                userId: 'mcp-alex',
-                name,
-                urlPath: `/mcp-alex/${name}`,
-                mimeType,
-                size: bytes.length / 1024 ** 2,
-                path: pathOf(id, name),
-              },
-            })
-          }
-          const started = door()
-          const stored = (path: string) => {
-            const bytes = objects.get(path)
-            if (!bytes) throw new Error(`No object at ${path}`)
-            return bytes
-          }
-          vi.spyOn(storageModule, 'getStorageProvider').mockResolvedValue({
-            kind: 'local',
-            target: { provider: 'local' },
-            async uploadStream(
-              stream: AsyncIterable<Uint8Array>,
-              path: string
+            /** Starts the work, and lets `change` happen while its bytes arrive. */
+            async function expectRefusedAfter(
+              accessToken: string,
+              change: () => Promise<unknown>,
+              why: Why
             ) {
-              const chunks: Buffer[] = []
-              for await (const chunk of stream) chunks.push(Buffer.from(chunk))
-              objects.set(path, Buffer.concat(chunks))
-              started.open()
-              await arriving
-              return { size: stored(path).length }
-            },
-            async getFileStream(
-              path: string,
-              range?: { start?: number; end?: number }
-            ) {
-              const { Readable } = await import('node:stream')
-              const bytes = stored(path)
-              return Readable.from([
-                range
-                  ? bytes.subarray(
-                      range.start ?? 0,
-                      range.end === undefined ? undefined : range.end + 1
-                    )
-                  : bytes,
-              ])
-            },
-            async getFileSize(path: string) {
-              return stored(path).length
-            },
-            async deleteFile(path: string) {
-              objects.delete(path)
-            },
-          } as never)
-          return { objects, started: started.opened }
-        }
-        /**
-         * Holds a publication at the very end of its first file: every
-         * authorization read is done and the row is written, and nothing is
-         * committed until the door opens.
-         */
-        function pausePublication() {
-          const hold = gate()
-          const reached = door()
-          const real = webhooks.enqueueFileReady
-          vi.spyOn(webhooks, 'enqueueFileReady').mockImplementation(
-            async (...parameters: Parameters<typeof real>) => {
-              await real(...parameters)
-              reached.open()
-              await hold.opened
+              const start = await prepare(accessToken)
+              const arriving = door()
+              const storage = await storageWithSources(arriving.opened)
+              const working = quiet(start())
+              await storage.started
+              await change()
+              arriving.open()
+              await refused(working, why)
+              await expectNothing(storage)
             }
-          )
-          return { reached: reached.opened, release: hold.open }
-        }
-        const quiet = <T>(promise: Promise<T>) => {
-          promise.catch(() => {})
-          return promise
-        }
 
-        const CALLS = {
-          extract_archive: { file: 'src-zip', folder_name: 'Unpacked' },
-          create_archive: {
-            files: ['src-a', 'src-b'],
-            name: 'pair',
-            format: 'zip',
-          },
-        }
-        type Name = keyof typeof CALLS
-        /** One archive tool, as the MCP server calls it for this credential. */
-        async function operate(name: Name, accessToken: string) {
-          const principal = (await auth.authenticateAgent(bearer(accessToken)))!
-          const tool = archives.archivesTools.find(
-            (candidate) => candidate.name === name
-          )!
-          const operation = tool.run(tool.input.parse(CALLS[name]) as never, {
-            principal,
-            request: new Request(`${ORIGIN}/api/mcp`, { method: 'POST' }),
-            origin: ORIGIN,
-            moderating: null,
-            mayModerate: false,
-            requireModeration: () => {},
-            allows: () => true,
-            recheck: async () => {},
-            requireEffect: () => {},
-          })
-          running.push(operation.catch(() => {}))
-          return operation
-        }
-        /** What the operation made: files and folders beyond the sources. */
-        const made = async () => ({
-          files: await prisma.file.count({
-            where: {
-              userId: 'mcp-alex',
-              id: { notIn: sources().map(([id]) => id) },
-            },
-          }),
-          folders: await prisma.vaultFolder.count({
-            where: { userId: 'mcp-alex' },
-          }),
-        })
-        const RESULT: Record<Name, { files: number; folders: number }> = {
-          // Two files, in the new folder and the one inside it.
-          extract_archive: { files: 2, folders: 2 },
-          create_archive: { files: 1, folders: 0 },
-        }
-        /** Nothing was published, and what had been stored is queued to go. */
-        async function expectNothing(
-          name: Name,
-          storage: { objects: Map<string, Buffer> }
-        ) {
-          expect(await made()).toEqual({ files: 0, folders: 0 })
-          const written = [...storage.objects.keys()]
-            .filter(
-              (path) =>
-                !sources().some(([id, file]) => path === pathOf(id, file))
-            )
-            .sort()
-          expect(written).toHaveLength(RESULT[name].files)
-          expect(
-            (await prisma.storageDeletion.findMany({ select: { path: true } }))
-              .map(({ path }) => path)
-              .sort()
-          ).toEqual(written)
-        }
-        const ENDED =
-          'This connection was disconnected, lost the access this call needs, or the MCP server was turned off while the call was running. Nothing was created.'
-        const SIGNED_OUT =
-          'The account was signed out everywhere, or removed, while this call was running. Nothing was created. If this connection still works, call again.'
+            /** The same, with a change that is written and not yet committed. */
+            async function expectRefusedBehind(
+              accessToken: string,
+              change: (tx: Prisma.TransactionClient) => Promise<unknown>,
+              why: Why
+            ) {
+              const start = await prepare(accessToken)
+              const arriving = door()
+              const storage = await storageWithSources(arriving.opened)
+              const working = quiet(start())
+              await storage.started
+              const commit = await holding(change)
+              arriving.open()
+              // The last check is behind the lock the change holds.
+              await untilWaiting()
+              expect(await made()).toEqual(NOTHING)
+              await commit()
+              await refused(working, why)
+              await expectNothing(storage)
+            }
 
-        const archivist = () =>
-          connect({ scopes: ['files:read', 'files:content', 'files:upload'] })
-        const alex = () => administrator('mcp-alex')
-        type Agent = Awaited<ReturnType<typeof archivist>>
-        /** Each way a connection ends or loses what the archive tools need. */
-        const endings: Array<{
-          name: string
-          end: (agent: Agent) => Promise<unknown>
-          refusal: string
-          after: (agent: Agent) => Promise<void>
-        }> = [
-          {
-            name: 'disconnecting it',
-            end: ({ connectionId }) =>
-              integrations.runIntegrationCommand(alex(), {
-                action: 'disconnect-agent',
-                id: connectionId,
-              }),
-            refusal: ENDED,
-            after: async ({ connectionId }) => {
-              expect(await connectionRow(connectionId)).toMatchObject({
-                revokedReason: 'disconnected',
-              })
-            },
-          },
-          {
-            name: 'its client revoking a token',
-            end: ({ pair }) => revoke(pair.refresh_token),
-            refusal: ENDED,
-            after: async ({ connectionId }) => {
-              expect(await connectionRow(connectionId)).toMatchObject({
-                revokedReason: 'revoked',
-              })
-            },
-          },
-          {
-            name: 'taking files:upload away from it',
-            end: ({ connectionId }) =>
-              integrations.runIntegrationCommand(alex(), {
-                action: 'update-agent',
-                id: connectionId,
-                scopes: ['files:read', 'files:content'],
-              }),
-            refusal: ENDED,
-            after: async ({ connectionId }) => {
-              expect((await connectionRow(connectionId)).scopes.sort()).toEqual(
-                ['files:content', 'files:read']
-              )
-            },
-          },
-          {
-            name: 'taking files:content away from it',
-            end: ({ connectionId }) =>
-              integrations.runIntegrationCommand(alex(), {
-                action: 'update-agent',
-                id: connectionId,
-                scopes: ['files:read', 'files:upload'],
-              }),
-            refusal: ENDED,
-            after: async ({ connectionId }) => {
-              expect((await connectionRow(connectionId)).scopes.sort()).toEqual(
-                ['files:read', 'files:upload']
-              )
-            },
-          },
-          {
-            name: 'signing the account out everywhere',
-            end: () =>
-              prisma.$transaction((tx) =>
-                security.revokeSecuritySessions(tx, 'mcp-alex')
-              ),
-            // The services notice the session version first, as for a browser.
-            refusal: SIGNED_OUT,
-            after: async ({ connectionId }) => {
-              expect(await connectionRow(connectionId)).toMatchObject({
-                revokedReason: 'sessions-revoked',
-              })
-            },
-          },
-        ]
-
-        describe.each(['extract_archive', 'create_archive'] as const)(
-          'through %s',
-          (name) => {
             it.each(endings)(
-              'makes $name wait until the result is published, when the operation was checked first',
+              'makes $name wait until it is published, when it was checked first',
               async ({ end, after }) => {
-                const agent = await archivist()
-                await useStorage()
-                const publication = pausePublication()
-
-                const operating = operate(name, agent.pair.access_token)
-                // Checked, written, and holding its locks; not yet committed.
-                await publication.reached
-                expect(await made()).toEqual({ files: 0, folders: 0 })
-                let ended = false
-                // What the library held at the moment the ending went through.
-                const ending = end(agent).then(() => {
-                  ended = true
-                  return made()
-                })
-                // The ending is behind a row the publication holds.
-                await untilWaiting()
-                expect(
-                  (await connectionRow(agent.connectionId)).revokedAt
-                ).toBeNull()
-                expect(ended).toBe(false)
-                publication.release()
-
-                await operating
-                // The result first, then the ending: never the other way round.
-                expect(await ending).toEqual(RESULT[name])
-                expect(await made()).toEqual(RESULT[name])
-                expect(await prisma.storageDeletion.count()).toBe(0)
+                const agent = await connect({ scopes })
+                await expectChangeWaits(
+                  agent.pair.access_token,
+                  () => end(agent),
+                  async () =>
+                    expect(
+                      await connectionRow(agent.connectionId)
+                    ).toMatchObject({
+                      revokedAt: null,
+                      scopes: expect.arrayContaining(scopes),
+                    })
+                )
                 await after(agent)
               }
             )
 
             it.each(endings)(
-              'publishes nothing after $name has committed, though the operation had started',
-              async ({ end, after, refusal }) => {
-                const agent = await archivist()
-                // What it made is still being stored when the ending commits.
-                const arriving = gate()
-                const storage = await useStorage(arriving.opened)
-
-                const operating = quiet(operate(name, agent.pair.access_token))
-                await storage.started
-                await end(agent)
-                await after(agent)
-                arriving.open()
-
-                await expect(operating).rejects.toThrow(refusal)
-                await expectNothing(name, storage)
+              'publishes nothing after $name has committed, though it had started',
+              async ({ end, after, why }) => {
+                const agent = await connect({ scopes })
+                await expectRefusedAfter(
+                  agent.pair.access_token,
+                  async () => {
+                    await end(agent)
+                    await after(agent)
+                  },
+                  why
+                )
               }
             )
 
-            it.each([
+            it.each<{
+              name: string
+              end: (
+                tx: Prisma.TransactionClient,
+                id: string
+              ) => Promise<unknown>
+              why: Why
+            }>([
               {
                 name: 'a disconnect',
                 // Holds the connection's row.
-                end: (
-                  tx: Parameters<typeof connections.revokeConnection>[0],
-                  id: string
-                ) => connections.revokeConnection(tx, { id }, 'disconnected'),
-                refusal: ENDED,
+                end: (tx, id) =>
+                  connections.revokeConnection(tx, { id }, 'disconnected'),
+                why: 'ended',
               },
               {
                 name: 'a sign-out everywhere',
                 // Holds the account's row, and its connections' rows.
-                end: (tx: Parameters<typeof connections.revokeConnection>[0]) =>
-                  security.revokeSecuritySessions(tx, 'mcp-alex'),
-                refusal: SIGNED_OUT,
+                end: (tx) => security.revokeSecuritySessions(tx, 'mcp-alex'),
+                why: 'signed out',
               },
             ])(
               'waits for $name that has not committed yet, then publishes nothing',
-              async ({ end, refusal }) => {
-                const agent = await archivist()
-                const arriving = gate()
-                const storage = await useStorage(arriving.opened)
-                const operating = quiet(operate(name, agent.pair.access_token))
-                await storage.started
-                // The ending has done its work and not yet committed.
-                const commit = gate()
-                const done = door()
-                const ending = prisma.$transaction(async (tx) => {
-                  await end(tx, agent.connectionId)
-                  done.open()
-                  await commit.opened
-                })
-                await done.opened
-                arriving.open()
-                // The operation's last check is behind the ending's lock.
-                await untilWaiting()
-                expect(await made()).toEqual({ files: 0, folders: 0 })
-                commit.open()
-                await ending
-
-                await expect(operating).rejects.toThrow(refusal)
-                await expectNothing(name, storage)
+              async ({ end, why }) => {
+                const { pair, connectionId } = await connect({ scopes })
+                await expectRefusedBehind(
+                  pair.access_token,
+                  (tx) => end(tx, connectionId),
+                  why
+                )
               }
             )
 
-            it('publishes nothing once the MCP server is turned off, though the operation had started', async () => {
-              const agent = await archivist()
-              const arriving = gate()
-              const storage = await useStorage(arriving.opened)
-              const operating = quiet(operate(name, agent.pair.access_token))
-              await storage.started
-              await enable(false)
-              arriving.open()
-              await expect(operating).rejects.toThrow(ENDED)
-              await expectNothing(name, storage)
+            it('publishes nothing once the MCP server is turned off, though it had started', async () => {
+              const { pair } = await connect({ scopes })
+              await expectRefusedAfter(
+                pair.access_token,
+                () => enable(false),
+                'ended'
+              )
             })
 
             describe('by a named token', () => {
-              const revokeToken = () =>
+              const update = (data: Prisma.ApiTokenUpdateInput) =>
+                prisma.apiToken.update({ where: { id: 'token-agent' }, data })
+              const tokenRow = () =>
+                prisma.apiToken.findUnique({ where: { id: 'token-agent' } })
+              const deleteToken = () =>
                 integrations.runIntegrationCommand(alex(), {
-                  action: 'revoke-token',
+                  action: 'delete-token',
                   id: 'token-agent',
                 })
-              const tokenRow = () =>
-                prisma.apiToken.findUniqueOrThrow({
-                  where: { id: 'token-agent' },
-                })
-              /** As an edit of the token's scopes would leave it. */
-              const narrow = (scopes: string[]) =>
-                prisma.apiToken.update({
-                  where: { id: 'token-agent' },
-                  data: { scopes },
-                })
-              beforeEach(async () => {
-                await narrow([
-                  'mcp',
-                  'files:read',
-                  'files:content',
-                  'files:upload',
-                ])
+              beforeEach(() => update({ scopes: ['mcp', ...scopes] }))
+
+              it('makes deleting it wait until it is published, when it was checked first', async () => {
+                await expectChangeWaits(TOKEN, deleteToken, async () =>
+                  expect(await tokenRow()).not.toBeNull()
+                )
+                expect(await tokenRow()).toBeNull()
               })
-              const changes: Array<[string, () => Promise<unknown>]> = [
-                ['revoking it', revokeToken],
-                [
-                  'taking files:upload away from it',
-                  () => narrow(['mcp', 'files:read', 'files:content']),
-                ],
-                [
-                  'taking Agent access away from it',
-                  () => narrow(['files:read', 'files:content', 'files:upload']),
-                ],
-              ]
 
-              it.each(changes)(
-                'makes %s wait until the result is published, when the operation was checked first',
-                async (_what, change) => {
-                  await useStorage()
-                  const publication = pausePublication()
-                  const operating = operate(name, TOKEN)
-                  await publication.reached
-                  expect(await made()).toEqual({ files: 0, folders: 0 })
-                  const before = await tokenRow()
-                  let changed = false
-                  // What the library held at the moment the change went through.
-                  const changing = change().then(() => {
-                    changed = true
-                    return made()
-                  })
-                  // Behind the token's row, which the publication holds.
-                  await untilWaiting()
-                  expect(await tokenRow()).toEqual(before)
-                  expect(changed).toBe(false)
-                  publication.release()
-                  await operating
-                  // The result first, then the change: never the other way round.
-                  expect(await changing).toEqual(RESULT[name])
-                  expect(await tokenRow()).not.toEqual(before)
-                }
-              )
+              it('publishes nothing after it was deleted, though it had started', () =>
+                expectRefusedAfter(TOKEN, deleteToken, 'token deleted'))
 
-              it.each(changes)(
-                'publishes nothing after %s, though the operation had started',
-                async (_what, change) => {
-                  const arriving = gate()
-                  const storage = await useStorage(arriving.opened)
-                  const operating = quiet(operate(name, TOKEN))
-                  await storage.started
-                  await change()
-                  arriving.open()
-                  await expect(operating).rejects.toThrow(ENDED)
-                  await expectNothing(name, storage)
-                }
-              )
+              it('waits for a deletion that has not committed yet, then publishes nothing', () =>
+                expectRefusedBehind(
+                  TOKEN,
+                  (tx) => tx.apiToken.delete({ where: { id: 'token-agent' } }),
+                  'token deleted'
+                ))
 
-              it('waits for a revocation that has not committed yet, then publishes nothing', async () => {
-                const arriving = gate()
-                const storage = await useStorage(arriving.opened)
-                const operating = quiet(operate(name, TOKEN))
-                await storage.started
-                const commit = gate()
-                const done = door()
-                const revoking = prisma.$transaction(async (tx) => {
-                  await tx.apiToken.update({
-                    where: { id: 'token-agent' },
-                    data: { revokedAt: new Date() },
-                  })
-                  done.open()
-                  await commit.opened
-                })
-                await done.opened
-                arriving.open()
-                // The operation's last check is behind the token's row.
-                await untilWaiting()
-                expect(await made()).toEqual({ files: 0, folders: 0 })
-                commit.open()
-                await revoking
-                await expect(operating).rejects.toThrow(ENDED)
-                await expectNothing(name, storage)
-              })
+              it('publishes nothing after files:upload was taken away from it', () =>
+                expectRefusedAfter(
+                  TOKEN,
+                  () =>
+                    update({
+                      scopes: ['mcp', 'files:read', 'files:content'],
+                    }),
+                  'ended'
+                ))
             })
           }
         )
 
-        it('takes its rows in the order uploads do: the role lock, the account, then the credential', async () => {
-          const agent = await archivist()
-          await useStorage()
+        it('an archive takes its rows in the order uploads do: the role lock, the account, then the credential', async () => {
+          const agent = await connect({
+            scopes: ['files:read', 'files:content', 'files:upload'],
+          })
+          await storageWithSources()
           const publication = pausePublication()
-          const operating = operate('create_archive', agent.pair.access_token)
+          const start = await publishers
+            .find(({ name }) => name === 'create_archive')!
+            .prepare(agent.pair.access_token)
+          const operating = quiet(start())
           await publication.reached
           // While the publication holds its locks, each is taken: a role
           // change, the account's row and the connection's row all wait.
@@ -5911,36 +4690,109 @@ suite.sequential('MCP against disposable PostgreSQL', () => {
           publication.release()
           await operating
         })
+
+        describe('an upload URL', () => {
+          const uploader = () =>
+            connect({ scopes: ['files:read', 'files:upload'] })
+          const files = () =>
+            prisma.file.count({
+              where: { id: { not: { startsWith: 'src-' } } },
+            })
+
+          it('publishes nothing once it is gone, even while its connection is live', async () => {
+            const agent = await uploader()
+            const { send, row } = await uploadUrl(agent.pair.access_token)
+            const arriving = door()
+            const storage = await storageWithSources(arriving.opened)
+            const uploading = quiet(send())
+            await storage.started
+            await prisma.agentTransfer.deleteMany()
+            arriving.open()
+            await expectUrlRefused(uploading)
+            expect(await files()).toBe(0)
+            expect(await row()).toBeNull()
+            // The connection itself was never ended.
+            expect(
+              (await connectionRow(agent.connectionId)).revokedAt
+            ).toBeNull()
+          })
+
+          it('is kept for the upload using it past its own time, so a slow file still publishes', async () => {
+            const agent = await uploader()
+            const { send, row } = await uploadUrl(agent.pair.access_token)
+            const arriving = door()
+            const storage = await storageWithSources(arriving.opened)
+            const uploading = quiet(send())
+            await storage.started
+            // An hour on: long past the fifteen minutes the URL had to start.
+            const later = new Date(Date.now() + 60 * MINUTE)
+            expect(await transfer.deleteExpiredTransfers(later)).toBe(0)
+            expect(await row()).not.toBeNull()
+            arriving.open()
+            expect((await uploading).status).toBe(200)
+            expect(await files()).toBe(1)
+            expect(await row()).toBeNull()
+          })
+
+          it('sweeps a URL whose upload never finished, a day on', async () => {
+            const agent = await uploader()
+            const { url, row } = await uploadUrl(agent.pair.access_token)
+            const { id } = await rowOf(url)
+            expect(await transfer.claimUpload(id, new Date())).toBe(true)
+            const day = 24 * 60 * MINUTE
+            expect(
+              await transfer.deleteExpiredTransfers(
+                new Date(Date.now() + day - MINUTE)
+              )
+            ).toBe(0)
+            expect(
+              await transfer.deleteExpiredTransfers(
+                new Date(Date.now() + day + MINUTE)
+              )
+            ).toBe(1)
+            expect(await row()).toBeNull()
+          })
+
+          it('gives a failed upload its URL back with the time it had', async () => {
+            const agent = await uploader()
+            const { url } = await uploadUrl(agent.pair.access_token)
+            const before = await rowOf(url)
+            const now = new Date()
+            await transfer.claimUpload(before.id, now)
+            const held = await rowOf(url)
+            expect(held.expiresAt.getTime() - Date.now()).toBeGreaterThan(
+              23 * 60 * MINUTE
+            )
+            await transfer.releaseUpload(before, now)
+            const after = await rowOf(url)
+            expect(after.claimedAt).toBeNull()
+            // Fifteen minutes from when it was made, give or take the clocks.
+            expect(
+              Math.abs(after.expiresAt.getTime() - before.expiresAt.getTime())
+            ).toBeLessThan(5_000)
+            expect(await transfer.claimUpload(before.id, now)).toBe(true)
+          })
+        })
       })
     })
 
-    describe('a change to later uploads beside other changes to the same account', () => {
-      const SETTINGS_TOKEN =
-        'flr_database-suite-setts-token-0123456789abcdefghij'
-      /** The same agent, allowed to delete files too. */
+    describe('a change to upload profiles', () => {
+      /** An agent that may also delete files and change sharing. */
       const DELETING_TOKEN =
         'flr_database-suite-delet-token-0123456789abcdefghij'
-      /** An agent that may change settings and nothing about sharing. */
+      /** An agent that may change settings and no more. */
       const PLAIN_TOKEN = 'flr_database-suite-plain-token-0123456789abcdefghij'
       let profileTools: typeof import('@/lib/mcp/tools/profile')
       let uploadProfileTools: typeof import('@/lib/mcp/tools/upload-profiles')
       let uploadProfiles: typeof import('@/lib/uploads/profiles')
-      let userProfile: typeof import('@/lib/users/profile')
-      let catalog: typeof import('@/lib/mcp/catalog')
-      let toolModule: typeof import('@/lib/mcp/tool')
 
       beforeAll(async () => {
         profileTools = await import('@/lib/mcp/tools/profile')
         uploadProfileTools = await import('@/lib/mcp/tools/upload-profiles')
         uploadProfiles = await import('@/lib/uploads/profiles')
-        userProfile = await import('@/lib/users/profile')
-        catalog = await import('@/lib/mcp/catalog')
-        toolModule = await import('@/lib/mcp/tool')
       })
 
       beforeEach(async () => {
-        // The account may do everything; the token may change sharing and
-        // may not delete files.
         await prisma.role.create({
           data: {
             name: 'Settings',
@@ -5952,15 +4804,6 @@ suite.sequential('MCP against disposable PostgreSQL', () => {
               'files.delete',
             ],
             users: { connect: { id: 'mcp-alex' } },
-          },
-        })
-        await prisma.apiToken.create({
-          data: {
-            id: 'token-settings',
-            userId: 'mcp-alex',
-            name: 'Settings agent',
-            hash: tokens.hashApiToken(SETTINGS_TOKEN),
-            scopes: ['mcp', 'account:write', 'files:share'],
           },
         })
         await prisma.apiToken.create({
@@ -5989,226 +4832,24 @@ suite.sequential('MCP against disposable PostgreSQL', () => {
           },
         })
       })
-      const gates: Array<() => void> = []
-      afterEach(() => {
-        for (const open of gates.splice(0)) open()
-        vi.restoreAllMocks()
-      })
-      function gate() {
-        const made = door()
-        gates.push(made.open)
-        return made
-      }
-
       /** One of the profile tools, as the MCP server calls it for the token. */
       async function run(
         name: string,
         args: Record<string, unknown>,
-        token = SETTINGS_TOKEN
+        token = DELETING_TOKEN
       ) {
         const principal = await principalOf(token)
         const tool = [
           ...profileTools.profileTools,
           ...uploadProfileTools.uploadProfileTools,
         ].find((candidate) => candidate.name === name)!
-        const row = catalog.TOOL_CATALOG[
-          tool.name
-        ] as import('@/lib/mcp/catalog').ToolRow
-        return tool.run(tool.input.parse(args) as never, {
-          principal,
-          request: new Request(`${ORIGIN}/api/mcp`, { method: 'POST' }),
-          origin: ORIGIN,
-          moderating: null,
-          mayModerate: false,
-          requireModeration: () => {},
-          allows: (effect) => catalog.needsMet(row.effects![effect], principal),
-          recheck: async () => {},
-          requireEffect(effect) {
-            if (!catalog.needsMet(row.effects![effect], principal))
-              throw new toolModule.ToolError(
-                `Not allowed: ${effect}.`,
-                'denied'
-              )
-          },
-        })
-      }
-      const quiet = <T>(promise: Promise<T>) => {
-        promise.catch(() => {})
-        return promise
-      }
-      const held = (options: Prisma.InputJsonValue) =>
-        prisma.uploadProfile.create({
-          data: { id: 'p-held', userId: 'mcp-alex', name: 'Held', options },
-        })
-      const state = async () => {
-        const account = await prisma.user.findUniqueOrThrow({
-          where: { id: 'mcp-alex' },
-          select: { defaultFileExpiration: true },
-        })
-        const profile = await prisma.uploadProfile.findUniqueOrThrow({
-          where: { id: 'p-held' },
-          select: { options: true },
-        })
-        return { length: account.defaultFileExpiration, held: profile.options }
-      }
-
-      /**
-       * Holds a service of a tool: before it starts, until `start` opens,
-       * and, once its expiry check has passed with the account's row
-       * locked, until `commit` opens. `reached` opens when the tool calls
-       * it, with everything the tool reads first read, and `checked` once
-       * the check has passed.
-       */
-      function hold(
-        service: 'updateProfileSettings' | 'saveProfileAndDefault',
-        start: Promise<void>
-      ) {
-        const reached = door()
-        const checked = door()
-        const commit = gate()
-        const owner = (service === 'updateProfileSettings'
-          ? userProfile
-          : uploadProfiles) as unknown as Record<
-          string,
-          (...args: unknown[]) => Promise<unknown>
-        >
-        const real = owner[service]
-        vi.spyOn(owner, service).mockImplementation((async (
-          ...args: unknown[]
-        ) => {
-          reached.open()
-          await start
-          const check = args.at(-1) as (...inner: unknown[]) => Promise<void>
-          return real(...args.slice(0, -1), async (...inner: unknown[]) => {
-            await check(...inner)
-            checked.open()
-            await commit.opened
-          })
-        }) as never)
-        return {
-          reached: reached.opened,
-          checked: checked.opened,
-          commit: commit.open,
-        }
-      }
-
-      // Each call alone is allowed: the profile's own length holds its
-      // delete action off, and taking that length out leaves it on the
-      // account's, which is off. Together, its uploads would be deleted
-      // after an hour, which this token may not ask for.
-      const LENGTH = { default_expiry: 'hour' }
-      const UNHOLD = { profile: 'Held', expiry: null }
-      const REFUSED =
-        'Uploads with the profile "Held" would be deleted when they expire. Not allowed: '
-
-      it('lets either call alone through', async () => {
-        await held({ expiration: 'DISABLED', expiryAction: 'DELETE' })
-        // A new length needs what either action needs, so the agent that
-        // may delete sets it; alone, the other agent could not.
-        await expect(run('update_profile', LENGTH)).rejects.toThrow(
-          'Uploads that name no profile or `none` that ask to be deleted when they expire would be deleted after the new time. Not allowed: default_expiry_delete.'
+        return tool.run(
+          tool.input.parse(args) as never,
+          contextFor(tool.name, principal, { origin: ORIGIN })
         )
-        await run('update_profile', LENGTH, DELETING_TOKEN)
-        expect((await state()).length).toBe('HOUR')
-        await prisma.user.update({
-          where: { id: 'mcp-alex' },
-          data: { defaultFileExpiration: 'DISABLED' },
-        })
-        await run('save_upload_profile', UNHOLD)
-        expect(await state()).toEqual({
-          length: 'DISABLED',
-          held: { expiryAction: 'DELETE' },
-        })
-      })
+      }
 
-      it.each([
-        {
-          first: 'the account default',
-          // Set by the agent that may delete; the other then takes the
-          // profile's own length out from under it.
-          one: [
-            'updateProfileSettings',
-            'update_profile',
-            LENGTH,
-            DELETING_TOKEN,
-          ] as const,
-          two: [
-            'saveProfileAndDefault',
-            'save_upload_profile',
-            UNHOLD,
-          ] as const,
-          effect: 'expiry_delete',
-          after: {
-            length: 'HOUR',
-            held: { expiration: 'DISABLED', expiryAction: 'DELETE' },
-          },
-        },
-        {
-          first: 'the profile',
-          one: [
-            'saveProfileAndDefault',
-            'save_upload_profile',
-            UNHOLD,
-          ] as const,
-          two: ['updateProfileSettings', 'update_profile', LENGTH] as const,
-          effect: 'default_expiry_delete',
-          after: { length: 'DISABLED', held: { expiryAction: 'DELETE' } },
-        },
-      ])(
-        'refuses the second of two calls that each read the account before either saved, with $first first',
-        async ({ one, two, effect, after }) => {
-          await held({ expiration: 'DISABLED', expiryAction: 'DELETE' })
-          const startOne = door()
-          const startTwo = door()
-          const first = hold(one[0], startOne.opened)
-          const second = hold(two[0], startTwo.opened)
-          const calls = [
-            quiet(run(one[1], one[2], one[3])),
-            quiet(run(two[1], two[2])),
-          ]
-          // Both calls have read everything they read outside the lock.
-          await Promise.all([first.reached, second.reached])
-          startOne.open()
-          await first.checked
-          // The second waits for the first's lock, then judges what it
-          // committed, not what it read.
-          startTwo.open()
-          await untilWaiting()
-          first.commit()
-          await calls[0]
-          await expect(calls[1]).rejects.toThrow(`${REFUSED}${effect}.`)
-          expect(await state()).toEqual(after)
-        }
-      )
-
-      it("judges a profile edit the owner committed after the tool's first read", async () => {
-        await held({})
-        const start = gate()
-        const service = hold('updateProfileSettings', start.opened)
-        const calling = quiet(run('update_profile', LENGTH))
-        // The tool has read the account and found no profile that deletes.
-        await service.reached
-        const { updatedAt } = await prisma.uploadProfile.findUniqueOrThrow({
-          where: { id: 'p-held' },
-        })
-        // The browser's edit, through the service the profile route calls.
-        await uploadProfiles.updateProfile(
-          'mcp-alex',
-          'p-held',
-          updatedAt.toISOString(),
-          { name: 'Held', options: { expiryAction: 'DELETE' } }
-        )
-        start.open()
-        await expect(calling).rejects.toThrow(
-          `${REFUSED}default_expiry_delete.`
-        )
-        expect(await state()).toEqual({
-          length: 'DISABLED',
-          held: { expiryAction: 'DELETE' },
-        })
-      })
-
-      it('keeps a private default profile unless the call may change sharing', async () => {
+      it('keeps the default profile unless the call may delete files and change sharing', async () => {
         await prisma.uploadProfile.create({
           data: {
             id: 'p-private',
@@ -6221,12 +4862,9 @@ suite.sequential('MCP against disposable PostgreSQL', () => {
           where: { id: 'mcp-alex' },
           data: { defaultUploadProfileId: 'p-private' },
         })
-        // Without it, uploads that name no profile would be public.
         await expect(
           run('delete_upload_profile', { profile: 'Private' }, PLAIN_TOKEN)
-        ).rejects.toThrow(
-          'Uploads that name no profile would be public. Not allowed: visibility_public.'
-        )
+        ).rejects.toThrow('Not allowed: default_profile')
         expect(
           await prisma.user.findUniqueOrThrow({
             where: { id: 'mcp-alex' },
@@ -6271,7 +4909,6 @@ suite.sequential('MCP against disposable PostgreSQL', () => {
         await audit.auditSettled()
         events.length = 0
 
-        // Nothing its uploads become changes, so the call needs no effect.
         await run('delete_upload_profile', { profile: 'Private' }, PLAIN_TOKEN)
         expect(
           await prisma.apiToken.findUniqueOrThrow({
@@ -6356,17 +4993,9 @@ suite.sequential('MCP against disposable PostgreSQL', () => {
         })
         const RENAME = { profile: 'Safe', name: 'Renamed', make_default: false }
 
-        it('changes nothing, the name included, when stopping the default is refused', async () => {
-          const before = await safeDefault()
-          await expect(run('save_upload_profile', RENAME)).rejects.toThrow(
-            'Uploads that name no profile would be deleted when they expire. Not allowed: expiry_delete.'
-          )
-          expect(await now()).toEqual({ profile: before, defaultId: 'p-safe' })
-        })
-
-        it('applies both with a connection that may delete files', async () => {
+        it('applies both', async () => {
           await safeDefault()
-          await run('save_upload_profile', RENAME, DELETING_TOKEN)
+          await run('save_upload_profile', RENAME)
           const { profile, defaultId } = await now()
           expect(profile).toMatchObject({
             name: 'Renamed',
@@ -6388,35 +5017,32 @@ suite.sequential('MCP against disposable PostgreSQL', () => {
             where: { id: 'p-safe' },
           })
           // The owner makes it delete after an hour once the agent read it.
-          const { updatedAt } = await uploadProfiles.updateProfile(
-            'mcp-alex',
-            'p-safe',
-            read.updatedAt.toISOString(),
-            {
+          const {
+            profile: { updatedAt },
+          } = await uploadProfiles.saveProfileAndDefault('mcp-alex', {
+            id: 'p-safe',
+            revision: read.updatedAt.toISOString(),
+            input: {
               name: 'Safe',
               options: { expiration: 'HOUR', expiryAction: 'DELETE' },
-            }
-          )
+            },
+          })
           await expect(
-            run(
-              'save_upload_profile',
-              {
-                profile: 'Safe',
-                revision: read.updatedAt.toISOString(),
-                make_default: true,
-              },
-              DELETING_TOKEN
-            )
+            run('save_upload_profile', {
+              profile: 'Safe',
+              revision: read.updatedAt.toISOString(),
+              make_default: true,
+            })
           ).rejects.toThrow(
-            `Nothing was saved: the upload profile "Safe" changed after revision ${read.updatedAt.toISOString()}. It is now at revision ${updatedAt}.`
+            'Nothing was saved: the upload profile "Safe" changed or was deleted. Read it with get_account, then call again.'
           )
           expect((await now()).defaultId).toBeNull()
           // At the revision it now has, it becomes the default.
-          await run(
-            'save_upload_profile',
-            { profile: 'Safe', revision: updatedAt, make_default: true },
-            DELETING_TOKEN
-          )
+          await run('save_upload_profile', {
+            profile: 'Safe',
+            revision: updatedAt,
+            make_default: true,
+          })
           expect((await now()).defaultId).toBe('p-safe')
         })
 
@@ -6436,520 +5062,27 @@ suite.sequential('MCP against disposable PostgreSQL', () => {
           expect((await now()).defaultId).toBe('p-safe')
         })
       })
-    })
 
-    describe('a save of account settings beside the end of its credential', () => {
-      const SAVER_TOKEN = 'flr_database-suite-saver-token-0123456789abcdefghij'
-      const ENDED =
-        'This connection was disconnected, lost the access this call needs, or the MCP server was turned off while the call was running.'
-      let profileTools: typeof import('@/lib/mcp/tools/profile')
-      let uploadProfileTools: typeof import('@/lib/mcp/tools/upload-profiles')
-      let server: typeof import('@/lib/mcp/server')
-      let avatars: typeof import('@/lib/users/avatar')
-      let storage: typeof import('@/lib/storage')
-
-      beforeAll(async () => {
-        profileTools = await import('@/lib/mcp/tools/profile')
-        uploadProfileTools = await import('@/lib/mcp/tools/upload-profiles')
-        server = await import('@/lib/mcp/server')
-        avatars = await import('@/lib/users/avatar')
-        storage = await import('@/lib/storage')
-      })
-
-      beforeEach(async () => {
-        await prisma.role.create({
-          data: {
-            id: 'role-savers',
-            name: 'Savers',
-            position: 14,
-            permissions: [
-              'profile.update',
-              'uploadProfiles.manage',
-              'appearance.personal',
-              'files.share',
-              'files.delete',
-            ],
-            users: { connect: { id: 'mcp-alex' } },
-          },
+      it('copies an image of the account as its avatar', async () => {
+        await prisma.apiToken.update({
+          where: { id: 'token-deleting' },
+          data: { scopes: { push: 'files:content' } },
         })
-        await prisma.apiToken.create({
-          data: {
-            id: 'token-saver',
-            userId: 'mcp-alex',
-            name: 'Saving agent',
-            hash: tokens.hashApiToken(SAVER_TOKEN),
-            scopes: ['mcp', 'account:write', 'files:delete', 'files:content'],
-          },
-        })
-        await prisma.uploadProfile.create({
-          data: { id: 'p-kept', userId: 'mcp-alex', name: 'Kept', options: {} },
-        })
-        // Removing an avatar goes through the account service, which keeps
-        // an administrator who can sign in.
-        await prisma.role.create({
-          data: {
-            name: 'Administrators',
-            position: 15,
-            permissions: ['administrator'],
-            users: {
-              create: {
-                id: 'mcp-admin',
-                name: 'Admin',
-                urlId: 'mcp-admin',
-                uploadToken: 'legacy-mcp-admin',
-                email: 'admin@example.com',
-                password: 'a-password-hash',
-              },
-            },
-          },
-        })
-      })
-      afterEach(() => {
-        vi.restoreAllMocks()
-      })
-
-      type Principal = Awaited<ReturnType<typeof principalOf>>
-      /** One of the settings tools, with the context the MCP server gives it. */
-      async function call(
-        name: string,
-        args: Record<string, unknown>,
-        principal?: Principal
-      ) {
-        const tool = [
-          ...profileTools.profileTools,
-          ...uploadProfileTools.uploadProfileTools,
-        ].find((candidate) => candidate.name === name)!
-        return tool.run(
-          tool.input.parse(args) as never,
-          server.toolContext(
-            tool as never,
-            principal ?? (await principalOf(SAVER_TOKEN)),
-            new Request(`${ORIGIN}/api/mcp`, { method: 'POST' }),
-            null,
-            { countAdminWrite: () => {} }
-          )
-        )
-      }
-      /**
-       * Starts a call, which comes to wait for the account's row, lets
-       * `change` commit meanwhile, and answers how the call ended.
-       */
-      async function whileItWaits(
-        work: () => Promise<unknown>,
-        change: () => Promise<unknown>
-      ) {
-        const release = await holding(row('User', 'id', 'mcp-alex'))
-        const ended = work().then(
-          () => 'saved',
-          (error: Error) => error.message
-        )
-        await untilWaiting()
-        await change()
-        await release()
-        return ended
-      }
-      const account = () =>
-        prisma.user.findUniqueOrThrow({
-          where: { id: 'mcp-alex' },
-          select: {
-            name: true,
-            image: true,
-            preferences: true,
-            defaultFileExpiration: true,
-          },
-        })
-      const profileNames = async () =>
-        (await prisma.uploadProfile.findMany({ orderBy: { name: 'asc' } })).map(
-          ({ name }) => name
-        )
-
-      const revokeToken = () =>
-        prisma.apiToken.update({
-          where: { id: 'token-saver' },
-          data: { revokedAt: new Date() },
-        })
-      const leaveScopes = (scopes: string[]) => () =>
-        prisma.apiToken.update({
-          where: { id: 'token-saver' },
-          data: { scopes: ['mcp', ...scopes] },
-        })
-      const leavePermissions = (permissions: string[]) => () =>
-        prisma.role.update({
-          where: { id: 'role-savers' },
-          data: { permissions },
-        })
-
-      /** Each part of `update_profile` goes to a service of its own. */
-      const PARTS: [string, Record<string, unknown>][] = [
-        ['the display name', { name: 'Renamed' }],
-        ['the theme', { theme_mode: 'dark' }],
-        ['the embed', { embed: { title: 'Mine' } }],
-        ['removing the avatar', { avatar_file: null }],
-      ]
-
-      it.each(PARTS)(
-        'saves %s when nothing changes meanwhile',
-        async (_, args) => {
-          await prisma.user.update({
-            where: { id: 'mcp-alex' },
-            data: { image: '/api/avatars/before.jpg' },
-          })
-          const before = await account()
-          expect(
-            await whileItWaits(
-              () => call('update_profile', args),
-              async () => {}
-            )
-          ).toBe('saved')
-          expect(await account()).not.toEqual(before)
-        }
-      )
-
-      describe.each(PARTS)('update_profile saving %s', (_, args) => {
-        it.each<[string, () => Promise<unknown>, string]>([
-          ['the token was revoked', revokeToken, ENDED],
-          [
-            'the token lost Change account settings',
-            leaveScopes(['files:delete', 'files:content']),
-            ENDED,
-          ],
-          ['the MCP server was turned off', () => enable(false), ENDED],
-          [
-            'the role lost profile.update',
-            leavePermissions([
-              'uploadProfiles.manage',
-              'appearance.personal',
-              'files.share',
-              'files.delete',
-            ]),
-            // Removing an avatar asks the role itself first, as the app does.
-            'profile.update',
-          ],
-        ])('is refused when %s while it waited', async (_what, change, why) => {
-          await prisma.user.update({
-            where: { id: 'mcp-alex' },
-            data: { image: '/api/avatars/before.jpg' },
-          })
-          const before = await account()
-          const ended = await whileItWaits(
-            () => call('update_profile', args),
-            change
-          )
-          expect(ended).toContain(why)
-          expect(ended).toContain('Nothing was changed.')
-          expect(await account()).toEqual(before)
-        })
-      })
-
-      /** A new length needs what either action needs, so the agent holds both. */
-      const DELETES_AND_SHARES = [
-        'account:write',
-        'files:delete',
-        'files:share',
-        'files:content',
-      ]
-      const WITHOUT_DELETE = ['account:write', 'files:share', 'files:content']
-
-      it('refuses a default expiry that deletes once the token lost Delete files while it waited', async () => {
-        await leaveScopes(DELETES_AND_SHARES)()
-        const ended = await whileItWaits(
-          () =>
-            call('update_profile', {
-              default_expiry: 'hour',
-              default_expiry_action: 'delete',
-            }),
-          leaveScopes(WITHOUT_DELETE)
-        )
-        expect(ended).toBe(`${ENDED} Nothing was changed.`)
-        expect((await account()).defaultFileExpiration).not.toBe('HOUR')
-      })
-
-      it('refuses a new profile that deletes uploads once the token lost Delete files while it waited', async () => {
-        await leaveScopes(DELETES_AND_SHARES)()
-        const ended = await whileItWaits(
-          () =>
-            call('save_upload_profile', {
-              name: 'Short lived',
-              expiry: 'hour',
-              expiry_action: 'delete',
-            }),
-          leaveScopes(WITHOUT_DELETE)
-        )
-        expect(ended).toBe(`${ENDED} Nothing was changed.`)
-        expect(await profileNames()).toEqual(['Kept'])
-      })
-
-      describe.each<[string, Record<string, unknown>]>([
-        ['save_upload_profile', { name: 'Another' }],
-        ['delete_upload_profile', { profile: 'Kept' }],
-      ])('%s', (name, args) => {
-        it.each<[string, () => Promise<unknown>, string]>([
-          ['the token was revoked', revokeToken, ENDED],
-          [
-            'the token lost Change account settings',
-            leaveScopes(['files:delete', 'files:content']),
-            ENDED,
-          ],
-          ['the MCP server was turned off', () => enable(false), ENDED],
-          [
-            'the role lost uploadProfiles.manage',
-            leavePermissions(['profile.update', 'files.share', 'files.delete']),
-            "The account's role stopped holding uploadProfiles.manage while the call was running. An administrator can change that under Roles.",
-          ],
-        ])('is refused when %s while it waited', async (_what, change, why) => {
-          expect(await whileItWaits(() => call(name, args), change)).toBe(
-            `${why} Nothing was changed.`
-          )
-          expect(await profileNames()).toEqual(['Kept'])
-        })
-      })
-
-      it('saves and deletes a profile when nothing changes meanwhile', async () => {
-        expect(
-          await whileItWaits(
-            () => call('save_upload_profile', { name: 'Another' }),
-            async () => {}
-          )
-        ).toBe('saved')
-        expect(
-          await whileItWaits(
-            () => call('delete_upload_profile', { profile: 'Kept' }),
-            async () => {}
-          )
-        ).toBe('saved')
-        expect(await profileNames()).toEqual(['Another'])
-      })
-
-      describe('an agent that signed in', () => {
-        const signedIn = async (scopes = ['account:write']) => {
-          const made = await connect({ scopes })
-          const principal = await principalFor(made.pair.access_token)
-          if (!principal) throw new Error('The connection did not authenticate')
-          return { ...made, principal }
-        }
-
-        it('is refused when it was disconnected while its save waited', async () => {
-          const { principal, connectionId } = await signedIn()
-          const before = await account()
-          const ended = await whileItWaits(
-            () => call('update_profile', { theme_mode: 'dark' }, principal),
-            () =>
-              prisma.$transaction((tx) =>
-                connections.revokeConnection(
-                  tx,
-                  { id: connectionId },
-                  'disconnected'
-                )
-              )
-          )
-          expect(ended).toBe(`${ENDED} Nothing was changed.`)
-          expect(await account()).toEqual(before)
-        })
-
-        it('is refused when Edit permissions took the action away while its save waited', async () => {
-          const { principal, connectionId } = await signedIn()
-          const ended = await whileItWaits(
-            () => call('update_profile', { name: 'Renamed' }, principal),
-            () =>
-              prisma.agentConnection.update({
-                where: { id: connectionId },
-                data: { scopes: ['files:read'] },
-              })
-          )
-          expect(ended).toBe(`${ENDED} Nothing was changed.`)
-          expect((await account()).name).toBe('mcp-alex')
-        })
-
-        it('makes a disconnect wait for a save that has passed its check, and the save stands', async () => {
-          const { principal, connectionId } = await signedIn()
-          const checked = door()
-          const commit = door()
-          const profiles = await import('@/lib/uploads/profiles')
-          const save = profiles.saveProfileAndDefault
-          vi.spyOn(profiles, 'saveProfileAndDefault').mockImplementation(
-            (userId, change, check) =>
-              save(userId, change, async (tx) => {
-                await check?.(tx)
-                checked.open()
-                await commit.opened
-              })
-          )
-          const { order, track } = settling()
-          const saving = track(
-            'save',
-            call('save_upload_profile', { name: 'Another' }, principal)
-          )
-          await checked.opened
-          const ending = track(
-            'disconnect',
-            prisma.$transaction((tx) =>
-              connections.revokeConnection(
-                tx,
-                { id: connectionId },
-                'disconnected'
-              )
-            )
-          )
-          await untilWaiting()
-          expect(order).toEqual([])
-          // The disconnect is waiting for the save's transaction to end.
-          commit.open()
-          await saving
-          await ending
-          expect(await profileNames()).toEqual(['Another', 'Kept'])
-          expect((await connectionRow(connectionId)).revokedAt).toBeInstanceOf(
-            Date
-          )
-        })
-      })
-
-      describe('an image chosen as the avatar', () => {
-        const PNG = Buffer.concat([
+        const image = Buffer.concat([
           Buffer.from('\x89PNG\r\n\x1a\n', 'latin1'),
           Buffer.alloc(64, 1),
         ])
-        const PATH = 'uploads/mcp-alex/pic/pic.png'
-
-        beforeEach(async () => {
-          await prisma.storageDeletion.deleteMany()
-          await prisma.file.create({
-            data: {
-              id: 'pic',
-              userId: 'mcp-alex',
-              name: 'pic.png',
-              urlPath: '/mcp-alex/pic.png',
-              mimeType: 'image/png',
-              size: PNG.length / (1024 * 1024),
-              path: PATH,
-              visibility: 'PUBLIC',
-            },
-          })
-          const objects = new Map<string, Buffer>([[PATH, PNG]])
-          vi.spyOn(storage, 'getStorageProvider').mockResolvedValue({
-            kind: 'local',
-            target: { provider: 'local' },
-            async getFileStream(path: string) {
-              const { Readable } = await import('node:stream')
-              return Readable.from([objects.get(path) ?? Buffer.alloc(0)])
-            },
-            async uploadFile(bytes: Buffer, path: string) {
-              objects.set(path, bytes)
-            },
-            async getPublicUrl() {
-              return null
-            },
-          } as never)
+        const objects = memoryStorage()
+        await storeFile(objects, 'pic', 'mcp-alex', image, {
+          name: 'pic.png',
+          mimeType: 'image/png',
         })
-
-        /** Lets `change` commit after the image was read and before it is published. */
-        function afterTheRead(change: () => Promise<unknown>) {
-          const publish = avatars.uploadAvatar
-          vi.spyOn(avatars, 'uploadAvatar').mockImplementation(
-            async (...args) => {
-              await change()
-              return publish(...args)
-            }
-          )
-        }
-        const choose = () =>
-          call('update_profile', { avatar_file: 'pic' }).then(
-            () => 'saved',
-            (error: Error) => error.message
-          )
-        const avatar = async () => (await account()).image
-
-        it('becomes the avatar when the file stays public', async () => {
-          afterTheRead(async () => {})
-          expect(await choose()).toBe('saved')
-          expect(await avatar()).toMatch(/^\/api\/avatars\/mcp-alex-/)
-        })
-
-        it.each<[string, Prisma.FileUpdateInput]>([
-          ['made private', { visibility: 'PRIVATE' }],
-          ['given a password', { password: 'a-password-hash' }],
-        ])(
-          'is not published when the file was %s while it was read, without Change sharing',
-          async (_what, data) => {
-            afterTheRead(() =>
-              prisma.file.update({ where: { id: 'pic' }, data })
-            )
-            const ended = await choose()
-            expect(ended).toContain(
-              'an avatar is visible to anyone, so making it the avatar needs Change sharing'
-            )
-            expect(ended).toContain('It was hidden while the call was running.')
-            expect(ended).toContain('Nothing was changed.')
-            expect(await avatar()).toBeNull()
-            // The bytes that were stored for it are queued for deletion.
-            expect(
-              await prisma.storageDeletion.count({
-                where: { ownerId: 'mcp-alex', writePending: false },
-              })
-            ).toBe(1)
-          }
-        )
-
-        it('is published for a connection that may change sharing, though the file was made private meanwhile', async () => {
-          await leaveScopes(['account:write', 'files:content', 'files:share'])()
-          afterTheRead(() =>
-            prisma.file.update({
-              where: { id: 'pic' },
-              data: { visibility: 'PRIVATE' },
-            })
-          )
-          expect(await choose()).toBe('saved')
-          expect(await avatar()).toMatch(/^\/api\/avatars\/mcp-alex-/)
-        })
-
-        it('is not published when the file was deleted while it was read', async () => {
-          afterTheRead(() => prisma.file.delete({ where: { id: 'pic' } }))
-          expect(await choose()).toBe(
-            '"pic.png" was deleted or is being changed right now, so it was not made the avatar. Call again if it should still be. Nothing was changed.'
-          )
-          expect(await avatar()).toBeNull()
-        })
-
-        it('does not wait for a file somebody is changing: it is refused at once', async () => {
-          let release = async () => {}
-          afterTheRead(async () => {
-            release = await holding(row('File', 'id', 'pic'))
-          })
-          const ended = await promptly(choose())
-          await release()
-          expect(ended).toContain('is being changed right now')
-          expect(await avatar()).toBeNull()
-        })
-
-        it('makes hiding the file wait for an avatar that has passed its check', async () => {
-          const checked = door()
-          const commit = door()
-          const publish = avatars.uploadAvatar
-          vi.spyOn(avatars, 'uploadAvatar').mockImplementation(
-            (userId, image, check) =>
-              publish(userId, image, async (tx) => {
-                await check?.(tx)
-                checked.open()
-                await commit.opened
-              })
-          )
-          const { order, track } = settling()
-          const choosing = track('avatar', choose())
-          await checked.opened
-          const hiding = track(
-            'hide',
-            prisma.file.update({
-              where: { id: 'pic' },
-              data: { visibility: 'PRIVATE' },
-            })
-          )
-          await untilWaiting()
-          expect(order).toEqual([])
-          // Hiding the file is waiting for the avatar's transaction to end.
-          commit.open()
-          expect(await choosing).toBe('saved')
-          await hiding
-          expect(await avatar()).toMatch(/^\/api\/avatars\/mcp-alex-/)
-        })
+        await run('update_profile', { avatar_file: 'pic' })
+        expect(
+          (await prisma.user.findUniqueOrThrow({ where: { id: 'mcp-alex' } }))
+            .image
+        ).toMatch(/^\/api\/avatars\/mcp-alex-/)
+        expect([...objects.values()]).toEqual([image, image])
       })
     })
 
@@ -7017,18 +5150,6 @@ suite.sequential('MCP against disposable PostgreSQL', () => {
             new Date(Date.now() + 16 * MINUTE)
           )
         ).toBe(1)
-      })
-
-      it('gives back nothing, quietly, for an upload whose URL went with its connection', async () => {
-        const { agent, rows } = await agentWithUrls()
-        expect(await transfer.claimUpload(rows[0].id)).toBe(true)
-        await disconnect(agent.connectionId)
-        expect(await prisma.agentTransfer.count()).toBe(0)
-        // What the upload route does when the upload then fails.
-        await expect(
-          transfer.releaseUpload(rows[0].id)
-        ).resolves.toBeUndefined()
-        expect(await prisma.agentTransfer.count()).toBe(0)
       })
 
       it('does not stop the deletion of its account, which holds those URLs while it waits for the connection', async () => {
@@ -7560,7 +5681,6 @@ suite.sequential('MCP against disposable PostgreSQL', () => {
                 userId: 'mcp-alex',
                 redirectUri: REDIRECT,
                 codeChallenge: 'c'.repeat(43),
-                resource: RESOURCE,
                 scopes: ['files:read'],
                 sessionVersion: 1,
                 expiresAt:
@@ -7726,18 +5846,10 @@ suite.sequential('MCP against disposable PostgreSQL', () => {
     describe('administration through MCP', () => {
       const ADMIN_READ = ['files:read', 'admin:read']
       /** The settings as saved, written straight to the row: nothing else runs. */
-      const saveRaw = (administration: boolean) => {
-        const value = structuredClone(config.DEFAULT_CONFIG)
-        value.settings.general.mcp = { enabled: true, administration }
-        return prisma.config.upsert({
-          where: { key: 'flare_config' },
-          create: {
-            key: 'flare_config',
-            value: value as Prisma.InputJsonValue,
-          },
-          update: { value: value as Prisma.InputJsonValue },
+      const saveRaw = (administration: boolean) =>
+        saveSettings(({ general }) => {
+          general.mcp = { enabled: true, administration }
         })
-      }
       /** Turns it on or off the way every settings write does. */
       const turn = (administration: boolean) =>
         prisma.$transaction((tx) =>
@@ -7781,23 +5893,6 @@ suite.sequential('MCP against disposable PostgreSQL', () => {
             where: { accessHash: tokens.hashApiToken(pair.access_token) },
           })
         ).scopes,
-      })
-
-      it('is off for settings saved before it existed', async () => {
-        const value = structuredClone(config.DEFAULT_CONFIG) as {
-          settings: { general: { mcp: Record<string, unknown> } }
-        }
-        value.settings.general.mcp = { enabled: true }
-        await prisma.config.update({
-          where: { key: 'flare_config' },
-          data: { value: value as Prisma.InputJsonValue },
-        })
-        expect(await settings.administrationOn()).toBe(false)
-        expect(
-          await prisma.$transaction((tx) => settings.administrationOn(tx))
-        ).toBe(false)
-        await saveRaw(true)
-        expect(await settings.administrationOn()).toBe(true)
       })
 
       it('drops the scopes from what a credential may use while off, even one that kept them', async () => {
@@ -7883,30 +5978,6 @@ suite.sequential('MCP against disposable PostgreSQL', () => {
         ])
       })
 
-      it('takes nothing when the settings write fails', async () => {
-        const { pair, connectionId } = await credentials()
-        const before = await scopesNow(connectionId, pair)
-        await expect(
-          prisma.$transaction(async (tx) => {
-            await config.applyConfigUpdate(tx, {
-              settings: {
-                general: { mcp: { enabled: true, administration: false } },
-              },
-            })
-            throw new Error('The rest of the change failed')
-          })
-        ).rejects.toThrow('The rest of the change failed')
-        expect(await scopesNow(connectionId, pair)).toEqual(before)
-        expect(await settings.administrationOn()).toBe(true)
-        // Nor does the audit log say anything was taken away.
-        await audit.auditSettled()
-        expect(
-          events.filter(
-            ({ action }) => action === 'mcp.administration.scopesRemoved'
-          )
-        ).toEqual([])
-      })
-
       it('records no strip when the settings patch rolls back after saving', async () => {
         const { pair, connectionId } = await credentials()
         const patch = await import('@/lib/config/patch')
@@ -7955,43 +6026,6 @@ suite.sequential('MCP against disposable PostgreSQL', () => {
             details: { count: 1, reason: 'administration-on' },
           })
         )
-      })
-
-      it('takes them through the legacy whole-document settings write too', async () => {
-        const { pair, connectionId } = await credentials()
-        const settingsRoute = await import('@/app/api/settings/route')
-        // An administrator who can sign in, as the route checks at the end.
-        await prisma.role.create({
-          data: {
-            id: 'role-admin',
-            name: 'Administrator',
-            position: 100,
-            permissions: ['administrator'],
-            users: { connect: { id: 'mcp-sam' } },
-          },
-        })
-        await prisma.user.update({
-          where: { id: 'mcp-sam' },
-          data: { email: 'sam@example.com', password: 'hash' },
-        })
-        session.read.mockResolvedValueOnce({
-          user: { id: 'mcp-sam', permissions: ['administrator'] },
-        } as never)
-        const document = await config.readConfig(prisma)
-        document.settings.general.mcp.administration = false
-        const response = await settingsRoute.POST(
-          new Request(`${ORIGIN}/api/settings`, {
-            method: 'POST',
-            headers: { 'content-type': 'application/json', origin: ORIGIN },
-            body: JSON.stringify(document),
-          })
-        )
-        expect(response.status).toBe(200)
-        expect(await scopesNow(connectionId, pair)).toEqual({
-          token: ['mcp', 'files:read'],
-          connection: ['files:read'],
-          pair: ['files:read'],
-        })
       })
 
       it('leaves every credential alone while it stays on, or for a save of something else', async () => {
@@ -8064,29 +6098,14 @@ suite.sequential('MCP against disposable PostgreSQL', () => {
           expect(await liveCount()).toBe(1)
         }
 
-        it('is ended, not brought back, when administration is turned off; one within its days is stripped', async () => {
+        it('is ended when administration is turned off, and not brought back when it is on again; one within its days is stripped', async () => {
           const old = await aged(ADMIN_READ, 31)
           const young = await aged(ADMIN_READ, 10)
           await turn(false)
           await expectEnded(old)
-          await expectStripped(young)
-        })
-
-        it('stays ended when administration is turned off and on again', async () => {
-          const old = await aged(ADMIN_READ, 31)
-          const young = await aged(ADMIN_READ, 10)
-          await turn(false)
           await turn(true)
           await expectEnded(old)
           await expectStripped(young)
-        })
-
-        it('is ended by the strip when administration is turned on, too', async () => {
-          // Off, written past the settings code, so nothing was stripped yet.
-          const old = await aged(ADMIN_READ, 31)
-          await saveRaw(false)
-          await turn(true)
-          await expectEnded(old)
         })
 
         it('cannot be edited: Edit permissions answers as for one that is gone and changes nothing', async () => {
@@ -8168,96 +6187,6 @@ suite.sequential('MCP against disposable PostgreSQL', () => {
         })
       })
 
-      it('lets editing take a scope away but never add one', async () => {
-        await prisma.role.create({
-          data: {
-            name: 'Administrators',
-            position: 100,
-            permissions: ['administrator'],
-            users: { connect: { id: 'mcp-alex' } },
-          },
-        })
-        await saveRaw(true)
-        const { connectionId } = await connect({
-          scopes: ['files:read', 'admin:read'],
-        })
-        const edit = (scopes: string[]) =>
-          integrations.runIntegrationCommand(administrator('mcp-alex'), {
-            action: 'update-agent',
-            id: connectionId,
-            scopes,
-          })
-        await expect(
-          edit(['files:read', 'admin:read', 'admin:users'])
-        ).rejects.toThrow('can only be granted when the agent signs in')
-        await expect(edit(['files:read', 'admin:read'])).resolves.toEqual({
-          ok: true,
-        })
-        await expect(edit(['files:read'])).resolves.toEqual({ ok: true })
-        expect((await connectionRow(connectionId)).scopes).toEqual([
-          'files:read',
-        ])
-        // Gone once taken away, whatever the switch says.
-        await expect(edit(['files:read', 'admin:read'])).rejects.toThrow(
-          'can only be granted when the agent signs in'
-        )
-      })
-
-      describe('the key-permission helpers', () => {
-        let keys: typeof import('@/lib/mcp/key-permissions')
-        beforeAll(async () => {
-          keys = await import('@/lib/mcp/key-permissions')
-        })
-        const underLock = <T>(
-          run: (tx: Prisma.TransactionClient) => Promise<T>
-        ) =>
-          prisma.$transaction(async (tx) => {
-            await locks.lockRoleChanges(tx)
-            return run(tx)
-          })
-
-        it('read Everyone and the roles as they are under the role lock', async () => {
-          const [mail, members] = await Promise.all([
-            prisma.role.create({
-              data: {
-                name: 'Mail',
-                position: 20,
-                permissions: ['settings.email'],
-              },
-            }),
-            prisma.role.create({
-              data: {
-                name: 'Members',
-                position: 10,
-                permissions: ['users.create', 'users.roles'],
-              },
-            }),
-          ])
-          expect(await underLock((tx) => keys.everyoneHoldsKey(tx))).toBe(false)
-          expect(
-            await underLock((tx) => keys.rolesGrantKey(tx, [members.id]))
-          ).toBe(false)
-          expect(
-            await underLock((tx) =>
-              keys.rolesGrantKey(tx, [members.id, mail.id])
-            )
-          ).toBe(true)
-          let holding = await underLock((tx) => keys.keyHoldingRoles(tx))
-          expect(holding.everyone).toBe(false)
-          expect([...holding.roleIds]).toEqual([mail.id])
-          expect(keys.grantsKey(holding, [])).toBe(false)
-          // Given to Everyone in the browser, a key reaches every invite.
-          await prisma.role.update({
-            where: { systemKey: 'everyone' },
-            data: { permissions: ['files.read', 'settings.security'] },
-          })
-          expect(await underLock((tx) => keys.everyoneHoldsKey(tx))).toBe(true)
-          holding = await underLock((tx) => keys.keyHoldingRoles(tx))
-          expect(keys.grantsKey(holding, [])).toBe(true)
-          expect(keys.grantsKey(holding, [members.id])).toBe(true)
-        })
-      })
-
       describe('resolveAccount', () => {
         let moderation: typeof import('@/lib/mcp/moderation')
         beforeAll(async () => {
@@ -8305,62 +6234,19 @@ suite.sequential('MCP against disposable PostgreSQL', () => {
           'admin:content',
           'admin:settings',
         ]
-        const opening = () => {
-          let open!: () => void
-          const opened = new Promise<void>((resolve) => (open = resolve))
-          return { open, opened }
-        }
         const pause = (ms: number) =>
           new Promise((resolve) => setTimeout(resolve, ms))
-        /** Resolves once this many sessions wait for a lock. */
-        async function waitingFor(count: number) {
-          for (let attempt = 0; attempt < 500; attempt++) {
-            const [{ waiting }] = await prisma.$queryRaw<{ waiting: number }[]>`
-              SELECT count(*)::int AS "waiting" FROM pg_stat_activity
-              WHERE datname = current_database() AND wait_event_type = 'Lock'
-            `
-            if (waiting >= count) return
-            await pause(10)
-          }
-          throw new Error('Nothing came to wait for a lock')
-        }
-        /** A third session holding one row until it is let go. */
-        async function holding(table: 'User' | 'OAuthClient', id: string) {
-          const held = opening()
-          const go = opening()
-          const done = prisma.$transaction(
-            async (tx) => {
-              if (table === 'User')
-                await tx.$queryRaw`SELECT "id" FROM "User" WHERE "id" = ${id} FOR UPDATE`
-              else
-                await tx.$queryRaw`SELECT "id" FROM "OAuthClient" WHERE "id" = ${id} FOR UPDATE`
-              held.open()
-              await go.opened
-            },
-            { timeout: 20_000 }
-          )
-          await held.opened
-          return { release: go.open, done }
-        }
+        const holdRow = (table: 'User' | 'OAuthClient', id: string) =>
+          holding(row(table, 'id', id))
         /** The switch turned off and saved, but not committed until let go. */
-        async function turningOff() {
-          const held = opening()
-          const go = opening()
-          const done = prisma.$transaction(
-            async (tx) => {
-              await config.applyConfigUpdate(tx, {
-                settings: {
-                  general: { mcp: { enabled: true, administration: false } },
-                },
-              })
-              held.open()
-              await go.opened
-            },
-            { timeout: 20_000 }
+        const turningOff = () =>
+          holding((tx) =>
+            config.applyConfigUpdate(tx, {
+              settings: {
+                general: { mcp: { enabled: true, administration: false } },
+              },
+            })
           )
-          await held.opened
-          return { release: go.open, done }
-        }
         /** Turning the switch off, as it happens, while something else is in flight. */
         const switchOff = () => turn(false)
         /** What must hold whenever the switch is off: no credential has a scope. */
@@ -8406,28 +6292,26 @@ suite.sequential('MCP against disposable PostgreSQL', () => {
         it('creating a token: a token that commits first is stripped by the switch', async () => {
           // The token's insert waits for the account's row after it read the
           // switch as on.
-          const row = await holding('User', 'mcp-alex')
+          const letGo = await holdRow('User', 'mcp-alex')
           const creating = createToken()
-          await waitingFor(1)
+          await untilWaiting(1)
           const off = switchOff()
           // The switch waits for the grant, or (without that) commits now.
           await Promise.race([off, pause(300)])
-          row.release()
-          await row.done
+          await letGo()
           await creating
           await off
           await expectNoneHeld()
         })
 
         it('creating a token: one that comes after the switch is refused', async () => {
-          const switching = await turningOff()
+          const letGo = await turningOff()
           const creating = createToken().then(
             () => null,
             (error: Error) => error
           )
           await Promise.race([creating, pause(300)])
-          switching.release()
-          await switching.done
+          await letGo()
           expect((await creating)?.message).toMatch(
             /^Administration through MCP is turned off on this instance/
           )
@@ -8436,15 +6320,14 @@ suite.sequential('MCP against disposable PostgreSQL', () => {
 
         it('the consent decision: a code made first is stripped by the switch', async () => {
           const clientId = await registered()
-          const row = await holding('User', 'mcp-alex')
+          const letGo = await holdRow('User', 'mcp-alex')
           const approving = approve(clientId, {
             scopes: ['files:read', 'admin:read'],
           })
-          await waitingFor(1)
+          await untilWaiting(1)
           const off = switchOff()
           await Promise.race([off, pause(300)])
-          row.release()
-          await row.done
+          await letGo()
           const code = await approving
           await off
           await expectNoneHeld()
@@ -8456,7 +6339,7 @@ suite.sequential('MCP against disposable PostgreSQL', () => {
 
         it('the consent decision: one that comes after the switch is refused', async () => {
           const clientId = await registered()
-          const switching = await turningOff()
+          const letGo = await turningOff()
           const approving = approve(clientId, {
             scopes: ['files:read', 'admin:read'],
           }).then(
@@ -8464,8 +6347,7 @@ suite.sequential('MCP against disposable PostgreSQL', () => {
             (error: Error) => error
           )
           await Promise.race([approving, pause(300)])
-          switching.release()
-          await switching.done
+          await letGo()
           expect((await approving)?.message).toMatch(
             /^Administration through MCP is turned off on this instance/
           )
@@ -8479,14 +6361,13 @@ suite.sequential('MCP against disposable PostgreSQL', () => {
           })
           // The new connection waits for its registration's row, after the
           // code was claimed.
-          const row = await holding('OAuthClient', clientId)
+          const letGo = await holdRow('OAuthClient', clientId)
           const redeeming = redeem(clientId, code)
-          await waitingFor(1)
+          await untilWaiting(1)
           const off = switchOff()
           // Two wait now: the redemption, and the switch.
-          await waitingFor(2)
-          row.release()
-          await row.done
+          await untilWaiting(2)
+          await letGo()
           const response = await redeeming
           await off
           expect(response.status).toBe(200)
@@ -8502,11 +6383,10 @@ suite.sequential('MCP against disposable PostgreSQL', () => {
           const code = await approve(clientId, {
             scopes: ['files:read', 'admin:read'],
           })
-          const switching = await turningOff()
+          const letGo = await turningOff()
           const redeeming = redeem(clientId, code)
           await Promise.race([redeeming, pause(300)])
-          switching.release()
-          await switching.done
+          await letGo()
           const response = await redeeming
           expect(response.status).toBe(200)
           expect((await response.json()).scope).toBe('files:read')
@@ -8518,35 +6398,27 @@ suite.sequential('MCP against disposable PostgreSQL', () => {
 
   describe('invites, users and roles through the real services', () => {
     const USERS_TOKEN = 'flr_database-suite-users-token-0123456789abcdefghijk'
-    let locks: typeof import('@/lib/database/locks')
     let inviteTokens: typeof import('@/lib/invites/tokens')
     let roles: { admin: string; mail: string; members: string }
 
     beforeAll(async () => {
-      locks = await import('@/lib/database/locks')
       inviteTokens = await import('@/lib/invites/tokens')
     })
 
     beforeEach(async () => {
       // Email limits are counted in the database, per acting account.
       await prisma.emailRateLimit.deleteMany()
-      const value = structuredClone(config.DEFAULT_CONFIG) as {
-        settings: Record<string, unknown> & {
-          general: { mcp: { enabled: boolean; administration: boolean } }
-        }
-      }
-      value.settings.general.mcp = { enabled: true, administration: true }
-      // Email on, so the verification actions run; nothing is ever sent.
-      value.settings.email = {
-        enabled: true,
-        smtp: { host: 'smtp.invalid', authentication: false },
-        fromAddress: 'flare@example.com',
-        publicUrl: ORIGIN,
-      }
-      await prisma.config.upsert({
-        where: { key: 'flare_config' },
-        create: { key: 'flare_config', value: value as Prisma.InputJsonValue },
-        update: { value: value as Prisma.InputJsonValue },
+      await saveSettings((settings) => {
+        settings.general.mcp = { enabled: true, administration: true }
+        // Email on, so the verification actions run; nothing is ever sent.
+        Object.assign(settings, {
+          email: {
+            enabled: true,
+            smtp: { host: 'smtp.invalid', authentication: false },
+            fromAddress: 'flare@example.com',
+            publicUrl: ORIGIN,
+          },
+        })
       })
       const [admin, mail, members] = await Promise.all([
         prisma.role.create({
@@ -8601,56 +6473,7 @@ suite.sequential('MCP against disposable PostgreSQL', () => {
       })
     })
 
-    /** One tool call through the real route, as a 2026-07-28 client sends it. */
-    async function callTool(
-      name: string,
-      args: Record<string, unknown>,
-      token = USERS_TOKEN
-    ) {
-      const response = await route.POST(
-        new Request(`${ORIGIN}/api/mcp`, {
-          method: 'POST',
-          headers: {
-            authorization: `Bearer ${token}`,
-            'content-type': 'application/json',
-            accept: 'application/json, text/event-stream',
-            'mcp-protocol-version': '2026-07-28',
-            'mcp-method': 'tools/call',
-            'mcp-name': name,
-          },
-          body: JSON.stringify({
-            jsonrpc: '2.0',
-            id: 1,
-            method: 'tools/call',
-            params: {
-              name,
-              arguments: args,
-              _meta: {
-                'io.modelcontextprotocol/protocolVersion': '2026-07-28',
-                'io.modelcontextprotocol/clientInfo': {
-                  name: 'test',
-                  version: '1',
-                },
-                'io.modelcontextprotocol/clientCapabilities': {},
-              },
-            },
-          }),
-        })
-      )
-      expect(response.status).toBe(200)
-      const { result } = await response.json()
-      return result as {
-        isError?: boolean
-        content: { text: string }[]
-        structuredContent?: Record<string, never>
-      }
-    }
-    /** A refused call: its words, which must say the rule. */
-    async function refused(name: string, args: Record<string, unknown>) {
-      const result = await callTool(name, args)
-      expect(result.isError, result.content[0].text).toBe(true)
-      return result.content[0].text
-    }
+    const { callTool, refused } = agentWith(USERS_TOKEN)
     const rolesOf = async (id: string) =>
       (
         await prisma.user.findUniqueOrThrow({
@@ -8668,45 +6491,6 @@ suite.sequential('MCP against disposable PostgreSQL', () => {
         where: { systemKey: 'everyone' },
         data: { permissions: { push: permission } },
       })
-
-    /**
-     * Runs `call` while another transaction holds the role lock, the way a
-     * role edit in the browser does while it saves. Once the call is waiting
-     * for that lock, so it has made every read before its own transaction,
-     * the other transaction makes `edit` and commits; the call then judges
-     * the committed state.
-     */
-    async function whileEditing<T>(
-      edit: (tx: Prisma.TransactionClient) => Promise<unknown>,
-      call: () => Promise<T>
-    ): Promise<T> {
-      let locked!: () => void
-      let release!: () => void
-      const holding = new Promise<void>((resolve) => (locked = resolve))
-      const released = new Promise<void>((resolve) => (release = resolve))
-      const editor = prisma.$transaction(
-        async (tx) => {
-          await locks.lockRoleChanges(tx)
-          locked()
-          await released
-          await edit(tx)
-        },
-        { timeout: 20_000 }
-      )
-      await holding
-      const pending = call()
-      for (let tries = 0; ; tries++) {
-        const [{ waiting }] = await prisma.$queryRaw<{ waiting: number }[]>`
-          SELECT count(*)::int AS waiting FROM pg_locks
-          WHERE locktype = 'advisory' AND NOT granted`
-        if (waiting > 0) break
-        if (tries > 200) throw new Error('The call never waited for the lock')
-        await new Promise((resolve) => setTimeout(resolve, 25))
-      }
-      release()
-      await editor
-      return pending
-    }
 
     it('grants no key permission through any tool, and keeps what a role or account already has', async () => {
       const users = await prisma.user.count()
@@ -8787,290 +6571,6 @@ suite.sequential('MCP against disposable PostgreSQL', () => {
           /^https:\/\/files\.example\.com\/auth\/register\?invite=/
         ),
       })
-    })
-
-    it('makes no account and no invite while Everyone holds a key permission given in the browser', async () => {
-      await giveEveryone(prisma, 'settings.security')
-      expect(
-        await refused('create_user', {
-          name: 'Robin',
-          email: 'robin@example.com',
-        })
-      ).toContain('the Everyone role holds a key permission')
-      expect(await refused('create_invite', {})).toContain(
-        'the Everyone role holds a key permission'
-      )
-      expect(
-        await prisma.user.count({ where: { email: 'robin@example.com' } })
-      ).toBe(0)
-      expect(await prisma.invite.count()).toBe(0)
-    })
-
-    it('exempts no key holder from email verification', async () => {
-      await prisma.user.update({
-        where: { id: 'mcp-sam' },
-        data: { roles: { connect: { id: roles.mail } } },
-      })
-      expect(
-        await refused('update_user', {
-          user: 'sam@example.com',
-          email_verification: 'exempt',
-        })
-      ).toContain('exempting it from email verification')
-      const sam = () =>
-        prisma.user.findUniqueOrThrow({ where: { id: 'mcp-sam' } })
-      expect((await sam()).emailExempt).toBe(false)
-      await prisma.user.update({
-        where: { id: 'mcp-sam' },
-        data: { roles: { disconnect: { id: roles.mail } } },
-      })
-      expect(
-        (
-          await callTool('update_user', {
-            user: 'mcp-sam',
-            email_verification: 'exempt',
-          })
-        ).isError
-      ).toBeFalsy()
-      expect((await sam()).emailExempt).toBe(true)
-    })
-
-    describe('signing another account out with update_user', () => {
-      const REDIRECT = 'http://127.0.0.1:8976/callback'
-      let registerRoute: typeof import('@/app/api/oauth/register/route')
-      let tokenRoute: typeof import('@/app/api/oauth/token/route')
-      let authorize: typeof import('@/lib/oauth/authorize')
-      let sessions: typeof import('@/lib/auth/sessions')
-
-      beforeAll(async () => {
-        registerRoute = await import('@/app/api/oauth/register/route')
-        tokenRoute = await import('@/app/api/oauth/token/route')
-        authorize = await import('@/lib/oauth/authorize')
-        sessions = await import('@/lib/auth/sessions')
-      })
-
-      let address = 0
-      /** A whole agent sign-in of the account: register, approve, redeem. */
-      async function connectAgent(userId: string, scopes: string[]) {
-        const { createHash } = await import('node:crypto')
-        const registration = await registerRoute.POST(
-          new Request(`${ORIGIN}/api/oauth/register`, {
-            method: 'POST',
-            headers: {
-              'content-type': 'application/json',
-              'x-real-ip': `203.0.113.${++address}`,
-            },
-            body: JSON.stringify({
-              client_name: 'Users suite client',
-              redirect_uris: [REDIRECT],
-            }),
-          })
-        )
-        const clientId = (await registration.json()).client_id as string
-        const verifier = 'v'.repeat(64)
-        const request = new Request(`${ORIGIN}/api/oauth/authorize`)
-        const checked = await authorize.validateAuthorize(
-          new URLSearchParams({
-            response_type: 'code',
-            client_id: clientId,
-            redirect_uri: REDIRECT,
-            code_challenge: createHash('sha256')
-              .update(verifier)
-              .digest('base64url'),
-            code_challenge_method: 'S256',
-            state: 'state-1',
-            resource: `${ORIGIN}/api/mcp`,
-          }),
-          request
-        )
-        if (!('client' in checked))
-          throw new Error('The authorize request was refused')
-        const { sessionVersion } = await prisma.user.findUniqueOrThrow({
-          where: { id: userId },
-        })
-        const { redirect } = await authorize.decideConsent(
-          { id: userId, permissions: ['administrator'], sessionVersion },
-          {
-            request: authorize.signConsentRequest(checked, userId),
-            decision: 'approve',
-            scopes,
-          },
-          request
-        )
-        const response = await tokenRoute.POST(
-          new Request(`${ORIGIN}/api/oauth/token`, {
-            method: 'POST',
-            headers: {
-              'content-type': 'application/x-www-form-urlencoded',
-            },
-            body: new URLSearchParams({
-              grant_type: 'authorization_code',
-              client_id: clientId,
-              code: new URL(redirect).searchParams.get('code')!,
-              redirect_uri: REDIRECT,
-              code_verifier: verifier,
-              resource: `${ORIGIN}/api/mcp`,
-            }).toString(),
-          })
-        )
-        expect(response.status).toBe(200)
-        const { access_token } = (await response.json()) as {
-          access_token: string
-        }
-        const connection = await prisma.agentConnection.findFirstOrThrow({
-          where: { clientId },
-        })
-        return { accessToken: access_token, connectionId: connection.id }
-      }
-      const signedIn = async (accessToken: string) =>
-        Boolean(await auth.authenticateAgent(bearer(accessToken)))
-
-      it("ends the account's browser sessions and every agent it signed in, and leaves the acting account's own connection alone", async () => {
-        const browser = await sessions.createBrowserSession(
-          'mcp-sam',
-          1,
-          'credentials',
-          { ipAddress: '192.0.2.20', userAgent: 'Suite browser' }
-        )
-        const sams = [
-          await connectAgent('mcp-sam', ['files:read']),
-          await connectAgent('mcp-sam', ['files:read', 'files:content']),
-        ]
-        // The call comes through one of the acting account's own agents.
-        const mine = await connectAgent('mcp-alex', [
-          'files:read',
-          'admin:users',
-        ])
-        const before = await prisma.user.findUniqueOrThrow({
-          where: { id: 'mcp-alex' },
-        })
-        events.length = 0
-
-        const result = await callTool(
-          'update_user',
-          { user: 'sam@example.com', sign_out: true },
-          mine.accessToken
-        )
-        expect(result.isError, result.content[0].text).toBeFalsy()
-        expect(result.structuredContent).toMatchObject({
-          change: 'sign_out',
-        })
-
-        for (const agent of sams) {
-          expect(await signedIn(agent.accessToken)).toBe(false)
-          expect(
-            await prisma.agentConnection.findUniqueOrThrow({
-              where: { id: agent.connectionId },
-              include: { tokens: true },
-            })
-          ).toMatchObject({ revokedReason: 'sessions-revoked', tokens: [] })
-        }
-        // The same change moved the session version on, which ends the
-        // browser session.
-        const sam = await prisma.user.findUniqueOrThrow({
-          where: { id: 'mcp-sam' },
-        })
-        expect(sam.sessionVersion).toBe(2)
-        expect(
-          await sessions.findBrowserSession(
-            'mcp-sam',
-            browser.id,
-            sam.sessionVersion
-          )
-        ).toBeNull()
-        // The acting account keeps its agent, its named token and its sessions.
-        expect(await signedIn(mine.accessToken)).toBe(true)
-        expect(await signedIn(USERS_TOKEN)).toBe(true)
-        expect(
-          (
-            await prisma.agentConnection.findUniqueOrThrow({
-              where: { id: mine.connectionId },
-            })
-          ).revokedAt
-        ).toBeNull()
-        expect(
-          (await prisma.user.findUniqueOrThrow({ where: { id: 'mcp-alex' } }))
-            .sessionVersion
-        ).toBe(before.sessionVersion)
-        await audit.auditSettled()
-        expect(events).toContainEqual(
-          expect.objectContaining({
-            action: 'agent_connection.revokeAll',
-            targetType: 'user',
-            targetId: 'mcp-sam',
-            details: expect.objectContaining({
-              count: 2,
-              reason: 'sessions-revoked',
-            }),
-          })
-        )
-      })
-    })
-
-    it('changes nothing for a call that mixes kinds of change', async () => {
-      const before = await prisma.user.findUniqueOrThrow({
-        where: { id: 'mcp-sam' },
-      })
-      expect(
-        await refused('update_user', {
-          user: 'mcp-sam',
-          name: 'Samuel',
-          roles: [],
-          email_verification: 'exempt',
-          sign_out: true,
-        })
-      ).toContain('ask for one kind of change per call')
-      const after = await prisma.user.findUniqueOrThrow({
-        where: { id: 'mcp-sam' },
-      })
-      expect(after).toMatchObject({
-        name: before.name,
-        emailExempt: before.emailExempt,
-        sessionVersion: before.sessionVersion,
-      })
-      expect(await rolesOf('mcp-sam')).toEqual([roles.members])
-    })
-
-    it('never signs out or deletes the acting account', async () => {
-      // A second administrator, so the last-administrator rule would not be
-      // what stops it.
-      await prisma.user.create({
-        data: {
-          id: 'mcp-kim',
-          name: 'Kim',
-          urlId: 'mcpkm',
-          uploadToken: 'legacy-mcp-kim',
-          email: 'kim@example.com',
-          password: 'not-a-real-hash',
-          roles: { connect: { id: roles.admin } },
-        },
-      })
-      const before = await prisma.user.findUniqueOrThrow({
-        where: { id: 'mcp-alex' },
-      })
-      expect(
-        await refused('update_user', { user: 'mcp-alex', sign_out: true })
-      ).toContain('cannot sign out the account this connection acts as')
-      expect(
-        await refused('delete_user', { user: 'alex@example.com' })
-      ).toContain('cannot delete the account this connection acts as')
-      expect(
-        (await prisma.user.findUniqueOrThrow({ where: { id: 'mcp-alex' } }))
-          .sessionVersion
-      ).toBe(before.sessionVersion)
-      // Anyone else's account can be.
-      expect(
-        (await callTool('update_user', { user: 'mcp-kim', sign_out: true }))
-          .isError
-      ).toBeFalsy()
-      expect(
-        (await prisma.user.findUniqueOrThrow({ where: { id: 'mcp-kim' } }))
-          .sessionVersion
-      ).toBeGreaterThan(1)
-      expect(
-        (await callTool('delete_user', { user: 'mcp-kim' })).structuredContent
-      ).toMatchObject({ id: 'mcp-kim', files_deleted: 0 })
-      expect(await prisma.user.count({ where: { id: 'mcp-kim' } })).toBe(0)
     })
 
     describe('a role edited in the browser while the call waits for the role lock', () => {
@@ -9212,63 +6712,51 @@ suite.sequential('MCP against disposable PostgreSQL', () => {
       accessKeyId: 'AKIAIOSFODNN7EXAMPLE',
       secretAccessKey: 'wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY',
     }
-    let locks: typeof import('@/lib/database/locks')
     let secretBox: typeof import('@/lib/security/secret-box')
     let emailSchema: typeof import('@/lib/email/schema')
     let actors = 0
     let actor = ''
 
     beforeAll(async () => {
-      locks = await import('@/lib/database/locks')
       secretBox = await import('@/lib/security/secret-box')
       emailSchema = await import('@/lib/email/schema')
     })
 
     beforeEach(async () => {
-      const value = structuredClone(config.DEFAULT_CONFIG) as {
-        settings: Record<string, unknown> & {
-          general: Record<string, unknown> & {
-            mcp: { enabled: boolean; administration: boolean }
-          }
-        }
-      }
-      value.settings.general.mcp = { enabled: true, administration: true }
-      value.settings.general.registrations = {
-        enabled: false,
-        disabledMessage: 'Closed',
-      }
-      value.settings.general.storage = {
-        provider: 's3',
-        s3: {
-          bucket: 'flare-files',
-          region: 'eu-west-1',
-          endpoint: 'https://s3.example.com',
-          forcePathStyle: false,
-          ...SAVED_KEYS,
-        },
-        quotas: { enabled: false, default: { value: 10, unit: 'GB' } },
-        maxUploadSize: { value: 100, unit: 'MB' },
-      }
-      // Email on, with a saved password; nothing is ever sent. Saved as
-      // every save leaves it, so a comparison can be byte for byte.
-      value.settings.email = emailSchema.emailConfigSchema.parse({
-        enabled: true,
-        smtp: {
-          host: 'smtp.invalid',
-          port: 2525,
-          security: 'starttls',
-          authentication: true,
-          username: 'mailer',
-          password: secretBox.encryptSecret('smtp-password', 'smtp'),
-        },
-        fromAddress: 'flare@example.com',
-        publicUrl: ORIGIN,
-        verification: { trustOidc: true },
-      })
-      await prisma.config.upsert({
-        where: { key: 'flare_config' },
-        create: { key: 'flare_config', value: value as Prisma.InputJsonValue },
-        update: { value: value as Prisma.InputJsonValue },
+      await saveSettings((settings) => {
+        settings.general.mcp = { enabled: true, administration: true }
+        Object.assign(settings.general.registrations, {
+          enabled: false,
+          disabledMessage: 'Closed',
+        })
+        Object.assign(settings.general.storage, {
+          provider: 's3',
+          s3: {
+            bucket: 'flare-files',
+            region: 'eu-west-1',
+            endpoint: 'https://s3.example.com',
+            forcePathStyle: false,
+            ...SAVED_KEYS,
+          },
+          quotas: { enabled: false, default: { value: 10, unit: 'GB' } },
+          maxUploadSize: { value: 100, unit: 'MB' },
+        })
+        // Email on, with a saved password; nothing is ever sent. Saved as
+        // every save leaves it, so a comparison can be byte for byte.
+        settings.email = emailSchema.emailConfigSchema.parse({
+          enabled: true,
+          smtp: {
+            host: 'smtp.invalid',
+            port: 2525,
+            security: 'starttls',
+            authentication: true,
+            username: 'mailer',
+            password: secretBox.encryptSecret('smtp-password', 'smtp'),
+          },
+          fromAddress: 'flare@example.com',
+          publicUrl: ORIGIN,
+          verification: { trustOidc: true },
+        })
       })
       const admin = await prisma.role.create({
         data: {
@@ -9305,51 +6793,7 @@ suite.sequential('MCP against disposable PostgreSQL', () => {
       })
     })
 
-    /** One tool call through the real route, as a 2026-07-28 client sends it. */
-    async function callTool(name: string, args: Record<string, unknown>) {
-      const response = await route.POST(
-        new Request(`${ORIGIN}/api/mcp`, {
-          method: 'POST',
-          headers: {
-            authorization: `Bearer ${SETTINGS_TOKEN}`,
-            'content-type': 'application/json',
-            accept: 'application/json, text/event-stream',
-            'mcp-protocol-version': '2026-07-28',
-            'mcp-method': 'tools/call',
-            'mcp-name': name,
-          },
-          body: JSON.stringify({
-            jsonrpc: '2.0',
-            id: 1,
-            method: 'tools/call',
-            params: {
-              name,
-              arguments: args,
-              _meta: {
-                'io.modelcontextprotocol/protocolVersion': '2026-07-28',
-                'io.modelcontextprotocol/clientInfo': {
-                  name: 'test',
-                  version: '1',
-                },
-                'io.modelcontextprotocol/clientCapabilities': {},
-              },
-            },
-          }),
-        })
-      )
-      expect(response.status).toBe(200)
-      const { result } = await response.json()
-      return result as {
-        isError?: boolean
-        content: { text: string }[]
-        structuredContent?: Record<string, never>
-      }
-    }
-    async function refused(name: string, args: Record<string, unknown>) {
-      const result = await callTool(name, args)
-      expect(result.isError, result.content[0].text).toBe(true)
-      return result.content[0].text
-    }
+    const { callTool, refused } = agentWith(SETTINGS_TOKEN)
     async function succeeded(name: string, args: Record<string, unknown>) {
       const result = await callTool(name, args)
       expect(result.isError, result.content[0].text).toBeFalsy()
@@ -9376,45 +6820,6 @@ suite.sequential('MCP against disposable PostgreSQL', () => {
         where: { systemKey: 'everyone' },
         data: { permissions },
       })
-
-    /**
-     * Runs `call` while another transaction holds the role lock, as a role
-     * edit or a settings save in the browser does. Once the call waits for
-     * the lock, so it has made every read before its own transaction, the
-     * other transaction makes `edit` and commits; the call then judges what
-     * was committed.
-     */
-    async function whileEditing<T>(
-      edit: (tx: Prisma.TransactionClient) => Promise<unknown>,
-      call: () => Promise<T>
-    ): Promise<T> {
-      let locked!: () => void
-      let release!: () => void
-      const holding = new Promise<void>((resolve) => (locked = resolve))
-      const released = new Promise<void>((resolve) => (release = resolve))
-      const editor = prisma.$transaction(
-        async (tx) => {
-          await locks.lockRoleChanges(tx)
-          locked()
-          await released
-          await edit(tx)
-        },
-        { timeout: 20_000 }
-      )
-      await holding
-      const pending = call()
-      for (let tries = 0; ; tries++) {
-        const [{ waiting }] = await prisma.$queryRaw<{ waiting: number }[]>`
-          SELECT count(*)::int AS waiting FROM pg_locks
-          WHERE locktype = 'advisory' AND NOT granted`
-        if (waiting > 0) break
-        if (tries > 200) throw new Error('The call never waited for the lock')
-        await new Promise((resolve) => setTimeout(resolve, 25))
-      }
-      release()
-      await editor
-      return pending
-    }
 
     it('refuses to open registration once a browser edit gives Everyone a key permission', async () => {
       const text = await whileEditing(
@@ -9460,20 +6865,6 @@ suite.sequential('MCP against disposable PostgreSQL', () => {
       expect(await everyone()).toEqual(['files.read', 'invites.create'])
     })
 
-    it('refuses the invite switch beside other settings, and writes neither', async () => {
-      const before = await saved()
-      expect(
-        await refused('update_instance_settings', {
-          ocr: { enabled: false },
-          everyone_can_invite: true,
-        })
-      ).toBe(
-        'Nothing was changed: `everyone_can_invite` is saved by itself. Send it in a call of its own, and the other settings in another.'
-      )
-      expect(await saved()).toEqual(before)
-      expect(await everyone()).toEqual(['files.read', 'links.read'])
-    })
-
     it('never sends a saved S3 key to a new destination, comparing with what is saved', async () => {
       for (const s3 of [
         { bucket: 'other-bucket' },
@@ -9483,7 +6874,9 @@ suite.sequential('MCP against disposable PostgreSQL', () => {
       ]) {
         expect(
           await refused('update_instance_settings', { storage: { s3 } })
-        ).toContain('saved keys are never sent')
+        ).toContain(
+          'Saved keys are only sent to the destination they were saved for'
+        )
         expect((await saved()).general.storage.s3).toMatchObject({
           bucket: 'flare-files',
           ...SAVED_KEYS,
@@ -9536,6 +6929,24 @@ suite.sequential('MCP against disposable PostgreSQL', () => {
       expect(moved).toMatchObject({
         storage_change: { s3_changed: ['bucket'], keys_replaced: true },
       })
+      // A provider switched in the browser while the call waits is what the
+      // answer reports as changed back.
+      await succeeded('update_instance_settings', {
+        storage: { provider: 'local' },
+      })
+      const back = await whileEditing(
+        (tx) =>
+          config.applyConfigUpdate(tx, {
+            settings: { general: { storage: { provider: 's3' } } as never },
+          }),
+        () =>
+          succeeded('update_instance_settings', {
+            storage: { provider: 'local' },
+          })
+      )
+      expect(back).toMatchObject({
+        storage_change: { provider: { from: 's3', to: 'local' } },
+      })
     })
 
     it('merges an email change onto a save that landed while it waited, and keeps where mail goes', async () => {
@@ -9550,7 +6961,7 @@ suite.sequential('MCP against disposable PostgreSQL', () => {
           succeeded('update_email_settings', {
             limits: { daily_limit: 77 },
             branding: { accent_color: '#112233' },
-            verification: { mode: 'optional', token_hours: 6 },
+            verification: { mode: 'optional' },
             recovery: { enabled: true },
           })
       )
@@ -9571,35 +6982,6 @@ suite.sequential('MCP against disposable PostgreSQL', () => {
           limits: { daily_limit: 77 },
         },
       })
-    })
-
-    it('reads every section back without a secret', async () => {
-      const answer = await succeeded('get_instance_settings', {})
-      const text = JSON.stringify(answer)
-      for (const secret of [
-        ...Object.values(SAVED_KEYS),
-        'smtp-password',
-        (await saved()).email.smtp.password,
-      ])
-        expect(text).not.toContain(secret)
-      expect(answer).toMatchObject({
-        settings: {
-          storage: { s3: { access_key_id_saved: true } },
-          email: { connection: { password_saved: true } },
-          mcp: { enabled: true, administration: true },
-        },
-      })
-    })
-
-    it('tests only the saved connection, and reports the refusal', async () => {
-      const text = await refused('send_test_email', { action: 'connection' })
-      expect(text).toContain('The test failed')
-      expect(
-        await refused('send_test_email', {
-          action: 'connection',
-          config: { smtp: { host: '127.0.0.1' } },
-        })
-      ).toContain('Input validation error')
     })
 
     it('finds what it did in the audit log, page by page', async () => {

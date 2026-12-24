@@ -1,7 +1,8 @@
-import { describe, expect, it, vi } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import {
   type DropSnapshot,
+  createDropScans,
   folderSegmentsOf,
   itemsFromFileList,
   readDropSnapshot,
@@ -153,5 +154,72 @@ describe('folder drop traversal', () => {
     expect(itemsFromFileList([a, b])).toEqual(result.items)
     expect(folderSegmentsOf('Docs/Sub/a.txt')).toEqual(['Docs', 'Sub'])
     expect(folderSegmentsOf(null)).toEqual([])
+  })
+})
+
+describe('drops one after another', () => {
+  /** A folder whose listing the test answers. */
+  function slowFolder(name: string, files: string[]) {
+    let answer = () => {}
+    const folder = {
+      ...fakeDirectoryEntry(name, []),
+      createReader() {
+        let listed = false
+        return {
+          readEntries(success: (entries: FileSystemEntry[]) => void) {
+            if (listed) return success([])
+            listed = true
+            answer = () => success(files.map((file) => fakeFileEntry(file)))
+          },
+        }
+      },
+    } as unknown as FileSystemDirectoryEntry
+    return {
+      snapshot: { entries: [folder], files: [] } satisfies DropSnapshot,
+      answer: () => answer(),
+    }
+  }
+  const names = (result: Awaited<ReturnType<typeof readDropSnapshot>> | null) =>
+    result && result.items.map((item) => item.relativePath)
+
+  beforeEach(() => {
+    vi.useFakeTimers()
+  })
+
+  it('keeps the first folder’s files when a second is dropped during its scan', async () => {
+    const show = vi.fn()
+    const scans = createDropScans(show)
+    const first = slowFolder('First', ['a.txt', 'b.txt'])
+    const second = slowFolder('Second', ['c.txt'])
+    const readingFirst = scans.read(first.snapshot)
+    const readingSecond = scans.read(second.snapshot)
+    vi.advanceTimersByTime(150)
+    expect(show).toHaveBeenLastCalledWith({ found: 0 })
+
+    second.answer()
+    expect(names(await readingSecond)).toEqual(['Second/c.txt'])
+    expect(show).toHaveBeenLastCalledWith({ found: 0 })
+    first.answer()
+    expect(names(await readingFirst)).toEqual(['First/a.txt', 'First/b.txt'])
+    expect(show).toHaveBeenLastCalledWith(null)
+  })
+
+  it('cancels every scan and reads the next drop', async () => {
+    const show = vi.fn()
+    const scans = createDropScans(show)
+    const first = slowFolder('First', ['a.txt'])
+    const second = slowFolder('Second', ['b.txt'])
+    const reading = [scans.read(first.snapshot), scans.read(second.snapshot)]
+    scans.cancel()
+    vi.advanceTimersByTime(150)
+    expect(show).toHaveBeenLastCalledWith(null)
+    first.answer()
+    second.answer()
+    expect(await Promise.all(reading)).toEqual([null, null])
+
+    const third = slowFolder('Third', ['c.txt'])
+    const readingThird = scans.read(third.snapshot)
+    third.answer()
+    expect(names(await readingThird)).toEqual(['Third/c.txt'])
   })
 })

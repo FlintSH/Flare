@@ -28,10 +28,10 @@ If registration is closed, ask the administrator for access, or open an [invite 
 ## Upload and share your first file
 
 1. Open **Upload** in the navigation.
-2. Drop a file onto the dashed area, click it to browse your device, or paste a copied file or screenshot with <kbd>Ctrl</kbd>+<kbd>V</kbd>.
-3. Check the visibility button under it. **Public** shares the file with anyone who has the link; **Private** keeps it in your account, where accounts with `content.read` also retain access. Roles without sharing permission upload privately and see **Private** without a menu.
-4. Optionally add a password from the same button, or an expiration from the button next to it.
-5. Choose **Upload 1 file** and wait for the link to appear in the file's row.
+2. Check the visibility button under the dashed area. **Public** shares the file with anyone who has the link; **Private** keeps it in your account, where accounts with `content.read` also retain access. Roles without sharing permission upload privately and see **Private** without a menu.
+3. Optionally add a password from the same button, or an expiration from the button next to it.
+4. Drop a file onto the dashed area, click it to browse your device, or paste a copied file or screenshot with <kbd>Ctrl</kbd>+<kbd>V</kbd>. The upload starts at once.
+5. Wait for the link to appear in the file's row.
 6. Choose **Copy link**, then send that link to your recipient.
 
 The copied link opens a Flare share page. A password or private setting still applies after copying. For a useful access check, open a public link in a signed-out browser window: your own signed-in session can access files that other people cannot.
@@ -84,14 +84,10 @@ When the window is too narrow for the bar, choose the menu button next to your a
 On touch devices, shared buttons, inputs, selects, and menu rows have larger targets; switches and radio controls keep compact visuals with larger hit areas, and calendar days use a compact seven-column grid while the desktop keeps compact controls.
 :::
 
-::: details Keyboard, errors, and what changed from earlier versions
+::: details Keyboard and errors
 Keyboard users can press **Tab** to reveal **Skip to content**, then **Enter** to move past the navigation to the page. Keyboard focus stays visible, and reduced-motion preferences suppress UI animation.
 
-Earlier versions put every page in the bar, including **Profile**, **Users**, **Roles**, **Audit log**, and **Settings**, and showed the menu button to everyone below 1280 pixels. Page addresses haven't changed, so bookmarks such as `/dashboard/settings` and `/dashboard/profile` still work.
-
 If a dashboard page cannot load, **Try again** appears inside the workspace so navigation remains available.
-
-When a proxy or sign-in gateway answered in Flare's place, earlier versions showed a script error such as `Unexpected token '<'` in folder and tag dialogs, **Profile → Integrations**, and your appearance preference. Current versions show the screen's usual message instead.
 
 Profile and Settings remember the selected section in the page address, so browser Back and Forward work when moving between sections.
 :::

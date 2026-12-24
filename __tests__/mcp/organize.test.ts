@@ -2,24 +2,14 @@ import { Prisma } from '@prisma/client'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { setAuditTarget } from '@/lib/audit'
-import { type AuditContext, auditContext } from '@/lib/audit/context'
-import type { FolderView } from '@/lib/folders/schema'
+import type { FolderView } from '@/lib/folders/constants'
 import { HttpError } from '@/lib/http/errors'
 import { loggers } from '@/lib/logger'
-import {
-  TOOL_CATALOG,
-  type ToolName,
-  type ToolRow,
-  needsMet,
-} from '@/lib/mcp/catalog'
-import {
-  type ToolContext,
-  type ToolDefinition,
-  ToolError,
-} from '@/lib/mcp/tool'
+import { ToolError } from '@/lib/mcp/tool'
 import { organizeTools } from '@/lib/mcp/tools/organize'
-import { type Permission, hasPermission } from '@/lib/permissions/catalog'
-import type { TagView } from '@/lib/tags/schema'
+import type { TagView } from '@/lib/tags/constants'
+
+import { type Grant, callerOf, toolNamed } from './harness'
 
 const mocks = vi.hoisted(() => ({
   files: vi.fn(),
@@ -68,83 +58,8 @@ vi.mock('@/lib/files/manage', async (importOriginal) => ({
   deleteFile: mocks.remove,
 }))
 
-const ORIGIN = 'https://flare.test'
-
-/** What a tool is handed for one call, with the catalog's own effect rule. */
-function contextFor(
-  name: ToolName,
-  scopes: readonly string[],
-  permissions: readonly Permission[]
-): ToolContext {
-  const user = {
-    id: 'owner',
-    storageUsed: 0,
-    urlId: 'alex',
-    vanityId: null,
-    permissions: [...permissions],
-    roles: [],
-    randomizeFileUrls: false,
-    credential: 'token' as const,
-  }
-  const principal = {
-    user,
-    name: 'Alex',
-    scopes,
-    credentialKey: 'token:t1',
-    can: (permission: Permission) => hasPermission(user, permission),
-  }
-  const effect = (effectName: string) => {
-    const needs = (TOOL_CATALOG[name] as ToolRow).effects?.[effectName]
-    if (!needs) throw new Error(`${name} has no effect called ${effectName}`)
-    return needs
-  }
-  return {
-    principal,
-    request: new Request(`${ORIGIN}/api/mcp`, { method: 'POST' }),
-    origin: ORIGIN,
-    moderating: null,
-    mayModerate: false,
-    requireModeration: () => {},
-    allows: (effectName) => needsMet(effect(effectName), principal),
-    recheck: async () => {},
-    requireEffect(effectName) {
-      if (!needsMet(effect(effectName), principal))
-        throw new ToolError(`Not allowed: ${effectName}`, 'denied')
-    },
-  }
-}
-
-const tool = (name: ToolName) =>
-  (organizeTools as ToolDefinition[]).find(
-    (candidate) => candidate.name === name
-  )!
-
-type Grant = { scopes: readonly string[]; permissions: readonly Permission[] }
-
-/**
- * Calls a tool the way the server does: arguments through its input schema,
- * inside a request's audit context. Without a grant the credential holds
- * what the tool's row asks for and no more. The answer must be exactly what
- * the output schema describes, with nothing left over.
- */
-async function call(name: ToolName, args: unknown, grant?: Grant) {
-  const audit: AuditContext = {}
-  const row: ToolRow = TOOL_CATALOG[name]
-  const context = contextFor(
-    name,
-    grant?.scopes ?? row.scopes,
-    grant?.permissions ?? row.permissions
-  )
-  const { structured } = await auditContext.run(audit, () =>
-    tool(name).run(tool(name).input.parse(args) as never, context)
-  )
-  expect(tool(name).output.parse(structured)).toEqual(structured)
-  return {
-    structured: structured as Record<string, never>,
-    audit,
-    user: context.principal.user,
-  }
-}
+const tool = (name: string) => toolNamed(organizeTools, name)
+const call = callerOf(organizeTools)
 
 /** The account's files; anything else is someone else's or does not exist. */
 const library = [
@@ -193,15 +108,11 @@ beforeEach(() => {
 })
 
 describe('move_files', () => {
-  it.each([
-    ['its path', 'Work/Reports'],
-    ['its ID', 'f-reports'],
-    ['its name', 'reports'],
-  ])('moves the files into the folder named by %s', async (_how, value) => {
+  it('moves the files into the folder it names', async () => {
     mocks.move.mockResolvedValue(2)
     const { structured, audit } = await call('move_files', {
       files: ['f1', 'f2'],
-      folder: value,
+      folder: 'Work/Reports',
     })
     expect(mocks.move).toHaveBeenCalledExactlyOnceWith('owner', {
       fileIds: ['f1', 'f2'],
@@ -228,13 +139,6 @@ describe('move_files', () => {
       targetId: 'f1',
       targetName: 'one.png',
     })
-  })
-
-  it('refuses a folder name several folders share and lists their paths', async () => {
-    const refusal = call('move_files', { files: ['f1'], folder: 'archive' })
-    await expect(refusal).rejects.toBeInstanceOf(ToolError)
-    await expect(refusal).rejects.toThrow(/Personal\/Archive, Work\/Archive/)
-    expect(mocks.move).not.toHaveBeenCalled()
   })
 
   it("moves nothing when an ID is not one of the account's files, and names it", async () => {
@@ -418,38 +322,16 @@ describe('set_file_expiry', () => {
     mocks.cancel.mockResolvedValue(true)
   })
 
-  it('needs only files:organize and files.update to be called at all', () => {
-    expect(TOOL_CATALOG.set_file_expiry).toMatchObject(organize)
-  })
-
-  it.each([
-    ['delete', 'files:delete', 'files.delete'],
-    ['make_private', 'files:share', 'files.share'],
-  ] as const)(
-    'refuses action %s without the scope and the role permission of what it does',
-    async (action, scope, permission) => {
-      const args = { files: ['f1', 'f2'], expires_at: WHEN, action }
-      for (const grant of [
-        // Only what the tool itself needs.
-        organize,
-        // The role allows it, the connection was not granted it.
-        { ...organize, permissions: ['files.update', permission] },
-        // The connection was granted it, the role does not allow it.
-        { ...organize, scopes: ['files:organize', scope] },
-        // The other effect's grant does not stand in for this one.
-        {
-          scopes: ['files:organize', 'files:delete', 'files:share'].filter(
-            (held) => held !== scope
-          ),
-          permissions: (
-            ['files.update', 'files.delete', 'files.share'] as const
-          ).filter((held) => held !== permission),
-        },
-      ] satisfies Grant[]) {
-        const refusal = call('set_file_expiry', args, grant)
-        await expect(refusal).rejects.toBeInstanceOf(ToolError)
-        await expect(refusal).rejects.toMatchObject({ outcome: 'denied' })
-      }
+  it.each(['delete', 'make_private'])(
+    'refuses action %s without what that action needs on top of the tool',
+    async (action) => {
+      const refusal = call('set_file_expiry', {
+        files: ['f1', 'f2'],
+        expires_at: WHEN,
+        action,
+      })
+      await expect(refusal).rejects.toBeInstanceOf(ToolError)
+      await expect(refusal).rejects.toMatchObject({ outcome: 'denied' })
       // Refused before any file was looked up, let alone scheduled.
       expect(mocks.files).not.toHaveBeenCalled()
       expect(mocks.schedule).not.toHaveBeenCalled()

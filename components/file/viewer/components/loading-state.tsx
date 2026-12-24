@@ -39,10 +39,7 @@ export function LoadingState({
         aria-hidden="true"
       />
       <p className="relative inline-flex items-center gap-2.5 rounded-full border border-border/60 bg-panel px-3.5 py-2 text-xs font-medium text-muted-foreground shadow-sm">
-        <Loader2
-          className="h-3.5 w-3.5 shrink-0 animate-spin"
-          aria-hidden="true"
-        />
+        <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin" />
         {message}
       </p>
     </div>

@@ -1,7 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import {
   afterAll,
-  afterEach,
   beforeAll,
   beforeEach,
   describe,
@@ -9,6 +8,8 @@ import {
   it,
   vi,
 } from 'vitest'
+
+import { testDatabaseUrl } from '../helpers/database'
 
 const authentication = vi.hoisted(() => ({ userId: 'tag-owner' }))
 vi.mock('@/lib/http/access', () => ({
@@ -19,11 +20,8 @@ vi.mock('@/lib/http/access', () => ({
   }),
 }))
 
-const databaseUrl = process.env.FLARE_TAGS_DATABASE_URL
+const databaseUrl = testDatabaseUrl('tags')
 const suite = databaseUrl ? describe : describe.skip
-
-// Real queries; a full parallel run can take one past the 5 s default.
-vi.setConfig({ testTimeout: 30_000 })
 
 suite('vault tags against disposable PostgreSQL', () => {
   let prisma: typeof import('@/lib/database/prisma').prisma
@@ -35,16 +33,7 @@ suite('vault tags against disposable PostgreSQL', () => {
   let worker: typeof import('@/lib/tags/worker')
 
   beforeAll(async () => {
-    const url = new URL(databaseUrl!)
-    if (
-      !['localhost', '127.0.0.1'].includes(url.hostname) ||
-      (!/^flare_tags_test_/.test(url.searchParams.get('schema') ?? '') &&
-        !/^\/flare_tags_test_/.test(url.pathname))
-    )
-      throw new Error(
-        'Use a disposable local flare_tags_test_ database or schema'
-      )
-    vi.stubEnv('DATABASE_URL', url.toString())
+    vi.stubEnv('DATABASE_URL', databaseUrl!)
     prisma = (await import('@/lib/database/prisma')).prisma
     service = await import('@/lib/tags/service')
     tags = await import('@/app/api/tags/route')
@@ -68,8 +57,6 @@ suite('vault tags against disposable PostgreSQL', () => {
     await prisma?.$disconnect()
     vi.unstubAllEnvs()
   })
-
-  afterEach(() => vi.restoreAllMocks())
 
   function request(path = '/api/tags', method = 'GET', data?: unknown) {
     return new Request(`http://localhost${path}`, {
@@ -152,10 +139,18 @@ suite('vault tags against disposable PostgreSQL', () => {
       (await tags.POST(request('/api/tags', 'POST', { name: 'work DOCS' })))
         .status
     ).toBe(409)
+    // A rename takes its new name in any letter case too.
+    const other = await newTag({ name: 'Other' })
+    const rename = (id: string, name: string) =>
+      tag.PATCH(request(`/api/tags/${id}`, 'PATCH', { name }), {
+        params: Promise.resolve({ id }),
+      })
+    expect((await rename(saved.id, 'Reports')).status).toBe(200)
+    expect((await rename(other.id, 'REPORTS')).status).toBe(409)
     authentication.userId = 'tag-other'
     expect((await (await tags.GET(request())).json()).data).toEqual([])
-    await newTag({ name: 'work docs' })
-    expect(await prisma.vaultTag.count()).toBe(2)
+    await newTag({ name: 'reports' })
+    expect(await prisma.vaultTag.count()).toBe(3)
   })
 
   it('counts the files each tag labels, never an excluded link or another account’s files', async () => {
@@ -280,7 +275,7 @@ suite('vault tags against disposable PostgreSQL', () => {
     expect(await service.applyAutomaticTags(ownFile.id, 'ocr')).toBe(1)
     expect(await service.applyAutomaticTags(ownFile.id, 'ocr')).toBe(0)
     await service.changeFileTags('tag-owner', {
-      fileIds: [ownFile.id],
+      fileIds: [ownFile.id, ownFile.id],
       tagId: saved.id,
       action: 'remove',
     })

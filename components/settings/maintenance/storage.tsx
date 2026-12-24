@@ -1,22 +1,22 @@
 import type { ReactNode } from 'react'
 
+import { ConfirmDialog } from '@/components/shared/confirm-dialog'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 
-import type {
-  MaintenanceSnapshot,
-  StorageScanReport,
-  TempUploadArtifact,
+import {
+  type MaintenanceSnapshot,
+  ORPHAN_GRACE_HOURS,
+  type StorageScanReport,
+  type TempUploadArtifact,
 } from '@/lib/maintenance/types'
-import { formatBytes } from '@/lib/utils'
+import { formatBytes, shortDateTime } from '@/lib/utils'
 
 import { usePermissions } from '@/hooks/use-permissions'
 
-import { Confirm } from './confirm'
-import { timestamp } from './format'
 import { MountWarning, type ReviewKind } from './review'
-import { ActionButton, type Controls, Disclosure } from './shared'
+import { ActionButton, type Controls } from './shared'
 
 export type StorageActions = Controls & {
   cleanupDisabled: boolean
@@ -25,15 +25,17 @@ export type StorageActions = Controls & {
 
 export function CleanUploads({ actions }: { actions: StorageActions }) {
   return (
-    <Confirm
+    <ConfirmDialog
+      trigger={
+        <ActionButton disabled={actions.cleanupDisabled}>Clean up</ActionButton>
+      }
       title="Clean up abandoned uploads?"
       description="Flare removes expired upload sessions, leftover temporary files and abandoned multipart uploads. This cannot be undone."
       disabled={actions.cleanupDisabled}
-      label="Clean up"
+      confirmLabel="Clean up"
+      destructive
       onConfirm={() => actions.run({ action: 'clean_temp_uploads' })}
-    >
-      <ActionButton disabled={actions.cleanupDisabled}>Clean up</ActionButton>
-    </Confirm>
+    />
   )
 }
 
@@ -147,7 +149,7 @@ function ScanNotes({ report }: { report: StorageScanReport }) {
   const { can } = usePermissions()
   const notes = [
     report.skippedRecentCount > 0 &&
-      `Skipped ${report.skippedRecentCount} modified in the last ${report.graceHours} hours.`,
+      `Skipped ${report.skippedRecentCount} modified in the last ${ORPHAN_GRACE_HOURS} hours.`,
     report.skippedSymlinks > 0 &&
       `Skipped ${report.skippedSymlinks} symbolic links.`,
     report.otherTargetFileCount > 0 &&
@@ -205,7 +207,8 @@ function OrphanFinding({
       {delta && delta.orphanCountDelta !== 0 && (
         <p>
           {delta.orphanCountDelta > 0 ? '+' : ''}
-          {delta.orphanCountDelta} since {timestamp(delta.previousScannedAt)}
+          {delta.orphanCountDelta} since{' '}
+          {shortDateTime(delta.previousScannedAt)}
         </p>
       )}
       {can('content.read') &&
@@ -268,8 +271,8 @@ function ScanRows({
         {report.tempArtifactsTotalCount > 0 && <Artifacts report={report} />}
         {report.s3MultipartTruncated && (
           <p className="text-xs text-muted-foreground">
-            More incomplete S3 uploads remain beyond the scan cap; run cleanup
-            and scan again to continue.
+            Not all incomplete S3 uploads were listed; run cleanup and scan
+            again to continue.
           </p>
         )}
       </Finding>
@@ -314,7 +317,7 @@ export function Storage({
                 Scanning storage…
               </>
             ) : report ? (
-              `Last scan ${timestamp(report.scannedAt)} · ${report.objectsScanned.toLocaleString()} objects checked`
+              `Last scan ${shortDateTime(report.scannedAt)} · ${report.objectsScanned.toLocaleString()} objects checked`
             ) : (
               'Not scanned yet'
             )}
@@ -351,26 +354,7 @@ export function Storage({
                 </ActionButton>
               )
             }
-          >
-            {report && report.quotaDrifts.length > 0 && (
-              <Disclosure label="Accounts at last scan">
-                <ul className="divide-y">
-                  {report.quotaDrifts.map((entry) => (
-                    <li
-                      key={entry.userId}
-                      className="flex flex-wrap justify-between gap-x-2 py-1"
-                    >
-                      <span>{entry.label ?? 'Account redacted'}</span>
-                      <span>
-                        {entry.recordedMb} MB recorded · {entry.actualMb} MB
-                        used
-                      </span>
-                    </li>
-                  ))}
-                </ul>
-              </Disclosure>
-            )}
-          </Finding>
+          />
         </div>
         {report && <ScanNotes report={report} />}
       </CardContent>

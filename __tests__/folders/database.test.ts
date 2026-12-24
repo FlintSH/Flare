@@ -1,5 +1,4 @@
 import { randomUUID } from 'node:crypto'
-import { readFile } from 'node:fs/promises'
 import {
   afterAll,
   beforeAll,
@@ -9,6 +8,8 @@ import {
   it,
   vi,
 } from 'vitest'
+
+import { testDatabaseUrl } from '../helpers/database'
 
 const authentication = vi.hoisted(() => ({ userId: 'folder-owner' }))
 vi.mock('@/lib/http/access', () => ({
@@ -22,11 +23,8 @@ vi.mock('@/lib/files/expiry', () => ({
   getFilesExpirationInfo: async () => new Map(),
 }))
 
-const databaseUrl = process.env.FLARE_FOLDERS_DATABASE_URL
+const databaseUrl = testDatabaseUrl('folders')
 const suite = databaseUrl ? describe : describe.skip
-
-// Real queries; a full parallel run can take one past the 5 s default.
-vi.setConfig({ testTimeout: 30_000 })
 
 suite('vault folders against disposable PostgreSQL', () => {
   let prisma: typeof import('@/lib/database/prisma').prisma
@@ -39,17 +37,7 @@ suite('vault folders against disposable PostgreSQL', () => {
   let bulk: typeof import('@/app/api/files/folders/route')
 
   beforeAll(async () => {
-    const url = new URL(databaseUrl!)
-    if (
-      !['localhost', '127.0.0.1'].includes(url.hostname) ||
-      (!/^flare_folders_test_/.test(url.searchParams.get('schema') ?? '') &&
-        !/^\/flare_folders_test_/.test(url.pathname))
-    ) {
-      throw new Error(
-        'Use a disposable local flare_folders_test_ database or schema'
-      )
-    }
-    vi.stubEnv('DATABASE_URL', url.toString())
+    vi.stubEnv('DATABASE_URL', databaseUrl!)
     prisma = (await import('@/lib/database/prisma')).prisma
     service = await import('@/lib/folders/service')
     shared = await import('@/lib/folders/shared')
@@ -89,7 +77,7 @@ suite('vault folders against disposable PostgreSQL', () => {
     )
     expect(response.status).toBe(200)
     return (await response.json())
-      .data as import('@/lib/folders/schema').FolderView
+      .data as import('@/lib/folders/constants').FolderView
   }
 
   async function file(
@@ -443,6 +431,8 @@ suite('vault folders against disposable PostgreSQL', () => {
         parentId: null,
         shareToken: shared.data.shareToken,
       })
+      // The new name is taken from then on, in any letter case.
+      expect((await patch(archive.id, { name: 'YEARLY' })).status).toBe(409)
       // Naming the parent it already has changes nothing.
       expect((await patch(year.id, { parentId: reports.id })).status).toBe(200)
       expect(await parentOf(year.id)).toBe(reports.id)
@@ -780,6 +770,10 @@ suite('vault folders against disposable PostgreSQL', () => {
     const enabled = await service.updateFolder('folder-owner', photos.id, {
       sharing: true,
     })
+    const repeated = await service.updateFolder('folder-owner', photos.id, {
+      sharing: true,
+    })
+    expect(repeated.shareToken).toBe(enabled.shareToken)
     const result = await shared.getSharedFolder(enabled.shareToken!)
     expect(result).toMatchObject({ name: 'Photos', total: 2 })
     expect(result!.files).toEqual(
@@ -890,60 +884,5 @@ suite('vault folders against disposable PostgreSQL', () => {
       })
     )
     expect(foreign.status).toBe(404)
-  })
-
-  it('migrates alongside retired Folder tables and File.folderId without changing legacy data', async () => {
-    const schema = `flare_folders_test_legacy_${randomUUID().replaceAll('-', '')}`
-    const migration = await readFile(
-      'prisma/migrations/20260924010000_vault_folders/migration.sql',
-      'utf8'
-    )
-    await prisma.$executeRawUnsafe(`CREATE SCHEMA "${schema}"`)
-    try {
-      await prisma.$transaction(async (tx) => {
-        await tx.$executeRawUnsafe(`SET LOCAL search_path TO "${schema}"`)
-        await tx.$executeRawUnsafe('CREATE TABLE "User" (id TEXT PRIMARY KEY)')
-        await tx.$executeRawUnsafe(
-          'CREATE TABLE "Folder" (id TEXT PRIMARY KEY)'
-        )
-        await tx.$executeRawUnsafe(
-          'CREATE TABLE "File" (id TEXT PRIMARY KEY, "userId" TEXT, "folderId" TEXT CONSTRAINT "File_folderId_fkey" REFERENCES "Folder"(id))'
-        )
-        await tx.$executeRawUnsafe(
-          'CREATE INDEX "File_userId_folderId_idx" ON "File"("userId", "folderId")'
-        )
-        await tx.$executeRawUnsafe('INSERT INTO "User" VALUES (\'owner\')')
-        await tx.$executeRawUnsafe(
-          'INSERT INTO "Folder" VALUES (\'legacy-folder\')'
-        )
-        await tx.$executeRawUnsafe(
-          "INSERT INTO \"File\" VALUES ('file', 'owner', 'legacy-folder')"
-        )
-        for (const statement of migration
-          .split(';')
-          .map((part) => part.trim())
-          .filter(Boolean)) {
-          await tx.$executeRawUnsafe(statement)
-        }
-        expect(
-          await tx.$queryRawUnsafe(
-            'SELECT "folderId", "vaultFolderId" FROM "File"'
-          )
-        ).toEqual([{ folderId: 'legacy-folder', vaultFolderId: null }])
-        await tx.$executeRawUnsafe(
-          "INSERT INTO \"VaultFolder\" (id, \"userId\", name, \"normalizedName\") VALUES ('new-folder', 'owner', 'New', 'new')"
-        )
-        await tx.$executeRawUnsafe(
-          'UPDATE "File" SET "vaultFolderId" = \'new-folder\''
-        )
-        expect(
-          await tx.$queryRawUnsafe(
-            'SELECT "folderId", "vaultFolderId" FROM "File"'
-          )
-        ).toEqual([{ folderId: 'legacy-folder', vaultFolderId: 'new-folder' }])
-      })
-    } finally {
-      await prisma.$executeRawUnsafe(`DROP SCHEMA "${schema}" CASCADE`)
-    }
   })
 })

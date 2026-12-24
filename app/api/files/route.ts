@@ -10,9 +10,8 @@ import { authorizeUploadRequest } from '@/lib/uploads/rate-limit'
 const api = routes('/api/files', uploadRoutes)
 
 export const POST = api(async (request) => {
-  const authorized = await authorizeUploadRequest(request)
-  if (authorized instanceof Response) return authorized
-  return apiResponse(await directUpload(request, authorized))
+  const user = await authorizeUploadRequest(request)
+  return apiResponse(await directUpload(request, user))
 })
 
 export const GET = api(

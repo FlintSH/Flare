@@ -25,7 +25,7 @@ export const SETUP_APPEARANCE_PRESETS = [
 ] as const
 
 export type SetupAppearancePreset =
-  'current' | (typeof SETUP_APPEARANCE_PRESETS)[number]['id']
+  (typeof SETUP_APPEARANCE_PRESETS)[number]['id']
 
 export function createSetupAppearance(
   published: AppearanceDocument,
@@ -35,7 +35,6 @@ export function createSetupAppearance(
   document.brand.name = input.name
   document.brand.tagline = input.tagline
 
-  if (input.preset === 'current') return document
   if (input.preset === 'flare') {
     // Keeping Flare's default must never activate the studio palette.
     document.theme.enabled = false

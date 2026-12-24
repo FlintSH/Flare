@@ -15,7 +15,7 @@ export function exportEntryNamer() {
   // like a numbered copy.
   const nextCopy = new Map<string, number>()
   return (file: { name: string; uploadedAt: Date }) => {
-    const folder = `files/${new Date(file.uploadedAt).toISOString().split('T')[0]}`
+    const folder = `files/${file.uploadedAt.toISOString().split('T')[0]}`
     // Older chunked uploads could save a path as the name; keep its last part.
     const name = sanitizeDisplayName(uploadDisplayName(file.name) ?? '')
     const dot = name.lastIndexOf('.')

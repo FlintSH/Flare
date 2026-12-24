@@ -1,4 +1,4 @@
-import { afterEach, expect, it, vi } from 'vitest'
+import { expect, it, vi } from 'vitest'
 
 import { recordAudit } from '@/lib/audit'
 
@@ -8,8 +8,6 @@ vi.mock('@/lib/database/prisma', () => {
   database.loaded()
   return { prisma: {} }
 })
-
-afterEach(() => vi.restoreAllMocks())
 
 it('reports a missing audit writer without loading the database client', async () => {
   const error = vi.spyOn(console, 'error').mockImplementation(() => {})

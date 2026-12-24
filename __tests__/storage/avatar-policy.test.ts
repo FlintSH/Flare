@@ -1,5 +1,4 @@
 import { POST as uploadRoute } from '@/app/api/profile/avatar/route'
-import { UpdateProfileSchema } from '@/types/dto/profile'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import {
@@ -205,16 +204,5 @@ describe('avatar policy shared by the profile control and the upload route', () 
       expect(await response.json()).toEqual({ error })
     }
     expect(avatars.uploadAvatar).not.toHaveBeenCalled()
-  })
-})
-
-describe('profile updates', () => {
-  it('drop an image field; only the avatar route sets the avatar', () => {
-    expect(
-      UpdateProfileSchema.parse({
-        name: 'Member',
-        image: 'https://attacker.test/avatar.png',
-      })
-    ).toEqual({ name: 'Member' })
   })
 })

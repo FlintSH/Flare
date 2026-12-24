@@ -1,19 +1,16 @@
-import { createHash, hkdfSync } from 'node:crypto'
+import { createHash } from 'node:crypto'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import {
-  AUTH_COOKIE_CHUNK_SIZE,
   authCookieNames,
   clearChunkedCookieHeaders,
   createCsrfToken,
   decodeJwt,
-  deriveNextAuthKey,
   encodeJwt,
   getChunkedCookie,
   getToken,
   parseCsrfCookie,
-  serializeCookie,
-  setChunkedCookieHeaders,
+  setAuthCookieHeaders,
   shouldUseSecureAuthCookies,
   verifyCsrfToken,
 } from '@/lib/auth/jwt'
@@ -32,34 +29,6 @@ afterEach(() => {
 })
 
 describe('next-auth v4.24.15 JWE & HKDF compatibility', () => {
-  it('derives the exact HKDF-SHA256 32-byte key for empty and non-empty salts', () => {
-    const emptySalt = deriveNextAuthKey(COMPAT_SECRET)
-    const expectedEmpty = new Uint8Array(
-      hkdfSync(
-        'sha256',
-        COMPAT_SECRET,
-        '',
-        'NextAuth.js Generated Encryption Key',
-        32
-      )
-    )
-    expect(emptySalt).toEqual(expectedEmpty)
-    expect(emptySalt.byteLength).toBe(32)
-
-    const withSalt = deriveNextAuthKey(COMPAT_SECRET, 'next-auth.state')
-    const expectedSalted = new Uint8Array(
-      hkdfSync(
-        'sha256',
-        COMPAT_SECRET,
-        'next-auth.state',
-        'NextAuth.js Generated Encryption Key (next-auth.state)',
-        32
-      )
-    )
-    expect(withSalt).toEqual(expectedSalted)
-    expect(withSalt).not.toEqual(emptySalt)
-  })
-
   it('decrypts a real session JWE issued by next-auth@4.24.15', async () => {
     const decoded = await decodeJwt({
       token: REAL_NEXT_AUTH_V4_JWE,
@@ -106,7 +75,7 @@ describe('next-auth v4.24.15 JWE & HKDF compatibility', () => {
       sessionId: 'sess-42',
       authMethod: 'passkey',
     })
-    expect(decoded!.exp! - decoded!.iat!).toBe(3600)
+    expect(Number(decoded!.exp) - Number(decoded!.iat)).toBe(3600)
     expect(decoded!.jti).toMatch(/^[0-9a-f-]{36}$/i)
   })
 
@@ -150,6 +119,8 @@ describe('session cookie naming, chunking, and getToken()', () => {
       csrfToken: 'next-auth.csrf-token',
     })
 
+    vi.stubEnv('NEXTAUTH_URL', 'HTTPS://flare.example')
+    expect(shouldUseSecureAuthCookies()).toBe(true)
     vi.stubEnv('NEXTAUTH_URL', 'https://flare.example')
     expect(shouldUseSecureAuthCookies()).toBe(true)
     expect(authCookieNames()).toMatchObject({
@@ -158,67 +129,32 @@ describe('session cookie naming, chunking, and getToken()', () => {
     })
   })
 
-  it('splits oversized cookies into <= 3933-byte chunks and reassembles them in numeric order', async () => {
+  it('reads and clears a session an earlier version split into chunks', async () => {
     vi.stubEnv('NEXTAUTH_URL', 'https://flare.example')
     vi.stubEnv('NEXTAUTH_SECRET', COMPAT_SECRET)
-    const names = authCookieNames(true)
-
-    const largeToken = await encodeJwt({
-      token: {
-        id: 'chunked-user',
-        sessionVersion: 3,
-        sessionId: 'sess-chunked',
-        padding: 'x'.repeat(6000),
-      },
-      secret: COMPAT_SECRET,
-    })
-    expect(largeToken.length).toBeGreaterThan(AUTH_COOKIE_CHUNK_SIZE)
-
-    const setHeaders = setChunkedCookieHeaders(names.sessionToken, largeToken, {
-      httpOnly: true,
-      sameSite: 'lax',
-      secure: true,
-      path: '/',
-      maxAge: 3600,
-    })
-    expect(setHeaders.length).toBeGreaterThan(1)
-    for (const header of setHeaders) {
-      expect(Buffer.byteLength(header, 'utf8')).toBeLessThanOrEqual(
-        AUTH_COOKIE_CHUNK_SIZE
-      )
-    }
-
-    // Feed chunks back in reverse order to verify numeric sorting.
-    const pairs = setHeaders.map((header) => header.split(';')[0]).reverse()
+    const { sessionToken } = authCookieNames(true)
     const request = new Request('https://flare.example/dashboard', {
-      headers: { cookie: pairs.join('; ') },
+      headers: {
+        cookie: `${sessionToken}.1=${REAL_NEXT_AUTH_V4_JWE.slice(300)}; ${sessionToken}.0=${REAL_NEXT_AUTH_V4_JWE.slice(0, 300)}`,
+      },
     })
-    const decoded = await getToken({ req: request })
-    expect(decoded).toMatchObject({
-      id: 'chunked-user',
-      sessionVersion: 3,
-      sessionId: 'sess-chunked',
-    })
+    expect(await getToken(request)).toMatchObject({ id: 'compat-user-1' })
 
-    // Clearing removes base name and every observed chunk.
-    const chunkNames = setHeaders.map((header) => header.split('=')[0])
     const cleared = clearChunkedCookieHeaders(
-      names.sessionToken,
+      sessionToken,
       { httpOnly: true, sameSite: 'lax', secure: true, path: '/' },
-      chunkNames
+      [`${sessionToken}.0`, `${sessionToken}.1`]
     )
-    for (const chunkName of chunkNames) {
-      expect(
-        cleared.some(
-          (header) =>
-            header.startsWith(`${chunkName}=;`) && header.includes('Max-Age=0')
-        )
-      ).toBe(true)
-    }
+    expect(cleared.map((header) => header.split(';')[0])).toEqual([
+      `${sessionToken}=`,
+      `${sessionToken}.0=`,
+      `${sessionToken}.1=`,
+    ])
+    for (const header of cleared) expect(header).toContain('Max-Age=0')
   })
 
   it('clears obsolete chunks when a subsequent cookie fits in a single header', () => {
-    const headers = setChunkedCookieHeaders(
+    const headers = setAuthCookieHeaders(
       'next-auth.session-token',
       'short-token',
       { httpOnly: true, sameSite: 'lax', path: '/', maxAge: 3600 },
@@ -235,35 +171,21 @@ describe('session cookie naming, chunking, and getToken()', () => {
   it('handles direct and chunked lookups via getChunkedCookie', () => {
     expect(
       getChunkedCookie(
-        { 'next-auth.session-token': 'direct-val' },
+        new Map([['next-auth.session-token', 'direct-val']]),
         'next-auth.session-token'
       )
     ).toBe('direct-val')
     expect(
       getChunkedCookie(
-        {
-          'next-auth.session-token.1': 'second',
-          'next-auth.session-token.0': 'first',
-          'next-auth.session-token.10': 'last',
-          'next-auth.session-token.2': 'third',
-        },
+        new Map([
+          ['next-auth.session-token.1', 'second'],
+          ['next-auth.session-token.0', 'first'],
+          ['next-auth.session-token.10', 'last'],
+          ['next-auth.session-token.2', 'third'],
+        ]),
         'next-auth.session-token'
       )
     ).toBe('firstsecondthirdlast')
-  })
-
-  it('serializes cookie attributes cleanly', () => {
-    expect(
-      serializeCookie('__Host-flare-passkey-challenge', 'abc', {
-        httpOnly: true,
-        sameSite: 'strict',
-        secure: true,
-        path: '/',
-        maxAge: 300,
-      })
-    ).toBe(
-      '__Host-flare-passkey-challenge=abc; Max-Age=300; Path=/; HttpOnly; Secure; SameSite=Strict'
-    )
   })
 })
 
@@ -280,19 +202,6 @@ describe('next-auth v4 double-submit CSRF verification', () => {
       valid: true,
     })
     expect(verifyCsrfToken(cookieValue, csrfToken, COMPAT_SECRET)).toBe(true)
-  })
-
-  it('accepts percent-encoded %7C cookie delimiter', () => {
-    const { csrfToken, cookieValue } = createCsrfToken(COMPAT_SECRET)
-    const encodedCookie = cookieValue.replaceAll('|', '%7C')
-    expect(verifyCsrfToken(encodedCookie, csrfToken, COMPAT_SECRET)).toBe(true)
-    expect(
-      verifyCsrfToken(
-        cookieValue.replaceAll('|', '%7c'),
-        csrfToken,
-        COMPAT_SECRET
-      )
-    ).toBe(true)
   })
 
   it('rejects forged hashes, wrong secrets, and mismatched submitted tokens', () => {

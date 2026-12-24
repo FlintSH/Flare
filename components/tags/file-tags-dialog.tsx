@@ -1,10 +1,9 @@
-'use client'
-
 import { useState } from 'react'
 
 import type { FileType } from '@/types/components/file'
 import { Loader2 } from 'lucide-react'
 
+import { FormError } from '@/components/shared/form-error'
 import { TagPicker } from '@/components/tags/tag-picker'
 import { Button } from '@/components/ui/button'
 import {
@@ -16,7 +15,7 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog'
 
-import type { TagView } from '@/lib/tags/schema'
+import type { TagView } from '@/lib/tags/constants'
 
 import {
   type FileTagMembership,
@@ -82,7 +81,7 @@ export function FileTagsDialog({
             {files.length === 1 ? 'Edit tags' : `Tag ${files.length} files`}
           </DialogTitle>
           <DialogDescription className="break-words">
-            <TagsDialogDescription files={files} />
+            {files.length === 1 ? files[0].name : 'Other tags stay in place.'}
           </DialogDescription>
         </DialogHeader>
         <TagPicker
@@ -110,7 +109,14 @@ export function FileTagsDialog({
         />
         <DialogFooter>
           <span className="order-1 flex flex-1 items-center text-xs text-muted-foreground sm:order-none">
-            <FooterStatus busy={busy} />
+            {busy ? (
+              <>
+                <Loader2 className="mr-1 h-3 w-3 animate-spin" />
+                Saving…
+              </>
+            ) : (
+              'Public file pages hide tags.'
+            )}
           </span>
           <Button onClick={onClose} disabled={busy}>
             Done
@@ -119,10 +125,6 @@ export function FileTagsDialog({
       </DialogContent>
     </Dialog>
   )
-}
-
-function TagsDialogDescription({ files }: { files: FileType[] }) {
-  return files.length === 1 ? files[0].name : 'Other tags stay in place.'
 }
 
 function MembershipNotices({
@@ -143,24 +145,12 @@ function MembershipNotices({
       )}
       {error && (
         <div className="space-y-2 p-2">
-          <p role="alert" className="text-sm text-destructive">
-            {error}
-          </p>
+          <FormError error={error} />
           <Button variant="outline" onClick={onRetry}>
             Retry loading file tags
           </Button>
         </div>
       )}
-    </>
-  )
-}
-
-function FooterStatus({ busy }: { busy: boolean }) {
-  if (!busy) return 'Public file pages hide tags.'
-  return (
-    <>
-      <Loader2 className="mr-1 h-3 w-3 animate-spin" />
-      Saving…
     </>
   )
 }

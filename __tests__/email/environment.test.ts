@@ -1,18 +1,12 @@
-import { describe, expect, it } from 'vitest'
+import { readFileSync } from 'node:fs'
+import { expect, it } from 'vitest'
 
-import defaults from '@/lib/email/defaults.json'
 import { emailOverrides } from '@/lib/email/environment'
-import { emailConfigSchema } from '@/lib/email/schema'
+import { DEFAULT_EMAIL_CONFIG } from '@/lib/email/schema'
 
-const names = (config: Record<string, unknown>) =>
-  emailOverrides(config)
-    .map(({ name }) => name)
-    .sort()
-
-describe('email environment overrides', () => {
-  // The documentation coverage check can only read defaults.json; the app
-  // reads the parsed settings.
-  it('lists the same variables for defaults.json as for parsed settings', () => {
-    expect(names(defaults)).toEqual(names(emailConfigSchema.parse({})))
-  })
+it('documents every email variable in the configuration reference', () => {
+  const reference = readFileSync('docs/site/hosting/configuration.md', 'utf8')
+  const names = emailOverrides(DEFAULT_EMAIL_CONFIG).map(({ name }) => name)
+  expect(names).toContain('FLARE_EMAIL_SMTP_HOST')
+  expect(names.filter((name) => !reference.includes(name))).toEqual([])
 })

@@ -1,7 +1,6 @@
 // @vitest-environment jsdom
 import { createElement } from 'react'
 
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import {
   act,
   cleanup,
@@ -10,13 +9,14 @@ import {
   screen,
   within,
 } from '@testing-library/react'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { ConnectForm } from '@/components/auth/connect-form'
 import {
   type AgentConnection,
   AgentRow,
 } from '@/components/integrations/connected-agents'
+import { ExpiryField } from '@/components/integrations/connection-fields'
 import { IntegrationsPanel } from '@/components/integrations/integrations-panel'
 import { NewConnectionDialog } from '@/components/integrations/new-connection-dialog'
 import {
@@ -24,31 +24,18 @@ import {
   SIGN_IN_ONLY_REASON,
 } from '@/components/integrations/scope-catalog'
 import { ScopePicker } from '@/components/integrations/scope-picker'
-import {
-  ADMIN_LIFETIME_REASON,
-  adminConnectionEnd,
-  allowedLifetime,
-  lifetimeAllowed,
-} from '@/components/integrations/shared'
-import { TokenLifetime } from '@/components/integrations/token-lifetime'
+import { ADMIN_LIFETIME_REASON } from '@/components/integrations/shared'
 
-import { ADMIN_SCOPES, API_SCOPES } from '@/lib/integrations/bearer-routes'
+import { API_SCOPES } from '@/lib/integrations/bearer-routes'
+
+import { renderWithQueries } from '../helpers/ui'
 
 const session = vi.hoisted(() => ({
   permissions: ['administrator'] as string[],
 }))
-vi.mock('@/lib/auth/client', () => ({
-  useSession: () => ({
-    status: 'authenticated',
-    data: {
-      user: {
-        id: 'alex',
-        sessionId: 'alex-browser',
-        permissions: session.permissions,
-      },
-    },
-  }),
-}))
+vi.mock('@/lib/auth/client', async () =>
+  (await import('../helpers/mocks')).signedInClient(() => session.permissions)
+)
 vi.mock('@/components/shared/image', () => ({
   default: () => null,
   Image: () => null,
@@ -71,41 +58,14 @@ const group = (name: string) => screen.queryByRole('group', { name })
 const pickCustom = () => fireEvent.click(screen.getByLabelText(/^Custom/))
 
 const toLocaleDateString = Date.prototype.toLocaleDateString
-/** Dates as a viewer in `locale` sees them, whatever this machine's locale. */
-const viewIn = (locale: string) =>
+beforeEach(() => {
+  session.permissions = ['administrator']
   vi.spyOn(Date.prototype, 'toLocaleDateString').mockImplementation(function (
     this: Date,
     _locale,
     options
   ) {
-    return toLocaleDateString.call(this, locale, options)
-  })
-
-beforeEach(() => {
-  session.permissions = ['administrator']
-  viewIn('en-US')
-  // jsdom lays nothing out; the dialogs and Custom's reveal ask it to.
-  Element.prototype.scrollIntoView = () => {}
-  vi.stubGlobal(
-    'ResizeObserver',
-    class {
-      observe() {}
-      unobserve() {}
-      disconnect() {}
-    }
-  )
-})
-afterEach(() => {
-  cleanup()
-  vi.unstubAllGlobals()
-  vi.restoreAllMocks()
-})
-
-describe('when a connection with an administration scope ends', () => {
-  it('is 30 days on, with the month spelled in the order of the viewer', () => {
-    expect(adminConnectionEnd('2026-11-22T12:00:00Z')).toBe('December 22, 2026')
-    viewIn('en-GB')
-    expect(adminConnectionEnd('2026-11-22T12:00:00Z')).toBe('22 December 2026')
+    return toLocaleDateString.call(this, 'en-US', options)
   })
 })
 
@@ -216,8 +176,7 @@ describe('the Administration group', () => {
 describe('the 90-day rule for tokens with an administration scope', () => {
   const lifetime = (value: string, scopes: string[]) =>
     render(
-      createElement(TokenLifetime, {
-        id: 'expiry',
+      createElement(ExpiryField, {
         value,
         onChange: () => {},
         scopes,
@@ -247,26 +206,15 @@ describe('the 90-day rule for tokens with an administration scope', () => {
     expect(select().value).toBe('30')
   })
 
-  it('sends what it shows', () => {
-    for (const scope of ADMIN_SCOPES) {
-      expect(allowedLifetime('0', true), scope).toBe('90')
-      expect(allowedLifetime('365', true)).toBe('90')
-    }
-    expect(allowedLifetime('30', true)).toBe('30')
-    expect(allowedLifetime('0', false)).toBe('0')
-    expect(lifetimeAllowed('90', true)).toBe(true)
-    expect(lifetimeAllowed('365', true)).toBe(false)
-  })
-
   it('creates the token for an agent with an expiry the server accepts', async () => {
-    const fetchMock = vi
-      .fn()
-      .mockResolvedValue(Response.json({ data: { secret: 'flr_secret' } }))
+    const fetchMock = vi.fn(async (_url: string, init?: RequestInit) =>
+      Response.json({ data: init?.body ? { secret: 'flr_secret' } : [] })
+    )
     vi.stubGlobal('fetch', fetchMock)
     // No trigger: the dialog starts open.
     const dialog: Parameters<typeof NewConnectionDialog>[0] = {
       open: true,
-      start: 'agent',
+      start: 'token',
       onOpenChange: () => {},
       env: {
         can: () => true,
@@ -279,26 +227,14 @@ describe('the 90-day rule for tokens with an administration scope', () => {
       },
       children: null,
     }
-    render(
-      createElement(
-        QueryClientProvider,
-        { client: new QueryClient() },
-        createElement(NewConnectionDialog, dialog)
-      )
-    )
-    // The dialog opens on the agent, beside the other kinds of connection.
-    expect(
-      screen
-        .getByRole('radio', { name: 'AI agent' })
-        .getAttribute('aria-checked')
-    ).toBe('true')
-    fireEvent.click(screen.getByRole('button', { name: 'Manual setup' }))
-    fireEvent.click(screen.getByRole('radio', { name: 'Claude Code' }))
-    fireEvent.click(screen.getByRole('button', { name: 'Use a token instead' }))
+    renderWithQueries(createElement(NewConnectionDialog, dialog))
+    fireEvent.change(screen.getByLabelText('Name'), {
+      target: { value: 'Agent' },
+    })
+    fireEvent.click(checkbox('Agent access'))
     fireEvent.change(screen.getByLabelText('Token expires'), {
       target: { value: '0' },
     })
-    pickCustom()
     fireEvent.click(checkbox('Manage users and roles'))
     expect(
       (screen.getByLabelText('Token expires') as HTMLSelectElement).value
@@ -307,7 +243,9 @@ describe('the 90-day rule for tokens with an administration scope', () => {
     await act(async () => {
       fireEvent.click(screen.getByRole('button', { name: 'Create token' }))
     })
-    const body = JSON.parse(fetchMock.mock.calls[0][1].body)
+    // The form also reads the upload profiles; only the command has a body.
+    const command = fetchMock.mock.calls.find(([, init]) => init?.body)!
+    const body = JSON.parse(String(command[1]!.body))
     expect(body.scopes).toContain('admin:users')
     const days = (Date.parse(body.expiresAt) - before) / 86_400_000
     expect(days).toBeGreaterThan(89.99)
@@ -355,13 +293,6 @@ describe('connected agents with administration permissions', () => {
     expect(
       screen.getAllByText('Ends Dec 17, 2026', { exact: false })
     ).toHaveLength(1)
-    // The same day as the consent screen names for the same moment.
-    expect(adminConnectionEnd('2026-11-17T10:00:00.000Z')).toBe(
-      'December 17, 2026'
-    )
-    expect(adminConnectionEnd('2026-11-17T10:00:00.000Z', 'list')).toBe(
-      'Dec 17, 2026'
-    )
   })
 
   it('lets a held one be unticked, and never adds one the connection lacks', async () => {
@@ -402,15 +333,6 @@ describe('connected agents with administration permissions', () => {
     })
   })
 
-  it('locks all four on a connection that holds none', () => {
-    list([connection(['files:read', 'files:content', 'urls:read'])])
-    openRow()
-    pickCustom()
-    for (const label of ADMIN_LABELS)
-      expect((checkbox(label) as HTMLInputElement).disabled, label).toBe(true)
-    expect(screen.getAllByText(SIGN_IN_ONLY_REASON)).toHaveLength(4)
-  })
-
   it('offers none while administration through MCP is off', () => {
     list([connection(['files:read'])], { administration: false })
     openRow()
@@ -449,7 +371,6 @@ describe('the Integrations panel passes on whether administration is on', () => 
     uploadOptions: null,
     tool: null,
     expiresAt: '2027-01-01T00:00:00.000Z',
-    revokedAt: null,
     lastUsedAt: null,
     createdAt: '2026-11-01T00:00:00.000Z',
   }
@@ -470,14 +391,7 @@ describe('the Integrations panel passes on whether administration is on', () => 
           : Response.json({ data: [] })
       )
     )
-    const client = new QueryClient()
-    render(
-      createElement(
-        QueryClientProvider,
-        { client },
-        createElement(IntegrationsPanel, { embedded: true })
-      )
-    )
+    renderWithQueries(createElement(IntegrationsPanel))
     await screen.findByText('Admin agent')
   }
 

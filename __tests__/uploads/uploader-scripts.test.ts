@@ -211,7 +211,6 @@ describe.skipIf(!Object.values(located).every(Boolean))(
           ...uploaderClients.spectacle.defaults,
           captureMode: 'activewindow',
           includePointer: true,
-          delay: 500,
         }),
         {
           tools: ['spectacle', 'curl', 'xsel', 'notify-send'],
@@ -225,8 +224,6 @@ describe.skipIf(!Object.values(located).every(Boolean))(
         '-n',
         '-o',
         expect.stringMatching(/^\/tmp\/spectacle-.+\.png$/),
-        '-d',
-        '500',
         '-p',
         '',
       ])

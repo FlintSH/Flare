@@ -43,15 +43,21 @@ export async function sourceStorage(file: Pick<BrowseSource, 'storageTarget'>) {
   return target ? getStorageProviderForTarget(target) : getStorageProvider()
 }
 
-export async function archiveSourceRef(
-  file: BrowseSource
-): Promise<ArchiveSourceRef> {
+/** The file's archive format, and its name with an extension that says so. */
+export function archiveFormat(file: Pick<BrowseSource, 'name' | 'mimeType'>) {
   const format = detectArchiveFormat(file.name, file.mimeType)
   if (!format)
     throw new ArchiveError('This archive format is not supported.', 415)
   const name = detectArchiveFormat(file.name)
     ? file.name
     : `${file.name}.${format === 'gzip' ? 'gz' : format}`
+  return { format, name }
+}
+
+export async function archiveSourceRef(
+  file: BrowseSource
+): Promise<ArchiveSourceRef> {
+  const { format, name } = archiveFormat(file)
   return {
     key: [file.id, file.path, JSON.stringify(file.storageTarget), name].join(
       '\u0000'
@@ -77,9 +83,7 @@ export async function archiveListing(
     signal: AbortSignal
     /** Account or IP address, for the per-requester indexing limit. */
     requester: string
-    /** Locked access check, for the finished listing. */
-    recheck: () => Promise<void>
-    /** Lock-free access check, for progress polls. */
+    /** Checks access again. */
     confirm: () => Promise<void>
   }
 ) {
@@ -90,8 +94,8 @@ export async function archiveListing(
   })
   // Access can change while this request waits for the archive to be read.
   // Confirm it before returning any entry names, including partial progress.
+  if (!view.cached) await options.confirm()
   if (!view.complete || !view.index) {
-    await options.confirm()
     const progress: ArchiveListingProgress = view.index?.progress(
       options.after,
       options.limit
@@ -108,7 +112,6 @@ export async function archiveListing(
       { status: 202, headers: { 'Retry-After': '1' } }
     )
   }
-  if (!view.cached) await options.recheck()
   if (options.after || options.limit !== undefined)
     return Response.json({
       data: view.index.listing(options.after, options.limit),
@@ -130,7 +133,7 @@ export async function archiveEntry(
     request: Request
     requester: string
     inline: boolean
-    recheck: () => Promise<void>
+    confirm: () => Promise<void>
     audit: (entry: IndexedEntry, length: number) => Promise<void>
   }
 ) {
@@ -144,7 +147,7 @@ export async function archiveEntry(
     signal,
     requester: options.requester,
   })
-  if (!view.cached) await options.recheck()
+  if (!view.cached) await options.confirm()
   const release = reserveEntryStream(options.requester)
   // Storage reads stop with the request. Preparing the response (opening the
   // source, detecting media, reading small entries) also has a deadline, so

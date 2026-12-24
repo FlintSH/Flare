@@ -1,14 +1,8 @@
 // @vitest-environment jsdom
 import { createElement } from 'react'
 
-import {
-  cleanup,
-  fireEvent,
-  render,
-  screen,
-  within,
-} from '@testing-library/react'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { fireEvent, render, screen, within } from '@testing-library/react'
+import { describe, expect, it, vi } from 'vitest'
 
 import {
   type ReviewKind,
@@ -16,8 +10,6 @@ import {
 } from '@/components/settings/maintenance/review'
 
 import type { StorageScanReport } from '@/lib/maintenance/types'
-
-afterEach(cleanup)
 
 const at = '2026-12-20T14:00:00Z'
 
@@ -90,7 +82,6 @@ describe('Maintenance storage review', () => {
       action: 'delete_orphans',
       scanId: 'scan-1',
       candidateIds: ['two'],
-      confirmCount: 1,
       typedConfirm: '1',
     })
   })
@@ -108,7 +99,6 @@ describe('Maintenance storage review', () => {
       action: 'remove_missing_files',
       scanId: 'scan-1',
       fileIds: ['file-1'],
-      confirmCount: 1,
     })
   })
 

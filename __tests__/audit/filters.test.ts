@@ -58,10 +58,6 @@ describe('audit log filters', () => {
       ...emptyFilters,
       range: 'custom',
     })
-    // A repeated name reaches a server page as a list.
-    expect(
-      filtersFromAddress((name) => (name === 'actorId' ? ['a', 'b'] : null))
-    ).toEqual(emptyFilters)
     expect(fromQuery(`q=${'x'.repeat(500)}`).q).toHaveLength(200)
     expect(fromQuery('actorId=%20user-1%20').actorId).toBe('user-1')
   })

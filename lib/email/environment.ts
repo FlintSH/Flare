@@ -1,7 +1,3 @@
-// Import nothing here except types. docs/site/scripts/check-coverage.mjs strips
-// the types and imports this module as a data: URL, where no other module can
-// be resolved, to require every override in the configuration reference.
-
 type Settings = Record<string, unknown>
 
 // The verification policy transition records these, so an operator can't
@@ -12,7 +8,7 @@ const SERVER_OWNED = [
   'verification.appliedMode',
 ]
 
-/** `smtp.timeoutSeconds` is overridden by `FLARE_EMAIL_SMTP_TIMEOUT_SECONDS`. */
+/** `limits.dailyLimit` is overridden by `FLARE_EMAIL_LIMITS_DAILY_LIMIT`. */
 export function emailEnvironmentName(path: string): string {
   return `FLARE_EMAIL_${path
     .replace(/([a-z0-9])([A-Z])/g, '$1_$2')
@@ -25,7 +21,7 @@ function leafEntries(value: Settings, prefix = ''): [string, unknown][] {
     const path = prefix ? `${prefix}.${key}` : key
     return entry !== null && typeof entry === 'object'
       ? leafEntries(entry as Settings, path)
-      : [[path, entry] as [string, unknown]]
+      : [[path, entry]]
   })
 }
 

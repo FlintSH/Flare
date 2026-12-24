@@ -6,7 +6,6 @@ import {
   FAILED_MESSAGE,
   runExport,
   signedLifetimeSeconds,
-  withDeadline,
 } from '@/lib/users/export-jobs'
 
 const mocks = vi.hoisted(() => {
@@ -53,31 +52,6 @@ describe('data export job safety invariants', () => {
     expect(signedLifetimeSeconds(new Date(now - 5_000), now)).toBe(1)
     expect(signedLifetimeSeconds(new Date('invalid'), now)).toBe(1)
     expect(signedLifetimeSeconds(new Date(now + 60_000), Number.NaN)).toBe(1)
-  })
-
-  it('withDeadline resolves in time and suppresses late rejection after timeout', async () => {
-    vi.useFakeTimers()
-    try {
-      await expect(withDeadline(Promise.resolve('ok'), 1_000)).resolves.toBe(
-        'ok'
-      )
-
-      let rejectLate!: (error: Error) => void
-      const hung = new Promise<string>((_resolve, reject) => {
-        rejectLate = reject
-      })
-      const raced = withDeadline(hung, 50)
-      const outcome = expect(raced).rejects.toThrow(
-        'The database did not answer in time'
-      )
-      await vi.advanceTimersByTimeAsync(50)
-      await outcome
-      // Rejecting after timeout must not trigger an unhandled rejection.
-      rejectLate(new Error('late database failure'))
-      await Promise.resolve()
-    } finally {
-      vi.useRealTimers()
-    }
   })
 
   it('fails an exhausted recovery claim with null path without queuing phantom ZIP deletions', async () => {

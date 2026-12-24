@@ -37,7 +37,7 @@ Flare is (by design) pretty easy to develop for. Since the backend and frontend 
 Flare uses [Bun](https://bun.sh) 1.5 or newer to install packages and run everything. CI uses Bun 1.5.0. If you don't have it yet, [Bun's install guide](https://bun.sh/docs/installation) is the quickest way to get started.
 
 ```bash
-# intall deps
+# install deps
 bun install
 
 # setup db (using docker, optional)
@@ -58,10 +58,9 @@ bun run dev
 
 No strict rules here on your commits, just make sure your commit messages describe what the change does in some capacity. The exact format isn't important to me. What matters is that anyone reading it can understand what was changed and why.
 
-Every commit that changes product behavior must include the corresponding handbook
-updates. Features, fixes, settings, permissions, API contracts, and operational
-changes need complete documentation when they ship. Read [AGENTS.md](AGENTS.md)
-for the coverage matrix and required checks, and the
+When a commit changes what a user, administrator, operator, or integration sees,
+update the handbook pages that describe it in the same commit. Other commits don't
+need a handbook edit. Read [AGENTS.md](AGENTS.md) for the required checks, and the
 [documentation contribution guide](docs/site/contributing.md) for local preview,
 screenshots, testing, and publishing. The docs have their own dependencies and do
 not add anything to Flare's runtime.
@@ -72,13 +71,6 @@ Follow the PR template and fill in all required info. If your PR includes any fr
 
 All PRs will be manually reviewed by me.
 
-When preview infrastructure is enabled, a bot comment on each PR tracks its
-disposable Docker deployment and links to the running app. Previews are public,
-start with Flare's normal initial setup, and expire automatically. Everyone shares
-the same disposable instance; the first visitor can configure it. Use only
-disposable credentials and test data. See
-[pull request previews](docs/pr-previews.md) for access, limits, and maintainer setup.
-
 ---
 
-That's all, short and sweet. If you want any help or if you want my input on anything you're working on feel free to reach out on the [Discord](https://discord.gg/t4rGHBJy) and I'd be happy to help.
+That's all, short and sweet. If you want any help or if you want my input on anything you're working on feel free to reach out on the [Discord](https://discord.gg/mwVAjKwPus) and I'd be happy to help.

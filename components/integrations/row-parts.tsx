@@ -1,6 +1,4 @@
-'use client'
-
-import { type ButtonHTMLAttributes, type ReactNode, forwardRef } from 'react'
+import type { ComponentProps, ReactNode } from 'react'
 
 import { ChevronRight } from 'lucide-react'
 
@@ -17,26 +15,17 @@ export function RowText({
   badge,
   meta,
   uploads,
-  muted = false,
 }: {
   name: string
-  /** A status badge; it follows the name on its line. */
   badge?: ReactNode
   meta: MetaItem[]
   /** What its uploads get, in one line, for a row that uploads. */
-  uploads?: string
-  /** A row that no longer works. */
-  muted?: boolean
+  uploads?: string | null
 }) {
   return (
     <span className="block min-w-0 flex-1">
       <span className="flex flex-wrap items-center gap-x-2 gap-y-1">
-        <span
-          className={cn(
-            'min-w-0 break-words text-sm font-semibold',
-            muted && 'text-muted-foreground'
-          )}
-        >
+        <span className="min-w-0 break-words text-sm font-semibold">
           {name}
         </span>
         {badge}
@@ -58,30 +47,24 @@ export function RowText({
   )
 }
 
-/**
- * A row that opens for editing: the whole row is the button. Give it to a
- * `DialogTrigger asChild`, so focus returns to the row when its dialog closes.
- */
-export const RowButton = forwardRef<
-  HTMLButtonElement,
-  ButtonHTMLAttributes<HTMLButtonElement>
->(function RowButton({ className, children, ...props }, ref) {
+/** A row that opens for editing, for a `DialogTrigger asChild`. */
+export function RowButton({
+  className,
+  children,
+  ...props
+}: ComponentProps<'button'>) {
   return (
     <button
-      ref={ref}
       type="button"
       data-flare-control=""
       className={cn(
-        'flex w-full items-center gap-3 rounded-xl p-4 text-left transition-colors hover:bg-muted/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background disabled:pointer-events-none',
+        'flex w-full items-center gap-3 rounded-xl p-4 text-left transition-colors hover:bg-muted/50 disabled:pointer-events-none',
         className
       )}
       {...props}
     >
       {children}
-      <ChevronRight
-        className="h-4 w-4 shrink-0 text-muted-foreground"
-        aria-hidden="true"
-      />
+      <ChevronRight className="h-4 w-4 shrink-0 text-muted-foreground" />
     </button>
   )
-})
+}

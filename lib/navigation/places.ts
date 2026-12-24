@@ -67,12 +67,26 @@ const invitesInUsers = (user: Subject) =>
   (hasPermission(user, 'invites.create') ||
     hasPermission(user, 'invites.manage'))
 
-const profile = (section: string, anchor?: string) =>
-  `/dashboard/profile?section=${section}${anchor ? `#${anchor}` : ''}`
-const settings = (section: string, anchor?: string) =>
-  `/dashboard/settings?section=${section}${anchor ? `#${anchor}` : ''}`
+/** A card in a section of Profile. */
+const inProfile = (
+  name: string,
+  anchor: string,
+  section = name.toLowerCase()
+) => ({
+  where: `Profile › ${name}`,
+  href: `/dashboard/profile?section=${section}#${anchor}`,
+  group: 'Your settings' as const,
+})
 
-const PLACES: readonly PlaceRule[] = [
+/** A section of Settings, or a card in it. */
+const inSettings = (name: string, anchor?: string) => ({
+  where: `Settings › ${name}`,
+  href: `/dashboard/settings?section=${name.toLowerCase()}${anchor ? `#${anchor}` : ''}`,
+  group: 'Instance settings' as const,
+  allowed: can('settings.read'),
+})
+
+export const PLACES: readonly PlaceRule[] = [
   // Pages
   {
     id: 'files',
@@ -114,7 +128,7 @@ const PLACES: readonly PlaceRule[] = [
     id: 'profile',
     title: 'Profile',
     where: 'Your account',
-    href: profile('account'),
+    href: '/dashboard/profile?section=account',
     group: 'Pages',
     keywords: ['account', 'me', 'preferences'],
     allowed: always,
@@ -150,7 +164,7 @@ const PLACES: readonly PlaceRule[] = [
     id: 'settings',
     title: 'Settings',
     where: 'Admin',
-    href: settings('general'),
+    href: '/dashboard/settings?section=general',
     group: 'Pages',
     keywords: ['instance', 'configuration', 'admin'],
     allowed: can('settings.read'),
@@ -160,27 +174,21 @@ const PLACES: readonly PlaceRule[] = [
   {
     id: 'identity',
     title: 'Name, email and avatar',
-    where: 'Profile › Account',
-    href: profile('account', 'profile-identity'),
-    group: 'Your settings',
+    ...inProfile('Account', 'profile-identity'),
     keywords: ['username', 'name', 'email', 'avatar', 'photo', 'picture'],
     allowed: can('profile.update'),
   },
   {
     id: 'vanity-url',
     title: 'Vanity URL',
-    where: 'Profile › Account',
-    href: profile('account', 'vanity-url'),
-    group: 'Your settings',
+    ...inProfile('Account', 'vanity-url'),
     keywords: ['custom url', 'link name', 'url id'],
     allowed: can('profile.update'),
   },
   {
     id: 'sign-in-security',
     title: 'Two-factor and passkeys',
-    where: 'Profile › Security',
-    href: profile('security', 'sign-in-security'),
-    group: 'Your settings',
+    ...inProfile('Security', 'sign-in-security'),
     keywords: [
       '2fa',
       'mfa',
@@ -195,36 +203,28 @@ const PLACES: readonly PlaceRule[] = [
   {
     id: 'password',
     title: 'Password',
-    where: 'Profile › Security',
-    href: profile('security', 'password'),
-    group: 'Your settings',
+    ...inProfile('Security', 'password'),
     keywords: ['change password', 'credentials'],
     allowed: can('profile.update'),
   },
   {
     id: 'sessions',
     title: 'Active sessions',
-    where: 'Profile › Security',
-    href: profile('security', 'active-sessions'),
-    group: 'Your settings',
+    ...inProfile('Security', 'active-sessions'),
     keywords: ['devices', 'sign out everywhere', 'revoke'],
     allowed: always,
   },
   {
     id: 'login-history',
     title: 'Login history',
-    where: 'Profile › Security',
-    href: profile('security', 'login-history'),
-    group: 'Your settings',
+    ...inProfile('Security', 'login-history'),
     keywords: ['sign-ins', 'logins'],
     allowed: always,
   },
   {
     id: 'upload-profiles',
     title: 'Upload profiles',
-    where: 'Profile › Uploads',
-    href: profile('uploads', 'upload-profiles'),
-    group: 'Your settings',
+    ...inProfile('Uploads', 'upload-profiles'),
     keywords: ['presets', 'recipes', 'saved upload settings'],
     allowed: can('uploadProfiles.manage'),
   },
@@ -232,10 +232,8 @@ const PLACES: readonly PlaceRule[] = [
   {
     id: 'upload-defaults',
     title: 'Default upload settings',
-    where: 'Profile › Uploads',
-    href: profile('uploads', 'upload-profiles'),
+    ...inProfile('Uploads', 'upload-profiles'),
     intent: 'default',
-    group: 'Your settings',
     keywords: [
       'upload defaults',
       'default profile',
@@ -246,20 +244,14 @@ const PLACES: readonly PlaceRule[] = [
       'default access',
       'default visibility',
     ],
-    // As the Uploads section shows it: without profiles, a role that can
-    // upload still sets its own expiry and file naming there.
-    allowed: (user) =>
-      can('uploadProfiles.manage')(user) ||
-      can('files.upload', 'profile.update')(user),
+    allowed: can('uploadProfiles.manage'),
   },
   // API tokens, screenshot tools and agents are one list, Connections, and
   // that is the name search gives it. The two below are parts of it.
   {
     id: 'connections',
     title: 'Connections',
-    where: 'Profile › Integrations',
-    href: profile('integrations', 'connections'),
-    group: 'Your settings',
+    ...inProfile('Integrations', 'connections'),
     keywords: ['api tokens', 'token', 'api key', 'automation', 'scripts'],
     allowed: can('tokens.manage'),
   },
@@ -267,9 +259,7 @@ const PLACES: readonly PlaceRule[] = [
     id: 'screenshot-tools',
     partOf: 'connections',
     title: 'Screenshot tools',
-    where: 'Profile › Integrations',
-    href: profile('integrations', 'connections'),
-    group: 'Your settings',
+    ...inProfile('Integrations', 'connections'),
     keywords: [
       'sharex',
       'itake',
@@ -287,24 +277,20 @@ const PLACES: readonly PlaceRule[] = [
     id: 'agents',
     partOf: 'connections',
     title: 'AI agents',
-    where: 'Profile › Integrations',
-    href: profile('integrations', 'connections'),
-    group: 'Your settings',
+    ...inProfile('Integrations', 'connections'),
     keywords: ['mcp', 'claude', 'chatgpt', 'assistant', 'ai', 'connect'],
     allowed: can('tokens.manage'),
     feature: 'agents',
     turnOn: {
       where: 'Settings › Access',
-      href: settings('access', 'mcp-server'),
+      href: '/dashboard/settings?section=access#mcp-server',
       allowed: can('settings.security'),
     },
   },
   {
     id: 'webhooks',
     title: 'Webhooks',
-    where: 'Profile › Integrations',
-    href: profile('integrations', 'webhooks'),
-    group: 'Your settings',
+    ...inProfile('Integrations', 'webhooks'),
     keywords: ['notifications', 'events', 'callbacks'],
     allowed: can('webhooks.manage'),
   },
@@ -312,7 +298,7 @@ const PLACES: readonly PlaceRule[] = [
     id: 'embeds',
     title: 'Embeds',
     where: 'Profile',
-    href: profile('embeds'),
+    href: '/dashboard/profile?section=embeds',
     group: 'Your settings',
     keywords: ['discord', 'preview', 'open graph', 'og', 'unfurl', 'card'],
     allowed: can('files.share'),
@@ -321,7 +307,7 @@ const PLACES: readonly PlaceRule[] = [
     id: 'my-invites',
     title: 'Invites',
     where: 'Profile',
-    href: profile('invites'),
+    href: '/dashboard/profile?section=invites',
     group: 'Your settings',
     keywords: ['invite', 'invitation', 'join', 'friend'],
     allowed: (user) =>
@@ -330,27 +316,21 @@ const PLACES: readonly PlaceRule[] = [
   {
     id: 'storage-use',
     title: 'Storage used',
-    where: 'Profile › Your data',
-    href: profile('data', 'storage'),
-    group: 'Your settings',
+    ...inProfile('Your data', 'storage', 'data'),
     keywords: ['quota', 'space', 'usage', 'disk'],
     allowed: always,
   },
   {
     id: 'export',
     title: 'Export your data',
-    where: 'Profile › Your data',
-    href: profile('data', 'export'),
-    group: 'Your settings',
+    ...inProfile('Your data', 'export', 'data'),
     keywords: ['download everything', 'backup', 'takeout', 'zip'],
     allowed: (user) => allows(user, 'exportAccount'),
   },
   {
     id: 'delete-account',
     title: 'Delete your account',
-    where: 'Profile › Your data',
-    href: profile('data', 'delete-account'),
-    group: 'Your settings',
+    ...inProfile('Your data', 'delete-account', 'data'),
     keywords: ['remove account', 'close account'],
     allowed: can('profile.update'),
   },
@@ -379,90 +359,61 @@ const PLACES: readonly PlaceRule[] = [
   {
     id: 'ocr',
     title: 'Image search',
-    where: 'Settings › General',
-    href: settings('general', 'image-search'),
-    group: 'Instance settings',
+    ...inSettings('General', 'image-search'),
     keywords: ['ocr', 'text in images', 'extract text'],
-    allowed: can('settings.read'),
   },
   {
     id: 'credits',
     title: 'Credits footer',
-    where: 'Settings › General',
-    href: settings('general', 'credits'),
-    group: 'Instance settings',
+    ...inSettings('General', 'credits'),
     keywords: ['footer', 'github link'],
-    allowed: can('settings.read'),
   },
   {
     id: 'version',
     title: 'Version and updates',
-    where: 'Settings › General',
-    href: settings('general', 'instance-information'),
-    group: 'Instance settings',
+    ...inSettings('General', 'instance-information'),
     keywords: ['update', 'release', 'about', 'version'],
-    allowed: can('settings.read'),
   },
   {
     id: 'registration',
     title: 'Registration',
-    where: 'Settings › Access',
-    href: settings('access', 'registration'),
-    group: 'Instance settings',
+    ...inSettings('Access', 'registration'),
     keywords: ['sign up', 'signups', 'open registration', 'new accounts'],
-    allowed: can('settings.read'),
   },
   {
     id: 'invite-rules',
     title: 'Who can invite',
-    where: 'Settings › Access',
-    href: settings('access', 'invites'),
-    group: 'Instance settings',
+    ...inSettings('Access', 'invites'),
     keywords: ['invite limits', 'everyone can invite'],
-    allowed: can('settings.read'),
   },
   {
     id: 'sso',
     title: 'Single sign-on',
-    where: 'Settings › Access',
-    href: settings('access', 'single-sign-on'),
-    group: 'Instance settings',
+    ...inSettings('Access', 'single-sign-on'),
     keywords: ['sso', 'oidc', 'oauth', 'openid', 'authentik', 'keycloak'],
-    allowed: can('settings.read'),
   },
   {
     id: 'mcp',
     title: 'MCP server',
-    where: 'Settings › Access',
-    href: settings('access', 'mcp-server'),
-    group: 'Instance settings',
+    ...inSettings('Access', 'mcp-server'),
     keywords: ['agents', 'ai', 'mcp', 'claude'],
-    allowed: can('settings.read'),
   },
   {
     id: 'file-storage',
     title: 'File storage',
-    where: 'Settings › Storage',
-    href: settings('storage', 'file-storage'),
-    group: 'Instance settings',
+    ...inSettings('Storage', 'file-storage'),
     keywords: ['s3', 'bucket', 'local', 'max upload size', 'limit'],
-    allowed: can('settings.read'),
   },
   {
     id: 'quotas',
     title: 'Storage quotas',
-    where: 'Settings › Storage',
-    href: settings('storage', 'storage-quotas'),
-    group: 'Instance settings',
+    ...inSettings('Storage', 'storage-quotas'),
     keywords: ['quota', 'limits', 'space'],
-    allowed: can('settings.read'),
   },
   {
     id: 'appearance',
     title: 'Branding and themes',
-    where: 'Settings › Appearance',
-    href: settings('appearance'),
-    group: 'Instance settings',
+    ...inSettings('Appearance'),
     keywords: [
       'brand',
       'logo',
@@ -473,25 +424,18 @@ const PLACES: readonly PlaceRule[] = [
       'embeds',
       'studio',
     ],
-    allowed: can('settings.read'),
   },
   {
     id: 'custom-css',
     title: 'Custom CSS and head HTML',
-    where: 'Settings › Appearance',
-    href: settings('appearance', 'advanced-styles'),
-    group: 'Instance settings',
+    ...inSettings('Appearance', 'advanced-styles'),
     keywords: ['css', 'html', 'styles', 'analytics'],
-    allowed: can('settings.read'),
   },
   {
     id: 'email',
     title: 'Email',
-    where: 'Settings › Email',
-    href: settings('email'),
-    group: 'Instance settings',
+    ...inSettings('Email'),
     keywords: ['smtp', 'mail', 'password reset', 'verification', 'recovery'],
-    allowed: can('settings.read'),
   },
 ]
 
@@ -596,6 +540,3 @@ export function matchPlaces(places: readonly Place[], text: string, limit = 6) {
     .slice(0, limit)
     .map(({ place }) => place)
 }
-
-/** For tests: every place and the anchor it lands on. */
-export const ALL_PLACES: readonly Pick<Place, 'id' | 'href'>[] = PLACES

@@ -1,25 +1,32 @@
 import archiver from 'archiver'
 import { randomUUID } from 'node:crypto'
 import { createReadStream, createWriteStream } from 'node:fs'
-import { stat } from 'node:fs/promises'
+import { open, stat } from 'node:fs/promises'
 import { join } from 'node:path'
 import { Readable, Transform, Writable } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
 import { crc32, createGunzip } from 'node:zlib'
 import * as tar from 'tar-stream'
-import { openPromise } from 'yauzl'
 
-import { FOLDER_NAME_MAX_LENGTH, folderNameSchema } from '@/lib/folders/schema'
+import { FOLDER_NAME_MAX_LENGTH } from '@/lib/folders/constants'
+import { folderNameSchema } from '@/lib/folders/schema'
 
+import { ArchiveIndex } from './archive-index'
+import { type ByteSource, truncatedArchive } from './byte-source'
+import { openEntryRange } from './entry-reader'
 import { ArchiveError } from './errors'
 import {
+  ARCHIVE_BROWSE_LIMITS,
   ARCHIVE_LIMITS,
   type ArchiveEntry,
+  type ArchiveEntryIssue,
   type ArchiveManifest,
   type ArchiveOutputFormat,
   archiveBasename,
   detectArchiveFormat,
 } from './shared'
+import { damagedEntry } from './stream-slice'
+import { indexZip } from './zip-reader'
 
 /** Reject aliasing paths before any account file or directory is created. */
 export function validateArchivePath(raw: string, directory = false): string {
@@ -98,10 +105,10 @@ export class ManifestBuilder {
       (type === 'directory' && size !== 0)
     )
       throw new ArchiveError('The archive contains an invalid entry size.')
-    if (size > ARCHIVE_LIMITS.fileBytes)
-      throw new ArchiveError('An archive member exceeds 256 MiB.', 413)
     const path = validateArchivePath(raw, type === 'directory')
     if (!path) return null
+    if (size > ARCHIVE_LIMITS.fileBytes)
+      throw new ArchiveError(`“${path}” is larger than 256 MiB.`, 413)
     const parts = path.split('/')
     const sourceParts = raw
       .replace(/^(\.\/)+/, '')
@@ -207,6 +214,47 @@ async function consume(
   if (unknownSize) entry.size = bytes
 }
 
+async function openStagedArchive(
+  path: string,
+  size: number
+): Promise<ByteSource> {
+  const file = await open(path)
+  return {
+    size,
+    async read(start, length) {
+      const bytes = Buffer.alloc(length)
+      const { bytesRead } = await file.read(bytes, 0, length, start)
+      if (bytesRead < length) throw truncatedArchive()
+      return bytes
+    },
+    stream: async (start, end) =>
+      createReadStream(path, { start, end: end - 1 }),
+    close: () => file.close(),
+  }
+}
+
+function zipIssue(issue: ArchiveEntryIssue) {
+  if (issue === 'encrypted')
+    return new ArchiveError(
+      'Encrypted archives are not supported. Decrypt the archive before uploading it.',
+      415
+    )
+  if (issue === 'compression')
+    return new ArchiveError(
+      'This ZIP compression method is not supported. Use stored or deflated ZIP entries.',
+      415
+    )
+  if (issue === 'link' || issue === 'special')
+    return new ArchiveError(
+      'Archives containing symbolic links or special files are not supported.'
+    )
+  if (issue === 'unsafe-path')
+    return new ArchiveError(
+      'The archive contains an unsafe or excessively long path.'
+    )
+  return damagedEntry()
+}
+
 /** Read sequentially and validate all content; never trust only the archive index. */
 export async function readArchive(
   localPath: string,
@@ -226,53 +274,30 @@ export async function readArchive(
   const builder = new ManifestBuilder()
   try {
     if (format === 'zip') {
-      const zip = await openPromise(localPath, {
-        lazyEntries: true,
-        autoClose: false,
-        validateEntrySizes: true,
-        strictFileNames: true,
-      })
-      const abort = () => zip.close()
-      options.signal?.addEventListener('abort', abort, { once: true })
+      const source = await openStagedArchive(localPath, inputSize)
       try {
-        if (zip.entryCount > ARCHIVE_LIMITS.entries)
+        const index = new ArchiveIndex('zip', inputSize)
+        await indexZip(source, index, {
+          entries: ARCHIVE_LIMITS.entries,
+          directoryBytes: ARCHIVE_BROWSE_LIMITS.centralDirectoryBytes,
+          signal: options.signal,
+        })
+        if (index.truncated === 'entries')
           throw new ArchiveError(
             'Archives can contain at most 1,000 entries.',
             413
           )
-        for await (const item of zip.eachEntry()) {
+        if (index.truncated) throw truncatedArchive()
+        for (const item of index.entries) {
           options.signal?.throwIfAborted()
-          if (item.generalPurposeBitFlag & 0x41)
-            throw new ArchiveError(
-              'Encrypted archives are not supported. Decrypt the archive before uploading it.',
-              415
-            )
-          if (![0, 8].includes(item.compressionMethod))
-            throw new ArchiveError(
-              'This ZIP compression method is not supported. Use stored or deflated ZIP entries.',
-              415
-            )
-          const unixType = (item.externalFileAttributes >>> 16) & 0o170000
-          if (unixType && unixType !== 0o100000 && unixType !== 0o040000)
-            throw new ArchiveError(
-              'Archives containing symbolic links or special files are not supported.'
-            )
-          const directory =
-            item.fileName.endsWith('/') ||
-            unixType === 0o040000 ||
-            !!(item.externalFileAttributes & 0x10)
-          const entry = builder.add(
-            item.fileName,
-            directory ? 'directory' : 'file',
-            item.uncompressedSize
-          )
-          if (!entry) continue
-          const stream = await zip.openReadStreamPromise(item)
+          if (item.issue) throw zipIssue(item.issue)
+          const entry = builder.add(item.path, item.type, item.size)
+          if (entry?.type !== 'file') continue
+          const stream = await openEntryRange(source, index, item, 0, item.size)
           await consume(stream, entry, options, item.crc32)
         }
       } finally {
-        options.signal?.removeEventListener('abort', abort)
-        zip.close()
+        await source.close()
       }
     } else if (format === 'gzip') {
       const entry = builder.add(archiveBasename(name), 'file', 0)!
@@ -366,10 +391,6 @@ export async function createArchive(
   signal?: AbortSignal
 ): Promise<void> {
   signal?.throwIfAborted()
-  if (!entries.length || entries.length > ARCHIVE_LIMITS.selectedFiles)
-    throw new ArchiveError(
-      `Select between 1 and ${ARCHIVE_LIMITS.selectedFiles} files.`
-    )
   const builder = new ManifestBuilder()
   for (const item of entries) builder.add(item.path, 'file', item.size)
   // The archiver looks at each source before adding it, four at a time
@@ -399,7 +420,6 @@ export async function createArchive(
   try {
     for (let index = 0; index < entries.length; index++) {
       const item = entries[index]
-      // react-doctor-disable-next-line react-doctor/async-await-in-loop -- each source is checked right before it joins the ordered archive stream
       if ((await stat(item.localPath)).size !== item.size)
         throw new ArchiveError(
           'A source file changed while the archive was being created.',

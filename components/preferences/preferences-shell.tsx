@@ -1,5 +1,3 @@
-'use client'
-
 import { type ReactNode, useEffect, useId, useRef, useState } from 'react'
 
 import { type LucideIcon, ShieldCheck } from 'lucide-react'
@@ -15,7 +13,7 @@ import {
 
 import { cn } from '@/lib/utils'
 
-export type PreferenceSection<T extends string = string> = {
+type PreferenceSection<T extends string = string> = {
   id: T
   title: string
   description: string
@@ -24,7 +22,6 @@ export type PreferenceSection<T extends string = string> = {
 }
 
 export function PreferencesShell<T extends string>({
-  eyebrow,
   title,
   description,
   sections,
@@ -34,7 +31,6 @@ export function PreferencesShell<T extends string>({
   actions,
   asideNote,
 }: {
-  eyebrow?: string
   title: string
   description?: string
   sections: readonly PreferenceSection<T>[]
@@ -77,12 +73,7 @@ export function PreferencesShell<T extends string>({
         aria-hidden="true"
         className="pointer-events-none absolute -left-32 top-28 -z-10 h-96 w-96 rounded-full bg-primary/[.035] blur-3xl dark:bg-primary/[.015]"
       />
-      <PageHeader
-        eyebrow={eyebrow}
-        title={title}
-        description={description}
-        actions={actions}
-      />
+      <PageHeader title={title} description={description} actions={actions} />
 
       <div className="grid min-w-0 gap-6 pt-6 lg:grid-cols-[200px_minmax(0,1fr)] lg:gap-8">
         <aside className="min-w-0 self-start lg:sticky lg:top-24 lg:-m-1 lg:max-h-[calc(100dvh-7rem)] lg:overflow-y-auto lg:p-1">
@@ -126,7 +117,7 @@ export function PreferencesShell<T extends string>({
                 onClick={() => selectSection(section.id)}
                 aria-current={activeSection === section.id ? 'page' : undefined}
                 className={cn(
-                  'flex items-start gap-2.5 rounded-xl border px-3 py-2.5 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background',
+                  'flex items-start gap-2.5 rounded-xl border px-3 py-2.5 text-left transition-colors',
                   activeSection === section.id
                     ? 'border-border bg-panel text-foreground shadow-sm'
                     : 'border-transparent text-muted-foreground hover:bg-muted/40 hover:text-foreground'

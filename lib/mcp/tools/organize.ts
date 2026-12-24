@@ -1,4 +1,3 @@
-import { ExpiryAction } from '@/types/events'
 import * as z from 'zod'
 
 import { setAuditTarget } from '@/lib/audit'
@@ -12,7 +11,7 @@ import {
   fileSettingsSchema,
   updateFileSettings,
 } from '@/lib/files/manage'
-import { FILE_PASSWORD_MIN_LENGTH } from '@/lib/files/password-policy'
+import { FILE_PASSWORD_MIN_LENGTH } from '@/lib/files/password-rules'
 import { fileUrls } from '@/lib/files/urls'
 import { fileFoldersInputSchema } from '@/lib/folders/schema'
 import { moveFilesToFolder } from '@/lib/folders/service'
@@ -26,15 +25,17 @@ import type { AgentPrincipal } from '../auth'
 import { compact } from '../results'
 import { type ToolContext, ToolError, defineTool } from '../tool'
 import { folderChange } from './folders'
+import { EXPIRY_ACTION, expiryAction } from './profile'
 import {
-  NONE,
-  accountFolders,
+  NOT_THEIRS,
+  VISIBILITY,
   fileIds,
   filesById,
   moderatedAccount,
-  ownFilesById,
-  pickFolder,
+  namedFolder,
   pickTags,
+  visibility,
+  visibilityOf,
 } from './shared'
 import { tagChange } from './tags'
 
@@ -53,8 +54,6 @@ type NamedFile = { id: string; name: string }
 
 const NOT_OWN =
   'No file of this account has this ID. Use search_files to find it.'
-const NOT_THEIRS =
-  'No file of that account has this ID. Use search_files with the same `account` to find it.'
 
 /**
  * Whose files a batch acts on, and under whose authority: the caller's own,
@@ -62,7 +61,7 @@ const NOT_THEIRS =
  * never acts as that account, and the services find only its files.
  */
 async function batchAuthority(
-  context: Pick<ToolContext, 'principal' | 'moderating' | 'requireModeration'>
+  context: Pick<ToolContext, 'principal' | 'moderating'>
 ): Promise<{ userId: string; authority: FileAuthority; missing: string }> {
   const account = await moderatedAccount(context)
   return account
@@ -94,7 +93,7 @@ function failureText(error: unknown): string {
       logger.error('A file in an MCP batch failed', error)
     return error.message
   }
-  logger.error('A file in an MCP batch failed', error as Error)
+  logger.error('A file in an MCP batch failed', error)
   return 'Flare could not complete this for the file. Check it with get_file before trying again.'
 }
 
@@ -139,7 +138,6 @@ async function eachFile<Extra extends object = object>(
       continue
     }
     try {
-      // react-doctor-disable-next-line react-doctor/async-await-in-loop -- every change locks the same account, so they run one after another
       const extra = await change(file)
       results.push({ id, name: file.name, ok: true, ...extra } as Row)
     } catch (error) {
@@ -156,8 +154,6 @@ async function eachFile<Extra extends object = object>(
   auditFiles([...found.values()])
   return settled(results, nothing)
 }
-
-const isNone = (value: string) => value.trim().toLowerCase() === NONE
 
 const moveFiles = defineTool({
   name: 'move_files',
@@ -184,11 +180,9 @@ const moveFiles = defineTool({
   }),
   async run(args, { principal }) {
     const userId = principal.user.id
-    const folder = isNone(args.folder)
-      ? null
-      : pickFolder(await accountFolders(userId), args.folder)
+    const folder = await namedFolder(userId, args.folder)
     // The service only says that some file is unavailable; this says which.
-    const { unique, found } = await ownFilesById(principal, args.files)
+    const { unique, found } = await filesById(userId, args.files)
     auditFiles([...found.values()])
     const missing = unique.filter((id) => !found.has(id))
     if (missing.length)
@@ -238,7 +232,6 @@ const tagFiles = defineTool({
   async run(args, { principal }) {
     const userId = principal.user.id
     const add = await distinctTags(userId, args.add)
-    // react-doctor-disable-next-line react-doctor/server-sequential-independent-await -- tags to add are resolved first so their refusal comes before those to remove
     const remove = await distinctTags(userId, args.remove)
     if (!add.length && !remove.length)
       throw new ToolError(
@@ -250,7 +243,7 @@ const tagFiles = defineTool({
         `The tag "${twice.name}" is in both \`add\` and \`remove\`. Name it in one of them.`
       )
 
-    const { unique, found } = await ownFilesById(principal, args.files)
+    const { unique, found } = await filesById(userId, args.files)
     auditFiles([...found.values()])
     const owned = unique.filter((id) => found.has(id))
     const tags = new Map<string, string[]>()
@@ -269,7 +262,6 @@ const tagFiles = defineTool({
             action,
           })
           try {
-            // react-doctor-disable-next-line react-doctor/async-await-in-loop -- tag changes lock the same account and stop at the first failure
             await tagChange(() => changeFileTags(userId, input))
           } catch (error) {
             if (!(error instanceof HttpError)) throw error
@@ -309,13 +301,6 @@ const tagFiles = defineTool({
     }
   },
 })
-
-const EXPIRY_ACTIONS = {
-  delete: ExpiryAction.DELETE,
-  make_private: ExpiryAction.SET_PRIVATE,
-} as const
-
-const expiryAction = z.enum(['delete', 'make_private'])
 
 const setFileExpiry = defineTool({
   name: 'set_file_expiry',
@@ -383,7 +368,7 @@ const setFileExpiry = defineTool({
         scheduled.push(
           await scheduleFileExpiration(user, file.id, {
             expiresAt,
-            action: EXPIRY_ACTIONS[action],
+            action: EXPIRY_ACTION[action],
           })
         )
       }
@@ -398,13 +383,8 @@ const setFileExpiry = defineTool({
   },
 })
 
-const VISIBILITY = { public: 'PUBLIC', private: 'PRIVATE' } as const
-
-const visibility = z.enum(['public', 'private'])
-
 const setFileSharing = defineTool({
   name: 'set_file_sharing',
-  moderation: true,
   description:
     'Change who can open up to 50 files. `visibility` "public" lets anyone with the link open a file; "private" lets only the signed-in owner. `password` makes visitors enter one, and `password: null` removes it. Give either or both. Making a file public or removing its password exposes it to everyone who has the link, and making it private cuts off everyone using the link. Answers per file with the new state and the share URL; a password is never returned. With `account`, the files are that account\'s, changed as a moderator.',
   input: z.object({
@@ -451,10 +431,7 @@ const setFileSharing = defineTool({
       async ({ id }) => {
         const file = await updateFileSettings(authority, id, settings)
         return {
-          visibility:
-            file.visibility === 'PRIVATE'
-              ? ('private' as const)
-              : ('public' as const),
+          visibility: visibilityOf(file),
           has_password: file.hasPassword,
           url: fileUrls(file, { origin }).page,
         }
@@ -466,7 +443,6 @@ const setFileSharing = defineTool({
 
 const deleteFiles = defineTool({
   name: 'delete_files',
-  moderation: true,
   description:
     "Permanently delete up to 50 files. Flare has no trash: a deleted file, its contents and its link cannot be recovered, so check the IDs with get_file or search_files first. To remove files later instead, use set_file_expiry. Answers per file. With `account`, the files are that account's, deleted as a moderator.",
   input: z.object({ files: fileIds }),

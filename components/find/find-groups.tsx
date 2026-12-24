@@ -1,5 +1,3 @@
-'use client'
-
 import { type ReactNode } from 'react'
 
 import { FileType } from '@/types/components/file'
@@ -92,9 +90,8 @@ export function typedGroups(
     canFiles,
     context,
     keptOut,
-    origin,
     retry,
-    held,
+    secret,
     places,
     starts,
     theme,
@@ -103,21 +100,20 @@ export function typedGroups(
     canFiles: boolean
     context: SuggestionContext
     keptOut: boolean
-    origin: string
     retry: () => void
-    held: Parameters<typeof heldGroups>[1]
+    secret: string | null
     places: Place[]
     starts: Start[]
     theme: ThemeSwitch
   }
 ): FindGroup[] {
   const groups = [
-    ...heldGroups(ctx, held),
+    ...heldGroups(ctx, secret),
     ...filterGroups(ctx, canFiles, context),
     ...placeGroups(ctx, places, starts, theme),
   ]
   if (!ctx.reason) {
-    const found = resultGroups(ctx, lookup, origin, retry)
+    const found = resultGroups(ctx, lookup, retry)
     // Files come first in the overlay.
     if (found.files) groups.unshift(found.files)
     groups.push(...found.rest)
@@ -146,7 +142,7 @@ function placeRow(ctx: RowContext, place: Place): FindRow {
       if (place.opens !== 'tags') return ctx.go(place.href)
       ctx.leaving()
       ctx.close(false)
-      ctx.onManageTags()
+      ctx.onManageTags?.()
     },
   }
 }
@@ -188,7 +184,7 @@ function startRow(
       if (start.opens === 'tags') {
         ctx.leaving()
         ctx.close(false)
-        return ctx.onManageTags('new')
+        return ctx.onManageTags?.('new')
       }
       const href = startHref(start, {
         pathname: ctx.pathname,
@@ -202,20 +198,18 @@ function startRow(
 /** Long text can open in Paste without being searched. */
 function heldGroups(
   { user, query, trimmed, reason, go }: RowContext,
-  { heldTextSecret }: { heldTextSecret: string | null }
+  secret: string | null
 ): FindGroup[] {
-  const groups: FindGroup[] = []
-  const privatePaste = allows(user, 'createPaste') && allows(user, 'shareFiles')
-  // Long text goes to Paste; text holding a secret only as a private
-  // paste (the same rule as the paste card).
+  // Long text goes to Paste; text holding a secret as a private paste.
   // (A secret on several lines, or long, is text to keep, not a search.)
   const asText =
     reason === 'long' ||
     (reason === 'secret' &&
       (/\n/.test(trimmed) || trimmed.length > SEARCHABLE_MAX))
-  const textSecret = asText ? heldTextSecret : null
-  if (asText && allows(user, 'createPaste') && (!textSecret || privatePaste))
-    groups.push({
+  const textSecret = asText ? secret : null
+  if (!asText || !allows(user, 'createPaste')) return []
+  return [
+    {
       heading: 'Text',
       rows: [
         {
@@ -231,8 +225,8 @@ function heldGroups(
           },
         },
       ],
-    })
-  return groups
+    },
+  ]
 }
 
 /**
@@ -292,7 +286,6 @@ function placeGroups(
 function resultGroups(
   ctx: RowContext,
   lookup: Lookup,
-  origin: string,
   retry: () => void
 ): { files: FindGroup | null; rest: FindGroup[] } {
   const { user, query, inLibrary, onFiles, params, filters, narrow } = ctx
@@ -364,7 +357,7 @@ function resultGroups(
           ctx.close(false)
           openLinkSheet(link.id)
         },
-        copy: shortLinkUrl(link.shortCode, origin),
+        copy: shortLinkUrl(link.shortCode, window.location.origin),
       })),
     })
   // The overlay says it's searching, or that it couldn't; the library's
@@ -377,7 +370,7 @@ function resultGroups(
       rows: [],
       state: failed ? (
         <span className="flex items-center gap-2 text-destructive">
-          <AlertCircle className="h-4 w-4" aria-hidden="true" />
+          <AlertCircle className="h-4 w-4" />
           Couldn’t search.
           <button
             type="button"
@@ -391,7 +384,7 @@ function resultGroups(
         </span>
       ) : (
         <span className="flex items-center gap-2">
-          <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+          <Loader2 className="h-4 w-4 animate-spin" />
           Searching…
         </span>
       ),
@@ -399,7 +392,6 @@ function resultGroups(
   return { files: filesGroup, rest }
 }
 
-/** Adds `row` to the Files group, or a Files group for it at the end. */
 function addFilesRow(groups: FindGroup[], row: FindRow) {
   const files = groups.find((group) => group.heading === 'Files')
   if (files) files.rows.push(row)

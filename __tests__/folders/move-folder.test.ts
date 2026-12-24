@@ -1,43 +1,27 @@
 // @vitest-environment jsdom
 import { createElement } from 'react'
 
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import {
-  cleanup,
-  fireEvent,
-  render,
-  screen,
-  waitFor,
-} from '@testing-library/react'
+import { cleanup, fireEvent, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { FolderDialog } from '@/components/folders/folder-dialog'
-import { movedFolderToast } from '@/components/folders/folder-words'
 
-import type { FolderView } from '@/lib/folders/schema'
+import type { FolderView } from '@/lib/folders/constants'
 
-import { choosableFolders } from '@/hooks/use-folders'
+import { json } from '../helpers/mocks'
+import { renderWithQueries } from '../helpers/ui'
 
 const harness = vi.hoisted(() => ({
   permissions: [] as string[],
   toast: vi.fn(),
 }))
 
-vi.mock('@/lib/auth/client', () => ({
-  useSession: () => ({
-    status: 'authenticated',
-    data: {
-      user: {
-        id: 'ada',
-        sessionId: 'ada-browser',
-        permissions: harness.permissions,
-      },
-    },
-  }),
-}))
+vi.mock('@/lib/auth/client', async () =>
+  (await import('../helpers/mocks')).signedInClient(() => harness.permissions)
+)
 
 vi.mock('@/hooks/use-toast', () => ({
-  useToast: () => ({ toast: harness.toast }),
+  toast: harness.toast,
 }))
 
 const folder = (id: string, parentId: string | null = null): FolderView => ({
@@ -55,68 +39,18 @@ const folders = [
   folder('Travel'),
 ]
 
-const json = (body: unknown, status = 200) =>
-  new Response(JSON.stringify(body), {
-    status,
-    headers: { 'Content-Type': 'application/json' },
-  })
-
-function mountDialog(element: React.ReactElement) {
-  const client = new QueryClient({
-    defaultOptions: { queries: { retry: false, retryOnMount: false } },
-  })
-  return render(createElement(QueryClientProvider, { client }, element))
-}
-
 beforeEach(() => {
   harness.permissions = ['folders.manage']
   harness.toast.mockReset()
-  vi.stubGlobal(
-    'ResizeObserver',
-    class {
-      observe() {}
-      unobserve() {}
-      disconnect() {}
-    }
-  )
 })
 
 afterEach(async () => {
   cleanup()
   // Let Radix restore focus before jsdom tears down the document.
   await new Promise((resolve) => setTimeout(resolve, 0))
-  vi.unstubAllGlobals()
 })
 
 describe('moving a folder', () => {
-  it('offers every folder but itself and what is inside it', () => {
-    const offered = (id: string) =>
-      choosableFolders(folders, [id]).map((entry) => entry.id)
-    expect(offered('Work')).toEqual(['Travel'])
-    expect(offered('Receipts')).toEqual(['Work', 'Travel'])
-    // Its own parent stays: that row is where it is now.
-    expect(offered('2026')).toEqual(['Work', 'Receipts', 'Travel'])
-  })
-
-  it('says where the folder went, in one line', () => {
-    expect(movedFolderToast(folders, 'Receipts')).toEqual({
-      title: 'Moved to Work / Receipts',
-    })
-    expect(movedFolderToast(folders, 'Travel')).toEqual({
-      title: 'Moved to Travel',
-    })
-  })
-
-  it('names the top level', () => {
-    expect(movedFolderToast(folders, null)).toEqual({
-      title: 'Moved to the top level',
-    })
-  })
-
-  it('says no more than it knows about a folder it has not listed', () => {
-    expect(movedFolderToast(folders, 'gone')).toEqual({ title: 'Folder moved' })
-  })
-
   it('sends PATCH /api/folders/:id and toasts one line on move', async () => {
     const requests: { url: string; method?: string; body?: unknown }[] = []
     vi.stubGlobal(
@@ -134,7 +68,7 @@ describe('moving a folder', () => {
     )
     const onMoved = vi.fn()
     const onClose = vi.fn()
-    mountDialog(
+    renderWithQueries(
       createElement(FolderDialog, {
         action: { kind: 'move', folder: folders[3] },
         onClose,
@@ -171,7 +105,7 @@ describe('moving a folder', () => {
       })
     )
     const onClose = vi.fn()
-    mountDialog(
+    renderWithQueries(
       createElement(FolderDialog, {
         action: { kind: 'move', folder: folders[3] },
         onClose,
@@ -235,7 +169,7 @@ describe('removing a folder', () => {
         return json({ data: folders })
       })
     )
-    mountDialog(
+    renderWithQueries(
       createElement(FolderDialog, {
         action: { kind: 'delete', folder: folders[0] },
         onClose: vi.fn(),
@@ -253,7 +187,7 @@ describe('removing a folder', () => {
     harness.permissions = ['folders.manage']
     const fetchMock = vi.fn(async (_input: string) => json({ data: folders }))
     vi.stubGlobal('fetch', fetchMock)
-    mountDialog(
+    renderWithQueries(
       createElement(FolderDialog, {
         action: { kind: 'delete', folder: folders[0] },
         onClose: vi.fn(),
@@ -290,7 +224,7 @@ describe('sharing a folder', () => {
           })
         })
       )
-      mountDialog(
+      renderWithQueries(
         createElement(FolderDialog, {
           action: { kind: 'share', folder: folders[3] },
           onClose: vi.fn(),

@@ -3,30 +3,33 @@ import { type ChildProcess, fork } from 'node:child_process'
 import type { Logger } from '@/lib/logger'
 
 /**
- * A model that runs in its own process, apart from the web server. The
+ * A model, or image work, in its own process apart from the web server. The
  * process starts when there is work, answers one message at a time per
  * request ID, and stops after a few idle minutes, so the model's memory goes
  * back to the system in between.
  *
- * The script receives `{ id, ...message }` and answers `{ id, result }` or
- * `{ id, error }`, and may send `{ id, progress }` while it works. It sends
- * `{ ready: true }` once it is listening.
+ * The script sends `{ ready: true }` once it is listening. It answers
+ * `{ id, ...message }` with `{ id, result }` or `{ id, error }`, and may send
+ * `{ id, progress }` before that.
  */
 export interface ModelProcessOptions {
-  /** Shared by every copy of the module in one server process. */
-  key: string
   /** For error messages: "Visual search embedder". */
   name: string
   /** The script's path, read when the process starts. */
   script: () => string
   /** Arguments, read when the process starts. */
   args: () => string[]
+  /** Environment defaults; the server's own variables win. */
+  env?: Record<string, string>
   /** The process stops after this long without work. */
   idleMs: number
   /** One request may take this long, starting the process included. */
   requestMs: number
   logger: Pick<Logger, 'debug'>
 }
+
+/** The script's own error answer. Any other error means the process was lost. */
+export class AnsweredError extends Error {}
 
 type Pending = {
   /** The process the request went to; only its exit fails the request. */
@@ -54,19 +57,13 @@ type Answer = {
 }
 
 export function modelProcess(options: ModelProcessOptions) {
-  // Route bundles each load their own copy of this module; they share one
-  // process.
-  const stateKey = Symbol.for(options.key)
-  const processState = globalThis as typeof globalThis & {
-    [key: symbol]: ProcessState | undefined
-  }
-  const state: ProcessState = (processState[stateKey] ??= {
+  const state: ProcessState = {
     child: null,
     ready: null,
     pending: new Map(),
     nextId: 1,
     idle: null,
-  })
+  }
 
   function failAll(child: ChildProcess, error: Error) {
     for (const [id, pending] of state.pending) {
@@ -103,6 +100,7 @@ export function modelProcess(options: ModelProcessOptions) {
         // Pixels travel as bytes, not JSON number lists.
         serialization: 'advanced',
         execArgv: [],
+        env: { ...options.env, ...process.env },
         stdio: ['ignore', 'ignore', 'pipe', 'ipc'],
       })
       let errors = ''
@@ -137,7 +135,9 @@ export function modelProcess(options: ModelProcessOptions) {
         clearTimeout(pending.timer)
         if ('result' in message) pending.resolve(message.result)
         else
-          pending.reject(new Error(message.error ?? `${options.name} failed`))
+          pending.reject(
+            new AnsweredError(message.error ?? `${options.name} failed`)
+          )
       })
       child.on('error', (error) => {
         clearTimeout(startup)

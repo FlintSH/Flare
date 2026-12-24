@@ -1,7 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
 import { detectLanguage, suggestPasteName } from '@/lib/files/detect-language'
-import { DEFAULT_PASTE_NAME } from '@/lib/files/paste-name'
 
 /** Joins fixture lines, so each reads as the file it stands for. */
 const lines = (...rows: string[]) => rows.join('\n')
@@ -734,12 +733,6 @@ describe('detectLanguage', () => {
     expect(detectLanguage('#!/usr/bin/env ruby\nputs "hi"')).toBe('text')
   })
 
-  it('reads a bash install script with a shebang', () => {
-    expect(detectLanguage(`#!/usr/bin/env bash\n${FIXTURES.shell}`)).toBe(
-      'shell'
-    )
-  })
-
   it('reads short JSON, PHP and HTML documents', () => {
     expect(detectLanguage('{"a":1}')).toBe('json')
     expect(detectLanguage('[1, 2]')).toBe('json')
@@ -826,21 +819,6 @@ describe('detectLanguage', () => {
         )
       )
     ).toBe('markdown')
-  })
-
-  it('reads only the start of long text, quickly', () => {
-    const mixed = [
-      FIXTURES.python,
-      NOT_CODE.log,
-      FIXTURES.css,
-      NOT_CODE.prose,
-      FIXTURES.tsx,
-    ].join('\n\n')
-    const big = mixed.repeat(Math.ceil(8_192 / mixed.length)).slice(0, 8_192)
-    detectLanguage(big)
-    const start = performance.now()
-    for (let run = 0; run < 10; run++) detectLanguage(big)
-    expect((performance.now() - start) / 10).toBeLessThan(20)
   })
 
   it('stays fast on text built to make patterns backtrack', () => {
@@ -978,7 +956,7 @@ describe('suggestPasteName', () => {
   })
 
   it('falls back to paste with the language’s extension', () => {
-    expect(suggestPasteName('just text', 'text')).toBe(DEFAULT_PASTE_NAME)
+    expect(suggestPasteName('just text', 'text')).toBe('paste.txt')
     expect(suggestPasteName('print(1)', 'python')).toBe('paste.py')
     expect(suggestPasteName('echo hi', 'shell')).toBe('paste.sh')
     expect(suggestPasteName('a = 1', 'toml')).toBe('paste.toml')

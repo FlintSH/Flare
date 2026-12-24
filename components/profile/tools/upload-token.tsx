@@ -1,23 +1,11 @@
-'use client'
-
 import { Copy, Eye, EyeOff } from 'lucide-react'
 
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-  AlertDialogTrigger,
-} from '@/components/ui/alert-dialog'
+import { ConfirmDialog } from '@/components/shared/confirm-dialog'
+import { copyAndSay } from '@/components/shared/copy-and-say'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 
-import { useToast } from '@/hooks/use-toast'
 import { useUploadToken } from '@/hooks/use-upload-token'
 
 /**
@@ -33,20 +21,14 @@ export function UploadToken() {
     handleLoadToken,
     handleRefreshToken,
   } = useUploadToken()
-  const { toast } = useToast()
 
-  const copyToken = async () => {
+  const copyToken = () => {
     if (!uploadToken) return
-    try {
-      await navigator.clipboard.writeText(uploadToken)
-      toast({ title: 'Upload token copied' })
-    } catch {
-      toast({
-        title: 'Couldn’t copy token',
-        description: 'Show the token and copy it manually.',
-        variant: 'destructive',
-      })
-    }
+    void copyAndSay(uploadToken, {
+      done: 'Upload token copied',
+      failed: 'Couldn’t copy token',
+      hint: 'Show the token and copy it manually.',
+    })
   }
 
   return (
@@ -104,8 +86,8 @@ export function UploadToken() {
         )}
       </div>
       <div className="border-t pt-4">
-        <AlertDialog>
-          <AlertDialogTrigger asChild>
+        <ConfirmDialog
+          trigger={
             <Button
               variant="outline"
               className="shrink-0"
@@ -113,23 +95,12 @@ export function UploadToken() {
             >
               Replace token
             </Button>
-          </AlertDialogTrigger>
-          <AlertDialogContent>
-            <AlertDialogHeader>
-              <AlertDialogTitle>Replace your upload token?</AlertDialogTitle>
-              <AlertDialogDescription>
-                Tools using this token will stop uploading. Reconnect them or
-                paste in the new token. Listed connections keep working.
-              </AlertDialogDescription>
-            </AlertDialogHeader>
-            <AlertDialogFooter>
-              <AlertDialogCancel>Cancel</AlertDialogCancel>
-              <AlertDialogAction onClick={handleRefreshToken}>
-                Replace token
-              </AlertDialogAction>
-            </AlertDialogFooter>
-          </AlertDialogContent>
-        </AlertDialog>
+          }
+          title="Replace your upload token?"
+          description="Tools using this token will stop uploading. Reconnect them or paste in the new token. Listed connections keep working."
+          confirmLabel="Replace token"
+          onConfirm={handleRefreshToken}
+        />
       </div>
     </div>
   )

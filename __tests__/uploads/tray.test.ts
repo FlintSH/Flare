@@ -1,6 +1,5 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { uploadActivity } from '@/lib/uploads/activity'
 import {
   UploadFailure,
   type UploadOptions,
@@ -9,7 +8,11 @@ import {
   uploadCancelled,
   uploadPaused,
 } from '@/lib/uploads/client'
-import { type TrayOutcome, createUploadTray } from '@/lib/uploads/tray'
+import {
+  type TrayOutcome,
+  type UploadTray,
+  createUploadTray,
+} from '@/lib/uploads/tray'
 
 type Sending = {
   file: File
@@ -79,9 +82,6 @@ const settle = () => new Promise((resolve) => setTimeout(resolve, 0))
 beforeEach(() => {
   vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {})
 })
-afterEach(() => {
-  vi.restoreAllMocks()
-})
 
 describe('upload tray', () => {
   it('uploads multiple files concurrently up to the concurrency limit, each with its own settings', async () => {
@@ -131,6 +131,21 @@ describe('upload tray', () => {
     await settle()
     expect(tray.getState().files.map((f) => f.batch)).toEqual([1, 1, 2])
     expect(tray.getState().batch).toBe(2)
+  })
+
+  it('moves the file that paused the line into the current batch when resumed', async () => {
+    const client = fakeClient()
+    const tray = createUploadTray(client.send)
+    tray.add([file('a.txt')], 100, publicly())
+    ;(await client.next()).fail(
+      new UploadFailure('This would exceed your storage quota.', 413)
+    )
+    await vi.waitFor(() => expect(tray.getState().pause.kind).toBe('error'))
+    tray.add([file('b.txt')], 100, publicly())
+    tray.resumeAll()
+    const { batch, files } = tray.getState()
+    expect(batch).toBe(2)
+    expect(files.map((f) => f.batch)).toEqual([2, 2])
   })
 
   it('refuses files over the limit and admits everything when maxSize is null', async () => {
@@ -220,25 +235,22 @@ describe('upload tray', () => {
 
   it('stops at a fatal failure, pauses active siblings back to waiting, and resumes on retry', async () => {
     const client = fakeClient()
-    const settled = vi.fn()
     const tray = createUploadTray(client.send, { concurrency: 2 })
-    tray.onSettled(settled)
     tray.add([file('a.txt'), file('b.txt'), file('c.txt')], 100, publicly())
     const first = await client.next()
     await client.next()
     first.fail(new Error('Storage quota exceeded'))
 
     await vi.waitFor(() => {
-      expect(tray.getState().pausedBy).toBe(tray.getState().files[0]!.key)
+      expect(tray.getState().pause).toMatchObject({
+        kind: 'error',
+        key: tray.getState().files[0]!.key,
+      })
       expect(tray.getState().files.map((f) => [f.status, f.reason])).toEqual([
         ['failed', 'Storage quota exceeded'],
         ['waiting', undefined],
         ['waiting', undefined],
       ])
-    })
-    expect(settled).toHaveBeenCalledWith({
-      uploaded: [],
-      failure: { name: 'a.txt', reason: 'Storage quota exceeded' },
     })
 
     tray.retry(tray.getState().files[0]!.key)
@@ -246,7 +258,7 @@ describe('upload tray', () => {
     await vi.waitFor(() =>
       expect(tray.getState().files.every((f) => f.status === 'done')).toBe(true)
     )
-    expect(tray.getState().pausedBy).toBeNull()
+    expect(tray.getState().pause.kind).toBe('none')
   })
 
   it('goes on without a failed file once it is removed', async () => {
@@ -254,11 +266,36 @@ describe('upload tray', () => {
     const tray = createUploadTray(client.send, { concurrency: 1 })
     tray.add([file('a.txt'), file('b.txt')], 100, publicly())
     ;(await client.next()).fail(new Error('Nope'))
-    await vi.waitFor(() => expect(tray.getState().pausedBy !== null).toBe(true))
+    await vi.waitFor(() => expect(tray.getState().pause.kind).toBe('error'))
     tray.remove(tray.getState().files[0]!.key)
     const next = await client.next()
     expect(next.file.name).toBe('b.txt')
   })
+
+  it.each([
+    ['retry', (tray, key) => tray.retry(key)],
+    ['retryFailed', (tray) => tray.retryFailed()],
+    ['remove', (tray, key) => tray.remove(key)],
+    ['clear', (tray) => tray.clear()],
+  ] satisfies [string, (tray: UploadTray, key: number) => void][])(
+    'keeps a file you paused paused after %s',
+    async (_name, act) => {
+      const client = fakeClient()
+      const tray = createUploadTray(client.send, { concurrency: 1 })
+      tray.add([file('a.txt'), file('b.txt'), file('c.txt')], 100, publicly())
+      const first = await client.next()
+      const [failed, paused] = tray.getState().files
+      tray.pause(paused!.key)
+      first.fail(new Error('Network error occurred'))
+      await vi.waitFor(() => expect(tray.getState().pause.kind).toBe('error'))
+      act(tray, failed!.key)
+      expect(tray.getState().pause.kind).toBe('none')
+      await client.next()
+      const status = () =>
+        tray.getState().files.find(({ key }) => key === paused!.key)!.status
+      expect(status()).toBe('paused')
+    }
+  )
 
   it('cancels the file being sent and goes on with the next', async () => {
     const client = fakeClient()
@@ -281,7 +318,9 @@ describe('upload tray', () => {
     expect(tray.getState().files.map((f) => f.name)).toEqual(['b.txt'])
     second.succeed()
     await vi.waitFor(() => expect(settled).toHaveBeenCalled())
-    expect(settled.mock.calls[0]![0].failure).toBeUndefined()
+    expect(
+      settled.mock.calls[0]![0].uploaded.map((f: UploadResponse) => f.name)
+    ).toEqual(['b.txt'])
   })
 
   it('cancels a waiting file without sending it', async () => {
@@ -394,20 +433,6 @@ describe('upload tray', () => {
     expect(tray.getState().files.map((f) => f.name)).toEqual(['b.txt'])
   })
 
-  it('reports progress to the progress card and lets it go when done', async () => {
-    const client = fakeClient()
-    const tray = createUploadTray(client.send, { concurrency: 1 })
-    tray.add([file('a.txt')], 100, publicly())
-    const first = await client.next()
-    first.progress(5)
-    expect(uploadActivity.get()).toMatchObject({
-      uploading: true,
-      file: { name: 'a.txt', progress: 50 },
-    })
-    first.succeed()
-    await vi.waitFor(() => expect(uploadActivity.get().uploading).toBe(false))
-  })
-
   it('goes on past a file the server refuses on its own account', async () => {
     const client = fakeClient()
     const tray = createUploadTray(client.send, { concurrency: 1 })
@@ -417,7 +442,7 @@ describe('upload tray', () => {
     )
     const next = await client.next()
     expect(next.file.name).toBe('b.txt')
-    expect(tray.getState().pausedBy).toBeNull()
+    expect(tray.getState().pause.kind).toBe('none')
     expect(tray.getState().files[0]).toMatchObject({
       status: 'failed',
       reason: 'That file type is blocked.',
@@ -459,7 +484,7 @@ describe('upload tray', () => {
       expect(tray.getState().files[0]!.status).toBe('failed')
     )
     await settle()
-    expect(tray.getState().pausedBy !== null).toBe(pauses)
+    expect(tray.getState().pause.kind).toBe(pauses ? 'error' : 'none')
     expect(client.sending.length).toBe(pauses ? 0 : 1)
   })
 
@@ -512,21 +537,6 @@ describe('upload tray', () => {
     expect(createUrlSpy).not.toHaveBeenCalled()
   })
 
-  it('trims finished files beyond maxKept', async () => {
-    const tray = createUploadTray(async (sent) => response(sent), {
-      maxKept: 100,
-    })
-    const many = Array.from({ length: 105 }, (_, index) => file(`${index}.txt`))
-    tray.add(many, 100, publicly())
-    await vi.waitFor(() =>
-      expect(tray.getState().files.every((f) => f.status === 'done')).toBe(true)
-    )
-    await settle()
-    const names = tray.getState().files.map((f) => f.name)
-    expect(names).toHaveLength(100)
-    expect(names[0]).toBe('5.txt')
-  })
-
   it('records a change made to a sent file', async () => {
     const tray = createUploadTray(async (sent) => response(sent))
     tray.add([file('a.txt')], 100, publicly())
@@ -545,10 +555,10 @@ describe('upload tray', () => {
       new UploadFailure('That file type is blocked.', 400)
     )
     ;(await client.next()).fail(new Error('Network error occurred'))
-    await vi.waitFor(() => expect(tray.getState().pausedBy).not.toBeNull())
+    await vi.waitFor(() => expect(tray.getState().pause.kind).toBe('error'))
     const [refused, lost] = tray.getState().files
-    expect(tray.getState().pausedBy).toBe(lost!.key)
-    tray.retry(tray.getState().pausedBy!)
+    expect(tray.getState().pause).toMatchObject({ key: lost!.key })
+    tray.retry(lost!.key)
     expect((await client.next()).file.name).toBe('b.txt')
     expect(tray.getState().files[0]).toMatchObject({
       key: refused!.key,

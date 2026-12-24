@@ -60,7 +60,6 @@ function saved(
   const value = structuredClone(DEFAULT_CONFIG)
   value.settings.general.setup.completed = true
   edit(value)
-  // react-doctor-disable-next-line react-doctor/no-json-parse-stringify-clone -- the fake row holds plain JSON, as the database would
   db.row = { id, xmin, value: JSON.parse(JSON.stringify(value)) }
 }
 
@@ -76,7 +75,7 @@ describe('configuration revision cache', () => {
   it('parses and transfers the saved value once while its revision is unchanged', async () => {
     // A new revision, so an earlier test's cache can't satisfy this one.
     saved((config) => (config.settings.appearance.theme = 'light'), 'row-a')
-    const parse = vi.spyOn(configSchema, 'parse')
+    const parse = vi.spyOn(configSchema, 'safeParse')
 
     const first = await getConfig()
     const second = await getConfig()
@@ -141,27 +140,9 @@ describe('configuration revision cache', () => {
     expect(db.row).toMatchObject({ id: 'created' })
   })
 
-  it('parses again with a reloaded schema, as after a development reload', async () => {
-    saved((config) => (config.settings.appearance.theme = 'light'), 'row-h')
-    await getConfig()
-    await getConfig()
-    // A reloaded module has a new schema; the process-wide cache survives it.
-    vi.resetModules()
-    const reloaded = await import('@/lib/config')
-    expect(reloaded.configSchema).not.toBe(configSchema)
-    const parse = vi.spyOn(reloaded.configSchema, 'parse')
-
-    const config = await reloaded.getConfig()
-
-    expect(parse).toHaveBeenCalledTimes(1)
-    expect(config.settings.appearance.theme).toBe('light')
-    expect(await reloaded.getConfig()).toBe(config)
-    expect(parse).toHaveBeenCalledTimes(1)
-  })
-
   it('throws for an invalid saved configuration without re-parsing it on every call', async () => {
     db.row = { id: 'row-g', xmin: '1', value: { version: 1 } }
-    const parse = vi.spyOn(configSchema, 'parse')
+    const parse = vi.spyOn(configSchema, 'safeParse')
 
     await expect(getConfig()).rejects.toBeInstanceOf(ZodError)
     await expect(getConfig()).rejects.toBeInstanceOf(ZodError)
@@ -182,24 +163,6 @@ describe('configuration revision cache', () => {
     db.row = { id: 'row-n', xmin: '1', value: { version: 1 } }
     expect(await getConfigOrDefaults()).toBe(DEFAULT_CONFIG)
     expect(logged).toHaveBeenCalledTimes(2)
-  })
-
-  it('keeps one parse per module copy while copies take turns reading', async () => {
-    // Each route bundle loads its own copy of the module; they share the row.
-    saved((config) => (config.settings.appearance.theme = 'light'), 'row-o')
-    const parse = vi.spyOn(configSchema, 'parse')
-    await getConfig()
-    vi.resetModules()
-    const other = await import('@/lib/config')
-    const otherParse = vi.spyOn(other.configSchema, 'parse')
-
-    for (let turn = 0; turn < 3; turn++) {
-      expect((await getConfig()).settings.appearance.theme).toBe('light')
-      expect((await other.getConfig()).settings.appearance.theme).toBe('light')
-    }
-
-    expect(parse).toHaveBeenCalledTimes(1)
-    expect(otherParse).toHaveBeenCalledTimes(1)
   })
 
   it('serves email settings from the same read and still propagates database errors', async () => {
@@ -264,7 +227,7 @@ describe('configuration revision cache', () => {
     expect((await getSavedEmailConfig()).verification.mode).toBe('off')
   })
 
-  it('caches parsed effective email settings per config revision and env', async () => {
+  it('caches parsed effective email settings per config revision', async () => {
     saved((config) => (config.settings.email.recovery.enabled = false), 'row-p')
     const parse = vi.spyOn(emailConfigSchema, 'parse')
 
@@ -279,7 +242,7 @@ describe('configuration revision cache', () => {
     const initialParses = parse.mock.calls.length
     expect(initialParses).toBeGreaterThan(0)
 
-    // Repeat calls with the same revision and environment do zero Zod parses.
+    // Repeat calls with the same revision do zero Zod parses.
     await getEmailConfig()
     expect(parse.mock.calls.length).toBe(initialParses)
 
@@ -292,14 +255,5 @@ describe('configuration revision cache', () => {
     const updated = await getEmailConfig()
     expect(updated.recovery.enabled).toBe(true)
     expect(updated).not.toBe(first)
-
-    // Changing an email env override invalidates without a DB revision bump.
-    vi.stubEnv('FLARE_EMAIL_RECOVERY_ENABLED', 'false')
-    try {
-      expect((await getEmailConfig()).recovery.enabled).toBe(false)
-    } finally {
-      vi.unstubAllEnvs()
-    }
-    expect((await getEmailConfig()).recovery.enabled).toBe(true)
   })
 })

@@ -1,3 +1,4 @@
+// @vitest-environment jsdom
 import type { FileType } from '@/types/components/file'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -10,68 +11,7 @@ import { forgetTimelines } from '@/lib/library/timeline-memory'
 
 import { useFileTimeline } from '@/hooks/use-file-timeline'
 
-const harness = vi.hoisted(() => ({
-  slots: [] as unknown[],
-  cursor: 0,
-  dirty: false,
-  effects: [] as (() => void)[],
-}))
-// The same dependency-aware hook harness used by the gallery tests. Requests stay
-// real promises so out-of-order responses exercise abort and cache ownership.
-vi.mock('react', () => ({
-  useState: (initial: unknown) => {
-    const index = harness.cursor++
-    if (!(index in harness.slots)) harness.slots[index] = initial
-    return [
-      harness.slots[index],
-      (value: unknown) => {
-        const next =
-          typeof value === 'function' ? value(harness.slots[index]) : value
-        if (!Object.is(harness.slots[index], next)) harness.dirty = true
-        harness.slots[index] = next
-      },
-    ]
-  },
-  useRef: (initial: unknown) => {
-    const index = harness.cursor++
-    if (!(index in harness.slots)) harness.slots[index] = { current: initial }
-    return harness.slots[index]
-  },
-  useCallback: (callback: unknown, dependencies: unknown[]) => {
-    const index = harness.cursor++
-    const previous = harness.slots[index] as
-      { callback: unknown; dependencies: unknown[] } | undefined
-    if (
-      !previous ||
-      dependencies.some(
-        (value, i) => !Object.is(value, previous.dependencies[i])
-      )
-    ) {
-      harness.slots[index] = { callback, dependencies }
-      return callback
-    }
-    return previous.callback
-  },
-  useLayoutEffect: (
-    effect: () => void | (() => void),
-    dependencies: unknown[]
-  ) => {
-    const index = harness.cursor++
-    const previous = harness.slots[index] as
-      { dependencies: unknown[]; cleanup?: () => void } | undefined
-    if (
-      previous &&
-      dependencies.every((value, i) =>
-        Object.is(value, previous.dependencies[i])
-      )
-    )
-      return
-    harness.effects.push(() => {
-      previous?.cleanup?.()
-      harness.slots[index] = { dependencies, cleanup: effect() }
-    })
-  },
-}))
+import { hookRenderer } from '../fixtures/hook'
 
 const filters: LibraryFilters = {
   folder: null,
@@ -107,22 +47,14 @@ type Props = {
   scope?: string | null
 }
 const initial: Props = { filters, refreshKey: 0 }
-function render(props = initial) {
-  let result!: ReturnType<typeof useFileTimeline>
-  do {
-    harness.dirty = false
-    harness.cursor = 0
-    harness.effects = []
-    // eslint-disable-next-line react-hooks/rules-of-hooks
-    result = useFileTimeline(
-      props.filters,
-      props.refreshKey,
-      props.scope === undefined ? 'alice:first-browser' : props.scope
-    )
-    harness.effects.forEach((effect) => effect())
-  } while (harness.dirty)
-  return result
-}
+const { render: show, unmount } = hookRenderer((props: Props) =>
+  useFileTimeline(
+    props.filters,
+    props.refreshKey,
+    props.scope === undefined ? 'alice:first-browser' : props.scope
+  )
+)
+const render = (props = initial) => show(props)
 type PendingRequest = {
   url: URL
   signal: AbortSignal
@@ -155,7 +87,6 @@ function complete(request: PendingRequest, prefix = '') {
 }
 
 beforeEach(() => {
-  harness.slots = []
   requests = []
   forgetTimelines()
   vi.stubGlobal(
@@ -172,7 +103,7 @@ beforeEach(() => {
     )
   )
 })
-afterEach(() => vi.unstubAllGlobals())
+afterEach(() => unmount())
 
 describe('virtual file library requests', () => {
   it.each(['bob:first-browser', 'alice:replacement-browser'])(
@@ -235,8 +166,7 @@ describe('virtual file library requests', () => {
     await flush()
     hook = render()
     hook.ensureRange([48])
-    for (const slot of harness.slots)
-      (slot as { cleanup?: () => void })?.cleanup?.()
+    unmount()
     expect(requests[2].signal.aborted).toBe(true)
     complete(requests[2], 'late-')
     await flush()
@@ -356,11 +286,6 @@ describe('virtual file library requests', () => {
   })
 
   describe('a view kept from the last visit', () => {
-    function unmount() {
-      for (const slot of harness.slots)
-        (slot as { cleanup?: () => void })?.cleanup?.()
-      harness.slots = []
-    }
     async function leaveAfterLoading(scope?: string | null) {
       const props = { ...initial, scope }
       let hook = await initialize(props)

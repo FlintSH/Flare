@@ -4,14 +4,12 @@ import { join } from 'node:path'
 import { promisify } from 'node:util'
 
 import { auditRetentionSetting } from '@/lib/audit/retention'
-import { LOGIN_HISTORY_DAYS } from '@/lib/auth/security/policy'
 import { getConfig } from '@/lib/config'
 import { prisma } from '@/lib/database/prisma'
 import { getEmailConfig } from '@/lib/email/config'
 import { loadSharp } from '@/lib/files/thumbnail'
 import { ffmpegCommand } from '@/lib/files/video-poster'
 import { CORS_ENV, corsWarnings } from '@/lib/http/cors'
-import { UNUSED_CLIENT_HOURS } from '@/lib/oauth/constants'
 import { OCR_MODEL, ocrModelDirectory, ocrModelState } from '@/lib/ocr/model'
 import { getBuildInfo } from '@/lib/releases'
 import { getIntervalWorkerStatuses } from '@/lib/runtime/interval-worker'
@@ -20,10 +18,11 @@ import {
   modelDirectory as visualModelDirectory,
   modelState as visualModelState,
 } from '@/lib/search/visual/model'
+import { countWaiting } from '@/lib/search/visual/queue'
 import { publicOrigin } from '@/lib/security/public-origin'
 import { sessionSecretWarnings } from '@/lib/startup/secrets'
-import { getStorageProvider, isStorageSettingsError } from '@/lib/storage'
-import { captureStorageTarget, sameStorageTarget } from '@/lib/storage/targets'
+import { StorageSettingsError, getStorageProvider } from '@/lib/storage'
+import { type StorageTarget, sameStorageTarget } from '@/lib/storage/targets'
 import { mbToBytes } from '@/lib/utils/size'
 
 import {
@@ -31,20 +30,12 @@ import {
   LOCAL_MULTIPART_DIR,
   classifyStorageDeletionRow,
 } from './references'
-import {
-  type StoredStorageScan,
-  formatDriftsForViewer,
-  formatMissingForViewer,
-  readLastProbe,
-  readMaintenanceHistory,
-  readStoredScan,
-} from './store'
+import { type StoredStorageScan, readLastProbe, readStoredScan } from './store'
 import {
   type AttentionItem,
   type BlockedStorageDeletionItem,
   type DiskBreakdown,
   type HygieneSummary,
-  type MaintenanceHistoryEntry,
   type MaintenanceSnapshot,
   type QueueStatus,
   type RuntimeInfo,
@@ -57,7 +48,6 @@ import {
 } from './types'
 
 const execFileAsync = promisify(execFile)
-const HEAP_WARNING_BYTES = 1024 * 1024 * 1024
 const DIR_SIZE_CACHE_MS = 30_000
 
 export interface MaintenanceViewer {
@@ -66,51 +56,44 @@ export interface MaintenanceViewer {
   files: boolean
 }
 
-const ffmpegCacheKey = Symbol.for('flare.maintenance.ffmpeg-check')
-const dirCacheKey = Symbol.for('flare.maintenance.dir-sizes')
+/** What an administrator sees: everything. */
+export const ADMINISTRATOR_VIEWER: MaintenanceViewer = {
+  canRun: true,
+  accounts: true,
+  files: true,
+}
+
 type FfmpegProbe = {
   available: boolean
   version: string | null
   checkedAt: number
 }
-const processState = globalThis as typeof globalThis & {
-  [ffmpegCacheKey]?: FfmpegProbe
-  [dirCacheKey]?: Map<string, { bytes: number; checkedAt: number }>
-}
+let ffmpegProbe: FfmpegProbe | undefined
+const dirSizes = new Map<string, { bytes: number; checkedAt: number }>()
 
 async function probeFfmpeg(): Promise<FfmpegProbe> {
-  const cached = processState[ffmpegCacheKey]
-  if (cached && Date.now() - cached.checkedAt < 60_000) return cached
+  if (ffmpegProbe && Date.now() - ffmpegProbe.checkedAt < 60_000)
+    return ffmpegProbe
+  let version: string | null = null
   try {
     const { stdout } = await execFileAsync(ffmpegCommand(), ['-version'], {
       timeout: 3_000,
     })
     const firstLine = stdout.split(/\r?\n/, 1)[0] ?? ''
     const match = /ffmpeg version\s+([^\s]+)/i.exec(firstLine)
-    const result: FfmpegProbe = {
-      available: true,
-      version: match?.[1] ?? (firstLine.slice(0, 48) || 'installed'),
-      checkedAt: Date.now(),
-    }
-    processState[ffmpegCacheKey] = result
-    return result
+    version = match?.[1] ?? (firstLine.slice(0, 48) || 'installed')
   } catch {
-    const result: FfmpegProbe = {
-      available: false,
-      version: null,
-      checkedAt: Date.now(),
-    }
-    processState[ffmpegCacheKey] = result
-    return result
+    /* Not installed, or it does not start. */
   }
+  ffmpegProbe = { available: version !== null, version, checkedAt: Date.now() }
+  return ffmpegProbe
 }
 
 async function measureDirectoryBytes(
   dir: string,
   maxEntries = 10_000
 ): Promise<number> {
-  const cache = (processState[dirCacheKey] ??= new Map())
-  const cached = cache.get(dir)
+  const cached = dirSizes.get(dir)
   if (cached && Date.now() - cached.checkedAt < DIR_SIZE_CACHE_MS) {
     return cached.bytes
   }
@@ -121,7 +104,6 @@ async function measureDirectoryBytes(
     const current = stack.pop()!
     let entries: string[]
     try {
-      // react-doctor-disable-next-line react-doctor/async-await-in-loop -- bounded directory size sum
       entries = await readdir(current)
     } catch {
       continue
@@ -131,7 +113,6 @@ async function measureDirectoryBytes(
       seen++
       const full = join(current, name)
       try {
-        // react-doctor-disable-next-line react-doctor/async-await-in-loop -- bounded file stat walk
         const info = await lstat(full)
         if (info.isSymbolicLink()) continue
         if (info.isDirectory()) stack.push(full)
@@ -141,12 +122,12 @@ async function measureDirectoryBytes(
       }
     }
   }
-  cache.set(dir, { bytes, checkedAt: Date.now() })
+  dirSizes.set(dir, { bytes, checkedAt: Date.now() })
   return bytes
 }
 
 export function invalidateMaintenanceDirCache() {
-  processState[dirCacheKey]?.clear()
+  dirSizes.clear()
 }
 
 export function formatStorageTargetSummary(
@@ -187,21 +168,18 @@ export function formatScanForViewer(
     durationMs: scan.durationMs,
     provider: scan.provider,
     targetSummary: scan.targetSummary,
-    graceHours: scan.graceHours,
     truncated: scan.truncated,
     objectsScanned: scan.objectsScanned,
     referencedObjects: scan.referencedObjects,
-    referencedBytes: scan.referencedBytes,
     skippedRecentCount: scan.skippedRecentCount,
     skippedSymlinks: scan.skippedSymlinks,
     otherTargetFileCount: scan.otherTargetFileCount,
-    unknownTargetFileCount: scan.unknownTargetFileCount ?? 0,
+    unknownTargetFileCount: scan.unknownTargetFileCount,
     suspectedUnmount: scan.suspectedUnmount,
     suspectedRestore: scan.suspectedRestore,
     restoreReasons: scan.restoreReasons,
     orphansTotalCount: scan.orphansTotalCount,
     orphansTotalBytes: scan.orphansTotalBytes,
-    orphansCapped: scan.orphansCapped,
     orphans: scan.orphans.map((item) => ({
       id: item.id,
       category: item.category,
@@ -213,7 +191,14 @@ export function formatScanForViewer(
     orphanPrefixes: viewer.files ? scan.orphanPrefixes : [],
     missingCheckSkipped: scan.missingCheckSkipped,
     missingTotalCount: scan.missingTotalCount,
-    missingFiles: formatMissingForViewer(scan.missingFiles, viewer),
+    missingFiles: scan.missingFiles.map((file) => ({
+      fileId: file.fileId,
+      sizeMb: file.sizeMb,
+      uploadedAt: file.uploadedAt,
+      name: viewer.files ? file.name : null,
+      path: viewer.files ? file.path : null,
+      ownerLabel: viewer.accounts ? file.ownerLabel : null,
+    })),
     tempArtifactsTotalCount: scan.tempArtifactsTotalCount,
     tempArtifactsTotalBytes: scan.tempArtifactsTotalBytes,
     tempArtifacts: scan.tempArtifacts.map((artifact, index) => ({
@@ -224,30 +209,11 @@ export function formatScanForViewer(
       label: viewer.files ? artifact.label : redactedTempLabels[artifact.kind],
     })),
     s3MultipartSupported: scan.s3MultipartSupported,
-    s3MultipartTruncated: Boolean(scan.s3MultipartTruncated),
-    quotaDriftCount: scan.quotaDriftCount,
-    quotaDriftTotalDeltaMb: scan.quotaDriftTotalDeltaMb,
-    quotaDrifts: formatDriftsForViewer(scan.quotaDrifts, viewer),
+    s3MultipartTruncated: scan.s3MultipartTruncated,
     unrecognizedS3PrefixCount: scan.unrecognizedS3Prefixes.length,
     unrecognizedS3Prefixes: viewer.files ? scan.unrecognizedS3Prefixes : [],
     delta: scan.delta,
   }
-}
-
-export function formatHistoryForViewer(
-  rawHistory: MaintenanceHistoryEntry[],
-  viewer: MaintenanceViewer
-): MaintenanceHistoryEntry[] {
-  return rawHistory.map((entry) => ({
-    ...entry,
-    actorName: viewer.accounts ? entry.actorName : 'Administrator',
-    summary:
-      !viewer.canRun &&
-      entry.action === 'probe_storage' &&
-      entry.outcome === 'failure'
-        ? 'Storage probe failed.'
-        : entry.summary,
-  }))
 }
 
 export async function getMaintenanceSnapshot(
@@ -255,34 +221,18 @@ export async function getMaintenanceSnapshot(
 ): Promise<MaintenanceSnapshot> {
   const now = new Date()
   const staleWriteBefore = new Date(now.getTime() - STALE_WRITE_PENDING_MS)
-  const unusedClientBefore = new Date(
-    now.getTime() - UNUSED_CLIENT_HOURS * 60 * 60 * 1000
-  )
-  const expiredRateLimitBefore = new Date(now.getTime() - 24 * 60 * 60 * 1000)
-  const expiredSessionBefore = new Date(
-    now.getTime() - LOGIN_HISTORY_DAYS * 24 * 60 * 60 * 1000
-  )
-
-  const [
-    config,
-    emailConfig,
-    lastScan,
-    rawLastProbe,
-    rawHistory,
-    ffmpeg,
-    sharpOk,
-  ] = await Promise.all([
-    getConfig(),
-    getEmailConfig(),
-    readStoredScan(),
-    readLastProbe(),
-    readMaintenanceHistory(),
-    probeFfmpeg(),
-    loadSharp().then(
-      () => true,
-      () => false
-    ),
-  ])
+  const [config, emailConfig, lastScan, rawLastProbe, ffmpeg, sharpOk] =
+    await Promise.all([
+      getConfig(),
+      getEmailConfig(),
+      readStoredScan(),
+      readLastProbe(),
+      probeFfmpeg(),
+      loadSharp().then(
+        () => true,
+        () => false
+      ),
+    ])
 
   const lastProbe = rawLastProbe
     ? {
@@ -296,8 +246,6 @@ export async function getMaintenanceSnapshot(
       }
     : null
 
-  const history = formatHistoryForViewer(rawHistory, viewer)
-
   const storageSettings = config.settings.general.storage
   const storageProviderKind = storageSettings.provider
   const storageTargetSummary = formatStorageTargetSummary(
@@ -305,19 +253,17 @@ export async function getMaintenanceSnapshot(
     storageSettings.s3
   )
 
-  let activeTarget: ReturnType<typeof captureStorageTarget> | null = null
+  let activeTarget: StorageTarget | null = null
   let storageConfigError: string | null = null
   try {
-    const provider = await getStorageProvider()
-    activeTarget = captureStorageTarget(provider)
+    activeTarget = (await getStorageProvider()).target
   } catch (error) {
-    storageConfigError = isStorageSettingsError(error)
-      ? (error as Error).message
-      : 'Storage provider could not be initialized.'
+    storageConfigError =
+      error instanceof StorageSettingsError
+        ? error.message
+        : 'Storage provider could not be initialized.'
   }
 
-  // Database health + largest tables.
-  let dbConnected = false
   let dbLatencyMs: number | null = null
   let dbVersion: string | null = null
   let dbSizeBytes: number | null = null
@@ -332,12 +278,10 @@ export async function getMaintenanceSnapshot(
         {
           name: string
           total_bytes: bigint | number
-          row_estimate: bigint | number
         }[]
       >`
         SELECT c.relname AS name,
-               pg_total_relation_size(c.oid) AS total_bytes,
-               GREATEST(c.reltuples::bigint, 0) AS row_estimate
+               pg_total_relation_size(c.oid) AS total_bytes
         FROM pg_class c
         JOIN pg_namespace n ON n.oid = c.relnamespace
         WHERE n.nspname = 'public' AND c.relkind = 'r'
@@ -346,7 +290,6 @@ export async function getMaintenanceSnapshot(
       `,
     ])
     dbLatencyMs = Date.now() - dbStart
-    dbConnected = true
     if (metaRows[0]) {
       dbVersion = metaRows[0].version
       dbSizeBytes = Number(metaRows[0].size_bytes)
@@ -354,14 +297,12 @@ export async function getMaintenanceSnapshot(
     largestTables = tableRows.map((row) => ({
       name: row.name,
       totalBytes: Number(row.total_bytes),
-      rowEstimate: Number(row.row_estimate),
     }))
   } catch {
-    dbConnected = false
+    /* The rest of the page works without the version and sizes. */
   }
 
-  // Local disk stats & directory footprints.
-  const uploadsDir = join(/* turbopackIgnore: true */ process.cwd(), 'uploads')
+  const uploadsDir = join(process.cwd(), 'uploads')
   const modelsDir = join(uploadsDir, '.models')
   const [
     localStatfs,
@@ -372,9 +313,7 @@ export async function getMaintenanceSnapshot(
     visualState,
   ] = await Promise.all([
     storageProviderKind === 'local'
-      ? statfs(uploadsDir).catch(() =>
-          statfs(/* turbopackIgnore: true */ process.cwd()).catch(() => null)
-        )
+      ? statfs(uploadsDir).catch(() => statfs(process.cwd()).catch(() => null))
       : Promise.resolve(null),
     measureDirectoryBytes(modelsDir),
     measureDirectoryBytes(CHUNK_TEMP_DIR),
@@ -384,13 +323,12 @@ export async function getMaintenanceSnapshot(
   ])
 
   const localDiskTotalBytes = localStatfs
-    ? Number(localStatfs.blocks) * Number(localStatfs.bsize)
+    ? localStatfs.blocks * localStatfs.bsize
     : null
   const localDiskFreeBytes = localStatfs
-    ? Number(localStatfs.bavail) * Number(localStatfs.bsize)
+    ? localStatfs.bavail * localStatfs.bsize
     : null
 
-  // Queue & hygiene aggregates in parallel.
   const [
     fileAgg,
     exportBytesAgg,
@@ -415,15 +353,6 @@ export async function getMaintenanceSnapshot(
     ocrTagsPendingCount,
     videoFrameStats,
     visualIndexStats,
-    expiredSessions,
-    expiredChallenges,
-    expiredAuthLimits,
-    expiredEmailTokens,
-    expiredEmailLimits,
-    expiredTransfers,
-    expiredOAuthCodes,
-    unusedOAuthClients,
-    expiredAgentTokens,
     quotaDriftSummary,
   ] = await Promise.all([
     prisma.file.aggregate({ _sum: { size: true }, _count: true }),
@@ -508,7 +437,7 @@ export async function getMaintenanceSnapshot(
     prisma.dataExport.count({
       where: { expiresAt: { lte: now } },
     }),
-    prisma.file.count({ where: { searchIndexPendingAt: { not: null } } }),
+    countWaiting(config.settings.general),
     prisma.searchIndexFailure.count({ where: { gaveUpAt: { not: null } } }),
     prisma.file.count({ where: { ocrTagsPendingAt: { not: null } } }),
     prisma.$queryRaw<
@@ -540,30 +469,6 @@ export async function getMaintenanceSnapshot(
         COUNT(*) FILTER (WHERE model <> ${VISUAL_MODEL.id}) AS outdated_count
       FROM "FileVisualIndex"
     `,
-    prisma.browserSession.count({
-      where: { expiresAt: { lt: expiredSessionBefore } },
-    }),
-    prisma.authChallenge.count({ where: { expiresAt: { lte: now } } }),
-    prisma.authRateLimit.count({
-      where: { resetAt: { lt: expiredRateLimitBefore } },
-    }),
-    prisma.emailToken.count({
-      where: {
-        OR: [
-          { expiresAt: { lte: now } },
-          { consumedAt: { lt: expiredRateLimitBefore } },
-        ],
-      },
-    }),
-    prisma.emailRateLimit.count({
-      where: { resetAt: { lt: expiredRateLimitBefore } },
-    }),
-    prisma.agentTransfer.count({ where: { expiresAt: { lte: now } } }),
-    prisma.oAuthCode.count({ where: { expiresAt: { lte: now } } }),
-    prisma.oAuthClient.count({
-      where: { usedAt: null, createdAt: { lte: unusedClientBefore } },
-    }),
-    prisma.agentToken.count({ where: { refreshExpiresAt: { lte: now } } }),
     prisma.$queryRaw<
       { drifted_users: bigint | number; total_delta_mb: number | null }[]
     >`
@@ -785,7 +690,6 @@ export async function getMaintenanceSnapshot(
       failed: mailFailedCount,
       blocked: 0,
       oldestPendingAt: mailOldestPending?.createdAt.toISOString() ?? null,
-      href: '/dashboard/settings?section=email',
     }),
     makeQueue({
       id: 'webhooks',
@@ -820,7 +724,6 @@ export async function getMaintenanceSnapshot(
       failed: searchFailedCount,
       blocked: 0,
       oldestPendingAt: null,
-      href: '/dashboard/settings?section=general#image-search',
       note:
         ocrTagsPendingCount > 0
           ? `${ocrTagsPendingCount} pending OCR tag retries`
@@ -828,7 +731,6 @@ export async function getMaintenanceSnapshot(
     }),
   ]
 
-  // Security & environment checks.
   const secretWarnings = sessionSecretWarnings(process.env.NEXTAUTH_SECRET)
   const corsWarningList = corsWarnings(process.env[CORS_ENV])
   const origin = publicOrigin()
@@ -840,10 +742,8 @@ export async function getMaintenanceSnapshot(
     {
       id: 'database',
       label: 'PostgreSQL',
-      status: dbConnected ? 'ok' : 'error',
-      summary: dbConnected
-        ? `Connected · ${dbLatencyMs} ms${dbVersion ? ` · v${dbVersion}` : ''}`
-        : 'Connection failed',
+      status: 'ok',
+      summary: `Connected${dbLatencyMs === null ? '' : ` · ${dbLatencyMs} ms`}${dbVersion ? ` · v${dbVersion}` : ''}`,
       latencyMs: dbLatencyMs ?? undefined,
     },
     {
@@ -918,7 +818,6 @@ export async function getMaintenanceSnapshot(
             ]
               .filter(Boolean)
               .join(' · '),
-      href: '/dashboard/settings?section=general#image-search',
     },
     {
       id: 'email',
@@ -933,7 +832,6 @@ export async function getMaintenanceSnapshot(
         : mailFailedCount > 0
           ? `Enabled · ${mailFailedCount} failed in outbox`
           : 'Enabled',
-      href: '/dashboard/settings?section=email',
     },
     {
       id: 'security-secret',
@@ -975,18 +873,6 @@ export async function getMaintenanceSnapshot(
   const driftedUsers = Number(qd?.drifted_users ?? 0)
   const totalDeltaMb = Number(qd?.total_delta_mb ?? 0)
 
-  const expiredTotal =
-    expiredSessions +
-    expiredChallenges +
-    expiredAuthLimits +
-    expiredEmailTokens +
-    expiredEmailLimits +
-    expiredTransfers +
-    expiredOAuthCodes +
-    unusedOAuthClients +
-    expiredAgentTokens +
-    exportExpiredCount
-
   const hygiene: HygieneSummary = {
     videoFrames: {
       cachedCount: Number(vf?.cached_count ?? 0),
@@ -998,19 +884,6 @@ export async function getMaintenanceSnapshot(
       rowCount: Number(vi?.row_count ?? 0),
       totalBytes: Number(vi?.total_bytes ?? 0),
       outdatedModelCount: Number(vi?.outdated_count ?? 0),
-    },
-    expiredRecords: {
-      total: expiredTotal,
-      browserSessions: expiredSessions,
-      authChallenges: expiredChallenges,
-      authRateLimits: expiredAuthLimits,
-      emailTokens: expiredEmailTokens,
-      emailRateLimits: expiredEmailLimits,
-      agentTransfers: expiredTransfers,
-      oauthCodes: expiredOAuthCodes,
-      unusedOAuthClients,
-      expiredAgentTokens,
-      expiredExports: exportExpiredCount,
     },
     quotaDrift: {
       driftedUsers,
@@ -1036,34 +909,20 @@ export async function getMaintenanceSnapshot(
 
   const memory = process.memoryUsage()
   const build = getBuildInfo()
-  const runtimeVersion =
-    typeof Bun !== 'undefined' ? `Bun ${Bun.version}` : process.version
   const runtime: RuntimeInfo = {
     flareVersion: build.version,
     commit: build.commitSha,
-    nodeVersion: runtimeVersion,
+    nodeVersion: `Bun ${Bun.version}`,
     uptimeSeconds: Math.floor(process.uptime()),
     rssBytes: memory.rss,
     heapUsedBytes: memory.heapUsed,
     heapTotalBytes: memory.heapTotal,
-    heapWarningBytes: HEAP_WARNING_BYTES,
     publicOrigin: origin?.origin ?? null,
     auditRetentionDays: auditRetention.days,
-    auditRetentionError: auditRetention.error ?? null,
   }
 
   // Build ranked attention items (errors first, then warnings).
   const attention: AttentionItem[] = []
-  if (!dbConnected) {
-    attention.push({
-      id: 'db-down',
-      severity: 'error',
-      title: 'PostgreSQL connection failed',
-      detail: 'Flare cannot query the database cleanly.',
-      target: 'systems',
-      actionLabel: 'Inspect systems',
-    })
-  }
   if (storageConfigError || (lastProbe && !lastProbe.ok)) {
     attention.push({
       id: 'storage-error',
@@ -1095,7 +954,7 @@ export async function getMaintenanceSnapshot(
       id: 'missing-files',
       severity: 'error',
       title: `${lastScan.missingTotalCount} ${lastScan.missingTotalCount === 1 ? 'file is' : 'files are'} missing from storage`,
-      detail: 'Database records exist whose backing bytes were not found.',
+      detail: 'Flare found the database records but couldn’t find the files.',
       target: 'storage-scan',
       actionLabel: 'Review',
       quickAction:
@@ -1107,8 +966,7 @@ export async function getMaintenanceSnapshot(
       id: 'blocked-deletions',
       severity: 'warning',
       title: `${sdBlockedTotal} blocked storage ${sdBlockedTotal === 1 ? 'deletion' : 'deletions'}`,
-      detail:
-        'Jobs with unknown provenance, unreachable targets, or stale write intents need review.',
+      detail: 'Check where these files were stored before dismissing jobs.',
       target: 'queues',
       actionLabel: 'Inspect queue',
     })
@@ -1118,8 +976,7 @@ export async function getMaintenanceSnapshot(
       id: 'orphans',
       severity: 'warning',
       title: `${lastScan.orphansTotalCount} orphaned ${lastScan.orphansTotalCount === 1 ? 'object' : 'objects'} found`,
-      detail:
-        'Stored files with no database reference older than the safety window.',
+      detail: 'No database record points to these older objects.',
       target: 'storage-scan',
       actionLabel: lastScan.orphans.length > 0 ? 'Review' : 'View scan',
       quickAction: lastScan.orphans.length > 0 ? 'review-orphans' : undefined,
@@ -1211,7 +1068,6 @@ export async function getMaintenanceSnapshot(
     systems: {
       checks,
       database: {
-        connected: dbConnected,
         latencyMs: dbLatencyMs,
         version: dbVersion,
         sizeBytes: dbSizeBytes,
@@ -1225,6 +1081,5 @@ export async function getMaintenanceSnapshot(
     blockedStorageDeletions,
     hygiene,
     lastScan: formatScanForViewer(lastScan, viewer),
-    history,
   }
 }

@@ -1,6 +1,6 @@
-'use client'
-
 import { useEffect, useRef, useState } from 'react'
+
+import { Plus } from 'lucide-react'
 
 import {
   formDialogBodyClassName,
@@ -16,7 +16,7 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog'
 
-import type { RoleSummary } from '@/lib/permissions/catalog'
+import { errorMessage } from '@/lib/client/request'
 import { canGrantPermissions } from '@/lib/permissions/policy'
 import { cn } from '@/lib/utils'
 import { scrollFadeRef } from '@/lib/utils/scroll-fade'
@@ -24,7 +24,7 @@ import { scrollFadeRef } from '@/lib/utils/scroll-fade'
 import { useAccountRefresh } from '@/hooks/use-account-query'
 import { usePermissions } from '@/hooks/use-permissions'
 
-import { RoleChecklist } from './role-badges'
+import { type RoleChip, RoleDot } from './role-badges'
 import {
   blank,
   canCreateRole,
@@ -35,16 +35,12 @@ import {
 } from './role-editor'
 import { PermissionsEditor, RoleFields } from './role-form'
 
-type PickedRole = Pick<RoleSummary, 'id' | 'name' | 'color'>
-
-const ROLE_NOT_SAVED = 'Couldn’t save this role.'
-
 /**
  * The roles to give an account or an invite. People who may create roles get
  * "New role" at the end of the list: it opens the role editor over whatever
  * holds the picker, and the role it saves is ticked when it closes.
  */
-export function RolePicker<Role extends PickedRole>({
+export function RolePicker<Role extends RoleChip>({
   roles,
   selected,
   onChange,
@@ -59,7 +55,7 @@ export function RolePicker<Role extends PickedRole>({
   const [creating, setCreating] = useState(false)
   const [created, setCreated] = useState('')
   const list = useRef<HTMLDivElement>(null)
-  const opener = useRef<HTMLButtonElement | null>(null)
+  const opener = useRef<HTMLButtonElement>(null)
   const mayCreate = canCreateRole(user)
   // A long list scrolls, and the new role may sort out of view.
   useEffect(() => {
@@ -70,20 +66,45 @@ export function RolePicker<Role extends PickedRole>({
   if (!roles.length && !mayCreate) return null
   return (
     <div ref={list}>
-      <RoleChecklist
-        roles={roles}
-        selected={selected}
-        onChange={onChange}
-        isDisabled={isDisabled}
-        onCreate={
-          mayCreate
-            ? (button) => {
-                opener.current = button
-                setCreating(true)
-              }
-            : undefined
-        }
-      />
+      <div className="divide-y overflow-hidden rounded-xl border">
+        {roles.length > 0 && (
+          <div className="max-h-48 divide-y overflow-y-auto">
+            {roles.map((role) => (
+              <label
+                key={role.id}
+                className="flex cursor-pointer items-center gap-3 px-3 py-2.5 text-sm transition-colors hover:bg-muted/40 has-[:disabled]:cursor-not-allowed has-[:disabled]:text-muted-foreground has-[:disabled]:hover:bg-transparent"
+              >
+                <input
+                  type="checkbox"
+                  value={role.id}
+                  checked={selected.includes(role.id)}
+                  disabled={isDisabled?.(role)}
+                  onChange={(event) =>
+                    onChange(
+                      event.target.checked
+                        ? [...selected, role.id]
+                        : selected.filter((id) => id !== role.id)
+                    )
+                  }
+                />
+                <RoleDot color={role.color} />
+                <span className="min-w-0 truncate">{role.name}</span>
+              </label>
+            ))}
+          </div>
+        )}
+        {mayCreate && (
+          <button
+            ref={opener}
+            type="button"
+            onClick={() => setCreating(true)}
+            className="flex w-full items-center gap-3 px-3 py-2.5 text-left text-sm text-muted-foreground transition-colors hover:bg-muted/40 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50"
+          >
+            <Plus className="h-4 w-4 shrink-0" />
+            New role
+          </button>
+        )}
+      </div>
       {mayCreate && (
         <NewRoleDialog
           open={creating}
@@ -168,22 +189,18 @@ function NewRoleForm({
     if (busy || positionProblem) return
     onBusyChange(true)
     setError('')
-    let id: string | undefined
-    let failure = ''
     try {
-      id = await saveRole(null, false, draft)
+      const id = await saveRole(null, false, draft)
       // The picker lists the new role before it is ticked.
-      if (id) await refreshRoles()
+      await refreshRoles()
+      onCreated(id)
     } catch (cause) {
-      failure = cause instanceof Error ? cause.message : ROLE_NOT_SAVED
+      setError(errorMessage(cause, 'Couldn’t save this role.'))
     }
     onBusyChange(false)
-    if (id && !failure) onCreated(id)
-    else setError(failure || ROLE_NOT_SAVED)
   }
 
   return (
-    // react-doctor-disable-next-line react-doctor/no-prevent-default -- a client editor that saves through the API and keeps its draft when a save fails
     <form
       className="flex min-h-0 flex-1 flex-col"
       onSubmit={(event) => {

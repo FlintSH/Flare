@@ -43,27 +43,22 @@ export function tokenTool(token: Pick<Token, 'tool'>): UploaderClientId | null {
     : null
 }
 
-export type TokenState = 'live' | 'expired' | 'revoked'
+export type TokenState = 'live' | 'expired'
 
 export function tokenState(
-  token: Pick<Token, 'revokedAt' | 'expiresAt'>,
+  token: Pick<Token, 'expiresAt'>,
   now = Date.now()
 ): TokenState {
-  if (token.revokedAt) return 'revoked'
   return token.expiresAt && new Date(token.expiresAt).getTime() <= now
     ? 'expired'
     : 'live'
 }
 
-/** One row of the Connections list. */
 export type Connection =
   | { type: 'token'; id: string; token: Token; state: TokenState }
   | { type: 'agent'; id: string; agent: AgentConnection }
 
-/**
- * Everything that uploads or acts for the account as one list: newest first,
- * with the tokens revoked earlier after everything that still works.
- */
+/** Everything that uploads or acts for the account as one list, newest first. */
 export function listConnections(
   tokens: readonly Token[],
   agents: readonly AgentConnection[],
@@ -84,15 +79,8 @@ export function listConnections(
       row: { type: 'agent' as const, id: agent.id, agent },
     })),
   ]
-  const revoked = ({ row }: (typeof rows)[number]) =>
-    row.type === 'token' && row.state === 'revoked'
-  // `rows` is this function's own array, so it is sorted where it is.
   return rows
-    .sort(
-      (a, b) =>
-        Number(revoked(a)) - Number(revoked(b)) ||
-        new Date(b.at).getTime() - new Date(a.at).getTime()
-    )
+    .sort((a, b) => new Date(b.at).getTime() - new Date(a.at).getTime())
     .map(({ row }) => row)
 }
 
@@ -106,7 +94,6 @@ export function permissionSummary(
   available: (scope: string) => boolean = () => true
 ): string | null {
   const held = new Set(scopes)
-  // The filter's result is a new array, so it is sorted where it is.
   const labels = API_SCOPE_CATALOG.filter(
     ({ scope }) => held.has(scope) && available(scope)
   )
@@ -126,50 +113,21 @@ export type ConnectionSettings = {
   options: UploadSettingsOptions
 }
 
-/** The account's profiles with their settings, as their own list gives them. */
 type ProfileSettings = Parameters<typeof settingsBase>[0]
 
-/** The profiles that exist, as the integrations answer lists them beside the tokens. */
-type KnownProfiles = readonly { id: string }[]
-
-/**
- * The settings a token holds, as its form starts on them. A profile that is
- * gone is no setting: the form starts on the Default.
- */
 export function connectionSettings(
-  token: Pick<Token, 'profileId' | 'uploadOptions'>,
-  known?: KnownProfiles | null
+  token: Pick<Token, 'profileId' | 'uploadOptions'>
 ): ConnectionSettings {
   return {
-    profileId: profileGone(token, known) ? null : token.profileId,
+    profileId: token.profileId,
     options: inheritSettings(token.uploadOptions ?? {}),
   }
 }
 
 /**
- * Whether a token names a profile that is gone. Its uploads fail until it is
- * given settings again. Unknown (false) without the list of profiles.
- */
-export function profileGone(
-  token: Pick<Token, 'profileId'>,
-  known: KnownProfiles | null | undefined
-): boolean {
-  return (
-    !!token.profileId &&
-    !!known &&
-    !known.some(({ id }) => id === token.profileId)
-  )
-}
-
-/**
- * What a command sends for a connection's upload settings. A connection
- * that cannot upload holds none, so both are cleared: the server refuses to
- * drop the upload scope while either remains. Settings with nothing chosen
- * are sent as none.
- *
- * The profile is sent as picked. The form only offers profiles that exist,
- * from a list of its own, so one picked a moment ago is not checked against
- * the older list the tokens came with.
+ * What a command sends for a connection's upload settings. Both are cleared
+ * for one that cannot upload: the server refuses to drop the upload scope
+ * while either remains.
  */
 export function settingsFields(
   settings: ConnectionSettings,
@@ -183,7 +141,6 @@ export function settingsFields(
   }
 }
 
-/** What the New connection form holds while someone fills it in. */
 export type ConnectionDraft = {
   /** Null follows the kind's own name until the person types one. */
   name: string | null
@@ -191,15 +148,9 @@ export type ConnectionDraft = {
   settings: ConnectionSettings
   /** A lifetime in days, as `TOKEN_LIFETIMES` lists it. */
   lifetime: string
-  /** The screenshot tools' own switches. */
   switches: ToolSwitches
 }
 
-/**
- * The New connection form as it opens. A token starts with "Upload files"
- * ticked where the role may upload, so its upload settings are in view from
- * the start; nothing else is ticked for it.
- */
 export function startingDraft(canUpload: boolean): ConnectionDraft {
   return {
     name: null,
@@ -234,7 +185,6 @@ export function draftUnsaved(
 /** A lifetime in days as `TOKEN_LIFETIMES` lists it, or `keep` for no change. */
 export const KEEP_EXPIRY = 'keep'
 
-/** What the connection form holds while someone fills it in. */
 export type ConnectionForm = {
   name: string
   scopes: string[]
@@ -247,14 +197,10 @@ function sameScopes(a: readonly string[], b: readonly string[]) {
 }
 
 /**
- * The fields `update-token` needs for what the form changed, or null when
- * nothing did. Only what changed is sent: an unchanged expiry may already
- * be in the past, and unchanged permissions may no longer be grantable.
- *
- * The same goes for the upload settings. A token that holds settings, even
- * ones with nothing chosen, always uploads with them, and sending settings
- * with nothing chosen would lift that. So a token that is only renamed
- * keeps exactly the settings it has.
+ * What `update-token` needs for what the form changed, or null when nothing
+ * did. Only changes are sent: an unchanged expiry may already be in the past,
+ * unchanged permissions may no longer be grantable, and a stored `{}` still
+ * fixes what the token uploads with, which sending no settings would lift.
  */
 export function tokenChanges(
   token: Token,
@@ -290,10 +236,9 @@ export function tokenChanges(
 export type ExpiryChoice = { value: string; label: string; disabled: boolean }
 
 /**
- * When a token can expire. A new one: a lifetime from now. An existing one:
- * what it has, then the same lifetimes. A token with an administration
- * permission takes no lifetime the server would refuse: none past the limit
- * when it is created, and none later than it already has when it is edited.
+ * When a token can expire: a lifetime from now, after what an existing one
+ * already has. With an administration permission the server refuses a new
+ * token past the limit, and an existing one later than it has.
  */
 export function expiryChoices({
   token,
@@ -301,9 +246,8 @@ export function expiryChoices({
   formatDate,
   now = Date.now(),
 }: {
-  /** The token being edited; left out for a new one. */
+  /** Left out for a new token. */
   token?: Pick<Token, 'expiresAt' | 'scopes'>
-  /** The permissions ticked in the form. */
   scopes: readonly string[]
   formatDate: (date: Date) => string
   now?: number
@@ -341,9 +285,8 @@ export function expiryChoices({
 }
 
 /**
- * What a row says a connection uploads with: the settings in one line, or
- * that its profile is gone. Null for a connection that cannot upload, and
- * while the profiles it might start from are still loading.
+ * What a row says a connection uploads with, in one line. Null for one that
+ * cannot upload, and while the profiles it might start from are loading.
  */
 export function uploadsWith(
   token: Pick<Token, 'scopes' | 'profileId' | 'uploadOptions'>,
@@ -355,29 +298,25 @@ export function uploadsWith(
     tags,
     canShare,
   }: {
-    /** The profiles that exist, from the same answer as the token. */
     known: readonly { id: string; name: string }[]
     /**
      * The profiles' settings: undefined while loading, null for a role that
      * cannot list them (it then starts from `base`).
      */
     profiles: ProfileSettings | null | undefined
-    /** What uploads get when no profile list says. */
     base?: EffectiveUploadSettings
     /** The account's folders, or null until they are known. */
     folders: readonly { id: string; name: string }[] | null
-    /** The account's tags, for their names. */
     tags?: readonly { id: string; name: string }[]
     canShare: boolean
   }
-): { summary: string } | { problem: 'profile-gone' } | null {
+): string | null {
   if (!token.scopes.includes(UPLOAD_SCOPE)) return null
-  if (profileGone(token, known)) return { problem: 'profile-gone' }
   if (profiles === undefined) return null
   // A role that cannot list its profiles cannot read what this one sets, so
   // the row names the profile instead of showing the Default in its place.
   const unread = profiles ? null : boundProfile(token, known)
-  if (unread) return { summary: `${unread.name} profile` }
+  if (unread) return `${unread.name} profile`
   const under: EffectiveUploadSettings = profiles
     ? settingsBase(profiles, token.profileId)
     : (base ?? UPLOAD_DEFAULTS)
@@ -385,16 +324,14 @@ export function uploadsWith(
   const folder = folders?.find(({ id }) => id === settings.folderId)
   // A saved folder that is gone is ignored: the upload is unfiled.
   const folderGone = !!settings.folderId && folders !== null && !folder
-  return {
-    summary: uploadSettingsSummary(
-      folderGone ? { ...settings, folderId: null } : settings,
-      {
-        canShare,
-        folderName: folder?.name,
-        tagName: (id) => tags?.find((tag) => tag.id === id)?.name,
-      }
-    ),
-  }
+  return uploadSettingsSummary(
+    folderGone ? { ...settings, folderId: null } : settings,
+    {
+      canShare,
+      folderName: folder?.name,
+      tagName: (id) => tags?.find((tag) => tag.id === id)?.name,
+    }
+  )
 }
 
 /** The profile a connection starts from, when it names one that exists. */

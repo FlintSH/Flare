@@ -4,8 +4,7 @@ import { setAuditTarget } from '@/lib/audit'
 import { emailPolicyImpact, testSavedEmailSettings } from '@/lib/email/admin'
 import {
   type EmailConfigBuilder,
-  getSavedEmailConfig,
-  prepareEmailConfig,
+  VerifyEveryoneUnconfirmed,
   resolveEmailConfig,
   saveEmailConfig,
 } from '@/lib/email/config'
@@ -14,19 +13,18 @@ import { type EmailConfig, emailConfigSchema } from '@/lib/email/schema'
 import { HttpError } from '@/lib/http/errors'
 import { requireActorPermission } from '@/lib/permissions/server'
 
-import { compact } from '../results'
+import { camelKeys, compact } from '../results'
 import { ToolError, defineTool } from '../tool'
-import { emailSection, emailSectionSchema } from './instance-views'
+import { emailSection, sectionSchema } from './instance-views'
 import { sentence } from './shared'
 
 /**
  * The email settings an agent may change, and the test of the saved ones.
- * Where account mail goes stays in the browser (design 3.16 item 4): no
- * argument here reaches the SMTP connection, the address put in emailed
- * links (`publicUrl`) or whether single sign-on addresses count as verified
- * (`verification.trustOidc`). A change is merged onto the saved document
- * under the saving transaction's locks, so those fields are saved exactly
- * as they were.
+ * Where account mail goes stays in the browser: no argument here reaches the
+ * SMTP connection, the address put in emailed links (`publicUrl`) or whether
+ * single sign-on addresses count as verified (`verification.trustOidc`). A
+ * change is merged onto the saved document under the saving transaction's
+ * locks, so those fields are saved exactly as they were.
  */
 
 // The bounds are the settings schema's own, without its defaults.
@@ -36,11 +34,10 @@ const sections = {
   verification: shape.verification.unwrap().shape,
   changes: shape.changes.unwrap().shape,
   limits: shape.limits.unwrap().shape,
-  delivery: shape.delivery.unwrap().shape,
   branding: shape.branding.unwrap().shape,
 }
 
-export const emailInput = z.strictObject({
+const emailInput = z.strictObject({
   enabled: z
     .boolean()
     .optional()
@@ -59,7 +56,6 @@ export const emailInput = z.strictObject({
         .unwrap()
         .optional()
         .describe('Let people reset a forgotten password by email'),
-      token_minutes: sections.recovery.tokenMinutes.unwrap().optional(),
       rotate_upload_token: sections.recovery.rotateUploadToken
         .unwrap()
         .optional()
@@ -79,7 +75,6 @@ export const emailInput = z.strictObject({
         .unwrap()
         .optional()
         .describe('Whether accounts an administrator creates must verify'),
-      token_hours: sections.verification.tokenHours.unwrap().optional(),
     })
     .optional(),
   apply_to_existing: z
@@ -99,18 +94,7 @@ export const emailInput = z.strictObject({
     .optional(),
   limits: z
     .strictObject({
-      resend_seconds: sections.limits.resendSeconds.unwrap().optional(),
-      address_per_hour: sections.limits.addressPerHour.unwrap().optional(),
-      ip_per_hour: sections.limits.ipPerHour.unwrap().optional(),
       daily_limit: sections.limits.dailyLimit.unwrap().optional(),
-    })
-    .optional(),
-  delivery: z
-    .strictObject({
-      max_attempts: sections.delivery.maxAttempts.unwrap().optional(),
-      retry_seconds: sections.delivery.retrySeconds.unwrap().optional(),
-      concurrency: sections.delivery.concurrency.unwrap().optional(),
-      retention_days: sections.delivery.retentionDays.unwrap().optional(),
     })
     .optional(),
   branding: z
@@ -139,87 +123,17 @@ type EmailInput = z.infer<typeof emailInput>
 
 /** Each argument, as the path of the email setting it changes. */
 function emailChanges(args: EmailInput): [string, unknown][] {
-  const changes: [string, unknown][] = []
-  const put = (path: string, value: unknown) => {
-    if (value !== undefined) changes.push([path, value])
-  }
-  put('enabled', args.enabled)
-  put('fromName', args.from_name)
-  put('fromAddress', args.from_address)
-  put('replyTo', args.reply_to)
-  const r = args.recovery
-  put('recovery.enabled', r?.enabled)
-  put('recovery.tokenMinutes', r?.token_minutes)
-  put('recovery.rotateUploadToken', r?.rotate_upload_token)
-  const v = args.verification
-  put('verification.mode', v?.mode)
-  put('verification.graceDays', v?.grace_days)
-  put('verification.adminCreated', v?.admin_created)
-  put('verification.tokenHours', v?.token_hours)
-  put('changes.enabled', args.changes?.enabled)
-  put('changes.requireOldEmail', args.changes?.require_old_email)
-  const l = args.limits
-  put('limits.resendSeconds', l?.resend_seconds)
-  put('limits.addressPerHour', l?.address_per_hour)
-  put('limits.ipPerHour', l?.ip_per_hour)
-  put('limits.dailyLimit', l?.daily_limit)
-  const d = args.delivery
-  put('delivery.maxAttempts', d?.max_attempts)
-  put('delivery.retrySeconds', d?.retry_seconds)
-  put('delivery.concurrency', d?.concurrency)
-  put('delivery.retentionDays', d?.retention_days)
-  const b = args.branding
-  put('branding.instanceName', b?.instance_name)
-  put('branding.logoUrl', b?.logo_url)
-  put('branding.accentColor', b?.accent_color)
-  put('branding.footer', b?.footer)
-  put('branding.supportAddress', b?.support_address)
-  put('branding.subjectPrefix', b?.subject_prefix)
-  put('branding.verificationSubject', b?.verification_subject)
-  put('branding.resetSubject', b?.reset_subject)
-  put('branding.changeSubject', b?.change_subject)
-  put('branding.introText', b?.intro_text)
-  return changes
+  const { apply_to_existing: _confirmed, ...settings } = args
+  return Object.entries(camelKeys(settings)).flatMap(
+    ([name, value]): [string, unknown][] =>
+      typeof value === 'object'
+        ? Object.entries(value).map(([field, entry]) => [
+            `${name}.${field}`,
+            entry,
+          ])
+        : [[name, value]]
+  )
 }
-
-/**
- * Every email setting a call can write. The change is held to this list
- * after it is built, so no mistake can reach `smtp`, `publicUrl`,
- * `verification.trustOidc` or the server-owned verification fields.
- */
-export const EMAIL_PATHS = [
-  'enabled',
-  'fromName',
-  'fromAddress',
-  'replyTo',
-  'recovery.enabled',
-  'recovery.tokenMinutes',
-  'recovery.rotateUploadToken',
-  'verification.mode',
-  'verification.graceDays',
-  'verification.adminCreated',
-  'verification.tokenHours',
-  'changes.enabled',
-  'changes.requireOldEmail',
-  'limits.resendSeconds',
-  'limits.addressPerHour',
-  'limits.ipPerHour',
-  'limits.dailyLimit',
-  'delivery.maxAttempts',
-  'delivery.retrySeconds',
-  'delivery.concurrency',
-  'delivery.retentionDays',
-  'branding.instanceName',
-  'branding.logoUrl',
-  'branding.accentColor',
-  'branding.footer',
-  'branding.supportAddress',
-  'branding.subjectPrefix',
-  'branding.verificationSubject',
-  'branding.resetSubject',
-  'branding.changeSubject',
-  'branding.introText',
-] as const
 
 /**
  * The saved document with the call's changes on top. The password is sent
@@ -233,13 +147,10 @@ export function mergeEmailChanges(
 ): EmailConfig {
   const merged = structuredClone(saved)
   for (const [path, value] of changes) {
-    if (!(EMAIL_PATHS as readonly string[]).includes(path))
-      throw new Error(`update_email_settings built ${path}`)
-    const keys = path.split('.')
-    let target = merged as unknown as Record<string, unknown>
-    for (const key of keys.slice(0, -1))
-      target = target[key] as Record<string, unknown>
-    target[keys[keys.length - 1]] = value
+    const [section, field] = path.split('.')
+    Object.assign(field ? merged[section as 'recovery'] : merged, {
+      [field ?? section]: value,
+    })
   }
   merged.smtp.password = ''
   return merged
@@ -267,15 +178,12 @@ function refuseManaged(
     )
 }
 
-const CONFIRM =
-  'Review affected existing users and confirm applying verification to them'
-
 const updateEmailSettingsTool = defineTool({
   name: 'update_email_settings',
   description:
-    "Change some email settings: whether email is on, the sender name and address, reply-to, password recovery, email verification, email address changes, sending limits, delivery retries, and branding (text, subjects, support address, accent color and a logo URL, which mail clients load from wherever it points). Fields left out stay as they are. The SMTP connection, the public address put in emailed links, and whether single sign-on addresses count as verified are not changeable here: they stay in the browser, so mail cannot be sent somewhere new. Requiring verification of every existing account needs `apply_to_existing: true`; without it the call is refused with how many accounts it would shut out once the grace period ends. Settings the server's environment sets are refused. Answers the email settings as get_instance_settings shows them.",
+    "Change some email settings: whether email is on, the sender name and address, reply-to, password recovery, email verification, email address changes, the daily sending limit, and branding (text, subjects, support address, accent color and a logo URL, which mail clients load from wherever it points). Fields left out stay as they are. The SMTP connection, the public address put in emailed links, and whether single sign-on addresses count as verified are not changeable here: they stay in the browser, so mail cannot be sent somewhere new. Requiring verification of every existing account needs `apply_to_existing: true`; without it the call is refused with how many accounts it would shut out once the grace period ends. Settings the server's environment sets are refused. Answers the email settings as get_instance_settings shows them.",
   input: emailInput,
-  output: z.object({ email: emailSectionSchema }),
+  output: z.object({ email: sectionSchema }),
   async run(args, context) {
     const changes = emailChanges(args)
     if (!changes.length)
@@ -286,26 +194,6 @@ const updateEmailSettingsTool = defineTool({
       )
     setAuditTarget({ type: 'settings', name: 'email' })
     const userId = context.principal.user.id
-    const applyToExisting = args.apply_to_existing === true
-
-    // Say what a switch to verifying everyone does before it is confirmed,
-    // as the Email tab does. The save checks it again under its locks.
-    if (!applyToExisting && args.verification?.mode === 'all_users') {
-      const saved = await getSavedEmailConfig()
-      refuseManaged(saved, changes)
-      const { previous, effective } = await prepareEmailConfig(
-        mergeEmailChanges(saved, changes)
-      )
-      if (
-        effective.enabled &&
-        previous.verification.appliedMode !== 'all_users'
-      ) {
-        const impact = await emailPolicyImpact(effective)
-        throw new ToolError(
-          `Nothing was saved: requiring every account to verify its email shuts out ${impact.affectedUsers} account${impact.affectedUsers === 1 ? '' : 's'} without a verified address once the ${effective.verification.graceDays}-day grace period ends (${impact.unverifiedUsers} unverified now). Call again with \`apply_to_existing: true\` to confirm.`
-        )
-      }
-    }
 
     let view: Awaited<ReturnType<typeof saveEmailConfig>>
     try {
@@ -317,15 +205,22 @@ const updateEmailSettingsTool = defineTool({
           refuseManaged(saved, changes)
           return mergeEmailChanges(saved, changes)
         }) satisfies EmailConfigBuilder,
-        { applyToExisting }
+        { applyToExisting: args.apply_to_existing === true }
       )
     } catch (error) {
       if (error instanceof ToolError) throw error
+      // Say what a switch to verifying everyone does, as the Email tab does.
+      if (error instanceof VerifyEveryoneUnconfirmed) {
+        const { affectedUsers, unverifiedUsers } = await emailPolicyImpact(
+          error.effective
+        )
+        throw new ToolError(
+          `Nothing was saved: requiring every account to verify its email shuts out ${affectedUsers} account${affectedUsers === 1 ? '' : 's'} without a verified address once the ${error.effective.verification.graceDays}-day grace period ends (${unverifiedUsers} unverified now). Call again with \`apply_to_existing: true\` to confirm.`
+        )
+      }
       if (error instanceof HttpError)
         throw new ToolError(
-          error.message === CONFIRM
-            ? 'Nothing was saved: this requires every existing account to verify its email. Call again with `apply_to_existing: true` to confirm.'
-            : `Nothing was saved: ${sentence(error.message)}`,
+          `Nothing was saved: ${sentence(error.message)}`,
           error.status === 403 ? 'denied' : 'failure'
         )
       if (error instanceof z.ZodError)

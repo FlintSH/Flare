@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 
+import type { FolderView } from '@/lib/folders/constants'
 import { folderPath, folderTrail } from '@/lib/folders/navigation'
-import type { FolderView } from '@/lib/folders/schema'
 
 const folders: FolderView[] = [
   {

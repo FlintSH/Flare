@@ -3,7 +3,6 @@ import { describe, expect, it, vi } from 'vitest'
 
 import {
   getRequestContext,
-  getRequestCookie,
   getRequestHeaders,
   oncePerRequest,
   parseCookieHeader,
@@ -121,35 +120,6 @@ describe('values loaded once for a request', () => {
     )
     expect(load).toHaveBeenCalledTimes(2)
   })
-
-  it('answers what the request’s work returns or throws', async () => {
-    expect(withRequestScope(() => 'now')).toBe('now')
-    await expect(withRequestScope(async () => 'later')).resolves.toBe('later')
-    expect(() =>
-      withRequestScope(() => {
-        throw new Error('Refused')
-      })
-    ).toThrow('Refused')
-    await expect(
-      withRequestScope(async () => {
-        throw new Error('Failed')
-      })
-    ).rejects.toThrow('Failed')
-  })
-
-  it('shares a request with every copy of the module in the process', async () => {
-    const load = vi.fn(() => ({}))
-    // Route bundles can each load their own copy.
-    vi.resetModules()
-    const copy = await import('@/lib/runtime/request-scope')
-    expect(copy.oncePerRequest).not.toBe(oncePerRequest)
-    withRequestScope(() => {
-      expect(copy.oncePerRequest('account', load)).toBe(
-        oncePerRequest('account', load)
-      )
-    })
-    expect(load).toHaveBeenCalledOnce()
-  })
 })
 
 describe('parseCookieHeader', () => {
@@ -173,34 +143,23 @@ describe('parseCookieHeader', () => {
 })
 
 describe('request context ALS', () => {
-  it('exposes request, headers, and cookies inside withRequestContext', async () => {
+  it('exposes the request and its headers inside withRequestContext', async () => {
     expect(getRequestContext()).toBeUndefined()
     expect(getRequestHeaders()).toBeUndefined()
-    expect(getRequestCookie('sid')).toBeUndefined()
 
     const request = new Request('https://flare.test/api/health', {
-      headers: {
-        'x-test': 'yes',
-        cookie: 'sid=hello%20world; theme=dark',
-      },
+      headers: { 'x-test': 'yes' },
     })
 
-    const result = await withRequestContext(request, async () => {
+    const result = await withRequestContext(request, undefined, async () => {
       await nextTurn()
       const ctx = getRequestContext()
       expect(ctx?.request).toBe(request)
       expect(getRequestHeaders()?.get('x-test')).toBe('yes')
-      expect(getRequestCookie('sid')).toBe('hello world')
-      expect(getRequestCookie('theme')).toBe('dark')
-      expect(getRequestCookie('missing')).toBeUndefined()
 
-      // Nested withRequestScope resets memoized values without clearing context.
-      const load = vi.fn(() => ({ id: Math.random() }))
-      const outer = oncePerRequest('k', load)
-      expect(oncePerRequest('k', load)).toBe(outer)
+      // A nested scope keeps the request's context.
       withRequestScope(() => {
-        expect(getRequestCookie('sid')).toBe('hello world')
-        expect(oncePerRequest('k', load)).not.toBe(outer)
+        expect(getRequestContext()).toBe(ctx)
       })
       return 'done'
     })

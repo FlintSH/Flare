@@ -5,12 +5,7 @@ import {
   DEFAULT_APPEARANCE,
 } from '@/lib/customization/schema'
 import { identifyCrawler } from '@/lib/embeds/crawlers'
-import {
-  type EmbedMetadata,
-  embedHeadHtml,
-  embedHtml,
-  embedMetadata,
-} from '@/lib/embeds/document'
+import { embedHeadHtml, embedHtml } from '@/lib/embeds/document'
 import {
   type EmbedFileRow,
   type FileEmbedRequest,
@@ -99,7 +94,7 @@ describe('direct media, the default', () => {
     })
     expect(document.card).toMatchObject({
       siteName: 'Flare',
-      title: 'photo.png (1.80 MB)',
+      title: 'photo.png (1.8 MB)',
       description: 'Uploaded by Mira',
     })
     const html = embedHtml(document)
@@ -116,7 +111,7 @@ describe('direct media, the default', () => {
     expect(document.card).toEqual({
       siteName: '',
       author: '',
-      title: 'clip.mp4 (1.80 MB)',
+      title: 'clip.mp4 (1.8 MB)',
       description: '',
       color: '',
     })
@@ -175,7 +170,7 @@ describe('direct media, the default', () => {
   it('gives a file with nothing to show the card instead of its bytes', () => {
     const document = page({ file: archive })
     expect(document.media).toBeNull()
-    expect(document.card.title).toBe('backup.zip (1.80 MB)')
+    expect(document.card.title).toBe('backup.zip (1.8 MB)')
     expect(embedHtml(document)).toContain(
       '<meta name="twitter:card" content="summary">'
     )
@@ -205,7 +200,7 @@ describe('rich embeds', () => {
     expect(document.card).toEqual({
       siteName: 'Flare',
       author: 'Mira',
-      title: 'photo.png (1.80 MB)',
+      title: 'photo.png (1.8 MB)',
       description: 'Uploaded by Mira',
       color: '#5b8def',
     })
@@ -213,7 +208,7 @@ describe('rich embeds', () => {
     expect(html).toContain('<meta name="theme-color" content="#5b8def">')
     expect(html).toContain('<meta property="og:site_name" content="Flare">')
     expect(html).toContain(
-      '<link rel="alternate" type="application/json+oembed" href="https://flare.example/api/oembed?url=https%3A%2F%2Fflare.example%2Fowner%2Fphoto.png&amp;format=json" title="photo.png (1.80 MB)">'
+      '<link rel="alternate" type="application/json+oembed" href="https://flare.example/api/oembed?url=https%3A%2F%2Fflare.example%2Fowner%2Fphoto.png&amp;format=json" title="photo.png (1.8 MB)">'
     )
   })
 
@@ -394,8 +389,6 @@ describe('app quirks', () => {
 })
 
 describe('the share page and the crawler page', () => {
-  const flat = (metadata: EmbedMetadata) => JSON.stringify(metadata)
-
   it('say the same thing', () => {
     for (const file of [image, video, archive]) {
       const document = page({
@@ -407,9 +400,7 @@ describe('the share page and the crawler page', () => {
         }),
       })
       const html = embedHtml(document)
-      const headHtml = embedHeadHtml(document, { includeThemeColor: false })
-      const metadata = embedMetadata(document)
-      expect(metadata.title).toBe(document.card.title)
+      const headHtml = embedHeadHtml(document, { visitor: true })
       expect(html).toContain(`<title>${document.card.title}</title>`)
       expect(headHtml).toContain(`<title>${document.card.title}</title>`)
       expect(headHtml).not.toContain('theme-color')
@@ -421,7 +412,6 @@ describe('the share page and the crawler page', () => {
         document.media?.url,
         document.media?.type,
       ].filter((value): value is string => Boolean(value))) {
-        expect(flat(metadata), value).toContain(value)
         expect(html, value).toContain(value.replace(/&/g, '&amp;'))
         expect(headHtml, value).toContain(value.replace(/&/g, '&amp;'))
       }
@@ -434,42 +424,33 @@ describe('the share page and the crawler page', () => {
       crawler: null,
       videoFrame: frame,
     })
-    const visitor = embedHeadHtml(document, {
-      includeThemeColor: false,
-      includeVideoPosterCard: true,
-    })
+    const visitor = embedHeadHtml(document, { visitor: true })
     const poster = 'https://flare.example/api/files/file/thumbnail?w=1280'
     expect(visitor.match(/<meta name="twitter:[^>]*>/g)).toEqual([
       '<meta name="twitter:card" content="summary_large_image">',
-      '<meta name="twitter:title" content="clip.mp4 (1.80 MB)">',
+      '<meta name="twitter:title" content="clip.mp4 (1.8 MB)">',
       '<meta name="twitter:description" content="Uploaded by Mira">',
       `<meta name="twitter:image" content="${poster}">`,
       '<meta name="twitter:image:width" content="1280">',
       '<meta name="twitter:image:height" content="720">',
     ])
     expect(embedHtml(document)).not.toContain('twitter:')
-    expect(embedMetadata(document).twitter).toEqual({
-      card: 'summary_large_image',
-      title: 'clip.mp4 (1.80 MB)',
-      description: 'Uploaded by Mira',
-      images: [{ url: poster, width: 1280, height: 720 }],
-    })
   })
 
   it('give a visitor every tag an unknown fetcher needs', () => {
-    const metadata = embedMetadata(page({ crawler: null }))
-    expect(metadata.openGraph).toMatchObject({
-      type: 'website',
-      url: 'https://flare.example/owner/photo.png',
-      siteName: 'Flare',
-      images: [
-        {
-          url: 'https://flare.example/owner/photo.png/raw',
-          type: 'image/png',
-          alt: 'photo.png',
-        },
-      ],
-    })
-    expect(metadata.twitter).toMatchObject({ card: 'summary_large_image' })
+    const head = embedHeadHtml(page({ crawler: null }), { visitor: true })
+    const raw = 'https://flare.example/owner/photo.png/raw'
+    for (const tag of [
+      '<meta property="og:type" content="website">',
+      '<meta property="og:url" content="https://flare.example/owner/photo.png">',
+      '<meta property="og:site_name" content="Flare">',
+      `<meta property="og:image" content="${raw}">`,
+      '<meta property="og:image:type" content="image/png">',
+      '<meta property="og:image:alt" content="photo.png">',
+      '<meta name="twitter:card" content="summary_large_image">',
+      `<meta name="twitter:image" content="${raw}">`,
+      '<meta name="twitter:image:alt" content="photo.png">',
+    ])
+      expect(head).toContain(tag)
   })
 })

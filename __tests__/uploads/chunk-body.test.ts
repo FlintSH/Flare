@@ -63,18 +63,6 @@ describe('chunk upload request bodies', () => {
     })
   })
 
-  it('still ignores the retired copy format', async () => {
-    // The body is read; the empty file name is what is refused next.
-    const response = await start({
-      filename: '..',
-      mimeType: 'text/plain',
-      size: 1,
-      copyFormat: 'markdown',
-    })
-    expect(response.status).toBe(400)
-    expect(await response.json()).toEqual({ error: 'Invalid filename.' })
-  })
-
   it('asks for the upload ID of a completion body without one, null included', async () => {
     for (const body of [null, [], {}, { uploadId: 5 }]) {
       const response = await finishChunks(

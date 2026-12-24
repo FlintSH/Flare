@@ -45,11 +45,11 @@ describe('reading a form with a size limit', () => {
 
   it('answers 413 for a larger body, whether or not it states its length', async () => {
     await expect(
-      readForm(declared('http://localhost/form', 2048), {
-        limit: 1024,
-        tooLarge: 'That form is too large.',
-      })
-    ).rejects.toMatchObject({ status: 413, message: 'That form is too large.' })
+      readForm(declared('http://localhost/form', 2048), { limit: 1024 })
+    ).rejects.toMatchObject({
+      status: 413,
+      message: 'Request body is too large.',
+    })
     await expect(
       readForm(endless('http://localhost/form'), { limit: 1024 })
     ).rejects.toMatchObject({

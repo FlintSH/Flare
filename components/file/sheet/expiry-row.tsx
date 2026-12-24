@@ -1,9 +1,8 @@
-'use client'
-
 import { type KeyboardEvent, useEffect, useRef, useState } from 'react'
 
+import type { ExpiryAction } from '@/types/events'
+
 import { ExpiryModal } from '@/components/dashboard/library-dialogs'
-import type { ExpiryOutcome } from '@/components/file/sheet/row-helpers'
 import { Row, Segments, rowTextClassName } from '@/components/file/sheet/rows'
 import { Button } from '@/components/ui/button'
 
@@ -16,6 +15,7 @@ import { expirationDate } from '@/lib/uploads/defaults'
 import { cn } from '@/lib/utils'
 
 import { usePermissions } from '@/hooks/use-permissions'
+import { useReturnFocus } from '@/hooks/use-return-focus'
 
 /**
  * What expiring does, chosen before or after the time: the outcome already
@@ -25,9 +25,9 @@ import { usePermissions } from '@/hooks/use-permissions'
  */
 function startingOutcome(
   expires: Date | null,
-  saved: ExpiryOutcome,
-  canAct: (action: ExpiryOutcome) => boolean
-): ExpiryOutcome {
+  saved: ExpiryAction,
+  canAct: (action: ExpiryAction) => boolean
+): ExpiryAction {
   if (expires || canAct(saved)) return saved
   return saved === 'DELETE' ? 'SET_PRIVATE' : 'DELETE'
 }
@@ -48,25 +48,21 @@ export function ExpiryRow({
   /** The deadline set, the same on every file; null without one or when they differ. */
   expires: Date | null
   /** What that deadline does; what a new one does unless another is chosen. */
-  outcome: ExpiryOutcome
+  outcome: ExpiryAction
   /** Something expires, so Never has a deadline to remove. */
   pending: boolean
-  /** What the row says now. */
   summary: string
   /** An expiry change is saving. */
   saving: boolean
   /** Any change is saving: the controls wait. */
   locked: boolean
   /** Sets the deadline with what it does, or removes it; true once saved. */
-  save: (
-    at: Date | null,
-    outcome: ExpiryOutcome
-  ) => Promise<boolean | undefined>
+  save: (at: Date | null, outcome: ExpiryAction) => Promise<boolean | undefined>
 }) {
   const { user } = usePermissions()
   const [pickingDate, setPickingDate] = useState(false)
   const [choosingExpiry, setChoosingExpiry] = useState(false)
-  const canAct = (action: ExpiryOutcome) => allows(user, EXPIRY_EFFECTS[action])
+  const canAct = (action: ExpiryAction) => allows(user, EXPIRY_EFFECTS[action])
   const savedThen = startingOutcome(expires, outcome, canAct)
   // An outcome chosen in the choices lasts while they're open: closing them
   // without saving drops it, and a save shows what was saved.
@@ -76,10 +72,10 @@ export function ExpiryRow({
   const unsaved = choosingExpiry && expires !== null && then !== outcome
   // Closing the choices puts focus back on Change; after a save, once it
   // has finished, as Change waits (disabled) while one runs.
-  const opener = useRef<HTMLButtonElement>(null)
+  const [opener, returnFocus] = useReturnFocus(!locked && !pickingDate)
   const closeExpiry = () => {
     setChoosingExpiry(false)
-    requestAnimationFrame(() => opener.current?.focus())
+    returnFocus()
   }
   // Esc in the open choices, or on the button that opened them, closes the
   // choices and nothing else. Not while a choice saves.
@@ -162,21 +158,15 @@ export function ExpiryRow({
       </Row>
       {pickingDate && (
         <ExpiryModal
-          isOpen
           onOpenChange={setPickingDate}
-          onConfirm={async (date, action) => {
-            // The dialog's answer is the whole choice: once saved, the sheet
-            // shows it and closes its editor, so Done can't save an older
-            // outcome. If it isn't saved, the dialog stays with the date.
-            const chosen = (action as ExpiryOutcome | undefined) ?? then
-            if (!(await save(date, chosen)))
+          onConfirm={async (date) => {
+            // If it isn't saved, the dialog stays with the date.
+            if (!(await save(date, then)))
               throw new Error('Couldn’t save the expiration.')
-            setPicked(chosen)
-            setPickingDate(false)
             closeExpiry()
           }}
           initialDate={expires}
-          initialAction={then as never}
+          action={then}
         />
       )}
     </>
@@ -194,10 +184,10 @@ function ExpiryChoices({
   onKeyDown,
 }: {
   locked: boolean
-  then: ExpiryOutcome
+  then: ExpiryAction
   pending: boolean
-  canAct: (action: ExpiryOutcome) => boolean
-  onPick: (action: ExpiryOutcome) => void
+  canAct: (action: ExpiryAction) => boolean
+  onPick: (action: ExpiryAction) => void
   onChoose: (value: string) => void
   onKeyDown: (event: KeyboardEvent<HTMLElement>) => void
 }) {

@@ -1,3 +1,4 @@
+import { getMimeType } from 'hono/utils/mime'
 import { createHash } from 'node:crypto'
 import { type Stats, createReadStream } from 'node:fs'
 import { readFile, stat } from 'node:fs/promises'
@@ -6,43 +7,14 @@ import { Readable } from 'node:stream'
 import { promisify } from 'node:util'
 import { gunzip } from 'node:zlib'
 
-import { getBuiltAssetFile } from './html/manifest'
+import { acceptsEncoding } from '@/lib/http/compression'
 
 const gunzipAsync = promisify(gunzip)
 
-const MIME_TYPES: Record<string, string> = {
-  '.css': 'text/css; charset=utf-8',
-  '.gif': 'image/gif',
-  '.html': 'text/html; charset=utf-8',
-  '.ico': 'image/x-icon',
-  '.jpeg': 'image/jpeg',
-  '.jpg': 'image/jpeg',
-  '.js': 'text/javascript; charset=utf-8',
-  '.json': 'application/json; charset=utf-8',
-  '.map': 'application/json; charset=utf-8',
-  '.mjs': 'text/javascript; charset=utf-8',
-  '.otf': 'font/otf',
-  '.png': 'image/png',
-  '.svg': 'image/svg+xml',
-  '.ttf': 'font/ttf',
-  '.txt': 'text/plain; charset=utf-8',
-  '.webmanifest': 'application/manifest+json; charset=utf-8',
-  '.webp': 'image/webp',
-  '.woff': 'font/woff',
-  '.woff2': 'font/woff2',
-}
-
-export const DIST_CLIENT_DIR = path.resolve(process.cwd(), 'dist', 'client')
-export const DIST_ASSETS_DIR = path.join(DIST_CLIENT_DIR, 'assets')
-export const PUBLIC_DIR = path.resolve(process.cwd(), 'public')
-
-function contentTypeFor(filePath: string): string {
-  const ext = path.extname(filePath).toLowerCase()
-  return MIME_TYPES[ext] ?? 'application/octet-stream'
-}
+const DIST_ASSETS_DIR = path.resolve(process.cwd(), 'dist/client/assets')
+const PUBLIC_DIR = path.resolve(process.cwd(), 'public')
 
 function resolveSafePath(rootDir: string, relativePath: string): string | null {
-  if (!relativePath || relativePath.includes('\0')) return null
   let decoded: string
   try {
     decoded = decodeURIComponent(relativePath)
@@ -50,26 +22,12 @@ function resolveSafePath(rootDir: string, relativePath: string): string | null {
     return null
   }
   if (decoded.includes('\0') || decoded.includes('\\')) return null
-
-  const normalized = path.posix.normalize(`/${decoded}`).replace(/^\/+/, '')
-  if (!normalized || normalized.startsWith('..')) return null
-
-  const fullPath = path.resolve(rootDir, normalized)
-  const rootPrefix = rootDir.endsWith(path.sep)
-    ? rootDir
-    : `${rootDir}${path.sep}`
-  if (fullPath !== rootDir && !fullPath.startsWith(rootPrefix)) return null
-  return fullPath
+  // From `/`, no `..` can lead out of the folder.
+  return path.join(rootDir, path.posix.normalize(`/${decoded}`))
 }
 
-const PRECOMPRESSED_EXTENSIONS = new Set([
-  '.css',
-  '.js',
-  '.json',
-  '.mjs',
-  '.svg',
-  '.webmanifest',
-])
+/** What the build compresses; see `scripts/build-server.ts`. */
+const PRECOMPRESSED_EXTENSIONS = new Set(['.css', '.js'])
 
 function contentTag(content: Buffer): string {
   const hash = createHash('sha256').update(content).digest('base64url')
@@ -98,19 +56,6 @@ async function etagOf(filePath: string, stats: Stats): Promise<string> {
   return etag
 }
 
-function acceptedEncodings(header: string | null): Set<string> {
-  const result = new Set<string>()
-  if (!header) return result
-  for (const part of header.split(',')) {
-    const [rawName, ...params] = part.trim().toLowerCase().split(';')
-    if (!rawName) continue
-    const qParam = params.find((p) => p.trim().startsWith('q='))
-    if (qParam && Number.parseFloat(qParam.trim().slice(2)) === 0) continue
-    result.add(rawName)
-  }
-  return result
-}
-
 /** The regular file at a path, or null when there is none. */
 async function findFile(
   filePath: string
@@ -134,13 +79,11 @@ async function resolvePrecompressedVariant(
   const ext = path.extname(fullPath).toLowerCase()
   if (!PRECOMPRESSED_EXTENSIONS.has(ext)) return null
 
-  const accepted = acceptedEncodings(acceptEncoding)
-  const candidates: Array<{ ext: string; encoding: 'br' | 'gzip' }> = []
-  if (accepted.has('br')) candidates.push({ ext: '.br', encoding: 'br' })
-  if (accepted.has('gzip')) candidates.push({ ext: '.gz', encoding: 'gzip' })
-
-  for (const { ext, encoding } of candidates) {
-    const file = await findFile(`${fullPath}${ext}`)
+  for (const encoding of ['br', 'gzip'] as const) {
+    if (!acceptsEncoding(acceptEncoding, encoding)) continue
+    const file = await findFile(
+      `${fullPath}${encoding === 'br' ? '.br' : '.gz'}`
+    )
     if (file) return { ...file, encoding }
   }
   return null
@@ -203,7 +146,7 @@ export async function serveStaticFile(
       ? served.etag
       : await etagOf(served.filePath, served.fileStat)
   const headers: Record<string, string> = {
-    'Content-Type': contentTypeFor(fullPath),
+    'Content-Type': getMimeType(fullPath) ?? 'application/octet-stream',
     'Cache-Control': cacheControl,
     ETag: etag,
     'X-Content-Type-Options': 'nosniff',
@@ -244,10 +187,6 @@ export async function serveStaticFile(
   return new Response(webStream, { status: 200, headers })
 }
 
-/**
- * Attempts to serve built Vite client assets (`/assets/*`) or public static
- * files (`/fonts/*`, `/logos/*`, `/icon.svg`, `/video-poster.png`).
- */
 const PUBLIC_STATIC_FILES = new Set([
   '/banner.png',
   '/hyprland.svg',
@@ -256,13 +195,10 @@ const PUBLIC_STATIC_FILES = new Set([
   '/wayland.svg',
 ])
 
-// Flare 3.1 and 3.2 served the two WOFF2 files here too. They now come from
-// the build's copy, or from the source file in dev.
-const EARLIER_FONT_ADDRESSES = new Map([
-  ['/fonts/inter/Inter-latin.woff2', 'app/fonts/Inter-latin.woff2'],
-  ['/fonts/inter/Inter-other.woff2', 'app/fonts/Inter-other.woff2'],
-])
-
+/**
+ * Attempts to serve built Vite client assets (`/assets/*`) or public static
+ * files (`/fonts/*`, `/logos/*`, `/icon.svg`, `/video-poster.png`).
+ */
 export async function serveStaticAsset(
   request: Request,
   pathname: string
@@ -280,16 +216,6 @@ export async function serveStaticAsset(
   // under the same name, so they are not cached for good; pages load their
   // fonts from `/assets/` under hashed names.
   if (pathname.startsWith('/fonts/')) {
-    const source = EARLIER_FONT_ADDRESSES.get(pathname)
-    if (source) {
-      const built = getBuiltAssetFile(source)
-      return serveStaticFile(
-        request,
-        built ? DIST_CLIENT_DIR : process.cwd(),
-        built ?? source,
-        'public, max-age=86400'
-      )
-    }
     return serveStaticFile(
       request,
       PUBLIC_DIR,

@@ -1,19 +1,13 @@
-'use client'
-
 import { ArchiveBrowserContent } from '@/components/archives/archive-browser-content'
-
-import type { ArchiveFormat } from '@/lib/archives/shared'
 
 import type { FileViewerFile } from '../types'
 
 /** An archive Flare can browse. The file's header already says what it is. */
 export function ArchiveViewer({
   file,
-  format,
   password,
 }: {
   file: FileViewerFile
-  format: ArchiveFormat
   password?: string
 }) {
   return (
@@ -27,7 +21,6 @@ export function ArchiveViewer({
       <ArchiveBrowserContent
         key={file.id}
         file={file}
-        format={format}
         source={{ kind: 'share', password }}
       />
     </section>

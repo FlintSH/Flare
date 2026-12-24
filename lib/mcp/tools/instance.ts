@@ -2,16 +2,12 @@ import * as z from 'zod'
 
 import { setAuditTarget } from '@/lib/audit'
 import { type FlareConfig, getConfig, readConfig } from '@/lib/config'
-import {
-  type StorageDestinationField,
-  storageChange,
-} from '@/lib/config/credential-moves'
+import { storageChange } from '@/lib/config/credential-moves'
 import { type SettingsPatch, patchSettings } from '@/lib/config/patch'
-import { keepSavedCredentials } from '@/lib/config/views'
 import {
   LEGACY_THEMES,
   MAX_LEGACY_COLORS,
-} from '@/lib/customization/legacy-appearance'
+} from '@/lib/customization/legacy-palette'
 import { getEmailSettingsView } from '@/lib/email/config'
 import { HttpError } from '@/lib/http/errors'
 import { setEveryoneCanInvite } from '@/lib/invites/service'
@@ -19,7 +15,7 @@ import { checkForUpdates, getBuildInfo } from '@/lib/releases'
 import { EXPORT_LIFETIME_MAX_HOURS } from '@/lib/users/export-shared'
 
 import { everyoneHoldsKey } from '../key-permissions'
-import { compact } from '../results'
+import { camelKeys, compact, snakeCase } from '../results'
 import { type ToolContext, ToolError, defineTool } from '../tool'
 import { appearanceTool } from './instance-appearance'
 import { searchAuditLogTool } from './instance-audit'
@@ -37,11 +33,8 @@ import { sentence } from './shared'
  * get_instance_settings, search_audit_log and update_instance_settings
  * here; the email tools and the appearance studio beside this file.
  *
- * Neither MCP setting can be changed through MCP (design 3.16 item 5): no
- * tool here may accept, merge or pass on anything under `general.mcp`, and
- * `update_instance_settings` takes only the fields its catalog row names.
- * Turning administration off strips the `admin:*` scopes in the settings
- * write itself (`replaceConfig`), so a tool never does that by hand.
+ * Neither MCP setting can be changed through MCP: no tool here may accept,
+ * merge or pass on anything under `general.mcp`.
  */
 
 /** The answer of every tool that reads or changes settings. */
@@ -75,7 +68,7 @@ const updateSchema = z.object({
 
 const getInstanceSettingsTool = defineTool({
   name: 'get_instance_settings',
-  description: `Read the instance settings by section: ${SECTIONS.join(', ')}. Secrets are never shown: S3 keys, the single sign-on client secret and the SMTP password come back only as whether one is saved, and custom CSS and head HTML only as whether they are set. The email section needs a role with settings.email. ${READ_ONLY_SECTIONS.join(', ')} are read only: they change in the browser. \`appearance\` is the appearance studio, with its revision for update_instance_appearance. Set \`check_for_updates\` to ask GitHub whether a newer Flare release exists.`,
+  description: `Read the instance settings by section: ${SECTIONS.join(', ')}. Secrets are never shown: S3 keys, the single sign-on client secret and the SMTP password come back only as whether one is saved, and custom CSS and head HTML only as whether they are set. The email section needs a role with settings.email. ${READ_ONLY_SECTIONS.join(', ')} are read only: they change in the browser. \`appearance\` is the appearance studio, with its \`revision\` for update_instance_appearance. In \`email\`, the SMTP \`connection\`, \`public_url\` and \`trust_oidc\` are read only too, and \`environment_managed\` lists what the server's environment sets. Set \`check_for_updates\` to ask GitHub whether a newer Flare release exists.`,
   input: z.strictObject({
     sections: z
       .array(z.enum(SECTIONS))
@@ -118,10 +111,6 @@ const getInstanceSettingsTool = defineTool({
   },
 })
 
-// ---------------------------------------------------------------------------
-// Changing settings
-// ---------------------------------------------------------------------------
-
 const size = z.strictObject({
   value: z.number().int().min(1).max(1_048_576),
   unit: z.enum(['MB', 'GB', 'TB']),
@@ -135,7 +124,7 @@ const uploadSize = z.strictObject({
 
 const keyText = z.string().trim().min(1).max(1024)
 
-export const settingsInput = z.strictObject({
+const settingsInput = z.strictObject({
   registrations: z
     .strictObject({
       enabled: z
@@ -268,58 +257,6 @@ const EFFECTS = [
   'theme',
 ] as const satisfies readonly (keyof SettingsInput)[]
 
-/**
- * Every settings path a call can write. The patch is built field by field
- * from the arguments and then held to this list, so a mistake here can never
- * reach `general.mcp`, `general.oidc`, `general.setup`, `advanced`,
- * `appearance.favicon`, `email` or `customization`.
- */
-export const ALLOWED_PATHS = [
-  'general.registrations.enabled',
-  'general.registrations.disabledMessage',
-  'general.registrations.inviteLimits.activeInvites',
-  'general.registrations.inviteLimits.usesPerInvite',
-  'general.registrations.inviteLimits.lifetimeDays',
-  'general.storage.provider',
-  'general.storage.s3.bucket',
-  'general.storage.s3.region',
-  'general.storage.s3.endpoint',
-  'general.storage.s3.forcePathStyle',
-  'general.storage.s3.accessKeyId',
-  'general.storage.s3.secretAccessKey',
-  'general.storage.quotas.enabled',
-  'general.storage.quotas.default.value',
-  'general.storage.quotas.default.unit',
-  'general.storage.maxUploadSize.value',
-  'general.storage.maxUploadSize.unit',
-  'general.storage.maxUploadSize.unlimited',
-  'general.storage.exportLifetimeHours',
-  'general.credits.showFooter',
-  'general.ocr.enabled',
-  'general.visualSearch.enabled',
-  'appearance.theme',
-  'appearance.customColors',
-] as const
-
-function leafPaths(value: unknown, prefix = ''): string[] {
-  if (!value || typeof value !== 'object' || Array.isArray(value))
-    return [prefix]
-  // Colors are one setting, whatever tokens they name.
-  if (prefix === 'appearance.customColors') return [prefix]
-  return Object.entries(value).flatMap(([key, entry]) =>
-    leafPaths(entry, prefix ? `${prefix}.${key}` : key)
-  )
-}
-
-/** Throws, as a bug, on a patch that names anything outside `ALLOWED_PATHS`. */
-export function assertAllowlisted(patch: SettingsPatch) {
-  const outside = leafPaths(patch).filter(
-    (path) => !(ALLOWED_PATHS as readonly string[]).includes(path)
-  )
-  if (outside.length)
-    throw new Error(`update_instance_settings built ${outside.join(', ')}`)
-}
-
 /** Drops what a call left out, then any object it leaves empty. */
 function prune<T>(value: T): T | undefined {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return value
@@ -330,61 +267,36 @@ function prune<T>(value: T): T | undefined {
   return kept.length ? (Object.fromEntries(kept) as T) : undefined
 }
 
-/** The settings patch the arguments ask for, built field by field. */
-export function settingsPatchFor(args: SettingsInput): SettingsPatch {
-  const { registrations: r, storage: s, credits, ocr, theme } = args
-  const visual = args.visual_search
-  const patch: SettingsPatch =
+/** The settings patch the arguments ask for. */
+function settingsPatchFor(args: SettingsInput): SettingsPatch {
+  const { registrations, storage, theme } = args
+  return (
     prune({
       general: {
-        registrations: r && {
-          enabled: r.enabled,
-          disabledMessage: r.disabled_message,
-          inviteLimits: r.invite_limits && {
-            activeInvites: r.invite_limits.active_invites,
-            usesPerInvite: r.invite_limits.uses_per_invite,
-            lifetimeDays: r.invite_limits.lifetime_days,
-          },
-        },
-        storage: s && {
-          provider: s.provider,
-          s3: s.s3 && {
-            bucket: s.s3.bucket,
-            region: s.s3.region,
-            endpoint: s.s3.endpoint,
-            forcePathStyle: s.s3.force_path_style,
-            accessKeyId: s.s3.access_key_id,
-            secretAccessKey: s.s3.secret_access_key,
-          },
+        registrations: camelKeys(registrations),
+        storage: storage && {
+          provider: storage.provider,
+          s3: camelKeys(storage.s3),
           quotas: {
-            enabled: s.quotas_enabled,
-            default: s.default_quota && { ...s.default_quota },
+            enabled: storage.quotas_enabled,
+            default: storage.default_quota,
           },
-          maxUploadSize: s.max_upload_size && { ...s.max_upload_size },
-          exportLifetimeHours: s.export_lifetime_hours,
+          maxUploadSize: storage.max_upload_size,
+          exportLifetimeHours: storage.export_lifetime_hours,
         },
-        credits: credits && { showFooter: credits.show_footer },
-        ocr: ocr && { enabled: ocr.enabled },
-        visualSearch: visual && { enabled: visual.enabled },
+        credits: camelKeys(args.credits),
+        ocr: args.ocr,
+        visualSearch: args.visual_search,
       },
       appearance: theme && {
         theme: theme.classic_theme,
-        customColors: theme.classic_colors && { ...theme.classic_colors },
+        customColors: theme.classic_colors,
       },
     }) ?? {}
-  assertAllowlisted(patch)
-  return patch
+  )
 }
 
-/** The MCP names of the S3 fields that decide where files go. */
-const DESTINATION_FIELDS: Record<StorageDestinationField, string> = {
-  bucket: 'bucket',
-  region: 'region',
-  endpoint: 'endpoint',
-  forcePathStyle: 'force_path_style',
-}
-
-export const STORAGE_NOTICE =
+const STORAGE_NOTICE =
   'Files already stored are not moved. Share pages, downloads and previews read from the storage now in effect, so files uploaded before this change cannot be opened until storage points back to where they were written, or they are copied there. Avatars and archives stored on S3 stay readable, and their queued deletions run, only while the saved bucket, region, endpoint and path style match the ones they were written with; otherwise deletions wait with "Storage target changed".'
 
 const storageChangeSchema = z.object({
@@ -440,9 +352,9 @@ const updateInstanceSettingsTool = defineTool({
     setAuditTarget({ type: 'settings', name: asked.join(', ') })
     const { user } = context.principal
     const opensRegistration = patch.general?.registrations?.enabled === true
-
-    let saved: FlareConfig | undefined
+    const storage = patch.general?.storage
     let change: ReturnType<typeof storageChange> | undefined
+    let saved: FlareConfig | undefined
     if (invite !== undefined)
       await setEveryoneCanInvite(user.id, invite, async (tx) => {
         if (invite && (await everyoneHoldsKey(tx)))
@@ -450,33 +362,15 @@ const updateInstanceSettingsTool = defineTool({
       }).catch(settingsFailure)
     else
       saved = await patchSettings(user, patch, {
-        // Under the role lock, against the storage as saved.
-        credentials: async (settings, tx) => {
-          keepSavedCredentials(settings)
-          const storage = settings.general?.storage
-          if (!storage) return
-          change = storageChange(
-            (await readConfig(tx)).settings.general.storage,
-            storage
-          )
-          if (
-            change.keysMove &&
-            !(storage.s3?.accessKeyId && storage.s3?.secretAccessKey)
-          )
-            throw new ToolError(
-              `Nothing was saved: this change sends uploads to ${
-                change.s3Fields.length
-                  ? `a different S3 ${change.s3Fields
-                      .map((field) => DESTINATION_FIELDS[field])
-                      .join(', ')}`
-                  : 'S3'
-              }, and saved keys are never sent to a destination they were not saved for. Give both \`storage.s3.access_key_id\` and \`storage.s3.secret_access_key\` for it in the same call.`,
-              'denied'
-            )
-        },
         check: async (tx) => {
           if (opensRegistration && (await everyoneHoldsKey(tx)))
             throw everyoneHoldsKeyRefusal('opening registration')
+          // Under the role lock, against the storage as saved.
+          if (storage)
+            change = storageChange(
+              (await readConfig(tx)).settings.general.storage,
+              storage
+            )
         },
       }).catch(settingsFailure)
 
@@ -506,7 +400,7 @@ const updateInstanceSettingsTool = defineTool({
                   ? { from: change.providerFrom, to: change.providerTo }
                   : undefined,
               s3_changed: change.s3Fields.length
-                ? change.s3Fields.map((field) => DESTINATION_FIELDS[field])
+                ? change.s3Fields.map(snakeCase)
                 : undefined,
               keys_replaced:
                 Boolean(keys?.access_key_id || keys?.secret_access_key) ||

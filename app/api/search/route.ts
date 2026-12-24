@@ -6,7 +6,7 @@ import { readJson } from '@/lib/http/request'
 import { routes } from '@/lib/http/route'
 import { FIND_MAXIMUM, FIND_MINIMUM } from '@/lib/search/contract'
 import { findOwnContent } from '@/lib/search/service'
-import { findLimiter, rateLimitAccount } from '@/lib/security/rate-limit'
+import { findLimiter, spendLimit } from '@/lib/security/rate-limit'
 
 const api = routes('/api/search', {
   failure: { message: 'Search failed. Try again.' },
@@ -25,8 +25,7 @@ const findSchema = z.strictObject({
 export const POST = api(
   async (request) => {
     const { user } = await requireSession(request)
-    const limited = await rateLimitAccount(user.id, findLimiter)
-    if (limited) return limited
+    await spendLimit(findLimiter, `user:${user.id}`)
     const { q } = await readJson(request, findSchema, { limit: 1024 })
     return { data: await findOwnContent(user, q) }
   },

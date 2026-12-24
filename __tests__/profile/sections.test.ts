@@ -9,13 +9,12 @@ import {
   waitFor,
   within,
 } from '@testing-library/react'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { ProfileClient } from '@/components/profile'
 
 import { DEFAULT_APPEARANCE } from '@/lib/customization/schema'
-import { DEFAULT_PERSONAL_EMBED } from '@/lib/embeds/schema'
-import type { PROFILE_SECTIONS } from '@/lib/preferences/navigation'
+import { DEFAULT_PERSONAL_EMBED } from '@/lib/embeds/defaults'
 
 const mocks = vi.hoisted(() => ({
   permissions: [] as string[],
@@ -45,13 +44,13 @@ vi.mock('@/lib/auth/client', () => ({
 }))
 vi.mock('@/hooks/use-sign-out', () => ({ useSignOut: () => () => {} }))
 vi.mock('@/hooks/use-toast', () => ({
-  useToast: () => ({ toast: mocks.toast }),
+  toast: mocks.toast,
 }))
 
-vi.mock('@/components/profile/account', async () => ({
+vi.mock('@/components/profile/account/profile-account', async () => ({
   ProfileAccount: await mocks.card('name, photo, email'),
 }))
-vi.mock('@/components/profile/security', async () => ({
+vi.mock('@/components/profile/security/profile-security', async () => ({
   ProfileSecurity: await mocks.card('password form'),
 }))
 vi.mock('@/components/profile/security/sign-in-security', async () => ({
@@ -60,8 +59,8 @@ vi.mock('@/components/profile/security/sign-in-security', async () => ({
 vi.mock('@/components/profile/security/profile-sessions', async () => ({
   ProfileSessions: await mocks.card('sessions and history', 'active-sessions'),
 }))
-vi.mock('@/components/profile/uploads-section', async () => ({
-  UploadsSection: await mocks.card('uploads'),
+vi.mock('@/components/upload-profiles/profile-manager', async () => ({
+  ProfileManager: await mocks.card('uploads'),
 }))
 vi.mock('@/components/integrations/integrations-panel', async () => ({
   IntegrationsPanel: await mocks.card('integrations'),
@@ -72,7 +71,7 @@ vi.mock('@/components/embeds/personal-embed-settings', async () => ({
 vi.mock('@/components/invites/invite-manager', async () => ({
   InviteManager: await mocks.card('invites'),
 }))
-vi.mock('@/components/profile/export', async () => ({
+vi.mock('@/components/profile/export/profile-export', async () => ({
   ProfileExport: await mocks.card('export'),
 }))
 
@@ -93,19 +92,15 @@ const props = {
     storageUsed: 0,
     roles: [],
     permissions: [],
-    randomizeFileUrls: false,
     urlId: 'a1b2c',
     vanityId: null as string | null,
     fileCount: 0,
     shortUrlCount: 0,
-    defaultFileExpiration: null,
-    defaultFileExpirationAction: null,
   },
   quotasEnabled: false,
   formattedQuota: '',
   formattedUsed: '',
   usagePercentage: 0,
-  initialSection: 'account' as (typeof PROFILE_SECTIONS)[number],
   initialEmbed: DEFAULT_PERSONAL_EMBED,
   appearance: {
     brand: DEFAULT_APPEARANCE.brand,
@@ -131,12 +126,6 @@ const cards = () =>
 beforeEach(() => {
   mocks.permissions = MEMBER
   vi.clearAllMocks()
-  // The shell asks whether its sidebar is showing before it moves focus.
-  vi.stubGlobal('matchMedia', () => ({ matches: false }))
-})
-afterEach(() => {
-  cleanup()
-  vi.unstubAllGlobals()
 })
 
 describe('profile sections', () => {
@@ -162,11 +151,7 @@ describe('profile sections', () => {
     expect(within(identity).getByLabelText('Vanity URL')).toBeTruthy()
     expect(identity.querySelector('#vanity-url')).toBeTruthy()
     expect(screen.getByText(/^Your roles\./)).toBeTruthy()
-    // The jump links and the appearance card are gone, and nothing of
-    // Security is loaded until it is opened.
-    expect(screen.queryByRole('navigation', { name: /shortcuts/i })).toBeNull()
-    expect(screen.queryByText('Appearance')).toBeNull()
-    expect(document.getElementById('workspace-appearance')).toBeNull()
+    // Nothing of Security is loaded until it is opened.
     expect(document.getElementById('password')).toBeNull()
     expect(document.getElementById('active-sessions')).toBeNull()
   })
@@ -189,7 +174,7 @@ describe('profile sections', () => {
   })
 
   it('holds sign-in security, password, sessions and history in Security', () => {
-    open('?section=security', { initialSection: 'security' })
+    open('?section=security')
     expect(screen.getByRole('heading', { name: 'Security' })).toBeTruthy()
     expect(cards()).toEqual([
       'sign-in security',
@@ -202,6 +187,18 @@ describe('profile sections', () => {
         ?.contains(screen.getByText('Password'))
     ).toBe(true)
     expect(document.getElementById('profile-identity')).toBeNull()
+  })
+
+  it('has no upload settings for a role without upload profiles', async () => {
+    open('?section=uploads')
+    expect(
+      screen.getByText('Your role can’t change upload settings.')
+    ).toBeTruthy()
+    expect(cards()).toEqual([])
+    cleanup()
+    mocks.permissions = [...MEMBER, 'uploadProfiles.manage']
+    open('?section=uploads')
+    await waitFor(() => expect(cards()).toEqual(['uploads']))
   })
 
   it('describes the cards a limited account can actually use', () => {
@@ -240,7 +237,7 @@ describe('profile sections', () => {
         'files.read',
         'links.read',
       ].filter((permission) => permission !== missing)
-      open('?section=data', { initialSection: 'data' })
+      open('?section=data')
       const canExport = !missing
       expect(cards().includes('export')).toBe(canExport)
       const reminder = 'Export what you need first.'
@@ -266,37 +263,18 @@ describe('profile sections', () => {
     expect(cards()).toEqual(['sign-in security', 'sessions and history'])
   })
 
-  it.each([
-    ['?section=account#password', 'password'],
-    ['?section=account#sign-in-security', 'sign-in-security'],
-    ['?section=account#active-sessions', 'active-sessions'],
-    ['#active-sessions', 'active-sessions'],
-  ])('opens Security for the old address %s', (address, anchor) => {
-    // As the server renders it: it never sees the fragment.
-    open(address, { initialSection: 'account' })
+  it('opens the card an address names', () => {
+    open('?section=security#sign-in-security')
     expect(screen.getByRole('heading', { name: 'Security' })).toBeTruthy()
-    expect(window.location.search + window.location.hash).toBe(
-      `?section=security#${anchor}`
-    )
-    expect(document.getElementById(anchor)?.closest('[hidden]')).toBeNull()
+    const card = document.getElementById('sign-in-security')!
+    expect(card.closest('[hidden]')).toBeNull()
   })
-
-  it.each(['?section=appearance', '?section=account#workspace-appearance'])(
-    'opens Account for the old appearance address %s',
-    (address) => {
-      open(address)
-      expect(screen.getByRole('heading', { name: 'Account' })).toBeTruthy()
-      expect(window.location.search + window.location.hash).toBe(
-        '?section=account'
-      )
-    }
-  )
 })
 
 describe('profile invites', () => {
   it('stays for members who may invite but cannot open Users', () => {
     mocks.permissions = [...MEMBER, 'invites.create']
-    open('?section=invites', { initialSection: 'invites' })
+    open('?section=invites')
     expect(sections()).toContain('Invites')
     expect(screen.getByRole('heading', { name: 'Invites' })).toBeTruthy()
     expect(cards()).toEqual(['invites'])
@@ -310,7 +288,7 @@ describe('profile invites', () => {
   })
 
   it('is not offered without the permission to invite', () => {
-    open('?section=invites', { initialSection: 'invites' })
+    open('?section=invites')
     expect(sections()).not.toContain('Invites')
     expect(screen.getByRole('heading', { name: 'Account' })).toBeTruthy()
   })

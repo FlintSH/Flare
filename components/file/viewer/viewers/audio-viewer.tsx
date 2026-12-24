@@ -4,26 +4,11 @@ import { AudioPlayer } from '@/components/media/audio-player'
 
 import { ErrorState } from '../components/error-state'
 
-export function AudioViewer({
-  file,
-  src,
-}: {
-  file: { name: string }
-  src?: string
-}) {
-  const [failedUrl, setFailedUrl] = useState<string>()
+export function AudioViewer({ name, src }: { name: string; src: string }) {
+  const [failedSrc, setFailedSrc] = useState<string>()
 
-  if (src && failedUrl === src) {
+  if (failedSrc === src)
     return <ErrorState error="Couldn’t play this audio in your browser." />
-  }
 
-  return (
-    // The player is on the page from the start, idle until the file's address
-    // is known, so it never changes size.
-    <AudioPlayer
-      src={src}
-      name={file.name}
-      onError={() => src && setFailedUrl(src)}
-    />
-  )
+  return <AudioPlayer src={src} name={name} onError={() => setFailedSrc(src)} />
 }

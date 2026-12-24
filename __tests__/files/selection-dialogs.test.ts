@@ -1,27 +1,17 @@
 // @vitest-environment jsdom
-import { createElement, useState } from 'react'
+import { createElement, createRef, useState } from 'react'
 
 import type { FileType } from '@/types/components/file'
-import {
-  cleanup,
-  fireEvent,
-  render,
-  screen,
-  waitFor,
-} from '@testing-library/react'
-import {
-  afterEach,
-  beforeAll,
-  beforeEach,
-  describe,
-  expect,
-  it,
-  vi,
-} from 'vitest'
+import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { BatchAction } from '@/components/dashboard/file-card/actions'
-import { LibraryDialogs } from '@/components/dashboard/file-grid/library-parts'
-import { returnToSelectionBar } from '@/components/dashboard/file-grid/selection-focus'
+import {
+  type LibraryDialog,
+  LibraryDialogs,
+  SelectionBar,
+} from '@/components/dashboard/file-grid/library-parts'
+import { useReturnToSelectionBar } from '@/components/dashboard/file-grid/selection-focus'
 import {
   CreateArchiveDialog,
   DeleteFilesDialog,
@@ -43,21 +33,16 @@ const harness = vi.hoisted(() => ({
     }
   },
 }))
-vi.mock('@/lib/auth/client', () => ({
-  useSession: () => ({
-    status: 'authenticated',
-    data: {
-      user: {
-        id: 'owner',
-        permissions: ['files.share', 'files.update', 'files.delete'],
-      },
-    },
-  }),
-}))
+vi.mock('@/lib/auth/client', async () =>
+  (await import('../helpers/mocks')).signedInClient(() => [
+    'files.share',
+    'files.update',
+    'files.delete',
+  ])
+)
 vi.mock('@tanstack/react-query', () => ({ useQueryClient: () => ({}) }))
 vi.mock('@/hooks/use-toast', () => ({
   toast: harness.toast,
-  useToast: () => ({ toast: harness.toast }),
 }))
 vi.mock('@/lib/library/changes', () => ({ libraryChanged: async () => {} }))
 vi.mock(
@@ -87,40 +72,45 @@ const file = (id: string): FileType => ({
 })
 
 const closed = vi.fn()
+const acted = vi.fn()
 
 /** The selection and its open dialog, held as the file grid holds them. */
 function Library({ opened }: { opened: BatchAction }) {
   const [selected, setSelected] = useState(() => [file('a'), file('b')])
-  const [files, setFiles] = useState<FileType[] | null>(selected)
-  const of = (action: BatchAction) => (action === opened ? files : null)
+  const [dialog, setDialog] = useState<LibraryDialog | null>({
+    action: opened,
+    files: selected,
+  })
+  const [barRef] = useState(createRef<HTMLDivElement>)
+  const returnToSelectionBar = useReturnToSelectionBar(barRef)
   return createElement(
     'div',
     null,
+    createElement(SelectionBar, {
+      barRef,
+      user: { permissions: ['administrator'] },
+      files: [],
+      selectedFiles: selected,
+      onSelectedFilesChange: setSelected,
+      libraryLoading: false,
+      refreshing: false,
+      onAction: acted,
+      onDone: () => {},
+    }),
     createElement(
       'output',
       { 'data-testid': 'selected' },
       selected.map((entry) => `${entry.id} ${entry.visibility}`).join(', ')
     ),
     createElement(LibraryDialogs, {
-      dialogs: {
-        managingTags: false,
-        setManagingTags: () => {},
-        browsingArchive: null,
-        setBrowsingArchive: () => {},
-        taggingFiles: of('editTags'),
-        setTaggingFiles: setFiles,
-        movingFiles: of('move'),
-        setMovingFiles: setFiles,
-        creatingArchive: of('createArchive'),
-        setCreatingArchive: setFiles,
-        deletingFiles: of('delete'),
-        setDeletingFiles: setFiles,
-        editingFiles: of('access'),
-        setEditingFiles: setFiles,
-      },
+      dialog,
+      onDialogChange: setDialog,
       filters: readLibraryFilters(new URLSearchParams()),
       onTagDeleted: () => {},
-      onClosed: closed,
+      onClosed: (action) => {
+        closed(action)
+        returnToSelectionBar(action)
+      },
       onSelectedFilesChange: setSelected,
       sameLibrary: () => () => true,
     })
@@ -128,6 +118,7 @@ function Library({ opened }: { opened: BatchAction }) {
 }
 
 const selected = () => screen.getByTestId('selected').textContent
+const focused = () => (document.activeElement as HTMLElement).dataset.action
 const press = (name: string) =>
   fireEvent.click(screen.getByRole('button', { name }))
 
@@ -149,7 +140,6 @@ beforeAll(() =>
 beforeEach(() => {
   vi.clearAllMocks()
   refused = {}
-  Element.prototype.scrollIntoView = () => {}
   vi.stubGlobal(
     'fetch',
     vi.fn(async (path: string, init: RequestInit = {}) => {
@@ -160,11 +150,6 @@ beforeEach(() => {
       })
     })
   )
-})
-
-afterEach(() => {
-  cleanup()
-  vi.unstubAllGlobals()
 })
 
 describe('the selection, when one of its dialogs closes', () => {
@@ -179,8 +164,23 @@ describe('the selection, when one of its dialogs closes', () => {
     press(close)
     expect(screen.queryByRole('button', { name: close })).toBeNull()
     expect(selected()).toBe('a PUBLIC, b PUBLIC')
-    // The grid hears which action closed, to hand the keys back to it.
     expect(closed.mock.calls).toEqual([[action]])
+    expect(focused()).toBe(action)
+  })
+
+  it('returns to Actions when a narrower layout hides the button', () => {
+    render(createElement(Library, { opened: 'move' }))
+    document.querySelector<HTMLElement>('[data-action="move"]')!.focus =
+      () => {}
+    press('Close Move')
+    expect(document.activeElement?.textContent).toBe('Actions')
+  })
+
+  it('leaves the keys where something else already put them', () => {
+    render(createElement(Library, { opened: 'move' }))
+    screen.getByRole('button', { name: 'Done' }).focus()
+    press('Close Move')
+    expect(document.activeElement?.textContent).toBe('Done')
   })
 
   it('stays, as the sheet changed it, after the sheet closes', async () => {
@@ -215,86 +215,40 @@ describe('the selection, when one of its dialogs closes', () => {
     expect(selected()).toBe('')
     expect(screen.queryByRole('dialog')).toBeNull()
     expect(harness.toast).toHaveBeenCalledWith({ title: '2 files deleted' })
+    // The button keeps the keys, though it does nothing without a file.
+    expect(focused()).toBe('delete')
+    press('Delete')
+    expect(acted).not.toHaveBeenCalled()
   })
 })
 
-describe('returnToSelectionBar', () => {
-  /** A bar with Select all, two actions and Done, as the grid draws it. */
-  function bar(...disabled: string[]) {
-    const element = document.createElement('div')
-    element.innerHTML = `
-      <input type="checkbox" aria-label="Select visible files" />
-      <button aria-expanded="true">Actions</button>
-      <button data-action="access">Access and expiration</button>
-      <button data-action="delete">Delete</button>
-      <button>Done</button>`
-    for (const control of element.querySelectorAll<
-      HTMLInputElement | HTMLButtonElement
-    >('input, button'))
-      control.disabled = disabled.includes(
-        control.textContent || control.getAttribute('aria-label')!
-      )
-    document.body.append(element)
-    return element
+it.each(['libraryLoading', 'refreshing'] as const)(
+  'a bar button keeps the keys but does nothing during %s',
+  (flag) => {
+    const bar = (busy: boolean) =>
+      createElement(SelectionBar, {
+        barRef: createRef<HTMLDivElement>(),
+        user: { permissions: ['administrator'] },
+        files: [],
+        selectedFiles: [file('a')],
+        onSelectedFilesChange: () => {},
+        libraryLoading: false,
+        refreshing: false,
+        [flag]: busy,
+        onAction: acted,
+        onDone: () => {},
+      })
+    const { rerender } = render(bar(false))
+    const move = screen.getByRole<HTMLButtonElement>('button', { name: 'Move' })
+    move.focus()
+    rerender(bar(true))
+    expect(focused()).toBe('move')
+    // A browser takes the focus from a disabled button; jsdom doesn't.
+    expect(move.disabled).toBe(false)
+    press('Move')
+    expect(acted).not.toHaveBeenCalled()
+    rerender(bar(false))
+    press('Move')
+    expect(acted.mock.calls).toEqual([['move']])
   }
-  const focused = () =>
-    document.activeElement?.textContent ||
-    document.activeElement?.getAttribute('aria-label')
-
-  afterEach(() => {
-    document.body.replaceChildren()
-  })
-
-  it('puts the keys on the button for the action that closed', async () => {
-    returnToSelectionBar(bar(), 'access')
-    await waitFor(() => expect(focused()).toBe('Access and expiration'))
-  })
-
-  it('returns to Actions when a narrower layout hides the trigger', async () => {
-    const element = bar()
-    element
-      .querySelector('[aria-expanded]')!
-      .setAttribute('aria-expanded', 'false')
-    element.querySelector<HTMLButtonElement>('[data-action="access"]')!.focus =
-      () => {}
-    returnToSelectionBar(element, 'access')
-    await waitFor(() => expect(focused()).toBe('Actions'))
-  })
-
-  it('lets the next dialog return to its own button', async () => {
-    const element = bar()
-    returnToSelectionBar(element, 'access')
-    await waitFor(() => expect(focused()).toBe('Access and expiration'))
-    ;(document.activeElement as HTMLElement).blur()
-    returnToSelectionBar(element, 'delete')
-    await waitFor(() => expect(focused()).toBe('Delete'))
-  })
-
-  // Nothing is selected after a delete: the bar's actions wait for a file.
-  const emptied = ['Access and expiration', 'Delete']
-
-  it('uses the bar’s first control that can take them when that button can’t', async () => {
-    returnToSelectionBar(bar(...emptied), 'delete')
-    await waitFor(() => expect(focused()).toBe('Select visible files'))
-  })
-
-  it('moves on when the library reloading disables the control it chose', async () => {
-    returnToSelectionBar(bar(...emptied), 'delete')
-    await waitFor(() => expect(focused()).toBe('Select visible files'))
-    // Nothing is left in view: only Done can take the keys.
-    const all = document.activeElement as HTMLInputElement
-    all.blur()
-    all.disabled = true
-    await waitFor(() => expect(focused()).toBe('Done'))
-  })
-
-  it('leaves the keys where something else already put them', async () => {
-    const elsewhere = document.createElement('button')
-    elsewhere.textContent = 'Upload'
-    document.body.append(elsewhere)
-    elsewhere.focus()
-    returnToSelectionBar(bar(), 'access')
-    await new Promise((resolve) => setTimeout(resolve, 80))
-    expect(focused()).toBe('Upload')
-  })
-})
+)

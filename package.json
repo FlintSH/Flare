@@ -14,12 +14,11 @@
   "scripts": {
     "dev": "NODE_ENV=development bun --watch server/index.ts",
     "postinstall": "bun --bun x prisma generate",
-    "build": "bun scripts/check-types.ts && bun --bun x vite build && bun scripts/build-server.ts",
+    "build": "[ \"$FLARE_SKIP_BUILD_TYPECHECK\" = 1 ] || bun --bun x tsc --noEmit && bun --bun x vite build && bun scripts/build-server.ts",
     "start": "bun dist/server/index.mjs",
     "lint": "bun --bun x eslint --cache --cache-strategy content --cache-location node_modules/.cache/eslint/ app client components hooks lib server",
     "test": "vitest run",
     "test:watch": "vitest",
-    "verify:tla": "node scripts/verify-tla.mjs",
     "format": "bun --bun x prettier --write \"**/*.{ts,tsx,js,jsx,json,md}\"",
     "format:check": "bun --bun x prettier --check --cache --cache-strategy content --cache-location node_modules/.cache/prettier/checked \"**/*.{ts,tsx,js,jsx,json,md}\"",
     "prepare": "husky install",
@@ -28,8 +27,7 @@
     "knip:deps": "knip --dependencies",
     "knip:files": "knip --files",
     "knip:prod": "knip --production",
-    "knip:fix": "knip --fix",
-    "doctor": "bunx react-doctor@latest"
+    "knip:fix": "knip --fix"
   },
   "trustedDependencies": [
     "@prisma/client",
@@ -38,13 +36,10 @@
     "sharp"
   ],
   "overrides": {
-    "postcss": "^8.5.25",
-    "sharp": "^0.35.5",
     "brace-expansion": "^2.1.4",
     "glob": "^14.0.7",
     "deepmerge-ts": "8.0.2",
     "effect": "3.22.6",
-    "vite": "^8.4.4",
     "semver": "^7.8.6"
   },
   "dependencies": {
@@ -88,7 +83,6 @@
     "@radix-ui/react-switch": "^1.3.7",
     "@radix-ui/react-tabs": "^1.1.21",
     "@radix-ui/react-toast": "^1.2.23",
-    "@radix-ui/react-tooltip": "^1.2.16",
     "@simplewebauthn/browser": "^14.0.0",
     "@simplewebauthn/server": "^14.0.3",
     "@tanstack/react-query": "^5.103.2",
@@ -99,7 +93,6 @@
     "class-variance-authority": "^0.7.1",
     "clsx": "^2.1.1",
     "date-fns": "^2.30.0",
-    "dompurify": "^3.5.1",
     "fast-equals": "^5.4.3",
     "file-type": "^21.3.4",
     "hono": "^5.0.3",
@@ -123,7 +116,6 @@
     "tailwind-merge": "^2.6.1",
     "tailwindcss-animate": "^1.0.7",
     "tar-stream": "^3.2.2",
-    "yauzl": "^3.4.0",
     "zod": "^4.6.6"
   },
   "devDependencies": {
@@ -157,14 +149,13 @@
     "knip": "^5.88.1",
     "lint-staged": "^15.5.2",
     "postcss": "^8.5.28",
-    "postcss-load-config": "^6.0.1",
     "prettier": "^3.9.9",
     "tailwindcss": "^3.4.19",
-    "tla": "^0.0.22",
     "typescript": "^5.9.3",
     "typescript-eslint": "^8.76.0",
     "vite": "^8.4.4",
-    "vitest": "^4.1.12"
+    "vitest": "^4.1.12",
+    "yauzl": "^3.4.0"
   },
   "lint-staged": {
     "**/*.{ts,tsx,js,jsx,json,md}": "prettier --write"

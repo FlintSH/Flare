@@ -1,3 +1,4 @@
+// @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { type LibraryFilters, readLibraryFilters } from '@/lib/library/contract'
@@ -9,137 +10,38 @@ import {
 
 import { useFileLibraryPosition } from '@/hooks/use-file-library-position'
 
-const harness = vi.hoisted(() => ({
-  slots: [] as unknown[],
-  cursor: 0,
-  effects: [] as (() => void)[],
-}))
-vi.mock('react', () => ({
-  useState: vi.fn(),
-  // Explicit renders call effects synchronously, so the latest callback is it.
-  useEffectEvent: (callback: unknown) => callback,
-  useRef: (initial: unknown) => {
-    const index = harness.cursor++
-    if (!(index in harness.slots)) harness.slots[index] = { current: initial }
-    return harness.slots[index]
-  },
-  useCallback: (callback: unknown, dependencies: unknown[]) => {
-    const index = harness.cursor++
-    const previous = harness.slots[index] as
-      { callback: unknown; dependencies: unknown[] } | undefined
-    if (
-      !previous ||
-      dependencies.some(
-        (value, i) => !Object.is(value, previous.dependencies[i])
-      )
-    ) {
-      harness.slots[index] = { callback, dependencies }
-      return callback
-    }
-    return previous.callback
-  },
-  useEffect: (effect: () => void | (() => void), dependencies: unknown[]) => {
-    const index = harness.cursor++
-    const previous = harness.slots[index] as
-      { dependencies: unknown[]; cleanup?: () => void } | undefined
-    if (
-      previous &&
-      dependencies.every((value, i) =>
-        Object.is(value, previous.dependencies[i])
-      )
-    )
-      return
-    harness.effects.push(() => {
-      previous?.cleanup?.()
-      harness.slots[index] = { dependencies, cleanup: effect() }
-    })
-  },
-}))
-vi.mock('@/lib/router/navigation', () => ({
-  usePathname: vi.fn(),
-  useRouter: vi.fn(),
-  useSearchParams: vi.fn(),
-  useLinkStatus: () => ({ pending: false }),
-}))
+import { hookRenderer } from '../fixtures/hook'
 
 const filters = readLibraryFilters(new URLSearchParams())
 const key = libraryPositionKey(filters)
-const nextState = {
-  __NA: true,
-  __PRIVATE_NEXTJS_INTERNALS_TREE: ['dashboard'],
-  preserved: 'value',
-}
-let location: { pathname: string; search: string }
-let history: {
-  state: unknown
-  replaceState: ReturnType<typeof vi.fn>
-  pushState: ReturnType<typeof vi.fn>
-}
-let listeners: Map<string, Set<(event?: unknown) => void>>
+const otherState = { preserved: 'value' }
 let onRestore: () => void
-class LinkElement {
-  closest() {
-    return this
-  }
-}
-function dispatch(type: string, event?: unknown) {
-  listeners.get(type)?.forEach((listener) => listener(event))
-}
-function render(
-  selected: LibraryFilters = filters,
-  query = '',
-  scope?: string
-) {
-  harness.cursor = 0
-  harness.effects = []
-  // eslint-disable-next-line react-hooks/rules-of-hooks
-  const result = useFileLibraryPosition(
+/** Moves the address and its history state without telling the hook. */
+const go = (path: string, state: unknown = window.history.state) =>
+  History.prototype.replaceState.call(window.history, state, '', path)
+const dispatch = (type: string) => window.dispatchEvent(new Event(type))
+type Props = { selected: LibraryFilters; query: string; scope?: string }
+const hook = hookRenderer(({ selected, query, scope }: Props) =>
+  useFileLibraryPosition(
     selected,
     '/dashboard',
     query,
     () => onRestore(),
     scope
   )
-  harness.effects.forEach((effect) => effect())
-  return result
-}
-function unmount() {
-  for (const slot of harness.slots) {
-    const effect = slot as { cleanup?: () => void } | undefined
-    effect?.cleanup?.()
-  }
-}
+)
+const render = (selected = filters, query = '', scope?: string) =>
+  hook.render({ selected, query, scope })
 
 beforeEach(() => {
-  harness.slots = []
-  listeners = new Map()
-  location = { pathname: '/dashboard', search: '' }
-  history = {
-    state: nextState,
-    replaceState: vi.fn((state: unknown) => {
-      history.state = state
-    }),
-    pushState: vi.fn(),
-  }
+  go('/dashboard', otherState)
+  vi.spyOn(window.history, 'replaceState')
+  vi.spyOn(window.history, 'pushState')
   onRestore = vi.fn()
   vi.useFakeTimers()
-  vi.stubGlobal('Element', LinkElement)
-  vi.stubGlobal('window', {
-    location,
-    history,
-    addEventListener: (type: string, listener: (event?: unknown) => void) => {
-      const group = listeners.get(type) ?? new Set()
-      group.add(listener)
-      listeners.set(type, group)
-    },
-    removeEventListener: (type: string, listener: (event?: unknown) => void) =>
-      listeners.get(type)?.delete(listener),
-  })
 })
 afterEach(() => {
-  unmount()
-  vi.useRealTimers()
-  vi.unstubAllGlobals()
+  hook.unmount()
 })
 
 describe('file library history positions', () => {
@@ -148,7 +50,7 @@ describe('file library history positions', () => {
     (scope) => {
       const aliceScope = 'alice:first-session'
       const aliceKey = libraryPositionKey(filters, aliceScope)
-      history.state = withLibraryPosition(nextState, aliceKey, 11999)
+      go(location.href, withLibraryPosition(otherState, aliceKey, 11999))
       expect(render(filters, '', aliceScope).position.current).toBe(11999)
       expect(render(filters, '', scope).position.current).toBe(0)
       dispatch('popstate')
@@ -179,83 +81,71 @@ describe('file library history positions', () => {
     )
     expect(libraryPositionKey(first)).toBe(libraryPositionKey(equivalent))
     expect(
-      readLibraryPosition(withLibraryPosition(nextState, key, 11999), key, 0)
+      readLibraryPosition(withLibraryPosition(otherState, key, 11999), key, 0)
     ).toBe(11999)
     for (const state of [
       null,
       {},
-      withLibraryPosition(nextState, 'different', 99),
-      withLibraryPosition(nextState, key, -1),
-      withLibraryPosition(nextState, key, 1.5),
+      withLibraryPosition(otherState, 'different', 99),
+      withLibraryPosition(otherState, key, -1),
+      withLibraryPosition(otherState, key, 1.5),
     ])
       expect(readLibraryPosition(state, key, 48)).toBe(48)
   })
 
-  it('keeps the history key earlier builds saved, so their entries still restore', () => {
-    const view = readLibraryFilters(
-      new URLSearchParams(
-        'folder=f1&tag=t1&search=cat&types=image/png,image/gif&visibility=public,hasPassword&dateFrom=2026-01-01T00:00:00.000Z&sortBy=oldest&groupBy=month&page=3&limit=50'
-      )
-    )
-    expect(libraryPositionKey(view, 'scope')).toBe(
-      '{"scope":"scope","folder":"f1","tag":"t1","search":"cat","types":["image/gif","image/png"],"visibility":["hasPassword","public"],"dateFrom":"2026-01-01T00:00:00.000Z","dateTo":null,"sortBy":"oldest","groupBy":"month","page":3,"limit":50}'
-    )
-    expect(key).toBe(
-      '{"folder":null,"tag":null,"search":"","types":[],"visibility":[],"dateFrom":null,"dateTo":null,"sortBy":"newest","groupBy":"none","page":1,"limit":24}'
-    )
-  })
-
   it('restores the current entry immediately on mount and preserves legacy page fallback', () => {
-    history.state = withLibraryPosition(nextState, key, 11999)
+    go(location.href, withLibraryPosition(otherState, key, 11999))
     expect(render().position.current).toBe(11999)
     expect(history.replaceState).not.toHaveBeenCalled()
-    location.search = '?page=3'
+    go('/dashboard?page=3')
     expect(render({ ...filters, page: 3 }, 'page=3').position.current).toBe(48)
   })
 
-  it('bounds scroll writes to twice a second and preserves Next router state without changing URL or adding entries', () => {
-    const hook = render()
-    hook.record(10)
+  it('bounds scroll writes to twice a second and preserves other history state without changing URL or adding entries', () => {
+    const view = render()
+    view.record(10)
     vi.advanceTimersByTime(200)
-    hook.record(20)
+    view.record(20)
     vi.advanceTimersByTime(299)
     expect(history.replaceState).not.toHaveBeenCalled()
     vi.advanceTimersByTime(1)
     expect(history.replaceState).toHaveBeenCalledTimes(1)
-    expect(history.replaceState.mock.calls[0]).toEqual([
-      withLibraryPosition(nextState, key, 20),
+    expect(vi.mocked(history.replaceState).mock.calls[0]).toEqual([
+      withLibraryPosition(otherState, key, 20),
       '',
     ])
     expect(history.pushState).not.toHaveBeenCalled()
-    expect(location).toEqual({ pathname: '/dashboard', search: '' })
-    hook.record(20)
+    expect(location.pathname + location.search).toBe('/dashboard')
+    view.record(20)
     vi.advanceTimersByTime(500)
     expect(history.replaceState).toHaveBeenCalledTimes(1)
   })
 
   it('flushes the latest position before a file link navigates and never overwrites its destination entry on cleanup', () => {
-    const hook = render()
-    hook.record(11996)
-    dispatch('click', { target: new LinkElement() })
+    const view = render()
+    view.record(11996)
+    const link = document.createElement('a')
+    link.href = '/alex/holiday.png'
+    document.body.append(link)
+    link.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    link.remove()
     expect(readLibraryPosition(history.state, key, 0)).toBe(11996)
-    location.pathname = '/alex/holiday.png'
-    history.state = { ...nextState, sharePage: true }
-    hook.record(0) // A queued final render during route navigation.
-    unmount()
+    go('/alex/holiday.png')
+    go(location.href, { ...otherState, sharePage: true })
+    view.record(0) // A queued final render during route navigation.
+    hook.unmount()
+    dispatch('pagehide')
     expect(history.replaceState).toHaveBeenCalledTimes(1)
-    expect(history.state).toEqual({ ...nextState, sharePage: true })
-    expect([...listeners.values()].every((group) => group.size === 0)).toBe(
-      true
-    )
+    expect(history.state).toEqual({ ...otherState, sharePage: true })
   })
 
   it('does not corrupt an old filter entry while router.push is still committing its URL', () => {
     const selected = { ...filters, search: 'invoice' }
-    const hook = render(selected) // Local controls changed; URL is still old.
-    hook.record(48)
+    const view = render(selected) // Local controls changed; URL is still old.
+    view.record(48)
     vi.advanceTimersByTime(500)
     expect(history.replaceState).not.toHaveBeenCalled()
-    location.search = '?search=invoice'
+    go('/dashboard?search=invoice')
     const committed = render(selected, 'search=invoice')
     committed.record(96)
     vi.advanceTimersByTime(500)
@@ -265,11 +155,11 @@ describe('file library history positions', () => {
   })
 
   it('restores same-filter popstate and cancels a pending write from the entry being left', () => {
-    const hook = render()
-    hook.record(999)
-    history.state = withLibraryPosition(nextState, key, 5000)
+    const view = render()
+    view.record(999)
+    go(location.href, withLibraryPosition(otherState, key, 5000))
     dispatch('popstate')
-    expect(hook.position.current).toBe(5000)
+    expect(view.position.current).toBe(5000)
     expect(onRestore).toHaveBeenCalledTimes(1)
     vi.advanceTimersByTime(500)
     expect(readLibraryPosition(history.state, key, 0)).toBe(5000)
@@ -277,77 +167,76 @@ describe('file library history positions', () => {
   })
 
   it('keeps its place while a sheet opens, steps and closes over it', () => {
-    history.state = withLibraryPosition(nextState, key, 700)
-    let hook = render()
-    expect(hook.position.current).toBe(700)
-    hook.record(720)
+    go(location.href, withLibraryPosition(otherState, key, 700))
+    let view = render()
+    expect(view.position.current).toBe(700)
+    view.record(720)
     // The sheet's own entry: no saved place of its own.
-    location.search = '?file=a'
-    history.state = null
-    hook = render(filters, 'file=a')
-    expect(hook.position.current).toBe(720)
-    location.search = '?file=b'
-    hook = render(filters, 'file=b')
-    expect(hook.position.current).toBe(720)
+    go('/dashboard?file=a')
+    go(location.href, null)
+    view = render(filters, 'file=a')
+    expect(view.position.current).toBe(720)
+    go('/dashboard?file=b')
+    view = render(filters, 'file=b')
+    expect(view.position.current).toBe(720)
     // Back to the library's entry.
-    location.search = ''
-    history.state = withLibraryPosition(nextState, key, 700)
+    go('/dashboard')
+    go(location.href, withLibraryPosition(otherState, key, 700))
     dispatch('popstate')
-    hook = render()
-    expect(hook.position.current).toBe(720)
+    view = render()
+    expect(view.position.current).toBe(720)
     expect(onRestore).not.toHaveBeenCalled()
   })
 
   it('keeps its place when React draws a closed sheet before popstate reaches it', () => {
-    history.state = withLibraryPosition(nextState, key, 700)
-    let hook = render()
-    location.search = '?file=a'
-    history.state = null
-    hook = render(filters, 'file=a')
-    // Back: the App Router's listener draws the library's address first.
-    location.search = ''
-    history.state = withLibraryPosition(nextState, key, 700)
-    hook = render()
+    go(location.href, withLibraryPosition(otherState, key, 700))
+    let view = render()
+    go('/dashboard?file=a')
+    go(location.href, null)
+    view = render(filters, 'file=a')
+    // Back: the router's listener draws the library's address first.
+    go('/dashboard')
+    go(location.href, withLibraryPosition(otherState, key, 700))
+    view = render()
     dispatch('popstate')
     expect(onRestore).not.toHaveBeenCalled()
-    expect(hook.position.current).toBe(700)
+    expect(view.position.current).toBe(700)
     // Once that Back is over, a same-address entry still restores.
     vi.advanceTimersByTime(0)
-    history.state = withLibraryPosition(nextState, key, 1200)
+    go(location.href, withLibraryPosition(otherState, key, 1200))
     dispatch('popstate')
     expect(onRestore).toHaveBeenCalledTimes(1)
-    expect(hook.position.current).toBe(1200)
+    expect(view.position.current).toBe(1200)
   })
 
   it('restores another filter entry after popstate and ignores foreign paths', () => {
-    const hook = render()
-    hook.record(48)
+    const view = render()
+    view.record(48)
     const selected = { ...filters, search: 'invoice' }
-    location.search = '?search=invoice'
-    history.state = withLibraryPosition(
-      nextState,
-      libraryPositionKey(selected),
-      200
+    go('/dashboard?search=invoice')
+    go(
+      location.href,
+      withLibraryPosition(otherState, libraryPositionKey(selected), 200)
     )
     dispatch('popstate')
     expect(onRestore).not.toHaveBeenCalled()
     expect(render(selected, 'search=invoice').position.current).toBe(200)
-    location.pathname = '/other'
+    go('/other')
     dispatch('popstate')
     expect(onRestore).not.toHaveBeenCalled()
     expect(history.replaceState).not.toHaveBeenCalled()
   })
 
   it('flushes on pagehide and treats restricted history as a recoverable browser limitation', () => {
-    const hook = render()
-    hook.record(600)
+    const view = render()
+    view.record(600)
     dispatch('pagehide')
     expect(readLibraryPosition(history.state, key, 0)).toBe(600)
-    history.replaceState.mockImplementation(() => {
+    vi.mocked(history.replaceState).mockImplementation(() => {
       throw new Error('History quota')
     })
-    hook.record(900)
+    view.record(900)
     expect(() => vi.advanceTimersByTime(500)).not.toThrow()
-    expect(hook.position.current).toBe(900)
+    expect(view.position.current).toBe(900)
   })
 })

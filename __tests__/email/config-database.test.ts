@@ -1,6 +1,5 @@
 import {
   afterAll,
-  afterEach,
   beforeAll,
   beforeEach,
   describe,
@@ -8,6 +7,8 @@ import {
   it,
   vi,
 } from 'vitest'
+
+import { testDatabaseUrl } from '../helpers/database'
 
 const authentication = vi.hoisted(() => ({ id: '' }))
 vi.mock('@/lib/auth/server', async (original) => ({
@@ -25,11 +26,8 @@ vi.mock('@/lib/http/access', async (importOriginal) => ({
   requireAccount: async () => ({ id: authentication.id }),
 }))
 
-const databaseUrl = process.env.FLARE_EMAIL_CONFIG_DATABASE_URL
+const databaseUrl = testDatabaseUrl('email_config')
 const suite = databaseUrl ? describe : describe.skip
-
-// Real queries; a full parallel run can take one past the 5 s default.
-vi.setConfig({ testTimeout: 30_000 })
 
 suite('email configuration against disposable PostgreSQL', () => {
   let prisma: typeof import('@/lib/database/prisma').prisma
@@ -40,12 +38,6 @@ suite('email configuration against disposable PostgreSQL', () => {
   let accountModule: typeof import('@/lib/email/account')
 
   beforeAll(async () => {
-    const url = new URL(databaseUrl!)
-    if (
-      !['localhost', '127.0.0.1'].includes(url.hostname) ||
-      !url.pathname.endsWith('_test')
-    )
-      throw new Error('Use an explicitly named disposable local _test database')
     vi.stubEnv('DATABASE_URL', databaseUrl!)
     vi.stubEnv('NEXTAUTH_SECRET', 'public-disposable-config-test-secret-2026')
     vi.stubEnv('NEXTAUTH_URL', 'https://flare.example.test')
@@ -67,7 +59,6 @@ suite('email configuration against disposable PostgreSQL', () => {
       },
     })
   })
-  afterEach(() => vi.restoreAllMocks())
   afterAll(async () => {
     await prisma?.$disconnect()
     vi.unstubAllEnvs()
@@ -234,7 +225,11 @@ suite('email configuration against disposable PostgreSQL', () => {
   it('serializes independent email and appearance writes without losing either change', async () => {
     await Promise.all([
       configModule.saveEmailConfig(workingConfig()),
-      appConfig.updateConfig({ settings: { appearance: { theme: 'light' } } }),
+      prisma.$transaction((tx) =>
+        appConfig.applyConfigUpdate(tx, {
+          settings: { appearance: { theme: 'light' } },
+        })
+      ),
     ])
     const actual = await appConfig.getConfig()
     expect(actual.settings.appearance.theme).toBe('light')
@@ -268,14 +263,6 @@ suite('email configuration against disposable PostgreSQL', () => {
     ).toBe('off')
   })
 
-  function deferred() {
-    let resolve!: () => void
-    const promise = new Promise<void>((done) => {
-      resolve = done
-    })
-    return { promise, resolve }
-  }
-
   async function profileAccount() {
     const { hash } = await import('bcryptjs')
     const account = await prisma.user.create({
@@ -303,8 +290,8 @@ suite('email configuration against disposable PostgreSQL', () => {
 
   it('rejects a direct profile address change when email is enabled after its initial policy read', async () => {
     const account = await profileAccount()
-    const waiting = deferred()
-    const resume = deferred()
+    const waiting = Promise.withResolvers<void>()
+    const resume = Promise.withResolvers<void>()
     const readPolicy = configModule.getEmailConfigForUpdate
     vi.spyOn(configModule, 'getEmailConfigForUpdate').mockImplementationOnce(
       async (tx) => {
@@ -334,8 +321,8 @@ suite('email configuration against disposable PostgreSQL', () => {
 
   it('holds policy activation until an in-flight legacy profile change commits', async () => {
     const account = await profileAccount()
-    const waiting = deferred()
-    const resume = deferred()
+    const waiting = Promise.withResolvers<void>()
+    const resume = Promise.withResolvers<void>()
     const lockUser = accountModule.lockEmailUser
     vi.spyOn(accountModule, 'lockEmailUser').mockImplementationOnce(
       async (tx, id) => {
@@ -374,8 +361,8 @@ suite('email configuration against disposable PostgreSQL', () => {
 
   it('uses newly enabled policy for password-change session invalidation', async () => {
     const account = await profileAccount()
-    const waiting = deferred()
-    const resume = deferred()
+    const waiting = Promise.withResolvers<void>()
+    const resume = Promise.withResolvers<void>()
     const readPolicy = configModule.getEmailConfigForUpdate
     vi.spyOn(configModule, 'getEmailConfigForUpdate').mockImplementationOnce(
       async (tx) => {

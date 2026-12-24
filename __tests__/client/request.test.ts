@@ -1,14 +1,13 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { fetchEmailCapabilities } from '@/components/email/api'
+import { archiveErrorMessage } from '@/components/archives/archive-utils'
+import { passkeyError } from '@/components/auth/security-api'
 
-import { updateProfile } from '@/lib/client/profile'
 import {
   RefusedRequest,
   apiRequest,
   refusal,
   retryable,
-  sendRequest,
 } from '@/lib/client/request'
 
 const fetchMock = vi.fn<typeof fetch>()
@@ -16,10 +15,6 @@ const fetchMock = vi.fn<typeof fetch>()
 beforeEach(() => {
   fetchMock.mockReset()
   vi.stubGlobal('fetch', fetchMock)
-})
-
-afterEach(() => {
-  vi.unstubAllGlobals()
 })
 
 const sent = () => fetchMock.mock.calls[0][1] as RequestInit
@@ -147,11 +142,42 @@ describe('apiRequest', () => {
     ).rejects.toMatchObject({ name: 'AbortError' })
   })
 
-  it('passes network failures through unchanged', async () => {
-    fetchMock.mockRejectedValueOnce(new TypeError('Failed to fetch'))
-    const failed = apiRequest('/api/profile/upload-token')
-    await expect(failed).rejects.toThrow('Failed to fetch')
-    await expect(failed).rejects.not.toBeInstanceOf(RefusedRequest)
+  it('words a lost connection as the caller’s fallback, and says asking again can help', async () => {
+    const lost = new TypeError('Failed to fetch')
+    fetchMock.mockRejectedValueOnce(lost)
+    const failed = await apiRequest('/api/tags', {
+      fallback: 'Couldn’t save the tag. Try again.',
+    }).catch((error: unknown) => error)
+    expect(failed).toBeInstanceOf(TypeError)
+    expect(failed).toMatchObject({
+      message: 'Couldn’t save the tag. Try again.',
+      cause: lost,
+    })
+    expect(retryable(failed)).toBe(true)
+
+    fetchMock.mockRejectedValueOnce(lost)
+    await expect(apiRequest('/api/tags')).rejects.toThrow(
+      'Couldn’t complete the request. Try again.'
+    )
+  })
+
+  it('words a connection lost in the middle of the answer the same way', async () => {
+    fetchMock.mockResolvedValueOnce(
+      new Response(
+        new ReadableStream({
+          start: (stream) => stream.error(new TypeError('network error')),
+        })
+      )
+    )
+    await expect(
+      apiRequest('/api/tags', { fallback: 'Couldn’t load your tags.' })
+    ).rejects.toThrow('Couldn’t load your tags.')
+  })
+
+  it('leaves an abort during the request alone', async () => {
+    const abort = new DOMException('The operation was aborted.', 'AbortError')
+    fetchMock.mockRejectedValueOnce(abort)
+    await expect(apiRequest('/api/tags')).rejects.toBe(abort)
   })
 
   it('rejects a successful answer that is not JSON, such as a proxy’s sign-in page', async () => {
@@ -167,22 +193,6 @@ describe('apiRequest', () => {
     await expect(answered).rejects.toThrow(
       'Unable to load account activity. Please try again.'
     )
-  })
-})
-
-describe('sendRequest', () => {
-  it('sends the request apiRequest sends and hands back the raw answer', async () => {
-    const answer = new Response('{}', { status: 202 })
-    fetchMock.mockResolvedValueOnce(answer)
-    await expect(
-      sendRequest('/api/files/id/archive/share', { body: { after: 3 } })
-    ).resolves.toBe(answer)
-    expect(sent()).toMatchObject({
-      method: 'POST',
-      cache: 'no-store',
-      headers: { 'Content-Type': 'application/json' },
-      body: '{"after":3}',
-    })
   })
 })
 
@@ -221,6 +231,19 @@ describe('refusal', () => {
   })
 })
 
+describe('requests made without apiRequest', () => {
+  it('never show the browser’s words for a lost connection', () => {
+    const lost = new TypeError('Failed to fetch')
+    expect(archiveErrorMessage(lost)).toBe(
+      'Couldn’t complete the archive request. Try again.'
+    )
+    expect(passkeyError(lost)).toBe('Couldn’t complete the request. Try again.')
+    const refused = new RefusedRequest('Too many requests', 429)
+    expect(archiveErrorMessage(refused)).toBe('Too many requests')
+    expect(passkeyError(refused)).toBe('Too many requests')
+  })
+})
+
 describe('retryable', () => {
   it('offers another attempt only when one can help', async () => {
     expect(retryable(new TypeError('Failed to fetch'))).toBe(true)
@@ -233,48 +256,5 @@ describe('retryable', () => {
         retryable(new RefusedRequest('Refused', status)),
         `${status}`
       ).toBe(false)
-  })
-})
-
-describe('email capabilities', () => {
-  it('are read uncached like every other request', async () => {
-    fetchMock.mockResolvedValueOnce(
-      Response.json({ enabled: true, recoveryEnabled: false })
-    )
-    await expect(fetchEmailCapabilities()).resolves.toEqual({
-      enabled: true,
-      recoveryEnabled: false,
-    })
-    expect(fetchMock).toHaveBeenLastCalledWith(
-      '/api/auth/email/capabilities',
-      expect.objectContaining({ method: 'GET', cache: 'no-store' })
-    )
-  })
-})
-
-describe('updateProfile', () => {
-  it('saves fields with PUT /api/profile and returns the saved profile', async () => {
-    const profile = {
-      id: 'user-1',
-      name: 'Alex',
-      email: 'alex@example.test',
-      image: null,
-      randomizeFileUrls: true,
-      vanityId: null,
-    }
-    fetchMock.mockResolvedValueOnce(
-      Response.json({ data: profile, success: true })
-    )
-    await expect(updateProfile({ randomizeFileUrls: true })).resolves.toEqual(
-      profile
-    )
-    expect(fetchMock).toHaveBeenCalledWith(
-      '/api/profile',
-      expect.objectContaining({
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: '{"randomizeFileUrls":true}',
-      })
-    )
   })
 })

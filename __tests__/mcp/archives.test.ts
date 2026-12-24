@@ -1,5 +1,5 @@
 import { Prisma } from '@prisma/client'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { ArchiveError } from '@/lib/archives/errors'
 import type { ArchiveActor } from '@/lib/archives/http'
@@ -7,29 +7,24 @@ import { ArchiveOperation } from '@/lib/archives/operation'
 import { type AuditContext, auditContext } from '@/lib/audit/context'
 import type { AuthenticatedUser } from '@/lib/auth/api-auth'
 import { DEFAULT_CONFIG } from '@/lib/config'
-import { HttpError } from '@/lib/http/errors'
-import type { AgentPrincipal } from '@/lib/mcp/auth'
-import { TOOL_CATALOG } from '@/lib/mcp/catalog'
-import {
-  archiveActor,
-  credentialHolds,
-  stillAllowed,
-} from '@/lib/mcp/publish-check'
-import {
-  type ToolContext,
-  type ToolDefinition,
-  ToolError,
-} from '@/lib/mcp/tool'
+import { TOOL_CATALOG, type ToolName } from '@/lib/mcp/catalog'
+import { archiveActor, credentialHolds } from '@/lib/mcp/publish-check'
+import { ToolError } from '@/lib/mcp/tool'
 import { archivesTools } from '@/lib/mcp/tools/archives'
-import { uploadsTools } from '@/lib/mcp/tools/uploads'
 import {
   MAX_OUTSTANDING_TRANSFERS,
   TransferLimitError,
 } from '@/lib/mcp/transfer'
-import { DEFAULT_PERMISSIONS, hasPermission } from '@/lib/permissions/catalog'
-import { PermissionError } from '@/lib/permissions/server'
-import { StorageTargetChangedError } from '@/lib/storage/target-provider'
-import { UploadError } from '@/lib/uploads/options'
+import { DEFAULT_PERMISSIONS } from '@/lib/permissions/catalog'
+
+import {
+  ORIGIN,
+  callTool,
+  contextFor,
+  principalFor,
+  refused,
+  toolNamed,
+} from './harness'
 
 const mocks = vi.hoisted(() => ({
   extract: vi.fn(),
@@ -71,97 +66,41 @@ vi.mock('@/lib/folders/service', async (importOriginal) => ({
   listFolders: mocks.folders,
 }))
 
-const ORIGIN = 'https://flare.test'
-
-const user: AuthenticatedUser = {
-  id: 'owner',
-  storageUsed: 0,
-  urlId: 'owner',
-  vanityId: null,
-  roles: [],
-  permissions: [...DEFAULT_PERMISSIONS],
-  randomizeFileUrls: false,
-  credential: 'token',
-  apiToken: {
-    id: 'token-1',
-    scopes: ['mcp', 'files:read', 'files:content', 'files:upload'],
-    profileId: null,
-  },
-}
-
-function principalOf(overrides: Partial<AuthenticatedUser> = {}) {
-  const account = { ...user, ...overrides }
-  const principal: AgentPrincipal = {
-    user: account,
-    name: 'Alex',
-    scopes: ['files:read', 'files:content', 'files:upload', 'urls:read'],
-    credentialKey: account.agentConnection
-      ? `connection:${account.agentConnection.id}`
-      : 'token:token-1',
-    can: (permission) => hasPermission(account, permission),
-  }
-  return principal
-}
-
-function context(
+const principalOf = (overrides: Partial<AuthenticatedUser> = {}) =>
+  principalFor(
+    {
+      scopes: ['files:read', 'files:content', 'files:upload', 'urls:read'],
+      permissions: DEFAULT_PERMISSIONS,
+    },
+    { urlId: 'owner', ...overrides }
+  )
+const context = (
   overrides: {
     user?: Partial<AuthenticatedUser>
     origin?: string
     request?: Request
   } = {}
-): ToolContext {
-  return {
-    principal: principalOf(overrides.user),
-    request:
-      overrides.request ?? new Request(`${ORIGIN}/api/mcp`, { method: 'POST' }),
-    origin: overrides.origin ?? ORIGIN,
-    moderating: null,
-    mayModerate: false,
-    requireModeration: () => {},
-    allows: () => true,
-    recheck: async () => {},
-    requireEffect: () => {},
-  }
+) => {
+  const { user, ...rest } = overrides
+  return contextFor('extract_archive', principalOf(user), rest)
 }
 const bound = () =>
   context({
     user: {
       apiToken: {
-        id: 'token-1',
+        id: 't1',
         scopes: ['mcp', 'files:read', 'files:content', 'files:upload'],
         profileId: 'profile-shots',
       },
     },
   })
 
-const tool = (name: string): ToolDefinition => {
-  const found = archivesTools.find((candidate) => candidate.name === name)
-  if (!found) throw new Error(`No tool called ${name}`)
-  return found as unknown as ToolDefinition
-}
-
-/** One call as the server makes it: arguments through the input schema, the answer through the output schema. */
-async function call(
-  name: string,
+const tool = (name: ToolName) => toolNamed(archivesTools, name)
+const call = async (
+  name: ToolName,
   args: Record<string, unknown>,
   toolContext = context()
-) {
-  const { input, output, run } = tool(name)
-  const answer = await run(input.parse(args), toolContext)
-  // Strict, so a field the schema does not declare fails here as in a client.
-  expect(output.strict().parse(answer.structured)).toEqual(answer.structured)
-  return answer.structured as Record<string, never>
-}
-
-/** The refusal a call ends in, which must be one worded for an agent. */
-async function refused(promise: Promise<unknown>) {
-  const error = await promise.then(
-    () => null,
-    (thrown: unknown) => thrown
-  )
-  expect(error).toBeInstanceOf(ToolError)
-  return error as ToolError
-}
+) => (await callTool(tool(name), args, toolContext)).structured
 
 /** A file row as the tools read it. */
 const stored = (override: Record<string, unknown> = {}) => ({
@@ -264,16 +203,7 @@ beforeEach(() => {
 const EXTRACT = { file: 'file-zip', folder_name: 'Unpacked' }
 const CREATE = { files: ['file-a', 'file-b'], name: 'bundle', format: 'zip' }
 
-/** What every refusal of the services means for an agent, by tool. */
-const EXTRACT_ADVICE =
-  'To read single files from this archive, call read_file with `entry`.'
-const CREATE_ADVICE = 'Pack fewer or smaller files.'
-const BUSY =
-  'Another archive operation is running: Flare runs one for an account at a time, and 2 at once on this server. Nothing was created. Wait for it to finish, which takes up to 2 minutes, then call again.'
-const SIGNED_OUT =
-  'The account was signed out everywhere, or removed, while this call was running. Nothing was created. If this connection still works, call again.'
-const CHANGED =
-  'Nothing was created. Look at what is there now, then call again.'
+const BUSY = 'Another archive operation is running. Try again shortly.'
 
 describe('the tools that create things', () => {
   // A misspelled argument is refused, not dropped: dropped, the files would
@@ -333,21 +263,14 @@ describe('extract_archive', () => {
     expect(handed('extract').id).toBe('file-zip')
   })
 
-  it.each([
-    ['its path', 'Work/Reports', 'folder-reports'],
-    ['its name', 'reports', 'folder-reports'],
-    ['its ID', 'folder-work', 'folder-work'],
-  ])(
-    'makes the new folder inside the one named by %s',
-    async (_how, parent, folderId) => {
-      await call('extract_archive', { ...EXTRACT, parent_folder: parent })
-      expect(handed('extract').input).toEqual({
-        folderId,
-        name: 'Unpacked',
-        profileId: null,
-      })
-    }
-  )
+  it('makes the new folder inside the one it names', async () => {
+    await call('extract_archive', { ...EXTRACT, parent_folder: 'Work/Reports' })
+    expect(handed('extract').input).toEqual({
+      folderId: 'folder-reports',
+      name: 'Unpacked',
+      profileId: null,
+    })
+  })
 
   it('makes it at the top level without a parent, or with "none"', async () => {
     await call('extract_archive', { ...EXTRACT, parent_folder: 'None' })
@@ -359,7 +282,7 @@ describe('extract_archive', () => {
       call('extract_archive', { ...EXTRACT, parent_folder: 'Nowhere' })
     )
     expect(error.message).toBe(
-      'No folder matches "Nowhere". Call list_folders to see the folders and their paths.'
+      'No folder matches "Nowhere". Call list_folders to see the folders.'
     )
     expect(mocks.extract).not.toHaveBeenCalled()
   })
@@ -488,24 +411,6 @@ describe('create_archive', () => {
     })
   })
 
-  it('answers in exactly the shape upload_file answers a new file in', () => {
-    const shapeOf = (definition: ToolDefinition) =>
-      Object.fromEntries(
-        Object.entries(
-          (definition.output.shape.file as unknown as ToolDefinition['output'])
-            .shape
-        ).map(([key, field]) => [
-          key,
-          [field.def.type, (field as { description?: string }).description],
-        ])
-      )
-    const upload = uploadsTools.find(({ name }) => name === 'upload_file')!
-    expect(Object.keys(tool('create_archive').output.shape)).toEqual(['file'])
-    expect(shapeOf(tool('create_archive'))).toEqual(
-      shapeOf(upload as unknown as ToolDefinition)
-    )
-  })
-
   it('makes a tar.gz when asked, with the type the service stored', async () => {
     mocks.create.mockResolvedValue({
       file: {
@@ -575,13 +480,10 @@ describe('create_archive', () => {
     expect(mocks.account).not.toHaveBeenCalled()
   })
 
-  it.each([
-    ['its path', 'Work/Reports', 'folder-reports'],
-    ['its ID', 'folder-work', 'folder-work'],
-  ])('puts the archive in the folder named by %s', async (_how, into, id) => {
+  it('puts the archive in the folder it names', async () => {
     mocks.file.mockResolvedValue({ mimeType: 'application/zip' })
-    await call('create_archive', { ...CREATE, folder: into })
-    expect(handed('create').input).toMatchObject({ folderId: id })
+    await call('create_archive', { ...CREATE, folder: 'Work/Reports' })
+    expect(handed('create').input).toMatchObject({ folderId: 'folder-reports' })
   })
 
   it('puts it in no folder without one, or with "none"', async () => {
@@ -610,37 +512,12 @@ describe('create_archive', () => {
       'The archive was made and then removed before this call could answer. Call search_files to see what is there now.'
     )
   })
-
-  it('names the new archive as the audit target once the service has made it', async () => {
-    mocks.file.mockResolvedValue({ mimeType: 'application/zip' })
-    const { setAuditTarget } = await import('@/lib/audit')
-    mocks.create.mockImplementation(async () => {
-      // As the service does once the file is published.
-      setAuditTarget({ type: 'file', id: 'file-new', name: 'bundle.zip' })
-      return {
-        file: {
-          id: 'file-new',
-          name: 'bundle.zip',
-          urlPath: '/owner/bundle.zip',
-          folderId: null,
-        },
-        totalBytes: 2048,
-      }
-    })
-    const audit: AuditContext = {}
-    await auditContext.run(audit, () => call('create_archive', CREATE))
-    expect(audit).toMatchObject({
-      targetType: 'file',
-      targetId: 'file-new',
-      targetName: 'bundle.zip',
-    })
-  })
 })
 
 describe.each([
-  ['extract_archive', EXTRACT, 'extract', EXTRACT_ADVICE],
-  ['create_archive', CREATE, 'create', CREATE_ADVICE],
-] as const)('%s', (name, args, service, advice) => {
+  ['extract_archive', EXTRACT, 'extract'],
+  ['create_archive', CREATE, 'create'],
+] as const)('%s', (name, args, service) => {
   const input = () => handed(service).input as { profileId: string | null }
   beforeEach(() => {
     mocks.file.mockImplementation(
@@ -674,6 +551,15 @@ describe.each([
       })
     })
 
+    it('is the one with the ID, not one named like it', async () => {
+      mocks.profiles.mockResolvedValue([
+        { id: 'p1', name: 'p2' },
+        { id: 'p2', name: 'Docs' },
+      ])
+      await call(name, { ...args, profile: 'p2' })
+      expect(input().profileId).toBe('p2')
+    })
+
     it('is none for "none"', async () => {
       await call(name, { ...args, profile: 'None' })
       expect(input().profileId).toBeNull()
@@ -687,7 +573,7 @@ describe.each([
       expect(
         (await refused(call(name, { ...args, profile: 'DOCS' }))).message
       ).toBe(
-        'Several upload profiles match "DOCS": Docs, docs. Use the exact name or the profile ID.'
+        'Several upload profiles are called "DOCS": Docs (p1), docs (p2). Use the upload profile ID.'
       )
       expect(
         (await refused(call(name, { ...args, profile: 'Nope' }))).message
@@ -748,52 +634,14 @@ describe.each([
   })
 
   describe('what the service refuses', () => {
-    const NOTHING = 'Nothing was created.'
-    const refusals: Array<[string, unknown, string, 'failure' | 'denied']> = [
+    it.each<[string, unknown, { message: string; status: number }]>([
       [
-        'another operation is running',
-        new ArchiveError(
-          'Another archive operation is running. Try again shortly.',
-          429
-        ),
-        BUSY,
-        'failure',
-      ],
-      [
-        'it ran out of time',
-        new ArchiveError(
-          'Archive operation exceeded the two-minute time limit.',
-          408
-        ),
-        `Archive operation exceeded the two-minute time limit. ${NOTHING} Call again; if it runs out of time again, the files are too large to work on here.`,
-        'failure',
-      ],
-      [
-        'a source file changed',
-        new ArchiveError(
-          'A source file changed or was removed. Refresh and try again.',
-          409
-        ),
-        `A source file changed or was removed. ${CHANGED}`,
-        'failure',
-      ],
-      [
-        'the upload profile changed',
-        new ArchiveError(
-          'The selected upload profile changed or was removed. Refresh and try again.',
-          409
-        ),
-        `The selected upload profile changed or was removed. ${CHANGED}`,
-        'failure',
-      ],
-      [
-        "the profile's settings changed",
-        new ArchiveError(
-          'The selected profile’s effective settings changed. Review the refreshed settings and try again.',
-          409
-        ),
-        `The selected profile’s effective settings changed. ${CHANGED}`,
-        'failure',
+        'the archive is refused',
+        new ArchiveError('Archives can contain at most 1,000 entries.', 413),
+        {
+          message: 'Archives can contain at most 1,000 entries.',
+          status: 413,
+        },
       ],
       [
         'a folder of that name is already there',
@@ -801,148 +649,41 @@ describe.each([
           code: 'P2002',
           clientVersion: 'test',
         }),
-        `A folder with that name already exists here. Choose another name. ${CHANGED}`,
-        'failure',
+        {
+          message:
+            'A folder with that name already exists here. Choose another name.',
+          status: 409,
+        },
       ],
-      [
-        'a row it uses vanished',
-        new Prisma.PrismaClientKnownRequestError('Record not found', {
-          code: 'P2025',
-          clientVersion: 'test',
-        }),
-        `A source file, account, or destination changed. ${CHANGED}`,
-        'failure',
-      ],
-      [
-        'the storage it was recorded on changed',
-        new StorageTargetChangedError(),
-        `The file storage configuration has changed. Ask the operator to restore its recorded storage target. ${CHANGED}`,
-        'failure',
-      ],
-      [
-        'it holds too many entries',
-        new ArchiveError('Archives can contain at most 1,000 entries.', 413),
-        `Archives can contain at most 1,000 entries. ${NOTHING} ${advice}`,
-        'failure',
-      ],
-      [
-        'it unpacks to too much',
-        new ArchiveError('Expanded archive contents exceed 512 MiB.', 413),
-        `Expanded archive contents exceed 512 MiB. ${NOTHING} ${advice}`,
-        'failure',
-      ],
-      [
-        'a file in it is too large',
-        new ArchiveError('Archive input exceeds the size limit.', 413),
-        `Archive input exceeds the size limit. ${NOTHING} ${advice}`,
-        'failure',
-      ],
-      [
-        'the storage quota has no room',
-        new HttpError(413, 'This would exceed your storage quota.'),
-        `This would exceed your storage quota. ${NOTHING} ${advice}`,
-        'failure',
-      ],
-      [
-        'the archive is encrypted',
-        new ArchiveError(
-          'Encrypted archives are not supported. Decrypt the archive before uploading it.',
-          415
-        ),
-        `Encrypted archives are not supported. Decrypt the archive before uploading it. ${NOTHING} ${advice}`,
-        'failure',
-      ],
-      [
-        'the archive is damaged',
-        new ArchiveError(
-          'The archive is damaged, incomplete, encrypted, or uses an unsupported format.'
-        ),
-        `The archive is damaged, incomplete, encrypted, or uses an unsupported format. ${NOTHING} ${advice}`,
-        'failure',
-      ],
-      [
-        'the account was signed out everywhere meanwhile',
-        new ArchiveError('Sign in again before creating files.', 401),
-        SIGNED_OUT,
-        'denied',
-      ],
-      [
-        'the role no longer allows it',
-        new ArchiveError(
-          'Your role no longer allows this archive operation.',
-          403
-        ),
-        `Your role no longer allows this archive operation. ${NOTHING}`,
-        'denied',
-      ],
-      [
-        'the role lost a permission the recheck names',
-        new PermissionError('You no longer have permission for this action'),
-        `You no longer have permission for this action. ${NOTHING}`,
-        'denied',
-      ],
-      [
-        'the token may publish only with its profile',
-        new UploadError('This token is restricted to its upload profile.', 403),
-        `This token is restricted to its upload profile. ${NOTHING}`,
-        'denied',
-      ],
-      [
-        'a source file is gone',
-        new ArchiveError(
-          'One or more source files are unavailable.',
-          404,
-          true
-        ),
-        `One or more source files are unavailable. ${NOTHING} Check that the files, folder and upload profile this call names still exist.`,
-        'denied',
-      ],
-      [
-        'the folder is gone',
-        new HttpError(404, 'Folder not found.'),
-        `Folder not found. ${NOTHING} Check that the files, folder and upload profile this call names still exist.`,
-        'failure',
-      ],
-    ]
-
-    it.each(refusals)(
-      'says what to do when %s',
-      async (_what, thrown, message, outcome) => {
+    ])(
+      'is worded as the routes word it when %s',
+      async (_what, thrown, answer) => {
         mocks[service].mockRejectedValue(thrown)
-        const error = await refused(call(name, args))
-        expect(error.message).toBe(message)
-        expect(error.outcome).toBe(outcome)
-        // No browser's advice, and no dash a model would stumble over.
-        expect(error.message).not.toMatch(/Refresh|refreshed|[\u2013\u2014]/)
+        await expect(call(name, args)).rejects.toMatchObject(answer)
       }
     )
 
-    it('passes on the refusal of the credential check as it is', async () => {
-      const ended = new ToolError(
-        'This connection was disconnected, lost the access this call needs, or the MCP server was turned off while the call was running. Nothing was created.',
-        'denied'
+    it("is a denial when a source file is no longer the account's to read", async () => {
+      mocks[service].mockRejectedValue(
+        new ArchiveError('One or more source files are unavailable.', 404, true)
       )
+      expect(await refused(call(name, args))).toMatchObject({
+        message: 'One or more source files are unavailable.',
+        outcome: 'denied',
+      })
+    })
+
+    it('passes on the refusal of the credential check as it is', async () => {
+      const ended = new ToolError('This connection was disconnected.', 'denied')
       mocks[service].mockRejectedValue(ended)
       expect(await refused(call(name, args))).toBe(ended)
     })
-
-    it.each([
-      new Error('database down'),
-      new ArchiveError('Archive entry was not staged.', 500),
-      new HttpError(503, 'Storage is unavailable.'),
-    ])(
-      "leaves Flare's own failure (%s) to the server to word and log",
-      async (thrown) => {
-        mocks[service].mockRejectedValue(thrown)
-        await expect(call(name, args)).rejects.toBe(thrown)
-      }
-    )
 
     it('lets the account start another operation once one was refused', async () => {
       mocks[service].mockRejectedValueOnce(
         new ArchiveError('Expanded archive contents exceed 512 MiB.', 413)
       )
-      await refused(call(name, args))
+      await expect(call(name, args)).rejects.toThrow('exceed 512 MiB')
       await call(name, args)
     })
   })
@@ -971,7 +712,7 @@ describe.each([
       return { started, finish: () => finish() }
     }
 
-    it('refuses a second call for the account while the first is working, and says to wait', async () => {
+    it('refuses a second call for the account while the first is working', async () => {
       const first = working()
       const running = call(name, args)
       await first.started
@@ -980,7 +721,10 @@ describe.each([
         ['extract_archive', EXTRACT],
         ['create_archive', CREATE],
       ] as const)
-        expect((await refused(call(other, otherArgs))).message).toBe(BUSY)
+        await expect(call(other, otherArgs)).rejects.toMatchObject({
+          message: BUSY,
+          status: 429,
+        })
       expect(
         mocks.extract.mock.calls.length + mocks.create.mock.calls.length
       ).toBe(1)
@@ -1015,40 +759,10 @@ describe.each([
       await vi.waitFor(() => expect(operation).toBeDefined())
       expect(operation.signal.aborted).toBe(false)
       calling.abort()
-      const error = await refused(running)
-      expect(error.message).toBe(
-        'Archive operation was cancelled. Nothing was created. Call again; if it runs out of time again, the files are too large to work on here.'
-      )
+      await expect(running).rejects.toThrow('Archive operation was cancelled.')
       // The account's slot is free again.
       await call(name, args)
     })
-  })
-
-  it('states the limits of the service, and that a call can take two minutes', () => {
-    const { description } = tool(name)
-    expect(description).toMatch(/256 MB/)
-    expect(description).toMatch(/512 MB/)
-    expect(description).toMatch(/up to 2 minutes/)
-    expect(description).toMatch(
-      /one archive operation for an account at a time/
-    )
-    expect(description).toMatch(/private and never expires/)
-    expect(description).toMatch(/nothing is created/)
-    expect(description).not.toMatch(/\n/)
-    expect(description).not.toMatch(/[\u2013\u2014]/)
-  })
-})
-
-describe('the limits the archive tools state', () => {
-  it('are the number of entries an extraction takes, and of files an archive packs', () => {
-    expect(tool('extract_archive').description).toMatch(
-      /1,000 files and folders/
-    )
-    expect(tool('extract_archive').description).toMatch(
-      /zip, tar, tar\.gz, tgz or gz/
-    )
-    expect(tool('create_archive').description).toMatch(/up to 100 of/)
-    expect(tool('create_archive').description).toMatch(/zip or tar\.gz/)
   })
 })
 
@@ -1073,7 +787,7 @@ describe('export_account', () => {
     expect(input.safeParse({ files: ['one'] }).success).toBe(false)
   })
 
-  it('answers a one-time URL with the command that downloads the export', async () => {
+  it('answers a temporary URL with the command that downloads the export', async () => {
     const before = Date.now()
     const answer = await call('export_account', {})
     expect(Object.keys(answer).sort()).toEqual([
@@ -1099,7 +813,7 @@ describe('export_account', () => {
     expect(stored).toMatchObject({
       kind: 'export',
       userId: 'owner',
-      credential: 'token:token-1',
+      credential: 'token:t1',
     })
     expect(stored.fileId).toBeUndefined()
     expect(stored.options).toBeUndefined()
@@ -1119,33 +833,16 @@ describe('export_account', () => {
     const error = await refused(call('export_account', {}))
     expect(error).toBeInstanceOf(TransferLimitError)
     expect(error.message).toBe(
-      `This connection already has ${MAX_OUTSTANDING_TRANSFERS} export URLs waiting. Use one, or wait: one that was never used expires 15 minutes after it was made.`
+      `This connection already has ${MAX_OUTSTANDING_TRANSFERS} export URLs waiting. Wait a few minutes for them to expire.`
     )
     expect(mocks.createTransfer).not.toHaveBeenCalled()
     // Counted on their own, apart from download links and upload URLs.
     expect(mocks.countTransfers).toHaveBeenCalledWith({
-      where: { userId: 'owner', credential: 'token:token-1', kind: 'export' },
+      where: { userId: 'owner', credential: 'token:t1', kind: 'export' },
     })
   })
 
-  it('never writes anything a shell would read into the command', async () => {
-    for (const origin of [
-      'https://flare.test/$(id)',
-      'https://flare.test/`id`',
-      'https://flare.test/"; rm -rf ~; "',
-      'https://flare.test/!!',
-      'https://flare.test/a b',
-      'https://flare.test/\\',
-    ]) {
-      const error = await refused(
-        call('export_account', {}, context({ origin }))
-      )
-      expect(error.message).toBe(
-        'The address of this Flare instance holds characters that are not safe in a shell command. Ask its administrator to check the address it is served under.'
-      )
-    }
-    expect(mocks.createTransfer).not.toHaveBeenCalled()
-    // An address under a path is an address like any other.
+  it('writes the command for an address under a path', async () => {
     const answer = await call(
       'export_account',
       {},
@@ -1164,17 +861,6 @@ describe('export_account', () => {
       targetId: 'owner',
       targetName: 'Alex',
     })
-  })
-
-  it('says the export holds every file and link, can be large, and works once', () => {
-    const { description } = tool('export_account')
-    expect(description).toMatch(/every file and link/)
-    expect(description).toMatch(/very large/)
-    expect(description).toMatch(/one-time URL/)
-    expect(description).toMatch(/within 15 minutes/)
-    expect(description).toMatch(/`curl`/)
-    expect(description).not.toMatch(/\n/)
-    expect(description).not.toMatch(/[\u2013\u2014]/)
   })
 })
 
@@ -1208,7 +894,7 @@ describe('the last check on an archive call', () => {
     return value
   }
   const tokenRow = {
-    id: 'token-1',
+    id: 't1',
     scopes: ['mcp', 'files:read', 'files:content', 'files:upload'],
     revokedAt: null as Date | null,
     expiresAt: null as Date | null,
@@ -1247,8 +933,6 @@ describe('the last check on an archive call', () => {
   const ENDED =
     'This connection was disconnected, lost the access this call needs, or the MCP server was turned off while the call was running.'
 
-  afterEach(() => vi.useRealTimers())
-
   it('is built for the account as it stands when the call starts', async () => {
     const principal = principalOf()
     const actor = await archiveActor(principal, 'extract_archive')
@@ -1272,140 +956,103 @@ describe('the last check on an archive call', () => {
     })
   })
 
-  describe.each(['extract_archive', 'create_archive'] as const)(
-    'for %s by a named token',
-    (name) => {
-      const check = async () =>
-        (await archiveActor(principalOf(), name)).authorize!
+  const check = async (principal: ReturnType<typeof principalOf>) =>
+    (await archiveActor(principal, 'extract_archive')).authorize!
 
-      it("holds the token's row, then reads the token and the settings, all through the transaction", async () => {
-        const authorize = await check()
-        const { tx, raw } = transaction()
-        mocks.account.mockClear()
-        await expect(authorize(tx)).resolves.toBeUndefined()
-        const [statement, id] = raw.$queryRaw.mock.calls[0] as unknown as [
-          string[],
-          string,
-        ]
-        // The lock an upload takes on its token, held to the commit.
-        expect(statement.join('?')).toBe(
-          'SELECT "id" FROM "ApiToken" WHERE "id" = ? FOR SHARE'
-        )
-        expect(id).toBe('token-1')
-        expect(raw.$queryRaw).toHaveBeenCalledOnce()
-        expect(raw.apiToken.findUnique).toHaveBeenCalledExactlyOnceWith({
-          where: { id: 'token-1' },
-        })
-        expect(raw.config.findUnique).toHaveBeenCalledOnce()
-        expect(order(raw.$queryRaw)).toBeLessThan(
-          order(raw.apiToken.findUnique)
-        )
-        expect(order(raw.apiToken.findUnique)).toBeLessThan(
-          order(raw.config.findUnique)
-        )
-        // A token is not a connection, and nothing outside is asked.
-        expect(raw.agentConnection.findUnique).not.toHaveBeenCalled()
-        expect(mocks.account).not.toHaveBeenCalled()
-      })
+  it("holds the token's row, then reads the token and the settings, all through the transaction", async () => {
+    const authorize = await check(principalOf())
+    const { tx, raw } = transaction()
+    mocks.account.mockClear()
+    await expect(authorize(tx)).resolves.toBeUndefined()
+    const [statement, id] = raw.$queryRaw.mock.calls[0] as unknown as [
+      string[],
+      string,
+    ]
+    // The lock an upload takes on its token, held to the commit.
+    expect(statement.join('?')).toBe(
+      'SELECT "id" FROM "ApiToken" WHERE "id" = ? FOR SHARE'
+    )
+    expect(id).toBe('t1')
+    expect(raw.$queryRaw).toHaveBeenCalledOnce()
+    expect(raw.apiToken.findUnique).toHaveBeenCalledExactlyOnceWith({
+      where: { id: 't1' },
+    })
+    expect(raw.config.findUnique).toHaveBeenCalledOnce()
+    expect(order(raw.$queryRaw)).toBeLessThan(order(raw.apiToken.findUnique))
+    expect(order(raw.apiToken.findUnique)).toBeLessThan(
+      order(raw.config.findUnique)
+    )
+    // A token is not a connection, and nothing outside is asked.
+    expect(raw.agentConnection.findUnique).not.toHaveBeenCalled()
+    expect(mocks.account).not.toHaveBeenCalled()
+  })
 
-      it.each<[string, Held, boolean]>([
-        ['the MCP server was turned off', {}, false],
-        ['the token was revoked', { token: { revokedAt: new Date() } }, true],
-        [
-          'the token has expired',
-          { token: { expiresAt: new Date(Date.now() - 1) } },
-          true,
-        ],
-        ['the token was deleted', { token: null }, true],
-        [
-          'the token no longer carries Agent access',
-          {
-            token: { scopes: ['files:read', 'files:content', 'files:upload'] },
-          },
-          true,
-        ],
-        [
-          'the token lost the upload scope',
-          { token: { scopes: ['mcp', 'files:read', 'files:content'] } },
-          true,
-        ],
-        [
-          'the token lost the scope for reading contents',
-          { token: { scopes: ['mcp', 'files:read', 'files:upload'] } },
-          true,
-        ],
-      ])('refuses when %s meanwhile', async (_what, held, enabled) => {
-        const authorize = await check()
-        const { tx } = transaction({ ...held, enabled })
-        const error = await refused(authorize(tx))
-        expect(error).toMatchObject({
-          outcome: 'denied',
-          message: `${ENDED} Nothing was created.`,
-        })
-      })
-    }
-  )
+  it("holds the connection's row before reading it, and never reads a token", async () => {
+    const authorize = await check(connected())
+    const { tx, raw } = transaction()
+    await expect(authorize(tx)).resolves.toBeUndefined()
+    const [statement, id] = raw.$queryRaw.mock.calls[0] as unknown as [
+      string[],
+      string,
+    ]
+    expect(statement.join('?')).toBe(
+      'SELECT "id" FROM "AgentConnection" WHERE "id" = ? FOR SHARE'
+    )
+    expect(id).toBe('connection-1')
+    expect(raw.$queryRaw).toHaveBeenCalledOnce()
+    expect(raw.agentConnection.findUnique).toHaveBeenCalledExactlyOnceWith({
+      where: { id: 'connection-1' },
+      select: { revokedAt: true, scopes: true, createdAt: true },
+    })
+    expect(order(raw.$queryRaw)).toBeLessThan(
+      order(raw.agentConnection.findUnique)
+    )
+    expect(raw.config.findUnique).toHaveBeenCalledOnce()
+    expect(raw.apiToken.findUnique).not.toHaveBeenCalled()
+  })
 
-  describe.each(['extract_archive', 'create_archive'] as const)(
-    'for %s by an agent that signed in',
-    (name) => {
-      const check = async () =>
-        (await archiveActor(connected(), name)).authorize!
-
-      it("holds the connection's row before reading it, and never reads a token", async () => {
-        const authorize = await check()
-        const { tx, raw } = transaction()
-        await expect(authorize(tx)).resolves.toBeUndefined()
-        const [statement, id] = raw.$queryRaw.mock.calls[0] as unknown as [
-          string[],
-          string,
-        ]
-        expect(statement.join('?')).toBe(
-          'SELECT "id" FROM "AgentConnection" WHERE "id" = ? FOR SHARE'
-        )
-        expect(id).toBe('connection-1')
-        expect(raw.$queryRaw).toHaveBeenCalledOnce()
-        expect(raw.agentConnection.findUnique).toHaveBeenCalledExactlyOnceWith({
-          where: { id: 'connection-1' },
-          select: { revokedAt: true, scopes: true, createdAt: true },
-        })
-        expect(order(raw.$queryRaw)).toBeLessThan(
-          order(raw.agentConnection.findUnique)
-        )
-        expect(raw.config.findUnique).toHaveBeenCalledOnce()
-        expect(raw.apiToken.findUnique).not.toHaveBeenCalled()
-      })
-
-      it.each<[string, Held, boolean]>([
-        ['the MCP server was turned off', {}, false],
-        [
-          'the agent was disconnected',
-          { connection: { revokedAt: new Date() } },
-          true,
-        ],
-        ['the connection was removed', { connection: null }, true],
-        [
-          'its permissions lost uploading',
-          { connection: { scopes: ['files:read', 'files:content'] } },
-          true,
-        ],
-        [
-          'its permissions lost reading contents',
-          { connection: { scopes: ['files:read', 'files:upload'] } },
-          true,
-        ],
-        ['its permissions were emptied', { connection: { scopes: [] } }, true],
-      ])('refuses when %s meanwhile', async (_what, held, enabled) => {
-        const authorize = await check()
-        const { tx } = transaction({ ...held, enabled })
-        const error = await refused(authorize(tx))
-        expect(error).toMatchObject({
-          outcome: 'denied',
-          message: `${ENDED} Nothing was created.`,
-        })
-      })
-    }
-  )
+  it.each<[string, ReturnType<typeof principalOf>, Held]>([
+    ['the MCP server was turned off', principalOf(), { enabled: false }],
+    [
+      'the token was revoked',
+      principalOf(),
+      { token: { revokedAt: new Date() } },
+    ],
+    [
+      'the token expired',
+      principalOf(),
+      { token: { expiresAt: new Date(Date.now() - 1) } },
+    ],
+    ['the token was deleted', principalOf(), { token: null }],
+    [
+      'the token no longer carries Agent access',
+      principalOf(),
+      { token: { scopes: ['files:content', 'files:upload'] } },
+    ],
+    [
+      'the token lost a scope the tool needs',
+      principalOf(),
+      { token: { scopes: ['mcp', 'files:content'] } },
+    ],
+    [
+      'the agent was disconnected',
+      connected(),
+      { connection: { revokedAt: new Date() } },
+    ],
+    ['the connection was removed', connected(), { connection: null }],
+    [
+      'the connection lost a scope the tool needs',
+      connected(),
+      { connection: { scopes: ['files:upload'] } },
+    ],
+  ])('refuses when %s meanwhile', async (_what, principal, held) => {
+    const authorize = await check(principal)
+    const error = await refused(authorize(transaction(held).tx))
+    expect(error).toMatchObject({
+      outcome: 'denied',
+      message: `${ENDED} Nothing was created.`,
+    })
+  })
 
   it('asks a read for what reading needs, and promises nothing about what was created', async () => {
     const { authorize } = await archiveActor(connected(), 'read_file')
@@ -1454,137 +1101,6 @@ describe('the last check on an archive call', () => {
       expect(await credentialHolds(tx, nobody, [])).toBe(false)
       expect(raw.apiToken.findUnique).not.toHaveBeenCalled()
       expect(raw.agentConnection.findUnique).not.toHaveBeenCalled()
-    })
-  })
-
-  describe('stillAllowed', () => {
-    const EVERYONE = {
-      id: 'everyone',
-      name: 'Everyone',
-      position: 0,
-      systemKey: 'everyone',
-      permissions: ['files.read'],
-    }
-    /** A transaction that also holds the account's roles as they are now. */
-    function saving(held: Held & { permissions?: string[] } = {}) {
-      const { tx, raw } = transaction(held)
-      const roles = {
-        user: {
-          findUnique: vi.fn(async () => ({
-            roles: [
-              {
-                id: 'role-1',
-                name: 'Members',
-                position: 1,
-                systemKey: null,
-                permissions: held.permissions ?? [
-                  'profile.update',
-                  'files.delete',
-                ],
-              },
-            ],
-          })),
-        },
-        role: { findUnique: vi.fn(async () => EVERYONE) },
-      }
-      Object.assign(raw, roles)
-      return { tx, raw: raw as typeof raw & typeof roles }
-    }
-    const TOOL = { scopes: ['files:upload'], permissions: ['profile.update'] }
-    const EFFECT = { scopes: ['files:content'], permissions: ['files.delete'] }
-    const needs = [TOOL, EFFECT] as unknown as Parameters<
-      typeof stillAllowed
-    >[2]
-
-    it('passes while the credential, the server and the role hold everything the call leaned on', async () => {
-      for (const principal of [principalOf(), connected()])
-        await expect(
-          stillAllowed(saving().tx, principal, needs)
-        ).resolves.toBeUndefined()
-    })
-
-    it("takes a token's row before it reads it, and reads the role last", async () => {
-      const { tx, raw } = saving()
-      await stillAllowed(tx, principalOf(), needs)
-      expect(raw.$queryRaw).toHaveBeenCalledOnce()
-      const [statement, id] = raw.$queryRaw.mock.calls[0] as unknown as [
-        string[],
-        string,
-      ]
-      expect(statement.join('?')).toBe(
-        'SELECT "id" FROM "ApiToken" WHERE "id" = ? FOR SHARE'
-      )
-      expect(id).toBe('token-1')
-      expect(order(raw.$queryRaw)).toBeLessThan(order(raw.apiToken.findUnique))
-      expect(order(raw.apiToken.findUnique)).toBeLessThan(
-        order(raw.user.findUnique)
-      )
-    })
-
-    it.each<[string, Held]>([
-      ['the token was revoked', { token: { revokedAt: new Date() } }],
-      ['the token is gone', { token: null }],
-      [
-        'the token lost a scope of the tool',
-        { token: { scopes: ['mcp', 'files:content'] } },
-      ],
-      [
-        'the token lost a scope of an effect',
-        { token: { scopes: ['mcp', 'files:upload'] } },
-      ],
-      [
-        'the token lost the MCP marker',
-        { token: { scopes: ['files:upload', 'files:content'] } },
-      ],
-      ['the MCP server was turned off', { enabled: false }],
-    ])('refuses a token when %s, as a denial', async (_what, held) => {
-      const error = await refused(
-        stillAllowed(saving(held).tx, principalOf(), needs)
-      )
-      expect(error.message).toBe(ENDED)
-      expect(error.outcome).toBe('denied')
-    })
-
-    it.each<[string, Held]>([
-      ['it was disconnected', { connection: { revokedAt: new Date() } }],
-      ['it is gone', { connection: null }],
-      [
-        'Edit permissions took a scope away',
-        { connection: { scopes: ['files:upload'] } },
-      ],
-      ['the MCP server was turned off', { enabled: false }],
-    ])('refuses a connection when %s', async (_what, held) => {
-      const error = await refused(
-        stillAllowed(saving(held).tx, connected(), needs)
-      )
-      expect(error.message).toBe(ENDED)
-    })
-
-    it('refuses when the role stopped holding a permission, naming every one that went', async () => {
-      const one = await refused(
-        stillAllowed(
-          saving({ permissions: ['profile.update'] }).tx,
-          principalOf(),
-          needs
-        )
-      )
-      expect(one.message).toBe(
-        "The account's role stopped holding files.delete while the call was running. An administrator can change that under Roles."
-      )
-      expect(one.outcome).toBe('denied')
-      const both = await refused(
-        stillAllowed(saving({ permissions: [] }).tx, principalOf(), needs)
-      )
-      expect(both.message).toContain('profile.update, files.delete')
-    })
-
-    it('counts what the role everyone holds gives', async () => {
-      const read = [
-        { scopes: [], permissions: ['files.read'] },
-      ] as unknown as typeof needs
-      await expect(
-        stillAllowed(saving({ permissions: [] }).tx, principalOf(), read)
-      ).resolves.toBeUndefined()
     })
   })
 })

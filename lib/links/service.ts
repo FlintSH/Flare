@@ -10,14 +10,7 @@ import type {
   AccountShortLink,
   AccountShortLinkPage,
   ShortLink,
-} from '@/lib/links/schema'
-
-class ShortLinkError extends HttpError {
-  constructor(message: string, status: number) {
-    super(status, message)
-    this.name = 'ShortLinkError'
-  }
-}
+} from '@/lib/links/url'
 
 const shortLinkSelect = {
   id: true,
@@ -91,7 +84,7 @@ async function createCustomLink(
         where: { shortCode: { equals: code, mode: 'insensitive' } },
         select: { id: true },
       })
-      if (taken) throw new ShortLinkError(ENDING_TAKEN, 409)
+      if (taken) throw new HttpError(409, ENDING_TAKEN)
       return linkView(
         await tx.shortenedUrl.create({
           data: { shortCode: code, targetUrl, userId },
@@ -101,7 +94,7 @@ async function createCustomLink(
     })
   } catch (error) {
     // A generated code can still match exactly.
-    if (uniqueConflict(error)) throw new ShortLinkError(ENDING_TAKEN, 409)
+    if (uniqueConflict(error)) throw new HttpError(409, ENDING_TAKEN)
     throw error
   }
 }
@@ -126,7 +119,7 @@ export async function updateOwnShortLink(
     )
   } catch (error) {
     // Deleted between the check and the write.
-    if (recordNotFound(error)) throw new ShortLinkError('URL not found', 404)
+    if (recordNotFound(error)) throw new HttpError(404, 'URL not found')
     throw error
   }
 }
@@ -153,8 +146,8 @@ async function assertOwnLink(userId: string, id: string) {
     where: { id },
     select: { userId: true },
   })
-  if (!link) throw new ShortLinkError('URL not found', 404)
-  if (link.userId !== userId) throw new ShortLinkError('Unauthorized', 403)
+  if (!link) throw new HttpError(404, 'URL not found')
+  if (link.userId !== userId) throw new HttpError(403, 'Unauthorized')
 }
 
 /** The owner's links, newest first; with `id`, just that one (if theirs). */
@@ -170,22 +163,24 @@ export async function listOwnShortLinks(
   return links.map((link) => linkView(link))
 }
 
-/** Another account's link is refused rather than reported missing. */
 export async function deleteOwnShortLink(userId: string, id: string) {
   await assertOwnLink(userId, id)
   try {
     await prisma.shortenedUrl.delete({ where: { id } })
   } catch (error) {
     // Deleted between the check and the delete.
-    if (recordNotFound(error)) throw new ShortLinkError('URL not found', 404)
+    if (recordNotFound(error)) throw new HttpError(404, 'URL not found')
     throw error
   }
 }
 
-/** One page of an account's links for moderators, newest first: 10 unless asked, at most 100. */
+/**
+ * One page of an account's links, newest first: 10 unless asked, at most 100.
+ * An `offset` starts anywhere, in place of a page number.
+ */
 export async function listAccountShortLinks(
   userId: string,
-  query: { page: number; limit: number; search: string }
+  query: { page?: number; offset?: number; limit: number; search: string }
 ): Promise<AccountShortLinkPage> {
   const where: Prisma.ShortenedUrlWhereInput = {
     userId,
@@ -199,14 +194,15 @@ export async function listAccountShortLinks(
       : {}),
   }
   const total = await prisma.shortenedUrl.count({ where })
-  const { page, pages, limit, skip } = pageWindow(total, query, {
-    defaultLimit: 10,
-    maxLimit: 100,
-  })
+  const { page, pages, limit, skip } = pageWindow(
+    total,
+    { page: 1, ...query },
+    { defaultLimit: 10, maxLimit: 100 }
+  )
   const links = await prisma.shortenedUrl.findMany({
     where,
     orderBy: { createdAt: 'desc' },
-    skip,
+    skip: query.offset ?? skip,
     take: limit,
     select: { ...shortLinkSelect, userId: false },
   })
@@ -216,10 +212,7 @@ export async function listAccountShortLinks(
   }
 }
 
-/**
- * One link of an account, by its id or else by its code, for moderators who
- * name a link the way its owner would; null when the account has none such.
- */
+/** One link of an account, by its id or else by its code; null when the account has none such. */
 export async function findAccountShortLink(
   userId: string,
   { id, shortCode }: { id: string; shortCode: string }
@@ -234,12 +227,12 @@ export async function findAccountShortLink(
   return link && linkView(link)
 }
 
-/** Moderators delete by account and id together; any other link is missing. */
+/** Deletes by account and id together; any other link is missing. */
 export async function deleteAccountShortLink(userId: string, id: string) {
   const { count } = await prisma.shortenedUrl.deleteMany({
     where: { id, userId },
   })
-  if (!count) throw new ShortLinkError('URL not found', 404)
+  if (!count) throw new HttpError(404, 'URL not found')
 }
 
 /**

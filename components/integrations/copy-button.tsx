@@ -1,10 +1,10 @@
-'use client'
-
 import { useEffect, useRef, useState } from 'react'
 
 import { Check, Copy } from 'lucide-react'
 
 import { Button, type ButtonProps } from '@/components/ui/button'
+
+import { copyText } from '@/lib/client/clipboard'
 
 /**
  * Copies `value` and says so for a moment. With `label` it is a text button;
@@ -26,14 +26,8 @@ export function CopyButton({
   useEffect(() => () => clearTimeout(timer.current), [])
 
   async function copy() {
-    let next: typeof state = 'copied'
-    try {
-      await navigator.clipboard.writeText(value)
-    } catch {
-      // The browser blocked the clipboard; the text beside it can be selected.
-      next = 'failed'
-    }
-    setState(next)
+    // Where the browser blocks it, the text beside it can be selected.
+    setState((await copyText(value)) ? 'copied' : 'failed')
     clearTimeout(timer.current)
     timer.current = setTimeout(() => setState('idle'), 2000)
   }
@@ -50,11 +44,7 @@ export function CopyButton({
         onClick={() => void copy()}
         {...props}
       >
-        {state === 'copied' ? (
-          <Check aria-hidden="true" />
-        ) : (
-          <Copy aria-hidden="true" />
-        )}
+        {state === 'copied' ? <Check /> : <Copy />}
         {label && (status ?? label)}
       </Button>
       {/* A changed icon or label alone tells a screen reader nothing. */}

@@ -6,6 +6,7 @@ import type { AuthenticatedUser } from '@/lib/auth/api-auth'
 import { errorResponse } from '@/lib/http/route'
 import { loggers } from '@/lib/logger'
 import { DEFAULT_PERMISSIONS } from '@/lib/permissions/catalog'
+import { expirationDate } from '@/lib/uploads/defaults'
 import { effectiveUploadRevision } from '@/lib/uploads/effective-settings'
 import { uploadRoutes } from '@/lib/uploads/http'
 import { uploadLinks } from '@/lib/uploads/links'
@@ -20,7 +21,6 @@ import {
 import { ProfileNotFoundError } from '@/lib/uploads/profiles'
 import {
   type UploadRequestOptions,
-  expirationDate,
   mergeUploadOptions,
   uploadProfileInputSchema,
   uploadProfileOptionsSchema,
@@ -36,7 +36,6 @@ const database = vi.hoisted(() => ({
 const validateOwnedTagIds = vi.hoisted(() => vi.fn())
 vi.mock('@/lib/tags/service', () => ({
   validateOwnedTagIds,
-  TagError: class extends Error {},
 }))
 vi.mock('@/lib/database/prisma', () => ({ prisma: database }))
 vi.mock('@/lib/config', () => ({
@@ -80,7 +79,6 @@ beforeEach(() => {
   database.vaultFolder.findFirst.mockResolvedValue({ id: 'marketing' })
 })
 afterEach(() => {
-  vi.useRealTimers()
   vi.unstubAllEnvs()
 })
 
@@ -115,27 +113,8 @@ describe('portable profile and upload policy contracts', () => {
     ).toEqual({ folderId: null })
   })
 
-  it('reads saved profile options without the fields this version dropped', () => {
-    expect(
-      uploadProfileOptionsSchema.parse({
-        visibility: 'PRIVATE',
-        copyFormat: 'markdown',
-        folderId: 'marketing',
-      })
-    ).toEqual({ visibility: 'PRIVATE', folderId: 'marketing' })
-    expect(() =>
-      uploadProfileOptionsSchema.parse({ visibility: 'HIDDEN' })
-    ).toThrow()
-    expect(
-      uploadProfileInputSchema.parse({
-        name: 'Older recipe',
-        options: { visibility: 'PRIVATE', copyFormat: 'markdown' },
-      }).options
-    ).toEqual({ visibility: 'PRIVATE' })
-  })
-
   it('answers saved profile options it cannot read with a logged 500', async () => {
-    const logged = vi.spyOn(loggers.files, 'error').mockImplementation(() => {})
+    const logged = vi.spyOn(loggers.api, 'error').mockImplementation(() => {})
     database.uploadProfile.findFirst.mockResolvedValue({
       id: 'profile-one',
       options: { visibility: 'HIDDEN', copyFormat: 'markdown' },
@@ -354,35 +333,6 @@ describe('portable profile and upload policy contracts', () => {
     })
   })
 
-  it('prevents bound credentials selecting a different profile, relaxing privacy, or bypassing expiration', async () => {
-    const tokenUser = {
-      ...user,
-      apiToken: {
-        id: 'token',
-        scopes: ['files:upload'],
-        profileId: 'profile-one',
-      },
-    }
-    await expect(
-      resolveUploadOptions(tokenUser, { profileId: null })
-    ).rejects.toMatchObject({ status: 403 })
-    await expect(
-      resolveUploadOptions(tokenUser, { visibility: 'PUBLIC' })
-    ).rejects.toMatchObject({ status: 403 })
-    await expect(
-      resolveUploadOptions(tokenUser, { expiration: 'DISABLED' })
-    ).rejects.toMatchObject({ status: 403 })
-    await expect(
-      resolveUploadOptions(tokenUser, { expiresAt: null })
-    ).rejects.toMatchObject({ status: 403 })
-    await expect(
-      resolveUploadOptions(tokenUser, { password: 'one-upload-only' })
-    ).resolves.toMatchObject({
-      visibility: 'PRIVATE',
-      password: 'one-upload-only',
-    })
-  })
-
   it('pins a profile snapshot during transport and rejects late profile/naming changes', async () => {
     const resolved = await resolveUploadOptions(user)
     database.uploadProfile.findFirst.mockResolvedValue({
@@ -451,46 +401,25 @@ describe('portable profile and upload policy contracts', () => {
     ).toThrow('Conflicting')
   })
 
-  it.each(['page', 'raw', 'download', 'markdown', 'html'])(
-    'discards legacy %s copy formatting from saved profiles, recipes and uploads',
-    async (copyFormat) => {
-      const options = {
-        visibility: 'PRIVATE' as const,
-        expiration: 'DAY' as const,
-      }
-      database.uploadProfile.findFirst.mockResolvedValue({
-        id: 'profile-one',
-        options: { ...options, copyFormat },
-        updatedAt: now,
-      })
-      const resolved = await resolveUploadOptions(user)
-      expect(resolved).toMatchObject(options)
-      expect(resolved).not.toHaveProperty('copyFormat')
-      expect(
-        uploadProfileOptionsSchema.parse({ ...options, copyFormat })
-      ).toEqual(options)
-      const recipe = uploadRecipeSchema.parse({
-        format: 'flare-upload-profile',
-        version: 1,
-        profile: {
-          name: 'Old screenshots',
-          options: { ...options, copyFormat },
-        },
-      })
-      expect(recipe.profile.options).toEqual(options)
-      expect(uploadRequestOptionsSchema.parse({ copyFormat })).toEqual({})
-      expect(parseUploadFields({ copyFormat })).toEqual({})
-
-      // A chunk upload started on an older release can still contain this key.
-      const legacySnapshot = { ...resolved, copyFormat }
-      const completed = applyUploadOverrides(user, legacySnapshot, {})
-      expect(completed).not.toHaveProperty('copyFormat')
-      expect(completed).toMatchObject({
-        ...options,
-        expiresAt: resolved.expiresAt,
-      })
+  it('discards the retired copyFormat from saved profiles and form fields', async () => {
+    const copyFormat = 'markdown'
+    const options = {
+      visibility: 'PRIVATE' as const,
+      expiration: 'DAY' as const,
     }
-  )
+    database.uploadProfile.findFirst.mockResolvedValue({
+      id: 'profile-one',
+      options: { ...options, copyFormat },
+      updatedAt: now,
+    })
+    const resolved = await resolveUploadOptions(user)
+    expect(resolved).toMatchObject(options)
+    expect(resolved).not.toHaveProperty('copyFormat')
+    expect(
+      uploadProfileOptionsSchema.parse({ ...options, copyFormat })
+    ).toEqual(options)
+    expect(parseUploadFields({ copyFormat })).toEqual({})
+  })
 
   it('rejects recipes carrying secrets, unknown code/settings, or unsupported versions', () => {
     const recipe = {
@@ -508,6 +437,12 @@ describe('portable profile and upload policy contracts', () => {
     ).toThrow()
     expect(() =>
       uploadRecipeSchema.parse({ ...recipe, script: 'alert(1)' })
+    ).toThrow()
+    expect(() =>
+      uploadRecipeSchema.parse({
+        ...recipe,
+        profile: { ...recipe.profile, token: 'secret' },
+      })
     ).toThrow()
   })
 })
@@ -577,18 +512,15 @@ describe("a profile's folder", () => {
     expect(
       applyUploadOverrides(plain, resolved, { folderId: null }).folderId
     ).toBeNull()
-    const failure = (() => {
-      try {
-        return applyUploadOverrides(user, resolved, { folderId: 'receipts' })
-      } catch (error) {
-        return error
-      }
-    })()
-    expect(failure).toMatchObject({
-      status: 400,
-      message:
-        'The upload folder cannot change after upload starts. Select it using X-Upload-Folder before uploading.',
-    })
+    expect(() =>
+      applyUploadOverrides(user, resolved, { folderId: 'receipts' })
+    ).toThrow(
+      expect.objectContaining({
+        status: 400,
+        message:
+          'The upload folder cannot change after upload starts. Select it using X-Upload-Folder before uploading.',
+      })
+    )
   })
 
   it('is ignored for a role that cannot file uploads into folders', async () => {
@@ -818,12 +750,16 @@ describe('a token with upload settings of its own', () => {
       token(undefined, 'profile-one'),
       token({ tagIds: ['work'] }, 'profile-one'),
     ]) {
-      await expect(
-        resolveUploadOptions(bound, { visibility: 'PUBLIC' })
-      ).rejects.toMatchObject({
-        status: 403,
-        message: 'This token cannot override its upload profile.',
-      })
+      for (const request of [
+        { visibility: 'PUBLIC' },
+        { expiration: 'DISABLED' },
+      ] satisfies UploadRequestOptions[])
+        await expect(
+          resolveUploadOptions(bound, request)
+        ).rejects.toMatchObject({
+          status: 403,
+          message: 'This token cannot override its upload profile.',
+        })
       await expect(
         resolveUploadOptions(bound, { expiresAt: null })
       ).rejects.toMatchObject({
@@ -835,6 +771,12 @@ describe('a token with upload settings of its own', () => {
       ).rejects.toMatchObject({
         status: 403,
         message: 'This token is restricted to its upload profile.',
+      })
+      await expect(
+        resolveUploadOptions(bound, { password: 'one-upload-only' })
+      ).resolves.toMatchObject({
+        visibility: 'PRIVATE',
+        password: 'one-upload-only',
       })
     }
   })
@@ -926,27 +868,13 @@ describe('a token with upload settings of its own', () => {
   })
 
   it('refuses a form that asks for no folder as it refuses the header', async () => {
-    const refusalOf = (
-      fixed: AuthenticatedUser,
-      resolved: Awaited<ReturnType<typeof resolveUploadOptions>>
-    ) => {
-      try {
-        return applyUploadOverrides(
-          fixed,
-          resolved,
-          parseUploadFields({ folderId: '' })
-        )
-      } catch (error) {
-        return error
-      }
-    }
+    const noFolder = parseUploadFields({ folderId: '' })
     const filed = token({ folderId: 'marketing' })
     const resolved = await resolveUploadOptions(filed)
     expect(resolved.folderId).toBe('marketing')
-    expect(refusalOf(filed, resolved)).toMatchObject({
-      status: 403,
-      message: SETTINGS,
-    })
+    expect(() => applyUploadOverrides(filed, resolved, noFolder)).toThrow(
+      expect.objectContaining({ status: 403, message: SETTINGS })
+    )
     // A token bound to a profile that names the folder keeps its own words.
     database.uploadProfile.findFirst.mockResolvedValue({
       id: 'profile-one',
@@ -954,10 +882,13 @@ describe('a token with upload settings of its own', () => {
       updatedAt: now,
     })
     const bound = token(undefined, 'profile-one')
-    expect(refusalOf(bound, await resolveUploadOptions(bound))).toMatchObject({
-      status: 403,
-      message: 'This token cannot override its upload profile.',
-    })
+    const boundOptions = await resolveUploadOptions(bound)
+    expect(() => applyUploadOverrides(bound, boundOptions, noFolder)).toThrow(
+      expect.objectContaining({
+        status: 403,
+        message: 'This token cannot override its upload profile.',
+      })
+    )
     // Stating the folder it files into, or none where none applies, is fine.
     expect(
       applyUploadOverrides(filed, resolved, { folderId: 'marketing' }).folderId
@@ -979,7 +910,7 @@ describe('a token with upload settings of its own', () => {
     const failure = await resolveUploadOptions(
       token({ visibility: 'HIDDEN' })
     ).catch((error) => error)
-    const logged = vi.spyOn(loggers.files, 'error').mockImplementation(() => {})
+    const logged = vi.spyOn(loggers.api, 'error').mockImplementation(() => {})
     const response = errorResponse(failure, uploadRoutes, 'POST /api/files')
     expect(response.status).toBe(500)
     expect(logged).toHaveBeenCalled()
@@ -1000,16 +931,10 @@ describe('a token with upload settings of its own', () => {
       { tagIds: [] },
       { expiration: 'DISABLED' },
       { expiresAt: null },
-    ] satisfies UploadRequestOptions[]) {
-      const failure = (() => {
-        try {
-          return applyUploadOverrides(fixed, resolved, request)
-        } catch (error) {
-          return error
-        }
-      })()
-      expect(failure).toMatchObject({ status: 403, message: SETTINGS })
-    }
+    ] satisfies UploadRequestOptions[])
+      expect(() => applyUploadOverrides(fixed, resolved, request)).toThrow(
+        expect.objectContaining({ status: 403, message: SETTINGS })
+      )
     // A token left with nothing chosen is held to what it resolved.
     const left = token({})
     expect(() =>
