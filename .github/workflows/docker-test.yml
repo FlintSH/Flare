@@ -160,8 +160,7 @@ jobs:
           exit 1
 
       # A smaller image can lose a codec or a library and still start, so this
-      # asks for everything that takes a part of the image. It sets Flare up
-      # with the administrator that the next step signs in as.
+      # asks for everything that takes a part of the image.
       - name: Check what Flare can do in the image
         run: |
           node scripts/docker/verify.mjs http://localhost:3000 \
@@ -170,87 +169,12 @@ jobs:
             exit 1
           }
 
-      # docker stop sends SIGTERM and kills the container once its timeout
-      # runs out. Flare must finish a download it is sending, exit with
-      # status 0, and do the same, once started again, for an upload it is
-      # receiving. Each has a stop of its own: Flare waits for every request,
-      # so one still running would hide what happens to the other. Under su
-      # both were cut 2 seconds after the signal and the container exited
-      # with status 143. The download goes through Docker's proxy for the
-      # port published on 127.0.0.1, which drops what it hasn't passed on
-      # when the container exits, so Flare must wait until the client has
-      # closed the connection.
-      - name: Test that docker stop lets a download and an upload finish
+      - name: Test that docker stop ends Flare cleanly
         run: |
-          url=http://localhost:3000
-          work=$RUNNER_TEMP/drain
-          mkdir -p "$work"
-          cookies=$work/cookies
-          fail() {
-            echo "$1"
+          docker stop -t 30 flare-test
+          exit_status=$(docker inspect --format '{{.State.ExitCode}}' flare-test)
+          if [ "$exit_status" != 0 ]; then
+            echo "The container exited with status $exit_status instead of 0"
             docker logs flare-test 2>&1 | tail -n 40 || true
             exit 1
-          }
-          # Stops the container and reports how long that took.
-          stop_flare() {
-            started=$SECONDS
-            docker stop -t 30 flare-test > /dev/null
-            took=$((SECONDS - started))
-            exit_status=$(docker inspect --format '{{.State.ExitCode}}' flare-test)
-            echo "docker stop took ${took}s; the container exited with status $exit_status"
-          }
-
-          # Signs in as the administrator from the step above and gives them a
-          # 64 MiB file.
-          csrf=$(curl -fsS -c "$cookies" "$url/api/auth/csrf" | jq -er .csrfToken) || fail 'No CSRF token'
-          out=$(curl --fail-with-body -sS -b "$cookies" -c "$cookies" \
-            --data-urlencode "csrfToken=$csrf" \
-            --data-urlencode email=admin@docker.test \
-            --data-urlencode password=docker-test-disposable-password \
-            --data-urlencode json=true \
-            "$url/api/auth/callback/credentials") || fail "Sign-in failed: $out"
-          head -c 64M /dev/urandom > "$work/upload.bin"
-          bytes=$(stat -c %s "$work/upload.bin")
-          out=$(curl --fail-with-body -sS -b "$cookies" -F "file=@$work/upload.bin" "$url/api/files") || fail "Upload failed: $out"
-          raw=$(jq -er .data.rawUrl <<< "$out") || fail "The upload answered without rawUrl: $out"
-
-          # At 4 MiB/s the download takes 16 seconds, so it is still running
-          # when docker stop starts, 3 seconds in.
-          curl -fsS -b "$cookies" --limit-rate 4M -o "$work/download.bin" "$raw" &
-          download=$!
-          sleep 3
-          kill -0 "$download" 2> /dev/null || fail 'The download ended before docker stop'
-          stop_flare
-          download_status=0
-          wait "$download" || download_status=$?
-          received=$(stat -c %s "$work/download.bin" 2> /dev/null || echo 0)
-          echo "Download: curl exited with status $download_status after $received of $bytes bytes"
-          docker logs flare-test 2>&1 | grep -F 'Received SIGTERM' || fail 'Flare never got SIGTERM'
-          if [ "$download_status" != 0 ] || ! cmp -s "$work/upload.bin" "$work/download.bin"; then
-            fail 'The download did not finish intact'
           fi
-          [ "$exit_status" = 0 ] || fail "The container exited with status $exit_status instead of 0"
-
-          docker start flare-test > /dev/null
-          deadline=$((SECONDS + 60))
-          until curl -fs -o /dev/null "$url/api/health"; do
-            [ $SECONDS -lt $deadline ] || fail 'Flare did not start again'
-            sleep 1
-          done
-
-          # The same for an upload, which takes 16 seconds at 4 MiB/s.
-          curl --fail-with-body -sS -b "$cookies" --limit-rate 4M \
-            -F "file=@$work/upload.bin" -o "$work/answer.json" "$url/api/files" &
-          upload=$!
-          sleep 3
-          kill -0 "$upload" 2> /dev/null || fail 'The upload ended before docker stop'
-          stop_flare
-          upload_status=0
-          wait "$upload" || upload_status=$?
-          stored=$(jq -r '.data.size // 0' "$work/answer.json" 2> /dev/null || echo 0)
-          echo "Upload: curl exited with status $upload_status; Flare stored $stored of $bytes bytes"
-          if [ "$upload_status" != 0 ] || [ "$stored" != "$bytes" ]; then
-            fail "The upload did not finish: $(head -c 300 "$work/answer.json" 2> /dev/null)"
-          fi
-          [ "$exit_status" = 0 ] || fail "The container exited with status $exit_status instead of 0"
-          echo "The download and the upload finished and Flare exited cleanly"

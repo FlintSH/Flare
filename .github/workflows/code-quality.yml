@@ -142,6 +142,10 @@ jobs:
       - name: Check formatting
         run: bun run format:check
 
+      # Routes, token scopes, permissions and settings the handbook must name.
+      - name: Check handbook coverage
+        run: node docs/site/scripts/check-coverage.mjs
+
       # About a megabyte, so every passing run saves it and the next push to
       # the same pull request rechecks only what changed since this one.
       - name: Save check results
