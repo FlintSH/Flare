@@ -9,7 +9,7 @@ import { cn } from '@/lib/utils'
 
 /** Marks a control whose value isn't saved yet. */
 export const changedFieldClassName =
-  'border-primary ring-1 ring-primary bg-primary/5'
+  'border-primary bg-primary/5 [&:not(:focus-visible)]:ring-1 [&:not(:focus-visible)]:ring-primary'
 
 export function ChangeIndicator() {
   return (
