@@ -20,9 +20,12 @@ import {
   MATRIX_ORIGIN,
   type MatrixWorld,
   createNamedToken,
+  loadMatrixApp,
   requireMatrixDatabaseUrl,
   resetMatrixDatabase,
+  send,
   sessionFor,
+  status,
 } from './helpers'
 
 const sessionMock = vi.hoisted(() => ({
@@ -38,8 +41,6 @@ vi.mock('@/lib/auth/server', () => ({
 
 const databaseUrl = requireMatrixDatabaseUrl('delivery')
 const suite = databaseUrl ? describe : describe.skip
-
-vi.setConfig({ testTimeout: 30_000 })
 
 // Minimal valid 1x1 PNG
 const TINY_PNG = Buffer.from(
@@ -102,20 +103,6 @@ function crc32(buf: Buffer): number {
 suite.sequential('Access matrix: file delivery and archives', () => {
   let prisma: typeof import('@/lib/database/prisma').prisma
   let auditMod: typeof import('@/lib/audit')
-  let rawRoute: typeof import('@/app/(raw)/[userUrlId]/[filename]/raw/route')
-  let directRoute: typeof import('@/app/(raw)/[userUrlId]/[filename]/direct/route')
-  let mediaRoute: typeof import('@/app/(raw)/[userUrlId]/[filename]/media/route')
-  let embedRoute: typeof import('@/app/(raw)/[userUrlId]/[filename]/embed/route')
-  let apiPathRoute: typeof import('@/app/api/files/[...path]/route')
-  let downloadRoute: typeof import('@/app/api/files/[id]/download/route')
-  let thumbnailRoute: typeof import('@/app/api/files/[id]/thumbnail/route')
-  let ocrRoute: typeof import('@/app/api/files/[id]/ocr/route')
-  let archiveShareRoute: typeof import('@/app/api/files/[id]/archive/share/route')
-  let archiveShareEntryRoute: typeof import('@/app/api/files/[id]/archive/share/entry/route')
-  let archiveRoute: typeof import('@/app/api/files/[id]/archive/route')
-  let archiveEntryRoute: typeof import('@/app/api/files/[id]/archive/entry/route')
-  let archiveExtractRoute: typeof import('@/app/api/files/[id]/archive/extract/route')
-  let archiveCreateRoute: typeof import('@/app/api/files/archive/route')
   let expiryMod: typeof import('@/lib/files/expiry')
   let world: MatrixWorld
 
@@ -146,24 +133,8 @@ suite.sequential('Access matrix: file delivery and archives', () => {
 
     filePwHash = await bcrypt.hash(FILE_PASSWORD, 4)
     prisma = (await import('@/lib/database/prisma')).prisma
+    await loadMatrixApp()
     auditMod = await import('@/lib/audit')
-    rawRoute = await import('@/app/(raw)/[userUrlId]/[filename]/raw/route')
-    directRoute =
-      await import('@/app/(raw)/[userUrlId]/[filename]/direct/route')
-    mediaRoute = await import('@/app/(raw)/[userUrlId]/[filename]/media/route')
-    embedRoute = await import('@/app/(raw)/[userUrlId]/[filename]/embed/route')
-    apiPathRoute = await import('@/app/api/files/[...path]/route')
-    downloadRoute = await import('@/app/api/files/[id]/download/route')
-    thumbnailRoute = await import('@/app/api/files/[id]/thumbnail/route')
-    ocrRoute = await import('@/app/api/files/[id]/ocr/route')
-    archiveShareRoute = await import('@/app/api/files/[id]/archive/share/route')
-    archiveShareEntryRoute =
-      await import('@/app/api/files/[id]/archive/share/entry/route')
-    archiveRoute = await import('@/app/api/files/[id]/archive/route')
-    archiveEntryRoute = await import('@/app/api/files/[id]/archive/entry/route')
-    archiveExtractRoute =
-      await import('@/app/api/files/[id]/archive/extract/route')
-    archiveCreateRoute = await import('@/app/api/files/archive/route')
     expiryMod = await import('@/lib/files/expiry')
     auditMod.configureAuditWriter(async () => {})
   })
@@ -260,19 +231,16 @@ suite.sequential('Access matrix: file delivery and archives', () => {
     const uid = world.users.owner.urlId
 
     // Anonymous can read public.txt with sandbox headers
-    const pubRaw = await rawRoute.GET(
-      new Request(`${MATRIX_ORIGIN}/${uid}/public.txt/raw`),
-      { params: Promise.resolve({ userUrlId: uid, filename: 'public.txt' }) }
-    )
+    const pubRaw = await send('GET', `/${uid}/public.txt/raw`)
     expect(pubRaw.status).toBe(200)
     expect(pubRaw.headers.get('content-security-policy')).toBe('sandbox')
     expect(pubRaw.headers.get('x-content-type-options')).toBe('nosniff')
     expect(await pubRaw.text()).toBe('0123456789abcdef')
 
     // Anonymous SVG gets sandbox CSP on both /raw and /thumbnail
-    const svgThumb = await thumbnailRoute.GET(
-      new Request(`${MATRIX_ORIGIN}/api/files/${files.pubSvg.id}/thumbnail`),
-      { params: Promise.resolve({ id: files.pubSvg.id }) }
+    const svgThumb = await send(
+      'GET',
+      `/api/files/${files.pubSvg.id}/thumbnail`
     )
     expect(svgThumb.status).toBe(200)
     expect(svgThumb.headers.get('content-security-policy')).toBe('sandbox')
@@ -284,100 +252,67 @@ suite.sequential('Access matrix: file delivery and archives', () => {
     ]) {
       sessionMock.current = actor
       // Named token and legacy token MUST NOT grant access on delivery routes
-      const authHeaders = { authorization: `Bearer ${OWNER_TOKEN}` }
+      expect(
+        await status('GET', `/${uid}/private.txt/raw`, { token: OWNER_TOKEN })
+      ).toBe(404)
 
-      const rRaw = await rawRoute.GET(
-        new Request(`${MATRIX_ORIGIN}/${uid}/private.txt/raw`, {
-          headers: authHeaders,
-        }),
-        { params: Promise.resolve({ userUrlId: uid, filename: 'private.txt' }) }
-      )
-      expect(rRaw.status).toBe(404)
+      expect(
+        await status('GET', `/api/files/${uid}/private.txt`, {
+          token: OWNER_TOKEN,
+        })
+      ).toBe(404)
 
-      const rPath = await apiPathRoute.GET(
-        new Request(`${MATRIX_ORIGIN}/api/files/${uid}/private.txt`, {
-          headers: authHeaders,
-        }),
-        { params: Promise.resolve({ path: [uid, 'private.txt'] }) }
-      )
-      expect(rPath.status).toBe(404)
+      expect(
+        await status('GET', `/api/files/${files.privText.id}/download`, {
+          token: OWNER_TOKEN,
+        })
+      ).toBe(404)
 
-      const rDl = await downloadRoute.GET(
-        new Request(
-          `${MATRIX_ORIGIN}/api/files/${files.privText.id}/download`,
-          { headers: authHeaders }
-        ),
-        { params: Promise.resolve({ id: files.privText.id }) }
-      )
-      expect(rDl.status).toBe(404)
+      expect(
+        await status('GET', `/${uid}/private.txt/media`, {
+          token: OWNER_TOKEN,
+        })
+      ).toBe(404)
 
-      const rMedia = await mediaRoute.GET(
-        new Request(`${MATRIX_ORIGIN}/${uid}/private.txt/media`, {
-          headers: authHeaders,
-        }),
-        { params: Promise.resolve({ userUrlId: uid, filename: 'private.txt' }) }
-      )
-      expect(rMedia.status).toBe(404)
+      expect(
+        await status('GET', `/${uid}/private.txt/direct`, {
+          token: OWNER_TOKEN,
+        })
+      ).toBe(404)
 
-      const rDirect = await directRoute.GET(
-        new Request(`${MATRIX_ORIGIN}/${uid}/private.txt/direct`, {
-          headers: authHeaders,
-        }),
-        { params: Promise.resolve({ userUrlId: uid, filename: 'private.txt' }) }
-      )
-      expect(rDirect.status).toBe(404)
+      expect(
+        await status('GET', `/${uid}/private.txt/embed`, {
+          token: OWNER_TOKEN,
+        })
+      ).toBe(404)
 
-      const rEmbed = await embedRoute.GET(
-        new Request(`${MATRIX_ORIGIN}/${uid}/private.txt/embed`, {
-          headers: authHeaders,
-        }),
-        { params: Promise.resolve({ userUrlId: uid, filename: 'private.txt' }) }
-      )
-      expect(rEmbed.status).toBe(404)
+      expect(
+        await status('GET', `/api/files/${files.privPng.id}/thumbnail`, {
+          token: OWNER_TOKEN,
+        })
+      ).toBe(404)
 
-      const rThumb = await thumbnailRoute.GET(
-        new Request(
-          `${MATRIX_ORIGIN}/api/files/${files.privPng.id}/thumbnail`,
-          { headers: authHeaders }
-        ),
-        { params: Promise.resolve({ id: files.privPng.id }) }
-      )
-      expect(rThumb.status).toBe(404)
-
-      const rOcr = await ocrRoute.GET(
-        new Request(`${MATRIX_ORIGIN}/api/files/${files.privPng.id}/ocr`, {
-          headers: authHeaders,
-        }),
-        { params: Promise.resolve({ id: files.privPng.id }) }
-      )
+      const rOcr = await send('GET', `/api/files/${files.privPng.id}/ocr`, {
+        token: OWNER_TOKEN,
+      })
       expect(rOcr.status).toBe(404)
       expect(await rOcr.text()).not.toContain('PRIVATE-OCR-SECRET-TEXT')
     }
 
     // Owner WITHOUT files.read CANNOT read their own private file
     sessionMock.current = sessionFor(world.users.owner, [])
-    const ownerNoRead = await rawRoute.GET(
-      new Request(`${MATRIX_ORIGIN}/${uid}/private.txt/raw`),
-      { params: Promise.resolve({ userUrlId: uid, filename: 'private.txt' }) }
-    )
-    expect(ownerNoRead.status).toBe(404)
+    expect(await status('GET', `/${uid}/private.txt/raw`)).toBe(404)
 
     // Owner WITH files.read CAN read private file and gets private, no-store
     sessionMock.current = sessionFor(world.users.owner, ['files.read'])
-    const ownerRead = await rawRoute.GET(
-      new Request(`${MATRIX_ORIGIN}/${uid}/private.txt/raw`),
-      { params: Promise.resolve({ userUrlId: uid, filename: 'private.txt' }) }
-    )
+    const ownerRead = await send('GET', `/${uid}/private.txt/raw`)
     expect(ownerRead.status).toBe(200)
     expect(ownerRead.headers.get('cache-control')).toBe('private, no-store')
     expect(await ownerRead.text()).toBe('TOP-SECRET-PRIVATE')
 
     // Moderator WITH content.read CAN read private file and OCR text
     sessionMock.current = sessionFor(world.users.moderator, ['content.read'])
-    const modOcr = await ocrRoute.GET(
-      new Request(`${MATRIX_ORIGIN}/api/files/${files.privPng.id}/ocr`),
-      { params: Promise.resolve({ id: files.privPng.id }) }
-    )
+    const modOcr = await send('GET', `/api/files/${files.privPng.id}/ocr`)
     expect(modOcr.status).toBe(200)
     expect(await modOcr.json()).toMatchObject({
       success: true,
@@ -386,45 +321,18 @@ suite.sequential('Access matrix: file delivery and archives', () => {
 
     // Password-protected file: anonymous blocked without password, allowed with right password
     sessionMock.current = null
-    expect(
-      (
-        await rawRoute.GET(
-          new Request(`${MATRIX_ORIGIN}/${uid}/rand-lock.txt/raw`),
-          {
-            params: Promise.resolve({
-              userUrlId: uid,
-              filename: 'rand-lock.txt',
-            }),
-          }
-        )
-      ).status
-    ).toBe(401)
+    expect(await status('GET', `/${uid}/rand-lock.txt/raw`)).toBe(401)
 
-    const unlockedRaw = await rawRoute.GET(
-      new Request(
-        `${MATRIX_ORIGIN}/${uid}/rand-lock.txt/raw?password=${encodeURIComponent(FILE_PASSWORD)}`
-      ),
-      {
-        params: Promise.resolve({
-          userUrlId: uid,
-          filename: 'rand-lock.txt',
-        }),
-      }
+    const unlockedRaw = await send(
+      'GET',
+      `/${uid}/rand-lock.txt/raw?password=${encodeURIComponent(FILE_PASSWORD)}`
     )
     expect(unlockedRaw.status).toBe(200)
     expect(unlockedRaw.headers.get('cache-control')).toBe('private, no-store')
     expect(await unlockedRaw.text()).toBe('LOCKED-SECRET-BYTES')
 
     // Embed for password-protected file leaks no real filename or content
-    const lockedEmbed = await embedRoute.GET(
-      new Request(`${MATRIX_ORIGIN}/${uid}/rand-lock.txt/embed`),
-      {
-        params: Promise.resolve({
-          userUrlId: uid,
-          filename: 'rand-lock.txt',
-        }),
-      }
-    )
+    const lockedEmbed = await send('GET', `/${uid}/rand-lock.txt/embed`)
     const embedBody = await lockedEmbed.text()
     expect(embedBody).not.toContain('locked.txt')
     expect(embedBody).not.toContain('LOCKED-SECRET-BYTES')
@@ -434,50 +342,22 @@ suite.sequential('Access matrix: file delivery and archives', () => {
     const uid = world.users.owner.urlId
     sessionMock.current = null
 
-    const rawPriv = await rawRoute.GET(
-      new Request(`${MATRIX_ORIGIN}/${uid}/private.txt/raw`),
-      { params: Promise.resolve({ userUrlId: uid, filename: 'private.txt' }) }
-    )
-    const rawMiss = await rawRoute.GET(
-      new Request(`${MATRIX_ORIGIN}/${uid}/does-not-exist.txt/raw`),
-      {
-        params: Promise.resolve({
-          userUrlId: uid,
-          filename: 'does-not-exist.txt',
-        }),
-      }
-    )
+    const rawPriv = await send('GET', `/${uid}/private.txt/raw`)
+    const rawMiss = await send('GET', `/${uid}/does-not-exist.txt/raw`)
     expect(rawPriv.status).toBe(404)
     expect(rawMiss.status).toBe(404)
     expect(rawPriv.headers.get('cache-control')).toBe(
       rawMiss.headers.get('cache-control')
     )
 
-    const pathPriv = await apiPathRoute.GET(
-      new Request(`${MATRIX_ORIGIN}/api/files/${uid}/private.txt`),
-      { params: Promise.resolve({ path: [uid, 'private.txt'] }) }
-    )
-    const pathMiss = await apiPathRoute.GET(
-      new Request(`${MATRIX_ORIGIN}/api/files/${uid}/does-not-exist.txt`),
-      { params: Promise.resolve({ path: [uid, 'does-not-exist.txt'] }) }
-    )
+    const pathPriv = await send('GET', `/api/files/${uid}/private.txt`)
+    const pathMiss = await send('GET', `/api/files/${uid}/does-not-exist.txt`)
     expect(pathPriv.headers.get('cache-control')).toBe(
       pathMiss.headers.get('cache-control')
     )
 
-    const mediaPriv = await mediaRoute.GET(
-      new Request(`${MATRIX_ORIGIN}/${uid}/private.txt/media`),
-      { params: Promise.resolve({ userUrlId: uid, filename: 'private.txt' }) }
-    )
-    const mediaMiss = await mediaRoute.GET(
-      new Request(`${MATRIX_ORIGIN}/${uid}/does-not-exist.txt/media`),
-      {
-        params: Promise.resolve({
-          userUrlId: uid,
-          filename: 'does-not-exist.txt',
-        }),
-      }
-    )
+    const mediaPriv = await send('GET', `/${uid}/private.txt/media`)
+    const mediaMiss = await send('GET', `/${uid}/does-not-exist.txt/media`)
     expect(mediaPriv.headers.get('cache-control')).toBe(
       mediaMiss.headers.get('cache-control')
     )
@@ -488,34 +368,25 @@ suite.sequential('Access matrix: file delivery and archives', () => {
     sessionMock.current = null
 
     // Anonymous range on private file is 404 without Content-Range
-    const deniedRange = await rawRoute.GET(
-      new Request(`${MATRIX_ORIGIN}/${uid}/private.txt/raw`, {
-        headers: { range: 'bytes=0-3' },
-      }),
-      { params: Promise.resolve({ userUrlId: uid, filename: 'private.txt' }) }
-    )
+    const deniedRange = await send('GET', `/${uid}/private.txt/raw`, {
+      headers: { range: 'bytes=0-3' },
+    })
     expect(deniedRange.status).toBe(404)
     expect(deniedRange.headers.get('content-range')).toBeNull()
 
     // Anonymous range on public file returns 206 with exact slice
-    const okRange = await rawRoute.GET(
-      new Request(`${MATRIX_ORIGIN}/${uid}/public.txt/raw`, {
-        headers: { range: 'bytes=2-5' },
-      }),
-      { params: Promise.resolve({ userUrlId: uid, filename: 'public.txt' }) }
-    )
+    const okRange = await send('GET', `/${uid}/public.txt/raw`, {
+      headers: { range: 'bytes=2-5' },
+    })
     expect(okRange.status).toBe(206)
     expect(okRange.headers.get('content-range')).toBe('bytes 2-5/16')
     expect(await okRange.text()).toBe('2345')
 
     // Owner range on private file returns 206 with private, no-store
     sessionMock.current = sessionFor(world.users.owner, ['files.read'])
-    const privRange = await rawRoute.GET(
-      new Request(`${MATRIX_ORIGIN}/${uid}/private.txt/raw`, {
-        headers: { range: 'bytes=0-2' },
-      }),
-      { params: Promise.resolve({ userUrlId: uid, filename: 'private.txt' }) }
-    )
+    const privRange = await send('GET', `/${uid}/private.txt/raw`, {
+      headers: { range: 'bytes=0-2' },
+    })
     expect(privRange.status).toBe(206)
     expect(privRange.headers.get('cache-control')).toBe('private, no-store')
     expect(await privRange.text()).toBe('TOP')
@@ -541,28 +412,10 @@ suite.sequential('Access matrix: file delivery and archives', () => {
     await expiryMod.applyFileExpiration(setPrivEvent)
 
     sessionMock.current = null
-    expect(
-      (
-        await rawRoute.GET(
-          new Request(`${MATRIX_ORIGIN}/${uid}/public.txt/raw`),
-          {
-            params: Promise.resolve({ userUrlId: uid, filename: 'public.txt' }),
-          }
-        )
-      ).status
-    ).toBe(404)
+    expect(await status('GET', `/${uid}/public.txt/raw`)).toBe(404)
 
     sessionMock.current = sessionFor(world.users.owner, ['files.read'])
-    expect(
-      (
-        await rawRoute.GET(
-          new Request(`${MATRIX_ORIGIN}/${uid}/public.txt/raw`),
-          {
-            params: Promise.resolve({ userUrlId: uid, filename: 'public.txt' }),
-          }
-        )
-      ).status
-    ).toBe(200)
+    expect(await status('GET', `/${uid}/public.txt/raw`)).toBe(200)
 
     // DELETE expiration
     const delEvent = await prisma.event.create({
@@ -581,84 +434,38 @@ suite.sequential('Access matrix: file delivery and archives', () => {
     await expiryMod.applyFileExpiration(delEvent)
 
     sessionMock.current = sessionFor(world.users.admin, ALL_PERMISSIONS)
-    expect(
-      (
-        await rawRoute.GET(
-          new Request(`${MATRIX_ORIGIN}/${uid}/public.txt/raw`),
-          {
-            params: Promise.resolve({ userUrlId: uid, filename: 'public.txt' }),
-          }
-        )
-      ).status
-    ).toBe(404)
+    expect(await status('GET', `/${uid}/public.txt/raw`)).toBe(404)
   })
 
   it('enforces owner-only archive workspace and shared-archive boundaries', async () => {
     // Shared archive routes reject Authorization header and cross-origin requests
-    const badAuth = await archiveShareRoute.POST(
-      new Request(
-        `${MATRIX_ORIGIN}/api/files/${files.pubZip.id}/archive/share`,
-        {
-          method: 'POST',
-          headers: {
-            origin: MATRIX_ORIGIN,
-            'content-type': 'application/json',
-            authorization: `Bearer ${OWNER_TOKEN}`,
-          },
-          body: '{}',
-        }
-      ),
-      { params: Promise.resolve({ id: files.pubZip.id }) }
-    )
-    expect(badAuth.status).toBe(401)
+    expect(
+      await status('POST', `/api/files/${files.pubZip.id}/archive/share`, {
+        json: {},
+        token: OWNER_TOKEN,
+        origin: MATRIX_ORIGIN,
+      })
+    ).toBe(401)
 
-    const crossOrigin = await archiveShareRoute.POST(
-      new Request(
-        `${MATRIX_ORIGIN}/api/files/${files.pubZip.id}/archive/share`,
-        {
-          method: 'POST',
-          headers: {
-            origin: EVIL_CORS_ORIGIN,
-            'content-type': 'application/json',
-          },
-          body: '{}',
-        }
-      ),
-      { params: Promise.resolve({ id: files.pubZip.id }) }
-    )
-    expect(crossOrigin.status).toBe(403)
+    expect(
+      await status('POST', `/api/files/${files.pubZip.id}/archive/share`, {
+        json: {},
+        origin: EVIL_CORS_ORIGIN,
+      })
+    ).toBe(403)
 
     // Anonymous cannot browse private archive, gets 404
-    const privShare = await archiveShareRoute.POST(
-      new Request(
-        `${MATRIX_ORIGIN}/api/files/${files.privZip.id}/archive/share`,
-        {
-          method: 'POST',
-          headers: {
-            origin: MATRIX_ORIGIN,
-            'content-type': 'application/json',
-          },
-          body: '{}',
-        }
-      ),
-      { params: Promise.resolve({ id: files.privZip.id }) }
-    )
-    expect(privShare.status).toBe(404)
+    expect(
+      await status('POST', `/api/files/${files.privZip.id}/archive/share`, {
+        json: {},
+      })
+    ).toBe(404)
 
     // Anonymous unlocks password-protected archive, gets cookie scoped to that archive only
-    const unlockRes = await archiveShareRoute.POST(
-      new Request(
-        `${MATRIX_ORIGIN}/api/files/${files.lockedZip.id}/archive/share`,
-        {
-          method: 'POST',
-          headers: {
-            origin: MATRIX_ORIGIN,
-            'content-type': 'application/json',
-          },
-          body: JSON.stringify({ password: FILE_PASSWORD }),
-        }
-      ),
-      { params: Promise.resolve({ id: files.lockedZip.id }) }
+    const unlockRes = await send(
+      'POST',
+      `/api/files/${files.lockedZip.id}/archive/share`,
+      { json: { password: FILE_PASSWORD } }
     )
     expect(unlockRes.status).toBe(200)
     const setCookie = unlockRes.headers.get('set-cookie')
@@ -666,29 +473,22 @@ suite.sequential('Access matrix: file delivery and archives', () => {
     const cookiePair = setCookie!.split(';')[0]
 
     // Cookie unlocks entry read on lockedZip
-    const entryOk = await archiveShareEntryRoute.GET(
-      new Request(
-        `${MATRIX_ORIGIN}/api/files/${files.lockedZip.id}/archive/share/entry?entry=0`,
-        {
-          headers: { origin: MATRIX_ORIGIN, cookie: cookiePair },
-        }
-      ),
-      { params: Promise.resolve({ id: files.lockedZip.id }) }
+    const entryOk = await send(
+      'GET',
+      `/api/files/${files.lockedZip.id}/archive/share/entry?entry=0`,
+      { origin: MATRIX_ORIGIN, headers: { cookie: cookiePair } }
     )
     expect(entryOk.status).toBe(200)
     expect(await entryOk.text()).toBe('lock-hi')
 
     // Cookie MUST NOT unlock privZip
-    const entryPriv = await archiveShareEntryRoute.GET(
-      new Request(
-        `${MATRIX_ORIGIN}/api/files/${files.privZip.id}/archive/share/entry?entry=0`,
-        {
-          headers: { origin: MATRIX_ORIGIN, cookie: cookiePair },
-        }
-      ),
-      { params: Promise.resolve({ id: files.privZip.id }) }
-    )
-    expect(entryPriv.status).toBe(404)
+    expect(
+      await status(
+        'GET',
+        `/api/files/${files.privZip.id}/archive/share/entry?entry=0`,
+        { origin: MATRIX_ORIGIN, headers: { cookie: cookiePair } }
+      )
+    ).toBe(404)
 
     // Owner-library archive routes reject Admin / Moderator / Other (owner-only!)
     for (const actor of [
@@ -703,78 +503,37 @@ suite.sequential('Access matrix: file delivery and archives', () => {
     ]) {
       sessionMock.current = actor
       expect(
-        (
-          await archiveRoute.GET(
-            new Request(
-              `${MATRIX_ORIGIN}/api/files/${files.privZip.id}/archive`
-            ),
-            { params: Promise.resolve({ id: files.privZip.id }) }
-          )
-        ).status
+        await status('GET', `/api/files/${files.privZip.id}/archive`)
       ).toBe(404)
       expect(
-        (
-          await archiveEntryRoute.GET(
-            new Request(
-              `${MATRIX_ORIGIN}/api/files/${files.privZip.id}/archive/entry?entry=0`
-            ),
-            { params: Promise.resolve({ id: files.privZip.id }) }
-          )
-        ).status
+        await status(
+          'GET',
+          `/api/files/${files.privZip.id}/archive/entry?entry=0`
+        )
       ).toBe(404)
       expect(
-        (
-          await archiveExtractRoute.POST(
-            new Request(
-              `${MATRIX_ORIGIN}/api/files/${files.privZip.id}/archive/extract`,
-              {
-                method: 'POST',
-                headers: {
-                  origin: MATRIX_ORIGIN,
-                  'content-type': 'application/json',
-                },
-                body: JSON.stringify({ folderId: null, name: 'stolen' }),
-              }
-            ),
-            { params: Promise.resolve({ id: files.privZip.id }) }
-          )
-        ).status
+        await status('POST', `/api/files/${files.privZip.id}/archive/extract`, {
+          json: { folderId: null, name: 'stolen' },
+        })
       ).toBe(404)
       expect(
-        (
-          await archiveCreateRoute.POST(
-            new Request(`${MATRIX_ORIGIN}/api/files/archive`, {
-              method: 'POST',
-              headers: {
-                origin: MATRIX_ORIGIN,
-                'content-type': 'application/json',
-              },
-              body: JSON.stringify({
-                fileIds: [files.privText.id],
-                name: 'stolen.zip',
-                format: 'zip',
-                folderId: null,
-              }),
-            })
-          )
-        ).status
+        await status('POST', '/api/files/archive', {
+          json: {
+            fileIds: [files.privText.id],
+            name: 'stolen.zip',
+            format: 'zip',
+            folderId: null,
+          },
+        })
       ).toBe(404)
     }
 
     // Owner with Authorization header is refused on owner-library archive route
     sessionMock.current = sessionFor(world.users.owner, DEFAULT_PERMISSIONS)
     expect(
-      (
-        await archiveRoute.GET(
-          new Request(
-            `${MATRIX_ORIGIN}/api/files/${files.privZip.id}/archive`,
-            {
-              headers: { authorization: `Bearer ${OWNER_TOKEN}` },
-            }
-          ),
-          { params: Promise.resolve({ id: files.privZip.id }) }
-        )
-      ).status
+      await status('GET', `/api/files/${files.privZip.id}/archive`, {
+        token: OWNER_TOKEN,
+      })
     ).toBe(401)
   })
 })

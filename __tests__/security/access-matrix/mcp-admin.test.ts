@@ -15,9 +15,12 @@ import {
   type MatrixWorld,
   createAgentAccessToken,
   createNamedToken,
+  loadMatrixApp,
   requireMatrixDatabaseUrl,
   resetMatrixDatabase,
+  send,
   sessionFor,
+  status,
 } from './helpers'
 
 const sessionMock = vi.hoisted(() => ({
@@ -34,18 +37,8 @@ vi.mock('@/lib/auth/server', () => ({
 const databaseUrl = requireMatrixDatabaseUrl('mcp')
 const suite = databaseUrl ? describe : describe.skip
 
-vi.setConfig({ testTimeout: 30_000 })
-
 suite.sequential('Access matrix: MCP server, admin tools, and OAuth', () => {
   let prisma: typeof import('@/lib/database/prisma').prisma
-  let mcpRoute: typeof import('@/app/api/mcp/route')
-  let transferRoute: typeof import('@/app/api/mcp/transfer/[ticket]/route')
-  let oauthProtected: typeof import('@/app/.well-known/oauth-protected-resource/[[...resource]]/route')
-  let oauthAuthServer: typeof import('@/app/.well-known/oauth-authorization-server/route')
-  let oauthRegister: typeof import('@/app/api/oauth/register/route')
-  let oauthAuthorize: typeof import('@/app/api/oauth/authorize/route')
-  let oauthToken: typeof import('@/app/api/oauth/token/route')
-  let oauthRevoke: typeof import('@/app/api/oauth/revoke/route')
   let configMod: typeof import('@/lib/config')
   let auditMod: typeof import('@/lib/audit')
   let world: MatrixWorld
@@ -67,18 +60,9 @@ suite.sequential('Access matrix: MCP server, admin tools, and OAuth', () => {
     vi.stubEnv('FLARE_CORS_ORIGINS', ALLOWED_CORS_ORIGIN)
 
     prisma = (await import('@/lib/database/prisma')).prisma
+    await loadMatrixApp()
     configMod = await import('@/lib/config')
     auditMod = await import('@/lib/audit')
-    mcpRoute = await import('@/app/api/mcp/route')
-    transferRoute = await import('@/app/api/mcp/transfer/[ticket]/route')
-    oauthProtected =
-      await import('@/app/.well-known/oauth-protected-resource/[[...resource]]/route')
-    oauthAuthServer =
-      await import('@/app/.well-known/oauth-authorization-server/route')
-    oauthRegister = await import('@/app/api/oauth/register/route')
-    oauthAuthorize = await import('@/app/api/oauth/authorize/route')
-    oauthToken = await import('@/app/api/oauth/token/route')
-    oauthRevoke = await import('@/app/api/oauth/revoke/route')
     auditMod.configureAuditWriter(async () => {})
   })
 
@@ -151,37 +135,14 @@ suite.sequential('Access matrix: MCP server, admin tools, and OAuth', () => {
     options: {
       bearer?: string
       origin?: string
-      httpMethod?: 'POST' | 'GET' | 'DELETE'
     } = {}
   ) {
-    const headers: Record<string, string> = {
-      'content-type': 'application/json',
-      accept: 'application/json, text/event-stream',
-    }
-    if (options.bearer) headers.authorization = `Bearer ${options.bearer}`
-    if (options.origin) headers.origin = options.origin
-
-    const httpMethod = options.httpMethod ?? 'POST'
-    const req = new Request(`${MATRIX_ORIGIN}/api/mcp`, {
-      method: httpMethod,
-      headers,
-      ...(httpMethod === 'POST'
-        ? {
-            body: JSON.stringify({
-              jsonrpc: '2.0',
-              id: 1,
-              method,
-              params,
-            }),
-          }
-        : {}),
+    const res = await send('POST', '/api/mcp', {
+      json: { jsonrpc: '2.0', id: 1, method, params },
+      token: options.bearer,
+      origin: options.origin ?? null,
+      headers: { accept: 'application/json, text/event-stream' },
     })
-    const res =
-      httpMethod === 'GET'
-        ? await mcpRoute.GET(req)
-        : httpMethod === 'DELETE'
-          ? await mcpRoute.DELETE(req)
-          : await mcpRoute.POST(req)
     const text = await res.text()
     let json: Record<string, unknown> | null = null
     try {
@@ -251,25 +212,9 @@ suite.sequential('Access matrix: MCP server, admin tools, and OAuth', () => {
     )
     expect(evil.status).toBe(403)
 
-    // GET and DELETE return 405
-    expect(
-      (
-        await mcpRpc(
-          'tools/list',
-          {},
-          { bearer: ADMIN_TOKEN, httpMethod: 'GET' }
-        )
-      ).status
-    ).toBe(405)
-    expect(
-      (
-        await mcpRpc(
-          'tools/list',
-          {},
-          { bearer: ADMIN_TOKEN, httpMethod: 'DELETE' }
-        )
-      ).status
-    ).toBe(405)
+    for (const method of ['GET', 'DELETE']) {
+      expect(await status(method, '/api/mcp', { token: ADMIN_TOKEN })).toBe(405)
+    }
   })
 
   it('hides /api/mcp, /api/mcp/transfer, and OAuth endpoints with 404 when MCP is disabled', async () => {
@@ -282,69 +227,23 @@ suite.sequential('Access matrix: MCP server, admin tools, and OAuth', () => {
       (await mcpRpc('tools/list', {}, { bearer: ADMIN_TOKEN })).status
     ).toBe(404)
     expect(
-      (
-        await mcpRoute.OPTIONS(
-          new Request(`${MATRIX_ORIGIN}/api/mcp`, {
-            method: 'OPTIONS',
-            headers: { origin: ALLOWED_CORS_ORIGIN },
-          })
-        )
-      ).status
+      await status('OPTIONS', '/api/mcp', { origin: ALLOWED_CORS_ORIGIN })
     ).toBe(404)
+    expect(await status('GET', '/api/mcp/transfer/invalid')).toBe(404)
+    expect(await status('GET', '/.well-known/oauth-protected-resource')).toBe(
+      404
+    )
+    expect(await status('GET', '/.well-known/oauth-authorization-server')).toBe(
+      404
+    )
     expect(
-      (
-        await transferRoute.GET(
-          new Request(`${MATRIX_ORIGIN}/api/mcp/transfer/invalid`),
-          { params: Promise.resolve({ ticket: 'invalid' }) }
-        )
-      ).status
+      await status('POST', '/api/oauth/register', { origin: null, body: '{}' })
     ).toBe(404)
-    expect(
-      (
-        await oauthProtected.GET(
-          new Request(`${MATRIX_ORIGIN}/.well-known/oauth-protected-resource`),
-          { params: Promise.resolve({}) }
-        )
-      ).status
-    ).toBe(404)
-    expect(
-      (
-        await oauthAuthServer.GET(
-          new Request(`${MATRIX_ORIGIN}/.well-known/oauth-authorization-server`)
-        )
-      ).status
-    ).toBe(404)
-    expect(
-      (
-        await oauthRegister.POST(
-          new Request(`${MATRIX_ORIGIN}/api/oauth/register`, {
-            method: 'POST',
-            body: '{}',
-          })
-        )
-      ).status
-    ).toBe(404)
-    expect(
-      (
-        await oauthAuthorize.GET(
-          new Request(`${MATRIX_ORIGIN}/api/oauth/authorize`)
-        )
-      ).status
-    ).toBe(404)
-    expect(
-      (
-        await oauthToken.POST(
-          new Request(`${MATRIX_ORIGIN}/api/oauth/token`, { method: 'POST' })
-        )
-      ).status
-    ).toBe(404)
-    expect(
-      (
-        await oauthRevoke.POST(
-          new Request(`${MATRIX_ORIGIN}/api/oauth/revoke`, { method: 'POST' })
-        )
-      ).status
-    ).toBe(404)
+    expect(await status('GET', '/api/oauth/authorize')).toBe(404)
+    expect(await status('POST', '/api/oauth/token', { origin: null })).toBe(404)
+    expect(await status('POST', '/api/oauth/revoke', { origin: null })).toBe(
+      404
+    )
   })
 
   it('blocks all admin:* tools when mcpAdministration is off, even for tokens storing admin scopes', async () => {
