@@ -130,6 +130,9 @@ suite('direct PostgreSQL pool under Bun', () => {
     })
     // Stored as UTC, whatever the server's time zone.
     expect(Math.abs(result.eventAgeMs as number)).toBeLessThan(30_000)
+    // The count of a write that PostgreSQL ended is saved by the next one.
+    expect(result.ended).toBe(1)
+    expect(result.afterEnded).toEqual([31, 10])
   })
 
   it('connects with sslmode=prefer to a server without TLS, and redirects with an encoded Location', async () => {

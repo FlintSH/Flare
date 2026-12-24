@@ -434,6 +434,22 @@ export function openDirectPool(): void {
 }
 
 /**
+ * Whether PostgreSQL surely saved nothing of the query that failed: it was
+ * starting (57P03), ended the connection because it was stopping (57P01), or
+ * never accepted one.
+ */
+export function neverSaved(error: unknown): boolean {
+  const state = (error as { errno?: unknown } | null)?.errno
+  const code = errorCode(error)
+  return (
+    state === '57P01' ||
+    state === '57P03' ||
+    code === 'ERR_POSTGRES_CONNECTION_REFUSED' ||
+    code === 'ERR_POSTGRES_CONNECTION_TIMEOUT'
+  )
+}
+
+/**
  * Runs a hot query through the direct `Bun.SQL` pool when it is connected,
  * and through Prisma otherwise or when it fails there. Off in test runs, so
  * mocked Prisma unit tests stay authoritative.
@@ -444,7 +460,7 @@ export function openDirectPool(): void {
 export async function viaDirectPool<T>(
   fast: (query: DirectQuery) => Promise<T>,
   fallback: () => Promise<T>,
-  afterLostConnection: () => Promise<T> = fallback
+  afterLostConnection: (error: unknown) => Promise<T> = fallback
 ): Promise<T> {
   const pool = readyPool()
   if (!pool) return fallback()
@@ -462,7 +478,7 @@ export async function viaDirectPool<T>(
       logger.warn(
         `Direct PostgreSQL pool failed: ${describe(error)}. File delivery and short links use Prisma's pool for 30 seconds.`
       )
-      return afterLostConnection()
+      return afterLostConnection(error)
     }
     return fallback()
   }

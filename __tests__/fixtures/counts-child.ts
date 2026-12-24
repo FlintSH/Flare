@@ -145,6 +145,27 @@ try {
   result.event = events[0]
   result.eventAgeMs =
     Date.now() - Math.max(...events.map(({ createdAt }) => +createdAt))
+
+  // PostgreSQL ends the connection of a write it hasn't saved, as it does
+  // when it stops.
+  let counted: Promise<void> | undefined
+  result.ended = await prisma.$transaction(async (tx) => {
+    await tx.$executeRawUnsafe('LOCK TABLE "File" IN EXCLUSIVE MODE')
+    counted = countFile(free, 'views')
+    for (let i = 0; i < 200; i++) {
+      await Bun.sleep(25)
+      const ended = await tx.$queryRawUnsafe<unknown[]>(
+        `SELECT pg_terminate_backend(pid) FROM pg_stat_activity
+         WHERE datname = current_database() AND wait_event_type = 'Lock'
+           AND application_name = 'flare-direct-pool-counts'
+           AND query LIKE 'WITH e AS MATERIALIZED%'`
+      )
+      if (ended.length) return ended.length
+    }
+  })
+  await counted
+  await countsSettled()
+  result.afterEnded = (await totals()).free
 } catch (error) {
   result.error = error instanceof Error ? error.message : String(error)
 } finally {

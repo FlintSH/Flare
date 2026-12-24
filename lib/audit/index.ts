@@ -1,5 +1,6 @@
 import { Prisma } from '@prisma/client'
 import { randomUUID } from 'node:crypto'
+import { setTimeout as sleep } from 'node:timers/promises'
 
 import { loggers } from '@/lib/logger'
 import { withRequestScope } from '@/lib/runtime/request-scope'
@@ -216,9 +217,15 @@ export async function recordAuditRead(input: AuditInput): Promise<void> {
   else await recordAudit(input)
 }
 
-/** Resolves once every event `recordAuditLater` queued has been written. */
+/**
+ * Resolves once every event `recordAuditLater` queued has been written, or
+ * after 5 seconds: a stopping server doesn't wait for a database that is away.
+ */
 export async function auditSettled(): Promise<void> {
-  while (deferred.draining) await deferred.draining
+  const drained = async () => {
+    while (deferred.draining) await deferred.draining
+  }
+  await Promise.race([drained(), sleep(5_000)])
 }
 
 /**

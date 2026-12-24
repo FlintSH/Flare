@@ -132,8 +132,7 @@ async function startServer() {
       // Development doesn't wait for them.
       await server.stop(vite !== undefined)
       await vite?.close()
-      await countsSettled()
-      await auditSettled()
+      await Promise.all([countsSettled(), auditSettled()])
       await closePgPool()
       await prisma.$disconnect()
       // The stop can end once the last bytes are handed to the kernel.

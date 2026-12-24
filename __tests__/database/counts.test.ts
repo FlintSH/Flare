@@ -4,11 +4,18 @@ type Row = { id: string } & Record<string, number>
 
 const mocks = vi.hoisted(() => ({
   query: vi.fn(),
+  commit: vi.fn(),
   error: vi.fn(),
   warn: vi.fn(),
 }))
 vi.mock('@/lib/database/prisma', () => ({
-  prisma: { $queryRawUnsafe: mocks.query },
+  prisma: {
+    async $transaction(run: (tx: object) => Promise<unknown>) {
+      const result = await run({ $queryRawUnsafe: mocks.query })
+      await mocks.commit()
+      return result
+    },
+  },
 }))
 vi.mock('@/lib/logger', () => {
   const logger = { error: mocks.error, warn: mocks.warn }
@@ -126,17 +133,39 @@ describe('grouped counts', () => {
   })
 
   it.each([
-    ['the connection broke', { code: 'P1017' }],
-    ['socket_timeout ran out', { code: 'P2010', meta: { code: 'N/A' } }],
-  ])('counts nothing twice when %s', async (_, error) => {
-    mocks.query.mockRejectedValueOnce(Object.assign(new Error('lost'), error))
-    await counts.countFile('a', 'views')
-    await counts.countFile('a', 'views')
-    await vi.advanceTimersByTimeAsync(60_000)
-    expect(writes()).toEqual([
-      [{ id: 'a', views: 1, downloads: 0 }],
-      [{ id: 'a', views: 1, downloads: 0 }],
+    ['query', 'Server has closed the connection.'],
+    ['commit', 'terminating connection due to administrator command'],
+  ] as const)(
+    'keeps the counts when the %s fails with "%s"',
+    async (step, message) => {
+      mocks[step].mockRejectedValueOnce(
+        Object.assign(new Error(message), { code: 'P1017' })
+      )
+      await counts.countFile('a', 'views')
+      mocks.commit.mockClear()
+      await vi.advanceTimersByTimeAsync(5_000)
+      expect(writes().at(-1)).toEqual([{ id: 'a', views: 1, downloads: 0 }])
+      expect(mocks.commit).toHaveBeenCalledOnce()
+      expect(mocks.warn).not.toHaveBeenCalled()
+    }
+  )
+
+  it('counts nothing twice when the answer to the commit is lost', async () => {
+    mocks.commit.mockRejectedValueOnce(
+      Object.assign(new Error('closed'), { code: 'P1017' })
+    )
+    // The locked row was not in that write, so it is still to be saved.
+    mocks.query.mockResolvedValueOnce([{ id: 'locked' }])
+    await Promise.all([
+      counts.countFile('locked', 'views'),
+      counts.countFile('a', 'views'),
     ])
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(
+      writes()
+        .flat()
+        .filter(({ id }) => id === 'a')
+    ).toHaveLength(1)
     expect(mocks.warn).toHaveBeenCalledOnce()
   })
 

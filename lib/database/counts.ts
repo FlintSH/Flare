@@ -1,4 +1,4 @@
-import { viaDirectPool } from '@/lib/database/pg'
+import { neverSaved, viaDirectPool } from '@/lib/database/pg'
 import { prisma } from '@/lib/database/prisma'
 import { loggers } from '@/lib/logger'
 
@@ -11,15 +11,6 @@ const WAIT_MS = 1_000
 const SETTLE_MS = 5_000
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
-
-/**
- * Prisma's connection broke, or its `socket_timeout` ran out: the write may
- * have been saved.
- */
-function maybeSaved(error: unknown): boolean {
-  const { code, meta } = error as { code?: string; meta?: { code?: string } }
-  return code === 'P1017' || meta?.code === 'N/A'
-}
 
 /**
  * Totals of one table. Whatever is counted while a write runs goes out in the
@@ -74,6 +65,34 @@ function totals<Total extends string>(table: string, columns: Total[]) {
     )
   }
 
+  /**
+   * The connection broke before PostgreSQL said whether it saved a write.
+   * That write isn't tried again, so nothing is counted twice.
+   */
+  const mayHaveLost = () =>
+    loggers.db.warn(`May have lost some ${columns.join(' and ')}`)
+
+  /**
+   * The transaction tells a write that surely failed from one whose commit
+   * went unanswered. A PostgreSQL that is stopping says so instead of
+   * committing.
+   */
+  function saveWithPrisma(rows: string) {
+    let skipped: { id: string }[] | undefined
+    return prisma
+      .$transaction(
+        async (tx) =>
+          (skipped = await tx.$queryRawUnsafe<{ id: string }[]>(text, rows)),
+        { maxWait: 10_000 }
+      )
+      .catch((error) => {
+        if (!skipped || /due to administrator command/.test(error.message))
+          throw error
+        mayHaveLost()
+        return skipped
+      })
+  }
+
   /** Adds `counts` to their rows and returns the IDs of those it skipped. */
   async function save(counts: Counts): Promise<Iterable<string>> {
     const rows = JSON.stringify(
@@ -81,17 +100,12 @@ function totals<Total extends string>(table: string, columns: Total[]) {
     )
     const skipped = await viaDirectPool<{ id: string }[]>(
       (query) => query(text, [rows], 'write'),
-      () =>
-        prisma.$queryRawUnsafe<{ id: string }[]>(text, rows).catch((error) => {
-          if (!maybeSaved(error)) throw error
-          loggers.db.warn(`May have lost some ${columns.join(' and ')}`, {
-            error: error.message,
-          })
-          return []
-        }),
-      // The write may have been saved before its connection broke, and
-      // nothing is counted twice.
-      async () => []
+      () => saveWithPrisma(rows),
+      async (error) => {
+        if (neverSaved(error)) return saveWithPrisma(rows)
+        mayHaveLost()
+        return []
+      }
     )
     return skipped.map(({ id }) => id)
   }
