@@ -16,6 +16,7 @@ import { expirationDate } from '@/lib/uploads/defaults'
 import { cn } from '@/lib/utils'
 
 import { usePermissions } from '@/hooks/use-permissions'
+import { useReturnFocus } from '@/hooks/use-return-focus'
 
 /**
  * What expiring does, chosen before or after the time: the outcome already
@@ -76,10 +77,10 @@ export function ExpiryRow({
   const unsaved = choosingExpiry && expires !== null && then !== outcome
   // Closing the choices puts focus back on Change; after a save, once it
   // has finished, as Change waits (disabled) while one runs.
-  const opener = useRef<HTMLButtonElement>(null)
+  const [opener, returnFocus] = useReturnFocus(!locked && !pickingDate)
   const closeExpiry = () => {
     setChoosingExpiry(false)
-    requestAnimationFrame(() => opener.current?.focus())
+    returnFocus()
   }
   // Esc in the open choices, or on the button that opened them, closes the
   // choices and nothing else. Not while a choice saves.

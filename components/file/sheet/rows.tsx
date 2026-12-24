@@ -1,6 +1,6 @@
 'use client'
 
-import { type ReactNode, useId, useRef, useState } from 'react'
+import { type ReactNode, useId, useState } from 'react'
 
 import { Globe, Loader2, Lock, type LucideIcon } from 'lucide-react'
 
@@ -9,6 +9,8 @@ import { Input } from '@/components/ui/input'
 
 import { filePasswordHint } from '@/lib/files/password-rules'
 import { cn } from '@/lib/utils'
+
+import { useReturnFocus } from '@/hooks/use-return-focus'
 
 /**
  * The file sheet's rows and their controls: one implementation for a file's
@@ -243,13 +245,13 @@ function PasswordControls({
 }) {
   // Null while the field is closed.
   const [password, setPassword] = useState<string | null>(null)
-  const opener = useRef<HTMLButtonElement>(null)
+  const [opener, returnFocus] = useReturnFocus(!busy)
   const hintId = useId()
   const hint = password ? filePasswordHint(password) : null
   // Closing the field puts focus back on the button that opened it.
   const close = () => {
     setPassword(null)
-    requestAnimationFrame(() => opener.current?.focus())
+    returnFocus()
   }
   if (password === null)
     return (

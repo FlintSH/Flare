@@ -33,6 +33,7 @@ import {
 import { cn } from '@/lib/utils'
 
 import { usePermissions } from '@/hooks/use-permissions'
+import { useReturnFocus } from '@/hooks/use-return-focus'
 import { toast } from '@/hooks/use-toast'
 
 async function fetchLink(id: string, signal?: AbortSignal) {
@@ -250,14 +251,11 @@ function LinkSheetBody({
   // A ref as well as `busy`: two presses in one frame both see it unset.
   const running = useRef(false)
   // Closing the field puts focus back on Change.
+  const [opener, returnFocus] = useReturnFocus(!busy)
   const closeDestination = () => {
     setDestination(null)
     setInvalid(null)
-    requestAnimationFrame(() =>
-      document
-        .querySelector<HTMLElement>('[data-edit-trigger="destination"]')
-        ?.focus()
-    )
+    returnFocus()
   }
 
   const changed = async () => {
@@ -359,7 +357,7 @@ function LinkSheetBody({
                     variant="ghost"
                     size="sm"
                     className="h-8"
-                    data-edit-trigger="destination"
+                    ref={opener}
                     disabled={busy}
                     onClick={() => setDestination(link.targetUrl)}
                   >
