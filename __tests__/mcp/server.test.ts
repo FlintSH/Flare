@@ -843,10 +843,6 @@ describe.each(ERAS)('tools/call for a %s client', (era) => {
 })
 
 describe('the rate limit', () => {
-  it(`is ${120} calls a minute for each credential`, () => {
-    expect(MCP_CALLS_PER_MINUTE).toBe(120)
-  })
-
   it.each(ERAS)(
     'refuses the 121st call in a minute for one credential and not for another (%s)',
     async (era) => {
@@ -923,9 +919,7 @@ describe('the last check a tool is handed', () => {
       ['account:write', 'files:content', 'files:share'],
       ['profile.update', 'appearance.personal', 'files.read', 'files.share']
     )
-    const context = toolContext(tool, who, request, null, {
-      countAdminWrite: () => {},
-    })
+    const context = toolContext(tool, who, request, null)
     context.requireEffect('theme_mode')
     context.requireEffect('avatar_file')
     // Asked about, and not leaned on.
@@ -940,9 +934,7 @@ describe('the last check a tool is handed', () => {
 
   it('counts an effect once, and never one that was refused', async () => {
     const who = principal(['account:write'], ['profile.update'])
-    const context = toolContext(tool, who, request, null, {
-      countAdminWrite: () => {},
-    })
+    const context = toolContext(tool, who, request, null)
     expect(() => context.requireEffect('avatar_file')).toThrow('Not allowed')
     await context.recheck(tx)
     expect(mocks.stillAllowed).toHaveBeenLastCalledWith(tx, who, [row])
@@ -953,9 +945,7 @@ describe('the last check a tool is handed', () => {
       ['account:write', 'files:delete'],
       ['profile.update', 'files.delete']
     )
-    const context = toolContext(tool, who, request, null, {
-      countAdminWrite: () => {},
-    })
+    const context = toolContext(tool, who, request, null)
     await context.recheck(tx)
     context.requireEffect('default_expiry_delete')
     context.requireEffect('default_expiry_delete')

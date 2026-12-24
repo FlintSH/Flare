@@ -8,7 +8,6 @@ import {
   isAdminScope,
 } from '@/lib/integrations/bearer-routes'
 import { loggers } from '@/lib/logger'
-import { PermissionError } from '@/lib/permissions/server'
 import { getBuildInfo } from '@/lib/releases'
 import { publicOrigin } from '@/lib/security/public-origin'
 import { requestLimit } from '@/lib/security/rate-limit'
@@ -40,57 +39,13 @@ export const MCP_CALLS_PER_MINUTE = 120
 const callLimit = () => requestLimit('mcp-calls', MCP_CALLS_PER_MINUTE)
 
 /**
- * Administration writes one account may make each minute, whichever of its
- * credentials makes them: every call that is not read-only and is authorized
- * by an `admin:*` scope, through its row, in moderator mode, or through an
- * effect the call requires.
+ * Administration writes one account may make each minute, across all its
+ * credentials: every call that is not read-only and needs an `admin:*`
+ * scope through its row, in moderator mode, or to grant roles with an invite.
  */
 export const ADMIN_WRITES_PER_MINUTE = 30
-
-/**
- * The administration writes each account made in its current minute, which
- * starts with its first write, as the request limits count. It is counted
- * synchronously, so `requireEffect` can count a call and refuse it before
- * the tool writes anything. One table per process, as for the other limits.
- */
-type AdminWindow = { until: number; count: number }
-const adminWrites = new Map<string, AdminWindow>()
-
-/**
- * Count one administration write for the account, and answer the minute it
- * was counted in, to give back if the call is refused for missing access;
- * null when the account has none left this minute.
- */
-function takeAdminWrite(accountId: string): AdminWindow | null {
-  const now = Date.now()
-  let window = adminWrites.get(accountId)
-  if (!window || window.until <= now) {
-    // Accounts that stopped writing leave nothing behind for long.
-    if (adminWrites.size > 10_000)
-      for (const [key, old] of adminWrites)
-        if (old.until <= now) adminWrites.delete(key)
-    window = { until: now + 60_000, count: 0 }
-    adminWrites.set(accountId, window)
-  }
-  if (window.count >= ADMIN_WRITES_PER_MINUTE) return null
-  window.count++
-  return window
-}
-
-/**
- * Give back the one write a call counted. Only into the minute it was taken
- * from, while that minute is still the account's: a new minute started from
- * zero, and owes this call nothing.
- */
-function returnAdminWrite(accountId: string, taken: AdminWindow) {
-  if (adminWrites.get(accountId) === taken && taken.count > 0) taken.count--
-}
-
-const adminWriteRefusal = () =>
-  new ToolError(
-    `Too many administration changes: an account may make ${ADMIN_WRITES_PER_MINUTE} a minute through MCP, across all its connections. Wait a minute, then continue.`,
-    'denied'
-  )
+const adminWriteLimit = () =>
+  requestLimit('mcp-admin-writes', ADMIN_WRITES_PER_MINUTE)
 
 /**
  * What every client reads before its first call. The first 512 characters
@@ -133,19 +88,6 @@ function adminScopeAdvice(labels: string, principal: AgentPrincipal) {
     : `${missing} If administration through MCP is off, an administrator must first turn it on in Settings; then ${grant}`
 }
 
-/**
- * A call refused for missing access: a scope, a role permission, an effect's
- * needs or the moderation needs. Such a call gives back any administration
- * write it was counted for, so a refusal costs nothing. A service's own
- * `PermissionError` with 403 is given back the same way.
- */
-class AccessRefusal extends ToolError {
-  constructor(message: string) {
-    super(message, 'denied')
-    this.name = 'AccessRefusal'
-  }
-}
-
 /** Says what a refused call lacks and where to grant it. */
 function refusal(
   needs: ToolNeeds,
@@ -171,12 +113,11 @@ function refusal(
     parts.push(
       `the account's role holds none of ${missing.anyPermission.join(', ')}. An administrator can change that under Roles`
     )
-  return new AccessRefusal(
-    `Not allowed${moderating ? " on another account's content" : ''}: ${parts.join('; and ')}.`
+  return new ToolError(
+    `Not allowed${moderating ? " on another account's content" : ''}: ${parts.join('; and ')}.`,
+    'denied'
   )
 }
-
-const needsAdminScope = (needs: ToolNeeds) => needs.scopes.some(isAdminScope)
 
 /** Whether this tool, as defined, may be called for another account by `principal`. */
 const mayModerate = (tool: ToolDefinition, principal: AgentPrincipal) => {
@@ -194,11 +135,7 @@ export function toolContext(
   tool: ToolDefinition,
   principal: AgentPrincipal,
   request: Request,
-  moderating: string | null,
-  call: {
-    /** Count the call as an administration write, once; throws at the limit. */
-    countAdminWrite: () => void
-  }
+  moderating: string | null
 ): ToolContext {
   const row: ToolRow = TOOL_CATALOG[tool.name]
   const effect = (name: string): ToolNeeds => {
@@ -232,9 +169,6 @@ export function toolContext(
       const needs = effect(name)
       if (!needsMet(needs, principal)) throw refusal(needs, principal)
       required.add(name)
-      // An effect that needs an administration scope makes the call an
-      // administration write; the tool writes only after this returns.
-      if (needsAdminScope(needs)) call.countAdminWrite()
     },
     recheck(tx) {
       // A call for another account stands on the moderation needs alone.
@@ -315,8 +249,6 @@ async function callTool(
   principal: AgentPrincipal,
   request: Request
 ) {
-  // The minute this call's administration write was counted in, if it was.
-  let taken: AdminWindow | null = null
   try {
     try {
       await callLimit().consume(principal.credentialKey)
@@ -333,17 +265,25 @@ async function callTool(
     const needs = moderating !== null ? row.moderation! : row
     if (!needsMet(needs, principal))
       throw refusal(needs, principal, moderating !== null)
-    // Per account: several connections do not multiply the allowance. A
-    // call counts once, whichever way an administration scope authorizes it.
-    const countAdminWrite = () => {
-      if (taken || row.annotations.readOnly) return
-      taken = takeAdminWrite(principal.user.id)
-      if (!taken) throw adminWriteRefusal()
-    }
-    if (moderating !== null || needsAdminScope(row)) countAdminWrite()
+    const adminWrite =
+      !row.annotations.readOnly &&
+      (moderating !== null ||
+        row.scopes.some(isAdminScope) ||
+        // The one tool an argument makes an administration write.
+        (tool.name === 'create_invite' &&
+          (args as { roles?: unknown[] }).roles?.length))
+    if (adminWrite)
+      try {
+        await adminWriteLimit().consume(principal.user.id)
+      } catch {
+        throw new ToolError(
+          `Too many administration changes: an account may make ${ADMIN_WRITES_PER_MINUTE} a minute through MCP, across all its connections. Wait a minute, then continue.`,
+          'denied'
+        )
+      }
     const { structured, blocks = [] } = await tool.run(
       args as never,
-      toolContext(tool, principal, request, moderating, { countAdminWrite })
+      toolContext(tool, principal, request, moderating)
     )
     const content: ContentBlock[] = [
       { type: 'text', text: JSON.stringify(structured) },
@@ -353,14 +293,6 @@ async function callTool(
       ? { content }
       : { content, structuredContent: structured }
   } catch (error) {
-    // Refused for missing access, it costs nothing: by this server, or by a
-    // service that found the account's role may not do this, such as act
-    // on an account above it. Any other failure, the limit's own refusal
-    // included, keeps what it was counted.
-    const refused =
-      error instanceof AccessRefusal ||
-      (error instanceof PermissionError && error.status === 403)
-    if (taken && refused) returnAdminWrite(principal.user.id, taken)
     return toolFailure(tool.name, error)
   }
 }
