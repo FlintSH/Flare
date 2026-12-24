@@ -151,7 +151,7 @@ describe('request context ALS', () => {
       headers: { 'x-test': 'yes' },
     })
 
-    const result = await withRequestContext(request, async () => {
+    const result = await withRequestContext(request, undefined, async () => {
       await nextTurn()
       const ctx = getRequestContext()
       expect(ctx?.request).toBe(request)

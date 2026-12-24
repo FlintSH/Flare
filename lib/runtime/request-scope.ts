@@ -59,17 +59,11 @@ export function parseCookieHeader(header: string | null): Map<string, string> {
  * Runs a handler with both an active `RequestContext` and a
  * fresh per-request `oncePerRequest` scope.
  */
-export function withRequestContext<T>(request: Request, run: () => T): T
 export function withRequestContext<T>(
   request: Request,
   responseSent: (() => boolean) | undefined,
   run: () => T
-): T
-export function withRequestContext<T>(
-  request: Request,
-  ...args: [() => T] | [(() => boolean) | undefined, () => T]
 ): T {
-  const [responseSent, run] = args.length === 1 ? [undefined, ...args] : args
   const context: RequestContext = {
     request,
     headers: request.headers,

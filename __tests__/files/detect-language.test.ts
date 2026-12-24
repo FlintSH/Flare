@@ -1,7 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
 import { detectLanguage, suggestPasteName } from '@/lib/files/detect-language'
-import { DEFAULT_PASTE_NAME } from '@/lib/files/paste-name'
 
 /** Joins fixture lines, so each reads as the file it stands for. */
 const lines = (...rows: string[]) => rows.join('\n')
@@ -957,7 +956,7 @@ describe('suggestPasteName', () => {
   })
 
   it('falls back to paste with the language’s extension', () => {
-    expect(suggestPasteName('just text', 'text')).toBe(DEFAULT_PASTE_NAME)
+    expect(suggestPasteName('just text', 'text')).toBe('paste.txt')
     expect(suggestPasteName('print(1)', 'python')).toBe('paste.py')
     expect(suggestPasteName('echo hi', 'shell')).toBe('paste.sh')
     expect(suggestPasteName('a = 1', 'toml')).toBe('paste.toml')

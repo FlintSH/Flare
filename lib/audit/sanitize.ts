@@ -45,8 +45,6 @@ const detailNames = [
   'retentionDays',
   'cutoff',
   'complete',
-  // Overload shedding summaries.
-  'omitted',
   // Maintenance scans and actions.
   'scanId',
   'objectsScanned',

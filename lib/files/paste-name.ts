@@ -1,25 +1,9 @@
-/**
- * A paste's filename and the language it is highlighted as, which its
- * extension names. Browser-safe.
- */
 import {
   type Language,
   extensionOf,
   languageExtension,
-  languageFromFilename,
   namesLanguage,
 } from './file-kind'
-
-export const DEFAULT_PASTE_NAME = 'paste.txt'
-
-export function pasteName(typed: string) {
-  return typed.trim() || DEFAULT_PASTE_NAME
-}
-
-/** The language a paste's name gives it, plain text without one. */
-export function pasteLanguage(typed: string): Language {
-  return languageFromFilename(pasteName(typed))
-}
 
 /**
  * The name with its extension changed to `language`'s: `notes` becomes

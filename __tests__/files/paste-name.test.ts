@@ -1,27 +1,9 @@
 import { describe, expect, it } from 'vitest'
 
 import { LANGUAGES, languageFromFilename } from '@/lib/files/file-kind'
-import {
-  DEFAULT_PASTE_NAME,
-  pasteLanguage,
-  pasteName,
-  renameForLanguage,
-} from '@/lib/files/paste-name'
+import { renameForLanguage } from '@/lib/files/paste-name'
 
 describe('a paste’s name', () => {
-  it('is paste.txt when left empty or blank', () => {
-    expect(pasteName('')).toBe(DEFAULT_PASTE_NAME)
-    expect(pasteName('   ')).toBe('paste.txt')
-    expect(pasteLanguage('')).toBe('text')
-  })
-
-  it('takes its language from the extension, as the share page does', () => {
-    expect(pasteLanguage('deploy.ts')).toBe('typescript')
-    expect(pasteLanguage('NOTES.MD')).toBe('markdown')
-    expect(pasteLanguage('run.sh')).toBe('shell')
-    expect(pasteLanguage('run.rb')).toBe('text')
-  })
-
   it.each([
     ['', 'python', 'paste.py'],
     ['notes', 'python', 'notes.py'],

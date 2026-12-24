@@ -18,8 +18,8 @@ export interface AuditContext {
   outcome?: AuditOutcome
   action?: string
   skipSuccess?: boolean
-  /** Capacity load-shedding: never fall back to synchronous per-request DB inserts. */
-  deferOverload?: boolean
+  /** Flare was too busy to do what was asked, so there is nothing to record. */
+  overloaded?: boolean
 }
 
 export const auditContext = new AsyncLocalStorage<AuditContext>()
@@ -69,8 +69,8 @@ export function skipAuditSuccess() {
   if (context) context.skipSuccess = true
 }
 
-/** Mark a capacity-shed response so overload never floods PostgreSQL with synchronous inserts. */
+/** Leave a `503` sent because Flare is too busy out of the audit log. */
 export function markAuditOverload() {
   const context = auditContext.getStore()
-  if (context) context.deferOverload = true
+  if (context) context.overloaded = true
 }
