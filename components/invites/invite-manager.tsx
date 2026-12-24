@@ -1,4 +1,4 @@
-import { type FormEvent, useState } from 'react'
+import { type FormEvent, useRef, useState } from 'react'
 
 import { type UseQueryResult } from '@tanstack/react-query'
 import { formatDistanceToNow } from 'date-fns'
@@ -714,11 +714,14 @@ function CreatedInvite({
   const { brand } = useAppearance()
   const { toast } = useToast()
   const [error, setError] = useState('')
+  const linkRef = useRef<HTMLInputElement>(null)
   const link = inviteUrl(window.location.origin, created.token)
 
   async function copy() {
     try {
       await navigator.clipboard.writeText(link)
+      // A late clipboard result must not close a subsequent invite.
+      if (!linkRef.current) return
       onClose()
       toast({ title: 'Invite link copied' })
     } catch {
@@ -737,6 +740,7 @@ function CreatedInvite({
       <div className="space-y-3">
         <Label htmlFor="created-invite-link">Invite link</Label>
         <Input
+          ref={linkRef}
           id="created-invite-link"
           readOnly
           value={link}
@@ -819,9 +823,9 @@ function InviteForm({
   const grantable = (roles.data?.roles ?? []).filter((role) =>
     canGrantRole(user, role)
   )
+  const chosen = new Set(roleIds)
   const grantsAdministrator = grantable.some(
-    (role) =>
-      roleIds.includes(role.id) && role.permissions.includes('administrator')
+    (role) => chosen.has(role.id) && role.permissions.includes('administrator')
   )
 
   async function submit(event: FormEvent<HTMLFormElement>) {
