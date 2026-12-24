@@ -93,27 +93,11 @@ describe('loading upload profiles', () => {
       )
     )
     expect(fetchMock).not.toHaveBeenCalled()
+    expect(html).toContain('Private · no expiry · original filenames.')
+    expect(html).toContain('No upload profile or account defaults are applied.')
     expect(html).not.toContain('Upload profile')
     expect(html).not.toContain('combobox')
     expect(html).not.toContain('Could not load')
-  })
-
-  it('keeps the explicit private archive fallback without profile access', () => {
-    session.permissions = ['files.read', 'files.upload']
-    const html = renderToStaticMarkup(
-      createElement(
-        QueryClientProvider,
-        { client },
-        createElement(ProfilePicker, {
-          value: null,
-          onChange: vi.fn(),
-        })
-      )
-    )
-    expect(html).toContain('Private · no expiry · original filenames.')
-    expect(html).toContain('No upload profile or account defaults are applied.')
-    expect(html).not.toContain('combobox')
-    expect(fetchMock).not.toHaveBeenCalled()
   })
 
   it('drops a cached permission refusal when profile access is removed', async () => {

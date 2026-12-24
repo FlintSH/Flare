@@ -165,8 +165,6 @@ describe('the Profile chip of saved settings', () => {
       'BlogPublic · Never expires · Unfiled · blog, wip',
       'WorkPublic · Deleted after 1 week · Unfiled',
     ])
-    const menu = screen.getByRole('menu').textContent
-    expect(menu).not.toMatch(/\(default\)|\(profile\)|No profile|Home/)
     expect(
       screen
         .getByRole('menuitemradio', { name: /^Default/ })

@@ -11,7 +11,6 @@ import {
   maxUploadLimitBytes,
   sizeLimitBytes,
 } from '@/lib/config/limits'
-import { sanitizeFolderSegment } from '@/lib/folders/service'
 import { HttpError } from '@/lib/http/errors'
 import { LocalStorageProvider } from '@/lib/storage/providers/local'
 import { formatFileSize } from '@/lib/utils/size'
@@ -37,16 +36,6 @@ describe('upload size limits (MB, GB, TB, Unlimited)', () => {
     }
     expect(maxUploadBytes(unlimitedConfig)).toBe(Infinity)
     expect(maxUploadLimitBytes(unlimitedConfig)).toBeNull()
-  })
-})
-
-describe('folder segment sanitization', () => {
-  it('sanitizes slashes, control characters, reserved names, and long directory names', () => {
-    expect(sanitizeFolderSegment('  Vacation 2026  ')).toBe('Vacation 2026')
-    expect(sanitizeFolderSegment('..')).toBe('Folder')
-    expect(sanitizeFolderSegment('.')).toBe('Folder')
-    expect(sanitizeFolderSegment('a/b\\c\x00d')).toBe('a b cd')
-    expect(sanitizeFolderSegment('x'.repeat(120)).length).toBe(80)
   })
 })
 

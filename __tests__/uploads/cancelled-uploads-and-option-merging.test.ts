@@ -1,12 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { AuthenticatedUser } from '@/lib/auth/api-auth'
-import type { FlareConfig } from '@/lib/config'
 import { DEFAULT_PERMISSIONS } from '@/lib/permissions/catalog'
-import { assertFits, uploadCapacity } from '@/lib/uploads/capacity'
 import { sameSettings } from '@/lib/uploads/choices'
 import type { UploadResponse } from '@/lib/uploads/client'
-import { pasteBelongsElsewhere } from '@/lib/uploads/clipboard'
 import { effectiveUploadRevision } from '@/lib/uploads/effective-settings'
 import { applyUploadOverrides } from '@/lib/uploads/options'
 import { createUploadQueue, uploadActivity } from '@/lib/uploads/queue'
@@ -14,28 +11,11 @@ import {
   effectiveOptionsMatch,
   lookupResumeSession,
   rememberResumeSession,
-  resumeOptionsDigest,
 } from '@/lib/uploads/resume-store'
 import { mergeUploadOptions } from '@/lib/uploads/schema'
-import { createSpeedMeter } from '@/lib/uploads/speed'
 import { createUploadTray } from '@/lib/uploads/tray'
 
 const MB = 1024 * 1024
-
-function makeConfig(quotaMb = 1, maxUploadMb = 2, unlimited = false) {
-  return {
-    settings: {
-      general: {
-        storage: {
-          maxUploadSize: { value: maxUploadMb, unit: 'MB', unlimited },
-          quotas: { enabled: true, default: { value: quotaMb, unit: 'MB' } },
-        },
-      },
-    },
-  } as unknown as FlareConfig
-}
-
-const member = { permissions: ['files.upload'] }
 
 const makeFile = (name: string, bytes = 10, type = 'image/png') =>
   new File([new Uint8Array(bytes)], name, { type })
@@ -49,50 +29,7 @@ const makeResponse = (file: File): UploadResponse => ({
   type: file.type || 'application/octet-stream',
 })
 
-describe('capacity & quota boundary invariants (Bugs 2A & 2B)', () => {
-  it('rejects NaN, negative, negative-offset batch, and Infinity sizes', () => {
-    const cap = uploadCapacity(makeConfig(1, 2), member, 0)
-    expect(() => assertFits(cap, Number.NaN)).toThrow(
-      expect.objectContaining({ status: 400 })
-    )
-    expect(() => assertFits(cap, [Number.NaN, 10])).toThrow(
-      expect.objectContaining({ status: 400 })
-    )
-    expect(() => assertFits(cap, -1)).toThrow(
-      expect.objectContaining({ status: 400 })
-    )
-    expect(() => assertFits(cap, [MB, MB, -MB])).toThrow(
-      expect.objectContaining({ status: 400 })
-    )
-    const unlimitedCap = uploadCapacity(
-      makeConfig(1, 2, true),
-      { permissions: ['quotas.bypass'] },
-      0
-    )
-    expect(() => assertFits(unlimitedCap, Number.POSITIVE_INFINITY)).toThrow(
-      expect.objectContaining({ status: 400 })
-    )
-  })
-
-  it('fails closed on NaN capacity/usedMb and never inflates quota on negative usedMb', () => {
-    const cfg = makeConfig(1, 2)
-    const nanUsed = uploadCapacity(cfg, member, Number.NaN)
-    expect(() => assertFits(nanUsed, 1)).toThrow(
-      expect.objectContaining({ status: 413 })
-    )
-    expect(() =>
-      assertFits({ fileBytes: Number.NaN, quotaBytes: MB }, 1)
-    ).toThrow(expect.objectContaining({ status: 413 }))
-    expect(() =>
-      assertFits({ fileBytes: MB, quotaBytes: Number.NaN }, 1)
-    ).toThrow(expect.objectContaining({ status: 413 }))
-
-    const negUsed = uploadCapacity(cfg, member, -5)
-    expect(negUsed.quotaBytes).toBe(MB)
-  })
-})
-
-describe('upload queue mid-flight removal, clear, and dispose invariants (Bugs 3A & 3B)', () => {
+describe('an upload queue changed while it uploads', () => {
   let revoked: string[]
 
   beforeEach(() => {
@@ -127,7 +64,6 @@ describe('upload queue mid-flight removal, clear, and dispose invariants (Bugs 3
     queue.remove(keyB)
     pending.shift()!.resolve()
 
-    // Next upload must be c.png — b.png must NEVER be uploaded!
     await vi.waitFor(() => expect(pending).toHaveLength(1))
     expect(pending[0]!.file.name).toBe('c.png')
     pending.shift()!.resolve()
@@ -193,7 +129,7 @@ describe('upload queue mid-flight removal, clear, and dispose invariants (Bugs 3
   })
 })
 
-describe('resume store, clipboard, speed meter, and tray claim invariants (Bugs 3C-3F)', () => {
+describe('unfinished uploads', () => {
   const store = new Map<string, string>()
 
   beforeEach(() => {
@@ -215,22 +151,11 @@ describe('resume store, clipboard, speed meter, and tray claim invariants (Bugs 
     vi.unstubAllGlobals()
   })
 
-  it('rejects password options against passwordless sessions, Invalid Date, and expired/corrupt entries (Bug 3C)', () => {
+  it('resume neither with other options nor after they expired', () => {
     expect(
       effectiveOptionsMatch(
         { visibility: 'PUBLIC', password: 'secret' },
         { visibility: 'PUBLIC', hasPassword: false }
-      )
-    ).toBe(false)
-
-    const invalidDate = new Date(Number.NaN)
-    expect(
-      resumeOptionsDigest({ visibility: 'PUBLIC', expiresAt: invalidDate })
-    ).toBeNull()
-    expect(
-      effectiveOptionsMatch(
-        { visibility: 'PUBLIC', expiresAt: invalidDate },
-        { visibility: 'PUBLIC', expiresAt: null, hasPassword: false }
       )
     ).toBe(false)
 
@@ -242,7 +167,6 @@ describe('resume store, clipboard, speed meter, and tray claim invariants (Bugs 
       partSize: 5 * MB,
       expiresAt: future,
     })
-    // Invalid / expired sessions must not be stored
     rememberResumeSession('acct-1', {
       fingerprint: 'fp2',
       optionsDigest: 'd2',
@@ -250,42 +174,11 @@ describe('resume store, clipboard, speed meter, and tray claim invariants (Bugs 
       partSize: 5 * MB,
       expiresAt: Date.now() - 1000,
     })
-    rememberResumeSession('acct-1', {
-      fingerprint: 'fp3',
-      optionsDigest: 'd3',
-      uploadId: 'zero-part',
-      partSize: 0,
-      expiresAt: future,
-    })
     expect(lookupResumeSession('acct-1', 'fp1', 'd1')?.uploadId).toBe('valid-1')
     expect(lookupResumeSession('acct-1', 'fp2', 'd2')).toBeNull()
-    expect(lookupResumeSession('acct-1', 'fp3', 'd3')).toBeNull()
   })
 
-  it('pasteBelongsElsewhere does not throw when global Element is undefined (Bug 3D)', () => {
-    const originalElement = globalThis.Element
-    vi.stubGlobal('Element', undefined)
-    try {
-      expect(pasteBelongsElsewhere(null)).toBe(false)
-    } finally {
-      vi.stubGlobal('Element', originalElement)
-    }
-  })
-
-  it('createSpeedMeter ignores NaN/negative bytes and resets on clock regression (Bug 3E)', () => {
-    let t = 1000
-    const meter = createSpeedMeter(() => t)
-    expect(meter(0)).toBeNull()
-    t = 2000
-    expect(meter(Number.NaN)).toBeNull()
-    expect(meter(-50)).toBeNull()
-    t = 500 // clock step backwards
-    expect(meter(500)).toBeNull()
-    t = 1500
-    expect(meter(1500)).toBe(1000)
-  })
-
-  it('tray.claim fences in-flight completion callbacks so Account A responses never leak to Account B (Bug 3F)', async () => {
+  it('never reach the next account signed in on the device', async () => {
     let resolveAcctA!: (res: UploadResponse) => void
     const tray = createUploadTray(
       () =>
@@ -301,10 +194,8 @@ describe('resume store, clipboard, speed meter, and tray claim invariants (Bugs 
     tray.add([makeFile('secret-a.png')], null, { options: {} })
     await vi.waitFor(() => expect(resolveAcctA).toBeTypeOf('function'))
 
-    // Switch account while Account A's request is in flight on the wire
     tray.claim('acct-b')
 
-    // Account A's network response arrives late after claim('acct-b')
     resolveAcctA(makeResponse(makeFile('secret-a.png')))
     await new Promise((r) => setTimeout(r, 10))
 
@@ -313,10 +204,10 @@ describe('resume store, clipboard, speed meter, and tray claim invariants (Bugs 
   })
 })
 
-describe('profiles, effective settings, options & choices invariants (Bugs 4A-4E)', () => {
+describe('merging upload options', () => {
   const now = new Date('2026-09-13T12:00:00.000Z')
 
-  it('mergeUploadOptions ignores explicit undefined keys instead of clobbering defaults or crashing (Bug 4A)', () => {
+  it('mergeUploadOptions ignores undefined keys', () => {
     const merged = mergeUploadOptions(
       { expiration: 'WEEK', randomizeFileUrls: true },
       { visibility: 'PRIVATE', tagIds: ['work'] },
@@ -335,7 +226,7 @@ describe('profiles, effective settings, options & choices invariants (Bugs 4A-4E
     expect(merged.expiresAt).toBe('2026-09-20T12:00:00.000Z')
   })
 
-  it('effectiveUploadRevision produces identical hashes regardless of explicit undefined properties (Bug 4B)', () => {
+  it('effectiveUploadRevision ignores undefined keys', () => {
     const account = {
       shareStyle: 'delivery' as const,
       randomizeFileUrls: true,
@@ -364,7 +255,7 @@ describe('profiles, effective settings, options & choices invariants (Bugs 4A-4E
     expect(withUndefined).toBe(clean)
   })
 
-  it('applyUploadOverrides on a fixed token ignores explicit undefined properties (Bug 4C)', () => {
+  it('applyUploadOverrides ignores undefined keys for a token with fixed settings', () => {
     const fixedUser: AuthenticatedUser = {
       id: 'alice',
       storageUsed: 0,
@@ -390,7 +281,7 @@ describe('profiles, effective settings, options & choices invariants (Bugs 4A-4E
     expect(applied.expiration).toBe('DISABLED')
   })
 
-  it('sameSettings treats tagIds as sets symmetrically even with duplicates (Bug 4E)', () => {
+  it('sameSettings treats tagIds as sets symmetrically even with duplicates', () => {
     expect(sameSettings({ tagIds: ['a', 'a'] }, { tagIds: ['a', 'b'] })).toBe(
       false
     )

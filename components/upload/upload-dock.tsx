@@ -48,17 +48,13 @@ import { useUploadTray } from '@/hooks/use-upload-tray'
 
 import { type BatchSummary, linksLabel, queueIsPaused } from './batch-summary'
 import {
-  type CancelConfirmTarget,
   type DockFilter,
   type DockHeading,
   canCopyCollapsed,
-  canDismissWithoutConfirm,
-  cancelConfirmTarget,
   dockHeading,
   dockProgressDetail,
   dockRows,
   dockSummary,
-  isConfirmStillActive,
   isDockVisible,
 } from './dock-state'
 import { useLinkFormat } from './link-format'
@@ -231,8 +227,11 @@ export function UploadDock() {
     mode: DockFilter
     activity: number
   }>({ mode: 'all', activity: 0 })
-  const [confirmTarget, setConfirmTarget] =
-    useState<CancelConfirmTarget | null>(null)
+  // The uploads and folder scan the open cancel question is about.
+  const [confirming, setConfirming] = useState<{
+    activityId: number
+    cancelScan: (() => void) | null
+  } | null>(null)
 
   const narrow = useIsNarrowViewport()
   const dockRef = useRef<HTMLElement>(null)
@@ -252,11 +251,12 @@ export function UploadDock() {
   const collapsed = userCollapsed ?? narrow
   const filter: DockFilter =
     filterState.activity === activityId ? filterState.mode : 'all'
-  const currentConfirmTarget = cancelConfirmTarget(summary, activityId, scan)
-  const showingConfirm = isConfirmStillActive(
-    confirmTarget,
-    currentConfirmTarget
-  )
+  const cancelScan = scan?.cancel ?? null
+  const unfinished = scan !== null || summary.hasPending
+  const showingConfirm =
+    unfinished &&
+    confirming?.activityId === activityId &&
+    confirming.cancelScan === cancelScan
 
   useEffect(() => {
     setUploadDockMounted(!onUploadPage)
@@ -289,13 +289,13 @@ export function UploadDock() {
   }
 
   const handleClose = () => {
-    if (canDismissWithoutConfirm(summary, scan)) {
-      setConfirmTarget(null)
+    if (!unfinished) {
+      setConfirming(null)
       resetDismiss()
       return
     }
     setUserCollapsed(false)
-    setConfirmTarget(currentConfirmTarget)
+    setConfirming({ activityId, cancelScan })
   }
 
   const handleConfirmCancel = () => {
@@ -303,7 +303,7 @@ export function UploadDock() {
     const hadPending = summary.hasPending
     scan?.cancel()
     if (hadPending) tray.cancelPending()
-    setConfirmTarget(null)
+    setConfirming(null)
     if (
       !summary.finishingCount &&
       summary.done.length === 0 &&
@@ -352,7 +352,7 @@ export function UploadDock() {
         <DockCancelConfirm
           scanning={Boolean(scan)}
           hasPending={summary.hasPending}
-          onKeep={() => setConfirmTarget(null)}
+          onKeep={() => setConfirming(null)}
           onCancelAll={handleConfirmCancel}
         />
       )}

@@ -472,7 +472,7 @@ async function uploadWhole(
         }
         if (!succeeded(reply))
           throw failure(reply, `Couldn’t upload the file. ${reply.statusText}`)
-        const uploaded = parseUploadResponse(reply.body)
+        const uploaded = parseUploadResponse(field(reply.body, 'data'))
         onProgress?.(file.size)
         return uploaded
       },
@@ -1069,6 +1069,7 @@ async function sendParts(
         signal
       )
       if (!succeeded(reply)) throw failure(reply, 'Couldn’t finish the upload.')
+      // Completion answers without the `data` envelope.
       return parseUploadResponse(reply.body)
     },
     // A lost completion reply can mean the file is already saved. Stay in
@@ -1100,5 +1101,5 @@ export async function uploadPaste(
   })
   if (!succeeded(reply))
     throw failure(reply, 'Couldn’t create the paste. Try again.')
-  return parseUploadResponse(reply.body)
+  return parseUploadResponse(field(reply.body, 'data'))
 }

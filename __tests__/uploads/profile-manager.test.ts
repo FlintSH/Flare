@@ -170,9 +170,7 @@ const rowNames = () =>
 beforeEach(() => {
   harness.permissions = [...MEMBER, 'uploadProfiles.manage']
   harness.search = ''
-  fetchMock.mockImplementation(async (url) =>
-    url === '/api/upload-profiles' ? json(profiles) : json({})
-  )
+  serve(profiles)
   vi.stubGlobal('fetch', fetchMock)
   // jsdom lays nothing out; the dialogs and menus ask it to.
   Element.prototype.scrollIntoView = () => {}
@@ -228,11 +226,7 @@ describe('the list of upload settings', () => {
   })
 
   it('starts with the account’s settings when no profile is the default', async () => {
-    fetchMock.mockImplementation(async (url) =>
-      url === '/api/upload-profiles'
-        ? json({ ...profiles, defaultProfileId: null })
-        : json({})
-    )
+    serve({ ...profiles, defaultProfileId: null })
     show(createElement(ProfileManager))
     await screen.findByText('Blog')
     expect(rowNames()[0]).toBe('Default | Public | Never expires | Unfiled')

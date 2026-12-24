@@ -11,7 +11,7 @@ const db = vi.hoisted(() => ({
 
 vi.mock('@/lib/database/prisma', () => ({ prisma: db }))
 
-describe('upload profile revision validation (Bug 4D)', () => {
+describe('upload profile revision validation', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     db.$transaction.mockImplementation((fn: (tx: typeof db) => unknown) =>

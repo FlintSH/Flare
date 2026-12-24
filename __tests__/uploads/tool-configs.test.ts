@@ -354,6 +354,14 @@ describe.each(clients)('$name setup download', ({ id }) => {
   })
 })
 
+it('names a file after an account without a name', async () => {
+  mocks.user.mockResolvedValue({ ...owner, name: null })
+  const response = await download('bash')
+  expect(response.headers.get('content-disposition')).toBe(
+    'attachment; filename="user-upload.sh"'
+  )
+})
+
 describe('script options', () => {
   function post(id: 'flameshot' | 'spectacle', body: string, query = '') {
     return handlers[id](

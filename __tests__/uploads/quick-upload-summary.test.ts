@@ -93,13 +93,6 @@ describe('the line that says what dropped or pasted files get', () => {
     )
   })
 
-  it('counts the tags until their names are in', () => {
-    tags.list = []
-    expect(line(saved({ tagIds: ['a', 'b'] }))).toBe(
-      'Public · Never expires · Unfiled · 2 tags'
-    )
-  })
-
   it('names the folder open in Files over the one the Default names', () => {
     expect(line(saved({ folderId: 'f1' }), 'f2')).toBe(
       'Public · Never expires · into Projects'

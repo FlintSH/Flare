@@ -35,7 +35,9 @@ function fakeClient() {
 }
 
 const response = (file: File): UploadResponse => ({
+  id: file.name,
   url: `https://files.example/alice/${file.name}`,
+  pageUrl: `https://files.example/alice/${file.name}`,
   name: file.name,
   size: file.size,
   type: file.type || 'application/octet-stream',
