@@ -33,6 +33,7 @@ const ORIGINAL_DEFAULT = {
   input: '217.2 32.6% 17.5%',
   ring: '212.7 26.8% 83.9%',
 }
+
 function declarations(css: string, selector: string) {
   const body = css.slice(css.indexOf(`${selector}{`) + selector.length + 1)
   return Object.fromEntries(
