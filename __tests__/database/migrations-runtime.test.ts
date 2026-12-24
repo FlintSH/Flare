@@ -594,11 +594,8 @@ suite('database migrations', () => {
       await new Promise((done) => probe.close(done))
 
       const program = run(url.href, START)
-      let running = true
-      void program.ended.then(() => (running = false))
       await vi.waitFor(
         async () => {
-          if (!running) return
           expect(program.output.text).toContain('listening on')
           await check?.()
         },
@@ -646,10 +643,34 @@ suite('database migrations', () => {
       // A migration is missing, but its tables are already there.
       await client.$executeRaw`DELETE FROM _prisma_migrations WHERE migration_name = ${all[0].name}`
       for (const code of ['P3018', 'P3009']) {
-        const failed = await start(url)
+        const failed = await result(run(url.href, START))
         expect(failed).toMatchObject({ status: 1 })
         expect(failed.text).toContain(code)
         expect(failed.text).not.toContain('listening on')
+      }
+    })
+
+    it('leaves the only connection of a limited user to prepare.ts', async () => {
+      const url = await emptyDatabase('limited')
+      const role = `${NAME}_limited`
+      await admin.$executeRawUnsafe(`DROP ROLE IF EXISTS ${role}`)
+      await admin.$executeRawUnsafe(
+        `CREATE ROLE ${role} LOGIN PASSWORD 'test' CONNECTION LIMIT 1`
+      )
+      try {
+        await admin.$executeRawUnsafe(
+          `ALTER DATABASE ${quoteName(url.pathname.slice(1))} OWNER TO ${role}`
+        )
+        url.username = role
+        url.password = 'test'
+        url.searchParams.set('connection_limit', '1')
+        const limited = await start(url)
+        expect(limited).toMatchObject({ status: 0 })
+        expect(limited.text).toContain('Running database migrations')
+      } finally {
+        // The database goes first, as the role owns it.
+        await missingDatabase('limited')
+        await admin.$executeRawUnsafe(`DROP ROLE ${role}`)
       }
     })
   })
