@@ -639,6 +639,7 @@ export function FolderChip({
   value,
   picked,
   invalid,
+  nest,
   disabled,
   saved,
   onChange,
@@ -651,6 +652,8 @@ export function FolderChip({
   picked: boolean
   /** The folder chosen is gone. */
   invalid?: boolean
+  /** New folders go inside the chosen folder. */
+  nest?: boolean
   disabled?: boolean
   /** The folder underneath, which resetting goes back to. */
   saved: string
@@ -678,6 +681,7 @@ export function FolderChip({
       >
         <FolderPicker
           value={invalid ? undefined : folderId}
+          nest={nest}
           onChange={(id) => {
             onChange(id)
             setOpen(false)

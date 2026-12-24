@@ -168,7 +168,7 @@ Choose a card, its name, or its expiry badge to open the file's [sheet](./moving
 
 The card's **⋯** menu keeps the quick things:
 
-- **Browse archive:** browse supported archives of any size, preview images, video, audio, and text inside them, download an entry, or extract into a new folder. See [archives](./archives). Flare offers it for ZIP, TAR, TAR.GZ, GZIP, RAR, and 7z files, recognized by their type or name. An image, video, audio, or PDF file named like an archive, such as `photo.zip`, opens as that file; earlier builds offered **Browse archive** for it.
+- **Browse archive:** browse supported archives of any size, preview images, video, audio, and text inside them, download an entry, or extract into a new folder. See [archives](./archives). Flare offers it for ZIP, TAR, TAR.GZ, and GZIP files, recognized by their type or name. An image, video, audio, or PDF file named like an archive, such as `photo.zip`, opens as that file; earlier builds offered **Browse archive** for it.
 - **Copy link**, **Copy direct link** or **Copy Markdown:** copy its address in the format you last chose beside **Copy** on **Upload** or in a file's sheet; the item is named for that format. The link starts with the address you opened Flare at and uses your account's URL ID, not your [vanity URL](./account#choose-a-vanity-url). Links shown after an upload start with the instance's public URL instead, and use your vanity URL when you have one.
 - **Download file:** save a copy to your device.
 - **Delete file:** permanently remove the file after confirmation.

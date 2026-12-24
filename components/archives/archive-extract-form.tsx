@@ -1,6 +1,4 @@
-'use client'
-
-import { useEffect, useRef, useState } from 'react'
+import { useState } from 'react'
 
 import {
   ArrowLeft,
@@ -35,17 +33,15 @@ import { useFolders } from '@/hooks/use-folders'
 import { usePermissions } from '@/hooks/use-permissions'
 import { useRequestLifetime } from '@/hooks/use-request-lifetime'
 
-import { ArchiveDestination } from './archive-destination'
 import {
-  archiveDestinationUnavailable,
-  archiveProfileReady,
+  archiveDestinationView,
   isStaleArchiveProfile,
 } from './archive-form-state'
-import { ArchiveProfile, useProfileManager } from './archive-profile'
+import { ArchiveFormStatus, ArchiveOptionsRow } from './archive-options'
+import { useArchiveProfile, useProfileManager } from './archive-profile'
 import {
   ARCHIVE_REQUEST_FAILED,
   type ArchiveFileRef,
-  type ArchiveProfileSnapshot,
   archiveErrorMessage,
   archiveProfileRequest,
 } from './archive-utils'
@@ -83,42 +79,24 @@ export function ArchiveExtractForm({
     archiveBasename(file.name).slice(0, 80)
   )
   const [profileId, setProfileId] = useState<string | null>(null)
-  const [profileSnapshot, setProfileSnapshot] =
-    useState<ArchiveProfileSnapshot | null>(null)
   const [profileRefreshKey, setProfileRefreshKey] = useState(0)
-  const profileReady = archiveProfileReady(profileId, profileSnapshot)
+  const profile = useArchiveProfile(profileId, profileRefreshKey)
   const profiles = useProfileManager()
-  // What the destination list is doing with a new folder, which Extract
-  // files waits for.
-  const [newFolder, setNewFolder] = useState<'idle' | 'naming' | 'saving'>(
-    'idle'
-  )
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [result, setResult] = useState<ExtractResult | null>(null)
-  const destinationUnavailable = archiveDestinationUnavailable(folderId, {
+  const destination = archiveDestinationView(folderId, {
+    folders,
     loading,
     error: foldersError,
-    items: folders,
   })
-  const allowed = allows(user, 'extractArchive')
-
-  const ready =
+  const canSubmit =
     !busy &&
-    allowed &&
-    profileReady &&
-    !destinationUnavailable &&
-    newFolder === 'idle'
-  const canSubmit = ready && !!name.trim() && !!manifest.entries.length
-  const locked = busy || newFolder === 'saving'
-
-  // Clear the dialog's busy lock if this form unmounts while extracting or
-  // while a new destination folder is saving.
-  const reportBusy = useRef(onBusyChange)
-  useEffect(() => {
-    reportBusy.current = onBusyChange
-  })
-  useEffect(() => () => reportBusy.current(false), [])
+    allows(user, 'extractArchive') &&
+    profile.ready &&
+    !destination.unavailable &&
+    !!name.trim() &&
+    !!manifest.entries.length
 
   async function extract(event: React.FormEvent) {
     event.preventDefault()
@@ -134,7 +112,7 @@ export function ArchiveExtractForm({
           body: {
             folderId,
             name: name.trim(),
-            ...archiveProfileRequest(profileId, profileSnapshot),
+            ...archiveProfileRequest(profile.snapshot),
           },
           signal,
           fallback: ARCHIVE_REQUEST_FAILED,
@@ -147,8 +125,7 @@ export function ArchiveExtractForm({
     } catch (cause) {
       if (!signal.aborted) {
         setError(archiveErrorMessage(cause))
-        if (isStaleArchiveProfile(profileId, cause)) {
-          setProfileSnapshot(null)
+        if (isStaleArchiveProfile(profile.selectedId, cause)) {
           setProfileRefreshKey((value) => value + 1)
         }
         void reload()
@@ -164,7 +141,7 @@ export function ArchiveExtractForm({
     return (
       <ExtractDone
         result={result}
-        withProfile={!!profileId}
+        withProfile={!!profile.selectedId}
         onClose={onClose}
       />
     )
@@ -188,17 +165,6 @@ export function ArchiveExtractForm({
           ref={scrollFadeRef}
           className="scroll-fade scroll-fade-tall -ml-1 min-h-0 space-y-5 overflow-y-auto pl-1 pr-1"
         >
-          <ArchiveDestination
-            value={folderId}
-            onChange={setFolderId}
-            disabled={busy}
-            allowFolders
-            onCreating={(state) => {
-              setNewFolder(state)
-              // The dialog stays until the folder is made.
-              onBusyChange(busy || state === 'saving')
-            }}
-          />
           <div className="space-y-2">
             <Label htmlFor="archive-extract-name">New folder name</Label>
             <Input
@@ -215,19 +181,21 @@ export function ArchiveExtractForm({
               Existing files and folders stay intact.
             </p>
           </div>
-          <ArchiveProfile
-            value={profileId}
-            onChange={(value) => {
-              setProfileId(value)
-              setProfileSnapshot(null)
-            }}
-            refreshKey={profileRefreshKey}
-            onSnapshotChange={setProfileSnapshot}
+          <ArchiveOptionsRow
+            profile={profile}
+            destination={destination}
+            nest
             disabled={busy}
-            onManage={profiles.manage}
+            publicNote={{
+              title: 'The extracted files will be public.',
+              text: 'Anyone with a link can open them, even if this archive is private or password-protected.',
+            }}
+            onProfileChange={setProfileId}
+            onFolderChange={setFolderId}
+            onManageProfiles={profiles.manage}
           />
           <Alert variant="info" role="status">
-            <Lock aria-hidden="true" />
+            <Lock />
             <AlertDescription>
               Files keep the archive’s folder structure. Passwords don’t carry
               over. The archive stays in place. New files use up to{' '}
@@ -237,26 +205,28 @@ export function ArchiveExtractForm({
         </div>
         {/* Outside the scrolling fields, so they show wherever the fields
             are scrolled to. */}
-        <ExtractStatus error={error} busy={busy} />
+        <div className="mr-1 mt-4 shrink-0 empty:hidden">
+          <ArchiveFormStatus
+            destination={destination}
+            profile={profile}
+            problems={[error]}
+            busy={busy && 'Extracting files…'}
+          />
+        </div>
         {/* A margin, not padding, so the divider ends with the fields above
             it (the body keeps a 4px gutter on the right). */}
         <DialogFooter className="mr-1 mt-4 shrink-0 border-t pt-4">
           <Button
             type="button"
             variant="outline"
-            disabled={locked}
+            disabled={busy}
             onClick={onBack}
           >
-            <ArrowLeft className="mr-2 h-4 w-4" aria-hidden="true" />
+            <ArrowLeft className="mr-2 h-4 w-4" />
             Back to archive
           </Button>
           <Button type="submit" disabled={!canSubmit}>
-            {busy && (
-              <Loader2
-                className="mr-2 h-4 w-4 animate-spin"
-                aria-hidden="true"
-              />
-            )}
+            {busy && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
             Extract files
           </Button>
         </DialogFooter>
@@ -279,7 +249,7 @@ function ExtractDone({
     <>
       <DialogHeader>
         <span className="mx-auto flex h-11 w-11 items-center justify-center rounded-xl bg-primary/10 text-primary sm:mx-0">
-          <CheckCircle2 className="h-6 w-6" aria-hidden="true" />
+          <CheckCircle2 className="h-6 w-6" />
         </span>
         <DialogTitle>Archive extracted</DialogTitle>
         <DialogDescription>
@@ -302,30 +272,11 @@ function ExtractDone({
             href={libraryHref({ folder: result.folderId })}
             onClick={onClose}
           >
-            <FolderOpen className="mr-2 h-4 w-4" aria-hidden="true" />
+            <FolderOpen className="mr-2 h-4 w-4" />
             Open folder
           </Link>
         </Button>
       </DialogFooter>
     </>
-  )
-}
-
-function ExtractStatus({ error, busy }: { error: string; busy: boolean }) {
-  if (!error && !busy) return null
-  return (
-    <div className="mr-1 mt-4 shrink-0 space-y-3">
-      {error && (
-        <p role="alert" className="text-sm text-destructive">
-          {error}
-        </p>
-      )}
-      {busy && (
-        <p role="status" className="text-sm text-muted-foreground">
-          Extracting files… Keep this dialog open. This can take up to two
-          minutes.
-        </p>
-      )}
-    </div>
   )
 }

@@ -2,37 +2,38 @@ import type { ProfilesData } from '@/components/upload-profiles/profile-picker'
 import type { ProfileRow } from '@/components/upload/option-chips'
 
 import { RefusedRequest } from '@/lib/client/request'
+import type { FolderView } from '@/lib/folders/schema'
 import { uploadSettingsParts } from '@/lib/uploads/choices'
 import { UPLOAD_DEFAULTS } from '@/lib/uploads/defaults'
 
 import type { ArchiveProfileSnapshot } from './archive-utils'
 
-/** The Private (no profile) menu choice for an archive's output. */
+/** The Private menu choice, for output without a profile. */
 export const ARCHIVE_PRIVATE_VALUE = 'none'
 
-/** The selected upload profile has loaded the revision a request sends. */
-export function archiveProfileReady(
-  profileId: string | null,
-  snapshot: ArchiveProfileSnapshot | null
-) {
-  return (
-    !profileId || (snapshot?.id === profileId && !!snapshot.effectiveRevision)
-  )
-}
-
-/** A chosen folder can't be used until the list confirms it still exists. */
-export function archiveDestinationUnavailable(
+/** The chosen folder, which can't be used until the list confirms it exists. */
+export function archiveDestinationView(
   folderId: string | null,
-  folders: { loading: boolean; error: unknown; items: { id: string }[] },
-  canUseFolders = true
+  {
+    folders,
+    loading,
+    error,
+  }: { folders: FolderView[]; loading: boolean; error: unknown }
 ) {
-  return (
-    !!folderId &&
-    (!canUseFolders ||
-      folders.loading ||
-      !!folders.error ||
-      !folders.items.some((folder) => folder.id === folderId))
-  )
+  const selected = folders.find((folder) => folder.id === folderId)
+  const missing = !!folderId && !loading && !error && !selected
+  return {
+    folderId,
+    unavailable: !!folderId && (loading || !!error || !selected),
+    missing,
+    label: !folderId
+      ? 'Unfiled'
+      : selected
+        ? selected.name
+        : missing || error
+          ? 'Folder unavailable'
+          : 'Loading folder…',
+  }
 }
 
 /** A 409 with a profile means the profile changed since it was shown. */
@@ -124,7 +125,7 @@ export function archiveProfileView({
     error,
     selectedId,
     snapshot,
-    ready: archiveProfileReady(selectedId, snapshot),
+    ready: !selectedId || !!snapshot,
     missing: !!selectedId && !!data && !selected && !error,
     makesPublic:
       !!selectedId &&

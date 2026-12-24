@@ -18,7 +18,7 @@ Creation and extraction remain **owner-only library operations**: you do them si
 | Create an archive from owned files       | `files.read` and `files.upload`; also `folders.manage` when saving into a folder |
 | Extract into a new folder                | `files.read`, `files.upload`, and `folders.manage`                               |
 
-Existing files and links stay unchanged. Private output with no profile (**Private** in **Create archive**, **Private (no profile)** in **Extract archive**) is the default: new files are private, with no file password or expiration. Your account's default upload profile is not selected automatically. You can explicitly choose an owned upload profile to apply its sharing, tags, expiration, naming, and share-page settings. Review the summary before confirming: a public profile can make new outputs public. Original files' Flare passwords and visibility are not copied into the result.
+Existing files and links stay unchanged. **Private** output with no profile is the default: new files are private, with no file password or expiration. Your account's default upload profile is not selected automatically. You can explicitly choose an owned upload profile to apply its sharing, tags, expiration, naming, and share-page settings. The dialog warns you when a profile makes new outputs public. Original files' Flare passwords and visibility are not copied into the result.
 
 Archive activity can appear in the administrator's [audit log](../admin/audit), including archive filenames, opened member paths, outcomes, and the acting account when available. File passwords and entry contents are not recorded as audit metadata. Making an archive private or deleting it does not remove its existing audit history.
 
@@ -128,15 +128,15 @@ If you arrived through a [shared folder](./folders#share-a-folder), that folder'
 ## Extract into your library
 
 1. In your own **Files** library, open **Browse archive** and choose **Extract all**. Share-page browsers do not offer extraction.
-2. Under **Save to**, choose an existing folder or **Unfiled** for the top level. To save into a folder that doesn't exist yet, choose **New folder**, enter its name and choose **Create**; it is made inside the folder selected in the list (**Back to archive** and closing the dialog stay disabled while the new folder is saving).
-3. Set **New folder name** for the folder that will contain the extracted items. Check the file count under **Extract archive** and the storage estimate above **Extract files**.
-4. Keep **Private (no profile)**, or explicitly choose an **Upload profile** and review its visibility and expiration.
+2. Set **New folder name** for the folder that will contain the extracted items. Check the file count under **Extract archive** and the storage estimate above **Extract files**.
+3. Open the folder chip to choose where that folder goes: an existing folder, or **Unfiled** for the top level. To save into a folder that doesn't exist yet, choose **New folder**, enter its name and choose **Create**; it is made inside the folder selected in the list.
+4. With `uploadProfiles.manage`, the profile chip starts on **Private**. Keep it, or open it to pick an upload profile, listed with its visibility and expiration. A profile that shares its files shows a warning: **The extracted files will be public.**
 5. Choose **Extract files** and wait for the result.
 6. Choose **Open folder** to review the new files and their subfolders.
 
 **Extract all** is available only for archives within the [extraction limits](#supported-sizes-and-formats) whose entries can all be extracted. Otherwise the button is unavailable, and a line below it explains why, such as the archive's size, the number of files and folders, its unpacked size, or an encrypted or unsupported entry. You can still preview and download individual files from those archives.
 
-<Screenshot src="/screenshots/archives/extract.webp" alt="Extract archive showing six files from Field kit.zip, the top-level Field kit folder and Private (no profile)" caption="Check the number of files under the title and the storage estimate above Extract files." />
+<Screenshot src="/screenshots/archives/extract.webp" alt="Extract archive showing six files from Field kit.zip, the top-level Field kit folder and private output" caption="Check the number of files under the title and the storage estimate above Extract files." />
 
 <Screenshot src="/screenshots/archives/extract-result.webp" alt="Archive extracted confirmation showing four private files saved and an Open folder action" caption="In this separate four-file example, Open folder leads to the extracted files. The original archive remains stored." />
 
@@ -183,11 +183,11 @@ Archive creation does not encrypt the result or carry over each source file's Fl
 
 ## Choose an upload profile deliberately
 
-An explicitly selected profile applies to every new extracted file, or to the single generated archive. Its destination remains controlled by the **Folder** chip in **Create archive** or **Save to** in **Extract archive**, even when the profile names a folder. **Manage profiles** (in the profile chip's menu in **Create archive**, or beside **Upload profile** in **Extract archive**) opens **Upload profiles** over the dialog, so you can check or change a profile without losing what you filled in; choose **Done** to return. If the dialog says **This archive will be public**, anyone with the new link can download all its contents, including copies of private or password-protected files. Choose **Private** to keep the archive private.
+An explicitly selected profile applies to every new extracted file, or to the single generated archive. Its destination remains controlled by the dialog's **Folder** chip, even when the profile names a folder. **Manage profiles** in the profile chip's menu opens **Upload profiles** over the dialog, so you can check or change a profile without losing what you filled in; choose **Done** to return. If the dialog says **This archive will be public** or **The extracted files will be public**, anyone with a new link can open the contents, including copies of private or password-protected files. Choose **Private** to keep them private.
 
 <Screenshot src="/screenshots/archives/create-profile.webp" alt="Public link profile selected for Archive.zip with a warning that anyone with the link can open its contents" caption="A public archive can expose copies of private or password-protected files. Check the selection before choosing Create archive." />
 
-The normal [upload-profile permission rules](./upload-profiles) still apply. Without `files.share`, outputs stay private. Applying profile tags needs `tags.manage`; an expiration that deletes files needs `files.delete`, and an expiration that makes them private needs `files.share`. A profile contains no file password. Flare checks that the profile and its inherited account/instance defaults still match the settings shown in the dialog. A profile edit, deletion, or relevant inherited-default or sharing-permission change before submission or during processing stops publication without adding outputs. The dialog refreshes the settings while retaining your choices; review them and submit again. Choosing **Private** (**Private (no profile)** when extracting) keeps its fixed defaults regardless of account changes.
+The normal [upload-profile permission rules](./upload-profiles) still apply. Without `files.share`, outputs stay private. Applying profile tags needs `tags.manage`; an expiration that deletes files needs `files.delete`, and an expiration that makes them private needs `files.share`. A profile contains no file password. Flare checks that the profile and its inherited account/instance defaults still match the settings shown in the dialog. A profile edit, deletion, or relevant inherited-default or sharing-permission change before submission or during processing stops publication without adding outputs. The dialog refreshes the settings while retaining your choices; review them and submit again. Choosing **Private** keeps its fixed defaults regardless of account changes.
 
 ## Use archives on a phone
 
@@ -195,7 +195,7 @@ The same archive tools work in the mobile library. Scroll the dialog's fields wh
 
 <Screenshot src="/screenshots/archives/mobile-browse.webp" alt="Browse archive on a phone with Field kit.zip, its file and folder count, Search archive and Extract all" caption="Search by path or open a folder to find its files." />
 
-<Screenshot src="/screenshots/archives/mobile-extract.webp" alt="Extract archive on a phone showing the destination, folder name, upload profile, storage estimate and extraction actions" caption="Scroll the fields on a small screen. Extract files and Back to archive stay at the bottom." />
+<Screenshot src="/screenshots/archives/mobile-extract.webp" alt="Extract archive on a phone showing the folder name, the Private and Folder chips, storage estimate and extraction actions" caption="Extract files and Back to archive stay at the bottom on a small screen." />
 
 On a share page, the entry list and preview stack vertically. The ordinary **Download** action for the whole archive stays above the list; scroll to **Download entry** for the selected member.
 
@@ -242,8 +242,7 @@ When **Files** detects an account change or replacement sign-in, it closes the p
 
 | What you see                                                         | What to do                                                                                                                                                                                    |
 | -------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| No archive action                                                    | Check the format and entrypoint. Library tools require `files.read`; share-page browsing requires access to the file.                                                                         |
-| **Archive preview unavailable**                                      | For RAR and 7z, close the dialog and choose **Download file** from the file’s menu in **Files**. On a share page, choose **Download** beside the filename.                                    |
+| No archive action                                                    | Check the format and entrypoint. RAR and 7z can only be downloaded. Library tools require `files.read`; share-page browsing requires access to the file.                                      |
 | Flare couldn't find the archive's file list                          | The upload was cut off, or the file isn't the archive its name suggests. Upload it again, or download it to inspect it locally.                                                               |
 | An entry has a lock, link, or warning mark                           | Select it to see why. Download the whole archive to open encrypted or unsupported entries locally.                                                                                            |
 | An entry shows an integrity error                                    | That entry is damaged inside the archive. Other entries still open; extraction stops if you try it.                                                                                           |

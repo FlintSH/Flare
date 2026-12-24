@@ -7,7 +7,7 @@ import {
   type ArchiveOutputFormat,
 } from '@/lib/archives/shared'
 import { readAnswer, refusal, sendRequest } from '@/lib/client/request'
-import { fileKind } from '@/lib/files/file-kind'
+import { extensionOf, fileKind, isTextKind } from '@/lib/files/file-kind'
 
 /** What an archive request that gives no reason fails with. */
 export const ARCHIVE_REQUEST_FAILED =
@@ -39,42 +39,14 @@ export type ArchiveProfileSnapshot = {
   effectiveRevision: string
 }
 
-export function archiveProfileRequest(
-  profileId: string | null,
-  snapshot: ArchiveProfileSnapshot | null
-) {
-  if (!profileId) return { profileId: null }
-  if (
-    !snapshot ||
-    snapshot.id !== profileId ||
-    !snapshot.revision ||
-    !snapshot.effectiveRevision
-  )
-    throw new Error(
-      'Wait for the selected upload profile to load, or choose private output.'
-    )
+/** The profile fields of a request: the revision shown, or private output. */
+export function archiveProfileRequest(snapshot: ArchiveProfileSnapshot | null) {
+  if (!snapshot) return { profileId: null }
   return {
-    profileId,
+    profileId: snapshot.id,
     profileRevision: snapshot.revision,
     profileEffectiveRevision: snapshot.effectiveRevision,
   }
-}
-
-export function archiveFolderCount(entries: ArchiveEntry[]) {
-  const folders = new Set<string>()
-  for (const entry of entries) {
-    const parts = entry.path.replace(/\/$/, '').split('/')
-    const count = entry.type === 'directory' ? parts.length : parts.length - 1
-    for (let index = 1; index <= count; index++)
-      folders.add(parts.slice(0, index).join('/'))
-  }
-  return folders.size
-}
-
-/** Whether the library offers Browse archive, including for RAR and 7z. */
-export function isArchiveCandidate(name: string, mimeType: string) {
-  const { kind } = fileKind({ name, mimeType })
-  return kind === 'archive' || kind === 'unsupported-archive'
 }
 
 export interface ArchiveFileRef {
@@ -134,6 +106,11 @@ export function archiveEntryName(path: string) {
   return path.split('/').filter(Boolean).at(-1) || path
 }
 
+/** The folder a path is in; '' is the root. */
+export function archiveParent(path: string) {
+  return path.slice(0, Math.max(0, path.lastIndexOf('/')))
+}
+
 /** A listed entry, or a folder implied by its children (no position). */
 export interface ArchiveRow extends ArchiveEntry {
   position?: number
@@ -167,9 +144,7 @@ export function buildArchiveTree(entries: ArchiveEntry[]): ArchiveTree {
   let folderCount = 0
   for (const row of nodes.values()) {
     if (row.type === 'directory') folderCount++
-    const parent = row.path.includes('/')
-      ? row.path.slice(0, row.path.lastIndexOf('/'))
-      : ''
+    const parent = archiveParent(row.path)
     let list = children.get(parent)
     if (!list) children.set(parent, (list = []))
     list.push(row)
@@ -220,27 +195,14 @@ export function archiveOutputName(name: string, format: ArchiveOutputFormat) {
 export type ArchivePreviewKind = 'image' | 'video' | 'audio' | 'text'
 
 /** A guess from the name; the server checks the bytes before inline display. */
-export function archivePreviewKind(
-  path: string
-): { type: ArchivePreviewKind } | null {
-  const name = path.split('/').at(-1)?.toLowerCase() || ''
-  const extension = name.includes('.') ? name.split('.').at(-1)! : ''
-  if (/^(png|jpe?g|gif|webp|avif|bmp|ico)$/.test(extension))
-    return { type: 'image' }
-  if (/^(mp4|m4v|mov|webm|mkv|ogv)$/.test(extension)) return { type: 'video' }
-  if (/^(mp3|m4a|aac|wav|flac|ogg|oga|opus)$/.test(extension))
-    return { type: 'audio' }
-  // Active formats are displayed as text, never embedded as documents.
-  if (
-    /^(txt|text|md|markdown|rst|adoc|csv|tsv|json|jsonl|ndjson|yaml|yml|toml|xml|svg|html?|xhtml|css|scss|sass|less|js|jsx|ts|tsx|mjs|cjs|py|go|rs|sh|bash|zsh|fish|ps1|bat|cmd|log|ini|conf|cfg|properties|env|c|cc|cpp|cxx|h|hpp|cs|java|kt|kts|swift|scala|gradle|rb|php|pl|lua|r|dart|sql|vue|svelte|tex|srt|vtt|diff|patch|lock|gitignore|gitattributes|editorconfig|dockerignore|npmrc)$/.test(
-      extension
-    ) ||
-    /^(readme|license|licence|copying|notice|authors|contributors|changelog|changes|todo|dockerfile|makefile|procfile|gemfile|rakefile|vagrantfile|caddyfile|justfile)$/.test(
-      name
-    )
-  )
-    return { type: 'text' }
-  return null
+export function archivePreviewKind(path: string): ArchivePreviewKind | null {
+  const name = archiveEntryName(path)
+  const extension = extensionOf(name)
+  if (/^(png|jpe?g|gif|webp|avif|bmp|ico)$/.test(extension)) return 'image'
+  if (/^(mp4|m4v|mov|webm|mkv|ogv)$/.test(extension)) return 'video'
+  if (/^(mp3|m4a|aac|wav|flac|ogg|oga|opus)$/.test(extension)) return 'audio'
+  // Without a type, HTML and SVG count as text and are never embedded.
+  return isTextKind(fileKind({ name, mimeType: '' }).kind) ? 'text' : null
 }
 
 export function archiveErrorMessage(error: unknown) {

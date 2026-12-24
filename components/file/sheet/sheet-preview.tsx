@@ -5,7 +5,6 @@ import { useEffect, useRef, useState } from 'react'
 import { FileType } from '@/types/components/file'
 import { Check, Copy, ScanText } from 'lucide-react'
 
-import { isArchiveCandidate } from '@/components/archives/archive-utils'
 import { FileTypeIcon } from '@/components/file/file-type-icon'
 import { FileViewer } from '@/components/file/viewer/file-viewer'
 import { Button } from '@/components/ui/button'
@@ -53,12 +52,11 @@ export function SheetPreview({
               file={file}
               className="h-10 w-10 text-muted-foreground"
             />
-            {isArchiveCandidate(file.name, file.mimeType) &&
-              canBrowseArchive && (
-                <Button variant="outline" size="sm" onClick={onBrowse}>
-                  Browse archive
-                </Button>
-              )}
+            {kind.kind === 'archive' && canBrowseArchive && (
+              <Button variant="outline" size="sm" onClick={onBrowse}>
+                Browse archive
+              </Button>
+            )}
           </div>
         ) : kind.kind === 'image' ? (
           // The whole picture, fitted, rather than the share page's frame.

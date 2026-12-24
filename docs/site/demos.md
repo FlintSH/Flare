@@ -134,7 +134,7 @@ This is Chromium rendering the real application at mobile width, using the same 
 5. Keep **Private (no profile)** and choose **Extract files**. **Archive extracted** confirms that four private files were saved and the original archive remains unchanged.
 6. Choose **Open folder**. The wrapper contains **drafts**, **empty**, **guide**, and **images**. Open **guide** to see the new **README.md** and **checklist.csv** library files.
 
-The app reads a real stored ZIP and publishes its new folder tree to the disposable database. The browser checks also verify the extracted bytes, the preserved empty directory, and the unchanged source archive. [Follow the archive guide](./guide/archives#browse-and-preview-entries) and [reproduce the checks](./contributing#archive-browser-checks-and-demos).
+Today **Extract archive** picks the destination and profile with the same **Folder** and **Private** chips as **Create archive**, instead of the **Save to** list and **Upload profile** select. The app reads a real stored ZIP and publishes its new folder tree to the disposable database. The browser checks also verify the extracted bytes, the preserved empty directory, and the unchanged source archive. [Follow the archive guide](./guide/archives#browse-and-preview-entries) and [reproduce the checks](./contributing#archive-browser-checks-and-demos).
 
 </details>
 
