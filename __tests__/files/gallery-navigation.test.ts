@@ -6,7 +6,7 @@ import { AccessError } from '@/lib/http/errors'
 const mocks = vi.hoisted(() => ({
   requireAccount: vi.fn(),
   transaction: vi.fn(),
-  file: { count: vi.fn(), findMany: vi.fn() },
+  queryRaw: vi.fn(),
   transactionFile: { findFirst: vi.fn(), count: vi.fn(), findMany: vi.fn() },
   expiration: vi.fn(),
 }))
@@ -17,7 +17,7 @@ vi.mock('@/lib/search/visual/search', () => ({
   visualMatchIds: async () => [],
 }))
 vi.mock('@/lib/database/prisma', () => ({
-  prisma: { file: mocks.file, $transaction: mocks.transaction },
+  prisma: { $queryRaw: mocks.queryRaw, $transaction: mocks.transaction },
 }))
 vi.mock('@/lib/logger', () => ({ loggers: { api: { error: vi.fn() } } }))
 vi.mock('@/lib/config', () => ({ getConfig: vi.fn() }))
@@ -100,8 +100,7 @@ describe('anchored image navigation API', () => {
     expect(mocks.transactionFile.count).toHaveBeenNthCalledWith(1, {
       where: imagesWhere,
     })
-    expect(mocks.file.count).not.toHaveBeenCalled()
-    expect(mocks.file.findMany).not.toHaveBeenCalled()
+    expect(mocks.queryRaw).not.toHaveBeenCalled()
   })
 
   it('applies owner, image type, and all selected filters when validating the anchor', async () => {
@@ -207,33 +206,23 @@ describe('anchored image navigation API', () => {
   })
 
   it('filters the normal paginated list to direct folder contents and includes membership', async () => {
-    mocks.file.count.mockResolvedValue(1)
-    mocks.file.findMany.mockResolvedValue([
-      { ...file('own'), folderId: 'folder-work' },
+    mocks.queryRaw.mockResolvedValue([
+      {
+        total: 1,
+        files: JSON.stringify([
+          { id: 'own', folderId: 'folder-work', uploadedAt: 0, expiry: null },
+        ]),
+      },
     ])
     const response = await GET(
       new Request(
         'https://flare.example/api/files?folder=folder-work&tag=untagged'
       )
     )
-    const where = {
-      userId: 'owner',
-      AND: [
-        { folderId: 'folder-work', folder: { userId: 'owner' } },
-        { tags: { none: { excluded: false } } },
-      ],
-    }
-    expect(mocks.file.count).toHaveBeenCalledWith({ where })
-    expect(mocks.file.findMany).toHaveBeenCalledWith(
-      expect.objectContaining({ where })
-    )
-    expect(mocks.file.findMany.mock.calls[0][0].select).toMatchObject({
-      folderId: true,
-      tags: {
-        where: { excluded: false },
-        select: { tag: { select: { id: true, name: true } } },
-      },
-    })
+    const [{ text, values }] = mocks.queryRaw.mock.calls[0]
+    expect(text).toContain('folder."userId"')
+    expect(text).toContain('NOT EXISTS (SELECT 1 FROM "VaultFileTag"')
+    expect(values).toContain('folder-work')
     expect((await response.json()).data[0].folderId).toBe('folder-work')
   })
 

@@ -147,6 +147,15 @@ try {
     result.connectionsAfterIdle = await connections()
   }
 
+  if (scenario === 'lists') {
+    const { comparePages, createLibrary, poolBesideWaitingLists, poolPlans } =
+      await import('./library-pages')
+    await createLibrary(tag)
+    result.pages = await comparePages(tag)
+    result.plans = await poolPlans(tag)
+    result.poolBesideWaitingLists = await poolBesideWaitingLists(tag)
+  }
+
   const link = await prisma.shortenedUrl.findUniqueOrThrow({
     where: { shortCode: tag },
   })

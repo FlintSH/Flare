@@ -3,9 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 const mocks = vi.hoisted(() => ({
   requireAccount: vi.fn(),
-  file: { count: vi.fn(), findMany: vi.fn() },
-  executeRaw: vi.fn(),
-  transaction: vi.fn(),
+  queryRaw: vi.fn(),
 }))
 
 vi.mock('@/lib/http/access', () => ({ requireAccount: mocks.requireAccount }))
@@ -14,34 +12,24 @@ vi.mock('@/lib/search/visual/search', () => ({
   visualMatchIds: async () => [],
 }))
 vi.mock('@/lib/database/prisma', () => ({
-  prisma: {
-    file: mocks.file,
-    $executeRaw: mocks.executeRaw,
-    $transaction: mocks.transaction,
-  },
+  prisma: { $queryRaw: mocks.queryRaw },
 }))
 vi.mock('@/lib/logger', () => ({ loggers: { api: { error: vi.fn() } } }))
 vi.mock('@/lib/config', () => ({ getConfig: vi.fn() }))
-vi.mock('@/lib/files/expiry', () => ({
-  getFilesExpirationInfo: async () => new Map(),
-}))
+vi.mock('@/lib/files/expiry', () => ({}))
 vi.mock('@/lib/uploads/direct', () => ({}))
 
 beforeEach(() => {
   vi.clearAllMocks()
   mocks.requireAccount.mockResolvedValue({ id: 'library-owner' })
-  mocks.file.count.mockResolvedValue(0)
-  mocks.file.findMany.mockResolvedValue([])
-  mocks.executeRaw.mockResolvedValue(0)
-  mocks.transaction.mockImplementation(
-    async (
-      callback: (tx: {
-        file: typeof mocks.file
-        $executeRaw: typeof mocks.executeRaw
-      }) => Promise<unknown>
-    ) => callback({ file: mocks.file, $executeRaw: mocks.executeRaw })
-  )
+  mocks.queryRaw.mockResolvedValue([{ total: 0, files: '[]' }])
 })
+
+/** The one statement a request sent, with its values. */
+function statement(): { text: string; values: unknown[] } {
+  expect(mocks.queryRaw).toHaveBeenCalledTimes(1)
+  return mocks.queryRaw.mock.calls[0][0]
+}
 
 describe('file library date boundaries', () => {
   it('keeps date-only API requests inclusive of the final day', async () => {
@@ -51,9 +39,7 @@ describe('file library date boundaries', () => {
     const end = new Date('2026-09-13')
     end.setHours(23, 59, 59, 999)
     expect(response.status).toBe(200)
-    expect(mocks.file.count).toHaveBeenCalledWith({
-      where: { userId: 'library-owner', AND: [{ uploadedAt: { lte: end } }] },
-    })
+    expect(statement().values).toContainEqual(end)
   })
   it.each([
     ['UTC', '2026-09-13T00:00:00.000Z', '2026-09-13T23:59:59.999Z'],
@@ -67,14 +53,20 @@ describe('file library date boundaries', () => {
         new Request(`https://flare.example/api/files?${query}`)
       )
       expect(response.status).toBe(200)
-      const expectedWhere = {
-        userId: 'library-owner',
-        AND: [{ uploadedAt: { gte: new Date(start), lte: new Date(end) } }],
-      }
-      expect(mocks.file.count).toHaveBeenCalledWith({ where: expectedWhere })
-      expect(mocks.file.findMany).toHaveBeenCalledWith(
-        expect.objectContaining({ where: expectedWhere })
-      )
+      const { text, values } = statement()
+      // The page and the total use the same bounds.
+      expect(
+        text.match(
+          /f\."uploadedAt" >= \S+ AT TIME ZONE 'UTC'\) AND f\."uploadedAt" <= /g
+        )
+      ).toHaveLength(2)
+      for (const bound of [new Date(start), new Date(end)])
+        expect(
+          values.filter(
+            (value) =>
+              value instanceof Date && value.getTime() === bound.getTime()
+          )
+        ).toHaveLength(2)
     }
   )
 })
@@ -91,13 +83,15 @@ describe('file library filtering and gallery order', () => {
     )
     expect(response.status).toBe(200)
     expect(response.headers.get('cache-control')).toBe('private, no-store')
-    const where = {
-      userId: 'library-owner',
-      AND: [{ id: { in: ['selected-a', 'selected-b'] } }, { folderId: null }],
-    }
-    expect(mocks.file.count).toHaveBeenCalledWith({ where })
-    expect(mocks.file.findMany).toHaveBeenCalledWith(
-      expect.objectContaining({ where, take: 100, skip: 0 })
+    const { text, values } = statement()
+    // Counted and listed with the same filters.
+    expect(
+      text.match(
+        /f\."userId" = \$\d+ AND f\.id IN \(\$\d+,\$\d+\) AND f\."vaultFolderId" IS NULL/g
+      )
+    ).toHaveLength(2)
+    expect(values).toEqual(
+      expect.arrayContaining(['library-owner', 'selected-a', 'selected-b', 100])
     )
   })
 
@@ -121,8 +115,7 @@ describe('file library filtering and gallery order', () => {
         )
       )
       expect(response.status).toBe(400)
-      expect(mocks.file.count).not.toHaveBeenCalled()
-      expect(mocks.file.findMany).not.toHaveBeenCalled()
+      expect(mocks.queryRaw).not.toHaveBeenCalled()
     }
   )
 
@@ -131,7 +124,7 @@ describe('file library filtering and gallery order', () => {
       new Request('https://flare.example/api/files?ids=file-a&ids=file-b')
     )
     expect(response.status).toBe(400)
-    expect(mocks.file.findMany).not.toHaveBeenCalled()
+    expect(mocks.queryRaw).not.toHaveBeenCalled()
   })
 
   it('accepts the full 100-file selection without truncation', async () => {
@@ -142,12 +135,7 @@ describe('file library filtering and gallery order', () => {
       )
     )
     expect(response.status).toBe(200)
-    expect(mocks.file.findMany).toHaveBeenCalledWith(
-      expect.objectContaining({
-        where: { userId: 'library-owner', AND: [{ id: { in: ids } }] },
-        take: 100,
-      })
-    )
+    expect(statement().values).toEqual(expect.arrayContaining([...ids, 100]))
   })
 
   it('combines MIME type with search, dates, and visibility in a stable page order', async () => {
@@ -164,52 +152,24 @@ describe('file library filtering and gallery order', () => {
       new Request(`https://flare.example/api/files?${query}`)
     )
     expect(response.status).toBe(200)
-    const where = {
-      userId: 'library-owner',
-      AND: [
-        {
-          OR: [
-            { name: { contains: 'holiday', mode: 'insensitive' } },
-            { ocrText: { contains: 'holiday', mode: 'insensitive' } },
-          ],
-        },
-        { mimeType: { in: ['image/jpeg'] } },
-        { uploadedAt: { gte: new Date('2026-01-01T00:00:00.000Z') } },
-        { OR: [{ visibility: 'PRIVATE' }, { password: { not: null } }] },
-      ],
-    }
-    expect(mocks.transaction).toHaveBeenCalledTimes(2)
-    for (const call of mocks.transaction.mock.calls) {
-      expect(call[1]).toEqual({ maxWait: 10_000, timeout: 60_000 })
-    }
-    expect(mocks.executeRaw).toHaveBeenCalledTimes(2)
-    const [planSql] = mocks.executeRaw.mock.calls[0] as [TemplateStringsArray]
-    expect(planSql.join('')).toContain(
-      "SET LOCAL plan_cache_mode = 'force_custom_plan'"
-    )
-    expect(mocks.executeRaw.mock.invocationCallOrder[0]).toBeLessThan(
-      mocks.file.count.mock.invocationCallOrder[0]
-    )
-    expect(mocks.file.count).toHaveBeenCalledWith({ where })
-    expect(mocks.file.findMany).toHaveBeenCalledWith(
-      expect.objectContaining({
-        where,
-        orderBy: [{ uploadedAt: 'asc' }, { id: 'asc' }],
-        skip: 24,
-        take: 24,
-      })
-    )
+    const { text, values } = statement()
+    expect(text).toContain('ORDER BY f."uploadedAt" asc, f.id')
+    // One pass over the files finds the matches, their number and the page.
+    expect(text.match(/ILIKE/g)).toHaveLength(2)
+    expect(values.filter((value) => value !== 'library-owner')).toEqual([
+      true,
+      '%holiday%',
+      '%holiday%',
+      'image/jpeg',
+      new Date('2026-01-01T00:00:00.000Z'),
+      'PRIVATE',
+      24,
+      24,
+    ])
   })
 
-  it('uses a stable tie-breaker when sorting by size without opening a search transaction', async () => {
+  it('uses a stable tie-breaker when sorting by size', async () => {
     await GET(new Request('https://flare.example/api/files?sortBy=largest'))
-    expect(mocks.transaction).not.toHaveBeenCalled()
-    expect(mocks.executeRaw).not.toHaveBeenCalled()
-    expect(mocks.file.findMany).toHaveBeenCalledWith(
-      expect.objectContaining({
-        where: { userId: 'library-owner' },
-        orderBy: [{ size: 'desc' }, { id: 'asc' }],
-      })
-    )
+    expect(statement().text).toMatch(/ORDER BY f\."size" desc, f\.id LIMIT/)
   })
 })

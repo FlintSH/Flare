@@ -1,5 +1,6 @@
 import { Prisma } from '@prisma/client'
 
+import { utc } from '@/lib/database/utc'
 import { HttpError } from '@/lib/http/errors'
 import {
   BATCH_LIMIT,
@@ -110,14 +111,14 @@ export function fileListFilters(
     if (dateFrom) {
       const start = dateValue(dateFrom, 'dateFrom')
       uploadedAt.gte = start
-      bounds.push(Prisma.sql`f."uploadedAt" >= ${start}`)
+      bounds.push(Prisma.sql`f."uploadedAt" >= ${utc(start)}`)
     }
     if (dateTo) {
       const end = dateValue(dateTo, 'dateTo')
       // Preserve legacy date-only requests; timestamp callers choose their own zone.
       if (/^\d{4}-\d{2}-\d{2}$/.test(dateTo)) end.setHours(23, 59, 59, 999)
       uploadedAt.lte = end
-      bounds.push(Prisma.sql`f."uploadedAt" <= ${end}`)
+      bounds.push(Prisma.sql`f."uploadedAt" <= ${utc(end)}`)
     }
     add({ uploadedAt }, Prisma.join(bounds, ' AND '))
   }
@@ -159,7 +160,7 @@ export function fileListFilters(
     const snapshot = dateValue(snapshotValue, 'snapshot')
     add(
       { uploadedAt: { lte: snapshot } },
-      Prisma.sql`f."uploadedAt" <= ${snapshot}`
+      Prisma.sql`f."uploadedAt" <= ${utc(snapshot)}`
     )
   }
 

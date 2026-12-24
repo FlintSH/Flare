@@ -112,6 +112,25 @@ suite('direct PostgreSQL pool under Bun', () => {
     expect(logs).toContain('Direct PostgreSQL pool connected')
   })
 
+  it('reads library pages as the models do, plans each one afresh and leaves connections free', async () => {
+    // UTC timestamps must not move with the server's time zone.
+    const url = { options: '-c TimeZone=Asia/Kolkata' }
+    const [pool, single] = await Promise.all([
+      run('lists', url),
+      // Lists never take the last connection, so here Prisma reads them.
+      run('lists', url, { FLARE_PG_POOL_MAX: '1' }),
+    ])
+    for (const { result } of [pool, single]) {
+      expect(result.error).toBeUndefined()
+      expect(result.pages).toMatchObject({ compared: 126, different: [] })
+      expect((result.pages as { files: number }).files).toBeGreaterThan(300)
+      expect(result.poolBesideWaitingLists).toBe(true)
+    }
+    expect(pool.result.plans).toMatchObject({ kept: 0 })
+    expect((pool.result.plans as { fresh: number }).fresh).toBeGreaterThan(100)
+    expect(single.result.plans).toEqual({ fresh: 0, kept: 0 })
+  })
+
   it('connects when the URL carries parameters Prisma ignores or maps', async () => {
     const { result, logs } = await run('ignored', {
       sslrootcert: '/nonexistent/root.pem',
