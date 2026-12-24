@@ -44,6 +44,7 @@ import {
 } from '@/lib/files/urls'
 import { readyVideoPoster } from '@/lib/files/video-poster'
 import { sharedFolderBackLink } from '@/lib/folders/shared'
+import { acceptsEncoding, compressResponse } from '@/lib/http/compression'
 import { htmlResponse } from '@/lib/http/document'
 import { getStorageProvider } from '@/lib/storage'
 import { cn, formatFileSize } from '@/lib/utils'
@@ -56,6 +57,7 @@ import {
   getShareIslandEntryUrl,
 } from './manifest'
 import { renderNotFoundPage } from './not-found'
+import { keepPage, reusedPage } from './page-reuse'
 import {
   type PublicBackLinkTarget,
   renderDynamicBackground,
@@ -701,6 +703,28 @@ export async function renderFileSharePage(
     request.headers.get('referer')
   )
 
+  // This request passed the access check and was counted. A public page that
+  // would come out the same as last time is sent again. Everything drawn below
+  // that isn't in the settings must be in this key.
+  const { views: _shownInEmbedHead, ...drawnFile } = file
+  const expiresAt = recordedExpiry(file.uploadOptions)
+  const key =
+    request.method === 'GET' &&
+    file.visibility === 'PUBLIC' &&
+    !file.password &&
+    providedPassword === undefined &&
+    acceptsEncoding(request.headers.get('accept-encoding'), 'gzip')
+      ? JSON.stringify([
+          embedHead,
+          drawnFile,
+          signedStorage,
+          backLink,
+          expiresAt && [expiryNotice(expiresAt), expiresSoon(expiresAt)],
+        ])
+      : null
+  const reused = key && reusedPage(config, key)
+  if (reused) return reused
+
   const requiresIsland = needsShareIsland(type.kind)
   const islandAssets = requiresIsland ? getShareIslandAssets() : null
   const islandEntryUrl = type.kind === 'image' ? getShareIslandEntryUrl() : null
@@ -732,7 +756,7 @@ export async function renderFileSharePage(
     filename: file.name,
     type: fileTypeDescription(file),
     size: formatFileSize(file.size),
-    expiresAt: recordedExpiry(file.uploadOptions),
+    expiresAt,
     uploader: {
       name: file.user.name || 'Anonymous',
       image: file.user.image || undefined,
@@ -761,5 +785,7 @@ export async function renderFileSharePage(
 
   // The back link above depends on the Referer for a file in a folder.
   const vary = file.folderId ? `${SHARE_PAGE_VARY}, Referer` : SHARE_PAGE_VARY
-  return htmlResponse(html, { headers: { Vary: vary } })
+  const response = htmlResponse(html, { headers: { Vary: vary } })
+  if (!key) return response
+  return keepPage(config, key, await compressResponse(request, response))
 }
