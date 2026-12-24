@@ -507,23 +507,19 @@ const DESIGN: Record<
         scopes: ['files:share'],
         permissions: ['files.share'],
       },
+      make_default: {
+        scopes: ['files:delete', 'files:share'],
+        permissions: ['files.delete', 'files.share'],
+      },
     },
   },
   delete_upload_profile: {
     scopes: ['account:write'],
     permissions: ['uploadProfiles.manage'],
     effects: {
-      expiry_delete: {
-        scopes: ['files:delete'],
-        permissions: ['files.delete'],
-      },
-      expiry_make_private: {
-        scopes: ['files:share'],
-        permissions: ['files.share'],
-      },
-      visibility_public: {
-        scopes: ['files:share'],
-        permissions: ['files.share'],
+      default_profile: {
+        scopes: ['files:delete', 'files:share'],
+        permissions: ['files.delete', 'files.share'],
       },
     },
   },
@@ -884,17 +880,14 @@ const MIRRORS: Record<ToolName, Mirror & { effects?: Record<string, Mirror> }> =
         },
         // Publishing later uploads is what making a file public needs.
         visibility_public: { actions: ['shareFiles'] },
+        // Another default can delete, hide or publish later uploads.
+        make_default: { service: ['files.delete', 'files.share'] },
       },
     },
     delete_upload_profile: {
       session: [['DELETE', `${PROFILE_ROUTES}/[id]/route.ts`]],
       effects: {
-        expiry_delete: { actions: [EXPIRY_EFFECTS[ExpiryAction.DELETE]] },
-        expiry_make_private: {
-          actions: [EXPIRY_EFFECTS[ExpiryAction.SET_PRIVATE]],
-        },
-        // Publishing later uploads is what making a file public needs.
-        visibility_public: { actions: ['shareFiles'] },
+        default_profile: { service: ['files.delete', 'files.share'] },
       },
     },
     export_account: {
@@ -1289,6 +1282,7 @@ describe('the authorization matrix', () => {
     expect(Object.keys(effects).sort()).toEqual([
       'expiry_delete',
       'expiry_make_private',
+      'make_default',
       'visibility_public',
     ])
     // Making later uploads public needs what making a file public does.
@@ -1303,12 +1297,11 @@ describe('the authorization matrix', () => {
     expect(toolAllowed('save_upload_profile', plain)).toBe(true)
     expect(needsMet(effects.expiry_delete, plain)).toBe(false)
     expect(needsMet(effects.expiry_make_private, plain)).toBe(false)
-    // Deleting the default profile can hand uploads to the account's own
-    // expiry, so deleting needs what saving does for the same outcome.
-    expect(TOOL_CATALOG.delete_upload_profile.effects).toEqual(effects)
-    expect(
-      needsMet(TOOL_CATALOG.delete_upload_profile.effects.expiry_delete, plain)
-    ).toBe(false)
+    // Deleting the default profile changes the default, as saving can.
+    expect(TOOL_CATALOG.delete_upload_profile.effects.default_profile).toEqual(
+      effects.make_default
+    )
+    expect(needsMet(effects.make_default, plain)).toBe(false)
   })
 
   it('gives an avatar what reading a file needs, and one from a hidden file what publishing it needs', () => {

@@ -25,12 +25,11 @@ import {
   EXPIRY,
   EXPIRY_ACTION,
   EXPIRY_NEEDS,
-  PROFILE_EFFECTS,
   expiry,
   expiryAction,
   fixedUploads,
   profileProof,
-  requireNamedAction,
+  requireExpiry,
   wordFor,
 } from './profile'
 import {
@@ -232,7 +231,7 @@ const saveUploadProfileTool = defineTool({
       .nullable()
       .optional()
       .describe(
-        'Who can open the files; private means only the owner, and null takes it out, which leaves them public. Making later uploads public where they were private needs a connection that may change sharing'
+        'Who can open the files; private means only the owner, and null takes it out, which leaves them public. `public` and null need a connection that may change sharing'
       ),
     expiry: expiry
       .nullable()
@@ -244,7 +243,7 @@ const saveUploadProfileTool = defineTool({
       .nullable()
       .optional()
       .describe(
-        `What happens to a file when it expires: it is deleted permanently, or made private. ${ACTION_NEEDS}, also while no length is set. \`null\` leaves the action to the account, and needs the same for the account's action when that is the other one`
+        `What happens to a file when it expires: it is deleted permanently, or made private. ${ACTION_NEEDS}, also while no length is set. null leaves the action to the account and needs both`
       ),
     randomize_file_urls: z
       .boolean()
@@ -276,7 +275,7 @@ const saveUploadProfileTool = defineTool({
       .boolean()
       .optional()
       .describe(
-        'true: uploads that name no profile use this one. false: it stops being the default, and the account has none. Either changes how those uploads expire and whether they are public, which needs what `expiry` and `visibility` say'
+        'true: uploads that name no profile use this one. false: it stops being the default, and the account has none. Either changes how those uploads expire and whether they are public, so it needs a connection that may delete files and may change sharing'
       ),
     revision: z
       .string()
@@ -293,7 +292,15 @@ const saveUploadProfileTool = defineTool({
   async run(args, context) {
     const { principal } = context
     await refuseFixedToken(principal)
-    requireNamedAction(context, PROFILE_EFFECTS, args.expiry_action)
+    requireExpiry(
+      context,
+      { delete: 'expiry_delete', make_private: 'expiry_make_private' },
+      args.expiry,
+      args.expiry_action
+    )
+    if (args.visibility === 'public' || args.visibility === null)
+      context.requireEffect('visibility_public')
+    if (args.make_default !== undefined) context.requireEffect('make_default')
     const userId = principal.user.id
     const current =
       args.profile === undefined ? null : await ownProfile(userId, args.profile)
@@ -374,10 +381,8 @@ const saveUploadProfileTool = defineTool({
       input.name !== saved.name ||
       !sameOptions(input.options, saved.options)
 
-    // The profile and the default are saved together, with the account
-    // locked, and judged together by what they do to every upload, so a
-    // refusal leaves both as they were.
-    const id = saved?.id ?? ''
+    // The profile and the default are saved together, so a refusal leaves
+    // both as they were.
     let result: Awaited<ReturnType<typeof saveProfileAndDefault>>
     try {
       result = await saveProfileAndDefault(
@@ -391,21 +396,7 @@ const saveUploadProfileTool = defineTool({
           input: changed ? input : undefined,
           makeDefault: args.make_default,
         },
-        await profileProof(context, (state) => ({
-          ...state,
-          // A profile that does not exist yet has no ID to go by.
-          profiles: !saved
-            ? [...state.profiles, { id, ...input }]
-            : state.profiles.map((other) =>
-                other.id === id && changed ? { ...other, ...input } : other
-              ),
-          defaultProfileId:
-            args.make_default === true
-              ? id
-              : args.make_default === false && state.defaultProfileId === id
-                ? null
-                : state.defaultProfileId,
-        }))
+        profileProof(context)
       )
     } catch (error) {
       if (error instanceof ToolError) throw error
@@ -446,7 +437,7 @@ const saveUploadProfileTool = defineTool({
 const deleteUploadProfileTool = defineTool({
   name: 'delete_upload_profile',
   description:
-    'Delete an upload profile. Files already uploaded with it stay as they are. Uploads that name the profile are refused afterwards. Tokens bound to it keep working and keep its settings, which become their own: their uploads do not change, and they still cannot choose their own options. If it was the default profile, the account has no default afterwards and uploads that name no profile follow the account settings; deleting, hiding or publishing them then needs Delete files or Change sharing. A deleted profile cannot be restored. A token whose upload settings are fixed cannot use this tool.',
+    'Delete an upload profile. Files already uploaded with it stay as they are. Uploads that name the profile are refused afterwards. Tokens bound to it keep working and keep its settings, which become their own: their uploads do not change, and they still cannot choose their own options. If it was the default profile, the account has no default afterwards and uploads that name no profile follow the account settings, so deleting it needs Delete files and Change sharing. A deleted profile cannot be restored. A token whose upload settings are fixed cannot use this tool.',
   input: z.strictObject({
     profile: z
       .string()
@@ -473,22 +464,18 @@ const deleteUploadProfileTool = defineTool({
       name: profile.name,
     })
     // Deleting the default hands uploads that name no profile back to the
-    // account's own settings, which the profile may have been holding off.
-    // The tokens bound to the profile keep its settings as their own, so
-    // nothing changes for their uploads.
+    // account's own settings, which may delete or publish them. The tokens
+    // bound to the profile keep its settings, so they need nothing.
     let wasDefault = false
-    const deleted = await deleteProfile(
-      userId,
-      profile.id,
-      await profileProof(context, (state) => {
-        wasDefault = state.defaultProfileId === profile.id
-        return {
-          ...state,
-          defaultProfileId: wasDefault ? null : state.defaultProfileId,
-          profiles: state.profiles.filter(({ id }) => id !== profile.id),
-        }
+    const deleted = await deleteProfile(userId, profile.id, async (tx) => {
+      const account = await tx.user.findUnique({
+        where: { id: userId },
+        select: { defaultUploadProfileId: true },
       })
-    )
+      wasDefault = account?.defaultUploadProfileId === profile.id
+      if (wasDefault) context.requireEffect('default_profile')
+      await profileProof(context)(tx)
+    })
     // The owner may have deleted it after it was found here.
     if (!deleted)
       throw new ToolError(

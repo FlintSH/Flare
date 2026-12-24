@@ -3,7 +3,6 @@ import { Readable } from 'node:stream'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { type AuditContext, auditContext } from '@/lib/audit/context'
-import { DEFAULT_CONFIG } from '@/lib/config'
 import {
   DEFAULT_PERSONAL_EMBED,
   type PersonalEmbed,
@@ -61,23 +60,14 @@ vi.mock('@/lib/database/prisma', () => ({
 }))
 /**
  * The transaction a service hands its check once it holds the account's row:
- * it reads the account and its profiles as the fakes below hold them then.
+ * it reads the account as the fakes below hold it then.
  */
 const tx = {
   user: { findUnique: (...args: unknown[]) => mocks.user(...args) },
-  uploadProfile: {
-    findMany: (...args: unknown[]) => mocks.profiles(...args),
-  },
   // The one statement written out in SQL: the avatar's file, as it is now.
   $queryRaw: (...args: unknown[]) => mocks.fileNow(...args),
 }
 type Check = (transaction: typeof tx) => Promise<void>
-// The upload code merges an account's defaults with a profile; it reads the
-// instance's share style from the settings.
-vi.mock('@/lib/config', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('@/lib/config')>()),
-  getConfig: async () => structuredClone(DEFAULT_CONFIG),
-}))
 vi.mock('@/lib/files/delivery', () => ({ findFile: mocks.findFile }))
 vi.mock('@/lib/folders/service', () => ({ listFolders: mocks.folders }))
 vi.mock('@/lib/tags/manage', () => ({ listTags: mocks.tags }))
@@ -100,15 +90,6 @@ vi.mock('@/lib/customization/personal', () => ({
 vi.mock('@/lib/embeds/personal', () => ({
   savePersonalEmbed: mocks.saveEmbed,
   personalEmbedsAllowed: mocks.embedsAllowed,
-}))
-// What the owner's role lets uploads be, read as the upload code reads it.
-const owner = vi.hoisted(() => ({ shares: true }))
-vi.mock('@/lib/permissions/server', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('@/lib/permissions/server')>()),
-  getUserAccess: async () => ({
-    roles: [],
-    permissions: owner.shares ? ['files.share'] : [],
-  }),
 }))
 vi.mock('@/lib/uploads/profiles', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/uploads/profiles')>()),
@@ -305,7 +286,6 @@ beforeEach(() => {
   boundTo = null
   ownSettings = undefined
   mocks.folders.mockImplementation(async () => FOLDERS)
-  owner.shares = true
   written = []
   row = {
     id: 'owner',
@@ -536,7 +516,6 @@ describe('update_profile', () => {
           defaultFileExpiration: 'WEEK',
           defaultFileExpirationAction: 'SET_PRIVATE',
         },
-        // What the new defaults do to every upload, judged under the lock.
         expect.any(Function)
       )
       expect(structured).toEqual({
@@ -1015,259 +994,6 @@ describe('update_profile', () => {
       expect(structured.personal_embeds).toBe(false)
       expect(mocks.saveSettings).toHaveBeenCalledOnce()
     })
-
-    type Saved = [
-      AccountRow['defaultFileExpiration'],
-      AccountRow['defaultFileExpirationAction'],
-    ]
-    const DELETES = 'default_expiry_delete'
-    const HIDES = 'default_expiry_make_private'
-    const OWN_ACTION: Record<string, string> = {
-      [DELETES]:
-        'that ask to be deleted when they expire would be deleted after the new time',
-      [HIDES]:
-        'that ask to be made private when they expire would be made private after the new time',
-    }
-
-    // A new length reaches uploads that name an action themselves, so it
-    // needs what either action needs.
-    const BOTH = 'both'
-
-    describe.each<[string, Saved, object, string | null, typeof BOTH?]>([
-      [
-        'a length while the saved action deletes',
-        ['DISABLED', 'DELETE'],
-        { default_expiry: 'week' },
-        DELETES,
-        BOTH,
-      ],
-      // A new time for files to be deleted is scheduling their deletion.
-      [
-        'another length while the saved default already deletes',
-        ['WEEK', 'DELETE'],
-        { default_expiry: 'day' },
-        DELETES,
-        BOTH,
-      ],
-      [
-        'a length while the saved action makes private',
-        ['DISABLED', 'SET_PRIVATE'],
-        { default_expiry: 'month' },
-        HIDES,
-        BOTH,
-      ],
-      [
-        'the delete action while a length is saved',
-        ['WEEK', 'SET_PRIVATE'],
-        { default_expiry_action: 'delete' },
-        DELETES,
-      ],
-      [
-        'the make-private action while a length is saved',
-        ['HOUR', 'DELETE'],
-        { default_expiry_action: 'make_private' },
-        HIDES,
-      ],
-      [
-        'a length and the delete action together',
-        ['DISABLED', 'SET_PRIVATE'],
-        { default_expiry: 'day', default_expiry_action: 'delete' },
-        DELETES,
-        BOTH,
-      ],
-      [
-        'a length and the make-private action over a saved delete',
-        ['WEEK', 'DELETE'],
-        { default_expiry: 'week', default_expiry_action: 'make_private' },
-        HIDES,
-      ],
-      // An action is saved even while the default is off, so it is checked.
-      [
-        'the delete action while the default is off',
-        ['DISABLED', 'SET_PRIVATE'],
-        { default_expiry_action: 'delete' },
-        DELETES,
-      ],
-      [
-        'the make-private action while the default is off',
-        ['DISABLED', 'DELETE'],
-        { default_expiry_action: 'make_private' },
-        HIDES,
-      ],
-      [
-        'the delete action the account already has, while the default is off',
-        ['DISABLED', 'DELETE'],
-        { default_expiry_action: 'delete' },
-        DELETES,
-      ],
-      [
-        'the default off together with the delete action',
-        ['WEEK', 'SET_PRIVATE'],
-        { default_expiry: 'never', default_expiry_action: 'delete' },
-        DELETES,
-      ],
-      [
-        'the default off together with the make-private action',
-        ['WEEK', 'DELETE'],
-        { default_expiry: 'never', default_expiry_action: 'make_private' },
-        HIDES,
-      ],
-      [
-        'the default off while the saved action deletes',
-        ['WEEK', 'DELETE'],
-        { default_expiry: 'never' },
-        null,
-      ],
-      [
-        'the default off while it is off already',
-        ['DISABLED', 'SET_PRIVATE'],
-        { default_expiry: 'never' },
-        null,
-      ],
-      [
-        'only the name while a default that deletes is saved',
-        ['WEEK', 'DELETE'],
-        { name: 'Mira' },
-        null,
-      ],
-    ])('a call that sets %s', (_what, [length, action], args, effect, both) => {
-      beforeEach(() => {
-        row.defaultFileExpiration = length
-        row.defaultFileExpirationAction = action
-      })
-
-      if (!effect) {
-        it('needs neither expiry effect', async () => {
-          await call('update_profile', args, base)
-          expect(mocks.saveSettings).toHaveBeenCalledOnce()
-        })
-        return
-      }
-      const other = effect === DELETES ? HIDES : DELETES
-      const needs = TOOL_CATALOG.update_profile.effects[
-        effect as typeof DELETES
-      ] as ToolNeeds
-
-      it(`needs ${effect}, and changes nothing without it`, async () => {
-        const error = await refusal(
-          'update_profile',
-          { ...args, vanity_id: 'mira' },
-          base
-        )
-        expect(error.outcome).toBe('denied')
-        expect(error.message).toContain(`Not allowed: ${effect}`)
-        expectNothingChanged()
-      })
-
-      it('is refused with the scope but not the role permission, and the other way round', async () => {
-        for (const grant of [
-          {
-            scopes: [...base.scopes, ...needs.scopes],
-            permissions: base.permissions,
-          },
-          {
-            scopes: base.scopes,
-            permissions: [...base.permissions, ...needs.permissions],
-          },
-          // What the other expiry action needs is no help.
-          granted('update_profile', other),
-        ])
-          expect(
-            (await refusal('update_profile', args, grant)).message
-          ).toContain(`Not allowed: ${effect}`)
-        expectNothingChanged()
-      })
-
-      it(`is saved with the scope and the role permission${both ? ' of both' : ''}`, async () => {
-        await call(
-          'update_profile',
-          args,
-          granted('update_profile', effect, ...(both ? [other] : []))
-        )
-        expect(mocks.saveSettings).toHaveBeenCalledOnce()
-      })
-
-      if (both)
-        it(`needs ${other} too, for uploads that name that action themselves`, async () => {
-          const error = await refusal(
-            'update_profile',
-            args,
-            granted('update_profile', effect)
-          )
-          expect(error.outcome).toBe('denied')
-          expect(error.message).toContain(OWN_ACTION[other])
-          expect(error.message).toContain(`Not allowed: ${other}`)
-          expectNothingChanged()
-        })
-    })
-
-    describe('a connection that may change sharing and may not delete', () => {
-      const sharing = granted('update_profile', HIDES)
-      const setsAction = { default_expiry_action: 'delete' }
-      const setsLength = { default_expiry: 'hour' }
-      const LENGTH_REFUSED = `Uploads that name no profile or \`none\` and uploads with the profile "Private" ${OWN_ACTION[DELETES]}. Not allowed: ${DELETES}. Nothing was changed.`
-
-      beforeEach(() => {
-        row.defaultFileExpiration = 'DISABLED'
-        row.defaultFileExpirationAction = 'SET_PRIVATE'
-      })
-
-      it('can set neither the delete action nor a length, in either order', async () => {
-        for (const calls of [
-          [setsAction, setsLength],
-          [setsLength, setsAction],
-        ])
-          for (const args of calls) {
-            const error = await refusal('update_profile', args, sharing)
-            expect(error.message).toBe(
-              args === setsAction ? `Not allowed: ${DELETES}` : LENGTH_REFUSED
-            )
-          }
-        expectNothingChanged()
-        expect(row).toMatchObject({
-          defaultFileExpiration: 'DISABLED',
-          defaultFileExpirationAction: 'SET_PRIVATE',
-        })
-      })
-
-      it('is refused the length because an upload can name the delete action itself', async () => {
-        // The saved action makes private, which this connection may ask
-        // for. An upload that names `delete` and no expiry takes the saved
-        // length, and would be deleted after the hour.
-        const error = await refusal('update_profile', setsLength, sharing)
-        expect(error.message).toBe(LENGTH_REFUSED)
-        expect(error.outcome).toBe('denied')
-      })
-
-      it('is refused both when they arrive together', async () => {
-        const results = await Promise.allSettled([
-          call('update_profile', setsAction, sharing),
-          call('update_profile', setsLength, sharing),
-        ])
-        expect(results.map(({ status }) => status)).toEqual([
-          'rejected',
-          'rejected',
-        ])
-        expect(row.defaultFileExpirationAction).toBe('SET_PRIVATE')
-        expectNothingChanged()
-      })
-
-      it('could not ask for that default in one call either', async () => {
-        const error = await refusal(
-          'update_profile',
-          { ...setsAction, ...setsLength },
-          sharing
-        )
-        expect(error.message).toBe(`Not allowed: ${DELETES}`)
-        expectNothingChanged()
-      })
-
-      it('may still turn a default off, which needs nothing', async () => {
-        row.defaultFileExpiration = 'WEEK'
-        await call('update_profile', { default_expiry: 'never' }, sharing)
-        expect(row.defaultFileExpiration).toBe('DISABLED')
-      })
-    })
   })
 
   describe('the avatar', () => {
@@ -1724,12 +1450,11 @@ describe('update_profile', () => {
       expect(told('vanity_id')).toMatch(
         /second address for the account's share links, \/vanity_id\/filename: 3 to 32 letters, digits and inner hyphens, not used by another account\. null removes it/
       )
-      // A change is judged by what it does to every way of uploading.
       expect(told('default_expiry')).toContain(
         '`never` turns the default off and needs nothing more.'
       )
       expect(told('default_expiry')).toContain(
-        'A length that is new for uploads with any profile or none, a profile taking what it leaves out from the account, needs a connection that may delete files and may change sharing: an upload can name either action itself and then takes this length'
+        'Every other value needs a connection that may delete files and may change sharing: an upload can name either action itself and then takes this length'
       )
       // The action is judged whether or not a length is set.
       expect(told('default_expiry_action')).toContain(
@@ -1776,7 +1501,8 @@ describe('update_profile', () => {
 describe('save_upload_profile', () => {
   const DELETES = 'expiry_delete'
   const HIDES = 'expiry_make_private'
-  const base = granted('save_upload_profile')
+  /** Making a profile the default, or no longer. */
+  const DEFAULTING = granted('save_upload_profile', 'make_default')
   const screens = {
     id: 'p-screens',
     name: 'Screenshots',
@@ -1842,7 +1568,6 @@ describe('save_upload_profile', () => {
     it('creates a profile that fixes nothing from a name alone', async () => {
       const { structured } = await call('save_upload_profile', {
         name: 'Plain',
-        visibility: null,
         tags: [],
       })
       expect(mocks.create).toHaveBeenCalledExactlyOnceWith('owner', {
@@ -1909,15 +1634,20 @@ describe('save_upload_profile', () => {
     })
 
     it('makes the new profile the default when asked', async () => {
-      const { structured } = await call('save_upload_profile', {
-        name: 'Main',
-        make_default: true,
-      })
+      const { structured } = await call(
+        'save_upload_profile',
+        { name: 'Main', make_default: true },
+        DEFAULTING
+      )
       expect(mocks.setDefault).toHaveBeenCalledExactlyOnceWith('owner', 'p-new')
       expect(structured.profile).toMatchObject({ id: 'p-new', default: true })
       // `false` on a profile that is not the default has nothing to undo.
       mocks.setDefault.mockClear()
-      await call('save_upload_profile', { name: 'Side', make_default: false })
+      await call(
+        'save_upload_profile',
+        { name: 'Side', make_default: false },
+        DEFAULTING
+      )
       expect(mocks.setDefault).not.toHaveBeenCalled()
     })
 
@@ -1926,24 +1656,14 @@ describe('save_upload_profile', () => {
         new HttpError(404, 'Profile not found.')
       )
       await expect(
-        call('save_upload_profile', { name: 'Main', make_default: true })
+        call(
+          'save_upload_profile',
+          { name: 'Main', make_default: true },
+          DEFAULTING
+        )
       ).rejects.toThrow('Profile not found.')
       expectNothingChanged()
       expect(profiles.map(({ id }) => id)).toEqual(['p-private', 'p-screens'])
-    })
-
-    it('creates nothing when the new profile as the default is refused', async () => {
-      row.defaultFileExpiration = 'WEEK'
-      const error = await refusal(
-        'save_upload_profile',
-        { name: 'Main', expiry: 'day', make_default: true },
-        granted('save_upload_profile', HIDES)
-      )
-      expect(error.message).toBe(
-        'Uploads that name no profile and uploads with the profile "Main" would be deleted when they expire. Not allowed: expiry_delete'
-      )
-      expectNothingChanged()
-      expect(row.defaultUploadProfileId).toBeNull()
     })
 
     it('refuses a tag the account does not have, and more than twenty', async () => {
@@ -2052,9 +1772,7 @@ describe('save_upload_profile', () => {
           share_style: null,
           tags: [],
         },
-        // Without its own action the profile takes the account's, which
-        // deletes, for uploads that bring an expiry.
-        granted('save_upload_profile', DELETES)
+        granted('save_upload_profile', DELETES, HIDES, 'visibility_public')
       )
       expect(mocks.update.mock.calls[0][3]).toEqual({
         name: 'Screenshots',
@@ -2140,11 +1858,13 @@ describe('save_upload_profile', () => {
         visibility: 'public',
         tags: ['Work'],
       }
+      const SHARING = granted('save_upload_profile', 'visibility_public')
       for (const revision of [undefined, '2026-11-20T11:30:00.000Z']) {
-        const { structured } = await call('save_upload_profile', {
-          ...asked,
-          revision,
-        })
+        const { structured } = await call(
+          'save_upload_profile',
+          { ...asked, revision },
+          SHARING
+        )
         expect(structured).toEqual({
           profile: { ...screens, revision: '2026-11-20T11:30:00.000Z' },
         })
@@ -2156,10 +1876,11 @@ describe('save_upload_profile', () => {
       })
       expect(
         (
-          await refusal('save_upload_profile', {
-            ...asked,
-            revision: '2026-11-01T00:00:00.000Z',
-          })
+          await refusal(
+            'save_upload_profile',
+            { ...asked, revision: '2026-11-01T00:00:00.000Z' },
+            SHARING
+          )
         ).message
       ).toMatch(
         /^Nothing was saved: the upload profile "Screenshots" changed after revision 2026-11-01T00:00:00.000Z\./
@@ -2191,10 +1912,11 @@ describe('save_upload_profile', () => {
     })
 
     it('makes a profile the default without saving it again', async () => {
-      const { structured } = await call('save_upload_profile', {
-        profile: 'Private',
-        make_default: true,
-      })
+      const { structured } = await call(
+        'save_upload_profile',
+        { profile: 'Private', make_default: true },
+        DEFAULTING
+      )
       expect(mocks.setDefault).toHaveBeenCalledExactlyOnceWith(
         'owner',
         'p-private'
@@ -2211,15 +1933,17 @@ describe('save_upload_profile', () => {
 
     it('leaves the default alone when it already is as asked', async () => {
       row.defaultUploadProfileId = 'p-private'
-      const kept = await call('save_upload_profile', {
-        profile: 'Private',
-        make_default: true,
-      })
+      const kept = await call(
+        'save_upload_profile',
+        { profile: 'Private', make_default: true },
+        DEFAULTING
+      )
       expect(kept.structured.profile).toMatchObject({ default: true })
-      const other = await call('save_upload_profile', {
-        profile: 'Screenshots',
-        make_default: false,
-      })
+      const other = await call(
+        'save_upload_profile',
+        { profile: 'Screenshots', make_default: false },
+        DEFAULTING
+      )
       expect(other.structured.profile).not.toHaveProperty('default')
       // Another profile's `false` never clears the default.
       expect(mocks.setDefault).not.toHaveBeenCalledWith('owner', null)
@@ -2237,7 +1961,6 @@ describe('save_upload_profile', () => {
       mocks.profileNow.mockResolvedValue({
         updatedAt: new Date('2026-11-20T12:00:00.000Z'),
       })
-      const everything = granted('save_upload_profile', DELETES, HIDES)
       const error = await refusal(
         'save_upload_profile',
         {
@@ -2245,7 +1968,7 @@ describe('save_upload_profile', () => {
           revision: '2026-11-20T11:30:00.000Z',
           make_default: true,
         },
-        everything
+        DEFAULTING
       )
       expect(error.message).toBe(
         'Nothing was saved: the upload profile "Screenshots" changed after revision 2026-11-20T11:30:00.000Z. It is now at revision 2026-11-20T12:00:00.000Z. Call get_account to see its settings as they are, then call again with that revision, or without `revision` to change the profile as it now stands.'
@@ -2260,31 +1983,28 @@ describe('save_upload_profile', () => {
           revision: '2026-11-20T12:00:00.000Z',
           make_default: true,
         },
-        everything
+        DEFAULTING
       )
       expect(row.defaultUploadProfileId).toBe('p-screens')
     })
 
     it('stops a profile being the default, which leaves the account with none', async () => {
-      // A public default, so its uploads stay public without it.
       row.defaultUploadProfileId = 'p-screens'
       const { structured } = await call(
         'save_upload_profile',
         { profile: 'Screenshots', make_default: false },
-        // Uploads that name no profile take the account's action again,
-        // which deletes, where the profile made private.
-        granted('save_upload_profile', DELETES)
+        DEFAULTING
       )
       expect(mocks.setDefault).toHaveBeenCalledExactlyOnceWith('owner', null)
       expect(structured.profile).not.toHaveProperty('default')
     })
 
     it('saves the settings first, then the default', async () => {
-      await call('save_upload_profile', {
-        profile: 'Private',
-        share_style: 'minimal',
-        make_default: true,
-      })
+      await call(
+        'save_upload_profile',
+        { profile: 'Private', share_style: 'minimal', make_default: true },
+        DEFAULTING
+      )
       expect(mocks.update.mock.invocationCallOrder[0]).toBeLessThan(
         mocks.setDefault.mock.invocationCallOrder[0]
       )
@@ -2292,11 +2012,11 @@ describe('save_upload_profile', () => {
       mocks.setDefault.mockClear()
       mocks.update.mockRejectedValue(new HttpError(409, 'Profile changed'))
       mocks.profileNow.mockResolvedValue(null)
-      await refusal('save_upload_profile', {
-        profile: 'Private',
-        share_style: 'framed',
-        make_default: true,
-      })
+      await refusal(
+        'save_upload_profile',
+        { profile: 'Private', share_style: 'framed', make_default: true },
+        DEFAULTING
+      )
       expect(mocks.setDefault).not.toHaveBeenCalled()
     })
 
@@ -2331,354 +2051,6 @@ describe('save_upload_profile', () => {
       expect(mocks.profiles).toHaveBeenCalledWith({
         where: { userId: 'owner' },
         orderBy: { name: 'asc' },
-      })
-    })
-  })
-
-  describe('the expiry it sets', () => {
-    type Default = [
-      AccountRow['defaultFileExpiration'],
-      AccountRow['defaultFileExpirationAction'],
-    ]
-    const OFF: Default = ['DISABLED', 'DELETE']
-
-    beforeEach(() => {
-      // A profile that already deletes its uploads after a day, and one
-      // that holds the delete action without a length of its own.
-      profiles.push(
-        saved('p-temp', 'Temp', { expiration: 'DAY', expiryAction: 'DELETE' }),
-        saved('p-action', 'Action only', { expiryAction: 'DELETE' })
-      )
-    })
-
-    // A new length reaches uploads that name an action themselves, so it
-    // needs what either action needs.
-    const BOTH = 'both'
-    const OWN_ACTION: Record<string, string> = {
-      [DELETES]:
-        'that ask to be deleted when they expire would be deleted after the new time',
-      [HIDES]:
-        'that ask to be made private when they expire would be made private after the new time',
-    }
-
-    describe.each<[string, Default, object, string | null, typeof BOTH?]>([
-      [
-        'a new profile that deletes after a week',
-        OFF,
-        { name: 'New', expiry: 'week', expiry_action: 'delete' },
-        DELETES,
-        BOTH,
-      ],
-      [
-        'a new profile that makes private after a week',
-        OFF,
-        { name: 'New', expiry: 'week', expiry_action: 'make_private' },
-        HIDES,
-        BOTH,
-      ],
-      [
-        'a new profile with a length, whose action is an account default that deletes',
-        ['DISABLED', 'DELETE'],
-        { name: 'New', expiry: 'hour' },
-        DELETES,
-        BOTH,
-      ],
-      [
-        'a new profile with a length, whose action is an account default that makes private',
-        ['DISABLED', 'SET_PRIVATE'],
-        { name: 'New', expiry: 'hour' },
-        HIDES,
-        BOTH,
-      ],
-      // An action is kept even while no length applies, so it is checked.
-      [
-        'a new profile with only the delete action, while the account has no default length',
-        ['DISABLED', 'SET_PRIVATE'],
-        { name: 'New', expiry_action: 'delete' },
-        DELETES,
-      ],
-      [
-        'a new profile with only the make-private action, while the account has no default length',
-        ['DISABLED', 'DELETE'],
-        { name: 'New', expiry_action: 'make_private' },
-        HIDES,
-      ],
-      [
-        'the delete action on a profile without a length, while the account has none',
-        OFF,
-        { profile: 'Private', expiry_action: 'delete' },
-        DELETES,
-      ],
-      [
-        'the action taken out of a profile without a length, while the account has none',
-        OFF,
-        { profile: 'Action only', expiry_action: null },
-        null,
-      ],
-      [
-        'a new profile with only the delete action, whose length is an account default of a week',
-        ['WEEK', 'SET_PRIVATE'],
-        { name: 'New', expiry_action: 'delete' },
-        DELETES,
-      ],
-      [
-        'a new profile with only the make-private action, over an account default that deletes after a day',
-        ['DAY', 'DELETE'],
-        { name: 'New', expiry_action: 'make_private' },
-        HIDES,
-      ],
-      [
-        'a new profile that never expires and names the delete action',
-        ['WEEK', 'SET_PRIVATE'],
-        { name: 'New', expiry: 'never', expiry_action: 'delete' },
-        DELETES,
-      ],
-      [
-        'a new profile that never expires and names no action',
-        ['WEEK', 'DELETE'],
-        { name: 'New', expiry: 'never' },
-        null,
-      ],
-      // A new profile is judged against what uploads did without it: the
-      // account alone. Inheriting what the account does changes nothing.
-      [
-        'a new profile that sets no expiry, while the account default deletes',
-        ['WEEK', 'DELETE'],
-        { name: 'New', visibility: 'private' },
-        null,
-      ],
-      [
-        'a new profile with only tags, while the account default deletes',
-        ['WEEK', 'DELETE'],
-        { name: 'New', tags: ['Work'] },
-        null,
-      ],
-      [
-        'a new profile that deletes sooner than the account default',
-        ['WEEK', 'DELETE'],
-        { name: 'New', expiry: 'day' },
-        DELETES,
-        BOTH,
-      ],
-      [
-        'a new default profile that inherits an account default that deletes',
-        ['WEEK', 'DELETE'],
-        { name: 'New', make_default: true },
-        null,
-      ],
-      [
-        'a new default profile, while the account has no default expiry',
-        OFF,
-        { name: 'New', make_default: true },
-        null,
-      ],
-      [
-        'another length on a profile that already makes private',
-        OFF,
-        { profile: 'Screenshots', expiry: 'day' },
-        HIDES,
-        BOTH,
-      ],
-      [
-        'the delete action on a profile that has a length',
-        OFF,
-        { profile: 'Screenshots', expiry_action: 'delete' },
-        DELETES,
-      ],
-      [
-        'the length taken out of a profile, while the account has no default length',
-        OFF,
-        { profile: 'Screenshots', expiry: null },
-        null,
-      ],
-      [
-        'the length taken out of a profile that makes private, which then follows an account default of a day and still makes private',
-        ['DAY', 'DELETE'],
-        { profile: 'Screenshots', expiry: null },
-        HIDES,
-        BOTH,
-      ],
-      [
-        // Nothing expires on its own afterwards, but an upload that brings
-        // an expiry takes the action the profile now leaves to the account.
-        'the length and the make-private action taken out of a profile, over an account action that deletes',
-        OFF,
-        { profile: 'Screenshots', expiry: null, expiry_action: null },
-        DELETES,
-      ],
-      [
-        'the length and the action taken out of a profile, over the same action on the account',
-        ['DISABLED', 'SET_PRIVATE'],
-        { profile: 'Screenshots', expiry: null, expiry_action: null },
-        null,
-      ],
-      [
-        'the action taken out of a profile with a length, which then follows an account default that deletes',
-        ['DISABLED', 'DELETE'],
-        { profile: 'Screenshots', expiry_action: null },
-        DELETES,
-      ],
-      [
-        'the expiry turned off on a profile that deletes',
-        OFF,
-        { profile: 'Temp', expiry: 'never' },
-        null,
-      ],
-      [
-        'only a new name for a profile that already deletes',
-        OFF,
-        { profile: 'Temp', name: 'Renamed' },
-        null,
-      ],
-      [
-        'only the visibility of a profile that already deletes',
-        OFF,
-        { profile: 'Temp', visibility: 'private' },
-        null,
-      ],
-      [
-        'the length a profile that deletes already has, beside another setting',
-        OFF,
-        { profile: 'Temp', expiry: 'day', share_style: 'minimal' },
-        null,
-      ],
-      [
-        'a profile that already deletes as the default',
-        OFF,
-        { profile: 'Temp', make_default: true },
-        DELETES,
-        BOTH,
-      ],
-      [
-        'a profile that already deletes as no longer the default',
-        OFF,
-        { profile: 'Temp', make_default: false },
-        null,
-      ],
-      // Uploads that name no profile made private before, and still do.
-      [
-        'a profile without an expiry as the default, while the account default makes private after a week',
-        ['WEEK', 'SET_PRIVATE'],
-        { profile: 'Private', make_default: true },
-        null,
-      ],
-      [
-        'a profile that makes private as the default, while the account has no default expiry',
-        OFF,
-        { profile: 'Screenshots', make_default: true },
-        HIDES,
-        BOTH,
-      ],
-    ])('a call that sets %s', (_what, [length, action], args, effect, both) => {
-      beforeEach(() => {
-        row.defaultFileExpiration = length
-        row.defaultFileExpirationAction = action
-        // The profile that is no longer the default was the default.
-        if ('make_default' in args && args.make_default === false)
-          row.defaultUploadProfileId = 'p-temp'
-      })
-      const savedSomething = () =>
-        mocks.create.mock.calls.length +
-        mocks.update.mock.calls.length +
-        mocks.setDefault.mock.calls.length
-
-      if (!effect) {
-        it('needs neither expiry effect', async () => {
-          await call('save_upload_profile', args, base)
-          expect(savedSomething()).toBeGreaterThan(0)
-        })
-        return
-      }
-      const other = effect === DELETES ? HIDES : DELETES
-      const needs = TOOL_CATALOG.save_upload_profile.effects[
-        effect as typeof DELETES
-      ] as ToolNeeds
-
-      it(`needs ${effect}, and changes nothing without it`, async () => {
-        const error = await refusal('save_upload_profile', args, base)
-        expect(error.outcome).toBe('denied')
-        expect(error.message).toContain(`Not allowed: ${effect}`)
-        expectNothingChanged()
-      })
-
-      it('is refused with the scope but not the role permission, and the other way round', async () => {
-        for (const grant of [
-          {
-            scopes: [...base.scopes, ...needs.scopes],
-            permissions: base.permissions,
-          },
-          {
-            scopes: base.scopes,
-            permissions: [...base.permissions, ...needs.permissions],
-          },
-          // What the other expiry action needs is no help.
-          granted('save_upload_profile', other),
-        ])
-          expect(
-            (await refusal('save_upload_profile', args, grant)).message
-          ).toContain(`Not allowed: ${effect}`)
-        expectNothingChanged()
-      })
-
-      it(`is allowed with the scope and the role permission${both ? ' of both' : ''}`, async () => {
-        const { structured } = await call(
-          'save_upload_profile',
-          args,
-          granted('save_upload_profile', effect, ...(both ? [other] : []))
-        )
-        // Answered with the profile; a call that asks for what the profile
-        // already has saves nothing more.
-        expect(structured.profile).toMatchObject({ id: expect.any(String) })
-      })
-
-      if (both)
-        it(`needs ${other} too, for uploads that name that action themselves`, async () => {
-          const error = await refusal(
-            'save_upload_profile',
-            args,
-            granted('save_upload_profile', effect)
-          )
-          expect(error.outcome).toBe('denied')
-          expect(error.message).toContain(OWN_ACTION[other])
-          expect(error.message).toContain(`Not allowed: ${other}`)
-          expectNothingChanged()
-        })
-    })
-
-    it('lets no action wait on a profile for the account default to switch it on', async () => {
-      // The account has no default length, so nothing would expire yet. A
-      // length set on the account later is judged by the account's action
-      // alone, so the profile's is judged now.
-      const sharing = granted('save_upload_profile', HIDES)
-      for (const args of [
-        { profile: 'Private', expiry_action: 'delete' },
-        { name: 'Parked', expiry_action: 'delete', make_default: true },
-      ])
-        expect(
-          (await refusal('save_upload_profile', args, sharing)).message
-        ).toBe(`Not allowed: ${DELETES}`)
-      // Refused before any profile is looked up.
-      expect(mocks.profiles).not.toHaveBeenCalled()
-      expectNothingChanged()
-    })
-
-    it('works the action out the way an upload with the profile would', async () => {
-      // The profile's own action wins over the account default.
-      row.defaultFileExpiration = 'WEEK'
-      row.defaultFileExpirationAction = 'DELETE'
-      const args = { profile: 'Screenshots', expiry: 'hour' }
-      // So the first thing asked for is what making private needs.
-      expect((await refusal('save_upload_profile', args, base)).message).toBe(
-        `Uploads with the profile "Screenshots" would be made private when they expire. Not allowed: ${HIDES}`
-      )
-      await call(
-        'save_upload_profile',
-        args,
-        granted('save_upload_profile', HIDES, DELETES)
-      )
-      expect(mocks.update.mock.calls[0][3].options).toMatchObject({
-        expiration: 'HOUR',
-        expiryAction: 'SET_PRIVATE',
       })
     })
   })
@@ -2939,16 +2311,16 @@ describe('save_upload_profile', () => {
         '`never` turns off a default expiry of the account and needs nothing more.'
       )
       expect(told('expiry')).toContain(
-        'A length that is new for uploads with any profile or none, a profile taking what it leaves out from the account, needs a connection that may delete files and may change sharing: an upload can name either action itself and then takes this length'
+        'Every other value needs a connection that may delete files and may change sharing: an upload can name either action itself and then takes this length'
       )
       expect(told('expiry_action')).toContain(
-        "`delete` needs a connection that may delete files and `make_private` one that may change sharing, also while no length is set. `null` leaves the action to the account, and needs the same for the account's action when that is the other one"
+        '`delete` needs a connection that may delete files and `make_private` one that may change sharing, also while no length is set. null leaves the action to the account and needs both'
       )
       expect(told('make_default')).toBe(
-        'true: uploads that name no profile use this one. false: it stops being the default, and the account has none. Either changes how those uploads expire and whether they are public, which needs what `expiry` and `visibility` say'
+        'true: uploads that name no profile use this one. false: it stops being the default, and the account has none. Either changes how those uploads expire and whether they are public, so it needs a connection that may delete files and may change sharing'
       )
       expect(told('visibility')).toBe(
-        'Who can open the files; private means only the owner, and null takes it out, which leaves them public. Making later uploads public where they were private needs a connection that may change sharing'
+        'Who can open the files; private means only the owner, and null takes it out, which leaves them public. `public` and null need a connection that may change sharing'
       )
       expect(told('revision')).toBe(
         'Only when changing a profile: the `revision` last answered for it, to have the edit refused if the profile changed since. Without it the changes go onto the profile as it is now'
@@ -2988,9 +2360,7 @@ describe('delete_upload_profile', () => {
     const { structured } = await call(
       'delete_upload_profile',
       { profile: 'Screenshots' },
-      // Uploads that name no profile take the account's action again, which
-      // deletes, where the profile made private.
-      granted('delete_upload_profile', 'expiry_delete')
+      granted('delete_upload_profile', 'default_profile')
     )
     expect(structured).toEqual({
       id: 'p-screens',
@@ -3065,24 +2435,6 @@ describe('delete_upload_profile', () => {
     })
   })
 
-  it('still judges the default it deletes', async () => {
-    row.defaultUploadProfileId = 'p-private'
-    const error = await refusal('delete_upload_profile', {
-      profile: 'Private',
-    })
-    expect(error.outcome).toBe('denied')
-    expect(error.message).toBe(
-      'Uploads that name no profile would be public. Not allowed: visibility_public'
-    )
-    expectNothingChanged()
-    await call(
-      'delete_upload_profile',
-      { profile: 'Private' },
-      granted('delete_upload_profile', 'visibility_public')
-    )
-    expect(written).toEqual(['remove'])
-  })
-
   it('takes a profile and nothing else', () => {
     const { input } = tool('delete_upload_profile')
     expect(input.safeParse({}).success).toBe(false)
@@ -3103,10 +2455,8 @@ describe('delete_upload_profile', () => {
       /If it was the default profile, the account has no default afterwards/
     )
     expect(description).toMatch(/^Delete an upload profile\. Files already/)
-    // Handing uploads that name no profile back to the account can delete,
-    // hide or publish them.
     expect(description).toContain(
-      'uploads that name no profile follow the account settings; deleting, hiding or publishing them then needs Delete files or Change sharing.'
+      'uploads that name no profile follow the account settings, so deleting it needs Delete files and Change sharing.'
     )
     expect(description.split(/\s+/).length).toBeLessThanOrEqual(110)
     expect(tool('delete_upload_profile').input.shape.profile.description).toBe(
@@ -3128,455 +2478,118 @@ describe('the profile tools', () => {
   })
 })
 
-describe('what an expiry change does to every way of uploading', () => {
-  type Tool = 'update_profile' | 'save_upload_profile' | 'delete_upload_profile'
-  const EFFECTS = {
-    update_profile: {
-      delete: 'default_expiry_delete',
-      hide: 'default_expiry_make_private',
-    },
-    save_upload_profile: {
-      delete: 'expiry_delete',
-      hide: 'expiry_make_private',
-    },
-    delete_upload_profile: {
-      delete: 'expiry_delete',
-      hide: 'expiry_make_private',
-    },
-  } as const
-  /** What a tool's row asks for, and the expiry effects named on top. */
-  const may = (name: Tool, ...what: ('delete' | 'hide')[]) =>
-    granted(name, ...what.map((effect) => EFFECTS[name][effect]))
-  const DELETED = 'would be deleted when they expire.'
-  const HIDDEN = 'would be made private when they expire.'
-
-  /** The refusal, with nothing saved by any service. */
-  async function refused(name: Tool, args: object, grant: Grant) {
-    const error = await refusal(name, args, grant)
-    expect(error.outcome).toBe('denied')
-    expectNothingChanged()
-    return error.message
-  }
-  const account = (
-    length: AccountRow['defaultFileExpiration'],
-    action: AccountRow['defaultFileExpirationAction'],
-    defaultProfile: string | null = null
-  ) => {
-    row.defaultFileExpiration = length
-    row.defaultFileExpirationAction = action
-    row.defaultUploadProfileId = defaultProfile
-  }
-
-  describe('a new default expiry for the account', () => {
-    it('is refused when a profile that names only the delete action would start deleting', async () => {
-      // The owner made this profile in the browser: it deletes, once the
-      // account gives it a length.
-      account('DISABLED', 'SET_PRIVATE')
-      profiles = [saved('p-temp', 'Temp', { expiryAction: 'DELETE' })]
-      expect(
-        await refused(
-          'update_profile',
-          { default_expiry: 'hour' },
-          may('update_profile', 'hide')
-        )
-      ).toBe(
-        `Uploads with the profile "Temp" ${DELETED} Not allowed: default_expiry_delete. Nothing was changed.`
-      )
-      expect(row.defaultFileExpiration).toBe('DISABLED')
-
-      await call(
-        'update_profile',
-        { default_expiry: 'hour' },
-        may('update_profile', 'hide', 'delete')
-      )
-      expect(written).toEqual(['saveSettings'])
-      expect(row.defaultFileExpiration).toBe('HOUR')
-    })
-
-    it('is refused when a profile that names only the make-private action would start hiding', async () => {
-      account('DISABLED', 'DELETE')
-      profiles = [saved('p-hide', 'Hide', { expiryAction: 'SET_PRIVATE' })]
-      expect(
-        await refused(
-          'update_profile',
-          { default_expiry: 'day' },
-          may('update_profile', 'delete')
-        )
-      ).toBe(
-        `Uploads with the profile "Hide" ${HIDDEN} Not allowed: default_expiry_make_private. Nothing was changed.`
-      )
-      await call(
-        'update_profile',
-        { default_expiry: 'day' },
-        may('update_profile', 'delete', 'hide')
-      )
-      expect(written).toEqual(['saveSettings'])
-    })
-
-    it('judges a profile that inherits the length, one that inherits the action, and one that inherits both', async () => {
-      account('DISABLED', 'SET_PRIVATE')
-      profiles = [
-        saved('p-length', 'Inherits length', { expiryAction: 'DELETE' }),
-        saved('p-action', 'Inherits action', { expiration: 'DAY' }),
-        saved('p-both', 'Inherits both'),
-      ]
-      // The action that applies to the other two is the account's own.
-      expect(
-        await refused(
-          'update_profile',
-          { default_expiry: 'week' },
-          may('update_profile', 'hide')
-        )
-      ).toBe(
-        `Uploads with the profile "Inherits length" ${DELETED} Not allowed: default_expiry_delete. Nothing was changed.`
-      )
-      expect(
-        await refused(
-          'update_profile',
-          { default_expiry: 'week' },
-          may('update_profile', 'delete')
-        )
-      ).toBe(
-        `Uploads that name no profile or \`none\` and uploads with the profile "Inherits both" ${HIDDEN} Not allowed: default_expiry_make_private. Nothing was changed.`
-      )
-      await call(
-        'update_profile',
-        { default_expiry: 'week' },
-        may('update_profile', 'delete', 'hide')
-      )
-      expect(written).toEqual(['saveSettings'])
-    })
-
-    it('judges a new action by the profile that has its own length', async () => {
-      account('DISABLED', 'DELETE')
-      profiles = [saved('p-action', 'Inherits action', { expiration: 'DAY' })]
-      // Naming the action needs its effect, and that is all this needs:
-      // the profile already deleted, and now makes private.
-      await call(
-        'update_profile',
-        { default_expiry_action: 'make_private' },
-        may('update_profile', 'hide')
-      )
-      expect(written).toEqual(['saveSettings'])
-      account('DISABLED', 'SET_PRIVATE')
-      written = []
-      expect(
-        await refused(
-          'update_profile',
-          { default_expiry_action: 'delete' },
-          may('update_profile', 'hide')
-        )
-      ).toBe('Not allowed: default_expiry_delete')
-    })
-
-    it('names the default profile too when it inherits the change', async () => {
-      account('DISABLED', 'DELETE', 'p-main')
-      profiles = [
-        saved('p-main', 'Main'),
-        saved('p-own', 'Own', { expiration: 'DISABLED' }),
-      ]
-      expect(
-        await refused(
-          'update_profile',
-          { default_expiry: 'month' },
-          may('update_profile', 'hide')
-        )
-      ).toBe(
-        `Uploads that name no profile, uploads that name the profile \`none\` and uploads with the profile "Main" ${DELETED} Not allowed: default_expiry_delete. Nothing was changed.`
-      )
-    })
-
-    it('needs the effect for a new length on uploads that already delete, and nothing for the length they have', async () => {
-      account('WEEK', 'DELETE', 'p-temp')
-      profiles = [saved('p-temp', 'Temp', { expiryAction: 'DELETE' })]
-      expect(
-        await refused(
-          'update_profile',
-          { default_expiry: 'hour', name: 'Mira' },
-          may('update_profile', 'hide')
-        )
-      ).toBe(
-        `Uploads that name no profile, uploads that name the profile \`none\` and uploads with the profile "Temp" ${DELETED} Not allowed: default_expiry_delete. Nothing was changed.`
-      )
-      expect(written).toEqual([])
-      await call('update_profile', { default_expiry: 'week', name: 'Mira' })
-      expect(written).toEqual(['saveSettings'])
-    })
-  })
-
-  describe('the default profile', () => {
-    describe.each([
-      ['save_upload_profile', { profile: 'Keep', make_default: false }],
-      ['delete_upload_profile', { profile: 'Keep' }],
-    ] as const)('stopped being the default by %s', (name, args) => {
-      it.each([
-        ['DELETE', 'delete', 'hide', DELETED, 'expiry_delete'],
-        ['SET_PRIVATE', 'hide', 'delete', HIDDEN, 'expiry_make_private'],
-      ] as const)(
-        'hands uploads that name no profile to an account default that does %s, which needs that effect',
-        async (action, needed, other, would, effect) => {
-          // The default profile holds the account's hour-long expiry off.
-          account('HOUR', action, 'p-keep')
-          profiles = [saved('p-keep', 'Keep', { expiration: 'DISABLED' })]
-          expect(await refused(name, args, may(name, other))).toBe(
-            `Uploads that name no profile ${would} Not allowed: ${effect}`
-          )
-          // The length is new for those uploads too, and an upload can
-          // name the other action itself: that needs the other effect.
-          expect(await refused(name, args, may(name, needed))).toContain(
-            'after the new time. Not allowed: '
-          )
-          expect(row.defaultUploadProfileId).toBe('p-keep')
-          await call(name, args, may(name, needed, other))
-          expect(row.defaultUploadProfileId).toBeNull()
-        }
-      )
-    })
-
-    it('needs nothing to delete a profile that is not the default, however it expires', async () => {
-      account('HOUR', 'DELETE', 'p-keep')
-      profiles = [
-        saved('p-keep', 'Keep', { expiration: 'DISABLED' }),
-        saved('p-temp', 'Temp', { expiration: 'DAY', expiryAction: 'DELETE' }),
-      ]
-      const { structured } = await call('delete_upload_profile', {
-        profile: 'Temp',
-      })
-      expect(structured).toEqual({ id: 'p-temp', name: 'Temp' })
-      expect(written).toEqual(['remove'])
-    })
-
-    it.each([
-      ['DELETE', 'hide', DELETED, 'expiry_delete'],
-      ['SET_PRIVATE', 'delete', HIDDEN, 'expiry_make_private'],
-    ] as const)(
-      'needs what a profile that does %s does to become the default',
-      async (action, other, would, effect) => {
-        account('DISABLED', 'DELETE')
-        profiles = [
-          saved('p-temp', 'Temp', { expiration: 'DAY', expiryAction: action }),
-        ]
-        expect(
-          await refused(
-            'save_upload_profile',
-            { profile: 'Temp', make_default: true },
-            may('save_upload_profile', other)
-          )
-        ).toBe(`Uploads that name no profile ${would} Not allowed: ${effect}`)
-      }
-    )
-
-    it('saves neither the profile nor the default when making it the default is refused', async () => {
-      account('DISABLED', 'DELETE')
-      profiles = [
-        saved('p-temp', 'Temp', { expiration: 'DAY', expiryAction: 'DELETE' }),
-      ]
-      expect(
-        await refused(
-          'save_upload_profile',
-          { profile: 'Temp', share_style: 'minimal', make_default: true },
-          may('save_upload_profile', 'hide')
-        )
-      ).toBe(
-        `Uploads that name no profile ${DELETED} Not allowed: expiry_delete`
-      )
-      expect(row.defaultUploadProfileId).toBeNull()
-    })
-
-    it('saves neither a new name nor the default when stopping it being the default is refused', async () => {
-      // The default profile holds off the account's day-long deleting.
-      account('DAY', 'DELETE', 'p-safe')
-      profiles = [saved('p-safe', 'Safe', { expiration: 'DISABLED' })]
-      const before = structuredClone(profiles)
-      const args = { profile: 'Safe', name: 'Renamed', make_default: false }
-      expect(
-        await refused(
-          'save_upload_profile',
-          args,
-          may('save_upload_profile', 'hide')
-        )
-      ).toBe(
-        `Uploads that name no profile ${DELETED} Not allowed: expiry_delete`
-      )
-      expect(mocks.update).not.toHaveBeenCalled()
-      expect(profiles).toEqual(before)
-      expect(row.defaultUploadProfileId).toBe('p-safe')
-      // With Delete files and Change sharing, both are saved: the length
-      // those uploads get is new, which needs what either action needs.
-      await call(
-        'save_upload_profile',
-        args,
-        may('save_upload_profile', 'delete', 'hide')
-      )
-      expect(written).toEqual(['update', 'setDefault'])
-      expect(mocks.update.mock.calls[0][3]).toMatchObject({ name: 'Renamed' })
-      expect(row.defaultUploadProfileId).toBeNull()
-    })
-  })
-
-  describe('a profile created or changed', () => {
-    it('is refused for a new profile that deletes, naming it', async () => {
-      account('DISABLED', 'DELETE')
-      expect(
-        await refused(
-          'save_upload_profile',
-          { name: 'New', expiry: 'day' },
-          may('save_upload_profile', 'hide')
-        )
-      ).toBe(
-        `Uploads with the profile "New" ${DELETED} Not allowed: expiry_delete`
-      )
-    })
-
-    it.each<[string, object]>([
-      ['a new name', { name: 'Renamed' }],
-      ['other tags', { tags: ['Old'] }],
-      ['another visibility', { visibility: 'private' }],
-    ])(
-      'needs nothing for %s, though the profile and the default already delete',
-      async (_what, change) => {
-        account('WEEK', 'DELETE', 'p-temp')
-        profiles = [
-          saved('p-temp', 'Temp', {
-            expiration: 'DAY',
-            expiryAction: 'DELETE',
-          }),
-          saved('p-plain', 'Plain'),
-        ]
-        await call('save_upload_profile', { profile: 'Temp', ...change })
-        expect(written).toEqual(['update'])
-      }
-    )
-
-    it('judges the account as the service finds it, not as the call first read it', async () => {
-      account('DISABLED', 'SET_PRIVATE', 'p-keep')
-      profiles = [saved('p-keep', 'Keep')]
-      // Between the call's own reads and the save, the owner switches the
-      // account's action to delete in the browser. The profile's revision
-      // does not cover the account, so only the check can see it.
-      mocks.save.mockImplementationOnce(async (...args) => {
-        row.defaultFileExpirationAction = 'DELETE'
-        return saveTogether(...(args as Parameters<typeof saveTogether>))
-      })
-      expect(
-        await refused(
-          'save_upload_profile',
-          { profile: 'Keep', expiry: 'hour' },
-          may('save_upload_profile', 'hide')
-        )
-      ).toBe(
-        `Uploads that name no profile and uploads with the profile "Keep" ${DELETED} Not allowed: expiry_delete`
-      )
-    })
-  })
-})
-
-describe('what a change does to the visibility of later uploads', () => {
-  type Tool = 'save_upload_profile' | 'delete_upload_profile'
-  const SHARING = (name: Tool) => granted(name, 'visibility_public')
-  const PUBLIC = 'Not allowed: visibility_public'
-
-  /** The refusal, with nothing saved by any service. */
-  async function refused(name: Tool, args: object) {
-    const error = await refusal(name, args)
-    expect(error.outcome).toBe('denied')
-    expectNothingChanged()
-    return error.message
-  }
-  // The default profile keeps uploads private; another profile is public.
+describe('what a change to later uploads needs', () => {
+  const DEFAULTS = ['default_expiry_delete', 'default_expiry_make_private']
+  const EXPIRY = ['expiry_delete', 'expiry_make_private']
   beforeEach(() => {
     row.defaultUploadProfileId = 'p-private'
   })
 
-  it.each<[string, Tool, object, string]>([
+  it.each<[ToolName, object, string[]]>([
+    // An upload can name either action itself and take the saved length.
+    ['update_profile', { default_expiry: 'week' }, DEFAULTS],
     [
-      'makes the private default public',
+      'update_profile',
+      { default_expiry: 'day', default_expiry_action: 'delete' },
+      DEFAULTS,
+    ],
+    // An action is saved even while no length is, so it is always checked.
+    [
+      'update_profile',
+      { default_expiry_action: 'delete' },
+      ['default_expiry_delete'],
+    ],
+    [
+      'update_profile',
+      { default_expiry: 'never', default_expiry_action: 'delete' },
+      ['default_expiry_delete'],
+    ],
+    [
+      'update_profile',
+      { default_expiry_action: 'make_private' },
+      ['default_expiry_make_private'],
+    ],
+    ['save_upload_profile', { name: 'New', expiry: 'hour' }, EXPIRY],
+    ['save_upload_profile', { profile: 'Screenshots', expiry: 'day' }, EXPIRY],
+    // null hands the setting to the account, which may delete or hide.
+    ['save_upload_profile', { profile: 'Screenshots', expiry: null }, EXPIRY],
+    [
+      'save_upload_profile',
+      { profile: 'Screenshots', expiry_action: null },
+      EXPIRY,
+    ],
+    [
+      'save_upload_profile',
+      { profile: 'Private', expiry_action: 'delete' },
+      ['expiry_delete'],
+    ],
+    [
+      'save_upload_profile',
+      { name: 'New', expiry: 'never', expiry_action: 'make_private' },
+      ['expiry_make_private'],
+    ],
+    [
       'save_upload_profile',
       { profile: 'Private', visibility: 'public' },
-      'Uploads that name no profile and uploads with the profile "Private" would be public.',
+      ['visibility_public'],
     ],
+    // Uploads are public unless a profile says otherwise.
     [
-      'takes the visibility out of the private default, which uploads then take as public',
       'save_upload_profile',
       { profile: 'Private', visibility: null },
-      'Uploads that name no profile and uploads with the profile "Private" would be public.',
+      ['visibility_public'],
     ],
     [
-      'stops the private profile being the default',
       'save_upload_profile',
-      { profile: 'Private', make_default: false },
-      'Uploads that name no profile would be public.',
+      { profile: 'Screenshots', make_default: true },
+      ['make_default'],
     ],
     [
-      'deletes the private default',
-      'delete_upload_profile',
-      { profile: 'Private' },
-      'Uploads that name no profile would be public.',
-    ],
-    [
-      'creates a public profile as the default over the private one',
       'save_upload_profile',
-      { name: 'Open', visibility: 'public', make_default: true },
-      'Uploads that name no profile would be public.',
+      { profile: 'Private', name: 'Renamed', make_default: false },
+      ['make_default'],
     ],
-  ])(
-    'refuses a call that %s without Change sharing',
-    async (_what, name, args, uploads) => {
-      expect(await refused(name, args)).toBe(`${uploads} ${PUBLIC}`)
-      expect(row.defaultUploadProfileId).toBe('p-private')
-      await call(name, args, SHARING(name))
-      expect(written.length).toBeGreaterThan(0)
+    ['delete_upload_profile', { profile: 'Private' }, ['default_profile']],
+  ])('%s with %j needs %j', async (name, args, effects) => {
+    for (const missing of effects) {
+      const error = await refusal(
+        name,
+        args,
+        granted(name, ...effects.filter((effect) => effect !== missing))
+      )
+      expect(error.outcome).toBe('denied')
+      expect(error.message).toBe(`Not allowed: ${missing}`)
     }
-  )
+    expectNothingChanged()
+    expect(row.defaultUploadProfileId).toBe('p-private')
+    await call(name, args, granted(name, ...effects))
+    expect(written).not.toEqual([])
+  })
 
-  it('needs nothing to keep uploads private, or to make them private', async () => {
-    await call('save_upload_profile', { profile: 'Private', name: 'Hidden' })
-    await call('save_upload_profile', {
+  it.each<[ToolName, object]>([
+    ['update_profile', { default_expiry: 'never' }],
+    ['update_profile', { name: 'Mira' }],
+    ['save_upload_profile', { profile: 'Screenshots', expiry: 'never' }],
+    ['save_upload_profile', { profile: 'Screenshots', visibility: 'private' }],
+    ['save_upload_profile', { profile: 'Screenshots', name: 'Shots' }],
+    ['save_upload_profile', { name: 'New', tags: ['Work'] }],
+    ['delete_upload_profile', { profile: 'Screenshots' }],
+  ])('%s with %j needs nothing more', async (name, args) => {
+    await call(name, args)
+    expect(written).toHaveLength(1)
+  })
+
+  it('asks whether a profile is the default as it is deleted, not as the call began', async () => {
+    const remove = mocks.remove.getMockImplementation()!
+    mocks.remove.mockImplementationOnce(async (...args) => {
+      row.defaultUploadProfileId = 'p-screens'
+      return remove(...args)
+    })
+    const error = await refusal('delete_upload_profile', {
       profile: 'Screenshots',
-      visibility: 'private',
     })
-    await call('save_upload_profile', {
-      name: 'Shut',
-      visibility: 'private',
-      make_default: true,
-    })
-    expect(written).toEqual(['update', 'update', 'create', 'setDefault'])
-  })
-
-  it('needs nothing where the role keeps every upload private', async () => {
-    owner.shares = false
-    await call('save_upload_profile', {
-      profile: 'Private',
-      visibility: 'public',
-    })
-    await call('save_upload_profile', {
-      profile: 'Private',
-      make_default: false,
-    })
-    expect(written).toEqual(['update', 'setDefault'])
-  })
-
-  it('needs nothing for a new public profile that is not the default', async () => {
-    // Uploads that name `none` are public already, as the account has it.
-    await call('save_upload_profile', { name: 'Open', visibility: 'public' })
-    expect(written).toEqual(['create'])
-  })
-
-  it('judges a new visibility and the default together, once', async () => {
-    // Made public and the default over a private default: one change,
-    // refused for both of the paths it publishes, with nothing saved.
-    profiles[1] = saved('p-screens', 'Screenshots', { visibility: 'PRIVATE' })
-    const args = {
-      profile: 'Screenshots',
-      visibility: 'public',
-      make_default: true,
-    }
-    expect(await refused('save_upload_profile', args)).toBe(
-      `Uploads that name no profile and uploads with the profile "Screenshots" would be public. ${PUBLIC}`
-    )
-    await call('save_upload_profile', args, SHARING('save_upload_profile'))
-    expect(written).toEqual(['update', 'setDefault'])
-    expect(row.defaultUploadProfileId).toBe('p-screens')
+    expect(error.message).toBe('Not allowed: default_profile')
+    expectNothingChanged()
   })
 })
 
@@ -3635,34 +2648,6 @@ describe('the last check, in the transaction that saves', () => {
       `${ENDED.message} Saved before that: \`name\`. Not saved: \`theme_mode\`, \`embed\`. Call again with only what was not saved.`
     )
     expect(written).toEqual(['saveSettings'])
-  })
-
-  it('judges what a change does to later uploads first, so the check covers the effect it required', async () => {
-    const order: string[] = []
-    mocks.user.mockImplementation(async () => {
-      order.push('upload state')
-      return { ...row }
-    })
-    mocks.recheck.mockImplementation(async () => {
-      order.push('recheck')
-    })
-    const save = mocks.saveSettings.getMockImplementation()!
-    mocks.saveSettings.mockImplementation(async (...args) => {
-      // From here on, what the service's transaction sees.
-      order.length = 0
-      await save(...args)
-      order.push('written')
-    })
-    await call(
-      'update_profile',
-      { default_expiry: 'week' },
-      granted(
-        'update_profile',
-        'default_expiry_delete',
-        'default_expiry_make_private'
-      )
-    )
-    expect(order.slice(0, 3)).toEqual(['upload state', 'recheck', 'written'])
   })
 
   describe('an image chosen as the avatar', () => {

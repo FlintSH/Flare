@@ -358,7 +358,7 @@ export const TOOL_CATALOG = {
     scopes: ['account:write'],
     permissions: ['uploadProfiles.manage'],
     // A profile's expiry and visibility act on every later upload that uses
-    // it, so a change needs what it does to those uploads.
+    // it, so a change needs what it can do to those uploads.
     effects: {
       expiry_delete: {
         scopes: ['files:delete'],
@@ -371,6 +371,10 @@ export const TOOL_CATALOG = {
       visibility_public: {
         scopes: ['files:share'],
         permissions: action('shareFiles'),
+      },
+      make_default: {
+        scopes: ['files:delete', 'files:share'],
+        permissions: [...action('deleteFiles'), ...action('shareFiles')],
       },
     },
     annotations: { ...add, destructive: true },
@@ -383,17 +387,9 @@ export const TOOL_CATALOG = {
     // settings: an expiry the profile was holding off, or public uploads
     // where it kept them private.
     effects: {
-      expiry_delete: {
-        scopes: ['files:delete'],
-        permissions: action('deleteFiles'),
-      },
-      expiry_make_private: {
-        scopes: ['files:share'],
-        permissions: action('shareFiles'),
-      },
-      visibility_public: {
-        scopes: ['files:share'],
-        permissions: action('shareFiles'),
+      default_profile: {
+        scopes: ['files:delete', 'files:share'],
+        permissions: [...action('deleteFiles'), ...action('shareFiles')],
       },
     },
     annotations: destroy,
