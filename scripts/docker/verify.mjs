@@ -444,7 +444,7 @@ await Promise.all([
 
   check(
     'archives',
-    'a writable /tmp, archiver, yauzl and tar-stream',
+    'a writable /tmp, archiver, the ZIP reader and tar-stream',
     async () => {
       const picked = [await files.png, await files.svg]
       for (const format of ['zip', 'tar.gz']) {

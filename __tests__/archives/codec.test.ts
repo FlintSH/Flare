@@ -195,6 +195,28 @@ describe('reading and staging archive contents', () => {
     expect(manifest.entries[1].diskPath).toBeUndefined()
     expect((await stat(manifest.entries[2].diskPath!)).size).toBe(0)
   })
+  it('reads a UTF-8 ZIP name stored without the UTF-8 flag', async () => {
+    const fixture = await file(
+      zip([{ name: 'Présentation/Résumé.txt', flags: 0 }])
+    )
+    const manifest = await readArchive(fixture.path, fixture.name)
+    expect(manifest.entries[0].path).toBe('Présentation/Résumé.txt')
+  })
+  it('reads a ZIP with bytes before or after the archive', async () => {
+    const staging = join(directory, 'staging')
+    await mkdir(staging)
+    const bytes = zip([{ name: 'a.txt', data: Buffer.from('intact') }])
+    for (const padded of [
+      Buffer.concat([Buffer.alloc(100, 'M'), bytes]),
+      Buffer.concat([bytes, Buffer.alloc(10)]),
+    ]) {
+      const fixture = await file(padded)
+      const { entries } = await readArchive(fixture.path, fixture.name, {
+        directory: staging,
+      })
+      expect(await readFile(entries[0].diskPath!, 'utf8')).toBe('intact')
+    }
+  })
   it.each(['tar', 'tar.gz', 'tgz'])(
     'reads %s with subdirectories and no extraction to archive-supplied disk paths',
     async (extension) => {
