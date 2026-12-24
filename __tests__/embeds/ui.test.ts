@@ -22,7 +22,7 @@ import {
   DEFAULT_EMBED_CARD,
   DEFAULT_PERSONAL_EMBED,
   type EmbedCardTemplates,
-} from '@/lib/embeds/schema'
+} from '@/lib/embeds/defaults'
 
 afterEach(() => {
   cleanup()

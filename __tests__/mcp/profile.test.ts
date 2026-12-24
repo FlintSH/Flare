@@ -7,8 +7,8 @@ import { DEFAULT_CONFIG } from '@/lib/config'
 import {
   DEFAULT_PERSONAL_EMBED,
   type PersonalEmbed,
-  readPersonalEmbed,
-} from '@/lib/embeds/schema'
+} from '@/lib/embeds/defaults'
+import { readPersonalEmbed } from '@/lib/embeds/schema'
 import { HttpError } from '@/lib/http/errors'
 import { loggers } from '@/lib/logger'
 import {

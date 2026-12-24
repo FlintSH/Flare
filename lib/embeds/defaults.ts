@@ -3,9 +3,12 @@
  * validate them, so a page that only needs defaults or preview layout doesn't
  * carry the validator.
  */
+import type { z } from 'zod'
+
 import type { AppearanceDocument } from '@/lib/customization/schema'
 import { characterCount } from '@/lib/utils/text'
 
+import type { personalEmbedSchema } from './schema'
 import { isEmbedTemplate } from './template'
 
 /**
@@ -45,16 +48,7 @@ export const DEFAULT_EMBED_CARD: EmbedCardTemplates = {
   color: '',
 }
 
-export type PersonalEmbed = {
-  mode: 'inherit' | EmbedMode
-  /** `custom` replaces the instance's card with the lines below. */
-  design: 'inherit' | 'custom'
-  siteName: string
-  author: string
-  title: string
-  description: string
-  color: string
-}
+export type PersonalEmbed = z.infer<typeof personalEmbedSchema>
 
 export const DEFAULT_PERSONAL_EMBED: PersonalEmbed = {
   mode: 'inherit',
@@ -70,19 +64,11 @@ const HEX_COLOR = /^#[0-9a-fA-F]{6}$/
 
 /** Browser-safe check matching `personalEmbedSchema` for form submit gating. */
 export function isValidPersonalEmbed(embed: PersonalEmbed): boolean {
-  if (embed.mode !== 'inherit' && !EMBED_MODES.includes(embed.mode))
-    return false
-  if (embed.design !== 'inherit' && embed.design !== 'custom') return false
   if (embed.color !== '' && !HEX_COLOR.test(embed.color)) return false
-  return (
-    characterCount(embed.siteName) <= EMBED_LIMITS.siteName &&
-    isEmbedTemplate(embed.siteName) &&
-    characterCount(embed.author) <= EMBED_LIMITS.author &&
-    isEmbedTemplate(embed.author) &&
-    characterCount(embed.title) <= EMBED_LIMITS.title &&
-    isEmbedTemplate(embed.title) &&
-    characterCount(embed.description) <= EMBED_LIMITS.description &&
-    isEmbedTemplate(embed.description)
+  return (Object.keys(EMBED_LIMITS) as (keyof typeof EMBED_LIMITS)[]).every(
+    (key) =>
+      characterCount(embed[key]) <= EMBED_LIMITS[key] &&
+      isEmbedTemplate(embed[key])
   )
 }
 
@@ -104,10 +90,7 @@ export interface EmbedSettings {
   card: EmbedCardTemplates
 }
 
-/**
- * What applies to one owner's links: their own choice where the instance
- * lets accounts make one, and the instance's otherwise.
- */
+/** An owner's own choice counts only while the instance allows one. */
 export function resolveEmbedSettings(
   sharing: Sharing,
   personal: PersonalEmbed | null

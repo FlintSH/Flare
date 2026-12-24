@@ -7,7 +7,6 @@ import {
   canGrantRole,
   canManageRole,
   highestRolePosition,
-  isEveryoneRole,
 } from '@/lib/permissions/policy'
 
 import type { ListedRole as Role } from '@/hooks/use-roles'
@@ -120,21 +119,6 @@ export function membershipRefusal(
   if (!canGrantRole(actor, role))
     return 'You can only assign roles below your highest role, with permissions you have.'
   return null
-}
-
-/**
- * The roles to save for an account so that it holds `roleId` or no longer
- * does. Everyone is never sent: it applies on its own.
- */
-export function roleIdsWith(
-  roles: readonly Pick<RoleSummary, 'id' | 'systemKey'>[],
-  roleId: string,
-  member: boolean
-): string[] {
-  const others = roles
-    .filter((role) => !isEveryoneRole(role) && role.id !== roleId)
-    .map((role) => role.id)
-  return member ? [...others, roleId] : others
 }
 
 const MEMBERSHIP_FAILED = 'Try again.'

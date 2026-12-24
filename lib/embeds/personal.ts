@@ -2,7 +2,8 @@ import { getConfig } from '@/lib/config'
 import { HttpError } from '@/lib/http/errors'
 import { type SaveCheck, savePreference } from '@/lib/users/preferences'
 
-import { type PersonalEmbed, readPersonalEmbed } from './schema'
+import type { PersonalEmbed } from './defaults'
+import { readPersonalEmbed } from './schema'
 
 /** Whether this instance lets each account choose how its own links preview. */
 export async function personalEmbedsAllowed(): Promise<boolean> {

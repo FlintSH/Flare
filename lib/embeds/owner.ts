@@ -1,7 +1,8 @@
 import type { AppearanceDocument } from '@/lib/customization/schema'
 import { getUserAccess } from '@/lib/permissions/server'
 
-import { type PersonalEmbed, readPersonalEmbed } from './schema'
+import type { PersonalEmbed } from './defaults'
+import { readPersonalEmbed } from './schema'
 
 /**
  * The embed a file's owner chose for themselves, or null while it doesn't

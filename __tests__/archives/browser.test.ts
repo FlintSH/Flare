@@ -1,9 +1,8 @@
 import { describe, expect, it, vi } from 'vitest'
 
 import {
-  archiveEntriesAt,
   archiveEntryHref,
-  archiveFolderCount,
+  archiveFolderRows,
   archiveListingRequest,
   archiveOutputName,
   archivePreviewKind,
@@ -12,6 +11,7 @@ import {
   buildArchiveTree,
   isArchiveCandidate,
   loadArchiveListing,
+  searchArchiveRows,
 } from '@/components/archives/archive-utils'
 
 import type { ArchiveEntry } from '@/lib/archives/shared'
@@ -27,21 +27,21 @@ const entries: ArchiveEntry[] = [
 
 describe('archive browser navigation', () => {
   it('synthesizes missing folders and confines navigation to exact parent paths', () => {
-    expect(
-      archiveEntriesAt(entries, '', '').map((entry) => entry.path)
-    ).toEqual(['empty', 'project', 'project-old'])
-    expect(
-      archiveEntriesAt(entries, 'project', '').map((entry) => entry.path)
-    ).toEqual(['project/docs', 'project/logo.png'])
-    expect(archiveEntriesAt(entries, 'empty', '')).toEqual([])
-    expect(archiveFolderCount(entries)).toBe(4)
+    const tree = buildArchiveTree(entries)
+    const paths = (directory: string) =>
+      archiveFolderRows(tree, directory).map((row) => row.path)
+    expect(paths('')).toEqual(['empty', 'project', 'project-old'])
+    expect(paths('project')).toEqual(['project/docs', 'project/logo.png'])
+    expect(paths('empty')).toEqual([])
+    expect(tree.folderCount).toBe(4)
   })
 
-  it('searches full paths throughout the archive regardless of the open folder', () => {
-    expect(
-      archiveEntriesAt(entries, 'empty', ' READ ME ').map((entry) => entry.path)
-    ).toEqual(['project/docs/Read me.txt'])
-    expect(archiveEntriesAt(entries, 'project', 'missing')).toEqual([])
+  it('searches full paths throughout the archive', () => {
+    const tree = buildArchiveTree(entries)
+    expect(searchArchiveRows(tree, ' READ ME ').map((row) => row.path)).toEqual(
+      ['project/docs/Read me.txt']
+    )
+    expect(searchArchiveRows(tree, 'missing')).toEqual([])
   })
 
   it('addresses entries by listing position so member names stay out of URLs', () => {

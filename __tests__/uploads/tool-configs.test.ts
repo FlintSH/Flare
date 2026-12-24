@@ -14,7 +14,6 @@ import {
 import {
   UPLOADER_CLIENT_IDS,
   type UploaderClientId,
-  uploaderClientRequest,
   uploaderClients,
 } from '@/lib/uploads/uploader-clients'
 
@@ -122,12 +121,19 @@ function download<Id extends UploaderClientId>(
   profileId?: string,
   authorization?: string
 ) {
-  const [path, init] = uploaderClientRequest(
-    id,
-    uploaderClients[id].defaults,
-    profileId
+  const { method, defaults } = uploaderClients[id]
+  const url = new URL(`https://flare.test/api/profile/${id}`)
+  if (profileId) url.searchParams.set('profileId', profileId)
+  const request = new Request(
+    url,
+    method === 'GET'
+      ? {}
+      : {
+          method,
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(defaults),
+        }
   )
-  const request = new Request(new URL(path, 'https://flare.test'), init)
   if (authorization) request.headers.set('Authorization', authorization)
   return handlers[id](request)
 }

@@ -2,7 +2,7 @@ import type { ReactNode } from 'react'
 
 import { EMBED_MODES, type EmbedMode } from '@/lib/embeds/defaults'
 
-export interface EmbedModeOption<T extends string> {
+export interface OptionTile<T extends string> {
   value: T
   title: string
   description: string
@@ -13,7 +13,7 @@ export interface EmbedModeOption<T extends string> {
 /** How each mode is named and explained wherever it is offered. */
 export const EMBED_MODE_CHOICES: Record<
   EmbedMode,
-  Omit<EmbedModeOption<EmbedMode>, 'value'>
+  Omit<OptionTile<EmbedMode>, 'value'>
 > = {
   direct: {
     title: 'Direct media',
@@ -32,5 +32,5 @@ export const EMBED_MODE_CHOICES: Record<
   },
 }
 
-export const EMBED_MODE_OPTIONS: readonly EmbedModeOption<EmbedMode>[] =
+export const EMBED_MODE_OPTIONS: readonly OptionTile<EmbedMode>[] =
   EMBED_MODES.map((value) => ({ value, ...EMBED_MODE_CHOICES[value] }))

@@ -1,5 +1,5 @@
 import type { AppearanceDocument } from '@/lib/customization/schema'
-import type { PersonalEmbed } from '@/lib/embeds/schema'
+import type { PersonalEmbed } from '@/lib/embeds/defaults'
 import type { PROFILE_SECTIONS } from '@/lib/preferences/navigation'
 import type { UploadProfileOptions } from '@/lib/uploads/schema'
 

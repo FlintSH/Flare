@@ -27,19 +27,16 @@ const APPLE_MESSAGES =
   'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_11_1) AppleWebKit/601.2.4 (KHTML, like Gecko) Version/9.0.1 Safari/601.2.4 facebookexternalhit/1.1 Facebot Twitterbot/1.0'
 
 describe('link-preview fetchers', () => {
-  it('names each fetcher from its own agent', () => {
-    for (const [id, agent] of Object.entries(AGENTS))
-      expect(identifyCrawler(agent)?.id, agent).toBe(id)
-    expect(identifyCrawler(APPLE_MESSAGES)?.id).toBe('facebook')
+  it('answers each fetcher with what its app can show', () => {
+    const bare = new Set(['discord', 'telegram', 'slack', 'facebook', 'matrix'])
+    for (const [app, agent] of Object.entries(AGENTS)) {
+      const crawler = identifyCrawler(agent)
+      expect(crawler?.bareImages, app).toBe(bare.has(app))
+      expect(Boolean(crawler?.needsDescription), app).toBe(app === 'whatsapp')
+    }
+    expect(identifyCrawler(APPLE_MESSAGES)?.bareImages).toBe(true)
     // Signal fetches as WhatsApp.
-    expect(identifyCrawler('WhatsApp/2')?.id).toBe('whatsapp')
-  })
-
-  it('knows which apps show a linked image on its own', () => {
-    const bare = Object.entries(AGENTS)
-      .filter(([, agent]) => identifyCrawler(agent)?.bareImages)
-      .map(([id]) => id)
-    expect(bare).toEqual(['discord', 'telegram', 'slack', 'facebook', 'matrix'])
+    expect(identifyCrawler('WhatsApp/2')?.needsDescription).toBe(true)
   })
 
   it('leaves browsers, in-app browsers and other clients to the share page', () => {

@@ -12,7 +12,6 @@ import {
   type UploaderClientMeta,
   type UploaderOptions,
   uploaderClientCatalog,
-  uploaderClientRequest,
 } from './catalog'
 
 export {
@@ -23,7 +22,6 @@ export {
   UPLOADER_DOWNLOAD_PERMISSION,
   type UploaderClientId,
   type UploaderOptions,
-  uploaderClientRequest,
 }
 
 interface UploaderClient<

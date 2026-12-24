@@ -1,5 +1,3 @@
-'use client'
-
 import { type ChangeEvent, useId, useState } from 'react'
 
 import { Check } from 'lucide-react'
@@ -18,10 +16,10 @@ import {
 } from '@/lib/embeds/template'
 import { cn } from '@/lib/utils'
 
-import type { EmbedModeOption } from './embed-mode-choices'
+import type { OptionTile } from './embed-mode-choices'
 
-/** One choice of several, drawn like the studio's share style options. */
-export function EmbedModePicker<T extends string>({
+/** One choice of several, each with a small drawing. */
+export function OptionTiles<T extends string>({
   label,
   options,
   value,
@@ -29,7 +27,7 @@ export function EmbedModePicker<T extends string>({
 }: {
   /** Names the group for assistive technology. */
   label: string
-  options: readonly EmbedModeOption<T>[]
+  options: readonly OptionTile<T>[]
   value: T
   onChange: (value: T) => void
 }) {
@@ -60,9 +58,7 @@ export function EmbedModePicker<T extends string>({
               {option.description}
             </span>
           </span>
-          {value === option.value && (
-            <Check className="h-4 w-4 shrink-0" aria-hidden="true" />
-          )}
+          {value === option.value && <Check className="h-4 w-4 shrink-0" />}
         </button>
       ))}
     </div>
