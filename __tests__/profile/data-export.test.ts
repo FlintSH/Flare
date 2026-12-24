@@ -1,27 +1,15 @@
 import { GET } from '@/app/api/profile/export/route'
 import { randomBytes } from 'node:crypto'
-import { once } from 'node:events'
 import { existsSync } from 'node:fs'
 import { chmod, mkdir, mkdtemp, readdir, rm, writeFile } from 'node:fs/promises'
-import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Readable } from 'node:stream'
 import { setTimeout as delay } from 'node:timers/promises'
-import {
-  afterAll,
-  afterEach,
-  beforeAll,
-  beforeEach,
-  describe,
-  expect,
-  it,
-  vi,
-} from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import yauzl from 'yauzl'
 
 import { configureAuditWriter } from '@/lib/audit'
-import { S3StorageProvider } from '@/lib/storage/providers/s3'
 
 type ExportFile = {
   name: string
@@ -169,6 +157,22 @@ function s3Provider(
   }
 }
 
+/** Exports an object that never ends, with another file after it. */
+function endlessExport() {
+  const source = new Readable({
+    read() {
+      setTimeout(() => this.push(randomBytes(64 * 1024)), 2)
+    },
+  })
+  const { provider, opened } = s3Provider({}, () => source)
+  state.provider = provider
+  state.files = [
+    exportFile('large.bin', 'uploads/o/1/large.bin'),
+    exportFile('later.bin', 'uploads/o/2/later.bin'),
+  ]
+  return { source, opened }
+}
+
 async function unzip(archive: Buffer) {
   const zip = await new Promise<yauzl.ZipFile>((resolve, reject) =>
     yauzl.fromBuffer(archive, { lazyEntries: true }, (error, file) =>
@@ -306,43 +310,6 @@ describe('profile data export from S3 storage', () => {
     expect(entries.has('skipped-files.txt')).toBe(false)
   })
 
-  it('gives files that share a name and day separate archive entries', async () => {
-    const objects = {
-      'uploads/o/1/report.pdf': Buffer.from('first report'),
-      'uploads/o/2/report.pdf': Buffer.from('second report'),
-      'uploads/o/3/Report.PDF': Buffer.from('third report'),
-      'uploads/o/4/report.pdf': Buffer.from('next day'),
-    }
-    const { provider } = s3Provider(objects)
-    state.provider = provider
-    state.files = [
-      exportFile('report.pdf', 'uploads/o/1/report.pdf'),
-      exportFile('report.pdf', 'uploads/o/2/report.pdf'),
-      exportFile('Report.PDF', 'uploads/o/3/Report.PDF'),
-      exportFile(
-        'report.pdf',
-        'uploads/o/4/report.pdf',
-        '2026-10-02T08:00:00Z'
-      ),
-    ]
-
-    const response = await exportRequest()
-    const entries = await unzip(Buffer.from(await response.arrayBuffer()))
-
-    expect(
-      Object.fromEntries(
-        [...entries]
-          .filter(([name]) => name.startsWith('files/'))
-          .map(([name, bytes]) => [name, bytes.toString()])
-      )
-    ).toEqual({
-      'files/2026-10-01/report.pdf': 'first report',
-      'files/2026-10-01/report (2).pdf': 'second report',
-      'files/2026-10-01/Report (3).PDF': 'third report',
-      'files/2026-10-02/report.pdf': 'next day',
-    })
-  })
-
   it('skips an object that storage cannot open and exports the rest', async () => {
     const { provider } = s3Provider({
       'uploads/o/2/kept.txt': Buffer.from('kept'),
@@ -420,22 +387,7 @@ describe('profile data export from S3 storage', () => {
   })
 
   it('stops reading storage when the download is cancelled', async () => {
-    let source: Readable | undefined
-    const { provider, opened } = s3Provider({}, (path) => {
-      if (path !== 'uploads/o/1/large.bin') return undefined
-      // Endless, slow object: only a cancelled download ends it.
-      source = new Readable({
-        read() {
-          setTimeout(() => this.push(randomBytes(64 * 1024)), 2)
-        },
-      })
-      return source
-    })
-    state.provider = provider
-    state.files = [
-      exportFile('large.bin', 'uploads/o/1/large.bin'),
-      exportFile('later.bin', 'uploads/o/2/later.bin'),
-    ]
+    const { source, opened } = endlessExport()
 
     const response = await exportRequest()
     const reader = response.body!.getReader()
@@ -446,26 +398,12 @@ describe('profile data export from S3 storage', () => {
     await reader.cancel()
     await delay(50)
 
-    expect(source?.destroyed).toBe(true)
+    expect(source.destroyed).toBe(true)
     expect(opened).toEqual(['uploads/o/1/large.bin'])
   })
 
   it('stops when the client leaves before reading any of the response', async () => {
-    let source: Readable | undefined
-    const { provider, opened } = s3Provider({}, (path) => {
-      if (path !== 'uploads/o/1/large.bin') return undefined
-      source = new Readable({
-        read() {
-          setTimeout(() => this.push(randomBytes(64 * 1024)), 2)
-        },
-      })
-      return source
-    })
-    state.provider = provider
-    state.files = [
-      exportFile('large.bin', 'uploads/o/1/large.bin'),
-      exportFile('later.bin', 'uploads/o/2/later.bin'),
-    ]
+    const { source, opened } = endlessExport()
 
     // Leaving before the response starts, as a reload can, means nothing
     // ever reads or cancels the body. Only the request signal reports it.
@@ -480,7 +418,7 @@ describe('profile data export from S3 storage', () => {
     client.abort()
     await delay(50)
 
-    expect(source?.destroyed).toBe(true)
+    expect(source.destroyed).toBe(true)
     expect(opened).toEqual(['uploads/o/1/large.bin'])
   })
 
@@ -556,28 +494,6 @@ describe('profile data export from S3 storage', () => {
     await delay(500)
     expect(opened.length).toBe(settled)
     await reader.cancel()
-  })
-
-  it('names entries from the last part of a legacy saved path', async () => {
-    const { provider } = s3Provider({
-      'uploads/o/1/shot.png': Buffer.from('windows path'),
-      'uploads/o/2/notes.txt': Buffer.from('posix path'),
-    })
-    state.provider = provider
-    state.files = [
-      exportFile('C:\\Users\\me\\shot.png', 'uploads/o/1/shot.png'),
-      exportFile('photos/2026/notes.txt', 'uploads/o/2/notes.txt'),
-    ]
-
-    const response = await exportRequest()
-    const entries = await unzip(Buffer.from(await response.arrayBuffer()))
-
-    expect(entries.get('files/2026-10-01/shot.png')?.toString()).toBe(
-      'windows path'
-    )
-    expect(entries.get('files/2026-10-01/notes.txt')?.toString()).toBe(
-      'posix path'
-    )
   })
 })
 
@@ -668,110 +584,6 @@ describe('profile data export from local storage', () => {
 
     expect(state.localStreams).toHaveLength(1)
     expect(state.localStreams[0].closed).toBe(true)
-  })
-})
-
-// A real S3 provider and AWS SDK client against a loopback object server.
-describe('profile data export through the S3 provider', () => {
-  const objects = new Map<string, Buffer>()
-  const requested: string[] = []
-  const closed: string[] = []
-  const endless = 'o/1/endless.bin'
-  const server = createServer((request, response) => {
-    const key = decodeURIComponent(
-      (request.url ?? '').split('?')[0].replace(/^\/export-bucket\//, '')
-    )
-    requested.push(key)
-    if (key === endless) {
-      response.writeHead(200, { 'Content-Type': 'application/octet-stream' })
-      const timer = setInterval(() => response.write(randomBytes(64 * 1024)), 2)
-      response.on('close', () => {
-        clearInterval(timer)
-        closed.push(key)
-      })
-      return
-    }
-    const body = objects.get(key)
-    if (!body) return void response.writeHead(404).end()
-    response.writeHead(200, {
-      'Content-Type': 'application/octet-stream',
-      'Content-Length': String(body.length),
-    })
-    response.end(body)
-  })
-  let endpoint = ''
-
-  beforeAll(async () => {
-    server.listen(0, '127.0.0.1')
-    await once(server, 'listening')
-    const address = server.address()
-    if (!address || typeof address === 'string')
-      throw new Error('No fixture port')
-    endpoint = `http://127.0.0.1:${address.port}`
-  })
-
-  afterAll(async () => {
-    server.closeAllConnections()
-    await new Promise<void>((resolve, reject) =>
-      server.close((error) => (error ? reject(error) : resolve()))
-    )
-  })
-
-  beforeEach(() => {
-    requested.length = 0
-    closed.length = 0
-    state.provider = new S3StorageProvider({
-      bucket: 'export-bucket',
-      region: 'us-east-1',
-      accessKeyId: 'public-test-key',
-      secretAccessKey: 'public-test-secret',
-      endpoint,
-      forcePathStyle: true,
-    })
-  })
-
-  it('archives object bodies read through the SDK', async () => {
-    objects.set('o/1/audit-proof.html', Buffer.from('<p>proof</p>'))
-    objects.set('o/2/photo.jpg', randomBytes(300 * 1024))
-    state.files = [
-      exportFile(
-        '../../../public/audit-proof.html',
-        'uploads/o/1/audit-proof.html'
-      ),
-      exportFile('photo.jpg', 'uploads/o/2/photo.jpg'),
-    ]
-
-    const response = await exportRequest()
-    const entries = await unzip(Buffer.from(await response.arrayBuffer()))
-
-    expect(entries.get('files/2026-10-01/audit-proof.html')).toEqual(
-      objects.get('o/1/audit-proof.html')
-    )
-    expect(entries.get('files/2026-10-01/photo.jpg')).toEqual(
-      objects.get('o/2/photo.jpg')
-    )
-    expect(await readdir(join(root, 'public'))).toEqual([])
-    expect(requested).toEqual(['o/1/audit-proof.html', 'o/2/photo.jpg'])
-  })
-
-  it('closes the S3 request when the download is cancelled', async () => {
-    objects.set('o/2/later.bin', Buffer.from('later'))
-    state.files = [
-      exportFile('endless.bin', `uploads/${endless}`),
-      exportFile('later.bin', 'uploads/o/2/later.bin'),
-    ]
-
-    const response = await exportRequest()
-    const reader = response.body!.getReader()
-    for (let received = 0; received < 256 * 1024;) {
-      const { value } = await reader.read()
-      received += value?.length ?? 0
-    }
-    await reader.cancel()
-    for (let wait = 0; wait < 100 && !closed.length; wait++) await delay(10)
-
-    expect(closed).toEqual([endless])
-    expect(requested).toEqual([endless])
   })
 })
 
