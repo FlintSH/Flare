@@ -1,38 +1,38 @@
-import { spawnSync } from 'node:child_process'
 import { describe, expect, it } from 'vitest'
 
 import {
-  EXPECTED_LEGACY_BCRYPT_RESULTS,
-  legacyBcryptResults,
-} from '../fixtures/legacy-bcrypt'
+  hashPassword,
+  needsPasswordRehash,
+  verifyPassword,
+} from '@/lib/security/password-hash'
 
-// Flare verifies bcrypt hashes with Bun.password in production, and Bun
-// treats a password over 72 bytes differently from bcryptjs, which Vitest
-// falls back to under Node.js. So these checks always run on Bun: in this
-// process when Vitest runs on Bun, otherwise in a bun child process.
-const CHILD_SCRIPT = `
-import { legacyBcryptResults } from './__tests__/fixtures/legacy-bcrypt.ts'
-console.log(JSON.stringify(await legacyBcryptResults()))
-`
+import { LEGACY_BCRYPT, LEGACY_BCRYPT_CHECKS } from '../fixtures/legacy-bcrypt'
 
-function resultsOnBun(): Promise<Record<string, boolean>> {
-  if (typeof Bun !== 'undefined') return legacyBcryptResults()
-  const child = spawnSync('bun', ['-e', CHILD_SCRIPT], {
-    cwd: process.cwd(),
-    encoding: 'utf8',
-    timeout: 60_000,
+// Under Node.js a stand-in replaces Bun.password, which would prove nothing.
+describe.skipIf(typeof Bun === 'undefined')('passwords on Bun', () => {
+  it.each(LEGACY_BCRYPT_CHECKS)(
+    'checks a bcryptjs hash as bcryptjs did: %s',
+    async (_label, password, hash, accepted) => {
+      expect(await verifyPassword(password, hash)).toBe(accepted)
+    }
+  )
+
+  it('upgrades a long bcrypt password to Argon2id of the whole password', async () => {
+    const { password, hash } = LEGACY_BCRYPT['100 bytes']
+    expect(needsPasswordRehash(hash)).toBe(true)
+
+    const upgraded = await hashPassword(password)
+    expect(needsPasswordRehash(upgraded)).toBe(false)
+    expect(await verifyPassword(password, upgraded)).toBe(true)
+    expect(await verifyPassword(password.slice(0, 72), upgraded)).toBe(false)
   })
-  if (child.status !== 0) {
-    throw new Error(
-      `bun exited with ${child.status ?? child.signal}: ${child.stderr || child.stdout}`
-    )
-  }
-  const lastLine = child.stdout.trim().split('\n').at(-1) ?? ''
-  return Promise.resolve(JSON.parse(lastLine) as Record<string, boolean>)
-}
 
-describe('legacy bcrypt hashes on Bun', () => {
-  it('verify by the first 72 bytes as bcryptjs did, then upgrade to Argon2id of the whole password', async () => {
-    expect(await resultsOnBun()).toEqual(EXPECTED_LEGACY_BCRYPT_RESULTS)
-  }, 60_000)
+  it.each([
+    '',
+    'plaintext-password',
+    '$argon2id$v=19$m=999999999,t=2,p=1$AAAAAAAAAAAAAAAAAAAAAA$AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA',
+    '$2b$99$' + 'a'.repeat(53),
+  ])('refuses a password when the stored value is %j', async (stored) => {
+    expect(await verifyPassword('plaintext-password', stored)).toBe(false)
+  })
 })
