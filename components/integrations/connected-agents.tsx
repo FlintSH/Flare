@@ -253,12 +253,7 @@ function EditPermissions({
       </DialogHeader>
       <form onSubmit={save} className="flex min-h-0 flex-1 flex-col">
         <div ref={scrollFadeRef} className={formDialogBodyClassName}>
-          <AgentScopes
-            picker={picker}
-            credential="connection"
-            locked={locked}
-            disabled={busy}
-          />
+          <AgentScopes picker={picker} locked={locked} disabled={busy} />
           <p className="text-pretty text-xs text-muted-foreground">
             Removed permissions take effect on the next call. New ones appear
             when the client reloads its tools.

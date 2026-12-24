@@ -141,12 +141,7 @@ export function ConnectForm({
       </dl>
       {grantable && !left && (
         <div className="space-y-2">
-          <AgentScopes
-            picker={picker}
-            credential="connection"
-            disabled={busy !== null}
-            narrow
-          />
+          <AgentScopes picker={picker} disabled={busy !== null} narrow />
           {/* Beside the choice that sets it. Never on the first drawing,
               which ticks no administration scope, so the server's date and
               the browser's cannot disagree. */}

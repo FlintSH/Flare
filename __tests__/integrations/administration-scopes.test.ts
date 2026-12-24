@@ -266,7 +266,7 @@ describe('the 90-day rule for tokens with an administration scope', () => {
     // No trigger: the dialog starts open.
     const dialog: Parameters<typeof NewConnectionDialog>[0] = {
       open: true,
-      start: 'agent',
+      start: 'token',
       onOpenChange: () => {},
       env: {
         can: () => true,
@@ -286,19 +286,13 @@ describe('the 90-day rule for tokens with an administration scope', () => {
         createElement(NewConnectionDialog, dialog)
       )
     )
-    // The dialog opens on the agent, beside the other kinds of connection.
-    expect(
-      screen
-        .getByRole('radio', { name: 'AI agent' })
-        .getAttribute('aria-checked')
-    ).toBe('true')
-    fireEvent.click(screen.getByRole('button', { name: 'Manual setup' }))
-    fireEvent.click(screen.getByRole('radio', { name: 'Claude Code' }))
-    fireEvent.click(screen.getByRole('button', { name: 'Use a token instead' }))
+    fireEvent.change(screen.getByLabelText('Name'), {
+      target: { value: 'Agent' },
+    })
+    fireEvent.click(checkbox('Agent access'))
     fireEvent.change(screen.getByLabelText('Token expires'), {
       target: { value: '0' },
     })
-    pickCustom()
     fireEvent.click(checkbox('Manage users and roles'))
     expect(
       (screen.getByLabelText('Token expires') as HTMLSelectElement).value
@@ -307,7 +301,9 @@ describe('the 90-day rule for tokens with an administration scope', () => {
     await act(async () => {
       fireEvent.click(screen.getByRole('button', { name: 'Create token' }))
     })
-    const body = JSON.parse(fetchMock.mock.calls[0][1].body)
+    // The form also reads the upload profiles; only the command has a body.
+    const command = fetchMock.mock.calls.find(([, init]) => init?.body)!
+    const body = JSON.parse(command[1].body)
     expect(body.scopes).toContain('admin:users')
     const days = (Date.parse(body.expiresAt) - before) / 86_400_000
     expect(days).toBeGreaterThan(89.99)

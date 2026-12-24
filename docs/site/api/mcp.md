@@ -35,13 +35,13 @@ Flare keeps nothing between requests, so it cannot announce a changed tool list,
 
 Send a bearer credential in the `Authorization` header. The MCP endpoint accepts two kinds:
 
-|             | Access token from a sign-in                                                    | Named API token                                                                                               |
-| ----------- | ------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------- |
-| Looks like  | `fla_` and 43 characters                                                       | `flr_` and 43 characters                                                                                      |
-| Made by     | [Signing in with OAuth](#sign-in-with-oauth), once a person allows the client  | **New connection → AI agent → Manual setup → Use a token instead**, or an **API token** with **Agent access** |
-| Lasts       | 1 hour. The client renews it with its refresh token.                           | Until the expiry its owner chose, or until revoked                                                            |
-| Scopes      | What the person allowed on the consent screen, which they can change afterward | Fixed when it is created, and must include `mcp`                                                              |
-| Accepted on | `/api/mcp` only                                                                | `/api/mcp`, and the REST API for the scopes that [work there](./authentication#scope-reference)               |
+|             | Access token from a sign-in                                                    | Named API token                                                                                 |
+| ----------- | ------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------- |
+| Looks like  | `fla_` and 43 characters                                                       | `flr_` and 43 characters                                                                        |
+| Made by     | [Signing in with OAuth](#sign-in-with-oauth), once a person allows the client  | **New connection → API token** with **Agent access**                                            |
+| Lasts       | 1 hour. The client renews it with its refresh token.                           | Until the expiry its owner chose, or until revoked                                              |
+| Scopes      | What the person allowed on the consent screen, which they can change afterward | Fixed when it is created, and must include `mcp`                                                |
+| Accepted on | `/api/mcp` only                                                                | `/api/mcp`, and the REST API for the scopes that [work there](./authentication#scope-reference) |
 
 ```http
 Authorization: Bearer fla_YOUR_ACCESS_TOKEN
@@ -341,7 +341,7 @@ A named API token that has **Agent access** works in place of a sign-in:
 Authorization: Bearer flr_YOUR_TOKEN
 ```
 
-Agent access is the `mcp` scope in the [scope reference](./authentication#scope-reference). **New connection → AI agent → Manual setup → Use a token instead** in **Profile → Integrations** creates such a token; an **API token** does too when its **Agent access** box is checked.
+Agent access is the `mcp` scope in the [scope reference](./authentication#scope-reference). To create such a token, check **Agent access** in **Profile → Integrations → New connection → API token**.
 
 A token [bound to an upload profile](./authentication#bind-uploads-to-a-profile) stays bound here: its uploads and the files its archive calls create use that profile, and naming another one fails. A token with [upload settings of its own](./authentication#upload-settings-on-a-token) uploads with them over the default profile in the same way, and so do the files its archive calls create; an upload that asks for something else fails. Either token cannot create, change, or delete upload profiles, or change the account's default upload settings, whatever its scopes; see [account settings and upload profiles](#account-settings-and-upload-profiles). A connection made by signing in is never bound to a profile.
 
@@ -564,7 +564,7 @@ An upload can bring half of an expiry itself. One that sets its own expiry and n
 
 ### Tools by preset
 
-The consent screen and **Connect an agent** offer three presets over these scopes. For a role that allows every action, `tools/list` returns this many tools:
+The consent screen and **Edit permissions** offer three presets over these scopes. For a role that allows every action, `tools/list` returns this many tools:
 
 | Preset                       | Scopes                                                                                                                                     | Tools |
 | ---------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ | ----- |
@@ -572,7 +572,7 @@ The consent screen and **Connect an agent** offer three presets over these scope
 | **Read and upload**          | `files:read`, `files:content`, `urls:read`, `files:upload`                                                                                 | 13    |
 | **Everything in my account** | `files:upload`, `files:read`, `files:content`, `files:organize`, `files:share`, `files:delete`, `urls:read`, `urls:write`, `account:write` | 29    |
 
-**Read only** lists the seven reading tools and `export_account`. **Read and upload** adds `upload_file`, `create_paste`, `create_upload_url`, `extract_archive`, and `create_archive`. **Everything in my account** lists every tool for the account itself, 29 of the 46. No preset includes `invites:write` or an administration scope, so the other 17 tools appear only for a connection given those scopes under **Custom**. A role that lacks a permission sees fewer. The consent screen and the dialog leave out scopes the role cannot use at all.
+**Read only** lists the seven reading tools and `export_account`. **Read and upload** adds `upload_file`, `create_paste`, `create_upload_url`, `extract_archive`, and `create_archive`. **Everything in my account** lists every tool for the account itself, 29 of the 46. No preset includes `invites:write` or an administration scope, so the other 17 tools appear only for a connection given those scopes under **Custom**, or a token created with them. A role that lacks a permission sees fewer. The consent screen, **Edit permissions**, and the token form leave out scopes the role cannot use at all.
 
 ### Reading
 

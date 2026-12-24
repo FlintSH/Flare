@@ -6,9 +6,9 @@ import { MCP_SCOPES, TOOL_NAMES, toolAllowed } from '@/lib/mcp/catalog'
 import {
   AGENT_CLIENTS,
   AGENT_PRESETS,
+  type AgentClient,
   type AgentSetup,
   DEFAULT_AGENT_PRESET,
-  type TokenClient,
   agentClient,
   agentScopeChoices,
   destinationLabel,
@@ -21,24 +21,9 @@ import {
 } from '@/lib/mcp/clients'
 
 const URL_ = 'https://files.example.com/api/mcp'
-const TOKEN = 'flr_Abc-123_xyz'
-// Everything a shell or a JSON string could trip over.
-const HOSTILE = `flr_a"b$(touch pwned)\`id\`'c\\d!e f`
 
-const setup = (id: string, url = URL_, token = TOKEN): AgentSetup => {
-  const client = agentClient(id)
-  if (client.method !== 'token') throw new Error(`${id} has no token setup`)
-  return client.setup(url, token)
-}
-const snippet = (id: string, name: string, url = URL_, token = TOKEN) => {
-  const found = setup(id, url, token).snippets.find(
-    (candidate) => candidate.id === name
-  )
-  if (!found) throw new Error(`${id} has no ${name} snippet`)
-  return found.code
-}
-const link = (id: string, token = TOKEN) => setup(id, URL_, token).links[0]
-
+// Read as the general type, so a step's optional parts can be asked for.
+const clients: readonly AgentClient[] = AGENT_CLIENTS
 const signIn = (id: string, url = URL_): AgentSetup =>
   agentClient(id).signIn(url)
 const signInSnippet = (id: string, name: string, url = URL_) => {
@@ -49,14 +34,9 @@ const signInSnippet = (id: string, name: string, url = URL_) => {
   return found.code
 }
 
-const tokenClients = AGENT_CLIENTS.filter(
-  (client): client is Extract<typeof client, { method: 'token' }> =>
-    client.method === 'token'
-) as readonly TokenClient[]
-
 /**
  * The arguments a POSIX shell hands the program a snippet runs, with the
- * program replaced by one that prints them; `export` lines print the variable.
+ * program replaced by one that prints them.
  */
 function shellArguments(code: string): string[] {
   const script = `
@@ -64,7 +44,6 @@ function shellArguments(code: string): string[] {
       eval "$program() { for argument in \\"\\$@\\"; do printf '%s\\\\0' \\"\\$argument\\"; done; }"
     done
     ${code}
-    if [ -n "\${FLARE_TOKEN+set}" ]; then printf '%s\\0' "$FLARE_TOKEN"; fi
   `
   const output = execFileSync('sh', ['-c', script], {
     cwd: '/',
@@ -74,13 +53,10 @@ function shellArguments(code: string): string[] {
   return output.toString('utf8').split('\0').slice(0, -1)
 }
 
-describe('MCP client setup', () => {
+describe('signing in', () => {
   it('gives every client steps whose snippets and links exist', () => {
-    const setups: AgentSetup[] = [
-      ...AGENT_CLIENTS.map((client) => client.signIn(URL_)),
-      ...tokenClients.map((client) => client.setup(URL_, TOKEN)),
-    ]
-    for (const { steps, snippets, links } of setups) {
+    for (const client of clients) {
+      const { steps, snippets, links } = client.signIn(URL_)
       expect(steps.length).toBeGreaterThan(0)
       for (const step of steps) {
         if (step.snippet)
@@ -93,136 +69,15 @@ describe('MCP client setup', () => {
     }
     expect(() => signIn('claude', '')).toThrow()
     expect(() => agentClient('emacs')).toThrow('Unknown MCP client: emacs')
-    // An install link that holds a token says so.
-    for (const client of tokenClients)
-      for (const { note } of client.setup(URL_, TOKEN).links)
-        expect(note).toMatch(/^The link contains the token/)
   })
 
   it('opens the install links in Cursor and VS Code', () => {
-    for (const build of [setup, signIn]) {
-      expect(build('cursor').links[0].href).toMatch(
-        /^cursor:\/\/anysphere\.cursor-deeplink\/mcp\/install\?name=flare&config=/
-      )
-      expect(build('vscode').links[0].href).toMatch(/^vscode:mcp\/install\?%7B/)
-    }
-  })
-
-  it('allows plain HTTP in the local bridge only for another computer', () => {
-    const bridge = (url: string) =>
-      JSON.parse(snippet('other', 'bridge', url)).args.slice(5)
-    expect(bridge('http://localhost:3000/api/mcp')).toEqual([])
-    expect(bridge('http://127.0.0.1:3000/api/mcp')).toEqual([])
-    expect(bridge('http://192.168.1.20:3000/api/mcp')).toEqual(['--allow-http'])
-  })
-
-  it('builds nothing before a token exists', () => {
-    for (const client of tokenClients) {
-      expect(() => client.setup(URL_, '')).toThrow(
-        'Setup steps need the server URL and a token.'
-      )
-      expect(() => client.setup('', TOKEN)).toThrow()
-    }
-  })
-
-  it('hands a shell the token as one intact argument', () => {
-    const header = `Authorization: Bearer ${HOSTILE}`
-    expect(shellArguments(snippet('claude-code', 'command', URL_, HOSTILE)))
-      // The stand-in program prints its arguments, not its own name.
-      .toEqual([
-        'mcp',
-        'add',
-        '--transport',
-        'http',
-        'flare',
-        URL_,
-        '--header',
-        header,
-      ])
-    expect(
-      shellArguments(snippet('gemini-cli', 'command', URL_, HOSTILE))
-    ).toEqual([
-      'mcp',
-      'add',
-      '--transport',
-      'http',
-      '--header',
-      header,
-      'flare',
-      URL_,
-    ])
-    expect(
-      shellArguments(snippet('claude-code', 'variable', URL_, HOSTILE))
-    ).toEqual([HOSTILE])
-    expect(shellArguments(snippet('codex', 'variable', URL_, HOSTILE))).toEqual(
-      [HOSTILE]
+    expect(signIn('cursor').links[0].href).toMatch(
+      /^cursor:\/\/anysphere\.cursor-deeplink\/mcp\/install\?name=flare&config=/
     )
-    const [flag, config] = shellArguments(
-      snippet('vscode', 'command', URL_, HOSTILE)
-    )
-    expect(flag).toBe('--add-mcp')
-    expect(JSON.parse(config).headers.Authorization).toBe(`Bearer ${HOSTILE}`)
-    // An ordinary token keeps the double quotes the vendors' docs show.
-    expect(shellArguments(snippet('claude-code', 'command'))).toEqual([
-      'mcp',
-      'add',
-      '--transport',
-      'http',
-      'flare',
-      URL_,
-      '--header',
-      'Authorization: Bearer flr_Abc-123_xyz',
-    ])
+    expect(signIn('vscode').links[0].href).toMatch(/^vscode:mcp\/install\?%7B/)
   })
 
-  it('quotes an address a shell would split', () => {
-    const odd = 'https://files.example.com/api/mcp?a=1&b=$(id)'
-    expect(shellArguments(snippet('claude-code', 'command', odd))[5]).toBe(odd)
-    expect(shellArguments(snippet('codex', 'command', odd))).toEqual([
-      'mcp',
-      'add',
-      'flare',
-      '--url',
-      odd,
-      '--bearer-token-env-var',
-      'FLARE_TOKEN',
-    ])
-    expect(shellArguments(snippet('gemini-cli', 'command', odd)).at(-1)).toBe(
-      odd
-    )
-  })
-
-  it('keeps a hostile token inside its string in files and links', () => {
-    const bearer = `Bearer ${HOSTILE}`
-    expect(
-      JSON.parse(snippet('cursor', 'file', URL_, HOSTILE)).mcpServers.flare
-        .headers.Authorization
-    ).toBe(bearer)
-    const cursor = new URL(link('cursor', HOSTILE).href)
-    expect(
-      JSON.parse(
-        Buffer.from(cursor.searchParams.get('config')!, 'base64').toString()
-      ).headers.Authorization
-    ).toBe(bearer)
-    // Past Latin-1, where btoa alone would throw.
-    const wide = new URL(link('cursor', 'flr_é✓').href)
-    expect(
-      JSON.parse(
-        Buffer.from(wide.searchParams.get('config')!, 'base64').toString()
-      ).headers.Authorization
-    ).toBe('Bearer flr_é✓')
-    const vscode = link('vscode', HOSTILE).href
-    expect(
-      JSON.parse(decodeURIComponent(vscode.slice(vscode.indexOf('?') + 1)))
-        .headers.Authorization
-    ).toBe(bearer)
-    expect(snippet('codex', 'file', 'https://x.test/a"b\\c')).toContain(
-      'url = "https://x.test/a\\"b\\\\c"'
-    )
-  })
-})
-
-describe('signing in', () => {
   it('hands a shell the address as one intact argument', () => {
     const odd = "https://files.example.com/api/mcp?a=1&b=$(id)'`x`"
     expect(shellArguments(signInSnippet('claude-code', 'command'))).toEqual([
@@ -290,7 +145,8 @@ describe('signing in', () => {
     expect(outOfReach(agentClient('claude'), URL_)).toBeNull()
     expect(outOfReach(agentClient('chatgpt'), URL_)).toBeNull()
     // Clients on the person's computer reach whatever the browser reaches.
-    for (const client of tokenClients) {
+    for (const client of clients) {
+      if ('vendor' in client) continue
       expect(outOfReach(client, local)).toBeNull()
       expect(outOfReach(client, 'http://192.168.1.20/api/mcp')).toBeNull()
     }
