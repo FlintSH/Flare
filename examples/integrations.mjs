@@ -8,36 +8,12 @@ import { readFile } from 'node:fs/promises'
 import { createServer } from 'node:http'
 import { basename, extname } from 'node:path'
 
-// Blob defaults to application/octet-stream, which does not match detected
-// image/archive/document bytes. Preserve the real type for common uploads and
-// accept an explicit MIME type for other formats.
+// Flare detects most images, archives, PDFs, audio and video from their first
+// bytes. TIFF and text need their type named, here or as the last argument.
 const mimeTypes = {
-  '.png': 'image/png',
-  '.jpg': 'image/jpeg',
-  '.jpeg': 'image/jpeg',
-  '.gif': 'image/gif',
-  '.webp': 'image/webp',
-  '.avif': 'image/avif',
   '.svg': 'image/svg+xml',
-  '.ico': 'image/x-icon',
-  '.heic': 'image/heic',
-  '.heif': 'image/heif',
   '.tif': 'image/tiff',
   '.tiff': 'image/tiff',
-  '.pdf': 'application/pdf',
-  '.zip': 'application/zip',
-  '.gz': 'application/gzip',
-  '.tar': 'application/x-tar',
-  '.7z': 'application/x-7z-compressed',
-  '.rar': 'application/vnd.rar',
-  '.mp4': 'video/mp4',
-  '.mov': 'video/quicktime',
-  '.webm': 'video/webm',
-  '.mp3': 'audio/mpeg',
-  '.wav': 'audio/wav',
-  '.ogg': 'audio/ogg',
-  '.flac': 'audio/flac',
-  '.m4a': 'audio/mp4',
   '.txt': 'text/plain',
   '.md': 'text/markdown',
   '.csv': 'text/csv',
@@ -58,10 +34,6 @@ if (mode === 'upload') {
       'Set FLARE_URL and FLARE_TOKEN, then run: node examples/integrations.mjs upload /path/to/file.png [mime-type]'
     )
   const mimeType = process.argv[4] || mimeTypes[extname(path).toLowerCase()]
-  if (!mimeType)
-    throw new Error(
-      'Unknown file extension. Supply its real MIME type as the next argument (for example application/pdf).'
-    )
   const form = new FormData()
   form.set(
     'file',

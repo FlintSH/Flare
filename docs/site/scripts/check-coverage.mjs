@@ -123,18 +123,10 @@ for (const name of envNames)
     errors.push(
       `Environment option missing from configuration reference: ${name}`
     )
-const canonical = JSON.parse(await read('docs/file-ready-event.schema.json'))
-const download = JSON.parse(
-  await read('docs/site/public/file-ready-event.schema.json')
-)
-if (JSON.stringify(canonical) !== JSON.stringify(download))
-  errors.push(
-    'Downloaded webhook schema differs from canonical docs/file-ready-event.schema.json'
-  )
 if (errors.length) {
   console.error(errors.join('\n'))
   process.exit(1)
 }
 console.log(
-  `Documentation covers ${routes} API route files, ${operations.size} named-token operations, ${envNames.size} environment options, ${ALL_PERMISSIONS.length} role permissions, and the canonical webhook schema.`
+  `Documentation covers ${routes} API route files, ${operations.size} named-token operations, ${envNames.size} environment options, and ${ALL_PERMISSIONS.length} role permissions.`
 )

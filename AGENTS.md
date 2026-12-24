@@ -14,9 +14,8 @@ handbook edit.
 - Preserve the handbook’s creator credit linking to `https://fl1nt.dev`, its
   official 88×31 button, and xNefas’s icon attribution. Follow the
   [credit and asset guidance](docs/site/contributing.md#project-credits-and-the-author-button).
-- The existing `docs/*.md` files are historical engineering notes and linked
-  references. Keep any affected live references accurate; put new public guidance
-  in the handbook, and cross-link rather than create a second canonical guide.
+- Put public guidance in the handbook, and cross-link rather than create a second
+  guide.
 - Keep docs tooling out of Flare’s runtime dependencies and Docker image. Run
   `npm ci --prefix docs/site`; the docs have their own lockfile.
 - Do not commit generated site output, dependency directories, copied screenshots,
@@ -69,11 +68,10 @@ npm test
 ```
 
 `check:coverage` compares every implemented API route to the endpoint inventory,
-named-token routes to OpenAPI operations/scopes, supported environment variables
-to the configuration reference, and the canonical webhook schema to its download.
-`build` rejects broken internal links, anchors, missing assets, and invalid OpenAPI
-references. Use repository tests appropriate to the implementation change in
-addition to these docs checks.
+named-token routes to OpenAPI operations/scopes, and supported environment
+variables to the configuration reference. `build` rejects broken internal links,
+anchors, missing assets, and invalid OpenAPI references. Use repository tests
+appropriate to the implementation change in addition to these docs checks.
 
 ## Writing and examples
 
