@@ -56,7 +56,8 @@ export async function cleanUpSignIn(now = new Date()) {
     WHERE "AgentToken"."id" = gone."id"
   `
   // Connections are audited, so the rows taken here go through the audited
-  // delete, which records each one.
+  // delete, which records each one. The limit keeps a large backlog inside the
+  // transaction's time limit.
   const adminCutoff = adminConnectionCutoff(now)
   const adminScopes: string[] = [...ADMIN_SCOPES]
   const connections = await prisma.$transaction(async (tx) => {
@@ -70,7 +71,7 @@ export async function cleanUpSignIn(now = new Date()) {
           c."scopes" && ${adminScopes}::text[]
           AND c."createdAt" <= (${adminCutoff}::timestamptz AT TIME ZONE 'UTC')
         )
-      ORDER BY c."id" FOR UPDATE OF c SKIP LOCKED
+      ORDER BY c."id" LIMIT 1000 FOR UPDATE OF c SKIP LOCKED
     `
     if (!free.length) return 0
     const { count } = await tx.agentConnection.deleteMany({
