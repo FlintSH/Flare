@@ -2,6 +2,7 @@ import {
   type CSSProperties,
   type FormEvent,
   useEffect,
+  useEffectEvent,
   useId,
   useState,
 } from 'react'
@@ -67,6 +68,8 @@ export function SetupAppearance({
   const [error, setError] = useState('')
   const [conflict, setConflict] = useState(false)
 
+  const skip = useEffectEvent(onSkip)
+
   useEffect(() => {
     const controller = new AbortController()
     apiRequest<CustomizationState>('/api/customization', {
@@ -74,6 +77,11 @@ export function SetupAppearance({
       fallback: 'Couldn’t load appearance settings. Try again.',
     }).then(
       (current) => {
+        // Made in Settings after this page loaded; saving would replace it.
+        if (current.draft || current.published.theme.enabled) {
+          skip()
+          return
+        }
         setSettings(current)
         setName(current.published.brand.name)
         setTagline(current.published.brand.tagline)
