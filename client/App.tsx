@@ -245,8 +245,9 @@ function SpaRouterView({
   const accountKey = accountOf(session)
 
   // The visit's data. While a navigation or a refresh loads, its render waits
-  // here and the page already on screen stays, with its state. Data read for another account is never shown; a page read
-  // signed out stays when someone signs in on it, as setup does.
+  // here and the page already on screen stays, with its state. Data read for
+  // another account is never shown; a page read signed out stays when someone
+  // signs in on it, as setup does.
   const resource = pageResourceOf(visit)
   const forAccount =
     resource !== null &&

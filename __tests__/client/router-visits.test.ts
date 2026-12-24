@@ -1,9 +1,9 @@
 // @vitest-environment jsdom
 /**
- * How the router keeps pages:
- * a refresh or an address written by the page keeps it and what was typed
- * into it, a link keeps the page on screen until the next one is ready, and
- * sessions that change in or outside the page lead where they should.
+ * How the router keeps pages: a refresh or an address written by the page
+ * keeps it and what was typed into it, a link keeps the page on screen until
+ * the next one is ready, and sessions that change in or outside the page lead
+ * where they should.
  */
 import { createElement } from 'react'
 
