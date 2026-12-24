@@ -1,31 +1,28 @@
-'use client'
-
 import {
+  type ComponentProps,
   type Dispatch,
   type ReactNode,
   type SetStateAction,
-  useCallback,
   useEffect,
+  useId,
   useState,
-  useSyncExternalStore,
 } from 'react'
 
 import type { BuildInfo } from '@/types/dto/updates'
 import { css } from '@codemirror/lang-css'
 import { html } from '@codemirror/lang-html'
 import CodeMirror from '@uiw/react-codemirror'
-import DOMPurify from 'dompurify'
 import { deepEqual } from 'fast-equals'
 import {
   ArrowUpRight,
   BookOpen,
-  Circle,
   Code,
   FileCode,
   Github,
   HardDrive,
   Heart,
   InfoIcon,
+  type LucideIcon,
   Mail,
   Palette,
   Save,
@@ -56,6 +53,11 @@ import {
 } from '@/components/shared/form-styles'
 import { Icons } from '@/components/shared/icons'
 import { SaveBar } from '@/components/shared/save-bar'
+import {
+  ChangeIndicator,
+  SwitchRow,
+  changedFieldClassName,
+} from '@/components/shared/switch-row'
 import { ThemeCustomizer } from '@/components/theme/theme-customizer'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import {
@@ -105,9 +107,9 @@ import Link from '@/lib/router/link'
 import { useRouter } from '@/lib/router/navigation'
 import { EXPORT_LIFETIME_CHOICES } from '@/lib/users/export-shared'
 import { cn } from '@/lib/utils'
+import { type PathTo, readPath, withValue } from '@/lib/utils/path'
 
 import { toastError } from '@/hooks/toast-error'
-import { useHydrated } from '@/hooks/use-hydrated'
 import { newIntentHref } from '@/hooks/use-new-intent'
 import { usePermissions } from '@/hooks/use-permissions'
 import { usePreferenceSection } from '@/hooks/use-preference-section'
@@ -135,17 +137,12 @@ interface ColorConfig {
   ring: string
 }
 
-type SettingValue<T extends keyof FlareConfig['settings']> = Partial<
-  FlareConfig['settings'][T]
+/** A setting's dotted path; with `Value`, only settings of that type. */
+type SettingPath<Value = unknown> = PathTo<
+  Omit<FlareConfig['settings'], 'customization' | 'email'>,
+  Value
 >
 
-const isSafeUrl = (url: string | null): url is string => {
-  if (!url) return false
-  return url.startsWith('blob:') && /^blob:https?:\/\//.test(url)
-}
-
-/** The handbook page on connecting agents, in this build's version of the docs. */
-/** A handbook page for this build. */
 function handbookUrl(build: BuildInfo, page: string) {
   const handbook = getDocumentationUrl(build)
   // A build without a handbook of its own gets the version list instead.
@@ -173,7 +170,7 @@ function HandbookLink({
       )}
     >
       {children}
-      <ArrowUpRight className="h-4 w-4" aria-hidden="true" />
+      <ArrowUpRight className="h-4 w-4" />
       <span className="sr-only"> (opens in a new tab)</span>
     </a>
   )
@@ -191,91 +188,29 @@ function changedFields(previous: unknown, next: unknown): unknown {
   )
 }
 
-/** Whether the value at `fieldPath` in a settings section has been edited. */
-function fieldChanged(
-  savedConfig: FlareConfig,
-  workingConfig: FlareConfig,
-  section: keyof FlareConfig['settings'],
-  fieldPath: string[]
-) {
-  let savedValue: unknown = savedConfig.settings[section]
-  let workingValue: unknown = workingConfig.settings[section]
-
-  for (const field of fieldPath) {
-    if (
-      typeof savedValue !== 'object' ||
-      savedValue === null ||
-      typeof workingValue !== 'object' ||
-      workingValue === null
-    ) {
-      return false
-    }
-
-    savedValue = (savedValue as Record<string, unknown>)[field]
-    workingValue = (workingValue as Record<string, unknown>)[field]
-  }
-
-  return !deepEqual(savedValue, workingValue)
-}
-
-const noSubscription = () => () => {}
-
 /** What every settings card reads and changes. */
 type SettingsForm = {
   can: ReturnType<typeof usePermissions>['can']
   workingConfig: FlareConfig
   savedConfig: FlareConfig
-  handleSettingChange: <T extends keyof FlareConfig['settings']>(
-    section: T,
-    value: SettingValue<T>
-  ) => void
-  isFieldChanged: (
-    section: keyof FlareConfig['settings'],
-    fieldPath: string[]
-  ) => boolean
-  getFieldClasses: (
-    section: keyof FlareConfig['settings'],
-    fieldPath: string[]
-  ) => string
-}
-
-function ChangeIndicator() {
-  return (
-    <div className="flex items-center">
-      <Circle className="h-2 w-2 fill-primary text-primary animate-pulse" />
-    </div>
-  )
+  change: (path: SettingPath, value: unknown) => void
+  isChanged: (path: SettingPath) => boolean
 }
 
 /** The settings sections, each marked when it has unsaved changes. */
 function settingsSections(
-  savedConfig: FlareConfig,
-  workingConfig: FlareConfig,
-  changes: {
-    inviteAccessChanged: boolean
-    studioDirty: boolean
-    faviconChanged: boolean
-  }
+  isChanged: SettingsForm['isChanged'],
+  changes: { inviteAccessChanged: boolean; appearanceDirty: boolean }
 ) {
+  const changed = (...keys: (keyof FlareConfig['settings']['general'])[]) =>
+    keys.some((key) => isChanged(`general.${key}`))
   return [
     {
       id: 'general',
       title: 'General',
       description: 'Version, search, credits',
       icon: Settings2,
-      dirty:
-        !deepEqual(
-          savedConfig.settings.general.ocr,
-          workingConfig.settings.general.ocr
-        ) ||
-        !deepEqual(
-          savedConfig.settings.general.visualSearch,
-          workingConfig.settings.general.visualSearch
-        ) ||
-        !deepEqual(
-          savedConfig.settings.general.credits,
-          workingConfig.settings.general.credits
-        ),
+      dirty: changed('ocr', 'visualSearch', 'credits'),
     },
     {
       id: 'access',
@@ -283,89 +218,37 @@ function settingsSections(
       description: 'Registration, invites, SSO, MCP',
       icon: ShieldCheck,
       dirty:
-        changes.inviteAccessChanged ||
-        !deepEqual(
-          savedConfig.settings.general.registrations,
-          workingConfig.settings.general.registrations
-        ) ||
-        !deepEqual(
-          savedConfig.settings.general.oidc,
-          workingConfig.settings.general.oidc
-        ) ||
-        !deepEqual(
-          savedConfig.settings.general.mcp,
-          workingConfig.settings.general.mcp
-        ),
+        changes.inviteAccessChanged || changed('registrations', 'oidc', 'mcp'),
     },
     {
       id: 'storage',
       title: 'Storage',
       description: 'Provider, upload size, exports, quotas',
       icon: HardDrive,
-      dirty: !deepEqual(
-        savedConfig.settings.general.storage,
-        workingConfig.settings.general.storage
-      ),
+      dirty: changed('storage'),
     },
     {
       id: 'appearance',
       title: 'Appearance',
       description: 'Branding, theme, share page, CSS',
       icon: Palette,
-      dirty:
-        changes.studioDirty ||
-        !deepEqual(
-          savedConfig.settings.appearance,
-          workingConfig.settings.appearance
-        ) ||
-        changes.faviconChanged ||
-        !deepEqual(
-          savedConfig.settings.advanced,
-          workingConfig.settings.advanced
-        ),
+      dirty: changes.appearanceDirty,
     },
     {
       id: 'email',
       title: 'Email',
       description: 'Password recovery, verification',
       icon: Mail,
+      dirty: false,
     },
     {
       id: 'maintenance',
       title: 'Maintenance',
       description: 'Storage integrity, queues, system checks',
       icon: Wrench,
+      dirty: false,
     },
   ] as const
-}
-
-/**
- * The sections the save bar names. Appearance counts only for the changes
- * this page saves, not for the studio's own draft.
- */
-function changedGroups(
-  sections: ReturnType<typeof settingsSections>,
-  savedConfig: FlareConfig,
-  workingConfig: FlareConfig,
-  faviconChanged: boolean
-) {
-  return sections
-    .filter(
-      (section) =>
-        'dirty' in section &&
-        section.dirty &&
-        (section.id !== 'appearance' ||
-          faviconChanged ||
-          !deepEqual(
-            savedConfig.settings.advanced,
-            workingConfig.settings.advanced
-          ) ||
-          !deepEqual(
-            savedConfig.settings.appearance,
-            workingConfig.settings.appearance
-          ))
-    )
-    .map((section) => section.title)
 }
 
 function withCustomization(customization: CustomizationState) {
@@ -436,12 +319,7 @@ export function InstanceSettings({
 }) {
   const { can } = usePermissions()
   // Without a configured address, agents can only be told the one in use.
-  const browserAddress = useSyncExternalStore(
-    noSubscription,
-    () => window.location.origin,
-    () => ''
-  )
-  const mcpUrl = `${publicAddress ?? browserAddress}/api/mcp`
+  const mcpUrl = `${publicAddress ?? window.location.origin}/api/mcp`
   const [activeSection, setSection] = usePreferenceSection(
     SETTINGS_SECTIONS,
     initialSection
@@ -455,21 +333,17 @@ export function InstanceSettings({
   const [workingConfig, setWorkingConfig] = useState<FlareConfig>(() =>
     structuredClone(initialConfig)
   )
-  const handleStudioStateChange = useCallback(
-    (customization: CustomizationState) => {
-      setSavedConfig(withCustomization(customization))
-      setWorkingConfig(withCustomization(customization))
-    },
-    []
-  )
+  const handleStudioStateChange = (customization: CustomizationState) => {
+    setSavedConfig(withCustomization(customization))
+    setWorkingConfig(withCustomization(customization))
+  }
   // The studio's theme reset also returns the classic colors to Flare's
   // defaults on the server; show that here without a reload.
-  const handleThemeReset = useCallback(() => {
+  const handleThemeReset = () => {
     setSavedConfig(resetClassicTheme)
     setWorkingConfig(resetClassicTheme)
-  }, [])
-  const favicon = useFaviconDraft(workingConfig.settings.appearance.favicon)
-  const { pendingFaviconFile, faviconRemoval, hasFaviconChanged } = favicon
+  }
+  const favicon = useFaviconDraft()
   const [isSaving, setIsSaving] = useState(false)
   // Stored on the Everyone role, not in the config document.
   const [savedEveryoneCanInvite, setSavedEveryoneCanInvite] = useState(
@@ -479,15 +353,10 @@ export function InstanceSettings({
     initialEveryoneCanInvite
   )
   const inviteAccessChanged = everyoneCanInvite !== savedEveryoneCanInvite
-  // Turning administration through MCP off takes its permissions from every
-  // agent for good, so that waits for a confirmation.
-  const [confirmingAdministrationOff, setConfirmingAdministrationOff] =
-    useState(false)
 
   const hasChanges =
     !deepEqual(savedConfig, workingConfig) ||
-    pendingFaviconFile !== null ||
-    faviconRemoval ||
+    favicon.draft !== null ||
     inviteAccessChanged
 
   const saveChanges = async () => {
@@ -495,15 +364,17 @@ export function InstanceSettings({
     let saved = savedConfig
     try {
       setIsSaving(true)
-      if (pendingFaviconFile || faviconRemoval) {
+      if (favicon.draft) {
         // The upload or removal saved the favicon's address; record it, never
         // send it.
-        const address = await saveFavicon(pendingFaviconFile)
+        const address = await saveFavicon(
+          favicon.draft === 'removed' ? null : favicon.draft.file
+        )
         snapshot.settings.appearance.favicon = address
         saved = withFavicon(address)(saved)
         setSavedConfig(withFavicon(address))
         setWorkingConfig(withFavicon(address))
-        favicon.clear()
+        favicon.setDraft(null)
       }
       const settings = changedFields(saved.settings, snapshot.settings)
       if (settings !== undefined) {
@@ -543,63 +414,39 @@ export function InstanceSettings({
   }
 
   const discardChanges = () => {
-    if (!savedConfig) return
-
-    favicon.discard()
-
+    favicon.setDraft(null)
     setWorkingConfig(structuredClone(savedConfig))
     setEveryoneCanInvite(savedEveryoneCanInvite)
 
     toast({ title: 'Changes discarded' })
   }
 
-  const handleSettingChange = useCallback(
-    <T extends keyof FlareConfig['settings']>(
-      section: T,
-      value: SettingValue<T>
-    ) => {
-      setWorkingConfig((previous) => ({
-        ...previous,
-        settings: {
-          ...previous.settings,
-          [section]: { ...previous.settings[section], ...value },
-        },
-      }))
-    },
-    []
-  )
-
-  const isFieldChanged = (
-    section: keyof FlareConfig['settings'],
-    fieldPath: string[]
-  ) => fieldChanged(savedConfig, workingConfig, section, fieldPath)
-
-  const getFieldClasses = (
-    section: keyof FlareConfig['settings'],
-    fieldPath: string[]
-  ) => {
-    const isChanged = isFieldChanged(section, fieldPath)
-    return isChanged ? 'border-primary ring-1 ring-primary bg-primary/5' : ''
-  }
+  const isChanged = (path: SettingPath) =>
+    !deepEqual(
+      readPath(savedConfig.settings, path),
+      readPath(workingConfig.settings, path)
+    )
   const form: SettingsForm = {
     can,
     workingConfig,
     savedConfig,
-    handleSettingChange,
-    isFieldChanged,
-    getFieldClasses,
+    change: (path, value) =>
+      setWorkingConfig((previous) => ({
+        ...previous,
+        settings: withValue(previous.settings, path, value),
+      })),
+    isChanged,
   }
 
-  const sections = settingsSections(savedConfig, workingConfig, {
+  const appearanceChanged =
+    favicon.draft !== null || isChanged('appearance') || isChanged('advanced')
+  const sections = settingsSections(isChanged, {
     inviteAccessChanged,
-    studioDirty,
-    faviconChanged: hasFaviconChanged(),
+    appearanceDirty: studioDirty || appearanceChanged,
   })
-  const changedSettingsGroups = changedGroups(
-    sections,
-    savedConfig,
-    workingConfig,
-    hasFaviconChanged()
+  // The save bar leaves out the studio's own draft, which it doesn't save.
+  const changedSections = sections.filter(
+    ({ id, dirty }) => dirty && (id !== 'appearance' || appearanceChanged)
   )
   return (
     <PreferencesShell
@@ -631,13 +478,7 @@ export function InstanceSettings({
           inviteAccessChanged={inviteAccessChanged}
         />
         <SingleSignOnCard form={form} />
-        <McpServerCard
-          form={form}
-          buildInfo={buildInfo}
-          confirmingAdministrationOff={confirmingAdministrationOff}
-          setConfirmingAdministrationOff={setConfirmingAdministrationOff}
-          mcpUrl={mcpUrl}
-        />
+        <McpServerCard form={form} buildInfo={buildInfo} mcpUrl={mcpUrl} />
       </EditablePanel>
       <EditablePanel
         active={activeSection === 'storage'}
@@ -676,13 +517,13 @@ export function InstanceSettings({
       <PreferencesPanel active={activeSection === 'maintenance'}>
         <Maintenance
           active={activeSection === 'maintenance'}
-          storageDirty={isFieldChanged('general', ['storage'])}
+          storageDirty={isChanged('general.storage')}
         />
       </PreferencesPanel>
 
       {hasChanges && (
         <UnsavedSettingsBar
-          description={`${changedSettingsGroups.join(', ')}${hasFaviconChanged() ? ' · Favicon' : ''}`}
+          description={changedSections.map(({ title }) => title).join(', ')}
           busy={isSaving || themeResetting}
           isSaving={isSaving}
           onDiscard={discardChanges}
@@ -695,59 +536,21 @@ export function InstanceSettings({
 
 type FaviconDraft = ReturnType<typeof useFaviconDraft>
 
-function useFaviconDraft(
-  saved: FlareConfig['settings']['appearance']['favicon']
-) {
-  const [pendingFaviconFile, setPendingFaviconFile] = useState<File | null>(
-    null
-  )
-  const [faviconPreviewUrl, setFaviconPreviewUrl] = useState<string | null>(
-    null
-  )
-  // Remove marks the saved favicon for removal; saving deletes it.
-  const [faviconRemoval, setFaviconRemoval] = useState(false)
+/** The unsaved favicon: a chosen file, or the saved one marked for removal. */
+function useFaviconDraft() {
+  const [draft, setDraft] = useState<
+    { file: File; url: string } | 'removed' | null
+  >(null)
+  const previewUrl = draft && draft !== 'removed' ? draft.url : null
 
   useEffect(
     () => () => {
-      if (faviconPreviewUrl) URL.revokeObjectURL(faviconPreviewUrl)
+      if (previewUrl) URL.revokeObjectURL(previewUrl)
     },
-    [faviconPreviewUrl]
+    [previewUrl]
   )
 
-  const hasFaviconChanged = useCallback(() => {
-    return pendingFaviconFile !== null || faviconRemoval
-  }, [pendingFaviconFile, faviconRemoval])
-  const savedFavicon = faviconUrl(saved)
-  const shownFavicon = isSafeUrl(faviconPreviewUrl)
-    ? DOMPurify.sanitize(faviconPreviewUrl)
-    : faviconRemoval
-      ? null
-      : savedFavicon
-
-  return {
-    pendingFaviconFile,
-    setPendingFaviconFile,
-    faviconPreviewUrl,
-    setFaviconPreviewUrl,
-    faviconRemoval,
-    setFaviconRemoval,
-    hasFaviconChanged,
-    savedFavicon,
-    shownFavicon,
-    clear() {
-      setPendingFaviconFile(null)
-      setFaviconPreviewUrl(null)
-      setFaviconRemoval(false)
-    },
-    discard() {
-      if (faviconPreviewUrl) {
-        URL.revokeObjectURL(faviconPreviewUrl)
-        setFaviconPreviewUrl(null)
-      }
-      setPendingFaviconFile(null)
-      setFaviconRemoval(false)
-    },
-  }
+  return { draft, setDraft, previewUrl }
 }
 
 function DocumentationLink({ buildInfo }: { buildInfo: BuildInfo }) {
@@ -758,7 +561,7 @@ function DocumentationLink({ buildInfo }: { buildInfo: BuildInfo }) {
         target="_blank"
         rel="noopener noreferrer"
       >
-        <BookOpen aria-hidden="true" />
+        <BookOpen />
         Documentation
         <span className="sr-only"> (opens in a new tab)</span>
       </a>
@@ -787,8 +590,6 @@ function AppearancePanel({
   isSaving: boolean
   favicon: FaviconDraft
 }) {
-  const [cssEditorOpen, setCssEditorOpen] = useState(false)
-  const [htmlEditorOpen, setHtmlEditorOpen] = useState(false)
   return (
     <div>
       <div className="space-y-6">
@@ -803,104 +604,167 @@ function AppearancePanel({
           themeResetBlocked={isSaving}
         />
         <FaviconCard
-          faviconPreviewUrl={favicon.faviconPreviewUrl}
-          faviconRemoval={favicon.faviconRemoval}
-          hasFaviconChanged={favicon.hasFaviconChanged}
+          favicon={favicon}
+          saved={form.workingConfig.settings.appearance.favicon}
           isSaving={isSaving}
-          savedFavicon={favicon.savedFavicon}
-          setFaviconPreviewUrl={favicon.setFaviconPreviewUrl}
-          setFaviconRemoval={favicon.setFaviconRemoval}
-          setPendingFaviconFile={favicon.setPendingFaviconFile}
-          shownFavicon={favicon.shownFavicon}
         />
         <ClassicColors form={form} />
-        <CustomStyles
-          form={form}
-          cssEditorOpen={cssEditorOpen}
-          setCssEditorOpen={setCssEditorOpen}
-          htmlEditorOpen={htmlEditorOpen}
-          setHtmlEditorOpen={setHtmlEditorOpen}
+        <CustomStyles form={form} />
+      </div>
+    </div>
+  )
+}
+
+/** A switch for the setting at `path`. */
+function SettingSwitch({
+  form,
+  path,
+  ...row
+}: {
+  form: SettingsForm
+  path: SettingPath<boolean>
+} & Pick<ComponentProps<typeof SwitchRow>, 'label' | 'hint'>) {
+  return (
+    <SwitchRow
+      {...row}
+      changed={form.isChanged(path)}
+      checked={Boolean(readPath(form.workingConfig.settings, path))}
+      onCheckedChange={(checked) => form.change(path, checked)}
+    />
+  )
+}
+
+/** A text field for the setting at `path`. */
+function SettingInput({
+  form,
+  path,
+  label,
+  hint,
+  ...input
+}: {
+  form: SettingsForm
+  path: SettingPath<string>
+  label: ReactNode
+  hint?: ReactNode
+} & Pick<ComponentProps<typeof Input>, 'type' | 'placeholder'>) {
+  const id = useId()
+  const changed = form.isChanged(path)
+  return (
+    <div className="space-y-2">
+      <Label htmlFor={id}>{label}</Label>
+      <div className="flex shrink-0 items-center gap-2">
+        <Input
+          {...input}
+          id={id}
+          value={String(readPath(form.workingConfig.settings, path) ?? '')}
+          onChange={(event) => form.change(path, event.target.value)}
+          className={cn(changed && changedFieldClassName)}
         />
+        {changed && <ChangeIndicator />}
+      </div>
+      {hint && (
+        <p className="max-w-prose text-pretty text-sm leading-relaxed text-muted-foreground">
+          {hint}
+        </p>
+      )}
+    </div>
+  )
+}
+
+/** A number with its unit, for the size at `path`. */
+function SettingSize({
+  form,
+  path,
+  label,
+  units,
+  disabled,
+  ...input
+}: {
+  form: SettingsForm
+  path: 'general.storage.maxUploadSize' | 'general.storage.quotas.default'
+  label: string
+  units: string[]
+  disabled?: boolean
+} & Pick<ComponentProps<typeof Input>, 'min' | 'placeholder'>) {
+  const { value, unit } = readPath(form.workingConfig.settings, path) as {
+    value: number
+    unit: string
+  }
+  const valueChanged = form.isChanged(`${path}.value`)
+  const unitChanged = form.isChanged(`${path}.unit`)
+  return (
+    <div className="flex min-w-0 flex-wrap items-center gap-2">
+      <div className="flex items-center gap-2">
+        <Input
+          {...input}
+          aria-label={label}
+          type="number"
+          inputMode="numeric"
+          disabled={disabled}
+          value={value}
+          onChange={(event) => {
+            const next = Number.parseInt(event.target.value, 10)
+            if (!Number.isNaN(next)) form.change(`${path}.value`, next)
+          }}
+          className={cn(
+            numberFieldClassName,
+            valueChanged && changedFieldClassName
+          )}
+        />
+        {valueChanged && <ChangeIndicator />}
+      </div>
+      <div className="flex shrink-0 items-center gap-2">
+        <Select
+          disabled={disabled}
+          value={unit}
+          onValueChange={(next) => form.change(`${path}.unit`, next)}
+        >
+          <SelectTrigger
+            aria-label={`${label} unit`}
+            className={cn(
+              numberFieldClassName,
+              unitChanged && changedFieldClassName
+            )}
+          >
+            <SelectValue placeholder="Unit" />
+          </SelectTrigger>
+          <SelectContent>
+            {units.map((option) => (
+              <SelectItem key={option} value={option}>
+                {option}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+        {unitChanged && <ChangeIndicator />}
       </div>
     </div>
   )
 }
 
 function SearchCard({ form }: { form: SettingsForm }) {
-  const {
-    can,
-    getFieldClasses,
-    handleSettingChange,
-    isFieldChanged,
-    savedConfig,
-    workingConfig,
-  } = form
+  const { ocr, visualSearch } = form.savedConfig.settings.general
   return (
     <Card id="image-search" className="scroll-mt-28">
       <CardHeader>
         <CardTitle>Search</CardTitle>
       </CardHeader>
       <CardContent className="space-y-6">
-        <div className="flex items-center justify-between gap-4">
-          <div className="min-w-0 flex-1 space-y-0.5">
-            <Label>Read text in images</Label>
-            <p className="max-w-prose text-pretty text-sm leading-relaxed text-muted-foreground">
-              Use text in uploaded images for search and tag rules.
-            </p>
-          </div>
-          <div className="flex shrink-0 items-center gap-2">
-            {isFieldChanged('general', ['ocr', 'enabled']) && (
-              <ChangeIndicator />
-            )}
-            <Switch
-              aria-label="Read text in images"
-              checked={workingConfig.settings.general.ocr.enabled}
-              onCheckedChange={(checked) =>
-                handleSettingChange('general', {
-                  ocr: { enabled: checked },
-                })
-              }
-              className={getFieldClasses('general', ['ocr', 'enabled'])}
-            />
-          </div>
-        </div>
-        <div className="flex items-center justify-between gap-4">
-          <div className="min-w-0 flex-1 space-y-0.5">
-            <Label htmlFor="visual-search">Visual search</Label>
-            <p
-              id="visual-search-description"
-              className="max-w-prose text-pretty text-sm leading-relaxed text-muted-foreground"
-            >
-              Search images and videos by description, like “dog on a beach”.
-              Runs on this server after a one-time 156 MB download.
-            </p>
-          </div>
-          <div className="flex shrink-0 items-center gap-2">
-            {isFieldChanged('general', ['visualSearch', 'enabled']) && (
-              <ChangeIndicator />
-            )}
-            <Switch
-              id="visual-search"
-              aria-describedby="visual-search-description"
-              checked={workingConfig.settings.general.visualSearch.enabled}
-              onCheckedChange={(checked) =>
-                handleSettingChange('general', {
-                  visualSearch: { enabled: checked },
-                })
-              }
-              className={getFieldClasses('general', [
-                'visualSearch',
-                'enabled',
-              ])}
-            />
-          </div>
-        </div>
+        <SettingSwitch
+          form={form}
+          path="general.ocr.enabled"
+          label="Read text in images"
+          hint="Use text in uploaded images for search and tag rules."
+        />
+        <SettingSwitch
+          form={form}
+          path="general.visualSearch.enabled"
+          label="Visual search"
+          hint="Search images and videos by description, like “dog on a beach”. Runs on this server after a one-time 156 MB download."
+        />
         <SearchIndexing
-          canManage={can('settings.general')}
-          saved={{
-            visualSearch: savedConfig.settings.general.visualSearch.enabled,
-            ocr: savedConfig.settings.general.ocr.enabled,
-          }}
+          canManage={form.can('settings.general')}
+          saved={{ visualSearch: visualSearch.enabled, ocr: ocr.enabled }}
         />
       </CardContent>
     </Card>
@@ -908,41 +772,19 @@ function SearchCard({ form }: { form: SettingsForm }) {
 }
 
 function CreditsCard({ form }: { form: SettingsForm }) {
-  const {
-    getFieldClasses,
-    handleSettingChange,
-    isFieldChanged,
-    workingConfig,
-  } = form
   return (
     <Card id="credits" className="scroll-mt-28">
       <CardHeader>
         <CardTitle>Credits</CardTitle>
       </CardHeader>
       <CardContent className="space-y-4">
-        <div className="flex items-center justify-between gap-4">
-          <div className="min-w-0 flex-1 space-y-0.5">
-            <Label>Show credits footer</Label>
-          </div>
-          <div className="flex shrink-0 items-center gap-2">
-            {isFieldChanged('general', ['credits', 'showFooter']) && (
-              <ChangeIndicator />
-            )}
-            <Switch
-              aria-label="Show credits footer"
-              checked={workingConfig.settings.general.credits.showFooter}
-              onCheckedChange={(checked) =>
-                handleSettingChange('general', {
-                  credits: { showFooter: checked },
-                })
-              }
-              className={getFieldClasses('general', ['credits', 'showFooter'])}
-            />
-          </div>
-        </div>
-
+        <SettingSwitch
+          form={form}
+          path="general.credits.showFooter"
+          label="Show credits footer"
+        />
         <Alert variant="info" role="status">
-          <InfoIcon aria-hidden="true" />
+          <InfoIcon />
           <AlertDescription>
             If you hide credits, consider sponsoring Flare.
           </AlertDescription>
@@ -968,7 +810,7 @@ function InstanceInfoCard({ buildInfo }: { buildInfo: BuildInfo }) {
               target="_blank"
               rel="noopener noreferrer"
             >
-              <Github aria-hidden="true" />
+              <Github />
               View on GitHub
             </a>
           </Button>
@@ -978,7 +820,7 @@ function InstanceInfoCard({ buildInfo }: { buildInfo: BuildInfo }) {
               target="_blank"
               rel="noopener noreferrer"
             >
-              <Heart aria-hidden="true" />
+              <Heart />
               Sponsor
             </a>
           </Button>
@@ -989,82 +831,30 @@ function InstanceInfoCard({ buildInfo }: { buildInfo: BuildInfo }) {
 }
 
 function RegistrationCard({ form }: { form: SettingsForm }) {
-  const {
-    getFieldClasses,
-    handleSettingChange,
-    isFieldChanged,
-    workingConfig,
-  } = form
   return (
     <Card id="registration" className="scroll-mt-28">
       <CardHeader>
         <CardTitle>Registration</CardTitle>
       </CardHeader>
       <CardContent className="space-y-6">
-        <div className="flex items-center justify-between gap-4">
-          <div className="min-w-0 flex-1 space-y-0.5">
-            <Label>Allow registrations</Label>
-          </div>
-          <div className="flex shrink-0 items-center gap-2">
-            {isFieldChanged('general', ['registrations', 'enabled']) && (
-              <ChangeIndicator />
-            )}
-            <Switch
-              aria-label="Allow registrations"
-              checked={workingConfig.settings.general.registrations.enabled}
-              onCheckedChange={(checked) =>
-                handleSettingChange('general', {
-                  registrations: {
-                    ...workingConfig.settings.general.registrations,
-                    enabled: checked,
-                  },
-                })
-              }
-              className={getFieldClasses('general', [
-                'registrations',
-                'enabled',
-              ])}
+        <SettingSwitch
+          form={form}
+          path="general.registrations.enabled"
+          label="Allow registrations"
+        />
+        {!form.workingConfig.settings.general.registrations.enabled && (
+          <>
+            <SettingInput
+              form={form}
+              path="general.registrations.disabledMessage"
+              label="Registration disabled message"
+              placeholder="Registrations are currently disabled"
+              hint="Shown on the sign-in page."
             />
-          </div>
-        </div>
-        {!workingConfig.settings.general.registrations.enabled && (
-          <div className="space-y-2">
-            <Label>Registration disabled message</Label>
-            <div className="flex shrink-0 items-center gap-2">
-              <Input
-                aria-label="Registration disabled message"
-                placeholder="Registrations are currently disabled"
-                value={
-                  workingConfig.settings.general.registrations
-                    .disabledMessage || ''
-                }
-                onChange={(e) =>
-                  handleSettingChange('general', {
-                    registrations: {
-                      ...workingConfig.settings.general.registrations,
-                      disabledMessage: e.target.value,
-                    },
-                  })
-                }
-                className={getFieldClasses('general', [
-                  'registrations',
-                  'disabledMessage',
-                ])}
-              />
-              {isFieldChanged('general', [
-                'registrations',
-                'disabledMessage',
-              ]) && <ChangeIndicator />}
-            </div>
             <p className="max-w-prose text-pretty text-sm leading-relaxed text-muted-foreground">
-              Shown on the sign-in page.
+              People with an active invite link can still create an account.
             </p>
-          </div>
-        )}
-        {!workingConfig.settings.general.registrations.enabled && (
-          <p className="max-w-prose text-pretty text-sm leading-relaxed text-muted-foreground">
-            People with an active invite link can still create an account.
-          </p>
+          </>
         )}
       </CardContent>
     </Card>
@@ -1082,44 +872,21 @@ function InvitesCard({
   setEveryoneCanInvite: Dispatch<SetStateAction<boolean>>
   inviteAccessChanged: boolean
 }) {
-  const {
-    can,
-    getFieldClasses,
-    handleSettingChange,
-    isFieldChanged,
-    workingConfig,
-  } = form
+  const { can, change, isChanged, workingConfig } = form
   return (
     <Card id="invites" className="scroll-mt-28">
       <CardHeader>
         <CardTitle>Invites</CardTitle>
       </CardHeader>
       <CardContent className="space-y-6">
-        <div className="flex items-center justify-between gap-4">
-          <div className="min-w-0 flex-1 space-y-0.5">
-            <Label htmlFor="everyone-can-invite">
-              Let everyone create invites
-            </Label>
-            <p className="max-w-prose text-pretty text-sm leading-relaxed text-muted-foreground">
-              Grants Create invites to Everyone. For specific groups, use Roles.
-              Administrators can always invite.
-            </p>
-          </div>
-          <div className="flex shrink-0 items-center gap-2">
-            {inviteAccessChanged && <ChangeIndicator />}
-            <Switch
-              id="everyone-can-invite"
-              checked={everyoneCanInvite}
-              onCheckedChange={setEveryoneCanInvite}
-              disabled={!can('invites.create')}
-              className={
-                inviteAccessChanged
-                  ? 'border-primary ring-1 ring-primary bg-primary/5'
-                  : ''
-              }
-            />
-          </div>
-        </div>
+        <SwitchRow
+          label="Let everyone create invites"
+          hint="Grants Create invites to Everyone. For specific groups, use Roles. Administrators can always invite."
+          changed={inviteAccessChanged}
+          checked={everyoneCanInvite}
+          onCheckedChange={setEveryoneCanInvite}
+          disabled={!can('invites.create')}
+        />
         {!can('invites.create') && (
           <p className="text-xs text-muted-foreground">
             You can change this only if your roles let you create invites
@@ -1141,52 +908,38 @@ function InvitesCard({
                 ['usesPerInvite', 'Uses per invite', 1, 100],
                 ['lifetimeDays', 'Longest expiry (days)', 1, 365],
               ] as const
-            ).map(([field, label, min, max]) => (
-              <div key={field} className="space-y-2">
-                <Label htmlFor={`invite-limit-${field}`}>{label}</Label>
-                <div className="flex shrink-0 items-center gap-2">
-                  <Input
-                    id={`invite-limit-${field}`}
-                    type="number"
-                    inputMode="numeric"
-                    min={min}
-                    max={max}
-                    value={
-                      workingConfig.settings.general.registrations.inviteLimits[
-                        field
-                      ]
-                    }
-                    onChange={(event) => {
-                      const value = Number.parseInt(event.target.value, 10)
-                      if (Number.isNaN(value)) return
-                      handleSettingChange('general', {
-                        registrations: {
-                          ...workingConfig.settings.general.registrations,
-                          inviteLimits: {
-                            ...workingConfig.settings.general.registrations
-                              .inviteLimits,
-                            [field]: Math.min(max, Math.max(min, value)),
-                          },
-                        },
-                      })
-                    }}
-                    className={cn(
-                      numberFieldClassName,
-                      getFieldClasses('general', [
-                        'registrations',
-                        'inviteLimits',
-                        field,
-                      ])
-                    )}
-                  />
-                  {isFieldChanged('general', [
-                    'registrations',
-                    'inviteLimits',
-                    field,
-                  ]) && <ChangeIndicator />}
+            ).map(([field, label, min, max]) => {
+              const path =
+                `general.registrations.inviteLimits.${field}` as const
+              return (
+                <div key={field} className="space-y-2">
+                  <Label htmlFor={`invite-limit-${field}`}>{label}</Label>
+                  <div className="flex shrink-0 items-center gap-2">
+                    <Input
+                      id={`invite-limit-${field}`}
+                      type="number"
+                      inputMode="numeric"
+                      min={min}
+                      max={max}
+                      value={
+                        workingConfig.settings.general.registrations
+                          .inviteLimits[field]
+                      }
+                      onChange={(event) => {
+                        const value = Number.parseInt(event.target.value, 10)
+                        if (Number.isNaN(value)) return
+                        change(path, Math.min(max, Math.max(min, value)))
+                      }}
+                      className={cn(
+                        numberFieldClassName,
+                        isChanged(path) && changedFieldClassName
+                      )}
+                    />
+                    {isChanged(path) && <ChangeIndicator />}
+                  </div>
                 </div>
-              </div>
-            ))}
+              )
+            })}
           </div>
         </div>
         {(can('users.read') || can('roles.manage')) && (
@@ -1212,238 +965,75 @@ function InvitesCard({
 }
 
 function SingleSignOnCard({ form }: { form: SettingsForm }) {
-  const {
-    getFieldClasses,
-    handleSettingChange,
-    isFieldChanged,
-    workingConfig,
-  } = form
   return (
     <Card id="single-sign-on" className="scroll-mt-28">
       <CardHeader>
         <CardTitle>Single sign-on (OIDC)</CardTitle>
       </CardHeader>
       <CardContent className="space-y-6">
-        <div className="flex items-center justify-between gap-4">
-          <div className="min-w-0 flex-1 space-y-0.5">
-            <Label>Enable OIDC sign-in</Label>
-          </div>
-          <div className="flex shrink-0 items-center gap-2">
-            {isFieldChanged('general', ['oidc', 'enabled']) && (
-              <ChangeIndicator />
-            )}
-            <Switch
-              aria-label="Enable OIDC sign-in"
-              checked={workingConfig.settings.general.oidc.enabled}
-              onCheckedChange={(checked) =>
-                handleSettingChange('general', {
-                  oidc: {
-                    ...workingConfig.settings.general.oidc,
-                    enabled: checked,
-                  },
-                })
-              }
-              className={getFieldClasses('general', ['oidc', 'enabled'])}
-            />
-          </div>
-        </div>
-
-        {workingConfig.settings.general.oidc.enabled && (
+        <SettingSwitch
+          form={form}
+          path="general.oidc.enabled"
+          label="Enable OIDC sign-in"
+        />
+        {form.workingConfig.settings.general.oidc.enabled && (
           <div className="space-y-4 rounded-xl border bg-muted/30 p-4">
-            <div className="space-y-2">
-              <Label>Issuer URL</Label>
-              <div className="flex shrink-0 items-center gap-2">
-                <Input
-                  aria-label="Issuer URL"
-                  value={workingConfig.settings.general.oidc.issuer}
-                  onChange={(e) =>
-                    handleSettingChange('general', {
-                      oidc: {
-                        ...workingConfig.settings.general.oidc,
-                        issuer: e.target.value,
-                      },
-                    })
-                  }
-                  placeholder="https://idp.example.com"
-                  className={getFieldClasses('general', ['oidc', 'issuer'])}
-                />
-                {isFieldChanged('general', ['oidc', 'issuer']) && (
-                  <ChangeIndicator />
-                )}
-              </div>
-              <p className="max-w-prose text-pretty text-sm leading-relaxed text-muted-foreground">
-                Flare discovers the provider&apos;s endpoints from{' '}
-                <code>{'{issuer}'}/.well-known/openid-configuration</code>.
-              </p>
-            </div>
-
-            <div className="space-y-2">
-              <Label>Client ID</Label>
-              <div className="flex shrink-0 items-center gap-2">
-                <Input
-                  aria-label="Client ID"
-                  value={workingConfig.settings.general.oidc.clientId}
-                  onChange={(e) =>
-                    handleSettingChange('general', {
-                      oidc: {
-                        ...workingConfig.settings.general.oidc,
-                        clientId: e.target.value,
-                      },
-                    })
-                  }
-                  className={getFieldClasses('general', ['oidc', 'clientId'])}
-                />
-                {isFieldChanged('general', ['oidc', 'clientId']) && (
-                  <ChangeIndicator />
-                )}
-              </div>
-            </div>
-
-            <div className="space-y-2">
-              <Label>Client secret</Label>
-              <div className="flex shrink-0 items-center gap-2">
-                <Input
-                  aria-label="Client secret"
-                  type="password"
-                  value={workingConfig.settings.general.oidc.clientSecret}
-                  onChange={(e) =>
-                    handleSettingChange('general', {
-                      oidc: {
-                        ...workingConfig.settings.general.oidc,
-                        clientSecret: e.target.value,
-                      },
-                    })
-                  }
-                  className={getFieldClasses('general', [
-                    'oidc',
-                    'clientSecret',
-                  ])}
-                />
-                {isFieldChanged('general', ['oidc', 'clientSecret']) && (
-                  <ChangeIndicator />
-                )}
-              </div>
-            </div>
-
-            <div className="space-y-2">
-              <Label>Sign-in button text</Label>
-              <div className="flex shrink-0 items-center gap-2">
-                <Input
-                  aria-label="Sign-in button text"
-                  value={workingConfig.settings.general.oidc.buttonText}
-                  onChange={(e) =>
-                    handleSettingChange('general', {
-                      oidc: {
-                        ...workingConfig.settings.general.oidc,
-                        buttonText: e.target.value,
-                      },
-                    })
-                  }
-                  placeholder="Sign in with SSO"
-                  className={getFieldClasses('general', ['oidc', 'buttonText'])}
-                />
-                {isFieldChanged('general', ['oidc', 'buttonText']) && (
-                  <ChangeIndicator />
-                )}
-              </div>
-            </div>
-
-            <div className="flex items-center justify-between gap-4">
-              <div className="min-w-0 flex-1 space-y-0.5">
-                <Label>Auto-provision users</Label>
-                <p className="max-w-prose text-pretty text-sm leading-relaxed text-muted-foreground">
-                  Create an account on the first SSO sign-in.
-                </p>
-              </div>
-              <div className="flex shrink-0 items-center gap-2">
-                {isFieldChanged('general', ['oidc', 'autoProvision']) && (
-                  <ChangeIndicator />
-                )}
-                <Switch
-                  aria-label="Auto-provision users"
-                  checked={workingConfig.settings.general.oidc.autoProvision}
-                  onCheckedChange={(checked) =>
-                    handleSettingChange('general', {
-                      oidc: {
-                        ...workingConfig.settings.general.oidc,
-                        autoProvision: checked,
-                      },
-                    })
-                  }
-                  className={getFieldClasses('general', [
-                    'oidc',
-                    'autoProvision',
-                  ])}
-                />
-              </div>
-            </div>
-
+            <SettingInput
+              form={form}
+              path="general.oidc.issuer"
+              label="Issuer URL"
+              placeholder="https://idp.example.com"
+              hint={
+                <>
+                  Flare discovers the provider&apos;s endpoints from{' '}
+                  <code>{'{issuer}'}/.well-known/openid-configuration</code>.
+                </>
+              }
+            />
+            <SettingInput
+              form={form}
+              path="general.oidc.clientId"
+              label="Client ID"
+            />
+            <SettingInput
+              form={form}
+              path="general.oidc.clientSecret"
+              label="Client secret"
+              type="password"
+            />
+            <SettingInput
+              form={form}
+              path="general.oidc.buttonText"
+              label="Sign-in button text"
+              placeholder="Sign in with SSO"
+            />
+            <SettingSwitch
+              form={form}
+              path="general.oidc.autoProvision"
+              label="Auto-provision users"
+              hint="Create an account on the first SSO sign-in."
+            />
             <p className="max-w-prose text-pretty text-sm leading-relaxed text-muted-foreground">
               Matching email addresses won’t link accounts. Existing users must
               sign in locally or use their linked SSO account.
             </p>
-
-            <div className="flex items-center justify-between gap-4">
-              <div className="min-w-0 flex-1 space-y-0.5">
-                <Label>Require verified email</Label>
-                <p className="max-w-prose text-pretty text-sm leading-relaxed text-muted-foreground">
-                  The provider must confirm the address first. Turn off only if
-                  you trust every account your provider can create.
-                </p>
-              </div>
-              <div className="flex shrink-0 items-center gap-2">
-                {isFieldChanged('general', [
-                  'oidc',
-                  'requireEmailVerified',
-                ]) && <ChangeIndicator />}
-                <Switch
-                  aria-label="Require verified email"
-                  checked={
-                    workingConfig.settings.general.oidc.requireEmailVerified
-                  }
-                  onCheckedChange={(checked) =>
-                    handleSettingChange('general', {
-                      oidc: {
-                        ...workingConfig.settings.general.oidc,
-                        requireEmailVerified: checked,
-                      },
-                    })
-                  }
-                  className={getFieldClasses('general', [
-                    'oidc',
-                    'requireEmailVerified',
-                  ])}
-                />
-              </div>
-            </div>
-
-            <div className="flex items-center justify-between gap-4">
-              <div className="min-w-0 flex-1 space-y-0.5">
-                <Label>OIDC auto-login</Label>
-                <p className="max-w-prose text-pretty text-sm leading-relaxed text-muted-foreground">
+            <SettingSwitch
+              form={form}
+              path="general.oidc.requireEmailVerified"
+              label="Require verified email"
+              hint="The provider must confirm the address first. Turn off only if you trust every account your provider can create."
+            />
+            <SettingSwitch
+              form={form}
+              path="general.oidc.enforceSso"
+              label="OIDC auto-login"
+              hint={
+                <>
                   Go straight to the provider. For password sign-in, visit{' '}
                   <code className="break-all">{LOCAL_SIGN_IN_PATH}</code>.
-                </p>
-              </div>
-              <div className="flex shrink-0 items-center gap-2">
-                {isFieldChanged('general', ['oidc', 'enforceSso']) && (
-                  <ChangeIndicator />
-                )}
-                <Switch
-                  aria-label="OIDC auto-login"
-                  checked={workingConfig.settings.general.oidc.enforceSso}
-                  onCheckedChange={(checked) =>
-                    handleSettingChange('general', {
-                      oidc: {
-                        ...workingConfig.settings.general.oidc,
-                        enforceSso: checked,
-                      },
-                    })
-                  }
-                  className={getFieldClasses('general', ['oidc', 'enforceSso'])}
-                />
-              </div>
-            </div>
+                </>
+              }
+            />
           </div>
         )}
       </CardContent>
@@ -1454,28 +1044,18 @@ function SingleSignOnCard({ form }: { form: SettingsForm }) {
 function McpServerCard({
   form,
   buildInfo,
-  confirmingAdministrationOff,
-  setConfirmingAdministrationOff,
   mcpUrl,
 }: {
   form: SettingsForm
   buildInfo: BuildInfo
-  confirmingAdministrationOff: boolean
-  setConfirmingAdministrationOff: Dispatch<SetStateAction<boolean>>
   mcpUrl: string
 }) {
-  const {
-    can,
-    getFieldClasses,
-    handleSettingChange,
-    isFieldChanged,
-    savedConfig,
-    workingConfig,
-  } = form
-  const setAdministration = (administration: boolean) =>
-    handleSettingChange('general', {
-      mcp: { ...workingConfig.settings.general.mcp, administration },
-    })
+  const { can, change, isChanged, savedConfig, workingConfig } = form
+  const { mcp } = workingConfig.settings.general
+  // Turning administration through MCP off takes its permissions from every
+  // agent for good, so that waits for a confirmation.
+  const [confirmingAdministrationOff, setConfirmingAdministrationOff] =
+    useState(false)
 
   return (
     <Card id="mcp-server" className="scroll-mt-28">
@@ -1486,74 +1066,27 @@ function McpServerCard({
         </CardDescription>
       </CardHeader>
       <CardContent className="space-y-6">
-        <div className="flex items-center justify-between gap-4">
-          <div className="min-w-0 flex-1 space-y-0.5">
-            <Label>Enable the MCP server</Label>
-            <p className="max-w-prose text-pretty text-sm leading-relaxed text-muted-foreground">
-              Users sign in or provide a token. Agents can only do what both the
-              connection and the user’s role allow.
-            </p>
-          </div>
-          <div className="flex shrink-0 items-center gap-2">
-            {isFieldChanged('general', ['mcp', 'enabled']) && (
-              <ChangeIndicator />
-            )}
-            <Switch
-              aria-label="Enable the MCP server"
-              checked={workingConfig.settings.general.mcp.enabled}
-              onCheckedChange={(checked) =>
-                handleSettingChange('general', {
-                  mcp: {
-                    ...workingConfig.settings.general.mcp,
-                    enabled: checked,
-                  },
-                })
-              }
-              className={getFieldClasses('general', ['mcp', 'enabled'])}
+        <SettingSwitch
+          form={form}
+          path="general.mcp.enabled"
+          label="Enable the MCP server"
+          hint="Users sign in or provide a token. Agents can only do what both the connection and the user’s role allow."
+        />
+        {mcp.enabled && (
+          <>
+            <SwitchRow
+              label="Allow administration through MCP"
+              hint={`Agents can manage users, roles, other users’ content and settings only with permission from both the connection and the account’s role.${can('administrator') ? '' : ' Only an administrator can change this.'}`}
+              changed={isChanged('general.mcp.administration')}
+              checked={mcp.administration}
+              disabled={!can('administrator')}
+              onCheckedChange={(checked) => {
+                // Only a saved grant has anything to take away.
+                if (!checked && savedConfig.settings.general.mcp.administration)
+                  setConfirmingAdministrationOff(true)
+                else change('general.mcp.administration', checked)
+              }}
             />
-          </div>
-        </div>
-        {workingConfig.settings.general.mcp.enabled && (
-          <div className="flex items-center justify-between gap-4">
-            <div className="min-w-0 flex-1 space-y-0.5">
-              <Label htmlFor="mcp-administration">
-                Allow administration through MCP
-              </Label>
-              <p
-                id="mcp-administration-description"
-                className="max-w-prose text-pretty text-sm leading-relaxed text-muted-foreground"
-              >
-                Agents can manage users, roles, other users’ content and
-                settings only with permission from both the connection and the
-                account’s role.
-                {!can('administrator') &&
-                  ' Only an administrator can change this.'}
-              </p>
-            </div>
-            <div className="flex shrink-0 items-center gap-2">
-              {isFieldChanged('general', ['mcp', 'administration']) && (
-                <ChangeIndicator />
-              )}
-              <Switch
-                id="mcp-administration"
-                aria-describedby="mcp-administration-description"
-                checked={workingConfig.settings.general.mcp.administration}
-                disabled={!can('administrator')}
-                onCheckedChange={(checked) => {
-                  // Only a saved grant has anything to take away.
-                  if (
-                    !checked &&
-                    savedConfig.settings.general.mcp.administration
-                  )
-                    setConfirmingAdministrationOff(true)
-                  else setAdministration(checked)
-                }}
-                className={getFieldClasses('general', [
-                  'mcp',
-                  'administration',
-                ])}
-              />
-            </div>
             <AlertDialog
               open={confirmingAdministrationOff}
               onOpenChange={setConfirmingAdministrationOff}
@@ -1571,7 +1104,7 @@ function McpServerCard({
                 <AlertDialogFooter>
                   <AlertDialogCancel>Cancel</AlertDialogCancel>
                   <AlertDialogAction
-                    onClick={() => setAdministration(false)}
+                    onClick={() => change('general.mcp.administration', false)}
                     className={destructiveActionClassName}
                   >
                     Turn off
@@ -1579,9 +1112,9 @@ function McpServerCard({
                 </AlertDialogFooter>
               </AlertDialogContent>
             </AlertDialog>
-          </div>
+          </>
         )}
-        {workingConfig.settings.general.mcp.enabled && (
+        {mcp.enabled && (
           <div className="space-y-2">
             <Label htmlFor="mcp-server-url">Server URL</Label>
             <div className="flex max-w-xl flex-col gap-2 sm:flex-row">
@@ -1637,13 +1170,8 @@ function FileStorageCard({
   form: SettingsForm
   buildInfo: BuildInfo
 }) {
-  const {
-    getFieldClasses,
-    handleSettingChange,
-    isFieldChanged,
-    workingConfig,
-  } = form
-  const providerChanged = isFieldChanged('general', ['storage', 'provider'])
+  const { provider } = form.workingConfig.settings.general.storage
+  const providerChanged = form.isChanged('general.storage.provider')
   return (
     <Card id="file-storage" className="scroll-mt-28">
       <CardHeader>
@@ -1654,14 +1182,9 @@ function FileStorageCard({
           <Label>Storage provider</Label>
           <div className="flex shrink-0 items-center gap-2">
             <Select
-              value={workingConfig.settings.general.storage.provider}
+              value={provider}
               onValueChange={(value) =>
-                handleSettingChange('general', {
-                  storage: {
-                    ...workingConfig.settings.general.storage,
-                    provider: value as 'local' | 's3',
-                  },
-                })
+                form.change('general.storage.provider', value)
               }
             >
               <SelectTrigger
@@ -1669,7 +1192,7 @@ function FileStorageCard({
                 aria-describedby={
                   providerChanged ? 'storage-provider-change' : undefined
                 }
-                className={getFieldClasses('general', ['storage', 'provider'])}
+                className={cn(providerChanged && changedFieldClassName)}
               >
                 <SelectValue />
               </SelectTrigger>
@@ -1698,9 +1221,7 @@ function FileStorageCard({
             </p>
           )}
         </div>
-        {workingConfig.settings.general.storage.provider === 's3' && (
-          <S3Settings form={form} />
-        )}
+        {provider === 's3' && <S3Settings form={form} />}
         <MaxUploadSize form={form} />
         <ExportLifetime form={form} />
       </CardContent>
@@ -1709,239 +1230,63 @@ function FileStorageCard({
 }
 
 function S3Settings({ form }: { form: SettingsForm }) {
-  const {
-    getFieldClasses,
-    handleSettingChange,
-    isFieldChanged,
-    workingConfig,
-  } = form
   return (
     <div className="space-y-4 rounded-xl border bg-muted/30 p-4">
-      <div className="space-y-2">
-        <Label>S3 bucket</Label>
-        <div className="flex shrink-0 items-center gap-2">
-          <Input
-            aria-label="S3 bucket"
-            value={workingConfig.settings.general.storage.s3.bucket}
-            onChange={(e) =>
-              handleSettingChange('general', {
-                storage: {
-                  ...workingConfig.settings.general.storage,
-                  s3: {
-                    ...workingConfig.settings.general.storage.s3,
-                    bucket: e.target.value,
-                  },
-                },
-              })
-            }
-            placeholder="my-bucket"
-            className={getFieldClasses('general', ['storage', 's3', 'bucket'])}
-          />
-          {isFieldChanged('general', ['storage', 's3', 'bucket']) && (
-            <ChangeIndicator />
-          )}
-        </div>
-      </div>
-
-      <div className="space-y-2">
-        <Label>Region</Label>
-        <div className="flex shrink-0 items-center gap-2">
-          <Input
-            aria-label="Region"
-            value={workingConfig.settings.general.storage.s3.region}
-            onChange={(e) =>
-              handleSettingChange('general', {
-                storage: {
-                  ...workingConfig.settings.general.storage,
-                  s3: {
-                    ...workingConfig.settings.general.storage.s3,
-                    region: e.target.value,
-                  },
-                },
-              })
-            }
-            placeholder="us-east-1"
-            className={getFieldClasses('general', ['storage', 's3', 'region'])}
-          />
-          {isFieldChanged('general', ['storage', 's3', 'region']) && (
-            <ChangeIndicator />
-          )}
-        </div>
-      </div>
-
-      <div className="space-y-2">
-        <Label>Access key ID</Label>
-        <div className="flex shrink-0 items-center gap-2">
-          <Input
-            aria-label="Access key ID"
-            type="password"
-            value={workingConfig.settings.general.storage.s3.accessKeyId}
-            onChange={(e) =>
-              handleSettingChange('general', {
-                storage: {
-                  ...workingConfig.settings.general.storage,
-                  s3: {
-                    ...workingConfig.settings.general.storage.s3,
-                    accessKeyId: e.target.value,
-                  },
-                },
-              })
-            }
-            placeholder="AKIAXXXXXXXXXXXXXXXX"
-            className={getFieldClasses('general', [
-              'storage',
-              's3',
-              'accessKeyId',
-            ])}
-          />
-          {isFieldChanged('general', ['storage', 's3', 'accessKeyId']) && (
-            <ChangeIndicator />
-          )}
-        </div>
-      </div>
-
-      <div className="space-y-2">
-        <Label>Secret access key</Label>
-        <div className="flex shrink-0 items-center gap-2">
-          <Input
-            aria-label="Secret access key"
-            type="password"
-            value={workingConfig.settings.general.storage.s3.secretAccessKey}
-            onChange={(e) =>
-              handleSettingChange('general', {
-                storage: {
-                  ...workingConfig.settings.general.storage,
-                  s3: {
-                    ...workingConfig.settings.general.storage.s3,
-                    secretAccessKey: e.target.value,
-                  },
-                },
-              })
-            }
-            className={getFieldClasses('general', [
-              'storage',
-              's3',
-              'secretAccessKey',
-            ])}
-          />
-          {isFieldChanged('general', ['storage', 's3', 'secretAccessKey']) && (
-            <ChangeIndicator />
-          )}
-        </div>
-      </div>
-
-      <div className="space-y-2">
-        <Label>
-          Custom endpoint{' '}
-          <span className="font-normal text-muted-foreground">(optional)</span>
-        </Label>
-        <div className="flex shrink-0 items-center gap-2">
-          <Input
-            aria-label="Custom endpoint (optional)"
-            value={workingConfig.settings.general.storage.s3.endpoint || ''}
-            onChange={(e) =>
-              handleSettingChange('general', {
-                storage: {
-                  ...workingConfig.settings.general.storage,
-                  s3: {
-                    ...workingConfig.settings.general.storage.s3,
-                    endpoint: e.target.value,
-                  },
-                },
-              })
-            }
-            placeholder="https://s3.custom-domain.com"
-            className={getFieldClasses('general', [
-              'storage',
-              's3',
-              'endpoint',
-            ])}
-          />
-          {isFieldChanged('general', ['storage', 's3', 'endpoint']) && (
-            <ChangeIndicator />
-          )}
-        </div>
-        <p className="max-w-prose text-pretty text-sm leading-relaxed text-muted-foreground">
-          For S3-compatible services like MinIO or DigitalOcean Spaces.
-        </p>
-      </div>
-
-      <div className="flex items-center justify-between gap-4">
-        <div className="min-w-0 flex-1 space-y-0.5">
-          <Label>Force path style</Label>
-          <p className="max-w-prose text-pretty text-sm leading-relaxed text-muted-foreground">
-            For services that expect endpoint/bucket/key URLs instead of a
-            bucket subdomain.
-          </p>
-        </div>
-        <div className="flex shrink-0 items-center gap-2">
-          {isFieldChanged('general', ['storage', 's3', 'forcePathStyle']) && (
-            <ChangeIndicator />
-          )}
-          <Switch
-            aria-label="Force path style"
-            checked={workingConfig.settings.general.storage.s3.forcePathStyle}
-            onCheckedChange={(checked) =>
-              handleSettingChange('general', {
-                storage: {
-                  ...workingConfig.settings.general.storage,
-                  s3: {
-                    ...workingConfig.settings.general.storage.s3,
-                    forcePathStyle: checked,
-                  },
-                },
-              })
-            }
-            className={getFieldClasses('general', [
-              'storage',
-              's3',
-              'forcePathStyle',
-            ])}
-          />
-        </div>
-      </div>
+      <SettingInput
+        form={form}
+        path="general.storage.s3.bucket"
+        label="S3 bucket"
+        placeholder="my-bucket"
+      />
+      <SettingInput
+        form={form}
+        path="general.storage.s3.region"
+        label="Region"
+        placeholder="us-east-1"
+      />
+      <SettingInput
+        form={form}
+        path="general.storage.s3.accessKeyId"
+        label="Access key ID"
+        type="password"
+        placeholder="AKIAXXXXXXXXXXXXXXXX"
+      />
+      <SettingInput
+        form={form}
+        path="general.storage.s3.secretAccessKey"
+        label="Secret access key"
+        type="password"
+      />
+      <SettingInput
+        form={form}
+        path="general.storage.s3.endpoint"
+        label={
+          <>
+            Custom endpoint{' '}
+            <span className="font-normal text-muted-foreground">
+              (optional)
+            </span>
+          </>
+        }
+        placeholder="https://s3.custom-domain.com"
+        hint="For S3-compatible services like MinIO or DigitalOcean Spaces."
+      />
+      <SettingSwitch
+        form={form}
+        path="general.storage.s3.forcePathStyle"
+        label="Force path style"
+        hint="For services that expect endpoint/bucket/key URLs instead of a bucket subdomain."
+      />
     </div>
   )
 }
 
 function MaxUploadSize({ form }: { form: SettingsForm }) {
-  const {
-    getFieldClasses,
-    handleSettingChange,
-    isFieldChanged,
-    workingConfig,
-  } = form
-  const limit = workingConfig.settings.general.storage.maxUploadSize
-  const unlimited = Boolean(limit.unlimited)
-
-  const handleMaxUploadSizeChange = (value: string) => {
-    if (!workingConfig?.settings?.general?.storage) return
-    const numValue = Number.parseInt(value)
-    if (Number.isNaN(numValue)) return
-
-    handleSettingChange('general', {
-      storage: {
-        ...workingConfig.settings.general.storage,
-        maxUploadSize: {
-          ...workingConfig.settings.general.storage.maxUploadSize,
-          value: numValue,
-        },
-      },
-    })
-  }
-
-  const handleUnlimitedToggle = (checked: boolean) => {
-    handleSettingChange('general', {
-      storage: {
-        ...workingConfig.settings.general.storage,
-        maxUploadSize: {
-          ...workingConfig.settings.general.storage.maxUploadSize,
-          unlimited: checked,
-        },
-      },
-    })
-  }
-
+  const unlimited = Boolean(
+    form.workingConfig.settings.general.storage.maxUploadSize.unlimited
+  )
+  const unlimitedPath = 'general.storage.maxUploadSize.unlimited'
+  const unlimitedChanged = form.isChanged(unlimitedPath)
   return (
     <div className="space-y-3">
       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -1956,87 +1301,21 @@ function MaxUploadSize({ form }: { form: SettingsForm }) {
           <Switch
             id="max-upload-size-unlimited"
             checked={unlimited}
-            onCheckedChange={handleUnlimitedToggle}
-            className={getFieldClasses('general', [
-              'storage',
-              'maxUploadSize',
-              'unlimited',
-            ])}
+            onCheckedChange={(checked) => form.change(unlimitedPath, checked)}
+            className={cn(unlimitedChanged && changedFieldClassName)}
           />
-          {isFieldChanged('general', [
-            'storage',
-            'maxUploadSize',
-            'unlimited',
-          ]) && <ChangeIndicator />}
+          {unlimitedChanged && <ChangeIndicator />}
         </div>
       </div>
       {!unlimited && (
-        <div className="flex min-w-0 flex-wrap items-center gap-2">
-          <div className="flex items-center gap-2">
-            <Input
-              aria-label="Maximum upload size"
-              type="number"
-              inputMode="numeric"
-              min={1}
-              value={limit.value}
-              onChange={(e) => handleMaxUploadSizeChange(e.target.value)}
-              placeholder="100"
-              className={cn(
-                numberFieldClassName,
-                getFieldClasses('general', [
-                  'storage',
-                  'maxUploadSize',
-                  'value',
-                ])
-              )}
-            />
-            {isFieldChanged('general', [
-              'storage',
-              'maxUploadSize',
-              'value',
-            ]) && <ChangeIndicator />}
-          </div>
-          <div className="flex shrink-0 items-center gap-2">
-            <Select
-              value={limit.unit}
-              onValueChange={(value) =>
-                handleSettingChange('general', {
-                  storage: {
-                    ...workingConfig.settings.general.storage,
-                    maxUploadSize: {
-                      ...workingConfig.settings.general.storage.maxUploadSize,
-                      unit: value as 'MB' | 'GB' | 'TB',
-                    },
-                  },
-                })
-              }
-            >
-              <SelectTrigger
-                aria-label="Maximum upload size unit"
-                className={cn(
-                  numberFieldClassName,
-                  getFieldClasses('general', [
-                    'storage',
-                    'maxUploadSize',
-                    'unit',
-                  ])
-                )}
-              >
-                <SelectValue placeholder="Unit" />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="MB">MB</SelectItem>
-                <SelectItem value="GB">GB</SelectItem>
-                <SelectItem value="TB">TB</SelectItem>
-              </SelectContent>
-            </Select>
-            {isFieldChanged('general', [
-              'storage',
-              'maxUploadSize',
-              'unit',
-            ]) && <ChangeIndicator />}
-          </div>
-        </div>
+        <SettingSize
+          form={form}
+          path="general.storage.maxUploadSize"
+          label="Maximum upload size"
+          units={['MB', 'GB', 'TB']}
+          min={1}
+          placeholder="100"
+        />
       )}
     </div>
   )
@@ -2052,14 +1331,8 @@ function lifetimeLabel(hours: number) {
 }
 
 function ExportLifetime({ form }: { form: SettingsForm }) {
-  const {
-    getFieldClasses,
-    handleSettingChange,
-    isFieldChanged,
-    workingConfig,
-  } = form
-  const { storage } = workingConfig.settings.general
-  const hours = storage.exportLifetimeHours
+  const hours = form.workingConfig.settings.general.storage.exportLifetimeHours
+  const changed = form.isChanged('general.storage.exportLifetimeHours')
   const choices = EXPORT_LIFETIME_CHOICES.some((item) => item.hours === hours)
     ? EXPORT_LIFETIME_CHOICES
     : [...EXPORT_LIFETIME_CHOICES, { hours, label: lifetimeLabel(hours) }].sort(
@@ -2072,17 +1345,12 @@ function ExportLifetime({ form }: { form: SettingsForm }) {
         <Select
           value={String(hours)}
           onValueChange={(value) =>
-            handleSettingChange('general', {
-              storage: { ...storage, exportLifetimeHours: Number(value) },
-            })
+            form.change('general.storage.exportLifetimeHours', Number(value))
           }
         >
           <SelectTrigger
             id="export-lifetime"
-            className={cn(
-              'w-40',
-              getFieldClasses('general', ['storage', 'exportLifetimeHours'])
-            )}
+            className={cn('w-40', changed && changedFieldClassName)}
           >
             <SelectValue />
           </SelectTrigger>
@@ -2094,9 +1362,7 @@ function ExportLifetime({ form }: { form: SettingsForm }) {
             ))}
           </SelectContent>
         </Select>
-        {isFieldChanged('general', ['storage', 'exportLifetimeHours']) && (
-          <ChangeIndicator />
-        )}
+        {changed && <ChangeIndicator />}
       </div>
       <p className="max-w-prose text-pretty text-sm leading-relaxed text-muted-foreground">
         Exports use storage until deleted and don’t count toward quotas.
@@ -2106,154 +1372,33 @@ function ExportLifetime({ form }: { form: SettingsForm }) {
 }
 
 function StorageQuotasCard({ form }: { form: SettingsForm }) {
-  const {
-    can,
-    getFieldClasses,
-    handleSettingChange,
-    isFieldChanged,
-    workingConfig,
-  } = form
-  const quotasOn = workingConfig.settings.general.storage.quotas.enabled
-  const handleStorageQuotaChange = (value: string) => {
-    if (!workingConfig?.settings?.general?.storage) return
-    const numValue = Number.parseInt(value)
-    if (Number.isNaN(numValue)) return
-
-    handleSettingChange('general', {
-      storage: {
-        ...workingConfig.settings.general.storage,
-        quotas: {
-          ...workingConfig.settings.general.storage.quotas,
-          default: {
-            ...workingConfig.settings.general.storage.quotas.default,
-            value: numValue,
-          },
-        },
-      },
-    })
-  }
-
+  const quotasOn = form.workingConfig.settings.general.storage.quotas.enabled
   return (
     <Card id="storage-quotas" className="scroll-mt-28">
       <CardHeader>
         <CardTitle>Storage quotas</CardTitle>
       </CardHeader>
       <CardContent className="space-y-6">
-        <div className="flex items-center justify-between gap-4">
-          <div className="min-w-0 flex-1 space-y-0.5">
-            <Label>User quotas</Label>
-          </div>
-          <div className="flex shrink-0 items-center gap-2">
-            {isFieldChanged('general', ['storage', 'quotas', 'enabled']) && (
-              <ChangeIndicator />
-            )}
-            <Switch
-              aria-label="User quotas"
-              checked={quotasOn}
-              onCheckedChange={(checked) =>
-                handleSettingChange('general', {
-                  storage: {
-                    ...workingConfig.settings.general.storage,
-                    quotas: {
-                      ...workingConfig.settings.general.storage.quotas,
-                      enabled: checked,
-                    },
-                  },
-                })
-              }
-              className={getFieldClasses('general', [
-                'storage',
-                'quotas',
-                'enabled',
-              ])}
-            />
-          </div>
-        </div>
+        <SettingSwitch
+          form={form}
+          path="general.storage.quotas.enabled"
+          label="User quotas"
+        />
         <div className="space-y-2">
           <Label className={cn(!quotasOn && 'text-muted-foreground')}>
             Data quota per user
           </Label>
-          <div className="flex min-w-0 flex-wrap items-center gap-2">
-            <div className="flex items-center gap-2">
-              <Input
-                aria-label="Data quota per user"
-                type="number"
-                inputMode="numeric"
-                disabled={!quotasOn}
-                value={
-                  workingConfig.settings.general.storage.quotas.default.value
-                }
-                onChange={(e) => handleStorageQuotaChange(e.target.value)}
-                placeholder="500"
-                className={cn(
-                  numberFieldClassName,
-                  getFieldClasses('general', [
-                    'storage',
-                    'quotas',
-                    'default',
-                    'value',
-                  ])
-                )}
-              />
-              {isFieldChanged('general', [
-                'storage',
-                'quotas',
-                'default',
-                'value',
-              ]) && <ChangeIndicator />}
-            </div>
-            <div className="flex shrink-0 items-center gap-2">
-              <Select
-                disabled={!quotasOn}
-                value={
-                  workingConfig.settings.general.storage.quotas.default.unit
-                }
-                onValueChange={(value) =>
-                  handleSettingChange('general', {
-                    storage: {
-                      ...workingConfig.settings.general.storage,
-                      quotas: {
-                        ...workingConfig.settings.general.storage.quotas,
-                        default: {
-                          ...workingConfig.settings.general.storage.quotas
-                            .default,
-                          unit: value as 'MB' | 'GB',
-                        },
-                      },
-                    },
-                  })
-                }
-              >
-                <SelectTrigger
-                  aria-label="Data quota per user unit"
-                  className={cn(
-                    numberFieldClassName,
-                    getFieldClasses('general', [
-                      'storage',
-                      'quotas',
-                      'default',
-                      'unit',
-                    ])
-                  )}
-                >
-                  <SelectValue placeholder="Unit" />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="MB">MB</SelectItem>
-                  <SelectItem value="GB">GB</SelectItem>
-                </SelectContent>
-              </Select>
-              {isFieldChanged('general', [
-                'storage',
-                'quotas',
-                'default',
-                'unit',
-              ]) && <ChangeIndicator />}
-            </div>
-          </div>
+          <SettingSize
+            form={form}
+            path="general.storage.quotas.default"
+            label="Data quota per user"
+            units={['MB', 'GB']}
+            disabled={!quotasOn}
+            placeholder="500"
+          />
           <p className="max-w-prose text-pretty text-sm leading-relaxed text-muted-foreground">
             Applies to everyone except users with “Bypass storage quota”.
-            {can('roles.manage') && (
+            {form.can('roles.manage') && (
               <>
                 {' '}
                 <Link href="/dashboard/roles" className={textLinkClassName}>
@@ -2269,65 +1414,50 @@ function StorageQuotasCard({ form }: { form: SettingsForm }) {
 }
 
 function FaviconCard({
-  faviconPreviewUrl,
-  faviconRemoval,
-  hasFaviconChanged,
+  favicon: { draft, setDraft, previewUrl },
+  saved,
   isSaving,
-  savedFavicon,
-  setFaviconPreviewUrl,
-  setFaviconRemoval,
-  setPendingFaviconFile,
-  shownFavicon,
 }: {
-  faviconPreviewUrl: string | null
-  faviconRemoval: boolean
-  hasFaviconChanged: () => boolean
+  favicon: FaviconDraft
+  saved: string | null
   isSaving: boolean
-  savedFavicon: string | null
-  setFaviconPreviewUrl: Dispatch<SetStateAction<string | null>>
-  setFaviconRemoval: Dispatch<SetStateAction<boolean>>
-  setPendingFaviconFile: Dispatch<SetStateAction<File | null>>
-  shownFavicon: string | null
 }) {
+  const savedUrl = faviconUrl(saved)
+  const shownUrl = draft === 'removed' ? null : (previewUrl ?? savedUrl)
   return (
     <Card>
       <CardHeader className="flex flex-row items-start justify-between gap-4 space-y-0">
         <div className="space-y-1.5">
           <CardTitle>Favicon</CardTitle>
         </div>
-        {hasFaviconChanged() && <ChangeIndicator />}
+        {draft && <ChangeIndicator />}
       </CardHeader>
       <CardContent className="space-y-3">
         <div className="flex min-h-11 items-center justify-between gap-3 rounded-lg border bg-muted/20 px-3 py-2">
           <div className="flex min-w-0 items-center gap-2">
             <img
-              src={shownFavicon ?? '/icon.svg'}
+              src={shownUrl ?? '/icon.svg'}
               alt=""
               className="h-6 w-6 shrink-0"
             />
             <span className="truncate text-sm text-muted-foreground">
-              {faviconPreviewUrl
+              {previewUrl
                 ? 'New favicon (unsaved)'
-                : faviconRemoval
+                : draft
                   ? 'Flare icon (unsaved)'
-                  : savedFavicon
+                  : savedUrl
                     ? 'Current favicon'
                     : 'Flare icon'}
             </span>
           </div>
-          {shownFavicon && (
+          {shownUrl && (
             <Button
               type="button"
               variant="ghost"
               size="sm"
               disabled={isSaving}
               aria-label="Remove favicon"
-              onClick={() => {
-                if (faviconPreviewUrl) URL.revokeObjectURL(faviconPreviewUrl)
-                setFaviconPreviewUrl(null)
-                setPendingFaviconFile(null)
-                setFaviconRemoval(savedFavicon !== null)
-              }}
+              onClick={() => setDraft(savedUrl ? 'removed' : null)}
             >
               <Trash2 className="h-4 w-4" />
               Remove
@@ -2352,7 +1482,7 @@ function FaviconCard({
                 className="sr-only"
                 aria-label="Upload favicon"
                 accept={FAVICON_TYPE}
-                onChange={async (e) => {
+                onChange={(e) => {
                   const file = e.target.files?.[0]
                   // Lets the same file be chosen again after Remove.
                   e.target.value = ''
@@ -2364,23 +1494,7 @@ function FaviconCard({
                     return
                   }
 
-                  try {
-                    if (faviconPreviewUrl) {
-                      URL.revokeObjectURL(faviconPreviewUrl)
-                    }
-
-                    const previewUrl = URL.createObjectURL(file)
-                    setFaviconPreviewUrl(previewUrl)
-
-                    setPendingFaviconFile(file)
-                    setFaviconRemoval(false)
-                  } catch (error) {
-                    console.error('Failed to handle favicon:', error)
-                    toast({
-                      title: 'Couldn’t read that file',
-                      variant: 'destructive',
-                    })
-                  }
+                  setDraft({ file, url: URL.createObjectURL(file) })
                 }}
               />
             </label>
@@ -2392,13 +1506,11 @@ function FaviconCard({
 }
 
 function ClassicColors({ form }: { form: SettingsForm }) {
-  const { handleSettingChange, workingConfig } = form
+  const { change, workingConfig } = form
   const handleCustomColorsChange = (colors: Partial<ColorConfig>) => {
-    handleSettingChange('appearance', {
-      customColors: {
-        ...workingConfig.settings.appearance.customColors,
-        ...colors,
-      },
+    change('appearance.customColors', {
+      ...workingConfig.settings.appearance.customColors,
+      ...colors,
     })
   }
 
@@ -2430,133 +1542,106 @@ function ClassicColors({ form }: { form: SettingsForm }) {
   )
 }
 
-function CustomStyles({
+function CustomStyles({ form }: { form: SettingsForm }) {
+  if (!form.can(CUSTOM_STYLES_PERMISSION)) return null
+  return (
+    <details
+      id="advanced-styles"
+      className="scroll-mt-28 rounded-xl border bg-card p-5"
+    >
+      <summary className="cursor-pointer text-lg font-semibold tracking-tight">
+        Custom CSS and HTML
+      </summary>
+      <p className="mt-2 text-sm text-muted-foreground">
+        Save settings to apply your code. Recovery mode skips custom code.
+      </p>
+      <div className="mt-5 space-y-6">
+        <CodeCard
+          form={form}
+          path="advanced.customCSS"
+          title="Custom CSS"
+          icon={Code}
+          language={css}
+        />
+        <CodeCard
+          form={form}
+          path="advanced.customHead"
+          title="Head HTML"
+          description="Inserted in the page head before custom CSS."
+          icon={FileCode}
+          language={html}
+        />
+      </div>
+    </details>
+  )
+}
+
+function CodeCard({
   form,
-  cssEditorOpen,
-  setCssEditorOpen,
-  htmlEditorOpen,
-  setHtmlEditorOpen,
+  path,
+  title,
+  description,
+  icon: Icon,
+  language,
 }: {
   form: SettingsForm
-  cssEditorOpen: boolean
-  setCssEditorOpen: Dispatch<SetStateAction<boolean>>
-  htmlEditorOpen: boolean
-  setHtmlEditorOpen: Dispatch<SetStateAction<boolean>>
+  path: 'advanced.customCSS' | 'advanced.customHead'
+  title: string
+  description?: string
+  icon: LucideIcon
+  language: typeof css | typeof html
 }) {
   const { resolvedTheme } = useTheme()
-  const { can, handleSettingChange, isFieldChanged, workingConfig } = form
+  const [open, setOpen] = useState(false)
+  const changed = form.isChanged(path)
   return (
-    <>
-      {can(CUSTOM_STYLES_PERMISSION) && (
-        <details
-          id="advanced-styles"
-          className="scroll-mt-28 rounded-xl border bg-card p-5"
+    <Card>
+      <CardHeader className="items-start gap-3 space-y-0 sm:flex-row sm:justify-between">
+        <div className="min-w-0 space-y-1.5">
+          <CardTitle className="flex items-center gap-2">
+            {title}
+            {changed && <ChangeIndicator />}
+          </CardTitle>
+          {description && (
+            <CardDescription className="text-pretty">
+              {description}
+            </CardDescription>
+          )}
+        </div>
+        <Button
+          variant="outline"
+          size="sm"
+          aria-expanded={open}
+          aria-label={`${open ? 'Close' : 'Open'} editor for ${title}`}
+          onClick={() => setOpen(!open)}
         >
-          <summary className="cursor-pointer text-lg font-semibold tracking-tight">
-            Custom CSS and HTML
-          </summary>
-          <p className="mt-2 text-sm text-muted-foreground">
-            Save settings to apply your code. Recovery mode skips custom code.
-          </p>
-          <div className="mt-5 space-y-6">
-            <Card>
-              <CardHeader className="items-start gap-3 space-y-0 sm:flex-row sm:justify-between">
-                <div className="min-w-0 space-y-1.5">
-                  <CardTitle className="flex items-center gap-2">
-                    Custom CSS
-                    {isFieldChanged('advanced', ['customCSS']) && (
-                      <ChangeIndicator />
-                    )}
-                  </CardTitle>
-                </div>
-                <Button
-                  variant="outline"
-                  size="sm"
-                  aria-expanded={cssEditorOpen}
-                  aria-label={`${cssEditorOpen ? 'Close' : 'Open'} editor for Custom CSS`}
-                  onClick={() => setCssEditorOpen(!cssEditorOpen)}
-                >
-                  <Code aria-hidden="true" />
-                  {cssEditorOpen ? 'Close editor' : 'Open editor'}
-                </Button>
-              </CardHeader>
-              {cssEditorOpen && (
-                <CardContent>
-                  <CodeMirror
-                    value={workingConfig.settings.advanced.customCSS}
-                    height="200px"
-                    extensions={[css()]}
-                    onChange={(value) => {
-                      handleSettingChange('advanced', {
-                        customCSS: value,
-                      })
-                    }}
-                    theme={resolvedTheme === 'light' ? 'light' : 'dark'}
-                    className={cn(
-                      'overflow-hidden rounded-md border text-sm',
-                      isFieldChanged('advanced', ['customCSS']) &&
-                        'border-primary'
-                    )}
-                  />
-                </CardContent>
-              )}
-            </Card>
-            <Card>
-              <CardHeader className="items-start gap-3 space-y-0 sm:flex-row sm:justify-between">
-                <div className="min-w-0 space-y-1.5">
-                  <CardTitle className="flex items-center gap-2">
-                    Head HTML
-                    {isFieldChanged('advanced', ['customHead']) && (
-                      <ChangeIndicator />
-                    )}
-                  </CardTitle>
-                  <CardDescription className="text-pretty">
-                    Inserted in the page head before custom CSS.
-                  </CardDescription>
-                </div>
-                <Button
-                  variant="outline"
-                  size="sm"
-                  aria-expanded={htmlEditorOpen}
-                  aria-label={`${htmlEditorOpen ? 'Close' : 'Open'} editor for Head HTML`}
-                  onClick={() => setHtmlEditorOpen(!htmlEditorOpen)}
-                >
-                  <FileCode aria-hidden="true" />
-                  {htmlEditorOpen ? 'Close editor' : 'Open editor'}
-                </Button>
-              </CardHeader>
-              {htmlEditorOpen && (
-                <CardContent>
-                  <CodeMirror
-                    value={workingConfig.settings.advanced.customHead}
-                    height="200px"
-                    extensions={[html()]}
-                    onChange={(value) => {
-                      handleSettingChange('advanced', {
-                        customHead: value,
-                      })
-                    }}
-                    theme={resolvedTheme === 'light' ? 'light' : 'dark'}
-                    className={cn(
-                      'overflow-hidden rounded-md border text-sm',
-                      isFieldChanged('advanced', ['customHead']) &&
-                        'border-primary'
-                    )}
-                  />
-                </CardContent>
-              )}
-            </Card>
-          </div>
-        </details>
+          <Icon />
+          {open ? 'Close editor' : 'Open editor'}
+        </Button>
+      </CardHeader>
+      {open && (
+        <CardContent>
+          <CodeMirror
+            value={String(readPath(form.workingConfig.settings, path))}
+            height="200px"
+            extensions={[language()]}
+            onChange={(value) => form.change(path, value)}
+            theme={resolvedTheme === 'light' ? 'light' : 'dark'}
+            className={cn(
+              'overflow-hidden rounded-md border text-sm',
+              changed && 'border-primary'
+            )}
+          />
+        </CardContent>
       )}
-    </>
+    </Card>
   )
 }
 
 function RecoveryNotice() {
   return (
     <Alert variant="info" role="status">
-      <InfoIcon aria-hidden="true" />
+      <InfoIcon />
       <AlertDescription>
         Appearance recovery is active. Custom CSS and head HTML are disabled on
         this page.{' '}
@@ -2620,9 +1705,6 @@ function UnsavedSettingsBar({
   onDiscard: () => void
   onSave: () => void
 }) {
-  // The bar is portaled into the body, which only exists in the browser.
-  const hydrated = useHydrated()
-  if (!hydrated) return null
   return createPortal(
     <SaveBar
       role="status"
@@ -2632,15 +1714,11 @@ function UnsavedSettingsBar({
       className="fixed inset-x-4 bottom-4 z-40 mx-auto max-w-3xl bg-overlay shadow-xl shadow-black/20 dark:shadow-black/60"
     >
       <Button variant="outline" onClick={onDiscard} disabled={busy}>
-        <XCircle aria-hidden="true" />
+        <XCircle />
         Discard
       </Button>
       <Button onClick={onSave} disabled={busy}>
-        {isSaving ? (
-          <Icons.spinner className="animate-spin" aria-hidden="true" />
-        ) : (
-          <Save aria-hidden="true" />
-        )}
+        {isSaving ? <Icons.spinner className="animate-spin" /> : <Save />}
         {isSaving ? 'Saving…' : 'Save settings'}
       </Button>
     </SaveBar>,

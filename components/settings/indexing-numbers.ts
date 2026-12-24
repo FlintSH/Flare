@@ -1,15 +1,10 @@
-'use client'
-
 import { useEffect, useRef, useState } from 'react'
 
 export const count = (value: number) =>
   Math.round(value).toLocaleString('en-US')
 
 function prefersReducedMotion() {
-  return (
-    typeof window !== 'undefined' &&
-    window.matchMedia('(prefers-reduced-motion: reduce)').matches
-  )
+  return window.matchMedia('(prefers-reduced-motion: reduce)').matches
 }
 
 /**

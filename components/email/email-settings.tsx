@@ -22,6 +22,7 @@ import {
   setupSecondaryActionClassName,
 } from '@/components/shared/setup-actions'
 import { SetupOption } from '@/components/shared/setup-option'
+import { SwitchRow } from '@/components/shared/switch-row'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import {
@@ -35,12 +36,12 @@ import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { NativeSelect } from '@/components/ui/native-select'
 import { RadioGroup } from '@/components/ui/radio-group'
-import { Switch } from '@/components/ui/switch'
 import { Textarea } from '@/components/ui/textarea'
 
 import { apiRequest, errorMessage } from '@/lib/client/request'
 import type { EmailConfig } from '@/lib/email/schema'
 import { cn } from '@/lib/utils'
+import { readPath, withValue } from '@/lib/utils/path'
 
 interface SettingsResponse {
   config: EmailConfig
@@ -99,26 +100,6 @@ async function readSettings(): Promise<SettingsRead> {
       error: errorMessage(error, 'Couldn’t load email settings.'),
     }
   }
-}
-
-function readPath(config: EmailConfig, path: string): unknown {
-  return path
-    .split('.')
-    .reduce<unknown>(
-      (value, key) => (value as Record<string, unknown>)[key],
-      config
-    )
-}
-
-/** A copy of `config` with the setting at `path` set to `value`. */
-function withValue(config: EmailConfig, path: string, value: FieldValue) {
-  const next = structuredClone(config)
-  const keys = path.split('.')
-  let target = next as unknown as Record<string, unknown>
-  for (const key of keys.slice(0, -1))
-    target = target[key] as Record<string, unknown>
-  target[keys[keys.length - 1]] = value
-  return next
 }
 
 /** Tests the settings as they stand; returns what to tell the person. */
@@ -302,7 +283,6 @@ function Field({
   )
 }
 
-/** The switch row used across Settings: a 14px description, no inset box. */
 function Toggle({
   kit,
   path,
@@ -315,23 +295,16 @@ function Toggle({
   hint?: string
 }) {
   return (
-    <div className="flex items-center justify-between gap-4">
-      <div className="min-w-0 flex-1 space-y-0.5">
-        <Label htmlFor={`${kit.id}-${path}`}>{label}</Label>
-        {hint && (
-          <p className="max-w-prose text-pretty text-sm leading-relaxed text-muted-foreground">
-            {hint}
-          </p>
-        )}
-        <FieldNote kit={kit} path={path} />
-      </div>
-      <Switch
-        id={`${kit.id}-${path}`}
-        checked={Boolean(readPath(kit.config, path))}
-        onCheckedChange={(value) => kit.change(path, value)}
-        disabled={kit.disabled(path)}
-      />
-    </div>
+    <SwitchRow
+      id={`${kit.id}-${path}`}
+      label={label}
+      hint={hint}
+      checked={Boolean(readPath(kit.config, path))}
+      onCheckedChange={(value) => kit.change(path, value)}
+      disabled={kit.disabled(path)}
+    >
+      <FieldNote kit={kit} path={path} />
+    </SwitchRow>
   )
 }
 

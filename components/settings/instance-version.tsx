@@ -1,5 +1,3 @@
-'use client'
-
 import { useEffect, useState } from 'react'
 
 import type { BuildInfo, UpdateInfo } from '@/types/dto/updates'
@@ -101,7 +99,6 @@ export function InstanceVersion({ buildInfo }: { buildInfo: BuildInfo }) {
         >
           <RefreshCw
             className={`h-3.5 w-3.5${isChecking ? ' animate-spin' : ''}`}
-            aria-hidden="true"
           />
           <span className="hidden sm:inline">
             {isChecking ? 'Checking…' : 'Check for updates'}
@@ -149,7 +146,7 @@ function UpdateStatus({
         {isRolling
           ? 'Update available'
           : `Update available: ${updateInfo.latestVersion}`}
-        <ArrowUpRight className="h-3.5 w-3.5" aria-hidden="true" />
+        <ArrowUpRight className="h-3.5 w-3.5" />
       </a>
       {isRolling &&
         updateInfo.latestCommitSha &&
