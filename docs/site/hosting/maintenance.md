@@ -114,8 +114,9 @@ Test sign-in, upload, download, and any integrations you depend on after the upd
 
 ### Upgrading from 3.2.2
 
-Use the normal upgrade steps above. Startup applies four small migrations: one deletes revoked API tokens, which already opened nothing, and gives a token whose upload profile is gone private upload settings of its own; one drops a column of `OAuthCode` that always held this instance's own MCP address; one drops the unused `EventHandler` table; one adds the [text search index](#text-search-index). Then work through the items that apply to your installation.
+Use the normal upgrade steps above. Startup applies four small migrations: one deletes revoked API tokens, which already opened nothing, and gives a token whose upload profile is gone private upload settings of its own; one drops a column of `OAuthCode` that always held this instance's own MCP address; one drops the unused `EventHandler` table; one adds the [text search index](#text-search-index) to a small library. Building it can make the first start take a few seconds longer, and uploads through an older Flare that still runs on the same database wait meanwhile. Then work through the items that apply to your installation.
 
+- **You have more than about 5,000 images with text in them.** Startup leaves the text search index out, because building it would take too long. Nothing breaks without it. For faster searches, [add it yourself](#text-search-index) after the upgrade, while Flare runs.
 - **Agents.** Agents that are connected stay connected. If you go back to an older image without restoring the backup from before the upgrade, they keep working, but no new one can sign in.
 - **You set `FLARE_EMAIL_*` variables.** The SMTP timeout, link lifetimes, hourly limits and delivery timing are [fixed](/admin/email#limits-and-delivery-history) now, and their variables and saved values are ignored. Every other email variable works as before; see [email environment variables](./configuration#email-environment-variables).
 - **You use a configuration that a screenshot tool downloaded from `/api/profile/…`.** It keeps uploading. The routes that made those files are gone; new ones come from [Integrations](/guide/screenshot-tools).
@@ -296,7 +297,7 @@ Upgrade PostgreSQL separately from Flare. Keeping `postgres:16-alpine` within Po
 
 Two indexes on lowercase file names and the text read in images let PostgreSQL find a word without reading every file. **Files** uses them when a search has three letters or digits in a row. They need PostgreSQL's own `pg_trgm` extension, which the `postgres` images include.
 
-Startup adds them while the `File` table is smaller than 128 MB, about 160,000 files. On a larger table, or when the server doesn't have or allow `pg_trgm`, startup goes on without them: searches find the same files, only slower. Add them yourself while Flare runs:
+A new installation has them from the start. An upgrade adds them only while the `File` table is smaller than 8 MB, about 5,000 images with 170 words each or 30,000 files without text, because uploads wait while they are built. On a larger table, or when the server doesn't have or allow `pg_trgm`, startup goes on without them: searches find the same files, only slower. Add them yourself while Flare runs. If you aren't sure whether you have them, run the commands anyway; they skip what is already there:
 
 ```sh
 docker compose exec db psql -U flare -d flare \
@@ -306,7 +307,7 @@ docker compose exec db psql -U flare -d flare \
   -c 'ANALYZE "File"'
 ```
 
-With 200,000 files this takes about 20 seconds and 90 MB of disk space, and uploads go on meanwhile. If it is interrupted, remove both with `DROP INDEX IF EXISTS "File_name_trgm_idx", "File_ocrText_trgm_idx"` before you try again. A backup of a database with the indexes needs `pg_trgm` on the server you restore it to.
+With 200,000 files, 90,000 of them images with text, this takes about 25 seconds and 110 MB of disk space, and uploads go on meanwhile. If it is interrupted, remove both with `DROP INDEX IF EXISTS "File_name_trgm_idx", "File_ocrText_trgm_idx"` before you try again. A backup of a database with the indexes needs `pg_trgm` on the server you restore it to.
 
 ## Secrets and key rotation
 

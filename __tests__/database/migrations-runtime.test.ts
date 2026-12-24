@@ -447,7 +447,7 @@ suite('database migrations', () => {
     ).rejects.toMatchObject({ code: 'P1002' })
   })
 
-  it('goes on without the text index where pg_trgm is out of reach', async () => {
+  it('goes on without the text index in a large library or without pg_trgm', async () => {
     const client = await open(await emptyDatabase('text_index'))
     const script = all.find(({ name }) =>
       name.endsWith('_text_search_index')
@@ -460,6 +460,15 @@ suite('database migrations', () => {
       ).map(({ name }) => name)
     for (const statement of [
       'CREATE TABLE "File" (name text, "ocrText" text)',
+      'ALTER TABLE "File" ALTER "ocrText" SET STORAGE EXTERNAL',
+      `INSERT INTO "File" SELECT 'a', repeat('text ', 1000) FROM generate_series(1, 2000)`,
+    ])
+      await client.$executeRawUnsafe(statement)
+    await runScript(client, script)
+    expect(await indexes()).toEqual([])
+
+    for (const statement of [
+      'TRUNCATE "File"',
       'CREATE SCHEMA other',
       'CREATE EXTENSION pg_trgm SCHEMA other',
     ])
