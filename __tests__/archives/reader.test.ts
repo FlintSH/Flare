@@ -51,7 +51,7 @@ import {
   reserveSizedBody,
   sizedBodyBytesHeld,
 } from '@/lib/files/sized-body'
-import { compressResponse } from '@/lib/http/compression'
+import { MAX_COMPRESSED_BYTES, compressResponse } from '@/lib/http/compression'
 import type { StorageProvider } from '@/lib/storage'
 
 import { collect, rawZip, tarBytes } from '../fixtures/archives'
@@ -1192,8 +1192,11 @@ describe('index cache limits', () => {
     expect(index!.packedListing()).toBe(index!.packedListing())
   })
 
-  it('answers with the packed listing for gzip and unpacks it for others', async () => {
-    const bytes = await zipBytes([{ name: 'a.txt', data: 'a' }])
+  it('packs a listing too long for other answers and unpacks it without gzip', async () => {
+    const long = 'n'.repeat(200)
+    const bytes = rawZip(
+      Array.from({ length: 5000 }, (_, i) => ({ name: `${i}-${long}.txt` }))
+    )
     const archive = ref('packed-listing', remoteStorage(bytes))
     const list = async (gzip: boolean) =>
       compressResponse(
@@ -1217,7 +1220,10 @@ describe('index cache limits', () => {
     const plain = await list(false)
     expect(plain.headers.get('content-encoding')).toBeNull()
     expect(plain.headers.get('vary')).toBe('Accept-Encoding')
-    expect(gunzipSync(body).toString()).toBe(await plain.text())
+    const json = await plain.text()
+    expect(json.length).toBeGreaterThan(MAX_COMPRESSED_BYTES)
+    expect(JSON.parse(json).data.entries).toHaveLength(5000)
+    expect(gunzipSync(body).toString()).toBe(json)
   })
 
   it('checks access after packing a listing that was already read', async () => {
