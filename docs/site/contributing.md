@@ -376,14 +376,14 @@ The indexer runs with one connection. A separate client holds the settings lock 
 
 ## Database migration checks
 
-`lib/database/migrations/` applies `prisma/migrations` when a container starts, on Prisma's own history table and lock. Its unit tests need no database. `__tests__/database/migrations-runtime.test.ts` runs it beside the Prisma CLI on real PostgreSQL: every migration, statement by statement and as a whole file, failed and resolved migrations, and two starters at once. Give it a local database named exactly `flare_migrations_test` and a user that may create databases and roles; each case creates a database of its own beside that one and drops it at the end.
+`lib/database/migrations/` applies `prisma/migrations` when a container starts, on Prisma's own history table and lock. Its unit tests need no database. `__tests__/database/migrations-runtime.test.ts` runs it beside the Prisma CLI on real PostgreSQL: every migration, failed and resolved migrations, and two starters at once. Give it a local database named exactly `flare_migrations_test` and a user that may create databases and roles; each case creates a database of its own beside that one and drops it at the end.
 
 ```sh
 export FLARE_MIGRATIONS_DATABASE_URL='postgresql://flare_test@127.0.0.1:5432/flare_migrations_test'
 bun x vitest run __tests__/database/migration
 ```
 
-Without `FLARE_MIGRATIONS_DATABASE_URL` that suite is skipped. A migration with several statements runs in one transaction. One that PostgreSQL allows only outside a transaction, such as `CREATE INDEX CONCURRENTLY`, has to be alone in its file.
+Without `FLARE_MIGRATIONS_DATABASE_URL` that suite is skipped. A migration with several statements runs in one transaction. One that PostgreSQL allows only outside a transaction, such as `CREATE INDEX CONCURRENTLY`, has to be alone in its file. Flare refuses a file with `BEGIN` and `COMMIT`, which Prisma writes when a value is removed from an enum, so delete those two lines.
 
 ## Direct PostgreSQL pool checks
 
