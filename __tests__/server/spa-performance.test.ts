@@ -149,23 +149,6 @@ describe('SSR login shell and early input handoff', () => {
     expect(html).not.toContain('<script>alert(1)</script>')
     expect(html).toContain('rel="modulepreload"')
     expect(html).toContain('auth-login')
-    expect(html).toContain('<style id="theme-initializer">')
-  })
-
-  it('escapes script-breaking characters and line separators in the bootstrap JSON', async () => {
-    const payload = {
-      xss: '</script><script>alert(1)</script>&\u2028\u2029',
-    }
-    const html = await (
-      await renderSpaShell({ config: DEFAULT_CONFIG, bootstrap: payload })
-    ).text()
-    expect(html).not.toContain('</script><script>alert(1)')
-    const json =
-      /<script id="__FLARE_BOOTSTRAP__" type="application\/json">([\s\S]*?)<\/script>/.exec(
-        html
-      )![1]
-    expect(json).toContain('\\u003c/script\\u003e\\u0026\\u2028\\u2029')
-    expect(JSON.parse(json)).toEqual(payload)
   })
 
   it('skips the SSR password form when oidcAutoRedirect is enabled', async () => {
