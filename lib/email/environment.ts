@@ -12,7 +12,7 @@ const SERVER_OWNED = [
   'verification.appliedMode',
 ]
 
-/** `smtp.timeoutSeconds` is overridden by `FLARE_EMAIL_SMTP_TIMEOUT_SECONDS`. */
+/** `limits.dailyLimit` is overridden by `FLARE_EMAIL_LIMITS_DAILY_LIMIT`. */
 export function emailEnvironmentName(path: string): string {
   return `FLARE_EMAIL_${path
     .replace(/([a-z0-9])([A-Z])/g, '$1_$2')

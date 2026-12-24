@@ -8,6 +8,6 @@ const api = routes('/api/auth/email/resend', emailRoutes)
 export const POST = api(async (request) => {
   const account = await emailSession(request)
   const address = requireEmailAddress(account.user, account.config)
-  await limitEmailRequest(request, account.config, address)
+  await limitEmailRequest(request, address)
   return { message: await resendVerification(account) }
 })

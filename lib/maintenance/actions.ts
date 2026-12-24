@@ -10,6 +10,7 @@ import { lockUserRow, lockWebhookQueue } from '@/lib/database/locks'
 import { prisma } from '@/lib/database/prisma'
 import { getEmailConfig } from '@/lib/email/config'
 import { emailLinkAvailable, isEmailLinkPurpose } from '@/lib/email/links'
+import { MAIL_MAX_ATTEMPTS } from '@/lib/email/outbox'
 import { clearVideoPosterMemoryCache } from '@/lib/files/video-poster'
 import { HttpError } from '@/lib/http/errors'
 import {
@@ -1212,7 +1213,7 @@ async function runRetryQueue(
         data: {
           status: 'pending',
           attempts: 0,
-          maxAttempts: emailConfig.delivery.maxAttempts,
+          maxAttempts: MAIL_MAX_ATTEMPTS,
           availableAt: now,
           leaseId: null,
           leaseUntil: null,

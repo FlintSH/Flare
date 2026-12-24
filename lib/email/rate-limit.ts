@@ -2,7 +2,10 @@ import { HttpError } from '@/lib/http/errors'
 import { clientIp } from '@/lib/security/client-ip'
 import { consumeLimit } from '@/lib/security/database-limit'
 
-import type { EmailConfig } from './schema'
+import { RESEND_SECONDS } from './eligibility'
+
+const REQUESTER_PER_HOUR = 20
+const ADDRESS_PER_HOUR = 5
 
 /** A full email limit refused the request; it resets in `retryAfter` seconds. */
 export class EmailRateLimitError extends HttpError {
@@ -28,13 +31,9 @@ async function consumeEmailLimit(key: string, limit: number, seconds: number) {
 }
 
 /** Counts an email request by its client address, then by `address` when it sends to one. */
-export async function limitEmailRequest(
-  req: Request,
-  config: EmailConfig,
-  address?: string
-) {
+export async function limitEmailRequest(req: Request, address?: string) {
   const ip = clientIp(req.headers) ?? 'unknown'
-  await limitEmailRequestBy(`ip:${ip}`, config, address)
+  await limitEmailRequestBy(`ip:${ip}`, address)
 }
 
 /**
@@ -42,23 +41,15 @@ export async function limitEmailRequest(
  * caller with no client address of its own. The requester gets the per-IP
  * hourly limit; the recipient limits are shared with every other caller.
  */
-export async function limitEmailRequestBy(
-  requester: string,
-  config: EmailConfig,
-  address?: string
-) {
-  await consumeEmailLimit(`email:${requester}`, config.limits.ipPerHour, 3600)
+export async function limitEmailRequestBy(requester: string, address?: string) {
+  await consumeEmailLimit(`email:${requester}`, REQUESTER_PER_HOUR, 3600)
   if (address) {
     const normalized = address.trim().toLowerCase()
     await consumeEmailLimit(
       `email:address:${normalized}`,
-      config.limits.addressPerHour,
+      ADDRESS_PER_HOUR,
       3600
     )
-    await consumeEmailLimit(
-      `email:cooldown:${normalized}`,
-      1,
-      config.limits.resendSeconds
-    )
+    await consumeEmailLimit(`email:cooldown:${normalized}`, 1, RESEND_SECONDS)
   }
 }

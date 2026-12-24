@@ -34,6 +34,34 @@ export function untrustedBlock(what: string, text: string): ContentBlock {
   }
 }
 
+/** An object's fields under their argument names; nested ones stay as they are. */
+export const snakeKeys = (value: object): Record<string, unknown> =>
+  Object.fromEntries(
+    Object.entries(value).map(([name, field]) => [snakeCase(name), field])
+  )
+
+type CamelCase<Name extends string> = Name extends `${infer Head}_${infer Tail}`
+  ? `${Head}${Capitalize<CamelCase<Tail>>}`
+  : Name
+type CamelKeys<T> = T extends object
+  ? {
+      [Key in keyof T as Key extends string ? CamelCase<Key> : Key]: CamelKeys<
+        T[Key]
+      >
+    }
+  : T
+
+/** Arguments under the names of the settings they set, nested objects too. */
+export function camelKeys<T>(value: T): CamelKeys<T> {
+  if (!value || typeof value !== 'object') return value as CamelKeys<T>
+  return Object.fromEntries(
+    Object.entries(value).map(([name, field]) => [
+      name.replace(/_([a-z])/g, (_, letter: string) => letter.toUpperCase()),
+      camelKeys(field),
+    ])
+  ) as CamelKeys<T>
+}
+
 /** Where a list continues. Opaque to callers, like any MCP cursor. */
 export function encodeCursor(offset: number): string {
   return Buffer.from(JSON.stringify({ o: offset })).toString('base64url')

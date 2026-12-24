@@ -445,8 +445,7 @@ const updateUserTool = defineTool({
         target.id,
         action,
         // Counted for the acting account, whichever connection asks.
-        (config, recipient) =>
-          limitEmailRequestBy(`account:${actorId}`, config, recipient),
+        (recipient) => limitEmailRequestBy(`account:${actorId}`, recipient),
         async (tx) => {
           if (await keyHolder(tx)) throw exemptRefusal()
         }

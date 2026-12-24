@@ -89,7 +89,6 @@ async function smtpFixture(
       port: address.port,
       security: 'none',
       authentication: false,
-      timeoutSeconds: 3,
     },
   }
   return { config, messages, envelopes }

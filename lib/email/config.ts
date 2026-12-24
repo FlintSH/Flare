@@ -321,6 +321,15 @@ export type EmailConfigBuilder = (
   tx: Prisma.TransactionClient
 ) => unknown
 
+/** A switch to verifying every account that nobody confirmed, with the settings it would bring. */
+export class VerifyEveryoneUnconfirmed extends EmailHttpError {
+  constructor(readonly effective: EmailConfig) {
+    super(
+      'Review affected existing users and confirm applying verification to them'
+    )
+  }
+}
+
 /** Saves a whole email settings document, or what an `EmailConfigBuilder` makes. */
 export async function saveEmailConfig(
   input: unknown,
@@ -345,9 +354,7 @@ export async function saveEmailConfig(
       previous.verification.appliedMode !== 'all_users'
     ) {
       if (!options.applyToExisting)
-        throw new EmailHttpError(
-          'Review affected existing users and confirm applying verification to them'
-        )
+        throw new VerifyEveryoneUnconfirmed(redactEmailConfig(effective))
     }
     const transition = transitionEmailPolicy(previous, effective)
     candidate.verification.requiredSince = transition.requiredSince

@@ -40,7 +40,6 @@ export const emailConfigSchema = z.object({
       username: line.default(''),
       password: z.string().max(16384).default(''),
       ca: z.string().max(65536).default(''),
-      timeoutSeconds: z.number().int().min(3).max(120).default(15),
     })
     .prefault({}),
   fromName: line.default('Flare'),
@@ -50,7 +49,6 @@ export const emailConfigSchema = z.object({
   recovery: z
     .object({
       enabled: z.boolean().default(false),
-      tokenMinutes: z.number().int().min(5).max(120).default(30),
       rotateUploadToken: z.boolean().default(false),
     })
     .prefault({}),
@@ -67,7 +65,6 @@ export const emailConfigSchema = z.object({
       graceEndsAt: date.default(null),
       adminCreated: z.enum(['inherit', 'exempt']).default('inherit'),
       trustOidc: z.boolean().default(false),
-      tokenHours: z.number().int().min(1).max(168).default(24),
     })
     .prefault({}),
   changes: z
@@ -78,18 +75,7 @@ export const emailConfigSchema = z.object({
     .prefault({}),
   limits: z
     .object({
-      resendSeconds: z.number().int().min(30).max(3600).default(60),
-      addressPerHour: z.number().int().min(1).max(100).default(5),
-      ipPerHour: z.number().int().min(1).max(1000).default(20),
       dailyLimit: z.number().int().min(1).max(100000).default(500),
-    })
-    .prefault({}),
-  delivery: z
-    .object({
-      maxAttempts: z.number().int().min(1).max(10).default(3),
-      retrySeconds: z.number().int().min(10).max(3600).default(60),
-      concurrency: z.number().int().min(1).max(10).default(2),
-      retentionDays: z.number().int().min(1).max(90).default(14),
     })
     .prefault({}),
   branding: z

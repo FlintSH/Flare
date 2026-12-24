@@ -6934,7 +6934,9 @@ suite.sequential('MCP against disposable PostgreSQL', () => {
       ]) {
         expect(
           await refused('update_instance_settings', { storage: { s3 } })
-        ).toContain('saved keys are never sent')
+        ).toContain(
+          'Saved keys are only sent to the destination they were saved for'
+        )
         expect((await saved()).general.storage.s3).toMatchObject({
           bucket: 'flare-files',
           ...SAVED_KEYS,
@@ -6987,6 +6989,24 @@ suite.sequential('MCP against disposable PostgreSQL', () => {
       expect(moved).toMatchObject({
         storage_change: { s3_changed: ['bucket'], keys_replaced: true },
       })
+      // A provider switched in the browser while the call waits is what the
+      // answer reports as changed back.
+      await succeeded('update_instance_settings', {
+        storage: { provider: 'local' },
+      })
+      const back = await whileEditing(
+        (tx) =>
+          config.applyConfigUpdate(tx, {
+            settings: { general: { storage: { provider: 's3' } } as never },
+          }),
+        () =>
+          succeeded('update_instance_settings', {
+            storage: { provider: 'local' },
+          })
+      )
+      expect(back).toMatchObject({
+        storage_change: { provider: { from: 's3', to: 'local' } },
+      })
     })
 
     it('merges an email change onto a save that landed while it waited, and keeps where mail goes', async () => {
@@ -7001,7 +7021,7 @@ suite.sequential('MCP against disposable PostgreSQL', () => {
           succeeded('update_email_settings', {
             limits: { daily_limit: 77 },
             branding: { accent_color: '#112233' },
-            verification: { mode: 'optional', token_hours: 6 },
+            verification: { mode: 'optional' },
             recovery: { enabled: true },
           })
       )

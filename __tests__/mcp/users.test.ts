@@ -191,9 +191,9 @@ beforeEach(() => {
   })
   mocks.emailAction.mockImplementation(
     async (_actor, _id, action, limit, check) => {
-      await limit(DEFAULT_EMAIL_CONFIG)
+      await limit()
       await check?.(lockedTx())
-      if (action === 'resend') await limit(DEFAULT_EMAIL_CONFIG, SAM.email)
+      if (action === 'resend') await limit(SAM.email)
       state.writes.push(['emailAction', action])
       return { message: 'done' }
     }
@@ -501,8 +501,8 @@ describe('update_user', () => {
   it('counts email requests for the acting account, and the recipient as the route does', async () => {
     await call('update_user', { user: 'sam', email_verification: 'resend' })
     expect(mocks.limitBy.mock.calls).toEqual([
-      ['account:actor', DEFAULT_EMAIL_CONFIG, undefined],
-      ['account:actor', DEFAULT_EMAIL_CONFIG, SAM.email],
+      ['account:actor', undefined],
+      ['account:actor', SAM.email],
     ])
   })
 

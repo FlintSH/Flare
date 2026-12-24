@@ -19,7 +19,7 @@ export function startMailWorker() {
     run: async () => {
       const config = await getEmailConfig()
       if (cleanupAt <= Date.now()) {
-        await cleanupMail(config)
+        await cleanupMail()
         cleanupAt = Date.now() + 60_000
       }
       if (!config.enabled) {
@@ -40,7 +40,7 @@ export function startMailWorker() {
           },
         })
       } else {
-        const mail = await claimMail(config)
+        const mail = await claimMail()
         const results = await Promise.allSettled(
           mail.map((item) => deliverClaimedMail(item, config))
         )
