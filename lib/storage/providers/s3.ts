@@ -13,7 +13,7 @@ import {
   UploadPartCommand,
 } from '@aws-sdk/client-s3'
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner'
-import { Agent as HttpAgent, type IncomingMessage } from 'node:http'
+import { Agent as HttpAgent } from 'node:http'
 import { Agent as HttpsAgent } from 'node:https'
 import { Transform, addAbortSignal } from 'node:stream'
 import type { Readable } from 'node:stream'
@@ -58,37 +58,25 @@ export const uploadQueueSize = (partSize: number) =>
   Math.min(4, Math.max(1, Math.floor(UPLOAD_BUDGET / partSize)))
 
 /**
- * Socket pools and timeouts for S3/R2 requests, split across three isolated
- * clients so streaming reads, metadata probes, and writes/deletes cannot
- * starve each other or share adaptive retry budgets.
+ * Reads and writes have a client each, so neither can use up the other's
+ * sockets or slow it down through the SDK's adaptive retries.
  */
-export const S3_CLIENT_LIMITS = {
+const S3_CLIENT_LIMITS = {
   readMaxSockets: 512,
-  readMaxFreeSockets: 128,
-  metaMaxSockets: 128,
-  metaMaxFreeSockets: 32,
   controlMaxSockets: 256,
-  controlMaxFreeSockets: 64,
-  keepAliveMsecs: 15_000,
-  readConnectionTimeoutMs: 10_000,
-  metaConnectionTimeoutMs: 10_000,
-  controlConnectionTimeoutMs: 15_000,
+  connectionTimeoutMs: 10_000,
+  /** One attempt, until the response headers arrive. */
   readHeadersTimeoutMs: 30_000,
-  /** Total deadline across retries for `GetObject` headers/error bodies. */
-  readTotalTimeoutMs: 45_000,
-  metaHeadersTimeoutMs: 15_000,
-  /** Total deadline across retries for `HeadObject`. */
-  metaTotalTimeoutMs: 20_000,
+  headTimeoutMs: 15_000,
   controlRequestTimeoutMs: 600_000,
-  /** Socket inactivity timeout installed immediately on returned `GetObject` bodies. */
-  bodyIdleTimeoutMs: 60_000,
+  /** All attempts of a `GetObject` together, until its body can be read. */
+  readTotalTimeoutMs: 45_000,
+  headTotalTimeoutMs: 20_000,
+  /** Without a byte in either direction, response bodies included. */
   socketTimeoutMs: 60_000,
-  socketWarningTimeoutMs: 5_000,
-} as const
-
-type S3ClientLimits = {
-  -readonly [K in keyof typeof S3_CLIENT_LIMITS]: number
 }
+
+type S3ClientLimits = typeof S3_CLIENT_LIMITS
 
 function isAbortError(error: unknown): boolean {
   return (
@@ -107,58 +95,6 @@ const handlerLogger = {
   error(...content: unknown[]) {
     logger.error(content.map(String).join(' '))
   },
-}
-
-function attachImmediateBodySocketTimeout(
-  client: S3Client,
-  idleTimeoutMs: number
-) {
-  if (idleTimeoutMs <= 0) return
-  const handler = client.config.requestHandler as {
-    handle: (
-      request: unknown,
-      options?: unknown
-    ) => Promise<{ response?: { body?: unknown } }>
-  }
-  const baseHandle = handler.handle.bind(handler)
-  handler.handle = async (request, options) => {
-    const result = await baseHandle(request, options)
-    const body = result?.response?.body
-    if (body && typeof body === 'object' && 'socket' in body) {
-      const msg = body as IncomingMessage
-      const socket = msg.socket
-      if (
-        socket &&
-        !msg.complete &&
-        !msg.readableEnded &&
-        !msg.destroyed &&
-        !socket.destroyed
-      ) {
-        let cleared = false
-        const onSocketTimeout = () => {
-          clear()
-          msg.destroy(
-            Object.assign(
-              new Error(
-                `S3 response stream timed out after ${idleTimeoutMs} ms of inactivity`
-              ),
-              { name: 'TimeoutError' }
-            )
-          )
-        }
-        const clear = () => {
-          if (cleared) return
-          cleared = true
-          socket.removeListener('timeout', onSocketTimeout)
-          socket.setTimeout(0)
-        }
-        socket.setTimeout(idleTimeoutMs, onSocketTimeout)
-        msg.once('end', clear)
-        msg.once('close', clear)
-      }
-    }
-    return result
-  }
 }
 
 async function sendWithDeadline<T>(
@@ -225,141 +161,61 @@ async function sendWithDeadline<T>(
   }
 }
 
-function createAgentPair(
-  maxSockets: number,
-  maxFreeSockets: number,
-  keepAliveMsecs: number
-) {
-  const options = {
-    keepAlive: true,
-    keepAliveMsecs,
-    maxSockets,
-    maxFreeSockets,
-  }
-  return {
-    httpAgent: new HttpAgent(options),
-    httpsAgent: new HttpsAgent(options),
-  }
-}
-
-type PendingSize = {
-  controller: AbortController
-  waiters: Set<object>
-  promise: Promise<number>
-}
-
 export class S3StorageProvider implements StorageProvider {
   readonly kind = 's3' as const
   readonly target: Readonly<Extract<StorageTarget, { provider: 's3' }>>
 
   /** How long a cancelled upload may take to settle before it is given up on. */
   cancelGraceMs = 30_000
-  /** How long a data export's cleanup waits for S3 to list its unfinished uploads. */
+  /** How long S3 may take over each step of deleting a data export. */
   cleanupDeadlineMs = 30_000
 
   private client: S3Client
-  private metaClient: S3Client
   private readClient: S3Client
-  private agents: (HttpAgent | HttpsAgent)[]
+  private agents: (HttpAgent | HttpsAgent)[] = []
   private limits: S3ClientLimits
   private bucket: string
-  private pendingSizes = new Map<string, PendingSize>()
 
   /** Build it through `createStorageProvider`, which checks the settings first. */
   constructor(config: S3Config, limits?: Partial<S3ClientLimits>) {
     this.target = Object.freeze(s3StorageTarget(config))
     this.bucket = config.bucket
     this.limits = { ...S3_CLIENT_LIMITS, ...limits }
-    const shared = {
-      region: config.region,
-      credentials: {
-        accessKeyId: config.accessKeyId,
-        secretAccessKey: config.secretAccessKey,
-      },
-      retryMode: 'adaptive' as const,
-      ...(config.endpoint && {
-        endpoint: config.endpoint,
-        forcePathStyle: config.forcePathStyle ?? false,
-      }),
+    const connect = (maxSockets: number, requestTimeout: number) => {
+      const httpAgent = new HttpAgent({ keepAlive: true, maxSockets })
+      const httpsAgent = new HttpsAgent({ keepAlive: true, maxSockets })
+      this.agents.push(httpAgent, httpsAgent)
+      return new S3Client({
+        region: config.region,
+        credentials: {
+          accessKeyId: config.accessKeyId,
+          secretAccessKey: config.secretAccessKey,
+        },
+        retryMode: 'adaptive',
+        maxAttempts: 5,
+        ...(config.endpoint && {
+          endpoint: config.endpoint,
+          forcePathStyle: config.forcePathStyle ?? false,
+        }),
+        requestHandler: {
+          connectionTimeout: this.limits.connectionTimeoutMs,
+          socketTimeout: this.limits.socketTimeoutMs,
+          requestTimeout,
+          throwOnRequestTimeout: true,
+          socketAcquisitionWarningTimeout: 5_000,
+          httpAgent,
+          httpsAgent,
+          logger: handlerLogger,
+        },
+      })
     }
-    const controlAgents = createAgentPair(
+    this.client = connect(
       this.limits.controlMaxSockets,
-      this.limits.controlMaxFreeSockets,
-      this.limits.keepAliveMsecs
+      this.limits.controlRequestTimeoutMs
     )
-    const metaAgents = createAgentPair(
-      this.limits.metaMaxSockets,
-      this.limits.metaMaxFreeSockets,
-      this.limits.keepAliveMsecs
-    )
-    const readAgents = createAgentPair(
+    this.readClient = connect(
       this.limits.readMaxSockets,
-      this.limits.readMaxFreeSockets,
-      this.limits.keepAliveMsecs
-    )
-    this.agents = [
-      controlAgents.httpAgent,
-      controlAgents.httpsAgent,
-      metaAgents.httpAgent,
-      metaAgents.httpsAgent,
-      readAgents.httpAgent,
-      readAgents.httpsAgent,
-    ]
-    this.client = new S3Client({
-      ...shared,
-      maxAttempts: 5,
-      requestHandler: {
-        connectionTimeout: this.limits.controlConnectionTimeoutMs,
-        socketTimeout: this.limits.socketTimeoutMs,
-        requestTimeout: this.limits.controlRequestTimeoutMs,
-        throwOnRequestTimeout: true,
-        socketAcquisitionWarningTimeout: this.limits.socketWarningTimeoutMs,
-        httpAgent: controlAgents.httpAgent,
-        httpsAgent: controlAgents.httpsAgent,
-        logger: handlerLogger,
-      },
-    })
-    this.metaClient = new S3Client({
-      ...shared,
-      maxAttempts: 3,
-      requestHandler: {
-        connectionTimeout: this.limits.metaConnectionTimeoutMs,
-        socketTimeout: this.limits.socketTimeoutMs,
-        requestTimeout: this.limits.metaHeadersTimeoutMs,
-        throwOnRequestTimeout: true,
-        socketAcquisitionWarningTimeout: this.limits.socketWarningTimeoutMs,
-        httpAgent: metaAgents.httpAgent,
-        httpsAgent: metaAgents.httpsAgent,
-        logger: handlerLogger,
-      },
-    })
-    this.readClient = new S3Client({
-      ...shared,
-      maxAttempts: 5,
-      requestHandler: {
-        connectionTimeout: this.limits.readConnectionTimeoutMs,
-        socketTimeout: this.limits.socketTimeoutMs,
-        requestTimeout: this.limits.readHeadersTimeoutMs,
-        throwOnRequestTimeout: true,
-        socketAcquisitionWarningTimeout: this.limits.socketWarningTimeoutMs,
-        httpAgent: readAgents.httpAgent,
-        httpsAgent: readAgents.httpsAgent,
-        logger: handlerLogger,
-      },
-    })
-    // Smithy defers socketTimeout installation by 3s and clears its timer when
-    // response headers arrive, leaving fast-header responses (including 4xx/5xx
-    // error XML bodies and checksum-wrapped streams) without an inactivity
-    // timeout. Attach an immediate socket timeout at the HTTP handler layer on
-    // all three pools so every incomplete body stays bounded.
-    attachImmediateBodySocketTimeout(this.client, this.limits.bodyIdleTimeoutMs)
-    attachImmediateBodySocketTimeout(
-      this.metaClient,
-      Math.min(this.limits.bodyIdleTimeoutMs, this.limits.metaHeadersTimeoutMs)
-    )
-    attachImmediateBodySocketTimeout(
-      this.readClient,
-      this.limits.bodyIdleTimeoutMs
+      this.limits.readHeadersTimeoutMs
     )
   }
 
@@ -443,46 +299,42 @@ export class S3StorageProvider implements StorageProvider {
     // them, would carry on after this returned. A failed body lets every
     // request settle and gives the uploaded parts back first, unless S3 takes
     // longer than the grace period below to answer.
-    const abort = () =>
-      stream.destroy(
-        signal?.reason instanceof Error
-          ? signal.reason
-          : new Error('Upload cancelled')
-      )
+    //
     // The SDK can't interrupt a request it has sent; one S3 never answers
     // would hold the caller forever, so a cancelled upload is given up on
     // after a grace period. Its requests carry on, and if one completes the
     // object after all, it is deleted then.
     const done = upload.done()
     let giveUp: ReturnType<typeof setTimeout> | undefined
-    let startGrace = () => {}
+    let cancel = () => {}
     const gaveUp = new Promise<never>((_, reject) => {
-      startGrace = () => {
+      cancel = () => {
+        const reason = signal?.reason
+        stream.destroy(
+          reason instanceof Error ? reason : new Error('Upload cancelled')
+        )
         giveUp = setTimeout(() => {
           done.then(
             () =>
               this.deleteFile(path).catch((error: unknown) =>
                 logger.error(
-                  'Could not delete a data export ZIP that landed after it was cancelled',
+                  'Could not delete an upload that landed after it was cancelled',
                   error as Error,
                   { key }
                 )
               ),
             () => {}
           )
-          reject(signal?.reason)
+          reject(reason)
         }, this.cancelGraceMs)
       }
     })
-    gaveUp.catch(() => {})
-    signal?.addEventListener('abort', abort, { once: true })
-    signal?.addEventListener('abort', startGrace, { once: true })
+    signal?.addEventListener('abort', cancel, { once: true })
     try {
       await Promise.race([done, gaveUp])
     } finally {
       clearTimeout(giveUp)
-      signal?.removeEventListener('abort', abort)
-      signal?.removeEventListener('abort', startGrace)
+      signal?.removeEventListener('abort', cancel)
     }
     // Cancelled as it completed: the object exists, but nobody wants it.
     if (signal?.aborted) {
@@ -514,59 +366,46 @@ export class S3StorageProvider implements StorageProvider {
     // export worker: the SDK is asked to stop them, and this stops waiting
     // either way. Tidying unfinished uploads gets its own time, so it can't
     // use up the deletion's; a deletion that times out is tried again.
-    await this.abortUnfinishedUploads(
-      key,
-      this.withCleanupDeadline(signal)
+    await sendWithDeadline(
+      (abortSignal) => this.abortUnfinishedUploads(key, abortSignal),
+      this.cleanupDeadlineMs,
+      'S3 did not abort the unfinished uploads in time',
+      signal
     ).catch((error: unknown) =>
       logger.warn('Could not abort unfinished uploads of a data export', {
         key,
         error: error instanceof Error ? error.name : 'unknown',
       })
     )
-    signal?.throwIfAborted()
-    await this.withCleanupDeadline(signal)((abortSignal) =>
-      this.client.send(
-        new DeleteObjectCommand({ Bucket: this.bucket, Key: key }),
-        { abortSignal }
-      )
+    await sendWithDeadline(
+      (abortSignal) =>
+        this.client.send(
+          new DeleteObjectCommand({ Bucket: this.bucket, Key: key }),
+          { abortSignal }
+        ),
+      this.cleanupDeadlineMs,
+      'S3 DeleteObject timed out',
+      signal
     )
-  }
-
-  private withCleanupDeadline(signal?: AbortSignal) {
-    const timeout = AbortSignal.timeout(this.cleanupDeadlineMs)
-    const abortSignal = signal ? AbortSignal.any([timeout, signal]) : timeout
-    const timedOut = new Promise<never>((_, reject) =>
-      abortSignal.addEventListener('abort', () => reject(abortSignal.reason), {
-        once: true,
-      })
-    )
-    timedOut.catch(() => {})
-    return <T>(request: (abortSignal: AbortSignal) => Promise<T>) =>
-      Promise.race([request(abortSignal), timedOut])
   }
 
   private async abortUnfinishedUploads(
     key: string,
-    send: ReturnType<S3StorageProvider['withCleanupDeadline']>
+    abortSignal: AbortSignal
   ): Promise<void> {
-    const { Uploads = [] } = await send((abortSignal) =>
-      this.client.send(
-        new ListMultipartUploadsCommand({ Bucket: this.bucket, Prefix: key }),
-        { abortSignal }
-      )
+    const { Uploads = [] } = await this.client.send(
+      new ListMultipartUploadsCommand({ Bucket: this.bucket, Prefix: key }),
+      { abortSignal }
     )
     for (const { Key, UploadId } of Uploads)
       if (Key === key && UploadId)
-        // react-doctor-disable-next-line react-doctor/async-await-in-loop -- there is at most one upload per export key; each abort shares the cleanup deadline
-        await send((abortSignal) =>
-          this.client.send(
-            new AbortMultipartUploadCommand({
-              Bucket: this.bucket,
-              Key,
-              UploadId,
-            }),
-            { abortSignal }
-          )
+        await this.client.send(
+          new AbortMultipartUploadCommand({
+            Bucket: this.bucket,
+            Key,
+            UploadId,
+          }),
+          { abortSignal }
         )
   }
 
@@ -669,81 +508,22 @@ export class S3StorageProvider implements StorageProvider {
     })
   }
 
-  async getFileSize(path: string, signal?: AbortSignal): Promise<number> {
-    signal?.throwIfAborted()
+  private head(path: string, signal?: AbortSignal) {
     const key = path.replace(/^\/+/, '').replace(/^uploads\//, '')
+    return sendWithDeadline(
+      (abortSignal) =>
+        this.readClient.send(
+          new HeadObjectCommand({ Bucket: this.bucket, Key: key }),
+          { abortSignal, requestTimeout: this.limits.headTimeoutMs }
+        ),
+      this.limits.headTotalTimeoutMs,
+      'S3 HeadObject timed out',
+      signal
+    )
+  }
 
-    let entry = this.pendingSizes.get(key)
-    if (!entry) {
-      const controller = new AbortController()
-      const waiters = new Set<object>()
-      const created: PendingSize = {
-        controller,
-        waiters,
-        promise: Promise.resolve(0),
-      }
-      const command = new HeadObjectCommand({
-        Bucket: this.bucket,
-        Key: key,
-      })
-      created.promise = sendWithDeadline(
-        (abortSignal) =>
-          this.metaClient.send(command, {
-            abortSignal,
-            requestTimeout: this.limits.metaHeadersTimeoutMs,
-          }),
-        this.limits.metaTotalTimeoutMs,
-        'S3 HeadObject timed out',
-        controller.signal
-      )
-        .then((response) => response.ContentLength || 0)
-        .finally(() => {
-          if (this.pendingSizes.get(key) === created)
-            this.pendingSizes.delete(key)
-        })
-      // Avoid an unhandled rejection if every caller aborts before S3 settles.
-      created.promise.catch(() => {})
-      this.pendingSizes.set(key, created)
-      entry = created
-    }
-
-    const active = entry
-    const waiter = {}
-    active.waiters.add(waiter)
-
-    if (!signal) {
-      try {
-        return await active.promise
-      } finally {
-        active.waiters.delete(waiter)
-      }
-    }
-
-    return await new Promise<number>((resolve, reject) => {
-      const onAbort = () => {
-        active.waiters.delete(waiter)
-        if (active.waiters.size === 0) {
-          if (this.pendingSizes.get(key) === active)
-            this.pendingSizes.delete(key)
-          active.controller.abort(signal.reason)
-        }
-        reject(signal.reason)
-      }
-      signal.addEventListener('abort', onAbort, { once: true })
-      active.promise.then(
-        (size) => {
-          signal.removeEventListener('abort', onAbort)
-          active.waiters.delete(waiter)
-          if (signal.aborted) reject(signal.reason)
-          else resolve(size)
-        },
-        (error: unknown) => {
-          signal.removeEventListener('abort', onAbort)
-          active.waiters.delete(waiter)
-          reject(signal.aborted ? signal.reason : error)
-        }
-      )
-    })
+  async getFileSize(path: string, signal?: AbortSignal): Promise<number> {
+    return (await this.head(path, signal)).ContentLength || 0
   }
 
   async initializeMultipartUpload(
@@ -881,19 +661,8 @@ export class S3StorageProvider implements StorageProvider {
     path: string,
     signal?: AbortSignal
   ): Promise<StorageObjectInfo | null> {
-    signal?.throwIfAborted()
-    const key = path.replace(/^\/+/, '').replace(/^uploads\//, '')
     try {
-      const response = await sendWithDeadline(
-        (abortSignal) =>
-          this.metaClient.send(
-            new HeadObjectCommand({ Bucket: this.bucket, Key: key }),
-            { abortSignal, requestTimeout: this.limits.metaHeadersTimeoutMs }
-          ),
-        this.limits.metaTotalTimeoutMs,
-        'S3 HeadObject timed out',
-        signal
-      )
+      const response = await this.head(path, signal)
       return {
         size: response.ContentLength ?? 0,
         modifiedAt: response.LastModified ?? new Date(0),
