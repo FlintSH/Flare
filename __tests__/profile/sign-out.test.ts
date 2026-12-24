@@ -157,11 +157,12 @@ describe('deleting your account', () => {
     )
   })
 
-  it('shows a failed sign-out in the dialog after the account is gone', async () => {
+  it('links to the local sign-in form when signing out fails after the account is gone', async () => {
     fetchMock.mockResolvedValueOnce(new Response(null, { status: 204 }))
     vi.mocked(signOut).mockRejectedValueOnce(new TypeError('Failed to fetch'))
     await deleteAccount()
-    expect(shownError()).toMatch(/^Your account was deleted, but/)
+    const link = find(render(), (element) => element.type === 'a')
+    expect(link?.props.href).toBe(localSignIn.callbackUrl)
     expect(harness.toast).not.toHaveBeenCalled()
   })
 })
