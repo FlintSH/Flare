@@ -75,13 +75,15 @@ export function ImageLightbox({
   onMove,
   onClose,
   fallbackFocusRef,
-  hasPrevious = index > 0,
-  hasNext = index < images.length - 1,
+  hasPrevious: hasPreviousProp,
+  hasNext: hasNextProp,
   navigationPending = false,
   positionLabel,
   canCopyLink = false,
   copyAs,
 }: ImageLightboxProps) {
+  const hasPrevious = hasPreviousProp ?? index > 0
+  const hasNext = hasNextProp ?? index < images.length - 1
   // What had focus when the viewer opened, read before the dialog (which
   // portals in on a later render) moves focus into itself.
   const opener = useRef<HTMLElement | null>(null)

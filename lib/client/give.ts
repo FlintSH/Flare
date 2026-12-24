@@ -41,15 +41,16 @@ const CAMEL_KEY = new RegExp(
 const SIGNED_IN_ADDRESS = /https?:\/\/[^/?#\s]*@/i
 
 function addressCarries(address: string): string | null {
-  let decoded = address
-  try {
-    // Once, so a link inside another (?redirect=…) counts as well.
-    decoded = decodeURIComponent(address)
-  } catch {
-    // A stray % sign: read it as it is.
-  }
-  if (SIGNED_IN_ADDRESS.test(decoded)) return 'a password'
-  return SEPARATED_KEY.test(decoded) || CAMEL_KEY.test(decoded)
+  // As written, where an encoded # or & is part of a value, and decoded once,
+  // so a link inside another (?redirect=…) counts as well.
+  const forms = [
+    address,
+    address.replace(/%[0-7][\da-f]/gi, (escaped) =>
+      decodeURIComponent(escaped)
+    ),
+  ]
+  if (forms.some((form) => SIGNED_IN_ADDRESS.test(form))) return 'a password'
+  return forms.some((form) => SEPARATED_KEY.test(form) || CAMEL_KEY.test(form))
     ? 'a token'
     : null
 }
@@ -63,7 +64,7 @@ export const linkCarriesCredential = (url: string): string | null =>
   addressCarries(url) ?? findSecret(url)
 
 const LOOKS_LIKE_ADDRESS =
-  /https?:\/\/|www\.|localhost[:/]|\w\.\w+(?::\d+)?[/?#]/i
+  /https?:\/\/|www\.|localhost[:/?#]|\w\.\w+(?::\d+)?[/?#]/i
 
 /** What the first such link in the first 1 MB of a text carries, or null. */
 export function credentialIn(text: string): string | null {
