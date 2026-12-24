@@ -18,7 +18,7 @@ List meaningful checks and any remaining limitations.
 
 ## Screenshots / recordings
 
-Include evidence for visible changes, using demonstration data.
+Attach evidence for visible changes here, using demonstration data. Do not commit it to the repository.
 
 ## Related issues
 

@@ -103,7 +103,7 @@ Use the globally registered component:
 />
 ```
 
-`/screenshots/` maps to source images under `docs/images/`; `/evidence/` maps to `.github/assets/`. Use a literal source path so asset preparation can find it. PNG and JPG source paths automatically become generated WebP URLs. New source images should normally already be compact WebP files. Keep one canonical source and let the build prepare it.
+`/screenshots/` maps to source images under `docs/images/`; `/evidence/` maps to `.github/assets/`. Use a literal source path so asset preparation can find it. PNG and JPG source paths automatically become generated WebP URLs. New source images should normally already be compact WebP files. Keep one canonical source and let the build prepare it. Both folders hold only files that the handbook, README, homepage or a script uses; attach pull request captures to the pull request instead of committing them.
 
 Recordings need a useful written transcript, manual playback, and `preload="none"`. Respect reduced-motion preferences. Clearly distinguish recorded real app behavior from the local educational simulations in the interactive labs. Do not add an unlabeled fake server or a demo that secretly calls a reader’s instance.
 
@@ -745,13 +745,13 @@ node scripts/perf/api.cjs --before http://localhost:3311 --after http://localhos
 node scripts/perf/browser.cjs --before http://localhost:3311 --after http://localhost:3312 \
   --runs 5 --out results/browser.json
 node scripts/perf/chart.cjs --api results/api.json --browser results/browser.json \
-  --out .github/assets/perf
+  --out results
 ```
 
 - `api.cjs` times requests from sign-in to the last byte and removes the files it uploads. Each sample must do all of its work, such as 48 files on a page, the 156 files a search matches, or all 480 pages of the concurrent run, counted against the seed's default sizes. A sample that falls short is an error and its time is left out. The burst of 48 uploads is the exception: it reports how many were stored.
 - `browser.cjs` loads pages in headless Chromium at 1440 × 900, each in a new profile with an empty cache, under Chrome's "Fast 4G" preset and unthrottled. It reports the time until the content shows (every thumbnail in view, the shared image, the sign-in form) and what was downloaded, by kind.
 - Both alternate between the two servers run by run and report the median with its range. Run them on an otherwise idle machine and read the range before trusting a small difference. `--only` takes scenario IDs.
-- `chart.cjs` draws the results as the two pictures a pull request can show, and `filmstrip.cjs` photographs the library opening on both servers at the same moments. The pictures under `.github/assets/perf/` come from the `api.json` and `browser.json` beside them.
+- `chart.cjs` draws the results as the two pictures a pull request can show, and `filmstrip.cjs` photographs the library opening on both servers at the same moments.
 
 These are measurements of two builds on one machine with a local database. They compare builds; they don't predict the speed of a particular server, network or storage provider.
 
