@@ -747,7 +747,7 @@ function AdvancedFilters({
       >
         <summary
           data-flare-control
-          className="w-fit cursor-pointer rounded-sm text-sm font-medium text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
+          className="w-fit cursor-pointer rounded-sm text-sm font-medium text-muted-foreground transition-colors hover:text-foreground"
         >
           {canFindPeople
             ? 'Filter by target or request ID'
@@ -940,7 +940,7 @@ function PersonFilter({
               type="button"
               data-flare-control
               className={cn(
-                'flex h-9 w-full items-center justify-between gap-2 rounded-md border border-control bg-transparent px-3 py-1 text-left text-base shadow-sm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background md:text-sm',
+                'flex h-9 w-full items-center justify-between gap-2 rounded-md border border-control bg-transparent px-3 py-1 text-left text-base shadow-sm transition-colors md:text-sm',
                 id && 'pr-9'
               )}
             >

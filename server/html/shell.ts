@@ -322,10 +322,10 @@ export interface SpaShellOptions {
 }
 
 const AUTH_LINK_CLASS =
-  'rounded-sm font-medium text-foreground underline underline-offset-4 transition-colors hover:text-primary hover:decoration-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background'
+  'rounded-sm font-medium text-foreground underline underline-offset-4 transition-colors hover:text-primary hover:decoration-2'
 
 const AUTH_INPUT_CLASS =
-  'flex h-11 w-full rounded-md border border-control bg-background/50 px-3 py-1 text-base shadow-sm transition-colors file:border-0 file:bg-transparent file:text-sm file:font-medium file:text-foreground placeholder:text-muted-foreground focus:bg-background focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background disabled:cursor-not-allowed disabled:opacity-50 aria-[invalid=true]:border-danger aria-[invalid=true]:focus-visible:ring-danger md:text-sm'
+  'flex h-11 w-full rounded-md border border-control bg-background/50 px-3 py-1 text-base shadow-sm transition-colors file:border-0 file:bg-transparent file:text-sm file:font-medium file:text-foreground placeholder:text-muted-foreground focus:bg-background disabled:cursor-not-allowed disabled:opacity-50 aria-[invalid=true]:border-danger aria-[invalid=true]:focus-visible:outline-danger md:text-sm'
 
 const BOT_ICON_SVG =
   '<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="h-4 w-4" aria-hidden="true"><path d="M12 8V4H8"/><rect width="16" height="12" x="4" y="8" rx="2"/><path d="M2 14h2"/><path d="M20 14h2"/><path d="M15 13v2"/><path d="M9 13v2"/></svg>'
@@ -370,7 +370,7 @@ function renderSsrLoginShell(
 ): string {
   const brandLinkClass = cn(
     publicChipClassName,
-    'pl-2.5 pr-3.5 transition-colors hover:bg-card focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background sm:pl-3.5 sm:pr-[1.125rem]'
+    'pl-2.5 pr-3.5 transition-colors hover:bg-card sm:pl-3.5 sm:pr-[1.125rem]'
   )
   const submitClass = cn(
     buttonVariants({ variant: 'default', size: 'default' }),

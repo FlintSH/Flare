@@ -210,7 +210,7 @@ export function ProfilePicker({
         <PermissionGate permission="uploadProfiles.manage">
           <Link
             href="/dashboard/profile?section=uploads"
-            className="rounded-sm text-sm text-muted-foreground underline underline-offset-4 transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
+            className="rounded-sm text-sm text-muted-foreground underline underline-offset-4 transition-colors hover:text-foreground"
           >
             Manage profiles
           </Link>

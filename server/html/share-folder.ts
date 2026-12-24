@@ -137,7 +137,7 @@ ${folder.files
       : `<span class="truncate">${escapeHtml(facts.join(' · '))}</span>`
 
     return `<li class="min-w-0">
-<a href="${escapeAttr(file.href)}" class="group flex h-full flex-col overflow-hidden rounded-xl border bg-muted/30 transition-colors hover:border-primary/40 hover:bg-primary/5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background">
+<a href="${escapeAttr(file.href)}" class="group flex h-full flex-col overflow-hidden rounded-xl border bg-muted/30 transition-colors hover:border-primary/40 hover:bg-primary/5">
 <div class="${previewBoxClass}">${previewInner}</div>
 <div class="space-y-1.5 p-3.5">
 <h2 class="truncate text-sm font-semibold"${titleAttr}>${escapeHtml(tileName)}</h2>

@@ -409,7 +409,7 @@ function RoleList({
             disabled={busy}
             aria-current={selectedId === role.id ? 'page' : undefined}
             className={cn(
-              'flex w-full items-center gap-3 rounded-xl border px-3 py-3 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background',
+              'flex w-full items-center gap-3 rounded-xl border px-3 py-3 text-left transition-colors',
               selectedId === role.id
                 ? 'border-border bg-card shadow-sm'
                 : 'border-transparent hover:bg-muted/40'

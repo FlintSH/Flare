@@ -44,7 +44,7 @@ export function PublicHeader({ children }: { children?: ReactNode }) {
             // The brand keeps its width; a long uploader name truncates first.
             // The flame carries a little space on its left, so the chip's
             // left padding is smaller to centre it optically.
-            'max-w-[50%] shrink-0 pl-2.5 pr-3.5 transition-colors hover:bg-card focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background sm:pl-3.5 sm:pr-[1.125rem]'
+            'max-w-[50%] shrink-0 pl-2.5 pr-3.5 transition-colors hover:bg-card sm:pl-3.5 sm:pr-[1.125rem]'
           )}
         >
           <InstanceBrand />
@@ -67,7 +67,7 @@ export function PublicBackLink({ href, label }: PublicBackLinkTarget) {
       <Link
         href={href}
         prefetch={false}
-        className="inline-flex min-w-0 items-center gap-1.5 rounded-md text-sm font-medium text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
+        className="inline-flex min-w-0 items-center gap-1.5 rounded-md text-sm font-medium text-muted-foreground transition-colors hover:text-foreground"
       >
         <ArrowLeft className="h-4 w-4 shrink-0" aria-hidden="true" />
         <span className="truncate">Back to {label}</span>

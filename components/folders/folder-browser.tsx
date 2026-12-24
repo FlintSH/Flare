@@ -567,7 +567,7 @@ function FolderTrail({
               data-flare-control
               type="button"
               onClick={() => onChange(null)}
-              className="rounded px-1 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
+              className="rounded px-1 hover:text-foreground"
             >
               Folders
             </button>
@@ -590,7 +590,7 @@ function FolderTrail({
                   aria-current={last ? 'page' : undefined}
                   title={folder.name}
                   className={cn(
-                    'max-w-56 truncate rounded px-1 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background',
+                    'max-w-56 truncate rounded px-1 hover:text-foreground',
                     last && 'font-medium text-foreground'
                   )}
                 >
