@@ -5,7 +5,6 @@ import {
   type FormEvent,
   useEffect,
   useId,
-  useRef,
   useState,
 } from 'react'
 
@@ -132,7 +131,6 @@ export function SetupAppearance({
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
   const [conflict, setConflict] = useState(false)
-  const submitting = useRef(false)
 
   const applyLoad = (result: LoadResult) => {
     if (result.ok) {
@@ -170,13 +168,12 @@ export function SetupAppearance({
 
   function publish(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
-    if (!settings || !document || locked || submitting.current) return
+    if (!settings || !document || locked) return
     const parsed = appearanceDocumentSchema.safeParse(document)
     if (!parsed.success) {
       setError(parsed.error.issues[0]?.message || 'Check your appearance.')
       return
     }
-    submitting.current = true
     setSaving(true)
     setError('')
     void publishAppearance(settings.revision, parsed.data)
@@ -190,7 +187,6 @@ export function SetupAppearance({
         setError(result.message)
       })
       .finally(() => {
-        submitting.current = false
         setSaving(false)
       })
   }

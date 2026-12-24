@@ -461,12 +461,8 @@ function FileSheetBody({
 
   // A save that went through shows at once, from what was saved, even if
   // the reload after it fails; `work` answers with what changed.
-  const running = useRef(false)
   const run: Run = (key, work, done) => {
-    // A ref as well as the state: two clicks in one frame both see `busy`
-    // unset, but not this.
-    if (busy || running.current) return Promise.resolve(undefined)
-    running.current = true
+    if (busy) return Promise.resolve(undefined)
     setBusy(key)
     return work()
       .then((saved) => {
@@ -487,7 +483,6 @@ function FileSheetBody({
         return false
       })
       .finally(() => {
-        running.current = false
         setBusy(null)
       })
   }

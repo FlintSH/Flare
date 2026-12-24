@@ -236,7 +236,6 @@ export function SetupWizard({
     initialEmailRecoveryEnabled
   )
   const heading = useRef<HTMLHeadingElement>(null)
-  const submitting = useRef(false)
   const index = steps.findIndex((item) => item.id === step)
 
   useEffect(() => {
@@ -260,7 +259,7 @@ export function SetupWizard({
 
   function submit(event: FormEvent) {
     event.preventDefault()
-    if (submitting.current || created) return
+    if (busy || created) return
     setError(null)
     if (step === 'account' || step === 'storage') {
       const checked = checkStep(step, data)
@@ -277,7 +276,6 @@ export function SetupWizard({
       showValidation(result.error.issues[0].message)
       return
     }
-    submitting.current = true
     setBusy(true)
     void createInstance(result.data, () => {
       setCreated(true)
@@ -308,7 +306,6 @@ export function SetupWizard({
       )
       .finally(() => {
         setBusy(false)
-        submitting.current = false
       })
   }
 
