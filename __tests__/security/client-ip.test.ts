@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { loginMetadata } from '@/lib/auth/sessions'
-import { clientIp, headerRecord } from '@/lib/security/client-ip'
+import { clientIp, clientNetwork, headerRecord } from '@/lib/security/client-ip'
 import {
   rateLimit,
   requestLimit,
@@ -133,6 +133,43 @@ describe('client address precedence', () => {
 })
 
 describe('rate limit keys', () => {
+  it('group IPv6 addresses by their /64 network and keep IPv4 addresses apart', () => {
+    const cases: [string, string][] = [
+      ['2001:db8:abcd:1::1', '2001:db8:abcd:1::/64'],
+      ['2001:0db8:abcd:0001:ffff:1234::9', '2001:db8:abcd:1::/64'],
+      ['2001:db8:abcd:1:1:2:3:4', '2001:db8:abcd:1::/64'],
+      ['2001:db8::1', '2001:db8:0:0::/64'],
+      ['2001:db8:0:0:1::1', '2001:db8:0:0::/64'],
+      ['::1:2:3:4:5', '0:0:0:1::/64'],
+      ['1::', '1:0:0:0::/64'],
+      ['::ffff:198.51.100.5', '198.51.100.5'],
+      ['198.51.100.5', '198.51.100.5'],
+    ]
+    for (const [value, expected] of cases)
+      expect(clientNetwork(new Headers({ 'x-real-ip': value }))).toBe(expected)
+    expect(clientNetwork(new Headers())).toBeNull()
+  })
+
+  it('do not give a client a new budget for another address of its network', async () => {
+    const limiter = requestLimit('client-ip-network', 1)
+    const from = (address: string) =>
+      rateLimit(request({ 'x-real-ip': address }), limiter)
+    expect(await from('2001:db8:abcd:1::1')).toBeNull()
+    expect((await from('2001:db8:abcd:1::2'))?.status).toBe(429)
+    expect(await from('2001:db8:abcd:2::1')).toBeNull()
+
+    database.counts.clear()
+    const email = (address: string) =>
+      limitEmailRequest(request({ 'x-real-ip': address }), {
+        ...DEFAULT_EMAIL_CONFIG,
+        limits: { ...DEFAULT_EMAIL_CONFIG.limits, ipPerHour: 1 },
+      })
+    await email('2001:db8:abcd:1::1')
+    await expect(email('2001:db8:abcd:1::2')).rejects.toMatchObject({
+      status: 429,
+    })
+  })
+
   it('cannot be reset by changing a spoofed X-Forwarded-For entry', async () => {
     const limiter = requestLimit('client-ip-spoofing', 1)
     await rateLimit(

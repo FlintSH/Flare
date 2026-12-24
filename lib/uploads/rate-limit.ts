@@ -1,6 +1,6 @@
 import type { AuthenticatedUser } from '@/lib/auth/api-auth'
 import { requireAccount } from '@/lib/http/access'
-import { clientIp } from '@/lib/security/client-ip'
+import { clientNetwork } from '@/lib/security/client-ip'
 import {
   rateLimit,
   requestLimit,
@@ -37,7 +37,7 @@ export async function authorizeUploadRequest(
 
   const user = await requireAccount(request)
 
-  const ip = clientIp(request.headers) ?? '127.0.0.1'
+  const ip = clientNetwork(request.headers) ?? '127.0.0.1'
   await uploadLimiter.reward(ip, 1).catch(() => {})
 
   const perAccount = authenticatedUploadLimit()

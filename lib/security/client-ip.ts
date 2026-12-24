@@ -79,6 +79,20 @@ export function clientIp(headers: HeaderSource): string | null {
   )
 }
 
+/**
+ * The client a limit counts a request under: its address, or its `/64` network
+ * for IPv6, where one client can use any address of its network.
+ */
+export function clientNetwork(headers: HeaderSource): string | null {
+  const ip = clientIp(headers)
+  if (!ip?.includes(':')) return ip
+  const [head, tail = []] = ip
+    .split('::')
+    .map((part) => part.split(':').filter(Boolean))
+  const zeros = Array<string>(8 - head.length - tail.length).fill('0')
+  return `${[...head, ...zeros, ...tail].slice(0, 4).join(':')}::/64`
+}
+
 /** Reads a plain header record, as NextAuth passes to credential providers. */
 export function headerRecord(
   record: Record<string, string | string[] | undefined> | undefined

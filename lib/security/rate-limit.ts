@@ -2,7 +2,7 @@ import { RateLimiterMemory } from 'rate-limiter-flexible'
 
 import { HttpError } from '@/lib/http/errors'
 
-import { clientIp } from './client-ip'
+import { clientNetwork } from './client-ip'
 
 // Per process: they reset on restart, and replicas count separately.
 const limiters = new Map<string, RateLimiterMemory>()
@@ -34,7 +34,7 @@ export const generalLimiter = requestLimit('general', 60)
  * carry no usable address all count as one client, the loopback address.
  */
 function countedAddress(request: Request) {
-  return clientIp(request.headers) ?? '127.0.0.1'
+  return clientNetwork(request.headers) ?? '127.0.0.1'
 }
 
 /**

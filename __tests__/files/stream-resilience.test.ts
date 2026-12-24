@@ -18,7 +18,6 @@ import {
   acquireFileStreamSlot,
   admitFileRequest,
   busyStreamResponse,
-  normalizeRequesterIp,
   openGuardedStreamResponse,
   readBoundedStream,
   toGuardedWebStream,
@@ -254,18 +253,6 @@ describe('guarded web stream and bounded reader lifecycle', () => {
 })
 
 describe('requester normalization, concurrency gate, and overload auditing', () => {
-  it('groups IPv6 clients by /64 prefix while keeping IPv4 and IPv4-mapped addresses distinct', () => {
-    expect(normalizeRequesterIp('2001:db8:abcd:1::1')).toBe(
-      '2001:0db8:abcd:0001::/64'
-    )
-    expect(normalizeRequesterIp('2001:0db8:abcd:0001:ffff:1234::9')).toBe(
-      '2001:0db8:abcd:0001::/64'
-    )
-    expect(normalizeRequesterIp('::ffff:198.51.100.5')).toBe('198.51.100.5')
-    expect(normalizeRequesterIp('198.51.100.5')).toBe('198.51.100.5')
-    expect(normalizeRequesterIp(null)).toBeNull()
-  })
-
   it('isolates a noisy requester and lets other requesters bypass its queued backlog', async () => {
     const limits = {
       total: 3,

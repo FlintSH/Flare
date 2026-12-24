@@ -1,10 +1,9 @@
 import { once } from 'node:events'
 import { ReadStream } from 'node:fs'
-import { isIPv6 } from 'node:net'
 import { Readable } from 'node:stream'
 
 import { markAuditOverload } from '@/lib/audit'
-import { clientIp } from '@/lib/security/client-ip'
+import { clientNetwork } from '@/lib/security/client-ip'
 
 /**
  * Per-process bounds on file-delivery requests and active storage-backed
@@ -97,39 +96,6 @@ function decrement(counts: Map<string, number>, key: string | null) {
   else counts.delete(key)
 }
 
-/**
- * Normalize a client IP for fairness bucketing. IPv6 addresses collapse to
- * their `/64` prefix so rotating host bits within one allocation cannot
- * multiply per-requester limits. IPv4-mapped IPv6 addresses stay per-IPv4.
- */
-export function normalizeRequesterIp(ip: string | null): string | null {
-  if (!ip) return null
-  if (!isIPv6(ip)) return ip
-  const withoutZone = ip.split('%', 1)[0].toLowerCase()
-  const v4Mapped = /^::ffff:(\d+\.\d+\.\d+\.\d+)$/.exec(withoutZone)
-  if (v4Mapped) return v4Mapped[1]
-  const [leftRaw, rightRaw] = withoutZone.split('::')
-  const left = leftRaw ? leftRaw.split(':') : []
-  let right = rightRaw ? rightRaw.split(':') : []
-  if (right.length && right[right.length - 1].includes('.')) {
-    const octets = right.pop()!.split('.').map(Number)
-    if (octets.length === 4) {
-      right = [
-        ...right,
-        ((octets[0] << 8) | octets[1]).toString(16),
-        ((octets[2] << 8) | octets[3]).toString(16),
-      ]
-    }
-  }
-  const missing = Math.max(0, 8 - left.length - right.length)
-  const full = [...left, ...Array<string>(missing).fill('0'), ...right]
-  if (full.length < 4) return withoutZone
-  return `${full
-    .slice(0, 4)
-    .map((part) => part.padStart(4, '0'))
-    .join(':')}::/64`
-}
-
 function grantWaiting() {
   for (let index = 0; index < state.waiting.length;) {
     const waiter = state.waiting[index]
@@ -164,7 +130,7 @@ function makeRelease(requester: string | null): () => void {
 
 /**
  * Who a file stream is counted against for fairness: the signed-in account,
- * else the normalized client IP (`/64` for IPv6) when headers carry one, else
+ * else the client's address (`/64` for IPv6) when headers carry one, else
  * null (global cap only, so proxies that omit client-IP headers do not force
  * unrelated visitors into one per-requester cap).
  */
@@ -173,7 +139,7 @@ export function fileRequester(
   userId?: string | null
 ): string | null {
   if (userId) return `user:${userId}`
-  const ip = normalizeRequesterIp(clientIp(request.headers))
+  const ip = clientNetwork(request.headers)
   return ip ? `ip:${ip}` : null
 }
 
@@ -189,7 +155,7 @@ export function admitFileRequest(
   options: { allowAborted?: boolean } = {}
 ): (() => void) | 'busy' | 'aborted' {
   if (!options.allowAborted && request.signal.aborted) return 'aborted'
-  const ip = normalizeRequesterIp(clientIp(request.headers))
+  const ip = clientNetwork(request.headers)
   const ipActive = ip ? (inFlight.byIp.get(ip) ?? 0) : 0
   if (
     inFlight.total >= limits.maxInFlight ||

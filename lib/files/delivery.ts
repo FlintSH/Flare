@@ -11,7 +11,7 @@ import { parseByteRange } from '@/lib/http/byte-range'
 import { readJson } from '@/lib/http/request'
 import { loggers } from '@/lib/logger'
 import { getRequestHeaders } from '@/lib/runtime/request-scope'
-import { clientIp } from '@/lib/security/client-ip'
+import { clientNetwork } from '@/lib/security/client-ip'
 import { sanitizeDisplayName } from '@/lib/security/paths'
 import { getStorageProvider } from '@/lib/storage'
 import { isMissingObject } from '@/lib/storage/missing'
@@ -381,7 +381,7 @@ export async function authorizeFile<S extends Prisma.FileSelect = object>(
   const file = found as typeof found & DeliveredFile
   setAuditTarget({ type: 'file', id: file.id, name: file.name })
   const access = await checkFileAccess(file, session, password, {
-    requester: clientIp(request.headers),
+    requester: clientNetwork(request.headers),
   })
   if (access.allowed) return { file, session, password }
   setAuditOutcome('denied')
@@ -400,7 +400,7 @@ export async function checkPageAccess(
   const session = await getAccessSession()
   const resolvedHeaders = requestHeaders ?? getRequestHeaders() ?? new Headers()
   const access = await checkFileAccess(file, session, password, {
-    requester: clientIp(resolvedHeaders),
+    requester: clientNetwork(resolvedHeaders),
   })
   return { session, access }
 }
