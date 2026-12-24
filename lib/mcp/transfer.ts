@@ -259,7 +259,7 @@ export async function findTransfer(
  */
 export async function claimUpload(
   id: string,
-  claimedAt = new Date()
+  claimedAt: Date
 ): Promise<boolean> {
   const { count } = await prisma.agentTransfer.updateMany({
     where: { id, claimedAt: null, expiresAt: { gt: claimedAt } },
@@ -278,22 +278,15 @@ export async function claimUpload(
  * request's active claim or rewinds its expiry into the past.
  */
 export async function releaseUpload(
-  id: string,
-  claimedAt?: Date
+  { id, createdAt }: Pick<TransferRow, 'id' | 'createdAt'>,
+  claimedAt: Date
 ): Promise<void> {
   try {
-    const held = await prisma.agentTransfer.findUnique({
-      where: { id },
-      select: { createdAt: true, claimedAt: true },
-    })
-    if (!held?.claimedAt) return
-    const fence = claimedAt ?? held.claimedAt
-    if (held.claimedAt.getTime() !== fence.getTime()) return
     await prisma.agentTransfer.updateMany({
-      where: { id, claimedAt: fence },
+      where: { id, claimedAt },
       data: {
         claimedAt: null,
-        expiresAt: new Date(held.createdAt.getTime() + UPLOAD_MINUTES * 60_000),
+        expiresAt: new Date(createdAt.getTime() + UPLOAD_MINUTES * 60_000),
       },
     })
   } catch {
@@ -337,10 +330,10 @@ export async function deleteExpiredTransfers(now = new Date()) {
 export async function consumeUpload(
   tx: Prisma.TransactionClient,
   id: string,
-  claimedAt?: Date
+  claimedAt: Date
 ): Promise<boolean> {
   const { count } = await tx.agentTransfer.deleteMany({
-    where: claimedAt ? { id, claimedAt } : { id },
+    where: { id, claimedAt },
   })
   return count === 1
 }
