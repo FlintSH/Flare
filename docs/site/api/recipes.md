@@ -289,4 +289,4 @@ The receiver's in-memory duplicate cache is intentionally simple. For durable ac
 | Link creation bot         | `urls:write`              | None                                          |
 | Link management tool      | `urls:read`, `urls:write` | None                                          |
 
-Give a token upload settings when a tool should always upload the same way: choose a profile to follow it as it changes, or settings of the token's own for this one tool. For ShareX, iTake, Flameshot, Spectacle, or a Bash script, **New connection** creates the token and downloads the tool's file in one step. Use separate tokens for unrelated jobs so revoking a retired machine does not interrupt active services.
+Give a token upload settings when a tool should always upload the same way: choose a profile to follow it as it changes, or settings of the token's own for this one tool. For ShareX, iTake, Flameshot, Spectacle, or a Bash script, **New connection** creates the token and downloads the tool's file in one step. Use separate tokens for unrelated jobs so deleting a retired machine's token does not interrupt active services.

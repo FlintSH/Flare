@@ -424,7 +424,7 @@ Signing out of one browser, **Sign out** on a session or **Sign out everywhere e
 
 A connection also ends when the client signs out of Flare itself, when it has not been used for 90 days, 30 days after you allowed it if it holds an administration action, and when Flare sees an old sign-in credential of that agent used again, which can mean a copy of it was taken. After any of these, sign in again from the client.
 
-**Agents connected with a token are not affected by any of this.** A token works until it expires or you revoke it, whatever happens to your password and sessions.
+**Agents connected with a token are not affected by any of this.** A token works until it expires or you delete it, whatever happens to your password and sessions.
 
 ## What you can ask for
 

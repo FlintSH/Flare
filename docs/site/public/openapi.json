@@ -987,7 +987,7 @@
     },
     "responses": {
       "Unauthorized": {
-        "description": "Unauthorized: missing/invalid token, expired/revoked token, missing scope, or required email verification.",
+        "description": "Unauthorized: missing/invalid token, expired token, missing scope, or required email verification.",
         "content": {
           "application/json": {
             "schema": { "$ref": "#/components/schemas/Error" },
