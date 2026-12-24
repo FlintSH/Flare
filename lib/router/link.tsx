@@ -32,7 +32,7 @@ function isModifiedClick(event: MouseEvent<HTMLAnchorElement>): boolean {
   )
 }
 
-export function Link({
+export default function Link({
   href,
   prefetch = false,
   target,
@@ -96,5 +96,3 @@ export function Link({
     </a>
   )
 }
-
-export default Link

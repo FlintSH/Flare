@@ -2,7 +2,6 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { inviteCreateSchema } from '@/lib/invites/policy'
 import {
-  DEFAULT_INVITE_LIMITS,
   expiryOptionsFor,
   inviteStatus,
   inviteUrl,
@@ -15,6 +14,8 @@ import {
 } from '@/lib/invites/tokens'
 import { ALL_PERMISSIONS, DEFAULT_PERMISSIONS } from '@/lib/permissions/catalog'
 import { isLinkToken } from '@/lib/security/link-token'
+
+const LIMITS = { activeInvites: 5, usesPerInvite: 1, lifetimeDays: 30 }
 
 describe('invite policy', () => {
   afterEach(() => vi.unstubAllEnvs())
@@ -49,22 +50,19 @@ describe('invite policy', () => {
   it('offers only choices within member limits', () => {
     expect(usesOptionsFor(null)).toContain(null)
     expect(expiryOptionsFor(null).map((option) => option.hours)).toContain(null)
-    expect(usesOptionsFor(DEFAULT_INVITE_LIMITS)).toEqual([1])
-    expect(
-      usesOptionsFor({ ...DEFAULT_INVITE_LIMITS, usesPerInvite: 7 })
-    ).toEqual([1, 5, 7])
-    expect(expiryOptionsFor(DEFAULT_INVITE_LIMITS)).toEqual([
+    expect(usesOptionsFor(LIMITS)).toEqual([1])
+    expect(usesOptionsFor({ ...LIMITS, usesPerInvite: 7 })).toEqual([1, 5, 7])
+    expect(expiryOptionsFor(LIMITS)).toEqual([
       { hours: 1, label: '1 hour' },
       { hours: 24, label: '1 day' },
       { hours: 168, label: '7 days' },
       { hours: 720, label: '30 days' },
     ])
-    expect(
-      expiryOptionsFor({ ...DEFAULT_INVITE_LIMITS, lifetimeDays: 3 }).at(-1)
-    ).toEqual({ hours: 72, label: '3 days' })
-    expect(
-      expiryOptionsFor({ ...DEFAULT_INVITE_LIMITS, lifetimeDays: 1 })
-    ).toEqual([
+    expect(expiryOptionsFor({ ...LIMITS, lifetimeDays: 3 }).at(-1)).toEqual({
+      hours: 72,
+      label: '3 days',
+    })
+    expect(expiryOptionsFor({ ...LIMITS, lifetimeDays: 1 })).toEqual([
       { hours: 1, label: '1 hour' },
       { hours: 24, label: '1 day' },
     ])
