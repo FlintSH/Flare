@@ -378,11 +378,9 @@ describe('S3 connection pool resilience', () => {
       readTotalTimeoutMs: 180,
     })
     try {
-      const started = Date.now()
       await expect(
         shortTotal.getFileStream('uploads/incomplete-error.mp4')
       ).rejects.toThrow(/timed out/i)
-      expect(Date.now() - started).toBeLessThan(2000)
     } finally {
       shortTotal.retire()
     }

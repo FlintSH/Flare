@@ -25,21 +25,7 @@ vi.mock('@/lib/config', () => ({ getConfig: vi.fn() }))
 vi.mock('@/lib/files/expiry', () => ({
   getFilesExpirationInfo: async () => new Map(),
 }))
-vi.mock('@/lib/files/streaming-upload', () => ({
-  parseSingleFileUpload: vi.fn(),
-}))
-vi.mock('@/lib/security/rate-limit', () => ({
-  rateLimit: vi.fn(),
-  uploadLimiter: {},
-}))
-vi.mock('@/lib/storage', () => ({ getStorageProvider: vi.fn() }))
-vi.mock('@/lib/uploads/finalize', () => ({
-  cleanupUncommittedUpload: vi.fn(),
-  finalizeUpload: vi.fn(),
-  prepareUploadDestination: vi.fn(),
-}))
-vi.mock('@/lib/uploads/links', () => ({ uploadLinks: vi.fn() }))
-vi.mock('@/lib/uploads/options', () => ({}))
+vi.mock('@/lib/uploads/direct', () => ({}))
 
 beforeEach(() => {
   vi.clearAllMocks()

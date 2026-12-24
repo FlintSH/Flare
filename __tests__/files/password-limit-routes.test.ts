@@ -56,13 +56,13 @@ function protectedFile(mimeType = 'image/png') {
 
 const address = { 'x-real-ip': '203.0.113.50' }
 
-function raw(guess: string) {
+function raw(guess: string, headers: Record<string, string> = address) {
   const file = mocks.file as { urlPath: string }
   const [, userUrlId, filename] = file.urlPath.split('/')
   return rawGET(
     new Request(
       `https://flare.test${file.urlPath}/raw?${new URLSearchParams({ password: guess })}`,
-      { headers: address }
+      { headers }
     ),
     { params: Promise.resolve({ userUrlId, filename }) }
   )
@@ -147,18 +147,22 @@ describe('paused file password checks over HTTP', () => {
     protectedFile()
     await exhaust()
 
-    const file = mocks.file as { urlPath: string }
-    const [, userUrlId, filename] = file.urlPath.split('/')
-    const response = await rawGET(
-      new Request(
-        `https://flare.test${file.urlPath}/raw?password=${password}`,
-        {
-          headers: { 'x-real-ip': '198.51.100.61' },
-        }
-      ),
-      { params: Promise.resolve({ userUrlId, filename }) }
-    )
+    const response = await raw(password, { 'x-real-ip': '198.51.100.61' })
     expect(response.status).toBe(200)
     expect(await response.text()).toBe('test')
   })
+
+  it.each<Record<string, string>>([{}, { 'x-real-ip': 'unknown' }])(
+    'counts only toward the whole-file limit without a client address (%o)',
+    async (headers) => {
+      protectedFile()
+      for (
+        let attempt = 1;
+        attempt <= FILE_PASSWORD_ATTEMPTS.perRequester * 2;
+        attempt++
+      )
+        expect((await raw(`wrong-${attempt}`, headers)).status).toBe(401)
+      expect((await raw(password, headers)).status).toBe(200)
+    }
+  )
 })

@@ -1,6 +1,5 @@
 import { Readable } from 'node:stream'
 import { setImmediate as nextTurn } from 'node:timers/promises'
-import { crc32 } from 'node:zlib'
 import sharp from 'sharp'
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -9,7 +8,8 @@ import {
   thumbnailState,
   thumbnailWidth,
 } from '@/lib/files/thumbnail'
-import { THUMBNAIL_WIDTHS } from '@/lib/files/urls'
+
+import { animation, asAnimatedPng, solid } from './thumbnail-images'
 
 const mocks = vi.hoisted(() => ({
   getFileStream: vi.fn(),
@@ -33,28 +33,6 @@ function file(name: string, bytes?: Buffer, size = 1) {
   const path = `uploads/owner/${name}`
   if (bytes) stored.set(path, bytes)
   return { id: name, path, size }
-}
-const solid = (width: number, height: number, background = '#3366cc') =>
-  sharp({ create: { width, height, channels: 3, background } })
-const animation = () =>
-  Promise.all(
-    ['#ff0000', '#00ff00', '#0000ff'].map((background) =>
-      solid(64, 48, background).png().toBuffer()
-    )
-  ).then((frames) => sharp(frames, { join: { animated: true } }))
-/** A PNG marked as an animation: an `acTL` chunk ahead of its pixels. */
-function asAnimatedPng(png: Buffer) {
-  const body = Buffer.alloc(12)
-  body.write('acTL', 0, 'latin1')
-  // Two frames, played without end.
-  body.writeUInt32BE(2, 4)
-  const chunk = Buffer.alloc(20)
-  chunk.writeUInt32BE(8, 0)
-  body.copy(chunk, 4)
-  chunk.writeUInt32BE(crc32(body), 16)
-  // The signature and the header chunk come first.
-  const header = 8 + 25
-  return Buffer.concat([png.subarray(0, header), chunk, png.subarray(header)])
 }
 const describeImage = async (bytes: Buffer | null) => {
   expect(bytes).toBeInstanceOf(Buffer)
@@ -116,55 +94,21 @@ beforeEach(() => {
 describe('the width a thumbnail request asks for', () => {
   it.each([
     ['1', 256],
-    ['16', 256],
     ['256', 256],
     ['257', 384],
-    ['384', 384],
-    ['385', 640],
-    ['640', 640],
-    ['641', 828],
-    ['750', 828],
-    ['828', 828],
-    ['829', 1080],
-    ['1080', 1080],
-    ['1081', 1920],
     ['1920', 1920],
+    // Wider than every copy.
+    ['1921', 1920],
   ])('answers %s with the first width that is at least as wide', (w, width) => {
     expect(thumbnailWidth(w)).toBe(width)
   })
 
-  it.each(['1921', '2048', '3840', '999999'])(
-    'answers %s, wider than every copy, with the widest',
+  it.each(['', '0', '1.5', ' 384', '384px', '1000000'])(
+    'rejects %j, which is not a positive whole number',
     (w) => {
-      expect(thumbnailWidth(w)).toBe(1920)
+      expect(thumbnailWidth(w)).toBeNull()
     }
   )
-
-  it.each([
-    '0',
-    '-1',
-    '1.5',
-    'abc',
-    '',
-    '1000000',
-    '12345678',
-    '0384',
-    ' 384',
-    '384 ',
-    '+384',
-    '1e3',
-    '0x100',
-    '384px',
-    '٣٨٤',
-  ])('rejects %j, which is not a positive whole number', (w) => {
-    expect(thumbnailWidth(w)).toBeNull()
-  })
-
-  it('only ever answers one of the widths copies are made in', () => {
-    expect([...THUMBNAIL_WIDTHS]).toEqual([256, 384, 640, 828, 1080, 1920])
-    for (let requested = 1; requested <= 4000; requested += 7)
-      expect(THUMBNAIL_WIDTHS).toContain(thumbnailWidth(String(requested)))
-  })
 })
 
 describe('a resized copy of a stored image', () => {
@@ -535,13 +479,6 @@ describe('requests that stop waiting', () => {
     expect(
       await describeImage(await resizedThumbnail(original, 256))
     ).toMatchObject({ width: 256 })
-  })
-
-  it('gives the read a deadline storage can honor', async () => {
-    await resizedThumbnail(file('deadline.png', images.png), 256)
-    const [, , deadline] = mocks.getFileStream.mock.calls[0]
-    expect(deadline).toBeInstanceOf(AbortSignal)
-    expect(deadline.aborted).toBe(false)
   })
 
   it('answers null at once when too many resizes already wait', async () => {

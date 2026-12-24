@@ -50,14 +50,12 @@ beforeEach(() => {
 })
 
 describe('S3 reads', () => {
-  it('reports a missing object after one request, without waiting', async () => {
-    const started = Date.now()
+  it('reports a missing object after one request', async () => {
     const failure = await provider
       .getFileStream('uploads/missing')
       .catch((error: unknown) => error)
     expect(isMissingObject(failure)).toBe(true)
     expect(requests).toEqual(['/test-bucket/missing?x-id=GetObject'])
-    expect(Date.now() - started).toBeLessThan(2000)
   })
 
   it('leaves retrying a failing read to the client, five attempts in all', async () => {

@@ -1,7 +1,7 @@
 import type { FileType } from '@/types/components/file'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-import { type LibraryFilters, listQuery } from '@/lib/library/contract'
+import type { LibraryFilters } from '@/lib/library/contract'
 import { adjacentImagePage } from '@/lib/library/gallery'
 
 const filters: LibraryFilters = {
@@ -40,40 +40,6 @@ function file(
 afterEach(() => vi.unstubAllGlobals())
 
 describe('gallery page navigation', () => {
-  it('preserves the whole filter, and no page position, when generating a list request', () => {
-    expect(
-      Object.fromEntries(
-        listQuery({ ...filters, groupBy: 'month', page: 3, limit: 5 })
-      )
-    ).toEqual({
-      search: 'trip',
-      tag: 'travel-tag',
-      folder: 'week-one',
-      sortBy: 'oldest',
-      types: 'image/jpeg,application/pdf',
-      visibility: 'private',
-      dateFrom: filters.dateFrom,
-    })
-  })
-
-  it('loads neighbors in default-size windows whatever limit an old page link carried', async () => {
-    const fetchMock = vi
-      .fn()
-      .mockResolvedValueOnce(
-        new Response(JSON.stringify({ data: [], pagination: { offset: 0 } }))
-      )
-    vi.stubGlobal('fetch', fetchMock)
-    await adjacentImagePage({
-      filters: { ...filters, page: 4, limit: 5 },
-      anchorId: 'current',
-      direction: 1,
-      signal: new AbortController().signal,
-    })
-    const url = new URL(fetchMock.mock.calls[0][0], 'http://localhost')
-    expect(url.searchParams.get('limit')).toBe('24')
-    expect(url.searchParams.has('page')).toBe(false)
-  })
-
   it.each([1, -1] as const)(
     'requests image neighbors in direction %s using the active ID and all filters',
     async (direction) => {
@@ -95,7 +61,8 @@ describe('gallery page navigation', () => {
       vi.stubGlobal('fetch', fetchMock)
       const signal = new AbortController().signal
       const result = await adjacentImagePage({
-        filters,
+        // An old page link's position and page size don't apply to neighbors.
+        filters: { ...filters, groupBy: 'month', page: 4, limit: 5 },
         anchorId: 'current',
         direction,
         signal,

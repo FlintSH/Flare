@@ -43,11 +43,7 @@ const reported = vi.fn<(ids: string[]) => void>()
 /** The ids the picker last reported as ticked. */
 const ticked = () => reported.mock.lastCall?.[0] ?? []
 
-const answer = (body: unknown, status = 200) =>
-  new Response(JSON.stringify(body), {
-    status,
-    headers: { 'Content-Type': 'application/json' },
-  })
+const answer = (body: unknown, status = 200) => Response.json(body, { status })
 
 beforeEach(() => {
   harness.permissions = ['tags.manage']

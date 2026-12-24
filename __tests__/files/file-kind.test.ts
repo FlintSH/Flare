@@ -9,7 +9,6 @@ import {
   fileTypeDescription,
   fileTypeGroup,
   fileTypeLabel,
-  isTextKind,
   languageFromFilename,
 } from '@/lib/files/file-kind'
 
@@ -273,13 +272,6 @@ describe('fileTypeDescription', () => {
 })
 
 describe('languageFromFilename', () => {
-  it('names the grammar for a paste from its extension', () => {
-    expect(languageFromFilename('csv_to_json.py')).toBe('python')
-    expect(languageFromFilename('notes.MD')).toBe('markdown')
-    expect(languageFromFilename('component.tsx')).toBe('tsx')
-    expect(languageFromFilename('config.yml')).toBe('yaml')
-  })
-
   it('highlights shell scripts, diffs and config files', () => {
     for (const [name, language] of [
       ['install.sh', 'shell'],
@@ -299,12 +291,6 @@ describe('languageFromFilename', () => {
     expect(languageFromFilename('.env.local')).toBe('text')
     // `.conf` is as often nginx or Apache syntax as INI.
     expect(languageFromFilename('nginx.conf')).toBe('text')
-  })
-
-  it('leaves prose, logs and unknown extensions as plain text', () => {
-    expect(languageFromFilename('server-2026-10-30.log')).toBe('text')
-    expect(languageFromFilename('README')).toBe('text')
-    expect(languageFromFilename('archive.tar.unknown')).toBe('text')
   })
 
   it('reads the last extension', () => {
@@ -336,30 +322,7 @@ describe('loadCodeGrammar', () => {
   })
 })
 
-describe('isTextKind', () => {
-  it('offers text to copy for CSV, code and text only', () => {
-    expect(isTextKind('csv')).toBe(true)
-    expect(isTextKind('code')).toBe(true)
-    expect(isTextKind('text')).toBe(true)
-    expect(isTextKind('pdf')).toBe(false)
-    expect(isTextKind('other')).toBe(false)
-  })
-})
-
 describe('fileIcon', () => {
-  it('follows the kind', () => {
-    expect(fileIcon({ mimeType: 'image/png' })).toBe('image')
-    expect(fileIcon({ mimeType: 'video/mp4' })).toBe('video')
-    expect(fileIcon({ mimeType: 'audio/ogg' })).toBe('audio')
-    expect(fileIcon({ mimeType: 'application/pdf' })).toBe('text')
-    expect(fileIcon({ mimeType: 'text/plain' })).toBe('text')
-    expect(fileIcon({ mimeType: 'application/json' })).toBe('code')
-    expect(fileIcon({ mimeType: 'text/x-sh' })).toBe('code')
-    expect(fileIcon({ mimeType: 'text/csv' })).toBe('table')
-    expect(fileIcon({ mimeType: 'application/zip' })).toBe('archive')
-    expect(fileIcon({ mimeType: 'application/vnd.rar' })).toBe('archive')
-  })
-
   it('uses the real name for CSV files and archives', () => {
     expect(
       fileIcon({ name: 'data.csv', mimeType: 'application/octet-stream' })

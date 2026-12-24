@@ -61,11 +61,7 @@ function prepared(overrides: Partial<PreparedExport> = {}): PreparedExport {
   }
 }
 
-const json = (body: unknown, status = 200) =>
-  new Response(JSON.stringify(body), {
-    status,
-    headers: { 'Content-Type': 'application/json' },
-  })
+const json = (body: unknown, status = 200) => Response.json(body, { status })
 
 // Its own timer would put every answer a tick later on the fake clock.
 notifyManager.setScheduler(queueMicrotask)

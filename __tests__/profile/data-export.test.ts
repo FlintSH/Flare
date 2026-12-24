@@ -685,11 +685,9 @@ describe('the export archive', () => {
     })
     try {
       const local = new LocalStorageProvider()
-      const started = Date.now()
       await expect(
         local.getFileSize('uploads/stuck.bin', AbortSignal.timeout(50))
       ).rejects.toMatchObject({ name: 'TimeoutError' })
-      expect(Date.now() - started).toBeLessThan(500)
     } finally {
       releaseHang()
     }

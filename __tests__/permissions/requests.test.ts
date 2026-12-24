@@ -37,6 +37,11 @@ describe('bearer route permissions', () => {
       '/api/profile/export',
       ['profile.export', 'files.read', 'links.read'],
     ],
+    [
+      'HEAD',
+      '/api/profile/export',
+      ['profile.export', 'files.read', 'links.read'],
+    ],
   ])('%s %s requires the correct grants', (method, path, expected) => {
     expect(requestPermissions(method as string, path as string)).toEqual(
       expected
