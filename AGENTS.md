@@ -122,10 +122,9 @@ npm test
 `check:coverage` compares every implemented API route to the endpoint inventory,
 named-token routes to OpenAPI operations/scopes, supported environment variables
 to the configuration reference, and the canonical webhook schema to its download.
-CI also runs `check:changes -- --base <base SHA>` to require documentation changes
-in the appropriate areas for the code diff. `build` rejects broken internal links,
-anchors, missing assets, and invalid OpenAPI references. Use repository tests
-appropriate to the implementation change in addition to these docs checks.
+`build` rejects broken internal links, anchors, missing assets, and invalid OpenAPI
+references. Use repository tests appropriate to the implementation change in
+addition to these docs checks.
 
 ## Writing and examples
 
