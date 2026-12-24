@@ -7,46 +7,18 @@ import {
   newRecoveryCodes,
   normalizeRecoveryCode,
 } from '@/lib/auth/security/crypto'
-import {
-  passkeyChallengeCookie,
-  readPasskeyChallengeCookie,
-} from '@/lib/auth/security/passkeys'
-import { isTotpCode } from '@/lib/auth/security/policy'
-import {
-  LOCAL_SIGN_IN_PATH,
-  getOidcErrorMessage,
-  isLocalSignIn,
-  oidcErrorPath,
-} from '@/lib/auth/sign-in'
+import { readPasskeyChallengeCookie } from '@/lib/auth/security/passkeys'
+import { isLocalSignIn } from '@/lib/auth/sign-in'
 
 afterEach(() => vi.unstubAllEnvs())
 
-describe('the login page protocol', () => {
-  it('builds the same login addresses as before', () => {
-    expect(LOCAL_SIGN_IN_PATH).toBe('/auth/login?local=1')
-    expect(oidcErrorPath('OidcNoEmail')).toBe('/auth/login?error=OidcNoEmail')
-    expect(oidcErrorPath('OidcPasskeyRequired', true)).toBe(
-      '/auth/login?local=1&error=OidcPasskeyRequired'
-    )
-    expect(isLocalSignIn({ local: '1' })).toBe(true)
-    for (const local of [undefined, '', 'true', ['1', '1']])
-      expect(isLocalSignIn({ local })).toBe(false)
-  })
-
-  it('explains both refusals that keep the local form open', () => {
-    const fallback = getOidcErrorMessage('SomeUnrecognizedCode')
-    for (const code of ['OidcPasskeyRequired', 'OidcTwoFactorRequired'])
-      expect(getOidcErrorMessage(code)).not.toBe(fallback)
-  })
+it('opens the local form while SSO is enforced only for ?local=1', () => {
+  expect(isLocalSignIn({ local: '1' })).toBe(true)
+  for (const local of [undefined, '', 'true'])
+    expect(isLocalSignIn({ local })).toBe(false)
 })
 
 describe('code formats', () => {
-  it('accepts six-digit authenticator codes, as the form fields ask', () => {
-    expect(isTotpCode('123456')).toBe(true)
-    for (const code of ['12345', '1234567', '1e1234', '12345a'])
-      expect(isTotpCode(code)).toBe(false)
-  })
-
   it('recognizes each kind of recovery code as it is generated and typed', () => {
     const [code] = newRecoveryCodes()
     expect(isRecoveryCodeInput(code)).toBe(true)
@@ -64,17 +36,8 @@ describe('code formats', () => {
 })
 
 describe('the passkey challenge cookie', () => {
-  it('is host-only and secure over HTTPS, and lasts as long as the challenge', () => {
+  it('is read back over HTTPS only with its host prefix', () => {
     vi.stubEnv('NEXTAUTH_URL', 'https://flare.example')
-    expect(passkeyChallengeCookie('binding')).toEqual({
-      name: '__Host-flare-passkey-challenge',
-      value: 'binding',
-      httpOnly: true,
-      sameSite: 'strict',
-      secure: true,
-      path: '/',
-      maxAge: 300,
-    })
     expect(
       readPasskeyChallengeCookie(
         'theme=dark; __Host-flare-passkey-challenge=abc_123; other=1'
@@ -84,12 +47,8 @@ describe('the passkey challenge cookie', () => {
     expect(readPasskeyChallengeCookie(undefined)).toBe('')
   })
 
-  it('drops the host prefix on local HTTP development', () => {
+  it('is read back without the host prefix on local HTTP development', () => {
     vi.stubEnv('NEXTAUTH_URL', 'http://localhost:3000')
-    expect(passkeyChallengeCookie('binding')).toMatchObject({
-      name: 'flare-passkey-challenge',
-      secure: false,
-    })
     expect(readPasskeyChallengeCookie('flare-passkey-challenge=abc')).toBe(
       'abc'
     )

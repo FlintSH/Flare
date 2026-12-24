@@ -20,8 +20,8 @@ import { useSecurityStatus } from '@/hooks/use-security-status'
 import { useSignOut } from '@/hooks/use-sign-out'
 import { useToast } from '@/hooks/use-toast'
 
+import { checkIdentityProof } from './identity-proof'
 import { PasskeyConfirmation } from './passkey-confirmation'
-import { checkProfileProof } from './profile-proof'
 
 export function ProfileSecurity({ onUpdate }: ProfileSecurityProps) {
   const [isLoading, setIsLoading] = useState(false)
@@ -61,10 +61,10 @@ export function ProfileSecurity({ onUpdate }: ProfileSecurityProps) {
       currentPassword: currentPasswordRef.current?.value,
       securityCode: securityCodeRef.current?.value || undefined,
     }
-    const requirement = await checkProfileProof(
+    const requirement = await checkIdentityProof(
       refreshSecurity,
-      'password',
-      proof
+      { password: proof.currentPassword, code: proof.securityCode },
+      { passwordChange: true }
     )
     if (requirement) {
       setProofNotice(requirement)

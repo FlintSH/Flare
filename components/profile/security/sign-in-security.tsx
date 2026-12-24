@@ -41,7 +41,7 @@ import { useRequestLifetime } from '@/hooks/use-request-lifetime'
 import { useSecurityStatus } from '@/hooks/use-security-status'
 import { useSignOut } from '@/hooks/use-sign-out'
 
-import { checkManagementProof } from './management-proof'
+import { checkIdentityProof } from './identity-proof'
 import { readSecurityProof } from './read-security-proof'
 import { RecoveryCodes } from './recovery-codes'
 import { SecurityProof } from './security-proof'
@@ -392,11 +392,9 @@ function AccountSignInSecurity() {
   ) {
     // Proof can expire while a dialog remains open. Restore its controls before sending a mutation.
     if (!setup) {
-      const requirement = await checkManagementProof(
-        refetch,
-        proof,
-        action === 'require-passkey'
-      )
+      const requirement = await checkIdentityProof(refetch, proof, {
+        requirePasskey: action === 'require-passkey',
+      })
       if (signal.aborted) return
       if (requirement) {
         setError(requirement)

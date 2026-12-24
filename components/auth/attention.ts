@@ -1,5 +1,3 @@
-'use client'
-
 import { useCallback, useEffect, useRef, useState } from 'react'
 
 /** How long a page must stay in front of the person before a click on it counts. */
@@ -16,7 +14,7 @@ export type AttentionPage = {
 
 /**
  * Reports whether the page has the person's attention: `true` once it has
- * been visible and focused for `wait` milliseconds without a break, `false`
+ * been visible and focused for `ATTENTION_MS` without a break, `false`
  * the moment it is hidden or loses focus. Coming back starts the wait again.
  * Nothing is reported until the first `true`. Returns what stops the watch.
  *
@@ -27,7 +25,6 @@ export type AttentionPage = {
  */
 export function watchAttention(
   onChange: (attended: boolean) => void,
-  wait = ATTENTION_MS,
   page: AttentionPage = { window, document }
 ): () => void {
   let timer: ReturnType<typeof setTimeout> | undefined
@@ -45,7 +42,7 @@ export function watchAttention(
     clearTimeout(timer)
     report(false)
     if (focused && page.document.visibilityState === 'visible')
-      timer = setTimeout(() => report(true), wait)
+      timer = setTimeout(() => report(true), ATTENTION_MS)
   }
   const onFocus = () => {
     focused = true
@@ -85,19 +82,19 @@ export function watchAttention(
  * at once, before anything is drawn again, so a click on that event's heels
  * is still refused. Ask it in the handler of whatever is guarded.
  */
-export function useAttention(wait = ATTENTION_MS) {
+export function useAttention() {
   const [attended, setAttended] = useState(false)
   const live = useRef(false)
   useEffect(() => {
     const stop = watchAttention((next) => {
       live.current = next
       setAttended(next)
-    }, wait)
+    })
     return () => {
       stop()
       live.current = false
     }
-  }, [wait])
+  }, [])
   const holds = useCallback(() => live.current, [])
   return { attended, holds }
 }
@@ -108,13 +105,10 @@ export function useAttention(wait = ATTENTION_MS) {
  * whatever it was in the middle of, such as waiting on the navigation that
  * took the person away, has to be put right by hand. Returns what stops it.
  */
-export function watchRestore(
-  onRestore: () => void,
-  target: AttentionPage['window'] = window
-): () => void {
+export function watchRestore(onRestore: () => void): () => void {
   const onShow = (event: Event) => {
     if ((event as PageTransitionEvent).persisted) onRestore()
   }
-  target.addEventListener('pageshow', onShow)
-  return () => target.removeEventListener('pageshow', onShow)
+  window.addEventListener('pageshow', onShow)
+  return () => window.removeEventListener('pageshow', onShow)
 }

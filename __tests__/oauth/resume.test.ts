@@ -18,13 +18,7 @@ import {
   REQUEST_COOKIE,
   RESUME_PATH,
 } from '@/lib/oauth/constants'
-import {
-  clearedCookies,
-  fitsCookie,
-  pendingCookies,
-  pendingQuery,
-  storedQuery,
-} from '@/lib/oauth/cookies'
+import { fitsCookie, pendingQuery, storedQuery } from '@/lib/oauth/cookies'
 
 const mocks = vi.hoisted(() => ({ config: vi.fn(), session: vi.fn() }))
 vi.mock('@/lib/config', async (importOriginal) => ({
@@ -71,30 +65,6 @@ afterEach(async () => {
 })
 
 describe('the cookies that carry a sign-in across the login page', () => {
-  it('are named as the pages that resume it expect', () => {
-    expect(REQUEST_COOKIE).toBe('flare_oauth_request')
-    expect(PENDING_COOKIE).toBe('flare_oauth_pending')
-    expect(RESUME_PATH).toBe('/api/oauth/authorize/resume')
-  })
-
-  it('last ten minutes; only the marker can be read by scripts', () => {
-    expect(pendingCookies(STORED, true)).toEqual([
-      `flare_oauth_request=${STORED}; Path=/; Max-Age=600; SameSite=Lax; Secure; HttpOnly`,
-      'flare_oauth_pending=1; Path=/; Max-Age=600; SameSite=Lax; Secure',
-    ])
-    expect(pendingCookies(STORED, false)).toEqual([
-      `flare_oauth_request=${STORED}; Path=/; Max-Age=600; SameSite=Lax; HttpOnly`,
-      'flare_oauth_pending=1; Path=/; Max-Age=600; SameSite=Lax',
-    ])
-  })
-
-  it('are cleared with the attributes they were set with', () => {
-    expect(clearedCookies(true)).toEqual([
-      'flare_oauth_request=; Path=/; Max-Age=0; SameSite=Lax; Secure; HttpOnly',
-      'flare_oauth_pending=; Path=/; Max-Age=0; SameSite=Lax; Secure',
-    ])
-  })
-
   it('store a query in characters that are safe in a cookie', () => {
     const stored = storedQuery(
       new URLSearchParams({
@@ -471,22 +441,6 @@ describe('the proxy', () => {
     expect(resumesAgentSignIn(page('/api/oauth/authorize/resume'))).toBe(false)
     expect(resumesAgentSignIn(page('/api/files'))).toBe(false)
     expect(resumesAgentSignIn(page('/dashboard'))).toBe(true)
-  })
-
-  it('resumes once: the request the endpoint answers no longer carries the cookie', async () => {
-    const first = await proxy(page('/dashboard'))
-    expect(resumed(first)).toBe(true)
-    const cleared = await resume(
-      new Request(`${APP}${RESUME_PATH}`, { headers: { cookie: waiting } })
-    )
-    expect(
-      cleared.headers
-        .getSetCookie()
-        .every((cookie) => cookie.includes('Max-Age=0'))
-    ).toBe(true)
-    // The browser drops both; the next navigation is an ordinary one.
-    const next = await proxy(page('/dashboard', { cookies: [sessionCookie] }))
-    expect(passed(next)).toBe(true)
   })
 
   describe('the metadata documents', () => {

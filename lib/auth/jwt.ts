@@ -67,7 +67,7 @@ export function resolveAuthSecret(explicit?: string): string {
  * HKDF-SHA256 (`info = "NextAuth.js Generated Encryption Key"`, empty salt for
  * session cookies).
  */
-export function deriveNextAuthKey(secret: string, salt = ''): Uint8Array {
+function deriveNextAuthKey(secret: string, salt = ''): Uint8Array {
   const info = `NextAuth.js Generated Encryption Key${salt ? ` (${salt})` : ''}`
   return new Uint8Array(hkdfSync('sha256', secret, salt, info, 32))
 }

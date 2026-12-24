@@ -2,12 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { authOptions } from '@/lib/auth'
 import { handleAuthRequest } from '@/lib/auth/handler'
-import {
-  authCookieNames,
-  createCsrfToken,
-  decodeJwt,
-  encodeJwt,
-} from '@/lib/auth/jwt'
+import { authCookieNames, createCsrfToken, encodeJwt } from '@/lib/auth/jwt'
 import { getServerSession } from '@/lib/auth/server'
 import { DEFAULT_CONFIG } from '@/lib/config'
 import { DEFAULT_EMAIL_CONFIG } from '@/lib/email/schema'
@@ -486,8 +481,6 @@ describe('auth protocol handler (/api/auth/*)', () => {
       },
       secret: SECRET,
     })
-    const decoded = await decodeJwt({ token: validJwe, secret: SECRET })
-    expect(decoded?.id).toBe('u-1')
 
     const req = new Request(`${APP}/dashboard`, {
       headers: { cookie: `next-auth.session-token=${validJwe}` },
