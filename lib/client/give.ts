@@ -7,36 +7,8 @@ import { withScheme } from '@/lib/links/compose'
 import { findSecret } from '@/lib/paste/insights'
 import { FIND_MINIMUM } from '@/lib/search/contract'
 
-/** An address that starts anywhere, even inside a word. */
-const ADDRESS_INSIDE = /(?:https?:\/\/|www\.)[^\s<>"'`]+/gi
-
-/** The words of a text, split where spaces, markup or quoting would end an address. */
-const ADDRESS_IN_TEXT = /[^\s<>"'`()[\]{}]+/g
-
 /** The open Links page reloads its list on this (a link made elsewhere). */
 export const LINKS_CHANGED = 'flare:links-changed'
-
-/**
- * What a link inside a text carries (its first such link), in words, or
- * null: the same rule as for a link on its own.
- */
-export function credentialIn(text: string): string | null {
-  // Each word of the first 4 KB (bare example.com/… addresses), and each
-  // address with a scheme or www. anywhere in up to 1 MB (a long log or
-  // email): cheap to find, and the ones that matter there.
-  for (const [word] of text.slice(0, 4096).matchAll(ADDRESS_IN_TEXT)) {
-    const url = asLink(word)
-    const carries = url && linkCarriesCredential(url)
-    if (carries) return carries
-  }
-  // These start with a scheme or www., so they're addresses however long
-  // (a signed URL can pass asLink's length limit).
-  for (const [address] of text.slice(0, 1 << 20).matchAll(ADDRESS_INSIDE)) {
-    const carries = linkCarriesCredential(withScheme(address))
-    if (carries) return carries
-  }
-  return null
-}
 
 /** Text longer than this, or on several lines, is never treated as a search. */
 export const SEARCHABLE_MAX = 200
@@ -52,92 +24,57 @@ export type Gift =
     }
 
 /**
- * Query and fragment keys that usually hold a credential or a one-time code,
- * however they're joined (reset_token, resetToken, apiKey, X-Amz-Signature).
- * Erring towards private: a harmless key that matches only means the link
- * isn't shortened from a key press.
+ * How the names of query and fragment values that hold a credential or a
+ * one-time code end: reset_token, apiKey, X-Amz-Signature. `invite` is
+ * Flare's own invite links.
  */
-const CREDENTIAL_WORDS = new Set([
-  'token',
-  'code',
-  'key',
-  'secret',
-  'signature',
-  'sig',
-  'password',
-  'passwd',
-  'pass',
-  'pwd',
-  'auth',
-  'session',
-  'sid',
-  'otp',
-  'ticket',
-  'credential',
-  // Flare's own invite links redeem an account.
-  'invite',
-  // Run together, all lower case.
-  'apikey',
-  'accesstoken',
-  'authtoken',
-  'sessionid',
-])
-/** Whether a key names a credential by its last word: reset_token, apiKey. */
-function credentialKey(key: string) {
-  const words = key
-    // APIKey, SSOToken, then apiKey.
-    .replace(/([A-Z]+)([A-Z][a-z])/g, '$1 $2')
-    .replace(/([a-z0-9])([A-Z])/g, '$1 $2')
-    .toLowerCase()
-    .split(/[\s_.-]+/)
-    .filter(Boolean)
-  const last = words.at(-1) ?? ''
-  return (
-    CREDENTIAL_WORDS.has(last) || (last === 'hash' && words.at(-2) === 'token')
+const CREDENTIAL_WORDS =
+  'token|code|key|secret|signature|sig|password|passwd|pass|pwd|auth|session|sid|otp|ticket|credential|invite|apikey|accesstoken|authtoken|sessionid|token[-_]?hash'.split(
+    '|'
   )
+/** The word on its own or after a separator, in any case. */
+const SEPARATED_KEY = new RegExp(
+  `[?&#](?:[^=&?#]*[\\s_.+-])?(?:${CREDENTIAL_WORDS.join('|')})=[^&#]`,
+  'i'
+)
+/** The word starting with a capital in a name that runs together. */
+const CAMEL_KEY = new RegExp(
+  `[?&#][^=&?#]*(?:${CREDENTIAL_WORDS.map((word) => word[0].toUpperCase() + word.slice(1)).join('|')})=[^&#]`
+)
+const SIGNED_IN_ADDRESS = /https?:\/\/[^/?#\s]*@/i
+
+function addressCarries(address: string): string | null {
+  let decoded = address
+  try {
+    // Once, so a link inside another (?redirect=…) counts as well.
+    decoded = decodeURIComponent(address)
+  } catch {
+    // A stray % sign: read it as it is.
+  }
+  if (SIGNED_IN_ADDRESS.test(decoded)) return 'a password'
+  return SEPARATED_KEY.test(decoded) || CAMEL_KEY.test(decoded)
+    ? 'a token'
+    : null
 }
 
 /**
- * What a link seems to carry that makes it private, in words ("a sign-in
- * token"), or null: a password in its address, a credential-like query
- * value, or a known token shape anywhere in it.
+ * What a link seems to carry that makes it private, in words ("a token"), or
+ * null: a password in its address, a credential-like value, or a known token
+ * shape anywhere in it.
  */
-export function linkCarriesCredential(url: string, depth = 0): string | null {
-  let parsed: URL
-  try {
-    parsed = new URL(url)
-  } catch {
-    return null
+export const linkCarriesCredential = (url: string): string | null =>
+  addressCarries(url) ?? findSecret(url)
+
+const LOOKS_LIKE_ADDRESS =
+  /https?:\/\/|www\.|localhost[:/]|\w\.\w+(?::\d+)?[/?#]/i
+
+/** What the first such link in the first 1 MB of a text carries, or null. */
+export function credentialIn(text: string): string | null {
+  for (const [word] of text.slice(0, 1 << 20).matchAll(/[^\s<>"'`]+/g)) {
+    const carries = LOOKS_LIKE_ADDRESS.test(word) && addressCarries(word)
+    if (carries) return carries
   }
-  if (parsed.username || parsed.password) return 'a password'
-  // The fragment too, as sign-in flows put tokens there (#access_token=).
-  // An app's route there has a query of its own (#/reset?token=).
-  const hash = parsed.hash.replace(/^#/, '')
-  const fragment = new URLSearchParams(hash)
-  const route = new URLSearchParams(
-    hash.includes('?') ? hash.slice(hash.indexOf('?') + 1) : ''
-  )
-  for (const params of [parsed.searchParams, fragment, route])
-    for (const [key, value] of params) {
-      if (value && credentialKey(key)) return 'a token'
-      // A link carried inside another (?redirect=…) counts as well.
-      // (Also one without its scheme, //host/… or www.…, or a path on the
-      // same site, /login?token=….)
-      if (depth < 3 && /^(?:https?:)?\/|^www\./i.test(value)) {
-        // (An app link like myapp://… has no origin to resolve a path on.)
-        let nested: string | null = null
-        try {
-          nested = value.startsWith('/')
-            ? new URL(value, parsed.origin).href
-            : withScheme(value)
-        } catch {
-          nested = null
-        }
-        const inner = nested && linkCarriesCredential(nested, depth + 1)
-        if (inner) return inner
-      }
-    }
-  return findSecret(url)
+  return null
 }
 
 /**
