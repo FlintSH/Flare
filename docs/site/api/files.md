@@ -304,7 +304,7 @@ File content responses set `Cache-Control` from the file's access state, so a sh
 | `GET /api/files/{id}/thumbnail`                                         | `private, no-store`           | `public, max-age=31536000, immutable`                                  |
 | `GET /{userUrlId}/{filename}/media`, a `302`                            | `private, no-store`           | `private, no-store`: each request is checked and signed again          |
 
-Missing-file `404`s and access denials from these routes (`404` for a private file and `401` for a missing or wrong password) also send `private, no-store`, so a `404` does not distinguish a private file from a missing one. `GET /api/files/{id}/thumbnail` answers both with an empty body, and `GET /api/files/{id}/ocr` with `{ "success": false, "error": "File not found" }`. Archive listings and entries always do. There is no `Vary` header: a public, unprotected response is the same for every requester, and the others are never stored. A response cached while a file was public stays cached after it becomes private or gets a password; see [browser and CDN caching](/guide/sharing#browser-and-cdn-caching).
+Missing-file `404`s and access denials from these routes (`404` for a private file and `401` for a missing or wrong password) also send `private, no-store`, so a `404` does not distinguish a private file from a missing one. `GET /api/files/{id}/thumbnail` answers both with an empty body, and `GET /api/files/{id}/ocr` with `{ "success": false, "error": "File not found" }`. Archive listings and entries always do. A public, unprotected response is the same for every requester, and the others are never stored. A copy cached while a file was public can stay in that cache after the file becomes private or gets a password; see [browser and CDN caching](/guide/sharing#browser-and-cdn-caching).
 
 ## Addresses for players and previews
 
@@ -471,6 +471,8 @@ File-list and timeline reads can appear as request-level `http.get` events in th
 ## Byte ranges
 
 `GET /{userUrlId}/{filename}/raw`, `GET /api/files/{path}`, and `GET /api/files/{id}/download` honor one `Range` header per request, so media players can seek and download tools can resume. `Content-Length` matches the bytes in the body, for whole files, ranges, and `HEAD`. An S3 body over 8 MiB that Flare streams from the bucket arrives in chunks without it, because Bun sends a stream without its length, and so can a smaller one while the server is busy or the bucket is slow; see [downloads show no size](../hosting/troubleshooting#downloads-show-no-size-or-progress).
+
+A text file from 1 KiB to 1 MiB comes gzipped from `/raw` and `/api/files/{path}` when the request's `Accept-Encoding` accepts gzip and it has no `Range`: `Content-Encoding: gzip`, the compressed `Content-Length`, and no `Accept-Ranges`. These answers say `Vary: Accept-Encoding`. `curl` without `--compressed`, ranges, `HEAD` and `/download` get the stored bytes and their length.
 
 | `Range` header                                                                                | Response                                                                                    |
 | --------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------- |

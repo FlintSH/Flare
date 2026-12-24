@@ -707,36 +707,75 @@ describe.skipIf(!onBun)('pages and JSON on the wire', () => {
     expect(long.header('content-length')).toBe(String(long.body.length))
   })
 
-  it('sends file bytes as stored, whatever their type', async () => {
-    const markup = Buffer.from('<p>stored page</p>\n'.repeat(200))
-    await writeFile(join(root, 'page.html'), markup)
-    await writeFile(join(root, 'data.json'), markup)
-    for (const [name, type] of [
-      ['page.html', 'text/html'],
-      ['data.json', 'application/json'],
-    ]) {
-      mocks.file = fileRow(name, type)
-      for (const path of [
-        `/owner/${name}/raw`,
-        `/api/files/owner/${name}`,
-        `/api/files/owner/${name}?download=true`,
-        `/api/files/file-${name}/download`,
+  it.each(['local', 's3'] as const)(
+    'gzips a whole text file it shows from %s storage',
+    async (kind) => {
+      mocks.storage = storage(kind)
+      const markup = Buffer.from('<p>stored page</p>\n'.repeat(200))
+      for (const [name, type] of [
+        ['page.html', 'text/html'],
+        ['data.json', 'application/json'],
+        ['server.log', 'application/octet-stream'],
+        ['logo.svg', 'image/svg+xml'],
       ]) {
-        const whole = await wire(path, { headers: gzip })
-        expect(whole.status, path).toBe(200)
-        expect(whole.header('content-encoding'), path).toBeUndefined()
-        expect(whole.header('vary') ?? '', path).not.toMatch(/accept-encoding/i)
-        expect(whole.header('content-length'), path).toBe(String(markup.length))
-        expect(sha(whole.body), path).toBe(sha(markup))
+        await writeFile(join(root, name), markup)
+        mocks.file = fileRow(name, type)
+        for (const path of [`/owner/${name}/raw`, `/api/files/owner/${name}`]) {
+          const packed = await wire(path, { headers: gzip })
+          expect(packed.status, path).toBe(200)
+          expect(packed.header('content-encoding'), path).toBe('gzip')
+          expect(packed.header('vary'), path).toBe('Accept-Encoding')
+          expect(packed.header('accept-ranges'), path).toBeUndefined()
+          expect(packed.header('content-length'), path).toBe(
+            String(packed.body.length)
+          )
+          expect(packed.body.length, path).toBeLessThan(markup.length / 5)
+          expect(sha(gunzipSync(packed.body)), path).toBe(sha(markup))
 
-        const part = await wire(path, {
-          headers: { ...gzip, Range: 'bytes=0-1499' },
-        })
-        expect(part.status, path).toBe(206)
-        expect(part.header('content-encoding'), path).toBeUndefined()
-        expect(part.header('content-length'), path).toBe('1500')
-        expect(sha(part.body), path).toBe(sha(markup.subarray(0, 1500)))
+          const plain = await wire(path)
+          expect(plain.header('content-encoding'), path).toBeUndefined()
+          expect(plain.header('vary'), path).toBe('Accept-Encoding')
+          expect(plain.header('content-length'), path).toBe(
+            String(markup.length)
+          )
+          expect(sha(plain.body), path).toBe(sha(markup))
+
+          const part = await wire(path, {
+            headers: { ...gzip, Range: 'bytes=0-1499' },
+          })
+          expect(part.status, path).toBe(206)
+          expect(part.header('content-encoding'), path).toBeUndefined()
+          expect(part.header('vary'), path).toBe('Accept-Encoding')
+          expect(part.header('content-length'), path).toBe('1500')
+          expect(sha(part.body), path).toBe(sha(markup.subarray(0, 1500)))
+        }
       }
+    }
+  )
+
+  it('sends downloads, other files and long text as stored', async () => {
+    const text = Buffer.from('a line of a log\n'.repeat(100))
+    const long = Buffer.alloc(MAX_COMPRESSED_BYTES + 1, 'x')
+    for (const [name, type, bytes, path] of [
+      ['a.log', 'text/plain', text, '/api/files/owner/a.log?download=true'],
+      ['a.log', 'text/plain', text, '/api/files/file-a.log/download'],
+      ['a.png', 'image/png', text, '/owner/a.png/raw'],
+      [
+        'short.txt',
+        'text/plain',
+        text.subarray(0, 1023),
+        '/owner/short.txt/raw',
+      ],
+      ['long.txt', 'text/plain', long, '/owner/long.txt/raw'],
+    ] as const) {
+      await writeFile(join(root, name), bytes)
+      mocks.file = fileRow(name, type)
+      const whole = await wire(path, { headers: gzip })
+      expect(whole.status, path).toBe(200)
+      expect(whole.header('content-encoding'), path).toBeUndefined()
+      expect(whole.header('content-length'), path).toBe(String(bytes.length))
+      expect(whole.header('accept-ranges'), path).toBe('bytes')
+      expect(sha(whole.body), path).toBe(sha(bytes))
     }
   })
 })

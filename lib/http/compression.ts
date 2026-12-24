@@ -3,7 +3,10 @@ import { gzip, gzipSync } from 'node:zlib'
 
 const gzipAsync = promisify(gzip)
 
-/** What Flare compresses: the pages it renders and its JSON answers. */
+/**
+ * What Flare compresses here: the pages it renders and its JSON answers. Text
+ * files shown in the browser are packed where they are read.
+ */
 const COMPRESSED_TYPES = new Set(['text/html', 'application/json'])
 
 /** Shorter bodies go out as they are. */
@@ -72,8 +75,14 @@ export function acceptsEncoding(
   return weight > 0 && (identity === undefined || weight >= identity)
 }
 
-function worthCompressing(bytes: number): boolean {
+export function worthCompressing(bytes: number): boolean {
   return bytes >= MIN_COMPRESSED_BYTES && bytes <= MAX_COMPRESSED_BYTES
+}
+
+export async function gzipBytes(bytes: Uint8Array) {
+  return bytes.byteLength > SYNC_GZIP_BYTES
+    ? await gzipAsync(bytes)
+    : gzipSync(bytes)
 }
 
 function withHeaders(
@@ -116,11 +125,7 @@ export async function compressResponse(
   const body = await response.blob()
   const headers = new Headers(response.headers)
   if (!worthCompressing(body.size)) return withHeaders(response, headers, body)
-  const bytes = new Uint8Array(await body.arrayBuffer())
-  const gzipped =
-    bytes.byteLength > SYNC_GZIP_BYTES
-      ? await gzipAsync(bytes)
-      : gzipSync(bytes)
+  const gzipped = await gzipBytes(new Uint8Array(await body.arrayBuffer()))
   headers.set('Content-Encoding', 'gzip')
   headers.set('Content-Length', String(gzipped.byteLength))
   return withHeaders(response, headers, gzipped)
