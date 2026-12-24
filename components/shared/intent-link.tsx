@@ -1,39 +1,14 @@
 'use client'
 
-import { type ComponentProps, useState } from 'react'
-
-import Link, { useLinkStatus } from '@/lib/router/link'
+import Link, { type LinkProps, useLinkStatus } from '@/lib/router/link'
 
 /**
  * A link to a place in the app that fetches the whole page as soon as someone
  * shows they mean to go there (a pointer over it, focus, a touch), so the
  * click swaps pages at once. Nothing is fetched for links nobody reaches for.
  */
-export function IntentLink({
-  onPointerEnter,
-  onFocus,
-  onTouchStart,
-  ...props
-}: Omit<ComponentProps<typeof Link>, 'prefetch'>) {
-  const [wanted, setWanted] = useState(false)
-  return (
-    <Link
-      {...props}
-      prefetch={wanted}
-      onPointerEnter={(event) => {
-        setWanted(true)
-        onPointerEnter?.(event)
-      }}
-      onFocus={(event) => {
-        setWanted(true)
-        onFocus?.(event)
-      }}
-      onTouchStart={(event) => {
-        setWanted(true)
-        onTouchStart?.(event)
-      }}
-    />
-  )
+export function IntentLink(props: Omit<LinkProps, 'prefetch'>) {
+  return <Link prefetch {...props} />
 }
 
 /**

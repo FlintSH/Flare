@@ -1,9 +1,8 @@
-'use client'
-
 import {
   type ReactNode,
   type TransitionStartFunction,
   createContext,
+  startTransition,
   useCallback,
   useContext,
   useEffect,
@@ -12,7 +11,6 @@ import {
   useMemo,
   useRef,
   useState,
-  useTransition,
 } from 'react'
 
 import { RouteAnnouncer } from './announcer'
@@ -26,7 +24,6 @@ export interface AppRouterInstance {
   replace: (href: string, options?: NavigateOptions) => void
   refresh: () => void
   back: () => void
-  forward: () => void
   prefetch: (href: string) => void
 }
 
@@ -44,8 +41,7 @@ export type RouterVisitKind =
  * One visit to a page, shared by the history entries it makes. A link, a
  * router call, Back or Forward to another visit, and a refresh begin a new
  * visit. Writing the address straight to the history (a filter or a tab)
- * stays in the visit it was made in, the way Next.js kept the page and its
- * data for those.
+ * stays in the visit it was made in, and so keeps the page and its data.
  */
 export interface RouterVisit {
   id: string
@@ -62,12 +58,8 @@ export interface PrepareVisitInput {
   previous: RouterVisit | null
 }
 
-export interface RouterContextValue {
-  pathname: string
-  search: string
-  hash: string
+export interface RouterContextValue extends RouterLocation {
   searchParams: URLSearchParams
-  isPending: boolean
   visit: RouterVisit
   router: AppRouterInstance
   navigate: (
@@ -82,7 +74,6 @@ export interface RouterContextValue {
 }
 
 export interface RouterProviderProps {
-  initialUrl?: string
   /** Runs first whenever `router.refresh()` is called. */
   onRefresh?: () => void
   onPrefetch?: (href: string) => void
@@ -108,9 +99,6 @@ export function isSpaPath(pathname: string): boolean {
   )
 }
 
-const FALLBACK_ORIGIN = 'http://localhost'
-
-/** The key in `history.state` that names an entry's visit. */
 const VISIT_KEY = '__flareVisit'
 
 // Unique per page load, so entries left from an earlier load never match.
@@ -135,38 +123,22 @@ function withVisitId(state: unknown, id: string): unknown {
   return { ...state, [VISIT_KEY]: id }
 }
 
-/** Like Next.js, a link to `/dashboard/upload/` opens `/dashboard/upload`. */
+/** A link to `/dashboard/upload/` opens `/dashboard/upload`. */
 function withoutTrailingSlash(pathname: string): string {
   return pathname.length > 1 && pathname.endsWith('/')
     ? pathname.slice(0, -1)
     : pathname
 }
 
-function parseLocation(url: string): RouterLocation {
-  const origin =
-    typeof window !== 'undefined' && window.location?.origin
-      ? window.location.origin
-      : FALLBACK_ORIGIN
-  try {
-    const parsed = new URL(url, origin)
-    return {
-      pathname: parsed.pathname,
-      search: parsed.search,
-      hash: parsed.hash,
-    }
-  } catch {
-    return { pathname: '/', search: '', hash: '' }
-  }
-}
-
 function readWindowLocation(): RouterLocation {
-  if (typeof window === 'undefined' || !window.location) {
+  // Some tests draw links to a string, without a window.
+  if (typeof window === 'undefined') {
     return { pathname: '/', search: '', hash: '' }
   }
   return {
-    pathname: window.location.pathname || '/',
-    search: window.location.search || '',
-    hash: window.location.hash || '',
+    pathname: window.location.pathname,
+    search: window.location.search,
+    hash: window.location.hash,
   }
 }
 
@@ -183,16 +155,6 @@ function samePage(a: RouterLocation, b: RouterLocation): boolean {
 }
 
 export function resolveSpaUrl(href: string): URL | null {
-  if (typeof window === 'undefined' || !window.location) {
-    try {
-      const parsed = new URL(href, FALLBACK_ORIGIN)
-      return parsed.origin === FALLBACK_ORIGIN && isSpaPath(parsed.pathname)
-        ? parsed
-        : null
-    } catch {
-      return null
-    }
-  }
   try {
     const parsed = new URL(href, window.location.href)
     if (parsed.origin !== window.location.origin) return null
@@ -203,7 +165,6 @@ export function resolveSpaUrl(href: string): URL | null {
 }
 
 function applyScroll(target: RouterLocation, previousPathname: string | null) {
-  if (typeof window === 'undefined') return
   if (target.hash) {
     try {
       const id = decodeURIComponent(target.hash.slice(1))
@@ -223,39 +184,25 @@ function applyScroll(target: RouterLocation, previousPathname: string | null) {
 
 const FALLBACK_VISIT: RouterVisit = { id: 'none', kind: 'initial', data: null }
 
+/** Without a provider, as on share pages and in tests: full page loads. */
 function createFallbackRouter(): RouterContextValue {
   const location = readWindowLocation()
-  const navigate = (
-    href: string,
-    options?: NavigateOptions & { replace?: boolean }
-  ) => {
-    if (typeof window === 'undefined') return
+  const navigate: RouterContextValue['navigate'] = (href, options) => {
     if (options?.replace) window.location.replace(href)
     else window.location.assign(href)
   }
-  const reload = () => {
-    if (typeof window !== 'undefined') window.location.reload()
-  }
-  const router: AppRouterInstance = {
-    push: (href, options) => navigate(href, { ...options, replace: false }),
-    replace: (href, options) => navigate(href, { ...options, replace: true }),
-    refresh: reload,
-    back: () => {
-      if (typeof window !== 'undefined') window.history.back()
-    },
-    forward: () => {
-      if (typeof window !== 'undefined') window.history.forward()
-    },
-    prefetch: () => {},
-  }
+  const reload = () => window.location.reload()
   return {
-    pathname: location.pathname,
-    search: location.search,
-    hash: location.hash,
+    ...location,
     searchParams: new URLSearchParams(location.search),
-    isPending: false,
     visit: FALLBACK_VISIT,
-    router,
+    router: {
+      push: (href) => navigate(href),
+      replace: (href) => navigate(href, { replace: true }),
+      refresh: reload,
+      back: () => window.history.back(),
+      prefetch: () => {},
+    },
     navigate,
     revalidate: reload,
   }
@@ -267,12 +214,13 @@ export const LinkStatusContext = createContext<{ pending: boolean }>({
   pending: false,
 })
 
-const ROUTER_NAVIGATE_EVENT = 'flare:navigate'
+/** Dispatched once a link or router call is on screen and in the address. */
+export const ROUTER_NAVIGATE_EVENT = 'flare:navigate'
 
 /**
- * What a state writes to the history once it is on screen: Next.js wrote the
- * address when the new page committed, not when the link was clicked, so the
- * address bar and the page shown never disagree while a page loads.
+ * What a state writes to the history once it is on screen, not when the link
+ * was clicked, so the address bar and the page shown never disagree while a
+ * page loads.
  */
 interface HistoryWrite {
   /** `navigate`: a link or router call. `record`: note the visit only. */
@@ -298,51 +246,24 @@ function observeHistoryWrites(
   onExternalWrite: () => void
 ): () => void {
   const history = window.history
-  const originalPushState = history?.pushState
-  const originalReplaceState = history?.replaceState
-
-  if (history && typeof originalPushState === 'function') {
-    history.pushState = function patchedPushState(data, unused, url) {
+  const originals = {
+    pushState: history.pushState,
+    replaceState: history.replaceState,
+  }
+  for (const method of ['pushState', 'replaceState'] as const) {
+    const original = originals[method]
+    history[method] = function patched(data, unused, url) {
       if (internalFlagRef.current) {
-        return originalPushState.call(this, data, unused, url)
+        return original.call(this, data, unused, url)
       }
       // The entry stays in the visit on screen, so Back to it finds its page.
       const id = committedVisitId()
-      const result = originalPushState.call(
-        this,
-        id ? withVisitId(data, id) : data,
-        unused,
-        url
-      )
+      original.call(this, id ? withVisitId(data, id) : data, unused, url)
       onExternalWrite()
-      return result
     }
   }
-
-  if (history && typeof originalReplaceState === 'function') {
-    history.replaceState = function patchedReplaceState(data, unused, url) {
-      if (internalFlagRef.current) {
-        return originalReplaceState.call(this, data, unused, url)
-      }
-      const id = committedVisitId()
-      const result = originalReplaceState.call(
-        this,
-        id ? withVisitId(data, id) : data,
-        unused,
-        url
-      )
-      onExternalWrite()
-      return result
-    }
-  }
-
   return () => {
-    if (history && typeof originalPushState === 'function') {
-      history.pushState = originalPushState
-    }
-    if (history && typeof originalReplaceState === 'function') {
-      history.replaceState = originalReplaceState
-    }
+    Object.assign(history, originals)
   }
 }
 
@@ -355,7 +276,6 @@ function writeHistoryEntry(
   write: HistoryWrite,
   internalFlagRef: { current: boolean }
 ) {
-  if (typeof window === 'undefined' || !window.history) return
   internalFlagRef.current = true
   try {
     if (write.kind === 'navigate') {
@@ -363,7 +283,7 @@ function writeHistoryEntry(
       const entry = { [VISIT_KEY]: state.visit.id }
       const current = `${window.location.pathname}${window.location.search}${window.location.hash}`
       // A link to the address already shown replaces its entry, as the
-      // browser and Next.js do, instead of adding one Back has to skip.
+      // browser does, instead of adding one Back has to skip.
       if (!write.replace && current !== url) {
         window.history.pushState(entry, '', url)
       } else {
@@ -384,12 +304,10 @@ function writeHistoryEntry(
 
 /**
  * Writes each state's history entry as it commits, before any effect of its
- * page runs, so the page reads its own address (Next.js's HistoryUpdater did
- * the same). Scrolls once the new page is on screen, not while the old one
- * still is.
+ * page runs, so the page reads its own address. Scrolls once the new page is
+ * on screen, not while the old one still is.
  */
 function useHistoryWrites(state: RouterState) {
-  // The state on screen, as of the last commit.
   const committedRef = useRef<RouterState | null>(null)
   const leftPathnameRef = useRef<string | null>(null)
   const writtenRef = useRef(new WeakSet<HistoryWrite>())
@@ -438,8 +356,7 @@ interface OutsideMovesInput {
     previous: RouterVisit
   ) => RouterVisit
   isNavigating: (current: RouterState) => boolean
-  show: (next: RouterState, transition: TransitionStartFunction) => void
-  startTransition: TransitionStartFunction
+  show: (next: RouterState) => void
 }
 
 /**
@@ -453,11 +370,8 @@ function useOutsideMoves({
   beginVisit,
   isNavigating,
   show,
-  startTransition,
 }: OutsideMovesInput) {
   useEffect(() => {
-    if (typeof window === 'undefined') return
-
     const onPopState = () => {
       const location = readWindowLocation()
       const current = stateRef.current
@@ -469,29 +383,23 @@ function useOutsideMoves({
         (id === null && samePage(current.location, location))
       ) {
         if (sameLocation(current.location, location)) return
-        show(
-          {
-            location,
-            visit: current.visit,
-            write: id === null ? recordVisit() : null,
-          },
-          startTransition
-        )
+        show({
+          location,
+          visit: current.visit,
+          write: id === null ? recordVisit() : null,
+        })
         return
       }
-      show(
-        {
+      show({
+        location,
+        visit: beginVisit(
+          id ?? createVisitId(),
+          'traverse',
           location,
-          visit: beginVisit(
-            id ?? createVisitId(),
-            'traverse',
-            location,
-            current.visit
-          ),
-          write: id === null ? recordVisit() : null,
-        },
-        startTransition
-      )
+          current.visit
+        ),
+        write: id === null ? recordVisit() : null,
+      })
     }
 
     const onExternalWrite = () => {
@@ -502,18 +410,14 @@ function useOutsideMoves({
       const location = readWindowLocation()
       if (sameLocation(current.location, location)) return
       if (samePage(current.location, location)) {
-        // Next.js took these in without a request: the page and its data stay.
-        show({ ...current, location }, startTransition)
+        show({ ...current, location })
         return
       }
-      show(
-        {
-          location,
-          visit: beginVisit(createVisitId(), 'push', location, current.visit),
-          write: recordVisit(),
-        },
-        startTransition
-      )
+      show({
+        location,
+        visit: beginVisit(createVisitId(), 'push', location, current.visit),
+        write: recordVisit(),
+      })
     }
 
     window.addEventListener('popstate', onPopState)
@@ -527,28 +431,17 @@ function useOutsideMoves({
       window.removeEventListener('popstate', onPopState)
       restoreHistory()
     }
-  }, [
-    beginVisit,
-    committedRef,
-    internalWriteRef,
-    isNavigating,
-    show,
-    startTransition,
-    stateRef,
-  ])
+  }, [beginVisit, committedRef, internalWriteRef, isNavigating, show, stateRef])
 }
 
 export function RouterProvider({
-  initialUrl,
   onRefresh,
   onPrefetch,
   prepareVisit,
   children,
 }: RouterProviderProps) {
   const [state, setState] = useState<RouterState>(() => {
-    const location = initialUrl
-      ? parseLocation(initialUrl)
-      : readWindowLocation()
+    const location = readWindowLocation()
     const id = createVisitId()
     return {
       location,
@@ -560,7 +453,6 @@ export function RouterProvider({
       write: recordVisit(),
     }
   })
-  const [isPending, startTransition] = useTransition()
 
   // The newest state asked for, which may still be on its way to the screen.
   const stateRef = useRef(state)
@@ -595,7 +487,10 @@ export function RouterProvider({
   )
 
   const show = useCallback(
-    (next: RouterState, transition: TransitionStartFunction) => {
+    (
+      next: RouterState,
+      transition: TransitionStartFunction = startTransition
+    ) => {
       stateRef.current = next
       transition(() => {
         setState(next)
@@ -613,21 +508,17 @@ export function RouterProvider({
     beginVisit,
     isNavigating,
     show,
-    startTransition,
   })
 
   const navigate = useCallback<RouterContextValue['navigate']>(
     (href, options) => {
       const replace = options?.replace ?? false
       const scroll = options?.scroll ?? true
-      const runTransition = options?.transition ?? startTransition
 
       const resolved = resolveSpaUrl(href)
       if (!resolved) {
-        if (typeof window !== 'undefined') {
-          if (replace) window.location.replace(href)
-          else window.location.assign(href)
-        }
+        if (replace) window.location.replace(href)
+        else window.location.assign(href)
         return
       }
 
@@ -648,7 +539,7 @@ export function RouterProvider({
           ),
           write: { kind: 'navigate', replace, scroll },
         },
-        runTransition
+        options?.transition
       )
     },
     [beginVisit, show]
@@ -656,37 +547,26 @@ export function RouterProvider({
 
   // The page stays on screen, with everything typed into it, until its data
   // has been read again: `refresh()` runs in a transition that lasts until
-  // then, as Next.js's did.
+  // then.
   const reload = useCallback(() => {
     const current = stateRef.current
-    show(
-      {
-        location: current.location,
-        visit: beginVisit(
-          createVisitId(),
-          'refresh',
-          current.location,
-          current.visit
-        ),
-        // A navigation still on its way keeps its history write.
-        write: isNavigating(current) ? current.write : recordVisit(),
-      },
-      startTransition
-    )
+    show({
+      location: current.location,
+      visit: beginVisit(
+        createVisitId(),
+        'refresh',
+        current.location,
+        current.visit
+      ),
+      // A navigation still on its way keeps its history write.
+      write: isNavigating(current) ? current.write : recordVisit(),
+    })
   }, [beginVisit, isNavigating, show])
 
   const refresh = useCallback(() => {
     onRefreshRef.current?.()
     reload()
   }, [reload])
-
-  const back = useCallback(() => {
-    if (typeof window !== 'undefined') window.history.back()
-  }, [])
-
-  const forward = useCallback(() => {
-    if (typeof window !== 'undefined') window.history.forward()
-  }, [])
 
   const prefetch = useCallback((href: string) => {
     if (!resolveSpaUrl(href)) return
@@ -698,11 +578,10 @@ export function RouterProvider({
       push: (href, options) => navigate(href, { ...options, replace: false }),
       replace: (href, options) => navigate(href, { ...options, replace: true }),
       refresh,
-      back,
-      forward,
+      back: () => window.history.back(),
       prefetch,
     }),
-    [navigate, refresh, back, forward, prefetch]
+    [navigate, refresh, prefetch]
   )
 
   const { location, visit } = state
@@ -713,27 +592,14 @@ export function RouterProvider({
 
   const value = useMemo<RouterContextValue>(
     () => ({
-      pathname: location.pathname,
-      search: location.search,
-      hash: location.hash,
+      ...location,
       searchParams,
-      isPending,
       visit,
       router,
       navigate,
       revalidate: reload,
     }),
-    [
-      location.pathname,
-      location.search,
-      location.hash,
-      searchParams,
-      isPending,
-      visit,
-      router,
-      navigate,
-      reload,
-    ]
+    [location, searchParams, visit, router, navigate, reload]
   )
 
   return (
@@ -745,7 +611,5 @@ export function RouterProvider({
 }
 
 export function useRouterContext(): RouterContextValue {
-  const context = useContext(RouterContext)
-  if (context) return context
-  return createFallbackRouter()
+  return useContext(RouterContext) ?? createFallbackRouter()
 }

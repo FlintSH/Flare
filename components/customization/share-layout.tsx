@@ -66,7 +66,6 @@ export function PublicBackLink({ href, label }: PublicBackLinkTarget) {
     <div className="flex min-w-0">
       <Link
         href={href}
-        prefetch={false}
         className="inline-flex min-w-0 items-center gap-1.5 rounded-md text-sm font-medium text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
       >
         <ArrowLeft className="h-4 w-4 shrink-0" aria-hidden="true" />

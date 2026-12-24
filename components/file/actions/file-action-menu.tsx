@@ -61,9 +61,7 @@ export function FileActionMenuItems({
                 {content}
               </a>
             ) : (
-              <Link prefetch={false} href={handler.href}>
-                {content}
-              </Link>
+              <Link href={handler.href}>{content}</Link>
             )}
           </DropdownMenuItem>
         )
