@@ -51,20 +51,22 @@ const RASTER_IMAGE_TYPES = new Set([
   'image/x-fuji-raf',
 ])
 
+// ZIP and its many vendor spellings. Windows reports x-zip-compressed which
+// does not match the detected application/zip (GitHub #174).
+const ZIP_TYPES = new Set([
+  'application/zip',
+  'application/x-zip-compressed',
+  'application/x-zip',
+  'application/zip-compressed',
+  'multipart/x-zip',
+])
+
 // Groups of MIME types that are functionally equivalent. The byte-detected type
 // and the browser-claimed type frequently disagree on these, yet both are
 // legitimate, so a match anywhere within a group is accepted (in either
 // direction).
 const MIME_EQUIVALENCE_GROUPS: string[][] = [
-  // ZIP and its many vendor spellings. Windows reports x-zip-compressed which
-  // does not match the detected application/zip (GitHub #174).
-  [
-    'application/zip',
-    'application/x-zip-compressed',
-    'application/x-zip',
-    'application/zip-compressed',
-    'multipart/x-zip',
-  ],
+  [...ZIP_TYPES],
   [
     'application/gzip',
     'application/x-gzip',
@@ -92,12 +94,6 @@ const MIME_EQUIVALENCE_GROUPS: string[][] = [
     'application/photoshop',
     'application/x-photoshop',
   ],
-  ['application/xml', 'text/xml', 'image/svg+xml'],
-  ['audio/mpeg', 'audio/mp3', 'audio/mpeg3', 'audio/x-mpeg-3'],
-  ['audio/wav', 'audio/x-wav', 'audio/wave', 'audio/vnd.wave'],
-  ['audio/flac', 'audio/x-flac'],
-  ['audio/midi', 'audio/x-midi'],
-  ['audio/aiff', 'audio/x-aiff'],
   // The mp4 container is used for both audio (m4a) and video; detection and the
   // browser often pick different prefixes for the very same file.
   [
@@ -167,14 +163,6 @@ const ZIP_CONTAINER_FORMATS = new Set([
   'application/vnd.comicbook+zip',
   'application/vnd.google-earth.kmz',
   'model/3mf',
-])
-
-const ZIP_TYPES = new Set([
-  'application/zip',
-  'application/x-zip-compressed',
-  'application/x-zip',
-  'application/zip-compressed',
-  'multipart/x-zip',
 ])
 
 const XML_TYPES = new Set(['application/xml', 'text/xml'])
