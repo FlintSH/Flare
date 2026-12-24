@@ -9,7 +9,7 @@ import {
   writeFile,
 } from 'node:fs/promises'
 import { availableParallelism } from 'node:os'
-import { dirname, relative, resolve } from 'node:path'
+import { basename, dirname, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import sharp from 'sharp'
 
@@ -127,49 +127,31 @@ await copyFile(
   resolve(root, 'public/integrations.mjs')
 )
 await mkdir(resolve(root, 'public/demos'), { recursive: true })
-for (const [directory, name] of [
-  ['vault-folders', 'organizing-demo'],
-  ['vault-folders', 'sharing-demo'],
-  ['vault-folders', 'protected-file-demo'],
-  ['roles', 'roles-demo'],
+for (const recording of [
+  'vault-folders/organizing-demo.mp4',
+  'vault-folders/sharing-demo.mp4',
+  'vault-folders/protected-file-demo.mp4',
+  'roles/roles-demo.mp4',
+  'security/two-factor-demo.webm',
+  'security/passkey-demo.webm',
+  'security/passkey-required-demo.webm',
+  'timeline/timeline-scroll.mp4',
+  'timeline/timeline-mobile.mp4',
+  'audit/session-management.webm',
+  'audit/audit-investigation.webm',
+  'archives/archive-browse-extract.webm',
+  'archives/archive-create.webm',
+  'archives/archive-share-browse.webm',
+  'archives/archive-large-preview.webm',
+  'archives/archive-large-tgz.webm',
+  'invites/admin-invite.webm',
+  'invites/join-with-invite.webm',
+  'invites/member-invites.webm',
+  'agents/connect-agent.webm',
 ]) {
   await copyFile(
-    resolve(root, '../../.github/assets', directory, `${name}.mp4`),
-    resolve(root, 'public/demos', `${name}.mp4`)
-  )
-}
-for (const name of [
-  'two-factor-demo',
-  'passkey-demo',
-  'passkey-required-demo',
-]) {
-  await copyFile(
-    resolve(root, '../../.github/assets/security', `${name}.webm`),
-    resolve(root, 'public/demos', `${name}.webm`)
-  )
-}
-for (const name of ['timeline-scroll', 'timeline-mobile']) {
-  await copyFile(
-    resolve(root, '../../.github/assets/timeline', `${name}.mp4`),
-    resolve(root, 'public/demos', `${name}.mp4`)
-  )
-}
-for (const [directory, name] of [
-  ['audit', 'session-management'],
-  ['audit', 'audit-investigation'],
-  ['archives', 'archive-browse-extract'],
-  ['archives', 'archive-create'],
-  ['archives', 'archive-share-browse'],
-  ['archives', 'archive-large-preview'],
-  ['archives', 'archive-large-tgz'],
-  ['invites', 'admin-invite'],
-  ['invites', 'join-with-invite'],
-  ['invites', 'member-invites'],
-  ['agents', 'connect-agent'],
-]) {
-  await copyFile(
-    resolve(root, '../../.github/assets', directory, `${name}.webm`),
-    resolve(root, 'public/demos', `${name}.webm`)
+    resolve(root, '../../.github/assets', recording),
+    resolve(root, 'public/demos', basename(recording))
   )
 }
 const index = [

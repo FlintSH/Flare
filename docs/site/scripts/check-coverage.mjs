@@ -7,15 +7,9 @@ const site = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const repo = resolve(site, '../..')
 const read = (path) => readFile(resolve(repo, path), 'utf8')
 async function walk(dir) {
-  return (
-    await Promise.all(
-      (await readdir(dir, { withFileTypes: true })).map((entry) =>
-        entry.isDirectory()
-          ? walk(resolve(dir, entry.name))
-          : resolve(dir, entry.name)
-      )
-    )
-  ).flat()
+  return (await readdir(dir, { recursive: true, withFileTypes: true }))
+    .filter((entry) => entry.isFile())
+    .map((entry) => resolve(entry.parentPath, entry.name))
 }
 const errors = []
 const inventory = await read('docs/site/api/endpoint-inventory.md')
