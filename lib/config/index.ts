@@ -2,15 +2,15 @@ import type { Prisma } from '@prisma/client'
 import type { InputJsonValue } from '@prisma/client/runtime/library'
 import { z } from 'zod'
 
+import { legacyAppearanceUpdateSchema } from '@/lib/customization/legacy-appearance'
 import {
   CLASSIC_PALETTE,
   LEGACY_COLOR_MESSAGE,
   MAX_LEGACY_COLORS,
   defaultClassicColors,
-  legacyAppearanceUpdateSchema,
   legacyColors,
   legacyTheme,
-} from '@/lib/customization/legacy-appearance'
+} from '@/lib/customization/legacy-palette'
 import { customizationSchema } from '@/lib/customization/schema'
 import { lockSettings } from '@/lib/database/locks'
 import { prisma } from '@/lib/database/prisma'

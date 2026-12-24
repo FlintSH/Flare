@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { setAuditTarget } from '@/lib/audit'
 import { type AuditContext, auditContext } from '@/lib/audit/context'
-import type { FolderView } from '@/lib/folders/schema'
+import type { FolderView } from '@/lib/folders/constants'
 import { HttpError } from '@/lib/http/errors'
 import { loggers } from '@/lib/logger'
 import {
@@ -19,7 +19,7 @@ import {
 } from '@/lib/mcp/tool'
 import { organizeTools } from '@/lib/mcp/tools/organize'
 import { type Permission, hasPermission } from '@/lib/permissions/catalog'
-import type { TagView } from '@/lib/tags/schema'
+import type { TagView } from '@/lib/tags/constants'
 
 const mocks = vi.hoisted(() => ({
   files: vi.fn(),

@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { type AuditContext, auditContext } from '@/lib/audit/context'
 import { HttpError } from '@/lib/http/errors'
-import type { ShortLink } from '@/lib/links/schema'
+import type { ShortLink } from '@/lib/links/url'
 import {
   TOOL_CATALOG,
   type ToolName,

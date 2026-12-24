@@ -29,8 +29,8 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
 
+import type { FolderView } from '@/lib/folders/constants'
 import { folderTrail } from '@/lib/folders/navigation'
-import type { FolderView } from '@/lib/folders/schema'
 import { UNFILED, uploadHref } from '@/lib/library/contract'
 import { allows } from '@/lib/permissions/actions'
 import Link from '@/lib/router/link'

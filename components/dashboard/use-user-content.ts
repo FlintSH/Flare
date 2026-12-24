@@ -6,7 +6,7 @@ import type { StoredFileAccess } from '@/components/dashboard/user-list-utils'
 
 import { RefusedRequest, apiRequest } from '@/lib/client/request'
 import type { AccountFile, FileSettings } from '@/lib/files/manage'
-import type { AccountShortLink, AccountShortLinkPage } from '@/lib/links/schema'
+import type { AccountShortLink, AccountShortLinkPage } from '@/lib/links/url'
 
 import { useToast } from '@/hooks/use-toast'
 import type { PaginationData, User } from '@/hooks/use-user-management'

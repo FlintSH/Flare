@@ -89,7 +89,7 @@ suite('vault folders against disposable PostgreSQL', () => {
     )
     expect(response.status).toBe(200)
     return (await response.json())
-      .data as import('@/lib/folders/schema').FolderView
+      .data as import('@/lib/folders/constants').FolderView
   }
 
   async function file(

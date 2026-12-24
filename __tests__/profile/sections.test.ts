@@ -14,7 +14,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ProfileClient } from '@/components/profile'
 
 import { DEFAULT_APPEARANCE } from '@/lib/customization/schema'
-import { DEFAULT_PERSONAL_EMBED } from '@/lib/embeds/schema'
+import { DEFAULT_PERSONAL_EMBED } from '@/lib/embeds/defaults'
 import type { PROFILE_SECTIONS } from '@/lib/preferences/navigation'
 
 const mocks = vi.hoisted(() => ({

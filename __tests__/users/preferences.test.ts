@@ -4,8 +4,8 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { savePersonalAppearance } from '@/lib/customization/personal'
 import { DEFAULT_APPEARANCE } from '@/lib/customization/schema'
+import { DEFAULT_PERSONAL_EMBED } from '@/lib/embeds/defaults'
 import { personalEmbedsAllowed, savePersonalEmbed } from '@/lib/embeds/personal'
-import { DEFAULT_PERSONAL_EMBED } from '@/lib/embeds/schema'
 import { savePreference } from '@/lib/users/preferences'
 import { hideTip, readHiddenTips } from '@/lib/users/tips'
 

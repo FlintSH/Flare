@@ -16,7 +16,7 @@ import {
 } from '@/lib/mcp/tool'
 import { tagsTools } from '@/lib/mcp/tools/tags'
 import { type Permission, hasPermission } from '@/lib/permissions/catalog'
-import type { TagView } from '@/lib/tags/schema'
+import type { TagView } from '@/lib/tags/constants'
 
 const mocks = vi.hoisted(() => ({
   list: vi.fn(),

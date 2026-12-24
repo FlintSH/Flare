@@ -4,9 +4,8 @@ import {
   DEFAULT_EMBED_CARD,
   EMBED_LIMITS,
   EMBED_MODES,
-  embedColorSchema,
-  embedTemplateSchema,
-} from '@/lib/embeds/schema'
+} from '@/lib/embeds/defaults'
+import { embedColorSchema, embedTemplateSchema } from '@/lib/embeds/schema'
 
 import {
   DARK_PALETTE,

@@ -28,7 +28,7 @@ import {
   URL_ID_LENGTH,
   VANITY_ID_MAX_LENGTH,
   VANITY_ID_MIN_LENGTH,
-} from '@/lib/users/public-id'
+} from '@/lib/users/public-id-rules'
 
 import {
   everyoneHoldsKey,

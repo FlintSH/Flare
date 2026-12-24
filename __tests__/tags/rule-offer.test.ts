@@ -19,7 +19,7 @@ import {
   savesNewRule,
 } from '@/components/tags/tag-rules'
 
-import type { TagView } from '@/lib/tags/schema'
+import type { TagView } from '@/lib/tags/constants'
 
 import { savedUses, usedByLine } from '@/hooks/use-saved-uses'
 

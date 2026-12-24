@@ -3,7 +3,7 @@ import { customAlphabet } from 'nanoid'
 
 import { HttpError } from '@/lib/http/errors'
 
-import { URL_ID_LENGTH, isReservedPublicId } from './public-id'
+import { URL_ID_LENGTH, isReservedPublicId } from './public-id-rules'
 
 type Tx = Prisma.TransactionClient
 

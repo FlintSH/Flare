@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 
+import { FOLDER_NAME_MAX_LENGTH } from '@/lib/folders/constants'
 import {
-  FOLDER_NAME_MAX_LENGTH,
   fileFoldersInputSchema,
   folderInputSchema,
   folderNameSchema,

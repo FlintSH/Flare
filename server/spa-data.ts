@@ -35,7 +35,7 @@ import { readPersonalEmbed } from '@/lib/embeds/schema'
 import { fileListPage } from '@/lib/files/list'
 import { fileTimeline } from '@/lib/files/timeline'
 import { API_SCOPES, MCP_SCOPE } from '@/lib/integrations/bearer-routes'
-import { INVITE_LINK_MESSAGES } from '@/lib/invites/policy'
+import { INVITE_LINK_MESSAGES } from '@/lib/invites/rules'
 import { everyoneCanInvite, inspectInvite } from '@/lib/invites/service'
 import {
   folderDestination,

@@ -2,12 +2,12 @@ import * as z from 'zod'
 
 import { setAuditTarget } from '@/lib/audit'
 import { HttpError } from '@/lib/http/errors'
+import { inviteCreateSchema } from '@/lib/invites/policy'
 import {
   INVITE_NOTE_MAX,
   type InviteView,
-  inviteCreateSchema,
   inviteUrl,
-} from '@/lib/invites/policy'
+} from '@/lib/invites/rules'
 import {
   createInvite,
   inviteListQuerySchema,

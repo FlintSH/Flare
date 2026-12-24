@@ -43,11 +43,6 @@ import {
   withoutMissingFolder,
 } from './use-upload-options'
 
-export {
-  uploadSettingsParts,
-  uploadSettingsSummary,
-} from '@/lib/uploads/choices'
-
 /** Saved upload settings: a connection's, a profile's or the Default's. */
 export type UploadSettingsValue = {
   /**

@@ -1,13 +1,7 @@
 import * as z from 'zod'
 
 import { setAuditTarget } from '@/lib/audit'
-import {
-  SHORT_CODE_MAX_LENGTH,
-  type ShortLink,
-  shortLinkInputSchema,
-  shortLinkUpdateSchema,
-  shortLinkUrl,
-} from '@/lib/links/schema'
+import { shortLinkInputSchema, shortLinkUpdateSchema } from '@/lib/links/schema'
 import {
   createShortLink,
   deleteAccountShortLink,
@@ -17,6 +11,11 @@ import {
   listOwnShortLinks,
   updateOwnShortLink,
 } from '@/lib/links/service'
+import {
+  SHORT_CODE_MAX_LENGTH,
+  type ShortLink,
+  shortLinkUrl,
+} from '@/lib/links/url'
 
 import { compact, decodeCursor, encodeCursor, pageOf } from '../results'
 import { ToolError, defineTool } from '../tool'

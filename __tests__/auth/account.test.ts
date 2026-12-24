@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { auditContext } from '@/lib/audit/context'
-import { type Session, authOptions } from '@/lib/auth'
+import { authOptions } from '@/lib/auth'
 import {
   accountPolicy,
   accountSelect,
@@ -9,6 +9,7 @@ import {
   sessionAccount,
 } from '@/lib/auth/account'
 import { getAuthenticatedUser } from '@/lib/auth/api-auth'
+import type { Session } from '@/lib/auth/server'
 import { DEFAULT_EMAIL_CONFIG } from '@/lib/email/schema'
 import { requireAccount } from '@/lib/http/access'
 import { hashApiToken } from '@/lib/integrations/tokens'

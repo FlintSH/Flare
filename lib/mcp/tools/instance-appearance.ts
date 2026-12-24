@@ -10,7 +10,7 @@ import {
   paletteSchema,
 } from '@/lib/customization/schema'
 import { saveAppearance } from '@/lib/customization/store'
-import { EMBED_LIMITS, EMBED_MODES } from '@/lib/embeds/schema'
+import { EMBED_LIMITS, EMBED_MODES } from '@/lib/embeds/defaults'
 import { EMBED_PLACEHOLDERS } from '@/lib/embeds/template'
 import { HttpError } from '@/lib/http/errors'
 

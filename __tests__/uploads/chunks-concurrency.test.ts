@@ -456,6 +456,7 @@ describe('chunked upload concurrency & cleanup invariants', () => {
     mocks.storageKind = 's3'
 
     expect(await chunks.getUploadMetadata('switched1')).toBeNull()
+    await chunks.sweepExpiredSessions()
     expect(mocks.storageForTarget).toHaveBeenCalledWith({ provider: 'local' })
     expect(mocks.abortMultipartUpload).toHaveBeenCalledWith(
       metadata.fileKey,

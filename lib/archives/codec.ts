@@ -8,7 +8,8 @@ import { pipeline } from 'node:stream/promises'
 import { crc32, createGunzip } from 'node:zlib'
 import * as tar from 'tar-stream'
 
-import { FOLDER_NAME_MAX_LENGTH, folderNameSchema } from '@/lib/folders/schema'
+import { FOLDER_NAME_MAX_LENGTH } from '@/lib/folders/constants'
+import { folderNameSchema } from '@/lib/folders/schema'
 
 import { ArchiveIndex } from './archive-index'
 import { type ByteSource, truncatedArchive } from './byte-source'

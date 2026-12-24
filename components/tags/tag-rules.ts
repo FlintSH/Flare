@@ -1,4 +1,4 @@
-import type { TagView } from '@/lib/tags/schema'
+import type { TagView } from '@/lib/tags/constants'
 
 /** What a tag's rule looks in: the file's name, or the text read from it. */
 export type RuleSource = 'filename' | 'ocr'

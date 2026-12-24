@@ -36,7 +36,7 @@ import {
   useSearchParams,
 } from '@/lib/router/navigation'
 import { type FindResults } from '@/lib/search/contract'
-import type { TagView } from '@/lib/tags/schema'
+import type { TagView } from '@/lib/tags/constants'
 
 import { useAccountQuery, useAccountRefresh } from '@/hooks/use-account-query'
 import { useMatchCount } from '@/hooks/use-match-count'
