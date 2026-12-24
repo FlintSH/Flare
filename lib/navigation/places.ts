@@ -72,7 +72,7 @@ const profile = (section: string, anchor?: string) =>
 const settings = (section: string, anchor?: string) =>
   `/dashboard/settings?section=${section}${anchor ? `#${anchor}` : ''}`
 
-const PLACES: readonly PlaceRule[] = [
+export const PLACES: readonly PlaceRule[] = [
   // Pages
   {
     id: 'files',
@@ -596,6 +596,3 @@ export function matchPlaces(places: readonly Place[], text: string, limit = 6) {
     .slice(0, limit)
     .map(({ place }) => place)
 }
-
-/** For tests: every place and the anchor it lands on. */
-export const ALL_PLACES: readonly Pick<Place, 'id' | 'href'>[] = PLACES

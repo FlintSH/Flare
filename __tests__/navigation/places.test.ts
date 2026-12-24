@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest'
 
 import { canOpen, canSeeInvites } from '@/components/dashboard/navigation'
 
-import { ALL_PLACES, matchPlaces, placesFor } from '@/lib/navigation/places'
+import { PLACES, matchPlaces, placesFor } from '@/lib/navigation/places'
 import type { Permission } from '@/lib/permissions/catalog'
 import {
   PROFILE_SECTIONS,
@@ -316,7 +316,7 @@ describe('every place lands somewhere', () => {
   const source = sources.join('\n')
 
   it.each(
-    ALL_PLACES.filter(({ href }) => href.includes('#')).map(({ id, href }) => [
+    PLACES.filter(({ href }) => href.includes('#')).map(({ id, href }) => [
       id,
       href.split('#')[1],
     ])
@@ -332,7 +332,7 @@ describe('every place lands somewhere', () => {
       '/dashboard/profile': PROFILE_SECTIONS,
       '/dashboard/settings': SETTINGS_SECTIONS,
     }
-    for (const { id, href } of ALL_PLACES) {
+    for (const { id, href } of PLACES) {
       const url = new URL(href, 'http://flare.test')
       const known = sections[url.pathname]
       if (!known) continue

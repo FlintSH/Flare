@@ -17,7 +17,7 @@ const mocks = vi.hoisted(() => ({
 vi.mock('@/lib/http/access', () => ({ requireAccount: mocks.account }))
 vi.mock('@/lib/security/rate-limit', () => ({
   rateLimit: async () => null,
-  uploadLimiter: {},
+  uploadLimiter: { reward: async () => {} },
 }))
 vi.mock('@/lib/database/prisma', () => ({
   prisma: {

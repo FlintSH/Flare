@@ -38,12 +38,8 @@ export async function authorizeUploadRequest(
 
   const user = await requireAccount(request)
 
-  // Return the pre-auth IP point once the request is verified as an authorized
-  // account. Guarded for unit tests that mock `uploadLimiter` as a stub object.
-  if (typeof uploadLimiter.reward === 'function') {
-    const ip = clientIp(request.headers) ?? '127.0.0.1'
-    await uploadLimiter.reward(ip, 1).catch(() => {})
-  }
+  const ip = clientIp(request.headers) ?? '127.0.0.1'
+  await uploadLimiter.reward(ip, 1).catch(() => {})
 
   const perAccount = authenticatedUploadLimit()
   if (perAccount > 0) {
