@@ -753,6 +753,22 @@ describe.skipIf(!onBun)('pages and JSON on the wire', () => {
     }
   )
 
+  it('gzips a local file only within the memory budget', async () => {
+    const text = Buffer.from('a line of a log\n'.repeat(100))
+    await writeFile(join(root, 'a.log'), text)
+    mocks.file = fileRow('a.log', 'text/plain')
+    const taken: (SizedBodyReservation | null)[] = []
+    while (sizedBodyBytesHeld() < SIZED_BODY_BUDGET)
+      taken.push(reserveSizedBody(SIZED_BODY_BYTES))
+    const full = await wire('/owner/a.log/raw', { headers: gzip })
+    expect(full.header('content-encoding')).toBeUndefined()
+    expect(sha(full.body)).toBe(sha(text))
+    taken.forEach((room) => room?.release())
+    const packed = await wire('/owner/a.log/raw', { headers: gzip })
+    expect(packed.header('content-encoding')).toBe('gzip')
+    await allReleased()
+  })
+
   it('sends downloads, other files and long text as stored', async () => {
     const text = Buffer.from('a line of a log\n'.repeat(100))
     const long = Buffer.alloc(MAX_COMPRESSED_BYTES + 1, 'x')

@@ -802,9 +802,10 @@ function showsText(file: DeliveredFile, delivery: Delivery) {
 }
 
 /**
- * The answer with `body`, gzipped when it is a whole text file to be shown and
- * the client takes gzip. Private files too: the stored bytes hold nothing a
- * request chose, so their packed length tells no more than their own.
+ * The answer with `body`, gzipped when it is a whole text file to be shown, the
+ * client takes gzip and memory has room. Private files too: the stored bytes
+ * hold nothing a request chose, so their packed length tells no more than their
+ * own.
  */
 async function bytesResponse(
   request: Request,
@@ -814,23 +815,32 @@ async function bytesResponse(
   init: ResponseInit & { headers: Headers }
 ): Promise<Response> {
   const { headers } = init
-  if (
-    !showsText(file, delivery) ||
-    request.headers.has('range') ||
-    !worthCompressing(Number(headers.get('content-length'))) ||
-    !acceptsEncoding(request.headers.get('accept-encoding'), 'gzip')
-  )
-    return new Response(body, init)
-  const packed = await gzipBytes(
-    new Uint8Array(body instanceof Blob ? await body.arrayBuffer() : body)
-  )
-  headers.set('Content-Encoding', 'gzip')
-  headers.set('Content-Length', String(packed.byteLength))
-  // Ranges and a strong tag are of the stored bytes.
-  headers.delete('Accept-Ranges')
-  const etag = headers.get('etag')
-  if (etag) headers.set('ETag', `W/${etag}`)
-  return new Response(packed, init)
+  const length = Number(headers.get('content-length'))
+  const packs =
+    showsText(file, delivery) &&
+    !request.headers.has('range') &&
+    worthCompressing(length) &&
+    acceptsEncoding(request.headers.get('accept-encoding'), 'gzip')
+  // A local file goes into memory for this; bytes from S3 have their room.
+  const room =
+    packs && body instanceof Blob ? reserveSizedBody(length) : undefined
+  if (!packs || room === null) return new Response(body, init)
+  try {
+    const packed = await gzipBytes(
+      new Uint8Array(body instanceof Blob ? await body.arrayBuffer() : body)
+    )
+    headers.set('Content-Encoding', 'gzip')
+    headers.set('Content-Length', String(packed.byteLength))
+    // Ranges and a strong tag are of the stored bytes.
+    headers.delete('Accept-Ranges')
+    const etag = headers.get('etag')
+    if (etag) headers.set('ETag', `W/${etag}`)
+    room?.holdUntilSent()
+    return new Response(packed, init)
+  } catch (error) {
+    room?.release()
+    throw error
+  }
 }
 
 /**
