@@ -1,4 +1,4 @@
-import type { PrismaClient } from '@prisma/client'
+import { Prisma, type PrismaClient } from '@prisma/client'
 
 /** The query ran on a connection PostgreSQL has closed, or was closing. */
 function lostConnection(error: unknown) {
@@ -26,7 +26,11 @@ function repeatable(
     )
   if (operation !== '$queryRaw') return false
   const sql = (args as { strings: string[] }).strings.join(' ')
-  return /^\s*SELECT\b/i.test(sql) && !/\bFOR (UPDATE|SHARE)\b/i.test(sql)
+  // The words that write or lock, such as a DELETE inside WITH or FOR UPDATE.
+  return (
+    /^\s*(SELECT|WITH)\b/i.test(sql) &&
+    !/\b(INSERT|UPDATE|DELETE|MERGE|SHARE)\b/i.test(sql)
+  )
 }
 
 /**
@@ -48,7 +52,37 @@ export function withReconnect(base: PrismaClient): PrismaClient {
         if (!lostConnection(error)) return
       }
   }
+  const clear = () =>
+    (clearing ??= clearDead().finally(() => {
+      clearing = undefined
+    }))
   return base.$extends({
+    client: {
+      /** Tries again only while the transaction hasn't begun. */
+      async $transaction(
+        run: (tx: Prisma.TransactionClient) => Promise<unknown>,
+        options?: object
+      ) {
+        // With the extensions added on top of this one, which `base` lacks.
+        const client = Prisma.getExtensionContext(this)
+        for (let round = 0; ; round++) {
+          let began = false
+          try {
+            return await base.$transaction.call(
+              client,
+              (tx) => {
+                began = true
+                return run(tx)
+              },
+              options
+            )
+          } catch (error) {
+            if (began || round === 5 || !lostConnection(error)) throw error
+            await clear()
+          }
+        }
+      },
+    },
     query: {
       async $allOperations({ model, operation, args, query }) {
         // A query that was running during the first round can put one more
@@ -58,9 +92,7 @@ export function withReconnect(base: PrismaClient): PrismaClient {
             return await query(args)
           } catch (error) {
             if (!lostConnection(error)) throw error
-            await (clearing ??= clearDead().finally(() => {
-              clearing = undefined
-            }))
+            await clear()
             if (round === 5 || !repeatable(model, operation, args)) throw error
           }
       },

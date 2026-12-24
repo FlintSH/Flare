@@ -1,11 +1,13 @@
 import { PrismaClient } from '@prisma/client'
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 
+import { type AuditedClient, withPrismaAudit } from '@/lib/audit/prisma'
 import { withReconnect } from '@/lib/database/reconnect'
 
 import { testDatabaseUrl } from '../helpers/database'
 
 const CONNECTIONS = 6
+const ID = 'reconnect-test'
 const databaseUrl = testDatabaseUrl('direct_pool', {
   application_name: 'flare-reconnect',
   connection_limit: String(CONNECTIONS),
@@ -15,7 +17,7 @@ const suite = databaseUrl ? describe : describe.skip
 suite('Prisma after PostgreSQL closed its connections', () => {
   let admin: PrismaClient
   let client: PrismaClient
-  let prisma: PrismaClient
+  let prisma: AuditedClient
 
   const connections = async () => {
     const [{ open }] = await admin.$queryRaw<[{ open: number }]>`
@@ -29,7 +31,8 @@ suite('Prisma after PostgreSQL closed its connections', () => {
       datasourceUrl: testDatabaseUrl('direct_pool')!,
     })
     client = new PrismaClient({ datasourceUrl: databaseUrl! })
-    prisma = withReconnect(client)
+    // As `lib/database/prisma.ts` puts them together.
+    prisma = withPrismaAudit(withReconnect(client))
   })
 
   // Every connection of the pool is open, and then dead.
@@ -49,6 +52,8 @@ suite('Prisma after PostgreSQL closed its connections', () => {
 
   afterAll(async () => {
     await admin?.auditEvent.deleteMany({ where: { action: 'reconnect.test' } })
+    await admin?.auditEvent.deleteMany({ where: { targetId: ID } })
+    await admin?.user.deleteMany({ where: { id: ID } })
     await admin?.$disconnect()
     await client?.$disconnect()
   })
@@ -56,12 +61,35 @@ suite('Prisma after PostgreSQL closed its connections', () => {
   it('answers every read', async () => {
     const reads = Array.from({ length: 24 }, (_, index) =>
       index % 2
-        ? prisma.$queryRaw`SELECT 1 AS one`
+        ? prisma.$queryRaw`WITH one AS (SELECT 1 AS one) SELECT * FROM one`
         : prisma.user.findUnique({ where: { id: 'nobody' } })
     )
     expect(await Promise.all(reads)).toEqual(
       reads.map((_, index) => (index % 2 ? [{ one: 1 }] : null))
     )
+  })
+
+  it('starts every transaction, and runs each only once', async () => {
+    let runs = 0
+    const transactions = Array.from({ length: 24 }, () =>
+      prisma.$transaction(async (tx) => {
+        runs++
+        return tx.$queryRaw`SELECT 1 AS one`
+      })
+    )
+    expect(await Promise.all(transactions)).toEqual(
+      transactions.map(() => [{ one: 1 }])
+    )
+    expect(runs).toBe(transactions.length)
+  })
+
+  it('audits the writes of a transaction', async () => {
+    await prisma.$transaction((tx) =>
+      tx.user.create({ data: { id: ID, urlId: ID, uploadToken: ID } })
+    )
+    expect(
+      await admin.auditEvent.count({ where: { targetId: ID } })
+    ).toBeGreaterThan(0)
   })
 
   it('stores an audit row, and counts a view', async () => {
@@ -82,14 +110,21 @@ suite('Prisma after PostgreSQL closed its connections', () => {
   it.each([
     [
       'another write',
-      () =>
-        prisma.user.updateMany({ where: { id: 'nobody' }, data: { name: '' } }),
+      () => prisma.authRateLimit.deleteMany({ where: { key: 'nobody' } }),
       { count: 0 },
     ],
     [
       'a read that locks rows',
       () =>
         prisma.$queryRaw`SELECT "id" FROM "User" WHERE "id" = 'nobody' FOR UPDATE`,
+      [],
+    ],
+    [
+      'a write inside WITH',
+      () =>
+        prisma.$queryRaw`WITH gone AS (
+          DELETE FROM "User" WHERE "id" = 'nobody' RETURNING "id"
+        ) SELECT * FROM gone`,
       [],
     ],
   ])('sends %s only once, and the next one works', async (_, send, answer) => {
