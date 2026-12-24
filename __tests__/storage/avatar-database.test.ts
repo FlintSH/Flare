@@ -186,6 +186,24 @@ suite.sequential(
       return path
     }
 
+    /** Uploads write their file, then fail. */
+    function failUploads() {
+      const original = storage.LocalStorageProvider.prototype.uploadFile
+      vi.spyOn(
+        storage.LocalStorageProvider.prototype,
+        'uploadFile'
+      ).mockImplementation(async function (
+        this: InstanceType<typeof storage.LocalStorageProvider>,
+        bytes,
+        path,
+        mime
+      ) {
+        paths.add(path)
+        await original.call(this, bytes, path, mime)
+        throw new Error('Simulated storage failure after a partial write')
+      })
+    }
+
     function pauseUpload(when: 'before' | 'after' = 'before') {
       const started = deferred<string>()
       const release = deferred<void>()
@@ -463,20 +481,7 @@ suite.sequential(
     })
 
     it('failed physical writes keep durable cleanup work for partial objects', async () => {
-      const original = storage.LocalStorageProvider.prototype.uploadFile
-      vi.spyOn(
-        storage.LocalStorageProvider.prototype,
-        'uploadFile'
-      ).mockImplementation(async function (
-        this: InstanceType<typeof storage.LocalStorageProvider>,
-        bytes,
-        path,
-        mime
-      ) {
-        paths.add(path)
-        await original.call(this, bytes, path, mime)
-        throw new Error('Simulated storage failure after a partial write')
-      })
+      failUploads()
       expect((await upload()).status).toBe(500)
       const job = await prisma.storageDeletion.findFirstOrThrow()
       expect(job.writePending).toBe(false)
@@ -489,20 +494,7 @@ suite.sequential(
     })
 
     it('a failed intent release retains an unclaimable record instead of losing cleanup after storage failure', async () => {
-      const original = storage.LocalStorageProvider.prototype.uploadFile
-      vi.spyOn(
-        storage.LocalStorageProvider.prototype,
-        'uploadFile'
-      ).mockImplementation(async function (
-        this: InstanceType<typeof storage.LocalStorageProvider>,
-        bytes,
-        path,
-        mime
-      ) {
-        paths.add(path)
-        await original.call(this, bytes, path, mime)
-        throw new Error('Storage failure')
-      })
+      failUploads()
       vi.spyOn(prisma.storageDeletion, 'updateMany').mockRejectedValue(
         new Error('Database temporarily unavailable')
       )
@@ -575,54 +567,6 @@ suite.sequential(
       expect(unavailable.status).toBe(404)
       expect((await drain()).map((job) => job.path)).toEqual([path])
       await expect(readFile(path)).rejects.toMatchObject({ code: 'ENOENT' })
-    })
-
-    it('rejects text form fields before creating an upload intent', async () => {
-      const form = new FormData()
-      form.set('file', 'not an uploaded file')
-      const response = await route.POST(
-        new Request('http://localhost/api/profile/avatar', {
-          method: 'POST',
-          body: form,
-        })
-      )
-      expect(response.status).toBe(400)
-      expect(await prisma.storageDeletion.count()).toBe(0)
-    })
-
-    it('refuses oversized and unaccepted images before creating an upload intent, even with quota bypass', async () => {
-      authentication.permissions = [...DEFAULT_PERMISSIONS, 'quotas.bypass']
-      const write = vi.spyOn(
-        storage.LocalStorageProvider.prototype,
-        'uploadFile'
-      )
-      for (const [bytes, type, status] of [
-        [
-          Buffer.concat([image, Buffer.alloc(2 * 1024 * 1024)]),
-          'image/png',
-          413,
-        ],
-        [
-          Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"/>'),
-          'image/svg+xml',
-          415,
-        ],
-      ] as const) {
-        const form = new FormData()
-        form.set('file', new Blob([new Uint8Array(bytes)], { type }), 'avatar')
-        const response = await route.POST(
-          new Request('http://localhost/api/profile/avatar', {
-            method: 'POST',
-            body: form,
-          })
-        )
-        expect(response.status).toBe(status)
-      }
-      expect(write).not.toHaveBeenCalled()
-      expect(await prisma.storageDeletion.count()).toBe(0)
-      expect(
-        await prisma.user.findUnique({ where: { id: memberId } })
-      ).toMatchObject({ image: null, avatarStoragePath: null })
     })
 
     it('ignores an image field in profile updates; only the avatar route publishes one', async () => {

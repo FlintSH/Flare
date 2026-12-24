@@ -23,7 +23,7 @@ export interface ModelFile {
   sha256: string
 }
 
-export interface ModelSpec {
+interface ModelSpec {
   /** Also the folder it is kept in. */
   id: string
   name: string
@@ -70,28 +70,17 @@ export function modelStore(
 ) {
   const totalBytes = spec.files.reduce((sum, file) => sum + file.bytes, 0)
 
-  // Route bundles each load their own copy of this module; they share one
-  // download.
-  const stateKey = Symbol.for(`flare.models.${spec.id}`)
-  const processState = globalThis as typeof globalThis & {
-    [key: symbol]: DownloadState | undefined
-  }
-  const download: DownloadState = (processState[stateKey] ??= {
+  const download: DownloadState = {
     running: null,
     receivedBytes: 0,
     failure: null,
-  })
+  }
 
   function directory() {
     const configured = process.env[spec.directoryEnv]?.trim()
     if (configured) return { path: configured, provided: true }
     return {
-      path: join(
-        /* turbopackIgnore: true */ process.cwd(),
-        'uploads',
-        '.models',
-        spec.id
-      ),
+      path: join(process.cwd(), 'uploads', '.models', spec.id),
       provided: false,
     }
   }

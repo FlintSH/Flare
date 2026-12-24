@@ -8,9 +8,6 @@ import { mcpEnabled, mcpNotFound } from '@/lib/mcp/settings'
 import { bearerChallenge } from '@/lib/oauth/urls'
 import { publicOrigin } from '@/lib/security/public-origin'
 
-export const runtime = 'nodejs'
-export const dynamic = 'force-dynamic'
-
 const ROUTE = '/api/mcp'
 /** MCP requests are small JSON documents; file bytes travel by transfer URL. */
 const MAX_BODY_BYTES = 1024 * 1024

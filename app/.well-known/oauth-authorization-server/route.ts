@@ -3,9 +3,6 @@ import { AUDIT_CATEGORY } from '@/lib/oauth/constants'
 import { clientRoutes, openPreflight, whileOn } from '@/lib/oauth/http'
 import { authorizationServerMetadata } from '@/lib/oauth/urls'
 
-export const runtime = 'nodejs'
-export const dynamic = 'force-dynamic'
-
 const metadata = routes('/.well-known/oauth-authorization-server', {
   ...clientRoutes,
   // A fixed document clients read before every sign-in: only a failure is

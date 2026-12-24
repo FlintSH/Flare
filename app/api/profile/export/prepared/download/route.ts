@@ -24,9 +24,6 @@ import { exportFilename } from '@/lib/users/export'
 import { requireExportOwner } from '@/lib/users/export-access'
 import { readyExport, signedLifetimeSeconds } from '@/lib/users/export-jobs'
 
-export const runtime = 'nodejs'
-export const dynamic = 'force-dynamic'
-
 const api = routes('/api/profile/export/prepared/download', {
   failure: { message: 'The export could not be downloaded.' },
   logger: loggers.users,

@@ -7,8 +7,6 @@ import {
 } from '@/lib/auth/sessions'
 import { routes } from '@/lib/http/route'
 
-export const dynamic = 'force-dynamic'
-
 const api = routes('/api/profile/sessions', securityRoutes)
 
 export const GET = api(async (request) => {
