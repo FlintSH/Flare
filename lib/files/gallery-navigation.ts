@@ -84,6 +84,9 @@ function galleryBoundary(
   const comparison =
     (direction === 'next') === (sort.direction === 'asc') ? 'gt' : 'lt'
   return {
+    // The OR already implies this. PostgreSQL can start an index scan at it,
+    // where the OR alone makes it read every file on the way to the anchor.
+    [sort.field]: { [`${comparison}e`]: anchor[sort.field] },
     OR: [
       { [sort.field]: { [comparison]: anchor[sort.field] } },
       {
