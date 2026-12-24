@@ -1,52 +1,44 @@
-'use client'
+import { useState } from 'react'
 
-import { useCallback, useEffect, useState } from 'react'
+import { useQuery } from '@tanstack/react-query'
 
 import { Button } from '@/components/ui/button'
 
 import { apiRequest } from '@/lib/client/request'
 import type { UserEmailStatus } from '@/lib/email/eligibility'
 
+import { useAccountQuery } from '@/hooks/use-account-query'
+
 import { fetchEmailCapabilities } from './api'
 
 export function UserEmailControls({ userId }: { userId: string }) {
-  const [status, setStatus] = useState<UserEmailStatus | null>(null)
-  const [enabled, setEnabled] = useState(false)
+  const path = `/api/users/${encodeURIComponent(userId)}/email`
+  const { data: capabilities } = useQuery({
+    queryKey: ['email-capabilities'],
+    queryFn: fetchEmailCapabilities,
+    staleTime: 0,
+  })
+  const enabled = capabilities?.enabled === true
+  const {
+    data: status,
+    error: loadError,
+    refetch,
+  } = useAccountQuery<UserEmailStatus>('user-email', path, { enabled })
   const [busy, setBusy] = useState(false)
-  const [error, setError] = useState('')
+  const [actionError, setError] = useState('')
   const [message, setMessage] = useState('')
-  const refresh = useCallback(async () => {
-    const result = await apiRequest<UserEmailStatus>(
-      `/api/users/${encodeURIComponent(userId)}/email`
-    )
-    setStatus(result)
-  }, [userId])
-  useEffect(() => {
-    let active = true
-    fetchEmailCapabilities()
-      .then(async (capabilities) => {
-        if (!active || !capabilities.enabled) return
-        setEnabled(true)
-        await refresh()
-      })
-      .catch(() => {
-        if (active) setError('Couldn’t load email controls.')
-      })
-    return () => {
-      active = false
-    }
-  }, [refresh])
+  const error =
+    actionError || (loadError ? 'Couldn’t load email controls.' : '')
   const action = async (value: 'exempt' | 'require' | 'resend') => {
     setBusy(true)
     setError('')
     setMessage('')
     try {
-      const result = await apiRequest<{ message: string }>(
-        `/api/users/${encodeURIComponent(userId)}/email`,
-        { body: { action: value } }
-      )
+      const result = await apiRequest<{ message: string }>(path, {
+        body: { action: value },
+      })
       setMessage(result.message)
-      await refresh()
+      await refetch()
     } catch (error) {
       setError(
         error instanceof Error ? error.message : 'Couldn’t update email policy.'
