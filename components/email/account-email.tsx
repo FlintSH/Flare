@@ -137,11 +137,15 @@ export function AccountEmail({
     setMessage('')
     try {
       // Asked first: a request the server refuses starts the resend cooldown.
-      if (NEEDS_PROOF.has(path) && passkeyDue((await refreshSecurity()).data))
-        setError(
-          'Confirm with your passkey again. Confirmation lasts five minutes.'
-        )
-      else await send(path, body)
+      if (NEEDS_PROOF.has(path)) {
+        const latest = await refreshSecurity()
+        if (latest.error) throw latest.error
+        if (passkeyDue(latest.data))
+          throw new Error(
+            'Confirm with your passkey again. Confirmation lasts five minutes.'
+          )
+      }
+      await send(path, body)
     } catch (error) {
       setError(error instanceof Error ? error.message : UPDATE_FAILED)
     }
