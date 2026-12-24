@@ -54,7 +54,7 @@ For paired palettes, typography, backgrounds, logos, share-page layouts, and por
 
 ## 5. Add account email, optionally
 
-Choose **Password recovery only** or **Recovery + verify new users** to turn email on with that policy, or choose **Set up email later** to skip the step. You can also choose **Skip for now** above the form without scrolling through the mail settings. To enable email, configure SMTP and test the connection, then send a test message and check the inbox. Save when it works.
+Choose **Password recovery only** or **Recovery + verify new users** to turn email on with that policy, or choose **Set up email later** to skip the step. You can also choose **Skip for now** above the form without scrolling through the mail settings. To enable email, configure SMTP and test the connection, then send a test message and check the inbox. Save when it works. If [`FLARE_EMAIL_VERIFICATION_MODE`](/hosting/configuration#recovery-verification-and-address-changes) is `all_users`, turning email on also shows **Account features**: check the count of affected accounts, which can include your own, and confirm before **Save and continue**.
 
 <Screenshot src="/screenshots/documentation-links/setup-email.webp" alt="Optional email setup with email left for later and the Setup guide link still available" caption="Choose whether to configure account email now or set it up later." />
 

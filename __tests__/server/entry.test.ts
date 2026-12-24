@@ -411,11 +411,18 @@ suite('Flare server entry on SIGTERM during a download', () => {
   }, 60_000)
 })
 
-suite('Flare server entry with FLARE_LISTEN_HOST', () => {
+suite('Flare server entry with FLARE_LISTEN_HOST and AUTH_SECRET', () => {
   let flare: Flare
 
   beforeAll(async () => {
-    flare = await startFlare({ FLARE_LISTEN_HOST: '127.0.0.1' }, STRAY_ERRORS)
+    flare = await startFlare(
+      {
+        FLARE_LISTEN_HOST: '127.0.0.1',
+        NEXTAUTH_SECRET: '',
+        AUTH_SECRET: 'server-entry-test-secret-for-a-disposable-database',
+      },
+      STRAY_ERRORS
+    )
   }, 40_000)
 
   afterAll(() => stopFlare(flare))
@@ -427,6 +434,13 @@ suite('Flare server entry with FLARE_LISTEN_HOST', () => {
       send(flare.port, { path: '/api/health', host: '::1' })
     ).rejects.toThrow()
   })
+
+  it('takes AUTH_SECRET as the session secret when NEXTAUTH_SECRET is empty', async () => {
+    await expect
+      .poll(flare.output, { timeout: 10_000 })
+      .toContain('Startup tasks completed')
+    expect(flare.output()).not.toContain('NEXTAUTH_SECRET is not set')
+  }, 15_000)
 
   it('logs a stray error or rejection and keeps serving', async () => {
     flare.child.kill('SIGUSR2')

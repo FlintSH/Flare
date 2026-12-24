@@ -8,6 +8,7 @@ import {
   parseCookieHeader,
   withRequestContext,
 } from '@/lib/runtime/request-scope'
+import { publicOrigin } from '@/lib/security/public-origin'
 
 import {
   type AuthUser,
@@ -62,15 +63,7 @@ function logSsoFailure(
 }
 
 function resolveBaseUrl(request: Request): string {
-  const configured = process.env.NEXTAUTH_URL
-  if (configured) {
-    try {
-      return new URL(configured).origin
-    } catch {
-      // Fall back to the request origin if NEXTAUTH_URL is malformed.
-    }
-  }
-  return new URL(request.url).origin
+  return (publicOrigin() ?? new URL(request.url)).origin
 }
 
 function resolveCallbackUrl(

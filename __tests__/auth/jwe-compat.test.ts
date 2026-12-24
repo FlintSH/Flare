@@ -120,6 +120,8 @@ describe('session cookie naming, chunking, and getToken()', () => {
       csrfToken: 'next-auth.csrf-token',
     })
 
+    vi.stubEnv('NEXTAUTH_URL', 'HTTPS://flare.example')
+    expect(shouldUseSecureAuthCookies()).toBe(true)
     vi.stubEnv('NEXTAUTH_URL', 'https://flare.example')
     expect(shouldUseSecureAuthCookies()).toBe(true)
     expect(authCookieNames()).toMatchObject({

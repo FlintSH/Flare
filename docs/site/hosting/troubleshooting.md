@@ -63,7 +63,7 @@ Pages and requests fail the same way while the saved settings document doesn't p
 
 ## Startup logs warn about NEXTAUTH_SECRET
 
-Flare warns at startup when `NEXTAUTH_SECRET` is `your-secret-key-here`, the example value in earlier versions of the repository's `docker-compose.yml` and `.env.example`, or shorter than 32 characters. Anyone can sign session tokens with the published example. A short value also blocks authenticator setup, and invite links, webhooks, and saved SMTP passwords unless `FLARE_EMAIL_ENCRYPTION_KEY` is set.
+Flare warns at startup when `NEXTAUTH_SECRET` is not set, when it is `your-secret-key-here`, the example value in earlier versions of the repository's `docker-compose.yml` and `.env.example`, and when it is shorter than 32 characters. Without a value nobody can sign in. Anyone can sign session tokens with the published example. A short value also blocks authenticator setup, and invite links, webhooks, and saved SMTP passwords unless `FLARE_EMAIL_ENCRYPTION_KEY` is set.
 
 Generate a value with `openssl rand -hex 32`, set it, and recreate the container. Replacing the published example signs everyone out once and loses nothing else, because Flare never encrypted data with a value that short. Replacing a secret that is already 32 characters or longer is different: follow [secrets and key rotation](/hosting/maintenance#secrets-and-key-rotation) so enrolled authenticators stay readable. [Upgrading from the earlier Compose file](/hosting/docker#upgrade-from-the-earlier-repository-compose-file) covers the whole change.
 

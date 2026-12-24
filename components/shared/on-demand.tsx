@@ -2,6 +2,10 @@
 
 import { type ComponentType, useSyncExternalStore } from 'react'
 
+import { reloadPage } from '@/client/chunk-recovery'
+
+import { ToastAction } from '@/components/ui/toast'
+
 import { toast } from '@/hooks/use-toast'
 
 // The request made last, across every on-demand component. One that had to
@@ -78,8 +82,14 @@ export function onDemand<Props extends object>(
           if (current())
             toast({
               title: 'Couldn’t open that',
-              description: 'Check your connection and try again.',
+              // An update removes the code an open tab would ask for.
+              description: 'Check your connection, or reload the page.',
               variant: 'destructive',
+              action: (
+                <ToastAction altText="Reload the page" onClick={reloadPage}>
+                  Reload
+                </ToastAction>
+              ),
             })
         }
       )

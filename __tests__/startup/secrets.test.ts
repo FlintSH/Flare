@@ -21,8 +21,9 @@ describe('session secret startup warnings', () => {
     expect(sessionSecretWarnings('0123456789abcdef'.repeat(4))).toEqual([])
   })
 
-  it('leaves a missing secret to NextAuth', () => {
-    expect(sessionSecretWarnings('')).toEqual([])
-    expect(sessionSecretWarnings(undefined)).toEqual([])
+  it.each(['', undefined])('flags a missing secret: %j', (secret) => {
+    expect(sessionSecretWarnings(secret)).toEqual([
+      expect.stringContaining('NEXTAUTH_SECRET is not set'),
+    ])
   })
 })

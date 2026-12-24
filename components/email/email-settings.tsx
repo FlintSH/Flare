@@ -591,7 +591,8 @@ export function EmailSettings({
           )
         }
       />
-      {!setup && (
+      {/* In setup, only to confirm a policy the environment sets for all users. */}
+      {(!setup || enablingAll) && (
         <AccountFeaturesCard
           kit={kit}
           busy={Boolean(busy)}

@@ -492,7 +492,7 @@ export async function loadSpaBootstrap(
     )
     return {
       ...base,
-      title: 'Reset your password · Flare',
+      title: `Reset your password · ${base.title}`,
       robots: 'noindex, nofollow',
       referrer: 'no-referrer',
       page: {
@@ -506,7 +506,7 @@ export async function loadSpaBootstrap(
     const token = searchParams.get('token') || undefined
     return {
       ...base,
-      title: 'Choose a new password · Flare',
+      title: `Choose a new password · ${base.title}`,
       robots: 'noindex, nofollow',
       referrer: 'no-referrer',
       page: {
@@ -520,7 +520,7 @@ export async function loadSpaBootstrap(
     const token = searchParams.get('token') || undefined
     return {
       ...base,
-      title: 'Confirm your email · Flare',
+      title: `Confirm your email · ${base.title}`,
       robots: 'noindex, nofollow',
       referrer: 'no-referrer',
       page: {
@@ -533,7 +533,7 @@ export async function loadSpaBootstrap(
 
   if (pathname === '/auth/connect') {
     const meta = {
-      title: 'Connect an agent · Flare',
+      title: `Connect an agent · ${base.title}`,
       robots: 'noindex, nofollow',
       referrer: 'no-referrer',
     }

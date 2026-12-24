@@ -46,15 +46,12 @@ const labelClassName =
   'inline-flex h-5 min-w-0 items-center gap-1 overflow-hidden rounded-md border border-border/60 bg-muted/70 px-1.5 text-xs text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none'
 const compactCount = new Intl.NumberFormat('en-US', { notation: 'compact' })
 
-const graphemes =
-  typeof Intl.Segmenter === 'function' ? new Intl.Segmenter() : null
+const graphemes = new Intl.Segmenter()
 
 // Only the first part shrinks. Keep revision numbers and extensions together
-// and split on graphemes where available, or code points in older browsers.
+// and split on graphemes.
 function CardName({ name }: { name: string }) {
-  const parts = graphemes
-    ? Array.from(graphemes.segment(name), (part) => part.segment)
-    : Array.from(name)
+  const parts = Array.from(graphemes.segment(name), (part) => part.segment)
   // Prefer a complete trailing word like "v12.txt" when one fits.
   const end = parts.slice(-Math.min(11, Math.ceil(parts.length / 2)))
   const boundary = end.findIndex(
