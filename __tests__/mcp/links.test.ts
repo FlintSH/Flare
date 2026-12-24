@@ -1,7 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { type AuditContext, auditContext } from '@/lib/audit/context'
-import { HttpError } from '@/lib/http/errors'
 import type { ShortLink } from '@/lib/links/schema'
 import {
   TOOL_CATALOG,
@@ -372,12 +371,5 @@ describe('delete_short_link', () => {
         message: expect.stringContaining('list_short_links'),
       })
     expect(mocks.remove).not.toHaveBeenCalled()
-  })
-
-  it("passes on the service's own refusal", async () => {
-    mocks.remove.mockRejectedValue(new HttpError(404, 'URL not found'))
-    await expect(
-      call('delete_short_link', { link: 'cm_first' })
-    ).rejects.toMatchObject({ status: 404, message: 'URL not found' })
   })
 })

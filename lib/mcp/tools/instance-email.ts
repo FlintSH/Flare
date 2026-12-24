@@ -21,7 +21,7 @@ import { sentence } from './shared'
 
 /**
  * The email settings an agent may change, and the test of the saved ones.
- * Where account mail goes stays in the browser (design 3.16 item 4): no
+ * Where account mail goes stays in the browser: no
  * argument here reaches the SMTP connection, the address put in emailed
  * links (`publicUrl`) or whether single sign-on addresses count as verified
  * (`verification.trustOidc`). A change is merged onto the saved document

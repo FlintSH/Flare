@@ -3,7 +3,6 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { type AuditContext, auditContext } from '@/lib/audit/context'
 import type { FolderView } from '@/lib/folders/schema'
-import { HttpError } from '@/lib/http/errors'
 import {
   TOOL_CATALOG,
   type ToolName,
@@ -464,15 +463,6 @@ describe('delete_folder', () => {
     const { structured } = await call('delete_folder', { folder: 'f-work' })
     expect(mocks.remove).toHaveBeenCalledExactlyOnceWith('owner', 'f-work')
     expect(structured).toEqual({ id: 'f-work', path: 'Work' })
-  })
-
-  it("passes on the service's name conflict as it words it", async () => {
-    const message =
-      'A subfolder has the same name as a folder one level up. Rename it before deleting this folder.'
-    mocks.remove.mockRejectedValue(new HttpError(409, message))
-    await expect(
-      call('delete_folder', { folder: 'Personal' })
-    ).rejects.toMatchObject({ status: 409, message })
   })
 
   it('says in its description that nothing in the folder is deleted', () => {

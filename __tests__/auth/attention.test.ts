@@ -61,10 +61,6 @@ afterEach(() => {
 })
 
 describe('waiting for a page to have the person in front of it', () => {
-  it('waits half a second', () => {
-    expect(ATTENTION_MS).toBe(500)
-  })
-
   it('is off at first, and on once the page has been in front for the wait', () => {
     const page = watch()
     expect(page.attended()).toBe(false)

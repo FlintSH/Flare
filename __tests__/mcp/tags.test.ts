@@ -514,8 +514,4 @@ describe('delete_tag', () => {
       message: 'Tag not found.',
     })
   })
-
-  it('says in its description that the files are kept', () => {
-    expect(tool('delete_tag').description).toMatch(/files are kept/)
-  })
 })

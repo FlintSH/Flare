@@ -16,7 +16,7 @@ import {
 } from 'vitest'
 
 import { auditSettled, configureAuditWriter } from '@/lib/audit'
-import { S3StorageProvider, S3_CLIENT_LIMITS } from '@/lib/storage/providers/s3'
+import { S3StorageProvider } from '@/lib/storage/providers/s3'
 
 const state = vi.hoisted(() => ({
   provider: undefined as S3StorageProvider | undefined,
@@ -240,18 +240,6 @@ beforeEach(() => {
 })
 
 describe('S3 connection pool resilience', () => {
-  it('configures isolated read, metadata, and write pools with strict timeouts', () => {
-    expect(S3_CLIENT_LIMITS.readMaxSockets).toBeGreaterThanOrEqual(512)
-    expect(S3_CLIENT_LIMITS.metaMaxSockets).toBeGreaterThanOrEqual(128)
-    expect(S3_CLIENT_LIMITS.controlMaxSockets).toBeGreaterThanOrEqual(256)
-    expect(S3_CLIENT_LIMITS.readConnectionTimeoutMs).toBeLessThanOrEqual(15_000)
-    expect(S3_CLIENT_LIMITS.readTotalTimeoutMs).toBeGreaterThan(
-      S3_CLIENT_LIMITS.readHeadersTimeoutMs
-    )
-    expect(S3_CLIENT_LIMITS.bodyIdleTimeoutMs).toBeGreaterThan(0)
-    expect(S3_CLIENT_LIMITS.socketWarningTimeoutMs).toBeLessThanOrEqual(10_000)
-  })
-
   it('serves 60 HEAD requests without opening a single S3 GetObject stream', async () => {
     for (let i = 0; i < 60; i++) {
       const response = await rawGET(

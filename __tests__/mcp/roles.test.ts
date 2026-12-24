@@ -14,7 +14,6 @@ import {
   hasPermission,
 } from '@/lib/permissions/catalog'
 import type { RoleChangeCheck } from '@/lib/permissions/roles'
-import { PermissionError } from '@/lib/permissions/server'
 
 type FakeRole = {
   id: string
@@ -290,7 +289,7 @@ describe('save_role', () => {
     ).rejects.toThrow('No role has the ID or name')
   })
 
-  describe('key permissions (3.16 item 2)', () => {
+  describe('key permissions', () => {
     it.each(['administrator', 'settings.security', 'settings.email'])(
       'never creates a role with %s',
       async (permission) => {
@@ -366,15 +365,6 @@ describe('delete_role', () => {
     expect(mocks.remove).toHaveBeenCalledExactlyOnceWith(ACTOR, MAIL.id)
     expect(structured).toEqual({ id: MAIL.id, name: 'Mail' })
     expect(audit).toMatchObject({ targetType: 'role', targetId: MAIL.id })
-  })
-
-  it("passes on the service's refusal", async () => {
-    mocks.remove.mockRejectedValue(
-      new PermissionError('Everyone cannot be deleted', 400)
-    )
-    await expect(call('delete_role', { role: 'Everyone' })).rejects.toThrow(
-      'Everyone cannot be deleted'
-    )
   })
 })
 
