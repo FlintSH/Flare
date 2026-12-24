@@ -340,7 +340,6 @@ function PasskeyStep({
 function VerifyBy({ date }: { date: string }) {
   return (
     <p className="text-sm text-muted-foreground">
-      {/* react-doctor-disable-next-line react-doctor/no-locale-format-in-render -- the status is fetched in the browser, so this never renders on the server */}
       Verify by {new Date(date).toLocaleString()} to keep access to your
       account.
     </p>

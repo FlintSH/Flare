@@ -20,7 +20,7 @@ export async function consumeLimit(
   seconds: number
 ) {
   const digest = createHash('sha256').update(key).digest('hex')
-  // react-doctor-disable-next-line react-doctor/raw-sql-injection-risk -- the table name is a fixed LimitTable literal, never input
+  // One of the fixed LimitTable names, never input.
   const tableName = Prisma.raw(`"${table}"`)
   const [bucket] = await prisma.$queryRaw<
     Array<{ count: number; resetsIn: number }>

@@ -183,7 +183,6 @@ function NewRoleForm({
   }
 
   return (
-    // react-doctor-disable-next-line react-doctor/no-prevent-default -- a client editor that saves through the API and keeps its draft when a save fails
     <form
       className="flex min-h-0 flex-1 flex-col"
       onSubmit={(event) => {

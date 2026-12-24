@@ -244,7 +244,6 @@ export function useTrayActions(tray: UploadTray, format: LinkFormat) {
     let made = 0
     for (const row of targets) {
       try {
-        // react-doctor-disable-next-line react-doctor/async-await-in-loop -- one at a time, stopping at the first file that can't be changed
         await apiRequest(`/api/files/${encodeURIComponent(row.result!.id!)}`, {
           method: 'PATCH',
           body: { visibility: 'PRIVATE' },

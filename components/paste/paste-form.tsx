@@ -186,7 +186,6 @@ export function PasteForm({
   if (keepPrivate !== madePrivate) {
     setMadePrivate(keepPrivate)
     if (keepPrivate && chosenVisibility === undefined)
-      // react-doctor-disable-next-line react-doctor/no-prop-callback-in-render -- setChoices is this component's own useState setter (from useUploadOptions), adjusted during render as React recommends
       setChoices((current) => ({ ...current, visibility: 'PRIVATE' }))
   }
   const handOffs = useRef(0)
@@ -220,7 +219,6 @@ export function PasteForm({
       // Shown at once, in place of a paste just made; one still being made
       // leaves this draft alone when it finishes.
       handOffs.current += 1
-      // react-doctor-disable-next-line react-doctor/no-adjust-state-on-prop-change -- answers the handoff store, read once the page is on screen, not a prop change
       setCreated(null)
       if (kept.content.trim())
         toast({ title: 'Added to the end of your draft' })

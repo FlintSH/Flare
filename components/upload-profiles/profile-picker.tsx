@@ -173,7 +173,6 @@ export function ProfilePicker({
   const selectedId = value
   const profile = data?.profiles.find((entry) => entry.id === selectedId)
   useEffect(() => {
-    // react-doctor-disable-next-line react-doctor/no-pass-data-to-parent, react-doctor/no-pass-live-state-to-parent, react-doctor/no-prop-callback-in-effect -- the archive forms own the request and only need the snapshot this picker already loads; lifting the query means changing both forms
     onSnapshotChange?.(
       profile?.effectiveRevision && typeof data?.canShare === 'boolean'
         ? {
