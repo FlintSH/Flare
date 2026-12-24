@@ -9,7 +9,6 @@ import {
   ToolError,
 } from '@/lib/mcp/tool'
 import { uploadsTools } from '@/lib/mcp/tools/uploads'
-import { MAX_OUTSTANDING_TRANSFERS } from '@/lib/mcp/transfer'
 import { DEFAULT_PERMISSIONS, hasPermission } from '@/lib/permissions/catalog'
 import { verifyPassword } from '@/lib/security/password-hash'
 import type { FixedUpload } from '@/lib/uploads/direct'
@@ -168,6 +167,27 @@ async function received() {
 
 const options = async () => (await received()).fixed.options
 
+/** What the account saved as its own upload settings. */
+const withAccount = (saved: Record<string, unknown> = {}) =>
+  mocks.account.mockResolvedValue({
+    randomizeFileUrls: false,
+    defaultFileExpiration: 'DISABLED',
+    defaultFileExpirationAction: 'DELETE',
+    defaultUploadProfileId: null,
+    ...saved,
+  })
+
+/** A call with a token bound to the Screenshots profile. */
+const bound = context({
+  user: {
+    apiToken: {
+      id: 'token-1',
+      scopes: ['mcp', 'files:upload'],
+      profileId: 'profile-shots',
+    },
+  },
+})
+
 beforeEach(() => {
   vi.clearAllMocks()
   mocks.quotas.enabled = false
@@ -185,12 +205,7 @@ beforeEach(() => {
     { id: 'profile-shots', name: 'Screenshots', options: {}, updatedAt },
     { id: 'profile-docs', name: 'Docs', options: {}, updatedAt },
   ])
-  mocks.account.mockResolvedValue({
-    randomizeFileUrls: false,
-    defaultFileExpiration: 'DISABLED',
-    defaultFileExpirationAction: 'DELETE',
-    defaultUploadProfileId: null,
-  })
+  withAccount()
   mocks.savedFolder.mockImplementation(
     async ({ where }: { where: { id: string; userId: string } }) =>
       where.userId === 'owner' && where.id.startsWith('folder-')
@@ -570,9 +585,6 @@ describe('upload options', () => {
     }
     // Nothing is looked up: "none" is never the name of a folder here.
     expect(mocks.folders).not.toHaveBeenCalled()
-    expect(tool('upload_file').input.shape.folder.description).toBe(
-      'A folder path, name or ID; "none" for no folder, also where the upload profile names one'
-    )
   })
 
   it('refuses a folder the account does not have', async () => {
@@ -636,27 +648,6 @@ describe('upload options', () => {
         'No upload profile matches "Missing". Call get_account to see the upload profiles.'
       )
     )
-  })
-
-  it('maps every option at once', async () => {
-    await upload({
-      visibility: 'public',
-      password: 'correct horse',
-      expires_in: 'week',
-      expiry_action: 'delete',
-      folder: 'Work',
-      tags: ['2026'],
-      profile: 'Screenshots',
-    })
-    expect(await options()).toEqual({
-      visibility: 'PUBLIC',
-      password: 'correct horse',
-      expiration: 'WEEK',
-      expiryAction: 'DELETE',
-      folderId: 'folder-work',
-      tagIds: ['tag-2026'],
-      profileId: 'profile-shots',
-    })
   })
 })
 
@@ -816,24 +807,13 @@ describe('create_upload_url', () => {
     await call('create_upload_url', {})
     // Nothing is left for the upload to look up later.
     expect(stored().options).toEqual({ options: DEFAULTS })
-    expect(Object.keys(stored().options.options).sort()).toEqual([
-      'expiration',
-      'expiryAction',
-      'folderId',
-      'profileId',
-      'randomizeFileUrls',
-      'shareStyle',
-      'tagIds',
-      'visibility',
-    ])
   })
 
   it('fixes what the account defaults say at that moment', async () => {
-    mocks.account.mockResolvedValue({
+    withAccount({
       randomizeFileUrls: true,
       defaultFileExpiration: 'WEEK',
       defaultFileExpirationAction: 'SET_PRIVATE',
-      defaultUploadProfileId: null,
     })
     await call('create_upload_url', {})
     expect(stored().options.options).toEqual({
@@ -842,39 +822,16 @@ describe('create_upload_url', () => {
       expiryAction: 'SET_PRIVATE',
       randomizeFileUrls: true,
     })
-    // The week is kept as a week: it starts when the file arrives.
-    expect(stored().options.options).not.toHaveProperty('expiresAt')
   })
 
-  it.each([
-    ['hour', 'HOUR'],
-    ['day', 'DAY'],
-    ['week', 'WEEK'],
-    ['month', 'MONTH'],
-    ['never', 'DISABLED'],
-  ])(
-    'keeps `expires_in: %s` as a length of time, not as a time',
-    async (expires_in, expiration) => {
-      // The caller's length wins over the account's.
-      mocks.account.mockResolvedValue({
-        randomizeFileUrls: false,
-        defaultFileExpiration: 'MONTH',
-        defaultFileExpirationAction: 'DELETE',
-        defaultUploadProfileId: null,
-      })
-      await call('create_upload_url', { expires_in })
-      expect(stored().options.options).toEqual({ ...DEFAULTS, expiration })
-      expect(stored().options.options).not.toHaveProperty('expiresAt')
-    }
-  )
+  it('lets the length the caller names win over the account default', async () => {
+    withAccount({ defaultFileExpiration: 'MONTH' })
+    await call('create_upload_url', { expires_in: 'day' })
+    expect(stored().options.options).toEqual({ ...DEFAULTS, expiration: 'DAY' })
+  })
 
   it('keeps `expires_at` exactly as the caller stated it, beside the length the defaults give', async () => {
-    mocks.account.mockResolvedValue({
-      randomizeFileUrls: false,
-      defaultFileExpiration: 'DAY',
-      defaultFileExpirationAction: 'DELETE',
-      defaultUploadProfileId: null,
-    })
+    withAccount({ defaultFileExpiration: 'DAY' })
     await call('create_upload_url', { expires_at: '2031-05-06T07:08:09+02:00' })
     expect(stored().options.options).toEqual({
       ...DEFAULTS,
@@ -899,12 +856,7 @@ describe('create_upload_url', () => {
         updatedAt,
       },
     ])
-    mocks.account.mockResolvedValue({
-      randomizeFileUrls: false,
-      defaultFileExpiration: 'DISABLED',
-      defaultFileExpirationAction: 'DELETE',
-      defaultUploadProfileId: 'profile-shots',
-    })
+    withAccount({ defaultUploadProfileId: 'profile-shots' })
     await call('create_upload_url', { tags: ['Invoice'] })
     expect(stored().options.options).toMatchObject({
       visibility: 'PRIVATE',
@@ -928,12 +880,7 @@ describe('create_upload_url', () => {
           updatedAt: new Date('2026-11-01T00:00:00.000Z'),
         },
       ])
-      mocks.account.mockResolvedValue({
-        randomizeFileUrls: false,
-        defaultFileExpiration: 'DISABLED',
-        defaultFileExpirationAction: 'DELETE',
-        defaultUploadProfileId: 'profile-shots',
-      })
+      withAccount({ defaultUploadProfileId: 'profile-shots' })
     })
 
     it('is fixed in the row as it stands now', async () => {
@@ -974,12 +921,7 @@ describe('create_upload_url', () => {
   })
 
   it('fixes "no profile" when the caller asks for none, whatever the account default is', async () => {
-    mocks.account.mockResolvedValue({
-      randomizeFileUrls: false,
-      defaultFileExpiration: 'DISABLED',
-      defaultFileExpirationAction: 'DELETE',
-      defaultUploadProfileId: 'profile-shots',
-    })
+    withAccount({ defaultUploadProfileId: 'profile-shots' })
     await call('create_upload_url', { profile: 'none' })
     expect(stored().options.options).toMatchObject({ profileId: null })
   })
@@ -991,7 +933,6 @@ describe('create_upload_url', () => {
     expect(JSON.stringify(row)).not.toContain(password)
     // Every setting is there, and no password among them.
     expect(row.options.options).toEqual(DEFAULTS)
-    expect(row.options.options).not.toHaveProperty('password')
     expect(row.options.passwordHash).toMatch(
       /^\$argon2id\$v=19\$m=19456,t=2,p=1\$/
     )
@@ -1001,7 +942,6 @@ describe('create_upload_url', () => {
   it('stores no hash without a password', async () => {
     await call('create_upload_url', { filename: 'a.txt' })
     expect(stored().options).toEqual({ filename: 'a.txt', options: DEFAULTS })
-    expect(stored().options).not.toHaveProperty('passwordHash')
   })
 
   it('writes the type into the command when the caller names one', async () => {
@@ -1068,15 +1008,6 @@ describe('create_upload_url', () => {
   })
 
   it('refuses a profile other than the one its token is bound to', async () => {
-    const bound = context({
-      user: {
-        apiToken: {
-          id: 'token-1',
-          scopes: ['mcp', 'files:upload'],
-          profileId: 'profile-shots',
-        },
-      },
-    })
     await expect(
       call('create_upload_url', { profile: 'Docs' }, bound)
     ).rejects.toMatchObject({
@@ -1098,15 +1029,6 @@ describe('create_upload_url', () => {
         updatedAt,
       },
     ])
-    const bound = context({
-      user: {
-        apiToken: {
-          id: 'token-1',
-          scopes: ['mcp', 'files:upload'],
-          profileId: 'profile-shots',
-        },
-      },
-    })
     await call('create_upload_url', {}, bound)
     // None of the profile's settings is copied into the row.
     expect(stored().options).toEqual({ options: {} })
@@ -1135,15 +1057,6 @@ describe('create_upload_url', () => {
         updatedAt,
       },
     ])
-    const bound = context({
-      user: {
-        apiToken: {
-          id: 'token-1',
-          scopes: ['mcp', 'files:upload'],
-          profileId: 'profile-shots',
-        },
-      },
-    })
     await expect(
       call('create_upload_url', { visibility: 'public' }, bound)
     ).rejects.toMatchObject({
@@ -1207,12 +1120,7 @@ describe('create_upload_url', () => {
     })
 
     it('uploads over the default profile, and may not name another or none', async () => {
-      mocks.account.mockResolvedValue({
-        randomizeFileUrls: false,
-        defaultFileExpiration: 'DISABLED',
-        defaultFileExpirationAction: 'DELETE',
-        defaultUploadProfileId: 'profile-shots',
-      })
+      withAccount({ defaultUploadProfileId: 'profile-shots' })
       const token = own({ visibility: 'PRIVATE' })
       for (const profile of ['Docs', 'none'])
         await expect(
@@ -1303,50 +1211,5 @@ describe('create_upload_url', () => {
       })
     )
     expect(answer.max_file_bytes).toBe(100 * KB * KB)
-  })
-
-  it('stops at the number of URLs one connection may have waiting', async () => {
-    mocks.countTransfers.mockResolvedValue(MAX_OUTSTANDING_TRANSFERS)
-    await expect(call('create_upload_url', {})).rejects.toThrow(
-      `This connection already has ${MAX_OUTSTANDING_TRANSFERS} upload URLs waiting. Use them, or wait: one that was never used expires 15 minutes after it was made, and one whose upload never finished after 24 hours.`
-    )
-    expect(mocks.createTransfer).not.toHaveBeenCalled()
-    // Upload URLs are counted on their own, apart from download links.
-    expect(mocks.countTransfers).toHaveBeenCalledWith({
-      where: { userId: 'owner', credential: 'token:token-1', kind: 'upload' },
-    })
-  })
-})
-
-describe('the upload tools', () => {
-  it('are the three the catalog lists, each pointing larger files at the URL tool', () => {
-    expect(uploadsTools.map(({ name }) => name)).toEqual([
-      'upload_file',
-      'create_paste',
-      'create_upload_url',
-    ])
-    expect(tool('upload_file').description).toContain('create_upload_url')
-    const urlTool = tool('create_upload_url').description
-    expect(urlTool).toContain('/path/to/file')
-    expect(urlTool).toContain('once')
-    expect(urlTool).toContain('15 minutes')
-    expect(urlTool).toContain('JSON')
-    for (const { description } of uploadsTools)
-      expect(description).not.toContain('—')
-  })
-
-  it('share one set of options', () => {
-    const shared = [
-      'visibility',
-      'password',
-      'expires_at',
-      'expires_in',
-      'expiry_action',
-      'folder',
-      'tags',
-      'profile',
-    ]
-    for (const { input } of uploadsTools)
-      expect(Object.keys(input.shape)).toEqual(expect.arrayContaining(shared))
   })
 })

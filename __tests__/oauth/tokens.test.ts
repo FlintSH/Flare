@@ -18,6 +18,7 @@ import { DEFAULT_CONFIG } from '@/lib/config'
 import { hashApiToken } from '@/lib/integrations/tokens'
 import { loggers } from '@/lib/logger'
 import { PAIRS_PER_HOUR } from '@/lib/oauth/constants'
+import type { TokenResponse as Pair } from '@/lib/oauth/tokens'
 
 const db = await vi.hoisted(async () =>
   (await import('./fake-database')).fakeDatabase()
@@ -142,13 +143,6 @@ const refreshGrant = (refresh_token: string, overrides: Fields = {}) => ({
   ...overrides,
 })
 
-type Pair = {
-  access_token: string
-  token_type: string
-  expires_in: number
-  refresh_token: string
-  scope: string
-}
 /** Signs in: a code, redeemed. */
 async function connect(
   scopes = ['files:read', 'files:content', 'urls:read'],
