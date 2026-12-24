@@ -20,22 +20,12 @@ import {
 } from '@/components/dashboard/use-user-content'
 import { accountName } from '@/components/dashboard/user-list-utils'
 import { FileTypeIcon } from '@/components/file/file-type-icon'
+import { ConfirmDialog } from '@/components/shared/confirm-dialog'
 import {
-  destructiveActionClassName,
   formDialogBodyClassName,
   formDialogClassName,
 } from '@/components/shared/form-styles'
 import Image from '@/components/shared/image'
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-} from '@/components/ui/alert-dialog'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import {
@@ -223,33 +213,24 @@ function UserContent({ user, can }: { user: User; can: Can }) {
         }
       />
 
-      <AlertDialog
+      <ConfirmDialog
         open={isFileDeleteDialogOpen}
         onOpenChange={setIsFileDeleteDialogOpen}
-      >
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>Delete this file?</AlertDialogTitle>
-            <AlertDialogDescription className="break-words">
-              <span className="font-medium text-foreground">
-                {selectedFile?.name}
-              </span>{' '}
-              will be deleted permanently. Its link will stop working.
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel>Cancel</AlertDialogCancel>
-            <AlertDialogAction
-              className={destructiveActionClassName}
-              onClick={() => {
-                if (selectedFile) void files.remove(selectedFile.id)
-              }}
-            >
-              Delete file
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
+        title="Delete this file?"
+        description={
+          <>
+            <span className="font-medium text-foreground">
+              {selectedFile?.name}
+            </span>{' '}
+            will be deleted permanently. Its link will stop working.
+          </>
+        }
+        confirmLabel="Delete file"
+        destructive
+        onConfirm={() => {
+          if (selectedFile) void files.remove(selectedFile.id)
+        }}
+      />
     </>
   )
 }
@@ -684,28 +665,22 @@ function UserUrlRow({
             </DropdownMenuItem>
           </DropdownMenuContent>
         </DropdownMenu>
-        <AlertDialog open={confirming} onOpenChange={setConfirming}>
-          <AlertDialogContent>
-            <AlertDialogHeader>
-              <AlertDialogTitle>Delete this link?</AlertDialogTitle>
-              <AlertDialogDescription>
-                <span className="break-all font-mono text-foreground">
-                  {shortLinkUrl(url.shortCode)}
-                </span>{' '}
-                will stop working. Anyone on this instance can reuse its ending.
-              </AlertDialogDescription>
-            </AlertDialogHeader>
-            <AlertDialogFooter>
-              <AlertDialogCancel>Cancel</AlertDialogCancel>
-              <AlertDialogAction
-                className={destructiveActionClassName}
-                onClick={onDelete}
-              >
-                Delete link
-              </AlertDialogAction>
-            </AlertDialogFooter>
-          </AlertDialogContent>
-        </AlertDialog>
+        <ConfirmDialog
+          open={confirming}
+          onOpenChange={setConfirming}
+          title="Delete this link?"
+          description={
+            <>
+              <span className="break-all font-mono text-foreground">
+                {shortLinkUrl(url.shortCode)}
+              </span>{' '}
+              will stop working. Anyone on this instance can reuse its ending.
+            </>
+          }
+          confirmLabel="Delete link"
+          destructive
+          onConfirm={onDelete}
+        />
       </TableCell>
     </TableRow>
   )

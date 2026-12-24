@@ -1,4 +1,4 @@
-import { useId, useRef, useState } from 'react'
+import { useId, useState } from 'react'
 
 import type { FileType } from '@/types/components/file'
 import { useQueryClient } from '@tanstack/react-query'
@@ -71,7 +71,6 @@ export function FilesSheet({
   // How many files the change in progress has answered for, out of how many.
   const [progress, setProgress] = useState({ done: 0, of: 0 })
   const [failure, setFailure] = useState('')
-  const running = useRef(false)
   const access = sharedAccess(files)
   const expiry = sharedExpiry(files)
   const saving = `Saving ${Math.min(progress.done + 1, progress.of)} of ${progress.of}…`
@@ -87,11 +86,8 @@ export function FilesSheet({
     done: string
   ) => {
     const { signal } = lifetime.current
-    // A ref as well as the state: two clicks in one frame both see `busy`
-    // unset, but not this.
-    if (running.current || signal.aborted) return undefined
+    if (busy || signal.aborted) return undefined
     if (!targets.length) return true
-    running.current = true
     setBusy(key)
     setProgress({ done: 0, of: targets.length })
     setFailure('')
@@ -107,7 +103,6 @@ export function FilesSheet({
           setProgress({ done: answered, of: targets.length }),
       }
     )
-    running.current = false
     if (signal.aborted) return undefined
     setBusy(null)
     const gone = new Set(

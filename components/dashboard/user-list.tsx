@@ -22,23 +22,13 @@ import { initials } from '@/components/roles/people'
 import { PermissionGate } from '@/components/roles/permission-gate'
 import { RoleBadges } from '@/components/roles/role-badges'
 import { RolePicker } from '@/components/roles/role-picker'
+import { ConfirmDialog } from '@/components/shared/confirm-dialog'
 import {
-  destructiveActionClassName,
   formDialogBodyClassName,
   formDialogClassName,
   formDialogFooterClassName,
 } from '@/components/shared/form-styles'
 import { IntentLink } from '@/components/shared/intent-link'
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-} from '@/components/ui/alert-dialog'
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar'
 import { Button } from '@/components/ui/button'
 import {
@@ -339,34 +329,26 @@ export function UserList() {
         onCloseAutoFocus={restoreRowMenuFocus}
       />
 
-      <AlertDialog
+      <ConfirmDialog
         open={isDeleteDialogOpen}
         onOpenChange={setIsDeleteDialogOpen}
-      >
-        <AlertDialogContent onCloseAutoFocus={restoreRowMenuFocus}>
-          <AlertDialogHeader>
-            <AlertDialogTitle>Delete this user?</AlertDialogTitle>
-            <AlertDialogDescription className="break-words">
-              <span className="font-medium text-foreground">
-                {userToDelete && accountName(userToDelete)}
-              </span>{' '}
-              and all their files and data will be permanently deleted.
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel>Cancel</AlertDialogCancel>
-            <AlertDialogAction
-              className={destructiveActionClassName}
-              onClick={() => {
-                if (userToDelete)
-                  void management.deleteUser(userToDelete.id).catch(reported)
-              }}
-            >
-              Delete user
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
+        title="Delete this user?"
+        description={
+          <>
+            <span className="font-medium text-foreground">
+              {userToDelete && accountName(userToDelete)}
+            </span>{' '}
+            and all their files and data will be permanently deleted.
+          </>
+        }
+        confirmLabel="Delete user"
+        destructive
+        onConfirm={() => {
+          if (userToDelete)
+            void management.deleteUser(userToDelete.id).catch(reported)
+        }}
+        onCloseAutoFocus={restoreRowMenuFocus}
+      />
 
       <SignOutDialog
         user={userToSignOut}
@@ -974,35 +956,15 @@ function SignOutDialog({
   }
 
   return (
-    <AlertDialog
+    <ConfirmDialog
       open={Boolean(user)}
-      onOpenChange={(open) => {
-        if (!open && !signingOut) onDone()
-      }}
-    >
-      <AlertDialogContent onCloseAutoFocus={onCloseAutoFocus}>
-        <AlertDialogHeader>
-          <AlertDialogTitle>
-            Sign out {user && accountName(user)}?
-          </AlertDialogTitle>
-          <AlertDialogDescription>
-            This ends all browser sessions. They can sign in again with the same
-            credentials. API tokens still work.
-          </AlertDialogDescription>
-        </AlertDialogHeader>
-        <AlertDialogFooter>
-          <AlertDialogCancel disabled={signingOut}>Cancel</AlertDialogCancel>
-          <AlertDialogAction
-            disabled={signingOut}
-            onClick={(event) => {
-              event.preventDefault()
-              void revokeSessions()
-            }}
-          >
-            {signingOut ? 'Revoking…' : 'Revoke sessions'}
-          </AlertDialogAction>
-        </AlertDialogFooter>
-      </AlertDialogContent>
-    </AlertDialog>
+      onOpenChange={onDone}
+      title={`Sign out ${user ? accountName(user) : ''}?`}
+      description="This ends all browser sessions. They can sign in again with the same credentials. API tokens still work."
+      confirmLabel="Revoke sessions"
+      busy={signingOut}
+      onConfirm={() => void revokeSessions()}
+      onCloseAutoFocus={onCloseAutoFocus}
+    />
   )
 }

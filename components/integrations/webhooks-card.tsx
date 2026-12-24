@@ -4,6 +4,7 @@ import { type FormEvent, useId, useRef, useState } from 'react'
 
 import { Send } from 'lucide-react'
 
+import { ConfirmDialog } from '@/components/shared/confirm-dialog'
 import {
   formDialogBodyClassName,
   formDialogFooterClassName,
@@ -31,7 +32,6 @@ import { toast } from '@/hooks/use-toast'
 
 import { ActionCardHeader, AddTrigger } from './action-card-header'
 import { type Refresh, type Run, sendCommand, useRun } from './commands'
-import { ConfirmButton } from './confirm-button'
 import { FormError, NO_NAME, NameField } from './connection-fields'
 import { RowButton, RowText, rowClassName } from './row-parts'
 import { type DialogState, SecretDialog, useCloseGuard } from './secret-dialog'
@@ -477,11 +477,21 @@ function EditWebhook({
           className={cn(formDialogFooterClassName, 'sm:justify-between')}
         >
           <div className="grid grid-cols-2 gap-2 sm:flex">
-            <ConfirmButton
-              label="Delete"
+            <ConfirmDialog
+              trigger={
+                <Button
+                  type="button"
+                  variant="ghost"
+                  className="text-destructive hover:bg-danger/10 hover:text-destructive"
+                  disabled={dialog.busy}
+                >
+                  Delete
+                </Button>
+              }
+              confirmLabel="Delete"
+              destructive
               title={`Delete ${hook.name}?`}
               description="This stops deliveries and deletes the webhook’s history."
-              disabled={dialog.busy}
               onConfirm={() => void remove()}
             />
             <Button

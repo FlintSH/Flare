@@ -16,10 +16,10 @@ import {
 import { useAppearance } from '@/components/providers/appearance-context'
 import { RoleBadges } from '@/components/roles/role-badges'
 import { RolePicker } from '@/components/roles/role-picker'
+import { ConfirmDialog } from '@/components/shared/confirm-dialog'
 import { copyAndSay } from '@/components/shared/copy-and-say'
 import { FormError } from '@/components/shared/form-error'
 import {
-  destructiveActionClassName,
   formDialogBodyClassName,
   formDialogClassName,
   formDialogFooterClassName,
@@ -27,16 +27,6 @@ import {
 import { MetaLine } from '@/components/shared/meta-line'
 import { Pager } from '@/components/shared/pager'
 import { Alert, AlertDescription } from '@/components/ui/alert'
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-} from '@/components/ui/alert-dialog'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { CardDescription, CardTitle } from '@/components/ui/card'
@@ -271,10 +261,25 @@ function InviteWorkspace({
         />
       )}
 
-      <RevokeInviteDialog
-        revoking={revoking}
+      <ConfirmDialog
+        open={Boolean(revoking)}
+        onOpenChange={() => setRevoking(null)}
+        title="Revoke this invite?"
+        description={
+          <>
+            {revoking?.note ? (
+              <span className="font-medium text-foreground">
+                “{revoking.note}”
+              </span>
+            ) : (
+              'This link'
+            )}{' '}
+            stops working immediately. Existing accounts keep their access.
+          </>
+        }
+        confirmLabel="Revoke invite"
+        destructive
         busy={busy}
-        onCancel={() => setRevoking(null)}
         onConfirm={() => void revoke()}
       />
     </div>
@@ -608,54 +613,6 @@ function InviteRow({
         )}
       </div>
     </li>
-  )
-}
-
-function RevokeInviteDialog({
-  revoking,
-  busy,
-  onCancel,
-  onConfirm,
-}: {
-  revoking: InviteView | null
-  busy: boolean
-  onCancel: () => void
-  onConfirm: () => void
-}) {
-  return (
-    <AlertDialog
-      open={Boolean(revoking)}
-      onOpenChange={(open) => !open && !busy && onCancel()}
-    >
-      <AlertDialogContent>
-        <AlertDialogHeader>
-          <AlertDialogTitle>Revoke this invite?</AlertDialogTitle>
-          <AlertDialogDescription className="break-words">
-            {revoking?.note ? (
-              <span className="font-medium text-foreground">
-                “{revoking.note}”
-              </span>
-            ) : (
-              'This link'
-            )}{' '}
-            stops working immediately. Existing accounts keep their access.
-          </AlertDialogDescription>
-        </AlertDialogHeader>
-        <AlertDialogFooter>
-          <AlertDialogCancel disabled={busy}>Cancel</AlertDialogCancel>
-          <AlertDialogAction
-            onClick={(event) => {
-              event.preventDefault()
-              onConfirm()
-            }}
-            disabled={busy}
-            className={destructiveActionClassName}
-          >
-            {busy ? 'Revoking…' : 'Revoke invite'}
-          </AlertDialogAction>
-        </AlertDialogFooter>
-      </AlertDialogContent>
-    </AlertDialog>
   )
 }
 

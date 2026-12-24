@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useState } from 'react'
 
 import { formatDistanceToNowStrict } from 'date-fns'
 import { Loader2, Trash2 } from 'lucide-react'
@@ -133,8 +133,6 @@ function LinkSheetBody({
   const [destination, setDestination] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   const [invalid, setInvalid] = useState<string | null>(null)
-  // A ref as well as `busy`: two presses in one frame both see it unset.
-  const running = useRef(false)
   // Closing the field puts focus back on Change.
   const closeDestination = () => {
     setDestination(null)
@@ -147,14 +145,13 @@ function LinkSheetBody({
   }
 
   const save = async () => {
-    if (destination === null || busy || running.current) return
+    if (destination === null || busy) return
     // Checked here first, with the reason under the field.
     const invalidReason = validateShortLinkDestination(
       withScheme(destination.trim())
     )
     if (invalidReason) return setInvalid(invalidReason)
     setInvalid(null)
-    running.current = true
     setBusy(true)
     try {
       const updated = await apiRequest<ShortLink>(`/api/urls/${link.id}`, {
@@ -169,12 +166,10 @@ function LinkSheetBody({
     } catch (failure) {
       toastError('Couldn’t save the destination', errorMessage(failure))
     }
-    running.current = false
     setBusy(false)
   }
   const remove = async () => {
-    if (running.current) return
-    running.current = true
+    if (busy) return
     setBusy(true)
     try {
       await apiRequest(`/api/urls/${link.id}`, {
@@ -184,7 +179,6 @@ function LinkSheetBody({
       onDeleted()
       toast({ title: 'Link deleted' })
     } catch (failure) {
-      running.current = false
       setBusy(false)
       toastError(
         'Couldn’t delete the link',

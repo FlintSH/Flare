@@ -26,20 +26,10 @@ import {
 import { EmbedCardFields, OptionTiles } from '@/components/embeds/embed-fields'
 import { EMBED_MODE_OPTIONS } from '@/components/embeds/embed-mode-choices'
 import { EmbedPreview } from '@/components/embeds/embed-preview'
+import { ConfirmDialog } from '@/components/shared/confirm-dialog'
 import { colorSwatchClassName } from '@/components/shared/form-styles'
 import { SaveBar } from '@/components/shared/save-bar'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-  AlertDialogTrigger,
-} from '@/components/ui/alert-dialog'
 import { Button } from '@/components/ui/button'
 import {
   Card,
@@ -1091,8 +1081,8 @@ function ThemeReset({
           for everyone.
         </p>
       </div>
-      <AlertDialog open={resetOpen} onOpenChange={setResetOpen}>
-        <AlertDialogTrigger asChild>
+      <ConfirmDialog
+        trigger={
           <Button
             variant="outline"
             className="shrink-0"
@@ -1101,44 +1091,32 @@ function ThemeReset({
             <RotateCcw />
             Reset to Flare defaults
           </Button>
-        </AlertDialogTrigger>
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>
-              Reset the theme to Flare&apos;s defaults?
-            </AlertDialogTitle>
-            <AlertDialogDescription asChild>
-              <div className="space-y-2">
-                <p>
-                  This immediately resets the palettes, typeface, background,
-                  corners and classic colors for everyone.
-                </p>
-                <p>
-                  Identity, logos, sharing, favicon and custom CSS stay
-                  unchanged. Restore previous brings back the studio theme only.
-                  You can’t recover custom classic colors.
-                </p>
-              </div>
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel disabled={busy}>Cancel</AlertDialogCancel>
-            <AlertDialogAction
-              disabled={busy || themeResetBlocked}
-              onClick={(event) => {
-                event.preventDefault()
-                void act({
-                  action: 'reset-theme',
-                  revision: state.revision,
-                }).then(() => setResetOpen(false))
-              }}
-            >
-              {busy && <Loader2 className="animate-spin" />}
-              Reset theme
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
+        }
+        open={resetOpen}
+        onOpenChange={setResetOpen}
+        title="Reset the theme to Flare's defaults?"
+        description={
+          <>
+            <span className="block">
+              This immediately resets the palettes, typeface, background,
+              corners and classic colors for everyone.
+            </span>
+            <span className="mt-2 block">
+              Identity, logos, sharing, favicon and custom CSS stay unchanged.
+              Restore previous brings back the studio theme only. You can’t
+              recover custom classic colors.
+            </span>
+          </>
+        }
+        confirmLabel="Reset theme"
+        busy={busy}
+        disabled={themeResetBlocked}
+        onConfirm={() =>
+          void act({ action: 'reset-theme', revision: state.revision }).then(
+            () => setResetOpen(false)
+          )
+        }
+      />
     </div>
   )
 }

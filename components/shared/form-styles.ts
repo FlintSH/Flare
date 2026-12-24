@@ -1,7 +1,3 @@
-import { buttonVariants } from '@/components/ui/button-variants'
-
-import { cn } from '@/lib/utils'
-
 /** One compact width for short numbers and their units (sizes, limits). */
 export const numberFieldClassName = 'w-28'
 
@@ -23,9 +19,3 @@ export const formDialogClassName =
 export const formDialogBodyClassName =
   'scroll-fade scroll-fade-tall -m-1 min-h-0 flex-1 space-y-5 overflow-y-auto p-1'
 export const formDialogFooterClassName = 'mt-4 shrink-0 border-t pt-4'
-
-/** The destructive button style for a confirming AlertDialogAction. */
-export const destructiveActionClassName = cn(
-  buttonVariants({ variant: 'destructive' }),
-  'hover:bg-destructive-fill'
-)

@@ -47,10 +47,8 @@ import {
 import { InstanceVersion } from '@/components/settings/instance-version'
 import { Maintenance } from '@/components/settings/maintenance'
 import { SearchIndexing } from '@/components/settings/search-indexing'
-import {
-  destructiveActionClassName,
-  numberFieldClassName,
-} from '@/components/shared/form-styles'
+import { ConfirmDialog } from '@/components/shared/confirm-dialog'
+import { numberFieldClassName } from '@/components/shared/form-styles'
 import { Icons } from '@/components/shared/icons'
 import { SaveBar } from '@/components/shared/save-bar'
 import {
@@ -60,16 +58,6 @@ import {
 } from '@/components/shared/switch-row'
 import { ThemeCustomizer } from '@/components/theme/theme-customizer'
 import { Alert, AlertDescription } from '@/components/ui/alert'
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-} from '@/components/ui/alert-dialog'
 import { Button } from '@/components/ui/button'
 import {
   Card,
@@ -1069,31 +1057,15 @@ function McpServerCard({
                 else change('general.mcp.administration', checked)
               }}
             />
-            <AlertDialog
+            <ConfirmDialog
               open={confirmingAdministrationOff}
               onOpenChange={setConfirmingAdministrationOff}
-            >
-              <AlertDialogContent>
-                <AlertDialogHeader>
-                  <AlertDialogTitle>
-                    Turn off administration through MCP?
-                  </AlertDialogTitle>
-                  <AlertDialogDescription>
-                    Saving removes admin permissions from all agent connections
-                    and tokens. Turning this back on won’t restore them.
-                  </AlertDialogDescription>
-                </AlertDialogHeader>
-                <AlertDialogFooter>
-                  <AlertDialogCancel>Cancel</AlertDialogCancel>
-                  <AlertDialogAction
-                    onClick={() => change('general.mcp.administration', false)}
-                    className={destructiveActionClassName}
-                  >
-                    Turn off
-                  </AlertDialogAction>
-                </AlertDialogFooter>
-              </AlertDialogContent>
-            </AlertDialog>
+              title="Turn off administration through MCP?"
+              description="Saving removes admin permissions from all agent connections and tokens. Turning this back on won’t restore them."
+              confirmLabel="Turn off"
+              destructive
+              onConfirm={() => change('general.mcp.administration', false)}
+            />
           </>
         )}
         {mcp.enabled && (

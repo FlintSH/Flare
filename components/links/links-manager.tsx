@@ -13,16 +13,8 @@ import {
   Trash2,
 } from 'lucide-react'
 
+import { ConfirmDialog } from '@/components/shared/confirm-dialog'
 import { Alert, AlertDescription } from '@/components/ui/alert'
-import {
-  AlertDialog,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-} from '@/components/ui/alert-dialog'
 import { Button } from '@/components/ui/button'
 import {
   DropdownMenu,
@@ -811,32 +803,23 @@ function DeleteLinkDialog({
   }
 
   return (
-    <AlertDialog
+    <ConfirmDialog
       open={Boolean(link)}
-      onOpenChange={(open) => !open && !busy && onClose()}
-    >
-      <AlertDialogContent>
-        <AlertDialogHeader>
-          <AlertDialogTitle>Delete this link?</AlertDialogTitle>
-          <AlertDialogDescription>
-            <span className="break-all font-mono text-foreground">
-              {link && shortLinkUrl(link.shortCode, origin)}
-            </span>{' '}
-            will stop working. Anyone on this instance can reuse its ending.
-          </AlertDialogDescription>
-        </AlertDialogHeader>
-        <AlertDialogFooter>
-          <AlertDialogCancel disabled={busy}>Keep link</AlertDialogCancel>
-          <Button
-            variant="destructive"
-            onClick={() => void remove()}
-            disabled={busy}
-          >
-            {busy && <Loader2 className="h-4 w-4 animate-spin" />}
-            Delete link
-          </Button>
-        </AlertDialogFooter>
-      </AlertDialogContent>
-    </AlertDialog>
+      onOpenChange={onClose}
+      title="Delete this link?"
+      description={
+        <>
+          <span className="break-all font-mono text-foreground">
+            {link && shortLinkUrl(link.shortCode, origin)}
+          </span>{' '}
+          will stop working. Anyone on this instance can reuse its ending.
+        </>
+      }
+      confirmLabel="Delete link"
+      cancelLabel="Keep link"
+      destructive
+      busy={busy}
+      onConfirm={() => void remove()}
+    />
   )
 }

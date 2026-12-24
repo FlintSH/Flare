@@ -12,17 +12,7 @@ import {
   WifiOff,
 } from 'lucide-react'
 
-import { destructiveActionClassName } from '@/components/shared/form-styles'
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-} from '@/components/ui/alert-dialog'
+import { ConfirmDialog } from '@/components/shared/confirm-dialog'
 import { Button } from '@/components/ui/button'
 import { Progress } from '@/components/ui/progress'
 
@@ -513,33 +503,16 @@ export function DeleteDialog({
   onDelete: (file: TrayFile) => void
 }) {
   return (
-    <AlertDialog
+    <ConfirmDialog
       open={!!file}
-      onOpenChange={(open) => {
-        if (!open) onClose()
+      onOpenChange={onClose}
+      title={`Delete ${file ? textFileName(file) : 'this file'}?`}
+      description="Its link stops working for everyone. This can’t be undone."
+      confirmLabel="Delete"
+      destructive
+      onConfirm={() => {
+        if (file) onDelete(file)
       }}
-    >
-      <AlertDialogContent>
-        <AlertDialogHeader>
-          <AlertDialogTitle>
-            Delete {file ? textFileName(file) : 'this file'}?
-          </AlertDialogTitle>
-          <AlertDialogDescription>
-            Its link stops working for everyone. This can’t be undone.
-          </AlertDialogDescription>
-        </AlertDialogHeader>
-        <AlertDialogFooter>
-          <AlertDialogCancel>Cancel</AlertDialogCancel>
-          <AlertDialogAction
-            className={destructiveActionClassName}
-            onClick={() => {
-              if (file) onDelete(file)
-            }}
-          >
-            Delete
-          </AlertDialogAction>
-        </AlertDialogFooter>
-      </AlertDialogContent>
-    </AlertDialog>
+    />
   )
 }

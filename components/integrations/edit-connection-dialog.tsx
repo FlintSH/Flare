@@ -10,6 +10,7 @@ import {
   DEFAULT_TOOL_SWITCHES,
   switchesFor,
 } from '@/components/profile/tools/tool-switches'
+import { ConfirmDialog } from '@/components/shared/confirm-dialog'
 import {
   formDialogBodyClassName,
   formDialogFooterClassName,
@@ -31,7 +32,6 @@ import { scrollFadeRef } from '@/lib/utils/scroll-fade'
 import { toast } from '@/hooks/use-toast'
 
 import { sendCommand, useRefreshAfter, whileBusy } from './commands'
-import { ConfirmButton } from './confirm-button'
 import {
   ExpiryField,
   FormError,
@@ -447,15 +447,25 @@ function EditForm({
           className={cn(formDialogFooterClassName, 'sm:justify-between')}
         >
           <div className="grid grid-cols-2 gap-2 sm:flex">
-            <ConfirmButton
-              label="Delete"
+            <ConfirmDialog
+              trigger={
+                <Button
+                  type="button"
+                  variant="ghost"
+                  className="text-destructive hover:bg-danger/10 hover:text-destructive"
+                  disabled={busy}
+                >
+                  Delete
+                </Button>
+              }
+              confirmLabel="Delete"
+              destructive
               title={`Delete ${token.name}?`}
               description={
                 forTool
                   ? `${toolName(tool)} stops uploading with the file you downloaded.`
                   : 'Anything that uses its token stops working.'
               }
-              disabled={busy}
               onConfirm={() => void remove()}
             />
             {/* A tool this version does not know has no file to make again. */}
