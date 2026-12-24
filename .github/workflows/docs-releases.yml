@@ -43,7 +43,6 @@ on:
       - 'docs/images/timeline/library-desktop.webp'
       - 'docs/images/image-gallery/after-390.png'
       - '!.github/assets/**'
-      - '!.github/release-notes/**'
       # Project files and the other workflows.
       - '!*.md'
       - '!Dockerfile*'
