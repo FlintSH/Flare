@@ -24,6 +24,27 @@ const shellConfig = {
   },
 }
 
+const savedConfig = {
+  settings: {
+    appearance: { theme: 'system' },
+    customization: { published: DEFAULT_APPEARANCE },
+    email: { smtp: { password: 'private-mail-password' } },
+    general: {
+      credits: { showFooter: true },
+      mcp: { enabled: false },
+      oidc: { clientSecret: 'private-oidc-secret' },
+      storage: {
+        maxUploadSize: { value: 100, unit: 'MB', unlimited: false },
+        quotas: { enabled: false, default: { value: 1, unit: 'GB' } },
+        s3: {
+          secretAccessKey: 'private-s3-secret',
+          accessKeyId: 'private-s3-key',
+        },
+      },
+    },
+  },
+}
+
 vi.mock('@/lib/auth/server', () => ({ getRequestSession: mocks.session }))
 vi.mock('@/lib/database/prisma', () => ({
   prisma: {
@@ -105,26 +126,7 @@ describe('settings permission and legacy navigation', () => {
   )
 
   it('loads settings without exposing credentials', async () => {
-    mocks.config.mockResolvedValue({
-      settings: {
-        appearance: { theme: 'system' },
-        customization: { published: DEFAULT_APPEARANCE },
-        email: { smtp: { password: 'private-mail-password' } },
-        general: {
-          credits: { showFooter: true },
-          mcp: { enabled: false },
-          oidc: { clientSecret: 'private-oidc-secret' },
-          storage: {
-            maxUploadSize: { value: 100, unit: 'MB', unlimited: false },
-            quotas: { enabled: false, default: { value: 1, unit: 'GB' } },
-            s3: {
-              secretAccessKey: 'private-s3-secret',
-              accessKeyId: 'private-s3-key',
-            },
-          },
-        },
-      },
-    })
+    mocks.config.mockResolvedValue(savedConfig)
     const bootstrap = await openRoute('/dashboard/settings')
     expect(bootstrap.redirectTo).toBeUndefined()
     expect(bootstrap.page?.kind).toBe('settings')
@@ -150,7 +152,7 @@ describe('settings permission and legacy navigation', () => {
       mocks.session.mockResolvedValue({
         user: { id: 'operator', permissions: [permission], roles: [] },
       })
-      mocks.config.mockResolvedValue(shellConfig)
+      mocks.config.mockResolvedValue(savedConfig)
       const bootstrap = await openRoute('/dashboard/settings', { recovery })
       expect(bootstrap.recovery).toBe(expected)
     }
