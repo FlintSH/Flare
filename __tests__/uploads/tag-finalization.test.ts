@@ -188,8 +188,29 @@ describe('tags at the shared upload commit boundary', () => {
     await finalizeUpload(input())
     expect(mocks.transaction).toHaveBeenCalledExactlyOnceWith(
       expect.any(Function),
-      { maxWait: 10_000 }
+      { maxWait: 10_000, timeout: 120_000 }
     )
+  })
+
+  it("publishes one account's uploads in turn, without holding up other accounts", async () => {
+    const releases: (() => void)[] = []
+    mocks.transaction.mockImplementation(async (callback) => {
+      await new Promise<void>((resolve) => releases.push(resolve))
+      return callback(mocks.tx)
+    })
+    const first = finalizeUpload(input())
+    const second = finalizeUpload(input())
+    const other = finalizeUpload({ ...input(), user: { ...user, id: 'bob' } })
+    await vi.waitFor(() => expect(releases).toHaveLength(2))
+    releases[1]()
+    await other
+    expect(mocks.transaction).toHaveBeenCalledTimes(2)
+    mocks.tx.file.create.mockRejectedValueOnce(new Error('Connection lost'))
+    releases[0]()
+    await expect(first).rejects.toThrow('Connection lost')
+    await vi.waitFor(() => expect(releases).toHaveLength(3))
+    releases[2]()
+    await second
   })
 
   it('uses the existing chunk assembly transaction without opening another transaction', async () => {

@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { rm, stat } from 'node:fs/promises'
 import { join } from 'node:path'
+import { setTimeout as sleep } from 'node:timers/promises'
 import {
   afterAll,
   beforeAll,
@@ -359,6 +360,32 @@ suite('customization contracts against disposable PostgreSQL', () => {
     expect(JSON.stringify(deliveries[0].payload)).not.toContain('test-password')
     expect(JSON.stringify(deliveries[0].payload)).not.toContain(input.filePath)
   })
+
+  it('publishes uploads that waited longer than five seconds for a busy account', async () => {
+    const inputs = [await prepared('First'), await prepared('Second')]
+    // Unpacking an archive holds the account's row like this.
+    const { PrismaClient } = await import('@prisma/client')
+    const unpacking = new PrismaClient({ datasourceUrl: databaseUrl! })
+    let sent: Promise<PromiseSettledResult<{ path: string }>[]> | undefined
+    try {
+      await unpacking.$transaction(
+        async (tx) => {
+          await tx.$queryRaw`SELECT "id" FROM "User" WHERE "id" = 'owner-one' FOR UPDATE`
+          sent = Promise.allSettled(inputs.map(uploads.finalizeUpload))
+          await sleep(5500)
+        },
+        { timeout: 15_000 }
+      )
+    } finally {
+      await unpacking.$disconnect()
+    }
+    expect(await sent).toMatchObject(
+      inputs.map(({ filePath }) => ({
+        status: 'fulfilled',
+        value: { path: filePath },
+      }))
+    )
+  }, 20_000)
 
   it('changes public URLs without moving stored files and publishes in-flight uploads under the new ID', async () => {
     const input = await prepared('Existing file')

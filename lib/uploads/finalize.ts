@@ -29,6 +29,7 @@ import { getUserAccess } from '@/lib/permissions/server'
 import { queueUpload } from '@/lib/search/visual/indexer'
 import { validateFileType } from '@/lib/security/file-validation'
 import type { StorageProvider } from '@/lib/storage'
+import { untilAborted } from '@/lib/storage/unanswered'
 import { applyAutomaticTags, applyProfileTags } from '@/lib/tags/service'
 import { TYPE_MISMATCH } from '@/lib/uploads/refusals'
 import { bytesToMB } from '@/lib/utils/size'
@@ -140,6 +141,29 @@ export async function prepareUpload(
 
 /** How long publishing an upload may wait for a database connection. */
 const PUBLISH_WAIT_MS = 10_000
+/** How long it may take. Unpacking an archive can hold the account's row that long. */
+const PUBLISH_LIMIT_MS = 120_000
+
+/** The last upload in line to publish, by account. */
+const publishing = new Map<string, Promise<unknown>>()
+
+/**
+ * Publishes one account's uploads one after another, as its row lock would.
+ * Waiting here instead of in PostgreSQL holds no connection others need, and
+ * takes nothing from the transaction's time.
+ */
+async function inTurn<T>(userId: string, publish: () => Promise<T>) {
+  const before = publishing.get(userId) ?? Promise.resolve()
+  const mine = untilAborted(before, AbortSignal.timeout(PUBLISH_LIMIT_MS))
+    .catch(() => {})
+    .then(publish)
+  publishing.set(userId, mine)
+  try {
+    return await mine
+  } finally {
+    if (publishing.get(userId) === mine) publishing.delete(userId)
+  }
+}
 
 export async function publishPreparedUpload(input: PreparedUpload) {
   if (!input[validatedUpload]) throw new UploadError('Upload is not validated.')
@@ -261,7 +285,12 @@ export async function publishPreparedUpload(input: PreparedUpload) {
   // connection taken were answered 500 and their bytes thrown away.
   const file = input.transaction
     ? await persist(input.transaction)
-    : await prisma.$transaction(persist, { maxWait: PUBLISH_WAIT_MS })
+    : await inTurn(user.id, () =>
+        prisma.$transaction(persist, {
+          maxWait: PUBLISH_WAIT_MS,
+          timeout: PUBLISH_LIMIT_MS,
+        })
+      )
   setAuditTarget({ type: 'file', id: file.id, name: file.name })
   if (!input.transaction) enqueueUploadProcessing(file)
   return file
