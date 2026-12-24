@@ -42,9 +42,9 @@ Responses use `Cache-Control: private, no-store`. Entry responses also send `Acc
 | ------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------- |
 | `POST /api/files/{id}/archive/share`       | JSON `{ "password": "FILE_PASSWORD" }`, or `{}` for an unprotected file; optional `progress` and `after`                                             | The same JSON listing, or `202` progress |
 | `GET /api/files/{id}/archive/share/entry`  | `path` or `entry` query parameter; optional `disposition=inline` and `Range` header. Access from the session, public visibility, or an unlock cookie | Entry bytes                              |
-| `POST /api/files/{id}/archive/share/entry` | JSON or URL-encoded form `{ "path": "project/readme.txt", "password": "FILE_PASSWORD" }`; omit `password` for an unprotected file                    | Entry bytes as an attachment             |
+| `POST /api/files/{id}/archive/share/entry` | JSON `{ "path": "project/readme.txt", "password": "FILE_PASSWORD" }`; omit `password` for an unprotected file                                        | Entry bytes as an attachment             |
 
-All shared routes reject any `Authorization` header, even alongside a valid cookie, and require a same-origin request; a browser's `Sec-Fetch-Site: cross-site` request is refused, so other sites cannot embed shared entries. Passwords belong in a request body, never in an archive URL or query string. Shared request bodies have the same **16 KiB** limit. `password` is an optional string of at most 1,024 characters; `null` and unknown fields return `400`. An empty string passes structural validation but cannot unlock a file requiring a password. `progress` is an optional boolean and `after` an optional non-negative integer, as for the owner listing. A POSTed `path` is required for an entry and must contain 1–4,096 characters matching a listed file path. URL-encoded entry forms reject duplicate or unknown fields. The form variant allows a browser to download an attachment without first buffering the complete entry in JavaScript.
+All shared routes reject any `Authorization` header, even alongside a valid cookie, and require a same-origin request; a browser's `Sec-Fetch-Site: cross-site` request is refused, so other sites cannot embed shared entries. Passwords belong in a request body, never in an archive URL or query string. Shared request bodies have the same **16 KiB** limit. `password` is an optional string of at most 1,024 characters; `null` and unknown fields return `400`. An empty string passes structural validation but cannot unlock a file requiring a password. `progress` is an optional boolean and `after` an optional non-negative integer. A POSTed `path` is required for an entry and must contain 1–4,096 characters matching a listed file path.
 
 When a listing request verifies a visitor's file password, the response also sets an **unlock cookie** named `flare_archive_unlock`. It is `HttpOnly`, `SameSite=Strict`, `Secure` when `NEXTAUTH_URL` uses HTTPS, scoped to `Path=/api/files/{id}/archive/share`, and expires after **one hour**. It is an HMAC over the file ID, the file's current password hash, and the expiry, keyed from `NEXTAUTH_SECRET`. The cookie holds only the expiry and that HMAC, never the password or its hash; the stored hash serves only as a version, so the cookie stops matching when the password changes. A later shared request without a `password` field can use it in place of the password: `GET .../share/entry` for image, video, and audio elements and download links, which cannot carry a body. It satisfies only the password check; private visibility and every other rule still apply. Using the cookie never renews it; only another submitted password issues a new one. The share page repeats its listing request with the in-memory password every 45 minutes while it stays open. Changing or removing the file's password invalidates it immediately. Owner and moderator sessions do not need it. Without a `NEXTAUTH_SECRET` of at least 32 characters, unlocks use a per-process random key and stop working after a restart or on another replica.
 
@@ -105,22 +105,20 @@ if (!sharedResponse.ok)
 console.log(sharedResult.data)
 ```
 
-For an unprotected public archive, or after a listing request has set the unlock cookie, link to `GET /api/files/{id}/archive/share/entry?entry=POSITION` (or `?path=` with the encoded path). Without a cookie, submit the exact listed path in a POST form instead. Add a `password` field only when required. Use an existing in-memory value from the password form; do not put it in local storage or the URL:
+For an unprotected public archive, or after a listing request has set the unlock cookie, link to `GET /api/files/{id}/archive/share/entry?entry=POSITION` (or `?path=` with the encoded path). Without a cookie, send the exact listed path in a POST request instead. Add a `password` field only when required. Use an existing in-memory value from the password form; do not put it in local storage or the URL:
 
 ```js
-const form = document.createElement('form')
-form.method = 'POST'
-form.target = '_blank'
-form.rel = 'noopener'
-form.action = `/api/files/${encodeURIComponent(sharedArchiveId)}/archive/share/entry`
-const entryPath = document.createElement('input')
-entryPath.type = 'hidden'
-entryPath.name = 'path'
-entryPath.value = 'project/readme.txt'
-form.append(entryPath)
-document.body.append(form)
-form.submit()
-form.remove()
+const entryResponse = await fetch(
+  `/api/files/${encodeURIComponent(sharedArchiveId)}/archive/share/entry`,
+  {
+    method: 'POST',
+    credentials: 'same-origin',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ path: 'project/readme.txt' }),
+  }
+)
+if (!entryResponse.ok) throw new Error('Archive entry download failed')
+const entry = await entryResponse.blob()
 ```
 
 ## Inspect a manifest
@@ -349,20 +347,20 @@ Archive requests also produce [audit evidence](/admin/audit) under category `arc
 
 Errors use the usual API error response with an `error` message. No source files are removed on failure. Mutations recheck current permissions, session version, source records, destination ownership, and the selected profile before publishing their outputs.
 
-| Status | Meaning and recovery                                                                                                                                                                                                                                                                             |
-| ------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `202`  | A `progress` listing is still being read. Poll again with `after` after `Retry-After` seconds.                                                                                                                                                                                                   |
-| `400`  | Invalid fields or entry selectors, an archive whose structure can't be read, unsafe/conflicting paths on extraction, or a damaged entry that failed integrity verification. Correct the input or download the archive.                                                                           |
-| `401`  | Missing/revoked owner-library session, any `Authorization` header, or a missing/invalid file password or expired unlock cookie on shared reads. Sign in when required, omit bearer credentials, or re-enter the current file password.                                                           |
-| `403`  | Missing permission or cross-origin request. Check the account and normal upload/profile permissions.                                                                                                                                                                                             |
-| `404`  | Source file, selected entry, profile, or destination is unavailable. Shared private files also return not found to ineligible viewers.                                                                                                                                                           |
-| `408`  | Request cancelled, shared body reading exceeded five seconds, or extraction or creation exceeded 120 seconds. Retry a stalled submission on a stable connection; reduce oversized processing work.                                                                                               |
-| `409`  | Source/destination/profile or its effective inherited settings changed, a wrapper name conflicts, or the recorded storage target is unavailable. Refresh choices or ask the operator to reconcile storage.                                                                                       |
-| `413`  | Request body exceeds 16 KiB, an extraction or creation limit is exceeded, output size/quota checks fail, or an entry starts more than 1 GiB of decompressed data past the nearest resume point. Download the whole archive to open that entry.                                                   |
-| `415`  | Unsupported archive format, an entry listed with an `issue` (encrypted, unsupported compression, link, special, sparse, unsafe path, damaged, or incomplete), unsupported extraction compression, or an unsupported request content type. Only shared entry POSTs also accept URL-encoded forms. |
-| `416`  | The `Range` starts at or beyond the end of the entry. Request a range inside its size.                                                                                                                                                                                                           |
-| `429`  | The listing queue, unfinished listings started by one account or IP address, open entry responses, extraction capacity, the shared body-read pool, or a per-IP shared limit. Honor `Retry-After`: 5 seconds for capacity, 60 seconds for the per-minute IP limits.                               |
-| `500`  | Storage or processing failure. Inspect instance logs before repeating the operation.                                                                                                                                                                                                             |
-| `504`  | Preparing an entry response took more than 60 seconds, storage sent no data for 60 seconds while a listing was read, or a listing read stalled past its deadline. Retry; check storage health if it repeats.                                                                                     |
+| Status | Meaning and recovery                                                                                                                                                                                                                                               |
+| ------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `202`  | A `progress` listing is still being read. Poll again with `after` after `Retry-After` seconds.                                                                                                                                                                     |
+| `400`  | Invalid fields or entry selectors, an archive whose structure can't be read, unsafe/conflicting paths on extraction, or a damaged entry that failed integrity verification. Correct the input or download the archive.                                             |
+| `401`  | Missing/revoked owner-library session, any `Authorization` header, or a missing/invalid file password or expired unlock cookie on shared reads. Sign in when required, omit bearer credentials, or re-enter the current file password.                             |
+| `403`  | Missing permission or cross-origin request. Check the account and normal upload/profile permissions.                                                                                                                                                               |
+| `404`  | Source file, selected entry, profile, or destination is unavailable. Shared private files also return not found to ineligible viewers.                                                                                                                             |
+| `408`  | Request cancelled, shared body reading exceeded five seconds, or extraction or creation exceeded 120 seconds. Retry a stalled submission on a stable connection; reduce oversized processing work.                                                                 |
+| `409`  | Source/destination/profile or its effective inherited settings changed, a wrapper name conflicts, or the recorded storage target is unavailable. Refresh choices or ask the operator to reconcile storage.                                                         |
+| `413`  | Request body exceeds 16 KiB, an extraction or creation limit is exceeded, output size/quota checks fail, or an entry starts more than 1 GiB of decompressed data past the nearest resume point. Download the whole archive to open that entry.                     |
+| `415`  | Unsupported archive format, an entry listed with an `issue` (encrypted, unsupported compression, link, special, sparse, unsafe path, damaged, or incomplete), unsupported extraction compression, or an unsupported request content type.                          |
+| `416`  | The `Range` starts at or beyond the end of the entry. Request a range inside its size.                                                                                                                                                                             |
+| `429`  | The listing queue, unfinished listings started by one account or IP address, open entry responses, extraction capacity, the shared body-read pool, or a per-IP shared limit. Honor `Retry-After`: 5 seconds for capacity, 60 seconds for the per-minute IP limits. |
+| `500`  | Storage or processing failure. Inspect instance logs before repeating the operation.                                                                                                                                                                               |
+| `504`  | Preparing an entry response took more than 60 seconds, storage sent no data for 60 seconds while a listing was read, or a listing read stalled past its deadline. Retry; check storage health if it repeats.                                                       |
 
 Creation and extraction have no idempotency key. If the connection fails after the database commit, refresh the library before retrying so a successful operation is not repeated accidentally. A committed wrapper-name collision is rejected rather than merged into the existing folder.

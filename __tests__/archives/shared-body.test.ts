@@ -27,7 +27,7 @@ function json(body = '{}', contentType = 'application/json') {
   })
 }
 
-function unfinished(form = false) {
+function unfinished() {
   const controller = new AbortController()
   const cancelled = vi.fn()
   let entered!: () => void
@@ -37,9 +37,7 @@ function unfinished(form = false) {
   const body = new ReadableStream<Uint8Array>(
     {
       pull(stream) {
-        stream.enqueue(
-          new TextEncoder().encode(form ? 'path=' : '{"password":')
-        )
+        stream.enqueue(new TextEncoder().encode('{"password":'))
         entered()
         return new Promise<void>(() => {})
       },
@@ -51,11 +49,7 @@ function unfinished(form = false) {
     'http://localhost/api/files/source/archive/share',
     {
       method: 'POST',
-      headers: {
-        'Content-Type': form
-          ? 'application/x-www-form-urlencoded'
-          : 'application/json',
-      },
+      headers: { 'Content-Type': 'application/json' },
       body,
       signal: controller.signal,
       duplex: 'half',
@@ -72,26 +66,21 @@ describe('independently bounded shared archive request bodies', () => {
     vi.useRealTimers()
   })
 
-  it.each([false, true])(
-    'cancels an unfinished body at five seconds (form=%s)',
-    async (form) => {
-      const input = unfinished(form)
-      const outcome = sharedArchiveBody(input.request, form).catch(
-        (error) => error
-      )
-      await input.reading
-      await vi.advanceTimersByTimeAsync(SHARED_ARCHIVE_BODY_TIMEOUT_MS - 1)
-      expect(input.cancelled).not.toHaveBeenCalled()
-      await vi.advanceTimersByTimeAsync(1)
-      expect(await outcome).toMatchObject({
-        status: 408,
-        message:
-          'Shared archive request body exceeded the five-second time limit.',
-      })
-      expect(input.cancelled).toHaveBeenCalledOnce()
-      expect(vi.getTimerCount()).toBe(0)
-    }
-  )
+  it('cancels an unfinished body at five seconds', async () => {
+    const input = unfinished()
+    const outcome = sharedArchiveBody(input.request).catch((error) => error)
+    await input.reading
+    await vi.advanceTimersByTimeAsync(SHARED_ARCHIVE_BODY_TIMEOUT_MS - 1)
+    expect(input.cancelled).not.toHaveBeenCalled()
+    await vi.advanceTimersByTimeAsync(1)
+    expect(await outcome).toMatchObject({
+      status: 408,
+      message:
+        'Shared archive request body exceeded the five-second time limit.',
+    })
+    expect(input.cancelled).toHaveBeenCalledOnce()
+    expect(vi.getTimerCount()).toBe(0)
+  })
 
   it('bounds pending body readers separately while leaving both archive slots available and reuses a cancelled slot', async () => {
     const bodies = Array.from({ length: SHARED_ARCHIVE_PENDING_BODIES }, () =>
@@ -133,6 +122,7 @@ describe('independently bounded shared archive request bodies', () => {
 
   it.each([
     { body: '{}', type: 'text/plain', status: 415 },
+    { body: 'path=a', type: 'application/x-www-form-urlencoded', status: 415 },
     { body: '{', type: 'application/json', status: 400 },
     { body: 'x'.repeat(16385), type: 'application/json', status: 413 },
   ])(

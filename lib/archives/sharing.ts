@@ -13,12 +13,7 @@ import {
   retryAfterMinutes,
 } from '@/lib/files/access'
 import { refuseApiCredentials } from '@/lib/http/access'
-import {
-  assertSameOrigin,
-  mediaType,
-  readBody,
-  readJson,
-} from '@/lib/http/request'
+import { assertSameOrigin, mediaType, readJson } from '@/lib/http/request'
 import { getUserAccess } from '@/lib/permissions/server'
 import { rateLimit, requestLimit } from '@/lib/security/rate-limit'
 
@@ -67,7 +62,7 @@ const pendingBodies = (processState[bodyKey] ??=
   new Set<symbol>()) as Set<symbol>
 
 /** Untrusted slow bodies never reserve archive reads or indexing work. */
-export async function sharedArchiveBody(request: Request, allowForm = false) {
+export async function sharedArchiveBody(request: Request) {
   if (pendingBodies.size >= SHARED_ARCHIVE_PENDING_BODIES)
     throw new ArchiveError(
       'Too many pending archive requests. Try again shortly.',
@@ -93,7 +88,12 @@ export async function sharedArchiveBody(request: Request, allowForm = false) {
   if (request.signal.aborted) abort()
   try {
     controller.signal.throwIfAborted()
-    return await readSharedBody(request, controller.signal, allowForm)
+    if (mediaType(request) !== 'application/json')
+      throw new ArchiveError('Use application/json.', 415)
+    return await readJson(request, {
+      limit: ARCHIVE_BODY_LIMIT,
+      signal: controller.signal,
+    })
   } catch (error) {
     if (controller.signal.aborted) throw controller.signal.reason
     throw error
@@ -102,28 +102,6 @@ export async function sharedArchiveBody(request: Request, allowForm = false) {
     request.signal.removeEventListener('abort', abort)
     pendingBodies.delete(pending)
   }
-}
-
-async function readSharedBody(
-  request: Request,
-  signal: AbortSignal,
-  allowForm: boolean
-) {
-  const type = mediaType(request)
-  if (allowForm && type === 'application/x-www-form-urlencoded') {
-    const fields = new URLSearchParams(
-      (await readBody(request, ARCHIVE_BODY_LIMIT, signal)).toString('utf8')
-    )
-    if ([...fields.keys()].some((key) => fields.getAll(key).length !== 1))
-      throw new ArchiveError('Use each archive field only once.', 400)
-    return Object.fromEntries(fields)
-  }
-  if (type !== 'application/json')
-    throw new ArchiveError(
-      allowForm ? 'Use JSON or a URL-encoded form.' : 'Use application/json.',
-      415
-    )
-  return readJson(request, { limit: ARCHIVE_BODY_LIMIT, signal })
 }
 
 /**

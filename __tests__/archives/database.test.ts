@@ -475,7 +475,7 @@ suite('archive publication against disposable PostgreSQL', () => {
     )
   })
 
-  it('lets anonymous share visitors browse and download JSON or form entries without exposing credentials or changing account data', async () => {
+  it('lets anonymous share visitors browse and download entries without exposing credentials or changing account data', async () => {
     const file = await publicArchive('sender secret')
     state.userId = ''
     const response = await sharedListing.POST(
@@ -498,39 +498,29 @@ suite('archive publication against disposable PostgreSQL', () => {
     ])
       expect(JSON.stringify(body)).not.toContain(value)
     expect(response.headers.get('cache-control')).toBe('private, no-store')
-    for (const form of [false, true]) {
-      const data = { path: 'notes/readme.txt', password: 'sender secret' }
-      const request = form
-        ? new Request(
-            `http://localhost/api/files/${file.id}/archive/share/entry`,
-            {
-              method: 'POST',
-              headers: {
-                'Content-Type': 'application/x-www-form-urlencoded',
-                Origin: 'http://localhost',
-                'X-Forwarded-For': shareIp,
-              },
-              body: new URLSearchParams(data),
-            }
-          )
-        : sharedRequest(file.id, data, true)
-      const entry = await sharedDownload.POST(request, context(file.id))
-      expect(entry.status).toBe(200)
-      expect(entry.headers.get('content-disposition')).toContain('attachment')
-      expect(entry.headers.get('content-type')).toBe('application/octet-stream')
-      expect(entry.headers.get('x-content-type-options')).toBe('nosniff')
-      expect(entry.headers.get('content-security-policy')).toContain('sandbox')
-      expect(await entry.text()).toBe('Hello archive')
-      // The response stream owns its slot until filesystem cleanup finishes.
-      await vi.waitFor(async () => {
-        const { ArchiveOperation } = await import('@/lib/archives/operation')
-        const operation = new ArchiveOperation(
-          `share:${file.id}`,
-          new AbortController().signal
-        )
-        await operation.release()
-      })
-    }
+    const entry = await sharedDownload.POST(
+      sharedRequest(
+        file.id,
+        { path: 'notes/readme.txt', password: 'sender secret' },
+        true
+      ),
+      context(file.id)
+    )
+    expect(entry.status).toBe(200)
+    expect(entry.headers.get('content-disposition')).toContain('attachment')
+    expect(entry.headers.get('content-type')).toBe('application/octet-stream')
+    expect(entry.headers.get('x-content-type-options')).toBe('nosniff')
+    expect(entry.headers.get('content-security-policy')).toContain('sandbox')
+    expect(await entry.text()).toBe('Hello archive')
+    // The response stream owns its slot until filesystem cleanup finishes.
+    await vi.waitFor(async () => {
+      const { ArchiveOperation } = await import('@/lib/archives/operation')
+      const operation = new ArchiveOperation(
+        `share:${file.id}`,
+        new AbortController().signal
+      )
+      await operation.release()
+    })
     expect(await prisma.file.count()).toBe(1)
     expect(await prisma.vaultFolder.count()).toBe(0)
     expect(await prisma.event.count()).toBe(0)
@@ -653,7 +643,7 @@ suite('archive publication against disposable PostgreSQL', () => {
     expect(state.onRead).not.toHaveBeenCalled()
   })
 
-  it('bounds shared bodies and rejects unknown/duplicate form fields and invalid members', async () => {
+  it('bounds shared bodies and rejects unknown or missing fields and invalid members', async () => {
     const file = await publicArchive()
     state.userId = ''
     for (const data of [
@@ -685,26 +675,15 @@ suite('archive publication against disposable PostgreSQL', () => {
         )
       ).status
     ).toBe(415)
-    for (const body of [
-      'path=a&path=b',
-      'path=a&unexpected=true',
-      'password=a',
-    ]) {
-      const request = new Request(
-        `http://localhost/api/files/${file.id}/archive/share/entry`,
-        {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/x-www-form-urlencoded',
-            'X-Forwarded-For': shareIp,
-          },
-          body,
-        }
-      )
+    for (const data of [{ path: 'a', unexpected: true }, { password: 'a' }])
       expect(
-        (await sharedDownload.POST(request, context(file.id))).status
+        (
+          await sharedDownload.POST(
+            sharedRequest(file.id, data, true),
+            context(file.id)
+          )
+        ).status
       ).toBe(400)
-    }
     expect(
       (
         await sharedDownload.POST(
