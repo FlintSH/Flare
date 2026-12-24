@@ -1,20 +1,13 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { type AuditContext, auditContext } from '@/lib/audit/context'
-import { TOOL_CATALOG, type ToolName, type ToolRow } from '@/lib/mcp/catalog'
-import {
-  type ToolContext,
-  type ToolDefinition,
-  ToolError,
-} from '@/lib/mcp/tool'
+import type { ToolName } from '@/lib/mcp/catalog'
+import { ToolError } from '@/lib/mcp/tool'
 import { rolesTools } from '@/lib/mcp/tools/roles'
-import {
-  ALL_PERMISSIONS,
-  type Permission,
-  hasPermission,
-} from '@/lib/permissions/catalog'
+import { ALL_PERMISSIONS } from '@/lib/permissions/catalog'
 import type { RoleChangeCheck } from '@/lib/permissions/roles'
 import { PermissionError } from '@/lib/permissions/server'
+
+import { callerOf, toolNamed } from './harness'
 
 type FakeRole = {
   id: string
@@ -89,55 +82,9 @@ const MEMBERS = role({
 
 const ACTOR = 'actor'
 
-function contextFor(permissions: readonly Permission[]): ToolContext {
-  const user = {
-    id: ACTOR,
-    storageUsed: 0,
-    urlId: 'alex',
-    vanityId: null,
-    permissions: [...permissions],
-    roles: [],
-    randomizeFileUrls: false,
-    credential: 'token' as const,
-  }
-  return {
-    principal: {
-      user,
-      name: 'Alex',
-      scopes: ['admin:read', 'admin:users'],
-      credentialKey: 'token:t1',
-      can: (permission: Permission) => hasPermission(user, permission),
-    },
-    request: new Request('https://flare.test/api/mcp', { method: 'POST' }),
-    origin: 'https://flare.test',
-    moderating: null,
-    mayModerate: false,
-    requireModeration: () => {},
-    allows: () => {
-      throw new Error('The role tools have no effects')
-    },
-    recheck: async () => {},
-    requireEffect: () => {
-      throw new Error('The role tools have no effects')
-    },
-  }
-}
+const call = callerOf(rolesTools, { id: ACTOR })
 
-async function call(name: ToolName, args: unknown) {
-  const tool = (rolesTools as ToolDefinition[]).find(
-    (candidate) => candidate.name === name
-  )!
-  expect((TOOL_CATALOG[name] as ToolRow).effects).toBeUndefined()
-  const audit: AuditContext = {}
-  const { structured } = await auditContext.run(audit, () =>
-    tool.run(tool.input.parse(args) as never, contextFor(['roles.manage']))
-  )
-  expect(tool.output.parse(structured)).toEqual(structured)
-  return { structured: structured as Record<string, never>, audit }
-}
-
-const input = (name: ToolName) =>
-  (rolesTools as ToolDefinition[]).find((tool) => tool.name === name)!.input
+const input = (name: ToolName) => toolNamed(rolesTools, name).input
 
 /** The service's transaction: the committed role, the tool's check, then the write. */
 const committed = (id: string) =>

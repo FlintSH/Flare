@@ -7,7 +7,6 @@ import {
   extractArchiveSchema,
 } from '@/lib/archives/http'
 import {
-  ARCHIVE_CONCURRENCY,
   type ArchiveOperation,
   withArchiveOperation,
 } from '@/lib/archives/operation'
@@ -18,7 +17,6 @@ import { prisma } from '@/lib/database/prisma'
 import { fileKind } from '@/lib/files/file-kind'
 import { fileUrls } from '@/lib/files/urls'
 import { FOLDER_NAME_MAX_LENGTH } from '@/lib/folders/schema'
-import { HttpError } from '@/lib/http/errors'
 
 import type { AgentPrincipal } from '../auth'
 import { archiveActor } from '../publish-check'
@@ -34,7 +32,6 @@ import {
   ownFilesById,
   pickFolder,
   pickProfile,
-  sentence,
   serviceInput,
   shellSafeOrigin,
 } from './shared'
@@ -78,56 +75,6 @@ async function resultProfile(
   return bound
 }
 
-/** What the services tell a browser to do next; an agent is told its own way. */
-const BROWSER_ADVICE =
-  / (?:Refresh|Review the refreshed settings) and try again\.$/
-
-/**
- * A refusal of the archive services, with what an agent can do about it. The
- * routes' own reading of what was thrown comes first, so a folder name that
- * is taken or a file that vanished part way is answered as they answer it.
- * `tooMuch` is what to do when the files themselves are the reason.
- */
-function refusal(error: unknown, tooMuch: string): unknown {
-  if (error instanceof ToolError) return error
-  const answer =
-    archiveRoutes.translate?.(error) ??
-    (error instanceof HttpError ? error : undefined)
-  // Anything else is Flare's own failure, which the server logs and words.
-  if (!answer || answer.status >= 500) return error
-  const { status } = answer
-  const denied =
-    status === 401 ||
-    status === 403 ||
-    (answer instanceof ArchiveError && answer.accessDenied)
-  if (status === 429)
-    return new ToolError(
-      `Another archive operation is running: Flare runs one for an account at a time, and ${ARCHIVE_CONCURRENCY} at once on this server. Nothing was created. Wait for it to finish, which takes up to ${MINUTES} minutes, then call again.`
-    )
-  if (status === 401)
-    return new ToolError(
-      'The account was signed out everywhere, or removed, while this call was running. Nothing was created. If this connection still works, call again.',
-      'denied'
-    )
-  const next =
-    status === 409
-      ? ' Look at what is there now, then call again.'
-      : status === 408
-        ? ' Call again; if it runs out of time again, the files are too large to work on here.'
-        : status === 404
-          ? ' Check that the files, folder and upload profile this call names still exist.'
-          : // The archive or the files are what was refused, not the call.
-            status === 413 ||
-              (answer instanceof ArchiveError && [400, 415].includes(status))
-            ? ` ${tooMuch}`
-            : ''
-  const said = answer.message.replace(BROWSER_ADVICE, '')
-  return new ToolError(
-    `${sentence(said)} Nothing was created.${next}`,
-    denied ? 'denied' : 'failure'
-  )
-}
-
 /**
  * One archive operation for the account, as the routes run it: one at a time,
  * within the services' time limit, and ended with the MCP request.
@@ -135,13 +82,15 @@ function refusal(error: unknown, tooMuch: string): unknown {
 async function operate<Result>(
   principal: AgentPrincipal,
   signal: AbortSignal,
-  tooMuch: string,
   action: (operation: ArchiveOperation) => Promise<Result>
 ): Promise<Result> {
   try {
     return await withArchiveOperation(principal.user.id, signal, action)
   } catch (error) {
-    throw refusal(error, tooMuch)
+    // Lost access is worded as a missing file; the audit log shows a denial.
+    if (error instanceof ArchiveError && error.accessDenied)
+      throw new ToolError(error.message, 'denied')
+    throw archiveRoutes.translate?.(error) ?? error
   }
 }
 
@@ -200,11 +149,8 @@ const extractArchiveTool = defineTool({
       { name: 'folder_name', folderId: 'parent_folder', profileId: 'profile' }
     )
     const actor = await archiveActor(principal, 'extract_archive')
-    const result = await operate(
-      principal,
-      request.signal,
-      'To read single files from this archive, call read_file with `entry`.',
-      (operation) => extractArchive(actor, file.id, input, operation)
+    const result = await operate(principal, request.signal, (operation) =>
+      extractArchive(actor, file.id, input, operation)
     )
     const made = (await accountFolders(userId)).find(
       (folder) => folder.id === result.folderId
@@ -285,7 +231,6 @@ const createArchiveTool = defineTool({
     const { file, totalBytes } = await operate(
       principal,
       request.signal,
-      'Pack fewer or smaller files.',
       (operation) => createAccountArchive(actor, input, operation)
     )
     // The type is the service's to choose, so it is read, not assumed.

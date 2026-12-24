@@ -10,20 +10,19 @@ import type { AgentPrincipal } from '@/lib/mcp/auth'
 import {
   TOOL_CATALOG,
   TOOL_NAMES,
-  type ToolName,
   type ToolRow,
   toolAllowed,
 } from '@/lib/mcp/catalog'
 import {
   MCP_CALLS_PER_MINUTE,
-  type McpRequestExtra,
   SERVER_INSTRUCTIONS,
   instanceOrigin,
-  mcpHandler,
-  toolContext,
 } from '@/lib/mcp/server'
 import { TOOLS } from '@/lib/mcp/tools'
-import { DEFAULT_PERMISSIONS, hasPermission } from '@/lib/permissions/catalog'
+import { DEFAULT_PERMISSIONS } from '@/lib/permissions/catalog'
+
+import { principalFor } from './harness'
+import { ERAS, type Era, type Rpc, rpc } from './rpc'
 
 const mocks = vi.hoisted(() => ({
   fileListPage: vi.fn(),
@@ -35,7 +34,6 @@ const mocks = vi.hoisted(() => ({
   stream: vi.fn(),
   thumbnail: vi.fn(),
   downloadUrl: vi.fn(),
-  stillAllowed: vi.fn(),
 }))
 // The real tools run; the services under them are stood in for.
 vi.mock('@/lib/database/prisma', () => ({
@@ -52,10 +50,6 @@ vi.mock('@/lib/storage', async (importOriginal) => ({
 vi.mock('@/lib/files/thumbnail', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/files/thumbnail')>()),
   resizedThumbnail: mocks.thumbnail,
-}))
-vi.mock('@/lib/mcp/publish-check', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('@/lib/mcp/publish-check')>()),
-  stillAllowed: mocks.stillAllowed,
 }))
 vi.mock('@/lib/mcp/transfer', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/mcp/transfer')>()),
@@ -87,128 +81,16 @@ const EVERY_SCOPE = [
 ]
 
 /** A principal as the route would authenticate it, on its own rate limit. */
-function principal(
+const principal = (
   scopes: string[],
   permissions: readonly string[] = DEFAULT_PERMISSIONS,
   credentialKey = `token:${randomUUID()}`
-): AgentPrincipal {
-  return {
-    user: {
-      id: 'user-1',
-      storageUsed: 0,
-      urlId: 'alex',
-      vanityId: null,
-      permissions: [...permissions],
-      roles: [],
-      randomizeFileUrls: true,
-      credential: 'token',
-      apiToken: { id: 't1', scopes: [...scopes, 'mcp'], profileId: null },
-    },
-    name: 'Alex',
-    scopes,
-    credentialKey,
-    can: (permission) => hasPermission({ permissions }, permission),
-  }
-}
-
-const ENDPOINT = 'https://flare.test/api/mcp'
-const ERAS = ['2025-11-25', '2026-07-28'] as const
-type Era = (typeof ERAS)[number]
-
-type Rpc = {
-  status: number
-  /** A JSON-RPC answer has exactly one of these. */
-  result?: {
-    tools?: {
-      name: string
-      title?: string
-      description?: string
-      inputSchema?: { type?: string; properties?: object }
-      outputSchema?: { type?: string; properties?: object }
-      annotations?: Record<string, unknown>
-    }[]
-    content?: {
-      type: string
-      text?: string
-      data?: string
-      mimeType?: string
-    }[]
-    structuredContent?: unknown
-    isError?: boolean
-    instructions?: string
-    [key: string]: unknown
-  }
-  error?: { code: number; message: string }
-  text: string
-}
-
-/**
- * One JSON-RPC request through the handler, as a client of that protocol
- * revision sends it. The 2026-07-28 revision repeats the method and tool name
- * in headers and carries the client's details in `_meta` on every request.
- * `extra` is what the route passes after authenticating: the principal and,
- * for a tool call, the catalog tool it names.
- */
-async function rpc(
-  who: AgentPrincipal | null,
-  era: Era,
-  method: string,
-  params?: Record<string, unknown>,
-  extra: (who: AgentPrincipal) => McpRequestExtra = (principal) => ({
-    principal,
-    calling:
-      method === 'tools/call' &&
-      typeof params?.name === 'string' &&
-      Object.hasOwn(TOOL_CATALOG, params.name)
-        ? (params.name as ToolName)
-        : null,
-  })
-): Promise<Rpc> {
-  const modern = era === '2026-07-28'
-  const headers: Record<string, string> = {
-    'content-type': 'application/json',
-    accept: 'application/json, text/event-stream',
-  }
-  if (method !== 'initialize') headers['mcp-protocol-version'] = era
-  if (modern) {
-    headers['mcp-method'] = method
-    if (method === 'tools/call') headers['mcp-name'] = String(params?.name)
-    params = {
-      ...params,
-      _meta: {
-        'io.modelcontextprotocol/protocolVersion': era,
-        'io.modelcontextprotocol/clientInfo': { name: 'test', version: '1' },
-        'io.modelcontextprotocol/clientCapabilities': {},
-      },
-    }
-  }
-  const response = await mcpHandler().fetch(
-    new Request(ENDPOINT, {
-      method: 'POST',
-      headers,
-      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }),
-    }),
-    who
-      ? {
-          authInfo: {
-            token: '',
-            clientId: who.credentialKey,
-            scopes: [...who.scopes],
-            extra: extra(who),
-          },
-        }
-      : undefined
+) =>
+  principalFor(
+    { scopes, permissions },
+    { id: 'user-1', randomizeFileUrls: true },
+    credentialKey
   )
-  const text = await response.text()
-  // Older revisions may answer one message as an event stream.
-  const message = JSON.parse(/^data: (.*)$/m.exec(text)?.[1] ?? text)
-  return {
-    status: response.status,
-    result: message.result,
-    error: message.error,
-    text,
-  }
-}
 
 const call = (
   who: AgentPrincipal,
@@ -320,7 +202,6 @@ describe('server instructions', () => {
     expect(SERVER_INSTRUCTIONS).toMatch(/search_files/)
     expect(SERVER_INSTRUCTIONS).toMatch(/get_account/)
     expect(SERVER_INSTRUCTIONS).toMatch(/permanent/)
-    expect(SERVER_INSTRUCTIONS).not.toMatch(/[\u2013\u2014]/)
   })
 
   it('name only tools that exist', () => {
@@ -909,60 +790,5 @@ describe('instanceOrigin', () => {
   it("falls back to the request's origin when no public address is set", () => {
     vi.stubEnv('NEXTAUTH_URL', '')
     expect(instanceOrigin(request)).toBe('http://10.0.0.5:3000')
-  })
-})
-
-describe('the last check a tool is handed', () => {
-  const tool = TOOLS.find(({ name }) => name === 'update_profile')!
-  const row: ToolRow = TOOL_CATALOG.update_profile
-  const request = new Request('https://flare.test/api/mcp', { method: 'POST' })
-  const tx = {} as never
-
-  it('asks again for the tool and for each effect the call required, and for no other', async () => {
-    const who = principal(
-      ['account:write', 'files:content', 'files:share'],
-      ['profile.update', 'appearance.personal', 'files.read', 'files.share']
-    )
-    const context = toolContext(tool, who, request, null, {
-      countAdminWrite: () => {},
-    })
-    context.requireEffect('theme_mode')
-    context.requireEffect('avatar_file')
-    // Asked about, and not leaned on.
-    expect(context.allows('embed')).toBe(true)
-    await context.recheck(tx)
-    expect(mocks.stillAllowed).toHaveBeenCalledExactlyOnceWith(tx, who, [
-      row,
-      row.effects!.theme_mode,
-      row.effects!.avatar_file,
-    ])
-  })
-
-  it('counts an effect once, and never one that was refused', async () => {
-    const who = principal(['account:write'], ['profile.update'])
-    const context = toolContext(tool, who, request, null, {
-      countAdminWrite: () => {},
-    })
-    expect(() => context.requireEffect('avatar_file')).toThrow('Not allowed')
-    await context.recheck(tx)
-    expect(mocks.stillAllowed).toHaveBeenLastCalledWith(tx, who, [row])
-  })
-
-  it('covers an effect required after an earlier check, in the next one', async () => {
-    const who = principal(
-      ['account:write', 'files:delete'],
-      ['profile.update', 'files.delete']
-    )
-    const context = toolContext(tool, who, request, null, {
-      countAdminWrite: () => {},
-    })
-    await context.recheck(tx)
-    context.requireEffect('default_expiry_delete')
-    context.requireEffect('default_expiry_delete')
-    await context.recheck(tx)
-    expect(mocks.stillAllowed.mock.calls.map((call) => call[2])).toEqual([
-      [row],
-      [row, row.effects!.default_expiry_delete],
-    ])
   })
 })

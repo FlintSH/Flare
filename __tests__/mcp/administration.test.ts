@@ -6,16 +6,14 @@ import { type AuditContext, auditContext } from '@/lib/audit/context'
 import { DEFAULT_CONFIG } from '@/lib/config'
 import { loggers } from '@/lib/logger'
 import type { AgentPrincipal } from '@/lib/mcp/auth'
-import { TOOL_CATALOG, type ToolName } from '@/lib/mcp/catalog'
+import type { ToolName } from '@/lib/mcp/catalog'
 import { credentialHolds } from '@/lib/mcp/publish-check'
-import {
-  ADMIN_WRITES_PER_MINUTE,
-  type McpRequestExtra,
-  mcpHandler,
-} from '@/lib/mcp/server'
+import { ADMIN_WRITES_PER_MINUTE } from '@/lib/mcp/server'
 import type { ToolContext, ToolDefinition } from '@/lib/mcp/tool'
-import { hasPermission } from '@/lib/permissions/catalog'
 import { PermissionError } from '@/lib/permissions/server'
+
+import { principalFor } from './harness'
+import { rpc } from './rpc'
 
 // The server's own rules, around stand-in tools: whether a call reaches
 // `run`, in which mode, with which arguments, and what it is told when not.
@@ -115,78 +113,19 @@ vi.mock('@/lib/mcp/tools', async () => {
   }
 })
 
-const ENDPOINT = 'https://flare.test/api/mcp'
-
-function principal(
+const principal = (
   scopes: string[],
   permissions: readonly string[],
   {
     userId = `user-${randomUUID()}`,
     credentialKey = `token:${randomUUID()}`,
   } = {}
-): AgentPrincipal {
-  return {
-    user: {
-      id: userId,
-      storageUsed: 0,
-      urlId: 'alex',
-      vanityId: null,
-      permissions: [...permissions] as never,
-      roles: [],
-      randomizeFileUrls: true,
-      credential: 'token',
-      apiToken: { id: 't1', scopes: [...scopes, 'mcp'], profileId: null },
-    },
-    name: 'Alex',
-    scopes,
-    credentialKey,
-    can: (permission) => hasPermission({ permissions }, permission),
-  }
-}
-
-type Listed = {
-  name: string
-  inputSchema: { properties?: Record<string, unknown>; required?: string[] }
-}
-
-async function rpc(
-  who: AgentPrincipal,
-  method: string,
-  params?: Record<string, unknown>
-) {
-  const calling =
-    method === 'tools/call' && Object.hasOwn(TOOL_CATALOG, String(params?.name))
-      ? (params!.name as ToolName)
-      : null
-  const response = await mcpHandler().fetch(
-    new Request(ENDPOINT, {
-      method: 'POST',
-      headers: {
-        'content-type': 'application/json',
-        accept: 'application/json, text/event-stream',
-        'mcp-protocol-version': '2025-11-25',
-      },
-      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }),
-    }),
-    {
-      authInfo: {
-        token: '',
-        clientId: who.credentialKey,
-        scopes: [...who.scopes],
-        extra: { principal: who, calling } satisfies McpRequestExtra,
-      },
-    }
+) =>
+  principalFor(
+    { scopes, permissions },
+    { id: userId, randomizeFileUrls: true },
+    credentialKey
   )
-  const text = await response.text()
-  return JSON.parse(/^data: (.*)$/m.exec(text)?.[1] ?? text) as {
-    result?: {
-      tools?: Listed[]
-      isError?: boolean
-      content?: { text?: string }[]
-    }
-    error?: { message: string }
-  }
-}
 
 async function call(
   who: AgentPrincipal,
@@ -195,7 +134,7 @@ async function call(
 ) {
   const context: AuditContext = {}
   const answer = await auditContext.run(context, () =>
-    rpc(who, 'tools/call', { name, arguments: args })
+    rpc(who, '2025-11-25', 'tools/call', { name, arguments: args })
   )
   return {
     refused: answer.result?.isError === true || Boolean(answer.error),
@@ -207,7 +146,7 @@ async function call(
 }
 
 const listed = async (who: AgentPrincipal) =>
-  (await rpc(who, 'tools/list')).result?.tools ?? []
+  (await rpc(who, '2025-11-25', 'tools/list')).result?.tools ?? []
 
 const OWNER = ['files:read', 'files:delete', 'urls:read', 'urls:write']
 const OWNER_PERMISSIONS = [

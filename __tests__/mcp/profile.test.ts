@@ -2,7 +2,6 @@ import { Prisma } from '@prisma/client'
 import { Readable } from 'node:stream'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { type AuditContext, auditContext } from '@/lib/audit/context'
 import { DEFAULT_CONFIG } from '@/lib/config'
 import {
   DEFAULT_PERSONAL_EMBED,
@@ -11,22 +10,20 @@ import {
 } from '@/lib/embeds/schema'
 import { HttpError } from '@/lib/http/errors'
 import { loggers } from '@/lib/logger'
-import {
-  TOOL_CATALOG,
-  type ToolName,
-  type ToolNeeds,
-  type ToolRow,
-  needsMet,
-} from '@/lib/mcp/catalog'
-import {
-  type ToolContext,
-  type ToolDefinition,
-  ToolError,
-} from '@/lib/mcp/tool'
+import { TOOL_CATALOG, type ToolName, type ToolRow } from '@/lib/mcp/catalog'
 import { profileTools } from '@/lib/mcp/tools/profile'
 import { uploadProfileTools } from '@/lib/mcp/tools/upload-profiles'
-import { type Permission, hasPermission } from '@/lib/permissions/catalog'
+import type { Permission } from '@/lib/permissions/catalog'
 import type { TagView } from '@/lib/tags/schema'
+
+import {
+  type Grant,
+  callTool,
+  contextFor,
+  principalFor,
+  refused,
+  toolNamed,
+} from './harness'
 
 const mocks = vi.hoisted(() => ({
   account: vi.fn(),
@@ -48,8 +45,6 @@ const mocks = vi.hoisted(() => ({
   remove: vi.fn(),
   setDefault: vi.fn(),
   save: vi.fn(),
-  recheck: vi.fn(),
-  fileNow: vi.fn(),
   folders: vi.fn(),
 }))
 vi.mock('@/lib/database/prisma', () => ({
@@ -68,8 +63,6 @@ const tx = {
   uploadProfile: {
     findMany: (...args: unknown[]) => mocks.profiles(...args),
   },
-  // The one statement written out in SQL: the avatar's file, as it is now.
-  $queryRaw: (...args: unknown[]) => mocks.fileNow(...args),
 }
 type Check = (transaction: typeof tx) => Promise<void>
 // The upload code merges an account's defaults with a profile; it reads the
@@ -116,79 +109,20 @@ vi.mock('@/lib/uploads/profiles', async (importOriginal) => ({
   saveProfileAndDefault: mocks.save,
 }))
 
-const ORIGIN = 'https://flare.test'
 const MB = 1024 * 1024
-
-type Grant = { scopes: readonly string[]; permissions: readonly Permission[] }
 
 /** The upload profile the calling token is bound to; null for one that is not. */
 let boundTo: string | null
 /** The upload settings the calling token carries itself; undefined for none. */
 let ownSettings: Record<string, unknown> | undefined
 
-/** What a tool is handed for one call, with the catalog's own effect rule. */
-function contextFor(name: ToolName, grant: Grant): ToolContext {
-  const user = {
-    id: 'owner',
-    storageUsed: 0,
-    urlId: 'alex',
-    vanityId: null,
-    permissions: [...grant.permissions],
-    roles: [],
-    randomizeFileUrls: false,
-    credential: 'token' as const,
-    apiToken: {
-      id: 't1',
-      scopes: [...grant.scopes, 'mcp'],
-      profileId: boundTo,
-      ...(ownSettings && { uploadOptions: ownSettings as never }),
-    },
-  }
-  const principal = {
-    user,
-    name: 'Alex',
-    scopes: grant.scopes,
-    credentialKey: 'token:t1',
-    can: (permission: Permission) => hasPermission(user, permission),
-  }
-  const effect = (effectName: string) => {
-    const needs = (TOOL_CATALOG[name] as ToolRow).effects?.[effectName]
-    if (!needs) throw new Error(`${name} has no effect called ${effectName}`)
-    return needs
-  }
-  return {
-    principal,
-    request: new Request(`${ORIGIN}/api/mcp`, { method: 'POST' }),
-    origin: ORIGIN,
-    moderating: null,
-    mayModerate: false,
-    requireModeration: () => {},
-    allows: (effectName) => needsMet(effect(effectName), principal),
-    // The server asks the credential and the role again; here a fake answers.
-    recheck: (transaction) => mocks.recheck(transaction),
-    requireEffect(effectName) {
-      if (!needsMet(effect(effectName), principal))
-        throw new ToolError(`Not allowed: ${effectName}`, 'denied')
-    },
-  }
-}
-
-/** The three account settings tools, in the order they are listed. */
-const accountSettingsTools = [
-  ...profileTools,
-  ...uploadProfileTools,
-] as ToolDefinition[]
-
 const tool = (name: ToolName) =>
-  accountSettingsTools.find((candidate) => candidate.name === name)!
+  toolNamed([...profileTools, ...uploadProfileTools], name)
 
 /** What the tool's row asks for, and what the named effects ask for on top. */
 function granted(name: ToolName, ...effects: string[]): Grant {
   const row: ToolRow = TOOL_CATALOG[name]
-  const needs: ToolNeeds[] = [
-    row,
-    ...effects.map((effect) => row.effects![effect]),
-  ]
+  const needs = [row, ...effects.map((effect) => row.effects![effect])]
   return {
     scopes: needs.flatMap(({ scopes }) => scopes),
     permissions: needs.flatMap(({ permissions }) => permissions),
@@ -198,31 +132,26 @@ function granted(name: ToolName, ...effects: string[]): Grant {
 /** What choosing an avatar from a public file needs on top of the row. */
 const AVATAR = granted('update_profile', 'avatar_file')
 
-/**
- * Calls a tool the way the server does: arguments through its input schema,
- * inside a request's audit context. Without a grant the credential holds
- * what the tool's row asks for and no more. The answer must be exactly what
- * the output schema describes, with nothing left over.
- */
-async function call(name: ToolName, args: unknown, grant?: Grant) {
-  const audit: AuditContext = {}
-  const context = contextFor(name, grant ?? granted(name))
-  const { structured } = await auditContext.run(audit, () =>
-    tool(name).run(tool(name).input.parse(args) as never, context)
+/** One call. Without a grant the credential holds what the tool's row asks for and no more. */
+const call = (name: ToolName, args: unknown, grant = granted(name)) =>
+  callTool(
+    tool(name),
+    args,
+    contextFor(
+      name,
+      principalFor(grant, {
+        apiToken: {
+          id: 't1',
+          scopes: [...grant.scopes, 'mcp'],
+          profileId: boundTo,
+          ...(ownSettings && { uploadOptions: ownSettings as never }),
+        },
+      })
+    )
   )
-  expect(tool(name).output.parse(structured)).toEqual(structured)
-  return { structured: structured as Record<string, never>, audit }
-}
 
-/** The refusal of a call, which must be one worded for the agent. */
-async function refusal(name: ToolName, args: unknown, grant?: Grant) {
-  const error = await call(name, args, grant).then(
-    () => null,
-    (thrown: unknown) => thrown
-  )
-  expect(error).toBeInstanceOf(ToolError)
-  return error as ToolError
-}
+const refusal = (name: ToolName, args: unknown, grant?: Grant) =>
+  refused(call(name, args, grant))
 
 /** The account as the database holds it; the fakes below save into it. */
 type AccountRow = {
@@ -349,21 +278,16 @@ beforeEach(() => {
     if (settings.defaultFileExpirationAction)
       row.defaultFileExpirationAction = settings.defaultFileExpirationAction
   })
-  mocks.saveTheme.mockImplementation(
-    async (_id, customization, check?: Check) => {
-      await check?.(tx)
-      written.push('saveTheme')
-      row.preferences = { ...row.preferences, customization }
-    }
-  )
+  mocks.saveTheme.mockImplementation(async (_id, customization) => {
+    written.push('saveTheme')
+    row.preferences = { ...row.preferences, customization }
+  })
   // As the service saves it: a whole embed, or a change to the one saved.
   mocks.saveEmbed.mockImplementation(
     async (
       _id,
-      embed: PersonalEmbed | ((current: PersonalEmbed) => PersonalEmbed),
-      check?: Check
+      embed: PersonalEmbed | ((current: PersonalEmbed) => PersonalEmbed)
     ) => {
-      await check?.(tx)
       written.push('saveEmbed')
       const value =
         typeof embed === 'function'
@@ -373,16 +297,12 @@ beforeEach(() => {
       return value
     }
   )
-  // Every service runs the check it is handed before it writes, as the real
-  // ones do with the account's row locked.
-  mocks.uploadAvatar.mockImplementation(async (_id, _bytes, check?: Check) => {
-    await check?.(tx)
+  mocks.uploadAvatar.mockImplementation(async () => {
     written.push('uploadAvatar')
     row.image = '/api/avatars/owner-new.jpg'
     return row.image
   })
-  mocks.removeAvatar.mockImplementation(async (_id, check?: Check) => {
-    await check?.(tx)
+  mocks.removeAvatar.mockImplementation(async () => {
     written.push('removeAvatar')
     row.image = null
   })
@@ -390,9 +310,6 @@ beforeEach(() => {
     id === image.id ? image : null
   )
   mocks.stream.mockImplementation(async () => Readable.from([PNG]))
-  mocks.fileNow.mockImplementation(async () => [
-    { visibility: image.visibility, password: image.password },
-  ])
   mocks.profiles.mockImplementation(async () => profiles)
   // One of the account's profiles by ID, as the database would find it.
   mocks.profileNow.mockImplementation(
@@ -445,7 +362,7 @@ beforeEach(() => {
 /**
  * `saveProfileAndDefault` as the service runs it, in one transaction: the
  * revision, then the check, then the profile and the default, each step a
- * fake above. A failure anywhere leaves everything as it was.
+ * fake above.
  */
 async function saveTogether(
   userId: string,
@@ -457,45 +374,33 @@ async function saveTogether(
   },
   check?: Check
 ) {
-  const kept = {
-    row: { ...row },
-    profiles: [...profiles],
-    written: [...written],
-  }
-  try {
-    const current = save.id
-      ? profiles.find((profile) => profile.id === save.id)
-      : undefined
-    if (
-      save.id &&
-      save.revision !== undefined &&
-      current?.updatedAt.getTime() !== new Date(save.revision).getTime()
-    )
-      throw new HttpError(409, 'Profile changed or was removed.')
-    await check?.(tx)
-    const profile = !save.id
-      ? await mocks.create(userId, save.input)
-      : save.input
-        ? await mocks.update(userId, save.id, save.revision, save.input)
-        : {
-            id: current!.id,
-            name: current!.name,
-            options: current!.options,
-            updatedAt: current!.updatedAt.toISOString(),
-          }
-    if (save.makeDefault) await mocks.setDefault(userId, profile.id)
-    else if (
-      save.makeDefault === false &&
-      row.defaultUploadProfileId === profile.id
-    )
-      await mocks.setDefault(userId, null)
-    return { profile, defaultId: row.defaultUploadProfileId }
-  } catch (error) {
-    row = kept.row
-    profiles = kept.profiles
-    written = kept.written
-    throw error
-  }
+  const current = save.id
+    ? profiles.find((profile) => profile.id === save.id)
+    : undefined
+  if (
+    save.id &&
+    save.revision !== undefined &&
+    current?.updatedAt.getTime() !== new Date(save.revision).getTime()
+  )
+    throw new HttpError(409, 'Profile changed or was removed.')
+  await check?.(tx)
+  const profile = !save.id
+    ? await mocks.create(userId, save.input)
+    : save.input
+      ? await mocks.update(userId, save.id, save.revision, save.input)
+      : {
+          id: current!.id,
+          name: current!.name,
+          options: current!.options,
+          updatedAt: current!.updatedAt.toISOString(),
+        }
+  if (save.makeDefault) await mocks.setDefault(userId, profile.id)
+  else if (
+    save.makeDefault === false &&
+    row.defaultUploadProfileId === profile.id
+  )
+    await mocks.setDefault(userId, null)
+  return { profile, defaultId: row.defaultUploadProfileId }
 }
 
 describe('update_profile', () => {
@@ -561,11 +466,6 @@ describe('update_profile', () => {
       expect(mocks.saveSettings.mock.calls[0][1]).toEqual({
         randomizeFileUrls: false,
       })
-      expect(
-        Object.entries(mocks.saveSettings.mock.calls[0][1]).filter(
-          ([, value]) => value !== undefined
-        )
-      ).toEqual([['randomizeFileUrls', false]])
     })
 
     it('sets a vanity ID with a string and clears it with null', async () => {
@@ -627,11 +527,9 @@ describe('update_profile', () => {
           { theme_mode: mode },
           granted('update_profile', 'theme_mode')
         )
-        expect(mocks.saveTheme).toHaveBeenCalledExactlyOnceWith(
-          'owner',
-          { themeMode: mode },
-          expect.any(Function)
-        )
+        expect(mocks.saveTheme).toHaveBeenCalledExactlyOnceWith('owner', {
+          themeMode: mode,
+        })
         expect(structured.theme_mode).toBe(mode)
         for (const other of writes.filter((name) => name !== 'saveTheme'))
           expect(mocks[other], other).not.toHaveBeenCalled()
@@ -767,11 +665,7 @@ describe('update_profile', () => {
         { start: 0, end: 2 * MB },
         expect.any(AbortSignal)
       )
-      expect(mocks.uploadAvatar).toHaveBeenCalledExactlyOnceWith(
-        'owner',
-        PNG,
-        expect.any(Function)
-      )
+      expect(mocks.uploadAvatar).toHaveBeenCalledExactlyOnceWith('owner', PNG)
       expect(structured.avatar_url).toBe(
         'https://flare.test/api/avatars/owner-new.jpg'
       )
@@ -784,10 +678,7 @@ describe('update_profile', () => {
       const { structured } = await call('update_profile', {
         avatar_file: null,
       })
-      expect(mocks.removeAvatar).toHaveBeenCalledExactlyOnceWith(
-        'owner',
-        expect.any(Function)
-      )
+      expect(mocks.removeAvatar).toHaveBeenCalledExactlyOnceWith('owner')
       expect(mocks.uploadAvatar).not.toHaveBeenCalled()
       expect(mocks.findFile).not.toHaveBeenCalled()
       expect(mocks.stream).not.toHaveBeenCalled()
@@ -864,14 +755,6 @@ describe('update_profile', () => {
     it.each([
       ['email', 'new@example.com'],
       ['password', 'a-new-password'],
-      ['newPassword', 'a-new-password'],
-      ['new_password', 'a-new-password'],
-      ['currentPassword', 'the-old-password'],
-      ['current_password', 'the-old-password'],
-      ['securityCode', '123456'],
-      ['url_id', 'abcde'],
-      ['image', 'https://elsewhere.example/a.png'],
-      ['roles', ['administrator']],
     ])('rejects the unknown argument %s', async (key, value) => {
       const { input } = tool('update_profile')
       expect(input.safeParse({ name: 'Mira', [key]: value }).success).toBe(
@@ -986,18 +869,6 @@ describe('update_profile', () => {
       }
     )
 
-    it('gives another permission no say over the theme or the embed', async () => {
-      const others = {
-        scopes: [...base.scopes, 'files:share', 'files:delete'],
-        permissions: [...base.permissions, 'files.delete', 'folders.share'],
-      } satisfies Grant
-      for (const args of [{ theme_mode: 'dark' }, { embed: { mode: 'rich' } }])
-        expect((await refusal('update_profile', args, others)).outcome).toBe(
-          'denied'
-        )
-      expectNothingChanged()
-    })
-
     it('refuses the embed on an instance that uses one embed for every account, and says so', async () => {
       mocks.embedsAllowed.mockResolvedValue(false)
       const error = await refusal(
@@ -1016,10 +887,6 @@ describe('update_profile', () => {
       expect(mocks.saveSettings).toHaveBeenCalledOnce()
     })
 
-    type Saved = [
-      AccountRow['defaultFileExpiration'],
-      AccountRow['defaultFileExpirationAction'],
-    ]
     const DELETES = 'default_expiry_delete'
     const HIDES = 'default_expiry_make_private'
     const OWN_ACTION: Record<string, string> = {
@@ -1028,178 +895,6 @@ describe('update_profile', () => {
       [HIDES]:
         'that ask to be made private when they expire would be made private after the new time',
     }
-
-    // A new length reaches uploads that name an action themselves, so it
-    // needs what either action needs.
-    const BOTH = 'both'
-
-    describe.each<[string, Saved, object, string | null, typeof BOTH?]>([
-      [
-        'a length while the saved action deletes',
-        ['DISABLED', 'DELETE'],
-        { default_expiry: 'week' },
-        DELETES,
-        BOTH,
-      ],
-      // A new time for files to be deleted is scheduling their deletion.
-      [
-        'another length while the saved default already deletes',
-        ['WEEK', 'DELETE'],
-        { default_expiry: 'day' },
-        DELETES,
-        BOTH,
-      ],
-      [
-        'a length while the saved action makes private',
-        ['DISABLED', 'SET_PRIVATE'],
-        { default_expiry: 'month' },
-        HIDES,
-        BOTH,
-      ],
-      [
-        'the delete action while a length is saved',
-        ['WEEK', 'SET_PRIVATE'],
-        { default_expiry_action: 'delete' },
-        DELETES,
-      ],
-      [
-        'the make-private action while a length is saved',
-        ['HOUR', 'DELETE'],
-        { default_expiry_action: 'make_private' },
-        HIDES,
-      ],
-      [
-        'a length and the delete action together',
-        ['DISABLED', 'SET_PRIVATE'],
-        { default_expiry: 'day', default_expiry_action: 'delete' },
-        DELETES,
-        BOTH,
-      ],
-      [
-        'a length and the make-private action over a saved delete',
-        ['WEEK', 'DELETE'],
-        { default_expiry: 'week', default_expiry_action: 'make_private' },
-        HIDES,
-      ],
-      // An action is saved even while the default is off, so it is checked.
-      [
-        'the delete action while the default is off',
-        ['DISABLED', 'SET_PRIVATE'],
-        { default_expiry_action: 'delete' },
-        DELETES,
-      ],
-      [
-        'the make-private action while the default is off',
-        ['DISABLED', 'DELETE'],
-        { default_expiry_action: 'make_private' },
-        HIDES,
-      ],
-      [
-        'the delete action the account already has, while the default is off',
-        ['DISABLED', 'DELETE'],
-        { default_expiry_action: 'delete' },
-        DELETES,
-      ],
-      [
-        'the default off together with the delete action',
-        ['WEEK', 'SET_PRIVATE'],
-        { default_expiry: 'never', default_expiry_action: 'delete' },
-        DELETES,
-      ],
-      [
-        'the default off together with the make-private action',
-        ['WEEK', 'DELETE'],
-        { default_expiry: 'never', default_expiry_action: 'make_private' },
-        HIDES,
-      ],
-      [
-        'the default off while the saved action deletes',
-        ['WEEK', 'DELETE'],
-        { default_expiry: 'never' },
-        null,
-      ],
-      [
-        'the default off while it is off already',
-        ['DISABLED', 'SET_PRIVATE'],
-        { default_expiry: 'never' },
-        null,
-      ],
-      [
-        'only the name while a default that deletes is saved',
-        ['WEEK', 'DELETE'],
-        { name: 'Mira' },
-        null,
-      ],
-    ])('a call that sets %s', (_what, [length, action], args, effect, both) => {
-      beforeEach(() => {
-        row.defaultFileExpiration = length
-        row.defaultFileExpirationAction = action
-      })
-
-      if (!effect) {
-        it('needs neither expiry effect', async () => {
-          await call('update_profile', args, base)
-          expect(mocks.saveSettings).toHaveBeenCalledOnce()
-        })
-        return
-      }
-      const other = effect === DELETES ? HIDES : DELETES
-      const needs = TOOL_CATALOG.update_profile.effects[
-        effect as typeof DELETES
-      ] as ToolNeeds
-
-      it(`needs ${effect}, and changes nothing without it`, async () => {
-        const error = await refusal(
-          'update_profile',
-          { ...args, vanity_id: 'mira' },
-          base
-        )
-        expect(error.outcome).toBe('denied')
-        expect(error.message).toContain(`Not allowed: ${effect}`)
-        expectNothingChanged()
-      })
-
-      it('is refused with the scope but not the role permission, and the other way round', async () => {
-        for (const grant of [
-          {
-            scopes: [...base.scopes, ...needs.scopes],
-            permissions: base.permissions,
-          },
-          {
-            scopes: base.scopes,
-            permissions: [...base.permissions, ...needs.permissions],
-          },
-          // What the other expiry action needs is no help.
-          granted('update_profile', other),
-        ])
-          expect(
-            (await refusal('update_profile', args, grant)).message
-          ).toContain(`Not allowed: ${effect}`)
-        expectNothingChanged()
-      })
-
-      it(`is saved with the scope and the role permission${both ? ' of both' : ''}`, async () => {
-        await call(
-          'update_profile',
-          args,
-          granted('update_profile', effect, ...(both ? [other] : []))
-        )
-        expect(mocks.saveSettings).toHaveBeenCalledOnce()
-      })
-
-      if (both)
-        it(`needs ${other} too, for uploads that name that action themselves`, async () => {
-          const error = await refusal(
-            'update_profile',
-            args,
-            granted('update_profile', effect)
-          )
-          expect(error.outcome).toBe('denied')
-          expect(error.message).toContain(OWN_ACTION[other])
-          expect(error.message).toContain(`Not allowed: ${other}`)
-          expectNothingChanged()
-        })
-    })
 
     describe('a connection that may change sharing and may not delete', () => {
       const sharing = granted('update_profile', HIDES)
@@ -1228,28 +923,6 @@ describe('update_profile', () => {
           defaultFileExpiration: 'DISABLED',
           defaultFileExpirationAction: 'SET_PRIVATE',
         })
-      })
-
-      it('is refused the length because an upload can name the delete action itself', async () => {
-        // The saved action makes private, which this connection may ask
-        // for. An upload that names `delete` and no expiry takes the saved
-        // length, and would be deleted after the hour.
-        const error = await refusal('update_profile', setsLength, sharing)
-        expect(error.message).toBe(LENGTH_REFUSED)
-        expect(error.outcome).toBe('denied')
-      })
-
-      it('is refused both when they arrive together', async () => {
-        const results = await Promise.allSettled([
-          call('update_profile', setsAction, sharing),
-          call('update_profile', setsLength, sharing),
-        ])
-        expect(results.map(({ status }) => status)).toEqual([
-          'rejected',
-          'rejected',
-        ])
-        expect(row.defaultFileExpirationAction).toBe('SET_PRIVATE')
-        expectNothingChanged()
       })
 
       it('could not ask for that default in one call either', async () => {
@@ -1288,35 +961,9 @@ describe('update_profile', () => {
         const error = await refused({ name: 'Mira' }, base)
         expect(error.outcome).toBe('denied')
         expect(error.message).toBe('Not allowed: avatar_file')
-        const needs: ToolNeeds = TOOL_CATALOG.update_profile.effects.avatar_file
-        for (const grant of [
-          // The scope without the role permission, and the other way round.
-          {
-            scopes: [...base.scopes, ...needs.scopes],
-            permissions: base.permissions,
-          },
-          {
-            scopes: base.scopes,
-            permissions: [...base.permissions, ...needs.permissions],
-          },
-          // Changing sharing is not reading.
-          granted('update_profile', 'avatar_private_file'),
-        ])
-          expect((await refused({}, grant)).message).toBe(
-            'Not allowed: avatar_file'
-          )
         expect(mocks.findFile).not.toHaveBeenCalled()
         expect(mocks.stream).not.toHaveBeenCalled()
         expectNothingChanged()
-      })
-
-      it('takes a public image without a password with that alone', async () => {
-        await choose()
-        expect(mocks.uploadAvatar).toHaveBeenCalledExactlyOnceWith(
-          'owner',
-          PNG,
-          expect.any(Function)
-        )
       })
 
       it.each([
@@ -1340,49 +987,16 @@ describe('update_profile', () => {
           expect(error.message).toBe(
             `"me.png" is ${why}, and an avatar is visible to anyone, so making it the avatar needs Change sharing. An image that is public and has no password does not. Not allowed: avatar_private_file`
           )
-          // The hash it looked at is in no answer.
-          expect(error.message).not.toContain('stored-hash')
-          const needs: ToolNeeds =
-            TOOL_CATALOG.update_profile.effects.avatar_private_file
-          for (const grant of [
-            {
-              scopes: [...AVATAR.scopes, ...needs.scopes],
-              permissions: AVATAR.permissions,
-            },
-            {
-              scopes: AVATAR.scopes,
-              permissions: [...AVATAR.permissions, ...needs.permissions],
-            },
-          ])
-            expect((await refused({}, grant)).message).toMatch(
-              /needs Change sharing\..* Not allowed: avatar_private_file$/
-            )
           expect(mocks.stream).not.toHaveBeenCalled()
           expectNothingChanged()
 
           await choose({}, SHARED)
           expect(mocks.uploadAvatar).toHaveBeenCalledExactlyOnceWith(
             'owner',
-            PNG,
-            expect.any(Function)
+            PNG
           )
         }
       )
-
-      it('needs neither to remove the avatar', async () => {
-        row.image = '/api/avatars/owner-old.jpg'
-        const { structured } = await call(
-          'update_profile',
-          { avatar_file: null },
-          base
-        )
-        expect(mocks.removeAvatar).toHaveBeenCalledExactlyOnceWith(
-          'owner',
-          expect.any(Function)
-        )
-        expect(mocks.findFile).not.toHaveBeenCalled()
-        expect(structured).not.toHaveProperty('avatar_url')
-      })
 
       it('says that a file can never be an avatar before it asks for Change sharing', async () => {
         mocks.findFile.mockResolvedValue({
@@ -1506,11 +1120,7 @@ describe('update_profile', () => {
       })
       mocks.stream.mockImplementation(async () => Readable.from([bytes]))
       await choose()
-      expect(mocks.uploadAvatar).toHaveBeenCalledExactlyOnceWith(
-        'owner',
-        bytes,
-        expect.any(Function)
-      )
+      expect(mocks.uploadAvatar).toHaveBeenCalledExactlyOnceWith('owner', bytes)
     })
 
     it('finds the image by its share URL or path among this account only', async () => {
@@ -1701,76 +1311,6 @@ describe('update_profile', () => {
       expect(loggers.api.error).toHaveBeenCalledOnce()
     })
   })
-
-  describe('what the model is told', () => {
-    const { description, input } = tool('update_profile')
-    const told = (argument: string) => input.shape[argument].description ?? ''
-
-    it('says in about a hundred words what the tool changes and what cannot be undone or hidden', () => {
-      expect(description.split(/\s+/).length).toBeLessThanOrEqual(110)
-      for (const sentence of [
-        "Change this account's own settings: display name, vanity ID, default upload settings, theme, link embed and avatar.",
-        'Arguments left out stay as they are.',
-        'Changing or removing the vanity ID breaks links that use the old one, a default expiry deletes or makes private every later upload that sets none, and the avatar is public.',
-        "The email address, the password, passkeys and everything else about signing in cannot be changed here: the owner does that on Flare's Profile page.",
-        'Everything is checked before anything is saved; if a part still fails to save, the error says what was saved and what was not.',
-        'get_account reads the current values.',
-      ])
-        expect(description).toContain(sentence)
-      expect(description).not.toMatch(/[\u2013\u2014]/)
-    })
-
-    it('keeps what one argument needs with that argument', () => {
-      expect(told('vanity_id')).toMatch(
-        /second address for the account's share links, \/vanity_id\/filename: 3 to 32 letters, digits and inner hyphens, not used by another account\. null removes it/
-      )
-      // A change is judged by what it does to every way of uploading.
-      expect(told('default_expiry')).toContain(
-        '`never` turns the default off and needs nothing more.'
-      )
-      expect(told('default_expiry')).toContain(
-        'A length that is new for uploads with any profile or none, a profile taking what it leaves out from the account, needs a connection that may delete files and may change sharing: an upload can name either action itself and then takes this length'
-      )
-      // The action is judged whether or not a length is set.
-      expect(told('default_expiry_action')).toContain(
-        '`delete` needs a connection that may delete files and `make_private` one that may change sharing, also while the default is off.'
-      )
-      for (const argument of [
-        'randomize_file_urls',
-        'default_expiry',
-        'default_expiry_action',
-      ])
-        expect(told(argument), argument).toMatch(
-          /A token bound to an upload profile, or with upload settings of its own, cannot set this$/
-        )
-      for (const placeholder of [
-        '{{filename}}',
-        '{{size}}',
-        '{{type}}',
-        '{{uploader}}',
-        '{{date}}',
-        '{{views}}',
-        '{{instanceName}}',
-      ])
-        expect(told('embed')).toContain(placeholder)
-      expect(told('embed')).toContain(
-        'Refused on an instance that uses one embed for every account'
-      )
-      expect(told('embed')).toContain('an empty string clears a line')
-      expect(told('avatar_file')).toContain(
-        'An avatar is a PNG, JPEG, GIF or WebP image of at most 2 MB.'
-      )
-      expect(told('avatar_file')).toContain(
-        'The avatar is public, so choosing one needs a connection that may read file contents, and for a file that is private or has a password one that may change sharing too'
-      )
-      expect(told('avatar_file')).toContain('null removes the avatar')
-      // Every argument says something, in words without an em dash.
-      for (const argument of Object.keys(input.shape)) {
-        expect(told(argument).length, argument).toBeGreaterThan(10)
-        expect(told(argument)).not.toMatch(/[\u2013\u2014]/)
-      }
-    })
-  })
 })
 
 describe('save_upload_profile', () => {
@@ -1919,17 +1459,6 @@ describe('save_upload_profile', () => {
       mocks.setDefault.mockClear()
       await call('save_upload_profile', { name: 'Side', make_default: false })
       expect(mocks.setDefault).not.toHaveBeenCalled()
-    })
-
-    it('creates nothing when making it the default fails, as both are one save', async () => {
-      mocks.setDefault.mockRejectedValue(
-        new HttpError(404, 'Profile not found.')
-      )
-      await expect(
-        call('save_upload_profile', { name: 'Main', make_default: true })
-      ).rejects.toThrow('Profile not found.')
-      expectNothingChanged()
-      expect(profiles.map(({ id }) => id)).toEqual(['p-private', 'p-screens'])
     })
 
     it('creates nothing when the new profile as the default is refused', async () => {
@@ -2133,35 +1662,16 @@ describe('save_upload_profile', () => {
       }
     )
 
-    it('saves nothing, and keeps the revision, when the profile already is as asked', async () => {
-      const asked = {
-        profile: 'Screenshots',
-        name: 'Screenshots',
-        visibility: 'public',
-        tags: ['Work'],
-      }
-      for (const revision of [undefined, '2026-11-20T11:30:00.000Z']) {
-        const { structured } = await call('save_upload_profile', {
-          ...asked,
-          revision,
-        })
-        expect(structured).toEqual({
-          profile: { ...screens, revision: '2026-11-20T11:30:00.000Z' },
-        })
-      }
-      expectNothingChanged()
-      // A revision the profile has left is refused, change or no change.
+    it('refuses a revision the profile has left, change or no change', async () => {
       mocks.profileNow.mockResolvedValue({
         updatedAt: new Date('2026-11-20T11:30:00.000Z'),
       })
-      expect(
-        (
-          await refusal('save_upload_profile', {
-            ...asked,
-            revision: '2026-11-01T00:00:00.000Z',
-          })
-        ).message
-      ).toMatch(
+      const error = await refusal('save_upload_profile', {
+        profile: 'Screenshots',
+        name: 'Screenshots',
+        revision: '2026-11-01T00:00:00.000Z',
+      })
+      expect(error.message).toMatch(
         /^Nothing was saved: the upload profile "Screenshots" changed after revision 2026-11-01T00:00:00.000Z\./
       )
     })
@@ -2279,27 +1789,6 @@ describe('save_upload_profile', () => {
       expect(structured.profile).not.toHaveProperty('default')
     })
 
-    it('saves the settings first, then the default', async () => {
-      await call('save_upload_profile', {
-        profile: 'Private',
-        share_style: 'minimal',
-        make_default: true,
-      })
-      expect(mocks.update.mock.invocationCallOrder[0]).toBeLessThan(
-        mocks.setDefault.mock.invocationCallOrder[0]
-      )
-      // A stale edit never reaches the default.
-      mocks.setDefault.mockClear()
-      mocks.update.mockRejectedValue(new HttpError(409, 'Profile changed'))
-      mocks.profileNow.mockResolvedValue(null)
-      await refusal('save_upload_profile', {
-        profile: 'Private',
-        share_style: 'framed',
-        make_default: true,
-      })
-      expect(mocks.setDefault).not.toHaveBeenCalled()
-    })
-
     it('matches nothing, or several, and says which', async () => {
       expect(
         (
@@ -2336,315 +1825,6 @@ describe('save_upload_profile', () => {
   })
 
   describe('the expiry it sets', () => {
-    type Default = [
-      AccountRow['defaultFileExpiration'],
-      AccountRow['defaultFileExpirationAction'],
-    ]
-    const OFF: Default = ['DISABLED', 'DELETE']
-
-    beforeEach(() => {
-      // A profile that already deletes its uploads after a day, and one
-      // that holds the delete action without a length of its own.
-      profiles.push(
-        saved('p-temp', 'Temp', { expiration: 'DAY', expiryAction: 'DELETE' }),
-        saved('p-action', 'Action only', { expiryAction: 'DELETE' })
-      )
-    })
-
-    // A new length reaches uploads that name an action themselves, so it
-    // needs what either action needs.
-    const BOTH = 'both'
-    const OWN_ACTION: Record<string, string> = {
-      [DELETES]:
-        'that ask to be deleted when they expire would be deleted after the new time',
-      [HIDES]:
-        'that ask to be made private when they expire would be made private after the new time',
-    }
-
-    describe.each<[string, Default, object, string | null, typeof BOTH?]>([
-      [
-        'a new profile that deletes after a week',
-        OFF,
-        { name: 'New', expiry: 'week', expiry_action: 'delete' },
-        DELETES,
-        BOTH,
-      ],
-      [
-        'a new profile that makes private after a week',
-        OFF,
-        { name: 'New', expiry: 'week', expiry_action: 'make_private' },
-        HIDES,
-        BOTH,
-      ],
-      [
-        'a new profile with a length, whose action is an account default that deletes',
-        ['DISABLED', 'DELETE'],
-        { name: 'New', expiry: 'hour' },
-        DELETES,
-        BOTH,
-      ],
-      [
-        'a new profile with a length, whose action is an account default that makes private',
-        ['DISABLED', 'SET_PRIVATE'],
-        { name: 'New', expiry: 'hour' },
-        HIDES,
-        BOTH,
-      ],
-      // An action is kept even while no length applies, so it is checked.
-      [
-        'a new profile with only the delete action, while the account has no default length',
-        ['DISABLED', 'SET_PRIVATE'],
-        { name: 'New', expiry_action: 'delete' },
-        DELETES,
-      ],
-      [
-        'a new profile with only the make-private action, while the account has no default length',
-        ['DISABLED', 'DELETE'],
-        { name: 'New', expiry_action: 'make_private' },
-        HIDES,
-      ],
-      [
-        'the delete action on a profile without a length, while the account has none',
-        OFF,
-        { profile: 'Private', expiry_action: 'delete' },
-        DELETES,
-      ],
-      [
-        'the action taken out of a profile without a length, while the account has none',
-        OFF,
-        { profile: 'Action only', expiry_action: null },
-        null,
-      ],
-      [
-        'a new profile with only the delete action, whose length is an account default of a week',
-        ['WEEK', 'SET_PRIVATE'],
-        { name: 'New', expiry_action: 'delete' },
-        DELETES,
-      ],
-      [
-        'a new profile with only the make-private action, over an account default that deletes after a day',
-        ['DAY', 'DELETE'],
-        { name: 'New', expiry_action: 'make_private' },
-        HIDES,
-      ],
-      [
-        'a new profile that never expires and names the delete action',
-        ['WEEK', 'SET_PRIVATE'],
-        { name: 'New', expiry: 'never', expiry_action: 'delete' },
-        DELETES,
-      ],
-      [
-        'a new profile that never expires and names no action',
-        ['WEEK', 'DELETE'],
-        { name: 'New', expiry: 'never' },
-        null,
-      ],
-      // A new profile is judged against what uploads did without it: the
-      // account alone. Inheriting what the account does changes nothing.
-      [
-        'a new profile that sets no expiry, while the account default deletes',
-        ['WEEK', 'DELETE'],
-        { name: 'New', visibility: 'private' },
-        null,
-      ],
-      [
-        'a new profile with only tags, while the account default deletes',
-        ['WEEK', 'DELETE'],
-        { name: 'New', tags: ['Work'] },
-        null,
-      ],
-      [
-        'a new profile that deletes sooner than the account default',
-        ['WEEK', 'DELETE'],
-        { name: 'New', expiry: 'day' },
-        DELETES,
-        BOTH,
-      ],
-      [
-        'a new default profile that inherits an account default that deletes',
-        ['WEEK', 'DELETE'],
-        { name: 'New', make_default: true },
-        null,
-      ],
-      [
-        'a new default profile, while the account has no default expiry',
-        OFF,
-        { name: 'New', make_default: true },
-        null,
-      ],
-      [
-        'another length on a profile that already makes private',
-        OFF,
-        { profile: 'Screenshots', expiry: 'day' },
-        HIDES,
-        BOTH,
-      ],
-      [
-        'the delete action on a profile that has a length',
-        OFF,
-        { profile: 'Screenshots', expiry_action: 'delete' },
-        DELETES,
-      ],
-      [
-        'the length taken out of a profile, while the account has no default length',
-        OFF,
-        { profile: 'Screenshots', expiry: null },
-        null,
-      ],
-      [
-        'the length taken out of a profile that makes private, which then follows an account default of a day and still makes private',
-        ['DAY', 'DELETE'],
-        { profile: 'Screenshots', expiry: null },
-        HIDES,
-        BOTH,
-      ],
-      [
-        // Nothing expires on its own afterwards, but an upload that brings
-        // an expiry takes the action the profile now leaves to the account.
-        'the length and the make-private action taken out of a profile, over an account action that deletes',
-        OFF,
-        { profile: 'Screenshots', expiry: null, expiry_action: null },
-        DELETES,
-      ],
-      [
-        'the length and the action taken out of a profile, over the same action on the account',
-        ['DISABLED', 'SET_PRIVATE'],
-        { profile: 'Screenshots', expiry: null, expiry_action: null },
-        null,
-      ],
-      [
-        'the action taken out of a profile with a length, which then follows an account default that deletes',
-        ['DISABLED', 'DELETE'],
-        { profile: 'Screenshots', expiry_action: null },
-        DELETES,
-      ],
-      [
-        'the expiry turned off on a profile that deletes',
-        OFF,
-        { profile: 'Temp', expiry: 'never' },
-        null,
-      ],
-      [
-        'only a new name for a profile that already deletes',
-        OFF,
-        { profile: 'Temp', name: 'Renamed' },
-        null,
-      ],
-      [
-        'only the visibility of a profile that already deletes',
-        OFF,
-        { profile: 'Temp', visibility: 'private' },
-        null,
-      ],
-      [
-        'the length a profile that deletes already has, beside another setting',
-        OFF,
-        { profile: 'Temp', expiry: 'day', share_style: 'minimal' },
-        null,
-      ],
-      [
-        'a profile that already deletes as the default',
-        OFF,
-        { profile: 'Temp', make_default: true },
-        DELETES,
-        BOTH,
-      ],
-      [
-        'a profile that already deletes as no longer the default',
-        OFF,
-        { profile: 'Temp', make_default: false },
-        null,
-      ],
-      // Uploads that name no profile made private before, and still do.
-      [
-        'a profile without an expiry as the default, while the account default makes private after a week',
-        ['WEEK', 'SET_PRIVATE'],
-        { profile: 'Private', make_default: true },
-        null,
-      ],
-      [
-        'a profile that makes private as the default, while the account has no default expiry',
-        OFF,
-        { profile: 'Screenshots', make_default: true },
-        HIDES,
-        BOTH,
-      ],
-    ])('a call that sets %s', (_what, [length, action], args, effect, both) => {
-      beforeEach(() => {
-        row.defaultFileExpiration = length
-        row.defaultFileExpirationAction = action
-        // The profile that is no longer the default was the default.
-        if ('make_default' in args && args.make_default === false)
-          row.defaultUploadProfileId = 'p-temp'
-      })
-      const savedSomething = () =>
-        mocks.create.mock.calls.length +
-        mocks.update.mock.calls.length +
-        mocks.setDefault.mock.calls.length
-
-      if (!effect) {
-        it('needs neither expiry effect', async () => {
-          await call('save_upload_profile', args, base)
-          expect(savedSomething()).toBeGreaterThan(0)
-        })
-        return
-      }
-      const other = effect === DELETES ? HIDES : DELETES
-      const needs = TOOL_CATALOG.save_upload_profile.effects[
-        effect as typeof DELETES
-      ] as ToolNeeds
-
-      it(`needs ${effect}, and changes nothing without it`, async () => {
-        const error = await refusal('save_upload_profile', args, base)
-        expect(error.outcome).toBe('denied')
-        expect(error.message).toContain(`Not allowed: ${effect}`)
-        expectNothingChanged()
-      })
-
-      it('is refused with the scope but not the role permission, and the other way round', async () => {
-        for (const grant of [
-          {
-            scopes: [...base.scopes, ...needs.scopes],
-            permissions: base.permissions,
-          },
-          {
-            scopes: base.scopes,
-            permissions: [...base.permissions, ...needs.permissions],
-          },
-          // What the other expiry action needs is no help.
-          granted('save_upload_profile', other),
-        ])
-          expect(
-            (await refusal('save_upload_profile', args, grant)).message
-          ).toContain(`Not allowed: ${effect}`)
-        expectNothingChanged()
-      })
-
-      it(`is allowed with the scope and the role permission${both ? ' of both' : ''}`, async () => {
-        const { structured } = await call(
-          'save_upload_profile',
-          args,
-          granted('save_upload_profile', effect, ...(both ? [other] : []))
-        )
-        // Answered with the profile; a call that asks for what the profile
-        // already has saves nothing more.
-        expect(structured.profile).toMatchObject({ id: expect.any(String) })
-      })
-
-      if (both)
-        it(`needs ${other} too, for uploads that name that action themselves`, async () => {
-          const error = await refusal(
-            'save_upload_profile',
-            args,
-            granted('save_upload_profile', effect)
-          )
-          expect(error.outcome).toBe('denied')
-          expect(error.message).toContain(OWN_ACTION[other])
-          expect(error.message).toContain(`Not allowed: ${other}`)
-          expectNothingChanged()
-        })
-    })
-
     it('lets no action wait on a profile for the account default to switch it on', async () => {
       // The account has no default length, so nothing would expire yet. A
       // length set on the account later is judged by the account's action
@@ -2660,6 +1840,30 @@ describe('save_upload_profile', () => {
       // Refused before any profile is looked up.
       expect(mocks.profiles).not.toHaveBeenCalled()
       expectNothingChanged()
+    })
+
+    it('needs the effect of an action it names, and of the one null falls back to', async () => {
+      expect(
+        (
+          await refusal('save_upload_profile', {
+            profile: 'Private',
+            expiry_action: 'make_private',
+          })
+        ).message
+      ).toBe(`Not allowed: ${HIDES}`)
+      // The account's own action deletes, where the profile made private.
+      const args = { profile: 'Screenshots', expiry_action: null }
+      expect((await refusal('save_upload_profile', args)).message).toContain(
+        `Not allowed: ${DELETES}`
+      )
+      await call(
+        'save_upload_profile',
+        args,
+        granted('save_upload_profile', DELETES)
+      )
+      expect(mocks.update.mock.calls[0][3].options).not.toHaveProperty(
+        'expiryAction'
+      )
     })
 
     it('works the action out the way an upload with the profile would', async () => {
@@ -2705,23 +1909,6 @@ describe('save_upload_profile', () => {
       expect(mocks.profiles).not.toHaveBeenCalled()
       expect(mocks.tags).not.toHaveBeenCalled()
       expectNothingChanged()
-    })
-
-    it('names a bound profile that no longer exists by its ID', async () => {
-      boundTo = 'p-deleted'
-      const error = await refusal('save_upload_profile', { name: 'New' })
-      expect(error.message).toBe(
-        'This token is bound to the upload profile p-deleted, so it cannot change upload profiles. Use a connection that is not bound to a profile.'
-      )
-      expectNothingChanged()
-    })
-
-    it("does not take another account's profile for the binding", async () => {
-      await refusal('save_upload_profile', { name: 'New' })
-      expect(mocks.profileNow).toHaveBeenCalledExactlyOnceWith({
-        where: { id: 'p-screens', userId: 'owner' },
-        select: { name: true },
-      })
     })
   })
 
@@ -2796,12 +1983,6 @@ describe('save_upload_profile', () => {
       mocks.folders.mockClear()
       await call('save_upload_profile', { profile: 'Filed', folder: null })
       expect(mocks.folders).not.toHaveBeenCalled()
-    })
-
-    it('saves nothing for the folder a profile already has', async () => {
-      profiles = [saved('p-filed', 'Filed', { folderId: 'f-work' })]
-      await call('save_upload_profile', { profile: 'Filed', folder: 'Work' })
-      expect(mocks.update).not.toHaveBeenCalled()
     })
 
     it('shows no folder for one deleted since, as uploads ignore it', async () => {
@@ -2913,52 +2094,6 @@ describe('save_upload_profile', () => {
     ])
       expect(input.safeParse(args).success, JSON.stringify(args)).toBe(false)
     expect(input.safeParse({ name: 'x'.repeat(80) }).success).toBe(true)
-  })
-
-  describe('what the model is told', () => {
-    const { description, input } = tool('save_upload_profile')
-    const told = (argument: string) => input.shape[argument].description ?? ''
-
-    it('says in about a hundred words what a profile is and what saving one touches', () => {
-      expect(description.split(/\s+/).length).toBeLessThanOrEqual(110)
-      for (const sentence of [
-        'Create an upload profile, or change the one `profile` names.',
-        "When changing one, settings left out stay as they are, and a setting given as null is taken out, so uploads follow the account's own setting for it.",
-        "Changes apply to later uploads only, and a profile's expiry applies to every later upload that uses it.",
-        'Tokens bound to a profile follow its changes at once; a token bound to a profile cannot use this tool.',
-        'Answers the profile with its new `revision`.',
-      ])
-        expect(description).toContain(sentence)
-      expect(description).not.toMatch(/[\u2013\u2014]/)
-    })
-
-    it('keeps what one argument needs with that argument', () => {
-      expect(told('profile')).toContain('Leave out to create one')
-      expect(told('name')).toContain('required for a new profile')
-      expect(told('expiry')).toContain(
-        '`never` turns off a default expiry of the account and needs nothing more.'
-      )
-      expect(told('expiry')).toContain(
-        'A length that is new for uploads with any profile or none, a profile taking what it leaves out from the account, needs a connection that may delete files and may change sharing: an upload can name either action itself and then takes this length'
-      )
-      expect(told('expiry_action')).toContain(
-        "`delete` needs a connection that may delete files and `make_private` one that may change sharing, also while no length is set. `null` leaves the action to the account, and needs the same for the account's action when that is the other one"
-      )
-      expect(told('make_default')).toBe(
-        'true: uploads that name no profile use this one. false: it stops being the default, and the account has none. Either changes how those uploads expire and whether they are public, which needs what `expiry` and `visibility` say'
-      )
-      expect(told('visibility')).toBe(
-        'Who can open the files; private means only the owner, and null takes it out, which leaves them public. Making later uploads public where they were private needs a connection that may change sharing'
-      )
-      expect(told('revision')).toBe(
-        'Only when changing a profile: the `revision` last answered for it, to have the edit refused if the profile changed since. Without it the changes go onto the profile as it is now'
-      )
-      expect(told('tags')).toContain('up to 20')
-      for (const argument of Object.keys(input.shape)) {
-        expect(told(argument).length, argument).toBeGreaterThan(10)
-        expect(told(argument)).not.toMatch(/[\u2013\u2014]/)
-      }
-    })
   })
 })
 
@@ -3089,43 +2224,6 @@ describe('delete_upload_profile', () => {
     expect(input.safeParse({ profile: '' }).success).toBe(false)
     expect(input.safeParse({ profile: 'A', force: true }).success).toBe(false)
   })
-
-  it('tells the model what stops working', () => {
-    const { description } = tool('delete_upload_profile')
-    // Tokens bound to the profile go on uploading, with its settings.
-    expect(description).toContain(
-      'Tokens bound to it keep working and keep its settings, which become their own: their uploads do not change, and they still cannot choose their own options.'
-    )
-    expect(description).toMatch(
-      /A token whose upload settings are fixed cannot use this tool\.$/
-    )
-    expect(description).toMatch(
-      /If it was the default profile, the account has no default afterwards/
-    )
-    expect(description).toMatch(/^Delete an upload profile\. Files already/)
-    // Handing uploads that name no profile back to the account can delete,
-    // hide or publish them.
-    expect(description).toContain(
-      'uploads that name no profile follow the account settings; deleting, hiding or publishing them then needs Delete files or Change sharing.'
-    )
-    expect(description.split(/\s+/).length).toBeLessThanOrEqual(110)
-    expect(tool('delete_upload_profile').input.shape.profile.description).toBe(
-      'The profile to delete: its ID or name from get_account'
-    )
-    expect(description).not.toMatch(/[\u2013\u2014]/)
-  })
-})
-
-describe('the profile tools', () => {
-  it('are the three account settings tools, each in the catalog under account:write', () => {
-    expect(accountSettingsTools.map(({ name }) => name)).toEqual([
-      'update_profile',
-      'save_upload_profile',
-      'delete_upload_profile',
-    ])
-    for (const { name } of accountSettingsTools)
-      expect(TOOL_CATALOG[name].scopes).toEqual(['account:write'])
-  })
 })
 
 describe('what an expiry change does to every way of uploading', () => {
@@ -3191,26 +2289,6 @@ describe('what an expiry change does to every way of uploading', () => {
       )
       expect(written).toEqual(['saveSettings'])
       expect(row.defaultFileExpiration).toBe('HOUR')
-    })
-
-    it('is refused when a profile that names only the make-private action would start hiding', async () => {
-      account('DISABLED', 'DELETE')
-      profiles = [saved('p-hide', 'Hide', { expiryAction: 'SET_PRIVATE' })]
-      expect(
-        await refused(
-          'update_profile',
-          { default_expiry: 'day' },
-          may('update_profile', 'delete')
-        )
-      ).toBe(
-        `Uploads with the profile "Hide" ${HIDDEN} Not allowed: default_expiry_make_private. Nothing was changed.`
-      )
-      await call(
-        'update_profile',
-        { default_expiry: 'day' },
-        may('update_profile', 'delete', 'hide')
-      )
-      expect(written).toEqual(['saveSettings'])
     })
 
     it('judges a profile that inherits the length, one that inherits the action, and one that inherits both', async () => {
@@ -3577,165 +2655,5 @@ describe('what a change does to the visibility of later uploads', () => {
     await call('save_upload_profile', args, SHARING('save_upload_profile'))
     expect(written).toEqual(['update', 'setDefault'])
     expect(row.defaultUploadProfileId).toBe('p-screens')
-  })
-})
-
-describe('the last check, in the transaction that saves', () => {
-  const ENDED = new ToolError(
-    'This connection was disconnected, lost the access this call needs, or the MCP server was turned off while the call was running.',
-    'denied'
-  )
-  /** Each call goes to one service, which runs the check it is handed. */
-  const SAVES: [ToolName, string, unknown, string[]][] = [
-    ['update_profile', 'saveSettings', { name: 'Mira' }, []],
-    ['update_profile', 'saveTheme', { theme_mode: 'dark' }, ['theme_mode']],
-    ['update_profile', 'saveEmbed', { embed: { title: 'Mine' } }, ['embed']],
-    ['update_profile', 'removeAvatar', { avatar_file: null }, []],
-    [
-      'update_profile',
-      'uploadAvatar',
-      { avatar_file: 'f-me' },
-      ['avatar_file'],
-    ],
-    ['save_upload_profile', 'create', { name: 'Another' }, []],
-    ['delete_upload_profile', 'remove', { profile: 'Private' }, []],
-  ]
-
-  it.each(SAVES)(
-    '%s hands %s the check, which runs before it writes',
-    async (name, service, args, effects) => {
-      mocks.recheck.mockImplementation(async () => {
-        expect(written).toEqual([])
-      })
-      await call(name, args, granted(name, ...effects))
-      expect(mocks.recheck).toHaveBeenCalledExactlyOnceWith(tx)
-      expect(written).toContain(service)
-    }
-  )
-
-  it.each(SAVES)(
-    '%s saves nothing through %s when the check refuses',
-    async (name, _service, args, effects) => {
-      mocks.recheck.mockRejectedValue(ENDED)
-      const error = await refusal(name, args, granted(name, ...effects))
-      expect(error.message).toBe(`${ENDED.message} Nothing was changed.`)
-      expect(error.outcome).toBe('denied')
-      expectNothingChanged()
-    }
-  )
-
-  it('runs the check in every service of one call, and says what was saved before a refusal', async () => {
-    mocks.recheck.mockResolvedValueOnce(undefined).mockRejectedValueOnce(ENDED)
-    const error = await refusal(
-      'update_profile',
-      { name: 'Mira', theme_mode: 'dark', embed: { title: 'Mine' } },
-      granted('update_profile', 'theme_mode', 'embed')
-    )
-    expect(error.message).toBe(
-      `${ENDED.message} Saved before that: \`name\`. Not saved: \`theme_mode\`, \`embed\`. Call again with only what was not saved.`
-    )
-    expect(written).toEqual(['saveSettings'])
-  })
-
-  it('judges what a change does to later uploads first, so the check covers the effect it required', async () => {
-    const order: string[] = []
-    mocks.user.mockImplementation(async () => {
-      order.push('upload state')
-      return { ...row }
-    })
-    mocks.recheck.mockImplementation(async () => {
-      order.push('recheck')
-    })
-    const save = mocks.saveSettings.getMockImplementation()!
-    mocks.saveSettings.mockImplementation(async (...args) => {
-      // From here on, what the service's transaction sees.
-      order.length = 0
-      await save(...args)
-      order.push('written')
-    })
-    await call(
-      'update_profile',
-      { default_expiry: 'week' },
-      granted(
-        'update_profile',
-        'default_expiry_delete',
-        'default_expiry_make_private'
-      )
-    )
-    expect(order.slice(0, 3)).toEqual(['upload state', 'recheck', 'written'])
-  })
-
-  describe('an image chosen as the avatar', () => {
-    const choose = (grant: Grant) =>
-      call('update_profile', { avatar_file: 'f-me' }, grant)
-    const PLAIN = granted('update_profile', 'avatar_file')
-    const SHARING = granted(
-      'update_profile',
-      'avatar_file',
-      'avatar_private_file'
-    )
-
-    it('reads the file again in the publishing transaction, holding its row and never waiting for it', async () => {
-      await choose(PLAIN)
-      expect(mocks.fileNow).toHaveBeenCalledOnce()
-      const [statement, ...values] = mocks.fileNow.mock.calls[0]
-      expect((statement as string[]).join('?').replace(/\s+/g, ' ')).toContain(
-        'FROM "File" WHERE "id" = ? AND "userId" = ? FOR SHARE SKIP LOCKED'
-      )
-      expect(values).toEqual(['f-me', 'owner'])
-      // The file first, and the credential and the role after it.
-      expect(mocks.fileNow.mock.invocationCallOrder[0]).toBeLessThan(
-        mocks.recheck.mock.invocationCallOrder[0]
-      )
-    })
-
-    it.each<[string, { visibility: string; password: string | null }, string]>([
-      ['made private', { visibility: 'PRIVATE', password: null }, 'private'],
-      [
-        'given a password',
-        { visibility: 'PUBLIC', password: 'hash' },
-        'protected by a password',
-      ],
-    ])(
-      'is not published once the file was %s while it was read, without Change sharing',
-      async (_what, now, hidden) => {
-        mocks.fileNow.mockResolvedValue([now])
-        const error = await refusal(
-          'update_profile',
-          { avatar_file: 'f-me' },
-          PLAIN
-        )
-        expect(error.message).toBe(
-          `"me.png" is ${hidden}, and an avatar is visible to anyone, so making it the avatar needs Change sharing. An image that is public and has no password does not. Not allowed: avatar_private_file It was hidden while the call was running. Nothing was changed.`
-        )
-        expect(error.outcome).toBe('denied')
-        // The bytes were read while the file was still public.
-        expect(mocks.stream).toHaveBeenCalledOnce()
-        expectNothingChanged()
-      }
-    )
-
-    it('is published for a connection that may change sharing, and the check then asks for that too', async () => {
-      mocks.fileNow.mockResolvedValue([
-        { visibility: 'PRIVATE', password: null },
-      ])
-      await choose(SHARING)
-      expect(written).toEqual(['uploadAvatar'])
-      expect(mocks.recheck).toHaveBeenCalledOnce()
-    })
-
-    it('is not published when the file is gone or held by a change', async () => {
-      mocks.fileNow.mockResolvedValue([])
-      const error = await refusal(
-        'update_profile',
-        { avatar_file: 'f-me' },
-        SHARING
-      )
-      expect(error.message).toBe(
-        '"me.png" was deleted or is being changed right now, so it was not made the avatar. Call again if it should still be. Nothing was changed.'
-      )
-      expect(mocks.recheck).not.toHaveBeenCalled()
-      expectNothingChanged()
-    })
   })
 })

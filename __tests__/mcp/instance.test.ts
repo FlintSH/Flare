@@ -13,7 +13,6 @@ import { transitionAppearance } from '@/lib/customization/state'
 import { type EmailConfig, emailConfigSchema } from '@/lib/email/schema'
 import type { AgentPrincipal } from '@/lib/mcp/auth'
 import { TOOL_CATALOG, type ToolName } from '@/lib/mcp/catalog'
-import { type McpRequestExtra, mcpHandler } from '@/lib/mcp/server'
 import type { ToolDefinition } from '@/lib/mcp/tool'
 import { TOOLS } from '@/lib/mcp/tools'
 import {
@@ -24,7 +23,9 @@ import {
 } from '@/lib/mcp/tools/instance'
 import { keepLogos } from '@/lib/mcp/tools/instance-appearance'
 import { EMAIL_PATHS, mergeEmailChanges } from '@/lib/mcp/tools/instance-email'
-import { hasPermission } from '@/lib/permissions/catalog'
+
+import { principalFor } from './harness'
+import { rpc } from './rpc'
 
 // The tools through the real MCP server and the real settings patch, with
 // the database stood in for by a transaction that answers what each test
@@ -251,63 +252,12 @@ function principal(
   scopes: readonly string[] = ['admin:read', 'admin:settings']
 ): AgentPrincipal {
   state.permissions = [...permissions]
-  return {
-    user: {
-      // Each its own account, so the administration write limit never adds up.
-      id: `admin-${randomUUID()}`,
-      storageUsed: 0,
-      urlId: 'admin',
-      vanityId: null,
-      permissions: [...permissions] as never,
-      roles: [],
-      randomizeFileUrls: true,
-      credential: 'token',
-      apiToken: { id: 't1', scopes: [...scopes, 'mcp'], profileId: null },
-    },
-    name: 'Admin',
-    scopes,
-    credentialKey: `token:${randomUUID()}`,
-    can: (permission) => hasPermission({ permissions }, permission),
-  }
-}
-
-async function rpc(who: AgentPrincipal, name: string, args: unknown) {
-  const response = await mcpHandler().fetch(
-    new Request('https://flare.test/api/mcp', {
-      method: 'POST',
-      headers: {
-        'content-type': 'application/json',
-        accept: 'application/json, text/event-stream',
-        'mcp-protocol-version': '2025-11-25',
-      },
-      body: JSON.stringify({
-        jsonrpc: '2.0',
-        id: 1,
-        method: 'tools/call',
-        params: { name, arguments: args },
-      }),
-    }),
-    {
-      authInfo: {
-        token: '',
-        clientId: who.credentialKey,
-        scopes: [...who.scopes],
-        extra: {
-          principal: who,
-          calling: name as ToolName,
-        } satisfies McpRequestExtra,
-      },
-    }
+  return principalFor(
+    { scopes, permissions },
+    // Each its own account, so the administration write limit never adds up.
+    { id: `admin-${randomUUID()}`, urlId: 'admin', randomizeFileUrls: true },
+    `token:${randomUUID()}`
   )
-  const text = await response.text()
-  return JSON.parse(/^data: (.*)$/m.exec(text)?.[1] ?? text) as {
-    result?: {
-      isError?: boolean
-      content?: { text?: string }[]
-      structuredContent?: Record<string, unknown>
-    }
-    error?: { message: string }
-  }
 }
 
 /** An answer as a test reads it: any field, at any depth. */
@@ -323,7 +273,9 @@ async function call(
   who: AgentPrincipal = principal()
 ) {
   const context: AuditContext = {}
-  const answer = await auditContext.run(context, () => rpc(who, name, args))
+  const answer = await auditContext.run(context, () =>
+    rpc(who, '2025-11-25', 'tools/call', { name, arguments: args })
+  )
   const refused = answer.result?.isError === true || Boolean(answer.error)
   const structured = answer.result?.structuredContent
   if (!refused) definition(name).output.parse(structured)
