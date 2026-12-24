@@ -11,6 +11,10 @@ export function compact<T extends Record<string, unknown>>(value: T): T {
   ) as T
 }
 
+/** A field's name as a tool argument: `maxUses` is `max_uses`. */
+export const snakeCase = (name: string) =>
+  name.replace(/[A-Z]/g, (letter) => `_${letter.toLowerCase()}`)
+
 /**
  * Text someone else may have written: a file's contents, a paste, text read
  * from an image. It goes in its own block between boundaries no file can
@@ -58,16 +62,4 @@ export function pageOf<T>(items: readonly T[], offset: number, limit: number) {
     total: items.length,
     next_cursor: next < items.length ? encodeCursor(next) : undefined,
   }
-}
-
-/** A size as people read it, for text that states a limit. */
-export function readableBytes(bytes: number): string {
-  const units = ['bytes', 'KB', 'MB', 'GB', 'TB']
-  let value = bytes
-  let unit = 0
-  while (value >= 1024 && unit < units.length - 1) {
-    value /= 1024
-    unit++
-  }
-  return `${unit ? value.toFixed(value < 10 ? 1 : 0) : value} ${units[unit]}`
 }

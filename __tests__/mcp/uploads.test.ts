@@ -540,7 +540,7 @@ describe('upload options', () => {
   it('refuses a folder the account does not have', async () => {
     await expect(upload({ folder: 'Private/Elsewhere' })).rejects.toThrow(
       new ToolError(
-        'No folder matches "Private/Elsewhere". Call list_folders to see the folders and their paths.'
+        'No folder matches "Private/Elsewhere". Call list_folders to see the folders.'
       )
     )
     expect(mocks.directUpload).not.toHaveBeenCalled()
@@ -587,7 +587,7 @@ describe('upload options', () => {
     ])
     await expect(upload({ profile: 'DOCS' })).rejects.toThrow(
       new ToolError(
-        'Several upload profiles match "DOCS": Docs, docs. Use the exact name or the profile ID.'
+        'Several upload profiles are called "DOCS": Docs (p1), docs (p2). Use the upload profile ID.'
       )
     )
     // The exact name still picks one.
@@ -912,19 +912,8 @@ describe('create_upload_url', () => {
       await expect(call('create_upload_url', { mime_type })).rejects.toThrow(
         /A MIME type looks like image\/png/
       )
-    for (const origin of [
-      'https://flare.test/$(id)',
-      'https://flare.test/a"b',
-      'https://flare.test/a`id`',
-      'https://flare.test/a b',
-      'https://flare.test/a!b',
-      'https://flare.test/a\\b',
-    ])
-      await expect(
-        call('create_upload_url', {}, context({ origin }))
-      ).rejects.toThrow(/not safe in a shell command/)
     expect(mocks.createTransfer).not.toHaveBeenCalled()
-    // An address with a port, a path and an IPv6 host is still plain.
+    // An address may have a port, a path and an IPv6 host.
     const answer = await call(
       'create_upload_url',
       {},

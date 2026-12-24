@@ -2579,7 +2579,7 @@ suite.sequential('MCP against disposable PostgreSQL', () => {
             id: 'tess-note',
             ok: false,
             error:
-              'No file of that account has this ID. Use search_files with the same `account` to find it.',
+              'No file of that account matches. Use search_files with the same `account` to find it.',
           },
         ])
         expect(
@@ -5057,7 +5057,7 @@ suite.sequential('MCP against disposable PostgreSQL', () => {
               make_default: true,
             })
           ).rejects.toThrow(
-            `Nothing was saved: the upload profile "Safe" changed after revision ${read.updatedAt.toISOString()}. It is now at revision ${updatedAt}.`
+            'Nothing was saved: the upload profile "Safe" changed or was deleted. Read it with get_account, then call again.'
           )
           expect((await now()).defaultId).toBeNull()
           // At the revision it now has, it becomes the default.

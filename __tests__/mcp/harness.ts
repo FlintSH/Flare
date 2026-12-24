@@ -66,8 +66,6 @@ export function contextFor(
     request: new Request(`${ORIGIN}/api/mcp`, { method: 'POST' }),
     origin: ORIGIN,
     moderating: null,
-    mayModerate: false,
-    requireModeration: () => {},
     allows,
     requireEffect(effect) {
       if (!allows(effect))

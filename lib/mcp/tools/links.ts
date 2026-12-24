@@ -2,8 +2,8 @@ import * as z from 'zod'
 
 import { setAuditTarget } from '@/lib/audit'
 import {
+  type AccountShortLink,
   SHORT_CODE_MAX_LENGTH,
-  type ShortLink,
   shortLinkInputSchema,
   shortLinkUpdateSchema,
   shortLinkUrl,
@@ -11,14 +11,12 @@ import {
 import {
   createShortLink,
   deleteAccountShortLink,
-  deleteOwnShortLink,
   findAccountShortLink,
   listAccountShortLinks,
-  listOwnShortLinks,
   updateOwnShortLink,
 } from '@/lib/links/service'
 
-import { compact, decodeCursor, encodeCursor, pageOf } from '../results'
+import { compact, decodeCursor, encodeCursor } from '../results'
 import { ToolError, defineTool } from '../tool'
 import { auditAccount, moderatedAccount } from './shared'
 
@@ -31,7 +29,7 @@ const linkRowSchema = z.object({
   created_at: z.string(),
 })
 
-function linkRow(link: Omit<ShortLink, 'userId'>, origin: string) {
+function linkRow(link: AccountShortLink, origin: string) {
   return {
     id: link.id,
     code: link.shortCode,
@@ -44,9 +42,8 @@ function linkRow(link: Omit<ShortLink, 'userId'>, origin: string) {
 
 const listShortLinks = defineTool({
   name: 'list_short_links',
-  moderation: true,
   description:
-    "The short links of this account, newest first: each short URL, where it leads, how often it was followed and when it was made. `query` keeps only links whose code or target URL contains it. Returns one page; pass `next_cursor` back as `cursor`, with the same `query`, for the next. With `account`, that account's links, paged with the same `limit` throughout.",
+    "The short links of this account, newest first: each short URL, where it leads, how often it was followed and when it was made. Returns one page; pass `next_cursor` back as `cursor`, with the same `query`, for the next. With `account`, that account's links.",
   input: z.object({
     query: z
       .string()
@@ -62,53 +59,20 @@ const listShortLinks = defineTool({
     next_cursor: z.string().optional(),
   }),
   async run(args, context) {
-    const { principal, origin } = context
     const offset = decodeCursor(args.cursor)
+    const limit = args.limit ?? 20
     const account = await moderatedAccount(context)
-    if (account) {
-      // The listing the REST moderation route serves, which pages by page
-      // number, so a cursor holds only whole pages of one size.
-      const limit = args.limit ?? 20
-      if (offset % limit)
-        throw new ToolError(
-          'With `account`, keep the same `limit` while paging with a cursor, or start again without one.'
-        )
-      auditAccount(account)
-      const { urls, pagination } = await listAccountShortLinks(account.id, {
-        page: offset / limit + 1,
-        limit,
-        search: args.query?.trim() ?? '',
-      })
-      // A page past the end, after links went away, is empty rather than
-      // the last page again.
-      const links = offset >= pagination.total ? [] : urls
-      const next = offset + limit
-      return {
-        structured: compact({
-          links: links.map((link) => linkRow(link, origin)),
-          total: pagination.total,
-          next_cursor: next < pagination.total ? encodeCursor(next) : undefined,
-        }),
-      }
-    }
-    const wanted = args.query?.trim().toLowerCase()
-    const links = await listOwnShortLinks(principal.user.id)
-    const { page, total, next_cursor } = pageOf(
-      wanted
-        ? links.filter(
-            (link) =>
-              link.shortCode.toLowerCase().includes(wanted) ||
-              link.targetUrl.toLowerCase().includes(wanted)
-          )
-        : links,
-      offset,
-      args.limit ?? 20
+    if (account) auditAccount(account)
+    const { urls, pagination } = await listAccountShortLinks(
+      account?.id ?? context.principal.user.id,
+      { offset, limit, search: args.query?.trim() ?? '' }
     )
+    const next = offset + limit
     return {
       structured: compact({
-        links: page.map((link) => linkRow(link, origin)),
-        total,
-        next_cursor,
+        links: urls.map((link) => linkRow(link, context.origin)),
+        total: pagination.total,
+        next_cursor: next < pagination.total ? encodeCursor(next) : undefined,
       }),
     }
   },
@@ -117,7 +81,7 @@ const listShortLinks = defineTool({
 const createShortLinkTool = defineTool({
   name: 'create_short_link',
   description:
-    'Shorten an http or https URL. Returns a short URL on this Flare instance that redirects anyone who opens it to the target and counts the visit. Give `code` to choose what follows /u/ (letters, numbers, - and _); without it the code is random. A code another link uses in any letter case is refused. The code never changes later; update_short_link changes where the link leads.',
+    'Shorten an http or https URL. Returns a short URL on this Flare instance that redirects anyone who opens it to the target and counts the visit. A code another link uses in any letter case is refused. The code never changes later; update_short_link changes where the link leads.',
   input: z.object({
     url: z.string().max(2048).describe('The http or https URL to shorten'),
     code: z
@@ -130,7 +94,7 @@ const createShortLinkTool = defineTool({
       )
       .optional()
       .describe(
-        'The ending after /u/, such as "launch"; omit for a random one'
+        'The ending after /u/, such as "launch": letters, numbers, - and _. Omit for a random one'
       ),
   }),
   output: z.object({ link: linkRowSchema }),
@@ -158,19 +122,19 @@ function shortCodeOf(value: string) {
   return /^\/u\/([^/]+)\/?$/.exec(path)?.[1] ?? value
 }
 
-/** This account's link named by its ID, code or short URL. */
-async function ownLink(userId: string, named: string) {
+/**
+ * The account's link named by its ID, code or short URL. Only that account's
+ * links are searched, so someone else's answers like one that does not exist.
+ */
+async function pickLink(userId: string, named: string, moderating = false) {
   const value = named.trim()
-  const code = shortCodeOf(value)
-  // Only this account's links are searched, so a code or ID that belongs
-  // to someone else answers like one that does not exist.
-  const links = await listOwnShortLinks(userId)
-  const link =
-    links.find((candidate) => candidate.id === value) ??
-    links.find((candidate) => candidate.shortCode === code)
+  const link = await findAccountShortLink(userId, {
+    id: value,
+    shortCode: shortCodeOf(value),
+  })
   if (!link)
     throw new ToolError(
-      `No short link of this account matches "${named}". Call list_short_links to see them.`
+      `No short link of ${moderating ? 'that' : 'this'} account matches "${named}". Call list_short_links${moderating ? ' with the same `account`' : ''} to see them.`
     )
   return link
 }
@@ -178,7 +142,7 @@ async function ownLink(userId: string, named: string) {
 const updateShortLink = defineTool({
   name: 'update_short_link',
   description:
-    "Change where one of this account's short links leads, named by its ID, its code or its short URL. The short URL stays the same, so everyone who already has it goes to the new target from now on, and its click count is kept.",
+    "Change where one of this account's short links leads. The short URL stays the same, so everyone who already has it goes to the new target from now on, and its click count is kept.",
   input: z.object({
     link: z
       .string()
@@ -194,7 +158,7 @@ const updateShortLink = defineTool({
   async run(args, { principal, origin }) {
     const userId = principal.user.id
     const { url } = shortLinkUpdateSchema.parse({ url: args.url })
-    const link = await ownLink(userId, args.link)
+    const link = await pickLink(userId, args.link)
     setAuditTarget({ type: 'link', id: link.id, name: link.shortCode })
     const updated = await updateOwnShortLink(userId, link.id, url)
     return {
@@ -208,9 +172,8 @@ const updateShortLink = defineTool({
 
 const deleteShortLink = defineTool({
   name: 'delete_short_link',
-  moderation: true,
   description:
-    "Delete one of this account's short links, named by its ID, its code or its short URL. The short URL stops working at once and its click count is lost for good. The code becomes free again, for any account: a new link gets a random code unless one is chosen. With `account`, a link of that account, deleted as a moderator.",
+    "Delete one of this account's short links. The short URL stops working at once and its click count is lost for good. The code becomes free again, for any account: a new link gets a random code unless one is chosen. With `account`, a link of that account, deleted as a moderator.",
   input: z.object({
     link: z
       .string()
@@ -224,34 +187,11 @@ const deleteShortLink = defineTool({
     target_url: z.string().describe('Where the deleted link led'),
   }),
   async run(args, context) {
-    const value = args.link.trim()
-    const code = shortCodeOf(value)
     const account = await moderatedAccount(context)
-    if (account) {
-      // Only that account's links are searched, so another account's link
-      // answers like one that does not exist, and the delete names both.
-      const link = await findAccountShortLink(account.id, {
-        id: value,
-        shortCode: code,
-      })
-      if (!link)
-        throw new ToolError(
-          `No short link of that account matches "${args.link}". Call list_short_links with the same \`account\` to see them.`
-        )
-      setAuditTarget({ type: 'link', id: link.id, name: link.shortCode })
-      await deleteAccountShortLink(account.id, link.id)
-      return {
-        structured: {
-          id: link.id,
-          code: link.shortCode,
-          target_url: link.targetUrl,
-        },
-      }
-    }
-    const userId = context.principal.user.id
-    const link = await ownLink(userId, args.link)
+    const userId = account?.id ?? context.principal.user.id
+    const link = await pickLink(userId, args.link, Boolean(account))
     setAuditTarget({ type: 'link', id: link.id, name: link.shortCode })
-    await deleteOwnShortLink(userId, link.id)
+    await deleteAccountShortLink(userId, link.id)
     return {
       structured: {
         id: link.id,

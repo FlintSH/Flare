@@ -13,12 +13,23 @@ import { listTags } from '@/lib/tags/manage'
 import { mbToBytes } from '@/lib/utils/size'
 
 import type { AgentPrincipal } from '../auth'
+import type { ToolName } from '../catalog'
 import { type AccountSummary, resolveAccount } from '../moderation'
-import { compact } from '../results'
+import { compact, snakeCase } from '../results'
 import { type ToolContext, ToolError } from '../tool'
 
 /** The word tools take in place of a folder or tag to mean "has none". */
-export const NONE = 'none'
+const NONE = 'none'
+export const isNone = (value: string) => value.trim().toLowerCase() === NONE
+
+export const visibility = z.enum(['public', 'private'])
+export const VISIBILITY = { public: 'PUBLIC', private: 'PRIVATE' } as const
+/** The tools' word for a stored visibility. */
+export const visibilityOf = (file: { visibility: string }) =>
+  file.visibility === 'PRIVATE' ? ('private' as const) : ('public' as const)
+
+/** An account as other rows mention it. */
+export const person = z.object({ id: z.string(), name: z.string().optional() })
 
 /** A file as lists and single lookups answer it. */
 export const fileRowSchema = z.object({
@@ -27,7 +38,7 @@ export const fileRowSchema = z.object({
   type: z.string().describe('MIME type'),
   size_bytes: z.number(),
   uploaded_at: z.string(),
-  visibility: z.enum(['public', 'private']),
+  visibility,
   has_password: z.boolean().optional(),
   url: z
     .string()
@@ -47,20 +58,42 @@ type ListedFile = ReturnType<typeof fileListItem>
 /** Recorded sizes are megabytes; agents get whole bytes. */
 export const sizeBytes = (megabytes: number) => Math.round(mbToBytes(megabytes))
 
+/**
+ * What a moderator sees of another account's file: the owner's folders, tags,
+ * counts and expiry stay the owner's.
+ */
+export const sharedFileRow = (
+  file: Pick<
+    ListedFile,
+    | 'id'
+    | 'name'
+    | 'mimeType'
+    | 'size'
+    | 'uploadedAt'
+    | 'visibility'
+    | 'hasPassword'
+    | 'urlPath'
+  >,
+  origin: string
+) =>
+  compact({
+    id: file.id,
+    name: file.name,
+    type: file.mimeType,
+    size_bytes: sizeBytes(file.size),
+    uploaded_at: file.uploadedAt.toISOString(),
+    visibility: visibilityOf(file),
+    has_password: file.hasPassword || undefined,
+    url: fileUrls(file, { origin }).page,
+  })
+
 export function fileRow(
   file: ListedFile,
   origin: string,
   folders: ReadonlyMap<string, string>
 ): FileRow {
   return compact({
-    id: file.id,
-    name: file.name,
-    type: file.mimeType,
-    size_bytes: sizeBytes(file.size),
-    uploaded_at: file.uploadedAt.toISOString(),
-    visibility: file.visibility === 'PRIVATE' ? 'private' : 'public',
-    has_password: file.hasPassword || undefined,
-    url: fileUrls(file, { origin }).page,
+    ...sharedFileRow(file, origin),
     folder: file.folderId ? folders.get(file.folderId) : undefined,
     tags: file.tags.length ? file.tags.map((tag) => tag.name) : undefined,
     views: file.views,
@@ -102,66 +135,70 @@ const sameText = (a: string, b: string) =>
   a.localeCompare(b, undefined, { sensitivity: 'accent' }) === 0
 
 /**
- * The folder an argument names: its ID, its full path, or its name when only
- * one folder has it. A name several folders share is refused with their
- * paths, so the caller can say which.
+ * The item an argument names: its ID, or its name in any letter case when
+ * only one item has it. `tool` lists the items.
  */
+export function pickNamed<
+  Item extends { id: string; name: string; path?: string },
+>(kind: string, tool: ToolName, items: readonly Item[], value: string): Item {
+  const wanted = value.trim()
+  const byId = items.find((item) => item.id === wanted)
+  if (byId) return byId
+  const named = items.filter((item) => sameText(item.name, wanted))
+  if (named.length === 1) return named[0]
+  throw new ToolError(
+    named.length
+      ? `Several ${kind}s are called "${value}": ${named
+          .map(({ id, name, path }) => path ?? `${name} (${id})`)
+          .join(
+            ', '
+          )}. Use the ${named[0].path === undefined ? '' : 'full path or the '}${kind} ID.`
+      : `No ${kind} matches "${value}". Call ${tool} to see the ${kind}s.`
+  )
+}
+
+/** The folder an argument names: its ID, its full path, or its name. */
 export function pickFolder(
   folders: readonly FolderEntry[],
   value: string
 ): FolderEntry {
-  const wanted = value.trim().replace(/^\/+|\/+$/g, '')
-  const exact =
-    folders.find((folder) => folder.id === value) ??
-    folders.find((folder) => sameText(folder.path, wanted))
-  if (exact) return exact
-  const named = folders.filter((folder) => sameText(folder.name, wanted))
-  if (named.length === 1) return named[0]
-  if (named.length > 1)
-    throw new ToolError(
-      `Several folders are called "${value}": ${named
-        .map((folder) => folder.path)
-        .join(', ')}. Use the full path or the folder ID.`
-    )
-  throw new ToolError(
-    `No folder matches "${value}". Call list_folders to see the folders and their paths.`
+  const path = value.trim().replace(/^\/+|\/+$/g, '')
+  return (
+    folders.find((folder) => folder.id === path) ??
+    folders.find((folder) => sameText(folder.path, path)) ??
+    pickNamed('folder', 'list_folders', folders, path)
   )
+}
+
+/** The folder an argument names; null for "none" and for no argument. */
+export async function namedFolder(
+  userId: string,
+  value: string | null | undefined
+) {
+  return value && !isNone(value)
+    ? pickFolder(await accountFolders(userId), value)
+    : null
 }
 
 /** The `folder` filter value `GET /api/files` takes for a tool's `folder` argument. */
 export async function folderFilter(userId: string, value: string) {
-  if (value.trim().toLowerCase() === NONE) return UNFILED
-  return pickFolder(await accountFolders(userId), value).id
-}
-
-type TagEntry = Awaited<ReturnType<typeof listTags>>[number]
-
-/** The tag a value names among `tags`, by ID or by name; names are unique per account. */
-export function pickTagFrom(tags: readonly TagEntry[], value: string) {
-  const tag =
-    tags.find((candidate) => candidate.id === value) ??
-    tags.find((candidate) => sameText(candidate.name, value.trim()))
-  if (!tag)
-    throw new ToolError(
-      `No tag matches "${value}". Call list_tags to see the tags.`
-    )
-  return tag
+  return (await namedFolder(userId, value))?.id ?? UNFILED
 }
 
 /** The tag an argument names, by ID or by name. */
 export async function pickTag(userId: string, value: string) {
-  return pickTagFrom(await listTags(userId), value)
+  return (await pickTags(userId, [value]))[0]
 }
 
 /** The tags several arguments name, read from the account once. */
 export async function pickTags(userId: string, values: readonly string[]) {
   if (!values.length) return []
   const tags = await listTags(userId)
-  return values.map((value) => pickTagFrom(tags, value))
+  return values.map((value) => pickNamed('tag', 'list_tags', tags, value))
 }
 
 export async function tagFilter(userId: string, value: string) {
-  if (value.trim().toLowerCase() === NONE) return UNTAGGED
+  if (isNone(value)) return UNTAGGED
   return (await pickTag(userId, value)).id
 }
 
@@ -179,9 +216,7 @@ export const fileReference = z
  * `/user/name` path. Anyone else's file answers exactly like a missing one,
  * with `missing`. `select` must include `userId`.
  */
-export async function accountFile<
-  S extends Prisma.FileSelect & { userId: true },
->(
+async function accountFile<S extends Prisma.FileSelect & { userId: true }>(
   accountId: string,
   reference: string,
   select: S,
@@ -214,11 +249,7 @@ export async function accountFile<
   return file
 }
 
-/**
- * The account's own file an argument names: an ID, a share URL, or a
- * `/user/name` path. Anyone else's file answers exactly like a missing one.
- * `select` must include `userId`.
- */
+/** The account's own file an argument names, found as `accountFile` finds it. */
 export function ownFile<S extends Prisma.FileSelect & { userId: true }>(
   principal: AgentPrincipal,
   reference: string,
@@ -243,25 +274,11 @@ export async function filesById(userId: string, ids: readonly string[]) {
   return { unique, found }
 }
 
-/** The files a batch tool names, by ID. Missing and foreign IDs are reported together. */
-export function ownFilesById(
-  principal: AgentPrincipal,
-  ids: readonly string[]
-) {
-  return filesById(principal.user.id, ids)
-}
-
-/**
- * The account a call in moderator mode acts on, or null in owner mode. The
- * server checked the moderation needs before the tool ran; asking again here
- * keeps a tool from ever acting on another account without them.
- */
-export async function moderatedAccount(
-  context: Pick<ToolContext, 'moderating' | 'requireModeration'>
-): Promise<AccountSummary | null> {
-  if (context.moderating === null) return null
-  context.requireModeration()
-  return resolveAccount(context.moderating)
+/** The account a call in moderator mode acts on, or null in owner mode. */
+export async function moderatedAccount({
+  moderating,
+}: Pick<ToolContext, 'moderating'>): Promise<AccountSummary | null> {
+  return moderating === null ? null : resolveAccount(moderating)
 }
 
 /** What a tool says about a file of the moderated account that is not there. */
@@ -312,8 +329,8 @@ export const fileIds = z
   .describe('File IDs from search_files, 1 to 50')
 
 /**
- * The account's upload profile an argument names: its ID, its exact name, or
- * its name in another letter case when only one profile has it.
+ * The account's upload profile an argument names. Two names may differ only
+ * by letter case, so after the ID an exact one goes first.
  */
 export async function ownProfile(userId: string, value: string) {
   const wanted = value.trim()
@@ -321,23 +338,10 @@ export async function ownProfile(userId: string, value: string) {
     where: { userId },
     orderBy: { name: 'asc' },
   })
-  const exact =
+  return (
     profiles.find((profile) => profile.id === wanted) ??
-    profiles.find((profile) => profile.name === wanted)
-  if (exact) return exact
-  // Names differ by case at most here; one match is what the caller meant.
-  const named = profiles.filter(
-    (profile) => profile.name.toLowerCase() === wanted.toLowerCase()
-  )
-  if (named.length === 1) return named[0]
-  if (named.length > 1)
-    throw new ToolError(
-      `Several upload profiles match "${value}": ${named
-        .map((profile) => profile.name)
-        .join(', ')}. Use the exact name or the profile ID.`
-    )
-  throw new ToolError(
-    `No upload profile matches "${value}". Call get_account to see the upload profiles.`
+    profiles.find((profile) => profile.name === wanted) ??
+    pickNamed('upload profile', 'get_account', profiles, value)
   )
 }
 
@@ -346,8 +350,7 @@ export async function pickProfile(
   userId: string,
   value: string
 ): Promise<string | null> {
-  if (value.trim().toLowerCase() === NONE) return null
-  return (await ownProfile(userId, value)).id
+  return isNone(value) ? null : (await ownProfile(userId, value)).id
 }
 
 /** Text ended as a sentence; some services' refusals are not written as one. */
@@ -356,18 +359,22 @@ export const sentence = (text: string) =>
 
 /**
  * A value read by the schema a service or its route reads it with, so a tool
- * refuses exactly what the route refuses, in the route's words. `names` gives
- * the tool's argument for each field the schema may complain about.
+ * refuses exactly what the route refuses, in the route's words. A refusal
+ * names the argument: the field in snake case, unless `names` has another.
  */
 export function serviceInput<Schema extends z.ZodType>(
   schema: Schema,
   value: unknown,
-  names: Record<string, string>
+  names: Record<string, string> = {}
 ): z.infer<Schema> {
   const parsed = schema.safeParse(value)
   if (parsed.success) return parsed.data
   const [issue] = parsed.error.issues
-  const name = names[String(issue.path[0])]
+  const field = issue.path[0]
+  const name =
+    field === undefined
+      ? undefined
+      : (names[String(field)] ?? snakeCase(String(field)))
   throw new ToolError(name ? `\`${name}\`: ${issue.message}` : issue.message)
 }
 
@@ -385,21 +392,3 @@ export const newFileSchema = z.object({
     download_url: z.string().describe('The bytes, as a download'),
   }),
 })
-
-/**
- * What an address may hold inside double quotes in a shell command without
- * the shell reading any of it: URL characters, less `!` and `$`.
- */
-const SHELL_PLAIN = /^[A-Za-z0-9\-._~:/?#[\]@%&'()*+,;=]+$/
-
-/**
- * Refuses to write a shell command around an instance address the shell
- * would read. The rest of a transfer URL is a fixed path and a base64url
- * secret.
- */
-export function shellSafeOrigin(origin: string) {
-  if (!SHELL_PLAIN.test(origin))
-    throw new ToolError(
-      'The address of this Flare instance holds characters that are not safe in a shell command. Ask its administrator to check the address it is served under.'
-    )
-}

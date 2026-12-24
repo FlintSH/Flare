@@ -32,18 +32,17 @@ import {
   wordFor,
 } from './profile'
 import {
-  NONE,
+  VISIBILITY,
   accountFolders,
   folderPathMap,
+  namedFolder,
   ownProfile,
-  pickFolder,
   pickTags,
   sentence,
   serviceInput,
+  visibility,
 } from './shared'
 
-const VISIBILITY = { public: 'PUBLIC', private: 'PRIVATE' } as const
-const visibility = z.enum(['public', 'private'])
 const shareStyle = z.enum(['minimal', 'framed', 'delivery'])
 
 /**
@@ -58,10 +57,6 @@ async function refuseFixedToken(principal: AgentPrincipal) {
       'denied'
     )
 }
-
-// ---------------------------------------------------------------------------
-// Upload profiles
-// ---------------------------------------------------------------------------
 
 /**
  * An upload profile with its settings, as `save_upload_profile` and
@@ -96,7 +91,7 @@ export const uploadProfileSchema = z.object({
       'The folder files uploaded with the profile go in, by path; absent when it names none'
     ),
 })
-export type UploadProfileRow = z.infer<typeof uploadProfileSchema>
+type UploadProfileRow = z.infer<typeof uploadProfileSchema>
 
 /** The names of the tags these profiles add, read from the account once. */
 export async function profileTagNames(
@@ -153,30 +148,6 @@ export function uploadProfileRow(
 const asProfileRoutes = (error: unknown) =>
   uploadProfileRoutes.translate?.(error) ?? error
 
-/** Why an update was refused as stale, with where the profile stands now. */
-async function staleEdit(
-  userId: string,
-  profile: { id: string; name: string },
-  revision: string | undefined
-) {
-  const now = await prisma.uploadProfile.findFirst({
-    where: { id: profile.id, userId },
-    select: { updatedAt: true },
-  })
-  if (!now)
-    return new ToolError(
-      `Nothing was saved: the upload profile "${profile.name}" was deleted in the meantime. Call get_account to see the profiles that exist.`
-    )
-  return new ToolError(
-    revision
-      ? `Nothing was saved: the upload profile "${profile.name}" changed after revision ${revision}. It is now at revision ${now.updatedAt.toISOString()}. Call get_account to see its settings as they are, then call again with that revision, or without \`revision\` to change the profile as it now stands.`
-      : `Nothing was saved: the upload profile "${profile.name}" changed while this call ran. Call again.`
-  )
-}
-
-const BOUND_TOKENS_FOLLOW =
-  'Tokens bound to a profile follow its changes at once'
-
 /** The settings a call can put in a profile, each also removable with null. */
 const SETTING_ARGUMENTS = [
   'visibility',
@@ -190,7 +161,7 @@ const SETTING_ARGUMENTS = [
 
 const saveUploadProfileTool = defineTool({
   name: 'save_upload_profile',
-  description: `Create an upload profile, or change the one \`profile\` names. A profile is a saved set of upload settings: uploads can name it, one can be the default, and a token can be bound to one. When changing one, settings left out stay as they are, and a setting given as null is taken out, so uploads follow the account's own setting for it. Changes apply to later uploads only, and a profile's expiry applies to every later upload that uses it. ${BOUND_TOKENS_FOLLOW}; a token bound to a profile cannot use this tool. Answers the profile with its new \`revision\`.`,
+  description: `Create an upload profile, or change the one \`profile\` names. A profile is a saved set of upload settings: uploads can name it, one can be the default, and a token can be bound to one. When changing one, settings left out stay as they are, and a setting given as null is taken out, so uploads follow the account's own setting for it. Changes apply to later uploads only, and a profile's expiry applies to every later upload that uses it. Tokens bound to a profile follow its changes at once; a token bound to a profile cannot use this tool. Answers the profile with its new \`revision\`.`,
   input: z.strictObject({
     profile: z
       .string()
@@ -307,14 +278,6 @@ const saveUploadProfileTool = defineTool({
         throw new ToolError(
           'Nothing to change. Give a new `name`, a setting to change, or `make_default`.'
         )
-      // The route takes the same form: the time the profile was last saved.
-      if (
-        args.revision !== undefined &&
-        !z.string().datetime().safeParse(args.revision).success
-      )
-        throw new ToolError(
-          '`revision` must be the value last answered for this profile, such as 2026-11-22T10:15:30.000Z. Leave it out to change the profile as it is now.'
-        )
     }
 
     // The profile routes replace every setting at once, so what the call
@@ -347,12 +310,7 @@ const saveUploadProfileTool = defineTool({
           : null
       )
     if (args.folder !== undefined)
-      choose(
-        'folderId',
-        args.folder === null || args.folder.trim().toLowerCase() === NONE
-          ? null
-          : pickFolder(await accountFolders(userId), args.folder).id
-      )
+      choose('folderId', (await namedFolder(userId, args.folder))?.id ?? null)
     const input = serviceInput(
       uploadProfileInputSchema,
       { name: args.name ?? saved?.name, options },
@@ -376,7 +334,9 @@ const saveUploadProfileTool = defineTool({
       // The service answers a conflict only for a profile that is no longer
       // at the revision; a name another profile has is the database's.
       if (saved && error instanceof HttpError && error.status === 409)
-        throw await staleEdit(userId, saved, args.revision)
+        throw new ToolError(
+          `Nothing was saved: the upload profile "${saved.name}" changed or was deleted. Read it with get_account, then call again.`
+        )
       const refusal = asProfileRoutes(error)
       if (refusal instanceof HttpError && refusal.status === 409)
         throw new ToolError(

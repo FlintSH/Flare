@@ -1,5 +1,7 @@
 'use client'
 
+import type { ExpiryAction } from '@/types/events'
+
 import { ToastAction } from '@/components/ui/toast'
 import { UPLOAD_PROFILES } from '@/components/upload-profiles/profile-picker'
 
@@ -10,7 +12,7 @@ import {
   saveDefaultUploadSettings,
 } from '@/lib/client/upload-settings'
 import { useRouter } from '@/lib/router/navigation'
-import type { ExpiryAction, UploadSettingsOptions } from '@/lib/uploads/choices'
+import type { UploadSettingsOptions } from '@/lib/uploads/choices'
 import type { UploadProfileOptions } from '@/lib/uploads/schema'
 
 import { useAccountRefresh } from '@/hooks/use-account-query'

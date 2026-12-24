@@ -20,10 +20,8 @@ import { generalLimiter } from '@/lib/security/rate-limit'
 import type { AgentPrincipal } from '../auth'
 import {
   type KeyHoldingRoles,
-  everyoneHoldsKey,
   grantsKey,
   keyHoldingRoles,
-  rolesGrantKey,
 } from '../key-permissions'
 import { compact, decodeCursor, encodeCursor } from '../results'
 import { ToolError, defineTool } from '../tool'
@@ -34,7 +32,7 @@ import {
   keyRoleRefusal,
   roleReferences,
 } from './roles'
-import { serviceInput } from './shared'
+import { person, serviceInput } from './shared'
 
 /**
  * The invite routes' limit, counted per acting account rather than per
@@ -50,8 +48,6 @@ async function limitInviteChanges(principal: AgentPrincipal) {
     )
   }
 }
-
-const person = z.object({ id: z.string(), name: z.string().optional() })
 
 const inviteRowSchema = z.object({
   id: z.string(),
@@ -129,13 +125,8 @@ function linkFor(
   origin: string
 ): { url?: string; withheld: boolean } {
   if (!invite.token) return { withheld: false }
-  if (
-    grantsKey(
-      holding,
-      invite.roles.map((role) => role.id)
-    )
-  )
-    return { withheld: true }
+  const roleIds = invite.roles.map((role) => role.id)
+  if (grantsKey(holding, roleIds)) return { withheld: true }
   return { url: inviteUrl(origin, invite.token), withheld: false }
 }
 
@@ -191,7 +182,7 @@ const listInvitesTool = defineTool({
         page,
         limit: args.limit,
       },
-      { page: 'cursor', limit: 'limit' }
+      { page: 'cursor' }
     )
     const userId = principal.user.id
     const access = await getUserAccess(userId)
@@ -206,25 +197,22 @@ const listInvitesTool = defineTool({
         holding = await keyHoldingRoles(tx)
       }
     )
-    // A page past the end, after invites went away, is empty rather than
-    // the last page again.
-    const beyond = pagination.page < page
     let withheld = 0
-    const rows = beyond
-      ? []
-      : invites.map((invite) => {
-          const link = linkFor(invite, holding!, origin)
-          if (link.withheld) withheld++
-          return inviteRow(invite, link.url)
-        })
+    // A page past the end is empty rather than the last page again.
+    const rows =
+      pagination.page < page
+        ? []
+        : invites.map((invite) => {
+            const link = linkFor(invite, holding!, origin)
+            if (link.withheld) withheld++
+            return inviteRow(invite, link.url)
+          })
     return {
       structured: compact({
         invites: rows,
         total: pagination.total,
         next_cursor:
-          !beyond && pagination.page < pagination.pageCount
-            ? encodeCursor(pagination.page + 1)
-            : undefined,
+          page < pagination.pageCount ? encodeCursor(page + 1) : undefined,
         links_withheld: withheld || undefined,
         active_count: policy.activeCount,
         limits: policy.limits
@@ -287,17 +275,14 @@ const createInviteTool = defineTool({
         expiresInHours: args.expires_in_hours,
         roleIds: await assignableRoleIds(roles),
       },
-      {
-        note: 'note',
-        maxUses: 'max_uses',
-        expiresInHours: 'expires_in_hours',
-        roleIds: 'roles',
-      }
+      { roleIds: 'roles' }
     )
     // Under the role lock, in the transaction that creates the invite.
     const invite = await createInvite(principal.user.id, input, async (tx) => {
-      if (await everyoneHoldsKey(tx)) throw everyoneHoldsKeyRefusal('invite')
-      if (await rolesGrantKey(tx, input.roleIds)) throw keyRoleRefusal('invite')
+      const holding = await keyHoldingRoles(tx)
+      if (holding.everyone) throw everyoneHoldsKeyRefusal('invite')
+      if (input.roleIds.some((id) => holding.roleIds.has(id)))
+        throw keyRoleRefusal('invite')
     })
     setAuditTarget({
       type: 'invite',

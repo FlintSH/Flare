@@ -4,7 +4,7 @@
  * account route needs what the bearer route table grants that route. No server
  * imports.
  */
-import { ExpiryAction } from '@/types/events'
+import type { ExpiryAction } from '@/types/events'
 
 import { requestPermissions } from '@/lib/integrations/bearer-routes'
 
@@ -65,8 +65,8 @@ export type Action = keyof typeof ACTION_PERMISSIONS
 
 /** Scheduling an expiration also needs what it does when it runs. */
 export const EXPIRY_EFFECTS = {
-  [ExpiryAction.DELETE]: 'deleteFiles',
-  [ExpiryAction.SET_PRIVATE]: 'shareFiles',
+  DELETE: 'deleteFiles',
+  SET_PRIVATE: 'shareFiles',
 } as const satisfies Record<ExpiryAction, Action>
 
 /** The permissions the actions need together, in the order servers check them. */

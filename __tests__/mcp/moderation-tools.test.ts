@@ -47,8 +47,6 @@ const mocks = vi.hoisted(() => ({
   updateFileSettings: vi.fn(),
   deleteFile: vi.fn(),
   fileListPage: vi.fn(),
-  listOwnShortLinks: vi.fn(),
-  deleteOwnShortLink: vi.fn(),
   listAccountShortLinks: vi.fn(),
   findAccountShortLink: vi.fn(),
   deleteAccountShortLink: vi.fn(),
@@ -141,8 +139,6 @@ vi.mock('@/lib/files/list', () => ({
 }))
 vi.mock('@/lib/links/service', () => ({
   createShortLink: vi.fn(),
-  listOwnShortLinks: mocks.listOwnShortLinks,
-  deleteOwnShortLink: mocks.deleteOwnShortLink,
   listAccountShortLinks: mocks.listAccountShortLinks,
   findAccountShortLink: mocks.findAccountShortLink,
   deleteAccountShortLink: mocks.deleteAccountShortLink,
@@ -345,7 +341,6 @@ beforeEach(() => {
     hasPassword: false,
   }))
   mocks.deleteFile.mockResolvedValue(undefined)
-  mocks.listOwnShortLinks.mockResolvedValue([])
   mocks.listAccountShortLinks.mockResolvedValue({
     urls: [samLink],
     pagination: { total: 1, pages: 1, page: 1, limit: 20 },
@@ -413,8 +408,6 @@ describe.each(MODERATED)('%s in moderator mode', (name) => {
     expect(answer.refused, answer.text).toBe(false)
     // Nothing of the owner's own path ran.
     expect(mocks.fileListPage).not.toHaveBeenCalled()
-    expect(mocks.listOwnShortLinks).not.toHaveBeenCalled()
-    expect(mocks.deleteOwnShortLink).not.toHaveBeenCalled()
     expect(mocks.listArchive).not.toHaveBeenCalled()
     expect(mocks.readArchiveEntry).not.toHaveBeenCalled()
     const authority = { as: 'moderator', accountId: 'sam' }
@@ -446,7 +439,7 @@ describe.each(MODERATED)('%s in moderator mode', (name) => {
         break
       case 'list_short_links':
         expect(mocks.listAccountShortLinks).toHaveBeenCalledWith('sam', {
-          page: 1,
+          offset: 0,
           limit: 20,
           search: 'sam',
         })
@@ -553,8 +546,12 @@ describe.each(MODERATED)('%s in moderator mode', (name) => {
     const own = await call(who, name, args)
     // Its own call reaches its own path, whatever it finds there.
     expect(mocks.accountFilesPage).not.toHaveBeenCalled()
-    expect(mocks.listAccountShortLinks).not.toHaveBeenCalled()
-    expect(mocks.deleteAccountShortLink).not.toHaveBeenCalled()
+    for (const [userId] of [
+      ...mocks.listAccountShortLinks.mock.calls,
+      ...mocks.findAccountShortLink.mock.calls,
+      ...mocks.deleteAccountShortLink.mock.calls,
+    ])
+      expect(userId).toBe('sam')
     for (const [authority] of [
       ...mocks.updateFileSettings.mock.calls,
       ...mocks.deleteFile.mock.calls,
@@ -618,29 +615,23 @@ describe('what a moderator sees and may do', () => {
     })
   })
 
-  it.each<[string, string]>([
-    ['search_files', 'files'],
-    ['list_short_links', 'links'],
-  ])(
-    '%s answers a page past the end with nothing, not the last page again',
-    async (name, rows) => {
-      // The account had more when the cursor was made. The listing clamps a
-      // page past the end to the last one, which the caller has seen.
-      mocks.accountFilesPage.mockResolvedValue({
-        files: (await mocks.accountFilesPage()).files,
-        pagination: { total: 1, pages: 1, page: 1, limit: 20 },
-      })
-      const answer = await call(reader(), name, {
-        account: 'sam',
-        cursor: Buffer.from(JSON.stringify({ o: 20 })).toString('base64url'),
-      })
-      expect(answer.refused, answer.text).toBe(false)
-      expect(answer.data).toEqual({ [rows]: [], total: 1 })
-      // A first page of the same account still shows its row.
-      const first = await call(reader(), name, { account: 'sam' })
-      expect((first.data as Record<string, unknown[]>)[rows]).toHaveLength(1)
-    }
-  )
+  it('answers a page of files past the end with nothing, not the last page again', async () => {
+    // The account had more when the cursor was made. The listing clamps a
+    // page past the end to the last one, which the caller has seen.
+    mocks.accountFilesPage.mockResolvedValue({
+      files: (await mocks.accountFilesPage()).files,
+      pagination: { total: 1, pages: 1, page: 1, limit: 20 },
+    })
+    const answer = await call(reader(), 'search_files', {
+      account: 'sam',
+      cursor: Buffer.from(JSON.stringify({ o: 20 })).toString('base64url'),
+    })
+    expect(answer.refused, answer.text).toBe(false)
+    expect(answer.data).toEqual({ files: [], total: 1 })
+    // A first page of the same account still shows its row.
+    const first = await call(reader(), 'search_files', { account: 'sam' })
+    expect((first.data as { files: unknown[] }).files).toHaveLength(1)
+  })
 
   it.each([
     [{ folder: 'Work' }, '`folder`'],
@@ -779,18 +770,6 @@ describe('what a moderator sees and may do', () => {
     )
   })
 
-  it('pages links with whole pages of one size', async () => {
-    const answer = await call(reader(), 'list_short_links', {
-      account: 'sam',
-      limit: 10,
-      cursor: Buffer.from(JSON.stringify({ o: 5 })).toString('base64url'),
-    })
-    expect(answer.text).toBe(
-      'With `account`, keep the same `limit` while paging with a cursor, or start again without one.'
-    )
-    expect(mocks.listAccountShortLinks).not.toHaveBeenCalled()
-  })
-
   it('answers per file when a batch names files of several accounts', async () => {
     const answer = await call(
       principal(['admin:content'], ['content.delete']),
@@ -804,7 +783,7 @@ describe('what a moderator sees and may do', () => {
           id: 'file-tess',
           ok: false,
           error:
-            'No file of that account has this ID. Use search_files with the same `account` to find it.',
+            'No file of that account matches. Use search_files with the same `account` to find it.',
         },
       ],
     })

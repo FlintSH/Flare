@@ -1,3 +1,5 @@
+import type { ExpiryAction } from '@/types/events'
+
 import type { AppearanceDocument } from '@/lib/customization/schema'
 import type { PersonalEmbed } from '@/lib/embeds/schema'
 import type { PROFILE_SECTIONS } from '@/lib/preferences/navigation'
@@ -17,7 +19,7 @@ export interface User {
   fileCount: number
   shortUrlCount: number
   defaultFileExpiration: 'DISABLED' | 'HOUR' | 'DAY' | 'WEEK' | 'MONTH' | null
-  defaultFileExpirationAction: 'DELETE' | 'SET_PRIVATE' | null
+  defaultFileExpirationAction: ExpiryAction | null
 }
 
 export interface ProfileClientProps {

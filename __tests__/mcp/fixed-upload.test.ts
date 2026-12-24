@@ -487,8 +487,6 @@ describe('an upload URL made earlier', () => {
       request: new Request('https://flare.test/api/mcp', { method: 'POST' }),
       origin: 'https://flare.test',
       moderating: null,
-      mayModerate: false,
-      requireModeration: () => {},
       allows: () => true,
       requireEffect: () => {},
     }

@@ -17,23 +17,21 @@ import { prisma } from '@/lib/database/prisma'
 import { fileKind } from '@/lib/files/file-kind'
 import { fileUrls } from '@/lib/files/urls'
 import { FOLDER_NAME_MAX_LENGTH } from '@/lib/folders/schema'
+import { formatBytes } from '@/lib/utils/size'
 
 import type { AgentPrincipal } from '../auth'
 import { archiveActor } from '../publish-check'
-import { readableBytes } from '../results'
 import { ToolError, defineTool } from '../tool'
 import { EXPORT_MINUTES, createExportUrl } from '../transfer'
 import {
-  NONE,
   accountFolders,
   fileReference,
+  filesById,
+  namedFolder,
   newFileSchema,
   ownFile,
-  ownFilesById,
-  pickFolder,
   pickProfile,
   serviceInput,
-  shellSafeOrigin,
 } from './shared'
 
 const MINUTES = ARCHIVE_LIMITS.timeoutMs / 60_000
@@ -50,13 +48,9 @@ const profile = z
   )
 
 /**
- * The upload profile the results are published with, or null for none: the
- * one the call names, by ID or by name as the upload tools read it. A token
- * bound to a profile publishes with that profile, named or not, and is
- * refused any other, as its uploads are. The archive services select no
- * profile by themselves, so without this such a token's results would be
- * refused only once they were made. A token with upload settings of its own
- * is held to them, and to the folder they name, by the services.
+ * The upload profile the results are published with, or null for none. A
+ * token bound to a profile publishes with that profile and is refused any
+ * other here, before anything is made.
  */
 async function resultProfile(
   principal: AgentPrincipal,
@@ -94,16 +88,9 @@ async function operate<Result>(
   }
 }
 
-/** The folder an argument names, or null when it names none. */
-async function namedFolder(userId: string, value: string | undefined) {
-  return value && value.trim().toLowerCase() !== NONE
-    ? pickFolder(await accountFolders(userId), value)
-    : null
-}
-
 const extractArchiveTool = defineTool({
   name: 'extract_archive',
-  description: `Unpack an archive in this account's library into a new folder, as Extract all does in the app: each file inside becomes a file in the library, in folders that follow the archive's own. Takes a zip, tar, tar.gz, tgz or gz file of up to ${readableBytes(ARCHIVE_LIMITS.archiveBytes)} that unpacks to at most ${readableBytes(ARCHIVE_LIMITS.expandedBytes)}, ${readableBytes(ARCHIVE_LIMITS.fileBytes)} a file and ${ARCHIVE_LIMITS.entries.toLocaleString('en-US')} files and folders; any other is refused and nothing is created. ${OPERATION_NOTE} Returns the new folder and how many files were created. read_file lists what is inside first, and says whether it can be extracted.`,
+  description: `Unpack an archive in this account's library into a new folder, as Extract all does in the app: each file inside becomes a file in the library, in folders that follow the archive's own. Takes a zip, tar, tar.gz, tgz or gz file of up to ${formatBytes(ARCHIVE_LIMITS.archiveBytes)} that unpacks to at most ${formatBytes(ARCHIVE_LIMITS.expandedBytes)}, ${formatBytes(ARCHIVE_LIMITS.fileBytes)} a file and ${ARCHIVE_LIMITS.entries.toLocaleString('en-US')} files and folders; any other is refused and nothing is created. ${OPERATION_NOTE} Returns the new folder and how many files were created. read_file lists what is inside first, and says whether it can be extracted.`,
   input: z.strictObject({
     file: fileReference,
     folder_name: z
@@ -141,7 +128,6 @@ const extractArchiveTool = defineTool({
         'This file is not an archive Flare can extract. It extracts zip, tar, tar.gz, tgz and gz files.'
       )
     const parent = await namedFolder(userId, args.parent_folder)
-    // react-doctor-disable-next-line react-doctor/server-sequential-independent-await -- the folder is resolved first so its refusal comes before any profile error
     const profileId = await resultProfile(principal, args.profile)
     const input = serviceInput(
       extractArchiveSchema,
@@ -172,7 +158,7 @@ const extractArchiveTool = defineTool({
 
 const createArchiveTool = defineTool({
   name: 'create_archive',
-  description: `Pack up to ${ARCHIVE_LIMITS.selectedFiles} of this account's files into one new zip or tar.gz file in its library, as Create archive does in the app. A file may be up to ${readableBytes(ARCHIVE_LIMITS.fileBytes)} and all of them together ${readableBytes(ARCHIVE_LIMITS.expandedBytes)}; more is refused and nothing is created. ${OPERATION_NOTE} Returns the new file's ID and links.`,
+  description: `Pack up to ${ARCHIVE_LIMITS.selectedFiles} of this account's files into one new zip or tar.gz file in its library, as Create archive does in the app. A file may be up to ${formatBytes(ARCHIVE_LIMITS.fileBytes)} and all of them together ${formatBytes(ARCHIVE_LIMITS.expandedBytes)}; more is refused and nothing is created. ${OPERATION_NOTE} Returns the new file's ID and links.`,
   input: z.strictObject({
     files: z
       .array(z.string().min(1).max(128))
@@ -200,7 +186,7 @@ const createArchiveTool = defineTool({
   async run(args, { principal, origin, request }) {
     const userId = principal.user.id
     const ids = [...new Set(args.files)]
-    const { found } = await ownFilesById(principal, ids)
+    const { found } = await filesById(userId, ids)
     const unknown = ids.filter((id) => !found.has(id))
     if (unknown.length)
       throw new ToolError(
@@ -209,7 +195,6 @@ const createArchiveTool = defineTool({
           .join(', ')}. Use search_files to find the files to pack.`
       )
     const folder = await namedFolder(userId, args.folder)
-    // react-doctor-disable-next-line react-doctor/server-sequential-independent-await -- the folder is resolved first so its refusal comes before any profile error
     const profileId = await resultProfile(principal, args.profile)
     const input = serviceInput(
       createArchiveSchema,
@@ -220,12 +205,7 @@ const createArchiveTool = defineTool({
         folderId: folder?.id ?? null,
         profileId,
       },
-      {
-        fileIds: 'files',
-        name: 'name',
-        folderId: 'folder',
-        profileId: 'profile',
-      }
+      { fileIds: 'files', folderId: 'folder', profileId: 'profile' }
     )
     const actor = await archiveActor(principal, 'create_archive')
     const { file, totalBytes } = await operate(
@@ -269,7 +249,6 @@ const exportAccountTool = defineTool({
     curl: z.string().describe('Saves the export as flare-export.zip'),
   }),
   async run(_args, { principal, origin }) {
-    shellSafeOrigin(origin)
     setAuditTarget({
       type: 'user',
       id: principal.user.id,

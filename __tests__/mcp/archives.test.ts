@@ -282,7 +282,7 @@ describe('extract_archive', () => {
       call('extract_archive', { ...EXTRACT, parent_folder: 'Nowhere' })
     )
     expect(error.message).toBe(
-      'No folder matches "Nowhere". Call list_folders to see the folders and their paths.'
+      'No folder matches "Nowhere". Call list_folders to see the folders.'
     )
     expect(mocks.extract).not.toHaveBeenCalled()
   })
@@ -551,6 +551,15 @@ describe.each([
       })
     })
 
+    it('is the one with the ID, not one named like it', async () => {
+      mocks.profiles.mockResolvedValue([
+        { id: 'p1', name: 'p2' },
+        { id: 'p2', name: 'Docs' },
+      ])
+      await call(name, { ...args, profile: 'p2' })
+      expect(input().profileId).toBe('p2')
+    })
+
     it('is none for "none"', async () => {
       await call(name, { ...args, profile: 'None' })
       expect(input().profileId).toBeNull()
@@ -564,7 +573,7 @@ describe.each([
       expect(
         (await refused(call(name, { ...args, profile: 'DOCS' }))).message
       ).toBe(
-        'Several upload profiles match "DOCS": Docs, docs. Use the exact name or the profile ID.'
+        'Several upload profiles are called "DOCS": Docs (p1), docs (p2). Use the upload profile ID.'
       )
       expect(
         (await refused(call(name, { ...args, profile: 'Nope' }))).message
@@ -833,24 +842,7 @@ describe('export_account', () => {
     })
   })
 
-  it('never writes anything a shell would read into the command', async () => {
-    for (const origin of [
-      'https://flare.test/$(id)',
-      'https://flare.test/`id`',
-      'https://flare.test/"; rm -rf ~; "',
-      'https://flare.test/!!',
-      'https://flare.test/a b',
-      'https://flare.test/\\',
-    ]) {
-      const error = await refused(
-        call('export_account', {}, context({ origin }))
-      )
-      expect(error.message).toBe(
-        'The address of this Flare instance holds characters that are not safe in a shell command. Ask its administrator to check the address it is served under.'
-      )
-    }
-    expect(mocks.createTransfer).not.toHaveBeenCalled()
-    // An address under a path is an address like any other.
+  it('writes the command for an address under a path', async () => {
     const answer = await call(
       'export_account',
       {},

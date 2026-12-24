@@ -2,6 +2,8 @@
  * Upload profile constants, defaults and browser-safe helpers, apart from the
  * Zod schemas in `schema.ts`, so client routes don't bundle the validator.
  */
+import type { ExpiryAction } from '@/types/events'
+
 import { characterCount } from '@/lib/utils/text'
 
 export const EXPIRATION_VALUES = [
@@ -26,7 +28,7 @@ export const RECIPE_MAX_BYTES = 64 * 1024
 export type UploadProfileOptions = {
   visibility?: 'PUBLIC' | 'PRIVATE'
   expiration?: UploadExpiration
-  expiryAction?: 'DELETE' | 'SET_PRIVATE'
+  expiryAction?: ExpiryAction
   randomizeFileUrls?: boolean
   shareStyle?: 'minimal' | 'framed' | 'delivery'
   tagIds?: string[]

@@ -16,33 +16,26 @@ import {
   type UploadRequestOptions,
 } from '@/lib/uploads/schema'
 import { isoDateTimeWithOffset } from '@/lib/utils/iso-datetime'
+import { formatBytes } from '@/lib/utils/size'
 
 import type { AgentPrincipal } from '../auth'
 import { TOOL_CATALOG, type ToolName } from '../catalog'
-import { compact, readableBytes } from '../results'
+import { compact } from '../results'
 import { type ToolContext, ToolError, defineTool } from '../tool'
 import { UPLOAD_MINUTES, createUploadUrl } from '../transfer'
+import { EXPIRY, EXPIRY_ACTION, expiry, expiryAction } from './profile'
 import {
-  NONE,
-  accountFolders,
+  VISIBILITY,
+  namedFolder,
   newFileSchema,
-  pickFolder,
   pickProfile,
   pickTags,
-  shellSafeOrigin,
+  visibility,
 } from './shared'
 
 /** The most text one call carries, and the most binary data once decoded. */
 const MAX_TEXT_BYTES = 256 * 1024
 const MAX_BASE64_BYTES = 64 * 1024
-
-const EXPIRATIONS = {
-  hour: 'HOUR',
-  day: 'DAY',
-  week: 'WEEK',
-  month: 'MONTH',
-  never: 'DISABLED',
-} as const
 
 /**
  * A bare MIME type. The characters are held to what real types use, because
@@ -60,8 +53,7 @@ const filename = z.string().min(1).max(255)
 
 /** What every upload tool lets the caller choose about the new file. */
 const optionFields = {
-  visibility: z
-    .enum(['public', 'private'])
+  visibility: visibility
     .optional()
     .describe('Who can open the link; private means only the owner'),
   password: z
@@ -78,14 +70,12 @@ const optionFields = {
     .describe(
       'When the file expires: an ISO 8601 time with offset, such as 2026-12-01T09:00:00Z'
     ),
-  expires_in: z
-    .enum(['hour', 'day', 'week', 'month', 'never'])
+  expires_in: expiry
     .optional()
     .describe(
       'Expire this long after the upload, in place of `expires_at`; `never` turns off a default expiry'
     ),
-  expiry_action: z
-    .enum(['delete', 'make_private'])
+  expiry_action: expiryAction
     .optional()
     .describe('What happens when the file expires'),
   folder: z
@@ -134,20 +124,15 @@ async function uploadOptions(
     )
   const userId = principal.user.id
   const options: UploadRequestOptions = {}
-  if (args.visibility)
-    options.visibility = args.visibility === 'private' ? 'PRIVATE' : 'PUBLIC'
+  if (args.visibility) options.visibility = VISIBILITY[args.visibility]
   if (args.password) options.password = args.password
   if (args.expires_at) options.expiresAt = args.expires_at
-  if (args.expires_in) options.expiration = EXPIRATIONS[args.expires_in]
+  if (args.expires_in) options.expiration = EXPIRY[args.expires_in]
   if (args.expiry_action)
-    options.expiryAction =
-      args.expiry_action === 'delete' ? 'DELETE' : 'SET_PRIVATE'
+    options.expiryAction = EXPIRY_ACTION[args.expiry_action]
   // An upload profile can name a folder, so "none" asks for no folder.
   if (args.folder)
-    options.folderId =
-      args.folder.trim().toLowerCase() === NONE
-        ? null
-        : pickFolder(await accountFolders(userId), args.folder).id
+    options.folderId = (await namedFolder(userId, args.folder))?.id ?? null
   if (args.tags?.length)
     options.tagIds = [
       ...new Set((await pickTags(userId, args.tags)).map((tag) => tag.id)),
@@ -184,7 +169,7 @@ async function inlineType(bytes: Uint8Array, isText: boolean): Promise<string> {
 
 const tooLarge = (field: string, bytes: number, limit: number) =>
   new ToolError(
-    `\`${field}\` is ${bytes} bytes; this tool takes up to ${limit} (${readableBytes(limit)}). For anything larger, call create_upload_url and run the curl command it returns.`
+    `\`${field}\` is ${bytes} bytes; this tool takes up to ${limit} (${formatBytes(limit)}). For anything larger, call create_upload_url and run the curl command it returns.`
   )
 
 function utf8(field: string, text: string): Buffer {
@@ -299,7 +284,7 @@ async function publishInline(
 
 const uploadFile = defineTool({
   name: 'upload_file',
-  description: `Upload a small file whose contents are in this conversation: \`text\` up to ${readableBytes(MAX_TEXT_BYTES)}, or \`base64\` up to ${readableBytes(MAX_BASE64_BYTES)} for binary data. Returns the new file's ID and links. ${DEFAULTS_NOTE} For a file on disk, or anything larger, call create_upload_url instead, so the bytes do not pass through this conversation.`,
+  description: `Upload a small file whose contents are in this conversation: \`text\` up to ${formatBytes(MAX_TEXT_BYTES)}, or \`base64\` up to ${formatBytes(MAX_BASE64_BYTES)} for binary data. Returns the new file's ID and links. ${DEFAULTS_NOTE} For a file on disk, or anything larger, call create_upload_url instead, so the bytes do not pass through this conversation.`,
   input: z.object({
     filename,
     text: z.string().optional().describe('The contents as UTF-8 text'),
@@ -342,7 +327,7 @@ const uploadFile = defineTool({
 
 const createPaste = defineTool({
   name: 'create_paste',
-  description: `Share text or code as a paste, up to ${readableBytes(MAX_TEXT_BYTES)}. The extension of \`filename\` picks the syntax highlighting, such as snippet.py. Returns the paste's ID and links. ${DEFAULTS_NOTE}`,
+  description: `Share text or code as a paste, up to ${formatBytes(MAX_TEXT_BYTES)}. The extension of \`filename\` picks the syntax highlighting, such as snippet.py. Returns the paste's ID and links. ${DEFAULTS_NOTE}`,
   input: z.object({
     content: z.string().min(1).describe('The text or code to share'),
     filename: filename.optional().describe('Default paste.txt'),
@@ -391,7 +376,6 @@ const createUploadUrlTool = defineTool({
       .describe('Run once, with /path/to/file replaced by the file to upload'),
   }),
   async run(args, { principal, origin }) {
-    shellSafeOrigin(origin)
     const name = args.filename ? cleanName(args.filename) : undefined
     const requested = await uploadOptions(principal, args)
     // Refused now, not when the file arrives: a folder, tag or profile that is

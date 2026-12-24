@@ -1513,9 +1513,6 @@ describe('save_upload_profile', () => {
       expect(mocks.update.mock.calls[0][2]).toBe('2026-11-20T11:30:00.000Z')
       // An older one is refused under the lock, before anything is saved.
       mocks.update.mockClear()
-      mocks.profileNow.mockResolvedValue({
-        updatedAt: new Date('2026-11-20T11:30:00.000Z'),
-      })
       const error = await refusal('save_upload_profile', {
         profile: 'Screenshots',
         share_style: 'framed',
@@ -1523,12 +1520,8 @@ describe('save_upload_profile', () => {
       })
       expect(mocks.update).not.toHaveBeenCalled()
       expect(error.message).toBe(
-        'Nothing was saved: the upload profile "Screenshots" changed after revision 2026-11-19T08:00:00.000Z. It is now at revision 2026-11-20T11:30:00.000Z. Call get_account to see its settings as they are, then call again with that revision, or without `revision` to change the profile as it now stands.'
+        'Nothing was saved: the upload profile "Screenshots" changed or was deleted. Read it with get_account, then call again.'
       )
-      expect(mocks.profileNow).toHaveBeenCalledWith({
-        where: { id: 'p-screens', userId: 'owner' },
-        select: { updatedAt: true },
-      })
       expect(mocks.setDefault).not.toHaveBeenCalled()
     })
 
@@ -1539,30 +1532,21 @@ describe('save_upload_profile', () => {
           'Profile changed or was removed. Reload it before saving.'
         )
       )
-      mocks.profileNow.mockResolvedValue({
-        updatedAt: new Date('2026-11-22T07:00:00.000Z'),
-      })
       const args = { profile: 'Screenshots', share_style: 'framed' }
       expect((await refusal('save_upload_profile', args)).message).toBe(
-        'Nothing was saved: the upload profile "Screenshots" changed while this call ran. Call again.'
-      )
-      mocks.profileNow.mockResolvedValue(null)
-      expect((await refusal('save_upload_profile', args)).message).toMatch(
-        /Nothing was saved: the upload profile "Screenshots" was deleted in the meantime/
+        'Nothing was saved: the upload profile "Screenshots" changed or was deleted. Read it with get_account, then call again.'
       )
     })
 
     it.each(['yesterday', '2026-11-20', '2026-11-20T11:30:00+01:00', ''])(
-      'refuses the revision %j, which the route would refuse too',
+      'saves nothing against the revision %j, which no profile has',
       async (revision) => {
         const error = await refusal('save_upload_profile', {
           profile: 'Screenshots',
           share_style: 'framed',
           revision,
         })
-        expect(error.message).toMatch(
-          /`revision` must be the value last answered/
-        )
+        expect(error.message).toMatch(/changed or was deleted/)
         expectNothingChanged()
       }
     )
@@ -1577,7 +1561,7 @@ describe('save_upload_profile', () => {
         revision: '2026-11-01T00:00:00.000Z',
       })
       expect(error.message).toMatch(
-        /^Nothing was saved: the upload profile "Screenshots" changed after revision 2026-11-01T00:00:00.000Z\./
+        /^Nothing was saved: the upload profile "Screenshots" changed or was deleted\./
       )
     })
 
@@ -1665,7 +1649,7 @@ describe('save_upload_profile', () => {
         DEFAULTING
       )
       expect(error.message).toBe(
-        'Nothing was saved: the upload profile "Screenshots" changed after revision 2026-11-20T11:30:00.000Z. It is now at revision 2026-11-20T12:00:00.000Z. Call get_account to see its settings as they are, then call again with that revision, or without `revision` to change the profile as it now stands.'
+        'Nothing was saved: the upload profile "Screenshots" changed or was deleted. Read it with get_account, then call again.'
       )
       expectNothingChanged()
       expect(row.defaultUploadProfileId).toBeNull()
@@ -1713,7 +1697,7 @@ describe('save_upload_profile', () => {
           })
         ).message
       ).toBe(
-        'Several upload profiles match "work": Work, WORK. Use the exact name or the profile ID.'
+        'Several upload profiles are called "work": Work (p-a), WORK (p-b). Use the upload profile ID.'
       )
       // The exact name is one profile.
       await call('save_upload_profile', {
@@ -1841,7 +1825,7 @@ describe('save_upload_profile', () => {
         folder: 'Elsewhere',
       })
       expect(error.message).toBe(
-        'No folder matches "Elsewhere". Call list_folders to see the folders and their paths.'
+        'No folder matches "Elsewhere". Call list_folders to see the folders.'
       )
       expectNothingChanged()
     })
