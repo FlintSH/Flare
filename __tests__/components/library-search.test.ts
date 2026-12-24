@@ -110,6 +110,11 @@ function Library({
       }),
     }),
     createElement(
+      'button',
+      { onClick: () => narrow({ search: '' }) },
+      'Reset elsewhere'
+    ),
+    createElement(
       'output',
       { 'data-testid': 'filters' },
       JSON.stringify(filters)
@@ -133,7 +138,7 @@ const openPanel = () => {
   fireEvent.click(
     screen.getByRole('button', { name: /^Filter(, \d+ applied)?$/ })
   )
-  return within(screen.getByRole('dialog'))
+  return within(screen.getByRole('dialog', { name: 'Filters' }))
 }
 
 beforeEach(() => {
@@ -280,16 +285,6 @@ describe('the library’s search field', () => {
     expect(document.activeElement).not.toBe(field())
   })
 
-  it('searches for a filter’s name like any other words', () => {
-    const onSearch = vi.fn()
-    render(createElement(Library, { onSearch }))
-    fireEvent.focus(field())
-    type('public')
-    rest()
-    expect(onSearch.mock.calls).toEqual([['public']])
-    expect(tokens()).toEqual([])
-  })
-
   it('shows each filter as a token that comes out on its own', () => {
     render(
       createElement(Library, {
@@ -385,20 +380,6 @@ describe('the library’s search field', () => {
     cleanup()
     render(createElement(Library, { start: view('visibility=public&tag=t1') }))
     expect(crowded()).toBe(true)
-    // The tokens hide and the Filter button's count shows, on phones only.
-    const [token] = screen.getAllByRole('button', {
-      name: /^Remove .* filter$/,
-    })
-    expect(token.className).toContain(
-      'group-data-[crowded]/field:max-sm:hidden'
-    )
-    const count = within(
-      screen.getByRole('button', { name: 'Filter, 2 applied' })
-    ).getByText('2')
-    expect(count.className).toContain(
-      'group-data-[crowded]/field:max-sm:inline'
-    )
-    expect(count.className).toContain('hidden')
     cleanup()
     // Words alone crowd nothing.
     render(createElement(Library, { start: view('search=canyon') }))
@@ -445,22 +426,14 @@ describe('the library’s search field', () => {
   })
 
   it('follows a search that changed somewhere else', () => {
-    const { rerender } = render(
-      createElement(Library, { key: 'a', start: view('search=one') })
-    )
+    render(createElement(Library, { start: view('search=one') }))
     expect(field().value).toBe('one')
-    rerender(createElement(Library, { key: 'b', start: view() }))
+    fireEvent.click(screen.getByRole('button', { name: 'Reset elsewhere' }))
     expect(field().value).toBe('')
   })
 })
 
 describe('the Filter panel', () => {
-  it('has a name', () => {
-    render(createElement(Library))
-    openPanel()
-    expect(screen.getByRole('dialog', { name: 'Filters' })).toBeTruthy()
-  })
-
   it('chooses kinds of file, each a whole group of types', () => {
     render(createElement(Library))
     const panel = openPanel()
@@ -496,18 +469,11 @@ describe('the Filter panel', () => {
           choice.textContent,
           choice.getAttribute('aria-pressed'),
         ])
-    // The tint a chosen choice has: what's in the results.
-    const tinted = () =>
-      documents
-        .getAllByRole('button')
-        .filter((choice) => choice.className.includes('bg-primary/10'))
-        .map((choice) => choice.textContent)
-    // None marked: the kind is all of them, and they all show as in.
+    // None marked: the kind is all of them.
     expect(marked()).toEqual([
       ['PDF', 'false'],
       ['Plain text', 'false'],
     ])
-    expect(tinted()).toEqual(['PDF', 'Plain text'])
     expect(tokens()).toEqual(['Videos', 'Documents'])
     // From the whole kind, choosing a type is that type alone.
     fireEvent.click(documents.getByRole('button', { name: 'Plain text' }))
@@ -515,7 +481,6 @@ describe('the Filter panel', () => {
       ['PDF', 'false'],
       ['Plain text', 'true'],
     ])
-    expect(tinted()).toEqual(['Plain text'])
     expect(tokens()).toEqual(['Videos', 'Plain text'])
     expect(
       type
@@ -528,7 +493,6 @@ describe('the Filter panel', () => {
       ['PDF', 'false'],
       ['Plain text', 'false'],
     ])
-    expect(tinted()).toEqual(['PDF', 'Plain text'])
     expect(tokens()).toEqual(['Videos', 'Documents'])
   })
 

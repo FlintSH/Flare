@@ -34,7 +34,6 @@ const render = (props: { canCopyLink?: boolean; shareUrl?: string }) =>
     React.createElement(ImageLightbox, {
       images: [{ ...image, shareUrl: props.shareUrl }],
       index: 0,
-      onIndexChange: () => {},
       onClose: () => {},
       ...('canCopyLink' in props ? { canCopyLink: props.canCopyLink } : {}),
     })

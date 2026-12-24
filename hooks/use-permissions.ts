@@ -1,5 +1,3 @@
-'use client'
-
 import { useSession } from '@/lib/auth/client'
 import { type Permission, hasPermission } from '@/lib/permissions/catalog'
 

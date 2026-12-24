@@ -1,5 +1,3 @@
-'use client'
-
 import { useSyncExternalStore } from 'react'
 
 // Start collapsed. When browser storage is blocked, remember changes in this tab.

@@ -17,7 +17,7 @@ import { usePathname, useRouter } from '@/lib/router/navigation'
 import { quickUploadOptions } from '@/lib/uploads/choices'
 import type { SavedUploadSettings } from '@/lib/uploads/saved-settings'
 import { uploadTray } from '@/lib/uploads/tray'
-import { cn, formatBytes } from '@/lib/utils'
+import { cn, countOf, formatBytes } from '@/lib/utils'
 
 import { useFreshDefaults } from '@/hooks/use-fresh-defaults'
 import { usePermissions } from '@/hooks/use-permissions'
@@ -37,9 +37,6 @@ function somethingOpen() {
     )
   )
 }
-
-const plural = (count: number, word: string) =>
-  `${count} ${count === 1 ? word : `${word}s`}`
 
 type Access = {
   canUpload: boolean
@@ -62,12 +59,12 @@ function giftTitle(gift: Gift) {
   if (gift.kind === 'files') {
     const images = gift.files.every((file) => file.type.startsWith('image/'))
     const size = gift.files.reduce((sum, file) => sum + file.size, 0)
-    return `${plural(gift.files.length, images ? 'image' : 'file')} · ${formatBytes(size)}`
+    return `${countOf(gift.files.length, images ? 'image' : 'file')} · ${formatBytes(size)}`
   }
   // A name made from text holding a secret could show the secret.
   return gift.secret
-    ? plural(gift.lines, 'line')
-    : `${plural(gift.lines, 'line')} · ${suggestPasteName(gift.text, detectLanguage(gift.text))}`
+    ? countOf(gift.lines, 'line')
+    : `${countOf(gift.lines, 'line')} · ${suggestPasteName(gift.text, detectLanguage(gift.text))}`
 }
 
 function textDetail(gift: Extract<Gift, { kind: 'text' }>, access: Access) {
@@ -210,7 +207,7 @@ export function PasteAnywhere({
     })
     if (tooLarge.length && maxSize !== null)
       toast({
-        title: `${plural(tooLarge.length, 'file')} over ${formatBytes(maxSize)}`,
+        title: `${countOf(tooLarge.length, 'file')} over ${formatBytes(maxSize)}`,
         description: 'Those weren’t uploaded.',
         variant: 'destructive',
       })

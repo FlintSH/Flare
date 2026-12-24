@@ -5,7 +5,6 @@ import {
   decodeCursor,
   encodeCursor,
   pageOf,
-  readableBytes,
   untrustedBlock,
 } from '@/lib/mcp/results'
 import { ToolError } from '@/lib/mcp/tool'
@@ -182,15 +181,5 @@ describe('pageOf', () => {
       total: 0,
       next_cursor: undefined,
     })
-  })
-})
-
-describe('readableBytes', () => {
-  it('states a size the way people read it', () => {
-    expect(readableBytes(512)).toBe('512 bytes')
-    expect(readableBytes(1024)).toBe('1.0 KB')
-    expect(readableBytes(24 * 1024)).toBe('24 KB')
-    expect(readableBytes(1.5 * 1024 ** 2)).toBe('1.5 MB')
-    expect(readableBytes(3 * 1024 ** 3)).toBe('3.0 GB')
   })
 })

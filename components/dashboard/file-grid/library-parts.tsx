@@ -485,7 +485,6 @@ type Gallery = NonNullable<ReturnType<typeof useImageGallery>['gallery']>
 /** The full-screen viewer over the library's images. */
 export function LibraryLightbox({
   gallery,
-  onIndexChange,
   onClose,
   onMove,
   navigationPending,
@@ -494,7 +493,6 @@ export function LibraryLightbox({
   canCopyLink,
 }: {
   gallery: Gallery
-  onIndexChange: (index: number) => void
   onClose: () => void
   onMove: (step: -1 | 1) => void
   navigationPending: boolean
@@ -518,11 +516,9 @@ export function LibraryLightbox({
         }
       })}
       index={gallery.index}
-      onIndexChange={onIndexChange}
+      onMove={onMove}
       onClose={onClose}
       fallbackFocusRef={fallbackFocusRef}
-      onPrevious={() => onMove(-1)}
-      onNext={() => onMove(1)}
       hasPrevious={navigationStale || gallery.index > 0 || !gallery.atStart}
       hasNext={
         navigationStale ||

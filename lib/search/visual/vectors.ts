@@ -78,9 +78,7 @@ export function frameLengths(vectors: Int8Array, width: number): Float32Array {
       toCenter += value * IMAGE_CENTER[index]
     }
     lengths[frame] =
-      Math.sqrt(
-        Math.max(0, squared - 2 * toCenter + IMAGE_CENTER_LENGTH_SQUARED)
-      ) || 1
+      Math.sqrt(squared - 2 * toCenter + IMAGE_CENTER_LENGTH_SQUARED) || 1
   }
   return lengths
 }

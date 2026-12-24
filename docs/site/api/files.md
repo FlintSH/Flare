@@ -363,7 +363,7 @@ curl --fail-with-body --get \
 {
   "version": "1.0",
   "type": "link",
-  "title": "photo.png (1.80 MB)",
+  "title": "photo.png (1.8 MB)",
   "author_name": "Mira",
   "provider_name": "Flare",
   "provider_url": "https://flare.example"

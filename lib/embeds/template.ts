@@ -56,7 +56,7 @@ function renderLine(line: string, values: EmbedValues, limit: number) {
     // No more of a value than the whole line may show, plus one character so
     // a longer one still ends in the ellipsis: names have no length limit of
     // their own, and a line can repeat one many times.
-    filled.push(value.slice(0, Math.max(0, limit + 1)))
+    filled.push(value.slice(0, limit + 1))
     return FILLED
   })
   // Nothing this line was written to show is available.
@@ -74,7 +74,6 @@ function renderLine(line: string, values: EmbedValues, limit: number) {
 
 /** `text`, ending in an ellipsis at `limit` characters when it is longer. */
 export function cutToLimit(text: string, limit: number): string {
-  if (limit <= 0 || Number.isNaN(limit)) return ''
   return text.length > limit ? `${text.slice(0, limit - 1).trimEnd()}…` : text
 }
 

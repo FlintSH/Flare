@@ -110,7 +110,7 @@ describe('share page layout', () => {
     const html = await render(image)
     expect(heading(html)).toBe('Lisbon rooftops.png')
     expect(html).toContain('PNG image')
-    expect(html).toContain('1.50 MB')
+    expect(html).toContain('1.5 MB')
     expect(html).toContain('Uploaded by')
     expect(html).toContain('Alex Rivera')
     // The header comes before the preview, so the actions are in reach
@@ -140,7 +140,7 @@ describe('share page layout', () => {
     mocks.sharing = { showFilename: false }
     const html = await render(image)
     expect(heading(html)).toBe('PNG image')
-    expect(html).toContain('1.50 MB')
+    expect(html).toContain('1.5 MB')
     expect(html).not.toContain('Lisbon')
     expect(html).toContain('alt="Shared file"')
     expect(html).toContain('download="Shared file"')
@@ -165,7 +165,7 @@ describe('share page layout', () => {
     }
     const html = await render(image)
     expect(heading(html)).toBe('PNG image')
-    expect(html).not.toContain('1.50 MB')
+    expect(html).not.toContain('1.5 MB')
     expect(html).not.toContain('Uploaded by')
     expect(html).not.toContain('Alex Rivera')
   })

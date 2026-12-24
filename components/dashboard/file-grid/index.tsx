@@ -351,15 +351,8 @@ function FileLibrary({
   )
   const { timeline, isLoading, error } = library
   const [files, onVisibleFiles] = useVisibleFiles(timeline, recordPosition)
-  const {
-    gallery,
-    open,
-    close,
-    move,
-    setIndex,
-    navigationPending,
-    navigationStale,
-  } = useImageGallery(filters, files, refreshKey)
+  const { gallery, open, close, move, navigationPending, navigationStale } =
+    useImageGallery(filters, files, refreshKey)
   useLibrarySheet(files, open, sameLibrary)
   const openFolder = folders.find((folder) => folder.id === filters.folder)
   // The tags and types a filter can name.
@@ -553,7 +546,6 @@ function FileLibrary({
       {gallery && (
         <LibraryLightbox
           gallery={gallery}
-          onIndexChange={setIndex}
           onClose={close}
           onMove={(step) => void move(step)}
           navigationPending={navigationPending}

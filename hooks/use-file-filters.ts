@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 
 import {
   DEFAULT_SORT,
@@ -36,80 +36,60 @@ export function useFileFilters() {
     }
   }, [query])
 
-  const updateFilters = useCallback(
-    (changes: Partial<LibraryFilters>, typing = false) => {
-      const next = { ...currentFilters.current, ...changes }
-      const nextQuery = libraryQuery(next)
-      if (nextQuery === libraryQuery(currentFilters.current)) return
-      currentFilters.current = next
-      setFilters(next)
-      const address = `${pathname}${nextQuery ? `?${nextQuery}` : ''}`
-      // Words being typed replace the address in place, so Back leaves the
-      // library instead of stepping through every pause. The sheets' own
-      // query (`file`, `link`) isn't a filter and stays as it is.
-      if (typing) {
-        const kept = new URLSearchParams(window.location.search)
-        const merged = new URLSearchParams(nextQuery)
-        for (const key of ['file', 'link']) {
-          const value = kept.get(key)
-          if (value) merged.set(key, value)
-        }
-        const query = merged.toString()
-        // State of our own (null), so the App Router takes the address in.
-        window.history.replaceState(
-          null,
-          '',
-          `${pathname}${query ? `?${query}` : ''}`
-        )
-      } else router.push(address, { scroll: false })
-    },
-    [pathname, router]
-  )
+  const updateFilters = (changes: Partial<LibraryFilters>, typing = false) => {
+    const next = { ...currentFilters.current, ...changes }
+    const nextQuery = libraryQuery(next)
+    if (nextQuery === libraryQuery(currentFilters.current)) return
+    currentFilters.current = next
+    setFilters(next)
+    const address = `${pathname}${nextQuery ? `?${nextQuery}` : ''}`
+    // Words being typed replace the address in place, so Back leaves the
+    // library instead of stepping through every pause. The sheets' own
+    // query (`file`, `link`) isn't a filter and stays as it is.
+    if (typing) {
+      const kept = new URLSearchParams(window.location.search)
+      const merged = new URLSearchParams(nextQuery)
+      for (const key of ['file', 'link']) {
+        const value = kept.get(key)
+        if (value) merged.set(key, value)
+      }
+      const query = merged.toString()
+      // State of our own (null), so the router takes the address in.
+      window.history.replaceState(
+        null,
+        '',
+        `${pathname}${query ? `?${query}` : ''}`
+      )
+    } else router.push(address, { scroll: false })
+  }
 
   /**
    * Any change to what the library shows, from its first file. `replace`
    * keeps it in the current history step, for a change that completes the
    * one before it.
    */
-  const narrow = useCallback(
-    (changes: Partial<LibraryFilters>, replace = false) =>
-      updateFilters({ ...changes, page: 1 }, replace),
-    [updateFilters]
-  )
+  const narrow = (changes: Partial<LibraryFilters>, replace = false) =>
+    updateFilters({ ...changes, page: 1 }, replace)
   /** The words in the search field, as they're typed. */
-  const setSearch = useCallback(
-    (search: string) => updateFilters({ search, page: 1 }, true),
-    [updateFilters]
-  )
-  const setTag = useCallback(
-    (tag: string | null) => updateFilters({ tag, page: 1 }),
-    [updateFilters]
-  )
-  const setFolder = useCallback(
-    (folder: string | null) => updateFilters({ folder, page: 1 }),
-    [updateFilters]
-  )
-  const setSortBy = useCallback(
-    (sortBy: SortOption) =>
-      updateFilters({
-        sortBy,
-        page: 1,
-        ...(!isDateOrder(librarySort(sortBy)) && { groupBy: 'none' }),
-      }),
-    [updateFilters]
-  )
-  const setGroupBy = useCallback(
-    (groupBy: FileGrouping) =>
-      updateFilters({
-        groupBy,
-        page: 1,
-        ...(groupBy !== 'none' &&
-          !isDateOrder(librarySort(currentFilters.current.sortBy)) && {
-            sortBy: DEFAULT_SORT,
-          }),
-      }),
-    [updateFilters]
-  )
+  const setSearch = (search: string) => updateFilters({ search, page: 1 }, true)
+  const setTag = (tag: string | null) => updateFilters({ tag, page: 1 })
+  const setFolder = (folder: string | null) =>
+    updateFilters({ folder, page: 1 })
+  const setSortBy = (sortBy: SortOption) =>
+    updateFilters({
+      sortBy,
+      page: 1,
+      ...(!isDateOrder(librarySort(sortBy)) && { groupBy: 'none' }),
+    })
+  const setGroupBy = (groupBy: FileGrouping) =>
+    updateFilters({
+      groupBy,
+      page: 1,
+      ...(groupBy !== 'none' &&
+        !isDateOrder(librarySort(currentFilters.current.sortBy)) && {
+          sortBy: DEFAULT_SORT,
+        }),
+    })
   return {
     filters,
     urlQuery: query,

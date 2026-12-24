@@ -99,7 +99,7 @@ describe('direct media, the default', () => {
     })
     expect(document.card).toMatchObject({
       siteName: 'Flare',
-      title: 'photo.png (1.80 MB)',
+      title: 'photo.png (1.8 MB)',
       description: 'Uploaded by Mira',
     })
     const html = embedHtml(document)
@@ -116,7 +116,7 @@ describe('direct media, the default', () => {
     expect(document.card).toEqual({
       siteName: '',
       author: '',
-      title: 'clip.mp4 (1.80 MB)',
+      title: 'clip.mp4 (1.8 MB)',
       description: '',
       color: '',
     })
@@ -175,7 +175,7 @@ describe('direct media, the default', () => {
   it('gives a file with nothing to show the card instead of its bytes', () => {
     const document = page({ file: archive })
     expect(document.media).toBeNull()
-    expect(document.card.title).toBe('backup.zip (1.80 MB)')
+    expect(document.card.title).toBe('backup.zip (1.8 MB)')
     expect(embedHtml(document)).toContain(
       '<meta name="twitter:card" content="summary">'
     )
@@ -205,7 +205,7 @@ describe('rich embeds', () => {
     expect(document.card).toEqual({
       siteName: 'Flare',
       author: 'Mira',
-      title: 'photo.png (1.80 MB)',
+      title: 'photo.png (1.8 MB)',
       description: 'Uploaded by Mira',
       color: '#5b8def',
     })
@@ -213,7 +213,7 @@ describe('rich embeds', () => {
     expect(html).toContain('<meta name="theme-color" content="#5b8def">')
     expect(html).toContain('<meta property="og:site_name" content="Flare">')
     expect(html).toContain(
-      '<link rel="alternate" type="application/json+oembed" href="https://flare.example/api/oembed?url=https%3A%2F%2Fflare.example%2Fowner%2Fphoto.png&amp;format=json" title="photo.png (1.80 MB)">'
+      '<link rel="alternate" type="application/json+oembed" href="https://flare.example/api/oembed?url=https%3A%2F%2Fflare.example%2Fowner%2Fphoto.png&amp;format=json" title="photo.png (1.8 MB)">'
     )
   })
 
@@ -441,7 +441,7 @@ describe('the share page and the crawler page', () => {
     const poster = 'https://flare.example/api/files/file/thumbnail?w=1280'
     expect(visitor.match(/<meta name="twitter:[^>]*>/g)).toEqual([
       '<meta name="twitter:card" content="summary_large_image">',
-      '<meta name="twitter:title" content="clip.mp4 (1.80 MB)">',
+      '<meta name="twitter:title" content="clip.mp4 (1.8 MB)">',
       '<meta name="twitter:description" content="Uploaded by Mira">',
       `<meta name="twitter:image" content="${poster}">`,
       '<meta name="twitter:image:width" content="1280">',
@@ -450,7 +450,7 @@ describe('the share page and the crawler page', () => {
     expect(embedHtml(document)).not.toContain('twitter:')
     expect(embedMetadata(document).twitter).toEqual({
       card: 'summary_large_image',
-      title: 'clip.mp4 (1.80 MB)',
+      title: 'clip.mp4 (1.8 MB)',
       description: 'Uploaded by Mira',
       images: [{ url: poster, width: 1280, height: 720 }],
     })

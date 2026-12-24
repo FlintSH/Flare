@@ -59,15 +59,3 @@ export function pageOf<T>(items: readonly T[], offset: number, limit: number) {
     next_cursor: next < items.length ? encodeCursor(next) : undefined,
   }
 }
-
-/** A size as people read it, for text that states a limit. */
-export function readableBytes(bytes: number): string {
-  const units = ['bytes', 'KB', 'MB', 'GB', 'TB']
-  let value = bytes
-  let unit = 0
-  while (value >= 1024 && unit < units.length - 1) {
-    value /= 1024
-    unit++
-  }
-  return `${unit ? value.toFixed(value < 10 ? 1 : 0) : value} ${units[unit]}`
-}
