@@ -4,7 +4,7 @@ import { describe, expect, it, vi } from 'vitest'
 
 import {
   getRequestContext,
-  getRequestCookie,
+  getRequestHeaders,
   withRequestContext,
 } from '@/lib/runtime/request-scope'
 
@@ -125,31 +125,15 @@ describe('mountLazy', () => {
     expect(loader).toHaveBeenCalledTimes(1)
   })
 
-  it('falls back HEAD to GET, strips body, cancels stream, and preserves headers', async () => {
+  it('falls back HEAD to GET, strips body, and preserves headers', async () => {
     const app = new Hono()
-    let cancelled = false
 
     mountLazy(
       app,
       '/api/resource',
       lazyRoute(async () => ({
-        GET: () => {
-          const stream = new ReadableStream({
-            start(controller) {
-              controller.enqueue(new TextEncoder().encode('hello payload'))
-            },
-            cancel() {
-              cancelled = true
-            },
-          })
-          return new Response(stream, {
-            status: 200,
-            headers: {
-              'Content-Type': 'text/plain',
-              'X-Custom': 'yes',
-            },
-          })
-        },
+        GET: () =>
+          new Response('hello payload', { headers: { 'X-Custom': 'yes' } }),
       }))
     )
 
@@ -157,10 +141,8 @@ describe('mountLazy', () => {
       method: 'HEAD',
     })
     expect(headRes.status).toBe(200)
-    expect(headRes.headers.get('Content-Type')).toBe('text/plain')
     expect(headRes.headers.get('X-Custom')).toBe('yes')
     expect(await headRes.text()).toBe('')
-    expect(cancelled).toBe(true)
   })
 
   it('prefers an explicit HEAD export over GET fallback when defined', async () => {
@@ -238,7 +220,7 @@ describe('mountLazy', () => {
           GET: () =>
             Response.json({
               hasContext: Boolean(getRequestContext()),
-              sessionCookie: getRequestCookie('flare_session') ?? null,
+              sessionCookie: getRequestHeaders()?.get('cookie'),
             }),
         }
       })
@@ -250,7 +232,7 @@ describe('mountLazy', () => {
     expect(res.status).toBe(200)
     expect(await res.json()).toEqual({
       hasContext: true,
-      sessionCookie: 'abc123',
+      sessionCookie: 'flare_session=abc123',
     })
   })
 

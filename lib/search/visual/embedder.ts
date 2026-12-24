@@ -5,7 +5,6 @@ import { modelProcess } from '@/lib/runtime/model-process'
 import { modelDirectory } from './model'
 
 const embedder = modelProcess({
-  key: 'flare.search.visualEmbedder',
   name: 'Visual search embedder',
   script: () => childScriptPath('scripts/visual-search/embedder.mjs'),
   args: () => [modelDirectory().path],

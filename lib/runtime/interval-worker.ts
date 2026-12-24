@@ -36,20 +36,8 @@ export interface IntervalWorkerStatus {
   failures: number
 }
 
-// One registry per process, shared by every route bundle that loads this module.
-const registryKey = Symbol.for('flare.runtime.interval-workers')
-const statusKey = Symbol.for('flare.runtime.interval-worker-status')
-const processState = globalThis as typeof globalThis & {
-  [key: symbol]: unknown
-}
-const workers = (processState[registryKey] ??= new Map()) as Map<
-  string,
-  IntervalWorker
->
-const workerStatuses = (processState[statusKey] ??= new Map()) as Map<
-  string,
-  IntervalWorkerStatus
->
+const workers = new Map<string, IntervalWorker>()
+const workerStatuses = new Map<string, IntervalWorkerStatus>()
 
 /**
  * Calls `run` every `everyMs` until stopped. Runs never overlap: a run that
