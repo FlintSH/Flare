@@ -345,7 +345,7 @@ function PasteCard({
           <div className="mt-3 flex justify-end">
             <Button ref={actionRef} size="sm" onClick={onConfirm}>
               {label}
-              <kbd className="opacity-80 ml-1 hidden rounded border border-current/30 px-1 font-sans text-xs sm:inline">
+              <kbd className="opacity-80 ml-1 hidden rounded border border-current px-1 font-sans text-xs sm:inline">
                 ↵
               </kbd>
             </Button>

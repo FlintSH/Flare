@@ -60,22 +60,22 @@ export function renderAccountEmail(
     { subject: string; body: string; action?: string }
   > = {
     verify: {
-      subject: branding.verificationSubject || 'Verify your email address',
+      subject: branding.verificationSubject,
       body: `Confirm this email address for your ${instance} account. This link can only be used once and will expire.`,
       action: 'Verify email address',
     },
     reset: {
-      subject: branding.resetSubject || 'Reset your password',
+      subject: branding.resetSubject,
       body: `A password reset was requested for your ${instance} account. If this was you, use the link below to choose a new password. If you did not request it, you can ignore this email.`,
       action: 'Reset password',
     },
     change: {
-      subject: branding.changeSubject || 'Confirm your new email address',
+      subject: branding.changeSubject,
       body: `Confirm this address to use it for your ${instance} account. Your current email address remains active until the change is complete.`,
       action: 'Confirm new email address',
     },
     change_approval: {
-      subject: branding.changeSubject || 'Approve your email address change',
+      subject: 'Approve your email address change',
       body: `An email address change${input.newEmail ? ` to ${input.newEmail}` : ''} was requested for your ${instance} account. Approve the change only if you requested it and recognize the new address.`,
       action: 'Approve email change',
     },

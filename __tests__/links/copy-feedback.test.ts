@@ -2,6 +2,7 @@
 import { createElement } from 'react'
 
 import {
+  act,
   cleanup,
   fireEvent,
   render,
@@ -58,6 +59,23 @@ describe('short link copy feedback', () => {
     expect(copyText).toHaveBeenCalledWith(url)
     expect(screen.getByRole('status').textContent).toBe('Copied ' + url)
     expect(toast).not.toHaveBeenCalled()
+  })
+
+  it('keeps Copied for two seconds after the last of two copies', async () => {
+    vi.useFakeTimers()
+    const copyRow = () => act(async () => fireEvent.click(rowCopy()))
+    const wait = (ms: number) => act(() => vi.advanceTimersByTime(ms))
+    try {
+      await copyRow()
+      wait(1500)
+      await copyRow()
+      wait(1500)
+      expect(screen.queryByText('Copied')).not.toBeNull()
+      wait(500)
+      expect(screen.queryByText('Copied')).toBeNull()
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('confirms a composer copy even when the matching row is filtered out', async () => {

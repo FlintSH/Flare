@@ -61,7 +61,7 @@ export function Disclosure({
     <Collapsible>
       <CollapsibleTrigger
         className={cn(
-          'group flex min-h-11 w-full items-center justify-between gap-2 rounded-md text-left text-sm font-medium hover:text-primary focus-visible:ring-2 focus-visible:ring-ring',
+          'group flex min-h-11 w-full items-center justify-between gap-2 rounded-md text-left text-sm font-medium hover:text-primary',
           className
         )}
       >

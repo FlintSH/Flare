@@ -34,7 +34,7 @@ export function ChipRadio<Value extends string>({
           value={value}
           disabled={disabled}
           onChange={(event) => onValueChange(event.target.value as Value)}
-          className="h-10 w-full min-w-0 rounded-lg border bg-background px-2 text-sm font-medium focus-visible:ring-2 focus-visible:ring-ring sm:hidden"
+          className="h-10 w-full min-w-0 rounded-lg border bg-background px-2 text-sm font-medium sm:hidden"
         >
           {options.map((option) => (
             <option key={option.value} value={option.value}>

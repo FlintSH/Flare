@@ -6,7 +6,5 @@ export function FlareIcon(
     'src' | 'alt' | 'width' | 'height'
   >
 ) {
-  return (
-    <Image src="/icon.svg" width={24} height={24} alt="Flare Logo" {...props} />
-  )
+  return <Image src="/icon.svg" width={24} height={24} alt="" {...props} />
 }

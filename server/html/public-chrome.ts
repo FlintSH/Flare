@@ -52,7 +52,7 @@ export function renderInstanceBrand(appearance: AppearanceDocument): string {
   const dark = brand.logoDark || brand.logoLight
   const logoHtml = light
     ? `<img src="${escapeAttr(light)}" alt="" class="object-contain shrink-0 dark:hidden h-6 w-6"><img src="${escapeAttr(dark)}" alt="" class="object-contain shrink-0 hidden dark:block h-6 w-6">`
-    : `<img src="/icon.svg" width="24" height="24" alt="Flare Logo" class="shrink-0 h-6 w-6">`
+    : `<img src="/icon.svg" width="24" height="24" alt="" class="shrink-0 h-6 w-6">`
 
   return `<span class="inline-flex items-center gap-2.5 min-w-0" data-flare-brand="">${logoHtml}<span class="min-w-0"><span class="flare-text block truncate text-lg font-medium">${escapeHtml(brand.name)}</span></span></span>`
 }

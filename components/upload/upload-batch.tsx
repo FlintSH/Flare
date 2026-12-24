@@ -12,6 +12,7 @@ import {
   WifiOff,
 } from 'lucide-react'
 
+import { destructiveActionClassName } from '@/components/shared/form-styles'
 import {
   AlertDialog,
   AlertDialogAction,
@@ -530,7 +531,7 @@ export function DeleteDialog({
         <AlertDialogFooter>
           <AlertDialogCancel>Cancel</AlertDialogCancel>
           <AlertDialogAction
-            className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
+            className={destructiveActionClassName}
             onClick={() => {
               if (file) onDelete(file)
             }}

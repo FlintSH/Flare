@@ -115,6 +115,7 @@ function AccountLinks() {
   const [query, setQuery] = useState('')
   const [fresh, setFresh] = useState<string>()
   const [copied, setCopied] = useState<string>()
+  const copiedTimer = useRef<ReturnType<typeof setTimeout>>(undefined)
   const [deleting, setDeleting] = useState<ShortLink | null>(null)
   const [announcement, setAnnouncement] = useState('')
 
@@ -182,10 +183,8 @@ function AccountLinks() {
 
   const showCopied = (link: ShortLink) => {
     setCopied(link.id)
-    setTimeout(
-      () => setCopied((current) => (current === link.id ? undefined : current)),
-      2000
-    )
+    clearTimeout(copiedTimer.current)
+    copiedTimer.current = setTimeout(() => setCopied(undefined), 2000)
   }
 
   const copy = async (link: ShortLink, source: 'row' | 'composer') => {
@@ -503,7 +502,7 @@ function LinkComposer({
           ) : null}
           {reuse ? 'Copy existing link' : 'Shorten'}
           {!busy && (
-            <kbd className="opacity-80 ml-1 hidden rounded border border-current/30 px-1 font-sans text-xs [@media(pointer:fine)]:sm:inline">
+            <kbd className="opacity-80 ml-1 hidden rounded border border-current px-1 font-sans text-xs [@media(pointer:fine)]:sm:inline">
               ↵
             </kbd>
           )}

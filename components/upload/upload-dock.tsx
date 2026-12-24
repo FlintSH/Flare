@@ -329,7 +329,7 @@ export function UploadDock() {
     <section
       ref={dockRef}
       aria-label="Uploads"
-      className="fixed inset-x-3 bottom-3 z-40 overflow-hidden rounded-xl border border-border/80 bg-overlay/95 text-popover-foreground shadow-xl shadow-black/20 backdrop-blur-xl dark:shadow-black/60 sm:inset-x-auto sm:bottom-4 sm:right-4 sm:w-[388px]"
+      className="fixed inset-x-3 bottom-3 z-40 overflow-hidden rounded-xl border border-border/80 bg-overlay text-popover-foreground shadow-xl shadow-black/20 dark:shadow-black/60 sm:inset-x-auto sm:bottom-4 sm:right-4 sm:w-[388px]"
     >
       <DockHeader
         heading={heading}
