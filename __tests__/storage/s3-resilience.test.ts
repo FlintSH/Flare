@@ -23,6 +23,7 @@ const state = vi.hoisted(() => ({
 }))
 
 vi.mock('@/lib/auth', () => ({ getAccessSession: async () => null }))
+vi.mock('@/lib/database/counts', () => ({ countFile: async () => {} }))
 vi.mock('@/lib/database/prisma', () => ({
   prisma: {
     file: {
@@ -36,7 +37,6 @@ vi.mock('@/lib/database/prisma', () => ({
         visibility: 'PUBLIC',
         password: null,
       }),
-      update: async () => ({}),
     },
     user: { findUnique: async () => null },
   },

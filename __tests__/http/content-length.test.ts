@@ -47,6 +47,9 @@ vi.mock('zod', async (importOriginal) => {
   const actual = await importOriginal<typeof import('zod')>()
   return { ...actual, z: actual, default: actual }
 })
+vi.mock('@/lib/database/counts', () => ({
+  countFile: async () => mocks.onCount?.(),
+}))
 vi.mock('@/lib/database/prisma', () => {
   const find = async () => mocks.file
   return {
@@ -54,10 +57,6 @@ vi.mock('@/lib/database/prisma', () => {
       file: {
         findUnique: find,
         findFirst: find,
-        update: async () => {
-          await mocks.onCount?.()
-          return {}
-        },
       },
       user: { findUnique: async () => null, findFirst: async () => null },
     },

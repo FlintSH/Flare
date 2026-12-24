@@ -13,7 +13,7 @@ const mocks = vi.hoisted(() => ({
   file: undefined as unknown,
   session: null as unknown,
   sharing: {} as Record<string, unknown>,
-  update: vi.fn(),
+  count: vi.fn(),
 }))
 
 const password = 'share-page-password-1'
@@ -62,9 +62,10 @@ const owner = {
 }
 
 vi.mock('@/lib/auth', () => ({ getAccessSession: async () => mocks.session }))
+vi.mock('@/lib/database/counts', () => ({ countFile: mocks.count }))
 vi.mock('@/lib/database/prisma', () => ({
   prisma: {
-    file: { findUnique: async () => mocks.file, update: mocks.update },
+    file: { findUnique: async () => mocks.file },
     user: { findUnique: async () => null },
   },
 }))
@@ -119,7 +120,7 @@ beforeEach(() => {
   configureAuditWriter(async () => undefined)
   mocks.session = null
   mocks.sharing = {}
-  mocks.update.mockReset()
+  mocks.count.mockReset()
 })
 
 describe('who can open a share page', () => {
@@ -155,7 +156,7 @@ describe('who can open a share page', () => {
     expect(response.status).toBe(404)
     expect(html).toContain('Page not found')
     expect(hasImagePreview(html)).toBe(false)
-    expect(mocks.update).not.toHaveBeenCalled()
+    expect(mocks.count).not.toHaveBeenCalled()
   })
 
   it.each([
@@ -180,7 +181,7 @@ describe('who can open a share page', () => {
     const wrong = await open(file, 'not-the-password')
     expect(wrong.html).toContain('That password didn’t match.')
     expect(hasImagePreview(wrong.html)).toBe(false)
-    expect(mocks.update).not.toHaveBeenCalled()
+    expect(mocks.count).not.toHaveBeenCalled()
 
     const unlocked = await open(file, password)
     expect(unlocked.response.status).toBe(200)
@@ -190,10 +191,7 @@ describe('who can open a share page', () => {
     expect(hasImagePreview(unlocked.html)).toBe(true)
     expect(unlocked.html).not.toContain('Password-protected file')
     expect(unlocked.html).not.toContain('That password didn’t match.')
-    expect(mocks.update).toHaveBeenCalledExactlyOnceWith({
-      where: { id: file.id },
-      data: { views: { increment: 1 } },
-    })
+    expect(mocks.count).toHaveBeenCalledExactlyOnceWith(file.id, 'views')
   })
 
   it('reads the first of repeated passwords', async () => {

@@ -105,6 +105,90 @@ try {
     result.fileWhilePaused = await findFile({ id: `${tag}f` }, select)
   }
 
+  if (scenario === 'counts') {
+    const { countFile, countsSettled } = await import('@/lib/database/counts')
+    const totals = async () => {
+      const [file, other, link] = await Promise.all([
+        prisma.file.findUniqueOrThrow({ where: { id: `${tag}f` } }),
+        prisma.file.findUniqueOrThrow({ where: { id: `${tag}g` } }),
+        prisma.shortenedUrl.findUniqueOrThrow({ where: { shortCode: tag } }),
+      ])
+      return {
+        locked: [file.views, file.downloads],
+        free: [other.views, other.downloads],
+        clicks: link.clicks,
+      }
+    }
+    await prisma.file.create({
+      data: {
+        id: `${tag}g`,
+        name: 'other.txt',
+        urlPath: `/${tag}/other.txt`,
+        path: `uploads/${tag}/other.txt`,
+        mimeType: 'text/plain',
+        size: 5,
+        userId: tag,
+      },
+    })
+    await prisma.$transaction(
+      async (tx) => {
+        await tx.file.update({
+          where: { id: `${tag}f` },
+          data: { name: 'edited.txt' },
+        })
+        const started = Date.now()
+        await Promise.all(
+          Array.from({ length: 40 }, async (_, i) => {
+            await countFile(`${tag}f`, 'views')
+            await countFile(`${tag}g`, i % 4 ? 'views' : 'downloads')
+            await open(tag)
+          })
+        )
+        result.whileLockedMs = Date.now() - started
+        result.whileLocked = await totals()
+      },
+      { timeout: 20_000 }
+    )
+    await countsSettled()
+    result.totals = await totals()
+
+    // Writes that wait share two connections and don't hold up a read.
+    const waiting = Promise.all(
+      [1, 2, 3, 4].map(() =>
+        viaDirectPool(
+          (query) =>
+            query<{ pid: number }>(
+              'SELECT pg_backend_pid() AS pid, pg_sleep(0.75)::text',
+              [],
+              'write'
+            ),
+          async () => []
+        )
+      )
+    )
+    const started = Date.now()
+    await findFile({ id: `${tag}f` }, select)
+    result.readBesideWritesMs = Date.now() - started
+    result.writeConnections = new Set(
+      (await waiting).flat().map(({ pid }) => pid)
+    ).size
+    // The statements' own setting ended with them.
+    result.commitSetting = await viaDirectPool(
+      (query) =>
+        query(`SELECT current_setting('synchronous_commit') AS v`, [], 'write'),
+      async () => []
+    )
+
+    await auditSettled()
+    const events = await prisma.auditEvent.findMany({
+      where: { targetType: 'link', targetName: tag },
+    })
+    result.events = events.length
+    result.event = events[0]
+    result.eventAgeMs =
+      Date.now() - Math.max(...events.map(({ createdAt }) => +createdAt))
+  }
+
   if (scenario === 'lost-write') {
     // The pool saves a click, then its connection ends before the answer
     // arrives: the write's own fallback runs, not the one that counts again.
@@ -133,6 +217,13 @@ try {
   }
 
   if (scenario === 'lazy') {
+    // Whatever the requests above opened has closed.
+    await auditSettled()
+    await Bun.sleep(2500)
+    await viaDirectPool(
+      async (query) => query('SELECT 1', []),
+      async () => []
+    )
     result.connectionsAfterReady = await connections()
     await Promise.all(
       Array.from({ length: 12 }, () =>

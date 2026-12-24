@@ -1,9 +1,58 @@
 import { Prisma, type PrismaClient } from '@prisma/client'
+import { randomUUID } from 'node:crypto'
+
+import { viaDirectPool } from '@/lib/database/pg'
 
 import { auditContext } from './context'
 import { configureAuditWriter, recordAudit, recordAuditMany } from './index'
 import { auditedModels } from './models'
 import type { AuditInput } from './types'
+
+const eventColumns = Object.entries({
+  id: 'text',
+  createdAt: 'timestamp(3)',
+  action: 'text',
+  category: 'text',
+  outcome: 'text',
+  actorId: 'text',
+  actorName: 'text',
+  targetType: 'text',
+  targetId: 'text',
+  targetName: 'text',
+  requestId: 'text',
+  method: 'text',
+  route: 'text',
+  status: 'int',
+  details: 'jsonb',
+} satisfies Record<keyof Prisma.AuditEventCreateManyInput, string>)
+const eventNames = eventColumns.map(([name]) => `"${name}"`).join(', ')
+
+/**
+ * One statement for any number of events. Like view counts, it answers before
+ * the commit is on disk; `set_config` holds for its whole transaction, so it
+ * must never share one.
+ */
+const INSERT_READS = `WITH e AS MATERIALIZED (
+    SELECT *, set_config('synchronous_commit', 'off', true)
+    FROM jsonb_to_recordset($1::text::jsonb)
+      AS x(${eventColumns.map(([name, type]) => `"${name}" ${type}`).join(', ')})
+  )
+  INSERT INTO "AuditEvent" (${eventNames}) SELECT ${eventNames} FROM e`
+
+/** Stores queued events of reads, which carry the time they happened. */
+function insertReads(
+  base: PrismaClient,
+  events: Prisma.AuditEventCreateManyInput[]
+): Promise<unknown> {
+  const data = events.map((event) => ({ id: randomUUID(), ...event }))
+  // The same IDs: a write that broke off after it was saved adds nothing.
+  const withPrisma = () =>
+    base.auditEvent.createMany({ data, skipDuplicates: true })
+  return viaDirectPool<unknown>(
+    (query) => query(INSERT_READS, [JSON.stringify(data)], 'write'),
+    withPrisma
+  )
+}
 
 type Row = Record<string, unknown>
 type Delegate = {
@@ -125,7 +174,8 @@ export type AuditedClient = Omit<PrismaClient, '$transaction'> & {
 export function withPrismaAudit(base: PrismaClient): AuditedClient {
   configureAuditWriter(
     (data) => base.auditEvent.create({ data }),
-    (data) => base.auditEvent.createMany({ data })
+    (data) => base.auditEvent.createMany({ data }),
+    (data) => insertReads(base, data)
   )
   const extended = base.$extends(
     Prisma.defineExtension({

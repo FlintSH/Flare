@@ -4,7 +4,6 @@ import type { ReadStream } from 'node:fs'
 import { mkdir, mkdtemp, rm, unlink, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { Readable } from 'node:stream'
-import { setTimeout as delay } from 'node:timers/promises'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { configureAuditWriter } from '@/lib/audit'
@@ -17,15 +16,16 @@ const mocks = vi.hoisted(() => ({
   session: vi.fn(),
   findUnique: vi.fn(),
   findOwner: vi.fn(),
-  update: vi.fn(),
+  count: vi.fn(),
   size: vi.fn(),
   stream: vi.fn(),
 }))
 
 vi.mock('@/lib/auth', () => ({ getAccessSession: mocks.session }))
+vi.mock('@/lib/database/counts', () => ({ countFile: mocks.count }))
 vi.mock('@/lib/database/prisma', () => ({
   prisma: {
-    file: { findUnique: mocks.findUnique, update: mocks.update },
+    file: { findUnique: mocks.findUnique },
     user: { findUnique: mocks.findOwner },
   },
 }))
@@ -76,9 +76,8 @@ beforeEach(() => {
   mocks.session.mockResolvedValue(null)
   mocks.findUnique.mockResolvedValue(file)
   mocks.findOwner.mockResolvedValue(null)
-  mocks.update.mockImplementation(async ({ data }) => {
-    file.views += data.views.increment
-    return file
+  mocks.count.mockImplementation(async () => {
+    file.views++
   })
   mocks.size.mockResolvedValue(content.length)
   mocks.stream.mockImplementation(async (_path, range) =>
@@ -102,7 +101,7 @@ describe('raw file views', () => {
       expect(response.headers.get('content-security-policy')).toBe('sandbox')
       expect(file.views).toBe(8 + i)
     }
-    expect(mocks.update).toHaveBeenCalledTimes(2)
+    expect(mocks.count).toHaveBeenCalledTimes(2)
   })
 
   it.each(['bytes=0-2', 'bytes=4-'])(
@@ -119,7 +118,7 @@ describe('raw file views', () => {
         content.subarray(start, end + 1).toString()
       )
       expect(file.views).toBe(8)
-      expect(mocks.update).toHaveBeenCalledOnce()
+      expect(mocks.count).toHaveBeenCalledOnce()
     }
   )
 
@@ -130,7 +129,7 @@ describe('raw file views', () => {
       expect(response.status).toBe(range ? 206 : 200)
       await response.body?.cancel()
       expect(file.views).toBe(7)
-      expect(mocks.update).not.toHaveBeenCalled()
+      expect(mocks.count).not.toHaveBeenCalled()
     }
   )
 
@@ -142,7 +141,7 @@ describe('raw file views', () => {
       expect(response.status).toBe(401)
       expect(file.views).toBe(7)
       expect(mocks.stream).not.toHaveBeenCalled()
-      expect(mocks.update).not.toHaveBeenCalled()
+      expect(mocks.count).not.toHaveBeenCalled()
     }
   )
 
@@ -160,7 +159,7 @@ describe('raw file views', () => {
     expect(response.status).toBe(404)
     expect(file.views).toBe(7)
     expect(mocks.stream).not.toHaveBeenCalled()
-    expect(mocks.update).not.toHaveBeenCalled()
+    expect(mocks.count).not.toHaveBeenCalled()
   })
 
   it.each([
@@ -185,7 +184,7 @@ describe('raw file views', () => {
       expect(response.status).toBe(404)
       expect(file.views).toBe(7)
       expect(mocks.stream).not.toHaveBeenCalled()
-      expect(mocks.update).not.toHaveBeenCalled()
+      expect(mocks.count).not.toHaveBeenCalled()
     }
   )
 
@@ -216,7 +215,7 @@ describe('raw file views', () => {
       const response = await request({ range })
       expect(response.status).toBe(status)
       expect(file.views).toBe(7)
-      expect(mocks.update).not.toHaveBeenCalled()
+      expect(mocks.count).not.toHaveBeenCalled()
     }
   )
 })
@@ -262,12 +261,11 @@ describe.each([undefined, 'bytes=0-2'])(
 
     it('opens the real file before writing its view and streams the expected bytes', () =>
       withLocalFile(async (opened) => {
-        mocks.update.mockImplementation(async ({ data }) => {
+        mocks.count.mockImplementation(async () => {
           expect(opened.stream?.pending).toBe(false)
           expect(opened.stream?.fd).toBeTypeOf('number')
           expect(opened.stream?.readableFlowing).toBe(false)
-          file.views += data.views.increment
-          return file
+          file.views++
         })
         const response = await request({ range })
         expect(response.status).toBe(range ? 206 : 200)
@@ -280,31 +278,12 @@ describe.each([undefined, 'bytes=0-2'])(
 
     it('answers 404 for a file removed after the size check, without counting a view', () =>
       withLocalFile(async (opened) => {
-        mocks.update.mockImplementation(async ({ data }) => {
-          await delay(25)
-          file.views += data.views.increment
-          return file
-        })
         const response = await request({ range })
         expect(response.status).toBe(404)
-        expect(mocks.update).not.toHaveBeenCalled()
+        expect(mocks.count).not.toHaveBeenCalled()
         expect(file.views).toBe(7)
         await expectClosed(opened)
       }, unlink))
-
-    it('closes the real descriptor when the view-count write rejects', () =>
-      withLocalFile(async (opened) => {
-        mocks.update.mockImplementation(async () => {
-          await delay(25)
-          expect(opened.stream?.fd).toBeTypeOf('number')
-          throw new Error('View counter unavailable')
-        })
-        const response = await request({ range })
-        expect(response.status).toBe(500)
-        expect(mocks.update).toHaveBeenCalledOnce()
-        expect(file.views).toBe(7)
-        await expectClosed(opened)
-      }))
 
     it('closes the real descriptor if response header validation fails', () =>
       withLocalFile(async (opened) => {
@@ -316,7 +295,7 @@ describe.each([undefined, 'bytes=0-2'])(
         } finally {
           file.mimeType = mimeType
         }
-        expect(mocks.update).not.toHaveBeenCalled()
+        expect(mocks.count).not.toHaveBeenCalled()
         expect(file.views).toBe(7)
         await expectClosed(opened)
       }))

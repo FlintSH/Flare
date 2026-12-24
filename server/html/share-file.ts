@@ -11,7 +11,7 @@ import {
 } from '@/components/shared/public-classes'
 import { buttonVariants } from '@/components/ui/button-variants'
 
-import { recordAudit } from '@/lib/audit'
+import { recordAudit, recordAuditRead } from '@/lib/audit'
 import { getConfig } from '@/lib/config'
 import { resolveShareStyle } from '@/lib/customization/defaults'
 import type { AppearanceDocument, ShareStyle } from '@/lib/customization/schema'
@@ -20,11 +20,12 @@ import {
   FILE_PASSWORD_TITLE,
   showsShareFooter,
 } from '@/lib/customization/sharing'
+import { countFile } from '@/lib/database/counts'
 import { embedHeadHtml } from '@/lib/embeds/document'
 import { embedFileFields, fileEmbed } from '@/lib/embeds/file-embed'
 import { requestOrigin } from '@/lib/embeds/origin'
 import { ownerEmbed } from '@/lib/embeds/owner'
-import { checkPageAccess, countView, findFile } from '@/lib/files/delivery'
+import { checkPageAccess, findFile } from '@/lib/files/delivery'
 import {
   expiresSoon,
   expiryNotice,
@@ -615,7 +616,7 @@ export async function renderFileSharePage(
     request.headers
   )
 
-  await recordAudit({
+  await (access.allowed ? recordAuditRead : recordAudit)({
     action: 'file.view',
     category: 'files',
     outcome: access.allowed ? 'success' : 'denied',
@@ -687,7 +688,7 @@ export async function renderFileSharePage(
   }
 
   // Only a visitor who may see the file adds a view; refusals never count.
-  await countView(file.id)
+  await countFile(file.id, 'views')
 
   const compact = isCompactKind(type.kind)
   const viewerFile = buildShareViewerFile(file, appearance)

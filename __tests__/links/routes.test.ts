@@ -16,7 +16,7 @@ import {
 import { loggers } from '@/lib/logger'
 
 const mocks = vi.hoisted(() => ({
-  viaDirectPool: vi.fn(),
+  countClick: vi.fn(),
   account: vi.fn(),
   session: vi.fn(),
   transaction: vi.fn(),
@@ -38,10 +38,7 @@ vi.mock('@/lib/auth/api-auth', () => ({
 vi.mock('@/lib/auth', () => ({
   getAccessSession: mocks.session,
 }))
-vi.mock('@/lib/database/pg', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('@/lib/database/pg')>()),
-  viaDirectPool: mocks.viaDirectPool,
-}))
+vi.mock('@/lib/database/counts', () => ({ countClick: mocks.countClick }))
 vi.mock('@/lib/database/prisma', () => ({
   prisma: {
     shortenedUrl: mocks.shortenedUrl,
@@ -72,10 +69,6 @@ const params = <T>(value: T) => ({ params: Promise.resolve(value) })
 
 beforeEach(() => {
   vi.resetAllMocks()
-  // As in every test run: the direct pool is off, so Prisma answers.
-  mocks.viaDirectPool.mockImplementation(
-    (_fast: unknown, fallback: () => Promise<unknown>) => fallback()
-  )
   mocks.transaction.mockImplementation((work) =>
     work({
       shortenedUrl: mocks.shortenedUrl,
@@ -393,10 +386,7 @@ describe('public redirect', () => {
     expect(links.findUnique).toHaveBeenCalledWith(
       expect.objectContaining({ where: { shortCode: 'aB3_dE' } })
     )
-    expect(links.update).toHaveBeenCalledWith({
-      where: { id: 'cm_link' },
-      data: { clicks: { increment: 1 } },
-    })
+    expect(mocks.countClick).toHaveBeenCalledExactlyOnceWith('cm_link')
     await auditSettled()
     expect(events).toEqual([
       expect.objectContaining({
@@ -434,27 +424,11 @@ describe('public redirect', () => {
     }
   })
 
-  it('redirects without counting the click again after the direct pool loses its connection', async () => {
-    // The pool may have saved the click before the connection broke.
-    mocks.viaDirectPool.mockImplementationOnce(
-      (
-        _fast: unknown,
-        _fallback: unknown,
-        afterLostConnection: () => Promise<unknown>
-      ) => afterLostConnection()
-    )
-    links.findUnique.mockResolvedValue(stored)
-    const response = await open('aB3_dE')
-    expect(response.status).toBe(307)
-    expect(response.headers.get('location')).toBe(stored.targetUrl)
-    expect(links.update).not.toHaveBeenCalled()
-  })
-
   it('answers an unknown code with an empty 404', async () => {
     links.findUnique.mockResolvedValue(null)
     const response = await open('nope00')
     expect(response.status).toBe(404)
     expect(await response.text()).toBe('')
-    expect(links.update).not.toHaveBeenCalled()
+    expect(mocks.countClick).not.toHaveBeenCalled()
   })
 })

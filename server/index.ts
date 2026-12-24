@@ -3,6 +3,7 @@ import { createServer } from 'node:http'
 import { isIP } from 'node:net'
 
 import { auditSettled } from '@/lib/audit'
+import { countsSettled } from '@/lib/database/counts'
 import { closePgPool, openDirectPool } from '@/lib/database/pg'
 import { prisma } from '@/lib/database/prisma'
 import {
@@ -131,6 +132,7 @@ async function startServer() {
       // Development doesn't wait for them.
       await server.stop(vite !== undefined)
       await vite?.close()
+      await countsSettled()
       await auditSettled()
       await closePgPool()
       await prisma.$disconnect()

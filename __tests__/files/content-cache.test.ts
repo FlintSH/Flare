@@ -13,7 +13,7 @@ import { configureAuditWriter } from '@/lib/audit'
 const mocks = vi.hoisted(() => ({
   session: vi.fn(),
   findUnique: vi.fn(),
-  update: vi.fn(),
+  count: vi.fn(),
   size: vi.fn(),
   stream: vi.fn(),
   downloadUrl: vi.fn(),
@@ -21,8 +21,9 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock('@/lib/auth', () => ({ getAccessSession: mocks.session }))
 vi.mock('@/lib/database/prisma', () => ({
-  prisma: { file: { findUnique: mocks.findUnique, update: mocks.update } },
+  prisma: { file: { findUnique: mocks.findUnique } },
 }))
+vi.mock('@/lib/database/counts', () => ({ countFile: mocks.count }))
 vi.mock('@/lib/storage', () => ({
   getStorageProvider: async () => ({
     getFileSize: mocks.size,
@@ -118,7 +119,6 @@ beforeEach(() => {
   })
   mocks.session.mockResolvedValue(null)
   mocks.findUnique.mockImplementation(async () => ({ ...file }))
-  mocks.update.mockResolvedValue(file)
   mocks.size.mockResolvedValue(content.length)
   mocks.stream.mockImplementation(async (_path, range) =>
     Readable.from([

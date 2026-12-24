@@ -29,7 +29,7 @@ import {
 const mocks = vi.hoisted(() => ({
   findFile: vi.fn(),
   findOwner: vi.fn(),
-  update: vi.fn(),
+  count: vi.fn(),
   getFileSize: vi.fn(),
   getFileStream: vi.fn(),
   getPublicUrl: vi.fn(),
@@ -38,9 +38,10 @@ const mocks = vi.hoisted(() => ({
 }))
 
 vi.mock('@/lib/auth', () => ({ getAccessSession: async () => null }))
+vi.mock('@/lib/database/counts', () => ({ countFile: mocks.count }))
 vi.mock('@/lib/database/prisma', () => ({
   prisma: {
-    file: { findUnique: mocks.findFile, update: mocks.update },
+    file: { findUnique: mocks.findFile },
     user: { findUnique: mocks.findOwner },
   },
 }))
@@ -93,7 +94,6 @@ beforeEach(() => {
   configureAuditWriter(async () => {})
   mocks.findFile.mockResolvedValue(fixture)
   mocks.findOwner.mockResolvedValue(null)
-  mocks.update.mockResolvedValue({})
   mocks.getFileSize.mockResolvedValue(sampleBytes.length)
   mocks.getPublicUrl.mockResolvedValue(null)
   mocks.getDownloadUrl.mockResolvedValue(null)
@@ -404,7 +404,7 @@ describe('file delivery and admission resilience', () => {
       expect(mocks.findFile).not.toHaveBeenCalled()
       expect(mocks.getFileSize).not.toHaveBeenCalled()
       expect(mocks.getFileStream).not.toHaveBeenCalled()
-      expect(mocks.update).not.toHaveBeenCalled()
+      expect(mocks.count).not.toHaveBeenCalled()
     } finally {
       for (const release of held) release()
     }
@@ -455,52 +455,31 @@ describe('file delivery and admission resilience', () => {
     )
 
     expect(mocks.getFileStream).not.toHaveBeenCalled()
-    expect(mocks.update).not.toHaveBeenCalled()
+    expect(mocks.count).not.toHaveBeenCalled()
   })
 
-  it('bounds counter preparation wait and frees stream slots on DB hang or early stream close', async () => {
-    let openedStream: Readable | undefined
+  it('releases the stream slot of a file that closes while its view is counted', async () => {
+    let opened: Readable | undefined
     mocks.getFileStream.mockImplementationOnce(async () => {
-      openedStream = new Readable({ read() {} })
-      return openedStream
+      opened = new Readable({ read() {} })
+      return opened
     })
-    let releaseDb!: () => void
-    mocks.update.mockImplementationOnce(
-      () =>
-        new Promise((resolve) => {
-          releaseDb = () => resolve({})
-        })
+    let counted!: () => void
+    mocks.count.mockImplementationOnce(
+      () => new Promise<void>((resolve) => (counted = resolve))
     )
-
-    // DB update hangs longer than prepareTimeoutMs (50ms): serveFile must reject,
-    // destroy the stream, and release its stream slot without waiting on DB.
-    await expect(
-      serveFile(new Request('https://flare.test/flint/demo.png/raw'), fixture, {
-        count: 'views',
-        prepareTimeoutMs: 50,
-      })
-    ).rejects.toThrow(/timed out/i)
-    expect(openedStream?.destroyed).toBe(true)
-
-    // Early stream close during a hung DB write also releases immediately.
-    let secondStream: Readable | undefined
-    mocks.getFileStream.mockImplementationOnce(async () => {
-      secondStream = new Readable({ read() {} })
-      return secondStream
-    })
     const pending = serveFile(
       new Request('https://flare.test/flint/demo.png/raw'),
       fixture,
-      { count: 'views', prepareTimeoutMs: 10_000 }
+      { count: 'views' }
     )
-    await vi.waitFor(() => expect(secondStream).toBeDefined())
-    secondStream!.destroy()
+    await vi.waitFor(() => expect(mocks.count).toHaveBeenCalled())
+    opened!.destroy()
+    counted()
     await expect(pending).rejects.toThrow(/closed before serving/i)
-    releaseDb()
   })
 
-  it('coalesces concurrent view and download updates for one file into combined row updates and skips rejected downloads', async () => {
-    // 416 unsatisfiable range download must not count a download.
+  it('counts no download it refuses', async () => {
     const badRange = await downloadGET(
       new Request('https://flare.test/api/files/hot-file/download', {
         headers: { range: 'bytes=9999-10000' },
@@ -508,59 +487,7 @@ describe('file delivery and admission resilience', () => {
       { params: Promise.resolve({ id: 'hot-file' }) }
     )
     expect(badRange.status).toBe(416)
-    expect(mocks.update).not.toHaveBeenCalled()
-
-    // Concurrent views + downloads on the same file share one per-file batch.
-    let finishFirst!: () => void
-    const updates: Array<{ views?: number; downloads?: number }> = []
-    mocks.update.mockImplementation(async ({ data }) => {
-      updates.push({
-        views: data.views?.increment,
-        downloads: data.downloads?.increment,
-      })
-      if (updates.length === 1) {
-        await new Promise<void>((resolve) => {
-          finishFirst = resolve
-        })
-      }
-      return {}
-    })
-
-    const mixed = [
-      ...Array.from({ length: 15 }, () =>
-        rawGET(new Request('https://flare.test/flint/demo.png/raw'), {
-          params: Promise.resolve({
-            userUrlId: 'flint',
-            filename: 'demo.png',
-          }),
-        })
-      ),
-      ...Array.from({ length: 10 }, () =>
-        downloadGET(
-          new Request('https://flare.test/api/files/hot-file/download'),
-          { params: Promise.resolve({ id: 'hot-file' }) }
-        )
-      ),
-    ]
-
-    await vi.waitFor(() => expect(mocks.update).toHaveBeenCalledTimes(1))
-    await new Promise((resolve) => setTimeout(resolve, 25))
-    finishFirst()
-
-    const responses = await Promise.all(mixed)
-    for (const response of responses) {
-      expect(response.status).toBe(200)
-      expect(await response.text()).toBe(sampleBytes.toString())
-    }
-
-    const totalViews = updates.reduce((sum, u) => sum + (u.views ?? 0), 0)
-    const totalDownloads = updates.reduce(
-      (sum, u) => sum + (u.downloads ?? 0),
-      0
-    )
-    expect(totalViews).toBe(15)
-    expect(totalDownloads).toBe(10)
-    expect(updates.length).toBeLessThanOrEqual(4)
+    expect(mocks.count).not.toHaveBeenCalled()
   })
 
   it('answers 503 with Retry-After on raw and /api/files when a requester saturates its stream slots without calling HeadObject or GetObject', async () => {
@@ -601,7 +528,7 @@ describe('file delivery and admission resilience', () => {
       expect(content.headers.get('cache-control')).toBe('no-store')
       expect(mocks.getFileSize).not.toHaveBeenCalled()
       expect(mocks.getFileStream).not.toHaveBeenCalled()
-      expect(mocks.update).not.toHaveBeenCalled()
+      expect(mocks.count).not.toHaveBeenCalled()
     } finally {
       queueAbort.abort()
       await Promise.all(queued)
@@ -627,31 +554,8 @@ describe('file delivery and admission resilience', () => {
     expect(oversized.destroyed).toBe(true)
   })
 
-  it('bounds signed S3 download counter waits and rejects internal AbortErrors as 500, not 204', async () => {
-    mocks.getDownloadUrl.mockResolvedValue('https://r2.test/signed-download')
-    let releaseUpdate!: () => void
-    mocks.update.mockImplementation(
-      () =>
-        new Promise<void>((resolve) => {
-          releaseUpdate = resolve
-        })
-    )
-    await expect(
-      serveFile(
-        new Request('https://flare.test/api/files/file-signed/download'),
-        { ...fixture, id: 'file-signed' },
-        {
-          disposition: 'attachment',
-          count: 'downloads',
-          signedRedirect: true,
-          prepareTimeoutMs: 60,
-        }
-      )
-    ).rejects.toMatchObject({ name: 'TimeoutError' })
-    releaseUpdate()
-
+  it('answers an internal AbortError with 500, not 204', async () => {
     // An internal AbortError while the caller did NOT abort must throw (500), never 204.
-    mocks.getDownloadUrl.mockResolvedValue(null)
     mocks.getFileSize.mockRejectedValueOnce(
       Object.assign(new Error('internal abort'), { name: 'AbortError' })
     )

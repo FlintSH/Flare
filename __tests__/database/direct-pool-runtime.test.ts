@@ -90,6 +90,40 @@ async function run(
 const file = { name: 'hello.txt' }
 
 suite('direct PostgreSQL pool under Bun', () => {
+  it('saves counts and read events in groups, past a locked row, and leaves reads free', async () => {
+    const { result } = await run('counts', { connection_limit: '4' })
+    expect(result.error).toBeUndefined()
+    expect(result.whileLockedMs as number).toBeLessThan(5000)
+    // Two redirects ran before.
+    expect(result.whileLocked).toEqual({
+      locked: [0, 0],
+      free: [30, 10],
+      clicks: 42,
+    })
+    expect(result.totals).toEqual({
+      locked: [40, 0],
+      free: [30, 10],
+      clicks: 42,
+    })
+    expect(result.readBesideWritesMs as number).toBeLessThan(700)
+    expect(result.writeConnections).toBe(2)
+    expect(result.commitSetting).toEqual([{ v: 'on' }])
+    expect(result.events).toBe(42)
+    expect(result.event).toMatchObject({
+      action: 'http.get',
+      category: 'requests',
+      outcome: 'success',
+      actorId: null,
+      actorName: 'Anonymous',
+      method: 'GET',
+      route: '/u/[shortCode]',
+      status: 307,
+      details: { durationMs: expect.any(Number) },
+    })
+    // Stored as UTC, whatever the server's time zone.
+    expect(Math.abs(result.eventAgeMs as number)).toBeLessThan(30_000)
+  })
+
   it('connects with sslmode=prefer to a server without TLS, and redirects with an encoded Location', async () => {
     const { result, logs } = await run('prefer', {
       sslmode: 'prefer',

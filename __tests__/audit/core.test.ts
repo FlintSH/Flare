@@ -58,6 +58,15 @@ describe('safe durable audit events', () => {
     }
   })
 
+  it('cuts a long name without leaving half an emoji, which PostgreSQL refuses', async () => {
+    await recordAudit({
+      action: 'file.view',
+      category: 'files',
+      targetName: `${'a'.repeat(499)}🎉.png`,
+    })
+    expect(events[0].targetName).toBe(`${'a'.repeat(499)}\ufffd`)
+  })
+
   it('flushes over a thousand sanitized events in bounded batches with the captured actor', async () => {
     const write = vi.fn()
     const writeMany = vi.fn(async (batch) => {

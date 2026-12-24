@@ -27,11 +27,11 @@ const file = {
 }
 
 vi.mock('@/lib/auth', () => ({ getAccessSession: async () => null }))
+vi.mock('@/lib/database/counts', () => ({ countFile: async () => {} }))
 vi.mock('@/lib/database/prisma', () => ({
   prisma: {
     file: {
       findUnique: async () => mocks.file,
-      update: async () => mocks.file,
     },
   },
 }))

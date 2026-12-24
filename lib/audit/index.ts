@@ -34,17 +34,23 @@ const AUDIT_BATCH_SIZE = 500
 const AUDIT_QUEUE_LIMIT = 2_000
 let writer: AuditWriter | undefined
 let batchWriter: AuditBatchWriter | undefined
+let readWriter: AuditBatchWriter | undefined
 const deferred: { events: QueuedEvent[]; draining?: Promise<void> } = {
   events: [],
 }
 
-/** The base Prisma client is injected to avoid recursive audit interception. */
+/**
+ * The base Prisma client is injected to avoid recursive audit interception.
+ * `writeReads` stores reads that succeeded, which nobody waits for.
+ */
 export function configureAuditWriter(
   write: AuditWriter,
-  writeMany?: AuditBatchWriter
+  writeMany?: AuditBatchWriter,
+  writeReads?: AuditBatchWriter
 ) {
   writer = write
   batchWriter = writeMany
+  readWriter = writeReads
 }
 
 function reportAuditFailure(error: unknown) {
@@ -136,7 +142,7 @@ export async function recordAuditMany(
   for (let offset = 0; offset < events.length; offset += AUDIT_BATCH_SIZE)
     await writeEvents(
       events.slice(offset, offset + AUDIT_BATCH_SIZE),
-      events.length > 1
+      events.length > 1 ? batchWriter : undefined
     )
 }
 
@@ -144,9 +150,11 @@ export async function recordAuditMany(
  * One bounded write. A failure, whether in building a row or in storing it,
  * is reported and never thrown.
  */
-async function writeEvents(events: readonly QueuedEvent[], together: boolean) {
+async function writeEvents(
+  events: readonly QueuedEvent[],
+  writeMany: AuditBatchWriter | undefined
+) {
   const write = writer
-  const writeMany = batchWriter
   if (!write) {
     reportAuditFailure(new Error('Audit writer unavailable'))
     return
@@ -156,7 +164,7 @@ async function writeEvents(events: readonly QueuedEvent[], together: boolean) {
       ...auditRow(event),
       ...(createdAt && { createdAt }),
     }))
-    if (writeMany && together) await writeMany(rows)
+    if (writeMany) await writeMany(rows)
     else
       for (const row of rows) {
         try {
@@ -177,7 +185,10 @@ async function drainDeferred() {
     await new Promise((resolve) => setImmediate(resolve))
     while (deferred.events.length) {
       const events = deferred.events.splice(0, AUDIT_BATCH_SIZE)
-      await writeEvents(events, events.length > 1)
+      await writeEvents(
+        events,
+        readWriter ?? (events.length > 1 ? batchWriter : undefined)
+      )
     }
   } finally {
     // Whatever happened, the next event starts a new drain.
@@ -194,6 +205,15 @@ async function drainDeferred() {
 function recordAuditLater(input: AuditInput) {
   deferred.events.push({ ...inRequest(input), createdAt: new Date() })
   deferred.draining ??= auditContext.exit(drainDeferred)
+}
+
+/**
+ * Records a read that succeeded without making its answer wait, unless too
+ * many events already do. Changes, refusals and failures use `recordAudit`.
+ */
+export async function recordAuditRead(input: AuditInput): Promise<void> {
+  if (deferred.events.length < AUDIT_QUEUE_LIMIT) recordAuditLater(input)
+  else await recordAudit(input)
 }
 
 /** Resolves once every event `recordAuditLater` queued has been written. */

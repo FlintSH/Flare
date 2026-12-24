@@ -107,6 +107,25 @@ describe('successful reads recorded after the response', () => {
     ])
   })
 
+  it('gives reads to their own writer and waits for everything else', async () => {
+    const writeReads = vi.fn<(batch: Row[]) => Promise<void>>()
+    configureAuditWriter(write, writeMany, writeReads)
+    await send(ok)
+    await auditSettled()
+    expect(writeReads).toHaveBeenCalledExactlyOnceWith([
+      expect.objectContaining({ action: 'http.get', outcome: 'success' }),
+    ])
+    expect(events).toEqual([])
+
+    await send(ok, { method: 'POST' })
+    await send(() => new Response(null, { status: 403 }))
+    expect(events).toEqual([
+      expect.objectContaining({ action: 'http.post', outcome: 'success' }),
+      expect.objectContaining({ action: 'http.get', outcome: 'denied' }),
+    ])
+    expect(writeReads).toHaveBeenCalledOnce()
+  })
+
   it('writes reads that finish together with one batch', async () => {
     const responses = await Promise.all(
       Array.from({ length: 5 }, (_, index) =>
