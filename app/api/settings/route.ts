@@ -1,4 +1,3 @@
-import { PublicSettings, SettingsUpdateResponse } from '@/types/dto/settings'
 import { z } from 'zod'
 
 import {
@@ -66,7 +65,7 @@ export const GET = api(async (request) => {
     !hasPermission(user, 'settings.read') ||
     user.credential !== 'session'
   )
-    return apiResponse<PublicSettings>(publicSettings(config))
+    return apiResponse(publicSettings(config))
   return apiResponse<FlareConfig>(redactSettings(config))
 })
 
@@ -107,9 +106,5 @@ export const POST = api(async (request) => {
     await assertAccessibleAdministrator(tx)
   })
 
-  const responseData: SettingsUpdateResponse = {
-    message: 'Settings updated successfully',
-  }
-
-  return apiResponse<SettingsUpdateResponse>(responseData)
+  return apiResponse({ message: 'Settings updated successfully' })
 })
