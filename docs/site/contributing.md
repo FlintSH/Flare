@@ -189,12 +189,11 @@ The result shows the target's `sha` and `type`. Pin a `commit` SHA directly. If 
 
 A push to a pull request starts every workflow at once, so the slowest job decides when the last check finishes. A newer push to the same pull request cancels the runs of the older one. On `main`, **Rolling Release** runs Code Quality and tests the images it built before it publishes them. It finishes one commit before it starts the next, and when several are waiting, only the newest runs. These are the jobs and what keeps each one short:
 
-| Workflow             | Job                                 | What keeps it short                                                                                                                                                                           |
-| -------------------- | ----------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Code Quality**     | Code Quality Checks                 | Starts PostgreSQL while dependencies install, applies the migrations to one database and copies it for each test database, and keeps type check, lint, and format results for unchanged files |
-| **Docker Test**      | Docker Build Test, one per platform | Builds from scratch with Docker's own builder and keeps no cache; ffmpeg and curl compile beside the app, and the test database starts while the image builds                                 |
-| **Documentation**    | check, releases                     | Runs only when the handbook or something it is made from changes, tests the handbook and the release site in two jobs, and gives each one worker per core                                     |
-| **PR Preview Image** | image                               | Starts beside the preview tooling tests instead of after them, skips the repeated type check, and compresses its one-day artifact quickly rather than tightly                                 |
+| Workflow          | Job                                 | What keeps it short                                                                                                                                                                           |
+| ----------------- | ----------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Code Quality**  | Code Quality Checks                 | Starts PostgreSQL while dependencies install, applies the migrations to one database and copies it for each test database, and keeps type check, lint, and format results for unchanged files |
+| **Docker Test**   | Docker Build Test, one per platform | Builds from scratch with Docker's own builder and keeps no cache; ffmpeg and curl compile beside the app, and the test database starts while the image builds                                 |
+| **Documentation** | check, releases                     | Runs only when the handbook or something it is made from changes, tests the handbook and the release site in two jobs, and gives each one worker per core                                     |
 
 Keep these properties when you change a workflow:
 
