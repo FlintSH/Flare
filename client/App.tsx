@@ -1,12 +1,4 @@
-import {
-  Suspense,
-  use,
-  useCallback,
-  useEffect,
-  useMemo,
-  useRef,
-  useState,
-} from 'react'
+import { Suspense, use, useCallback, useEffect, useRef, useState } from 'react'
 
 import { AppearanceProvider } from '@/components/customization/appearance-provider'
 import {
@@ -25,7 +17,6 @@ import { Toaster } from '@/components/ui/toaster'
 import { getSession, useSession } from '@/lib/auth/client'
 import { SIGN_IN_PATH } from '@/lib/auth/sign-in'
 import type { AppearanceDocument } from '@/lib/customization/schema'
-import { showsShareFooter } from '@/lib/customization/sharing'
 import {
   RouterProvider,
   resolveSpaUrl,
@@ -39,8 +30,7 @@ import {
   type SpaDocumentHead,
   type SpaPageData,
   invalidateRouteDataCache,
-  prefetchRouteData,
-  readInitialBootstrap,
+  prefetchPage,
 } from './bootstrap'
 import {
   LEGACY_REDIRECTS,
@@ -374,7 +364,7 @@ function SpaRouterView({
 
   if (isDashboard) {
     const shell = effectiveDashboardShell ?? {
-      showFooter: initialBootstrap.showFooter ?? true,
+      showFooter: initialBootstrap.showFooter,
       maxUploadSize: null,
       saved: null,
       features: { agents: false },
@@ -482,26 +472,21 @@ function syncDocumentHead(head: SpaDocumentHead): void {
 export function App({
   initialBootstrap,
 }: {
-  initialBootstrap?: SpaBootstrapPayload
+  initialBootstrap: SpaBootstrapPayload
 }) {
-  const bootstrap = useMemo(
-    () => initialBootstrap ?? readInitialBootstrap(),
-    [initialBootstrap]
-  )
-
   const [appearance, setAppearance] = useState<AppearanceDocument>(
-    bootstrap.appearance
+    initialBootstrap.appearance
   )
-  const [legacyTheme, setLegacyTheme] = useState<string>(bootstrap.legacyTheme)
+  const [legacyTheme, setLegacyTheme] = useState<string>(
+    initialBootstrap.legacyTheme
+  )
   const [setupComplete, setSetupComplete] = useState<boolean | undefined>(
-    bootstrap.setupComplete
+    initialBootstrap.setupComplete
   )
   const [showShareFooter, setShowShareFooter] = useState<boolean>(
-    () =>
-      bootstrap.showShareFooter ??
-      showsShareFooter(bootstrap.appearance, bootstrap.showFooter ?? true)
+    initialBootstrap.showShareFooter
   )
-  const [pages] = useState(() => createPageData(bootstrap))
+  const [pages] = useState(() => createPageData(initialBootstrap))
 
   const handleShellUpdate = useCallback((update: SpaDataResponse) => {
     if (update.appearance) setAppearance(update.appearance)
@@ -520,11 +505,9 @@ export function App({
   }, [])
 
   const handlePrefetch = useCallback(
-    (href: string) => {
-      const resolved = resolveSpaUrl(href)
-      if (!resolved) return
-      preloadRouteChunk(resolved.pathname)
-      prefetchRouteData(href, pages.identity())
+    (url: URL) => {
+      preloadRouteChunk(url.pathname)
+      prefetchPage(url.pathname, url.search, pages.identity())
     },
     [pages]
   )
@@ -546,7 +529,7 @@ export function App({
         disableTransitionOnChange
       >
         <QueryProvider>
-          <AuthProvider session={bootstrap.session}>
+          <AuthProvider session={initialBootstrap.session}>
             <AppearanceProvider
               appearance={appearance}
               legacyTheme={legacyTheme}
@@ -556,10 +539,9 @@ export function App({
                 <ErrorBoundary
                   fallback={(retry) => <AppErrorFallback onRetry={retry} />}
                 >
-                  {/* Shown only if the first page's data isn't in the HTML. */}
                   <Suspense fallback={<StandaloneRouteFallback />}>
                     <SpaRouterView
-                      initialBootstrap={bootstrap}
+                      initialBootstrap={initialBootstrap}
                       appearance={appearance}
                       showShareFooter={showShareFooter}
                       pages={pages}

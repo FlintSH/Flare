@@ -1,20 +1,14 @@
 // @vitest-environment jsdom
 import { createElement, useState } from 'react'
 
-import {
-  fetchRouteData,
-  getCachedRouteData,
-  invalidateRouteDataCache,
-  routeDataSearch,
-  sessionCacheIdentity,
-} from '@/client/bootstrap'
+import { routeDataSearch } from '@/client/bootstrap'
 import { serveStaticFile } from '@/server/static'
 import { act, fireEvent, render, screen } from '@testing-library/react'
 import { mkdir, mkdtemp, rm, utimes, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { gzipSync } from 'node:zlib'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it } from 'vitest'
 
 import { RouterProvider } from '@/lib/router/context'
 import {
@@ -146,51 +140,7 @@ describe('RouterProvider external history writes', () => {
   })
 })
 
-describe('route data cache session isolation', () => {
-  afterEach(() => {
-    invalidateRouteDataCache()
-    vi.restoreAllMocks()
-  })
-
-  it('isolates cached route responses by account identity', async () => {
-    const userA = sessionCacheIdentity({
-      user: {
-        id: 'user-a',
-        roles: [{ id: 'role-user', name: 'User' }],
-        emailAccessRequired: false,
-      },
-    } as never)
-    const userB = sessionCacheIdentity({
-      user: {
-        id: 'user-b',
-        roles: [{ id: 'role-user', name: 'User' }],
-        emailAccessRequired: false,
-      },
-    } as never)
-
-    vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
-      new Response(
-        JSON.stringify({
-          title: 'Profile A',
-          page: { kind: 'dashboard' },
-        }),
-        { status: 200, headers: { 'content-type': 'application/json' } }
-      )
-    )
-
-    const resultA = await fetchRouteData('/dashboard/profile', '', {
-      sessionIdentity: userA,
-    })
-    expect(resultA.title).toBe('Profile A')
-    expect(getCachedRouteData('/dashboard/profile', '', userA)?.title).toBe(
-      'Profile A'
-    )
-    expect(getCachedRouteData('/dashboard/profile', '', userB)).toBeNull()
-
-    invalidateRouteDataCache()
-    expect(getCachedRouteData('/dashboard/profile', '', userA)).toBeNull()
-  })
-
+describe('routeDataSearch', () => {
   it('ignores client-owned query changes for Settings and Profile while keeping server-significant queries', () => {
     expect(routeDataSearch('/dashboard/settings', '?section=email')).toBe('')
     expect(

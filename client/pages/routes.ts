@@ -16,7 +16,6 @@ import type {
   UsersPageData,
   VerifyEmailPageData,
 } from '../bootstrap'
-import type { DashboardShellProps } from './dashboard-shell'
 
 const loadDashboardShell = () => import('./dashboard-shell')
 const loadDashboardFiles = () => import('./dashboard-files')
@@ -36,9 +35,7 @@ const loadAuthVerifyEmail = () => import('./auth-verify-email')
 const loadAuthConnect = () => import('./auth-connect')
 const loadSetup = () => import('./setup')
 
-export const DashboardShell: LazyExoticComponent<
-  ComponentType<DashboardShellProps>
-> = lazy(loadDashboardShell)
+export const DashboardShell = lazy(loadDashboardShell)
 export const DashboardFilesPage: LazyExoticComponent<
   ComponentType<{ data?: DashboardFilesPageData | null }>
 > = lazy(loadDashboardFiles)

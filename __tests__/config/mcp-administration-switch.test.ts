@@ -58,6 +58,9 @@ function show(mcp = { enabled: true, administration: true }) {
           commitSha: null,
           commitUrl: null,
         },
+        recovery: false,
+        initialEveryoneCanInvite: false,
+        publicAddress: null,
       })
     )
   )

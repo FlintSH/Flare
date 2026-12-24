@@ -9,6 +9,7 @@ import {
   useState,
 } from 'react'
 
+import type { SetupPageData } from '@/client/bootstrap'
 import {
   AlertCircle,
   ArrowLeft,
@@ -59,7 +60,6 @@ import Link from '@/lib/router/link'
 import { useRouter } from '@/lib/router/navigation'
 import {
   SETUP_STEPS,
-  type SetupResumeStep,
   type SetupStep,
   getSetupResumePath,
   getSetupSignInPath,
@@ -215,13 +215,7 @@ export function SetupWizard({
   resumeStep,
   initialEmailEnabled = false,
   initialEmailRecoveryEnabled = false,
-}: {
-  documentationUrl: string
-  /** Set once the instance exists: the step to continue from. */
-  resumeStep?: SetupResumeStep
-  initialEmailEnabled?: boolean
-  initialEmailRecoveryEnabled?: boolean
-}) {
+}: Omit<SetupPageData, 'kind'>) {
   const router = useRouter()
   const markSetupComplete = useMarkSetupComplete()
   const [step, setStep] = useState<SetupStep>(resumeStep ?? 'account')
