@@ -7,7 +7,7 @@ description: Every Flare HTTP API route, its purpose, and its authentication bou
 
 Flare's dashboard also talks to HTTP routes. Their existence does not make all of them part of the named-token API. This inventory distinguishes the supported automation surface from session-based account/admin actions and public content routes.
 
-Use the [OpenAPI document](/openapi.json) for custom clients using `flr_…` tokens. It describes the **15 supported method/path combinations** across nine paths. The rest of this page is a map for operators and contributors, not a promise of a general administrator REST API.
+Use the [OpenAPI document](/openapi.json) for custom clients using `flr_…` tokens. It describes every REST operation a named token can use. The rest of this page is a map for operators and contributors, not a promise of a general administrator REST API.
 
 AI agents do not call these routes. They connect to the [MCP server](#mcp-server-routes), signing in through the [agent sign-in routes](#agent-sign-in-routes) or sending a named token, and its tools do the same work through the same code under their own scopes. The [MCP coverage table](./mcp#what-mcp-covers-of-the-http-api) lists, for every route on this page, the tool that covers it or the reason none does.
 
