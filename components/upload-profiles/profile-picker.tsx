@@ -1,10 +1,9 @@
-'use client'
-
-import { useCallback, useEffect } from 'react'
+import { useEffect } from 'react'
 
 import { useQueryClient } from '@tanstack/react-query'
 
 import { PermissionGate } from '@/components/roles/permission-gate'
+import { onDemand } from '@/components/shared/on-demand'
 import { Label } from '@/components/ui/label'
 import {
   Select,
@@ -40,6 +39,13 @@ export type ProfilesData = {
 /** The account query that holds the signed-in person's upload profiles. */
 export const UPLOAD_PROFILES = 'upload-profiles'
 
+/** Fetched the first time Manage profiles is chosen. */
+export const ProfileManagerDialog = onDemand(() =>
+  import('./profile-manager-dialog').then(
+    (module) => module.ProfileManagerDialog
+  )
+)
+
 /** The upload profiles; a new `refreshKey` reads them again from scratch. */
 export function useUploadProfiles(refreshKey = 0) {
   const { can } = usePermissions()
@@ -68,23 +74,20 @@ export function useUploadProfiles(refreshKey = 0) {
 export function useListProfile() {
   const client = useQueryClient()
   const scope = useSessionScope()
-  return useCallback(
-    (profile: UploadProfileView) => {
-      client.setQueriesData<ProfilesData>(
-        { queryKey: accountKey(UPLOAD_PROFILES, scope) },
-        (data) =>
-          !data || data.profiles.some(({ id }) => id === profile.id)
-            ? data
-            : {
-                ...data,
-                profiles: [...data.profiles, profile].sort((a, b) =>
-                  a.name.localeCompare(b.name)
-                ),
-              }
-      )
-    },
-    [client, scope]
-  )
+  return (profile: UploadProfileView) => {
+    client.setQueriesData<ProfilesData>(
+      { queryKey: accountKey(UPLOAD_PROFILES, scope) },
+      (data) =>
+        !data || data.profiles.some(({ id }) => id === profile.id)
+          ? data
+          : {
+              ...data,
+              profiles: [...data.profiles, profile].sort((a, b) =>
+                a.name.localeCompare(b.name)
+              ),
+            }
+    )
+  }
 }
 
 const FIXED_PRIVATE =

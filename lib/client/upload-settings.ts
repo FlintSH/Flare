@@ -2,7 +2,6 @@
  * Saving upload settings from the browser: a profile, and the Default, which
  * is the account's default profile.
  */
-import { defaultsWritten } from '@/lib/client/profile'
 import { apiRequest } from '@/lib/client/request'
 import type { UploadSettingsOptions } from '@/lib/uploads/choices'
 import type { UploadProfileView } from '@/lib/uploads/schema'
@@ -11,6 +10,13 @@ const SAVE_FAILED = 'Couldn’t save your changes.'
 
 /** The profile made to hold the Default when the account has none. */
 export const DEFAULT_PROFILE_NAME = 'Default'
+
+/** The Default's row in a list or menu of profiles, which is no profile's id. */
+export const DEFAULT_ROW = 'default'
+
+/** What the Default is for. */
+export const DEFAULT_USE =
+  'Uploads, pastes and tools without their own settings use it.'
 
 /** What the upload profiles' list says is saved, as far as saving needs. */
 export type SavedProfiles = {
@@ -51,7 +57,6 @@ export const DEFAULT_NAME_TAKEN = 'The Default already has that name.'
  */
 export async function createUploadProfile(input: NewProfile) {
   if (isDefaultName(input.name)) throw new Error(DEFAULT_NAME_TAKEN)
-  if (input.makeDefault) defaultsWritten.profile += 1
   return postProfile(input)
 }
 
@@ -99,20 +104,8 @@ type SavedDefault = {
  * when it has none, into a profile named "Default" that becomes the default
  * (made now, unless one of that name is already there). Answers the profile
  * and `undo`, which puts back what was saved before.
- *
- * Counted as one write to the default, as it starts: read
- * `defaultsWritten.profile` right after calling, before the answer, to tell
- * later whether another write started since.
  */
-export function saveDefaultUploadSettings(
-  saved: SavedProfiles,
-  options: UploadSettingsOptions
-): Promise<SavedDefault> {
-  defaultsWritten.profile += 1
-  return writeDefault(saved, options)
-}
-
-async function writeDefault(
+export async function saveDefaultUploadSettings(
   saved: SavedProfiles,
   options: UploadSettingsOptions
 ): Promise<SavedDefault> {
@@ -122,10 +115,7 @@ async function writeDefault(
     const profile = await saveUploadProfile(current, options)
     return {
       profile,
-      undo: () => {
-        defaultsWritten.profile += 1
-        return saveUploadProfile(profile, current.options)
-      },
+      undo: () => saveUploadProfile(profile, current.options),
     }
   }
   const named = saved.profiles.find(({ name }) => name === DEFAULT_PROFILE_NAME)
@@ -137,18 +127,12 @@ async function writeDefault(
     })
     return {
       profile,
-      undo: () => {
-        defaultsWritten.profile += 1
-        return deleteUploadProfile(profile.id)
-      },
+      undo: () => deleteUploadProfile(profile.id),
     }
   }
   const profile = await saveUploadProfile(named, options, named.name, true)
   return {
     profile,
-    undo: () => {
-      defaultsWritten.profile += 1
-      return saveUploadProfile(profile, named.options, named.name, false)
-    },
+    undo: () => saveUploadProfile(profile, named.options, named.name, false),
   }
 }

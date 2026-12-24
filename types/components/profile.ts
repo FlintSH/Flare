@@ -11,13 +11,10 @@ export interface User {
   storageUsed: number
   roles: import('@/lib/permissions/catalog').RoleSummary[]
   permissions: string[]
-  randomizeFileUrls: boolean
   urlId: string
   vanityId: string | null
   fileCount: number
   shortUrlCount: number
-  defaultFileExpiration: 'DISABLED' | 'HOUR' | 'DAY' | 'WEEK' | 'MONTH' | null
-  defaultFileExpirationAction: 'DELETE' | 'SET_PRIVATE' | null
 }
 
 export interface ProfileClientProps {

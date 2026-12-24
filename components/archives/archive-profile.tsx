@@ -2,8 +2,8 @@
 
 import { type ComponentProps, useRef, useState } from 'react'
 
-import { onDemand } from '@/components/shared/on-demand'
 import {
+  ProfileManagerDialog,
   ProfilePicker,
   useUploadProfiles,
 } from '@/components/upload-profiles/profile-picker'
@@ -12,13 +12,6 @@ import { usePermissions } from '@/hooks/use-permissions'
 import { useTags } from '@/hooks/use-tags'
 
 import { archiveProfileView } from './archive-form-state'
-
-/** Fetched the first time Manage profiles is chosen. */
-const ProfileManagerDialog = onDemand(() =>
-  import('@/components/upload-profiles/profile-manager-dialog').then(
-    (module) => module.ProfileManagerDialog
-  )
-)
 
 /** The link the profile picker draws to Profile › Uploads. */
 const MANAGE_LINK = 'a[href^="/dashboard/profile"]'

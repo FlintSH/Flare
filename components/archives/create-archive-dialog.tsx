@@ -330,7 +330,6 @@ function ArchiveOptionsRow({
             }
             chipValue={profile.chipValue}
             empty={!profile.selectedId}
-            label="Private"
             disabled={disabled}
             onCloseAutoFocus={(event) => {
               if (!handingOff.current) return

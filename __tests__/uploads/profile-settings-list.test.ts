@@ -1,10 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
 import {
-  DEFAULT_ROW,
-  accountDefaultsBase,
-  accountDefaultsOptions,
-  accountDefaultsPatch,
   deleteConsequences,
   isPlainDefault,
   namesInWords,
@@ -12,6 +8,7 @@ import {
   settingsRows,
 } from '@/components/upload-profiles/settings-list'
 
+import { DEFAULT_ROW } from '@/lib/client/upload-settings'
 import {
   UPLOAD_DEFAULTS,
   type UploadProfileOptions,
@@ -29,12 +26,6 @@ const profile = (
   options,
   updatedAt: '2026-12-01T00:00:00.000Z',
 })
-
-const account = {
-  randomizeFileUrls: false,
-  defaultFileExpiration: null,
-  defaultFileExpirationAction: null,
-}
 
 describe('the rows of upload settings', () => {
   it('starts with the account’s settings when no profile is the default', () => {
@@ -207,102 +198,6 @@ describe('what deleting a profile says', () => {
         canShare: false,
       })[0]
     ).toBe('New uploads will be Private · Never expires · Unfiled.')
-  })
-})
-
-describe('the account’s own defaults, for a role without upload profiles', () => {
-  it('holds only what differs from Flare’s defaults', () => {
-    expect(accountDefaultsOptions(account)).toEqual({})
-    expect(
-      accountDefaultsOptions({
-        randomizeFileUrls: true,
-        defaultFileExpiration: 'DAY',
-        defaultFileExpirationAction: 'SET_PRIVATE',
-      })
-    ).toEqual({
-      expiration: 'DAY',
-      expiryAction: 'SET_PRIVATE',
-      randomizeFileUrls: true,
-    })
-    // An action saved without an expiry is not a setting yet.
-    expect(
-      accountDefaultsOptions({
-        ...account,
-        defaultFileExpiration: 'DISABLED',
-        defaultFileExpirationAction: 'SET_PRIVATE',
-      })
-    ).toEqual({})
-  })
-
-  it('keeps the saved action underneath, so an expiry starts from it', () => {
-    expect(accountDefaultsBase(account)).toEqual(UPLOAD_DEFAULTS)
-    expect(
-      accountDefaultsBase({
-        ...account,
-        defaultFileExpirationAction: 'SET_PRIVATE',
-      }).expiryAction
-    ).toBe('SET_PRIVATE')
-  })
-
-  it('writes nothing when nothing changed', () => {
-    expect(accountDefaultsPatch(account, {})).toBeNull()
-    const saved = {
-      randomizeFileUrls: true,
-      defaultFileExpiration: 'DAY' as const,
-      defaultFileExpirationAction: 'DELETE' as const,
-    }
-    expect(
-      accountDefaultsPatch(saved, accountDefaultsOptions(saved))
-    ).toBeNull()
-  })
-
-  it('writes only the columns that changed', () => {
-    expect(accountDefaultsPatch(account, { randomizeFileUrls: true })).toEqual({
-      randomizeFileUrls: true,
-    })
-    expect(
-      accountDefaultsPatch(account, {
-        expiration: 'WEEK',
-        expiryAction: 'DELETE',
-      })
-    ).toEqual({
-      defaultFileExpiration: 'WEEK',
-      defaultFileExpirationAction: 'DELETE',
-    })
-    expect(
-      accountDefaultsPatch(
-        {
-          randomizeFileUrls: false,
-          defaultFileExpiration: 'WEEK',
-          defaultFileExpirationAction: 'DELETE',
-        },
-        { expiration: 'WEEK', expiryAction: 'SET_PRIVATE' }
-      )
-    ).toEqual({ defaultFileExpirationAction: 'SET_PRIVATE' })
-  })
-
-  it('goes back to Never and original names, leaving the action as saved', () => {
-    expect(
-      accountDefaultsPatch(
-        {
-          randomizeFileUrls: true,
-          defaultFileExpiration: 'WEEK',
-          defaultFileExpirationAction: 'SET_PRIVATE',
-        },
-        {}
-      )
-    ).toEqual({ defaultFileExpiration: 'DISABLED', randomizeFileUrls: false })
-  })
-
-  it('never writes a setting the account does not hold', () => {
-    const patch = accountDefaultsPatch(account, {
-      visibility: 'PRIVATE',
-      tagIds: ['t1'],
-      folderId: 'f1',
-      shareStyle: 'minimal',
-      randomizeFileUrls: true,
-    })
-    expect(patch).toEqual({ randomizeFileUrls: true })
   })
 })
 

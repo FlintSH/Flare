@@ -1,5 +1,3 @@
-'use client'
-
 import {
   type ComponentProps,
   Fragment,
@@ -15,13 +13,11 @@ import { ExpiryAction as ExpiryActionEnum } from '@/types/events'
 import {
   ChevronDown,
   Clock,
-  FilePenLine,
   Folder,
   Globe,
   KeyRound,
   Lock,
   MoreHorizontal,
-  PanelTop,
   SlidersHorizontal,
   Tag,
 } from 'lucide-react'
@@ -60,6 +56,7 @@ import {
   expiryLabel,
   permittedAction,
 } from '@/lib/uploads/choices'
+import { PROFILE_TAG_LIMIT } from '@/lib/uploads/defaults'
 import type { UploadProfileOptions } from '@/lib/uploads/schema'
 import { cn } from '@/lib/utils'
 
@@ -127,10 +124,7 @@ const Chip = forwardRef<
       )}
       {...props}
     >
-      <Icon
-        className="h-3.5 w-3.5 text-muted-foreground sm:h-4 sm:w-4"
-        aria-hidden="true"
-      />
+      <Icon className="h-3.5 w-3.5 text-muted-foreground sm:h-4 sm:w-4" />
       <span
         className={cn(
           'min-w-0 truncate',
@@ -139,10 +133,7 @@ const Chip = forwardRef<
       >
         {empty && !marked ? (label ?? name) : value}
       </span>
-      <ChevronDown
-        className="h-3.5 w-3.5 text-muted-foreground"
-        aria-hidden="true"
-      />
+      <ChevronDown className="h-3.5 w-3.5 text-muted-foreground" />
       {marked && (
         <span
           aria-hidden="true"
@@ -216,7 +207,7 @@ export function PrivateOnly() {
       className="inline-flex h-9 items-center gap-2 px-1 text-sm text-muted-foreground"
       title="Your role can’t share files, so uploads are private."
     >
-      <Lock className="h-4 w-4" aria-hidden="true" />
+      <Lock className="h-4 w-4" />
       Private
       <span className="sr-only">
         . Your role can’t share files, so uploads are private.
@@ -240,7 +231,6 @@ export function ProfileChip({
   onValueChange,
   chipValue,
   empty,
-  label,
   disabled,
   onCloseAutoFocus,
   children,
@@ -251,9 +241,8 @@ export function ProfileChip({
   onValueChange: (value: string) => void
   /** What the chip says is in effect. */
   chipValue: string
-  /** No profile of its own is chosen: the chip shows `label`. */
+  /** No profile of its own is chosen. */
   empty: boolean
-  label: string
   disabled?: boolean
   onCloseAutoFocus?: (event: Event) => void
   children?: ReactNode
@@ -267,7 +256,7 @@ export function ProfileChip({
           name="Upload profile"
           value={chipValue}
           empty={empty}
-          label={label}
+          label={chipValue}
         />
       </DropdownMenuTrigger>
       <DropdownMenuContent
@@ -405,7 +394,6 @@ export function AccessChip({
   )
 }
 
-/** What the access chip says is in effect. */
 function accessValue(
   visibility: Visibility,
   password: string,
@@ -460,7 +448,6 @@ function VisibilityOptions({
   )
 }
 
-/** The password a public link asks for, if any. */
 function PasswordField({
   id,
   password,
@@ -504,7 +491,6 @@ export function ExpiryChip({
   onChange,
   onReset,
   fixedDate = false,
-  footer,
 }: {
   expiry: Expiry
   action: ExpiryAction
@@ -517,8 +503,6 @@ export function ExpiryChip({
   onReset: () => void
   /** Offers a date and time, which only one upload can have. */
   fixedDate?: boolean
-  /** Ends the menu. */
-  footer?: ReactNode
 }) {
   const trigger = useRef<HTMLButtonElement>(null)
   const [custom, setCustom] = useState(false)
@@ -605,7 +589,6 @@ export function ExpiryChip({
             </>
           )}
           {picked && <ResetItem saved={saved} onSelect={onReset} />}
-          {footer}
         </DropdownMenuContent>
       </DropdownMenu>
       {fixedDate && (
@@ -704,7 +687,6 @@ export function TagsChip({
   picked,
   disabled,
   saved,
-  limit,
   onChange,
   onReset,
 }: {
@@ -715,7 +697,6 @@ export function TagsChip({
   disabled?: boolean
   /** The tags underneath, which resetting goes back to. */
   saved: readonly string[]
-  limit?: number
   onChange: (tagIds: string[]) => void
   onReset: () => void
 }) {
@@ -742,7 +723,11 @@ export function TagsChip({
         align="start"
         className="w-72 max-w-[calc(100vw-2rem)] p-2"
       >
-        <TagPicker value={tagIds} onChange={onChange} limit={limit} />
+        <TagPicker
+          value={tagIds}
+          onChange={onChange}
+          limit={PROFILE_TAG_LIMIT}
+        />
         {picked && (
           <ResetButton
             saved={
@@ -767,13 +752,6 @@ const PAGE_LABELS: Record<ShareStyle, string> = {
 const namingLabel = (random: boolean) =>
   random ? 'Random names' : 'Original names'
 const pageLabel = (style: ShareStyle) => `${PAGE_LABELS[style]} page`
-
-/** What the chip is called and drawn with, by what it offers. */
-const MORE_FACES = {
-  naming: { icon: FilePenLine, name: 'File naming' },
-  page: { icon: PanelTop, name: 'Share page' },
-  both: { icon: MoreHorizontal, name: 'More' },
-} as const
 
 const NAMING_CHOICES = [
   ['original', namingLabel(false)],
@@ -816,47 +794,6 @@ function MoreChoices<Value extends string>({
   )
 }
 
-const joined = (...parts: (string | false)[]) =>
-  parts.filter(Boolean).join(', ')
-
-type MoreSet = { naming: boolean; page: boolean }
-type MoreSaved = { randomNames: boolean; shareStyle: ShareStyle }
-
-/** What the More chip offers and says, by which of its two settings apply. */
-function moreView({
-  only,
-  randomNames,
-  shareStyle,
-  set,
-  saved,
-}: {
-  only: 'naming' | 'page' | undefined
-  randomNames: boolean
-  shareStyle: ShareStyle
-  set: MoreSet
-  saved: MoreSaved
-}) {
-  const offers = { naming: only !== 'page', page: only !== 'naming' }
-  const naming = offers.naming && namingLabel(randomNames)
-  const page = offers.page && pageLabel(shareStyle)
-  const picked = (offers.naming && set.naming) || (offers.page && set.page)
-  return {
-    face: MORE_FACES[only ?? 'both'],
-    offers,
-    picked,
-    // The chip shows what was set here; its name tells all of it.
-    value: picked
-      ? joined(set.naming && naming, set.page && page)
-      : joined(naming, page),
-    empty: !picked && !only,
-    /** Both as they are underneath. */
-    saved: joined(
-      offers.naming && namingLabel(saved.randomNames),
-      offers.page && pageLabel(saved.shareStyle)
-    ),
-  }
-}
-
 /**
  * The settings changed least: how files are named and which share page they
  * get. Only saved settings choose them, so the upload bar has no such chip.
@@ -870,57 +807,60 @@ export function MoreChip({
   onRandomNames,
   onShareStyle,
   onReset,
-  only,
 }: {
   randomNames: boolean
   shareStyle: ShareStyle
   /** Which of the two were set here. */
-  set: MoreSet
+  set: { naming: boolean; page: boolean }
   /** Both as they are underneath, which resetting goes back to. */
-  saved: MoreSaved
+  saved: { randomNames: boolean; shareStyle: ShareStyle }
   disabled?: boolean
   onRandomNames: (random: boolean) => void
   onShareStyle: (style: ShareStyle) => void
   onReset: () => void
-  /**
-   * The one setting offered, where the other can't be saved: the chip then
-   * takes that setting's name and always shows its value.
-   */
-  only?: 'naming' | 'page'
 }) {
-  const view = moreView({ only, randomNames, shareStyle, set, saved })
-  const { offers } = view
+  const naming = namingLabel(randomNames)
+  const page = pageLabel(shareStyle)
+  const picked = set.naming || set.page
+  // The chip shows what was set here; its name tells all of it.
+  const shown =
+    set.naming !== set.page
+      ? set.naming
+        ? naming
+        : page
+      : `${naming}, ${page}`
   return (
     <DropdownMenu modal={false}>
       <DropdownMenuTrigger asChild disabled={disabled}>
         <Chip
-          icon={view.face.icon}
-          name={view.face.name}
-          value={view.value}
-          picked={view.picked}
-          empty={view.empty}
+          icon={MoreHorizontal}
+          name="More"
+          value={shown}
+          picked={picked}
+          empty={!picked}
           wide
         />
       </DropdownMenuTrigger>
       <DropdownMenuContent align="start" className="w-64">
-        {offers.naming && (
-          <MoreChoices
-            label="File naming"
-            value={randomNames ? 'random' : 'original'}
-            choices={NAMING_CHOICES}
-            onValueChange={(next) => onRandomNames(next === 'random')}
+        <MoreChoices
+          label="File naming"
+          value={randomNames ? 'random' : 'original'}
+          choices={NAMING_CHOICES}
+          onValueChange={(next) => onRandomNames(next === 'random')}
+        />
+        <DropdownMenuSeparator />
+        <MoreChoices
+          label="Share page"
+          value={shareStyle}
+          choices={PAGE_CHOICES}
+          onValueChange={onShareStyle}
+        />
+        {picked && (
+          <ResetItem
+            saved={`${namingLabel(saved.randomNames)}, ${pageLabel(saved.shareStyle)}`}
+            onSelect={onReset}
           />
         )}
-        {offers.naming && offers.page && <DropdownMenuSeparator />}
-        {offers.page && (
-          <MoreChoices
-            label="Share page"
-            value={shareStyle}
-            choices={PAGE_CHOICES}
-            onValueChange={onShareStyle}
-          />
-        )}
-        {view.picked && <ResetItem saved={view.saved} onSelect={onReset} />}
       </DropdownMenuContent>
     </DropdownMenu>
   )
