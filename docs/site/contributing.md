@@ -173,10 +173,6 @@ Every answer leaves through `compressResponse` (`lib/http/compression.ts`), call
 
 The compiler skips a whole component it can't compile, without an error. It can't yet compile a `try` with a `finally`, or a `throw` inside a `try`, in a component or hook. Reset a busy flag after a `try`/`catch` instead, chain `.catch()` and `.finally()` on the promise, or move the request into a function outside the component.
 
-### React Doctor
-
-[React Doctor](https://react.doctor) checks the React code for state and effect mistakes, compiler bailouts, server-rendering mismatches, accessibility, and oversized components. Run `bun run doctor` for the full scan and its score; `main` scores 100 with no findings. The **React Doctor** workflow scans every pull request and comments with the findings it adds. It is advisory and does not fail the check, but keep the scan clean. When a finding is wrong for one line, for example awaits inside a transaction that must stay in order, put `// react-doctor-disable-next-line react-doctor/<rule> -- <reason>` on the line before it. Put it before the statement, never inside a template literal such as a raw SQL query, where it becomes part of the query. For a `react-hooks-js/<rule>` finding, use the matching ESLint comment above, which both tools read.
-
 ### Formal verification (TLA-ts)
 
 [TLA-ts](https://tla-ts.com/) model-checks Flare's stateful concurrency protocols, lock ordering, access-control invariants, and pure TypeScript helpers using TLC. Run `bun run verify:tla` (which runs `node scripts/verify-tla.mjs` under Node.js 24) to verify all `verification/*.tla.ts` formal models, including `-checkDeadlock` checks on `database-lock-ordering.tla.ts`, `files-manage-storage.tla.ts`, and `runtime-interval-worker.tla.ts`, along with direct checks on pure TypeScript modules in `lib/` and `components/`. Pass `--models-only`, `--direct-only`, `--workers <n>`, or specific file paths for targeted local runs; selected deadlock-checked models automatically keep `-checkDeadlock`.
