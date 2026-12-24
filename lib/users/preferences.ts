@@ -5,7 +5,7 @@ import { lockRoleChanges, lockUserRow } from '@/lib/database/locks'
 import { prisma } from '@/lib/database/prisma'
 
 /** The parts of an account's preferences, each saved by its own setting. */
-export type PreferencePart = 'customization' | 'embed'
+type PreferencePart = 'customization' | 'embed'
 
 /**
  * A caller's last word on a save of an account's own settings: run in the
@@ -38,16 +38,13 @@ export async function savePreference(
       where: { id: userId },
       select: { preferences: true },
     })
-    const previous =
+    const previous: Prisma.JsonObject =
       user.preferences &&
       typeof user.preferences === 'object' &&
       !Array.isArray(user.preferences)
         ? user.preferences
         : {}
-    const saved =
-      typeof value === 'function'
-        ? value((previous as Record<string, unknown>)[part])
-        : value
+    const saved = typeof value === 'function' ? value(previous[part]) : value
     await tx.user.update({
       where: { id: userId },
       data: { preferences: { ...previous, [part]: saved } as InputJsonValue },
