@@ -244,12 +244,16 @@ describe('favicon upload, serving and page links', () => {
     expect(Buffer.from(await response.arrayBuffer())).toEqual(png)
   })
 
-  it('serves an icon over today’s limit that an earlier version accepted', async () => {
+  it('streams an icon over today’s limit that an earlier version accepted', async () => {
     const large = Buffer.concat([png, Buffer.alloc(FAVICON_MAX_BYTES)])
     await provider.uploadFile(large, LEGACY, 'image/png')
     state.favicon = '/api/favicon'
+    const opened = vi.spyOn(provider, 'getFileStream')
     const response = await fetchIcon('/api/favicon')
     expect(response.status).toBe(200)
+    // Still open, not read into memory first.
+    const stream = await opened.mock.results[0].value
+    expect(stream.destroyed).toBe(false)
     expect(Buffer.from(await response.arrayBuffer())).toEqual(large)
   })
 

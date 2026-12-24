@@ -3,20 +3,29 @@ import { createHash, randomBytes } from 'node:crypto'
 import { applyConfigUpdate, getConfig, readConfig } from '@/lib/config'
 import { lockSettings } from '@/lib/database/locks'
 import { prisma } from '@/lib/database/prisma'
-import { FILE_STREAM_LIMITS, readBoundedStream } from '@/lib/files/stream-guard'
+import {
+  FILE_STREAM_LIMITS,
+  acquireFileStreamSlot,
+  busyStreamResponse,
+  fileRequester,
+  openGuardedStreamResponse,
+  readBoundedStream,
+} from '@/lib/files/stream-guard'
 import { loggers } from '@/lib/logger'
 import { getStorageProvider } from '@/lib/storage'
 import { queueStorageDeletion } from '@/lib/storage/deletion'
 import { isMissingObject } from '@/lib/storage/missing'
 import { captureStorageTarget } from '@/lib/storage/targets'
 
-import { FAVICON_TYPE, faviconAddress, faviconVersion } from './index'
+import {
+  FAVICON_MAX_BYTES,
+  FAVICON_TYPE,
+  faviconAddress,
+  faviconVersion,
+} from './index'
 
 /** Where earlier versions kept every favicon, replacing it in place. */
 const LEGACY_KEY = 'uploads/favicon.png'
-
-/** Earlier versions stored icons of any size; a larger one is not served. */
-const MAX_ICON_BYTES = 32 * 1024 * 1024
 
 /**
  * Each upload gets its own object, never written again, so a slow write or
@@ -92,7 +101,10 @@ export async function removeFavicon(): Promise<void> {
   await replaceSavedFavicon(null)
 }
 
-/** An icon in storage, without its bytes when only its size was asked for. */
+/**
+ * An icon in storage, without its bytes when only its size was asked for or
+ * when it is over today's limit.
+ */
 async function readIcon(
   key: string,
   request: Request,
@@ -104,15 +116,43 @@ async function readIcon(
   ])
   const storage = await getStorageProvider()
   try {
-    if (sizeOnly) return { size: await storage.getFileSize(key, signal) }
+    const size = await storage.getFileSize(key, signal)
+    if (sizeOnly || size > FAVICON_MAX_BYTES) return { size }
     const stream = await storage.getFileStream(key, undefined, signal)
     const bytes = await readBoundedStream(stream, {
-      maxBytes: MAX_ICON_BYTES,
+      maxBytes: FAVICON_MAX_BYTES,
       signal,
     })
     return bytes && { size: bytes.length, bytes }
   } catch (error) {
     if (isMissingObject(error)) return null
+    throw error
+  }
+}
+
+/** Earlier versions stored icons of any size; a large one is streamed. */
+async function streamLegacyIcon(request: Request, headers: HeadersInit) {
+  const release = await acquireFileStreamSlot(
+    fileRequester(request),
+    request.signal
+  )
+  if (release === 'aborted') return new Response(null, { status: 204 })
+  if (release === 'busy') return busyStreamResponse()
+  try {
+    const storage = await getStorageProvider()
+    const stream = await storage.getFileStream(
+      LEGACY_KEY,
+      undefined,
+      request.signal
+    )
+    return await openGuardedStreamResponse(
+      request,
+      stream,
+      { headers },
+      release
+    )
+  } catch (error) {
+    release()
     throw error
   }
 }
@@ -139,13 +179,14 @@ export async function faviconResponse(request: Request): Promise<Response> {
     current = !!icon?.bytes && requested === contentVersion(icon.bytes)
   }
   if (!icon) return new Response(null, { status: 404 })
-  return new Response(head || !icon.bytes ? null : new Uint8Array(icon.bytes), {
-    headers: {
-      'Content-Type': FAVICON_TYPE,
-      'Content-Length': String(icon.size),
-      'Cache-Control': current
-        ? 'public, max-age=31536000, immutable'
-        : 'no-cache',
-    },
-  })
+  const headers = {
+    'Content-Type': FAVICON_TYPE,
+    'Content-Length': String(icon.size),
+    'Cache-Control': current
+      ? 'public, max-age=31536000, immutable'
+      : 'no-cache',
+  }
+  if (head) return new Response(null, { headers })
+  if (!icon.bytes) return streamLegacyIcon(request, headers)
+  return new Response(new Uint8Array(icon.bytes), { headers })
 }
