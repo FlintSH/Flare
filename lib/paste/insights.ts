@@ -1,9 +1,4 @@
-/**
- * What the Paste page notices about text before it is shared: a credential
- * that shouldn't be public, and a lone link that wants shortening. All of it
- * runs in the browser; the text goes nowhere until the paste is created.
- * Browser-safe.
- */
+/** Finds a credential in a text before it is shared. Runs in the browser. */
 
 /** How much text is searched for credentials: more than any paste holds. */
 const SCAN_LIMIT = 4 * 1024 * 1024

@@ -1,4 +1,4 @@
-import { useMemo, useSyncExternalStore } from 'react'
+import { useMemo } from 'react'
 
 import CodeMirror, { EditorView, type Extension } from '@uiw/react-codemirror'
 import { useTheme } from 'next-themes'
@@ -35,17 +35,6 @@ function isModEnter(event: React.KeyboardEvent) {
     : event.ctrlKey && !event.metaKey
 }
 
-const noWatch = () => () => {}
-
-/** A mouse or trackpad: a phone's keyboard waits for a tap instead. */
-function useFinePointer() {
-  return useSyncExternalStore(
-    noWatch,
-    () => window.matchMedia('(pointer: fine)').matches,
-    () => false
-  )
-}
-
 /**
  * The paste's text, in the share page's own code view so it looks as it
  * will to recipients. Tab indents; Escape then Tab leaves, as in every
@@ -72,7 +61,6 @@ export function PasteEditor({
   const grammar = useCodeGrammar(language)
   const { resolvedTheme } = useTheme()
   const dark = resolvedTheme !== 'light'
-  const finePointer = useFinePointer()
   const extensions = useMemo(
     (): Extension[] => [
       // Typing never waits for a grammar; colours arrive when it does.
@@ -98,7 +86,7 @@ export function PasteEditor({
       theme="none"
       placeholder="Paste or type here"
       // People arrive to paste; a phone's keyboard waits for a tap.
-      autoFocus={!disabled && finePointer}
+      autoFocus={!disabled && window.matchMedia('(pointer: fine)').matches}
       basicSetup={{
         lineNumbers: true,
         foldGutter: false,

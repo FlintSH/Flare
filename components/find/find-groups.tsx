@@ -205,16 +205,14 @@ function heldGroups(
   { heldTextSecret }: { heldTextSecret: string | null }
 ): FindGroup[] {
   const groups: FindGroup[] = []
-  const privatePaste = allows(user, 'createPaste') && allows(user, 'shareFiles')
-  // Long text goes to Paste; text holding a secret only as a private
-  // paste (the same rule as the paste card).
+  // Long text goes to Paste; text holding a secret as a private paste.
   // (A secret on several lines, or long, is text to keep, not a search.)
   const asText =
     reason === 'long' ||
     (reason === 'secret' &&
       (/\n/.test(trimmed) || trimmed.length > SEARCHABLE_MAX))
   const textSecret = asText ? heldTextSecret : null
-  if (asText && allows(user, 'createPaste') && (!textSecret || privatePaste))
+  if (asText && allows(user, 'createPaste'))
     groups.push({
       heading: 'Text',
       rows: [

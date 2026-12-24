@@ -1,6 +1,4 @@
-'use client'
-
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 
 import { FileText, Files, ShieldAlert, X } from 'lucide-react'
 
@@ -18,6 +16,7 @@ import { quickUploadOptions } from '@/lib/uploads/choices'
 import type { SavedUploadSettings } from '@/lib/uploads/saved-settings'
 import { uploadTray } from '@/lib/uploads/tray'
 import { cn, formatBytes } from '@/lib/utils'
+import { countOf } from '@/lib/utils/text'
 
 import { useFreshDefaults } from '@/hooks/use-fresh-defaults'
 import { usePermissions } from '@/hooks/use-permissions'
@@ -38,50 +37,28 @@ function somethingOpen() {
   )
 }
 
-const plural = (count: number, word: string) =>
-  `${count} ${count === 1 ? word : `${word}s`}`
-
-type Access = {
-  canUpload: boolean
-  canPaste: boolean
-  /** A paste that can be made private. */
-  privatePaste: boolean
-}
-
-function offered(next: Gift, access: Access) {
-  if (next.kind === 'files') return access.canUpload
-  return access.canPaste
-}
-
-function actionLabel(gift: Gift, access: Access) {
-  if (gift.kind === 'files') return 'Upload'
-  return gift.secret && !access.privatePaste ? null : 'Open in Paste'
-}
-
 function giftTitle(gift: Gift) {
   if (gift.kind === 'files') {
     const images = gift.files.every((file) => file.type.startsWith('image/'))
     const size = gift.files.reduce((sum, file) => sum + file.size, 0)
-    return `${plural(gift.files.length, images ? 'image' : 'file')} · ${formatBytes(size)}`
+    return `${countOf(gift.files.length, images ? 'image' : 'file')} · ${formatBytes(size)}`
   }
   // A name made from text holding a secret could show the secret.
   return gift.secret
-    ? plural(gift.lines, 'line')
-    : `${plural(gift.lines, 'line')} · ${suggestPasteName(gift.text, detectLanguage(gift.text))}`
+    ? countOf(gift.lines, 'line')
+    : `${countOf(gift.lines, 'line')} · ${suggestPasteName(gift.text, detectLanguage(gift.text))}`
 }
 
-function textDetail(gift: Extract<Gift, { kind: 'text' }>, access: Access) {
-  if (!gift.secret) return 'Review the text before sharing.'
-  return access.privatePaste
-    ? `May contain ${gift.secret}. Opens as a private paste.`
-    : `May contain ${gift.secret}. Sharing is unavailable here.`
+function textDetail(secret: string | null) {
+  return secret
+    ? `May contain ${secret}. Opens as a private paste.`
+    : 'Review the text before sharing.'
 }
 
 function GiftIcon({ gift, warn }: { gift: Gift; warn: boolean }) {
-  if (warn) return <ShieldAlert className="h-4 w-4" aria-hidden="true" />
-  if (gift.kind === 'files')
-    return <Files className="h-4 w-4" aria-hidden="true" />
-  return <FileText className="h-4 w-4" aria-hidden="true" />
+  if (warn) return <ShieldAlert className="h-4 w-4" />
+  if (gift.kind === 'files') return <Files className="h-4 w-4" />
+  return <FileText className="h-4 w-4" />
 }
 
 /** A pasted image shows itself; its address is let go with the card. */
@@ -125,19 +102,12 @@ export function PasteAnywhere({
   const returnFocus = useRef<HTMLElement | null>(null)
   const action = useRef<HTMLButtonElement>(null)
 
-  const canPaste = allows(user, 'createPaste')
-  const access: Access = {
-    canUpload: allows(user, 'uploadFiles'),
-    canPaste,
-    privatePaste: canPaste && allows(user, 'shareFiles'),
-  }
-
-  const dismiss = useCallback(() => {
+  const dismiss = () => {
     setGift(null)
     const back = returnFocus.current
     returnFocus.current = null
     if (back?.isConnected) back.focus()
-  }, [])
+  }
 
   useEffect(() => {
     const paste = (event: ClipboardEvent) => {
@@ -158,7 +128,10 @@ export function PasteAnywhere({
         files: Array.from(event.clipboardData.files),
         text: event.clipboardData.getData('text/plain'),
       })
-      if (!next || !offered(next, access)) {
+      if (
+        !next ||
+        !allows(user, next.kind === 'files' ? 'uploadFiles' : 'createPaste')
+      ) {
         if (gift) dismiss()
         return
       }
@@ -184,11 +157,8 @@ export function PasteAnywhere({
     setGift(null)
   }
 
-  // Focus goes to the action, or to Dismiss when the card has none.
-  const dismissButton = useRef<HTMLButtonElement>(null)
   useEffect(() => {
-    if (!gift) return
-    ;(action.current ?? dismissButton.current)?.focus({ preventScroll: true })
+    if (gift) action.current?.focus({ preventScroll: true })
   }, [gift])
   // Leaving the card any way but Dismiss lets go of where focus was.
   useEffect(() => {
@@ -199,8 +169,7 @@ export function PasteAnywhere({
 
   if (!gift) return null
 
-  const folderId =
-    typeof window === 'undefined' ? null : dropFolder(window.location, user)
+  const folderId = dropFolder(window.location, user)
   // Claimed only once the defaults read on opening are in.
   const current = reading ? null : saved
 
@@ -216,7 +185,7 @@ export function PasteAnywhere({
     })
     if (tooLarge.length && maxSize !== null)
       toast({
-        title: `${plural(tooLarge.length, 'file')} over ${formatBytes(maxSize)}`,
+        title: `${countOf(tooLarge.length, 'file')} over ${formatBytes(maxSize)}`,
         description: 'Those weren’t uploaded.',
         variant: 'destructive',
       })
@@ -225,14 +194,12 @@ export function PasteAnywhere({
 
   const confirm = () => {
     if (gift.kind === 'files') upload(gift.files)
-    else if (!gift.secret || access.privatePaste)
-      openPaste(gift.text, Boolean(gift.secret))
+    else openPaste(gift.text, Boolean(gift.secret))
   }
 
   return (
     <PasteCard
       gift={gift}
-      access={access}
       preview={preview}
       detail={
         gift.kind === 'files' ? (
@@ -243,11 +210,10 @@ export function PasteAnywhere({
             folderId={folderId}
           />
         ) : (
-          textDetail(gift, access)
+          textDetail(gift.secret)
         )
       }
       actionRef={action}
-      dismissRef={dismissButton}
       onKeyDown={(event) => {
         if (event.key === 'Escape') {
           event.preventDefault()
@@ -268,34 +234,29 @@ export function PasteAnywhere({
 
 function PasteCard({
   gift,
-  access,
   preview,
   detail,
   actionRef,
-  dismissRef,
   onKeyDown,
   onDismiss,
   onConfirm,
 }: {
   gift: Gift
-  access: Access
   preview: string | undefined
   detail: React.ReactNode
   actionRef: React.RefObject<HTMLButtonElement | null>
-  dismissRef: React.RefObject<HTMLButtonElement | null>
   onKeyDown: (event: React.KeyboardEvent) => void
   onDismiss: () => void
   onConfirm: () => void
 }) {
   const warn = gift.kind === 'text' && Boolean(gift.secret)
   const title = giftTitle(gift)
-  const label = actionLabel(gift, access)
   return (
     <div className="pointer-events-none fixed inset-x-0 top-[5.5rem] z-40 flex justify-center px-4">
       <section
         aria-label="Pasted"
         onKeyDown={onKeyDown}
-        className="pointer-events-auto w-full max-w-xl rounded-2xl border border-border bg-overlay p-3 shadow-xl shadow-black/20 motion-safe:animate-in motion-safe:fade-in-0 motion-safe:slide-in-from-top-2 dark:shadow-black/60 sm:p-4"
+        className="pointer-events-auto w-full max-w-xl rounded-2xl border border-border bg-overlay p-3 shadow-xl shadow-black/20 animate-in fade-in-0 slide-in-from-top-2 dark:shadow-black/60 sm:p-4"
       >
         <div className="flex items-start gap-3">
           <span
@@ -333,24 +294,21 @@ function PasteCard({
             variant="ghost"
             size="icon"
             className="-mr-1 -mt-1 h-8 w-8 shrink-0 text-muted-foreground"
-            ref={dismissRef}
             aria-label="Dismiss"
             title="Dismiss (Esc)"
             onClick={onDismiss}
           >
-            <X className="h-4 w-4" aria-hidden="true" />
+            <X className="h-4 w-4" />
           </Button>
         </div>
-        {label && (
-          <div className="mt-3 flex justify-end">
-            <Button ref={actionRef} size="sm" onClick={onConfirm}>
-              {label}
-              <kbd className="opacity-80 ml-1 hidden rounded border border-current/30 px-1 font-sans text-xs sm:inline">
-                ↵
-              </kbd>
-            </Button>
-          </div>
-        )}
+        <div className="mt-3 flex justify-end">
+          <Button ref={actionRef} size="sm" onClick={onConfirm}>
+            {gift.kind === 'files' ? 'Upload' : 'Open in Paste'}
+            <kbd className="opacity-80 ml-1 hidden rounded border border-current/30 px-1 font-sans text-xs sm:inline">
+              ↵
+            </kbd>
+          </Button>
+        </div>
       </section>
     </div>
   )
