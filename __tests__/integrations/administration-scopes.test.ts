@@ -259,9 +259,9 @@ describe('the 90-day rule for tokens with an administration scope', () => {
   })
 
   it('creates the token for an agent with an expiry the server accepts', async () => {
-    const fetchMock = vi
-      .fn()
-      .mockResolvedValue(Response.json({ data: { secret: 'flr_secret' } }))
+    const fetchMock = vi.fn(async (_url: string, init?: RequestInit) =>
+      Response.json({ data: init?.body ? { secret: 'flr_secret' } : [] })
+    )
     vi.stubGlobal('fetch', fetchMock)
     // No trigger: the dialog starts open.
     const dialog: Parameters<typeof NewConnectionDialog>[0] = {
@@ -303,7 +303,7 @@ describe('the 90-day rule for tokens with an administration scope', () => {
     })
     // The form also reads the upload profiles; only the command has a body.
     const command = fetchMock.mock.calls.find(([, init]) => init?.body)!
-    const body = JSON.parse(command[1].body)
+    const body = JSON.parse(String(command[1]!.body))
     expect(body.scopes).toContain('admin:users')
     const days = (Date.parse(body.expiresAt) - before) / 86_400_000
     expect(days).toBeGreaterThan(89.99)

@@ -27,6 +27,7 @@ const mocks = vi.hoisted(() => ({
   createTransfer: vi.fn(),
   countTransfers: vi.fn(),
   quotas: { enabled: false, default: { value: 10, unit: 'MB' } },
+  mcp: { enabled: true, administration: false },
 }))
 vi.mock('@/lib/uploads/direct', () => ({ directUpload: mocks.directUpload }))
 vi.mock('@/lib/security/rate-limit', () => ({
@@ -57,6 +58,7 @@ vi.mock('@/lib/database/prisma', () => ({
   },
 }))
 vi.mock('@/lib/config', () => ({
+  readConfig: async () => ({ settings: { general: { mcp: mocks.mcp } } }),
   getConfig: async () => ({
     settings: {
       customization: { published: { sharing: { defaultStyle: 'framed' } } },
@@ -163,6 +165,7 @@ const bound = context({
 beforeEach(() => {
   vi.clearAllMocks()
   mocks.quotas.enabled = false
+  mocks.mcp.enabled = true
   mocks.consume.mockResolvedValue(undefined)
   mocks.folders.mockResolvedValue([
     { id: 'folder-work', name: 'Work', parentId: null },
@@ -1160,7 +1163,13 @@ describe('create_upload_url', () => {
   })
 })
 
-describe('an agent that signed in', () => {
+describe('the last check on an upload', () => {
+  const refusal = {
+    name: 'ToolError',
+    outcome: 'denied',
+    message:
+      'This connection was disconnected or lost upload access, or the MCP server was turned off, while the file was being uploaded. Nothing was published.',
+  }
   const agent = () =>
     context({
       user: {
@@ -1187,22 +1196,28 @@ describe('an agent that signed in', () => {
         agentConnection: { findUnique },
       } as never
       await expect(authorize!(tx)).resolves.toBeUndefined()
+      mocks.mcp.enabled = false
+      await expect(authorize!(tx)).rejects.toMatchObject(refusal)
+      mocks.mcp.enabled = true
       findUnique.mockResolvedValue({
         revokedAt: new Date(),
         scopes: ['files:upload'],
       })
-      await expect(authorize!(tx)).rejects.toMatchObject({
-        name: 'ToolError',
-        outcome: 'denied',
-        message:
-          'This connection was disconnected, or lost upload access, while the file was being uploaded. Nothing was published.',
-      })
+      await expect(authorize!(tx)).rejects.toMatchObject(refusal)
     }
   )
 
-  it('leaves a named token to the upload code, which reads it again itself', async () => {
+  it('asks the same of a named token, which must still carry Agent access', async () => {
     await call('upload_file', { filename: 'notes.txt', text: 'hello' })
-    expect((await received()).fixed).not.toHaveProperty('authorize')
+    const { authorize } = (await received()).fixed
+    const check = (scopes: string[]) =>
+      authorize!({
+        apiToken: { findUnique: async () => ({ scopes }) },
+      } as never)
+    await expect(check(['mcp', 'files:upload'])).resolves.toBeUndefined()
+    await expect(check(['files:upload'])).rejects.toMatchObject(refusal)
+    mocks.mcp.enabled = false
+    await expect(check(['mcp', 'files:upload'])).rejects.toMatchObject(refusal)
   })
 
   it('makes upload URLs for the connection, so they die with a disconnect', async () => {
