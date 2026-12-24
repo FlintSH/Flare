@@ -275,6 +275,7 @@ model File {
   folderId             String?             @map("vaultFolderId")
   folder               VaultFolder?        @relation(fields: [folderId], references: [id], onDelete: SetNull)
   videoFrame           VideoFrame?
+  thumbnails           Thumbnail[]
   visualIndex          FileVisualIndex?
   searchIndexFailure   SearchIndexFailure?
 
@@ -301,6 +302,22 @@ model VideoFrame {
   width     Int?
   height    Int?
   createdAt DateTime @default(now())
+}
+
+// A finished thumbnail of an image, kept so a restart doesn't make it again.
+// It goes with its file. A change to how thumbnails are made needs a migration
+// that empties this table.
+model Thumbnail {
+  fileId String
+  file   File   @relation(fields: [fileId], references: [id], onDelete: Cascade)
+  /// One of `THUMBNAIL_WIDTHS`; the picture itself can be narrower.
+  width  Int
+  /// The stored path it was made from; a different path is a new file.
+  path   String
+  /// WebP.
+  image  Bytes
+
+  @@id([fileId, width])
 }
 
 // What an image or video looks like to visual search: one vector per frame,

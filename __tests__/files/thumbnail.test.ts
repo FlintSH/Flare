@@ -22,6 +22,32 @@ vi.mock('node:os', async (importOriginal) => ({
   ...(await importOriginal<typeof import('node:os')>()),
   availableParallelism: () => mocks.cores,
 }))
+// The saved thumbnails table, kept in memory.
+const table = vi.hoisted(() => ({
+  rows: new Map<string, { path: string; image: Uint8Array }>(),
+  down: false,
+}))
+vi.mock('@/lib/database/prisma', () => {
+  type Where = { fileId_width: { fileId: string; width: number } }
+  const at = ({ fileId_width: { fileId, width } }: Where) => {
+    if (table.down) throw new Error('Database unavailable')
+    return `${fileId}:${width}`
+  }
+  return {
+    prisma: {
+      thumbnail: {
+        findUnique: async ({ where }: { where: Where & { path: string } }) => {
+          const row = table.rows.get(at(where))
+          return row?.path === where.path ? row : null
+        },
+        upsert: async (call: {
+          where: Where
+          update: { path: string; image: Uint8Array }
+        }) => void table.rows.set(at(call.where), call.update),
+      },
+    },
+  }
+})
 
 const MiB = 1024 ** 2
 /** The copies the module keeps for the whole process. */
@@ -82,6 +108,8 @@ beforeEach(() => {
   state.running = 0
   state.waiting.length = 0
   stored.clear()
+  table.rows.clear()
+  table.down = false
   mocks.cores = 8
   mocks.getFileStream.mockReset().mockImplementation(async (path: string) => {
     const bytes = stored.get(path)
@@ -531,7 +559,8 @@ describe('the copies kept in memory', () => {
     mocks.getFileStream.mockClear()
     await resizedThumbnail(file('second.png'), 256)
     expect(mocks.getFileStream).not.toHaveBeenCalled()
-    // The first copy went, so it is made again.
+    // The first copy went, so without the saved one it is made again.
+    table.rows.clear()
     await resizedThumbnail(first, 256)
     expect(mocks.getFileStream).toHaveBeenCalledExactlyOnceWith(
       first.path,
@@ -557,5 +586,66 @@ describe('the copies kept in memory', () => {
     await resizedThumbnail(file('drawing.svg', images.svg), 256)
     expect(kept().cached.size).toBe(1)
     expect(kept().bytes).toBeGreaterThan(0)
+  })
+})
+
+describe('copies saved with their file', () => {
+  /** Forgets what this process holds, as a restart does. */
+  const restart = () => {
+    kept().cached.clear()
+    kept().bytes = 0
+  }
+
+  it('answers a copy made before a restart without reading the original', async () => {
+    const original = file('wide.png', images.png)
+    const before = await resizedThumbnail(original, 640)
+    restart()
+    expect(await resizedThumbnail(original, 640)).toEqual(before)
+    expect(mocks.getFileStream).toHaveBeenCalledOnce()
+    // It is in memory again.
+    table.rows.clear()
+    expect(await resizedThumbnail(original, 640)).toEqual(before)
+    expect(mocks.getFileStream).toHaveBeenCalledOnce()
+  })
+
+  it('makes the copy again when the file has another path', async () => {
+    await resizedThumbnail(file('wide.png', images.png), 256)
+    restart()
+    stored.set('uploads/owner/moved.png', images.jpeg)
+    const moved = { id: 'wide.png', path: 'uploads/owner/moved.png', size: 1 }
+    expect(
+      await describeImage(await resizedThumbnail(moved, 256))
+    ).toMatchObject({ height: 171 })
+    expect([...table.rows.values()].map(({ path }) => path)).toEqual([
+      moved.path,
+    ])
+  })
+
+  it('saves no copy over 828 pixels, none over 256 KB, no video frame and no failure', async () => {
+    await resizedThumbnail(file('wide.png', images.png), 1080)
+    await resizedThumbnail(file('photo.png', images.gif), 256)
+    await resizedThumbnail(file('clip.mp4'), 256, undefined, async () => {
+      return images.webp
+    })
+    const noise = await sharp({
+      create: {
+        width: 828,
+        height: 1600,
+        channels: 3,
+        background: 'gray',
+        noise: { type: 'gaussian', mean: 128, sigma: 60 },
+      },
+    })
+      .png()
+      .toBuffer()
+    const large = await resizedThumbnail(file('noise.png', noise), 828)
+    expect(large!.length).toBeGreaterThan(256 * 1024)
+    expect(table.rows.size).toBe(0)
+  })
+
+  it('makes copies as before while the database is away', async () => {
+    table.down = true
+    const copy = await resizedThumbnail(file('wide.png', images.png), 256)
+    expect(await describeImage(copy)).toMatchObject({ width: 256 })
   })
 })

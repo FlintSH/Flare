@@ -208,8 +208,8 @@ export const auditedModels: Record<Prisma.ModelName, AuditedModel | null> = {
   // Not audited. Credentials and sign-in challenges stay out of the log, and
   // rate limits are counters. Sign-ins, sessions, storage cleanup and file
   // expiry jobs record their own events. The log doesn't record writes to
-  // itself. Video frames are made from a file when its preview is asked for,
-  // which that request records.
+  // itself. Video frames and thumbnails are made from a file when its preview is
+  // asked for, which that request records.
   RecoveryCode: null,
   PasskeyRecoveryCode: null,
   EmailToken: null,
@@ -222,6 +222,7 @@ export const auditedModels: Record<Prisma.ModelName, AuditedModel | null> = {
   Event: null,
   AuditEvent: null,
   VideoFrame: null,
+  Thumbnail: null,
   // Derived from the file's bytes; the file's own events cover it.
   FileVisualIndex: null,
   SearchIndexFailure: null,

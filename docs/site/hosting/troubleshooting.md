@@ -131,7 +131,7 @@ Open the failing preview's own address, `/api/files/{id}/thumbnail?w=384`, in th
 
 Flare resizes previews itself, for private and password-protected images too, and every preview uses the browser's session. If `?w=384` answers a JPEG or PNG with the original instead of `image/webp`, Flare could not resize it: previews still appear but are as large as the files. With `LOG_LEVEL=debug`, the `files` component logs `Thumbnail could not be resized` or `Thumbnail source could not be read` with the reason, such as an image library that has no build for the server's platform. `Thumbnail worker stopped before answering` means the separate process that resizes images exited or stopped answering while it held that image. That isn't about the image: the next request for it tries again, and a new process starts on its own.
 
-Copies are kept in each app process's memory and made again after a restart, so the first screen of previews after a restart takes longer than later ones.
+Copies are made the first time a picture is shown and saved in the database, so the first screen of new pictures takes longer than later ones, and a restart doesn't make them all again.
 
 An S3 stream bug in older builds could discard the image before the response started reading it. The direct route then returned an empty `200`, and the optimizer rejected it with `400` and `"url" parameter is valid but internal response is invalid`. Deploy the fixed build, restart all app replicas, and reload open tabs. Existing S3 objects need no re-upload, thumbnail regeneration, bucket permission change, or database migration. If a proxy retained an old empty response, purge the affected thumbnail URL after updating; ordinary file access rules still apply.
 
