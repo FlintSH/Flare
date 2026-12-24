@@ -12,8 +12,7 @@ const api = routes('/api/invites/[id]', {
 })
 
 export const DELETE = api(async (request, { params }: Context) => {
-  const limited = await rateLimit(request, generalLimiter)
-  if (limited) return limited
+  await rateLimit(request, generalLimiter)
   const { user } = await requireSession(request, ADMIN_PERMISSIONS.revokeInvite)
   const { id } = await params
   if (!id || id.length > 128) throw new HttpError(404, 'Invite not found')

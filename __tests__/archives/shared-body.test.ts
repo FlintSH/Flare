@@ -184,12 +184,12 @@ describe('shared archive request limits', () => {
 
   it('keeps separate per-address budgets for listings and entry reads', async () => {
     for (let index = 0; index < SHARED_ARCHIVE_RATE_LIMITS.listing; index++)
-      expect(await guard('listing', '198.51.100.80')).toBeNull()
-    const refused = await guard('listing', '198.51.100.80')
-    expect(refused?.status).toBe(429)
-    expect(refused?.headers.get('Retry-After')).toBe('60')
+      await guard('listing', '198.51.100.80')
+    const refused = await archiveRoute(() => guard('listing', '198.51.100.80'))
+    expect(refused.status).toBe(429)
+    expect(refused.headers.get('Retry-After')).toBe('60')
     // Polling a listing never spends the budget that previews and media use.
-    expect(await guard('entry', '198.51.100.80')).toBeNull()
-    expect(await guard('listing', '198.51.100.81')).toBeNull()
+    await guard('entry', '198.51.100.80')
+    await guard('listing', '198.51.100.81')
   })
 })

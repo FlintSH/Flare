@@ -204,7 +204,8 @@ vi.mock('@/lib/storage', () => ({
   getStorageProvider: async () => state.storage,
 }))
 vi.mock('@/lib/uploads/direct', () => ({ directUpload: mocks.directUpload }))
-vi.mock('@/lib/security/rate-limit', () => ({
+vi.mock('@/lib/security/rate-limit', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/security/rate-limit')>()),
   uploadLimiter: { consume: mocks.consume, duration: 60 },
 }))
 vi.mock('@/lib/logger', () => {

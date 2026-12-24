@@ -23,8 +23,7 @@ const api = routes('/api/setup', {
 })
 
 export const POST = api(async (request) => {
-  const limited = await rateLimit(request, setupLimiter)
-  if (limited) return limited
+  await rateLimit(request, setupLimiter)
 
   const validatedData = await readJson(request, setupSchema)
 

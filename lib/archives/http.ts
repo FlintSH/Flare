@@ -162,7 +162,11 @@ export const archiveRoutes: RouteContract = {
     // A final access recheck may fail inside a transaction's scoped context.
     if (error instanceof ArchiveError && error.accessDenied)
       setAuditOutcome('denied')
-    if (error instanceof HttpError && error.status === 429)
+    if (
+      error instanceof HttpError &&
+      error.status === 429 &&
+      !error.headers['Retry-After']
+    )
       return new HttpError(429, error.message, {
         headers: {
           'Retry-After': String(

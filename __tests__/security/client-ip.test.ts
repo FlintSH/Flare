@@ -125,6 +125,7 @@ describe('client address precedence', () => {
       ['::', '::'],
       // IPv4-compatible (deprecated) is not IPv4-mapped.
       ['::203.0.113.9', '::cb00:7109'],
+      ['2001:db8:1:2::203.0.113.9', '2001:db8:1:2::cb00:7109'],
     ]
     for (const [value, expected] of cases)
       expect(clientIp(new Headers({ 'x-real-ip': value }))).toBe(expected)
@@ -134,30 +135,30 @@ describe('client address precedence', () => {
 describe('rate limit keys', () => {
   it('cannot be reset by changing a spoofed X-Forwarded-For entry', async () => {
     const limiter = requestLimit('client-ip-spoofing', 1)
-    const first = await rateLimit(
+    await rateLimit(
       request({
         'x-real-ip': real,
         'x-forwarded-for': `198.51.100.1, ${real}`,
       }),
       limiter
     )
-    expect(first).toBeNull()
-    const second = await rateLimit(
-      request({
-        'x-real-ip': real,
-        'x-forwarded-for': `198.51.100.2, ${real}`,
-      }),
-      limiter
-    )
-    expect(second?.status).toBe(429)
+    await expect(
+      rateLimit(
+        request({
+          'x-real-ip': real,
+          'x-forwarded-for': `198.51.100.2, ${real}`,
+        }),
+        limiter
+      )
+    ).rejects.toMatchObject({ status: 429 })
   })
 
   it('counts requests without an address as the loopback address in per-process limits', async () => {
     const limiter = requestLimit('client-ip-missing', 1)
-    expect(await rateLimit(request({}), limiter)).toBeNull()
-    expect(
-      (await rateLimit(request({ 'x-real-ip': '127.0.0.1' }), limiter))?.status
-    ).toBe(429)
+    await rateLimit(request({}), limiter)
+    await expect(
+      rateLimit(request({ 'x-real-ip': '127.0.0.1' }), limiter)
+    ).rejects.toMatchObject({ status: 429 })
     expect(requesterKey(request({}))).toBe('ip:127.0.0.1')
     expect(requesterKey(request({ 'x-real-ip': real }))).toBe(`ip:${real}`)
   })

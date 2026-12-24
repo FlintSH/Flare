@@ -265,8 +265,7 @@ describe('authorizeUploadRequest rate limiting', () => {
 
     // 100 rapid authenticated uploads from one IP succeed with zero 429s.
     for (let i = 0; i < 100; i++) {
-      const result = await authorizeUploadRequest(makeReq('198.51.100.201'))
-      expect(result).not.toBeInstanceOf(Response)
+      await authorizeUploadRequest(makeReq('198.51.100.201'))
     }
 
     // Unauthenticated flood from another IP is blocked after 30 failed attempts.
@@ -276,21 +275,17 @@ describe('authorizeUploadRequest rate limiting', () => {
         authorizeUploadRequest(makeReq('198.51.100.202'))
       ).rejects.toMatchObject({ status: 401 })
     }
-    const blocked = await authorizeUploadRequest(makeReq('198.51.100.202'))
-    expect(blocked).toBeInstanceOf(Response)
-    expect((blocked as Response).status).toBe(429)
+    await expect(
+      authorizeUploadRequest(makeReq('198.51.100.202'))
+    ).rejects.toMatchObject({ status: 429 })
 
     // Optional operator FLARE_UPLOAD_RATE_LIMIT caps authenticated accounts when configured.
     authed = true
     process.env.FLARE_UPLOAD_RATE_LIMIT = '2'
-    expect(
-      await authorizeUploadRequest(makeReq('198.51.100.203'))
-    ).not.toBeInstanceOf(Response)
-    expect(
-      await authorizeUploadRequest(makeReq('198.51.100.203'))
-    ).not.toBeInstanceOf(Response)
-    const acctBlocked = await authorizeUploadRequest(makeReq('198.51.100.203'))
-    expect(acctBlocked).toBeInstanceOf(Response)
-    expect((acctBlocked as Response).status).toBe(429)
+    await authorizeUploadRequest(makeReq('198.51.100.203'))
+    await authorizeUploadRequest(makeReq('198.51.100.203'))
+    await expect(
+      authorizeUploadRequest(makeReq('198.51.100.203'))
+    ).rejects.toMatchObject({ status: 429 })
   })
 })

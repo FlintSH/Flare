@@ -22,8 +22,7 @@ export const POST = api(
   async (request, { params }: Context) => {
     const { id } = await params
     setAuditTarget({ type: 'file', id })
-    const limited = await sharedArchiveGuard(request, 'listing')
-    if (limited) return limited
+    await sharedArchiveGuard(request, 'listing')
     const input = parseInput(
       sharedArchiveSchema,
       await sharedArchiveBody(request)
