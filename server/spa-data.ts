@@ -334,7 +334,10 @@ export async function loadSpaBootstrap(
 
   // Auth & setup routes
   if (pathname === '/setup') {
-    const documentationUrl = getDocumentationUrl(getBuildInfo(), 'setup')
+    const documentationUrl = getDocumentationUrl(
+      getBuildInfo(),
+      'admin/setup.html'
+    )
     if (!(await isSetupComplete())) {
       return {
         ...base,
