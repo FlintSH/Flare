@@ -139,17 +139,10 @@ function MediaPreview({
   )
 }
 
-/**
- * Cancels the previous read, so only the latest one updates the preview.
- * Each read also ends with the preview (`mounted`).
- */
-function replaceController(
-  ref: { current: AbortController | null },
-  mounted: AbortSignal | undefined
-) {
+/** Ends the read before, so only the latest one updates the preview. */
+function replaceController(ref: { current: AbortController | null }) {
   ref.current?.abort()
   const current = new AbortController()
-  mounted?.addEventListener('abort', () => current.abort(), { once: true })
   ref.current = current
   return current
 }
@@ -181,7 +174,6 @@ function TextPreview({ src, size }: { src: string; size: number }) {
   const [error, setError] = useState<{ message: string; retry: boolean }>()
   const decoder = useRef<TextDecoder | null>(null)
   const controller = useRef<AbortController | null>(null)
-  const mounted = useRef<AbortController | null>(null)
   // An empty entry has nothing to fetch.
   const shown = size ? state : 'ready'
 
@@ -214,7 +206,7 @@ function TextPreview({ src, size }: { src: string; size: number }) {
   )
 
   const load = (offset: number) => {
-    const current = replaceController(controller, mounted.current?.signal)
+    const current = replaceController(controller)
     setState(offset ? 'more' : 'loading')
     setError(undefined)
     void read(offset, current)
@@ -223,11 +215,9 @@ function TextPreview({ src, size }: { src: string; size: number }) {
   // The parent keys this by entry, so the first chunk loads once per mount.
   useEffect(() => {
     if (!size) return
-    const alive = new AbortController()
-    mounted.current = alive
     decoder.current = new TextDecoder()
-    void read(0, replaceController(controller, alive.signal))
-    return () => alive.abort()
+    void read(0, replaceController(controller))
+    return () => void replaceController(controller)
   }, [read, size])
 
   if (shown === 'loading') return <Waiting label="Loading preview…" />

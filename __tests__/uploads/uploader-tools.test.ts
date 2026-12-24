@@ -10,7 +10,6 @@ import {
 } from '@/components/profile/tools/tool-switches'
 
 import { saveResponseAsFile } from '@/lib/client/save-file'
-import { uploaderClients } from '@/lib/uploads/uploader-clients'
 import {
   SPECTACLE_CAPTURE_MODES,
   SPECTACLE_RECORDING_MODES,

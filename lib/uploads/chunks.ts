@@ -696,8 +696,7 @@ async function joinAndPublish(
             .storage
           const active: StorageTarget =
             provider === 's3' ? s3StorageTarget(s3) : { provider }
-          if (!sameStorageTarget(storage.target, active))
-            throw storageChanged()
+          if (!sameStorageTarget(storage.target, active)) throw storageChanged()
         },
         ...settings,
       })

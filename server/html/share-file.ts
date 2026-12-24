@@ -654,7 +654,7 @@ export async function renderFileSharePage(
   // otherwise starts one for its player.
   const videoFrame =
     access.allowed && type.kind === 'video'
-      ? await readyVideoPoster(file).catch(() => null)
+      ? await readyVideoPoster(file)
       : null
   const personal = access.allowed
     ? await ownerEmbed(file, appearance.sharing).catch(() => null)

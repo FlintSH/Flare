@@ -1,6 +1,4 @@
-'use client'
-
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 
 import { useQueryClient } from '@tanstack/react-query'
 
@@ -51,105 +49,66 @@ export function useUploadIngestion({
 
   useEffect(() => scans.cancel, [scans])
 
-  const ingestItems = useCallback(
-    (items: readonly DroppedUploadItem[]) => {
-      if (!items.length) return
-      const current = latestRef.current
-      void ingestUploadItems({
-        items,
-        tray,
-        maxSize,
-        settings: current.settings,
-        canCreateFolders: current.canCreateFolders,
-        baseFolderId: current.baseFolderId,
-      }).then((result) => {
-        setRefused((count) => count + result.refused)
-        if (result.createdFolders) {
-          void queryClient.invalidateQueries({
-            queryKey: [LIBRARY_LISTS.folders],
-          })
-        }
-        if (result.folderError) {
-          toast({
-            variant: 'destructive',
-            title: 'Uploaded without subfolders',
-            description: result.folderError,
-          })
-        }
+  const report = (result: {
+    createdFolders: boolean
+    folderError: string | null
+  }) => {
+    if (result.createdFolders)
+      void queryClient.invalidateQueries({ queryKey: [LIBRARY_LISTS.folders] })
+    if (result.folderError)
+      toast({
+        variant: 'destructive',
+        title: 'Uploaded without subfolders',
+        description: result.folderError,
       })
-    },
-    [tray, maxSize, queryClient, toast]
-  )
+  }
 
-  const addFlatFiles = useCallback(
-    (selected: readonly File[]) => {
-      if (!selected.length) return
-      setRefused(0)
-      setUnreadable(0)
-      ingestItems(itemsFromFileList(selected))
-    },
-    [ingestItems]
-  )
-
-  const addPickedFolder = useCallback(
-    (files: FileList | null) => {
-      if (!files?.length) return
-      setRefused(0)
-      setUnreadable(0)
-      ingestItems(itemsFromFileList(files))
-    },
-    [ingestItems]
-  )
-
-  const handleDropSnapshot = useCallback(
-    async (snapshot: DropSnapshot) => {
-      setRefused(0)
-      setUnreadable(0)
-      const result = await scans.read(snapshot)
-      if (!result) return
-      setUnreadable((count) => count + result.unreadable)
-      if (result.items.length) {
-        ingestItems(result.items)
-      } else if (result.hadFolders) {
-        toast({
-          title: 'That folder is empty',
-          description: 'No files were found inside it.',
-        })
-      }
-    },
-    [ingestItems, scans, toast]
-  )
-
-  const releaseHeld = useCallback(() => {
-    const current = latestRef.current
-    void releaseHeldUploadItems({
+  const ingestItems = (items: readonly DroppedUploadItem[]) => {
+    if (!items.length) return
+    void ingestUploadItems({
+      items,
       tray,
-      settings: current.settings,
-      canCreateFolders: current.canCreateFolders,
-      baseFolderId: current.baseFolderId,
+      maxSize,
+      ...latestRef.current,
     }).then((result) => {
-      if (result.createdFolders) {
-        void queryClient.invalidateQueries({
-          queryKey: [LIBRARY_LISTS.folders],
-        })
-      }
-      if (result.folderError) {
-        toast({
-          variant: 'destructive',
-          title: 'Uploaded without subfolders',
-          description: result.folderError,
-        })
-      }
+      setRefused((count) => count + result.refused)
+      report(result)
     })
-  }, [tray, queryClient, toast])
+  }
+
+  const addFiles = (selected: readonly File[]) => {
+    if (!selected.length) return
+    setRefused(0)
+    setUnreadable(0)
+    ingestItems(itemsFromFileList(selected))
+  }
+
+  const handleDropSnapshot = async (snapshot: DropSnapshot) => {
+    setRefused(0)
+    setUnreadable(0)
+    const result = await scans.read(snapshot)
+    if (!result) return
+    setUnreadable((count) => count + result.unreadable)
+    if (result.items.length) {
+      ingestItems(result.items)
+    } else if (result.hadFolders) {
+      toast({
+        title: 'That folder is empty',
+        description: 'No files were found inside it.',
+      })
+    }
+  }
+
+  const releaseHeld = () => {
+    void releaseHeldUploadItems({ tray, ...latestRef.current }).then(report)
+  }
 
   return {
     refused,
     setRefused,
     unreadable,
     scanning,
-    addFlatFiles,
-    addPickedFolder,
+    addFiles,
     handleDropSnapshot,
     cancelScan: scans.cancel,
     releaseHeld,

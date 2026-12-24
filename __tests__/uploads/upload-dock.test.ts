@@ -22,6 +22,14 @@ vi.mock('@/hooks/use-permissions', () => ({
 }))
 vi.mock('@/hooks/use-toast', () => ({ useToast: () => ({ toast: () => {} }) }))
 
+vi.stubGlobal(
+  'ResizeObserver',
+  class {
+    observe() {}
+    disconnect() {}
+  }
+)
+
 const scanning = (found: number, cancel: () => void) =>
   act(() => setFolderScanActivity({ found, cancel }))
 const close = () =>

@@ -136,6 +136,21 @@ describe('upload tray', () => {
     expect(tray.getState().batch).toBe(2)
   })
 
+  it('moves the file that paused the line into the current batch when resumed', async () => {
+    const client = fakeClient()
+    const tray = createUploadTray(client.send)
+    tray.add([file('a.txt')], 100, publicly())
+    ;(await client.next()).fail(
+      new UploadFailure('This would exceed your storage quota.', 413)
+    )
+    await vi.waitFor(() => expect(tray.getState().pause.kind).toBe('error'))
+    tray.add([file('b.txt')], 100, publicly())
+    tray.resumeAll()
+    const { batch, files } = tray.getState()
+    expect(batch).toBe(2)
+    expect(files.map((f) => f.batch)).toEqual([2, 2])
+  })
+
   it('refuses files over the limit and admits everything when maxSize is null', async () => {
     const client = fakeClient()
     const tray = createUploadTray(client.send)

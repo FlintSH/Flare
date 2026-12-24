@@ -1,48 +1,23 @@
-'use client'
-
 import { useState } from 'react'
 
-import {
-  AlertCircle,
-  Check,
-  CheckCircle2,
-  Copy,
-  File as FileIcon,
-  Folder,
-  Loader2,
-  Pause,
-  Play,
-  RotateCw,
-  X,
-} from 'lucide-react'
-
-import Image from '@/components/shared/image'
-import { Button } from '@/components/ui/button'
+import { AlertCircle, CheckCircle2, Folder } from 'lucide-react'
 
 import { openFileSheet } from '@/lib/client/file-sheet'
-import { LINK_FORMAT_NAMES, type LinkFormat } from '@/lib/uploads/link-formats'
-import type { TrayFile, UploadTray } from '@/lib/uploads/tray'
+import type { TrayFile } from '@/lib/uploads/tray'
 import { cn, formatBytes } from '@/lib/utils'
 
-import { fileExtension, progressLine, progressOf } from './tray-display'
+import { progressLine, progressOf } from './tray-display'
 import { UploadFilename } from './upload-filename'
-import { useLazyPreview } from './use-lazy-preview'
+import {
+  FileThumb,
+  ProgressRail,
+  RowActions,
+  type UploadRowProps,
+} from './upload-row'
 
 const DOCK_ROW_HEIGHT = 52
 const DOCK_VIEWPORT_HEIGHT = 268
 const DOCK_OVERSCAN = 4
-
-export interface DockRowCallbacks {
-  readonly format: LinkFormat
-  readonly copiedKeys: ReadonlySet<number>
-  readonly canViewFiles: boolean
-  readonly onCopyFile: (file: TrayFile) => void
-  readonly onPause: (key: number) => void
-  readonly onResume: (key: number) => void
-  readonly onCancel: (key: number) => void
-  readonly onRetry: (key: number) => void
-  readonly onRemove: (key: number) => void
-}
 
 /**
  * Scroll-virtualized list of uploads inside the corner dock so even a
@@ -50,12 +25,12 @@ export interface DockRowCallbacks {
  */
 export function UploadDockList({
   files,
-  tray,
-  callbacks,
+  canViewFiles,
+  rowProps,
 }: {
   files: readonly TrayFile[]
-  tray: UploadTray
-  callbacks: DockRowCallbacks
+  canViewFiles: boolean
+  rowProps: (file: TrayFile) => UploadRowProps
 }) {
   const [scrollTop, setScrollTop] = useState(0)
 
@@ -102,11 +77,7 @@ export function UploadDockList({
             }}
             className="border-b border-border/40 last:border-b-0"
           >
-            <DockRow
-              file={file}
-              liveFile={tray.fileFor(file.key)}
-              callbacks={callbacks}
-            />
+            <DockRow {...rowProps(file)} canViewFiles={canViewFiles} />
           </li>
         ))}
       </ul>
@@ -115,77 +86,27 @@ export function UploadDockList({
 }
 
 function DockRow({
-  file,
-  liveFile,
-  callbacks,
-}: {
-  file: TrayFile
-  liveFile: File | null
-  callbacks: DockRowCallbacks
-}) {
+  canViewFiles,
+  ...props
+}: UploadRowProps & { canViewFiles: boolean }) {
+  const { file, liveFile, copied } = props
   const { sending, paused, failed } = progressOf(file)
-  const copied = callbacks.copiedKeys.has(file.key)
   const showBar = sending || (paused && file.uploaded > 0)
 
   return (
     <div
       className={cn(
-        'group relative flex h-[52px] items-center gap-2.5 px-3 py-1.5 transition-colors hover:bg-muted/30 motion-reduce:transition-none',
+        'group relative flex h-[52px] items-center gap-2.5 px-3 py-1.5 transition-colors hover:bg-muted/30',
         failed && 'bg-destructive/5',
         copied && 'bg-primary/5'
       )}
     >
-      <DockRowThumb file={file} liveFile={liveFile} />
-      <DockRowBody file={file} canViewFiles={callbacks.canViewFiles} />
-      <DockRowActions file={file} copied={copied} callbacks={callbacks} />
-      {showBar && (
-        <span
-          aria-hidden="true"
-          className={cn(
-            'pointer-events-none absolute bottom-0 left-0 h-0.5 transition-[width] duration-200 ease-out motion-reduce:transition-none',
-            paused ? 'bg-muted-foreground/50' : 'bg-primary'
-          )}
-          style={{ width: `${file.progress}%` }}
-        />
-      )}
-    </div>
-  )
-}
-
-function DockRowThumb({
-  file,
-  liveFile,
-}: {
-  file: TrayFile
-  liveFile: File | null
-}) {
-  const preview = useLazyPreview(file, liveFile)
-  const [brokenUrl, setBrokenUrl] = useState<string | null>(null)
-  const showPreview = Boolean(preview && brokenUrl !== preview)
-  const ext = fileExtension(file.name)
-
-  return (
-    <div className="relative flex h-7 w-7 shrink-0 items-center justify-center overflow-hidden rounded-md border border-border/50 bg-muted/60">
-      {showPreview && preview ? (
-        <Image
-          src={preview}
-          alt=""
-          fill
-          unoptimized
-          sizes="28px"
-          onError={() => setBrokenUrl(preview)}
-          className="object-cover"
-        />
-      ) : ext ? (
-        <span className="max-w-full truncate text-[10px] font-semibold tracking-tight text-muted-foreground">
-          {ext}
-        </span>
-      ) : (
-        <FileIcon
-          className="h-3.5 w-3.5 text-muted-foreground"
-          aria-hidden="true"
-        />
-      )}
+      <FileThumb file={file} liveFile={liveFile} small />
+      <DockRowBody file={file} canViewFiles={canViewFiles} />
+      <RowActions {...props} small>
+        <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-success" />
+      </RowActions>
+      {showBar && <ProgressRail percent={file.progress} paused={paused} />}
     </div>
   )
 }
@@ -229,7 +150,7 @@ function DockRowBody({
             className="inline-flex min-w-0 items-center gap-1 truncate text-destructive"
             title={file.reason}
           >
-            <AlertCircle className="h-3 w-3 shrink-0" aria-hidden="true" />
+            <AlertCircle className="h-3 w-3 shrink-0" />
             <span className="truncate">{file.reason}</span>
           </span>
         ) : file.result ? (
@@ -238,7 +159,7 @@ function DockRowBody({
               className="inline-flex min-w-0 items-center gap-1 truncate"
               title={file.folderPath}
             >
-              <Folder className="h-2.5 w-2.5 shrink-0" aria-hidden="true" />
+              <Folder className="h-2.5 w-2.5 shrink-0" />
               <span className="truncate">{file.folderPath}</span>
             </span>
           ) : (
@@ -255,125 +176,6 @@ function DockRowBody({
           </span>
         )}
       </div>
-    </div>
-  )
-}
-
-function DockRowActions({
-  file,
-  copied,
-  callbacks,
-}: {
-  file: TrayFile
-  copied: boolean
-  callbacks: DockRowCallbacks
-}) {
-  const { sending, paused, finishing, going, failed } = progressOf(file)
-  const canPause = (sending && !finishing) || file.status === 'waiting'
-
-  if (file.result) {
-    return (
-      <div className="flex shrink-0 items-center gap-0.5">
-        <Button
-          type="button"
-          variant="ghost"
-          size="icon"
-          className="h-7 w-7 text-muted-foreground hover:text-foreground"
-          aria-label={`Copy ${LINK_FORMAT_NAMES[callbacks.format].toLowerCase()} for ${file.name}`}
-          title={copied ? 'Copied' : 'Copy link'}
-          onClick={() => callbacks.onCopyFile(file)}
-        >
-          {copied ? (
-            <Check className="h-3.5 w-3.5 text-success" aria-hidden="true" />
-          ) : (
-            <Copy className="h-3.5 w-3.5" aria-hidden="true" />
-          )}
-        </Button>
-        <CheckCircle2
-          className="h-3.5 w-3.5 shrink-0 text-success"
-          aria-hidden="true"
-        />
-      </div>
-    )
-  }
-
-  if (failed) {
-    return (
-      <div className="flex shrink-0 items-center gap-0.5">
-        {!file.final && (
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon"
-            className="h-7 w-7"
-            aria-label={`Retry ${file.name}`}
-            title="Retry"
-            onClick={() => callbacks.onRetry(file.key)}
-          >
-            <RotateCw className="h-3.5 w-3.5" aria-hidden="true" />
-          </Button>
-        )}
-        <Button
-          type="button"
-          variant="ghost"
-          size="icon"
-          className="h-7 w-7 text-muted-foreground hover:text-foreground"
-          aria-label={`Remove ${file.name}`}
-          title="Remove"
-          onClick={() => callbacks.onRemove(file.key)}
-        >
-          <X className="h-3.5 w-3.5" aria-hidden="true" />
-        </Button>
-      </div>
-    )
-  }
-
-  return (
-    <div className="flex shrink-0 items-center gap-0.5">
-      {canPause && (
-        <Button
-          type="button"
-          variant="ghost"
-          size="icon"
-          className="h-7 w-7 text-muted-foreground hover:text-foreground"
-          aria-label={`Pause ${file.name}`}
-          title="Pause"
-          onClick={() => callbacks.onPause(file.key)}
-        >
-          <Pause className="h-3.5 w-3.5" aria-hidden="true" />
-        </Button>
-      )}
-      {paused && (
-        <Button
-          type="button"
-          variant="ghost"
-          size="icon"
-          className="h-7 w-7 text-muted-foreground hover:text-foreground"
-          aria-label={`Resume ${file.name}`}
-          title="Resume"
-          onClick={() => callbacks.onResume(file.key)}
-        >
-          <Play className="h-3.5 w-3.5" aria-hidden="true" />
-        </Button>
-      )}
-      {going &&
-        (finishing ? (
-          <span className="flex h-7 w-7 items-center justify-center text-muted-foreground">
-            <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
-          </span>
-        ) : (
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon"
-            className="h-7 w-7 text-muted-foreground hover:text-foreground"
-            aria-label={`Cancel ${file.name}`}
-            title="Cancel"
-            onClick={() => callbacks.onCancel(file.key)}
-          >
-            <X className="h-3.5 w-3.5" aria-hidden="true" />
-          </Button>
-        ))}
     </div>
   )
 }

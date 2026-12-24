@@ -177,10 +177,7 @@ async function runDeleteOrphans(
   input: Extract<MaintenanceActionInput, { action: 'delete_orphans' }>
 ): Promise<ActionOutcome> {
   const storage = await getStorageProvider()
-  const scan = await requireCurrentScan(
-    input.scanId,
-    storage.target
-  )
+  const scan = await requireCurrentScan(input.scanId, storage.target)
   const uniqueIds = [...new Set(input.candidateIds)]
   if (
     scan.suspectedRestore &&
@@ -490,7 +487,7 @@ async function runCleanTempUploads(): Promise<ActionOutcome> {
   }
 
   // 5. Remove abandoned export temporary spool directories.
-  await removeAbandonedSpools().catch(() => {})
+  await removeAbandonedSpools()
 
   if (
     scan &&

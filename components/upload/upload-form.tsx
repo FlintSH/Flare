@@ -1,6 +1,4 @@
-'use client'
-
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 
 import { onHandoff, takeHandoff } from '@/lib/client/handoff'
 import { apiRequest } from '@/lib/client/request'
@@ -28,7 +26,6 @@ import {
   uploadSettings,
   useCopyShortcut,
   useDropAnywhere,
-  useMounted,
   usePasteFiles,
   useTabTitleProgress,
   useTrayActions,
@@ -55,7 +52,6 @@ export function UploadForm({
   /** The tips to show while nothing is listed, unless the account hid them. */
   tips?: UploadTipsShown | null
 }) {
-  const mounted = useMounted()
   const searchParams = useSearchParams()
   const requested = folderDestination(searchParams.get('folder'))
   const options = useUploadOptions(
@@ -84,10 +80,7 @@ export function UploadForm({
   const router = useRouter()
 
   const savedProfileId = saved.profile?.id ?? null
-  const settings = useMemo(
-    () => uploadSettings(options, savedProfileId),
-    [options, savedProfileId]
-  )
+  const settings = uploadSettings(options, savedProfileId)
 
   const ingestion = useUploadIngestion({
     tray,
@@ -121,17 +114,14 @@ export function UploadForm({
   }, [tray, maxSize, setRefused])
 
   const dragging = useDropAnywhere(ingestion.handleDropSnapshot)
-  usePasteFiles(ingestion.addFlatFiles)
+  usePasteFiles(ingestion.addFiles)
 
-  const summary = useMemo(
-    () => batchSummary(trayFiles, batch, batchRootFolder),
-    [trayFiles, batch, batchRootFolder]
-  )
+  const summary = batchSummary(trayFiles, batch, batchRootFolder)
   const isPaused = queueIsPaused(summary, pause)
   useTabTitleProgress(summary.going, isPaused, summary.sent, summary.total)
 
   const actions = useTrayActions(tray, format)
-  const announcement = useCopyShortcut(tray, format, actions.flash)
+  useCopyShortcut(tray, format, actions.flash)
 
   const hideTips = async () => {
     const shown = tips
@@ -144,7 +134,6 @@ export function UploadForm({
       })
       router.refresh()
     } catch (failure) {
-      if (!mounted.current) return
       setTips(shown)
       toast({
         variant: 'destructive',
@@ -166,7 +155,7 @@ export function UploadForm({
         multiple
         hidden
         onChange={(event) => {
-          ingestion.addFlatFiles(Array.from(event.target.files ?? []))
+          ingestion.addFiles(Array.from(event.target.files ?? []))
           event.target.value = ''
         }}
       />
@@ -176,13 +165,13 @@ export function UploadForm({
         multiple
         hidden
         onChange={(event) => {
-          ingestion.addPickedFolder(event.target.files)
+          ingestion.addFiles(Array.from(event.target.files ?? []))
           event.target.value = ''
         }}
       />
       <div
         className={cn(
-          'overflow-hidden rounded-xl border bg-background/40 transition-[border-color,box-shadow] motion-reduce:transition-none',
+          'overflow-hidden rounded-xl border bg-background/40 transition-[border-color,box-shadow]',
           dragging &&
             'border-primary shadow-[0_0_0_3px_hsl(var(--primary)/0.15)]'
         )}
@@ -222,7 +211,6 @@ export function UploadForm({
           settings={settings}
           format={format}
           onFormat={setFormat}
-          announcement={announcement}
           canShareOption={options.can.share}
           actions={actions}
           onReleaseHeld={ingestion.releaseHeld}

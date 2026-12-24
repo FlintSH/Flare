@@ -1,5 +1,3 @@
-'use client'
-
 import { useEffect, useState } from 'react'
 
 import type { TrayFile } from '@/lib/uploads/tray'
@@ -8,18 +6,20 @@ import type { TrayFile } from '@/lib/uploads/tray'
  * Resolves a lightweight preview URL only while a tile or row is actually
  * mounted: creates an object URL on demand for in-flight images (revoked on
  * unmount so 1,000 dropped images never allocate 1,000 blob URLs at once), and
- * switches to Flare's resized WebP thumbnail once the file is stored.
+ * switches to Flare's resized WebP thumbnail once the file is stored. Call
+ * the second value when the picture fails to load.
  */
 export function useLazyPreview(
   item: Pick<TrayFile, 'type' | 'result'>,
   liveFile: File | null
-): string | undefined {
+): [preview: string | undefined, onError: () => void] {
   const isImage = item.type.startsWith('image/')
   const uploadedId = item.result?.id
   const [blobPreview, setBlobPreview] = useState<{
     file: File
     url: string
   } | null>(null)
+  const [brokenUrl, setBrokenUrl] = useState<string>()
 
   useEffect(() => {
     if (!isImage || uploadedId || !liveFile) return
@@ -31,10 +31,12 @@ export function useLazyPreview(
     }
   }, [isImage, uploadedId, liveFile])
 
-  if (!isImage) return undefined
-  if (uploadedId)
-    return `/api/files/${encodeURIComponent(uploadedId)}/thumbnail?w=384`
-  return blobPreview && blobPreview.file === liveFile
-    ? blobPreview.url
-    : undefined
+  const url = !isImage
+    ? undefined
+    : uploadedId
+      ? `/api/files/${encodeURIComponent(uploadedId)}/thumbnail?w=384`
+      : blobPreview && blobPreview.file === liveFile
+        ? blobPreview.url
+        : undefined
+  return [url === brokenUrl ? undefined : url, () => setBrokenUrl(url)]
 }

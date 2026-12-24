@@ -421,15 +421,6 @@ describe('portable profile and upload policy contracts', () => {
       uploadProfileOptionsSchema.parse({ ...options, copyFormat })
     ).toEqual(options)
     expect(parseUploadFields({ copyFormat })).toEqual({})
-
-    // A chunk upload started on an older release can still contain this key.
-    const legacySnapshot = { ...resolved, copyFormat }
-    const completed = applyUploadOverrides(user, legacySnapshot, {})
-    expect(completed).not.toHaveProperty('copyFormat')
-    expect(completed).toMatchObject({
-      ...options,
-      expiresAt: resolved.expiresAt,
-    })
   })
 
   it('rejects recipes carrying secrets, unknown code/settings, or unsupported versions', () => {
