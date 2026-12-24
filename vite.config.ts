@@ -95,7 +95,7 @@ export default defineConfig({
                 ) ||
                 (!id.includes('node_modules') &&
                   !/\.css(?:\?|$)/.test(id) &&
-                  /[\\/](?:components[\\/](?:ui[\\/](?:button|input|label|alert|skeleton|card|avatar)|shared[\\/](?:icons|public-classes)|providers[\\/]appearance-context|dashboard[\\/]navigation|auth[\\/](?:passkey-sign-in|security-api))|hooks[\\/]use-account-query|lib[\\/](?:library[\\/]timeline-memory|files[\\/](?:file-kind|expiry-notice)|customization[\\/](?:defaults|sharing)|auth[\\/](?:client|sign-in|security[\\/]policy)|router[\\/]|permissions[\\/](?:catalog|actions)|setup[\\/]navigation|navigation[\\/]|middleware[\\/]constants))/.test(
+                  /[\\/](?:client[\\/]chunk-recovery|components[\\/](?:ui[\\/](?:button|input|label|alert|skeleton|card|avatar)|shared[\\/](?:icons|public-classes)|providers[\\/]appearance-context|dashboard[\\/]navigation|auth[\\/](?:passkey-sign-in|security-api))|hooks[\\/]use-account-query|lib[\\/](?:library[\\/]timeline-memory|files[\\/](?:file-kind|expiry-notice)|customization[\\/](?:defaults|sharing)|auth[\\/](?:client|sign-in|security[\\/]policy)|router[\\/]|permissions[\\/](?:catalog|actions)|setup[\\/]navigation|navigation[\\/]|middleware[\\/]constants))/.test(
                     id
                   )),
               priority: 40,
