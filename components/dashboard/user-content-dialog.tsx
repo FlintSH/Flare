@@ -158,9 +158,7 @@ export function UserContentDialog({
         className={cn(formDialogClassName, 'max-w-4xl')}
       >
         <DialogHeader className="shrink-0">
-          <DialogTitle>
-            {user && accountName(user)}&apos;s content
-          </DialogTitle>
+          <DialogTitle>{user && accountName(user)}&apos;s content</DialogTitle>
           <DialogDescription className="break-all">
             {user?.email}
           </DialogDescription>
