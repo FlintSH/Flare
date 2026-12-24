@@ -7,7 +7,7 @@ description: Browser-session APIs for personal login history, active-session rev
 
 These routes serve the interactive [profile session controls](/guide/account#login-history-and-active-sessions) and [audit viewer](/admin/audit). They require a current browser session backed by a live server-side session record. **Neither named API tokens nor the legacy upload credential authorize them.** Do not attach an `Authorization` header as a substitute for the browser session.
 
-The [OpenAPI document](/openapi.json) continues to describe named-token operations under `paths`; its `x-flare-browser-session-api` extension identifies this separate contract. The documentation request builder deliberately offers only named-token operations and never sends live requests. Existing token scopes and the `file.ready` webhook contract are unchanged.
+The [OpenAPI document](/openapi.json) describes named-token operations only. The documentation request builder deliberately offers only named-token operations and never sends live requests. Existing token scopes and the `file.ready` webhook contract are unchanged.
 
 ## Personal sessions and login history
 
