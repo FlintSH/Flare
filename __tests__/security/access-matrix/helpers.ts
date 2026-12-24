@@ -1,6 +1,7 @@
 import type { Prisma, PrismaClient } from '@prisma/client'
 import bcrypt from 'bcryptjs'
 import { randomUUID } from 'node:crypto'
+import { vi } from 'vitest'
 
 import { hashApiToken } from '@/lib/integrations/tokens'
 import {
@@ -9,6 +10,9 @@ import {
   type Permission,
 } from '@/lib/permissions/catalog'
 import { EVERYONE_ROLE } from '@/lib/permissions/policy'
+
+// The first import of the whole app can take long on a busy machine.
+vi.setConfig({ testTimeout: 30_000, hookTimeout: 60_000 })
 
 export const MATRIX_ORIGIN = 'http://localhost:3190'
 export const ALLOWED_CORS_ORIGIN = 'http://allowed.example.test'
@@ -50,6 +54,58 @@ export function requireMatrixDatabaseUrl(file: string): string | null {
   }
   url.pathname = `/flare_access_matrix_test_${file}`
   return url.toString()
+}
+
+let app: ReturnType<typeof import('@/server/app').createApp>
+
+/** Call in beforeAll, after the environment is set. */
+export async function loadMatrixApp() {
+  app = (await import('@/server/app')).createApp()
+}
+
+/**
+ * Sends one request through the real router. A write without a token carries
+ * Flare's own Origin, as a browser's would; `origin: null` leaves it out.
+ */
+export async function send(
+  method: string,
+  path: string,
+  options: {
+    json?: unknown
+    body?: BodyInit
+    token?: string
+    origin?: string | null
+    headers?: Record<string, string>
+  } = {}
+) {
+  const { json, token } = options
+  const write = !['GET', 'HEAD', 'OPTIONS'].includes(method)
+  const origin =
+    options.origin === undefined && write && !token
+      ? MATRIX_ORIGIN
+      : options.origin
+  const headers = new Headers(options.headers)
+  if (origin) headers.set('origin', origin)
+  if (token) headers.set('authorization', `Bearer ${token}`)
+  if (json !== undefined) headers.set('content-type', 'application/json')
+  const response = await app.request(
+    new Request(MATRIX_ORIGIN + path, {
+      method,
+      headers,
+      body: json === undefined ? options.body : JSON.stringify(json),
+    })
+  )
+  // Many checks expect a route's own 404. The router's page must not pass as one.
+  if (
+    response.status === 404 &&
+    response.headers.get('content-type')?.startsWith('text/html')
+  )
+    throw new Error(`No route answers ${method} ${path}`)
+  return response
+}
+
+export async function status(...request: Parameters<typeof send>) {
+  return (await send(...request)).status
 }
 
 export interface MatrixWorld {
@@ -263,21 +319,17 @@ export async function createNamedToken(
   secret: string,
   scopes: string[],
   options: {
-    name?: string
-    revokedAt?: Date | null
-    expiresAt?: Date | null
-    profileId?: string | null
+    revokedAt?: Date
+    expiresAt?: Date
   } = {}
 ) {
   return prisma.apiToken.create({
     data: {
       userId,
-      name: options.name ?? `token-${secret.slice(-6)}`,
+      name: `token-${secret.slice(-6)}`,
       hash: hashApiToken(secret),
       scopes,
-      revokedAt: options.revokedAt ?? null,
-      expiresAt: options.expiresAt ?? null,
-      profileId: options.profileId ?? null,
+      ...options,
     },
   })
 }
@@ -286,18 +338,12 @@ export async function createAgentAccessToken(
   prisma: PrismaClient,
   userId: string,
   accessSecret: string,
-  scopes: string[],
-  options: {
-    revokedAt?: Date | null
-    expiresAt?: Date | null
-    accessExpiresAt?: Date
-    clientName?: string
-  } = {}
+  scopes: string[]
 ) {
   const client = await prisma.oAuthClient.create({
     data: {
       id: `flc_${randomUUID().replace(/-/g, '')}`,
-      name: options.clientName ?? 'Matrix Test Agent',
+      name: 'Matrix Test Agent',
       redirectUris: ['http://127.0.0.1/callback'],
     },
   })
@@ -308,7 +354,6 @@ export async function createAgentAccessToken(
       clientName: client.name,
       redirectUri: 'http://127.0.0.1/callback',
       scopes,
-      revokedAt: options.revokedAt ?? null,
     },
   })
   await prisma.agentToken.create({
@@ -316,8 +361,7 @@ export async function createAgentAccessToken(
       connectionId: connection.id,
       accessHash: hashApiToken(accessSecret),
       refreshHash: hashApiToken(`flf_${accessSecret}`),
-      accessExpiresAt:
-        options.accessExpiresAt ?? new Date(Date.now() + 3_600_000),
+      accessExpiresAt: new Date(Date.now() + 3_600_000),
       refreshExpiresAt: new Date(Date.now() + 86_400_000),
       narrowed: false,
       scopes: [],
@@ -329,11 +373,7 @@ export async function createAgentAccessToken(
 export function sessionFor(
   user: { id: string; email: string; name?: string },
   permissions: readonly Permission[],
-  options: {
-    sessionVersion?: number
-    sessionId?: string
-    emailAccessRequired?: boolean
-  } = {}
+  options: { sessionId?: string } = {}
 ) {
   return {
     user: {
@@ -341,9 +381,9 @@ export function sessionFor(
       email: user.email,
       name: user.name ?? user.id,
       permissions: [...permissions],
-      sessionVersion: options.sessionVersion ?? 1,
+      sessionVersion: 1,
       sessionId: options.sessionId ?? `sess-${user.id}`,
-      emailAccessRequired: options.emailAccessRequired ?? false,
+      emailAccessRequired: false,
     },
   }
 }

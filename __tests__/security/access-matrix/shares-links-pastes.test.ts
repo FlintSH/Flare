@@ -18,10 +18,13 @@ import {
   MATRIX_ORIGIN,
   type MatrixWorld,
   createNamedToken,
+  loadMatrixApp,
   matrixOwnerUrlId,
   requireMatrixDatabaseUrl,
   resetMatrixDatabase,
+  send,
   sessionFor,
+  status,
 } from './helpers'
 
 const sessionMock = vi.hoisted(() => ({
@@ -38,22 +41,11 @@ vi.mock('@/lib/auth/server', () => ({
 const databaseUrl = requireMatrixDatabaseUrl('shares')
 const suite = databaseUrl ? describe : describe.skip
 
-vi.setConfig({ testTimeout: 30_000 })
-
 suite.sequential(
   'Access matrix: shared folders, short links, oEmbed, file settings, and pastes',
   () => {
     let prisma: typeof import('@/lib/database/prisma').prisma
     let auditMod: typeof import('@/lib/audit')
-    let shortRedirectRoute: typeof import('@/app/(shorturl)/u/[shortCode]/route')
-    let urlsRoute: typeof import('@/app/api/urls/route')
-    let urlIdRoute: typeof import('@/app/api/urls/[id]/route')
-    let oembedRoute: typeof import('@/app/api/oembed/route')
-    let filesRoute: typeof import('@/app/api/files/route')
-    let fileIdRoute: typeof import('@/app/api/files/[id]/route')
-    let fileNameRoute: typeof import('@/app/api/files/[id]/name/route')
-    let fileExpiryRoute: typeof import('@/app/api/files/[id]/expiry/route')
-    let folderIdRoute: typeof import('@/app/api/folders/[id]/route')
     let sharedFolderMod: typeof import('@/lib/folders/shared')
     let deliveryMod: typeof import('@/lib/files/delivery')
     let world: MatrixWorld
@@ -72,16 +64,8 @@ suite.sequential(
       )
 
       prisma = (await import('@/lib/database/prisma')).prisma
+      await loadMatrixApp()
       auditMod = await import('@/lib/audit')
-      shortRedirectRoute = await import('@/app/(shorturl)/u/[shortCode]/route')
-      urlsRoute = await import('@/app/api/urls/route')
-      urlIdRoute = await import('@/app/api/urls/[id]/route')
-      oembedRoute = await import('@/app/api/oembed/route')
-      filesRoute = await import('@/app/api/files/route')
-      fileIdRoute = await import('@/app/api/files/[id]/route')
-      fileNameRoute = await import('@/app/api/files/[id]/name/route')
-      fileExpiryRoute = await import('@/app/api/files/[id]/expiry/route')
-      folderIdRoute = await import('@/app/api/folders/[id]/route')
       sharedFolderMod = await import('@/lib/folders/shared')
       deliveryMod = await import('@/lib/files/delivery')
       auditMod.configureAuditWriter(async () => {})
@@ -218,33 +202,20 @@ suite.sequential(
 
       // Other user cannot unshare owner's folder
       sessionMock.current = sessionFor(world.users.other, DEFAULT_PERMISSIONS)
-      const otherUnshare = await folderIdRoute.PATCH(
-        new Request(`${MATRIX_ORIGIN}/api/folders/${rootFolder.id}`, {
-          method: 'PATCH',
-          headers: {
-            origin: MATRIX_ORIGIN,
-            'content-type': 'application/json',
-          },
-          body: JSON.stringify({ sharing: false }),
-        }),
-        { params: Promise.resolve({ id: rootFolder.id }) }
-      )
-      expect(otherUnshare.status).toBe(404)
+
+      expect(
+        await status('PATCH', `/api/folders/${rootFolder.id}`, {
+          json: { sharing: false },
+        })
+      ).toBe(404)
 
       // Owner unshares folder -> shareToken stops resolving immediately
       sessionMock.current = sessionFor(world.users.owner, DEFAULT_PERMISSIONS)
-      const ownerUnshare = await folderIdRoute.PATCH(
-        new Request(`${MATRIX_ORIGIN}/api/folders/${rootFolder.id}`, {
-          method: 'PATCH',
-          headers: {
-            origin: MATRIX_ORIGIN,
-            'content-type': 'application/json',
-          },
-          body: JSON.stringify({ sharing: false }),
-        }),
-        { params: Promise.resolve({ id: rootFolder.id }) }
-      )
-      expect(ownerUnshare.status).toBe(200)
+      expect(
+        await status('PATCH', `/api/folders/${rootFolder.id}`, {
+          json: { sharing: false },
+        })
+      ).toBe(200)
       expect(await sharedFolderMod.getSharedFolder(shareToken, 1)).toBeNull()
       expect(
         await deliveryMod.findFile(
@@ -256,125 +227,65 @@ suite.sequential(
 
     it('enforces short-link ownership, token scopes, scheme validation, and public redirect', async () => {
       // Anonymous rejected on /api/urls
-      expect(
-        (await urlsRoute.GET(new Request(`${MATRIX_ORIGIN}/api/urls`))).status
-      ).toBe(401)
+      expect(await status('GET', '/api/urls')).toBe(401)
 
       // Wrong scope token (files:upload) rejected on GET /api/urls
       expect(
-        (
-          await urlsRoute.GET(
-            new Request(`${MATRIX_ORIGIN}/api/urls`, {
-              headers: { authorization: `Bearer ${FILES_UPLOAD_TOKEN}` },
-            })
-          )
-        ).status
+        await status('GET', '/api/urls', { token: FILES_UPLOAD_TOKEN })
       ).toBe(401)
 
       // urls:read token can GET but NOT POST
+      expect(await status('GET', '/api/urls', { token: URLS_READ_TOKEN })).toBe(
+        200
+      )
       expect(
-        (
-          await urlsRoute.GET(
-            new Request(`${MATRIX_ORIGIN}/api/urls`, {
-              headers: { authorization: `Bearer ${URLS_READ_TOKEN}` },
-            })
-          )
-        ).status
-      ).toBe(200)
-      expect(
-        (
-          await urlsRoute.POST(
-            new Request(`${MATRIX_ORIGIN}/api/urls`, {
-              method: 'POST',
-              headers: {
-                authorization: `Bearer ${URLS_READ_TOKEN}`,
-                'content-type': 'application/json',
-              },
-              body: JSON.stringify({ url: 'https://example.com' }),
-            })
-          )
-        ).status
+        await status('POST', '/api/urls', {
+          json: { url: 'https://example.com' },
+          token: URLS_READ_TOKEN,
+        })
       ).toBe(401)
 
       // javascript: scheme rejected
       expect(
-        (
-          await urlsRoute.POST(
-            new Request(`${MATRIX_ORIGIN}/api/urls`, {
-              method: 'POST',
-              headers: {
-                authorization: `Bearer ${URLS_WRITE_TOKEN}`,
-                'content-type': 'application/json',
-              },
-              body: JSON.stringify({ url: 'javascript:alert(1)' }),
-            })
-          )
-        ).status
+        await status('POST', '/api/urls', {
+          json: { url: 'javascript:alert(1)' },
+          token: URLS_WRITE_TOKEN,
+        })
       ).toBe(400)
 
       // Owner creates link via urls:write token
-      const created = await urlsRoute.POST(
-        new Request(`${MATRIX_ORIGIN}/api/urls`, {
-          method: 'POST',
-          headers: {
-            authorization: `Bearer ${URLS_WRITE_TOKEN}`,
-            'content-type': 'application/json',
-          },
-          body: JSON.stringify({
-            url: 'https://example.com/landing',
-            code: 'launch26',
-          }),
-        })
-      )
+      const created = await send('POST', '/api/urls', {
+        json: { url: 'https://example.com/landing', code: 'launch26' },
+        token: URLS_WRITE_TOKEN,
+      })
       expect(created.status).toBe(200)
       const { data: link } = (await created.json()) as {
         data: { id: string; shortCode: string }
       }
 
       // Public /u/{shortCode} redirects and increments clicks
-      const redir = await shortRedirectRoute.GET(
-        new Request(`${MATRIX_ORIGIN}/u/launch26`),
-        { params: Promise.resolve({ shortCode: 'launch26' }) }
-      )
+      const redir = await send('GET', '/u/launch26')
       expect(redir.status).toBe(307)
       expect(redir.headers.get('location')).toBe('https://example.com/landing')
 
       // Other user cannot list, PATCH, or DELETE owner's short link (even by ID)
-      const otherList = await urlsRoute.GET(
-        new Request(`${MATRIX_ORIGIN}/api/urls?id=${link.id}`, {
-          headers: { authorization: `Bearer ${OTHER_URLS_WRITE}` },
+      expect(
+        await status('GET', `/api/urls?id=${link.id}`, {
+          token: OTHER_URLS_WRITE,
         })
-      )
-      expect(otherList.status).toBe(401) // OTHER_URLS_WRITE lacks urls:read
+      ).toBe(401) // OTHER_URLS_WRITE lacks urls:read
 
       sessionMock.current = sessionFor(world.users.other, DEFAULT_PERMISSIONS)
-      const otherGetById = await urlsRoute.GET(
-        new Request(`${MATRIX_ORIGIN}/api/urls?id=${link.id}`)
-      )
+      const otherGetById = await send('GET', `/api/urls?id=${link.id}`)
       expect(otherGetById.status).toBe(200)
       expect((await otherGetById.json()).data.urls).toEqual([])
+      expect(
+        await status('PATCH', `/api/urls/${link.id}`, {
+          json: { url: 'https://evil.example' },
+        })
+      ).toBe(403)
 
-      const otherPatch = await urlIdRoute.PATCH(
-        new Request(`${MATRIX_ORIGIN}/api/urls/${link.id}`, {
-          method: 'PATCH',
-          headers: {
-            origin: MATRIX_ORIGIN,
-            'content-type': 'application/json',
-          },
-          body: JSON.stringify({ url: 'https://evil.example' }),
-        }),
-        { params: Promise.resolve({ id: link.id }) }
-      )
-      expect(otherPatch.status).toBe(403)
-
-      const otherDel = await urlIdRoute.DELETE(
-        new Request(`${MATRIX_ORIGIN}/api/urls/${link.id}`, {
-          method: 'DELETE',
-          headers: { origin: MATRIX_ORIGIN },
-        }),
-        { params: Promise.resolve({ id: link.id }) }
-      )
-      expect(otherDel.status).toBe(403)
+      expect(await status('DELETE', `/api/urls/${link.id}`)).toBe(403)
 
       // Owner without links.delete CANNOT PATCH destination (needs both links.create and links.delete)
       await prisma.role.update({
@@ -384,18 +295,11 @@ suite.sequential(
         },
       })
       sessionMock.current = sessionFor(world.users.owner, ['links.create'])
-      const noDeletePatch = await urlIdRoute.PATCH(
-        new Request(`${MATRIX_ORIGIN}/api/urls/${link.id}`, {
-          method: 'PATCH',
-          headers: {
-            origin: MATRIX_ORIGIN,
-            'content-type': 'application/json',
-          },
-          body: JSON.stringify({ url: 'https://example.com/v2' }),
-        }),
-        { params: Promise.resolve({ id: link.id }) }
-      )
-      expect(noDeletePatch.status).toBe(403)
+      expect(
+        await status('PATCH', `/api/urls/${link.id}`, {
+          json: { url: 'https://example.com/v2' },
+        })
+      ).toBe(403)
 
       // Restore Everyone permissions before deleting
       await prisma.role.update({
@@ -405,19 +309,13 @@ suite.sequential(
 
       // Deleting the link stops /u/{shortCode} immediately
       sessionMock.current = null
-      const delRes = await urlIdRoute.DELETE(
-        new Request(`${MATRIX_ORIGIN}/api/urls/${link.id}`, {
-          method: 'DELETE',
-          headers: { authorization: `Bearer ${URLS_WRITE_TOKEN}` },
-        }),
-        { params: Promise.resolve({ id: link.id }) }
-      )
-      expect(delRes.status).toBe(204)
-      const goneRedir = await shortRedirectRoute.GET(
-        new Request(`${MATRIX_ORIGIN}/u/launch26`),
-        { params: Promise.resolve({ shortCode: 'launch26' }) }
-      )
-      expect(goneRedir.status).toBe(404)
+      expect(
+        await status('DELETE', `/api/urls/${link.id}`, {
+          token: URLS_WRITE_TOKEN,
+        })
+      ).toBe(204)
+
+      expect(await status('GET', '/u/launch26')).toBe(404)
     })
 
     it('restricts /api/oembed to public unprotected files only', async () => {
@@ -457,28 +355,28 @@ suite.sequential(
 
       // Even with an admin browser session, oEmbed refuses private and password-protected files
       sessionMock.current = sessionFor(world.users.admin, ALL_PERMISSIONS)
-      const ok = await oembedRoute.GET(
-        new Request(
-          `${MATRIX_ORIGIN}/api/oembed?url=${encodeURIComponent(`${MATRIX_ORIGIN}/${world.users.owner.urlId}/open.txt`)}`
+      expect(
+        await status(
+          'GET',
+          `/api/oembed?url=${encodeURIComponent(`${MATRIX_ORIGIN}/${world.users.owner.urlId}/open.txt`)}`
         )
-      )
-      expect(ok.status).toBe(200)
+      ).toBe(200)
 
       for (const slug of ['priv.txt', 'pw.txt']) {
-        const res = await oembedRoute.GET(
-          new Request(
-            `${MATRIX_ORIGIN}/api/oembed?url=${encodeURIComponent(`${MATRIX_ORIGIN}/${world.users.owner.urlId}/${slug}`)}`
+        expect(
+          await status(
+            'GET',
+            `/api/oembed?url=${encodeURIComponent(`${MATRIX_ORIGIN}/${world.users.owner.urlId}/${slug}`)}`
           )
-        )
-        expect(res.status).toBe(404)
+        ).toBe(404)
       }
 
-      const xml = await oembedRoute.GET(
-        new Request(
-          `${MATRIX_ORIGIN}/api/oembed?format=xml&url=${encodeURIComponent(`${MATRIX_ORIGIN}/${world.users.owner.urlId}/open.txt`)}`
+      expect(
+        await status(
+          'GET',
+          `/api/oembed?format=xml&url=${encodeURIComponent(`${MATRIX_ORIGIN}/${world.users.owner.urlId}/open.txt`)}`
         )
-      )
-      expect(xml.status).toBe(501)
+      ).toBe(501)
     })
 
     it('enforces session-only ownership and permissions on /api/files/{id}, /name, /expiry, and pastes', async () => {
@@ -500,47 +398,24 @@ suite.sequential(
         world.users.owner.uploadToken,
       ]) {
         expect(
-          (
-            await fileIdRoute.PATCH(
-              new Request(`${MATRIX_ORIGIN}/api/files/${file.id}`, {
-                method: 'PATCH',
-                headers: {
-                  authorization: `Bearer ${bearer}`,
-                  'content-type': 'application/json',
-                },
-                body: JSON.stringify({ visibility: 'PUBLIC' }),
-              }),
-              { params: Promise.resolve({ id: file.id }) }
-            )
-          ).status
+          await status('PATCH', `/api/files/${file.id}`, {
+            json: { visibility: 'PUBLIC' },
+            token: bearer,
+          })
         ).toBe(401)
         expect(
-          (
-            await fileNameRoute.PATCH(
-              new Request(`${MATRIX_ORIGIN}/api/files/${file.id}/name`, {
-                method: 'PATCH',
-                headers: {
-                  authorization: `Bearer ${bearer}`,
-                  'content-type': 'application/json',
-                },
-                body: JSON.stringify({ name: 'new.txt' }),
-              }),
-              { params: Promise.resolve({ id: file.id }) }
-            )
-          ).status
+          await status('PATCH', `/api/files/${file.id}/name`, {
+            json: { name: 'new.txt' },
+            token: bearer,
+          })
         ).toBe(401)
       }
 
       // Named token rejected on /api/files/{id}/expiry (not in named-token allowlist)
       expect(
-        (
-          await fileExpiryRoute.GET(
-            new Request(`${MATRIX_ORIGIN}/api/files/${file.id}/expiry`, {
-              headers: { authorization: `Bearer ${FILES_UPLOAD_TOKEN}` },
-            }),
-            { params: Promise.resolve({ id: file.id }) }
-          )
-        ).status
+        await status('GET', `/api/files/${file.id}/expiry`, {
+          token: FILES_UPLOAD_TOKEN,
+        })
       ).toBe(401)
 
       // Other user and admin get 404 on owner-scoped /api/files/{id}, /name, /expiry, as for a missing file
@@ -550,93 +425,37 @@ suite.sequential(
       ]) {
         sessionMock.current = actor
         expect(
-          (
-            await fileIdRoute.PATCH(
-              new Request(`${MATRIX_ORIGIN}/api/files/${file.id}`, {
-                method: 'PATCH',
-                headers: {
-                  origin: MATRIX_ORIGIN,
-                  'content-type': 'application/json',
-                },
-                body: JSON.stringify({ visibility: 'PUBLIC' }),
-              }),
-              { params: Promise.resolve({ id: file.id }) }
-            )
-          ).status
+          await status('PATCH', `/api/files/${file.id}`, {
+            json: { visibility: 'PUBLIC' },
+          })
         ).toBe(404)
         expect(
-          (
-            await fileNameRoute.PATCH(
-              new Request(`${MATRIX_ORIGIN}/api/files/${file.id}/name`, {
-                method: 'PATCH',
-                headers: {
-                  origin: MATRIX_ORIGIN,
-                  'content-type': 'application/json',
-                },
-                body: JSON.stringify({ name: 'hijack.txt' }),
-              }),
-              { params: Promise.resolve({ id: file.id }) }
-            )
-          ).status
+          await status('PATCH', `/api/files/${file.id}/name`, {
+            json: { name: 'hijack.txt' },
+          })
         ).toBe(404)
-        expect(
-          (
-            await fileExpiryRoute.GET(
-              new Request(`${MATRIX_ORIGIN}/api/files/${file.id}/expiry`),
-              { params: Promise.resolve({ id: file.id }) }
-            )
-          ).status
-        ).toBe(404)
+        expect(await status('GET', `/api/files/${file.id}/expiry`)).toBe(404)
       }
 
       // Cross-origin session write rejected on /api/files/{id}
       sessionMock.current = sessionFor(world.users.owner, DEFAULT_PERMISSIONS)
       expect(
-        (
-          await fileIdRoute.PATCH(
-            new Request(`${MATRIX_ORIGIN}/api/files/${file.id}`, {
-              method: 'PATCH',
-              headers: {
-                origin: EVIL_CORS_ORIGIN,
-                'content-type': 'application/json',
-              },
-              body: JSON.stringify({ visibility: 'PUBLIC' }),
-            }),
-            { params: Promise.resolve({ id: file.id }) }
-          )
-        ).status
+        await status('PATCH', `/api/files/${file.id}`, {
+          json: { visibility: 'PUBLIC' },
+          origin: EVIL_CORS_ORIGIN,
+        })
       ).toBe(403)
 
       // Owner renaming refuses path traversal / slash / extension swap
       expect(
-        (
-          await fileNameRoute.PATCH(
-            new Request(`${MATRIX_ORIGIN}/api/files/${file.id}/name`, {
-              method: 'PATCH',
-              headers: {
-                origin: MATRIX_ORIGIN,
-                'content-type': 'application/json',
-              },
-              body: JSON.stringify({ name: '../evil.txt' }),
-            }),
-            { params: Promise.resolve({ id: file.id }) }
-          )
-        ).status
+        await status('PATCH', `/api/files/${file.id}/name`, {
+          json: { name: '../evil.txt' },
+        })
       ).toBe(400)
       expect(
-        (
-          await fileNameRoute.PATCH(
-            new Request(`${MATRIX_ORIGIN}/api/files/${file.id}/name`, {
-              method: 'PATCH',
-              headers: {
-                origin: MATRIX_ORIGIN,
-                'content-type': 'application/json',
-              },
-              body: JSON.stringify({ name: 'report.html' }),
-            }),
-            { params: Promise.resolve({ id: file.id }) }
-          )
-        ).status
+        await status('PATCH', `/api/files/${file.id}/name`, {
+          json: { name: 'report.html' },
+        })
       ).toBe(400)
 
       // Paste upload requires pastes.create permission
@@ -656,17 +475,13 @@ suite.sequential(
         new Blob(['hello paste'], { type: 'text/plain' }),
         'paste.txt'
       )
-      const pasteDenied = await filesRoute.POST(
-        new Request(`${MATRIX_ORIGIN}/api/files`, {
-          method: 'POST',
-          headers: {
-            origin: MATRIX_ORIGIN,
-            'x-flare-paste': 'true',
-          },
+
+      expect(
+        await status('POST', '/api/files', {
+          headers: { 'x-flare-paste': 'true' },
           body: form,
         })
-      )
-      expect(pasteDenied.status).toBe(403)
+      ).toBe(403)
     })
   }
 )
