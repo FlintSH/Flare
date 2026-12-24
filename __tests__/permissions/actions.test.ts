@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest'
 
 import {
   BATCH_ACTIONS,
+  FILE_ACTIONS,
   fileActionAllowed,
 } from '@/components/dashboard/file-card/actions'
 
@@ -109,5 +110,13 @@ describe('action permissions', () => {
     expect(fileActionAllowed(role('files.share'), 'expiration')).toBe(false)
     expect(fileActionAllowed(role('files.update'), 'expiration')).toBe(true)
     expect(fileActionAllowed(role('files.update'), 'visibility')).toBe(false)
+  })
+
+  it('names the card’s Copy item after the format it copies', () => {
+    const label = (format: 'link' | 'direct' | 'markdown') =>
+      FILE_ACTIONS.copyLink.menu({ hasPassword: false, busy: false, format })
+    expect(label('link')).toBe('Copy link')
+    expect(label('direct')).toBe('Copy direct link')
+    expect(label('markdown')).toBe('Copy Markdown')
   })
 })

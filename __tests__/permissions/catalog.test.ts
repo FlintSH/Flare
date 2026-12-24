@@ -61,6 +61,14 @@ describe('role permission contracts', () => {
     expect(roleCreateSchema.safeParse(input).success).toBe(false)
   })
 
+  it.each([
+    { name: 'Good', position: 1 },
+    { name: 'Good', position: 1_000_000 },
+    { name: 'Good', description: 'a'.repeat(300) },
+  ])('accepts role input at its limits %j', (input) => {
+    expect(roleCreateSchema.safeParse(input).success).toBe(true)
+  })
+
   it('allows partial updates without silently replacing omitted values', () => {
     expect(roleUpdateSchema.parse({ color: '#123abc' })).toEqual({
       color: '#123abc',
