@@ -46,7 +46,7 @@ export function listen<T>(start: (hostname: string) => T): T {
 }
 
 /** What the handler uses of the Bun server a request arrived on. */
-export interface ConnectionControl {
+interface ConnectionControl {
   requestIP(request: Request): { address: string } | null
   timeout(request: Request, seconds: number): void
 }
