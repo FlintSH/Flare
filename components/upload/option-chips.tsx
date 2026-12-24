@@ -11,7 +11,6 @@ import {
   useState,
 } from 'react'
 
-import { ExpiryAction as ExpiryActionEnum } from '@/types/events'
 import {
   ChevronDown,
   Clock,
@@ -523,7 +522,9 @@ export function ExpiryChip({
   const trigger = useRef<HTMLButtonElement>(null)
   const [custom, setCustom] = useState(false)
   // A role that can neither delete nor make private can only pick Never.
-  const schedulable = permittedAction(action, canAct) !== null
+  // Otherwise a time keeps an action the role may use, so the upload can't
+  // fail on it after every byte is sent.
+  const allowed = permittedAction(action, canAct)
   const value =
     expiry.kind === 'never'
       ? 'never'
@@ -549,9 +550,6 @@ export function ExpiryChip({
             onValueChange={(next) => {
               if (next === 'custom') return
               if (next === 'never') return onChange({ kind: 'never' }, action)
-              // Keep an action the role may use, so the upload can't fail
-              // on it after every byte is sent.
-              const allowed = permittedAction(action, canAct)
               if (allowed)
                 onChange(
                   { kind: 'after', after: next as RelativeExpiration },
@@ -564,7 +562,7 @@ export function ExpiryChip({
               <DropdownMenuRadioItem
                 key={option.value}
                 value={option.value}
-                disabled={!schedulable}
+                disabled={!allowed}
               >
                 After {option.label}
               </DropdownMenuRadioItem>
@@ -572,7 +570,7 @@ export function ExpiryChip({
             {fixedDate && (
               <DropdownMenuRadioItem
                 value="custom"
-                disabled={!schedulable}
+                disabled={!allowed}
                 onSelect={() => setCustom(true)}
               >
                 {expiry.kind === 'at'
@@ -608,25 +606,18 @@ export function ExpiryChip({
           {footer}
         </DropdownMenuContent>
       </DropdownMenu>
-      {fixedDate && (
+      {fixedDate && custom && allowed && (
         <ExpiryModal
-          isOpen={custom}
           onOpenChange={(open) => {
             setCustom(open)
             // The menu item that opened the dialog is gone; return to the chip.
             if (!open) requestAnimationFrame(() => trigger.current?.focus())
           }}
-          onConfirm={async (date, chosen) => {
-            if (!date) return onChange({ kind: 'never' }, action)
-            // The dialog only opens when some action is allowed.
-            const allowed = permittedAction(
-              (chosen as ExpiryAction | undefined) ?? action,
-              canAct
-            )
-            if (allowed) onChange({ kind: 'at', at: date }, allowed)
-          }}
+          onConfirm={async (date) =>
+            onChange({ kind: 'at', at: date }, allowed)
+          }
           initialDate={expiry.kind === 'at' ? expiry.at : null}
-          initialAction={action as ExpiryActionEnum}
+          action={allowed}
         />
       )}
     </>
