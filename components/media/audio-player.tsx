@@ -49,7 +49,6 @@ export function AudioPlayer({
       role="group"
       aria-label={`${name} audio player`}
       data-flare-player="audio"
-      data-playing={state.playing ? '' : undefined}
       // Focusable like the video player, so a click anywhere on it, or a
       // drag of a slider, leaves the keys with the player.
       tabIndex={idle ? undefined : 0}

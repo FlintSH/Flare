@@ -20,6 +20,7 @@ import {
   roleSelect,
   validateRoleAssignment,
 } from '@/lib/permissions/server'
+import { isLinkToken } from '@/lib/security/link-token'
 
 import {
   INVITE_LINK_MESSAGES,
@@ -32,12 +33,7 @@ import {
   MAX_ACTIVE_INVITES,
   inviteStatus,
 } from './policy'
-import {
-  createInviteToken,
-  hashInviteToken,
-  isInviteToken,
-  readInviteToken,
-} from './tokens'
+import { createInviteToken, hashInviteToken, readInviteToken } from './tokens'
 
 type Client = Prisma.TransactionClient | typeof prisma
 
@@ -78,19 +74,6 @@ function currentInviteWhere(now: Date): Prisma.InviteWhereInput {
       { OR: [{ expiresAt: null }, { expiresAt: { gt: now } }] },
       {
         OR: [{ maxUses: null }, { uses: { lt: prisma.invite.fields.maxUses } }],
-      },
-    ],
-  }
-}
-
-function endedInviteWhere(now: Date): Prisma.InviteWhereInput {
-  return {
-    OR: [
-      { revokedAt: { not: null } },
-      { expiresAt: { lte: now } },
-      {
-        maxUses: { not: null },
-        uses: { gte: prisma.invite.fields.maxUses },
       },
     ],
   }
@@ -185,19 +168,14 @@ export async function getInvitePolicy(
   }
 }
 
-/**
- * A caller's own rule for what it may do with a page of invites, such as
- * whether their links may leave the server. It runs under the role lock, in
- * the transaction that then reads the page, so no role change commits between
- * what it reads and the invites it judges. Throw to refuse.
- */
-export type InviteListCheck = (tx: Prisma.TransactionClient) => Promise<void>
+/** A caller's own last check, run under the role lock. Throw to refuse. */
+type InviteCheck = (tx: Prisma.TransactionClient) => Promise<void>
 
 export async function listInvites(
   userId: string,
   access: UserAccess,
   query: InviteListQuery,
-  check?: InviteListCheck
+  check?: InviteCheck
 ) {
   const required: Permission =
     query.scope === 'all' ? 'invites.manage' : 'invites.create'
@@ -212,7 +190,7 @@ export async function listInvites(
     ...(query.status === 'active'
       ? currentInviteWhere(now)
       : query.status === 'ended'
-        ? endedInviteWhere(now)
+        ? { NOT: currentInviteWhere(now) }
         : {}),
   }
   const readPage = async (client: Client) => {
@@ -249,16 +227,10 @@ export async function listInvites(
   }
 }
 
-/**
- * A caller's own last check before an invite is created, run under the role
- * lock once the service's own checks have passed. Throw to refuse.
- */
-export type InviteCreateCheck = (tx: Prisma.TransactionClient) => Promise<void>
-
 export async function createInvite(
   actorId: string,
   input: InviteCreateInput,
-  check?: InviteCreateCheck
+  check?: InviteCheck
 ) {
   const { invite, token } = await prisma.$transaction(async (tx) => {
     await lockRoleChanges(tx)
@@ -384,7 +356,7 @@ export async function inspectInvite(token: unknown): Promise<
     }
   | { status: Exclude<InviteLinkStatus, 'active'> }
 > {
-  if (!isInviteToken(token)) return { status: 'invalid' }
+  if (!isLinkToken(token)) return { status: 'invalid' }
   const record = await prisma.invite.findUnique({
     where: { tokenHash: hashInviteToken(token) },
     select: inviteSelect,
@@ -410,7 +382,7 @@ export async function redeemInvite(
   tx: Prisma.TransactionClient,
   token: unknown
 ) {
-  if (!isInviteToken(token)) throw new InviteError('invalid')
+  if (!isLinkToken(token)) throw new InviteError('invalid')
   const locked = await tx.$queryRaw<
     { id: string }[]
   >`SELECT "id" FROM "Invite" WHERE "tokenHash" = ${hashInviteToken(token)} FOR UPDATE`
@@ -446,8 +418,8 @@ export async function redeemInvite(
   return { id: invite.id, note: invite.note, roleIds }
 }
 
-export async function everyoneCanInvite(client: Client = prisma) {
-  const everyone = await client.role.findUnique({
+export async function everyoneCanInvite() {
+  const everyone = await prisma.role.findUnique({
     where: { systemKey: EVERYONE_ROLE },
     select: { permissions: true },
   })
@@ -461,8 +433,7 @@ export async function everyoneCanInvite(client: Client = prisma) {
 export async function setEveryoneCanInvite(
   actorId: string,
   enabled: boolean,
-  /** A caller's own refusal, under the role lock after the checks above. */
-  check?: (tx: Prisma.TransactionClient) => Promise<void>
+  check?: InviteCheck
 ) {
   await setEveryonePermission('invites.create', enabled, async (tx) => {
     const access = await requireActorPermission(

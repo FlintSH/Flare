@@ -3,6 +3,7 @@ import { createElement } from 'react'
 
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import {
+  act,
   cleanup,
   fireEvent,
   render,
@@ -82,7 +83,7 @@ async function show(address: string) {
       createElement(InviteManager, { context: 'profile' })
     )
   )
-  await screen.findByTestId('invite-limits')
+  await screen.findByText(/active invites?/)
 }
 const dialog = () => screen.queryByRole('dialog', { name: 'New invite' })
 
@@ -118,6 +119,29 @@ describe('new invite', () => {
     fireEvent.click(copy)
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
     expect(writeText).toHaveBeenLastCalledWith(link.value)
+  })
+
+  it('leaves a newly opened invite alone when an earlier copy finishes late', async () => {
+    const clipboard = Promise.withResolvers<void>()
+    vi.stubGlobal(
+      'navigator',
+      Object.create(window.navigator, {
+        clipboard: { value: { writeText: () => clipboard.promise } },
+      })
+    )
+    await show('/dashboard/profile?section=invites&new=invite')
+    await waitFor(() => expect(dialog()).not.toBeNull())
+    vi.mocked(fetch).mockResolvedValueOnce(
+      Response.json({ invite: { token: 'demo', maxUses: 1, roles: [] } })
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Create invite' }))
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'Copy and close' })
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Close' }))
+    fireEvent.click(screen.getByRole('button', { name: 'New invite' }))
+    await act(async () => clipboard.resolve())
+    expect(dialog()).not.toBeNull()
   })
 
   it('opens from an address that asks for one, and takes the request out of it', async () => {

@@ -286,7 +286,7 @@ async function memberFlow(browser) {
   page.setDefaultTimeout(45000)
   await page.goto(origin + '/dashboard/profile?section=invites')
   await expect(page.getByRole('heading', { name: 'Invites' })).toBeVisible()
-  const limits = page.getByTestId('invite-limits')
+  const limits = page.getByText(/active invites?/)
   await expect(limits).toContainText('up to 5 active invites')
   await expect(limits).toContainText('works once')
   await pause(page)

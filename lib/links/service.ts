@@ -163,7 +163,6 @@ export async function listOwnShortLinks(
   return links.map((link) => linkView(link))
 }
 
-/** Another account's link is refused rather than reported missing. */
 export async function deleteOwnShortLink(userId: string, id: string) {
   await assertOwnLink(userId, id)
   try {

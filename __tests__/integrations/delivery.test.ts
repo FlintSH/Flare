@@ -130,32 +130,20 @@ describe('webhook delivery contract', () => {
       webhook: { findMany: vi.fn(async () => [{ id: 'hook' }]) },
       webhookDelivery: { count, createMany },
     } as unknown as Prisma.TransactionClient
-    await expect(
-      enqueueFileReady(tx, {
-        id: 'file',
-        userId: 'user',
-        name: 'file.png',
-        mimeType: 'image/png',
-        size: 1,
-        uploadedAt: new Date(),
-        visibility: 'PUBLIC',
-        password: null,
-      })
-    ).resolves.toBeUndefined()
+    const file = {
+      id: 'file',
+      userId: 'user',
+      name: 'file.png',
+      mimeType: 'image/png',
+      size: 1,
+      uploadedAt: new Date(),
+      visibility: 'PUBLIC',
+      password: null,
+    } as const
+    await expect(enqueueFileReady(tx, file)).resolves.toBeUndefined()
     expect(createMany).not.toHaveBeenCalled()
     count.mockResolvedValueOnce(0).mockResolvedValueOnce(1000)
-    await expect(
-      enqueueFileReady(tx, {
-        id: 'file',
-        userId: 'user',
-        name: 'file.png',
-        mimeType: 'image/png',
-        size: 1,
-        uploadedAt: new Date(),
-        visibility: 'PUBLIC',
-        password: null,
-      })
-    ).resolves.toBeUndefined()
+    await expect(enqueueFileReady(tx, file)).resolves.toBeUndefined()
     expect(createMany).not.toHaveBeenCalled()
   })
   it('admits webhooks in order until the webhook or account queue is full', async () => {
