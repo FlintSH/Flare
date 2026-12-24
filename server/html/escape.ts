@@ -1,15 +1,6 @@
-const HTML_ESCAPES: Record<string, string> = {
-  '&': '&amp;',
-  '<': '&lt;',
-  '>': '&gt;',
-  '"': '&quot;',
-  "'": '&#39;',
-}
+import { escapeHtml } from '@/lib/security/html'
 
-/** Escape arbitrary text for safe interpolation into HTML text nodes and attribute values. */
-export function escapeHtml(value: string): string {
-  return value.replace(/[&<>"']/g, (char) => HTML_ESCAPES[char])
-}
+export { escapeHtml }
 
 /** Alias of {@link escapeHtml} for HTML attribute values. */
 export function escapeAttr(value: string): string {

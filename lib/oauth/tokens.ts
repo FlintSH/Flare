@@ -10,7 +10,6 @@ import { administrationOn } from '@/lib/mcp/settings'
 
 import { findClient } from './clients'
 import {
-  type RevokedReason,
   connectionExpired,
   connectionKey,
   countLiveConnections,
@@ -29,7 +28,7 @@ import {
   ROTATION_LEEWAY_SECONDS,
 } from './constants'
 import { OAuthError } from './http'
-import { isMcpResource, sameResource, signInScopes } from './urls'
+import { isMcpResource, signInScopes } from './urls'
 
 type Transaction = Prisma.TransactionClient
 
@@ -192,7 +191,6 @@ export async function exchangeCode(
       where: { hash, usedAt: null, expiresAt: { gt: now } },
       data: { usedAt: now },
     })
-    // react-doctor-disable-next-line react-doctor/server-sequential-independent-await -- reads the code row after claiming it inside the transaction
     const row = await tx.oAuthCode.findUnique({
       where: { hash },
       include: { user: { select: { name: true, sessionVersion: true } } },
@@ -210,7 +208,6 @@ export async function exchangeCode(
         (await revokeConnection(tx, { id: connection.id }, 'code-reuse'))
       return { refused: 'grant' as const, ended: ended ? connection : null }
     }
-    const resource = fields.get('resource')
     if (
       // Signing the account out everywhere deletes its codes. This holds
       // even if one outlived that: a code is good only for the session
@@ -218,8 +215,7 @@ export async function exchangeCode(
       row.sessionVersion !== row.user.sessionVersion ||
       row.clientId !== client.id ||
       row.redirectUri !== redirectUri ||
-      !pkceMatches(verifier, row.codeChallenge) ||
-      (resource !== null && !sameResource(resource, row.resource))
+      !pkceMatches(verifier, row.codeChallenge)
     )
       return { refused: 'grant' as const }
     if ((await countLiveConnections(tx, row.userId, now)) >= MAX_CONNECTIONS)
@@ -283,27 +279,18 @@ export async function exchangeCode(
 /**
  * Exchanges a refresh token for a new pair. A refresh token is used once:
  *
- * - Not used before: it is marked rotated and a successor pair is issued.
+ * - Not used before: it is marked rotated and a successor pair is issued,
+ *   unless the connection was issued 30 pairs in the last hour. That answers
+ *   `429` and uses nothing up.
  * - Used less than a minute ago: another successor is issued, up to five in
  *   all. A response can be lost on the way, and two windows of one editor can
- *   share a stored token; each then holds a pair that works.
+ *   share a stored token.
  * - Used longer ago: someone kept an old token. The connection ends, with
  *   every pair it had.
  *
- * A token that is used for the first time is refused with `429` once its
- * connection was issued 30 pairs in the last hour. Nothing is used up: the
- * same token works once there is room. Every pair is a row kept for 90
- * days, and without the limit a client that refreshed in a loop would add
- * one each time. A token used less than a minute ago is never refused for
- * that limit: its answer may not have arrived, and by the time there was
- * room it would be a replay. Those stay bounded by the five per token.
- *
  * `scope` narrows the successor to that set, which must be within what the
  * redeemed token could do; without it the successor keeps its predecessor's
- * ceiling. All of it is one transaction. It opens with the connection's row
- * lock, the lock everything that ends a connection takes first, so requests
- * for one connection take turns; the claim of the token's row then says
- * whether this request was the first to use it.
+ * ceiling.
  */
 export async function refreshTokens(
   fields: URLSearchParams,
@@ -466,8 +453,7 @@ export async function revokeByToken(token: string): Promise<void> {
     id: connection.id,
     name: connection.clientName,
   })
-  const reason: RevokedReason = 'revoked'
   await prisma.$transaction((tx) =>
-    revokeConnection(tx, { id: connection.id }, reason)
+    revokeConnection(tx, { id: connection.id }, 'revoked')
   )
 }

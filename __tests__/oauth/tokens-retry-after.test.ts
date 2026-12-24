@@ -3,9 +3,10 @@ import { createHash } from 'node:crypto'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { auditSettled, configureAuditWriter } from '@/lib/audit'
-import { DEFAULT_CONFIG } from '@/lib/config'
 import { hashApiToken } from '@/lib/integrations/tokens'
 import { PAIRS_PER_HOUR } from '@/lib/oauth/constants'
+
+import { mcpConfig } from './harness'
 
 const db = await vi.hoisted(async () =>
   (await import('./fake-database')).fakeDatabase()
@@ -60,7 +61,6 @@ async function connect() {
     userId: 'user-alex',
     redirectUri: REDIRECT,
     codeChallenge: createHash('sha256').update(VERIFIER).digest('base64url'),
-    resource: RESOURCE,
     scopes: ['files:read'],
     sessionVersion: 1,
     expiresAt: new Date(Date.now() + 5 * MINUTE),
@@ -96,11 +96,7 @@ beforeEach(() => {
   db.reset()
   configureAuditWriter(async () => {})
   vi.stubEnv('NEXTAUTH_URL', APP)
-  mocks.config.mockImplementation(async () => {
-    const config = structuredClone(DEFAULT_CONFIG)
-    config.settings.general.mcp.enabled = true
-    return config
-  })
+  mocks.config.mockResolvedValue(mcpConfig())
   db.tables.users.push({ id: 'user-alex', name: 'Alex', sessionVersion: 1 })
   db.tables.clients.push({
     id: CLIENT,

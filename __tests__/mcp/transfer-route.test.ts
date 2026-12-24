@@ -1,4 +1,5 @@
 import { GET, POST } from '@/app/api/mcp/transfer/[ticket]/route'
+import { applySecurityHeaders } from '@/server/middleware'
 import type { Prisma } from '@prisma/client'
 import { Readable } from 'node:stream'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -379,13 +380,16 @@ async function shape(response: Response) {
   }
 }
 
-async function expectNotFound(response: Response) {
+async function expectNotFound(
+  response: Response,
+  own: Record<string, string> = { 'referrer-policy': 'no-referrer' }
+) {
   expect(await shape(response)).toEqual({
     status: 404,
     headers: {
       'cache-control': 'no-store',
       'content-type': 'application/json',
-      'referrer-policy': 'no-referrer',
+      ...own,
     },
     body: JSON.stringify(NOT_FOUND),
   })
@@ -742,7 +746,14 @@ describe.each(KINDS)('a %s URL', (kind) => {
   it('answers 404 while the MCP server is off, and records nothing', async () => {
     const { secret, row } = transfer(kind)
     state.enabled = false
-    await expectNotFound(await send(secret))
+    await expectNotFound(await send(secret), {})
+    // The server adds the referrer policy to every answer under this path.
+    expect(
+      applySecurityHeaders(
+        '/api/mcp/transfer/ticket',
+        new Response()
+      ).headers.get('referrer-policy')
+    ).toBe('no-referrer')
     // Not even the ticket is looked up.
     expect(mocks.queries).not.toHaveBeenCalled()
     expect(row.claimedAt).toBeNull()
@@ -2046,7 +2057,6 @@ describe('a transfer URL made for an agent that signed in', () => {
               permission !== 'files.read' && permission !== 'files.upload'
           )),
       ],
-      ['the MCP server is turned off', () => (state.enabled = false)],
     ]
 
     it.each(dies)('dies when %s', async (_what, arrange) => {

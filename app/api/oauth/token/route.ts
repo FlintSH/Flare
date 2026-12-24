@@ -10,9 +10,6 @@ import {
 } from '@/lib/oauth/http'
 import { exchangeCode, refreshTokens } from '@/lib/oauth/tokens'
 
-export const runtime = 'nodejs'
-export const dynamic = 'force-dynamic'
-
 const api = routes('/api/oauth/token', clientRoutes)
 
 /** The request's form, or what reading it threw, for the handler to raise. */

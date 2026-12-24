@@ -217,7 +217,7 @@ The browser is then sent to the client's `redirect_uri`. These are the only two 
 | **Allow**  | `code`, `state` when the request had one, and `iss`                                                                              |
 | **Cancel** | `error=access_denied`, `error_description=The person declined to connect this app.`, `state` when the request had one, and `iss` |
 
-`iss` is the issuer (RFC 9207). The code lives 60 seconds, works once, is stored only as a digest, and is bound to the client, the redirect URI, the PKCE challenge, the resource, the account, and the scopes the person chose. It is also bound to the account's sessions as they were when the person approved: signing the account out everywhere in those 60 seconds makes the code worthless.
+`iss` is the issuer (RFC 9207). The code lives 60 seconds, works once, is stored only as a digest, and is bound to the client, the redirect URI, the PKCE challenge, the account, and the scopes the person chose. It is also bound to the account's sessions as they were when the person approved: signing the account out everywhere in those 60 seconds makes the code worthless.
 
 #### The token endpoint
 

@@ -123,6 +123,14 @@ export const API_SCOPE_CATALOG = [
 ] as const
 export type ApiScope = (typeof API_SCOPE_CATALOG)[number]['scope']
 export const API_SCOPES = API_SCOPE_CATALOG.map(({ scope }) => scope)
+
+export const scopeLabel = (scope: string): string =>
+  API_SCOPE_CATALOG.find((entry) => entry.scope === scope)?.label ?? scope
+
+/** The scopes as a sentence names them: `"Read files", "Delete files"`. */
+export const scopeLabels = (scopes: readonly string[]): string =>
+  scopes.map((scope) => `"${scopeLabel(scope)}"`).join(', ')
+
 /** The marker a named token needs before the MCP endpoint accepts it. */
 export const MCP_SCOPE = 'mcp' satisfies ApiScope
 

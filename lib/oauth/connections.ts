@@ -106,7 +106,6 @@ export async function listConnections(userId: string) {
   })
   return connections.map(({ redirectUri, scopes, ...connection }) => ({
     ...connection,
-    /** The redirect address its sign-in returned to. */
     returnsTo: redirectUri,
     scopes: signInScopes(scopes),
   }))
@@ -158,19 +157,13 @@ export async function holdConnection(tx: RowTx, id: string) {
 
 /**
  * Ends one connection, in the caller's transaction: marks it revoked and
- * deletes its token pairs and transfer URLs, so nothing of it works from the
- * moment this commits. False when it was not there, not the account's, or
- * already ended. The row is locked first, so an upload that is publishing
- * for the connection finishes before this does, and one that comes after
- * sees it ended.
+ * deletes its token pairs and transfer URLs. False when it was not there, not
+ * the account's, or already ended.
  *
- * A transfer URL that another transaction holds at that moment is passed
- * over instead of waited for. Whoever holds it is deleting it (the sweep,
- * the account being deleted) or starting an upload with it, and a deletion
- * of the account can hold these URLs while it waits for this connection:
- * waiting for it in turn would stop both. A URL left behind opens nothing,
- * because every use reads its connection again and finds it ended, and the
- * sweep removes it when it expires.
+ * A transfer URL that another transaction holds is passed over: deleting the
+ * account can hold these URLs while it waits for this connection, and waiting
+ * for it in turn would stop both. A URL left behind opens nothing, because
+ * every use finds its connection ended, and the sweep removes it.
  */
 export async function revokeConnection(
   tx: Transaction,
@@ -198,14 +191,9 @@ export async function revokeConnection(
 
 /**
  * Ends every connection of an account and discards its sign-ins in progress,
- * in the caller's transaction. It is part of signing the account out
- * everywhere, so it runs inside whatever transaction does that and uses
- * nothing but plain statements on it.
- *
- * The account's row is locked first, as redeeming an authorization code
- * locks it: of a revocation and a sign-in that finish together, the second
- * sees what the first did. Either the code is gone before it is redeemed, or
- * the connection it made is revoked here.
+ * in the transaction that signs the account out everywhere. The account's row
+ * is locked first, as redeeming a code locks it: either the code is gone
+ * before it is redeemed, or the connection it made is revoked here.
  */
 export async function revokeAccountConnections(
   tx: Pick<Transaction, '$executeRaw'>,
@@ -213,8 +201,7 @@ export async function revokeAccountConnections(
   reason: RevokedReason
 ): Promise<void> {
   await tx.$executeRaw`SELECT 1 FROM "User" WHERE "id" = ${userId} FOR UPDATE`
-  // Then each connection's row, as ending one of them takes it: an upload
-  // publishing for one of them finishes first.
+  // An upload publishing for one of the connections finishes first.
   await tx.$executeRaw`
     SELECT 1 FROM "AgentConnection"
     WHERE "userId" = ${userId} ORDER BY "id" FOR UPDATE
@@ -248,13 +235,10 @@ export async function revokeAccountConnections(
 }
 
 /**
- * Whether a connection is still live (not ended, and not past the 30 days
- * of an administration grant) and still granted every one of `scopes`, and
- * stays so until `tx` ends. Uploads ask inside the transaction
- * that publishes a file. The row is held from here to the commit, so the
- * answer cannot go stale: ending or editing the connection either finished
- * before this read, and is seen by it, or waits until the file is published.
- * A file is never published after its connection's end has committed.
+ * Whether a connection is still live and granted every one of `scopes`, and
+ * stays so until `tx` ends, because its row is held. Uploads ask inside the
+ * transaction that publishes a file, so none is published after its
+ * connection's end has committed.
  */
 export async function connectionHolds(
   tx: RowTx & Pick<Transaction, 'agentConnection'>,

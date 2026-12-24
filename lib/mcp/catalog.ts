@@ -10,10 +10,13 @@ import {
   API_SCOPE_CATALOG,
   type ApiScope,
   isAdminScope,
-  requestPermissions,
   scopeUsable,
 } from '@/lib/integrations/bearer-routes'
-import { ACTION_PERMISSIONS, type Action } from '@/lib/permissions/actions'
+import {
+  ACTION_PERMISSIONS,
+  type Action,
+  routeNeeds,
+} from '@/lib/permissions/actions'
 import { ADMIN_PERMISSIONS } from '@/lib/permissions/admin-actions'
 import type { Permission } from '@/lib/permissions/catalog'
 import { settingsFieldPermission } from '@/lib/permissions/settings'
@@ -93,13 +96,6 @@ const moderate = (permission: Permission): ToolNeeds => ({
   permissions: [permission],
 })
 
-/** The role permissions of the REST route a tool mirrors. */
-function route(method: string, path: string): readonly Permission[] {
-  const permissions = requestPermissions(method, path)
-  if (!permissions) throw new Error(`${method} ${path} is not an account route`)
-  return permissions
-}
-
 const read: ToolAnnotations = {
   readOnly: true,
   destructive: false,
@@ -148,7 +144,7 @@ export const TOOL_CATALOG = {
       // writes.
       profile_settings: {
         scopes: ['account:write'],
-        permissions: route('PUT', '/api/profile'),
+        permissions: routeNeeds('PUT', '/api/profile'),
       },
     },
     annotations: read,
@@ -177,13 +173,13 @@ export const TOOL_CATALOG = {
   list_folders: {
     title: 'List folders',
     scopes: ['files:read'],
-    permissions: route('GET', '/api/folders'),
+    permissions: routeNeeds('GET', '/api/folders'),
     annotations: read,
   },
   list_tags: {
     title: 'List tags',
     scopes: ['files:read'],
-    permissions: route('GET', '/api/tags'),
+    permissions: routeNeeds('GET', '/api/tags'),
     annotations: read,
   },
   list_short_links: {
@@ -260,7 +256,7 @@ export const TOOL_CATALOG = {
   delete_folder: {
     title: 'Delete a folder',
     scopes: ['files:organize'],
-    permissions: route('DELETE', '/api/folders/example'),
+    permissions: routeNeeds('DELETE', '/api/folders/example'),
     annotations: destroy,
   },
   set_folder_sharing: {
@@ -272,7 +268,7 @@ export const TOOL_CATALOG = {
   save_tag: {
     title: 'Create or change a tag',
     scopes: ['files:organize'],
-    permissions: route('POST', '/api/tags'),
+    permissions: routeNeeds('POST', '/api/tags'),
     effects: {
       apply_rule_to_existing_files: {
         scopes: [],
@@ -284,13 +280,13 @@ export const TOOL_CATALOG = {
   delete_tag: {
     title: 'Delete a tag',
     scopes: ['files:organize'],
-    permissions: route('DELETE', '/api/tags/example'),
+    permissions: routeNeeds('DELETE', '/api/tags/example'),
     annotations: destroy,
   },
   create_short_link: {
     title: 'Shorten a URL',
     scopes: ['urls:write'],
-    permissions: route('POST', '/api/urls'),
+    permissions: routeNeeds('POST', '/api/urls'),
     annotations: { ...add, openWorld: true },
   },
   // Everyone who has the short URL goes somewhere new, which the same
@@ -298,13 +294,13 @@ export const TOOL_CATALOG = {
   update_short_link: {
     title: 'Change where a short link leads',
     scopes: ['urls:write'],
-    permissions: route('PATCH', '/api/urls/example'),
+    permissions: routeNeeds('PATCH', '/api/urls/example'),
     annotations: { ...destroy, openWorld: true },
   },
   delete_short_link: {
     title: 'Delete a short link',
     scopes: ['urls:write'],
-    permissions: route('DELETE', '/api/urls/example'),
+    permissions: routeNeeds('DELETE', '/api/urls/example'),
     moderation: moderate('content.delete'),
     annotations: destroy,
   },
@@ -324,7 +320,7 @@ export const TOOL_CATALOG = {
   update_profile: {
     title: 'Change account settings',
     scopes: ['account:write'],
-    permissions: route('PUT', '/api/profile'),
+    permissions: routeNeeds('PUT', '/api/profile'),
     effects: {
       theme_mode: { scopes: [], permissions: ['appearance.personal'] },
       embed: { scopes: [], permissions: ['files.share'] },
