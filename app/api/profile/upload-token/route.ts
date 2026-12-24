@@ -5,9 +5,7 @@ import { routes } from '@/lib/http/route'
 import { generalLimiter, rateLimit } from '@/lib/security/rate-limit'
 import { newUploadToken } from '@/lib/users/credentials'
 
-const api = routes('/api/profile/upload-token', {
-  failure: { message: 'Internal server error' },
-})
+const api = routes('/api/profile/upload-token')
 
 export const GET = api(async (request) => {
   const user = await requireAccount(request)

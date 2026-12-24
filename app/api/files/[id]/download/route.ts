@@ -6,7 +6,6 @@ import { routes } from '@/lib/http/route'
 type Context = { params: Promise<{ id: string }> }
 
 const api = routes('/api/files/[id]/download', {
-  failure: { message: 'Internal server error' },
   cors: 'file',
 })
 

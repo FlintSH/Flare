@@ -2,9 +2,7 @@ import { getConfig } from '@/lib/config'
 import { routes } from '@/lib/http/route'
 import { isSetupComplete } from '@/lib/setup/status'
 
-const api = routes('/api/auth/registration-status', {
-  failure: { message: 'Internal server error' },
-})
+const api = routes('/api/auth/registration-status')
 
 export const GET = api(async () => {
   try {

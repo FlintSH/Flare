@@ -22,7 +22,6 @@ const api = routes('/api/settings', {
   envelope: 'api',
   // A body these routes can't read is answered like settings the schema refuses.
   invalid: () => new ConfigValidationError(),
-  failure: { message: 'Internal server error' },
 })
 
 export const GET = api(async (request) => {

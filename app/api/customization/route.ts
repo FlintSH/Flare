@@ -10,7 +10,6 @@ import { hasPermission } from '@/lib/permissions/catalog'
 
 const api = routes('/api/customization', {
   invalid: everyIssue,
-  failure: { message: 'Internal server error' },
 })
 
 export const GET = api(async (request) => {

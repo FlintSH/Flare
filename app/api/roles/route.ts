@@ -5,9 +5,7 @@ import { ADMIN_PERMISSIONS } from '@/lib/permissions/admin-actions'
 import { PERMISSION_GROUPS } from '@/lib/permissions/catalog'
 import { createRole, listRoles } from '@/lib/permissions/roles'
 
-const api = routes('/api/roles', {
-  failure: { message: 'Internal server error' },
-})
+const api = routes('/api/roles')
 
 export const GET = api(async (request) => {
   await requireSession(request, ADMIN_PERMISSIONS.listRoles)

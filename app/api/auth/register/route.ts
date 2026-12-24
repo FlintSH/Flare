@@ -35,7 +35,6 @@ const api = routes('/api/auth/register', {
           body: { code: `invite_${error.reason}` },
         })
       : undefined,
-  failure: { message: 'Internal server error' },
 })
 
 export const POST = api(async (request) => {

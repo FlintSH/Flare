@@ -4,9 +4,7 @@ import { routes } from '@/lib/http/route'
 
 type Context = { params: Promise<{ id: string }> }
 
-const api = routes('/api/users/[id]/files', {
-  failure: { message: 'Internal Server Error' },
-})
+const api = routes('/api/users/[id]/files')
 
 export const GET = api(async (request, { params }: Context) => {
   await requireSession(request, 'content.read')

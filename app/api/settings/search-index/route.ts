@@ -30,9 +30,7 @@ const audit = (action: string, files: number) =>
     details: { files },
   })
 
-const api = routes('/api/settings/search-index', {
-  failure: { message: 'Internal server error' },
-})
+const api = routes('/api/settings/search-index')
 
 /** How far indexing for search has come, across every account's files. */
 export const GET = api(async (request) => {

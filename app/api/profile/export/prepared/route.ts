@@ -11,9 +11,7 @@ import {
 
 export const dynamic = 'force-dynamic'
 
-const api = routes('/api/profile/export/prepared', {
-  failure: { message: 'Internal server error' },
-})
+const api = routes('/api/profile/export/prepared')
 
 /** The account's export: being prepared, ready, failed, or null for none. */
 export const GET = api(

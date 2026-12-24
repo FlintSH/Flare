@@ -9,9 +9,7 @@ import { HttpError } from '@/lib/http/errors'
 import { readJson } from '@/lib/http/request'
 import { routes } from '@/lib/http/route'
 
-const api = routes('/api/customization/preferences', {
-  failure: { message: 'Internal server error' },
-})
+const api = routes('/api/customization/preferences')
 
 export const GET = api(async (request) => {
   const { session } = await requireSession(request)

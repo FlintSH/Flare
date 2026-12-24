@@ -19,6 +19,7 @@ import {
   admitFileRequest,
   busyStreamResponse,
   openGuardedStreamResponse,
+  openOrRelease,
   readBoundedStream,
   toGuardedWebStream,
   withFileAdmission,
@@ -135,6 +136,13 @@ describe('guarded web stream and bounded reader lifecycle', () => {
     expect(await new Response(web).text()).toBe('chunk-1-chunk-2-chunk-3')
     await nextTurn()
     expect(closed).toBe(1)
+  })
+
+  it('frees the slot when storage fails to open the file', async () => {
+    const release = vi.fn()
+    const open = () => Promise.reject(new Error('storage down'))
+    await expect(openOrRelease(release, open)).rejects.toThrow('storage down')
+    expect(release).toHaveBeenCalledOnce()
   })
 
   it('destroys an unread stream after the idle timeout and releases its slot once', async () => {

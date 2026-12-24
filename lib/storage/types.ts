@@ -39,6 +39,18 @@ export interface IncompleteMultipartUpload {
   initiatedAt: Date
 }
 
+export interface ListIncompleteMultipartOptions {
+  maxUploads?: number
+  deadlineMs?: number
+  /** Known user `urlId` prefixes for filtering shared S3 buckets to Flare keys. */
+  knownUrlIds?: ReadonlySet<string>
+  /** Only return uploads initiated at or before this timestamp (skipped uploads do not count toward `maxUploads`). */
+  olderThan?: Date
+  /** Active upload IDs to skip before counting toward `maxUploads`. */
+  excludeUploadIds?: ReadonlySet<string>
+  signal?: AbortSignal
+}
+
 export interface ListIncompleteMultipartResult {
   supported: boolean
   uploads: IncompleteMultipartUpload[]
@@ -173,17 +185,9 @@ export interface StorageProvider {
     signal?: AbortSignal
   ): Promise<StorageObjectInfo | null>
   /** Lists incomplete multipart uploads (S3); returns `supported: false` when unavailable. */
-  listIncompleteMultipartUploads?(options?: {
-    maxUploads?: number
-    deadlineMs?: number
-    /** Known user `urlId` prefixes for filtering shared S3 buckets to Flare keys. */
-    knownUrlIds?: ReadonlySet<string>
-    /** Only return uploads initiated at or before this timestamp (skipped uploads do not count toward `maxUploads`). */
-    olderThan?: Date
-    /** Active upload IDs to skip before counting toward `maxUploads`. */
-    excludeUploadIds?: ReadonlySet<string>
-    signal?: AbortSignal
-  }): Promise<ListIncompleteMultipartResult>
+  listIncompleteMultipartUploads?(
+    options?: ListIncompleteMultipartOptions
+  ): Promise<ListIncompleteMultipartResult>
   /** Removes now-empty parent directories inside `uploads/` after local deletion. */
   pruneEmptyDirectories?(path: string): Promise<void>
 }

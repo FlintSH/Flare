@@ -4,9 +4,7 @@ import { removeAvatar } from '@/lib/users/avatar'
 
 type Context = { params: Promise<{ id: string }> }
 
-const api = routes('/api/users/[id]/avatar', {
-  failure: { message: 'Internal Server Error' },
-})
+const api = routes('/api/users/[id]/avatar')
 
 export const DELETE = api(async (request, { params }: Context) => {
   const { user: actor } = await requireSession(request, 'users.update')

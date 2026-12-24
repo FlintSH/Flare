@@ -1,13 +1,11 @@
-import type { Readable } from 'node:stream'
-
 import { contentDisposition } from '@/lib/files/content-disposition'
 import { localFileBody } from '@/lib/files/sized-body'
 import {
-  FILE_STREAM_LIMITS,
   acquireFileStreamSlot,
   busyStreamResponse,
-  isStreamAbort,
   openGuardedStreamResponse,
+  openOrRelease,
+  prepareSignal,
   withFileAdmission,
 } from '@/lib/files/stream-guard'
 import { parseByteRange } from '@/lib/http/byte-range'
@@ -22,9 +20,6 @@ import { parseStorageTarget } from '@/lib/storage/targets'
 import { exportFilename } from '@/lib/users/export'
 import { requireExportOwner } from '@/lib/users/export-access'
 import { readyExport, signedLifetimeSeconds } from '@/lib/users/export-jobs'
-
-export const runtime = 'nodejs'
-export const dynamic = 'force-dynamic'
 
 const api = routes('/api/profile/export/prepared/download', {
   failure: { message: 'The export could not be downloaded.' },
@@ -78,10 +73,7 @@ export const GET = api((request) =>
 
       const size = await storage.getFileSize(
         prepared.path,
-        AbortSignal.any([
-          request.signal,
-          AbortSignal.timeout(FILE_STREAM_LIMITS.prepareTimeoutMs),
-        ])
+        prepareSignal(request)
       )
       const headers: Record<string, string> = {
         'Content-Type': 'application/zip',
@@ -129,12 +121,7 @@ export const GET = api((request) =>
         try {
           // Bun opens the file once this returns: a ZIP deleted or expired
           // meanwhile answers 404 rather than Bun's error.
-          await local.check(
-            AbortSignal.any([
-              request.signal,
-              AbortSignal.timeout(FILE_STREAM_LIMITS.prepareTimeoutMs),
-            ])
-          )
+          await local.check(prepareSignal(request))
           if (left() <= 0) throw gone()
           return new Response(local.body, {
             status: range ? 206 : 200,
@@ -145,17 +132,9 @@ export const GET = api((request) =>
         }
       }
 
-      let body: Readable
-      try {
-        body = await storage.getFileStream(
-          prepared.path,
-          range ?? undefined,
-          request.signal
-        )
-      } catch (error) {
-        release()
-        throw error
-      }
+      const body = await openOrRelease(release, () =>
+        storage.getFileStream(prepared.path, range ?? undefined, request.signal)
+      )
       // A ZIP deleted since its size was read answers 404, not a download
       // that breaks after its headers were sent. Opening may also have taken it
       // past its expiry time.
@@ -174,8 +153,7 @@ export const GET = api((request) =>
         }
       )
     } catch (error) {
-      if (request.signal.aborted || isStreamAbort(error))
-        return new Response(null, { status: 204 })
+      if (request.signal.aborted) return new Response(null, { status: 204 })
       // The ZIP is gone, or the storage it was written to has been replaced.
       if (isMissingObject(error) || error instanceof StorageTargetChangedError)
         throw gone()

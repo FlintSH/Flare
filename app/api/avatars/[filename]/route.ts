@@ -1,12 +1,11 @@
-import type { Readable } from 'node:stream'
-
 import {
-  FILE_STREAM_LIMITS,
   acquireFileStreamSlot,
   busyStreamResponse,
   fileRequester,
   isStreamAbort,
   openGuardedStreamResponse,
+  openOrRelease,
+  prepareSignal,
   withFileAdmission,
 } from '@/lib/files/stream-guard'
 import { sanitizeFilename } from '@/lib/security/paths'
@@ -52,10 +51,7 @@ export async function GET(
       if (request.method === 'HEAD') {
         const size = await storageProvider.getFileSize(
           avatar.path,
-          AbortSignal.any([
-            request.signal,
-            AbortSignal.timeout(FILE_STREAM_LIMITS.prepareTimeoutMs),
-          ])
+          prepareSignal(request)
         )
         return new Response(null, {
           headers: { ...avatarHeaders, 'Content-Length': String(size) },
@@ -69,17 +65,9 @@ export async function GET(
       if (release === 'aborted') return new Response(null, { status: 204 })
       if (release === 'busy') return busyStreamResponse()
 
-      let stream: Readable
-      try {
-        stream = await storageProvider.getFileStream(
-          avatar.path,
-          undefined,
-          request.signal
-        )
-      } catch (error) {
-        release()
-        throw error
-      }
+      const stream = await openOrRelease(release, () =>
+        storageProvider.getFileStream(avatar.path, undefined, request.signal)
+      )
 
       return await openGuardedStreamResponse(
         request,

@@ -16,7 +16,6 @@ import { accountToEdit, saveProfile } from '@/lib/users/profile'
 
 const api = routes('/api/profile', {
   envelope: 'api',
-  failure: { message: 'Internal server error' },
 })
 
 export const PUT = api(async (request) => {

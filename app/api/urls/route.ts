@@ -8,7 +8,6 @@ import { createShortLink, listOwnShortLinks } from '@/lib/links/service'
 
 const api = routes('/api/urls', {
   envelope: 'api',
-  failure: { message: 'Internal server error' },
 })
 
 export const POST = api(async (request) => {

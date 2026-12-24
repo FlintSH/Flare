@@ -4,9 +4,7 @@ import { listAccountShortLinks } from '@/lib/links/service'
 
 type Context = { params: Promise<{ id: string }> }
 
-const api = routes('/api/users/[id]/urls', {
-  failure: { message: 'Internal Server Error' },
-})
+const api = routes('/api/users/[id]/urls')
 
 export const GET = api(async (request, { params }: Context) => {
   await requireSession(request, 'content.read')

@@ -7,9 +7,7 @@ import { mutateAccount } from '@/lib/permissions/account-mutations'
 
 type Context = { params: Promise<{ id: string }> }
 
-const api = routes('/api/users/[id]/sessions', {
-  failure: { message: 'Internal Server Error' },
-})
+const api = routes('/api/users/[id]/sessions')
 
 export const DELETE = api(async (request, { params }: Context) => {
   const { user } = await requireSession(request, 'users.sessions')

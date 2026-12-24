@@ -27,6 +27,7 @@ import { s3StorageTarget } from '../targets'
 import type { StorageTarget } from '../targets'
 import type {
   IncompleteMultipartUpload,
+  ListIncompleteMultipartOptions,
   ListIncompleteMultipartResult,
   ListStorageObjectsOptions,
   ListStorageObjectsResult,
@@ -1004,14 +1005,7 @@ export class S3StorageProvider implements StorageProvider {
   }
 
   async listIncompleteMultipartUploads(
-    options: {
-      maxUploads?: number
-      deadlineMs?: number
-      knownUrlIds?: ReadonlySet<string>
-      olderThan?: Date
-      excludeUploadIds?: ReadonlySet<string>
-      signal?: AbortSignal
-    } = {}
+    options: ListIncompleteMultipartOptions = {}
   ): Promise<ListIncompleteMultipartResult> {
     const maxUploads = options.maxUploads ?? 1000
     const deadline = Date.now() + (options.deadlineMs ?? 15_000)

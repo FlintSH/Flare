@@ -6,9 +6,7 @@ import { findFile } from '@/lib/files/delivery'
 import { HttpError } from '@/lib/http/errors'
 import { routes } from '@/lib/http/route'
 
-const api = routes('/api/oembed', {
-  failure: { message: 'Internal server error' },
-})
+const api = routes('/api/oembed')
 
 /** The owner ID and name in a share link, or null when it isn't one. */
 function shareLink(url: string | null, origin: string) {

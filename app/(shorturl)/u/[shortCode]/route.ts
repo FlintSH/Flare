@@ -5,9 +5,7 @@ import { followShortLink } from '@/lib/links/service'
 
 type Context = { params: Promise<{ shortCode: string }> }
 
-const api = routes('/u/[shortCode]', {
-  failure: { message: 'Internal server error' },
-})
+const api = routes('/u/[shortCode]')
 
 async function followShortLinkDirect(
   query: DirectQuery,

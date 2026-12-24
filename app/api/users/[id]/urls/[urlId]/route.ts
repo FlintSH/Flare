@@ -4,10 +4,7 @@ import { deleteAccountShortLink } from '@/lib/links/service'
 
 type Context = { params: Promise<{ id: string; urlId: string }> }
 
-const api = routes('/api/users/[id]/urls/[urlId]', {
-  envelope: 'api',
-  failure: { message: 'Internal server error' },
-})
+const api = routes('/api/users/[id]/urls/[urlId]', { envelope: 'api' })
 
 /** Moderation stays session-only; named tokens can delete only their owner's links. */
 export const DELETE = api(async (request, { params }: Context) => {

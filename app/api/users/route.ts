@@ -16,7 +16,6 @@ import {
 
 const api = routes('/api/users', {
   envelope: 'api',
-  failure: { message: 'Internal server error' },
 })
 
 export const GET = api(async (request) => {

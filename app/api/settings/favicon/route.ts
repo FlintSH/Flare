@@ -4,9 +4,7 @@ import { readImageUpload } from '@/lib/customization/image-upload'
 import { requireSession } from '@/lib/http/access'
 import { routes } from '@/lib/http/route'
 
-const api = routes('/api/settings/favicon', {
-  failure: { message: 'Internal server error' },
-})
+const api = routes('/api/settings/favicon')
 
 export const POST = api(async (request) => {
   await requireSession(request, 'appearance.manage')
