@@ -544,7 +544,7 @@ export function FilterPanel({
             />
           </div>
           {/* At the end of the panel, not pinned under it: a pinned bar
-                reads as the panel's end while there is more to scroll to. */}
+              reads as the panel's end while there is more to scroll to. */}
           {active && (
             <div className="border-t border-border/70 p-2">
               <button
