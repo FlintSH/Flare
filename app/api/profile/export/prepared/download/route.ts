@@ -53,25 +53,12 @@ export const GET = api((request) =>
     const filename = exportFilename(prepared.snapshotAt)
     try {
       const storage = await getStorageProviderForTarget(target)
-      // It may have run out while its storage was looked up. The URL's
-      // lifetime counts from this moment, whenever signing finishes, so it
-      // never outlasts the export.
-      const now = new Date()
-      const left = () => prepared.expiresAt.getTime() - Date.now()
-      // A signed URL lasts whole seconds; a local download needs none.
-      if (left() < (storage.kind === 'local' ? 1 : 1_000)) throw gone()
-      const lifetime = signedLifetimeSeconds(prepared.expiresAt, now.getTime())
       const signed = await storage.getDownloadUrl(
         prepared.path,
         filename,
         'application/zip',
-        lifetime,
-        now
+        signedLifetimeSeconds(prepared.expiresAt)
       )
-      // Signed to the second: a URL that ran out while it was signed is no
-      // use to anyone.
-      const urlUntil = Math.floor(now.getTime() / 1000) * 1000 + lifetime * 1000
-      if (left() <= 0 || (signed && Date.now() >= urlUntil)) throw gone()
       if (signed)
         return new Response(null, {
           status: 302,
@@ -97,7 +84,6 @@ export const GET = api((request) =>
           status: 416,
           headers: { ...headers, 'Content-Range': `bytes */${size}` },
         })
-      if (left() <= 0) throw gone()
       const length = range ? range.end - range.start + 1 : size
       const responseHeaders = {
         ...headers,
@@ -129,15 +115,14 @@ export const GET = api((request) =>
       )
       if (local) {
         try {
-          // Bun opens the file once this returns: a ZIP deleted or expired
-          // meanwhile answers 404 rather than Bun's error.
+          // Bun opens the file once this returns: a ZIP deleted meanwhile
+          // answers 404 rather than Bun's error.
           await local.check(
             AbortSignal.any([
               request.signal,
               AbortSignal.timeout(FILE_STREAM_LIMITS.prepareTimeoutMs),
             ])
           )
-          if (left() <= 0) throw gone()
           return new Response(local.body, {
             status: range ? 206 : 200,
             headers: responseHeaders,
@@ -159,8 +144,7 @@ export const GET = api((request) =>
         throw error
       }
       // A ZIP deleted since its size was read answers 404, not a download
-      // that breaks after its headers were sent. Opening may also have taken it
-      // past its expiry time.
+      // that breaks after its headers were sent.
       return await openGuardedStreamResponse(
         request,
         body,
@@ -168,12 +152,7 @@ export const GET = api((request) =>
           status: range ? 206 : 200,
           headers: responseHeaders,
         },
-        release,
-        {
-          onReady: () => {
-            if (left() <= 0) throw gone()
-          },
-        }
+        release
       )
     } catch (error) {
       if (request.signal.aborted || isStreamAbort(error))

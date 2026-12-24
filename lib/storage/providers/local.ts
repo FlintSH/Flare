@@ -295,8 +295,8 @@ export class LocalStorageProvider implements StorageProvider {
       { signal }
     )
     // A write the volume never answers holds the pipeline even after an
-    // abort. An export stops waiting on it, since its ZIP is deleted again a
-    // day later; other writes wait, so a late open can't outlive cleanup.
+    // abort. An export stops waiting on it, so its worker is free again;
+    // other writes wait, so a late open can't outlive cleanup.
     await (exported ? untilAborted(written, signal) : written)
 
     return { size }

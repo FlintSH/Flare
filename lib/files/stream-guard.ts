@@ -616,10 +616,7 @@ export async function openGuardedStreamResponse(
   stream: Readable,
   init: ResponseInit,
   release: () => void,
-  options: {
-    prepareTimeoutMs?: number
-    onReady?: () => void | Promise<void>
-  } = {}
+  options: { prepareTimeoutMs?: number } = {}
 ): Promise<Response> {
   const prepareTimeoutMs =
     options.prepareTimeoutMs ?? FILE_STREAM_LIMITS.prepareTimeoutMs
@@ -669,30 +666,6 @@ export async function openGuardedStreamResponse(
       throw failure ?? new Error('Storage stream closed before serving')
     if (stream instanceof ReadStream && stream.pending)
       await once(stream, 'open', { signal: prepareSignal })
-    if (failure) throw failure
-    if (options.onReady) {
-      const ready = Promise.resolve(options.onReady())
-      ready.catch(() => {})
-      await new Promise<void>((resolve, reject) => {
-        if (prepareSignal.aborted) {
-          reject(prepareSignal.reason)
-          return
-        }
-        const onPrepareAbort = () => reject(prepareSignal.reason)
-        prepareSignal.addEventListener('abort', onPrepareAbort, { once: true })
-        ready.then(
-          () => {
-            prepareSignal.removeEventListener('abort', onPrepareAbort)
-            if (prepareSignal.aborted) reject(prepareSignal.reason)
-            else resolve()
-          },
-          (err) => {
-            prepareSignal.removeEventListener('abort', onPrepareAbort)
-            reject(prepareSignal.aborted ? prepareSignal.reason : err)
-          }
-        )
-      })
-    }
     if (failure) throw failure
     if (stream.destroyed || stream.closed)
       throw failure ?? new Error('Storage stream closed before serving')

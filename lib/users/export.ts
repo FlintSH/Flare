@@ -13,12 +13,13 @@ import { accountArchive, findExportedAccount } from './export-archive'
 export const exportFilename = (startedAt: Date) =>
   `flare-data-export-${startedAt.getTime()}.zip`
 
-function raceSignal<T>(work: Promise<T>, signal: AbortSignal): Promise<T> {
-  if (signal.aborted) {
-    work.catch(() => {})
-    return Promise.reject(signal.reason)
-  }
+/** Waits for `work`, or fails as soon as `signal` aborts. */
+export function raceSignal<T>(
+  work: Promise<T>,
+  signal: AbortSignal
+): Promise<T> {
   work.catch(() => {})
+  if (signal.aborted) return Promise.reject(signal.reason)
   let onAbort = () => {}
   return Promise.race([
     work,
@@ -68,30 +69,25 @@ export async function exportAccountData(
     )
   }
   const stop = new AbortController()
-  const onAbort = () => stop.abort(signal.reason)
+  const stopped = AbortSignal.any([signal, stop.signal])
   const cleanup = () => {
-    signal.removeEventListener('abort', onAbort)
-    if (!stop.signal.aborted) stop.abort()
+    stop.abort()
     release()
   }
   try {
     // Recheck inside cleanup protection in case the caller aborted in the same
     // turn that granted the queued stream slot.
-    if (signal.aborted) {
-      stop.abort(signal.reason)
-      signal.throwIfAborted()
-    }
-    signal.addEventListener('abort', onAbort, { once: true })
+    signal.throwIfAborted()
     const snapshotAt = new Date()
     const { archive } = accountArchive(account, {
       storage,
       snapshotAt,
-      signal: stop.signal,
+      signal: stopped,
     })
     return {
       filename: exportFilename(snapshotAt),
       body: toGuardedWebStream(archive, {
-        signal: stop.signal,
+        signal: stopped,
         onClose: cleanup,
       }),
     }

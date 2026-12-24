@@ -1088,7 +1088,8 @@ async function runRetryQueue(
     const staleWriteBefore = new Date(now.getTime() - STALE_WRITE_PENDING_MS)
     // Only retry jobs that actually failed previously (`attempts > 0 && lastError != null`)
     // and whose storage target is currently reachable; never advance intentional
-    // never-attempted delays (such as DataExport's 24h late-write cleanup).
+    // never-attempted delays (such as the ZIP of a cancelled export that a
+    // worker may still be writing).
     const candidates = await prisma.storageDeletion.findMany({
       where: {
         writePending: false,

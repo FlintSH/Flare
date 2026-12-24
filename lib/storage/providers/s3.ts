@@ -645,8 +645,7 @@ export class S3StorageProvider implements StorageProvider {
     path: string,
     filename?: string,
     contentType?: string,
-    expiresIn = 21600,
-    signedAt?: Date
+    expiresIn = 21600
   ): Promise<string> {
     const key = path.replace(/^\/+/, '').replace(/^uploads\//, '')
 
@@ -663,10 +662,7 @@ export class S3StorageProvider implements StorageProvider {
         : undefined,
     })
 
-    return await getSignedUrl(this.client, command, {
-      expiresIn,
-      signingDate: signedAt,
-    })
+    return await getSignedUrl(this.client, command, { expiresIn })
   }
 
   async getFileSize(path: string, signal?: AbortSignal): Promise<number> {

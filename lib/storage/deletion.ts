@@ -205,18 +205,9 @@ export async function queueAccountFileDeletions(
       CASE WHEN "storageTarget"->>'provider' IN ('local', 's3')
         THEN "storageTarget"->>'provider' ELSE 'unknown' END,
       COALESCE("storageTarget", '{}'::jsonb),
-      GREATEST(NOW(), COALESCE("leaseUntil", NOW())) + INTERVAL '15 seconds'
-        + delay,
+      GREATEST(NOW(), COALESCE("leaseUntil", NOW())) + INTERVAL '15 seconds',
       NOW()
-    FROM "DataExport"
-    -- One still being written is deleted again a day later, in case a write
-    -- storage completed late lands after the first deletion.
-    CROSS JOIN LATERAL (
-      SELECT INTERVAL '0' AS delay
-      UNION ALL
-      SELECT INTERVAL '24 hours' WHERE "leaseUntil" IS NOT NULL
-    ) AS again
-    WHERE "userId" = ${userId} AND path IS NOT NULL
+    FROM "DataExport" WHERE "userId" = ${userId} AND path IS NOT NULL
   `
 }
 
