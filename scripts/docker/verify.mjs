@@ -326,7 +326,9 @@ await Promise.all([
   // Bun doesn't say when its bytecode is missing or doesn't fit. It parses the
   // code instead, and Flare only starts slower.
   check('bytecode', 'the server that is compiled into bun', async () => {
-    const { server, nothing } = await container.ask({ bytecode: true })
+    const found = await container.ask({ bytecode: true })
+    if (!found) return 'skipped, not a compiled image'
+    const { server, nothing } = found
     expect(
       server.cached > nothing.cached && server.parsed === nothing.parsed,
       `Bun parsed ${server.parsed - nothing.parsed} files of the server and had bytecode for ${server.cached - nothing.cached}`

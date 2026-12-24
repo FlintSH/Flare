@@ -6,21 +6,24 @@
 //   { id, ffmpeg: path }     what the image's ffmpeg says about a video
 //   { id, model: path }      what the image's onnxruntime says about a model
 //   { id, process: name, origin }  whether Flare runs a process by that name
-//   { id, bytecode: true }   how much of the server Bun has as bytecode
+//   { id, bytecode: true }   how much of the server Bun has as bytecode, null
+//                            outside the image
 //
 // and prints a line for every message and webhook Flare sends to the ports it
 // names in its first line.
-import { spawnSync } from 'node:child_process'
+import { execFile, spawnSync } from 'node:child_process'
 import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs'
 import { createServer as createHttpServer } from 'node:http'
 import { createServer } from 'node:net'
 import { createInterface } from 'node:readline'
+import { promisify } from 'node:util'
 
 // Outside a container, Flare is the folder this was started from.
 const APP = existsSync('/app/dist') ? '/app' : process.cwd()
 
 // Imported as Flare does it: the image has no files of theirs for require().
 const load = async (name) => (await import(Bun.resolveSync(name, APP))).default
+const run = promisify(execFile)
 const say = (message) => process.stdout.write(`${JSON.stringify(message)}\n`)
 
 /** How far from a corner, as a part of the image, its colour is read. */
@@ -93,21 +96,25 @@ function running(name, origin) {
 
 /**
  * How many files the server and an empty program start from bytecode, and how
- * many Bun has to parse. The server stops by itself: its port is taken.
+ * many Bun has to parse. In the image the server stops by itself, because its
+ * port is taken. Anywhere else it would keep running, and isn't compiled.
  */
-function bytecode() {
-  const [server, nothing] = [[`${APP}/dist/server/index.mjs`], ['-e', '0']].map(
-    (args) => {
-      const { error, stdout, stderr } = spawnSync('bun', args, {
+async function bytecode() {
+  if (APP !== '/app') return null
+  const [server, nothing] = await Promise.all(
+    [[`${APP}/dist/server/index.mjs`], ['-e', '0']].map(async (args) => {
+      const { stdout, stderr } = await run('bun', args, {
         env: { ...process.env, BUN_JSC_verboseDiskCache: '1' },
-        encoding: 'utf8',
         timeout: 20_000,
+      }).catch((error) => {
+        // The server's exit status. Anything else, like the timeout, isn't one.
+        if (typeof error.code === 'number') return error
+        throw error
       })
-      if (error) throw error
       const count = (word) =>
         `${stdout}${stderr}`.split(`[Disk Cache] Cache ${word}`).length - 1
       return { cached: count('hit'), parsed: count('miss') }
-    }
+    })
   )
   return { server, nothing }
 }
@@ -174,7 +181,7 @@ requests.on('line', async (line) => {
         : request.model
           ? await model(request.model)
           : request.bytecode
-            ? bytecode()
+            ? await bytecode()
             : running(request.process, request.origin)
     say({ id: request.id, answer })
   } catch (error) {
