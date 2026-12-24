@@ -7,14 +7,12 @@ import { FILE_PASSWORD_MIN_LENGTH } from '@/lib/files/password-policy'
 import { connectionHolds } from '@/lib/oauth/connections'
 import { uploadLimiter } from '@/lib/security/rate-limit'
 import { uploadCapacity } from '@/lib/uploads/capacity'
+import { PROFILE_TAG_LIMIT } from '@/lib/uploads/defaults'
 import { directUpload } from '@/lib/uploads/direct'
 import { uploadDisplayName } from '@/lib/uploads/display-name'
 import { TYPE_CHECK_BYTES } from '@/lib/uploads/finalize'
 import { resolveUploadOptions, tokenFixesUploads } from '@/lib/uploads/options'
-import {
-  PROFILE_TAG_LIMIT,
-  type UploadRequestOptions,
-} from '@/lib/uploads/schema'
+import type { UploadRequestOptions } from '@/lib/uploads/schema'
 import { isoDateTimeWithOffset } from '@/lib/utils/iso-datetime'
 
 import type { AgentPrincipal } from '../auth'

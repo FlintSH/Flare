@@ -5,7 +5,7 @@
 import { defaultsWritten } from '@/lib/client/profile'
 import { apiRequest } from '@/lib/client/request'
 import type { UploadSettingsOptions } from '@/lib/uploads/choices'
-import type { UploadProfileView } from '@/lib/uploads/schema'
+import type { UploadProfileView } from '@/lib/uploads/defaults'
 
 const SAVE_FAILED = 'Couldn’t save your changes.'
 

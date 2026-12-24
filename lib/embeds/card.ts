@@ -16,13 +16,7 @@ export interface EmbedFile {
 }
 
 /** The card as one file fills it in. An empty line is not shown. */
-export interface EmbedCard {
-  siteName: string
-  author: string
-  title: string
-  description: string
-  color: string
-}
+export type EmbedCard = EmbedCardTemplates
 
 const HIDDEN_NAME = 'Shared file'
 

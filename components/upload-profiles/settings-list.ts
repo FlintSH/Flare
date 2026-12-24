@@ -14,10 +14,10 @@ import {
 } from '@/lib/uploads/choices'
 import {
   UPLOAD_DEFAULTS,
+  type UploadProfileInput,
   type UploadProfileOptions,
   type UploadProfileUse,
   type UploadProfileView,
-  parseUploadRecipe,
 } from '@/lib/uploads/defaults'
 
 /** What the profile list says is saved, as far as the rows need. */
@@ -210,13 +210,12 @@ export function accountDefaultsPatch(
  * the file has it for the server to judge.
  */
 export function profileFromFile(
-  content: unknown,
+  { name, options }: UploadProfileInput,
   known: {
     tagIds: readonly string[] | null
     folderIds: readonly string[] | null
   }
 ): { name: string; options: UploadSettingsOptions; left: string | null } {
-  const { name, options } = parseUploadRecipe(content).profile
   const { tagIds, folderId, ...rest } = options
   const ownTags = known.tagIds && new Set(known.tagIds)
   const kept =

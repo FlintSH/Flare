@@ -2,7 +2,8 @@ import { createHash } from 'node:crypto'
 
 import type { FlareConfig } from '@/lib/config'
 
-import { UPLOAD_DEFAULTS, type UploadProfileOptions } from './schema'
+import { UPLOAD_DEFAULTS, type UploadProfileOptions } from './defaults'
+import { definedEntries } from './schema'
 
 export function accountUploadOptions(
   account: {
@@ -27,14 +28,6 @@ export function accountUploadOptions(
  * The folder is part of them only while one is saved, so a profile without a
  * folder keeps the revision it had before profiles could save one.
  */
-function definedOptions(options: UploadProfileOptions): UploadProfileOptions {
-  const result: Record<string, unknown> = {}
-  for (const [key, value] of Object.entries(options)) {
-    if (value !== undefined) result[key] = value
-  }
-  return result as UploadProfileOptions
-}
-
 export function effectiveUploadRevision(
   userId: string,
   profileId: string,
@@ -44,8 +37,8 @@ export function effectiveUploadRevision(
 ) {
   const effective = {
     ...UPLOAD_DEFAULTS,
-    ...definedOptions(account),
-    ...definedOptions(profile),
+    ...definedEntries(account),
+    ...definedEntries(profile),
   }
   return createHash('sha256')
     .update(

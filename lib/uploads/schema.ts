@@ -8,54 +8,20 @@ import {
   EXPIRATION_VALUES,
   PROFILE_NAME_MAX_LENGTH,
   PROFILE_TAG_LIMIT,
-  RECIPE_MAX_BYTES,
   UPLOAD_DEFAULTS,
   type UploadProfileInput,
   type UploadProfileOptions,
-  type UploadProfileUse,
-  type UploadProfileView,
-  type UploadRecipe,
   expirationDate,
-  uploadRecipe,
 } from './defaults'
-
-export {
-  PROFILE_NAME_MAX_LENGTH,
-  PROFILE_TAG_LIMIT,
-  RECIPE_MAX_BYTES,
-  UPLOAD_DEFAULTS,
-  type UploadProfileInput,
-  type UploadProfileOptions,
-  type UploadProfileUse,
-  type UploadProfileView,
-  type UploadRecipe,
-  expirationDate,
-  uploadRecipe,
-}
 
 export const expirationSchema = z.enum(EXPIRATION_VALUES)
 
 /**
  * The settings an upload profile saves, and a token that carries its own.
- * Fields this version doesn't know, such as the retired copy format, are left
- * out; a known field with a bad value is not.
+ * Reading them leaves out a field this version doesn't know; a known field
+ * with a bad value is refused.
  */
-export const uploadProfileOptionsSchema: z.ZodType<UploadProfileOptions> &
-  z.ZodObject<{
-    visibility: z.ZodOptional<
-      z.ZodEnum<{ PUBLIC: 'PUBLIC'; PRIVATE: 'PRIVATE' }>
-    >
-    expiration: z.ZodOptional<typeof expirationSchema>
-    expiryAction: z.ZodOptional<
-      z.ZodEnum<{ DELETE: 'DELETE'; SET_PRIVATE: 'SET_PRIVATE' }>
-    >
-    randomizeFileUrls: z.ZodOptional<z.ZodBoolean>
-    shareStyle: z.ZodOptional<
-      z.ZodEnum<{ minimal: 'minimal'; framed: 'framed'; delivery: 'delivery' }>
-    >
-    tagIds: z.ZodOptional<z.ZodArray<z.ZodString>>
-    folderId: z.ZodOptional<z.ZodNullable<z.ZodString>>
-  }> = z.object({
+export const uploadProfileOptionsSchema = z.object({
   visibility: z.enum(['PUBLIC', 'PRIVATE']).optional(),
   expiration: expirationSchema.optional(),
   expiryAction: z.enum(['DELETE', 'SET_PRIVATE']).optional(),
@@ -80,24 +46,8 @@ export const UPLOAD_SETTING_KEYS = (
     key !== 'folderId'
 )
 
-/**
- * Any other field is refused, except the retired copy format: older clients
- * and recipes still send it, and requests ignore it.
- */
-export function requestFields<Shape extends z.ZodRawShape>(shape: Shape) {
-  const fields = z.strictObject(shape)
-  return fields
-    .extend({ copyFormat: z.unknown().optional() })
-    .transform((value) => {
-      const { copyFormat: _retired, ...sent } = value as {
-        copyFormat?: unknown
-      }
-      return sent as z.output<typeof fields>
-    })
-}
-
 /** Saved settings as a request sends them: a profile's, or a token's own. */
-export const savedUploadOptionsSchema = requestFields(
+export const savedUploadOptionsSchema = z.strictObject(
   uploadProfileOptionsSchema.shape
 )
 
@@ -135,7 +85,7 @@ export const uploadRequestOptionFields = {
   expiresAt: isoDateTimeWithOffset.nullable().optional(),
 }
 
-export const uploadRequestOptionsSchema = requestFields(
+export const uploadRequestOptionsSchema = z.strictObject(
   uploadRequestOptionFields
 )
 
@@ -153,7 +103,8 @@ export type ResolvedUploadOptions = Required<
   password: string | null
 }
 
-function definedEntries<T extends Record<string, unknown>>(
+/** The settings that are set: one present but undefined is inherited. */
+export function definedEntries<T extends Record<string, unknown>>(
   value: T
 ): Partial<T> {
   const result: Record<string, unknown> = {}
@@ -169,9 +120,7 @@ export function mergeUploadOptions(
   request: UploadRequestOptions,
   now = new Date()
 ): ResolvedUploadOptions {
-  // In-flight chunk uploads may still carry the retired field in their snapshot.
-  const { copyFormat: _copyFormat, ...merged } = {
-    copyFormat: undefined,
+  const merged = {
     ...UPLOAD_DEFAULTS,
     ...definedEntries(account),
     ...definedEntries(profile),

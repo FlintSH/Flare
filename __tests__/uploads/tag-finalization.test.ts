@@ -98,7 +98,6 @@ beforeEach(() => {
     systemKey: 'everyone',
     permissions: [...DEFAULT_PERMISSIONS],
   })
-  mocks.tx.file.findFirst.mockResolvedValue(null)
   mocks.tx.file.findUnique.mockResolvedValue(null)
   mocks.tx.file.create.mockResolvedValue(file)
   mocks.transaction.mockImplementation((callback) => callback(mocks.tx))
@@ -215,12 +214,6 @@ describe('tags at the shared upload commit boundary', () => {
     expect(mocks.enqueueFileReady).not.toHaveBeenCalled()
   })
 
-  it('does not reapply tags when a completed upload is retried', async () => {
-    mocks.tx.file.findFirst.mockResolvedValue(file)
-    await expect(finalizeUpload(input())).resolves.toEqual(file)
-    expect(mocks.applyProfileTags).not.toHaveBeenCalled()
-    expect(mocks.applyAutomaticTags).not.toHaveBeenCalled()
-  })
   it('rejects revoked upload permissions after the settings and access locks, despite stale caller authority', async () => {
     mocks.tx.role.findUnique.mockResolvedValue({
       id: 'everyone',

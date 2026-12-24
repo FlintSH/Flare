@@ -11,12 +11,12 @@ import {
   requestUploadOptions,
   resolveUploadOptions,
 } from '@/lib/uploads/options'
+import { uploaderClients } from '@/lib/uploads/uploader-clients'
 import {
   UPLOADER_CLIENT_IDS,
   type UploaderClientId,
   uploaderClientRequest,
-  uploaderClients,
-} from '@/lib/uploads/uploader-clients'
+} from '@/lib/uploads/uploader-clients/catalog'
 
 const mocks = vi.hoisted(() => ({
   session: vi.fn(),

@@ -9,7 +9,8 @@ import { GET, POST } from '@/app/api/upload-profiles/route'
 import { Prisma } from '@prisma/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { RECIPE_MAX_BYTES, uploadRecipeSchema } from '@/lib/uploads/schema'
+import { RECIPE_MAX_BYTES } from '@/lib/uploads/defaults'
+import { uploadRecipeSchema } from '@/lib/uploads/schema'
 
 const database = vi.hoisted(() => ({
   $transaction: vi.fn(),
@@ -86,6 +87,9 @@ beforeEach(() => {
     updatedAt,
   }))
   database.apiToken.findMany.mockResolvedValue([])
+  database.user.findUniqueOrThrow.mockResolvedValue({
+    defaultUploadProfileId: null,
+  })
 })
 afterEach(() => {
   vi.useRealTimers()
@@ -702,7 +706,7 @@ describe('deleting a profile that tokens are bound to', () => {
         'PUT',
         JSON.stringify({
           name: saved.name,
-          options: saved.options,
+          options: { visibility: 'PRIVATE', expiration: 'DAY' },
           revision: nextUpdatedAt.toISOString(),
           makeDefault: false,
         })

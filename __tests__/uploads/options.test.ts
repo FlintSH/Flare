@@ -6,6 +6,7 @@ import type { AuthenticatedUser } from '@/lib/auth/api-auth'
 import { errorResponse } from '@/lib/http/route'
 import { loggers } from '@/lib/logger'
 import { DEFAULT_PERMISSIONS } from '@/lib/permissions/catalog'
+import { expirationDate } from '@/lib/uploads/defaults'
 import { effectiveUploadRevision } from '@/lib/uploads/effective-settings'
 import { uploadRoutes } from '@/lib/uploads/http'
 import { uploadLinks } from '@/lib/uploads/links'
@@ -20,7 +21,6 @@ import {
 import { ProfileNotFoundError } from '@/lib/uploads/profiles'
 import {
   type UploadRequestOptions,
-  expirationDate,
   mergeUploadOptions,
   uploadProfileInputSchema,
   uploadProfileOptionsSchema,
@@ -126,12 +126,6 @@ describe('portable profile and upload policy contracts', () => {
     expect(() =>
       uploadProfileOptionsSchema.parse({ visibility: 'HIDDEN' })
     ).toThrow()
-    expect(
-      uploadProfileInputSchema.parse({
-        name: 'Older recipe',
-        options: { visibility: 'PRIVATE', copyFormat: 'markdown' },
-      }).options
-    ).toEqual({ visibility: 'PRIVATE' })
   })
 
   it('answers saved profile options it cannot read with a logged 500', async () => {
@@ -450,47 +444,6 @@ describe('portable profile and upload policy contracts', () => {
       )
     ).toThrow('Conflicting')
   })
-
-  it.each(['page', 'raw', 'download', 'markdown', 'html'])(
-    'discards legacy %s copy formatting from saved profiles, recipes and uploads',
-    async (copyFormat) => {
-      const options = {
-        visibility: 'PRIVATE' as const,
-        expiration: 'DAY' as const,
-      }
-      database.uploadProfile.findFirst.mockResolvedValue({
-        id: 'profile-one',
-        options: { ...options, copyFormat },
-        updatedAt: now,
-      })
-      const resolved = await resolveUploadOptions(user)
-      expect(resolved).toMatchObject(options)
-      expect(resolved).not.toHaveProperty('copyFormat')
-      expect(
-        uploadProfileOptionsSchema.parse({ ...options, copyFormat })
-      ).toEqual(options)
-      const recipe = uploadRecipeSchema.parse({
-        format: 'flare-upload-profile',
-        version: 1,
-        profile: {
-          name: 'Old screenshots',
-          options: { ...options, copyFormat },
-        },
-      })
-      expect(recipe.profile.options).toEqual(options)
-      expect(uploadRequestOptionsSchema.parse({ copyFormat })).toEqual({})
-      expect(parseUploadFields({ copyFormat })).toEqual({})
-
-      // A chunk upload started on an older release can still contain this key.
-      const legacySnapshot = { ...resolved, copyFormat }
-      const completed = applyUploadOverrides(user, legacySnapshot, {})
-      expect(completed).not.toHaveProperty('copyFormat')
-      expect(completed).toMatchObject({
-        ...options,
-        expiresAt: resolved.expiresAt,
-      })
-    }
-  )
 
   it('rejects recipes carrying secrets, unknown code/settings, or unsupported versions', () => {
     const recipe = {

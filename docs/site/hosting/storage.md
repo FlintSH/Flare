@@ -177,7 +177,7 @@ Plan a maintenance window:
 
 Account-cleanup jobs preserve each object's recorded upload target, even when storage settings changed before the account was deleted. Older records with no reliable target remain unresolved for operator reconciliation. Local jobs continue against the local volume after a switch to S3. S3 jobs wait when the saved bucket, region, endpoint, or path-style setting differs from their recorded target; changing the active provider alone does not cancel them. Spaces around a saved value don't count as a difference: setup and **Settings → Storage** trim them, and files, avatars, and cleanup jobs recorded while a value had them still match. Restore matching settings during planned maintenance to resume pending work.
 
-There is no built-in cross-provider migration wizard. Changing credentials or backend during a chunked upload can invalidate that upload; ask users to start it again after maintenance. See [backup and restore](/hosting/maintenance) for preserving the database/file relationship.
+There is no built-in cross-provider migration wizard. Changing the backend, bucket, region or endpoint during a chunked upload ends that upload; ask users to start it again after maintenance. New access keys for the same bucket leave it running. See [backup and restore](/hosting/maintenance) for preserving the database/file relationship.
 
 ### Reconcile copied-object metadata
 

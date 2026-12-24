@@ -60,7 +60,7 @@ import {
   expiryLabel,
   permittedAction,
 } from '@/lib/uploads/choices'
-import type { UploadProfileOptions } from '@/lib/uploads/schema'
+import type { UploadProfileOptions } from '@/lib/uploads/defaults'
 import { cn } from '@/lib/utils'
 
 import { ChipWordingContext } from './chip-wording'

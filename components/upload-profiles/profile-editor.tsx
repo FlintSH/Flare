@@ -361,8 +361,12 @@ function ImportFromFile({
   // goes unhandled.
   const read = async (file: File) => {
     try {
+      const { uploadRecipeSchema } = await import('@/lib/uploads/schema')
+      const { profile } = uploadRecipeSchema.parse(
+        JSON.parse(await file.text())
+      )
       onRead(
-        profileFromFile(JSON.parse(await file.text()), {
+        profileFromFile(profile, {
           // A list that hasn't loaded can't say what is missing.
           tagIds:
             tags.loading || tags.error ? null : tags.tags.map(({ id }) => id),

@@ -1,9 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import {
-  UPLOADER_CLIENT_IDS,
-  uploaderClients,
-} from '@/lib/uploads/uploader-clients'
+import { uploaderClients } from '@/lib/uploads/uploader-clients'
+import { UPLOADER_CLIENT_IDS } from '@/lib/uploads/uploader-clients/catalog'
 import {
   uploaderFile,
   uploaderToolOptions,

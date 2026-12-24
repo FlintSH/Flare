@@ -1,6 +1,6 @@
 // What the Connections list says about each screenshot tool: its name, where
 // it runs, and the words around its download.
-import type { UploaderClientId } from '@/lib/uploads/uploader-clients'
+import type { UploaderClientId } from '@/lib/uploads/uploader-clients/catalog'
 
 import type { ToolSwitches } from './tool-switches'
 

@@ -12,19 +12,18 @@ import {
 import { validateOwnedTagIds } from '@/lib/tags/service'
 
 import {
-  accountUploadOptions,
-  effectiveUploadRevision,
-} from './effective-settings'
-import { savedSettings } from './saved-references'
-import {
   UPLOAD_DEFAULTS,
   type UploadProfileInput,
   type UploadProfileOptions,
   type UploadProfileUse,
-  mergeUploadOptions,
-  uploadProfileOptionsSchema,
   uploadRecipe,
-} from './schema'
+} from './defaults'
+import {
+  accountUploadOptions,
+  effectiveUploadRevision,
+} from './effective-settings'
+import { savedSettings } from './saved-references'
+import { mergeUploadOptions, uploadProfileOptionsSchema } from './schema'
 
 export function profileView(profile: {
   id: string
@@ -220,10 +219,8 @@ async function updateIn(
   revision: string,
   { name, options }: UploadProfileInput
 ) {
-  const revisionDate = new Date(revision)
-  if (Number.isNaN(revisionDate.getTime())) return null
   const result = await tx.uploadProfile.updateMany({
-    where: { id, userId, updatedAt: revisionDate },
+    where: { id, userId, updatedAt: new Date(revision) },
     data: { name, options: await withOwnedReferences(tx, userId, options) },
   })
   if (!result.count) return null
@@ -250,35 +247,13 @@ async function clearDefaultIn(tx: Tx, userId: string, id: string) {
 const staleProfile = () =>
   new HttpError(409, 'Profile changed or was removed. Reload it before saving.')
 
-export async function createProfile(userId: string, input: UploadProfileInput) {
-  return profileView(
-    await changeProfiles(userId, (tx) => createIn(tx, userId, input))
-  )
-}
-
-/** Saves only while the profile is at `revision`, the `updatedAt` its editor loaded. */
-export async function updateProfile(
-  userId: string,
-  id: string,
-  revision: string,
-  input: UploadProfileInput
-) {
-  const profile = await changeProfiles(userId, (tx) =>
-    updateIn(tx, userId, id, revision, input)
-  )
-  if (!profile) throw staleProfile()
-  return profileView(profile)
-}
-
 /**
  * Creates a profile (`id` null) or saves one, and makes it the default or
  * stops it being the default, in one transaction, so a refusal of either
- * leaves both as they were. A profile with an `id` is refused as stale
- * unless it is still at `revision`, when one is given, even when nothing
- * about it changes; `input` left out leaves its fields as they are, and
- * changing them needs a `revision`. `makeDefault` left out leaves the
- * default alone. `check` runs once the profile is known to be current and
- * before anything is written. Answers the profile and the default after.
+ * leaves both as they were. A profile that is no longer at `revision`, the
+ * `updatedAt` its editor loaded, is refused even when nothing about it
+ * changes, and `input` needs a `revision`. What is left out stays as it is.
+ * `check` runs before anything is written.
  */
 export async function saveProfileAndDefault(
   userId: string,
@@ -309,7 +284,7 @@ export async function saveProfileAndDefault(
           : await findOwnedProfile(tx, userId, save.id)
       if (!profile) throw staleProfile()
       if (save.makeDefault) await setDefaultIn(tx, userId, profile.id)
-      else if (save.makeDefault === false)
+      else if (save.id && save.makeDefault === false)
         await clearDefaultIn(tx, userId, profile.id)
       const { defaultUploadProfileId } = await tx.user.findUniqueOrThrow({
         where: { id: userId },
@@ -371,14 +346,10 @@ async function accountOverDefaultIn(
 
 /**
  * Hands a deleted profile's settings to the tokens bound to it, so each goes
- * on uploading exactly as it did: its own settings stay over the profile's,
- * and a token without any takes the profile's. Where the profile left a
- * setting to the account and the default profile saves one, the token keeps
- * the account's. Every bound token ends with settings of its own, which
- * still fix what it uploads with, so deleting a profile never lets a token
- * choose more than it could, or publish more. The caller holds
- * `lockUploadProfiles`, which every write of a token's profile or settings
- * takes too, and has already taken the profile out of the default.
+ * on uploading exactly as it did. Every bound token ends with settings of its
+ * own, which still fix what it uploads with, so deleting a profile never lets
+ * a token choose more than it could, or publish more. The caller holds
+ * `lockUploadProfiles` and has already taken the profile out of the default.
  */
 async function handSettingsToTokensIn(
   tx: Tx,
@@ -395,7 +366,6 @@ async function handSettingsToTokensIn(
     ...storedSettings(profile.options),
   }
   for (const { id, uploadOptions } of tokens)
-    // react-doctor-disable-next-line react-doctor/async-await-in-loop -- updates run inside the transaction, which runs one query at a time
     await tx.apiToken.update({
       where: { id },
       data: {
@@ -425,7 +395,6 @@ export async function deleteProfile(
         where: { id, userId },
         select: { id: true, options: true },
       })
-      // react-doctor-disable-next-line react-doctor/server-sequential-independent-await -- the row is read before it is deleted, in one transaction
       const { count } = await tx.uploadProfile.deleteMany({
         where: { id, userId },
       })

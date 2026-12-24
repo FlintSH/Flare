@@ -12,7 +12,6 @@ export type Visibility = 'PUBLIC' | 'PRIVATE'
 export type ExpiryAction = 'DELETE' | 'SET_PRIVATE'
 export type RelativeExpiration = 'HOUR' | 'DAY' | 'WEEK' | 'MONTH'
 
-/** When files expire: never, a time after each arrives, or a set moment. */
 export type Expiry =
   | { kind: 'never' }
   | { kind: 'after'; after: RelativeExpiration }
@@ -22,15 +21,10 @@ export type Expiry =
  * Saved upload settings, as a profile, a connection or the Default holds
  * them. A setting left out is inherited from what they sit over.
  */
-export type UploadSettingsOptions = UploadProfileOptions & {
-  /** Null: no folder, whatever is inherited. */
-  folderId?: string | null
-}
+export type UploadSettingsOptions = UploadProfileOptions
 
 /** Saved settings with every one known: nothing left to inherit. */
-export type EffectiveUploadSettings = Required<UploadProfileOptions> & {
-  folderId?: string | null
-}
+export type EffectiveUploadSettings = Required<UploadProfileOptions>
 
 export type UploadChoices = {
   /** Undefined: the account's default profile. Null: account settings only. */
@@ -106,9 +100,7 @@ export function effectiveUpload(
     expiryAction: choices.expiryAction ?? saved.expiryAction,
     tagIds: choices.tagIds ?? saved.tagIds,
     folderId:
-      choices.folderId !== undefined
-        ? choices.folderId
-        : (saved.folderId ?? null),
+      choices.folderId !== undefined ? choices.folderId : saved.folderId,
     randomizeFileUrls: saved.randomizeFileUrls,
     shareStyle: saved.shareStyle,
     picked: {
@@ -180,27 +172,6 @@ export function expiryLabel(expiry: Expiry, action: ExpiryAction) {
     : `${verb} ${format(expiry.at, 'MMM d, p')}`
 }
 
-/**
- * What a plain upload gets from saved settings, in words for one line: its
- * visibility and when it expires.
- */
-export function savedOutcome(
-  saved: Pick<
-    EffectiveUploadSettings,
-    'visibility' | 'expiration' | 'expiryAction'
-  >,
-  canShare: boolean
-) {
-  return {
-    visibility:
-      canShare && saved.visibility === 'PUBLIC'
-        ? ('PUBLIC' as const)
-        : ('PRIVATE' as const),
-    expires: expiryLabel(savedExpiry(saved.expiration), saved.expiryAction),
-  }
-}
-
-/** The settings in effect: each one `options` sets, over `base`. */
 export function effectiveSettings(
   base: EffectiveUploadSettings,
   options: UploadSettingsOptions
@@ -212,14 +183,12 @@ export function effectiveSettings(
   return { ...base, ...set }
 }
 
-/** What the upload profiles' list says about the account. */
 type ProfileSettings = {
   accountOptions: UploadProfileOptions
   profiles: readonly { id: string; options: UploadSettingsOptions }[]
   defaultProfileId: string | null
 }
 
-/** The account's own settings, as an upload with no profile gets. */
 export function accountSettings({
   accountOptions,
 }: Pick<ProfileSettings, 'accountOptions'>): EffectiveUploadSettings {
@@ -337,7 +306,7 @@ export type UploadSummaryContext = {
 }
 
 /** "blog", "blog, wip", "blog, wip and 2 more": two names, then how many more. */
-export function tagsInWords(names: readonly string[]) {
+function tagsInWords(names: readonly string[]) {
   const rest = names.length - 2
   const shown = names.slice(0, 2).join(', ')
   return rest > 0 ? `${shown} and ${rest} more` : shown
@@ -366,10 +335,9 @@ export function uploadSettingsParts(
   settings: EffectiveUploadSettings,
   { canShare = true, folderName, tagName }: UploadSummaryContext = {}
 ): string[] {
-  const outcome = savedOutcome(settings, canShare)
   return [
-    outcome.visibility === 'PUBLIC' ? 'Public' : 'Private',
-    outcome.expires,
+    canShare && settings.visibility === 'PUBLIC' ? 'Public' : 'Private',
+    expiryLabel(savedExpiry(settings.expiration), settings.expiryAction),
     settings.folderId ? `into ${folderName ?? 'a folder'}` : 'Unfiled',
     ...(settings.tagIds.length ? [tagsPart(settings.tagIds, tagName)] : []),
   ]

@@ -181,6 +181,7 @@ describe('chunked upload concurrency & cleanup invariants', () => {
   })
 
   afterEach(async () => {
+    vi.useRealTimers()
     process.chdir(prevCwd)
     await rm(tempRoot, { recursive: true, force: true })
   })
@@ -314,12 +315,10 @@ describe('chunked upload concurrency & cleanup invariants', () => {
     expect(lockWasHeldDuringDelete).toBe(true)
   })
 
-  it('serializes expiry cleanup under withUploadLock and spares sessions refreshed or committed in flight (Bug 1A)', async () => {
-    const { chunks, metadata } = await seedSession('expiring1', {
-      lastActivity: Date.now() - 25 * 60 * 60 * 1000,
-    })
+  it('sweeps expired sessions under their lock, so a completion in flight keeps its file (Bug 1A)', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
+    const { chunks, metadata } = await seedSession('expiring1')
 
-    // Hold lock with a completion that commits while an expiry lookup arrives
     let releaseFinalize!: () => void
     const finalizeGate = new Promise<void>((r) => {
       releaseFinalize = r
@@ -328,22 +327,16 @@ describe('chunked upload concurrency & cleanup invariants', () => {
     const enteredLockPromise = new Promise<void>((r) => {
       enteredLock = r
     })
-
-    // Make session briefly fresh so precheck succeeds, then age it once lock is held
-    await chunks.saveUploadMetadata('expiring1', {
-      ...metadata,
-      lastActivity: Date.now(),
-    })
-
     mocks.finalizeUpload.mockImplementation(async () => {
-      // Simulate clock passing TTL while completion is in flight inside lock
+      // The session expires while its completion is in flight.
       await chunks.saveUploadMetadata('expiring1', {
         ...metadata,
         lastActivity: 0,
       })
       enteredLock()
       await finalizeGate
-      const row = {
+      mocks.committedFile = { id: 'file-exp-1', path: metadata.fileKey }
+      return {
         id: 'file-exp-1',
         urlPath: metadata.urlPath,
         name: metadata.filename,
@@ -351,27 +344,40 @@ describe('chunked upload concurrency & cleanup invariants', () => {
         size: 100 / 1024 ** 2,
         path: metadata.fileKey,
       }
-      mocks.committedFile = row
-      return row
     })
-
-    const completePromise = chunks.completeChunkUpload(user, 'expiring1', {
+    const completing = chunks.completeChunkUpload(user, 'expiring1', {
       parts: [{ ETag: '"e1"', PartNumber: 1 }],
     })
     await enteredLockPromise
 
-    // Concurrent expiry check sees `lastActivity === 0` and must wait for lock!
-    const expiryLookup = chunks.getUploadMetadata('expiring1')
-
-    // Give microtasks a turn: abort must NOT have fired while completion holds the lock!
+    vi.advanceTimersByTime(60 * 60 * 1000)
+    // The sweep reaches the session, and must wait for the completion.
     await new Promise((r) => setTimeout(r, 20))
     expect(mocks.abortMultipartUpload).not.toHaveBeenCalled()
 
     releaseFinalize()
-    await completePromise
-    expect(await expiryLookup).toBeNull()
-    // Because completion committed before the sweep acquired the lock, storage was NEVER aborted!
+    await completing
+    await vi.waitFor(() =>
+      expect(
+        stat(join(process.cwd(), 'tmp', 'uploads', 'meta-expiring1'))
+      ).rejects.toThrow()
+    )
     expect(mocks.abortMultipartUpload).not.toHaveBeenCalled()
+
+    // The parts of one that never became a file are freed.
+    mocks.committedFile = null
+    await chunks.saveUploadMetadata('abandoned1', {
+      ...metadata,
+      s3UploadId: 'mp-abandoned1',
+      lastActivity: 0,
+    })
+    vi.advanceTimersByTime(60 * 60 * 1000)
+    await vi.waitFor(() =>
+      expect(mocks.abortMultipartUpload).toHaveBeenCalledWith(
+        metadata.fileKey,
+        'mp-abandoned1'
+      )
+    )
   })
 
   it('cleans up orphan local part directories when a late part hits 409 already complete (Bug 1C)', async () => {
