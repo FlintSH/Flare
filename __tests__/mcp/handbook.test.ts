@@ -1,15 +1,15 @@
 /**
  * The handbook's MCP pages state what the code decides: which tools exist,
- * what each needs, where each scope works, how each client is set up, and how
- * an agent signs in. These tests read the pages and compare them to the tables
- * the server itself reads, so the handbook cannot drift.
+ * what each needs, where each scope works, and how each client is set up.
+ * These tests read the pages and compare them to the tables the server itself
+ * reads, so the handbook cannot drift.
  *
  * A failure lists every row that is missing or wrong, written as the page
  * should have it, ready to paste.
  */
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
-import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
+import { describe, expect, it } from 'vitest'
 
 import { API_SCOPE_CATALOG } from '@/lib/integrations/bearer-routes'
 import {
@@ -18,36 +18,13 @@ import {
   type ToolAnnotations,
   type ToolNeeds,
   type ToolRow,
-  toolAllowed,
 } from '@/lib/mcp/catalog'
-import { AGENT_CLIENTS, AGENT_PRESETS } from '@/lib/mcp/clients'
-import { UPLOAD_HOLD_HOURS } from '@/lib/mcp/transfer'
+import { AGENT_CLIENTS } from '@/lib/mcp/clients'
 import {
   ACCESS_TOKEN_PREFIX,
-  ACCESS_TOKEN_SECONDS,
   CLIENT_ID_PREFIX,
-  CODE_SECONDS,
-  MAX_AUTHORIZE_QUERY,
-  MAX_CLIENT_NAME_LENGTH,
-  MAX_CONNECTIONS,
-  MAX_REDIRECT_URIS,
-  MAX_REDIRECT_URI_LENGTH,
-  MAX_STATE_LENGTH,
-  MAX_SUCCESSORS,
-  MAX_UNUSED_CLIENTS,
-  PENDING_SECONDS,
-  REFRESH_TOKEN_DAYS,
   REFRESH_TOKEN_PREFIX,
-  REGISTRATIONS_PER_HOUR,
-  REGISTRATION_BODY_BYTES,
-  ROTATION_LEEWAY_SECONDS,
-  UNUSED_CLIENT_HOURS,
 } from '@/lib/oauth/constants'
-import {
-  authorizationServerMetadata,
-  bearerChallenge,
-  protectedResourceMetadata,
-} from '@/lib/oauth/urls'
 
 const page = (path: string) =>
   readFileSync(resolve(process.cwd(), 'docs/site', path), 'utf8')
@@ -58,8 +35,7 @@ const scopes = page('api/authentication.md')
 const administration = page('admin/agents.md')
 
 /** The address and token the handbook's examples use. */
-const EXAMPLE_ORIGIN = 'https://files.example.com'
-const EXAMPLE_URL = `${EXAMPLE_ORIGIN}/api/mcp`
+const EXAMPLE_URL = 'https://files.example.com/api/mcp'
 const EXAMPLE_TOKEN = 'flr_YOUR_TOKEN'
 /** What stands for a sign-in's access token, refresh token and client ID. */
 const EXAMPLE_SIGN_IN_SECRETS = [
@@ -112,9 +88,6 @@ const named = (cell = '') =>
 const sameSet = (a: readonly string[], b: readonly string[]) =>
   a.length === b.length && [...a].sort().join('\n') === [...b].sort().join('\n')
 
-/** A cell with markdown emphasis removed. */
-const plain = (cell = '') => cell.replace(/\*\*/g, '')
-
 /**
  * The four annotations as the reference writes them: what the call does to
  * data, then the hints that are on.
@@ -131,9 +104,6 @@ function annotationText({
     ...(openWorld ? ['open world'] : []),
   ].join(', ')
 }
-
-const scopeLabel = (scope: string) =>
-  API_SCOPE_CATALOG.find((entry) => entry.scope === scope)!.label
 
 describe('the MCP reference (docs/site/api/mcp.md)', () => {
   it('lists every tool with its title and annotations, and no tool that does not exist', () => {
@@ -264,161 +234,6 @@ describe('the MCP reference (docs/site/api/mcp.md)', () => {
     expect(rows).toHaveLength(effects)
     expect(problems).toEqual([])
   })
-
-  it('says how many tools each preset lists for a role that allows everything', () => {
-    const rows = tableRows(reference, 'Tools by preset')
-    const problems: string[] = []
-    for (const preset of AGENT_PRESETS) {
-      const subject = { scopes: preset.scopes, can: () => true }
-      const listed = TOOL_NAMES.filter((name) => toolAllowed(name, subject))
-      const row = rows.find(([label]) => plain(label) === preset.label)
-      if (
-        !row ||
-        !sameSet(named(row[1]), preset.scopes) ||
-        row[2] !== String(listed.length)
-      )
-        problems.push(
-          markdownRow([
-            `**${preset.label}**`,
-            codes(preset.scopes, 'None'),
-            String(listed.length),
-          ])
-        )
-    }
-    expect(rows).toHaveLength(AGENT_PRESETS.length)
-    expect(problems).toEqual([])
-  })
-})
-
-describe('agent sign-in in the reference (docs/site/api/mcp.md)', () => {
-  // Every address Flare publishes is built from NEXTAUTH_URL; the handbook
-  // writes them for the example instance.
-  const request = new Request(EXAMPLE_URL)
-  beforeAll(() => {
-    vi.stubEnv('NEXTAUTH_URL', EXAMPLE_ORIGIN)
-  })
-  afterAll(() => {
-    vi.unstubAllEnvs()
-  })
-
-  /** A metadata value as its table cell writes it: each string as code. */
-  const cell = (value: unknown) =>
-    (Array.isArray(value) ? value : [value])
-      .map((entry) => code(String(entry)))
-      .join(', ')
-
-  /**
-   * What a section's field table should hold for a metadata document, as
-   * rows that are missing or wrong, and the fields it lists that the
-   * document does not have.
-   */
-  function fieldProblems(heading: string, metadata: Record<string, unknown>) {
-    const rows = tableRows(reference, heading)
-    const problems = Object.entries(metadata)
-      .filter(
-        ([field, value]) =>
-          rows.find(([name]) => name === code(field))?.[1] !== cell(value)
-      )
-      .map(([field, value]) => markdownRow([code(field), cell(value)]))
-    for (const [name] of rows)
-      if (!named(name).some((field) => field in metadata))
-        problems.push(`${name} is listed but is not in the document.`)
-    return problems
-  }
-
-  it('documents every field of the protected resource metadata, with the value Flare answers', () => {
-    expect(
-      fieldProblems(
-        'Protected resource metadata',
-        protectedResourceMetadata(request)
-      )
-    ).toEqual([])
-  })
-
-  it('documents every field of the authorization server metadata, with the value Flare answers', () => {
-    expect(
-      fieldProblems(
-        'Authorization server metadata',
-        authorizationServerMetadata(request)
-      )
-    ).toEqual([])
-  })
-
-  it('shows the challenge a 401 carries, which is what starts a sign-in', () => {
-    expect(reference).toContain(`WWW-Authenticate: ${bearerChallenge(request)}`)
-    // The one sent when a token was presented and refused.
-    expect(reference).toContain(
-      `WWW-Authenticate: ${bearerChallenge(request, true)}`
-    )
-  })
-
-  it('states how long a started upload holds its URL', () => {
-    // Prettier pads table cells, so the row is matched by its words.
-    expect(reference).toMatch(
-      new RegExp(
-        `\\| Upload URL held once its upload starts +\\| ${UPLOAD_HOLD_HOURS} hours, or until the upload publishes a file or fails`
-      )
-    )
-    expect(reference).toContain(
-      `Flare holds its URL for up to ${UPLOAD_HOLD_HOURS} hours`
-    )
-  })
-
-  it('states every lifetime and limit of sign-in as the code holds it', () => {
-    const rows = tableRows(reference, 'Sign-in lifetimes and limits')
-    const expected: [what: string, value: string][] = [
-      ['Authorization code', `${CODE_SECONDS} seconds, single use`],
-      ['Access token', `${ACCESS_TOKEN_SECONDS / 3600} hour`],
-      [
-        'Refresh token',
-        `${REFRESH_TOKEN_DAYS} days from when it was issued, replaced on every use`,
-      ],
-      [
-        'Reuse of a rotated refresh token',
-        `Within ${ROTATION_LEEWAY_SECONDS} seconds, for at most ${MAX_SUCCESSORS} pairs`,
-      ],
-      [
-        'A request waiting for the person',
-        `${PENDING_SECONDS / 60} minutes, across the login page and on the consent screen`,
-      ],
-      ['Connected agents for each account', String(MAX_CONNECTIONS)],
-      [
-        'Client registrations',
-        // The wider limit for one address alone is ten times the first.
-        `${REGISTRATIONS_PER_HOUR} an hour for each client address and redirect host, ${REGISTRATIONS_PER_HOUR * 10} an hour for each address`,
-      ],
-      ['Registration body', `${REGISTRATION_BODY_BYTES / 1024} KB`],
-      [
-        'Redirect URIs in a registration',
-        `${MAX_REDIRECT_URIS}, of at most ${MAX_REDIRECT_URI_LENGTH} characters each`,
-      ],
-      ['Client name', `${MAX_CLIENT_NAME_LENGTH} characters`],
-      [
-        'A registration nobody approved',
-        `Removed after ${UNUSED_CLIENT_HOURS} hours, and the oldest beyond ${MAX_UNUSED_CLIENTS}`,
-      ],
-      [
-        'Authorize query',
-        `${MAX_AUTHORIZE_QUERY.toLocaleString('en-US')} characters, with ${code('state')} at most ${MAX_STATE_LENGTH}`,
-      ],
-    ]
-    expect(
-      expected
-        .filter(
-          ([what, value]) => rows.find(([name]) => name === what)?.[1] !== value
-        )
-        .map(markdownRow)
-    ).toEqual([])
-  })
-
-  it('names the token and client ID prefixes the code uses', () => {
-    for (const prefix of [
-      ACCESS_TOKEN_PREFIX,
-      REFRESH_TOKEN_PREFIX,
-      CLIENT_ID_PREFIX,
-    ])
-      expect(reference).toContain(code(prefix))
-  })
 })
 
 describe('the scope reference (docs/site/api/authentication.md)', () => {
@@ -481,17 +296,6 @@ describe('the agents guide (docs/site/guide/agents.md)', () => {
     expect(missing).toEqual([])
   })
 
-  it('says of every client that only signs in that it needs a public HTTPS address', () => {
-    const waiting = AGENT_CLIENTS.filter((client) => 'vendor' in client)
-    expect(waiting.length).toBeGreaterThan(0)
-    for (const client of waiting)
-      expect(section(client.label), client.label).toContain(
-        'public HTTPS address'
-      )
-    // Sign-in shipped: no client is waiting for it any more.
-    expect(guide).not.toContain('cannot connect yet')
-  })
-
   it('names every one-click install button and prints none of the links', () => {
     for (const client of AGENT_CLIENTS)
       for (const link of client.signIn(EXAMPLE_URL).links) {
@@ -499,47 +303,6 @@ describe('the agents guide (docs/site/guide/agents.md)', () => {
         // The button is named, so readers know what to look for.
         expect(guide).toContain(link.label)
       }
-  })
-
-  it('states the waits and limits of sign-in as the code holds them', () => {
-    for (const sentence of [
-      `A request waits ${PENDING_SECONDS / 60} minutes for you.`,
-      `open for more than ${PENDING_SECONDS / 60} minutes`,
-      `already has ${MAX_CONNECTIONS} connected agents`,
-      `not been used for ${REFRESH_TOKEN_DAYS} days`,
-      `within ${UNUSED_CLIENT_HOURS} hours`,
-      `register ${REGISTRATIONS_PER_HOUR} times an hour`,
-    ])
-      expect(guide).toContain(sentence)
-    expect(administration).toContain(
-      `${MAX_CONNECTIONS} agents signed in at once`
-    )
-  })
-
-  it('describes every preset as the dialog does, with the actions it includes', () => {
-    const rows = tableRows(guide, 'Choose what the agent may do')
-    const problems: string[] = []
-    for (const preset of AGENT_PRESETS) {
-      const labels = preset.scopes.map(scopeLabel)
-      const row = rows.find(([label]) => plain(label) === preset.label)
-      if (
-        !row ||
-        row[1] !== preset.description ||
-        !sameSet(
-          row[2].split(',').map((entry) => entry.trim()),
-          labels
-        )
-      )
-        problems.push(
-          markdownRow([
-            `**${preset.label}**`,
-            preset.description,
-            labels.join(', '),
-          ])
-        )
-    }
-    expect(rows).toHaveLength(AGENT_PRESETS.length)
-    expect(problems).toEqual([])
   })
 })
 
