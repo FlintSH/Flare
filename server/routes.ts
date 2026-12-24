@@ -110,6 +110,7 @@ const ROUTES: RouteTable = {
     import('@/app/api/files/chunks/[uploadId]/part/[partNumber]/route'),
   '/api/files/chunks/:uploadId': () =>
     import('@/app/api/files/chunks/[uploadId]/route'),
+  '/api/files/delete': () => import('@/app/api/files/delete/route'),
   '/api/files/folders': () => import('@/app/api/files/folders/route'),
   '/api/files/tags': () => import('@/app/api/files/tags/route'),
   '/api/files/timeline': () => import('@/app/api/files/timeline/route'),

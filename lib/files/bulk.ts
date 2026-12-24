@@ -2,7 +2,8 @@
  * Changing several files at once from the browser. Each file goes through
  * the endpoint that changes one file, a few at a time, so every file gets
  * the checks, the audit entry and the answer a single change gets, and one
- * that fails doesn't stop the rest. Browser-safe.
+ * that fails doesn't stop the rest. Deleting takes one request for all of
+ * them instead. Browser-safe.
  */
 import type { ExpiryAction } from '@/types/events'
 
@@ -15,6 +16,12 @@ const TRY_AGAIN = 'Please try again.'
 
 /** No answer arrived: `fetch` rejects with a TypeError. */
 const OFFLINE = 'Check your connection.'
+
+/** What a failed change says: the server's reason, or that none arrived. */
+export function failureReason(error: unknown) {
+  if (error instanceof RefusedRequest) return error.message
+  return error instanceof TypeError ? OFFLINE : TRY_AGAIN
+}
 
 export interface FileOutcome<File> {
   file: File
@@ -55,11 +62,7 @@ export async function eachFile<File>(
           console.error('Error changing a file:', error)
         outcomes[index] = {
           file,
-          error: refused
-            ? error.message
-            : error instanceof TypeError
-              ? OFFLINE
-              : TRY_AGAIN,
+          error: failureReason(error),
           ...(refused && error.status === 404 ? { gone: true } : {}),
         }
       }

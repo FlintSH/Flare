@@ -633,4 +633,98 @@ describeMatrix('access matrix: export, search, tags, and folders', () => {
       })
     ).toBe(403)
   })
+
+  it('deletes several files in one request: only the account’s own, with files.delete and a session', async () => {
+    const { owner, other } = world.users
+    const names = ['one.txt', 'two.txt', 'three.txt']
+    const own = await Promise.all(
+      names.map((name) => seedUpload(owner.id, owner.urlId, name, 'x'))
+    )
+    const kept = await seedUpload(owner.id, owner.urlId, 'kept.txt', 'x')
+    const theirs = await seedUpload(other.id, other.urlId, 'theirs.txt', 'x')
+    const bucket = {
+      provider: 's3',
+      bucket: 'older-bucket',
+      region: 'us-east-1',
+      endpoint: '',
+      forcePathStyle: false,
+    }
+    await prisma.file.update({
+      where: { id: own[0].id },
+      data: { storageTarget: bucket },
+    })
+    await prisma.user.update({
+      where: { id: owner.id },
+      data: { storageUsed: 4 * own[0].size },
+    })
+    await prisma.storageDeletion.deleteMany()
+    const ids = own.map((file) => file.id)
+    const remove = (
+      fileIds: string[],
+      options: Parameters<typeof send>[2] = {}
+    ) => send('POST', '/api/files/delete', { json: { fileIds }, ...options })
+
+    expect((await remove(ids)).status).toBe(401)
+    expect((await remove(ids, { token: ownerToken })).status).toBe(401)
+    expect((await remove(ids, { token: owner.uploadToken })).status).toBe(401)
+    currentSession = sessionFor(
+      owner,
+      DEFAULT_PERMISSIONS.filter((permission) => permission !== 'files.delete')
+    )
+    expect((await remove(ids)).status).toBe(403)
+    currentSession = sessionFor(owner, DEFAULT_PERMISSIONS)
+    expect((await remove(ids, { origin: EVIL_CORS_ORIGIN })).status).toBe(403)
+    expect((await remove([])).status).toBe(400)
+    expect((await remove(Array(101).fill('id'))).status).toBe(400)
+    expect(await prisma.file.count()).toBe(5)
+
+    const response = await remove([...ids, ids[0], theirs.id, 'made-up'])
+    expect(response.status).toBe(200)
+    const { data } = await response.json()
+    expect(data.deleted.toSorted()).toEqual(ids.toSorted())
+    expect(
+      (await prisma.file.findMany({ select: { id: true } })).map(({ id }) => id)
+    ).toEqual(expect.arrayContaining([kept.id, theirs.id]))
+    expect(await prisma.file.count()).toBe(2)
+    const account = await prisma.user.findUniqueOrThrow({
+      where: { id: owner.id },
+    })
+    expect(account.storageUsed).toBeCloseTo(kept.size, 10)
+
+    // The bytes go through the queue, each where its file was stored. Files
+    // that never recorded it are taken to be in the storage in use.
+    const queued = await prisma.storageDeletion.findMany({
+      select: { path: true, provider: true, target: true, ownerId: true },
+    })
+    expect(queued).toHaveLength(3)
+    expect(queued).toEqual(
+      expect.arrayContaining(
+        own.map(({ path }, index) => ({
+          path,
+          ownerId: owner.id,
+          ...(index === 0
+            ? { provider: 's3', target: bucket }
+            : { provider: 'local', target: { provider: 'local' } }),
+        }))
+      )
+    )
+    const recorded = await prisma.auditEvent.findMany({
+      where: { action: 'file.delete' },
+      select: { actorId: true, targetId: true, targetName: true },
+    })
+    expect(recorded).toHaveLength(3)
+    expect(recorded).toEqual(
+      expect.arrayContaining(
+        own.map(({ id, name }) => ({
+          actorId: owner.id,
+          targetId: id,
+          targetName: name,
+        }))
+      )
+    )
+
+    // Deleting them again changes nothing.
+    expect((await (await remove(ids)).json()).data).toEqual({ deleted: [] })
+    expect(await prisma.storageDeletion.count()).toBe(3)
+  })
 })

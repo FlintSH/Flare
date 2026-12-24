@@ -175,7 +175,7 @@ If a visibility, password, or expiration change fails, its message gives Flare's
 
 If **Delete file** fails, the confirmation stays open and says why. Choose **Try again** to retry, or **Keep file** to leave it.
 
-When you confirm **Delete file**, the file's size stops counting toward your storage use in **Profile → Your data** at once. Flare removes the stored copy in the same step. If the storage service fails at that moment, the file is still deleted from your library and you see **File deleted**; Flare records the failure for your administrator, who may need to remove the leftover copy.
+When you confirm **Delete file**, the file's size stops counting toward your storage use in **Profile → Your data** at once, and its link stops working. Flare then removes the stored copy in the background. If the storage service fails at that moment, Flare keeps trying until the copy is gone.
 
 ## Work with several files
 
@@ -218,9 +218,9 @@ Each choice applies at once, file by file, and the row counts through them, as i
 
 Select the files, then choose **Delete** in the selection bar. The confirmation lists every selected file, including ones whose cards have scrolled away, and says how many will go: **Delete 3 files?** Choose **Delete 3 files** to remove them permanently, or **Keep files** to close without changes. There is no trash; deleted files and their links can't be recovered.
 
-While Flare works, the button counts through the files, for example **Deleting 2 of 3…**, and the dialog stays open until it finishes. Signing out or switching accounts in another tab stops the run: files already deleted stay deleted, and files it hadn’t started on are kept. Each file is deleted the same way as **Delete file** on a single card, so storage use drops for each one and a storage-service failure is handled as described above. When every file is gone you see **3 files deleted** and the selection clears.
+Flare deletes the files together, in one step: the button says **Deleting…**, and the dialog stays open until it finishes. Storage use drops for all of them at once, and their stored copies are removed as for a single file, described above. When every file is gone you see **3 files deleted** and the selection clears.
 
-If some files can't be deleted, the rest still are. The dialog stays open with the files that are left, says how many were deleted and why the others failed (for example **Deleted 2 of 3. Couldn’t delete this file: Try again.**), and keeps only those files selected. Choose **Try again** to retry them, or **Keep file** to leave them.
+If Flare can't complete the step, no file is deleted: the dialog stays open and says why, and all files stay selected. A file that is already gone, for example deleted in another tab, doesn't stop the rest. The dialog then lists only the files it couldn't find (**Deleted 2 of 3. Couldn’t delete this file: File not found**) and keeps those selected. Choose **Try again** to retry, or **Keep file** to leave them.
 
 ## Read text in images with OCR
 
