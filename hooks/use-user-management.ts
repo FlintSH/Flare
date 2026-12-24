@@ -7,26 +7,14 @@ import {
   useState,
 } from 'react'
 
+import type { UserResponse } from '@/types/dto/user'
+
 import { apiRequest } from '@/lib/client/request'
 import { useRouter } from '@/lib/router/navigation'
 
 import { useToast } from './use-toast'
 
-export interface User {
-  id: string
-  name: string
-  email: string
-  image: string | null
-  roles: import('@/lib/permissions/catalog').RoleSummary[]
-  urlId: string
-  vanityId: string | null
-  storageUsed: number
-  invitedBy?: { id: string; name: string | null } | null
-  _count: {
-    files: number
-    shortenedUrls: number
-  }
-}
+export type User = UserResponse
 
 export interface PaginationData {
   total: number

@@ -1,5 +1,10 @@
 import type { AccountFile, FileSettings } from '@/lib/files/manage'
 
+/** What to call an account, also one stored without a name. */
+export function accountName(user: { name: string | null }) {
+  return user.name || 'Unnamed account'
+}
+
 export function getPaginationRange(
   currentPage: number,
   totalPages: number,

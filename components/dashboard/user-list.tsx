@@ -22,6 +22,7 @@ import {
   useUserUrls,
 } from '@/components/dashboard/use-user-content'
 import { UserContentDialog } from '@/components/dashboard/user-content-dialog'
+import { accountName } from '@/components/dashboard/user-list-utils'
 import { UserEmailControls } from '@/components/email/user-email-controls'
 import { PermissionGate } from '@/components/roles/permission-gate'
 import { RoleBadges } from '@/components/roles/role-badges'
@@ -378,7 +379,7 @@ export function UserList() {
             <AlertDialogTitle>Delete this user?</AlertDialogTitle>
             <AlertDialogDescription className="break-words">
               <span className="font-medium text-foreground">
-                {userToDelete?.name}
+                {userToDelete && accountName(userToDelete)}
               </span>{' '}
               and all their files and data will be permanently deleted.
             </AlertDialogDescription>
@@ -528,12 +529,12 @@ function UserIdentity({ user }: { user: User }) {
         </AvatarFallback>
       </Avatar>
       <div className="min-w-0 lg:max-w-[240px] xl:max-w-sm">
-        <p className="truncate font-semibold" title={user.name}>
-          {user.name}
+        <p className="truncate font-semibold" title={accountName(user)}>
+          {accountName(user)}
         </p>
         <p
           className="truncate text-xs text-muted-foreground"
-          title={user.email}
+          title={user.email ?? undefined}
         >
           {user.email}
         </p>
@@ -641,7 +642,7 @@ function UserRow({
                 !can('users.email'))
             }
             onClick={onEdit}
-            aria-label={`Edit ${user.name}`}
+            aria-label={`Edit ${accountName(user)}`}
             title="Edit user"
           >
             <Edit2 className="h-3.5 w-3.5" aria-hidden="true" />
@@ -682,7 +683,7 @@ function UserRowMenu({
           className="h-9 w-9 shrink-0 data-[state=open]:bg-accent"
           onFocus={(event) => onMenuTrigger(event.currentTarget)}
           onPointerDownCapture={(event) => onMenuTrigger(event.currentTarget)}
-          aria-label={`More actions for ${user.name}`}
+          aria-label={`More actions for ${accountName(user)}`}
           title="More actions"
         >
           <MoreVertical className="h-4 w-4" aria-hidden="true" />
@@ -691,16 +692,16 @@ function UserRowMenu({
       <DropdownMenuContent
         align="end"
         className="w-56"
-        aria-label={`Actions for ${user.name}`}
+        aria-label={`Actions for ${accountName(user)}`}
       >
-        <DropdownMenuLabel className="truncate" title={user.name}>
-          {user.name}
+        <DropdownMenuLabel className="truncate" title={accountName(user)}>
+          {accountName(user)}
         </DropdownMenuLabel>
         <DropdownMenuSeparator />
         <DropdownMenuItem
           disabled={!can('content.read')}
           onSelect={onViewFiles}
-          aria-label={`View content for ${user.name}`}
+          aria-label={`View content for ${accountName(user)}`}
         >
           <FolderOpen aria-hidden="true" />
           View content
@@ -709,7 +710,7 @@ function UserRowMenu({
           <DropdownMenuItem asChild>
             <IntentLink
               href={activityHref(user.id)}
-              aria-label={`View activity for ${user.name}`}
+              aria-label={`View activity for ${accountName(user)}`}
             >
               <Activity aria-hidden="true" />
               View activity
@@ -720,7 +721,7 @@ function UserRowMenu({
           <DropdownMenuItem
             disabled={!canManage}
             onSelect={onSignOut}
-            aria-label={`Revoke sessions for ${user.name}`}
+            aria-label={`Revoke sessions for ${accountName(user)}`}
           >
             <LogOut aria-hidden="true" />
             Revoke sessions
@@ -730,7 +731,7 @@ function UserRowMenu({
           <DropdownMenuItem
             disabled={!can('users.update') || !canManage}
             onSelect={onRemoveAvatar}
-            aria-label={`Remove avatar for ${user.name}`}
+            aria-label={`Remove avatar for ${accountName(user)}`}
           >
             <UserX aria-hidden="true" />
             Remove avatar
@@ -741,7 +742,7 @@ function UserRowMenu({
           className="text-destructive focus:bg-danger/10 focus:text-destructive"
           onSelect={onDelete}
           disabled={!can('users.delete') || !canManage}
-          aria-label={`Delete ${user.name}`}
+          aria-label={`Delete ${accountName(user)}`}
         >
           <Trash2 aria-hidden="true" />
           Delete user
@@ -761,8 +762,8 @@ function initialForm(user: User | null): UserFormData {
       roleIds: [],
     }
   return {
-    name: user.name,
-    email: user.email,
+    name: user.name ?? '',
+    email: user.email ?? '',
     roleIds: user.roles
       .filter((role) => !isEveryoneRole(role))
       .map((role) => role.id),
@@ -1030,7 +1031,7 @@ function SignOutDialog({
       })
       toast({
         title: 'Sessions revoked',
-        description: `${user.name} will need to sign in again.`,
+        description: `${accountName(user)} will need to sign in again.`,
       })
       onDone()
     } catch (error) {
@@ -1052,7 +1053,9 @@ function SignOutDialog({
     >
       <AlertDialogContent onCloseAutoFocus={onCloseAutoFocus}>
         <AlertDialogHeader>
-          <AlertDialogTitle>Sign out {user?.name}?</AlertDialogTitle>
+          <AlertDialogTitle>
+            Sign out {user && accountName(user)}?
+          </AlertDialogTitle>
           <AlertDialogDescription>
             This ends all browser sessions. They can sign in again with the same
             credentials. API tokens still work.

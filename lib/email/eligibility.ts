@@ -119,7 +119,7 @@ export function emailCapabilities(
 }
 
 export function userEmailStatus(
-  user: EmailStatusUser,
+  user: Omit<EmailStatusUser, 'password'>,
   config: EmailConfig
 ): UserEmailStatus {
   return {
