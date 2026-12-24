@@ -228,6 +228,20 @@ export function mimeTypesMatch(detected: string, claimed: string): boolean {
   return false
 }
 
+/**
+ * Whether bytes read as text: none of the control bytes that the MIME
+ * Sniffing Standard calls binary, and no PDF, which can do without them.
+ */
+function readsAsText(bytes: Buffer): boolean {
+  if (/^%PDF-\d/.test(bytes.toString('latin1', 0, 6))) return false
+  return !bytes.some(
+    (byte) =>
+      byte < 0x09 ||
+      byte === 0x0b ||
+      (byte > 0x0d && byte < 0x20 && byte !== 0x1b)
+  )
+}
+
 // can't detect text-based formats (html, json, etc.) — those fall through
 // as valid since they're already sandboxed when served.
 export async function validateFileType(
@@ -258,6 +272,11 @@ export async function validateFileType(
       ...(preferredType ? { preferredType } : {}),
     }
   }
+
+  // Some formats are recognized by two or three letters, so prose that begins
+  // with BM, MZ, GIF, ID3 or %PDF looks like one.
+  if (normalizedClaim.startsWith('text/') && readsAsText(buffer))
+    return { valid: true, detectedType: detected.mime }
 
   return { valid: false, detectedType: detected.mime }
 }
