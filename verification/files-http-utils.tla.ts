@@ -47,11 +47,8 @@ export const checkFormatBytes = (
   lastSizeText = formatBytes(BYTE_CASES[sizeCase], decimals)
 }
 
-export const checkFormatFileSize = (
-  mbCase: keyof typeof MB_CASES,
-  decimals: -3 | 0 | 2 | 150
-) => {
-  lastSizeText = formatFileSize(MB_CASES[mbCase], decimals)
+export const checkFormatFileSize = (mbCase: keyof typeof MB_CASES) => {
+  lastSizeText = formatFileSize(MB_CASES[mbCase])
 }
 
 export const checkByteRange = (

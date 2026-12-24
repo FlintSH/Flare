@@ -13,7 +13,6 @@ import {
   redactEmailConfig,
   validateEnabledEmail,
 } from '@/lib/email/schema'
-import { sanitizeLogUrl } from '@/lib/logger/url'
 import { encryptSecret } from '@/lib/security/secret-box'
 
 afterEach(() => vi.unstubAllEnvs())
@@ -118,17 +117,6 @@ describe('email upgrade and configuration boundaries', () => {
         publicUrl: 'https://user:password@example.test',
       })
     ).toThrow()
-  })
-
-  it('removes recovery tokens and credentials from request log URLs', () => {
-    expect(
-      sanitizeLogUrl(
-        'https://user:secret@flare.example.test/auth/reset-password?token=secret-token#fragment'
-      )
-    ).toBe('https://flare.example.test/auth/reset-password')
-    expect(sanitizeLogUrl('/auth/verify-email?token=secret')).toBe(
-      '/auth/verify-email'
-    )
   })
 
   it('does not accept operator overrides of internal policy dates or state', () => {

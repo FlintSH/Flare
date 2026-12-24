@@ -10,9 +10,6 @@ const mocks = vi.hoisted(() => ({
 }))
 
 vi.mock('@/lib/auth/server', () => ({ getRequestSession: mocks.session }))
-vi.mock('@/lib/customization/recovery', () => ({
-  isAppearanceRecovery: async () => false,
-}))
 vi.mock('@/lib/setup/status', () => ({ pageSetupStatus: async () => true }))
 vi.mock('@/lib/config', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/lib/config')>()

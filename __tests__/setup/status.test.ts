@@ -32,9 +32,6 @@ vi.mock('@/lib/config', async (importOriginal) => {
   const getConfig = async () => original.DEFAULT_CONFIG
   return { ...original, getConfig, getConfigOrDefaults: getConfig }
 })
-vi.mock('@/lib/customization/recovery', () => ({
-  isAppearanceRecovery: async () => false,
-}))
 vi.mock('@/lib/email/config', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/email/config')>()),
   getEmailConfig: async () => ({ enabled: true, recovery: { enabled: false } }),

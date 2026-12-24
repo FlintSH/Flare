@@ -7,7 +7,6 @@ const mocks = vi.hoisted(() => ({
   session: vi.fn(),
   user: vi.fn(),
   config: vi.fn(),
-  recovery: vi.fn(),
 }))
 
 const shellConfig = {
@@ -39,9 +38,6 @@ vi.mock('@/lib/config', () => ({
 vi.mock('@/lib/uploads/saved-settings', () => ({
   ownFolder: async () => null,
   savedUploadSettings: async () => null,
-}))
-vi.mock('@/lib/customization/recovery', () => ({
-  isAppearanceRecovery: mocks.recovery,
 }))
 vi.mock('@/lib/setup/status', () => ({
   isSetupComplete: async () => true,
@@ -79,7 +75,6 @@ beforeEach(() => {
     user: { id: 'operator', permissions: ['administrator'], roles: [] },
   })
   mocks.user.mockResolvedValue({})
-  mocks.recovery.mockResolvedValue(false)
 })
 
 describe('settings permission and legacy navigation', () => {
@@ -115,6 +110,7 @@ describe('settings permission and legacy navigation', () => {
     })
     const bootstrap = await openRoute('/dashboard/customize', { recovery: '1' })
     expect(bootstrap.redirectTo).toBe('/dashboard/profile?section=account')
+    expect(bootstrap.recovery).toBe(false)
     expect(mocks.config).not.toHaveBeenCalled()
   })
 
@@ -149,7 +145,6 @@ describe('settings permission and legacy navigation', () => {
           },
         },
       })
-      mocks.recovery.mockResolvedValue(false)
       const bootstrap = await openRoute('/dashboard/settings', { section })
       expect(bootstrap.redirectTo).toBeUndefined()
       expect(bootstrap.page?.kind).toBe('settings')
@@ -181,6 +176,7 @@ describe('settings permission and legacy navigation', () => {
       expect(bootstrap.redirectTo).toBe(
         `/dashboard/settings?section=appearance${suffix}`
       )
+      expect(bootstrap.recovery).toBe(suffix !== '')
     }
   )
 

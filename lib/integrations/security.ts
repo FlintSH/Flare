@@ -58,12 +58,8 @@ export function isPublicAddress(address: string): boolean {
 }
 
 export function parseWebhookUrl(value: string): URL {
-  let url: URL
-  try {
-    url = new URL(value)
-  } catch {
-    throw new WebhookTargetError('Enter a valid webhook URL.')
-  }
+  const url = URL.parse(value)
+  if (!url) throw new WebhookTargetError('Enter a valid webhook URL.')
   const privateAllowed =
     process.env.FLARE_WEBHOOK_ALLOW_PRIVATE_NETWORK === 'true'
   if (

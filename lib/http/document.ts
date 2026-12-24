@@ -3,7 +3,7 @@
  * pages and their password prompts, shared folders, app pages, 404 and error
  * pages. They depend on who asks (the owner's session, a password, the
  * Referer, a link-preview crawler) and on settings that change, so no browser
- * or shared cache may keep them. This is the value Next.js sent for them.
+ * or shared cache may keep them.
  */
 export const DOCUMENT_CACHE_CONTROL =
   'private, no-cache, no-store, max-age=0, must-revalidate'

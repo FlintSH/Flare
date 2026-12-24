@@ -1,5 +1,7 @@
 import { type ComponentType, type LazyExoticComponent, lazy } from 'react'
 
+import { normalizePathname } from '@/lib/router/address'
+
 import type {
   AuditPageData,
   ConnectPageData,
@@ -101,13 +103,6 @@ const CHUNK_LOADERS: Record<string, () => Promise<unknown>> = {
   '/auth/verify-email': loadAuthVerifyEmail,
   '/auth/connect': loadAuthConnect,
   '/setup': loadSetup,
-}
-
-export function normalizePathname(pathname: string): string {
-  if (pathname.length > 1 && pathname.endsWith('/')) {
-    return pathname.slice(0, -1)
-  }
-  return pathname
 }
 
 export function preloadRouteChunk(pathname: string): Promise<void> {

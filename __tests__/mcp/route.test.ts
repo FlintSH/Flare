@@ -464,6 +464,7 @@ describe('browser origins', () => {
   it.each([
     ['another site', 'https://evil.example', ''],
     ['a site that is not in the list', 'https://evil.example', SITE],
+    ['a host that begins like a listed one', `${SITE}.evil.example`, SITE],
     ['the same host on another port', 'https://flare.test:8443', ''],
     ['the same host over http', 'http://flare.test', ''],
     ['a subdomain', 'https://app.flare.test', ''],
@@ -1631,9 +1632,9 @@ describe('answers to an allowed origin', () => {
     )
     expect(response.status).toBe(200)
     expect(response.headers.get('access-control-allow-origin')).toBe(SITE)
-    expect(
-      response.headers.get('access-control-expose-headers')?.split(', ')
-    ).toContain('WWW-Authenticate')
+    expect(response.headers.get('access-control-expose-headers')).toBe(
+      'WWW-Authenticate, Retry-After'
+    )
     expect(response.headers.get('vary')).toMatch(/Origin/)
     expect(response.headers.has('access-control-allow-credentials')).toBe(false)
   })

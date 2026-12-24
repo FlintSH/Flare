@@ -44,7 +44,7 @@ const pageHeaders = {
 }
 
 /**
- * What a link-preview fetcher gets for a share link, which the proxy sends
+ * What a link-preview fetcher gets for a share link, which its route sends
  * here: the file itself where the app shows that on its own, and otherwise a
  * small page of preview tags. Opened directly, it shows the card any app gets.
  */

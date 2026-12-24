@@ -76,15 +76,8 @@ function resolveCallbackUrl(
   if (trimmed.startsWith('/') && !trimmed.startsWith('//')) {
     return `${baseUrl.replace(/\/$/, '')}${trimmed}`
   }
-  try {
-    const parsed = new URL(trimmed)
-    if (parsed.origin === new URL(baseUrl).origin) {
-      return parsed.toString()
-    }
-  } catch {
-    // Reject malformed URLs.
-  }
-  return baseUrl
+  const parsed = URL.parse(trimmed)
+  return parsed?.origin === new URL(baseUrl).origin ? parsed.href : baseUrl
 }
 
 function parseActionSegments(

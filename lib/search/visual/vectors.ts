@@ -135,12 +135,11 @@ export interface Scored {
 }
 
 /** The matches worth showing, best first. */
-export function selectMatches(scored: Scored[], limit = MATCH_LIMIT): Scored[] {
-  if (limit <= 0 || Number.isNaN(limit)) return []
+export function selectMatches(scored: Scored[]): Scored[] {
   const kept = scored
     .filter(({ score }) => score >= MATCH_FLOOR)
     .sort((a, b) => b.score - a.score)
   if (!kept.length) return []
   const cut = kept[0].score - MATCH_BAND
-  return kept.filter(({ score }) => score >= cut).slice(0, limit)
+  return kept.filter(({ score }) => score >= cut).slice(0, MATCH_LIMIT)
 }

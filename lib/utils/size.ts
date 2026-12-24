@@ -32,9 +32,8 @@ export function formatBytes(bytes: number, decimals = 2) {
 }
 
 /** A recorded size in megabytes for people, with fixed decimals: `1.50 MB`. */
-export function formatFileSize(mb: number, decimals = 2): string {
+export function formatFileSize(mb: number): string {
   const bytes = mbToBytes(mb)
-  const dm = clampDecimals(decimals)
 
   if (!Number.isFinite(bytes) || bytes <= 0) return '0 B'
 
@@ -43,20 +42,20 @@ export function formatFileSize(mb: number, decimals = 2): string {
   }
 
   if (bytes < 1024 * 1024) {
-    return `${(bytes / 1024).toFixed(dm)} KB`
+    return `${(bytes / 1024).toFixed(2)} KB`
   }
 
   if (bytes < 1024 * 1024 * 1024) {
-    return `${(bytes / (1024 * 1024)).toFixed(dm)} MB`
+    return `${(bytes / (1024 * 1024)).toFixed(2)} MB`
   }
 
   if (bytes < 1024 ** 4) {
-    return `${(bytes / (1024 * 1024 * 1024)).toFixed(dm)} GB`
+    return `${(bytes / (1024 * 1024 * 1024)).toFixed(2)} GB`
   }
 
   if (bytes < 1024 ** 5) {
-    return `${(bytes / 1024 ** 4).toFixed(dm)} TB`
+    return `${(bytes / 1024 ** 4).toFixed(2)} TB`
   }
 
-  return `${(bytes / 1024 ** 5).toFixed(dm)} PB`
+  return `${(bytes / 1024 ** 5).toFixed(2)} PB`
 }

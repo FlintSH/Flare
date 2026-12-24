@@ -9,6 +9,7 @@ import type { FileGrouping, FileTimeline } from '@/lib/library/contract'
 import type { ReturnDestination } from '@/lib/mcp/clients'
 import type { InstanceFeatures } from '@/lib/navigation/places'
 import type { SETTINGS_SECTIONS } from '@/lib/preferences/navigation'
+import { normalizePathname } from '@/lib/router/address'
 import type { SetupResumeStep } from '@/lib/setup/navigation'
 import type { SavedUploadSettings } from '@/lib/uploads/saved-settings'
 
@@ -233,11 +234,7 @@ const SEARCH_SIGNIFICANT_PATHS: ReadonlySet<string> = new Set([
  * writes stay reactive in `useSearchParams()` without unloading mounted forms.
  */
 export function routeDataSearch(pathname: string, search: string): string {
-  const normalizedPath =
-    pathname.length > 1 && pathname.endsWith('/')
-      ? pathname.slice(0, -1)
-      : pathname
-  if (SEARCH_SIGNIFICANT_PATHS.has(normalizedPath)) return search
+  if (SEARCH_SIGNIFICANT_PATHS.has(normalizePathname(pathname))) return search
   const recovery = new URLSearchParams(search).get('recovery')
   return recovery ? `?recovery=${encodeURIComponent(recovery)}` : ''
 }

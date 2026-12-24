@@ -5,7 +5,6 @@ type Scope = Map<string, unknown>
 export interface RequestContext {
   request: Request
   headers: Headers
-  cookies: Map<string, string>
   /**
    * Whether the server has finished sending this request's response, or the
    * client has gone. Absent when the server can't tell.
@@ -13,19 +12,8 @@ export interface RequestContext {
   responseSent?: () => boolean
 }
 
-// Bundles or hot-reloaded modules share the same process-wide ALS instances.
-const scopeStoreKey = Symbol.for('flare.runtime.request-scope')
-const contextStoreKey = Symbol.for('flare.runtime.request-context')
-
-const processState = globalThis as typeof globalThis & {
-  [scopeStoreKey]?: AsyncLocalStorage<Scope>
-  [contextStoreKey]?: AsyncLocalStorage<RequestContext>
-}
-
-const handlerScope = (processState[scopeStoreKey] ??=
-  new AsyncLocalStorage<Scope>())
-const requestContextStore = (processState[contextStoreKey] ??=
-  new AsyncLocalStorage<RequestContext>())
+const handlerScope = new AsyncLocalStorage<Scope>()
+const requestContextStore = new AsyncLocalStorage<RequestContext>()
 
 /**
  * Parses an HTTP `Cookie` request header into a map of name -> decoded value.
@@ -68,9 +56,8 @@ export function parseCookieHeader(header: string | null): Map<string, string> {
 }
 
 /**
- * Runs a handler with both an active `RequestContext` (request, headers,
- * parsed cookies, and the server's `responseSent` check when it has one) and
- * a fresh per-request `oncePerRequest` scope.
+ * Runs a handler with both an active `RequestContext` and a
+ * fresh per-request `oncePerRequest` scope.
  */
 export function withRequestContext<T>(request: Request, run: () => T): T
 export function withRequestContext<T>(
@@ -86,7 +73,6 @@ export function withRequestContext<T>(
   const context: RequestContext = {
     request,
     headers: request.headers,
-    cookies: parseCookieHeader(request.headers.get('cookie')),
     responseSent,
   }
   return requestContextStore.run(context, () =>
@@ -94,19 +80,12 @@ export function withRequestContext<T>(
   )
 }
 
-/** Returns the active request context, if executing inside `withRequestContext`. */
 export function getRequestContext(): RequestContext | undefined {
   return requestContextStore.getStore()
 }
 
-/** Returns the active request headers, if executing inside `withRequestContext`. */
 export function getRequestHeaders(): Headers | undefined {
   return requestContextStore.getStore()?.headers
-}
-
-/** Returns a single decoded cookie from the active request, if present. */
-export function getRequestCookie(name: string): string | undefined {
-  return requestContextStore.getStore()?.cookies.get(name)
 }
 
 /**

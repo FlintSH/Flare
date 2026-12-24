@@ -23,7 +23,6 @@ const READ_SIDE = 4096
 const DETECTION_SIDE = 1920
 
 const recognizer = modelProcess({
-  key: 'flare.ocr.recognizer',
   name: 'OCR',
   script: () => childScriptPath('scripts/ocr/recognizer.mjs'),
   args: () => [ocrModelDirectory().path],

@@ -2,8 +2,8 @@ import type { Context, Hono, Next } from 'hono'
 
 import { getRequestSession } from '@/lib/auth/server'
 import { SIGN_IN_PATH } from '@/lib/auth/sign-in'
+import { identifyCrawler } from '@/lib/embeds/crawlers'
 import { DOCUMENT_CACHE_CONTROL } from '@/lib/http/document'
-import { headResponse } from '@/lib/http/head'
 import { isFileUrlPath, isSharePagePath } from '@/lib/middleware/constants'
 import { SETUP_PATH, getSetupResumePath } from '@/lib/setup/navigation'
 import { isSetupComplete } from '@/lib/setup/status'
@@ -276,7 +276,7 @@ const CATCH_ALL_PARAMS: Record<string, string> = {
 
 /**
  * The `Allow` value for a route module: its methods, HEAD with GET, and
- * OPTIONS, which every route answers. Sorted, as Next.js listed them.
+ * OPTIONS, which every route answers.
  */
 function allowedMethodsFor(mod: RouteModule): string {
   const allowed = new Set<string>(['OPTIONS'])
@@ -336,10 +336,7 @@ function mount(
     const mod = await load()
     const method = c.req.method.toUpperCase()
     const context = { params: Promise.resolve(routeParams(c, path)) }
-    if (method === 'HEAD' && mod.GET) {
-      return headResponse(await mod.GET(c.req.raw, context))
-    }
-    const handler = mod[method as HttpMethod]
+    const handler = mod[method === 'HEAD' ? 'GET' : (method as HttpMethod)]
     return handler
       ? handler(c.req.raw, context)
       : unhandledMethod(method, allowedMethodsFor(mod))
@@ -365,10 +362,7 @@ function page(
   })
 }
 
-/**
- * A page that sends the visitor elsewhere: a `307` that no cache keeps,
- * as Next.js answered `redirect()` from a page.
- */
+/** A page that sends the visitor elsewhere: a `307` that no cache keeps. */
 function pageRedirect(location: string): Response {
   return new Response(null, {
     status: 307,
@@ -457,7 +451,7 @@ export function registerRoutes(app: Hono): void {
   page(app, '/dashboard', handleSpaPage)
   page(app, '/dashboard/*', handleSpaPage)
 
-  // ── 4. Zero-JS shared folder routes (/s/folders/*) ────────────────────────
+  // ── 4. Shared folder routes (/s/folders/*) ────────────────────────────────
   page(app, '/s/folders/:token', (c) =>
     renderSharedFolderPage(c.req.raw, { token: param(c, 'token') })
   )
@@ -473,15 +467,21 @@ export function registerRoutes(app: Hono): void {
     mount(app, path, load, isFileUrlPath)
   }
 
-  // Zero-JS public file share page
+  // Public file share page, or its preview for a link-preview crawler
   page(
     app,
     '/:userUrlId/:filename',
-    (c) =>
-      renderFileSharePage(c.req.raw, {
+    async (c) => {
+      const params = {
         userUrlId: param(c, 'userUrlId'),
         filename: param(c, 'filename'),
-      }),
+      }
+      if (!identifyCrawler(c.req.header('user-agent')))
+        return renderFileSharePage(c.req.raw, params)
+      const embed =
+        await import('@/app/(raw)/[userUrlId]/[filename]/embed/route')
+      return embed.GET(c.req.raw, { params: Promise.resolve(params) })
+    },
     isSharePagePath
   )
 

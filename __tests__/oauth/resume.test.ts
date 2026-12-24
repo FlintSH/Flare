@@ -276,17 +276,10 @@ describe('the proxy', () => {
   }
   const waiting = `${REQUEST_COOKIE}=${STORED}; ${PENDING_COOKIE}=1`
   async function proxy(request: Request): Promise<Response> {
-    const decision = await evaluatePageMiddleware(request)
-    const pathname = new URL(request.url).pathname
-    if (decision.kind === 'response') {
-      return applySecurityHeaders(pathname, decision.response)
-    }
     return applySecurityHeaders(
-      pathname,
-      new Response(null, {
-        status: 200,
-        headers: { 'x-middleware-next': '1' },
-      })
+      new URL(request.url).pathname,
+      (await evaluatePageMiddleware(request)) ??
+        new Response(null, { headers: { 'x-middleware-next': '1' } })
     )
   }
 

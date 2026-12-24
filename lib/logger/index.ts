@@ -1,24 +1,13 @@
 import pino, { Logger as PinoLogger } from 'pino'
 
-import { sanitizeLogUrl } from './url'
-
-export type LogLevel = 'fatal' | 'error' | 'warn' | 'info' | 'debug' | 'trace'
-
-interface LoggerOptions {
-  name?: string
-  level?: LogLevel
-}
-
-const isDevelopment = process.env.NODE_ENV === 'development'
-const isProduction = process.env.NODE_ENV === 'production'
+type LogLevel = 'fatal' | 'error' | 'warn' | 'info' | 'debug' | 'trace'
 
 const defaultLevel: LogLevel =
-  (process.env.LOG_LEVEL as LogLevel) || (isDevelopment ? 'debug' : 'info')
+  (process.env.LOG_LEVEL as LogLevel) ||
+  (process.env.NODE_ENV === 'development' ? 'debug' : 'info')
 
 const formatters = {
-  level: (label: string) => {
-    return { level: label.toUpperCase() }
-  },
+  level: (label: string) => ({ level: label.toUpperCase() }),
   bindings: (bindings: pino.Bindings) => {
     return {
       pid: bindings.pid,
@@ -28,107 +17,45 @@ const formatters = {
   },
 }
 
-// Fallback to console transport due to worker thread issues
-const transport = isDevelopment
-  ? {
-      write: (msg: string) => {
-        try {
-          const obj = JSON.parse(msg)
-          const { time, level, name, msg: message, error, ...context } = obj
-          for (const key of ['pid', 'host', 'node']) delete context[key]
-          const timestamp = time.replace('T', ' ').slice(0, -5)
-          const label = name ? `[${name}]`.padEnd(12) : ''
-          let line = `${timestamp} ${level.padEnd(5)} ${label} ${message || ''}`
-          if (Object.keys(context).length > 0)
-            line += ` ${JSON.stringify(context)}`
-          if (error) line += `\n${error.stack || error.message || error}`
-          console.log(line)
-        } catch {
-          console.log(msg)
-        }
-      },
-    }
-  : undefined
-
-const baseLogger = pino(
-  {
-    level: defaultLevel,
-    formatters,
-    timestamp: pino.stdTimeFunctions.isoTime,
-    serializers: {
-      error: pino.stdSerializers.err,
-      err: pino.stdSerializers.err,
-      req: (req: {
-        method?: string
-        url?: string
-        headers?: Record<string, string>
-      }) => ({
-        method: req.method,
-        url: req.url ? sanitizeLogUrl(req.url) : undefined,
-        headers: {
-          'user-agent': req.headers?.['user-agent'],
-          'content-type': req.headers?.['content-type'],
-        },
-      }),
-      res: (res: { statusCode?: number }) => ({
-        statusCode: res.statusCode,
-      }),
-    },
-    redact: {
-      paths: [
-        'password',
-        'token',
-        'authorization',
-        'cookie',
-        'sessionId',
-        'apiKey',
-        'secret',
-        '*.password',
-        '*.token',
-        '*.authorization',
-        '*.sessionId',
-        '*.apiKey',
-        '*.secret',
-        'headers.authorization',
-        'headers.cookie',
-        'headers["x-auth-token"]',
-      ],
-      censor: '[REDACTED]',
-    },
-    ...(isProduction && {
-      browser: {
-        write: () => {},
-      },
-    }),
+const baseLogger = pino({
+  level: defaultLevel,
+  formatters,
+  timestamp: pino.stdTimeFunctions.isoTime,
+  serializers: {
+    error: pino.stdSerializers.err,
+    err: pino.stdSerializers.err,
   },
-  transport
-)
+  redact: {
+    paths: [
+      'password',
+      'token',
+      'authorization',
+      'cookie',
+      'sessionId',
+      'apiKey',
+      'secret',
+      '*.password',
+      '*.token',
+      '*.authorization',
+      '*.sessionId',
+      '*.apiKey',
+      '*.secret',
+      'headers.authorization',
+      'headers.cookie',
+      'headers["x-auth-token"]',
+    ],
+    censor: '[REDACTED]',
+  },
+})
 
 export class Logger {
   private logger: PinoLogger
 
-  constructor(options: LoggerOptions = {}) {
-    this.logger = baseLogger.child({
-      name: options.name || 'app',
-      ...(options.level && { level: options.level }),
-    })
+  constructor(name: string) {
+    this.logger = baseLogger.child({ name })
   }
 
-  private formatMessage(
-    message: string,
-    context?: Record<string, unknown>
-  ): string | Record<string, unknown> {
-    if (context && Object.keys(context).length > 0) {
-      return { msg: message, ...context }
-    }
-    return message
-  }
-
-  error(
-    message: string,
-    error?: Error | unknown,
-    context?: Record<string, unknown>
-  ) {
+  error(message: string, error?: unknown, context?: Record<string, unknown>) {
     if (error instanceof Error) {
       this.logger.error({ error, ...context }, message)
     } else if (error) {
@@ -137,32 +64,24 @@ export class Logger {
         message
       )
     } else {
-      this.logger.error(this.formatMessage(message, context))
+      this.logger.error(context ?? {}, message)
     }
   }
 
   warn(message: string, context?: Record<string, unknown>) {
-    this.logger.warn(this.formatMessage(message, context))
+    this.logger.warn(context ?? {}, message)
   }
 
   info(message: string, context?: Record<string, unknown>) {
-    this.logger.info(this.formatMessage(message, context))
+    this.logger.info(context ?? {}, message)
   }
 
   debug(message: string, context?: Record<string, unknown>) {
-    this.logger.debug(this.formatMessage(message, context))
-  }
-
-  getChildLogger(name: string): Logger {
-    return new Logger({ name })
+    this.logger.debug(context ?? {}, message)
   }
 }
 
-const createLogger = (name: string): Logger => {
-  return new Logger({ name })
-}
-
-export { createLogger }
+export const createLogger = (name: string) => new Logger(name)
 
 export const loggers = {
   api: createLogger('api'),

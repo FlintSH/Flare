@@ -166,15 +166,6 @@ export function getFontPreloadHref(): string | null {
   return entry ? withLeadingSlash(entry.file) : null
 }
 
-/**
- * Where the build put a source file, such as `app/fonts/Inter-other.woff2`,
- * relative to `dist/client`. Null in dev and when the build has no copy.
- */
-export function getBuiltAssetFile(source: string): string | null {
-  if (isDevMode()) return null
-  return loadManifest()?.[source]?.file ?? null
-}
-
 /** Assets for the share island (`client/share-island.tsx`). */
 export function getShareIslandAssets(): EntryAssets {
   return entryAssets(SHARE_ISLAND_ENTRY)

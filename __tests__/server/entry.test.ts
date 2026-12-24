@@ -312,7 +312,7 @@ async function servedAsset(flare: Flare, name: string, size: number) {
 
 /**
  * Downloads `pathname` on a connection of its own, reading `rate` bytes a
- * second, and stops reading for good once `stopAt` bytes have arrived.
+ * second, and stops once `stopAt` bytes have arrived until `resume` is called.
  */
 function slowDownload(
   port: number,
@@ -323,30 +323,32 @@ function slowDownload(
   let incoming: IncomingMessage | undefined
   let reachedStop: () => void = () => {}
   const stopped = new Promise<void>((resolve) => (reachedStop = resolve))
-  const finished = new Promise<{ bytes: number; at: number }>(
-    (resolve, reject) => {
-      const outgoing = request(
-        { host: '127.0.0.1', port, path: pathname, agent: false },
-        (response) => {
-          incoming = response
-          response.on('data', (chunk: Buffer) => {
-            received += chunk.length
-            response.pause()
-            if (received >= stopAt) return reachedStop()
-            setTimeout(() => response.resume(), (chunk.length / rate) * 1000)
-          })
-          response.on('end', () => resolve({ bytes: received, at: Date.now() }))
-          response.on('error', reject)
-        }
-      )
-      outgoing.on('error', reject)
-      outgoing.end()
-    }
-  )
+  const finished = new Promise<number>((resolve, reject) => {
+    const outgoing = request(
+      { host: '127.0.0.1', port, path: pathname, agent: false },
+      (response) => {
+        incoming = response
+        response.on('data', (chunk: Buffer) => {
+          received += chunk.length
+          response.pause()
+          if (received >= stopAt) return reachedStop()
+          setTimeout(() => response.resume(), (chunk.length / rate) * 1000)
+        })
+        response.on('end', () => resolve(received))
+        response.on('error', reject)
+      }
+    )
+    outgoing.on('error', reject)
+    outgoing.end()
+  })
   return {
     finished,
     stopped,
     received: () => received,
+    resume: () => {
+      stopAt = Number.POSITIVE_INFINITY
+      incoming?.resume()
+    },
     close: () => incoming?.destroy(),
   }
 }
@@ -361,21 +363,30 @@ suite('Flare server entry on SIGTERM during a download', () => {
     started.push(flare)
     const size = 16 * MiB
     const asset = await servedAsset(flare, 'delivery.bin', size)
-    const exited = flare.exited.then((code) => ({ code, at: Date.now() }))
-    // At 4 MiB/s the client is still reading 4 seconds in, while the last
-    // megabytes wait in the kernel's buffers once Flare has sent them.
-    const download = slowDownload(flare.port, asset, { rate: 4 * MiB })
+    // The client leaves the last 256 KiB in the kernel's buffers, where Flare
+    // has sent them but nobody has read them.
+    const download = slowDownload(flare.port, asset, {
+      rate: 4 * MiB,
+      stopAt: size - MiB / 4,
+    })
     while (download.received() < MiB) await sleep(20)
     flare.child.kill('SIGTERM')
 
-    const received = await download.finished
-    const exit = await exited
-    expect(received.bytes).toBe(size)
-    expect(exit.code).toBe(0)
-    // Before, Flare exited once the last bytes were queued, about a second
-    // before this client had read them.
-    expect(exit.at).toBeGreaterThanOrEqual(received.at)
-    expect(flare.output()).toMatch(/Waiting for 1 connection to finish/)
+    await download.stopped
+    const running = () => flare.child.exitCode === null
+    const waiting = /Waiting for 1 connection to finish/
+    while (running() && !waiting.test(flare.output())) await sleep(20)
+    expect(flare.output()).toMatch(waiting)
+    // Ten of Flare's checks, and well within the 5 seconds it allows a client
+    // that stops reading.
+    await sleep(1000)
+    expect(download.received()).toBeLessThan(size)
+    expect(running(), 'Flare exited before the client had the file').toBe(true)
+
+    download.resume()
+    expect(await download.finished).toBe(size)
+    expect(await flare.exited).toBe(0)
+    expect(flare.output()).not.toMatch(/Stopped waiting/)
   }, 60_000)
 
   it('stops waiting for a client that stops reading', async () => {
