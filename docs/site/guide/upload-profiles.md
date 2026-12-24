@@ -50,7 +50,7 @@ To make another profile's settings your Default, open its menu, **More for …**
 
 ### When a named profile is your Default
 
-Your Default can also be a profile with its own name, for example one made the default through the [API](/api/endpoint-inventory) or by an [AI agent](./agents). Its row is first, shows its name with a **Default** badge, and its editor says **Your Default. Uploads, pastes and tools without their own settings use it.** Then **Use as default** in each profile's menu is a tick: tick it on another profile to make that one the default (**… is now the default**), or untick it on the default to have none (**… is no longer the default**). With no default profile, uploads that pick nothing use your account's own settings and Flare's starting values, the first row is **Default** again, and **Use as default** copies into it as described above. If the change fails, **Couldn’t change the default** says why.
+Your Default can also be a profile with its own name, for example one made the default by an [AI agent](./agents). Its row is first, shows its name with a **Default** badge, and its editor says **Your Default. Uploads, pastes and tools without their own settings use it.** Then **Use as default** in each profile's menu is a tick: tick it on another profile to make that one the default (**… is now the default**), or untick it on the default to have none (**… is no longer the default**). With no default profile, uploads that pick nothing use your account's own settings and Flare's starting values, the first row is **Default** again, and **Use as default** copies into it as described above. If the change fails, **Couldn’t change the default** says why.
 
 ### Without the upload profiles permission
 

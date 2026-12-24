@@ -22,7 +22,7 @@ No. A private file requires the signed-in owner with `files.read`, or a person w
 
 ## Does deleting a folder delete its files?
 
-No. Files and subfolders move up a level; top-level files become unfiled. If the parent folder is shared, moved public files can become visible through that parent’s link. [Folder removal](./guide/folders).
+Not unless you ask it to. Files and subfolders move up a level; top-level files become unfiled. If the parent folder is shared, moved public files can become visible through that parent’s link. **Also permanently delete** in the dialog deletes every file and subfolder instead, without undo. [Folder removal](./guide/folders).
 
 ## Why are screenshot uploads using unexpected settings?
 

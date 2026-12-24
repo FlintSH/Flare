@@ -4,7 +4,7 @@
     "title": "Flare named-token API",
     "version": "1.0.0",
     "summary": "Account-scoped file uploads, file metadata, short links, and outbound file-ready events.",
-    "description": "Replace the server URL with your own instance. Only the routes that accept a named token are listed here; the endpoint inventory in the handbook lists all others. Send the token as a bearer token. Each operation needs its scope (x-flare-scope) and the owner’s current role permission (x-flare-permissions), both checked on every request. Upload sizes are bytes; file sizes in lists are MiB. Some responses have no success or data wrapper.",
+    "description": "Replace the server URL with your own instance. Only the routes that accept a named token are listed here. Send the token as a bearer token. Each operation needs its scope (x-flare-scope) and the owner’s current role permission (x-flare-permissions), both checked on every request. Upload sizes are bytes; file sizes in lists are MiB. Some responses have no success or data wrapper.",
     "license": {
       "name": "MIT",
       "url": "https://github.com/FlintSH/Flare/blob/main/LICENSE"

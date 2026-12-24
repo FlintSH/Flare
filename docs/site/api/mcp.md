@@ -1348,7 +1348,7 @@ The third column is either tool names or one of these:
 
 ### The account
 
-`update_profile` covers the settings an account can change without proving again who it is. Nothing covers the rest of `PUT /api/profile`: the email address and the password change only in the browser, with the [proof](./security#password-and-plain-email-changes) no agent can give.
+`update_profile` covers the settings an account can change without proving again who it is. Nothing covers the rest of `PUT /api/profile`: the email address and the password change only in the browser, with the [proof](/guide/security) no agent can give.
 
 | Route                                   | Methods           | Tools or reason                   | Note                                                                                                                                   |
 | --------------------------------------- | ----------------- | --------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------- |

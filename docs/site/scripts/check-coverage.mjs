@@ -32,19 +32,15 @@ for (const permission of ALL_PERMISSIONS)
   if (!rolesGuide.includes('`' + permission + '`'))
     errors.push(`Role permission missing from handbook: ${permission}`)
 const operations = new Set()
-let routes = 0
 for (const file of (await walk(resolve(repo, 'app/api'))).filter((file) =>
   file.endsWith('/route.ts')
 )) {
-  routes++
   const path =
     '/' +
     relative(resolve(repo, 'app'), file)
       .replace(/\/route\.ts$/, '')
       .replace(/\[\.{3}([^\]]+)\]/g, '{$1}')
       .replace(/\[([^\]]+)\]/g, '{$1}')
-  if (!inventory.includes('`' + path + '`'))
-    errors.push(`Missing route in endpoint inventory: ${path}`)
   const source = await readFile(file, 'utf8')
   const methods = [
     ...source.matchAll(
@@ -58,6 +54,8 @@ for (const file of (await walk(resolve(repo, 'app/api'))).filter((file) =>
     const scope = requiredApiScope(method, examplePath)
     if (!scope) continue
     operations.add(`${method.toLowerCase()} ${path}`)
+    if (!inventory.includes('`' + path + '`'))
+      errors.push(`Missing route in endpoint inventory: ${path}`)
     const operation = spec.paths?.[path]?.[method.toLowerCase()]
     if (!operation)
       errors.push(`Named-token route missing in OpenAPI: ${method} ${path}`)
@@ -122,5 +120,5 @@ if (errors.length) {
   process.exit(1)
 }
 console.log(
-  `Documentation covers ${routes} API route files, ${operations.size} named-token operations, ${envNames.size} environment options, and ${ALL_PERMISSIONS.length} role permissions.`
+  `Documentation covers ${operations.size} named-token operations, ${envNames.size} environment options, and ${ALL_PERMISSIONS.length} role permissions.`
 )

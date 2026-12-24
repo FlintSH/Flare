@@ -23,8 +23,6 @@ With nothing typed, search lists your newest files. Pages, settings and actions 
 
 What search lists follows your roles: a page or setting your role can't open isn't offered. If your instance has switched a feature off, such as the [MCP server for agents](./agents), administrators who can turn it on see it marked **Off** with where to turn it on; other people don't see it at all.
 
-Earlier builds put search in the dashboard bar: a magnifier at the end of the bar's buttons turned the bar into the search field, and Files had no field of its own. The bar is navigation only now, and <kbd>Ctrl</kbd>+<kbd>K</kbd> opens the same search.
-
 When five or more files match, choose **All files matching “…”** after the files to see the full list. This works from **Files** too. The row tells you if it will leave a folder or clear filters. Links, detected secrets and long or multiline text never get this option.
 
 <Screenshot src="/screenshots/timeline/files-global-search.webp" alt="Global search on Files with five Highland results and a row to see all matches that warns it will leave Unfiled and clear the filter" caption="Choose the last row to search across folders." />
@@ -155,8 +153,6 @@ What you've already seen is drawn at once when you come back to it:
 Other pages, such as **Settings** and **Upload**, are read again when a link opens them, so they show changes made elsewhere in the meantime. **Back** and **Forward** show a page again without reading it, unless another account has signed in or your roles have changed since.
 
 The first time something is fetched it can still need a loading outline. Those in **Files**, **Links**, **Paste**, **Profile**, a sheet and the full-screen viewer wait about a quarter of a second before fading in, so a quick answer never flashes one. What's kept lasts up to five minutes, belongs to one account and browser session, and is dropped as soon as you sign out or another account signs in here, in this tab or another. When your roles change, what's kept for other pages is dropped too, so they open with your new access, and the page you're on keeps your unsaved edits. Reloading the page starts fresh.
-
-Earlier versions showed a loading outline of the whole page on every move between pages, and reloaded **Files** from scratch after a sheet was closed with **Back**. Nothing needs changing on upgrade.
 
 A tab keeps the version of Flare it loaded. If Flare is updated while the tab is open, the next page you open that the tab hasn't shown yet loads from the updated Flare in a full page load, which looks like a reload. If an upload is still running or a paste isn't saved, the browser asks first; choose to stay and the page shows **Couldn’t load this page** instead, with **Try again** for when you're ready.
 

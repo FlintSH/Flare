@@ -60,11 +60,11 @@ The response returns a code rather than a complete short URL. Combine your insta
 https://files.example.com/u/aB3_dE
 ```
 
-Without `code`, Flare generates a unique six-character code. When a drawn code is already taken, including by a request that arrives at the same moment, Flare draws another, up to five times. Earlier versions answered that concurrent case with `500`.
+Without `code`, Flare generates a unique six-character code. When a drawn code is already taken, including by a request that arrives at the same moment, Flare draws another, up to five times.
 
 A chosen `code` that any link already uses, in any letter case, returns `409` with `{ "success": false, "error": "That ending is already taken. Choose another." }`. Two requests choosing `Launch` and `launch` at the same moment can't both succeed. Codes from a deleted link become free again, for any account.
 
-Earlier versions had no `code` field and ignored it if sent, so a client that sends one to an older Flare gets a random code; check `shortCode` in the answer. There is no API parameter for a link password or expiration. Repeating creation can create another short link to the same target; it is not an idempotent lookup.
+There is no API parameter for a link password or expiration. Repeating creation can create another short link to the same target; it is not an idempotent lookup.
 
 ## List your short links
 
@@ -94,7 +94,7 @@ curl --fail-with-body \
 }
 ```
 
-Links are ordered newest first. The endpoint returns the account's whole list, without pagination. Add `?id=cm_link` to fetch just one of your links: `data.urls` then holds that link, or is empty when no link of yours has that id (an empty id, or one longer than 64 characters, matches nothing). Earlier builds ignored `id` and always returned the whole list. An empty account receives `data.urls: []`. The answer carries `Cache-Control: private, no-store`; earlier versions sent no caching header with it.
+Links are ordered newest first. The endpoint returns the account's whole list, without pagination. Add `?id=cm_link` to fetch just one of your links: `data.urls` then holds that link, or is empty when no link of yours has that id (an empty id, or one longer than 64 characters, matches nothing). An empty account receives `data.urls: []`. The answer carries `Cache-Control: private, no-store`.
 
 ## Change where a link leads
 
@@ -124,13 +124,13 @@ curl --fail-with-body --request DELETE \
 
 Success is **204 No Content**. Do not try to parse an empty successful response as JSON. A missing link returns `404` with `{ "success": false, "error": "URL not found" }`. A link owned by another account returns `403` with `{ "success": false, "error": "Unauthorized" }`.
 
-Deletion stops future redirects through that code. It does not delete the target resource. Deleting an already deleted link, including when two delete requests arrive at the same moment, returns `404`, so a client may treat “already absent” as its desired final state. Earlier builds answered that concurrent delete race with `500`.
+Deletion stops future redirects through that code. It does not delete the target resource. Deleting an already deleted link, including when two delete requests arrive at the same moment, returns `404`, so a client may treat “already absent” as its desired final state.
 
 ## What visitors see
 
 `GET /u/{shortCode}` is a public redirect route. It increments the link's click count and sends the visitor to the target URL. It does not require a Flare account. A missing/deleted code, including one deleted while a redirect is in flight, returns `404`. The [audit log](/admin/audit) records each redirect as an `http.get` request event that names the link by its short code; the click increment itself is not a separate change event.
 
-The `Location` header holds the target as an encoded URL: spaces and characters outside ASCII are percent-encoded as UTF-8, and an internationalized domain name uses its ASCII form. For example, a link to `https://пример.рф/путь` redirects to `https://xn--e1afmkfd.xn--p1ai/%D0%BF%D1%83%D1%82%D1%8C`. Earlier rolling builds answered `500` for such targets after counting the click, or sent accented Latin letters as raw bytes.
+The `Location` header holds the target as an encoded URL: spaces and characters outside ASCII are percent-encoded as UTF-8, and an internationalized domain name uses its ASCII form. For example, a link to `https://пример.рф/путь` redirects to `https://xn--e1afmkfd.xn--p1ai/%D0%BF%D1%83%D1%82%D1%8C`.
 
 The count reflects redirect requests, including requests from bots and link previews. It is not a unique-person analytics metric. A short link does not change the destination's permissions: a target private file remains private.
 
@@ -169,8 +169,8 @@ A `page` or `limit` that isn't a positive integer uses its default. The body has
 }
 ```
 
-`pagination.page` is the page actually returned. With no matching links, `pages` is `0` and `page` is `1`. Earlier versions used `page` and `limit` as given: a value that wasn't a number, or a page below 1, returned `500`, a page past the end returned an empty list, and `limit` had no maximum.
+`pagination.page` is the page actually returned. With no matching links, `pages` is `0` and `page` is `1`.
 
 **`DELETE /api/users/{id}/urls/{urlId}`** · Permission: **`content.delete`**
 
-Deletes the link only while account `{id}` owns it; see [content moderation deletion](./roles#content-moderation-deletion).
+Deletes the link only while account `{id}` owns it.

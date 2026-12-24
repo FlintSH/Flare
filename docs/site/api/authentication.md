@@ -86,11 +86,11 @@ What other sites can reach:
 What stays on Flare's own pages:
 
 - **The session cookie never works for another site.** Flare doesn't send `Access-Control-Allow-Credentials`. A request without `credentials: 'include'` carries no Flare cookie and answers `401`. With it, a browser can still send the cookie, for example between two ports of `localhost` or two subdomains of one site, but it won't let the page read the answer, and a change the cookie authorizes is refused with `403` by the [browser-session write rule](#browser-session-writes). Such a `GET` does reach Flare, so it can count a file view, as an `<img>` tag on that page already could. A signed-in person visiting a hostile page doesn't let it read their files or act as them.
-- **Routes named tokens can't call** get no CORS headers, whatever the setting: account settings, organization, tags, folders, file changes, invites, roles, audit and the rest of the [endpoint inventory](./endpoint-inventory). The legacy upload token works from another site only on the named-token routes it can also call, such as uploads.
+- **Routes named tokens can't call** get no CORS headers, whatever the setting: account settings, organization, tags, folders, file changes, invites, roles, audit and the rest of what the dashboard uses. The legacy upload token works from another site only on the named-token routes it can also call, such as uploads.
 
 The token sits in the app's storage in the visitor's browser, where any script the app runs can read it. Create a separate token for the app with only the scopes it uses, set an expiration, and delete it in **Profile → Integrations** if the app or device is lost.
 
-On S3 storage, `/api/files/{id}/download` redirects to a signed storage URL, and the browser follows it. The bucket needs its own CORS rule for the app's origin to read that answer; Flare's setting doesn't reach the bucket. The same applies to presigned chunk part URLs, as [chunked uploads](./files#optional-send-parts-directly-to-s3) describe. Builds before this setting existed sent no CORS headers, so browser apps on other sites could not use the API at all.
+On S3 storage, `/api/files/{id}/download` redirects to a signed storage URL, and the browser follows it. The bucket needs its own CORS rule for the app's origin to read that answer; Flare's setting doesn't reach the bucket. The same applies to presigned chunk part URLs, as [chunked uploads](./files#optional-send-parts-directly-to-s3) describe.
 
 ## Browser-session writes
 
@@ -100,8 +100,6 @@ Flare's own pages call these routes with the browser's session cookie (`next-aut
 - A JSON body must be sent as `Content-Type: application/json`, and an image upload as `multipart/form-data`. Another type answers `415`, such as `Use application/json.`
 
 Named tokens and the legacy upload token are never checked this way, because a browser doesn't attach them on its own. Send their JSON as `application/json` all the same, as the examples here do. A named token's `lastUsedAt` timestamp is written on first use and then refreshed at most once every 60 seconds during active traffic, matching browser session activity tracking.
-
-Earlier builds skipped the origin check on `POST /api/files`, `POST /api/files/chunks`, `POST /api/files/chunks/{uploadId}/complete`, `POST /api/files/{id}/expiry`, `POST /api/urls` and `POST /api/profile/upload-token`, and read their JSON whatever type it was sent as. A page on another subdomain of the same site could therefore upload files, create short links, schedule expirations or replace the upload token in a signed-in visitor's account. They also checked the origin and type of legacy-token requests to the folder and tag routes, which now accept those like other token requests.
 
 ## Scope reference
 
@@ -144,7 +142,7 @@ Over the REST API, named tokens do not authorize the following operations, whate
 - Deleting files or editing existing files' visibility, passwords, or expiration.
 - Using owner-library archive routes to browse, download entries, extract, or create archives; these require the owner's browser session. Separate share-page browsing and entry downloads use file visibility/password checks and reject bearer headers too.
 
-This remains true when the token's owner is an administrator. See [all route boundaries](./endpoint-inventory) if you are investigating a request used by the dashboard.
+This remains true when the token's owner is an administrator. The [endpoint inventory](./endpoint-inventory) lists the routes that need no browser session.
 
 An agent connected through the MCP server can organize, share, and delete its owner's files, look inside, extract, and create archives, change its owner's account settings and upload profiles, and manage invites, with the MCP scopes above. With an administration scope, where the instance allows it, it can also manage users and roles, moderate other accounts' content, and change some instance settings. It still cannot do the first two items in this list, set or change anyone's email address or password, grant a [key permission](/admin/roles#key-permissions), or change custom code, logos, the SMTP connection, or sign-in settings; the [MCP coverage table](./mcp#what-mcp-covers-of-the-http-api) has the whole boundary.
 
@@ -247,15 +245,13 @@ Each connection counts toward the limit of 50 and appears in **Connections** und
 
 Flare also has an older account-wide upload token. Configurations downloaded before each tool had its own connection, and anything that still calls `/api/profile/sharex`, `/itake`, `/flameshot`, `/spectacle`, or `/bash` for a file, upload with it. Those routes keep working and still return files that carry the account upload token. In **Profile → Integrations**, a role that can connect screenshot tools finds it under **Older setups → Account upload token**, with **Copy token** and **Replace token**. Replacing it stops every tool set up with the current value until you connect it again or paste in the new token; the connections in the list keep working.
 
-`GET /api/profile/upload-token` returns `{ "uploadToken": "…" }`, and `POST` replaces the token and returns the new one. Both answer with `Cache-Control: private, no-store`, like the generated configurations, so browsers and shared caches don't keep the credential; earlier versions sent no caching header. A password reset replaces the token too when the administrator turned on **Rotate upload tokens after a password reset**.
+`GET /api/profile/upload-token` returns `{ "uploadToken": "…" }`, and `POST` replaces the token and returns the new one. Both answer with `Cache-Control: private, no-store`, like the generated configurations, so browsers and shared caches don't keep the credential. A password reset replaces the token too when the administrator turned on **Rotate upload tokens after a password reset**.
 
 The legacy credential is accepted by the shared account authentication helper and does not have the named-token scope allowlist. Its supported route surface is therefore broader than `files:upload` on routes that use that helper, but current role permissions still restrict each request. It still does not satisfy routes that explicitly require a browser session or an administrator session. Prefer scoped named tokens for new custom integrations.
 
 ## Two-factor authentication and passkeys
 
-[Account sign-in security](/guide/security) protects interactive browser sign-in. API tokens and the legacy upload credential continue working without a code or passkey ceremony; enabling two-factor authentication or **Require passkey to sign in** does not revoke them or add an interactive step. A passkey requirement blocks password and SSO browser sign-in but preserves integrations under their existing permissions. Review existing integrations and revoke/rotate any credential you no longer trust.
-
-Security management requires a browser session and fresh identity proof. Neither named tokens nor the legacy upload credential can authorize those endpoints. The [session security contract](./security) documents their separate boundaries.
+[Account sign-in security](/guide/security) protects browser sign-in only. API tokens and the legacy upload credential keep working without a code or passkey, and can't change those settings.
 
 ## Rotate or revoke a token
 
@@ -284,4 +280,4 @@ Missing credentials, unknown tokens, expired tokens, revoked tokens, missing sco
 
 ## Browser-session revocation and audit access
 
-[Active sessions](/guide/account#login-history-and-active-sessions) tracks interactive sign-ins only. Revoking one browser session, or signing out every other one, does not revoke named API tokens or rotate the legacy upload credential. Signing out of every session, including the current one, also disconnects agents that signed in. Retire tokens separately in **Profile → Integrations** when responding to compromised access. Tokens are never accepted by the session-history or [audit API](./activity), even when their owner has Administrator or `audit.read`. Recorded token-authorized activity identifies the account and applicable operation without retaining the token secret.
+[Active sessions](/guide/account#login-history-and-active-sessions) covers browser sign-ins only: revoking a session doesn't revoke API tokens or the legacy upload credential, so retire those in **Profile → Integrations** when access was compromised. Signing out of every session also disconnects agents that signed in. No token can read session history or the audit log.

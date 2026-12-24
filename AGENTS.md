@@ -5,6 +5,10 @@ update the handbook pages that describe it in the same commit. That includes
 fixes, removals, defaults, limits and permissions. Any other change needs no
 handbook edit.
 
+Pages describe what Flare does now, not what earlier versions did. What an
+existing installation or integration must do about a change goes into the upgrade
+section of `docs/site/hosting/maintenance.md`.
+
 ## Documentation location and boundaries
 
 - The public handbook lives in `docs/site/`, an independently built VitePress site.
@@ -67,9 +71,9 @@ npx playwright install chromium
 npm test
 ```
 
-`check:coverage` compares every implemented API route to the endpoint inventory,
-named-token routes to OpenAPI operations/scopes, and supported environment
-variables to the configuration reference. `build` rejects broken internal links,
+`check:coverage` compares named-token routes to the endpoint inventory and to
+OpenAPI operations/scopes, and supported environment variables to the
+configuration reference. `build` rejects broken internal links,
 anchors, missing assets, and invalid OpenAPI references. Use repository tests
 appropriate to the implementation change in addition to these docs checks.
 

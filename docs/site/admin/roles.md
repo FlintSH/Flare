@@ -31,7 +31,7 @@ Everyone cannot be deleted, renamed, reordered, manually assigned, or granted Ad
 
 1. Choose **Admin → Roles**, then **New role**. Give it a clear name, such as **Content moderators**, a short description, and a distinguishable color. Until you save it, the role list shows the new role as **Not saved yet**.
 2. Under **Permissions**, choose a group to expand its switches, or use **Find a permission…** to open all matching groups. Each group starts collapsed and shows how many of its permissions this role explicitly grants. Choose individual permissions for a narrowly scoped role; **Enable group** / **Clear group** changes the grantable switches in that group. While searching, these actions are named **Enable matches** / **Clear matches** and affect only the matching grantable permissions. <kbd>Enter</kbd> in the search field only searches; it never saves the role.
-3. Set **Position** below the roles that should manage it. Higher positions mean higher authority for managing roles and accounts; position does not add feature permissions. Below Administrator, you can choose only positions under your own highest role. Another number shows the allowed range under the field and keeps **Create role** (**Save role** for a saved role) off until you correct it. Earlier versions locked the whole editor of a new role, including **Position** and **Save role**, once its number reached your highest role, so only discarding the role got you out.
+3. Set **Position** below the roles that should manage it. Higher positions mean higher authority for managing roles and accounts; position does not add feature permissions. Below Administrator, you can choose only positions under your own highest role. Another number shows the allowed range under the field and keeps **Create role** (**Save role** for a saved role) off until you correct it.
 4. Choose **Create role** in the bar at the end of the editor; for a role that is already saved, the button reads **Save role**. While the role has unsaved changes, that bar stays at the bottom of the screen as you scroll. Creating a role does not assign it to anyone.
 5. Assign it under **Members**, beside the editor: choose **Add people**, search by **Name or email…**, and pick each person. Each change adds or removes only this role inside the server's role lock, saving at once without overwriting another administrator's concurrent role changes; **Remove** takes the role away again. Your own row has no **Remove**, so one click can't lock you out of this page. If a change fails, **Couldn’t add …** or **Couldn’t remove …** gives the reason, and the list shows who holds the role now. You can also open **Edit user → Roles** in **Users** and select the role there. Everyone is already included automatically.
 6. Ask the person to refresh their workspace. Confirm that their intended workflow works and unrelated administrative actions are unavailable.
@@ -103,7 +103,7 @@ The file library shows each action only to roles with the permissions below; whe
 | **New folder**, **Rename folder**, **Move to…**, **New subfolder**, **Remove folder**         | `folders.manage`                                                                                                     |
 | **Share folder**                                                                              | `folders.share` and `folders.manage`                                                                                 |
 
-**Select** appears when a role allows any action for a selection: **Create archive**, **Move**, **Edit tags**, **Access and expiration**, or **Delete**. Earlier versions showed **Upload here** to roles with `files.upload` but not `folders.manage`, and **Share folder** to roles with `folders.share` but not `folders.manage`; the upload, or creating or disabling the link, then failed. Both now appear only when the action can succeed.
+**Select** appears when a role allows any action for a selection: **Create archive**, **Move**, **Edit tags**, **Access and expiration**, or **Delete**.
 
 Dashboard pages and Profile cards follow the same rule:
 
@@ -127,7 +127,7 @@ Dashboard pages and Profile cards follow the same rule:
 | **Allow** on the **Connect an agent** screen an agent's sign-in opens    | `tokens.manage`, while the instance's MCP server is on                                                            |
 | **Connect an agent** in **Admin → Settings → Access**                    | `settings.read` and `tokens.manage`, once the MCP server is saved on                                              |
 
-Opening the address of a page without its permissions leads to **Profile**, which every account has, and a signed-out visitor to the sign-in page. Earlier versions sent people without `users.read` from **Users** to **Files** instead.
+Opening the address of a page without its permissions leads to **Profile**, which every account has, and a signed-out visitor to the sign-in page.
 
 Permissions do not transfer file ownership, create per-folder membership lists, encrypt content from operators, or create separate storage pools. A role does not have its own numeric quota. Public URLs retain their sharing behavior: removing dashboard access does not revoke a previously shared public file, folder link, or short URL.
 
@@ -168,25 +168,11 @@ The group summaries count stored grants in this role, including unsaved edits, a
 
 Three permissions hold the keys to the instance: **Administrator** (`administrator`), **Security settings** (`settings.security`), which covers registration, single sign-on, and the MCP server switch, and **Email settings** (`settings.email`), which covers the SMTP connection that account mail, password resets included, goes out through. With any of them an account can decide who administers the instance, how people get in, or where their mail goes.
 
-The delegation rules above already keep them a closed set: an account manages only accounts whose permissions it holds, and grants only permissions it holds. [AI agents](./agents#what-an-agent-can-never-do-whatever-it-was-granted) are held to a stricter rule. No agent can grant a key permission to anyone, whatever it was granted and whatever its account's role:
-
-- It cannot give a user, or attach to an invite, a role that holds one, and cannot add one to any role, Everyone included. A role that already holds one keeps it, and an agent may still edit or remove that role within the usual rules.
-- It cannot exempt an account that holds one from email verification.
-- **While Everyone holds one**, every account and every new account holds it, so agents cannot create users or invites, open registration, or let everyone invite, and see no invite links at all. Everyone can never hold Administrator, but you can give it **Security settings** or **Email settings** here; doing so stops those agent actions until you take it off.
-
-Agents can still give out roles with other powerful permissions, such as managing users or moderating content, where their account may. The [agent access](./agents#what-a-misled-agent-can-still-do) page explains what that means.
-
-### Manage permissions on a phone
-
-The same role groups and permission search are available on narrow screens. Open the navigation menu, choose **Roles** under **Admin**, then select a role or choose **New role**. The page scrolls down to the role's editor, below the role list. Expand a permission group or search for the permission, adjust its switches, then choose **Save role**, or **Create role** for a new one. Role hierarchy and validation are the same as on desktop.
-
-<div style="max-width: 390px; margin-inline: auto">
-<Screenshot src="/screenshots/roles/roles-mobile.webp" alt="Mobile role editor with separate View all content, Edit all content, and Delete all content switches" caption="Content reading, editing, and deletion remain separate choices on a phone." />
-</div>
+The delegation rules above already keep them a closed set: an account manages only accounts whose permissions it holds, and grants only permissions it holds. AI agents are held to a stricter rule: [no agent can grant one of these three](./agents#what-an-agent-can-never-do-whatever-it-was-granted), whatever its account's role. While **Everyone** holds **Security settings** or **Email settings**, agents also can't create users or invites.
 
 ## Changes take effect on the next request
 
-Saving a role changes only what you edited. An [API update](/api/roles#write-validation) that sends some fields, such as only a new color, keeps the role's other settings and permissions.
+Saving a role changes only what you edited.
 
 The server loads current permissions for authenticated requests. Removing a role or changing its permissions takes effect on the next request without waiting for a browser session to expire. A screen already open may still show old controls until refreshed; the server rejects actions that are no longer allowed. Once a signed-in browser sees the change, when it opens a page or the person comes back to the tab, it drops what it kept from other pages, so none of them shows what the old permissions allowed. Role, account, and email-policy changes saved at the same moment by different administrators apply one at a time, and each rechecks its author's current permissions when it runs.
 
@@ -207,12 +193,6 @@ Flare refuses role and account changes that would leave no **accessible administ
 Before removing an administrator role, deleting an administrator account, or tightening email policy, establish and test another administrator's sign-in. Keep a local administrator login even if you use SSO. Verify its recovery address or maintain a deliberate policy exemption.
 
 If an action is refused, assign a role granting Administrator to another trusted account, confirm its sign-in and email access, then retry. Removing Everyone permissions cannot remove Administrator's wildcard. These safeguards protect supported application operations; they cannot repair direct database edits, lost credentials, or a failed identity provider. Restore a known-good [backup](/hosting/maintenance) when no administrator can sign in, and use the [email lockout recovery](/admin/email#recover-from-an-email-lockout) procedure only when email enforcement is the cause.
-
-## Upgrade an existing instance
-
-The database migration replaces the former `USER`/`ADMIN` field with role assignments. Existing `ADMIN` accounts receive the Admin role. All accounts receive Everyone automatically, preserving the former personal capabilities without assigning an extra role to every user. Files, ownership, tokens, profiles, and SSO identities stay in place.
-
-Existing dashboard clients must replace scalar `role` values with `roleIds` on create/update and `roles` in responses. The user-list filter becomes `roleId`. Legacy values are not a compatibility API. See the [session API contract](/api/roles) and [upgrade checklist](/hosting/maintenance#upgrading-to-roles).
 
 ## Troubleshoot access
 

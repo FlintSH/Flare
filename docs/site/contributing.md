@@ -153,13 +153,13 @@ The container needs that folder at `/verify` and the settings that `docker-test.
 
 The job then checks [what `docker stop` does](/hosting/docker#stop-or-replace-the-container). PID 1 in the container must be Flare's `bun` process running as `1001:1001`, since Docker signals only PID 1, and `docker stop -t 30` must end the container with status 0. `__tests__/server/entry.test.ts` checks that a slow request and a slow download still finish after that signal.
 
-The library's search field and Filter panel have component regression tests using React Testing Library and jsdom. Run `bun x vitest run __tests__/components/library-search.test.ts __tests__/library/narrowing.test.ts` to check that typed words become the search after a pause and at once on Enter, that Esc puts the earlier search back, that secrets and links are never searched, that a filter's name is searched like any other words until its row is chosen, that the field reports while its list is showing and keeps focus when a row that opened nothing closes it, that filters show as tokens that come out one at a time, and that the panel's kinds of file, visibility, tag and date choices toggle. The second file covers the token labels, date presets, the filters typed words can name, the file types a filter can name, and what an empty result offers for each count of matches elsewhere. These tests render the actual field and popover; jsdom does not validate layout, so UI PRs still need reviewed captures from the real application.
+The `overrides` in `package.json` are there for these reasons:
 
-The root overrides update Prisma's configuration merger to address vulnerable transitive packages. The handbook separately overrides Vite to its patched 6.4 line while retaining stable VitePress.
+- `glob`: no 10.x release, which `archiver` 7 asks for, is patched. Remove it when moving to `archiver` 8.
+- `effect` and `deepmerge-ts`: patched versions of packages Prisma 6 pins. After changing either, run `bun x prisma migrate deploy` against a disposable database.
+- `brace-expansion` and `semver`: patched releases of packages others pull in.
 
-Tailwind CSS 3 requires `postcss-selector-parser` 6.x. Keep it on 6.1.5 or later, the maintainers' backport of the 7.1.6 parser fix, rather than forcing 7.x onto Tailwind 3. Until advisory GHSA-rj75-hqrm-r3gf lists 6.1.5 as patched, `bun audit` and Dependabot still report it.
-
-`archiver` 7 depends on `archiver-utils` 5, which asks for `glob` 10. No 10.x release fixes GHSA-3g3m-2fjr-6pw4 or GHSA-c6wh-w8c3-cv3g, so a root override resolves it to `glob` 14.0.7 or later, which `archiver-utils` still loads with `require()`. Nothing in `archiver` calls the one `archiver-utils` function that uses `glob`. `archiver` 8 drops the dependency, but it is ESM-only and replaces the `archiver()` factory with classes; remove the override in the change that moves to it. Prisma 6 pins `effect` 3.21.0, and a second Prisma override raises it to 3.22.6 for GHSA-7589-6fvf-x4pw. After changing a Prisma override, run `bun x prisma migrate deploy` against a disposable database.
+`postcss-selector-parser` has no override. Tailwind CSS 3 needs 6.x, so keep `bun.lock` on 6.1.5 or later; `bun audit` still reports GHSA-rj75-hqrm-r3gf for it.
 
 Recheck these overrides against upstream releases before removing them, and run application tests, database migrations, production builds, and local browser checks after changes.
 
@@ -183,26 +183,13 @@ gh api repos/actions/checkout/git/ref/tags/v4.4.0 --jq '.object'
 
 The result shows the target's `sha` and `type`. Pin a `commit` SHA directly. If `type` is `tag`, the tag is annotated: resolve once more with `gh api repos/<owner>/<repo>/git/tags/<sha> --jq '.object.sha'`.
 
-## How CI stays fast
+### Image size and CI
 
-A push to a pull request starts every workflow at once, so the slowest job decides when the last check finishes. A newer push to the same pull request cancels the runs of the older one. On `main`, **Rolling Release** runs Code Quality and tests the images it built before it publishes them. It finishes one commit before it starts the next, and when several are waiting, only the newest runs. These are the jobs and what keeps each one short:
+**Docker Test** runs `node scripts/docker/size.mjs`, which lists the image's layers and fails when it is over the budget in that script. If a change is worth its size, raise the budget in the same pull request.
 
-| Workflow          | Job                                 | What keeps it short                                                                                                                                                                           |
-| ----------------- | ----------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Code Quality**  | Code Quality Checks                 | Starts PostgreSQL while dependencies install, applies the migrations to one database and copies it for each test database, and keeps type check, lint, and format results for unchanged files |
-| **Docker Test**   | Docker Build Test, one per platform | Builds from scratch with Docker's own builder and keeps no cache; ffmpeg and curl compile beside the app, and the test database starts while the image builds                                 |
-| **Documentation** | check, releases                     | Runs only when the handbook or something it is made from changes, tests the handbook and the release site in two jobs, and gives each one worker per core                                     |
+On `main`, **Rolling Release** runs Code Quality and tests the images it built before it publishes them. It finishes one commit before it starts the next, and when several are waiting, only the newest runs.
 
-Keep these properties when you change a workflow:
-
-- **Caches.** `actions/cache` holds Bun's install cache (`~/.bun/install/cache`, keyed on `bun.lock`) and Code Quality's incremental check results. Code Quality saves `tsconfig.tsbuildinfo` and the lint and format caches under `node_modules/.cache` after every passing run; they total about a megabyte, and their key includes `bun.lock` and each tool's configuration, so a dependency or rule change starts them afresh. The repository's caches share 10 GB, and GitHub evicts the least recently used ones beyond that. To force a cold run, delete a cache with `gh cache delete`.
-- **No image cache.** A whole image build takes two to three minutes on a runner, most of it to compile ffmpeg while the rest builds beside it. Building without a cache gives every image Debian's current packages. Keeping only ffmpeg between runs would save about a minute, but Code Quality ends later than Docker Test, so no pull request would be done sooner.
-- **The image stays small.** Docker Test runs `node scripts/docker/size.mjs`, which lists each layer with its size on disk and to download, and what an update from the rolling image downloads. It fails when the image is over the budget for its platform in that script; a change that is worth its size raises the budget in the same pull request. It works on any image, local or published: `node scripts/docker/size.mjs ghcr.io/flintsh/flare:rolling --since ghcr.io/flintsh/flare:latest`.
-- **A layer changes only when its files do.** People download every layer that changed, so each stage of the Dockerfile ends by giving its files one fixed time; otherwise every build would make new layers. The size check fails when a layer misses that.
-- **One type check.** `bun run build` starts with `tsc --noEmit`, and `FLARE_SKIP_BUILD_TYPECHECK=1` makes it skip that pass. Only CI jobs that run beside Code Quality set it, because Code Quality already runs `tsc --noEmit`. The release workflows don't set it, so a release build still stops on a type error.
-- **Lint and format caches.** `bun run lint` and `bun run format:check` keep their results in `node_modules/.cache/eslint` and `node_modules/.cache/prettier`, by file content, on your machine as well as in CI. A second run checks only changed files, which keeps the pre-commit hook quick. Delete those two folders to recheck everything, for example after upgrading a lint plugin without changing `eslint.config.mjs`.
-- **The handbook's paths.** `docs.yml` lists what the handbook and the release site are made from. If a script under `docs/site` starts reading another file of the repository, add that file to the list. `check:coverage` reads the application's code, so it runs in Code Quality, on every pull request.
-- **Dependency caches for the docs jobs stay off.** They publish the site, and the note in `docs.yml` about not sharing caches across publishing contexts still applies.
+`docs.yml` lists the files the handbook and the release site are made from, and runs only when one of them changes. If a script under `docs/site` starts reading another file of the repository, add that file to the list. `check:coverage` reads the application's code, so it runs in Code Quality, on every pull request.
 
 ## Database tests
 
@@ -379,7 +366,7 @@ The split keeps every character, both variable axes, hinting and all layout feat
 
 ## Automatic coverage checks
 
-`npm run check:coverage` checks every API route file against the inventory, verifies all named-token operations, scopes, and current role requirements against `openapi.json`, checks that every permission key is covered in the roles guide, and checks that supported environment variables appear in the configuration guide. It collects those variables from `process.env.NAME` and `FLARE_*` names in the `.ts`, `.tsx`, `.js`, `.mjs`, and `.sh` files under `lib/`, `app/`, `server/`, `client/`, and `scripts/`. It lists the email overrides with `lib/email/environment.ts`, the module the app uses to read them, so a new email setting needs its `FLARE_EMAIL_*` row in the configuration guide. The check loads that module, `lib/integrations/bearer-routes.ts`, and `lib/permissions/catalog.ts` without a bundler, so those three must import nothing but types.
+`npm run check:coverage` checks that the inventory lists every named-token route, verifies all named-token operations, scopes, and current role requirements against `openapi.json`, checks that every permission key is covered in the roles guide, and checks that supported environment variables appear in the configuration guide. It collects those variables from `process.env.NAME` and `FLARE_*` names in the `.ts`, `.tsx`, `.js`, `.mjs`, and `.sh` files under `lib/`, `app/`, `server/`, `client/`, and `scripts/`. It lists the email overrides with `lib/email/environment.ts`, the module the app uses to read them, so a new email setting needs its `FLARE_EMAIL_*` row in the configuration guide. The check loads that module, `lib/integrations/bearer-routes.ts`, and `lib/permissions/catalog.ts` without a bundler, so those three must import nothing but types.
 
 ## Publish an application release
 

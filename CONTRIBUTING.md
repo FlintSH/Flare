@@ -37,7 +37,7 @@ Flare is (by design) pretty easy to develop for. Since the backend and frontend 
 Flare uses [Bun](https://bun.sh) 1.5 or newer to install packages and run everything. CI uses Bun 1.5.0. If you don't have it yet, [Bun's install guide](https://bun.sh/docs/installation) is the quickest way to get started.
 
 ```bash
-# intall deps
+# install deps
 bun install
 
 # setup db (using docker, optional)
@@ -73,4 +73,4 @@ All PRs will be manually reviewed by me.
 
 ---
 
-That's all, short and sweet. If you want any help or if you want my input on anything you're working on feel free to reach out on the [Discord](https://discord.gg/t4rGHBJy) and I'd be happy to help.
+That's all, short and sweet. If you want any help or if you want my input on anything you're working on feel free to reach out on the [Discord](https://discord.gg/mwVAjKwPus) and I'd be happy to help.

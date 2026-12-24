@@ -6,7 +6,7 @@ description: Walk through first-run setup from administrator creation through st
 
 Open `/setup` on your new Flare instance. Create your administrator account, choose storage and decide who can join. Appearance and email are optional. After setup, edit your administrator account in **Profile** and instance options in **Settings**.
 
-Choose **Setup guide** in the header on any step to open the guide in a new tab, leaving your entered values in the setup tab. Stable builds open their release's setup guide. Rolling builds open the published rolling guide, which may be ahead of an older rolling installation. Unknown or other prerelease versions open [Versions](/versions) so you can choose documentation. Custom builds use their [package version and release channel](/hosting/configuration#core-environment-variables).
+Choose **Setup guide** in the header on any step to open the guide for the installed version in a new tab, leaving your entered values in the setup tab.
 
 ## 1. Create the administrator
 
@@ -14,15 +14,9 @@ Enter a username, email address, and password of at least eight characters and a
 
 <Screenshot src="/screenshots/documentation-links/setup-desktop.webp" alt="First-run account form with a Setup guide link in the header" caption="Keep the setup guide alongside the form as you create the first administrator." />
 
-::: details Find the guide on a phone
-<div style="max-width: 390px; margin-inline: auto">
-<Screenshot src="/screenshots/documentation-links/setup-mobile.webp" alt="Mobile first-run setup with the Setup guide link above the account form" caption="Setup guide remains available at every step on narrow screens." />
-</div>
-:::
-
 The initial administrator is explicitly exempt from required email verification so an optional email step cannot lock you out. That exemption does not prove ownership of the address and does not, on its own, enable password recovery. Verify a recovery address after email is configured.
 
-Only this form creates the first account. Until it has, registration is closed to everyone, invite links included: `POST /api/auth/register` answers `404` with an empty body, as it does while registration is closed, and SSO sign-in creates no account. In 3.2.0 and earlier, a registration sent before setup created the first account, as an administrator, and setup could no longer run. Instances that have finished setup see no change.
+Only this form creates the first account. Until it has, registration is closed to everyone, invite links included: `POST /api/auth/register` answers `404` with an empty body, as it does while registration is closed, and SSO sign-in creates no account.
 
 ## 2. Choose storage
 
@@ -70,4 +64,4 @@ Before account creation, form values live only in memory. Refreshing starts over
 
 After creation, the address names the current step: `/setup?step=appearance`, `email`, or `ready`. Refreshing returns to that step; any other value opens the appearance step. If automatic sign-in fails, the account has still been created; use the offered sign-in link, and signing in returns you to the same step. A signed-out administrator can sign in to continue, but accounts without Administrator cannot administer setup. Older `/setup/email` links redirect to the email step in the unified flow.
 
-Existing instances are not forced through setup after upgrading. Flare shows the setup form only when its database answers and holds no accounts. While Flare can't read its database, the home page and `/setup` show **Couldn’t load this page**, and other pages no longer send you to setup; earlier versions showed the first-run form during a database outage. See [Couldn’t load this page](/hosting/troubleshooting#couldn-t-load-this-page). If an established installation presents a fresh setup form while its database is reachable, Flare is connected to a database with no accounts. Check the database connection and persistent volumes before completing setup again; you may be looking at an empty database.
+Existing instances are not forced through setup after upgrading. Flare shows the setup form only when its database answers and holds no accounts. While Flare can't read its database, the home page and `/setup` show **Couldn’t load this page**, and other pages no longer send you to setup. See [Couldn’t load this page](/hosting/troubleshooting#couldn-t-load-this-page). If an established installation presents a fresh setup form while its database is reachable, Flare is connected to a database with no accounts. Check the database connection and persistent volumes before completing setup again; you may be looking at an empty database.
