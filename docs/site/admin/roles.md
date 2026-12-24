@@ -227,35 +227,3 @@ Existing dashboard clients must replace scalar `role` values with `roleIds` on c
 | A saved token stops working                    | Check its scope, the owner's current role grants, token revocation/expiry, and email access.                                                 |
 | A user sees stale controls after a role change | Refresh the page. Authorization already uses current server permissions.                                                                     |
 | Removing a role or account is refused          | Establish another accessible administrator before retrying.                                                                                  |
-
-## Reproduce the permission checks locally
-
-Contributors can run the real browser/API regression script against an isolated local instance. Start Flare on `http://127.0.0.1:3060` (or set `FLARE_ROLES_TEST_ORIGIN` to another loopback origin), complete setup with the demonstration name **Alex**, email `alex@example.test`, and password `Roles-demo-only-2026!`. Use a disposable database and local storage; the script creates accounts, roles, tokens, and files and temporarily changes Everyone and edits instance settings. These credentials are public fixtures, never production credentials.
-
-From the repository root:
-
-```sh
-npm ci --prefix docs/site
-cd docs/site
-npx playwright install chromium
-cd ../..
-node scripts/roles/verify.cjs
-```
-
-Linux hosts also need Playwright's browser system libraries; a machine administrator can install those using `npx playwright install-deps chromium`. The script rejects non-loopback hostnames. `PW_CHROMIUM_EXECUTABLE_PATH` can select an existing Chromium binary.
-
-The checks exercise first-account grants, additive roles, role and account hierarchy, self-escalation rejection, administrator recovery guards, delegated settings writes, credential redaction, live session/token revocation, and private uploads without sharing permission. Review its JSON results and exit status. It restores Everyone's starting grants on completion but deliberately leaves demonstration fixtures for inspection; discard the whole isolated instance afterward. The [session request walkthrough](/api/roles#run-a-request-against-a-disposable-instance) provides a smaller manual create/assign/remove example.
-
-For the file-card and session-revocation UI checks, run this second script against the same disposable setup after the first script has finished:
-
-```sh
-node scripts/roles/verify-ui.cjs
-```
-
-It verifies that sharing-only roles can save a file password, editing-only roles can open expiration controls and cancel a schedule, and a real `204` session-revocation response closes the confirmation and signs out the target. It also injects a plain-text `403` and JSON `409` to test error rendering; those failure cases are simulations, clearly labeled in the result output. The script temporarily changes Everyone, restores its original grants, and removes its own fixture account and role. Run the scripts sequentially so their permission fixtures do not interfere.
-
-To refresh the handbook screenshot of revoked sessions, set `FLARE_ROLES_UI_SCREENSHOTS` to a temporary directory and run the script against a production build. It captures three UI states; review `sessions-revoked.webp` and copy only that one to `docs/images/roles/`.
-
-To check that the dashboard bar follows the same permissions, run `node scripts/navigation/verify-ui.cjs` against this instance afterward. [Navigation browser checks](/contributing#navigation-browser-checks) describes what it covers.
-
-The separate [PostgreSQL regression recipe](/contributing#database-permission-and-avatar-regression-tests) verifies transaction, cleanup, and avatar-upload races. Set both `FLARE_ROLES_DATABASE_URL` and `FLARE_AVATAR_DATABASE_URL` to separate disposable databases; omitting either skips its suite. These are separate from the running browser-demo instance above.

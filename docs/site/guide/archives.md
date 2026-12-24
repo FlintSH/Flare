@@ -22,7 +22,7 @@ Existing files and links stay unchanged. Private output with no profile (**Priva
 
 Archive activity can appear in the administrator's [audit log](../admin/audit), including archive filenames, opened member paths, outcomes, and the acting account when available. File passwords and entry contents are not recorded as audit metadata. Making an archive private or deleting it does not remove its existing audit history.
 
-The screenshots below show real operations with disposable demonstration files. Watch the recorded [library workflows](../demos#browse-and-extract-an-archive), [large-archive previews](../demos#preview-files-in-a-large-archive), and [shared browsing](../demos#browse-and-download-a-shared-archive), or [reproduce them locally](../contributing#archive-browser-checks-and-demos).
+The screenshots below show real operations with disposable demonstration files. Watch the recorded [library workflows](../demos#browse-and-extract-an-archive), [large-archive previews](../demos#preview-files-in-a-large-archive), and [shared browsing](../demos#browse-and-download-a-shared-archive).
 
 ## Browse and preview entries
 

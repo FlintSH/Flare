@@ -9,7 +9,6 @@ docs
 .github
 __tests__
 scripts/docker
-scripts/timeline
 .env
 .env.*
 .dockerignore
