@@ -707,6 +707,8 @@ Alternatively, **`PUT /api/files/chunks`** accepts the same body plus `uploadId`
 
 Completion accepts permitted upload-option overrides, but cannot change the profile, folder, or naming strategy chosen at initialization. The restrictions of a [token with upload settings](./authentication#upload-settings-on-a-token) still apply. Repeating completion after a lost response returns the existing file while the upload session remains available, or waits for the completion still running; it does not publish another copy or enqueue another normal file-ready event. After a `5xx`, complete again with the same parts: Flare keeps the assembled file until the session ends.
 
+When a listed part hasn't arrived, or the listed parts don't add up to the declared size, completion answers `400`, says what is wrong, and keeps the upload. [Inspect the session](#optional-inspect-and-resume-a-session) to see which parts Flare has, send the missing ones, and complete again with all of them.
+
 ### Session lifetime and recovery
 
 Upload metadata expires after **24 hours of inactivity**. Inspecting the session, requesting a part URL, successfully sending a part, or completing refreshes activity. Completion does not create an indefinite retention guarantee. The session ID is scoped to its account and, for bound tokens, its profile.

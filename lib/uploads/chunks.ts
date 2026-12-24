@@ -628,6 +628,34 @@ export async function completeChunkUpload(
   return uploadLinks(await completion, user)
 }
 
+/** Joining uses the parts up, so a list that isn't complete is refused first. */
+async function requireAllParts(
+  metadata: UploadMetadata,
+  storage: StorageProvider,
+  parts: { PartNumber: number }[]
+) {
+  // A bucket that has joined them, or doesn't let Flare list them, can't tell.
+  const stored = await storage
+    .listUploadedParts(metadata.fileKey, metadata.s3UploadId)
+    .catch(() => null)
+  if (!stored) return
+  const sizes = new Map(stored.map((part) => [part.PartNumber, part.size]))
+  const missing = parts.find((part) => !sizes.has(part.PartNumber))
+  const size = parts.reduce(
+    (sum, part) => sum + (sizes.get(part.PartNumber) ?? 0),
+    0
+  )
+  if (!missing && size === metadata.totalSize) return
+  // An earlier attempt may have joined them without publishing the file.
+  const joined = await storage.getFileSize(metadata.fileKey).catch(() => null)
+  if (joined !== null) return
+  throw new UploadError(
+    missing
+      ? `Part ${missing.PartNumber} has not arrived. Send it, then complete the upload again.`
+      : `The listed parts hold ${size} bytes, but the file has ${metadata.totalSize}. Complete the upload again with all of its parts.`
+  )
+}
+
 async function joinAndPublish(
   user: AuthenticatedUser,
   id: string,
@@ -642,6 +670,7 @@ async function joinAndPublish(
   const where = { userId: user.id, path: metadata.fileKey }
   const published = await prisma.file.findFirst({ where })
   if (published) return published
+  await requireAllParts(metadata, storage, parts)
 
   // Joining fails when an earlier attempt already did it; then the finished
   // file is there and only needs publishing.

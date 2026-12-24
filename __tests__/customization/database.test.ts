@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import { rm, stat } from 'node:fs/promises'
+import { readFile, rm, stat } from 'node:fs/promises'
 import { join } from 'node:path'
 import {
   afterAll,
@@ -1504,6 +1504,68 @@ suite('customization contracts against disposable PostgreSQL', () => {
     expect(await chunks.getUploadMetadata(finished.data.uploadId)).toBeNull()
     expect(abort).not.toHaveBeenCalled()
     abort.mockRestore()
+  })
+
+  it('keeps a chunk upload finished without one of its parts, and completes it once that is sent', async () => {
+    const pieces = ['First part, ', 'the second, ', 'and the last.']
+    const text = pieces.join('')
+    const { data, metadata } = await startChunk(text)
+    const { PUT } =
+      await import('@/app/api/files/chunks/[uploadId]/part/[partNumber]/route')
+    const { POST } =
+      await import('@/app/api/files/chunks/[uploadId]/complete/route')
+    const url = `/api/files/chunks/${data.uploadId}`
+    const send = async (part: number) => {
+      const response = await PUT(
+        new Request(`http://localhost${url}/part/${part}`, {
+          method: 'PUT',
+          body: pieces[part - 1],
+        }),
+        {
+          params: Promise.resolve({
+            uploadId: data.uploadId,
+            partNumber: String(part),
+          }),
+        }
+      )
+      expect(response.status).toBe(200)
+    }
+    const finish = async (...parts: number[]) => {
+      const response = await POST(
+        jsonRequest(`${url}/complete`, {
+          parts: parts.map((PartNumber) => ({ PartNumber, ETag: 'any' })),
+        }),
+        { params: Promise.resolve({ uploadId: data.uploadId }) }
+      )
+      return { status: response.status, body: await response.json() }
+    }
+
+    await send(1)
+    await send(3)
+    // Whether the client knows of the part or not.
+    expect(await finish(1, 3)).toEqual({
+      status: 400,
+      body: {
+        error: `The listed parts hold 25 bytes, but the file has ${text.length}. Complete the upload again with all of its parts.`,
+      },
+    })
+    expect(await finish(1, 2, 3)).toEqual({
+      status: 400,
+      body: {
+        error:
+          'Part 2 has not arrived. Send it, then complete the upload again.',
+      },
+    })
+    await send(2)
+    expect(await finish(1, 3)).toMatchObject({ status: 400 })
+
+    const finished = await finish(1, 2, 3)
+    expect(finished.status).toBe(200)
+    expect(await readFile(join(process.cwd(), metadata.fileKey), 'utf8')).toBe(
+      text
+    )
+    // Repeating it returns the same file.
+    expect((await finish(1, 2, 3)).body.id).toBe(finished.body.id)
   })
 
   it('pins multipart sessions to their actual initializing backend and rejects unknown old sessions', async () => {
