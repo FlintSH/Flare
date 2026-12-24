@@ -1365,10 +1365,6 @@ select:disabled {
   border-radius: 12px;
   background: var(--background);
 }
-.release-original pre {
-  max-width: 100%;
-  overflow-x: auto;
-}
 
 @media (min-width: 960px) {
   .Layout .VPSidebar {

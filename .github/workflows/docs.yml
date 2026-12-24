@@ -112,7 +112,7 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: npm run build:releases --prefix docs/site
-      - name: Test stable content, archives, comparisons and explicit rolling access
+      - name: Test stable content, archives and explicit rolling access
         if: github.event_name != 'pull_request'
         run: npm run test:releases --prefix docs/site
       - name: Save archive browser failure evidence

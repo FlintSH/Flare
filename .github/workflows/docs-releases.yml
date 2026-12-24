@@ -39,8 +39,6 @@ on:
       - 'docs/site/changelog.md'
       - '!docs/*.md'
       - '!docs/images/**'
-      - 'docs/images/handbook/docs-versions.webp'
-      - 'docs/images/handbook/docs-rolling.webp'
       - 'docs/images/timeline/library-desktop.webp'
       - 'docs/images/image-gallery/after-390.png'
       - '!.github/assets/**'
@@ -99,7 +97,7 @@ jobs:
           until [ -f "$RUNNER_TEMP/browser-install.status" ]; do sleep 1; done
           cat "$RUNNER_TEMP/browser-install.log"
           exit "$(cat "$RUNNER_TEMP/browser-install.status")"
-      - name: Test stable content, archives, comparisons and explicit rolling access
+      - name: Test stable content, archives and explicit rolling access
         run: npm run test:releases --prefix docs/site
       - name: Save archive browser failure evidence
         if: failure()

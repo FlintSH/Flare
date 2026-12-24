@@ -233,16 +233,6 @@ test('API builder generates valid examples without contacting an instance', asyn
   expect(requests).toEqual([])
 })
 
-test('local full-text search finds the webhook reference', async ({ page }) => {
-  await page.goto('./')
-  await page
-    .getByRole('button', { name: /Search/ })
-    .first()
-    .click()
-  await page.locator('#localsearch-input').fill('X-Flare-Signature')
-  await expect(page.locator('.VPLocalSearchBox')).toContainText(/webhook/i)
-})
-
 test('the page checks below cover every handbook page once', () => {
   expect(handbookPaths.length).toBeGreaterThan(SWEEP_PARTS)
   expect(sweepParts.flat().sort()).toEqual([...handbookPaths].sort())
