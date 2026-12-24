@@ -3,6 +3,7 @@ import { Readable } from 'node:stream'
 
 import type { StorageProvider } from '@/lib/storage'
 import { uploadDisplayName } from '@/lib/uploads/display-name'
+import { uploadRequestOptionFields } from '@/lib/uploads/schema'
 
 export type UploadLimit = 'size' | 'quota' | null
 
@@ -46,8 +47,8 @@ interface ParseUploadOptions {
 
 /**
  * Parses a multipart/form-data request containing a single file and streams the
- * file directly to storage without buffering it in memory. Other form fields are
- * collected and returned alongside the file metadata.
+ * file directly to storage without buffering it in memory. The upload options
+ * among the form's fields are returned alongside the file metadata.
  */
 export async function parseSingleFileUpload({
   req,
@@ -173,8 +174,10 @@ export async function parseSingleFileUpload({
     }
     req.signal.addEventListener('abort', onRequestAbort, { once: true })
 
+    // Keeping every field would let a form fill the memory: they count
+    // towards no limit.
     bb.on('field', (name, value) => {
-      fields[name] = value
+      if (Object.hasOwn(uploadRequestOptionFields, name)) fields[name] = value
     })
 
     bb.on('file', (name, fileStream, info) => {
