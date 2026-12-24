@@ -12,6 +12,10 @@ import { getEmailConfig } from '@/lib/email/config'
 import { emailLinkAvailable, isEmailLinkPurpose } from '@/lib/email/links'
 import { clearVideoPosterMemoryCache } from '@/lib/files/video-poster'
 import { HttpError } from '@/lib/http/errors'
+import {
+  WEBHOOK_MAX_PENDING,
+  WEBHOOK_MAX_PENDING_PER_USER,
+} from '@/lib/integrations/webhooks'
 import { deleteExpiredTransfers } from '@/lib/mcp/transfer'
 import { cleanUpSignIn } from '@/lib/oauth/cleanup'
 import { OCR_MODEL, ocrModelDirectory } from '@/lib/ocr/model'
@@ -68,8 +72,6 @@ import {
 const BATCH_DEADLINE_MS = 25_000
 const WEBHOOK_RETRY_WINDOW_MS = 7 * 24 * 60 * 60 * 1000
 const WEBHOOK_RETRY_COOLDOWN_MS = 60_000
-const WEBHOOK_MAX_PENDING = 1000
-const WEBHOOK_MAX_PENDING_PER_USER = 5000
 /** Matches `deliverWebhook` in `lib/integrations/webhooks.ts`: all 3xx and 4xx except 408 and 429 are permanent. */
 const PERMANENT_WEBHOOK_ERROR_PATTERN =
   /\bHTTP\s+(?:3\d\d|4(?!08\b|29\b)\d\d)\b/i

@@ -21,6 +21,7 @@ import type { Readable } from 'node:stream'
 import { contentDisposition } from '@/lib/files/content-disposition'
 import { loggers } from '@/lib/logger'
 import { validateStoragePath } from '@/lib/security/paths'
+import { MAX_UPLOAD_PARTS } from '@/lib/uploads/defaults'
 
 import { isMissingObject } from '../missing'
 import { s3StorageTarget } from '../targets'
@@ -40,15 +41,13 @@ import type {
 const logger = loggers.storage.getChildLogger('s3')
 
 const MIN_PART_SIZE = 5 * 1024 * 1024
-/** S3 refuses a multipart upload of more parts than this. */
-const MAX_PARTS = 10_000
 
 /**
  * 5 MiB parts, or larger ones for a stream expected to need more than about
  * 9,000 of them: the margin covers a hint that runs short.
  */
 export function uploadPartSize(sizeHint: number): number {
-  const needed = Math.ceil(sizeHint / (MAX_PARTS * 0.9))
+  const needed = Math.ceil(sizeHint / (MAX_UPLOAD_PARTS * 0.9))
   return Math.max(MIN_PART_SIZE, Math.ceil(needed / 1024 / 1024) * 1024 * 1024)
 }
 

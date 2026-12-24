@@ -155,7 +155,6 @@ export function ExpiryField({
   value: string
   onChange: (value: string) => void
   scopes: readonly string[]
-  /** The token being edited; left out for a new one. */
   token?: Pick<Token, 'expiresAt' | 'scopes'>
   disabled?: boolean
 }) {
