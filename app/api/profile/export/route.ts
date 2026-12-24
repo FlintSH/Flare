@@ -3,9 +3,6 @@ import { requireAccount } from '@/lib/http/access'
 import { routes } from '@/lib/http/route'
 import { exportAccountData, exportFilename } from '@/lib/users/export'
 
-export const dynamic = 'force-dynamic'
-export const fetchCache = 'force-no-store'
-
 const api = routes('/api/profile/export')
 
 const exportHeaders = (filename: string) => ({

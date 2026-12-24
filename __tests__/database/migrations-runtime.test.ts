@@ -31,32 +31,18 @@ import {
 } from '@/lib/database/migrations/runner'
 
 import { type RunQuery, readCatalog } from '../fixtures/database-catalog'
+import { testDatabaseUrl } from '../helpers/database'
 
-// Everything here runs against real databases. The one in the variable is only
+// Everything here runs against real databases. The suite's own is only
 // a way in: each case creates its own beside it, so the user has to be allowed
 // to, and drops it at the end.
-const adminUrl = process.env.FLARE_MIGRATIONS_DATABASE_URL
+const adminUrl = testDatabaseUrl('migrations')
 const suite = adminUrl ? describe : describe.skip
 
 vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 })
 
-const NAME = 'flare_migrations_test'
+const NAME = 'flare_test_migrations'
 const repo = path.resolve(__dirname, '../..')
-
-function checkedUrl(raw: string): URL {
-  const url = new URL(raw)
-  if (
-    !['postgres:', 'postgresql:'].includes(url.protocol) ||
-    !['localhost', '127.0.0.1'].includes(url.hostname) ||
-    url.pathname !== `/${NAME}` ||
-    !!url.hash ||
-    !!url.search
-  )
-    throw new Error(
-      `Use a local database named ${NAME}; never an application database`
-    )
-  return url
-}
 
 const databases = new Set<string>()
 const clients = new Set<PrismaClient>()
@@ -65,7 +51,7 @@ let admin: PrismaClient
 
 /** The URL of a database of this suite that doesn't exist yet. */
 async function missingDatabase(name: string): Promise<URL> {
-  const url = checkedUrl(adminUrl!)
+  const url = new URL(adminUrl!)
   const database = `${NAME}_${name}`
   await admin.$executeRawUnsafe(
     `DROP DATABASE IF EXISTS ${quoteName(database)} WITH (FORCE)`
@@ -162,7 +148,7 @@ async function result(program: ReturnType<typeof run>) {
 suite('database migrations', () => {
   let all: Migration[]
   beforeAll(async () => {
-    admin = await connect(checkedUrl(adminUrl!).href)
+    admin = await connect(adminUrl!)
     all = await readMigrations(path.join(repo, 'prisma', 'migrations'))
   })
   afterEach(async () => {
@@ -549,23 +535,13 @@ suite('database migrations', () => {
       expect(again.text).toContain('No pending migrations to apply.')
       expect(await password()).toMatch(/^\$argon2id\$/)
 
-      // The commands and scripts people run in the container.
-      await client.file.update({
-        where: { id },
-        data: { password: 'legacy secret' },
-      })
-      const [status, passwords, config, other] = await Promise.all([
+      // The commands people run in the container.
+      const [status, other] = await Promise.all([
         result(run(url, PREPARE, 'prisma', 'migrate', 'status')),
-        result(run(url, 'scripts/hash-file-passwords.js')),
-        result(run(url, 'scripts/migrate-config.js')),
         result(run(url, PREPARE, 'prisma', 'studio')),
       ])
       expect(status).toMatchObject({ status: 0 })
       expect(status.text).toContain('Database schema is up to date!')
-      expect(passwords).toMatchObject({ status: 0 })
-      expect(await password()).toMatch(/^\$argon2id\$/)
-      expect(config).toMatchObject({ status: 0 })
-      expect(await client.config.count()).toBe(1)
       expect(other).toMatchObject({ status: 1 })
       expect(other.text).toContain('bun install')
     })
@@ -590,7 +566,7 @@ suite('database migrations', () => {
     ] as const)(
       'ends on %s while it waits for the database',
       async (signal, status) => {
-        const url = checkedUrl(adminUrl!)
+        const url = new URL(adminUrl!)
         url.port = '1'
         const program = run(url.href, PREPARE)
         await vi.waitFor(

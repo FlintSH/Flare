@@ -13,9 +13,11 @@ import path from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 
+import { testDatabaseUrl } from '../helpers/database'
+
 // Runs Flare's real server entry under Bun, as production does, against a
 // migrated database.
-const databaseUrl = process.env.FLARE_SERVER_DATABASE_URL
+const databaseUrl = testDatabaseUrl('server')
 const suite = databaseUrl ? describe : describe.skip
 
 const ENTRY = path.resolve('server/index.ts')
@@ -66,7 +68,7 @@ async function startFlare(
         HOME: process.env.HOME,
         NODE_ENV: 'production',
         PORT: String(port),
-        DATABASE_URL: databaseUrl,
+        DATABASE_URL: databaseUrl!,
         NEXTAUTH_URL: `http://localhost:${port}`,
         NEXTAUTH_SECRET: 'server-entry-test-secret-for-a-disposable-database',
         FLARE_OCR_MODEL_DIR: models,

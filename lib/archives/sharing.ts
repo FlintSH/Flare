@@ -12,12 +12,7 @@ import {
   retryAfterMinutes,
 } from '@/lib/files/access'
 import { refuseApiCredentials } from '@/lib/http/access'
-import {
-  assertSameOrigin,
-  mediaType,
-  readBody,
-  readJson,
-} from '@/lib/http/request'
+import { assertSameOrigin, mediaType, readJson } from '@/lib/http/request'
 import { getUserAccess } from '@/lib/permissions/server'
 import { rateLimit, requestLimit } from '@/lib/security/rate-limit'
 
@@ -57,14 +52,15 @@ const limiters = {
 export const SHARED_ARCHIVE_BODY_TIMEOUT_MS = 5_000
 
 /** Reads a small body within its own deadline, before any archive work. */
-export async function sharedArchiveBody(request: Request, allowForm = false) {
+export async function sharedArchiveBody(request: Request) {
   const deadline = AbortSignal.timeout(SHARED_ARCHIVE_BODY_TIMEOUT_MS)
   try {
-    return await readSharedBody(
-      request,
-      AbortSignal.any([request.signal, deadline]),
-      allowForm
-    )
+    if (mediaType(request) !== 'application/json')
+      throw new ArchiveError('Use application/json.', 415)
+    return await readJson(request, {
+      limit: ARCHIVE_BODY_LIMIT,
+      signal: AbortSignal.any([request.signal, deadline]),
+    })
   } catch (error) {
     if (request.signal.aborted)
       throw new ArchiveError('Archive request was cancelled.', 408)
@@ -75,28 +71,6 @@ export async function sharedArchiveBody(request: Request, allowForm = false) {
       )
     throw error
   }
-}
-
-async function readSharedBody(
-  request: Request,
-  signal: AbortSignal,
-  allowForm: boolean
-) {
-  const type = mediaType(request)
-  if (allowForm && type === 'application/x-www-form-urlencoded') {
-    const fields = new URLSearchParams(
-      (await readBody(request, ARCHIVE_BODY_LIMIT, { signal })).toString('utf8')
-    )
-    if ([...fields.keys()].some((key) => fields.getAll(key).length !== 1))
-      throw new ArchiveError('Use each archive field only once.', 400)
-    return Object.fromEntries(fields)
-  }
-  if (type !== 'application/json')
-    throw new ArchiveError(
-      allowForm ? 'Use JSON or a URL-encoded form.' : 'Use application/json.',
-      415
-    )
-  return readJson(request, { limit: ARCHIVE_BODY_LIMIT, signal })
 }
 
 /**

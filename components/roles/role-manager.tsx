@@ -247,7 +247,6 @@ export function RoleManager() {
               </Alert>
             )}
             {draft && (
-              // react-doctor-disable-next-line react-doctor/no-prevent-default -- a client editor that saves through the API and keeps its draft when a save fails
               <form
                 id="role-editor"
                 ref={editorRef}

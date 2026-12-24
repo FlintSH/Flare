@@ -39,7 +39,7 @@ export const GET = api(
   { audit }
 )
 
-/** Form or JSON download with the file password in the body. */
+/** JSON download with the file password in the body. */
 export const POST = api(
   async (request, { params }: Context) => {
     const { id } = await params
@@ -47,7 +47,7 @@ export const POST = api(
     await sharedArchiveGuard(request, 'entry')
     const input = parseInput(
       sharedArchiveEntrySchema,
-      await sharedArchiveBody(request, true)
+      await sharedArchiveBody(request)
     )
     const access = await authorizeSharedArchive(
       id,

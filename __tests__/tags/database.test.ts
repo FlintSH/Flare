@@ -10,6 +10,8 @@ import {
   vi,
 } from 'vitest'
 
+import { testDatabaseUrl } from '../helpers/database'
+
 const authentication = vi.hoisted(() => ({ userId: 'tag-owner' }))
 vi.mock('@/lib/http/access', () => ({
   requireAccount: async () => ({
@@ -19,11 +21,8 @@ vi.mock('@/lib/http/access', () => ({
   }),
 }))
 
-const databaseUrl = process.env.FLARE_TAGS_DATABASE_URL
+const databaseUrl = testDatabaseUrl('tags')
 const suite = databaseUrl ? describe : describe.skip
-
-// Real queries; a full parallel run can take one past the 5 s default.
-vi.setConfig({ testTimeout: 30_000 })
 
 suite('vault tags against disposable PostgreSQL', () => {
   let prisma: typeof import('@/lib/database/prisma').prisma
@@ -35,16 +34,7 @@ suite('vault tags against disposable PostgreSQL', () => {
   let worker: typeof import('@/lib/tags/worker')
 
   beforeAll(async () => {
-    const url = new URL(databaseUrl!)
-    if (
-      !['localhost', '127.0.0.1'].includes(url.hostname) ||
-      (!/^flare_tags_test_/.test(url.searchParams.get('schema') ?? '') &&
-        !/^\/flare_tags_test_/.test(url.pathname))
-    )
-      throw new Error(
-        'Use a disposable local flare_tags_test_ database or schema'
-      )
-    vi.stubEnv('DATABASE_URL', url.toString())
+    vi.stubEnv('DATABASE_URL', databaseUrl!)
     prisma = (await import('@/lib/database/prisma')).prisma
     service = await import('@/lib/tags/service')
     tags = await import('@/app/api/tags/route')

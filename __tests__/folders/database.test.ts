@@ -9,6 +9,8 @@ import {
   vi,
 } from 'vitest'
 
+import { testDatabaseUrl } from '../helpers/database'
+
 const authentication = vi.hoisted(() => ({ userId: 'folder-owner' }))
 vi.mock('@/lib/http/access', () => ({
   requireAccount: async () => ({
@@ -21,11 +23,8 @@ vi.mock('@/lib/files/expiry', () => ({
   getFilesExpirationInfo: async () => new Map(),
 }))
 
-const databaseUrl = process.env.FLARE_FOLDERS_DATABASE_URL
+const databaseUrl = testDatabaseUrl('folders')
 const suite = databaseUrl ? describe : describe.skip
-
-// Real queries; a full parallel run can take one past the 5 s default.
-vi.setConfig({ testTimeout: 30_000 })
 
 suite('vault folders against disposable PostgreSQL', () => {
   let prisma: typeof import('@/lib/database/prisma').prisma
@@ -38,17 +37,7 @@ suite('vault folders against disposable PostgreSQL', () => {
   let bulk: typeof import('@/app/api/files/folders/route')
 
   beforeAll(async () => {
-    const url = new URL(databaseUrl!)
-    if (
-      !['localhost', '127.0.0.1'].includes(url.hostname) ||
-      (!/^flare_folders_test_/.test(url.searchParams.get('schema') ?? '') &&
-        !/^\/flare_folders_test_/.test(url.pathname))
-    ) {
-      throw new Error(
-        'Use a disposable local flare_folders_test_ database or schema'
-      )
-    }
-    vi.stubEnv('DATABASE_URL', url.toString())
+    vi.stubEnv('DATABASE_URL', databaseUrl!)
     prisma = (await import('@/lib/database/prisma')).prisma
     service = await import('@/lib/folders/service')
     shared = await import('@/lib/folders/shared')

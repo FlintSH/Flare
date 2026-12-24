@@ -163,6 +163,22 @@ describe('a resized copy of a stored image', () => {
     })
   })
 
+  it('leaves the location and other EXIF data out of the copy', async () => {
+    const tagged = await solid(900, 600)
+      .jpeg()
+      .withExif({
+        IFD0: { Artist: 'canary-photographer' },
+        IFD3: { GPSLatitudeRef: 'N', GPSLatitude: '37/1 46/1 30/1' },
+      })
+      .toBuffer()
+    expect((await sharp(tagged).metadata()).exif?.toString('latin1')).toContain(
+      'canary-photographer'
+    )
+    const copy = await resizedThumbnail(file('tagged.jpg', tagged), 256)
+    expect(copy!.toString('latin1')).not.toContain('canary-photographer')
+    expect((await sharp(copy!).metadata()).exif).toBeUndefined()
+  })
+
   it.each([
     ['an SVG', 'svg'],
     ['an animated GIF', 'gif'],

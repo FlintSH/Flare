@@ -6,8 +6,6 @@ description: Connect an OpenID Connect provider, understand provisioning and ema
 
 Flare supports one configured OpenID Connect provider. Users can sign in through your existing identity service while Flare retains its own accounts, file ownership, and roles. Configure it under **Settings → Access → Single sign-on (OIDC)** with `settings.security`.
 
-The 2.1 dependency refresh preserves existing provider settings and issuer/subject bindings; it does not enable email-only account linking. After [upgrading](/hosting/maintenance#upgrading-from-an-older-version), test both a linked SSO account and your local administrator fallback.
-
 ## Connect a provider
 
 The administrator recovery safeguard checks that an SSO-only administrator’s saved issuer matches the configured, enabled provider. A trailing slash on the issuer URL doesn't affect the match. Disabling or changing the only working administrator provider is refused; create and test a local-password administrator before making that change.
@@ -38,9 +36,9 @@ The sign-in button starts SSO with a `POST` that carries the page's CSRF token. 
 - It carries a `nonce`. Flare sends none, so a token with one was issued for another request.
 - Its `at_hash` doesn't match the access token issued with it.
 
-Flare 3.2.0 and earlier made the same checks through next-auth, but accepted only RS256 signatures; Flare now accepts any algorithm the provider's published key supports, such as ES256. Some rolling builds from December 2026 checked only the signature, issuer, audience and expiry, allowed 15 seconds of clock difference, and started SSO from a plain link.
+Flare accepts any algorithm the provider's published key supports, such as ES256.
 
-When a provider replaces a signing key, even under the same key ID, Flare fetches the key set again as soon as a token doesn't verify with its saved copy, at most once every 30 seconds. Some rolling builds kept refusing sign-ins for up to 10 minutes after such a change.
+When a provider replaces a signing key, even under the same key ID, Flare fetches the key set again as soon as a token doesn't verify with its saved copy, at most once every 30 seconds.
 
 When the provider refuses, the code exchange fails or one of these checks fails, Flare writes `SSO sign-in failed:` and the reason to the server log at the `error` level, for example `SSO sign-in failed: OIDC ID token azp claim names another client`. The person only sees a generic message. The line can quote the provider's own error text, but Flare never writes tokens or the client secret to it.
 
@@ -62,15 +60,15 @@ Flare's account rules don't write that line. When the provider shared no email, 
 
 These settings are stored in the database. There are no `FLARE_OIDC_*` server environment overrides in the current implementation.
 
-The client secret never shows again once saved. Leaving the field empty keeps it, as long as the issuer URL stays the same. When you change the issuer, enter the client secret again in the same save; otherwise Flare answers **Enter the client secret again when changing the OIDC issuer** and saves nothing, so a saved secret is never sent to a provider it was not saved for. A trailing slash on the issuer doesn't count as a change. Earlier versions kept the saved secret for a new issuer.
+The client secret never shows again once saved. Leaving the field empty keeps it, as long as the issuer URL stays the same. When you change the issuer, enter the client secret again in the same save; otherwise Flare answers **Enter the client secret again when changing the OIDC issuer** and saves nothing, so a saved secret is never sent to a provider it was not saved for. A trailing slash on the issuer doesn't count as a change.
 
-With auto-login on, every sign-out opens `/auth/login?local=1`, so Flare doesn't send the person straight back to the provider. That includes **Sign out** in the account menu, the phone navigation sheet, Profile, and the email verification page, and the sign-out after someone deletes their own account. Signing out of Flare doesn't end the provider's own session; choosing the sign-in button can still continue without a password prompt. Earlier builds sent the Profile button, the verification page's **Sign out**, and account deletion to the auto-login page. An active provider session could then sign the person straight back in or, after deletion, create a new, empty account when **Auto-provision users** is on.
+With auto-login on, every sign-out opens `/auth/login?local=1`, so Flare doesn't send the person straight back to the provider. That includes **Sign out** in the account menu, the phone navigation sheet, Profile, and the email verification page, and the sign-out after someone deletes their own account. Signing out of Flare doesn't end the provider's own session; choosing the sign-in button can still continue without a password prompt.
 
 A session that ends without a sign-out, for example one an administrator revokes, sends that browser to the usual login page on its next visit, where auto-login can sign it in again while the provider session lasts.
 
 ## Account creation and identity
 
-Flare identifies an OIDC account by **issuer and subject**, not by its email alone. A provider that sends the subject as a number, such as `12345`, links the account as that number's text, as Flare 3.2.0 and earlier did; some rolling builds from December 2026 refused such sign-ins. New provisioned accounts inherit **Everyone**, just like local registrations. Assign additional roles through **Users** when needed. Provider groups or role claims are not mapped to Flare roles; changing identity-provider membership does not edit Flare role assignments. Existing OIDC accounts keep their assigned Flare roles on sign-in.
+Flare identifies an OIDC account by **issuer and subject**, not by its email alone. A provider that sends the subject as a number, such as `12345`, links the account as that number's text. New provisioned accounts inherit **Everyone**, just like local registrations. Assign additional roles through **Users** when needed. Provider groups or role claims are not mapped to Flare roles; changing identity-provider membership does not edit Flare role assignments. Existing OIDC accounts keep their assigned Flare roles on sign-in.
 
 | Situation                                                             | Result                                      |
 | --------------------------------------------------------------------- | ------------------------------------------- |
@@ -82,7 +80,7 @@ Flare identifies an OIDC account by **issuer and subject**, not by its email alo
 | New identity without an email                                         | Sign-in rejected                            |
 | New identity without verified email when required                     | Sign-in rejected                            |
 
-When the ID token has no email, Flare asks the provider's userinfo endpoint for the same subject and takes both the address and `email_verified` from that answer. An `email_verified` in the ID token without an address there vouches for nothing, so an address userinfo doesn't mark verified counts as unverified. Flare 3.2.0 and earlier read only the ID token and refused such a sign-in. Some rolling builds from December 2026 took the ID token's `email_verified` for the userinfo address.
+When the ID token has no email, Flare asks the provider's userinfo endpoint for the same subject and takes both the address and `email_verified` from that answer. An `email_verified` in the ID token without an address there vouches for nothing, so an address userinfo doesn't mark verified counts as unverified.
 
 Precreating a local user with the same email does **not** provision an SSO identity. An explicit account-linking flow is not available. Local users continue using their password, and linked users use their original provider identity.
 
@@ -94,13 +92,13 @@ SSO-only accounts use the provider's MFA policy; Flare does not offer local auth
 
 If an account has both a local password and a provider binding and enables Flare's authenticator, OIDC sign-in is refused for that account. Use its password plus authenticator/recovery code or a registered passkey. This prevents the provider path from skipping the account's local second factor. Auto-login still has the `/auth/login?local=1` escape route for password and passkey sign-in.
 
-An account can separately enable **Require passkey to sign in**, including an SSO-only account. That opt-in setting blocks OIDC and all password sign-in for the account; it does not remove the provider binding. Activation requires a registered passkey, a recent passkey confirmation, and an account email address. The ten dedicated passkey recovery codes each allow emergency sign-in with the email address alone, without a provider round-trip or password. They are separate from authenticator recovery codes and must remain private.
+An account that turned on [**Require passkey to sign in**](/guide/security#require-a-passkey-for-sign-in) can't sign in through SSO, even when it is SSO-only; its provider link stays.
 
 Use `/auth/login?local=1` for **Sign in with a passkey** or **Use a passkey recovery code** when auto-login would otherwise redirect to the provider. Recovery keeps the requirement on and gives five minutes to add a key, replace the dedicated codes, or explicitly choose **Allow other sign-in methods**. Only disabling the requirement restores OIDC sign-in, subject to the normal provider and authenticator checks.
 
 An SSO-only owner cannot disable the requirement or remove the last optional passkey unless the matching provider remains enabled with an issuer, client ID, and client secret. That local configuration check does not contact the provider or prove continued provider access. If it fails, the requirement and its recovery codes remain in place; restore the provider or register a replacement key before relying on it.
 
-Keep an independently usable administrator method and saved recovery codes before changing the provider. If the administrator requires passkeys, its local password cannot serve as that fallback; keep a spare registered key and dedicated passkey recovery codes. Password resets and the email-policy recovery override do not disable an authenticator, remove registered passkeys, or turn off the requirement.
+Keep an independently usable administrator method and saved recovery codes before changing the provider. If the administrator requires passkeys, that means a spare registered key and dedicated passkey recovery codes; a password doesn't work as the fallback.
 
 ## Registration and auto-login
 

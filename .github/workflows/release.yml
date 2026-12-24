@@ -4,6 +4,13 @@ on:
   push:
     branches: [main]
     paths: ['package.json']
+  # For a version that a failed check kept from being released.
+  workflow_dispatch:
+
+# A push during a release waits, and then finds the version's tag.
+concurrency:
+  group: release
+  cancel-in-progress: false
 
 env:
   DOCKERHUB_REGISTRY: docker.io
@@ -12,6 +19,7 @@ env:
 jobs:
   check-version:
     name: Check Version Change
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -49,9 +57,24 @@ jobs:
         if: steps.check_version.outputs.should_release == 'true'
         run: node scripts/releases/notes.mjs "${{ steps.get_version.outputs.version }}"
 
-  docker-amd64:
-    name: Build and Push Docker Image (AMD64)
-    runs-on: ubuntu-latest
+  code-quality:
+    name: Code Quality
+    needs: [check-version]
+    if: needs.check-version.outputs.should_release == 'true'
+    permissions:
+      contents: read
+    uses: ./.github/workflows/code-quality.yml
+
+  docker:
+    name: Build and Push Docker Image (${{ matrix.arch }})
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-latest
+          - arch: arm64
+            runner: ubuntu-24.04-arm
     needs: [check-version]
     if: needs.check-version.outputs.should_release == 'true'
     permissions:
@@ -85,74 +108,37 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Build and push Docker images (AMD64)
+      - name: Build and push Docker images
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
           push: true
-          platforms: linux/amd64
+          platforms: linux/${{ matrix.arch }}
           tags: |
-            ${{ env.DOCKERHUB_REGISTRY }}/flintsh/flare:${{ needs.check-version.outputs.version }}-amd64
-            ${{ env.DOCKERHUB_REGISTRY }}/flintsh/flare:latest-amd64
-            ${{ env.GHCR_REGISTRY }}/flintsh/flare:${{ needs.check-version.outputs.version }}-amd64
-            ${{ env.GHCR_REGISTRY }}/flintsh/flare:latest-amd64
+            ${{ env.DOCKERHUB_REGISTRY }}/flintsh/flare:${{ needs.check-version.outputs.version }}-${{ github.run_id }}-${{ matrix.arch }}
+            ${{ env.GHCR_REGISTRY }}/flintsh/flare:${{ needs.check-version.outputs.version }}-${{ github.run_id }}-${{ matrix.arch }}
 
-  docker-arm64:
-    name: Build and Push Docker Image (ARM64)
-    runs-on: ubuntu-24.04-arm
-    needs: [check-version]
+  docker-test:
+    name: Docker Test
+    needs: [check-version, docker]
     if: needs.check-version.outputs.should_release == 'true'
     permissions:
-      packages: write
       contents: read
+    uses: ./.github/workflows/docker-test.yml
+    with:
+      image: ghcr.io/flintsh/flare:${{ needs.check-version.outputs.version }}-${{ github.run_id }}
 
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-
-      - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
-        with:
-          # The runner is discarded after the job, so removing the builder
-          # first only adds time.
-          cleanup: false
-
-      - name: Log in to Docker Hub
-        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
-        with:
-          username: ${{ secrets.DOCKERHUB_USERNAME }}
-          password: ${{ secrets.DOCKERHUB_TOKEN }}
-
-      - name: Log in to GitHub Container Registry
-        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
-        with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Build and push Docker images (ARM64)
-        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
-        with:
-          context: .
-          push: true
-          platforms: linux/arm64
-          tags: |
-            ${{ env.DOCKERHUB_REGISTRY }}/flintsh/flare:${{ needs.check-version.outputs.version }}-arm64
-            ${{ env.DOCKERHUB_REGISTRY }}/flintsh/flare:latest-arm64
-            ${{ env.GHCR_REGISTRY }}/flintsh/flare:${{ needs.check-version.outputs.version }}-arm64
-            ${{ env.GHCR_REGISTRY }}/flintsh/flare:latest-arm64
-
+  # The version and latest are published only after every check has passed, from
+  # the images that were tested. Those have the run in their tags, because a
+  # second run for the same version builds its own.
   docker-manifest:
     name: Create Multi-Architecture Manifest
     runs-on: ubuntu-latest
-    needs: [check-version, docker-amd64, docker-arm64]
+    needs: [check-version, code-quality, docker-test]
     if: needs.check-version.outputs.should_release == 'true'
     permissions:
       packages: write
       contents: read
-    outputs:
-      docker_tags: ${{ steps.meta.outputs.tags }}
-      ghcr_tags: ${{ steps.ghcr_meta.outputs.tags }}
 
     steps:
       - name: Log in to Docker Hub
@@ -168,41 +154,19 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Extract metadata for Docker Hub
-        id: meta
-        uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
-        with:
-          images: ${{ env.DOCKERHUB_REGISTRY }}/flintsh/flare
-          tags: |
-            type=raw,value=${{ needs.check-version.outputs.version }}
-            type=raw,value=latest
-
-      - name: Extract metadata for GitHub Container Registry
-        id: ghcr_meta
-        uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
-        with:
-          images: ${{ env.GHCR_REGISTRY }}/flintsh/flare
-          tags: |
-            type=raw,value=${{ needs.check-version.outputs.version }}
-            type=raw,value=latest
-
       - name: Create and push multi-arch manifests
+        env:
+          VERSION: ${{ needs.check-version.outputs.version }}
+          TESTED: ${{ needs.check-version.outputs.version }}-${{ github.run_id }}
         run: |
-          docker buildx imagetools create -t ${{ env.DOCKERHUB_REGISTRY }}/flintsh/flare:${{ needs.check-version.outputs.version }} \
-            ${{ env.DOCKERHUB_REGISTRY }}/flintsh/flare:${{ needs.check-version.outputs.version }}-amd64 \
-            ${{ env.DOCKERHUB_REGISTRY }}/flintsh/flare:${{ needs.check-version.outputs.version }}-arm64
-
-          docker buildx imagetools create -t ${{ env.DOCKERHUB_REGISTRY }}/flintsh/flare:latest \
-            ${{ env.DOCKERHUB_REGISTRY }}/flintsh/flare:latest-amd64 \
-            ${{ env.DOCKERHUB_REGISTRY }}/flintsh/flare:latest-arm64
-
-          docker buildx imagetools create -t ${{ env.GHCR_REGISTRY }}/flintsh/flare:${{ needs.check-version.outputs.version }} \
-            ${{ env.GHCR_REGISTRY }}/flintsh/flare:${{ needs.check-version.outputs.version }}-amd64 \
-            ${{ env.GHCR_REGISTRY }}/flintsh/flare:${{ needs.check-version.outputs.version }}-arm64
-
-          docker buildx imagetools create -t ${{ env.GHCR_REGISTRY }}/flintsh/flare:latest \
-            ${{ env.GHCR_REGISTRY }}/flintsh/flare:latest-amd64 \
-            ${{ env.GHCR_REGISTRY }}/flintsh/flare:latest-arm64
+          for image in "$DOCKERHUB_REGISTRY/flintsh/flare" "$GHCR_REGISTRY/flintsh/flare"; do
+            docker buildx imagetools create -t "$image:latest" -t "$image:$VERSION" \
+              "$image:$TESTED-amd64" "$image:$TESTED-arm64"
+            for arch in amd64 arm64; do
+              docker buildx imagetools create -t "$image:latest-$arch" -t "$image:$VERSION-$arch" \
+                "$image:$TESTED-$arch"
+            done
+          done
 
   release:
     name: Create Release

@@ -9,8 +9,6 @@ import {
   startExport,
 } from '@/lib/users/export-jobs'
 
-export const dynamic = 'force-dynamic'
-
 const api = routes('/api/profile/export/prepared')
 
 /** The account's export: being prepared, ready, failed, or null for none. */

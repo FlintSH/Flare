@@ -13,11 +13,10 @@ import {
 } from 'vitest'
 import yauzl from 'yauzl'
 
-// A database of its own: these tests claim every waiting export.
-const databaseUrl = process.env.FLARE_DATA_EXPORT_DATABASE_URL
-const suite = databaseUrl ? describe : describe.skip
+import { testDatabaseUrl } from '../helpers/database'
 
-vi.setConfig({ testTimeout: 30_000 })
+const databaseUrl = testDatabaseUrl('data_export', { connection_limit: '2' })
+const suite = databaseUrl ? describe : describe.skip
 
 /**
  * Storage as an export sees it: objects to read, and the ZIPs it writes kept
@@ -216,14 +215,7 @@ suite('data exports against disposable PostgreSQL', () => {
     prisma.dataExport.findUniqueOrThrow({ where: { userId: owner.id } })
 
   beforeAll(async () => {
-    const url = new URL(databaseUrl!)
-    if (
-      !['localhost', '127.0.0.1'].includes(url.hostname) ||
-      !url.pathname.endsWith('_test')
-    )
-      throw new Error('Use an explicitly named disposable local _test database')
-    url.searchParams.set('connection_limit', '2')
-    vi.stubEnv('DATABASE_URL', url.toString())
+    vi.stubEnv('DATABASE_URL', databaseUrl!)
     prisma = (await import('@/lib/database/prisma')).prisma
     jobs = await import('@/lib/users/export-jobs')
     config = await import('@/lib/config')

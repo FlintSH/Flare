@@ -18,7 +18,7 @@ description: Shorten a link under your Flare domain, choose its ending, change w
 
 Shortening also copies the new link, so it's ready to paste. The link appears at the top of the list, briefly highlighted, with **Copied** on its button. If the browser didn't allow the copy, **Link created** appears instead and the row's **Copy** works as usual. If a search is active, creating a link clears it so the new one shows.
 
-To get here from another page, press <kbd>Ctrl</kbd>+<kbd>K</kbd> (<kbd>⌘</kbd>+<kbd>K</kbd> on Mac), type `shorten` and choose **Links**. Paste the address in Links. Pasting an address elsewhere no longer offers to shorten it.
+To get here from another page, press <kbd>Ctrl</kbd>+<kbd>K</kbd> (<kbd>⌘</kbd>+<kbd>K</kbd> on Mac), type `shorten` and choose **Links**. Paste the address in Links.
 
 While you compose, Flare reads the address in your browser, without visiting it:
 
@@ -29,7 +29,7 @@ While you compose, Flare reads the address in your browser, without visiting it:
 
 An ending can be up to 64 letters, numbers, `-` and `_`. Endings are case-sensitive, but Flare refuses an ending you choose while another link on the instance uses it in any letter case, so a chosen `/u/Launch` can't sit beside `/u/launch` and pass for it. A taken ending shows **That ending is already taken. Choose another.** Your account's vanity URL setting affects uploaded-file URLs, not the `/u/…` path.
 
-If two links created at the same moment draw the same random ending, Flare gives the second one another instead of failing. Earlier versions showed **Internal server error** in that case; choosing **Shorten** again worked. Earlier versions also had no custom endings and no way to change a destination.
+If two links created at the same moment draw the same random ending, Flare gives the second one another.
 
 <Screenshot src="/screenshots/workspace/urls-complete.png" alt="A newly created link with the ending launch at the top of the list, highlighted, its button reading Copied" caption="A new link appears first, already copied." />
 
@@ -49,8 +49,6 @@ The sheet holds everything else about the link:
 - **Clicks** counts redirects (see below).
 - **QR code** shows the short link as a QR code, for a slide, a poster or a phone across the room, with **Download**. The code is made in your browser.
 - **Delete**, at the bottom, stops the redirect after you confirm. The ending then becomes free, and anyone on this instance can create a link with it, so a deleted link you shared could later lead somewhere else. Deleting a short link does not remove the destination page or prevent someone using its full address. If deleting fails, **Couldn’t delete the link** gives Flare's reason when there is one, such as **Permission denied**, or says your link still works when Flare refused without one. If the connection drops before Flare answers, **Deletion unconfirmed** means you should refresh your links to see whether the link is gone.
-
-Earlier versions put **QR code** and **Change destination** in the row's **⋯** menu, each in its own dialog.
 
 <Screenshot src="/screenshots/continuity/link-sheet.webp" alt="A link sheet titled github.com, Short link made 12 days ago, the short link with Copy, Leads to the v3.1.0 release address with Change, Clicks 97, and a QR code with Download" caption="A short link's sheet: where it leads, its clicks and its QR code." />
 
@@ -80,6 +78,6 @@ For a custom integration, use a [named API token](../api/authentication) with `u
 | Link goes to the wrong page          | Open the link's sheet, choose **Change** beside **Leads to** and correct the address. The short link people already have keeps working.                                                                                                                                                                                |
 | Short link no longer opens           | Check that it still exists and that the instance's domain is reachable.                                                                                                                                                                                                                                                |
 | Short link opens a destination error | The redirect may be working while the target page is unavailable or requires sign-in. Test the original URL.                                                                                                                                                                                                           |
-| Destination with non-Latin letters   | Nothing to fix: the redirect sends the address encoded the way browsers write it, such as `https://example.com/%E6%97%A5%E6%9C%AC` for `https://example.com/日本`, and the page opens. Earlier rolling builds answered `500` for these links.                                                                          |
+| Destination with non-Latin letters   | Nothing to fix: the redirect sends the address encoded the way browsers write it, such as `https://example.com/%E6%97%A5%E6%9C%AC` for `https://example.com/日本`, and the page opens.                                                                                                                                 |
 | Your list fails to load              | Use **Try again** or reload after checking your connection. A load failure is not a successful deletion. Links you create meanwhile still appear, under the error. After you create, change or delete a link, Flare reads the list again; if that fails, the list stays, your change included, under the same message. |
 | Ending already taken                 | Another link uses that ending in some letter case. Choose another, or leave it empty for a random one.                                                                                                                                                                                                                 |

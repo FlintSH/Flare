@@ -6,7 +6,7 @@ import tseslint from 'typescript-eslint'
 
 const eslintConfig = [
   {
-    ignores: ['dist/**', '.next/**', 'node_modules/**', 'docs/site/**'],
+    ignores: ['dist/**', 'node_modules/**', 'docs/site/**'],
   },
   js.configs.recommended,
   ...tseslint.configs.recommended,

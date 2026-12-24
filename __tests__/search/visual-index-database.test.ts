@@ -11,11 +11,15 @@ import {
 
 import { IMAGE_CENTER, TEXT_CENTER } from '@/lib/search/visual/vectors'
 
-// A database of its own: these tests claim every waiting file.
-const databaseUrl = process.env.FLARE_VISUAL_SEARCH_DATABASE_URL
-const suite = databaseUrl ? describe : describe.skip
+import { testDatabaseUrl } from '../helpers/database'
 
-vi.setConfig({ testTimeout: 30_000 })
+// One connection, as small deployments run: work that holds a
+// transaction and reads through another connection stalls here.
+const databaseUrl = testDatabaseUrl('visual_search', {
+  connection_limit: '1',
+  pool_timeout: '5',
+})
+const suite = databaseUrl ? describe : describe.skip
 
 const mocks = vi.hoisted(() => ({
   frames: vi.fn(),
@@ -132,22 +136,12 @@ suite('visual search indexing against disposable PostgreSQL', () => {
     })
 
   beforeAll(async () => {
-    const url = new URL(databaseUrl!)
-    if (
-      !['localhost', '127.0.0.1'].includes(url.hostname) ||
-      !url.pathname.endsWith('_test')
-    )
-      throw new Error('Use an explicitly named disposable local _test database')
-    // One connection, as small deployments run: work that holds a
-    // transaction and reads through another connection stalls here.
-    url.searchParams.set('connection_limit', '1')
-    url.searchParams.set('pool_timeout', '5')
-    vi.stubEnv('DATABASE_URL', url.toString())
+    vi.stubEnv('DATABASE_URL', databaseUrl!)
     prisma = (await import('@/lib/database/prisma')).prisma
     // Timestamp columns hold UTC; a session in another zone must not move
     // claims and leases by hours.
     await prisma.$executeRawUnsafe(
-      `ALTER DATABASE "${url.pathname.slice(1)}" SET timezone TO 'America/New_York'`
+      `ALTER DATABASE flare_test_visual_search SET timezone TO 'America/New_York'`
     )
     await prisma.$disconnect()
     indexer = await import('@/lib/search/visual/indexer')

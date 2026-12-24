@@ -168,10 +168,7 @@ export function TagPicker({
   // Names compare as they are stored, so the list and Create agree.
   const name = normalizeName(search)
   const searchKey = nameKey(name)
-  const matching = tags.filter((tag) =>
-    // react-doctor-disable-next-line react-doctor/js-set-map-lookups -- substring match on one string, not an array lookup
-    nameKey(tag.name).includes(searchKey)
-  )
+  const matching = tags.filter((tag) => nameKey(tag.name).includes(searchKey))
   const exact = tags.find((tag) => nameKey(tag.name) === searchKey)
 
   /** Busy and error handling shared by ticking and creating. */

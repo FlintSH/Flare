@@ -27,7 +27,7 @@ function json(body = '{}', contentType = 'application/json') {
   })
 }
 
-function unfinished(form = false) {
+function unfinished() {
   const controller = new AbortController()
   const cancelled = vi.fn()
   let entered!: () => void
@@ -37,9 +37,7 @@ function unfinished(form = false) {
   const body = new ReadableStream<Uint8Array>(
     {
       pull(stream) {
-        stream.enqueue(
-          new TextEncoder().encode(form ? 'path=' : '{"password":')
-        )
+        stream.enqueue(new TextEncoder().encode('{"password":'))
         entered()
         return new Promise<void>(() => {})
       },
@@ -51,11 +49,7 @@ function unfinished(form = false) {
     'http://localhost/api/files/source/archive/share',
     {
       method: 'POST',
-      headers: {
-        'Content-Type': form
-          ? 'application/x-www-form-urlencoded'
-          : 'application/json',
-      },
+      headers: { 'Content-Type': 'application/json' },
       body,
       signal: controller.signal,
       duplex: 'half',
@@ -70,29 +64,24 @@ describe('shared archive request bodies', () => {
     vi.unstubAllEnvs()
   })
 
-  it.each([false, true])(
-    'cancels an unfinished body at five seconds (form=%s)',
-    async (form) => {
-      const deadline = new AbortController()
-      const timeout = vi
-        .spyOn(AbortSignal, 'timeout')
-        .mockReturnValue(deadline.signal)
-      const input = unfinished(form)
-      const outcome = sharedArchiveBody(input.request, form).catch(
-        (error) => error
-      )
-      await input.reading
-      expect(timeout).toHaveBeenCalledWith(5000)
-      expect(input.cancelled).not.toHaveBeenCalled()
-      deadline.abort()
-      expect(await outcome).toMatchObject({
-        status: 408,
-        message:
-          'Shared archive request body exceeded the five-second time limit.',
-      })
-      expect(input.cancelled).toHaveBeenCalledOnce()
-    }
-  )
+  it('cancels an unfinished body at five seconds', async () => {
+    const deadline = new AbortController()
+    const timeout = vi
+      .spyOn(AbortSignal, 'timeout')
+      .mockReturnValue(deadline.signal)
+    const input = unfinished()
+    const outcome = sharedArchiveBody(input.request).catch((error) => error)
+    await input.reading
+    expect(timeout).toHaveBeenCalledWith(5000)
+    expect(input.cancelled).not.toHaveBeenCalled()
+    deadline.abort()
+    expect(await outcome).toMatchObject({
+      status: 408,
+      message:
+        'Shared archive request body exceeded the five-second time limit.',
+    })
+    expect(input.cancelled).toHaveBeenCalledOnce()
+  })
 
   it('cancels an unfinished body when the visitor leaves', async () => {
     const input = unfinished()
@@ -108,6 +97,7 @@ describe('shared archive request bodies', () => {
 
   it.each([
     { body: '{}', type: 'text/plain', status: 415 },
+    { body: 'path=a', type: 'application/x-www-form-urlencoded', status: 415 },
     { body: '{', type: 'application/json', status: 400 },
     { body: 'x'.repeat(16385), type: 'application/json', status: 413 },
   ])(

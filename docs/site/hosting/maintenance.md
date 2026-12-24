@@ -6,10 +6,6 @@ description: Back up, restore, upgrade, monitor, and move a Flare instance while
 
 A recoverable Flare instance needs its **PostgreSQL database, file bytes, deployment configuration, and encryption secrets**. The database stores settings as well as accounts, file records, and durable background jobs, including pending account storage cleanup. Exporting an appearance pack or a user's data is useful, but is not an instance backup.
 
-The [archive workspace](/guide/archives) packages or extracts account files. Its generated archives do not include database state, permissions, credentials, configuration, or encryption keys, and its extraction flow does not restore an instance. Back up generated archives and extracted files alongside the rest of the stored file bytes. Existing installations retain their current files and sharing settings; archive operations create new outputs only when a user requests them. Those outputs default to private/no expiration unless the user explicitly selects an upload profile.
-
-Existing accessible archive links also gain share-page entry browsing and downloads. Their current visibility and password still control access, including private-file and moderator rules. Share pages do not extract into an account; owner-library extraction and creation retain their existing permissions. Browsing reads archives in place with ranged reads, so archives of any size can be browsed without temporary disk space. Plan for up to about 128 MiB of cached archive listings per process, and CPU for the first listing of large TAR.GZ or GZIP files. No migration or new setting is needed. Review [archive processing](./storage#archive-processing) when planning application resources.
-
 The commands below match the [Docker Compose guide](/hosting/docker): project name `flare`, services `db` and `flare`, and volumes `flare_postgres_data` and `flare_uploads`.
 
 ## Make a consistent local backup
@@ -116,6 +112,17 @@ Browser tabs left open during the update keep the version they loaded. The first
 
 Test sign-in, upload, download, and any integrations you depend on after the update. Avoid unattended movement to `rolling` on an instance whose downtime or data loss would be costly.
 
+### Upgrading from 3.2.2
+
+Use the normal upgrade steps above. Startup applies three small migrations: one deletes revoked API tokens, which already opened nothing, and gives a token whose upload profile is gone private upload settings of its own; one drops a column of `OAuthCode` that always held this instance's own MCP address; one drops the unused `EventHandler` table. Then work through the items that apply to your installation.
+
+- **Agents.** Agents that are connected stay connected. If you go back to an older image without restoring the backup from before the upgrade, they keep working, but no new one can sign in.
+- **You set `FLARE_EMAIL_*` variables.** The SMTP timeout, link lifetimes, hourly limits and delivery timing are [fixed](/admin/email#limits-and-delivery-history) now, and their variables and saved values are ignored. Every other email variable works as before; see [email environment variables](./configuration#email-environment-variables).
+- **You use a configuration that a screenshot tool downloaded from `/api/profile/…`.** It keeps uploading. The routes that made those files are gone; new ones come from [Integrations](/guide/screenshot-tools).
+- **Custom API clients and scripts.** A `copyFormat` upload option in JSON and the `revoke-token` command answer `400`; leave the option out and use `delete-token`. `POST /api/files/{id}/archive/share/entry` takes JSON only. These dashboard routes are gone: `POST /api/settings`, `GET /api/settings/invites`, `/api/auth/registration-status`, `/api/storage/type`, `/api/profile/tips` and `/api/users/{id}/login`.
+- **Custom CSS that names `Inter-latin.woff2` or `Inter-other.woff2`.** Point it at a [TTF file](./reverse-proxy) under `/fonts/`.
+- **You run Flare from the source.** `bun server/prepare.ts` replaces `bun x prisma migrate deploy`, `scripts/migrate-config.js` and `scripts/hash-file-passwords.js`; see [build or run from source](./docker#build-or-run-from-source).
+
 ### Upgrading from 3.2.1 to 3.2.2
 
 The official image of Flare 3.2.2 starts empty and holds only what Flare runs. For `linux/amd64` it is about 91 MB to download, where 3.2.1 was 358 MB, and takes about 201 MB of disk instead of 890 MB. On `linux/arm64` it is about 88 MB to download and 184 MB on disk instead of 342 MB and 834 MB. Flare does the same things in it. There is no database migration and no setting to change, and the port, `/app/start.sh`, the user (UID/GID `1001`), and the `/app/uploads` volume are the same.
@@ -168,7 +175,7 @@ Work through the items that apply to your installation. The sections after this 
 - **You watch for errors under load.** File delivery now has per-process admission and stream limits. Past them, requests answer `503` with `Retry-After: 1` instead of waiting, and S3 reads and writes use separate connection pools; see [connection pools and stream limits](./storage#connection-pools-and-stream-limits).
 - **You build your own image `FROM flintsh/flare` or run extra tools in the container.** The image no longer has compilers, Python, or Git, and since 3.2.2 no package manager either; see [what the image contains](./docker#what-the-image-contains).
 - **Source installs.** Install ffmpeg for [video thumbnails](#video-thumbnails), or set `FLARE_FFMPEG_PATH`.
-- **Custom API clients and scripts.** Endpoints, fields, and authentication are unchanged, and responses only gain fields, such as the file's `id` in upload answers. Two things are looser: authenticated uploads are no longer limited to 30 starts a minute per client IP (set [`FLARE_UPLOAD_RATE_LIMIT`](./configuration#core-environment-variables) for a per-account cap), and a file sent as `application/octet-stream` is stored as the type its bytes are instead of being refused. See [upload errors and limits](/api/files#upload-errors-and-limits) and [connections and upload settings](#connections-and-upload-settings).
+- **Custom API clients and scripts.** Endpoints, fields, and authentication are unchanged, and responses only gain fields, such as the file's `id` in upload answers. Two things are looser: authenticated uploads are no longer limited to 30 starts a minute per client IP (set [`FLARE_UPLOAD_RATE_LIMIT`](./configuration#core-environment-variables) for a per-account cap), and a file sent as `application/octet-stream` is stored as the type its bytes are instead of being refused. `POST /api/urls` takes a `code`, which older versions ignore. See [upload errors and limits](/api/files#upload-errors-and-limits) and [connections and upload settings](#connections-and-upload-settings).
 - **Screenshot tools.** Configs downloaded earlier keep using the account upload token, now under **Profile → Integrations → Older setups**.
 
 Downgrading in place is not supported. To go back to 3.1, restore the database and uploads backup taken before upgrading, as described in [Rollback](#rollback). Settings saved on 3.2 that 3.1 doesn't know, such as an upload size in TB or **No limit**, are not read correctly by 3.1.
@@ -252,8 +259,6 @@ The [transfer URL cleanup worker](#background-workers) does this removal in the 
 
 Rotating `NEXTAUTH_SECRET` does not disconnect agents, since tokens are checked by digest. It only makes sign-ins that are waiting on the consent screen start again.
 
-Migration `20261224000000_drop_oauth_code_resource`, added after 3.2.2, drops a column of `OAuthCode` that always held this instance's own MCP address. Agents that are connected stay connected. If you go back to an older image without restoring the backup from before it, those agents keep working, but no new one can sign in.
-
 ### Video thumbnails
 
 Flare 3.2 shows a frame from each video on library cards, shared folder tiles, **View content**, the share page player, and [link previews](/guide/embeds), instead of a video icon and a generic picture. There is no setting to change. The official image applies one migration, `20261114000000_video_frames`, which adds an empty `VideoFrame` table and changes no rows.
@@ -272,12 +277,12 @@ Rollback: an older image leaves the `VideoFrame` table alone, and the database s
 
 You can update straight to the latest image: it applies every migration you are missing. The upgrade notes for older versions are in the handbook of the release they belong to. Work through each one from your version up, then the ones above.
 
-| From  | Notes                                                                                                                      | Check before you start                                                                                                                                                                                        |
-| ----- | -------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 3.0.1 | [Upgrading to 3.1](https://flintsh.github.io/Flare/versions/v3.1.0/hosting/maintenance.html#upgrading-from-3-0-1-to-3-1)   | Custom CSS for share pages, S3 settings that were never completed, and caching rules for thumbnails                                                                                                           |
-| 3.0   | [Upgrading to 3.0.1](https://flintsh.github.io/Flare/versions/v3.0.1/hosting/maintenance.html#upgrading-from-3-0-to-3-0-1) | A security release: purge everything cached under `/api/files/` from a CDN, and check whether the database port was reachable                                                                                 |
-| 2.1   | [Upgrading to 3.0](https://flintsh.github.io/Flare/versions/v3.0.0/hosting/maintenance.html#upgrading-from-2-1-to-3-0)     | Everyone signs in again. Keep `NEXTAUTH_SECRET`, stop every old process first, and replace `role` with [roles](/api/roles) in custom dashboard clients. Uploads that are still unfinished have to start again |
-| 2.0   | [Upgrading to 2.1](https://flintsh.github.io/Flare/versions/v2.1.0/hosting/maintenance.html#upgrading-from-2-0-to-2-1)     | `copyText` in upload answers is always the plain share-page URL                                                                                                                                               |
+| From  | Notes                                                                                                                      | Check before you start                                                                                                                                                                                          |
+| ----- | -------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 3.0.1 | [Upgrading to 3.1](https://flintsh.github.io/Flare/versions/v3.1.0/hosting/maintenance.html#upgrading-from-3-0-1-to-3-1)   | Custom CSS for share pages, S3 settings that were never completed, and caching rules for thumbnails                                                                                                             |
+| 3.0   | [Upgrading to 3.0.1](https://flintsh.github.io/Flare/versions/v3.0.1/hosting/maintenance.html#upgrading-from-3-0-to-3-0-1) | A security release: purge everything cached under `/api/files/` from a CDN, and check whether the database port was reachable                                                                                   |
+| 2.1   | [Upgrading to 3.0](https://flintsh.github.io/Flare/versions/v3.0.0/hosting/maintenance.html#upgrading-from-2-1-to-3-0)     | Everyone signs in again. Keep `NEXTAUTH_SECRET`, stop every old process first, and replace `role` with [roles](/admin/roles) in custom dashboard clients. Uploads that are still unfinished have to start again |
+| 2.0   | [Upgrading to 2.1](https://flintsh.github.io/Flare/versions/v2.1.0/hosting/maintenance.html#upgrading-from-2-0-to-2-1)     | `copyText` in upload answers is always the plain share-page URL                                                                                                                                                 |
 
 ### Rollback
 
@@ -316,7 +321,7 @@ Jobs record the path, former owner ID, provider, and nonsecret storage identity 
 
 ### Inspect pending cleanup
 
-There is no dashboard cleanup queue or manual retry button. With the documented Compose deployment, inspect it using read-only SQL:
+**Settings → Maintenance** shows waiting, failed, and blocked cleanup jobs, retries failed ones, and dismisses blocked ones; see [Maintenance & health](/admin/maintenance). For more detail, or to repair a job, inspect the queue with read-only SQL. With the documented Compose deployment:
 
 ```sh
 docker compose exec -T db psql -U flare -d flare -c \
@@ -406,7 +411,7 @@ Once the selected repairs are verified, restart the app with `docker compose sta
 
 Each scheduled [file expiration](/guide/uploading#set-an-expiration) is a row in the `Event` table. Every application process checks for due rows every **5 seconds** and claims up to 10 at a time with a conditional database update, so two processes never apply the same expiration. A claim that hasn't finished after **5 minutes**, for example because its process stopped, is claimed again, and failure recording checks the active claim timestamp so a stalled worker whose lease expired cannot overwrite a replacement worker's claim. A failed attempt is retried **1, 5 and 30 minutes** later. If the last retry fails too, the row is marked `FAILED` and the file keeps its state until its owner schedules the expiration again. Completed and failed rows are deleted **30 days** after they finish. Pending rows survive restarts, so restoring a backup restores them too.
 
-Rows that earlier versions wrote, including the older `file.expired` type, are applied normally. Startup no longer records `event_handler.upsert` audit events, and migration `20261224010000_drop_event_handlers`, added after 3.2.2, drops the unused `EventHandler` table. Inspect expiry jobs with read-only SQL:
+Inspect expiry jobs with read-only SQL:
 
 ```sh
 docker compose exec -T db psql -U flare -d flare -c \
@@ -436,9 +441,9 @@ Background work runs inside the application. Each process starts these workers w
 | [Search indexing](../admin/#index-existing-files): visual search, and OCR for existing files                   | 5 seconds after start, then every 15 seconds; without a pause while files wait | `visual-search`    |
 | [Transfer URL](../api/mcp#transfer-urls) and [agent sign-in](#agent-sign-in) cleanup for the MCP server        | Every 15 minutes                                                               | `mcp-transfers`    |
 
-Apart from audit retention, search indexing and data exports, a worker's first run comes one interval after the process starts. A process never overlaps a worker's runs: periodic ticks that come due while the previous run is still working are skipped, while explicit wakeups and backlog continuations arriving during an active run are preserved and start immediately once the current run finishes. Storage cleanup is the exception: its jobs keep running while the next poll claims more, within the limit of 4 active jobs. A failed run logs one warning, such as `Email worker could not process mail; it will retry on the next poll.`, without the underlying error, which can contain credentials, query parameters or message contents. The next run tries again.
+A failed run logs one warning, such as `Email worker could not process mail; it will retry on the next poll.`, without the underlying error, which can contain credentials, query parameters or message contents. The next run tries again.
 
-Each worker starts on its own, so one that fails to start can't keep the others from starting. The `startup` component logs `Startup tasks failed` with the task's name and continues. In earlier versions, the first failure skipped every task after it. A database error while file expiry started, for example, kept webhooks and OCR-tag retries from running in that process until it restarted, and email delivery until an administrator saved email settings or retried a message.
+Each worker starts on its own, so one that fails to start can't keep the others from starting. The `startup` component logs `Startup tasks failed` with the task's name and continues.
 
 ### Sign-in record cleanup
 

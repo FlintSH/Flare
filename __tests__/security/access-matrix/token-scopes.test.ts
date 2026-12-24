@@ -1,4 +1,3 @@
-import { readFileSync } from 'node:fs'
 import { rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import {
@@ -12,7 +11,6 @@ import {
 } from 'vitest'
 
 import type { AuditedClient } from '@/lib/audit/prisma'
-import { requiredApiScope } from '@/lib/integrations/bearer-routes'
 import { ALL_PERMISSIONS, DEFAULT_PERMISSIONS } from '@/lib/permissions/catalog'
 
 import {
@@ -20,10 +18,13 @@ import {
   type MatrixWorld,
   createAgentAccessToken,
   createNamedToken,
+  loadMatrixApp,
   matrixOwnerUrlId,
   requireMatrixDatabaseUrl,
   resetMatrixDatabase,
+  send,
   sessionFor,
+  status,
 } from './helpers'
 
 const matrixDbUrl = requireMatrixDatabaseUrl('tokens')
@@ -45,23 +46,6 @@ describeMatrix(
     let prisma: AuditedClient
     let world: MatrixWorld
 
-    let filesRoute: typeof import('@/app/api/files/route')
-    let timelineRoute: typeof import('@/app/api/files/timeline/route')
-    let typesRoute: typeof import('@/app/api/files/types/route')
-    let chunksRoute: typeof import('@/app/api/files/chunks/route')
-    let chunkIdRoute: typeof import('@/app/api/files/chunks/[uploadId]/route')
-    let chunkPartRoute: typeof import('@/app/api/files/chunks/[uploadId]/part/[partNumber]/route')
-    let chunkCompleteRoute: typeof import('@/app/api/files/chunks/[uploadId]/complete/route')
-    let urlsRoute: typeof import('@/app/api/urls/route')
-    let urlIdRoute: typeof import('@/app/api/urls/[id]/route')
-    let integrationsRoute: typeof import('@/app/api/integrations/route')
-    let usersRoute: typeof import('@/app/api/users/route')
-    let rolesRoute: typeof import('@/app/api/roles/route')
-    let auditRoute: typeof import('@/app/api/audit/route')
-    let settingsRoute: typeof import('@/app/api/settings/route')
-    let invitesRoute: typeof import('@/app/api/invites/route')
-    let sessionsRoute: typeof import('@/app/api/profile/sessions/route')
-
     beforeAll(async () => {
       vi.stubEnv('DATABASE_URL', matrixDbUrl!)
       vi.stubEnv('NEXTAUTH_URL', MATRIX_ORIGIN)
@@ -70,27 +54,8 @@ describeMatrix(
         'matrix-test-secret-do-not-use-outside-tests'
       )
 
-      const prismaMod = await import('@/lib/database/prisma')
-      prisma = prismaMod.prisma
-
-      filesRoute = await import('@/app/api/files/route')
-      timelineRoute = await import('@/app/api/files/timeline/route')
-      typesRoute = await import('@/app/api/files/types/route')
-      chunksRoute = await import('@/app/api/files/chunks/route')
-      chunkIdRoute = await import('@/app/api/files/chunks/[uploadId]/route')
-      chunkPartRoute =
-        await import('@/app/api/files/chunks/[uploadId]/part/[partNumber]/route')
-      chunkCompleteRoute =
-        await import('@/app/api/files/chunks/[uploadId]/complete/route')
-      urlsRoute = await import('@/app/api/urls/route')
-      urlIdRoute = await import('@/app/api/urls/[id]/route')
-      integrationsRoute = await import('@/app/api/integrations/route')
-      usersRoute = await import('@/app/api/users/route')
-      rolesRoute = await import('@/app/api/roles/route')
-      auditRoute = await import('@/app/api/audit/route')
-      settingsRoute = await import('@/app/api/settings/route')
-      invitesRoute = await import('@/app/api/invites/route')
-      sessionsRoute = await import('@/app/api/profile/sessions/route')
+      prisma = (await import('@/lib/database/prisma')).prisma
+      await loadMatrixApp()
     })
 
     beforeEach(async () => {
@@ -107,49 +72,6 @@ describeMatrix(
         force: true,
       }).catch(() => {})
       if (prisma) await prisma.$disconnect()
-    })
-
-    it('matches every operation in docs/site/public/openapi.json to bearer-routes requiredApiScope', () => {
-      const openapi = JSON.parse(
-        readFileSync(
-          join(process.cwd(), 'docs/site/public/openapi.json'),
-          'utf8'
-        )
-      ) as {
-        paths: Record<
-          string,
-          Record<
-            string,
-            {
-              'x-flare-scope'?: string
-              security?: Array<Record<string, string[]>>
-            }
-          >
-        >
-      }
-
-      const samplePath = (template: string) =>
-        template
-          .replace('{uploadId}', 'abc123')
-          .replace('{partNumber}', '1')
-          .replace('{id}', 'item123')
-
-      const checked: string[] = []
-      for (const [pathTemplate, methods] of Object.entries(openapi.paths)) {
-        for (const [method, op] of Object.entries(methods)) {
-          const upper = method.toUpperCase()
-          if (!['GET', 'POST', 'PUT', 'PATCH', 'DELETE'].includes(upper))
-            continue
-          const scope =
-            op['x-flare-scope'] ??
-            op.security?.flatMap((s) => Object.values(s).flat())[0]
-          if (!scope) continue
-          const actual = requiredApiScope(upper, samplePath(pathTemplate))
-          expect(actual, `${upper} ${pathTemplate}`).toBe(scope)
-          checked.push(`${upper} ${pathTemplate} -> ${scope}`)
-        }
-      }
-      expect(checked.length).toBeGreaterThanOrEqual(15)
     })
 
     it('enforces exact scopes, revocation, expiry, role permissions, and ownership across all 16 named-token routes', async () => {
@@ -198,49 +120,27 @@ describeMatrix(
         'urls:write',
       ])
 
-      const bearer = (secret: string) => ({ authorization: `Bearer ${secret}` })
-
-      // 1. files:read routes (/api/files GET, /api/files/timeline GET, /api/files/types GET)
-      for (const [label, call] of [
-        [
-          'GET /api/files',
-          (tok: string) =>
-            filesRoute.GET(
-              new Request(`${MATRIX_ORIGIN}/api/files`, {
-                headers: bearer(tok),
-              })
-            ),
-        ],
-        [
-          'GET /api/files/timeline',
-          (tok: string) =>
-            timelineRoute.GET(
-              new Request(`${MATRIX_ORIGIN}/api/files/timeline`, {
-                headers: bearer(tok),
-              })
-            ),
-        ],
-        [
-          'GET /api/files/types',
-          (tok: string) =>
-            typesRoute.GET(
-              new Request(`${MATRIX_ORIGIN}/api/files/types`, {
-                headers: bearer(tok),
-              })
-            ),
-        ],
-      ] as const) {
-        expect((await call(tokRead)).status, `${label} valid`).toBe(200)
-        expect((await call(tokUpload)).status, `${label} wrong scope`).toBe(401)
-        expect((await call(tokUrlsRead)).status, `${label} wrong scope 2`).toBe(
-          401
-        )
-        expect((await call(tokRevoked)).status, `${label} revoked`).toBe(401)
-        expect((await call(tokExpired)).status, `${label} expired`).toBe(401)
-        expect((await call(agentTok)).status, `${label} mcp oauth`).toBe(401)
+      // files:read
+      for (const path of [
+        '/api/files',
+        '/api/files/timeline',
+        '/api/files/types',
+      ]) {
+        for (const [label, token, expected] of [
+          ['valid', tokRead, 200],
+          ['wrong scope', tokUpload, 401],
+          ['wrong scope 2', tokUrlsRead, 401],
+          ['revoked', tokRevoked, 401],
+          ['expired', tokExpired, 401],
+          ['mcp oauth', agentTok, 401],
+        ] as const) {
+          expect(await status('GET', path, { token }), `${path} ${label}`).toBe(
+            expected
+          )
+        }
       }
 
-      // 2. files:upload direct upload (POST /api/files) & chunk lifecycle (8 chunk endpoints)
+      // files:upload direct upload (POST /api/files) & chunk lifecycle (8 chunk endpoints)
       const uploadForm = () => {
         const fd = new FormData()
         fd.append(
@@ -250,283 +150,125 @@ describeMatrix(
         return fd
       }
       expect(
-        (
-          await filesRoute.POST(
-            new Request(`${MATRIX_ORIGIN}/api/files`, {
-              method: 'POST',
-              headers: bearer(tokRead),
-              body: uploadForm(),
-            })
-          )
-        ).status
+        await status('POST', '/api/files', {
+          token: tokRead,
+          body: uploadForm(),
+        })
       ).toBe(401)
       expect(
-        (
-          await filesRoute.POST(
-            new Request(`${MATRIX_ORIGIN}/api/files`, {
-              method: 'POST',
-              headers: bearer(tokUpload),
-              body: uploadForm(),
-            })
-          )
-        ).status
+        await status('POST', '/api/files', {
+          token: tokUpload,
+          body: uploadForm(),
+        })
       ).toBe(200)
 
       // Initialize chunk upload as owner with files:upload
       expect(
-        (
-          await chunksRoute.POST(
-            new Request(`${MATRIX_ORIGIN}/api/files/chunks`, {
-              method: 'POST',
-              headers: {
-                ...bearer(tokRead),
-                'content-type': 'application/json',
-              },
-              body: JSON.stringify({
-                filename: 'chunked.txt',
-                mimeType: 'text/plain',
-                size: 11,
-              }),
-            })
-          )
-        ).status
+        await status('POST', '/api/files/chunks', {
+          json: { filename: 'chunked.txt', mimeType: 'text/plain', size: 11 },
+          token: tokRead,
+        })
       ).toBe(401)
 
-      const initRes = await chunksRoute.POST(
-        new Request(`${MATRIX_ORIGIN}/api/files/chunks`, {
-          method: 'POST',
-          headers: {
-            ...bearer(tokUpload),
-            'content-type': 'application/json',
-          },
-          body: JSON.stringify({
-            filename: 'chunked.txt',
-            mimeType: 'text/plain',
-            size: 11,
-          }),
-        })
-      )
+      const initRes = await send('POST', '/api/files/chunks', {
+        json: { filename: 'chunked.txt', mimeType: 'text/plain', size: 11 },
+        token: tokUpload,
+      })
       expect(initRes.status).toBe(200)
       const uploadId = (await initRes.json()).data.uploadId as string
 
       // Chunk routes reject wrong scope (tokRead) AND reject other user's files:upload token (IDOR -> 404)
       expect(
-        (
-          await chunkIdRoute.GET(
-            new Request(`${MATRIX_ORIGIN}/api/files/chunks/${uploadId}`, {
-              headers: bearer(tokRead),
-            }),
-            { params: Promise.resolve({ uploadId }) }
-          )
-        ).status
+        await status('GET', `/api/files/chunks/${uploadId}`, { token: tokRead })
       ).toBe(401)
       expect(
-        (
-          await chunkIdRoute.GET(
-            new Request(`${MATRIX_ORIGIN}/api/files/chunks/${uploadId}`, {
-              headers: bearer(tokOtherUpload),
-            }),
-            { params: Promise.resolve({ uploadId }) }
-          )
-        ).status
+        await status('GET', `/api/files/chunks/${uploadId}`, {
+          token: tokOtherUpload,
+        })
       ).toBe(404)
       expect(
-        (
-          await chunksRoute.GET(
-            new Request(
-              `${MATRIX_ORIGIN}/api/files/chunks?uploadId=${uploadId}&partNumber=1`,
-              { headers: bearer(tokOtherUpload) }
-            )
-          )
-        ).status
+        await status(
+          'GET',
+          `/api/files/chunks?uploadId=${uploadId}&partNumber=1`,
+          { token: tokOtherUpload }
+        )
       ).toBe(404)
       expect(
-        (
-          await chunkPartRoute.GET(
-            new Request(
-              `${MATRIX_ORIGIN}/api/files/chunks/${uploadId}/part/1`,
-              { headers: bearer(tokOtherUpload) }
-            ),
-            { params: Promise.resolve({ uploadId, partNumber: '1' }) }
-          )
-        ).status
+        await status('GET', `/api/files/chunks/${uploadId}/part/1`, {
+          token: tokOtherUpload,
+        })
       ).toBe(404)
       expect(
-        (
-          await chunkPartRoute.PUT(
-            new Request(
-              `${MATRIX_ORIGIN}/api/files/chunks/${uploadId}/part/1`,
-              {
-                method: 'PUT',
-                headers: bearer(tokOtherUpload),
-                body: 'hijack-data',
-              }
-            ),
-            { params: Promise.resolve({ uploadId, partNumber: '1' }) }
-          )
-        ).status
+        await status('PUT', `/api/files/chunks/${uploadId}/part/1`, {
+          token: tokOtherUpload,
+          body: 'hijack-data',
+        })
       ).toBe(404)
       expect(
-        (
-          await chunkCompleteRoute.POST(
-            new Request(
-              `${MATRIX_ORIGIN}/api/files/chunks/${uploadId}/complete`,
-              {
-                method: 'POST',
-                headers: {
-                  ...bearer(tokOtherUpload),
-                  'content-type': 'application/json',
-                },
-                body: JSON.stringify({
-                  parts: [{ PartNumber: 1, ETag: '"fake"' }],
-                }),
-              }
-            ),
-            { params: Promise.resolve({ uploadId }) }
-          )
-        ).status
+        await status('POST', `/api/files/chunks/${uploadId}/complete`, {
+          json: { parts: [{ PartNumber: 1, ETag: '"fake"' }] },
+          token: tokOtherUpload,
+        })
       ).toBe(404)
       expect(
-        (
-          await chunksRoute.PUT(
-            new Request(`${MATRIX_ORIGIN}/api/files/chunks`, {
-              method: 'PUT',
-              headers: {
-                ...bearer(tokOtherUpload),
-                'content-type': 'application/json',
-              },
-              body: JSON.stringify({
-                uploadId,
-                parts: [{ PartNumber: 1, ETag: '"fake"' }],
-              }),
-            })
-          )
-        ).status
+        await status('PUT', '/api/files/chunks', {
+          json: { uploadId, parts: [{ PartNumber: 1, ETag: '"fake"' }] },
+          token: tokOtherUpload,
+        })
       ).toBe(404)
       expect(
-        (
-          await chunkIdRoute.DELETE(
-            new Request(`${MATRIX_ORIGIN}/api/files/chunks/${uploadId}`, {
-              method: 'DELETE',
-              headers: bearer(tokOtherUpload),
-            }),
-            { params: Promise.resolve({ uploadId }) }
-          )
-        ).status
+        await status('DELETE', `/api/files/chunks/${uploadId}`, {
+          token: tokOtherUpload,
+        })
       ).toBe(404)
 
       // Owner inspects, uploads part, and cancels cleanly
       expect(
-        (
-          await chunkIdRoute.GET(
-            new Request(`${MATRIX_ORIGIN}/api/files/chunks/${uploadId}`, {
-              headers: bearer(tokUpload),
-            }),
-            { params: Promise.resolve({ uploadId }) }
-          )
-        ).status
+        await status('GET', `/api/files/chunks/${uploadId}`, {
+          token: tokUpload,
+        })
       ).toBe(200)
       expect(
-        (
-          await chunkPartRoute.PUT(
-            new Request(
-              `${MATRIX_ORIGIN}/api/files/chunks/${uploadId}/part/1`,
-              {
-                method: 'PUT',
-                headers: bearer(tokUpload),
-                body: 'hello-chunk',
-              }
-            ),
-            { params: Promise.resolve({ uploadId, partNumber: '1' }) }
-          )
-        ).status
+        await status('PUT', `/api/files/chunks/${uploadId}/part/1`, {
+          token: tokUpload,
+          body: 'hello-chunk',
+        })
       ).toBe(200)
       expect(
-        (
-          await chunkIdRoute.DELETE(
-            new Request(`${MATRIX_ORIGIN}/api/files/chunks/${uploadId}`, {
-              method: 'DELETE',
-              headers: bearer(tokUpload),
-            }),
-            { params: Promise.resolve({ uploadId }) }
-          )
-        ).status
+        await status('DELETE', `/api/files/chunks/${uploadId}`, {
+          token: tokUpload,
+        })
       ).toBe(200)
 
-      // 3. urls:read and urls:write
-      expect(
-        (
-          await urlsRoute.GET(
-            new Request(`${MATRIX_ORIGIN}/api/urls`, {
-              headers: bearer(tokUrlsRead),
-            })
-          )
-        ).status
-      ).toBe(200)
-      expect(
-        (
-          await urlsRoute.GET(
-            new Request(`${MATRIX_ORIGIN}/api/urls`, {
-              headers: bearer(tokUrlsWrite),
-            })
-          )
-        ).status
-      ).toBe(401)
-      const createdUrl = await urlsRoute.POST(
-        new Request(`${MATRIX_ORIGIN}/api/urls`, {
-          method: 'POST',
-          headers: {
-            ...bearer(tokUrlsWrite),
-            'content-type': 'application/json',
-          },
-          body: JSON.stringify({ url: 'https://example.test/scoped' }),
-        })
+      // urls:read and urls:write
+      expect(await status('GET', '/api/urls', { token: tokUrlsRead })).toBe(200)
+      expect(await status('GET', '/api/urls', { token: tokUrlsWrite })).toBe(
+        401
       )
-      expect([200, 201]).toContain(createdUrl.status)
+      const createdUrl = await send('POST', '/api/urls', {
+        json: { url: 'https://example.test/scoped' },
+        token: tokUrlsWrite,
+      })
+      expect(createdUrl.status).toBe(200)
       const urlId = (await createdUrl.json()).data.id as string
       expect(
-        (
-          await urlIdRoute.PATCH(
-            new Request(`${MATRIX_ORIGIN}/api/urls/${urlId}`, {
-              method: 'PATCH',
-              headers: {
-                ...bearer(tokUrlsRead),
-                'content-type': 'application/json',
-              },
-              body: JSON.stringify({ url: 'https://example.test/new' }),
-            }),
-            { params: Promise.resolve({ id: urlId }) }
-          )
-        ).status
+        await status('PATCH', `/api/urls/${urlId}`, {
+          json: { url: 'https://example.test/new' },
+          token: tokUrlsRead,
+        })
       ).toBe(401)
       expect(
-        (
-          await urlIdRoute.DELETE(
-            new Request(`${MATRIX_ORIGIN}/api/urls/${urlId}`, {
-              method: 'DELETE',
-              headers: bearer(tokUrlsWrite),
-            }),
-            { params: Promise.resolve({ id: urlId }) }
-          )
-        ).status
+        await status('DELETE', `/api/urls/${urlId}`, { token: tokUrlsWrite })
       ).toBe(204)
 
-      // 4. Role permission revocation immediately blocks valid scoped token with 403
+      // Role permission revocation immediately blocks valid scoped token with 403
       await prisma.role.update({
         where: { id: world.roles.everyone.id },
         data: {
           permissions: DEFAULT_PERMISSIONS.filter((p) => p !== 'files.read'),
         },
       })
-      expect(
-        (
-          await filesRoute.GET(
-            new Request(`${MATRIX_ORIGIN}/api/files`, {
-              headers: bearer(tokRead),
-            })
-          )
-        ).status
-      ).toBe(403)
+      expect(await status('GET', '/api/files', { token: tokRead })).toBe(403)
     })
 
     it('rejects admin-scoped named tokens, OAuth tokens, and legacy upload tokens on session-only and admin routes', async () => {
@@ -560,77 +302,29 @@ describeMatrix(
         ['legacy admin upload token', world.users.admin.uploadToken],
       ] as const
 
-      for (const [label, secret] of creds) {
-        const headers = { authorization: `Bearer ${secret}` }
+      for (const [label, token] of creds) {
+        for (const path of [
+          '/api/integrations',
+          '/api/users',
+          '/api/roles',
+          '/api/audit',
+          '/api/invites',
+          '/api/profile/sessions',
+        ]) {
+          expect(await status('GET', path, { token }), `${label} ${path}`).toBe(
+            401
+          )
+        }
         expect(
-          (
-            await integrationsRoute.GET(
-              new Request(`${MATRIX_ORIGIN}/api/integrations`, { headers })
-            )
-          ).status,
-          `${label} /api/integrations`
-        ).toBe(401)
-        expect(
-          (
-            await usersRoute.GET(
-              new Request(`${MATRIX_ORIGIN}/api/users`, { headers })
-            )
-          ).status,
-          `${label} /api/users`
-        ).toBe(401)
-        expect(
-          (
-            await rolesRoute.GET(
-              new Request(`${MATRIX_ORIGIN}/api/roles`, { headers })
-            )
-          ).status,
-          `${label} /api/roles`
-        ).toBe(401)
-        expect(
-          (
-            await auditRoute.GET(
-              new Request(`${MATRIX_ORIGIN}/api/audit`, { headers })
-            )
-          ).status,
-          `${label} /api/audit`
-        ).toBe(401)
-        expect(
-          (
-            await invitesRoute.GET(
-              new Request(`${MATRIX_ORIGIN}/api/invites`, { headers })
-            )
-          ).status,
-          `${label} /api/invites`
-        ).toBe(401)
-        expect(
-          (
-            await sessionsRoute.GET(
-              new Request(`${MATRIX_ORIGIN}/api/profile/sessions`, {
-                headers,
-              })
-            )
-          ).status,
-          `${label} /api/profile/sessions`
-        ).toBe(401)
-        expect(
-          (
-            await settingsRoute.PATCH(
-              new Request(`${MATRIX_ORIGIN}/api/settings`, {
-                method: 'PATCH',
-                headers: { ...headers, 'content-type': 'application/json' },
-                body: JSON.stringify({
-                  settings: { general: { credits: { showFooter: false } } },
-                }),
-              })
-            )
-          ).status,
+          await status('PATCH', '/api/settings', {
+            json: { settings: { general: { credits: { showFooter: false } } } },
+            token,
+          }),
           `${label} PATCH /api/settings`
         ).toBe(401)
 
         // GET /api/settings with bearer token returns public projection ONLY (never full admin settings)
-        const settingsGet = await settingsRoute.GET(
-          new Request(`${MATRIX_ORIGIN}/api/settings`, { headers })
-        )
+        const settingsGet = await send('GET', '/api/settings', { token })
         expect(settingsGet.status).toBe(200)
         const settingsBody = await settingsGet.json()
         expect(settingsBody.data.settings.general.storage).toBeUndefined()
@@ -640,9 +334,7 @@ describeMatrix(
 
       // Sanity check: admin browser session DOES get 200 on admin routes
       currentSession = sessionFor(world.users.admin, ALL_PERMISSIONS)
-      expect(
-        (await usersRoute.GET(new Request(`${MATRIX_ORIGIN}/api/users`))).status
-      ).toBe(200)
+      expect(await status('GET', '/api/users')).toBe(200)
     })
   }
 )

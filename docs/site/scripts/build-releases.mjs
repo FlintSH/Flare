@@ -1,6 +1,5 @@
 import { execFileSync, spawn } from 'node:child_process'
 import {
-  access,
   copyFile,
   cp,
   mkdir,
@@ -21,15 +20,9 @@ import {
   discoverReleases,
   releaseBuildInfo,
   releaseSource,
-  rollingBuildInfo,
   rollingSource,
-  selectReleases,
+  withReleaseStyles,
 } from './release-data.mjs'
-import { prepareLegacy } from './release-render.mjs'
-import {
-  recoverDirectoryPublication,
-  replaceDirectory,
-} from './release-publish.mjs'
 
 const site = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const repo = resolve(site, '../..')
@@ -44,12 +37,6 @@ const concurrency = Number(
 )
 if (!Number.isInteger(concurrency) || concurrency < 1)
   throw new Error('DOCS_BUILD_CONCURRENCY must be a whole number of 1 or more')
-const args = process.argv.slice(2)
-if (args.length && (args.length !== 2 || args[0] !== '--manifest'))
-  throw new Error(
-    'Usage: node scripts/build-releases.mjs [--manifest fixture.json]'
-  )
-await recoverDirectoryPublication(output)
 
 function token() {
   if (process.env.GH_TOKEN || process.env.GITHUB_TOKEN)
@@ -84,27 +71,18 @@ function run(command, arguments_, cwd, env = {}, log) {
   })
 }
 
-async function exists(path) {
-  try {
-    await access(path)
-    return true
-  } catch {
-    return false
-  }
-}
-
 async function copy(source, target) {
   await mkdir(dirname(target), { recursive: true })
   await copyFile(source, target)
 }
 
-async function overlayChrome(target, legacy) {
+async function overlayChrome(target) {
+  const stylesheet = resolve(target, '.vitepress/theme/style.css')
+  const releaseStyles = await readFile(stylesheet, 'utf8')
   for (const name of [
     'BuildStamp.vue',
     'VersionHistory.vue',
-    'version-diff.mjs',
     'ProjectCredit.vue',
-    ...(legacy ? ['Screenshot.vue'] : []),
   ]) {
     await copy(
       resolve(site, '.vitepress/theme/components', name),
@@ -119,36 +97,19 @@ async function overlayChrome(target, legacy) {
       resolve(target, '.vitepress/theme', name)
     )
   }
+  const shared = await readFile(stylesheet, 'utf8')
+  await writeFile(stylesheet, withReleaseStyles(shared, releaseStyles))
   await copy(resolve(site, 'versions.md'), resolve(target, 'versions.md'))
-  for (const screenshot of [
-    'handbook/docs-versions.webp',
-    'handbook/docs-rolling.webp',
-  ]) {
-    const image = resolve(repo, 'docs/images', screenshot)
-    if (await exists(image)) {
-      await copy(image, resolve(target, '../images', screenshot))
-      // Legacy archives have no asset preparation pipeline of their own.
-      if (legacy)
-        await copy(image, resolve(target, 'public/screenshots', screenshot))
-    }
-  }
-  if (legacy) {
-    await writeFile(
-      resolve(target, '.vitepress/theme/index.js'),
-      `import DefaultTheme from 'vitepress/theme'\nimport Layout from './Layout.vue'\nimport VersionHistory from './components/VersionHistory.vue'\nimport Screenshot from './components/Screenshot.vue'\nimport './style.css'\nexport default { extends: DefaultTheme, Layout, enhanceApp({ app }) { app.component('VersionHistory', VersionHistory); app.component('Screenshot', Screenshot) } }\n`
-    )
-  } else {
-    const indexPath = resolve(target, '.vitepress/theme/index.js')
-    const original = await readFile(indexPath, 'utf8')
-    await writeFile(
-      resolve(target, '.vitepress/theme/release-theme.js'),
-      original
-    )
-    await writeFile(
-      indexPath,
-      `import historical from './release-theme.js'\nimport VersionHistory from './components/VersionHistory.vue'\nexport default { ...historical, enhanceApp(context) { historical.enhanceApp?.(context); context.app.component('VersionHistory', VersionHistory) } }\n`
-    )
-  }
+  const indexPath = resolve(target, '.vitepress/theme/index.js')
+  const original = await readFile(indexPath, 'utf8')
+  await writeFile(
+    resolve(target, '.vitepress/theme/release-theme.js'),
+    original
+  )
+  await writeFile(
+    indexPath,
+    `import historical from './release-theme.js'\nimport VersionHistory from './components/VersionHistory.vue'\nexport default { ...historical, enhanceApp(context) { historical.enhanceApp?.(context); context.app.component('VersionHistory', VersionHistory) } }\n`
+  )
 }
 
 async function configure(
@@ -157,7 +118,6 @@ async function configure(
   manifest,
   info,
   releaseBase,
-  legacy,
   productHome = false
 ) {
   const rolling = info.channel === 'rolling'
@@ -167,13 +127,9 @@ async function configure(
     'theme-color',
     ...(rolling ? ['robots'] : []),
   ]
-  const historical = legacy ? '{}' : 'historical'
-  const sidebar = legacy
-    ? `[{ text: 'Original release documentation', items: ${JSON.stringify(release.pages.map((page) => ({ text: page.title, link: `/${page.path}` })))} }]`
-    : '(historical.themeConfig?.sidebar || [])'
   await writeFile(
     resolve(target, '.vitepress/config.mjs'),
-    `${legacy ? '' : "import historical from './release-config.mjs'\n"}const source = ${historical}\nexport default {
+    `import source from './release-config.mjs'\nexport default {
   ...source,
   title: 'Flare Docs',
   titleTemplate: ${JSON.stringify(`:title | ${rolling ? 'Rolling (unreleased)' : release.tag} | Flare Docs`)},
@@ -192,7 +148,6 @@ async function configure(
     ['meta', { name: 'flare:commit', content: ${JSON.stringify(info.commit)} }]],
   markdown: { ...(source.markdown || {}), theme: { light: 'github-light-high-contrast', dark: 'github-dark-high-contrast' } },
   vite: { ...(source.vite || {}), css: { postcss: { plugins: [] } } },
-  ${legacy ? 'vue: { template: { transformAssetUrls: false } },' : ''}
   themeConfig: {
     ...(source.themeConfig || {}),
     siteTitle: 'Flare', logo: '/icon.svg',
@@ -200,7 +155,6 @@ async function configure(
     docsVersions: ${JSON.stringify(manifest)},
     docsRoot: ${JSON.stringify(base)},
     nav: ${productHome ? JSON.stringify(productNavigation) : "[...(source.themeConfig?.nav || []).filter(item => item.link !== '/versions'), { text: 'Versions', link: '/versions' }]"},
-    sidebar: ${sidebar},
     search: { provider: 'local', options: { detailedView: true } },
     editLink: undefined,
   }
@@ -217,21 +171,18 @@ async function configure(
   )
 }
 
-const discovered = args.length
-  ? JSON.parse(await readFile(resolve(args[1]), 'utf8'))
-  : await discoverReleases({ token: token() })
-const selected = selectReleases(discovered.latest, discovered.releases)
-const sources = selected.map((release) =>
-  releaseSource(repo, release, {
-    latest: release.tag_name === discovered.latest.tag_name,
-  })
-)
-const rolling = rollingSource(repo, discovered.rolling)
+const { latest, releases, rolling } = await discoverReleases({
+  token: token(),
+})
 const manifest = {
   schemaVersion: 1,
-  latest: discovered.latest.tag_name,
-  releases: sources.map(({ metadata }) => metadata),
-  rolling,
+  latest: latest.tag_name,
+  releases: releases.map((release) =>
+    releaseSource(repo, release, {
+      latest: release.tag_name === latest.tag_name,
+    })
+  ),
+  rolling: rollingSource(repo, rolling),
 }
 const renderer = getBuildInfo()
 const builtAt = new Date().toISOString()
@@ -239,58 +190,38 @@ const temporary = await mkdtemp(resolve(tmpdir(), 'flare-docs-releases-'))
 const assembled = resolve(temporary, 'output')
 await mkdir(assembled)
 try {
-  // Build the stable root first; version directories are added afterward.
-  const ordered = [...sources].sort(
-    (a, b) =>
-      Number(b.metadata.tag === manifest.latest) -
-      Number(a.metadata.tag === manifest.latest)
-  )
-  ordered.push({ metadata: rolling, channel: 'rolling' })
   // Builds one release in its own directory and returns where each of its
   // sites was left, so several can run at once without sharing any state.
-  async function buildRelease({ metadata: release, channel = 'stable' }, log) {
-    const label = channel === 'rolling' ? 'rolling' : release.tag
+  async function buildRelease(release, log) {
+    const label = release.tag || 'rolling'
     log.push(
-      `Building ${label} (${release.kind}, ${release.publishedAt || release.updatedAt})\n`
+      `Building ${label} (${release.publishedAt || release.updatedAt})\n`
     )
     const archive = resolve(temporary, label)
     const target = resolve(archive, 'docs/site')
-    const legacy = release.kind === 'legacy'
     await mkdir(target, { recursive: true })
-    if (!legacy) {
-      const tar = resolve(temporary, `${label}.tar`)
-      await run('git', ['archive', '-o', tar, release.commit], repo, {}, log)
-      await run('tar', ['-xf', tar, '-C', archive], repo, {}, log)
-      await rm(tar)
-      await rename(
-        resolve(target, '.vitepress/config.mjs'),
-        resolve(target, '.vitepress/release-config.mjs')
-      )
-    }
+    const tar = resolve(temporary, `${label}.tar`)
+    await run('git', ['archive', '-o', tar, release.commit], repo, {}, log)
+    await run('tar', ['-xf', tar, '-C', archive], repo, {}, log)
+    await rm(tar)
+    await rename(
+      resolve(target, '.vitepress/config.mjs'),
+      resolve(target, '.vitepress/release-config.mjs')
+    )
     await symlink(
       resolve(site, 'node_modules'),
       resolve(target, 'node_modules')
     )
-    await overlayChrome(target, legacy)
-    if (legacy) {
-      await copy(
-        resolve(repo, 'public/icon.svg'),
-        resolve(target, 'public/icon.svg')
-      )
-    } else {
-      await run(
-        process.execPath,
-        [resolve(target, 'scripts/prepare-assets.mjs')],
-        target,
-        {},
-        log
-      )
-    }
+    await overlayChrome(target)
+    await run(
+      process.execPath,
+      [resolve(target, 'scripts/prepare-assets.mjs')],
+      target,
+      {},
+      log
+    )
     await prepareAppearance(target, repo)
-    const info =
-      channel === 'rolling'
-        ? rollingBuildInfo(release, renderer, builtAt)
-        : releaseBuildInfo(release, manifest.latest, renderer, builtAt)
+    const info = releaseBuildInfo(release, manifest.latest, renderer, builtAt)
     const destinations =
       release.tag === manifest.latest
         ? [
@@ -300,21 +231,13 @@ try {
         : [{ path: release.path, base: `${base}${release.path}` }]
     const sites = []
     for (const [index, destination] of destinations.entries()) {
-      const productHome = destination.path === '' && !legacy
-      if (legacy)
-        await prepareLegacy({
-          repo,
-          site: target,
-          release,
-          base: destination.base,
-        })
+      const productHome = destination.path === ''
       await configure(
         target,
         release,
         manifest,
         info,
         destination.base,
-        legacy,
         productHome
       )
       const build = () =>
@@ -340,22 +263,16 @@ try {
     return sites
   }
 
-  // A release with its own handbook takes several times longer than a legacy
-  // one, so those start first and the short builds fill in around them.
-  const queue = [...ordered.keys()].sort(
-    (a, b) =>
-      Number(ordered[a].metadata.kind === 'legacy') -
-        Number(ordered[b].metadata.kind === 'legacy') || a - b
-  )
+  const queue = [...manifest.releases, manifest.rolling]
   const built = []
   const failures = []
   await Promise.all(
     Array.from({ length: Math.min(concurrency, queue.length) }, async () => {
       while (queue.length && !failures.length) {
-        const index = queue.shift()
+        const release = queue.shift()
         const log = []
         try {
-          built[index] = await buildRelease(ordered[index], log)
+          built.push(...(await buildRelease(release, log)))
         } catch (error) {
           failures.push(error)
         }
@@ -366,16 +283,8 @@ try {
     })
   )
   if (failures.length) throw failures[0]
-  // Assemble in the original order: the stable root, then each version.
-  for (const sites of built)
-    for (const { path, built: source } of sites)
-      await cp(source, resolve(assembled, path), { recursive: true })
-  await mkdir(resolve(assembled, 'history'))
-  for (const { metadata, snapshot } of sources)
-    await writeFile(
-      resolve(assembled, 'history', `${metadata.tag}.json`),
-      JSON.stringify(snapshot) + '\n'
-    )
+  for (const { path, built: source } of built)
+    await cp(source, resolve(assembled, path), { recursive: true })
   await run(
     process.execPath,
     [resolve(site, 'scripts/check-build.mjs')],
@@ -385,9 +294,10 @@ try {
       DOCS_DIST: assembled,
     }
   )
-  await replaceDirectory(assembled, output)
+  await rm(output, { recursive: true, force: true })
+  await cp(assembled, output, { recursive: true })
   console.log(
-    `Published build ready: ${output} (${sources.length} stable releases, stable ${manifest.latest}, rolling ${rolling.commit.slice(0, 8)})`
+    `Published build ready: ${output} (${manifest.releases.length} stable releases, stable ${manifest.latest}, rolling ${manifest.rolling.commit.slice(0, 8)})`
   )
 } finally {
   await rm(temporary, { recursive: true, force: true })

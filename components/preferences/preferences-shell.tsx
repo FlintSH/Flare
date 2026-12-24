@@ -1,5 +1,3 @@
-'use client'
-
 import { type ReactNode, useEffect, useId, useRef, useState } from 'react'
 
 import { type LucideIcon, ShieldCheck } from 'lucide-react'
@@ -15,7 +13,7 @@ import {
 
 import { cn } from '@/lib/utils'
 
-export type PreferenceSection<T extends string = string> = {
+type PreferenceSection<T extends string = string> = {
   id: T
   title: string
   description: string

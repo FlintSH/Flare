@@ -9,6 +9,8 @@ import {
   vi,
 } from 'vitest'
 
+import { testDatabaseUrl } from '../helpers/database'
+
 const authentication = vi.hoisted(() => ({
   userId: 'admin' as string | null,
 }))
@@ -22,11 +24,8 @@ vi.mock('@/lib/auth', () => ({
   },
 }))
 
-const databaseUrl = process.env.FLARE_INVITES_DATABASE_URL
+const databaseUrl = testDatabaseUrl('invites')
 const suite = databaseUrl ? describe : describe.skip
-
-// Real queries; a full parallel run can take one past the 5 s default.
-vi.setConfig({ testTimeout: 30_000 })
 
 suite.sequential('invites against disposable PostgreSQL', () => {
   let prisma: typeof import('@/lib/database/prisma').prisma
@@ -41,13 +40,7 @@ suite.sequential('invites against disposable PostgreSQL', () => {
   let DEFAULT_CONFIG: typeof import('@/lib/config').DEFAULT_CONFIG
 
   beforeAll(async () => {
-    const url = new URL(databaseUrl!)
-    if (
-      !['localhost', '127.0.0.1'].includes(url.hostname) ||
-      !/^\/flare_invites_test_/.test(url.pathname)
-    )
-      throw new Error('Use a disposable local flare_invites_test_ database')
-    vi.stubEnv('DATABASE_URL', url.toString())
+    vi.stubEnv('DATABASE_URL', databaseUrl!)
     vi.stubEnv('NEXTAUTH_SECRET', 'invite-tests-only-'.padEnd(48, 'x'))
     vi.stubEnv('FLARE_EMAIL_ENCRYPTION_KEY', '')
     vi.stubEnv('NEXTAUTH_URL', 'http://localhost')

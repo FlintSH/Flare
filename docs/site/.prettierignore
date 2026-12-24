@@ -2,8 +2,6 @@ node_modules/
 .vitepress/cache/
 .vitepress/dist/
 .vitepress/releases/
-.vitepress/releases.staging/
-.vitepress/releases.previous/
 test-results/
 playwright-report/
 public/screenshots/

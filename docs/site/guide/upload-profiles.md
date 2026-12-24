@@ -12,8 +12,6 @@ Upload settings decide what a new file gets: who can open it, when it expires, w
 
 Saving profiles, choosing one on **Upload** and **Paste**, and choosing which profile is the Default need `uploadProfiles.manage`. Without it, uploads use your Default, which you can't change. Uploading with any settings needs `files.upload`, and a profile never grants a permission your [roles](/admin/roles) leave out.
 
-[Try the upload-options lab](/demos#upload-options-lab) to explore how saved settings and one-off choices combine before changing your account.
-
 ## The settings
 
 The same buttons, called chips, appear wherever settings are chosen. Each shows its current value. A chip you changed is marked with a dot, and its menu offers a way back: **Use saved setting** on **Upload** and **Paste**, **Use inherited setting** on a profile or a connection. Your Default's chips have no dot and no way back, because nothing sits under them.
@@ -52,7 +50,7 @@ To make another profile's settings your Default, open its menu, **More for …**
 
 ### When a named profile is your Default
 
-Your Default can also be a profile with its own name, for example one made the default through the [API](/api/endpoint-inventory) or by an [AI agent](./agents). Its row is first, shows its name with a **Default** badge, and its editor says **Your Default. Uploads, pastes and tools without their own settings use it.** Then **Use as default** in each profile's menu is a tick: tick it on another profile to make that one the default (**… is now the default**), or untick it on the default to have none (**… is no longer the default**). With no default profile, uploads that pick nothing use your account's own settings and Flare's starting values, the first row is **Default** again, and **Use as default** copies into it as described above. If the change fails, **Couldn’t change the default** says why.
+Your Default can also be a profile with its own name, for example one made the default by an [AI agent](./agents). Its row is first, shows its name with a **Default** badge, and its editor says **Your Default. Uploads, pastes and tools without their own settings use it.** Then **Use as default** in each profile's menu is a tick: tick it on another profile to make that one the default (**… is now the default**), or untick it on the default to have none (**… is no longer the default**). With no default profile, uploads that pick nothing use your account's own settings and Flare's starting values, the first row is **Default** again, and **Use as default** copies into it as described above. If the change fails, **Couldn’t change the default** says why.
 
 ### Without the upload profiles permission
 

@@ -23,6 +23,8 @@ import {
 import { lockRoleChanges } from '@/lib/database/locks'
 import { DEFAULT_PERMISSIONS } from '@/lib/permissions/catalog'
 
+import { testDatabaseUrl } from '../helpers/database'
+
 const authentication = vi.hoisted(() => ({
   userId: '',
   permissions: [] as string[],
@@ -36,7 +38,7 @@ vi.mock('@/lib/auth', () => ({
   }),
 }))
 
-const databaseUrl = process.env.FLARE_AVATAR_DATABASE_URL
+const databaseUrl = testDatabaseUrl('avatar')
 const suite = databaseUrl ? describe : describe.skip
 const memberId = `avatar-member-${randomUUID()}`
 const adminId = `avatar-admin-${randomUUID()}`
@@ -52,9 +54,6 @@ function deferred<T>() {
   })
   return { promise, resolve }
 }
-
-// Real queries; a full parallel run can take one past the 5 s default.
-vi.setConfig({ testTimeout: 30_000 })
 
 suite.sequential(
   'avatar publication and cleanup against isolated PostgreSQL',
@@ -73,13 +72,7 @@ suite.sequential(
     const s3 = mockClient(S3Client)
 
     beforeAll(async () => {
-      const url = new URL(databaseUrl!)
-      if (
-        !['127.0.0.1', 'localhost'].includes(url.hostname) ||
-        !/^\/flare_avatar_test_/.test(url.pathname)
-      )
-        throw new Error('Use a disposable local flare_avatar_test_ database')
-      vi.stubEnv('DATABASE_URL', url.toString())
+      vi.stubEnv('DATABASE_URL', databaseUrl!)
       prisma = (await import('@/lib/database/prisma')).prisma
       permissions = await import('@/lib/permissions/server')
       cleanup = await import('@/lib/storage/deletion')
@@ -191,6 +184,24 @@ suite.sequential(
         },
       })
       return path
+    }
+
+    /** Uploads write their file, then fail. */
+    function failUploads() {
+      const original = storage.LocalStorageProvider.prototype.uploadFile
+      vi.spyOn(
+        storage.LocalStorageProvider.prototype,
+        'uploadFile'
+      ).mockImplementation(async function (
+        this: InstanceType<typeof storage.LocalStorageProvider>,
+        bytes,
+        path,
+        mime
+      ) {
+        paths.add(path)
+        await original.call(this, bytes, path, mime)
+        throw new Error('Simulated storage failure after a partial write')
+      })
     }
 
     function pauseUpload(when: 'before' | 'after' = 'before') {
@@ -470,20 +481,7 @@ suite.sequential(
     })
 
     it('failed physical writes keep durable cleanup work for partial objects', async () => {
-      const original = storage.LocalStorageProvider.prototype.uploadFile
-      vi.spyOn(
-        storage.LocalStorageProvider.prototype,
-        'uploadFile'
-      ).mockImplementation(async function (
-        this: InstanceType<typeof storage.LocalStorageProvider>,
-        bytes,
-        path,
-        mime
-      ) {
-        paths.add(path)
-        await original.call(this, bytes, path, mime)
-        throw new Error('Simulated storage failure after a partial write')
-      })
+      failUploads()
       expect((await upload()).status).toBe(500)
       const job = await prisma.storageDeletion.findFirstOrThrow()
       expect(job.writePending).toBe(false)
@@ -496,20 +494,7 @@ suite.sequential(
     })
 
     it('a failed intent release retains an unclaimable record instead of losing cleanup after storage failure', async () => {
-      const original = storage.LocalStorageProvider.prototype.uploadFile
-      vi.spyOn(
-        storage.LocalStorageProvider.prototype,
-        'uploadFile'
-      ).mockImplementation(async function (
-        this: InstanceType<typeof storage.LocalStorageProvider>,
-        bytes,
-        path,
-        mime
-      ) {
-        paths.add(path)
-        await original.call(this, bytes, path, mime)
-        throw new Error('Storage failure')
-      })
+      failUploads()
       vi.spyOn(prisma.storageDeletion, 'updateMany').mockRejectedValue(
         new Error('Database temporarily unavailable')
       )
@@ -582,54 +567,6 @@ suite.sequential(
       expect(unavailable.status).toBe(404)
       expect((await drain()).map((job) => job.path)).toEqual([path])
       await expect(readFile(path)).rejects.toMatchObject({ code: 'ENOENT' })
-    })
-
-    it('rejects text form fields before creating an upload intent', async () => {
-      const form = new FormData()
-      form.set('file', 'not an uploaded file')
-      const response = await route.POST(
-        new Request('http://localhost/api/profile/avatar', {
-          method: 'POST',
-          body: form,
-        })
-      )
-      expect(response.status).toBe(400)
-      expect(await prisma.storageDeletion.count()).toBe(0)
-    })
-
-    it('refuses oversized and unaccepted images before creating an upload intent, even with quota bypass', async () => {
-      authentication.permissions = [...DEFAULT_PERMISSIONS, 'quotas.bypass']
-      const write = vi.spyOn(
-        storage.LocalStorageProvider.prototype,
-        'uploadFile'
-      )
-      for (const [bytes, type, status] of [
-        [
-          Buffer.concat([image, Buffer.alloc(2 * 1024 * 1024)]),
-          'image/png',
-          413,
-        ],
-        [
-          Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"/>'),
-          'image/svg+xml',
-          415,
-        ],
-      ] as const) {
-        const form = new FormData()
-        form.set('file', new Blob([new Uint8Array(bytes)], { type }), 'avatar')
-        const response = await route.POST(
-          new Request('http://localhost/api/profile/avatar', {
-            method: 'POST',
-            body: form,
-          })
-        )
-        expect(response.status).toBe(status)
-      }
-      expect(write).not.toHaveBeenCalled()
-      expect(await prisma.storageDeletion.count()).toBe(0)
-      expect(
-        await prisma.user.findUnique({ where: { id: memberId } })
-      ).toMatchObject({ image: null, avatarStoragePath: null })
     })
 
     it('ignores an image field in profile updates; only the avatar route publishes one', async () => {

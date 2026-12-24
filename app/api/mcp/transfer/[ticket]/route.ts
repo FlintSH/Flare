@@ -42,9 +42,6 @@ import { directUpload } from '@/lib/uploads/direct'
 import { uploadRoutes } from '@/lib/uploads/http'
 import { exportAccountData } from '@/lib/users/export'
 
-export const runtime = 'nodejs'
-export const dynamic = 'force-dynamic'
-
 type Context = { params: Promise<{ ticket: string }> }
 type Transfer = NonNullable<Awaited<ReturnType<typeof findTransfer>>>
 

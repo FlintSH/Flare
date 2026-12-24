@@ -5,18 +5,11 @@ import { fileURLToPath } from 'node:url'
 const site = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const dist = resolve(site, process.env.DOCS_DIST || '.vitepress/dist')
 const base = process.env.DOCS_BASE || '/'
-async function walk(dir) {
-  return (
-    await Promise.all(
-      (await readdir(dir, { withFileTypes: true })).map((entry) =>
-        entry.isDirectory()
-          ? walk(resolve(dir, entry.name))
-          : resolve(dir, entry.name)
-      )
-    )
-  ).flat()
-}
-const files = new Set(await walk(dist))
+const files = new Set(
+  (await readdir(dist, { recursive: true, withFileTypes: true }))
+    .filter((entry) => entry.isFile())
+    .map((entry) => resolve(entry.parentPath, entry.name))
+)
 const pages = [...files].filter((file) => file.endsWith('.html'))
 const errors = new Set()
 for (const file of files) {

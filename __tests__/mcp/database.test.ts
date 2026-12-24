@@ -13,6 +13,7 @@ import {
 import type { ToolName } from '@/lib/mcp/catalog'
 import type { TokenResponse as Pair } from '@/lib/oauth/tokens'
 
+import { testDatabaseUrl } from '../helpers/database'
 import { contextFor, toolNamed } from './harness'
 
 // The MCP endpoint never asks for a browser session; this proves it.
@@ -28,11 +29,11 @@ vi.mock('@simplewebauthn/server', async (importOriginal) => ({
   verifyRegistrationResponse: webauthn.verify,
 }))
 
-const databaseUrl = process.env.FLARE_MCP_DATABASE_URL
+const databaseUrl = testDatabaseUrl('mcp')
 const suite = databaseUrl ? describe : describe.skip
 
-// Real queries; a full parallel run can take one past the 5 s default.
-vi.setConfig({ testTimeout: 30_000, hookTimeout: 60_000 })
+// Its first `beforeAll` migrates and seeds.
+vi.setConfig({ hookTimeout: 60_000 })
 
 const ORIGIN = 'https://files.example.com'
 const TRANSFER_PREFIX = `${ORIGIN}/api/mcp/transfer/`
@@ -65,16 +66,7 @@ suite.sequential('MCP against disposable PostgreSQL', () => {
   const events: Prisma.AuditEventCreateManyInput[] = []
 
   beforeAll(async () => {
-    const url = new URL(databaseUrl!)
-    // The suite's own database, or a numbered copy of it for a second checkout.
-    if (
-      !['postgres:', 'postgresql:'].includes(url.protocol) ||
-      !['localhost', '127.0.0.1'].includes(url.hostname) ||
-      // A worker sharing a checkout gets a lettered copy of its own.
-      !/^\/flare_mcp\d*_test(_[a-z])?$/.test(url.pathname)
-    )
-      throw new Error('Use the disposable local flare_mcp_test database')
-    vi.stubEnv('DATABASE_URL', url.toString())
+    vi.stubEnv('DATABASE_URL', databaseUrl!)
     vi.stubEnv('NEXTAUTH_URL', ORIGIN)
     vi.stubEnv(
       'NEXTAUTH_SECRET',

@@ -22,7 +22,9 @@ export default defineConfig({
   test: {
     environment: 'node',
     include: ['**/*.test.ts'],
-    exclude: ['node_modules', 'dist', '.next', 'coverage'],
+    exclude: ['node_modules', 'dist', 'coverage'],
     pool: 'forks',
+    // On a busy machine a test with real queries can pass the 5 s default.
+    testTimeout: 30_000,
   },
 })

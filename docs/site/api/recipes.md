@@ -57,11 +57,11 @@ node examples/integrations.mjs upload ./screenshot.png
 # If you downloaded the example directly:
 node integrations.mjs upload ./screenshot.png
 
-# Supply the real MIME type when the extension is unknown or ambiguous:
-node integrations.mjs upload ./report.data application/pdf
+# Name the MIME type of a text format the example doesn't list:
+node integrations.mjs upload ./server.log text/plain
 ```
 
-It builds a `FormData` body with the `file` field, infers a MIME type for common extensions, and prints the response JSON. The optional final argument overrides inference. Unknown extensions require an explicit MIME type; use the actual file format, since Flare checks detected bytes against the claimed type. Read the share URL from `data.pageUrl` (`data.url` and `data.copyText` are compatibility aliases).
+It builds a `FormData` body with the `file` field, names the MIME type of SVG, TIFF, and common text files by extension, and prints the response JSON. Flare detects most other images, PDFs, archives, audio, and video from their first bytes. Text formats the example doesn't list, such as `.log` or `.yaml`, have no recognizable bytes and are stored as `application/octet-stream` unless you pass their type as the optional final argument. That argument overrides the example's own choice, and Flare checks it against the detected bytes. Instances older than 3.2.0 refuse images, archives, and other detectable files without their type, so pass it there. Read the share URL from `data.pageUrl` (`data.url` and `data.copyText` are compatibility aliases).
 
 The client reads the file into memory, making it convenient for screenshots and small artifacts. For larger files, use the chunked recipe below or cURL's file upload.
 
@@ -290,7 +290,3 @@ The receiver's in-memory duplicate cache is intentionally simple. For durable ac
 | Link management tool      | `urls:read`, `urls:write` | None                                          |
 
 Give a token upload settings when a tool should always upload the same way: choose a profile to follow it as it changes, or settings of the token's own for this one tool. For ShareX, iTake, Flameshot, Spectacle, or a Bash script, **New connection** creates the token and downloads the tool's file in one step. Use separate tokens for unrelated jobs so revoking a retired machine does not interrupt active services.
-
-## Exercise delegated administration
-
-Role and account writes require a browser session and are outside named-token recipes. For a runnable example that creates, assigns, verifies, and removes a demonstration role on a disposable instance, use the [session contract walkthrough](./roles#run-a-request-against-a-disposable-instance).

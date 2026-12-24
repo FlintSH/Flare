@@ -5,8 +5,6 @@ description: Receive file-ready events, verify signatures, and operate reliable 
 
 # Webhooks
 
-Managing destinations, signing secrets, tests, and delivery controls requires `webhooks.manage`. It is separate from `tokens.manage` and remains session-only. Removing `webhooks.manage` hides and blocks configuration actions; existing enabled destinations and queued deliveries continue. Disable/delete a destination explicitly when you intend to stop that connection. Roles do not add role-change webhooks or change the `file.ready` JSON Schema, signature, ordering, retry, or deduplication contract described below.
-
 A webhook tells your service when a Flare upload has finished. Use it to notify a team, record an upload in another system, or queue your own workflow. Flare sends an HTTP POST to a destination you control.
 
 Webhooks belong to individual accounts. A destination receives events for its owner's files, including private files. It does not receive every user's uploads just because its owner is an administrator.
@@ -22,7 +20,7 @@ Webhooks belong to individual accounts. A destination receives events for its ow
 
 There can be **10 webhooks per account**. Names are 1–80 characters; URLs can be at most 2,048 characters and cannot contain embedded credentials or fragments. The webhook fields and the token name field in **Profile → Integrations** stop at these lengths. Destinations are checked when created and again on delivery.
 
-Webhook management uses your signed-in dashboard session. A named API token cannot create, change, or rotate destinations, read secrets, send tests, or retry deliveries.
+Webhook management uses your signed-in dashboard session. A named API token cannot create, change, or rotate destinations, read secrets, send tests, or retry deliveries. Managing webhooks requires `webhooks.manage`. Losing that permission doesn't stop existing enabled destinations or queued deliveries; disable or delete a destination to stop it.
 
 ## Change a webhook
 
@@ -44,7 +42,7 @@ Over the API these are the `update-webhook` (`id` with `name`, `url`, or both) a
 
 Flare currently emits one event type: **`file.ready`**, payload **version 1**. It is recorded in the same database transaction that publishes a successful upload. Multipart and chunked uploads use the same contract. Failed uploads do not create a normal event.
 
-[Archive extraction and creation](./archives) use that same event contract for newly published files: extraction can produce one event per extracted file, while creation produces one for the new archive. Listing an archive and reading or downloading its entries do not create file-ready events. The version-1 JSON Schema, signature, retry, and deduplication rules remain unchanged; optional OCR still finishes separately.
+[Archive extraction and creation](/guide/archives) send the same event for the files they publish: extraction one per extracted file, creation one for the new archive. Listing an archive and reading its entries send none.
 
 ```json
 {

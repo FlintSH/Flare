@@ -9,7 +9,7 @@ Viewing tags in your library uses `files.read`. Creating tags/rules and applying
 
 Tags let a file belong to several topics without duplicating or moving it. A screenshot might have **Website**, **Bug report**, and **Release 2** tags while staying in its project folder.
 
-Tags, automatic matching rules, and tag names belong to your account. They are not listed on public file pages or shared folders, and they do not change file access or URLs. People with `audit.read` can see recorded tag names, IDs, and change metadata in the [instance audit log](/admin/audit); account organization is not hidden from that administrative history.
+Tags, automatic matching rules, and tag names belong to your account. They are not listed on public file pages or shared folders, and they do not change file access or URLs.
 
 <Screenshot src="/screenshots/timeline/library-desktop.webp" alt="The continuous file library with tags shown beneath individual file previews" caption="Labels add context to your library without changing where a file lives." />
 
@@ -20,7 +20,7 @@ Tags, automatic matching rules, and tag names belong to your account. They are n
 
 To tag several files at once, choose **Select** in **Files**, pick the files and choose **Edit tags** in the selection bar. That editor searches your tags, creates one from what you type, and waits for the files' current tags to load before showing them checked, unchecked or mixed.
 
-Tag names can be up to 40 characters. Use short names that will make sense when you see them on a file card, such as **Invoices**, **Design**, or **Reference**. Flare trims the ends of a name and saves each run of spaces, tabs, or line breaks as one space. Names that differ only in letter case are the same tag: with **Work** saved, creating **work** reports that you already have a tag with that name. The search in the selection bar's **Edit tags** compares names the same way, spaces included: `Work ` with a trailing space, or `work  notes` with two spaces, lists the existing tag. Earlier versions showed nothing for the first and offered to create the second again.
+Tag names can be up to 40 characters. Use short names that will make sense when you see them on a file card, such as **Invoices**, **Design**, or **Reference**. Flare trims the ends of a name and saves each run of spaces, tabs, or line breaks as one space. Names that differ only in letter case are the same tag: with **Work** saved, creating **work** reports that you already have a tag with that name. The search in the selection bar's **Edit tags** compares names the same way, spaces included: `Work ` with a trailing space, or `work  notes` with two spaces, lists the existing tag.
 
 <Screenshot src="/screenshots/timeline/library-tags.webp" alt="Edit tags showing Favorites unchecked after another client removed it from a selected file and the library was refreshed" caption="The editor reads current assignments before showing checked, unchecked, or mixed tags." />
 

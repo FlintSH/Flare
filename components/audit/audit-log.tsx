@@ -200,7 +200,6 @@ function EventTime({
 }) {
   return (
     <time className={className} dateTime={value}>
-      {/* react-doctor-disable-next-line react-doctor/no-locale-format-in-render -- events are fetched in the browser, so this never renders on the server */}
       {new Date(value).toLocaleString()}
     </time>
   )

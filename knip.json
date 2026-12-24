@@ -1,18 +1,12 @@
 {
   "$schema": "https://unpkg.com/knip@5/schema.json",
   "entry": [
-    "server/**/*.{ts,tsx}",
-    "client/**/*.{ts,tsx}",
-    "app/**/*.{ts,tsx}",
-    "components/**/*.{ts,tsx}",
-    "lib/**/*.{ts,tsx}",
-    "hooks/**/*.{ts,tsx}",
+    "server/{index,prepare}.ts",
+    "client/{main,share-island}.tsx",
     "scripts/**/*.{js,mjs,cjs,ts}",
-    "docker/**/*.ts",
-    "vite.config.ts"
+    "docker/**/*.ts"
   ],
   "project": ["**/*.{ts,tsx}"],
-  "ignoreDependencies": ["tla"],
   "ignoreExportsUsedInFile": true,
   "ignoreBinaries": ["playwright"],
   "includeEntryExports": true,
@@ -27,5 +21,5 @@
     "nsExports": "error",
     "nsTypes": "error"
   },
-  "ignore": ["**/*.tla.ts", "dist/**"]
+  "ignore": ["dist/**"]
 }

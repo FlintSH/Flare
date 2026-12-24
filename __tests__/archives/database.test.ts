@@ -5,7 +5,9 @@ import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Readable } from 'node:stream'
+import { buffer } from 'node:stream/consumers'
 import { gzipSync } from 'node:zlib'
+import * as tar from 'tar-stream'
 import {
   afterAll,
   beforeAll,
@@ -17,6 +19,7 @@ import {
 } from 'vitest'
 
 import { tarBytes } from '../fixtures/archives'
+import { testDatabaseUrl } from '../helpers/database'
 
 const state = vi.hoisted(() => ({
   userId: 'archive-owner',
@@ -88,11 +91,8 @@ const storage = {
   },
 }
 
-const databaseUrl = process.env.FLARE_ARCHIVE_DATABASE_URL
+const databaseUrl = testDatabaseUrl('archive')
 const suite = databaseUrl ? describe : describe.skip
-
-// Real queries; a full parallel run can take one past the 5 s default.
-vi.setConfig({ testTimeout: 30_000 })
 
 suite('archive publication against disposable PostgreSQL', () => {
   let prisma: typeof import('@/lib/database/prisma').prisma
@@ -109,21 +109,7 @@ suite('archive publication against disposable PostgreSQL', () => {
   let defaultPermissions: string[]
 
   beforeAll(async () => {
-    const url = new URL(databaseUrl!)
-    if (
-      !['postgres:', 'postgresql:'].includes(url.protocol) ||
-      !['localhost', '127.0.0.1'].includes(url.hostname) ||
-      !['/flare_archive_test_local', '/flare_archive_test_ci'].includes(
-        url.pathname
-      ) ||
-      [...url.searchParams].some(
-        ([key, value]) => key !== 'schema' || value !== 'public'
-      )
-    )
-      throw new Error(
-        'Use the exact disposable local flare_archive_test_local or flare_archive_test_ci database with public schema.'
-      )
-    vi.stubEnv('DATABASE_URL', url.toString())
+    vi.stubEnv('DATABASE_URL', databaseUrl!)
     prisma = (await import('@/lib/database/prisma')).prisma
     codec = await import('@/lib/archives/codec')
     listing = await import('@/app/api/files/[id]/archive/route')
@@ -483,7 +469,7 @@ suite('archive publication against disposable PostgreSQL', () => {
     )
   })
 
-  it('lets anonymous share visitors browse and download JSON or form entries without exposing credentials or changing account data', async () => {
+  it('lets anonymous share visitors browse and download entries without exposing credentials or changing account data', async () => {
     const file = await publicArchive('sender secret')
     state.userId = ''
     const response = await sharedList(file.id, { password: 'sender secret' })
@@ -503,32 +489,22 @@ suite('archive publication against disposable PostgreSQL', () => {
     ])
       expect(JSON.stringify(body)).not.toContain(value)
     expect(response.headers.get('cache-control')).toBe('private, no-store')
-    for (const form of [false, true]) {
-      const data = { path: 'notes/readme.txt', password: 'sender secret' }
-      const request = form
-        ? new Request(
-            `http://localhost/api/files/${file.id}/archive/share/entry`,
-            {
-              method: 'POST',
-              headers: {
-                'Content-Type': 'application/x-www-form-urlencoded',
-                Origin: 'http://localhost',
-                'X-Forwarded-For': shareIp,
-              },
-              body: new URLSearchParams(data),
-            }
-          )
-        : sharedRequest(file.id, data, true)
-      const entry = await sharedDownload.POST(request, context(file.id))
-      expect(entry.status).toBe(200)
-      expect(entry.headers.get('content-disposition')).toContain('attachment')
-      expect(entry.headers.get('content-type')).toBe('application/octet-stream')
-      expect(entry.headers.get('x-content-type-options')).toBe('nosniff')
-      expect(entry.headers.get('content-security-policy')).toContain('sandbox')
-      expect(await entry.text()).toBe('Hello archive')
-      // The response stream owns its slot until filesystem cleanup finishes.
-      await waitForArchiveRelease(`share:${file.id}`)
-    }
+    const entry = await sharedDownload.POST(
+      sharedRequest(
+        file.id,
+        { path: 'notes/readme.txt', password: 'sender secret' },
+        true
+      ),
+      context(file.id)
+    )
+    expect(entry.status).toBe(200)
+    expect(entry.headers.get('content-disposition')).toContain('attachment')
+    expect(entry.headers.get('content-type')).toBe('application/octet-stream')
+    expect(entry.headers.get('x-content-type-options')).toBe('nosniff')
+    expect(entry.headers.get('content-security-policy')).toContain('sandbox')
+    expect(await entry.text()).toBe('Hello archive')
+    // The response stream owns its slot until filesystem cleanup finishes.
+    await waitForArchiveRelease(`share:${file.id}`)
     expect(await prisma.file.count()).toBe(1)
     expect(await prisma.vaultFolder.count()).toBe(0)
     expect(await prisma.event.count()).toBe(0)
@@ -600,7 +576,7 @@ suite('archive publication against disposable PostgreSQL', () => {
     expect(state.onRead).not.toHaveBeenCalled()
   })
 
-  it('bounds shared bodies and rejects unknown/duplicate form fields and invalid members', async () => {
+  it('bounds shared bodies and rejects unknown or missing fields and invalid members', async () => {
     const file = await publicArchive()
     state.userId = ''
     for (const data of [
@@ -615,26 +591,15 @@ suite('archive publication against disposable PostgreSQL', () => {
     expect(
       (await sharedList(file.id, {}, { 'Content-Type': 'text/plain' })).status
     ).toBe(415)
-    for (const body of [
-      'path=a&path=b',
-      'path=a&unexpected=true',
-      'password=a',
-    ]) {
-      const request = new Request(
-        `http://localhost/api/files/${file.id}/archive/share/entry`,
-        {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/x-www-form-urlencoded',
-            'X-Forwarded-For': shareIp,
-          },
-          body,
-        }
-      )
+    for (const data of [{ path: 'a', unexpected: true }, { password: 'a' }])
       expect(
-        (await sharedDownload.POST(request, context(file.id))).status
+        (
+          await sharedDownload.POST(
+            sharedRequest(file.id, data, true),
+            context(file.id)
+          )
+        ).status
       ).toBe(400)
-    }
     expect((await sharedRead(file.id, { path: '../outside' })).status).toBe(404)
     expect((await sharedRead(file.id, { path: 'notes' })).status).toBe(404)
     expect(await prisma.file.count()).toBe(1)
@@ -858,6 +823,22 @@ suite('archive publication against disposable PostgreSQL', () => {
     expect((await extract(file.id)).status).toBe(403)
     expect(await prisma.file.count()).toBe(1)
   })
+  it('refuses to extract a TAR with a symlink or an entry outside its folder', async () => {
+    for (const hostile of [
+      { name: 'link.txt', type: 'symlink', linkname: '/etc/passwd' },
+      { name: '../escape.txt' },
+    ] as const) {
+      const pack = tar.pack()
+      pack.entry({ name: 'good.txt' }, 'good')
+      pack.entry(hostile, '')
+      pack.finalize()
+      const file = await source('hostile.tar', await buffer(pack))
+      expect((await extract(file.id)).status).toBe(400)
+    }
+    expect(await prisma.file.count()).toBe(2)
+    expect(await prisma.vaultFolder.count()).toBe(0)
+  })
+
   it('atomically extracts a private folder tree, preserves zero-byte files and sources, and bypasses the account default profile', async () => {
     const profile = await prisma.uploadProfile.create({
       data: {

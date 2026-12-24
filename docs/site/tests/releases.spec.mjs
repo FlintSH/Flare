@@ -68,9 +68,6 @@ async function expectRollingNotice(page, rolling, baseURL) {
   await expect(stamp).not.toContainText('Development preview')
 }
 
-const compareUrl = (from, to) =>
-  `./versions.html?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`
-
 function source(commit, path) {
   return execFileSync('git', ['show', `${commit}:${path}`], {
     encoding: 'utf8',
@@ -130,9 +127,6 @@ test('product root links to stable documentation and preserves archive content',
     .click()
   await expect(page).toHaveURL(/guide\/(?:index\.html)?$/)
   await expect(page.locator('.product-home')).toHaveCount(0)
-  await page.goto(`./${latest.path}`)
-  if (!source(taggedCommit, 'docs/site/index.md').includes('productHome: true'))
-    await expect(page.locator('.product-home')).toHaveCount(0)
   await page.goto('./')
   const stamp = page.getByLabel('Documentation version and source revision')
   await expect(stamp).toContainText(`Flare ${latest.tag}`)
@@ -151,20 +145,11 @@ test('product root links to stable documentation and preserves archive content',
     'href',
     `https://github.com/FlintSH/Flare/commit/${taggedCommit}`
   )
-  if (!latest.pages.some((entry) => entry.path === 'admin/roles.html')) {
-    await expect(page.locator('a[href$="admin/roles.html"]')).toHaveCount(0)
-    await page.goto('./features.html')
-    await expect(page.locator('a[href$="admin/roles.html"]')).toHaveCount(0)
-    await expect(
-      page.locator('.feature-card').filter({ hasText: 'Granular roles' })
-    ).toHaveCount(0)
-  }
 })
 
-test('every release has dated archives, original source snapshots, and accessible pages', async ({
+test('every release has a dated archive with all of its pages', async ({
   page,
   request,
-  baseURL,
 }) => {
   const { manifest } = await releaseData(request)
   for (const release of manifest.releases) {
@@ -173,21 +158,11 @@ test('every release has dated archives, original source snapshots, and accessibl
     expect(build.version, release.tag).toBe(release.version)
     expect(build.release.publishedAt, release.tag).toBe(release.publishedAt)
     expect(build.dirty, release.tag).toBe(false)
-    const snapshot = await json(request, `history/${release.tag}.json`)
-    expect(snapshot.tag).toBe(release.tag)
-    for (const [path, file] of Object.entries(snapshot.files)) {
-      expect(file.content, `${release.tag}:${path}`).toBe(
-        source(release.commit, path)
-      )
-    }
     for (const entry of release.pages) {
       const response = await request.get(`./${release.path}${entry.path}`)
       expect(response.status(), `${release.tag}:${entry.path}`).toBe(200)
       expect(await response.text(), `${release.tag}:${entry.path}`).toContain(
         release.commit
-      )
-      expect(snapshot.files[entry.source].url).toBe(
-        `${release.path}${entry.path}`
       )
     }
     await page.goto(`./${release.path}`, { waitUntil: 'domcontentloaded' })
@@ -201,12 +176,6 @@ test('every release has dated archives, original source snapshots, and accessibl
       ),
       `${release.tag}: bundled handbook font`
     ).toBe(true)
-    const palette = await request.get(`./${release.path}flare-theme.css`)
-    expect(palette.ok(), `${release.tag}: shared palette`).toBe(true)
-    await expect(page.locator('link[href$="flare-theme.css"]')).toHaveAttribute(
-      'href',
-      resolveSitePath(baseURL, `./${release.path}flare-theme.css`)
-    )
     const stamp = page.getByLabel('Documentation version and source revision')
     await expect(stamp).toContainText(`Flare ${release.tag}`)
     if (release.version !== release.tag.slice(1)) {
@@ -276,197 +245,6 @@ test('the changelog is the one on main, one click from the release list', async 
   )
 })
 
-test('selecting the same release reports no documentation changes', async ({
-  page,
-  request,
-}) => {
-  const { latest } = await releaseData(request)
-  await page.goto('./versions.html')
-  await page
-    .getByRole('combobox', { name: 'From release', exact: true })
-    .selectOption(latest.tag)
-  await page
-    .getByRole('combobox', { name: 'To release', exact: true })
-    .selectOption(latest.tag)
-  await page.getByRole('button', { name: 'Show changes', exact: true }).click()
-  await expect(page.locator('.comparison-status')).toContainText(
-    '0 changed files. No documentation changes.'
-  )
-  await expect(
-    page.getByRole('listbox', { name: 'Changed file', exact: true })
-  ).toHaveCount(0)
-  await expect(page).toHaveURL(
-    new RegExp(
-      `from=${latest.tag.replaceAll('.', '\\.')}&to=${latest.tag.replaceAll('.', '\\.')}`
-    )
-  )
-})
-
-test('shareable comparisons show added and removed pages, source text, and rendered links', async ({
-  page,
-  request,
-  baseURL,
-}) => {
-  const { latest, oldest } = await releaseData(request)
-  const before = await json(request, `history/${oldest.tag}.json`)
-  const after = await json(request, `history/${latest.tag}.json`)
-  const removed = Object.keys(before.files).find(
-    (path) => !(path in after.files)
-  )
-  const added = Object.keys(after.files).find(
-    (path) =>
-      !(path in before.files) && !after.files[path].url.startsWith('https:')
-  )
-  expect(removed).toBeTruthy()
-  expect(added).toBeTruthy()
-  await page.goto(compareUrl(oldest.tag, latest.tag))
-  await expect(page.locator('.comparison-status')).toContainText(
-    `${oldest.tag} → ${latest.tag}`
-  )
-  await expect(
-    page.getByRole('combobox', { name: 'From release', exact: true })
-  ).toHaveValue(oldest.tag)
-  await expect(
-    page.getByRole('combobox', { name: 'To release', exact: true })
-  ).toHaveValue(latest.tag)
-  await page
-    .getByRole('listbox', { name: 'Changed file', exact: true })
-    .selectOption(added)
-  const diff = page.getByRole('article', {
-    name: 'Documentation changes',
-    exact: true,
-  })
-  await expect(diff).toContainText(`Added · ${added}`)
-  await expect(diff.locator('.diff-added')).toContainText(
-    after.files[added].content.trim().split('\n')[0]
-  )
-  await expect(
-    diff.getByRole('link', { name: 'Read before', exact: true })
-  ).toHaveCount(0)
-  await expect(
-    diff.getByRole('link', { name: 'Read after', exact: true })
-  ).toHaveAttribute('href', resolveSitePath(baseURL, after.files[added].url))
-  await page
-    .getByRole('listbox', { name: 'Changed file', exact: true })
-    .selectOption(removed)
-  await expect(diff).toContainText(`Removed · ${removed}`)
-  await expect(
-    diff.getByRole('link', { name: 'Read after', exact: true })
-  ).toHaveCount(0)
-  await expect(
-    diff.getByRole('link', { name: 'Read before', exact: true })
-  ).toHaveAttribute('href', resolveSitePath(baseURL, before.files[removed].url))
-  await page
-    .getByLabel('Find a changed file', { exact: true })
-    .fill('no-documentation-file-matches-this-query')
-  await expect(
-    page.getByText('No files match your search.', { exact: true })
-  ).toBeVisible()
-  await page.getByLabel('Find a changed file', { exact: true }).fill(added)
-  await expect(
-    page
-      .getByRole('listbox', { name: 'Changed file', exact: true })
-      .locator('option')
-  ).toHaveCount(1)
-  await page
-    .getByRole('listbox', { name: 'Changed file', exact: true })
-    .selectOption(added)
-  await diff.getByRole('link', { name: 'Read after', exact: true }).click()
-  await expect(page).toHaveURL(
-    new URL(after.files[added].url.replace(/index\.html$/, ''), baseURL).href
-  )
-  await expect(
-    page.getByLabel('Documentation version and source revision')
-  ).toContainText(`Flare ${latest.tag}`)
-})
-
-test('reversing an arbitrary release comparison reverses added and removed files', async ({
-  page,
-  request,
-}) => {
-  const { latest, oldest } = await releaseData(request)
-  const before = await json(request, `history/${oldest.tag}.json`)
-  const after = await json(request, `history/${latest.tag}.json`)
-  const previouslyAdded = Object.keys(after.files).find(
-    (path) => !(path in before.files)
-  )
-  const previouslyRemoved = Object.keys(before.files).find(
-    (path) => !(path in after.files)
-  )
-  await page.goto(compareUrl(latest.tag, oldest.tag))
-  await expect(page.locator('.comparison-status')).toContainText(
-    `${latest.tag} → ${oldest.tag}`
-  )
-  const files = page.getByRole('listbox', { name: 'Changed file', exact: true })
-  await expect(
-    files.locator('option', { hasText: `Removed · ${previouslyAdded}` })
-  ).toHaveCount(1)
-  await expect(
-    files.locator('option', { hasText: `Added · ${previouslyRemoved}` })
-  ).toHaveCount(1)
-})
-
-test('failed snapshot downloads can be retried without reloading', async ({
-  page,
-  request,
-}) => {
-  const { latest, oldest } = await releaseData(request)
-  const pattern = '**/history/*.json'
-  await page.route(pattern, (route) => route.abort('internetdisconnected'))
-  await page.goto(compareUrl(oldest.tag, latest.tag))
-  await expect(page.getByRole('alert')).toBeVisible()
-  await expect(
-    page.getByRole('button', { name: 'Show changes', exact: true })
-  ).toBeEnabled()
-  await page.unroute(pattern)
-  await page.getByRole('button', { name: 'Show changes', exact: true }).click()
-  await expect(page.locator('.comparison-status')).toContainText(
-    `${oldest.tag} → ${latest.tag}`
-  )
-  await expect(page.getByRole('alert')).toHaveCount(0)
-})
-
-test('historical Vue and HTML are displayed as source text without executing', async ({
-  page,
-  request,
-}) => {
-  const { latest, oldest } = await releaseData(request)
-  const malicious =
-    '<img src=x onerror="window.__historicalMarkupExecuted=true">\n<script>window.__historicalMarkupExecuted=true</script>\n{{ window.location }}\n<VersionHistory />\n'
-  await page.route('**/history/*.json', async (route) => {
-    const tag = decodeURIComponent(
-      new URL(route.request().url()).pathname
-        .split('/')
-        .at(-1)
-        .replace(/\.json$/, '')
-    )
-    await route.fulfill({
-      json: {
-        tag,
-        files: {
-          'unsafe-example.vue': {
-            title: 'Source example',
-            content: tag === oldest.tag ? 'Original source\n' : malicious,
-          },
-        },
-      },
-    })
-  })
-  await page.goto(compareUrl(oldest.tag, latest.tag))
-  const diff = page.getByRole('article', {
-    name: 'Documentation changes',
-    exact: true,
-  })
-  await expect(diff).toContainText(
-    '<img src=x onerror="window.__historicalMarkupExecuted=true">'
-  )
-  await expect(diff).toContainText('{{ window.location }}')
-  await expect(diff.locator('img, script')).toHaveCount(0)
-  expect(
-    await page.evaluate(() => window.__historicalMarkupExecuted)
-  ).toBeUndefined()
-})
-
 test('release navigation reloads the matching page with the correct archive asset base', async ({
   page,
   request,
@@ -532,11 +310,11 @@ for (const [width, theme] of [
   [390, 'light'],
   [1440, 'dark'],
 ]) {
-  test(`stable archive, rolling preview, and comparison fit ${width}px and pass ${theme} accessibility checks`, async ({
+  test(`stable archive, rolling preview, and release list fit ${width}px and pass ${theme} accessibility checks`, async ({
     page,
     request,
   }) => {
-    const { manifest, latest, oldest } = await releaseData(request)
+    const { manifest, oldest } = await releaseData(request)
     const rolling = manifest.rolling
     const guide = rollingGuide(rolling)
     const errors = []
@@ -548,15 +326,13 @@ for (const [width, theme] of [
       theme
     )
     for (const path of [
-      compareUrl(oldest.tag, latest.tag),
+      './versions.html',
       `./${oldest.path}`,
       `./${rolling.path}`,
       `./${rolling.path}${guide.path}`,
     ]) {
       await page.goto(path)
       await page.waitForLoadState('networkidle')
-      if (path.includes('versions.html?'))
-        await expect(page.locator('.comparison-status')).toBeVisible()
       expect(
         await page.evaluate(
           () => document.documentElement.scrollWidth <= window.innerWidth + 1
@@ -569,91 +345,6 @@ for (const [width, theme] of [
     expect(errors).toEqual([])
   })
 }
-
-test('legacy commands remain horizontally scrollable by keyboard on mobile', async ({
-  page,
-  request,
-}) => {
-  const { oldest } = await releaseData(request)
-  await page.setViewportSize({ width: 390, height: 900 })
-  await page.goto(`./${oldest.path}`)
-  const blocks = page.locator('.release-original pre')
-  const index = await blocks.evaluateAll((elements) =>
-    elements.findIndex((element) => element.scrollWidth > element.clientWidth)
-  )
-  expect(index).toBeGreaterThanOrEqual(0)
-  const command = blocks.nth(index)
-  await expect(command).toHaveAttribute('tabindex', '0')
-  await command.focus()
-  await expect(command).toBeFocused()
-  await page.keyboard.press('ArrowRight')
-  await expect
-    .poll(() => command.evaluate((element) => element.scrollLeft))
-    .toBeGreaterThan(0)
-  expect(
-    await page.evaluate(
-      () => document.documentElement.scrollWidth <= window.innerWidth + 1
-    )
-  ).toBe(true)
-})
-
-test('rolling metadata and pages match the pinned published source and discourage indexing', async ({
-  request,
-}) => {
-  const { manifest, latest } = await releaseData(request)
-  const rolling = manifest.rolling
-  expect(rolling).toMatchObject({ path: 'rolling/', kind: 'handbook' })
-  expect(rolling.commit).toMatch(/^[a-f0-9]{40}$/)
-  expect(Number.isNaN(Date.parse(rolling.updatedAt))).toBe(false)
-  expect(rolling.version).toBe(
-    JSON.parse(source(rolling.commit, 'package.json')).version
-  )
-  const sourcePages = execFileSync(
-    'git',
-    ['ls-tree', '--full-tree', '-r', '--name-only', rolling.commit],
-    { encoding: 'utf8' }
-  )
-    .trim()
-    .split('\n')
-    .filter(
-      (path) =>
-        path.startsWith('docs/site/') &&
-        path.endsWith('.md') &&
-        !path.includes('/.vitepress/') &&
-        !path.includes('/node_modules/')
-    )
-  expect(rolling.pages.map((entry) => entry.source).sort()).toEqual(
-    sourcePages.sort()
-  )
-  const build = await json(request, `${rolling.path}build-info.json`)
-  expect(build).toMatchObject({
-    channel: 'rolling',
-    version: rolling.version,
-    commit: rolling.commit,
-    shortCommit: rolling.commit.slice(0, 8),
-    dirty: false,
-    rolling: { updatedAt: rolling.updatedAt },
-  })
-  expect(build).not.toHaveProperty('release')
-  expect(build.renderer).toHaveProperty('commit')
-  for (const entry of rolling.pages) {
-    const response = await request.get(`./${rolling.path}${entry.path}`)
-    expect(response.status(), entry.path).toBe(200)
-    const html = await response.text()
-    expect(html, entry.path).toContain(rolling.commit)
-    expect(html, entry.path).toMatch(
-      /<meta[^>]+name="robots"[^>]+content="noindex,\s*follow"/
-    )
-    expect(html, entry.path).toContain(
-      'These docs describe a rolling build, not a stable release.'
-    )
-  }
-  const stable = await json(request, 'build-info.json')
-  expect(stable.commit).toBe(latest.commit)
-  expect(stable.release.tag).toBe(manifest.latest)
-  expect(stable).not.toHaveProperty('rolling')
-  expect(stable.channel).not.toBe('rolling')
-})
 
 test('rolling docs require an explicit link and clearly return readers to stable docs', async ({
   page,
@@ -729,7 +420,7 @@ test('rolling docs require an explicit link and clearly return readers to stable
   expect(errors).toEqual([])
 })
 
-test('rolling is excluded from stable release pickers and comparisons', async ({
+test('rolling is excluded from stable release pickers', async ({
   page,
   request,
 }) => {
@@ -737,27 +428,6 @@ test('rolling is excluded from stable release pickers and comparisons', async ({
   expect(
     manifest.releases.every((release) => /^v\d+\.\d+\.\d+$/.test(release.tag))
   ).toBe(true)
-  const snapshotRequests = []
-  page.on('request', (request) => {
-    if (new URL(request.url()).pathname.includes('/history/'))
-      snapshotRequests.push(request.url())
-  })
-  await page.goto(compareUrl('rolling', manifest.latest))
-  await expect(
-    page.getByRole('link', {
-      name: 'Open rolling docs (unreleased)',
-      exact: true,
-    })
-  ).toBeVisible()
-  for (const name of ['From release', 'To release']) {
-    const values = await page
-      .getByRole('combobox', { name, exact: true })
-      .locator('option')
-      .evaluateAll((options) => options.map((option) => option.value))
-    expect(values).toEqual(manifest.releases.map((release) => release.tag))
-  }
-  await expect(page.locator('.comparison-status')).toHaveCount(0)
-  expect(snapshotRequests).toEqual([])
   for (const path of ['./', `./${manifest.rolling.path}`]) {
     await page.goto(path)
     const values = await page

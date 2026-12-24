@@ -19,6 +19,8 @@ import { DEFAULT_EMAIL_CONFIG } from '@/lib/email/schema'
 import { ALL_PERMISSIONS, DEFAULT_PERMISSIONS } from '@/lib/permissions/catalog'
 import { s3StorageTarget } from '@/lib/storage/targets'
 
+import { testDatabaseUrl } from '../helpers/database'
+
 const authentication = vi.hoisted(() => ({
   userId: 'admin',
   permissions: ['administrator'] as string[],
@@ -36,11 +38,8 @@ vi.mock('@/lib/auth', () => ({
       : null,
 }))
 
-const databaseUrl = process.env.FLARE_ROLES_DATABASE_URL
+const databaseUrl = testDatabaseUrl('roles')
 const suite = databaseUrl ? describe : describe.skip
-
-// Real queries; a full parallel run can take one past the 5 s default.
-vi.setConfig({ testTimeout: 30_000 })
 
 suite.sequential('roles against disposable PostgreSQL', () => {
   let prisma: typeof import('@/lib/database/prisma').prisma
@@ -56,13 +55,7 @@ suite.sequential('roles against disposable PostgreSQL', () => {
   const s3Mock = mockClient(S3Client)
 
   beforeAll(async () => {
-    const url = new URL(databaseUrl!)
-    if (
-      !['localhost', '127.0.0.1'].includes(url.hostname) ||
-      !/^\/flare_roles_test_/.test(url.pathname)
-    )
-      throw new Error('Use a disposable local flare_roles_test_ database')
-    vi.stubEnv('DATABASE_URL', url.toString())
+    vi.stubEnv('DATABASE_URL', databaseUrl!)
     prisma = (await import('@/lib/database/prisma')).prisma
     service = await import('@/lib/permissions/server')
     collection = await import('@/app/api/roles/route')
@@ -761,7 +754,6 @@ suite.sequential('roles against disposable PostgreSQL', () => {
     const unchanged = (
       await prisma.config.findUniqueOrThrow({ where: { key: 'flare_config' } })
     ).value
-    // react-doctor-disable-next-line react-doctor/no-json-parse-stringify-clone -- compares against the config as the Json column stores it
     expect(unchanged).toEqual(JSON.parse(JSON.stringify(initial)))
     // Saved keys are never sent to a new bucket: that needs both keys again.
     expect(
@@ -885,7 +877,6 @@ suite.sequential('roles against disposable PostgreSQL', () => {
     const before = (
       await prisma.config.findUniqueOrThrow({ where: { key: 'flare_config' } })
     ).value
-    // react-doctor-disable-next-line react-doctor/no-json-parse-stringify-clone -- compares against the config as the Json column stores it
     expect(before).toEqual(JSON.parse(JSON.stringify(initial)))
 
     // Hex from the color picker is stored in the HSL form the theme expects,

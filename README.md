@@ -49,7 +49,7 @@ needs is PostgreSQL and a container host.
 - **Built to integrate.** Scoped API tokens, an OpenAPI description and signed
   webhooks.
 
-The [feature explorer](https://flintsh.github.io/Flare/features.html) covers each
+The [feature list](https://flintsh.github.io/Flare/features.html) covers each
 of these with a guide.
 
 ## Quick start
@@ -151,7 +151,7 @@ then run `docker compose pull flare && docker compose up -d flare`.
 </picture>
 <p align="center"><sub><b>Screenshot tools.</b> Download a config or script with your instance and upload token filled in.</sub></p>
 
-More screens and recorded walkthroughs are in the [interactive demos](https://flintsh.github.io/Flare/demos.html).
+More screens and recorded walkthroughs are in the [demos](https://flintsh.github.io/Flare/demos.html).
 
 ## Documentation
 

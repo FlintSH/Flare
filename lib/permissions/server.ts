@@ -144,7 +144,7 @@ export async function requireActorPermission(
   permission: Permission
 ): Promise<UserAccess> {
   const user = await tx.user.findUnique({ where: { id: userId } })
-  // react-doctor-disable-next-line react-doctor/server-sequential-independent-await -- runs inside the transaction and takes the email config row lock in order
+  // Takes the email settings row lock, in order with the rest of the transaction.
   const email = await getEmailConfigForUpdate(tx)
   if (!canAct(user, email))
     throw new PermissionError('Your account no longer has access')

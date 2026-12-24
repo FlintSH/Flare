@@ -24,17 +24,9 @@ Settings lives at `/dashboard/settings`; Users at `/dashboard/users`; Roles at `
 
 On phones and narrow windows, use the section menu at the top to see every Settings section. On desktop the section rail stays beside the form as you scroll. Switching sections keeps unfinished edits; sections with changes are marked **Unsaved changes** in the menu. This does not save or publish them.
 
-Choose **Documentation** in the **Settings** header to open the handbook in a new tab. The link stays available in every settings section, including on phones, so you can read a guide while keeping unsaved changes in the original tab.
-
-Stable builds open the archive for their installed release; rolling builds open the published rolling handbook. Rolling documentation follows the latest published rolling commit, so it may be ahead of an older rolling installation. Custom builds use their package version and configured release channel; see [build identity](/hosting/configuration#core-environment-variables) if those do not match your source.
+Choose **Documentation** in the **Settings** header to open the handbook in a new tab. The link stays available in every settings section, including on phones, so you can read a guide while keeping unsaved changes in the original tab. It opens the guide for the installed version, or [Versions](/versions) when Flare doesn't recognize it.
 
 <Screenshot src="/screenshots/documentation-links/settings-desktop.webp" alt="Settings on desktop with a Documentation link above the General controls" caption="Open Documentation from the settings header without leaving your working form." />
-
-::: details Find the link on a phone
-<div style="max-width: 390px; margin-inline: auto">
-<Screenshot src="/screenshots/documentation-links/settings-mobile.webp" alt="Settings on a phone with the Documentation link in its header" caption="The handbook is also one tap away in mobile settings." />
-</div>
-:::
 
 ## General
 
@@ -64,7 +56,7 @@ What it costs:
 - **CPU:** one core while it reads: about half a second for a small screenshot and 1 to 2 seconds for a full-screen one.
 - **Memory:** the model runs in a separate process that Flare starts when there is an image to read and stops after 5 idle minutes. It uses about 400 to 600 MB while it reads, and up to about 1 GB for a moment on a large photo. With visual search on too, both processes can run at once while existing files are indexed, so plan for about 1.5 GB at the peak.
 
-Before PP-OCRv6, Flare read text with Tesseract. Text Tesseract read stays searchable after an update, and Flare reads nothing again on its own. **Index existing files** (below) reads those images again with PP-OCRv6, along with images uploaded while OCR was off and images whose text couldn't be read.
+Text that older versions read with Tesseract stays searchable, and Flare doesn't read those images again on its own. **Index existing files** (below) reads those images again with PP-OCRv6, along with images uploaded while OCR was off and images whose text couldn't be read.
 
 #### Visual search
 
@@ -82,7 +74,7 @@ What it costs:
 
 Visual search understands English descriptions of things, scenes, colours and styles. It is weaker at people's identities, counting, and reading text (that is what OCR is for). It matches by resemblance, so a search can bring up a picture that only looks like what you described; each search shows at most the close matches, and nothing for words that match nothing well. Queries that look like file names or codes, such as `IMG_4102` or `report.pdf`, are matched by name only.
 
-Flare scores a file by how much more it looks like the words than like any picture in general, so busy photos and screenshots don't come up for searches they have nothing to do with, and a file must clear one fixed bar to match. On a test library of 600 labelled photos and 150 screenshots, searched 107 ways, searches showed 136 wrong files where the first builds with visual search showed 470, and no screenshots where they showed 30, while finding about 70% of the right files they found. If a search misses a file you know shows the thing, describe the picture more plainly: `red car` rather than `vehicle`.
+Flare scores a file by how much more it looks like the words than like any picture in general, so busy photos and screenshots don't come up for searches they have nothing to do with, and a file must clear one fixed bar to match. If a search misses a file you know shows the thing, describe the picture more plainly: `red car` rather than `vehicle`.
 
 Turning visual search off stops new indexing and searches by what files show; files already waiting for it stay queued until it is on again. The vectors already made stay in the database, so turning it on again needs no new indexing. Deleting a file deletes its vectors.
 
@@ -118,14 +110,14 @@ The card keeps checking while you have it open, so indexing that another adminis
 
 Turning **Read text in images** or **Visual search** off leaves its waiting files in the queue. Flare doesn't index them or count them as left while the switch is off, lists the ones that failed as paused, and goes on with them when it is on again. Indexing that is running first finishes the up to 16 files it has already taken. To stop after the current file and drop the waiting ones instead, choose **Pause** before turning the switch off. Once everything still switched on works for a file, an earlier failure of the switched-off kind is no longer listed. Uploads already in line to be read when OCR goes off are still read; images uploaded while it is off aren't. After turning a switch on, choose **Index existing files** for the files that weren't waiting for it, including images whose text was read while visual search was off. While indexing is running, the button shows once it finishes; to add the new kind sooner, choose **Pause** and then **Index existing files**.
 
-The queue is kept in the database, so a restart or a new version continues where it stopped: a file that was being read when the process stopped is picked up again within 15 minutes. Several Flare processes sharing a database split the work without reading a file twice. The exception is a file still being read when **Pause** takes it off the queue: if it is queued again before that reading finishes, another process can read it too, which gives the same text. While a model is downloading, or after its download failed, files waiting for it stay queued, without counting as failures, until the model is there; the other kind of search keeps going. Reading text takes longer than visual search, about 1 to 2 seconds an image, so with both switches on, a large library takes longer: around 20 to 50 images a minute on one core. A re-read that fails keeps the image's earlier text.
+The queue is kept in the database, so a restart or a new version continues where it stopped. While a model is downloading, or after its download failed, files waiting for it stay queued, without counting as failures, until the model is there; the other kind of search keeps going. Reading text takes longer than visual search, about 1 to 2 seconds an image, so with both switches on, a large library takes longer: around 20 to 50 images a minute on one core. A re-read that fails keeps the image's earlier text.
 
 When a file can't be indexed, the card lists it under **N files could not be indexed** with its account and the reason, ten at a time, newest first:
 
 - **The file can't be read**, such as an image whose contents aren't JPEG, PNG, WebP, AVIF, GIF or TIFF, an image larger than 64 MB, a damaged image, or a video ffmpeg takes no frames from. The same bytes give the same answer, so Flare doesn't try again on its own.
-- **Something else failed**, such as storage not answering or the model process crashing. A text reading after an upload or **Extract text** that fails this way is queued too, while **Read text in images** is on. A failed reading that indexing started is tried again only by indexing, so it stays paused after **Pause**. Flare tries the file again after 15, 30, 45 and 60 minutes; **Just finished** shows it as **Will try again** meanwhile. After 5 failed tries it stops and lists it as failed. If looking at the picture fails, its text is still read, and the other way round; while one part still waits, as for a model, the file stays queued without using up a try, and a failure of the other part is listed as one to be tried again.
+- **Something else failed**, such as storage not answering or the model process crashing. Flare tries the file again after 15, 30, 45 and 60 minutes; **Just finished** shows it as **Will try again** meanwhile. After 5 failed tries it stops and lists it as failed; choosing **Index existing files** gives every failed file 5 fresh tries.
 
-If all text readers are busy or the same image failed in the last five minutes, Flare waits without using a retry. The previous failure and retry count stay visible until indexing finishes. A late failure from an older attempt won’t replace a newer success. Under **Just finished**, **Will try again** means another attempt is scheduled, **Paused** means the file left the queue before indexing began, and **Indexing failed** means Flare stopped trying. Check the failed files list or server log for the reason. It can include server paths.
+Under **Just finished**, **Will try again** means another attempt is scheduled, **Paused** means the file left the queue before indexing began, and **Indexing failed** means Flare stopped trying. Check the failed files list or server log for the reason. It can include server paths.
 
 **Index existing files** queues every failed file again with a fresh 5 tries, so after fixing the cause (installing ffmpeg, bringing storage back, replacing a damaged file) choose it once. A failure is removed from the list when the file indexes, and when the file is deleted. The server log has each failure as `Search indexing failed for a file` at `warn` from the `visual-search` component, with the file ID, the try, and the underlying error.
 
@@ -139,7 +131,7 @@ The dashboard shows credits as a compact footer line; public pages retain their 
 
 Most Settings forms maintain a working copy until you save. Changed fields are marked and can be discarded before saving. The appearance studio has its own **Save draft / Publish appearance** workflow, and Email has dedicated testing, policy review, and save behavior. A saved studio draft does not alter the live site.
 
-When a save fails, Flare shows the server’s reason. If a reverse proxy or sign-in gateway returns a page instead, you’ll see a message such as **Couldn’t save the appearance.** in the appearance studio, **Couldn’t save this role.** in **Roles**, or **Couldn’t update user** in **Users**. Earlier versions showed a script error such as `Unexpected token '<'`.
+When a save fails, Flare shows the server’s reason. If a reverse proxy or sign-in gateway returns a page instead, you’ll see a message such as **Couldn’t save the appearance.** in the appearance studio, **Couldn’t save this role.** in **Roles**, or **Couldn’t update user** in **Users**.
 
 Environment-managed email controls are read-only in the dashboard. Adjust the deployment override or remove it to restore the saved fallback. [Configuration precedence](/hosting/configuration#how-changes-take-effect) explains the distinction.
 

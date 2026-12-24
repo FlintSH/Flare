@@ -66,7 +66,6 @@ export function VirtualTrayList({
       ref={container}
       className="overflow-hidden rounded-xl border border-border bg-card"
     >
-      {/* react-doctor-disable-next-line react-doctor/prefer-tag-over-role -- virtualized positioned row wrappers sit between the list and its items */}
       <div
         role="list"
         aria-label="Uploaded files"
@@ -77,7 +76,6 @@ export function VirtualTrayList({
           const file = files[virtualRow.index]
           if (!file) return null
           return (
-            // react-doctor-disable-next-line react-doctor/prefer-tag-over-role -- virtualized listitem inside role="list"
             <div
               key={virtualRow.key}
               role="listitem"
