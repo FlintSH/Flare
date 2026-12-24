@@ -9,7 +9,8 @@ export interface ListedStorageObject {
   modifiedAt: Date
 }
 
-export interface UnrecognizedPrefixSummary {
+/** What one top-level prefix holds, such as `avatars/`. */
+export interface PrefixSummary {
   prefix: string
   count: number
   bytes: number
@@ -29,7 +30,7 @@ export interface ListStorageObjectsResult {
   objects: ListedStorageObject[]
   truncated: boolean
   skippedSymlinks: number
-  unrecognizedPrefixes: UnrecognizedPrefixSummary[]
+  unrecognizedPrefixes: PrefixSummary[]
 }
 
 export interface IncompleteMultipartUpload {
@@ -124,10 +125,10 @@ export interface StorageProvider {
     signal?: AbortSignal
   ): Promise<{ ETag: string; size: number }>
   /**
-   * Optional listing of already uploaded parts for a multipart upload, used to
-   * resume interrupted transfers after a pause or reload.
+   * Lists the parts a multipart upload already has, so a transfer can resume
+   * after a pause or reload.
    */
-  listUploadedParts?(
+  listUploadedParts(
     path: string,
     uploadId: string
   ): Promise<{ PartNumber: number; ETag: string; size: number }[]>
@@ -164,11 +165,11 @@ export interface StorageProvider {
   /** Close idle pooled connections after this provider is replaced. */
   retire?(): void
   /** Bounded listing of Flare-managed objects for maintenance scans. */
-  listObjects?(
+  listObjects(
     options?: ListStorageObjectsOptions
   ): Promise<ListStorageObjectsResult>
   /** Live metadata probe for re-verifying an object before deletion. */
-  getObjectInfo?(
+  getObjectInfo(
     path: string,
     signal?: AbortSignal
   ): Promise<StorageObjectInfo | null>

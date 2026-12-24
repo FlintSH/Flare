@@ -33,184 +33,63 @@ const state = vi.hoisted(() => ({
   >(),
   liveReferencedPaths: new Set<string>(),
   lastListedKnownUrlIds: null as ReadonlySet<string> | null,
-  auditEvents: [] as unknown[],
   storageProviderKind: 'local' as 'local' | 's3',
 }))
 
 vi.mock('@/lib/database/locks', () => ({
   lockMaintenance: vi.fn(async () => {}),
   lockUserRow: vi.fn(async () => {}),
-  lockWebhookQueue: vi.fn(async () => {}),
 }))
 
-vi.mock('@/lib/audit', () => ({
-  recordAudit: vi.fn(async (input: unknown) => {
-    state.auditEvents.push(input)
-  }),
-}))
+vi.mock('@/lib/audit', () => ({ recordAudit: vi.fn(async () => {}) }))
 
-vi.mock('@/lib/config', () => ({
-  getConfig: vi.fn(async () => ({
-    settings: {
-      general: {
-        storage: {
-          provider: state.storageProviderKind,
-          s3: {
-            bucket: 'b',
-            region: 'us-east-1',
-            endpoint: '',
-            forcePathStyle: false,
-            accessKeyId: 'k',
-            secretAccessKey: 's',
-          },
-        },
-        ocr: { enabled: false },
-        visualSearch: { enabled: false },
-      },
-      appearance: {
-        favicon: null,
-      },
-    },
-  })),
-}))
-
-vi.mock('@/lib/storage', () => ({
-  getStorageProvider: vi.fn(async () => ({
-    kind: state.storageProviderKind,
-    target:
-      state.storageProviderKind === 'local'
-        ? { provider: 'local' as const }
-        : {
-            provider: 's3' as const,
-            bucket: 'b',
-            region: 'us-east-1',
-            endpoint: '',
-            forcePathStyle: false,
-          },
-    listObjects: vi.fn(async (opts?: { knownUrlIds?: ReadonlySet<string> }) => {
-      state.lastListedKnownUrlIds = opts?.knownUrlIds ?? null
-      return {
-        objects: state.listedObjects,
-        truncated: false,
-        skippedSymlinks: 0,
-        unrecognizedPrefixes: [],
-      }
-    }),
-    getObjectInfo: vi.fn(async (path: string) =>
-      state.objectInfoMap.has(path) ? state.objectInfoMap.get(path)! : null
-    ),
-    deleteFile: vi.fn(async (path: string) => {
-      state.deletedPaths.push(path)
-    }),
-    pruneEmptyDirectories: vi.fn(async () => {}),
-  })),
-  StorageSettingsError: class extends Error {},
-}))
-
-vi.mock('@/lib/maintenance/health', async (importOriginal) => {
-  const actual =
-    await importOriginal<typeof import('@/lib/maintenance/health')>()
+vi.mock('@/lib/config', async () => {
+  const { instanceConfig } = await import('./mocks')
   return {
-    ...actual,
-    getMaintenanceSnapshot: vi.fn(async () => ({
-      checkedAt: new Date().toISOString(),
-      canRun: true,
-      storageProvider: state.storageProviderKind,
-      storageTargetSummary: 'Local filesystem (uploads/)',
-      attention: [],
-      systems: {
-        checks: [],
-        database: {
-          latencyMs: 1,
-          version: '16',
-          sizeBytes: 1000,
-          largestTables: [],
-        },
-        disk: {
-          trackedFilesBytes: 0,
-          dataExportsBytes: 0,
-          modelsBytes: 0,
-          tempUploadsBytes: 0,
-          orphansBytes: 0,
-          localDiskTotalBytes: null,
-          localDiskFreeBytes: null,
-        },
-        lastProbe: null,
-        runtime: {
-          flareVersion: '3.2.0',
-          commit: null,
-          nodeVersion: process.version,
-          uptimeSeconds: 10,
-          rssBytes: 100,
-          heapUsedBytes: 50,
-          heapTotalBytes: 80,
-          heapWarningBytes: 1024 ** 3,
-          publicOrigin: null,
-          auditRetentionDays: null,
-          auditRetentionError: null,
-        },
-      },
-      queues: [],
-      blockedStorageDeletions: [],
-      hygiene: {
-        videoFrames: {
-          cachedCount: 0,
-          cachedBytes: 0,
-          failedCount: 0,
-          stalePathCount: 0,
-        },
-        visualIndex: {
-          rowCount: 0,
-          totalBytes: 0,
-          outdatedModelCount: 0,
-        },
-        expiredRecords: {
-          total: 0,
-          browserSessions: 0,
-          authChallenges: 0,
-          authRateLimits: 0,
-          emailTokens: 0,
-          emailRateLimits: 0,
-          agentTransfers: 0,
-          oauthCodes: 0,
-          unusedOAuthClients: 0,
-          expiredAgentTokens: 0,
-          expiredExports: 0,
-        },
-        quotaDrift: { driftedUsers: 0, totalDeltaMb: 0 },
-        unusedModels: [],
-      },
-      lastScan: null,
-      history: [],
-    })),
+    getConfig: vi.fn(async () =>
+      instanceConfig(state.storageProviderKind, 'b')
+    ),
   }
 })
 
-vi.mock('@/lib/database/prisma', () => {
-  const tx = {
-    config: {
-      findUnique: vi.fn(async ({ where }: { where: { key: string } }) =>
-        state.configStore.has(where.key)
-          ? { key: where.key, value: state.configStore.get(where.key) }
-          : null
-      ),
-      upsert: vi.fn(
-        async ({
-          where,
-          update,
-        }: {
-          where: { key: string }
-          update: { value: unknown }
-        }) => {
-          state.configStore.set(where.key, update.value)
-          return { key: where.key, value: update.value }
+vi.mock('@/lib/storage', async () => {
+  const { storageTarget } = await import('./mocks')
+  return {
+    getStorageProvider: vi.fn(async () => ({
+      kind: state.storageProviderKind,
+      target: storageTarget(state.storageProviderKind, 'b'),
+      listObjects: vi.fn(
+        async (opts?: { knownUrlIds?: ReadonlySet<string> }) => {
+          state.lastListedKnownUrlIds = opts?.knownUrlIds ?? null
+          return {
+            objects: state.listedObjects,
+            truncated: false,
+            skippedSymlinks: 0,
+            unrecognizedPrefixes: [],
+          }
         }
       ),
-      deleteMany: vi.fn(async ({ where }: { where: { key: string } }) => {
-        const existed = state.configStore.delete(where.key)
-        return { count: existed ? 1 : 0 }
+      getObjectInfo: vi.fn(async (path: string) =>
+        state.objectInfoMap.has(path) ? state.objectInfoMap.get(path)! : null
+      ),
+      deleteFile: vi.fn(async (path: string) => {
+        state.deletedPaths.push(path)
       }),
-    },
+      pruneEmptyDirectories: vi.fn(async () => {}),
+    })),
+    StorageSettingsError: class extends Error {},
+  }
+})
+
+vi.mock('@/lib/maintenance/health', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/maintenance/health')>()),
+  getMaintenanceSnapshot: vi.fn(async () => ({})),
+}))
+
+vi.mock('@/lib/database/prisma', async () => {
+  const { configTable } = await import('./mocks')
+  const tx = {
+    config: configTable(state.configStore),
     file: {
       findMany: vi.fn(async () => state.files),
       findFirst: vi.fn(
@@ -273,11 +152,8 @@ vi.mock('@/lib/database/prisma', () => {
       findMany: vi.fn(async () => state.storageDeletions),
       findFirst: vi.fn(async () => null),
     },
-    event: {
-      deleteMany: vi.fn(async () => ({ count: 0 })),
-      updateMany: vi.fn(async () => ({ count: 1 })),
-    },
-    $queryRaw: vi.fn(async () => []),
+    event: { deleteMany: vi.fn(async () => ({ count: 0 })) },
+    $queryRaw: vi.fn(async () => state.users.map(({ id }) => ({ id }))),
   }
   return {
     prisma: {
@@ -301,7 +177,6 @@ describe('maintenance storage scan and safety guards', () => {
     state.objectInfoMap.clear()
     state.liveReferencedPaths.clear()
     state.lastListedKnownUrlIds = null
-    state.auditEvents = []
     state.storageProviderKind = 'local'
   })
 
@@ -357,7 +232,7 @@ describe('maintenance storage scan and safety guards', () => {
       },
     ]
 
-    const scan = await runStorageIntegrityScan({ actorName: 'Admin' })
+    const scan = await runStorageIntegrityScan()
     expect(scan.orphansTotalCount).toBe(1)
     expect(scan.orphans[0]?.path).toBe(
       'uploads/alice/33333333-3333-3333-3333-333333333333/orphan.png'
@@ -374,32 +249,22 @@ describe('maintenance storage scan and safety guards', () => {
     })
     state.liveReferencedPaths.add(scan.orphans[0]!.path)
 
-    const skippedRes = await runMaintenanceAction(
-      {
-        action: 'delete_orphans',
-        scanId: scan.scanId,
-        candidateIds: [scan.orphans[0]!.id],
-        confirmCount: 1,
-      },
-      'Admin',
-      { canRun: true, accounts: true, files: true }
-    )
+    const skippedRes = await runMaintenanceAction({
+      action: 'delete_orphans',
+      scanId: scan.scanId,
+      candidateIds: [scan.orphans[0]!.id],
+    })
     expect(skippedRes.affected).toBe(0)
     expect(skippedRes.skipped).toBe(1)
     expect(state.deletedPaths).toEqual([])
 
     // Remove the live reference: deletion now proceeds and removes the orphan.
     state.liveReferencedPaths.clear()
-    const deletedRes = await runMaintenanceAction(
-      {
-        action: 'delete_orphans',
-        scanId: scan.scanId,
-        candidateIds: [scan.orphans[0]!.id],
-        confirmCount: 1,
-      },
-      'Admin',
-      { canRun: true, accounts: true, files: true }
-    )
+    const deletedRes = await runMaintenanceAction({
+      action: 'delete_orphans',
+      scanId: scan.scanId,
+      candidateIds: [scan.orphans[0]!.id],
+    })
     expect(deletedRes.affected).toBe(1)
     expect(state.deletedPaths).toEqual([scan.orphans[0]!.path])
   })
@@ -431,20 +296,15 @@ describe('maintenance storage scan and safety guards', () => {
       },
     ]
 
-    const scan = await runStorageIntegrityScan({ actorName: 'Admin' })
+    const scan = await runStorageIntegrityScan()
     expect(scan.suspectedRestore).toBe(true)
 
     await expect(
-      runMaintenanceAction(
-        {
-          action: 'delete_orphans',
-          scanId: scan.scanId,
-          candidateIds: [scan.orphans[0]!.id],
-          confirmCount: 1,
-        },
-        'Admin',
-        { canRun: true, accounts: true, files: true }
-      )
+      runMaintenanceAction({
+        action: 'delete_orphans',
+        scanId: scan.scanId,
+        candidateIds: [scan.orphans[0]!.id],
+      })
     ).rejects.toThrow(/Type 1 to confirm/)
   })
 
@@ -464,21 +324,16 @@ describe('maintenance storage scan and safety guards', () => {
     ]
     state.listedObjects = []
 
-    const scan = await runStorageIntegrityScan({ actorName: 'Admin' })
+    const scan = await runStorageIntegrityScan()
     expect(scan.suspectedUnmount).toBe(true)
     expect(scan.missingTotalCount).toBe(1)
 
     await expect(
-      runMaintenanceAction(
-        {
-          action: 'remove_missing_files',
-          scanId: scan.scanId,
-          fileIds: ['f1'],
-          confirmCount: 1,
-        },
-        'Admin',
-        { canRun: true, accounts: true, files: true }
-      )
+      runMaintenanceAction({
+        action: 'remove_missing_files',
+        scanId: scan.scanId,
+        fileIds: ['f1'],
+      })
     ).rejects.toThrow(/blocked while storage may be unmounted/)
 
     // Also test wrong-mount scenario: 1 active file missing (100% > 50% => suspectedUnmount) + 1 unrelated orphan.
@@ -489,20 +344,15 @@ describe('maintenance storage scan and safety guards', () => {
         modifiedAt: old,
       },
     ]
-    const wrongMountScan = await runStorageIntegrityScan({ actorName: 'Admin' })
+    const wrongMountScan = await runStorageIntegrityScan()
     expect(wrongMountScan.suspectedUnmount).toBe(true)
     expect(wrongMountScan.orphans).toHaveLength(1)
     await expect(
-      runMaintenanceAction(
-        {
-          action: 'delete_orphans',
-          scanId: wrongMountScan.scanId,
-          candidateIds: [wrongMountScan.orphans[0]!.id],
-          confirmCount: 1,
-        },
-        'Admin',
-        { canRun: true, accounts: true, files: true }
-      )
+      runMaintenanceAction({
+        action: 'delete_orphans',
+        scanId: wrongMountScan.scanId,
+        candidateIds: [wrongMountScan.orphans[0]!.id],
+      })
     ).rejects.toThrow(/unmounted/)
   })
 
@@ -526,7 +376,7 @@ describe('maintenance storage scan and safety guards', () => {
         modifiedAt: old,
       },
     ]
-    const emptyDbScan = await runStorageIntegrityScan({ actorName: 'Admin' })
+    const emptyDbScan = await runStorageIntegrityScan()
     expect(emptyDbScan.suspectedRestore).toBe(true)
     expect(emptyDbScan.restoreReasons[0]).toContain('no file records')
 
@@ -567,9 +417,7 @@ describe('maintenance storage scan and safety guards', () => {
         modifiedAt: new Date(Date.now() - 96 * 60 * 60 * 1000),
       },
     ]
-    const unreferencedTargetScan = await runStorageIntegrityScan({
-      actorName: 'Admin',
-    })
+    const unreferencedTargetScan = await runStorageIntegrityScan()
     expect(unreferencedTargetScan.suspectedRestore).toBe(true)
     expect(unreferencedTargetScan.referencedObjects).toBe(1)
     expect(unreferencedTargetScan.restoreReasons[0]).toContain(
@@ -590,7 +438,7 @@ describe('maintenance storage scan and safety guards', () => {
       },
     ]
     state.listedObjects = []
-    const legacyScan = await runStorageIntegrityScan({ actorName: 'Admin' })
+    const legacyScan = await runStorageIntegrityScan()
     expect(legacyScan.unknownTargetFileCount).toBe(1)
     expect(legacyScan.missingTotalCount).toBe(0)
     expect(legacyScan.suspectedUnmount).toBe(false)
@@ -604,24 +452,18 @@ describe('maintenance storage scan and safety guards', () => {
       modifiedAt: old,
     }))
 
-    const scan = await runStorageIntegrityScan({ actorName: 'Admin' })
+    const scan = await runStorageIntegrityScan()
     expect(scan.orphans).toHaveLength(2000)
     expect(scan.orphans[0]?.size).toBe(2100)
-    expect(scan.orphansCapped).toBe(true)
 
     const largest = scan.orphans[0]!
     state.objectInfoMap.set(largest.path, { size: 2100, modifiedAt: old })
-    await runMaintenanceAction(
-      {
-        action: 'delete_orphans',
-        scanId: scan.scanId,
-        candidateIds: [largest.id],
-        confirmCount: 1,
-        typedConfirm: '1',
-      },
-      'Admin',
-      { canRun: true, accounts: true, files: true }
-    )
+    await runMaintenanceAction({
+      action: 'delete_orphans',
+      scanId: scan.scanId,
+      candidateIds: [largest.id],
+      typedConfirm: '1',
+    })
 
     const stored = await readStoredScan()
     expect(stored?.orphansTotalCount).toBe(2099)
@@ -647,7 +489,7 @@ describe('maintenance storage scan and safety guards', () => {
         modifiedAt: old,
       },
     ]
-    const scan = await runStorageIntegrityScan({ actorName: 'Admin' })
+    const scan = await runStorageIntegrityScan()
     const redacted = formatScanForViewer(scan, {
       canRun: false,
       accounts: false,
@@ -669,20 +511,15 @@ describe('maintenance storage scan and safety guards', () => {
         modifiedAt: old,
       },
     ]
-    const scan = await runStorageIntegrityScan({ actorName: 'Admin' })
+    const scan = await runStorageIntegrityScan()
     state.storageProviderKind = 's3'
 
     await expect(
-      runMaintenanceAction(
-        {
-          action: 'delete_orphans',
-          scanId: scan.scanId,
-          candidateIds: [scan.orphans[0]!.id],
-          confirmCount: 1,
-        },
-        'Admin',
-        { canRun: true, accounts: true, files: true }
-      )
+      runMaintenanceAction({
+        action: 'delete_orphans',
+        scanId: scan.scanId,
+        candidateIds: [scan.orphans[0]!.id],
+      })
     ).rejects.toThrow(/Storage configuration changed/)
   })
 
@@ -740,10 +577,78 @@ describe('maintenance storage scan and safety guards', () => {
       },
     ]
 
-    const scan = await runStorageIntegrityScan({ actorName: 'Admin' })
+    const scan = await runStorageIntegrityScan()
     expect(scan.missingTotalCount).toBe(0)
     expect(state.lastListedKnownUrlIds?.has('current-handle')).toBe(true)
     expect(state.lastListedKnownUrlIds?.has('renamed-active-prefix')).toBe(true)
     expect(state.lastListedKnownUrlIds?.has('old-bucket-prefix')).toBe(false)
+  })
+
+  it('removes the record of a file that is gone, keeps one that came back, and corrects the account total', async () => {
+    const old = new Date(Date.now() - 48 * 60 * 60 * 1000)
+    state.users = [
+      {
+        id: 'u1',
+        urlId: 'u1',
+        avatarStoragePath: null,
+        image: null,
+        storageUsed: 7,
+      },
+    ]
+    state.files = ['gone', 'back', 'here', 'there'].map((id) => ({
+      id,
+      name: `${id}.txt`,
+      path: `uploads/u1/11111111-1111-1111-1111-111111111111/${id}.txt`,
+      size: 1,
+      uploadedAt: old,
+      storageTarget: { provider: 'local' },
+      userId: 'u1',
+      user: { name: 'User', email: null },
+    }))
+    const object = { size: 1024, modifiedAt: old }
+    state.listedObjects = state.files
+      .slice(2)
+      .map(({ path }) => ({ path, ...object }))
+    const scan = await runStorageIntegrityScan()
+    expect(scan.missingFiles.map(({ fileId }) => fileId)).toEqual([
+      'gone',
+      'back',
+    ])
+    state.objectInfoMap.set(state.files[1]!.path, object)
+
+    const result = await runMaintenanceAction({
+      action: 'remove_missing_files',
+      scanId: scan.scanId,
+      fileIds: ['gone', 'back'],
+    })
+
+    expect(result).toMatchObject({ affected: 1, skipped: 1, failed: 0 })
+    expect(state.files.map(({ id }) => id)).toEqual(['back', 'here', 'there'])
+    expect(state.users[0]!.storageUsed).toBe(3)
+  })
+
+  it('recalculates an account total from its files', async () => {
+    const user = { avatarStoragePath: null, image: null }
+    state.users = [
+      { ...user, id: 'u1', urlId: 'u1', storageUsed: -2 },
+      { ...user, id: 'u2', urlId: 'u2', storageUsed: 0 },
+    ]
+    state.files = [
+      {
+        id: 'f1',
+        name: 'a.txt',
+        path: 'uploads/u1/11111111-1111-1111-1111-111111111111/a.txt',
+        size: 3,
+        uploadedAt: new Date(),
+        storageTarget: { provider: 'local' },
+        userId: 'u1',
+        user: { name: 'User', email: null },
+      },
+    ]
+
+    const result = await runMaintenanceAction({ action: 'recalculate_quotas' })
+
+    expect(result.affected).toBe(1)
+    expect(state.users.map(({ storageUsed }) => storageUsed)).toEqual([3, 0])
   })
 })

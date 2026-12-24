@@ -12,9 +12,9 @@ Maintenance operations run immediately on the saved instance configuration and d
 
 ## Permissions and privacy
 
-- **View health and aggregates (`settings.read`)**: Read system checks, queue counts, disk usage breakdown, database table sizes, cache counts, and redacted diagnostic downloads. Without `content.read`, file names, storage paths, orphan prefixes, temporary artifact labels, raw blocked-job errors, and unrecognized S3 prefixes are omitted or replaced with generic labels. Without `users.read`, account names, email addresses, and maintenance history actor names are redacted. Non-administrators also receive a generic message on failed storage probes.
-- **Run scans and maintenance actions (`administrator`)**: Run storage integrity scans, probe storage read/write access, delete orphaned objects after re-verification, remove missing-file records, recalculate account quotas, retry or wake background workers, dismiss blocked storage deletion jobs, clear video thumbnails, prune expired records, and remove unused local ML models.
-- **Session-only**: Maintenance routes require a signed-in browser session and reject API tokens and MCP credentials. Every scan and action is recorded in the [Audit log](./audit) under the `settings` category.
+- **View health and aggregates (`settings.read`)**: Read system checks, queue counts, disk usage breakdown, database table sizes, cache counts, and redacted diagnostic downloads. Without `content.read`, file names, storage paths, orphan prefixes, temporary artifact labels, raw blocked-job errors, and unrecognized S3 prefixes are omitted or replaced with generic labels. Without `users.read`, account names and email addresses are redacted. Non-administrators also receive a generic message on failed storage probes.
+- **Run scans and maintenance actions (`administrator`)**: Run storage integrity scans, probe storage read/write access, delete orphaned objects after re-verification, remove missing-file records, recalculate account quotas, retry failed background jobs, dismiss blocked storage deletion jobs, clear video thumbnails, and remove unused local ML models.
+- **Session-only**: Maintenance routes require a signed-in browser session and reject API tokens and MCP credentials. Every scan and action is recorded in the [Audit log](./audit) under the `settings` category; with `audit.read`, **Past maintenance in the audit log** at the bottom of the page opens those entries. One scan or storage cleanup runs at a time.
 
 ## Attention summary and system checks
 
@@ -35,7 +35,8 @@ Storage walks are always opt-in. Choose **Scan storage** to run a bounded dry-ru
 1. **Orphaned objects**: Objects in the active storage target older than the 24-hour safety window that are not referenced by any `File`, `User` avatar (versioned or legacy), active or legacy favicon, `DataExport`, pending `StorageDeletion` (including `writePending` avatar writes), or active chunked upload session. `uploads/.models/` and `uploads/.flare-health/` are always excluded. A scan counts every orphan per folder but lists only the 2,000 largest for review; delete those and scan again to reach the rest.
 2. **Missing objects**: `File` rows explicitly pinned to the active storage target and uploaded before the scan started whose backing object was not found during a complete scan. Files pinned to a different storage backend (`otherTargetFileCount`) and historical files with no recorded storage target (`unknownTargetFileCount`) are reported separately and are never eligible for missing-record removal.
 3. **Abandoned upload artifacts**: Expired chunk upload sessions in `tmp/uploads/` past the 24-hour inactivity limit, orphaned `tmp/local-multipart/` directories older than 24 hours, Flare's own `.<uuid>.tmp` local assembly remnants under `uploads/` older than 24 hours (regular uploaded filenames ending in `.tmp` are treated as normal files/orphans), and Flare-owned incomplete S3 multipart uploads older than 24 hours (when the S3 endpoint supports `ListMultipartUploads`). If any `tmp/uploads/meta-*` session file is corrupted or unreadable, cleanup fails closed and skips local and S3 orphan multipart sweeps until an operator inspects and removes the broken metadata file once no active upload is using it.
-4. **Account quota drift**: Accounts whose recorded `User.storageUsed` differs from the sum of their `File.size` rows by more than 0.01 MB or is negative.
+
+**Account quota drift** is counted live, without a scan: accounts whose recorded `User.storageUsed` differs from the sum of their `File.size` rows by more than 0.01 MB or is negative.
 
 ### Safety guards
 
@@ -57,7 +58,7 @@ The **Background queues & workers** ledger shows **Waiting**, **Failed**, and **
 - **Account exports** (`DataExport`)
 - **Search & OCR indexing** (summary row linking to [Settings → General → Search](/admin/#index-existing-files))
 
-Administrators can **Wake** a worker when work is waiting or a run failed, or **Retry failed** jobs on eligible queues:
+Workers check their queues by themselves. Administrators can **Retry failed** jobs on eligible queues:
 
 - **Storage cleanup**: Retries only previously failed (`attempts > 0` with an error) jobs whose recorded target is reachable; never advances intentional never-attempted delays (such as data-export late-write cleanup).
 - **File expiration**: Resets failed expiration events to `PENDING` while preserving their original `scheduledAt` timestamp so the expiry worker still applies them.
@@ -73,7 +74,6 @@ When **Storage cleanup** has blocked jobs (jobs marked `blocked` by the worker, 
 
 - **Video thumbnails**: Shows cached `VideoFrame` rows, database bytes used, and failed or stale markers. Choose **Retry failed videos** to clear only failed (`image IS NULL`) and stale-path rows immediately after installing `ffmpeg`, or **Clear all thumbnails** to reclaim PostgreSQL space (thumbnails regenerate on demand).
 - **Visual search index**: Shows `FileVisualIndex` row count, database footprint, and any rows generated by an older model (with a link to **Index existing files**).
-- **Expired sessions, tokens & exports**: Counts expired rate limits, auth challenges, email tokens, OAuth codes, unused OAuth registrations, expired agent tokens and transfer tickets, expired exports, and sessions past the login-history retention window. Choose **Prune expired** to run cleanup immediately.
 - **Unused local ML models**: Appears only when OCR or visual search is disabled in saved settings and a downloaded model remains under `uploads/.models/` (never shown for custom environment-provided model directories).
 
 ## Redacted diagnostic bundle

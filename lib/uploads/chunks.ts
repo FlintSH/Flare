@@ -65,29 +65,42 @@ export const S3_PROXY_MAX_PART_BYTES = 64 * 1024 * 1024
 /** Browser direct-to-S3 presigned PUT part ceiling (10,000 parts easily covers 5 TiB). */
 export const S3_DIRECT_MAX_PART_BYTES = 1024 * 1024 * 1024
 
-const cleanupTimer = setInterval(async () => {
-  try {
-    for (const name of await readdir(TEMP_DIR)) {
-      if (!/^meta-[a-z0-9]+$/.test(name)) continue
-      try {
-        const path = safeJoin(TEMP_DIR, name)
-        const metadata = await readUploadMetadataFile(path)
-        if (
-          metadata &&
-          Date.now() - metadata.lastActivity > CHUNK_SESSION_TTL_MS
-        )
-          await forgetExpiredSession(name.slice('meta-'.length))
-      } catch (error) {
-        loggers.files.warn('Could not clean up a chunked upload', {
-          session: name,
-          error: error instanceof Error ? error.message : String(error),
-        })
-      }
+/**
+ * Removes the sessions nobody touched for 24 hours and frees their parts. A
+ * session that can't be read or locked is left alone.
+ */
+export async function sweepExpiredSessions(deadline = Infinity) {
+  const removed: string[] = []
+  let failed = 0
+  const warn = (session: string, error: unknown) =>
+    loggers.files.warn('Could not clean up a chunked upload', {
+      session,
+      error: error instanceof Error ? error.message : String(error),
+    })
+  // The directory is created on the first chunk upload.
+  for (const name of await readdir(TEMP_DIR).catch(() => [])) {
+    if (Date.now() >= deadline) break
+    if (!/^meta-[a-z0-9]+$/.test(name)) continue
+    const metadata = await readUploadMetadataFile(
+      safeJoin(TEMP_DIR, name)
+    ).catch((error) => warn(name, error))
+    const expired =
+      metadata && Date.now() - metadata.lastActivity > CHUNK_SESSION_TTL_MS
+    if (!expired) continue
+    const id = name.slice('meta-'.length)
+    try {
+      const { active, freed } = await forgetExpiredSession(id)
+      if (!freed) failed++
+      else if (!active) removed.push(id)
+    } catch (error) {
+      warn(name, error)
+      failed++
     }
-  } catch {
-    /* The directory is created on the first chunk upload. */
   }
-}, 3_600_000)
+  return { removed, failed }
+}
+
+const cleanupTimer = setInterval(sweepExpiredSessions, 3_600_000)
 cleanupTimer.unref()
 
 function metadataPath(id: string): string {
@@ -106,19 +119,26 @@ async function readUploadMetadataFile(
   }
 }
 
-/** Frees what an unpublished upload holds in the storage that started it. */
+/**
+ * Frees what an unpublished upload holds in the storage that started it.
+ * Resolves to whether its parts were freed.
+ */
 async function abortUploadSessionStorage(metadata: UploadMetadata) {
-  const target = parseStorageTarget(metadata.storageTarget)
-  if (!target) return
   try {
+    const target = parseStorageTarget(metadata.storageTarget)
+    if (!target) return false
     const storage = await getStorageProviderForTarget(target)
     // The parts may already be joined, by a completion that never published.
     await storage.deleteFile(metadata.fileKey).catch(() => {})
     await storage.abortMultipartUpload(metadata.fileKey, metadata.s3UploadId)
+    return true
   } catch (error) {
+    // Finished or already aborted, so storage holds no parts.
+    if (error instanceof Error && error.name === 'NoSuchUpload') return true
     loggers.files.warn('Could not abort an abandoned chunked upload', {
       error: error instanceof Error ? error.message : String(error),
     })
+    return false
   }
 }
 
@@ -129,22 +149,24 @@ const lockPostAborts = new WeakMap<Prisma.TransactionClient, UploadMetadata[]>()
  * expiry sweep can never race an in-flight completion or destroy a freshly
  * touched session. Storage parts are aborted only after the lock releases.
  */
-async function forgetExpiredSession(
-  id: string
-): Promise<UploadMetadata | null> {
+async function forgetExpiredSession(id: string) {
   const path = metadataPath(id)
-  return withUploadLock(id, async (tx) => {
+  const { active, abandoned } = await withUploadLock(id, async (tx) => {
     const fresh = await readUploadMetadataFile(path)
-    if (!fresh) return null
-    if (Date.now() - fresh.lastActivity <= CHUNK_SESSION_TTL_MS) return fresh
+    if (!fresh) return { active: null }
+    if (Date.now() - fresh.lastActivity <= CHUNK_SESSION_TTL_MS)
+      return { active: fresh }
     const finished = await tx.file.findFirst({
       where: { userId: fresh.userId, path: fresh.fileKey },
       select: { id: true },
     })
     await unlink(path).catch(() => {})
-    if (!finished) lockPostAborts.get(tx)?.push(fresh)
-    return null
+    return { active: null, abandoned: finished ? undefined : fresh }
   })
+  return {
+    active,
+    freed: !abandoned || (await abortUploadSessionStorage(abandoned)),
+  }
 }
 export interface RecordedPart {
   etag: string
@@ -193,7 +215,7 @@ export async function getUploadMetadata(
   const value = await readUploadMetadataFile(path)
   if (!value) return null
   if (Date.now() - value.lastActivity > CHUNK_SESSION_TTL_MS) {
-    if (!transaction) return forgetExpiredSession(id)
+    if (!transaction) return (await forgetExpiredSession(id)).active
     const finished = await transaction.file.findFirst({
       where: { userId: value.userId, path: value.fileKey },
       select: { id: true },
@@ -525,38 +547,34 @@ export async function getChunkUploadStatus(
     size: number
     sha256?: string
   }[]
-  if (storage.listUploadedParts) {
-    try {
-      const listed = await storage.listUploadedParts(
-        metadata.fileKey,
-        metadata.s3UploadId
-      )
-      storageParts = listed.map((part) => {
-        const rec = recordedByPart.get(part.PartNumber)
-        return {
-          ...part,
-          ...(rec?.sha256 && rec.etag === part.ETag
-            ? { sha256: rec.sha256 }
-            : {}),
-        }
-      })
-    } catch (error) {
-      if ((error as Error).name === 'NoSuchUpload') {
-        const finishedNow = await withUploadLock(id, (tx) =>
-          tx.file.findFirst({
-            where: { userId: user.id, path: metadata.fileKey },
-          })
-        )
-        if (finishedNow) return completedStatus(finishedNow)
-        throw new UploadError('Upload not found.', 404)
+  try {
+    const listed = await storage.listUploadedParts(
+      metadata.fileKey,
+      metadata.s3UploadId
+    )
+    storageParts = listed.map((part) => {
+      const rec = recordedByPart.get(part.PartNumber)
+      return {
+        ...part,
+        ...(rec?.sha256 && rec.etag === part.ETag
+          ? { sha256: rec.sha256 }
+          : {}),
       }
-      loggers.files.warn(
-        'Could not list multipart parts from storage; falling back to session metadata',
-        { error: error instanceof Error ? error.message : String(error) }
+    })
+  } catch (error) {
+    if ((error as Error).name === 'NoSuchUpload') {
+      const finishedNow = await withUploadLock(id, (tx) =>
+        tx.file.findFirst({
+          where: { userId: user.id, path: metadata.fileKey },
+        })
       )
-      storageParts = recordedParts()
+      if (finishedNow) return completedStatus(finishedNow)
+      throw new UploadError('Upload not found.', 404)
     }
-  } else {
+    loggers.files.warn(
+      'Could not list multipart parts from storage; falling back to session metadata',
+      { error: error instanceof Error ? error.message : String(error) }
+    )
     storageParts = recordedParts()
   }
 

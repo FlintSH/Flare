@@ -1,4 +1,5 @@
 /** Shared, browser-safe maintenance contracts and constants. */
+import type { PrefixSummary } from '@/lib/storage/types'
 
 export const ORPHAN_GRACE_HOURS = 24
 export const ORPHAN_GRACE_MS = ORPHAN_GRACE_HOURS * 60 * 60 * 1000
@@ -15,8 +16,7 @@ export interface AttentionItem {
   title: string
   detail: string
   /** Target section anchor or interactive action hint in the UI. */
-  target:
-    'storage-scan' | 'queues' | 'systems' | 'hygiene' | 'search-index' | 'email'
+  target: 'storage-scan' | 'queues' | 'systems' | 'hygiene'
   actionLabel: string
   /** Optional quick action kind if directly executable. */
   quickAction?:
@@ -35,7 +35,6 @@ export interface SystemCheck {
   summary: string
   detail?: string
   latencyMs?: number
-  href?: string
 }
 
 export interface TableSizeStat {
@@ -95,8 +94,6 @@ export interface QueueStatus {
   lastRunAt: string | null
   lastSucceededAt: string | null
   lastFailedAt: string | null
-  /** Optional breakdown for storage deletions or links for search indexing. */
-  href?: string
   note?: string
 }
 
@@ -119,19 +116,6 @@ export interface HygieneSummary {
     totalBytes: number
     outdatedModelCount: number
   }
-  expiredRecords: {
-    total: number
-    browserSessions: number
-    authChallenges: number
-    authRateLimits: number
-    emailTokens: number
-    emailRateLimits: number
-    agentTransfers: number
-    oauthCodes: number
-    unusedOAuthClients: number
-    expiredAgentTokens: number
-    expiredExports: number
-  }
   quotaDrift: {
     driftedUsers: number
     totalDeltaMb: number
@@ -147,10 +131,8 @@ export interface RuntimeInfo {
   rssBytes: number
   heapUsedBytes: number
   heapTotalBytes: number
-  heapWarningBytes: number
   publicOrigin: string | null
   auditRetentionDays: number | null
-  auditRetentionError: string | null
 }
 
 export type OrphanCategory = 'upload' | 'avatar' | 'export' | 'favicon' | 'temp'
@@ -164,12 +146,6 @@ export interface OrphanCandidate {
   path: string | null
   /** Prefix bucket (e.g. `avatars/`, `.exports/`, or `<urlId>/`). */
   prefix: string
-}
-
-export interface PrefixBreakdown {
-  prefix: string
-  count: number
-  bytes: number
 }
 
 export interface MissingFileCandidate {
@@ -195,25 +171,9 @@ export interface TempUploadArtifact {
   label: string
 }
 
-export interface QuotaDriftEntry {
-  userId: string
-  /** Visible only when viewer holds `users.read` / `administrator`. */
-  label: string | null
-  recordedMb: number
-  actualMb: number
-  deltaMb: number
-}
-
-export interface UnrecognizedS3Prefix {
-  prefix: string
-  count: number
-  bytes: number
-}
-
 export interface ScanDelta {
   previousScannedAt: string
   orphanCountDelta: number
-  orphanBytesDelta: number
 }
 
 export interface StorageScanReport {
@@ -223,11 +183,9 @@ export interface StorageScanReport {
   durationMs: number
   provider: 'local' | 's3'
   targetSummary: string
-  graceHours: number
   truncated: boolean
   objectsScanned: number
   referencedObjects: number
-  referencedBytes: number
   skippedRecentCount: number
   skippedSymlinks: number
   otherTargetFileCount: number
@@ -237,9 +195,8 @@ export interface StorageScanReport {
   restoreReasons: string[]
   orphansTotalCount: number
   orphansTotalBytes: number
-  orphansCapped: boolean
   orphans: OrphanCandidate[]
-  orphanPrefixes: PrefixBreakdown[]
+  orphanPrefixes: PrefixSummary[]
   missingCheckSkipped: boolean
   missingTotalCount: number
   missingFiles: MissingFileCandidate[]
@@ -247,22 +204,10 @@ export interface StorageScanReport {
   tempArtifactsTotalBytes: number
   tempArtifacts: TempUploadArtifact[]
   s3MultipartSupported: boolean | null
-  s3MultipartTruncated?: boolean
-  quotaDriftCount: number
-  quotaDriftTotalDeltaMb: number
-  quotaDrifts: QuotaDriftEntry[]
+  s3MultipartTruncated: boolean
   unrecognizedS3PrefixCount: number
-  unrecognizedS3Prefixes: UnrecognizedS3Prefix[]
+  unrecognizedS3Prefixes: PrefixSummary[]
   delta: ScanDelta | null
-}
-
-export interface MaintenanceHistoryEntry {
-  id: string
-  at: string
-  action: string
-  actorName: string
-  summary: string
-  outcome: 'success' | 'partial' | 'failure'
 }
 
 export interface MaintenanceSnapshot {
@@ -287,7 +232,6 @@ export interface MaintenanceSnapshot {
   blockedStorageDeletions: BlockedStorageDeletionItem[]
   hygiene: HygieneSummary
   lastScan: StorageScanReport | null
-  history: MaintenanceHistoryEntry[]
 }
 
 export interface MaintenanceActionResult {

@@ -183,7 +183,7 @@ const features = [
   [
     'Host & administer',
     'Maintenance & instance health',
-    'Inspect PostgreSQL, storage, tools, and background queues, scan for orphaned or missing objects with safety guards, recalculate drifted quotas, prune expired records, and export redacted diagnostics.',
+    'Inspect PostgreSQL, storage, tools, and background queues, scan for orphaned or missing objects with safety guards, recalculate drifted quotas, and export redacted diagnostics.',
     '/admin/maintenance',
   ],
   [

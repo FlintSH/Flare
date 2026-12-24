@@ -66,10 +66,7 @@ export function Disclosure({
         )}
       >
         {label}
-        <ChevronDown
-          className="size-4 shrink-0 text-muted-foreground group-data-[state=open]:rotate-180"
-          aria-hidden
-        />
+        <ChevronDown className="size-4 shrink-0 text-muted-foreground group-data-[state=open]:rotate-180" />
       </CollapsibleTrigger>
       <CollapsibleContent className="pb-3">{children}</CollapsibleContent>
     </Collapsible>

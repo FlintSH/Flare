@@ -1,4 +1,4 @@
-export { cn } from './formatting'
+export { cn, shortDateTime } from './formatting'
 export { formatBytes, bytesToMB, mbToBytes, formatFileSize } from './size'
 
 export function getRelativeTime(date: Date): string {

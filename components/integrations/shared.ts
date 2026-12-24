@@ -20,13 +20,6 @@ export const cardHeaderRow =
 export const shortDate = (value: Date | string) =>
   new Date(value).toLocaleDateString(undefined, { dateStyle: 'medium' })
 
-/** A moment in the same form, with its time ("Dec 9, 2026, 3:04 PM"). */
-export const shortDateTime = (value: Date | string) =>
-  new Date(value).toLocaleString(undefined, {
-    dateStyle: 'medium',
-    timeStyle: 'short',
-  })
-
 /**
  * When a connection authorized at `start` with an administration scope
  * ends, in the viewer's locale. The consent screen and the connected agents
