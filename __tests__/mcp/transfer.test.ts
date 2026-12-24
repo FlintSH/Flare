@@ -21,6 +21,7 @@ const agentTransfer = vi.hoisted(() => ({
   count: vi.fn(),
   create: vi.fn(),
   findUnique: vi.fn(),
+  updateMany: vi.fn(),
 }))
 vi.mock('@/lib/database/prisma', () => ({
   prisma: {
@@ -74,8 +75,12 @@ it("refuses at the limit of this account's credential, worded for the agent", as
 })
 
 it('never fails the request when releasing cannot be written', async () => {
-  agentTransfer.findUnique.mockRejectedValue(new Error('Database unavailable'))
-  await expect(releaseUpload('transfer-1')).resolves.toBeUndefined()
+  agentTransfer.updateMany.mockRejectedValueOnce(
+    new Error('Database unavailable')
+  )
+  await expect(
+    releaseUpload({ id: 'transfer-1', createdAt: new Date() }, new Date())
+  ).resolves.toBeUndefined()
 })
 
 describe('finding a transfer', () => {

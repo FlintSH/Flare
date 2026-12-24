@@ -351,7 +351,7 @@ suite.sequential('MCP against disposable PostgreSQL', () => {
         })
         const { id } = await rowOf(url)
         const claims = await Promise.all(
-          Array.from({ length: 8 }, () => transfer.claimUpload(id))
+          Array.from({ length: 8 }, () => transfer.claimUpload(id, new Date()))
         )
         expect(
           claims.filter(Boolean),
@@ -359,7 +359,7 @@ suite.sequential('MCP against disposable PostgreSQL', () => {
         ).toHaveLength(1)
         expect((await rowOf(url)).claimedAt).toBeInstanceOf(Date)
         // Later claims are refused too.
-        expect(await transfer.claimUpload(id)).toBe(false)
+        expect(await transfer.claimUpload(id, new Date())).toBe(false)
       }
     })
 
@@ -368,14 +368,15 @@ suite.sequential('MCP against disposable PostgreSQL', () => {
       const { url } = await transfer.createUploadUrl(principal, ORIGIN, {
         options: {},
       })
-      const { id } = await rowOf(url)
-      expect(await transfer.claimUpload(id)).toBe(true)
-      await transfer.releaseUpload(id)
+      const row = await rowOf(url)
+      const now = new Date()
+      expect(await transfer.claimUpload(row.id, now)).toBe(true)
+      await transfer.releaseUpload(row, now)
       expect((await rowOf(url)).claimedAt).toBeNull()
       const again = await Promise.all([
-        transfer.claimUpload(id),
-        transfer.claimUpload(id),
-        transfer.claimUpload(id),
+        transfer.claimUpload(row.id, now),
+        transfer.claimUpload(row.id, now),
+        transfer.claimUpload(row.id, now),
       ])
       expect(again.filter(Boolean)).toHaveLength(1)
     })
@@ -387,12 +388,16 @@ suite.sequential('MCP against disposable PostgreSQL', () => {
       })
       const { id } = await rowOf(url)
       await expire({ id })
-      expect(await transfer.claimUpload(id)).toBe(false)
-      expect(await transfer.claimUpload('no-such-transfer')).toBe(false)
+      const now = new Date()
+      expect(await transfer.claimUpload(id, now)).toBe(false)
+      expect(await transfer.claimUpload('no-such-transfer', now)).toBe(false)
       // Releasing or using up something that is gone is not an error.
-      await transfer.releaseUpload('no-such-transfer')
+      await transfer.releaseUpload(
+        { id: 'no-such-transfer', createdAt: now },
+        now
+      )
       await prisma.$transaction((tx) =>
-        transfer.consumeUpload(tx, 'no-such-transfer')
+        transfer.consumeUpload(tx, 'no-such-transfer', now)
       )
     })
 
@@ -401,29 +406,31 @@ suite.sequential('MCP against disposable PostgreSQL', () => {
       const { url } = await transfer.createUploadUrl(principal, ORIGIN, {
         options: {},
       })
-      const { id } = await rowOf(url)
-      await transfer.claimUpload(id)
+      const row = await rowOf(url)
+      const { id } = row
+      const now = new Date()
+      await transfer.claimUpload(id, now)
       // A publication that rolls back leaves the URL to be released.
       await expect(
         prisma.$transaction(async (tx) => {
-          await transfer.consumeUpload(tx, id)
+          await transfer.consumeUpload(tx, id, now)
           throw new Error('publication failed')
         })
       ).rejects.toThrow('publication failed')
       expect((await rowOf(url)).claimedAt).toBeInstanceOf(Date)
-      await transfer.releaseUpload(id)
-      expect(await transfer.claimUpload(id)).toBe(true)
+      await transfer.releaseUpload(row, now)
+      expect(await transfer.claimUpload(id, now)).toBe(true)
 
       // Published: the URL is gone with the same commit, so it names nothing
       // and no later request can claim it and publish a second file.
-      await prisma.$transaction((tx) => transfer.consumeUpload(tx, id))
+      await prisma.$transaction((tx) => transfer.consumeUpload(tx, id, now))
       expect(await prisma.agentTransfer.count()).toBe(0)
       expect(await transfer.findTransfer(secretOf(url), 'upload')).toBeNull()
-      expect(await transfer.claimUpload(id)).toBe(false)
+      expect(await transfer.claimUpload(id, now)).toBe(false)
       // Releasing it afterwards, as a late failure path might, brings nothing back.
-      await transfer.releaseUpload(id)
+      await transfer.releaseUpload(row, now)
       expect(await prisma.agentTransfer.count()).toBe(0)
-      expect(await transfer.claimUpload(id)).toBe(false)
+      expect(await transfer.claimUpload(id, now)).toBe(false)
     })
 
     it('let a late release or publication change nothing about a newer claim', async () => {
@@ -431,16 +438,17 @@ suite.sequential('MCP against disposable PostgreSQL', () => {
       const { url } = await transfer.createUploadUrl(principal, ORIGIN, {
         options: {},
       })
-      const { id } = await rowOf(url)
+      const row = await rowOf(url)
+      const { id } = row
       const first = new Date()
       const second = new Date(first.getTime() + 60_000)
       expect(await transfer.claimUpload(id, first)).toBe(true)
-      await transfer.releaseUpload(id, first)
+      await transfer.releaseUpload(row, first)
       expect(await transfer.claimUpload(id, second)).toBe(true)
       const held = await rowOf(url)
       expect(held.claimedAt).toEqual(second)
 
-      await transfer.releaseUpload(id, first)
+      await transfer.releaseUpload(row, first)
       expect(await rowOf(url)).toEqual(held)
       expect(
         await prisma.$transaction((tx) => transfer.consumeUpload(tx, id, first))
@@ -520,8 +528,11 @@ suite.sequential('MCP against disposable PostgreSQL', () => {
 
       // An upload URL that published its file frees one place.
       const used = await rowOf(urls[0])
-      await transfer.claimUpload(used.id)
-      await prisma.$transaction((tx) => transfer.consumeUpload(tx, used.id))
+      const now = new Date()
+      await transfer.claimUpload(used.id, now)
+      await prisma.$transaction((tx) =>
+        transfer.consumeUpload(tx, used.id, now)
+      )
       await transfer.createUploadUrl(principal, ORIGIN, { options: {} })
       await expect(
         transfer.createUploadUrl(principal, ORIGIN, { options: {} })
@@ -5122,7 +5133,7 @@ suite.sequential('MCP against disposable PostgreSQL', () => {
             const agent = await uploader()
             const { url, row } = await uploadUrl(agent.pair.access_token)
             const { id } = await rowOf(url)
-            expect(await transfer.claimUpload(id)).toBe(true)
+            expect(await transfer.claimUpload(id, new Date())).toBe(true)
             const day = 24 * 60 * MINUTE
             expect(
               await transfer.deleteExpiredTransfers(
@@ -5141,19 +5152,20 @@ suite.sequential('MCP against disposable PostgreSQL', () => {
             const agent = await uploader()
             const { url } = await uploadUrl(agent.pair.access_token)
             const before = await rowOf(url)
-            await transfer.claimUpload(before.id)
+            const now = new Date()
+            await transfer.claimUpload(before.id, now)
             const held = await rowOf(url)
             expect(held.expiresAt.getTime() - Date.now()).toBeGreaterThan(
               23 * 60 * MINUTE
             )
-            await transfer.releaseUpload(before.id)
+            await transfer.releaseUpload(before, now)
             const after = await rowOf(url)
             expect(after.claimedAt).toBeNull()
             // Fifteen minutes from when it was made, give or take the clocks.
             expect(
               Math.abs(after.expiresAt.getTime() - before.expiresAt.getTime())
             ).toBeLessThan(5_000)
-            expect(await transfer.claimUpload(before.id)).toBe(true)
+            expect(await transfer.claimUpload(before.id, now)).toBe(true)
           })
         })
 
@@ -6904,12 +6916,13 @@ suite.sequential('MCP against disposable PostgreSQL', () => {
 
       it('gives back nothing, quietly, for an upload whose URL went with its connection', async () => {
         const { agent, rows } = await agentWithUrls()
-        expect(await transfer.claimUpload(rows[0].id)).toBe(true)
+        const now = new Date()
+        expect(await transfer.claimUpload(rows[0].id, now)).toBe(true)
         await disconnect(agent.connectionId)
         expect(await prisma.agentTransfer.count()).toBe(0)
         // What the upload route does when the upload then fails.
         await expect(
-          transfer.releaseUpload(rows[0].id)
+          transfer.releaseUpload(rows[0], now)
         ).resolves.toBeUndefined()
         expect(await prisma.agentTransfer.count()).toBe(0)
       })

@@ -322,7 +322,7 @@ export const GET = whileOn(async (request, { params }) => {
 function publishCheck(
   transfer: Transfer,
   principal: AgentPrincipal,
-  claimedAt?: Date
+  claimedAt: Date
 ) {
   const { scopes } = TOOL_CATALOG.create_upload_url
   return async (tx: Prisma.TransactionClient) => {
@@ -373,7 +373,7 @@ export const POST = whileOn(
       } catch (error) {
         // Nothing was published, or the URL would be gone: give it back, so
         // the same command can be run again until it expires.
-        await releaseUpload(transfer.id, claimedAt)
+        await releaseUpload(transfer, claimedAt)
         throw error
       }
     },
