@@ -1,8 +1,10 @@
-import type { Prisma } from '@prisma/client'
+import type { ApiToken, Prisma } from '@prisma/client'
 
 import { setAuditActor } from '@/lib/audit'
 import { getAccessSession } from '@/lib/auth'
+import { viaDirectPool } from '@/lib/database/pg'
 import { prisma } from '@/lib/database/prisma'
+import { getEmailConfig } from '@/lib/email/config'
 import {
   TOKEN_PREFIX,
   hashApiToken,
@@ -12,10 +14,12 @@ import {
 import type { RoleSummary } from '@/lib/permissions/catalog'
 
 import {
+  ACCOUNT_COLUMNS,
   type Account,
+  type AccountRead,
   accountFrom,
-  accountPolicy,
   accountSelect,
+  everyoneRole,
   loadAccount,
   sessionAccount,
 } from './account'
@@ -51,6 +55,54 @@ export type AuthenticatedUser = {
 
 const LAST_USED_TOUCH_INTERVAL_MS = 60_000
 
+type TokenRead = Pick<
+  ApiToken,
+  | 'id'
+  | 'scopes'
+  | 'profileId'
+  | 'uploadOptions'
+  | 'expiresAt'
+  | 'revokedAt'
+  | 'lastUsedAt'
+>
+
+/** A named token and its account, in one read. */
+function findToken(hash: string) {
+  return viaDirectPool<{
+    token: TokenRead
+    user: Omit<AccountRead, 'everyone'>
+    everyone: RoleSummary | null
+  } | null>(
+    async (query) => {
+      const [row] = await query<
+        AccountRead & Omit<TokenRead, 'id'> & { tokenId: string }
+      >(
+        `SELECT ${ACCOUNT_COLUMNS}, t."id" AS "tokenId", to_json(t."scopes") AS "scopes",
+           t."profileId", t."uploadOptions", t."expiresAt", t."revokedAt", t."lastUsedAt"
+         FROM "ApiToken" t JOIN "User" u ON u."id" = t."userId" WHERE t."hash" = $1`,
+        [hash]
+      )
+      return row
+        ? {
+            token: { ...row, id: row.tokenId },
+            user: row,
+            everyone: row.everyone,
+          }
+        : null
+    },
+    async () => {
+      const [token, everyone] = await Promise.all([
+        prisma.apiToken.findUnique({
+          where: { hash },
+          include: { user: { select: accountSelect } },
+        }),
+        everyoneRole(),
+      ])
+      return token && { token, user: token.user, everyone }
+    }
+  )
+}
+
 export async function getAuthenticatedUser(
   req: Request
 ): Promise<AuthenticatedUser | null> {
@@ -60,16 +112,14 @@ export async function getAuthenticatedUser(
   )?.[1]
   // A named bearer token always uses its own authority, even if cookies coexist.
   if (suppliedToken?.startsWith(TOKEN_PREFIX)) {
-    const [token, policy] = await Promise.all([
-      prisma.apiToken.findUnique({
-        where: { hash: hashApiToken(suppliedToken) },
-        include: { user: { select: accountSelect } },
-      }),
-      accountPolicy(),
+    const [found, emailConfig] = await Promise.all([
+      findToken(hashApiToken(suppliedToken)),
+      getEmailConfig(),
     ])
+    const token = found?.token
     if (!token || !tokenUsable(token) || !tokenAllowsRequest(token.scopes, req))
       return null
-    const account = accountFrom(token.user, policy)
+    const account = accountFrom(found.user, [found.everyone, emailConfig])
     if (account.emailAccessRequired) return null
     setAuditActor({ id: account.id, name: account.name, tokenId: token.id })
     // Best-effort activity metadata must not make an otherwise valid request fail.

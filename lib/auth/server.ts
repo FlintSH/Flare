@@ -2,9 +2,9 @@ import { setAuditActor } from '@/lib/audit'
 import type { Permission, RoleSummary } from '@/lib/permissions/catalog'
 import { getRequestContext, oncePerRequest } from '@/lib/runtime/request-scope'
 
-import { sessionAccount } from './account'
+import { findSignIn } from './account'
 import { type AuthJWT, getToken } from './jwt'
-import { findBrowserSession, noteSessionActivity } from './sessions'
+import { noteSessionActivity } from './sessions'
 
 export interface SessionUser {
   id: string
@@ -30,15 +30,10 @@ export interface Session {
  * and browser session record, or null once it has ended. Records the audit actor.
  */
 export async function sessionFor(token: AuthJWT): Promise<Session | null> {
-  // The account and the browser session are independent reads, so one
-  // round trip answers both. Later checks of this request reuse the account.
-  const [account, browserSession] = await Promise.all([
-    sessionAccount(token.id),
-    findBrowserSession(token.id, token.sessionId, token.sessionVersion),
-  ])
+  const signIn = await findSignIn(token)
+  if (!signIn) return null
+  const { account, browserSession } = signIn
   if (
-    !account ||
-    !browserSession ||
     token.sessionVersion !== account.sessionVersion ||
     (account.passkeyRequired &&
       !['passkey', 'passkey-recovery'].includes(token.authMethod || ''))

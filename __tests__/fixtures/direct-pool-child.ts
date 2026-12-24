@@ -132,6 +132,162 @@ try {
     result.poolAfterLostConnection = await viaPool()
   }
 
+  if (scenario === 'sign-in') {
+    const { accountSelect, loadAccount } = await import('@/lib/auth/account')
+    const { getAuthenticatedUser } = await import('@/lib/auth/api-auth')
+    const { sessionFor } = await import('@/lib/auth/server')
+    const { hashApiToken } = await import('@/lib/integrations/tokens')
+
+    // Not a permission of the role everyone holds.
+    const permission = 'content.read'
+    const role = await prisma.role.create({
+      data: { name: `"${tag}, é`, position: 7, permissions: [permission] },
+    })
+    const user = { id: tag }
+    const changeUser = (data: object) =>
+      prisma.user.update({ where: user, data })
+    await changeUser({
+      email: `${tag}@flare.test`,
+      emailVerified: new Date('2026-03-29T01:30:00.123Z'),
+      storageUsed: 12.25,
+      roles: { connect: { id: role.id } },
+    })
+    const session = await prisma.browserSession.create({
+      data: {
+        userId: tag,
+        sessionVersion: 1,
+        authMethod: 'credentials',
+        expiresAt: new Date(Date.now() + 60_000),
+      },
+    })
+    const secret = `flr_${tag}`
+    const token = await prisma.apiToken.create({
+      data: {
+        userId: tag,
+        name: tag,
+        hash: hashApiToken(secret),
+        scopes: ['files:read'],
+        // Not options an upload could read, which is not the pool's failure.
+        uploadOptions: { expiresIn: { never: 1 } },
+      },
+    })
+
+    const { roles, ...row } = await prisma.user.findUniqueOrThrow({
+      where: user,
+      select: accountSelect,
+    })
+    result.account = await loadAccount(user)
+    result.accountWithPrisma = { ...row, roles }
+    const bySession = async () => {
+      const found = await sessionFor({
+        id: tag,
+        sessionId: session.id,
+        sessionVersion: 1,
+        authMethod: 'credentials',
+      })
+      return (
+        found && {
+          expires: found.expires,
+          may: found.user.permissions.includes(permission),
+        }
+      )
+    }
+    const byToken = async () => {
+      const found = await getAuthenticatedUser(
+        new Request('http://localhost/api/files', {
+          headers: { authorization: `Bearer ${secret}` },
+        })
+      )
+      return (
+        found && {
+          may: found.permissions.includes(permission),
+          token: found.apiToken,
+        }
+      )
+    }
+    result.expires = session.expiresAt.toISOString()
+    result.allowed = [await bySession(), await byToken()]
+
+    // Each change counts for the next request, and so does taking it back.
+    const past = new Date(Date.now() - 1)
+    const changeSession = (data: object) =>
+      prisma.browserSession.update({ where: { id: session.id }, data })
+    const changeToken = (data: object) =>
+      prisma.apiToken.update({ where: { id: token.id }, data })
+    const { expiresAt } = session
+    const changes: [
+      string,
+      () => Promise<unknown>,
+      () => Promise<unknown>,
+      () => Promise<unknown>,
+    ][] = [
+      [
+        'session revoked',
+        () => changeSession({ revokedAt: past }),
+        () => changeSession({ revokedAt: null }),
+        bySession,
+      ],
+      [
+        'session expired',
+        () => changeSession({ expiresAt: past }),
+        () => changeSession({ expiresAt }),
+        bySession,
+      ],
+      [
+        'signed out everywhere',
+        () => changeUser({ sessionVersion: 2 }),
+        () => changeUser({ sessionVersion: 1 }),
+        bySession,
+      ],
+      [
+        'passkey required',
+        () => changeUser({ passkeyRequired: true }),
+        () => changeUser({ passkeyRequired: false }),
+        bySession,
+      ],
+      [
+        'token revoked',
+        () => changeToken({ revokedAt: past }),
+        () => changeToken({ revokedAt: null }),
+        byToken,
+      ],
+      [
+        'token expired',
+        () => changeToken({ expiresAt: past }),
+        () => changeToken({ expiresAt: null }),
+        byToken,
+      ],
+      [
+        'token scope removed',
+        () => changeToken({ scopes: ['links:read'] }),
+        () => changeToken({ scopes: ['files:read'] }),
+        byToken,
+      ],
+    ]
+    const refused: Record<string, unknown> = {}
+    for (const [name, change, undo, ask] of changes) {
+      await change()
+      const without = await ask()
+      await undo()
+      refused[name] = [without, (await ask()) !== null]
+    }
+    result.refused = refused
+    await changeUser({ roles: { disconnect: { id: role.id } } })
+    result.withoutRole = [await bySession(), await byToken()]
+
+    result.onPool = await viaDirectPool(
+      async (query) =>
+        (
+          await query<{ statement: string }>(
+            'SELECT statement FROM pg_prepared_statements',
+            []
+          )
+        ).map((row) => row.statement),
+      async () => []
+    )
+    await prisma.role.delete({ where: { id: role.id } })
+  }
+
   if (scenario === 'lazy') {
     result.connectionsAfterReady = await connections()
     await Promise.all(

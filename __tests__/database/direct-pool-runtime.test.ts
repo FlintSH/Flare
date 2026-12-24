@@ -171,6 +171,55 @@ suite('direct PostgreSQL pool under Bun', () => {
     expect(result.poolAfterLostConnection).toBe(false)
   })
 
+  it('reads who is signed in as Prisma does, and refuses a right taken away on the next request', async () => {
+    const { result } = await run(
+      'sign-in',
+      { connection_limit: '2' },
+      { TZ: 'America/New_York' }
+    )
+    expect(result.error).toBeUndefined()
+    const { access, emailAccessRequired, ...account } =
+      result.account as Record<string, unknown> & {
+        access: { roles: { systemKey: string | null }[] }
+      }
+    expect(emailAccessRequired).toBe(false)
+    expect({
+      ...account,
+      roles: access.roles.filter((role) => role.systemKey !== 'everyone'),
+    }).toEqual(result.accountWithPrisma)
+    expect(access.roles).toHaveLength(2)
+
+    expect(result.allowed).toEqual([
+      { expires: result.expires, may: true },
+      {
+        may: true,
+        token: {
+          id: expect.any(String),
+          scopes: ['files:read'],
+          profileId: null,
+          uploadOptions: { expiresIn: { never: 1 } },
+        },
+      },
+    ])
+    expect(result.refused).toEqual({
+      'session revoked': [null, true],
+      'session expired': [null, true],
+      'signed out everywhere': [null, true],
+      'passkey required': [null, true],
+      'token revoked': [null, true],
+      'token expired': [null, true],
+      'token scope removed': [null, true],
+    })
+    expect(result.withoutRole).toMatchObject([{ may: false }, { may: false }])
+    // They ran on the pool, which stays in use.
+    expect(result.onPool).toEqual(
+      expect.arrayContaining([
+        expect.stringMatching(/JOIN "BrowserSession"/),
+        expect.stringMatching(/FROM "ApiToken" t JOIN "User"/),
+      ])
+    )
+  })
+
   it('opens connections as requests need them, up to FLARE_PG_POOL_MAX, and closes idle ones', async () => {
     const { result } = await run(
       'lazy',

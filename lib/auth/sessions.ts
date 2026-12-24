@@ -85,7 +85,9 @@ export async function findBrowserSession(
 }
 
 /** Notes a live session's activity, at most once a minute. */
-export async function noteSessionActivity(session: BrowserSession) {
+export async function noteSessionActivity(
+  session: Pick<BrowserSession, 'id' | 'userId' | 'lastSeenAt'>
+) {
   const now = Date.now()
   if (now - session.lastSeenAt.getTime() < 60_000) return
   // Updating activity must never resurrect a concurrently revoked record.
