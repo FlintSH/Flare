@@ -48,7 +48,7 @@ export class ProfileNotFoundError extends HttpError {
   }
 }
 
-/** Uploads and the uploader clients have always named the kind of profile. */
+/** Uploads have always named the kind of profile. */
 export const missingUploadProfile = () =>
   new ProfileNotFoundError('Upload profile not found.')
 
@@ -65,20 +65,6 @@ export async function findOwnedProfile(
   const profile = await db.uploadProfile.findFirst({ where: { id, userId } })
   if (!profile) throw missing()
   return profile
-}
-
-export async function generatorProfile(
-  userId: string,
-  selected?: string | null
-) {
-  if (!selected) return null
-  const { id, name } = await findOwnedProfile(
-    prisma,
-    userId,
-    selected,
-    missingUploadProfile
-  )
-  return { id, name }
 }
 
 /**

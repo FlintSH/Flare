@@ -9,8 +9,6 @@ import {
   uploaderToolOptions,
 } from '@/lib/uploads/uploader-clients/server'
 
-vi.mock('@/lib/database/prisma', () => ({ prisma: {} }))
-
 const SECRET = 'flr_made-for-this-tool'
 const credential = {
   token: SECRET,
@@ -111,16 +109,38 @@ describe("a tool's file for a token of its own", () => {
     expect(file.filename).toBe('user-upload.sh')
   })
 
-  it('selects a profile only for the account upload token, which carries none', () => {
-    const file = uploaderFile('sharex', {}, { ...credential, profileId: 'p 1' })
-    expect(JSON.parse(file.content).RequestURL).toBe(
-      'https://files.example/api/files?profileId=p+1'
+  it('keeps the filename safe when the account name has header characters', () => {
+    const file = uploaderFile(
+      'bash',
+      {},
+      { ...credential, accountName: 'Jane "Mac"\r\nUser' }
     )
+    expect(file.filename).toBe('jane--mac---user-upload.sh')
   })
 
-  it('refuses to write a file without a public address', () => {
-    vi.stubEnv('NEXTAUTH_URL', '')
+  it.each([
+    ['https://flare.test///', 'https://flare.test/api/files'],
+    ['http://localhost:3210/', 'http://localhost:3210/api/files'],
+    // Development alone falls back to localhost.
+    ['', 'http://localhost:3000/api/files'],
+  ])('uploads to the server URL %j in development', (baseUrl, expected) => {
+    vi.stubEnv('NODE_ENV', 'development')
+    vi.stubEnv('NEXTAUTH_URL', baseUrl)
+    const file = uploaderFile('sharex', {}, credential)
+    expect(JSON.parse(file.content).RequestURL).toBe(expected)
+  })
+
+  it.each([
+    '',
+    'not-a-url',
+    'ftp://flare.test',
+    'file:///tmp/flare',
+    'https://username:password@flare.test',
+    'https://flare.test?unexpected=query',
+    'https://flare.test#fragment',
+  ])('writes no file for the server URL %j in production', (baseUrl) => {
     vi.stubEnv('NODE_ENV', 'production')
+    vi.stubEnv('NEXTAUTH_URL', baseUrl)
     expect(() => uploaderFile('bash', {}, credential)).toThrow(
       'Invalid server URL configuration'
     )
@@ -141,7 +161,6 @@ describe("a tool's switches", () => {
     expect(
       uploaderToolOptions('spectacle', {
         captureMode: 'fullscreen',
-        delay: 500,
       })
     ).toEqual({
       scriptType: 'screenshot',
@@ -149,7 +168,6 @@ describe("a tool's switches", () => {
       includePointer: false,
       captureMode: 'fullscreen',
       recordingMode: 'region',
-      delay: 500,
     })
   })
 
@@ -158,7 +176,6 @@ describe("a tool's switches", () => {
     expect(
       uploaderToolOptions('spectacle', { captureMode: '$(reboot)' })
     ).toBeNull()
-    expect(uploaderToolOptions('spectacle', { delay: 10_001 })).toBeNull()
   })
 
   it('drops what the tool has no switch for', () => {

@@ -1,8 +1,3 @@
-import type { Permission } from '@/lib/permissions/catalog'
-
-/** Every download carries the account upload token. */
-export const UPLOADER_DOWNLOAD_PERMISSION: Permission = 'tokens.manage'
-
 /** The share-page link in an upload response: `apiResponse(uploadLinks(…))`. */
 export const SHARE_LINK_PATH = 'data.pageUrl'
 
@@ -42,8 +37,6 @@ export const SPECTACLE_RECORDING_MODES = {
 
 export interface UploaderClientMeta<Options extends Record<string, unknown>> {
   label: string
-  /** POST clients send their options as a JSON body; GET clients have none. */
-  method: 'GET' | 'POST'
   defaults: Options
   /** Commands the generated script checks for before it does anything. */
   dependencies: (options: Options) => string[]
@@ -77,9 +70,6 @@ export type SpectacleOptions = {
   includePointer: boolean
   captureMode: SpectacleCaptureMode
   recordingMode: SpectacleRecordingMode
-  /** Milliseconds before a screenshot, for API callers; the form has
-   * no control for it. */
-  delay?: number
 }
 
 /**
@@ -90,7 +80,6 @@ export type SpectacleOptions = {
 const catalog = {
   sharex: clientMeta<Record<never, never>>({
     label: 'ShareX',
-    method: 'GET',
     defaults: {},
     dependencies: () => [],
     fileName: () => 'sharex.sxcu',
@@ -98,7 +87,6 @@ const catalog = {
   }),
   itake: clientMeta<Record<never, never>>({
     label: 'iTake',
-    method: 'GET',
     defaults: {},
     dependencies: () => [],
     fileName: () => 'itake.itup',
@@ -106,7 +94,6 @@ const catalog = {
   }),
   flameshot: clientMeta<FlameshotOptions>({
     label: 'Flameshot',
-    method: 'POST',
     defaults: { useWayland: false, useCompositor: false },
     dependencies: ({ useWayland }) =>
       screenshotDependencies('flameshot', useWayland),
@@ -115,7 +102,6 @@ const catalog = {
   }),
   spectacle: clientMeta<SpectacleOptions>({
     label: 'Spectacle',
-    method: 'POST',
     defaults: {
       scriptType: 'screenshot',
       useWayland: false,
@@ -130,7 +116,6 @@ const catalog = {
   }),
   bash: clientMeta<Record<never, never>>({
     label: 'Bash',
-    method: 'GET',
     defaults: {},
     dependencies: () => ['curl', 'jq', 'file'],
     fileName: () => 'upload.sh',
@@ -157,21 +142,3 @@ export const uploaderClientCatalog: {
 
 /** In the order the dashboard lists them. */
 export const UPLOADER_CLIENT_IDS = Object.keys(catalog) as UploaderClientId[]
-
-export function uploaderClientRequest<Id extends UploaderClientId>(
-  id: Id,
-  options: UploaderOptions<Id>,
-  profileId?: string
-): [string, RequestInit] {
-  const url = `/api/profile/${id}${profileId ? `?profileId=${encodeURIComponent(profileId)}` : ''}`
-  return uploaderClientCatalog[id].method === 'GET'
-    ? [url, {}]
-    : [
-        url,
-        {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(options),
-        },
-      ]
-}

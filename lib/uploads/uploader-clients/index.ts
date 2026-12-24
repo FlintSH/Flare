@@ -7,12 +7,10 @@ import {
   SPECTACLE_RECORDING_MODES,
   SPECTACLE_RECORDING_MODE_VALUES,
   UPLOADER_CLIENT_IDS,
-  UPLOADER_DOWNLOAD_PERMISSION,
   type UploaderClientId,
   type UploaderClientMeta,
   type UploaderOptions,
   uploaderClientCatalog,
-  uploaderClientRequest,
 } from './catalog'
 
 export {
@@ -20,10 +18,8 @@ export {
   SPECTACLE_CAPTURE_MODES,
   SPECTACLE_RECORDING_MODES,
   UPLOADER_CLIENT_IDS,
-  UPLOADER_DOWNLOAD_PERMISSION,
   type UploaderClientId,
   type UploaderOptions,
-  uploaderClientRequest,
 }
 
 interface UploaderClient<
@@ -66,7 +62,6 @@ const clients = {
       includePointer: z.boolean(),
       captureMode,
       recordingMode,
-      delay: z.number().min(0).max(10000).optional(),
     })
   ),
   bash: uploaderClient('bash', z.object({})),

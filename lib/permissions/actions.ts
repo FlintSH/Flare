@@ -7,7 +7,6 @@
 import { ExpiryAction } from '@/types/events'
 
 import { requestPermissions } from '@/lib/integrations/bearer-routes'
-import { UPLOADER_DOWNLOAD_PERMISSION } from '@/lib/uploads/uploader-clients/catalog'
 
 import {
   type Permission,
@@ -55,7 +54,7 @@ export const ACTION_PERMISSIONS = {
   /** Download the account's files and links in one archive. */
   exportAccount: routeNeeds('GET', '/api/profile/export'),
   /** Connect a screenshot tool, whose file carries its own token, and upload with it. */
-  uploaderTools: [...uploadFiles, UPLOADER_DOWNLOAD_PERMISSION],
+  uploaderTools: [...uploadFiles, 'tokens.manage'],
 } as const satisfies Record<string, readonly Permission[]>
 
 export type Action = keyof typeof ACTION_PERMISSIONS
