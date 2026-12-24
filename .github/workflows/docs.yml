@@ -50,16 +50,20 @@ jobs:
          (!github.event.release.prerelease || github.event.release.tag_name == 'rolling'))) &&
       (github.event_name != 'workflow_dispatch' || github.ref == 'refs/heads/main')
     runs-on: ubuntu-latest
+    outputs: &tested
+      commit: ${{ steps.checkout.outputs.commit }}
     steps:
       - &checkout
+        id: checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           # Page dates and the dated archives come from the history and tags.
           fetch-depth: 0
           persist-credentials: false
-          # Release tags can predate this publishing infrastructure. A release
-          # event or completed workflow never supplies executable tooling refs.
-          ref: ${{ (github.event_name == 'pull_request' || github.event_name == 'push') && github.sha || 'main' }}
+          # Release tags can predate this publishing infrastructure, so a
+          # release event publishes from main. For a completed workflow
+          # github.sha is main as well, never the ref that workflow ran on.
+          ref: ${{ github.event_name == 'release' && 'main' || github.sha }}
       - &node
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
@@ -91,6 +95,7 @@ jobs:
   releases:
     if: *wanted
     runs-on: ubuntu-latest
+    outputs: *tested
     steps:
       - *checkout
       - *node
@@ -116,7 +121,10 @@ jobs:
           path: docs/site/.vitepress/releases
 
   deploy:
-    if: github.event_name != 'pull_request' && vars.DOCS_PAGES_ENABLED == 'true'
+    # A push between the two checkouts of a release event publishes itself.
+    if: >-
+      github.event_name != 'pull_request' && vars.DOCS_PAGES_ENABLED == 'true' &&
+      needs.check.outputs.commit == needs.releases.outputs.commit
     needs: [check, releases]
     runs-on: ubuntu-latest
     permissions:
