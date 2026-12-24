@@ -185,7 +185,7 @@ describe('SHA-256 on plain HTTP', () => {
     vi.unstubAllGlobals()
   })
 
-  it.each([0, 3, 55, 56, 64, 100_003])(
+  it.each([0, 3, 55, 56, 64, 1_100_003])(
     'matches the server’s for %i bytes',
     async (length) => {
       const bytes = Uint8Array.from({ length }, (_, i) => (i * 167) >>> 3)

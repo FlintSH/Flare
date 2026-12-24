@@ -108,7 +108,7 @@ const fraction = (value: number) => ((value % 1) * 0x100000000) | 0
 const SHA256_K = PRIMES.map((prime) => fraction(Math.cbrt(prime)))
 
 /** FIPS 180-4 SHA-256, for plain HTTP, where browsers have no SubtleCrypto. */
-function sha256(input: Uint8Array): Uint8Array {
+async function sha256(input: Uint8Array): Promise<Uint8Array> {
   const padded = new Uint8Array(Math.ceil((input.length + 9) / 64) * 64)
   padded.set(input)
   padded[input.length] = 0x80
@@ -118,6 +118,9 @@ function sha256(input: Uint8Array): Uint8Array {
   const hash = PRIMES.slice(0, 8).map((prime) => fraction(Math.sqrt(prime)))
   const w = new Int32Array(64)
   for (let offset = 0; offset < padded.length; offset += 64) {
+    // Parts can be 64 MiB: let the page respond after every MiB.
+    if (offset && offset % 1048576 === 0)
+      await new Promise((resolve) => setTimeout(resolve))
     let [a, b, c, d, e, f, g, h] = hash
     for (let i = 0; i < 64; i++) {
       if (i < 16) w[i] = view.getInt32(offset + i * 4)
@@ -163,7 +166,7 @@ function sha256(input: Uint8Array): Uint8Array {
 }
 
 export async function sha256Hex(bytes: Uint8Array): Promise<string> {
-  if (!crypto.subtle) return toHex(sha256(bytes))
+  if (!crypto.subtle) return toHex(await sha256(bytes))
   const buffer = new ArrayBuffer(bytes.byteLength)
   new Uint8Array(buffer).set(bytes)
   return toHex(new Uint8Array(await crypto.subtle.digest('SHA-256', buffer)))
