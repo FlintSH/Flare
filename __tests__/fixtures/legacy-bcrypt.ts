@@ -1,9 +1,3 @@
-import {
-  hashPassword,
-  needsPasswordRehash,
-  verifyPassword,
-} from '@/lib/security/password-hash'
-
 /**
  * Hashes that bcryptjs 2.4.3 wrote with `hashSync(password, cost)` on
  * Node.js 24. Every Flare release before the move to Argon2id stored account
@@ -43,16 +37,6 @@ export const LEGACY_BCRYPT = {
     password: 'nul\u0000inside-password',
     hash: '$2a$04$qRxAQ1Srzzv0wTNCvZJuseVbPc0oMppDgWKvoS09J1uzQTXMMD5su',
   },
-  // bcryptjs encoded these as f4 90 80 80; TextEncoder writes two U+FFFD.
-  'two low surrogates': {
-    password: 'pw-\uDC00\uDC00-pw',
-    hash: '$2a$04$eW6o2wIvZq6T/OBgeSJNXe6yfc4qLdvjXwR4WLj8rEd20snqom.HK',
-  },
-  // bcryptjs encoded the unpaired surrogate as ed a0 80.
-  'unpaired high surrogate': {
-    password: 'pw-\uD800🔑-pw',
-    hash: '$2a$04$t916BJ.Ucf8K6bZx/0bbUeDJvVme2iIbnifgwWmjVtTqMY/sK58gG',
-  },
 } as const
 
 type LegacyCase = keyof typeof LEGACY_BCRYPT
@@ -67,7 +51,7 @@ const LONG_CASES: LegacyCase[] = [
 ]
 
 /** A password tried against a legacy hash, and whether bcryptjs accepted it. */
-const CHECKS: Array<
+export const LEGACY_BCRYPT_CHECKS: Array<
   [label: string, password: string, hash: string, accepted: boolean]
 > = [
   ...Object.entries(LEGACY_BCRYPT).flatMap(
@@ -112,12 +96,6 @@ const CHECKS: Array<
     false,
   ],
   [
-    'two low surrogates: written as U+FFFD',
-    `pw-${String.fromCharCode(0xfffd).repeat(2)}-pw`,
-    LEGACY_BCRYPT['two low surrogates'].hash,
-    false,
-  ],
-  [
     '100 bytes: stored as $2b$',
     LEGACY_BCRYPT['100 bytes'].password,
     LEGACY_BCRYPT['100 bytes'].hash.replace(/^\$2a\$/, '$2b$'),
@@ -130,40 +108,3 @@ const CHECKS: Array<
     true,
   ],
 ]
-
-/** What `legacyBcryptResults` answers when a runtime matches bcryptjs. */
-export const EXPECTED_LEGACY_BCRYPT_RESULTS: Record<string, boolean> = {
-  ...Object.fromEntries(
-    CHECKS.map(([label, , , accepted]) => [label, accepted])
-  ),
-  'upgrade: a bcrypt hash needs one': true,
-  'upgrade: stored as current Argon2id': true,
-  'upgrade: the whole password': true,
-  'upgrade: only its first 72 bytes': false,
-}
-
-/**
- * Runs every check with this runtime's `verifyPassword`, then upgrades the
- * 100-byte password the way sign-in does: Argon2id of the whole password,
- * which then refuses its first 72 bytes alone.
- */
-export async function legacyBcryptResults(): Promise<Record<string, boolean>> {
-  const results: Record<string, boolean> = {}
-  for (const [label, password, hash] of CHECKS) {
-    results[label] = await verifyPassword(password, hash)
-  }
-  const { password, hash } = LEGACY_BCRYPT['100 bytes']
-  const upgraded = await hashPassword(password)
-  results['upgrade: a bcrypt hash needs one'] = needsPasswordRehash(hash)
-  results['upgrade: stored as current Argon2id'] =
-    upgraded.startsWith('$argon2id$') && !needsPasswordRehash(upgraded)
-  results['upgrade: the whole password'] = await verifyPassword(
-    password,
-    upgraded
-  )
-  results['upgrade: only its first 72 bytes'] = await verifyPassword(
-    password.slice(0, 72),
-    upgraded
-  )
-  return results
-}

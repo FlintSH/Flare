@@ -8,6 +8,14 @@ export default defineConfig({
   resolve: {
     tsconfigPaths: true,
     alias: {
+      ...(process.versions.bun
+        ? {}
+        : {
+            '@/lib/security/bun-password': path.resolve(
+              __dirname,
+              '__tests__/fixtures/bun-password.ts'
+            ),
+          }),
       '@': path.resolve(__dirname, '.'),
     },
   },
