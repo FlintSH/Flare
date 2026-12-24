@@ -7,7 +7,7 @@ description: The HTTP routes integrations can call, and how each one authenticat
 
 This page lists the routes a named token can call, the file and archive routes that follow a file's sharing rules, the public routes, and the ones agents use. Flare's dashboard talks to more routes. Those need a browser session, can change with any release, and aren't listed.
 
-Use the [OpenAPI document](/openapi.json) for custom clients using `flr_…` tokens. It describes the **15 supported method/path combinations** across nine paths.
+Use the [OpenAPI document](/openapi.json) for custom clients using `flr_…` tokens. It describes the **16 supported method/path combinations** across nine paths.
 
 AI agents do not call these routes. They connect to the [MCP server](#mcp-server-routes), signing in through the [agent sign-in routes](#agent-sign-in-routes) or sending a named token, and its tools do the same work through the same code under their own scopes. The [MCP coverage table](./mcp#what-mcp-covers-of-the-http-api) lists, for every route on this page, the tool that covers it or the reason none does.
 
