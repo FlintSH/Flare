@@ -4,6 +4,7 @@ import { setTimeout as sleep } from 'node:timers/promises'
 import { DatabaseError, asDatabaseError } from './connection'
 import {
   type Migration,
+  type Queryable,
   createHistory,
   createSchemaIfMissing,
   failedRows,
@@ -29,6 +30,9 @@ const BASELINE_LINK = 'https://pris.ly/d/migrate-baseline'
 const LOCK_ID = 72707369
 const LOCK_WAIT_MS = 10_000
 const LOCK_RETRY_MS = 200
+
+/** Prisma ends a transaction after 5 seconds by default. */
+const ONE_DAY_MS = 24 * 60 * 60 * 1000
 
 /** Prisma's own switch, for poolers that can't keep a session's lock. */
 function lockDisabled(): boolean {
@@ -91,7 +95,7 @@ const quote = (text: string) => `E'${text.replace(/['\\]/g, '$&$&')}'`
  * commits by itself (2D000), goes as it is and has to be alone.
  */
 export async function runScript(
-  client: PrismaClient,
+  client: Queryable,
   script: string
 ): Promise<void> {
   try {
@@ -106,7 +110,7 @@ export async function runScript(
 }
 
 async function applyMigration(
-  client: PrismaClient,
+  client: Queryable,
   { name, script }: Migration
 ): Promise<void> {
   if (script === null)
@@ -139,6 +143,24 @@ ${failure.message}`
   await recordFinish(client, id)
 }
 
+interface ApplyOptions {
+  signal?: AbortSignal
+  onApply?: (name: string) => void
+}
+
+async function applyEach(
+  client: Queryable,
+  migrations: Migration[],
+  { signal, onApply }: ApplyOptions
+): Promise<string[]> {
+  for (const migration of migrations) {
+    signal?.throwIfAborted()
+    onApply?.(migration.name)
+    await applyMigration(client, migration)
+  }
+  return migrations.map(({ name }) => name)
+}
+
 /**
  * Applies the migrations the database doesn't have yet and returns their
  * names. `signal` stops it between two of them. Call it under the lock.
@@ -146,11 +168,7 @@ ${failure.message}`
 export async function applyMigrations(
   client: PrismaClient,
   migrations: Migration[],
-  {
-    schema,
-    signal,
-    onApply,
-  }: { schema: string; signal?: AbortSignal; onApply?: (name: string) => void }
+  { schema, ...options }: ApplyOptions & { schema: string }
 ): Promise<string[]> {
   await createSchemaIfMissing(client, schema)
 
@@ -164,7 +182,21 @@ export async function applyMigrations(
         'P3005',
         `The database schema is not empty. Read more about how to baseline an existing production database: ${BASELINE_LINK}`
       )
-    await createHistory(client)
+    // In one transaction PostgreSQL writes an empty database to disk once
+    // instead of after every step. If that fails, nothing of it stays, and the
+    // ordinary way below applies what it can and records what fails.
+    try {
+      return await client.$transaction(
+        async (tx) => {
+          await createHistory(tx)
+          return applyEach(tx, migrations, options)
+        },
+        { timeout: ONE_DAY_MS }
+      )
+    } catch {
+      options.signal?.throwIfAborted()
+    }
+    if (!(await readHistory(client))) await createHistory(client)
   }
 
   const history = (await readHistory(client)) ?? []
@@ -176,14 +208,7 @@ export async function applyMigrations(
 ${failed.map((row) => `The \`${row.name}\` migration started at ${row.startedAt} failed`).join('\n')}`
     )
 
-  const applied: string[] = []
-  for (const migration of pendingMigrations(migrations, history)) {
-    signal?.throwIfAborted()
-    onApply?.(migration.name)
-    await applyMigration(client, migration)
-    applied.push(migration.name)
-  }
-  return applied
+  return applyEach(client, pendingMigrations(migrations, history), options)
 }
 
 /** Records that a migration was applied by hand. Call it under the lock. */

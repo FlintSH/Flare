@@ -248,6 +248,8 @@ node .agents/skills/verify/flare.mjs test __tests__/database/migration
 
 A migration with several statements runs in one transaction. One that PostgreSQL allows only outside a transaction, such as `CREATE INDEX CONCURRENTLY`, has to be alone in its file. Flare refuses a file with `BEGIN` and `COMMIT`, which Prisma writes when a value is removed from an enum, so delete those two lines.
 
+An empty database gets all migrations in a single transaction, so a new install writes to disk a few times instead of about 110 times. If one of them can't run that way, Flare undoes the attempt and applies them one after the other, as it does for a database that already has some.
+
 ## Direct PostgreSQL pool checks
 
 `__tests__/database/direct-pool.test.ts` checks how every `DATABASE_URL` option reaches the [direct pool](./hosting/configuration#database-connections) and needs no database. The pool itself runs only under Bun and outside test runs, so `__tests__/database/direct-pool-runtime.test.ts` starts one Bun process per case against its [test database](#database-tests). Each case adds its own account, file, and short link and removes them afterwards.
