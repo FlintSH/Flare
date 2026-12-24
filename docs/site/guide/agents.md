@@ -351,22 +351,6 @@ For a client that only starts local servers, add `mcp-remote` as the server:
 
 When your instance is served over plain `http` from another computer, the dialog adds `--allow-http` to those arguments, because `mcp-remote` otherwise refuses such an address.
 
-### Tested clients
-
-Two clients were run against a local instance on 2026-11-21:
-
-- **Claude Code 2.1.325** signed in through the browser: `claude mcp add --transport http`, authenticate, the consent screen, then `claude mcp list` reported `Connected`. Signing out in Claude Code revoked the connection in Flare.
-- **Codex CLI 0.169.0** started the sign-in itself on `codex mcp add`, went through the consent screen, and printed `Successfully logged in.`
-
-Both were also run with a token, with a model making real tool calls through the client: Claude Code looked up the account, uploaded text from the conversation, uploaded a file from disk through an upload URL and `curl`, searched, read text and an image back, and deleted. Codex looked up the account, uploaded text, and read it back, and it stopped to ask for approval before deleting, because Flare marks that tool as destructive.
-
-The archive, account, and export tools were run on 2026-11-22 against a production build of a local instance, with a token that held **Everything in my account** and a model making the calls:
-
-- **Claude Code 2.1.325** read the account settings, uploaded a ZIP from disk through an upload URL and `curl`, listed its entries and read a text entry, extracted it into a new folder (3 files), and made a TAR.GZ from two of them. It uploaded a public image and made it the avatar, changed the display name and the theme, created and deleted an upload profile, and exported the account: the returned `curl -fsS -o flare-export.zip` command downloaded a ZIP holding `user-data.json` and the files. Nothing was refused.
-- **Codex CLI 0.169.0**, run non-interactively (`codex exec`), listed 28 tools, looked up the account, searched, listed the archive and read an entry by its position, and created an archive. It did not change account settings: Codex answered `MCP tool call requires approval, but approval policy is never`, because Flare marks that tool as destructive and a non-interactive run cannot ask. See [stay safe](#stay-safe).
-
-The steps for Cursor, VS Code, and Gemini CLI follow each vendor's documentation and were not run here. Neither was `mcp-remote`. The [timeouts for archive calls](#give-archive-calls-enough-time) follow the vendors' documentation as well and were not tested here. **Claude on desktop and the web and ChatGPT were not run here either:** they need a public HTTPS address, which the test instance did not have. Their steps follow each vendor's documentation, and Flare's tests register clients with the fields and redirect addresses those two send.
-
 ## Choose what the agent may do
 
 **Allowed actions** offers three presets and **Custom**. The consent screen, the token form, and [**Edit permissions**](#manage-connected-agents) share these choices. The table shows the full presets. Flare skips a preset if your role leaves it empty or gives it the same actions as the previous choice. If your role limits a preset, its description lists only the actions you can grant. If uploading is the only action left in **Read and upload**, it appears as **Upload only**.
@@ -413,8 +397,7 @@ An agent can never do more than you can:
 **Change account settings** is in **Everything in my account**, and a checkbox under **Custom**. It lets an agent change what you change under **Profile → Account** (**Identity**), your theme, **Profile → Uploads**, and **Profile → Embeds**. Know this before you allow it:
 
 - **An avatar an agent chooses is public.** The agent picks an image from your files, and Flare shows a copy of it wherever your account appears, to anyone. Picking one also needs **Read file contents**. Flare lets an agent use a private or password-protected image only if it also holds **Change sharing**, because that publishes the picture.
-- **Changing an expiry needs Delete files or Change sharing too.** Your default expiration and the expiration in each upload profile act on every later upload. For every way you upload, with no profile named, with your account's own settings, or with each profile, Flare works out what a file would take from your saved settings. An agent can make the saved action **delete** only if it also holds **Delete files**, and make it **make private** only if it holds **Change sharing**. That holds even while no expiration length is saved, because an upload can bring its own expiration and take the saved action. Setting a new expiration length needs both, because an upload can name either action itself and take your saved length. All of this includes changes that land elsewhere, such as removing or deleting a default profile so that your uploads take another action or length from your account. Turning an expiration off needs neither.
-- **Making your later uploads public needs Change sharing too.** An agent can set an upload profile to public, or remove a private profile you use by default, only if it also holds **Change sharing**, because every upload after that would be public. Making uploads private needs nothing more.
+- **What happens to later uploads can need more.** Your default expiration and your upload profiles act on every later upload. An expiration action that deletes them also needs **Delete files**. One that makes them private, or a profile that makes them public, also needs **Change sharing**. A new expiration length needs both. Turning an expiration off or having a profile upload privately needs neither. The [reference](/api/mcp#rules-for-later-uploads) has the exact rules.
 - **Your sign-in is out of reach.** No agent can change your email address, your password, your passkeys, or two-factor authentication, see or revoke your sessions, or delete your account, whatever you allowed. You change those yourself in **Profile**.
 - **A new vanity URL breaks links that use the old one.** Links under your account's own URL ID keep working.
 - **Upload profiles and your Default are shared with your tools.** A changed profile or Default changes how every connection that uses it uploads from then on. When a profile is deleted, the connections that used it keep its settings as their own, so their uploads don't change.
