@@ -17,7 +17,6 @@ import {
 
 const api = routes('/api/users', {
   envelope: 'api',
-  failure: { message: 'Internal server error' },
   logger: loggers.users,
 })
 

@@ -5,10 +5,7 @@ import { requireSession } from '@/lib/http/access'
 import { routes } from '@/lib/http/route'
 import { loggers } from '@/lib/logger'
 
-const api = routes('/api/settings/favicon', {
-  failure: { message: 'Internal server error' },
-  logger: loggers.files,
-})
+const api = routes('/api/settings/favicon', { logger: loggers.files })
 
 export const POST = api(async (request) => {
   await requireSession(request, 'appearance.manage')

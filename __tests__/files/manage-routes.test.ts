@@ -255,7 +255,7 @@ describe('the moderation file routes', () => {
     files.update.mockRejectedValue(new Error('database unavailable'))
     const response = await patch({ visibility: 'PUBLIC' })
     expect(response.status).toBe(500)
-    expect(await response.json()).toEqual({ error: 'Internal Server Error' })
+    expect(await response.json()).toEqual({ error: 'Internal server error' })
   })
 })
 
@@ -338,7 +338,7 @@ describe('the moderation file list', () => {
     files.count.mockRejectedValue(new Error('database unavailable'))
     const response = await list('')
     expect(response.status).toBe(500)
-    expect(await response.json()).toEqual({ error: 'Internal Server Error' })
+    expect(await response.json()).toEqual({ error: 'Internal server error' })
     expect(logged).toHaveBeenCalledWith(
       'GET /api/users/[id]/files failed',
       expect.any(Error)

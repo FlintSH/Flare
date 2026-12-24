@@ -5,6 +5,7 @@ import {
   FILE_PASSWORD_TITLE,
   filePasswordProblem,
 } from '@/components/auth/file-password-problem'
+import type { PublicBackLinkTarget } from '@/components/customization/share-layout'
 import {
   type FileViewerFile,
   isCompactKind,
@@ -53,7 +54,6 @@ import {
 } from './manifest'
 import { renderNotFoundPage } from './not-found'
 import {
-  type PublicBackLinkTarget,
   publicChipClassName,
   publicColumnClassName,
   renderDynamicBackground,

@@ -7,7 +7,6 @@ import { loggers } from '@/lib/logger'
 type Context = { params: Promise<{ userUrlId: string; filename: string }> }
 
 const api = routes('/[userUrlId]/[filename]/raw', {
-  failure: { message: 'Internal server error' },
   logger: loggers.files,
   cors: 'file',
 })

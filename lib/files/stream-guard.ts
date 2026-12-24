@@ -311,6 +311,27 @@ export async function acquireFileStreamSlot(
   })
 }
 
+/** Open a stream in a reserved slot, which a failure to open frees. */
+export async function openOrRelease<T>(
+  release: () => void,
+  open: () => Promise<T>
+): Promise<T> {
+  try {
+    return await open()
+  } catch (error) {
+    release()
+    throw error
+  }
+}
+
+/** Aborts when the caller leaves or preparing its response takes too long. */
+export function prepareSignal(
+  request: Request,
+  ms: number = FILE_STREAM_LIMITS.prepareTimeoutMs
+) {
+  return AbortSignal.any([request.signal, AbortSignal.timeout(ms)])
+}
+
 export function busyStreamResponse(): Response {
   markAuditOverload()
   return new Response(

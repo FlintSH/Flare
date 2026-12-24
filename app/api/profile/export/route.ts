@@ -7,10 +7,7 @@ import { exportAccountData, exportFilename } from '@/lib/users/export'
 export const dynamic = 'force-dynamic'
 export const fetchCache = 'force-no-store'
 
-const api = routes('/api/profile/export', {
-  failure: { message: 'Internal server error' },
-  logger: loggers.users,
-})
+const api = routes('/api/profile/export', { logger: loggers.users })
 
 const exportHeaders = (filename: string) => ({
   'Content-Type': 'application/zip',

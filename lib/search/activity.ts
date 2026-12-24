@@ -6,6 +6,8 @@ import { prisma } from '@/lib/database/prisma'
 import { utc } from '@/lib/database/utc'
 import { loggers } from '@/lib/logger'
 
+import type { SearchIndexViewer } from './visual/indexer'
+
 /** One row per process: several can share a database. */
 const WORKER = `${hostname()}:${process.pid}`
 
@@ -124,12 +126,6 @@ function opaque(id: string) {
   return createHmac('sha256', KEY).update(id).digest('base64url').slice(0, 16)
 }
 
-/** What the viewer may see of other accounts' files, as `SearchIndexViewer`. */
-export interface LiveViewer {
-  accounts: boolean
-  files: boolean
-}
-
 export interface LiveFile {
   /**
    * The file's ID for viewers who may see other accounts' files; otherwise
@@ -188,7 +184,7 @@ function kind(mimeType: string): LiveFile['kind'] {
  * shows or says.
  */
 export async function searchIndexLive(
-  viewer: LiveViewer,
+  viewer: SearchIndexViewer,
   options: { ocrModel: string; visualModel: string }
 ): Promise<SearchIndexLive> {
   const now = new Date()

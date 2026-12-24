@@ -17,7 +17,6 @@ import { accountToEdit, saveProfile } from '@/lib/users/profile'
 
 const api = routes('/api/profile', {
   envelope: 'api',
-  failure: { message: 'Internal server error' },
   logger: loggers.users,
 })
 

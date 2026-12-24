@@ -9,9 +9,7 @@ import {
 // Answers are private to the account, and command results can carry new secrets.
 const noStore = { 'cache-control': 'no-store' }
 
-const api = routes('/api/integrations', {
-  failure: { message: 'Internal server error' },
-})
+const api = routes('/api/integrations')
 
 // The panel reloads this every five seconds while it is open.
 export const GET = api(

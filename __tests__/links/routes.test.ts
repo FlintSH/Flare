@@ -361,7 +361,7 @@ describe('moderation short-link API', () => {
     links.count.mockRejectedValue(new Error('database unavailable'))
     const response = await list('')
     expect(response.status).toBe(500)
-    expect(await response.json()).toEqual({ error: 'Internal Server Error' })
+    expect(await response.json()).toEqual({ error: 'Internal server error' })
     expect(logged).toHaveBeenCalledWith(
       'GET /api/users/[id]/urls failed',
       expect.any(Error)

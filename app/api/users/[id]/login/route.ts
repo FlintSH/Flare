@@ -7,10 +7,7 @@ import { findUserSummary } from '@/lib/users/admin'
 
 type Context = { params: Promise<{ id: string }> }
 
-const api = routes('/api/users/[id]/login', {
-  failure: { message: 'Internal Server Error' },
-  logger: loggers.users,
-})
+const api = routes('/api/users/[id]/login', { logger: loggers.users })
 
 export const POST = api(async (request, { params }: Context) => {
   await requireSession(request, ADMIN_PERMISSIONS.getUser)

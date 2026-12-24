@@ -6,10 +6,7 @@ import { loggers } from '@/lib/logger'
 import { generalLimiter, rateLimit } from '@/lib/security/rate-limit'
 import { newUploadToken } from '@/lib/users/credentials'
 
-const api = routes('/api/profile/upload-token', {
-  failure: { message: 'Internal server error' },
-  logger: loggers.users,
-})
+const api = routes('/api/profile/upload-token', { logger: loggers.users })
 
 export const GET = api(async (request) => {
   const user = await requireAccount(request)

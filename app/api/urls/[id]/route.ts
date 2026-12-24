@@ -11,7 +11,6 @@ type Context = { params: Promise<{ id: string }> }
 
 const api = routes('/api/urls/[id]', {
   envelope: 'api',
-  failure: { message: 'Internal server error' },
   logger: loggers.api,
 })
 

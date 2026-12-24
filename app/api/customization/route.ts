@@ -16,7 +16,6 @@ const api = routes('/api/customization', {
         .map((issue) => `${issue.path.join('.')}: ${issue.message}`)
         .join('; ')
     ),
-  failure: { message: 'Internal server error' },
 })
 
 export const GET = api(async (request) => {

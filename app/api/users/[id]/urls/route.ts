@@ -5,10 +5,7 @@ import { loggers } from '@/lib/logger'
 
 type Context = { params: Promise<{ id: string }> }
 
-const api = routes('/api/users/[id]/urls', {
-  failure: { message: 'Internal Server Error' },
-  logger: loggers.users,
-})
+const api = routes('/api/users/[id]/urls', { logger: loggers.users })
 
 export const GET = api(async (request, { params }: Context) => {
   await requireSession(request, 'content.read')

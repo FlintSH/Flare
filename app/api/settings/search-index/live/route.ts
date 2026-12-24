@@ -6,9 +6,7 @@ import { hasPermission } from '@/lib/permissions/catalog'
 import { searchIndexLive } from '@/lib/search/activity'
 import { VISUAL_MODEL } from '@/lib/search/visual/model'
 
-const api = routes('/api/settings/search-index/live', {
-  failure: { message: 'Internal server error' },
-})
+const api = routes('/api/settings/search-index/live')
 
 /**
  * What search indexing is doing this moment, for the live view in Settings.

@@ -17,10 +17,7 @@ import { getStorageProvider } from '@/lib/storage'
 
 type Context = { params: Promise<{ userUrlId: string; filename: string }> }
 
-const api = routes('/[userUrlId]/[filename]/embed', {
-  failure: { message: 'Internal server error' },
-  logger: loggers.files,
-})
+const api = routes('/[userUrlId]/[filename]/embed', { logger: loggers.files })
 
 // The answer depends on who asks and on settings that change, and an app
 // keeps its own copy of the preview anyway.

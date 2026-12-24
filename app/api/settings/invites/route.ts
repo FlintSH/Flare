@@ -10,9 +10,7 @@ import { ADMIN_PERMISSIONS } from '@/lib/permissions/admin-actions'
 
 const policySchema = z.strictObject({ everyoneCanInvite: z.boolean() })
 
-const api = routes('/api/settings/invites', {
-  failure: { message: 'Internal server error' },
-})
+const api = routes('/api/settings/invites')
 
 export const GET = api(async (request) => {
   await requireSession(request, ADMIN_PERMISSIONS.readSettings)

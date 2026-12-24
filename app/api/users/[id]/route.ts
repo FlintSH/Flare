@@ -5,10 +5,7 @@ import { deleteAccount } from '@/lib/users/delete-account'
 
 type Context = { params: Promise<{ id: string }> }
 
-const api = routes('/api/users/[id]', {
-  failure: { message: 'Internal Server Error' },
-  logger: loggers.users,
-})
+const api = routes('/api/users/[id]', { logger: loggers.users })
 
 export const DELETE = api(async (request, { params }: Context) => {
   const { user } = await requireSession(request, 'users.delete')

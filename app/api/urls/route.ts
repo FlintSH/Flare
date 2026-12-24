@@ -9,7 +9,6 @@ import { loggers } from '@/lib/logger'
 
 const api = routes('/api/urls', {
   envelope: 'api',
-  failure: { message: 'Internal server error' },
   logger: loggers.api,
 })
 

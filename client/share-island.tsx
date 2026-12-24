@@ -6,21 +6,16 @@ import {
   useEffectEvent,
 } from 'react'
 
+import type { ShareIslandProps } from '@/server/html/share-file'
 import { type Root, createRoot } from 'react-dom/client'
 
 import { LoadingState } from '@/components/file/viewer/components/loading-state'
-import type { FileViewerFile } from '@/components/file/viewer/types'
 import { ThemeProvider } from '@/components/theme/theme-provider'
 import { Toaster } from '@/components/ui/toaster'
 
 import { fileUrls } from '@/lib/files/urls'
 
 import { useOcr } from '@/hooks/use-ocr'
-
-export interface ShareIslandProps {
-  file: FileViewerFile
-  verifiedPassword?: string
-}
 
 const ArchiveViewer = lazy(() =>
   import('@/components/file/viewer/viewers/archive-viewer').then((m) => ({

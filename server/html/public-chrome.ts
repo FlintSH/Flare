@@ -1,4 +1,5 @@
 import type { FilePasswordProblem } from '@/components/auth/file-password-problem'
+import type { PublicBackLinkTarget } from '@/components/customization/share-layout'
 import { buttonVariants } from '@/components/ui/button-variants'
 
 import type { AppearanceDocument } from '@/lib/customization/schema'
@@ -14,11 +15,6 @@ export const publicChipClassName =
 
 export const pagePanelClassName =
   'rounded-2xl border border-border/60 bg-panel p-4 sm:p-6 shadow-sm'
-
-export interface PublicBackLinkTarget {
-  href: string
-  label: string
-}
 
 export function renderDynamicBackground(
   appearance: AppearanceDocument
