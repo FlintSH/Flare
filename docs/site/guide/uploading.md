@@ -140,7 +140,7 @@ Choose **Upload tips** below the file and folder buttons on an empty **Upload** 
 
 <Screenshot src="/screenshots/workspace/upload-tips.png" alt="Upload tips menu open below Choose files and Choose folder, with links to screenshot tools and upload profiles and a Hide these tips button" caption="Open Upload tips when you want to set up future uploads." />
 
-**Hide these tips** permanently hides the button across your devices. If saving fails, open the menu and try again. If you hid the tips in an earlier version, they stay hidden. Both destinations remain available from **Profile** if your role allows them.
+**Hide these tips** hides the button in this browser. Both destinations remain available from **Profile** if your role allows them.
 
 ## Size limits, file types, and larger files
 

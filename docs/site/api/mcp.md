@@ -1368,12 +1368,11 @@ The third column is either tool names or one of these:
 | `/api/upload-profiles/{id}`             | PUT               | `save_upload_profile`             |                                                                                                                                        |
 | `/api/upload-profiles/{id}`             | DELETE            | `delete_upload_profile`           |                                                                                                                                        |
 | `/api/upload-profiles/{id}/export`      | GET               | `get_account`                     | get_account lists each profile's settings; no tool makes the recipe file.                                                              |
-| `/api/profile/tips`                     | POST              | Not applicable: Flare's own pages |                                                                                                                                        |
 | `/api/profile/sessions`                 | GET, DELETE       | Never: sign-in                    |                                                                                                                                        |
 | `/api/profile/sessions/{id}`            | DELETE            | Never: sign-in                    |                                                                                                                                        |
 | `/api/profile/login-history`            | GET               | Never: sign-in                    |                                                                                                                                        |
 
-Deleting the account an agent acts as is listed under sign-in because it is how the account's owner would lose it. `/api/profile/export/prepared` and its `download` are how the export page prepares a ZIP in the background and saves it; an agent gets the same ZIP streamed from `export_account`'s one-time URL instead. `/api/profile/tips` hides a tip on Flare's pages, such as the one on an empty Upload page.
+Deleting the account an agent acts as is listed under sign-in because it is how the account's owner would lose it. `/api/profile/export/prepared` and its `download` are how the export page prepares a ZIP in the background and saves it; an agent gets the same ZIP streamed from `export_account`'s one-time URL instead.
 
 ### Credentials
 

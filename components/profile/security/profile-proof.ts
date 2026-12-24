@@ -1,7 +1,4 @@
-import {
-  type SecurityStatus,
-  hasRecentSecurityProof,
-} from '@/components/auth/security-api'
+import { type SecurityStatus, proofDue } from '@/components/auth/security-api'
 
 type RefreshSecurity = () => Promise<{
   data?: SecurityStatus
@@ -19,7 +16,7 @@ export async function checkProfileProof(
   if (!result.data)
     throw new Error('Couldn’t confirm your identity. Try again.')
   const status = result.data
-  const recent = hasRecentSecurityProof(status)
+  const due = proofDue(status)
 
   if (change === 'password') {
     if (!status.hasPassword)
@@ -27,14 +24,11 @@ export async function checkProfileProof(
     if (!proof.currentPassword)
       return 'Enter your current password to continue.'
   }
-  if (recent) return null
-  if (status.passkeyRequired)
+  if (!due) return null
+  if (due === 'passkey')
     return 'Confirm with a passkey again to continue. Your passkey confirmation lasts five minutes.'
-  if (!status.hasPassword) {
-    return status.canUseRecentSso
-      ? null
-      : 'Confirm your identity with SSO again before changing your email address.'
-  }
+  if (due === 'sso')
+    return 'Confirm your identity with SSO again before changing your email address.'
   if (!proof.currentPassword) return 'Enter your current password to continue.'
   if (status.twoFactorEnabled && !proof.securityCode?.trim()) {
     return 'Enter an authenticator or recovery code to continue.'

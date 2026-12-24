@@ -1,5 +1,3 @@
-'use client'
-
 import { useRef, useState } from 'react'
 
 import { ProfileSecurityProps } from '@/types/components/profile'
@@ -108,111 +106,107 @@ export function ProfileSecurity({ onUpdate }: ProfileSecurityProps) {
   }
 
   return (
-    <div className="space-y-6">
-      <form
-        onSubmit={handlePasswordChange}
-        onChange={() =>
-          setHasInput(
-            [currentPasswordRef, newPasswordRef, confirmPasswordRef].some(
-              (field) => Boolean(field.current?.value)
-            )
+    <form
+      onSubmit={handlePasswordChange}
+      onChange={() =>
+        setHasInput(
+          [currentPasswordRef, newPasswordRef, confirmPasswordRef].some(
+            (field) => Boolean(field.current?.value)
           )
-        }
-        className="space-y-4"
-      >
-        {proofNotice && (
-          <p role="alert" className="rounded-xl border bg-muted/30 p-3 text-sm">
-            {proofNotice}
+        )
+      }
+      className="space-y-4"
+    >
+      {proofNotice && (
+        <p role="alert" className="rounded-xl border bg-muted/30 p-3 text-sm">
+          {proofNotice}
+        </p>
+      )}
+      <div className="space-y-2">
+        <Label htmlFor="current-password">Current password</Label>
+        <Input
+          id="current-password"
+          type="password"
+          ref={currentPasswordRef}
+          autoComplete="current-password"
+          required
+          disabled={isLoading}
+        />
+      </div>
+
+      <div className="space-y-2">
+        <Label htmlFor="new-password">New password</Label>
+        <Input
+          id="new-password"
+          type="password"
+          ref={newPasswordRef}
+          autoComplete="new-password"
+          minLength={ACCOUNT_PASSWORD_MIN_LENGTH}
+          required
+          disabled={isLoading}
+        />
+      </div>
+
+      <div className="space-y-2">
+        <Label htmlFor="confirm-password">Confirm new password</Label>
+        <Input
+          id="confirm-password"
+          type="password"
+          ref={confirmPasswordRef}
+          autoComplete="new-password"
+          minLength={ACCOUNT_PASSWORD_MIN_LENGTH}
+          required
+          disabled={isLoading}
+        />
+      </div>
+      {(security?.twoFactorEnabled || security?.passkeyRequired) &&
+        recentProof && (
+          <p className="text-sm text-muted-foreground">
+            Your recent {recentSecurityProofName(security)} sign-in counts as
+            your second factor.
           </p>
         )}
-        <div className="space-y-4">
+      {security?.passkeyRequired && !recentProof && (
+        <PasskeyConfirmation
+          busy={isLoading}
+          onBusyChange={setIsLoading}
+          onConfirmed={async () => {
+            const result = await refreshSecurity()
+            if (result.error) throw result.error
+            setProofNotice(null)
+          }}
+        />
+      )}
+      {security?.twoFactorEnabled &&
+        !security.passkeyRequired &&
+        !recentProof && (
           <div className="space-y-2">
-            <Label htmlFor="current-password">Current password</Label>
+            <Label htmlFor="password-security-code">
+              Authenticator or recovery code
+            </Label>
             <Input
-              id="current-password"
-              type="password"
-              ref={currentPasswordRef}
-              autoComplete="current-password"
+              id="password-security-code"
+              ref={securityCodeRef}
+              autoComplete="one-time-code"
+              autoCapitalize="none"
+              spellCheck={false}
+              maxLength={RECOVERY_CODE_INPUT_LENGTH}
               required
               disabled={isLoading}
+              data-sensitive="true"
             />
           </div>
+        )}
 
-          <div className="space-y-2">
-            <Label htmlFor="new-password">New password</Label>
-            <Input
-              id="new-password"
-              type="password"
-              ref={newPasswordRef}
-              autoComplete="new-password"
-              minLength={ACCOUNT_PASSWORD_MIN_LENGTH}
-              required
-              disabled={isLoading}
-            />
-          </div>
-
-          <div className="space-y-2">
-            <Label htmlFor="confirm-password">Confirm new password</Label>
-            <Input
-              id="confirm-password"
-              type="password"
-              ref={confirmPasswordRef}
-              autoComplete="new-password"
-              minLength={ACCOUNT_PASSWORD_MIN_LENGTH}
-              required
-              disabled={isLoading}
-            />
-          </div>
-          {(security?.twoFactorEnabled || security?.passkeyRequired) &&
-            recentProof && (
-              <p className="text-sm text-muted-foreground">
-                Your recent {recentSecurityProofName(security)} sign-in counts
-                as your second factor.
-              </p>
-            )}
-          {security?.passkeyRequired && !recentProof && (
-            <PasskeyConfirmation
-              busy={isLoading}
-              onBusyChange={setIsLoading}
-              onConfirmed={async () => {
-                const result = await refreshSecurity()
-                if (result.error) throw result.error
-                setProofNotice(null)
-              }}
-            />
-          )}
-          {security?.twoFactorEnabled &&
-            !security.passkeyRequired &&
-            !recentProof && (
-              <div className="space-y-2">
-                <Label htmlFor="password-security-code">
-                  Authenticator or recovery code
-                </Label>
-                <Input
-                  id="password-security-code"
-                  ref={securityCodeRef}
-                  autoComplete="one-time-code"
-                  autoCapitalize="none"
-                  spellCheck={false}
-                  maxLength={RECOVERY_CODE_INPUT_LENGTH}
-                  required
-                  disabled={isLoading}
-                  data-sensitive="true"
-                />
-              </div>
-            )}
-        </div>
-
-        <div className="flex justify-end">
-          <Button
-            type="submit"
-            className="w-full sm:w-auto"
-            disabled={isLoading || !hasInput}
-          >
-            {isLoading ? 'Updating…' : 'Update password'}
-          </Button>
-        </div>
-      </form>
-    </div>
+      <div className="flex justify-end">
+        <Button
+          type="submit"
+          className="w-full sm:w-auto"
+          disabled={isLoading || !hasInput}
+        >
+          {isLoading ? 'Updating…' : 'Update password'}
+        </Button>
+      </div>
+    </form>
   )
 }

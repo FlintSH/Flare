@@ -12,7 +12,6 @@ import {
 } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { UploadsSection } from '@/components/profile/uploads-section'
 import { ProfileManager } from '@/components/upload-profiles/profile-manager'
 
 const harness = vi.hoisted(() => ({
@@ -655,17 +654,6 @@ describe('a role that can edit its profile but has no upload profiles', () => {
       'Default | Public | Private after 1 day | Unfiled',
     ])
   })
-
-  it('is the one card of the Uploads section', () => {
-    const { container } = show(
-      createElement(UploadsSection, {
-        user: { ...account } as never,
-        onUpdate: () => {},
-      })
-    )
-    expect(container.querySelector('#upload-profiles')).toBeTruthy()
-    expect(container.querySelectorAll('[id]')).toHaveLength(1)
-  })
 })
 
 describe('a role that can change neither', () => {
@@ -681,15 +669,5 @@ describe('a role that can change neither', () => {
       })
     )
     expect(container.textContent).toBe('')
-    cleanup()
-    show(
-      createElement(UploadsSection, {
-        user: {} as never,
-        onUpdate: () => {},
-      })
-    )
-    expect(
-      screen.getByText('Your role can’t change upload settings.')
-    ).toBeTruthy()
   })
 })

@@ -1,5 +1,3 @@
-'use client'
-
 import { useEffect, useState } from 'react'
 
 import type { PublicKeyCredentialCreationOptionsJSON } from '@simplewebauthn/browser'
@@ -9,8 +7,8 @@ import { usePasskeysSupported } from '@/components/auth/passkey-sign-in'
 import {
   type AccountPasskey,
   type SecurityStatus,
-  hasRecentSecurityProof,
   passkeyError,
+  proofDue,
 } from '@/components/auth/security-api'
 import { MetaLine } from '@/components/shared/meta-line'
 import { Badge } from '@/components/ui/badge'
@@ -42,7 +40,6 @@ import { useSecurityStatus } from '@/hooks/use-security-status'
 import { useSignOut } from '@/hooks/use-sign-out'
 
 import { checkManagementProof } from './management-proof'
-import { readSecurityProof } from './read-security-proof'
 import { RecoveryCodes } from './recovery-codes'
 import { SecurityProof } from './security-proof'
 
@@ -57,7 +54,7 @@ type Action =
   | 'allow-other-methods'
   | 'passkey-codes'
 type Setup = { secret: string; uri: string; challengeId: string; qr?: string }
-type Proof = ReturnType<typeof readSecurityProof>
+type Proof = { password?: string; code?: string }
 
 const titles: Record<Action, string> = {
   setup: 'Set up your authenticator',
@@ -71,7 +68,7 @@ const titles: Record<Action, string> = {
   'passkey-codes': 'Replace passkey recovery codes',
 }
 
-/** The submit button's label once the authenticator setup has started. */
+/** The submit button's label, except once the authenticator setup has started. */
 const submitLabels: Record<Action, string> = {
   setup: 'Continue',
   codes: 'Replace recovery codes',
@@ -115,17 +112,6 @@ function actionDescription(
     default:
       return 'Choose a name that helps you recognize this device or password manager.'
   }
-}
-
-/** Renaming needs no explanation on screen: the field says it. */
-function descriptionClass(
-  action: Action | null,
-  codes: string[] | null,
-  complete: boolean
-): string | undefined {
-  return action === 'rename-passkey' && !codes && !complete
-    ? 'sr-only'
-    : undefined
 }
 
 function dialogTitle(
@@ -429,9 +415,11 @@ function AccountSignInSecurity() {
     event.preventDefault()
     const { signal } = lifetime.current
     if (!action || busy || signal.aborted) return
-    const form = event.currentTarget
-    const proof = readSecurityProof(form)
-    const data = new FormData(form)
+    const data = new FormData(event.currentTarget)
+    const proof = {
+      password: (data.get('proof-password') as string) || undefined,
+      code: (data.get('proof-code') as string) || undefined,
+    }
     setBusy(true)
     setError(null)
     try {
@@ -446,7 +434,8 @@ function AccountSignInSecurity() {
     if (!signal.aborted) setBusy(false)
   }
 
-  const blocked = !setup && !!status && proofOutstanding(status, action)
+  // A password is asked for in the form itself; the others come first.
+  const due = !setup && status && proofDue(status, action === 'require-passkey')
 
   return (
     <Card id="sign-in-security" className="scroll-mt-28 outline-none">
@@ -496,21 +485,16 @@ function AccountSignInSecurity() {
           if (!open) closeDialog()
         }}
       >
-        <DialogContent
-          showCloseButton={!codes && !complete && !busy}
-          onEscapeKeyDown={(event) => {
-            if (busy || codes || complete) event.preventDefault()
-          }}
-          onPointerDownOutside={(event) => {
-            if (busy || codes || complete) event.preventDefault()
-          }}
-        >
+        <DialogContent showCloseButton={!codes && !complete && !busy}>
           <DialogHeader>
             <DialogTitle>
               {dialogTitle(action, codes, passkeyCodes, complete)}
             </DialogTitle>
             <DialogDescription
-              className={descriptionClass(action, codes, complete)}
+              className={
+                // The field says what renaming does.
+                action === 'rename-passkey' ? 'sr-only' : undefined
+              }
             >
               {dialogDescription(
                 action,
@@ -539,47 +523,43 @@ function AccountSignInSecurity() {
                 setComplete(true)
               }}
             />
+          ) : complete ? (
+            <Button
+              type="button"
+              className="w-full"
+              disabled={busy}
+              onClick={signInAgain}
+            >
+              {busy ? 'Opening sign-in…' : 'Sign in again'}
+            </Button>
           ) : (
-            <DialogForm
-              complete={complete}
-              action={action}
-              status={status}
-              setup={setup}
-              selectedPasskey={selectedPasskey}
-              busy={busy}
-              blocked={blocked}
-              onSignInAgain={signInAgain}
-              onSubmit={submit}
-              onCancel={closeDialog}
-              onBusyChange={setBusy}
-              onConfirmed={async () => {
-                const { signal } = lifetime.current
-                if (signal.aborted) return
-                const result = await refetch()
-                if (signal.aborted) return
-                if (result.error) throw result.error
-                setError(null)
-              }}
-            />
+            status &&
+            action && (
+              <ActionForm
+                action={action}
+                status={status}
+                setup={setup}
+                selectedPasskey={selectedPasskey}
+                busy={busy}
+                blocked={due === 'passkey' || due === 'sso'}
+                onSubmit={submit}
+                onCancel={closeDialog}
+                onBusyChange={setBusy}
+                onConfirmed={async () => {
+                  const { signal } = lifetime.current
+                  if (signal.aborted) return
+                  const result = await refetch()
+                  if (signal.aborted) return
+                  if (result.error) throw result.error
+                  setError(null)
+                }}
+              />
+            )
           )}
         </DialogContent>
       </Dialog>
     </Card>
   )
-}
-
-/** Whether the dialog still waits for a fresh SSO sign-in or passkey. */
-function proofOutstanding(status: SecurityStatus, action: Action | null) {
-  const needsSso =
-    !status.passkeyRequired &&
-    !status.hasPassword &&
-    !hasRecentSecurityProof(status) &&
-    !status.canUseRecentSso
-  const needsPasskey =
-    action === 'require-passkey'
-      ? !status.canUseRecentPasskey
-      : status.passkeyRequired && !hasRecentSecurityProof(status)
-  return needsSso || needsPasskey
 }
 
 function AuthenticatorSection({
@@ -599,7 +579,7 @@ function AuthenticatorSection({
             Authenticator app
           </h4>
           <Badge variant={status.twoFactorEnabled ? 'success' : 'outline'}>
-            {status.twoFactorEnabled && <Check aria-hidden="true" />}
+            {status.twoFactorEnabled && <Check />}
             {status.twoFactorEnabled ? 'Enabled' : 'Not enabled'}
           </Badge>
         </div>
@@ -644,7 +624,7 @@ function AuthenticatorEnabled({
         </p>
       )}
       <div className="flex items-center gap-2 text-sm font-medium">
-        <KeyRound className="h-4 w-4" aria-hidden="true" />
+        <KeyRound className="h-4 w-4" />
         {status.recoveryCodesRemaining} recovery{' '}
         {status.recoveryCodesRemaining === 1 ? 'code' : 'codes'} remaining
       </div>
@@ -728,7 +708,7 @@ function PasskeysSection({
         disabled={!available || atLimit}
         onClick={() => onAction('add-passkey')}
       >
-        <Plus aria-hidden="true" />
+        <Plus />
         Add a passkey
       </Button>
       {!available && (
@@ -779,14 +759,12 @@ function PasskeyItem({
           items={[
             {
               key: 'added',
-              // react-doctor-disable-next-line react-doctor/no-locale-format-in-render -- security settings are fetched in the browser, so this never renders on the server
               text: `Added ${new Date(passkey.createdAt).toLocaleDateString()}`,
             },
             {
               key: 'used',
               text: passkey.lastUsedAt
-                ? // react-doctor-disable-next-line react-doctor/no-locale-format-in-render -- security settings are fetched in the browser, so this never renders on the server
-                  `Last used ${new Date(passkey.lastUsedAt).toLocaleDateString()}`
+                ? `Last used ${new Date(passkey.lastUsedAt).toLocaleDateString()}`
                 : 'Not used yet',
             },
           ]}
@@ -800,7 +778,7 @@ function PasskeyItem({
           aria-label={`Rename ${passkey.name}`}
           onClick={() => onAction('rename-passkey', passkey)}
         >
-          <Pencil className="h-4 w-4" aria-hidden="true" />
+          <Pencil className="h-4 w-4" />
         </Button>
         <Button
           type="button"
@@ -810,7 +788,7 @@ function PasskeyItem({
           disabled={!removable}
           onClick={() => onAction('remove-passkey', passkey)}
         >
-          <Trash2 className="h-4 w-4" aria-hidden="true" />
+          <Trash2 className="h-4 w-4" />
         </Button>
       </div>
     </li>
@@ -898,42 +876,6 @@ function RequirePasskeyPanel({
   )
 }
 
-/** Sign in again once a change is done, or the action's form. */
-function DialogForm({
-  complete,
-  action,
-  status,
-  onSignInAgain,
-  ...form
-}: {
-  complete: boolean
-  action: Action | null
-  status?: SecurityStatus
-  setup: Setup | null
-  selectedPasskey: AccountPasskey | null
-  busy: boolean
-  blocked: boolean
-  onSignInAgain: () => void
-  onSubmit: (event: React.FormEvent<HTMLFormElement>) => void
-  onCancel: () => void
-  onBusyChange: (busy: boolean) => void
-  onConfirmed: () => Promise<void>
-}) {
-  if (complete)
-    return (
-      <Button
-        type="button"
-        className="w-full"
-        disabled={form.busy}
-        onClick={onSignInAgain}
-      >
-        {form.busy ? 'Opening sign-in…' : 'Sign in again'}
-      </Button>
-    )
-  if (!status || !action) return null
-  return <ActionForm action={action} status={status} {...form} />
-}
-
 function ActionForm({
   action,
   status,
@@ -1008,7 +950,7 @@ function ActionForm({
         >
           {busy ? (
             <>
-              <Loader2 className="animate-spin" aria-hidden="true" />
+              <Loader2 className="animate-spin" />
               Please wait…
             </>
           ) : action === 'setup' && setup ? (

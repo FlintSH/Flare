@@ -113,7 +113,6 @@ describeMatrix(
       const customAssets = await import('@/app/api/customization/assets/route')
       const profile = await import('@/app/api/profile/route')
       const profileEmbed = await import('@/app/api/profile/embed/route')
-      const profileTips = await import('@/app/api/profile/tips/route')
       const profileAvatar = await import('@/app/api/profile/avatar/route')
       const profileToken = await import('@/app/api/profile/upload-token/route')
       const sharex = await import('@/app/api/profile/sharex/route')
@@ -377,17 +376,6 @@ describeMatrix(
           )
         ).status
       ).toBe(403)
-      expect(
-        (
-          await profileTips.POST(
-            jsonPost(
-              '/api/profile/tips',
-              { hide: 'upload' },
-              { origin: MATRIX_ORIGIN }
-            )
-          )
-        ).status
-      ).toBe(200)
       expect(
         (
           await profileToken.GET(

@@ -1,5 +1,3 @@
-'use client'
-
 import { ProfileStorageProps } from '@/types/components/profile'
 import { LinkIcon } from 'lucide-react'
 
@@ -37,50 +35,45 @@ export function ProfileStorage({
 }: ProfileStorageProps) {
   return (
     <div className="space-y-4">
-      <div className="space-y-4">
-        {quotasEnabled ? (
-          <QuotaUsage
-            formattedQuota={formattedQuota}
-            formattedUsed={formattedUsed}
-            usagePercentage={usagePercentage}
-          />
-        ) : (
-          <div className="flex flex-wrap items-center justify-between gap-4 rounded-xl border bg-muted/30 p-4">
-            <div className="flex flex-col">
-              <span className="text-lg font-medium tabular-nums">
-                {formattedUsed}
-              </span>
-              <span className="text-sm text-muted-foreground">Used</span>
-            </div>
-            <div className="flex items-center text-muted-foreground">
-              <Icons.infinity className="h-5 w-5" />
-              <span className="ml-2 text-sm">Uncapped storage</span>
-            </div>
+      {quotasEnabled ? (
+        <QuotaUsage
+          formattedQuota={formattedQuota}
+          formattedUsed={formattedUsed}
+          usagePercentage={usagePercentage}
+        />
+      ) : (
+        <div className="flex flex-wrap items-center justify-between gap-4 rounded-xl border bg-muted/30 p-4">
+          <div className="flex flex-col">
+            <span className="text-lg font-medium tabular-nums">
+              {formattedUsed}
+            </span>
+            <span className="text-sm text-muted-foreground">Used</span>
           </div>
-        )}
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-          <div className="flex items-center justify-between rounded-xl border bg-muted/30 p-4">
-            <div className="flex flex-col">
-              <span className="text-lg font-medium tabular-nums">
-                {fileCount.toLocaleString('en-US')}
-              </span>
-              <span className="text-sm text-muted-foreground">Files</span>
-            </div>
-            <Icons.file className="h-5 w-5 text-muted-foreground" />
+          <div className="flex items-center text-muted-foreground">
+            <Icons.infinity className="h-5 w-5" />
+            <span className="ml-2 text-sm">Uncapped storage</span>
           </div>
-          <div className="flex items-center justify-between rounded-xl border bg-muted/30 p-4">
-            <div className="flex flex-col">
-              <span className="text-lg font-medium tabular-nums">
-                {shortUrlCount.toLocaleString('en-US')}
-              </span>
-              <span className="text-sm text-muted-foreground">Short links</span>
-            </div>
-            {/* The navigation's Links icon; Copy means "copy" elsewhere. */}
-            <LinkIcon
-              className="h-5 w-5 text-muted-foreground"
-              aria-hidden="true"
-            />
+        </div>
+      )}
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+        <div className="flex items-center justify-between rounded-xl border bg-muted/30 p-4">
+          <div className="flex flex-col">
+            <span className="text-lg font-medium tabular-nums">
+              {fileCount.toLocaleString('en-US')}
+            </span>
+            <span className="text-sm text-muted-foreground">Files</span>
           </div>
+          <Icons.file className="h-5 w-5 text-muted-foreground" />
+        </div>
+        <div className="flex items-center justify-between rounded-xl border bg-muted/30 p-4">
+          <div className="flex flex-col">
+            <span className="text-lg font-medium tabular-nums">
+              {shortUrlCount.toLocaleString('en-US')}
+            </span>
+            <span className="text-sm text-muted-foreground">Short links</span>
+          </div>
+          {/* The navigation's Links icon; Copy means "copy" elsewhere. */}
+          <LinkIcon className="h-5 w-5 text-muted-foreground" />
         </div>
       </div>
     </div>

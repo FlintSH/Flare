@@ -48,10 +48,10 @@ vi.mock('@/hooks/use-toast', () => ({
   useToast: () => ({ toast: mocks.toast }),
 }))
 
-vi.mock('@/components/profile/account', async () => ({
+vi.mock('@/components/profile/account/profile-account', async () => ({
   ProfileAccount: await mocks.card('name, photo, email'),
 }))
-vi.mock('@/components/profile/security', async () => ({
+vi.mock('@/components/profile/security/profile-security', async () => ({
   ProfileSecurity: await mocks.card('password form'),
 }))
 vi.mock('@/components/profile/security/sign-in-security', async () => ({
@@ -60,8 +60,8 @@ vi.mock('@/components/profile/security/sign-in-security', async () => ({
 vi.mock('@/components/profile/security/profile-sessions', async () => ({
   ProfileSessions: await mocks.card('sessions and history', 'active-sessions'),
 }))
-vi.mock('@/components/profile/uploads-section', async () => ({
-  UploadsSection: await mocks.card('uploads'),
+vi.mock('@/components/upload-profiles/profile-manager', async () => ({
+  ProfileManager: await mocks.card('uploads'),
 }))
 vi.mock('@/components/integrations/integrations-panel', async () => ({
   IntegrationsPanel: await mocks.card('integrations'),
@@ -72,7 +72,7 @@ vi.mock('@/components/embeds/personal-embed-settings', async () => ({
 vi.mock('@/components/invites/invite-manager', async () => ({
   InviteManager: await mocks.card('invites'),
 }))
-vi.mock('@/components/profile/export', async () => ({
+vi.mock('@/components/profile/export/profile-export', async () => ({
   ProfileExport: await mocks.card('export'),
 }))
 
@@ -162,11 +162,7 @@ describe('profile sections', () => {
     expect(within(identity).getByLabelText('Vanity URL')).toBeTruthy()
     expect(identity.querySelector('#vanity-url')).toBeTruthy()
     expect(screen.getByText(/^Your roles\./)).toBeTruthy()
-    // The jump links and the appearance card are gone, and nothing of
-    // Security is loaded until it is opened.
-    expect(screen.queryByRole('navigation', { name: /shortcuts/i })).toBeNull()
-    expect(screen.queryByText('Appearance')).toBeNull()
-    expect(document.getElementById('workspace-appearance')).toBeNull()
+    // Nothing of Security is loaded until it is opened.
     expect(document.getElementById('password')).toBeNull()
     expect(document.getElementById('active-sessions')).toBeNull()
   })

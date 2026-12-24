@@ -1,5 +1,3 @@
-'use client'
-
 import { Download } from 'lucide-react'
 
 import { Button } from '@/components/ui/button'
@@ -83,7 +81,7 @@ function Preparing({
           {recent.map((name, index) => (
             <li
               key={name}
-              className="truncate animate-in fade-in-0 slide-in-from-top-1 duration-300 motion-reduce:animate-none"
+              className="truncate animate-in fade-in-0 slide-in-from-top-1 duration-300"
               style={{ opacity: 1 - index * 0.25 }}
             >
               {name}
@@ -127,7 +125,6 @@ function Ready({
     value.size !== null && formatBytes(value.size, 1),
     plural(files, 'file'),
     value.expiresAt &&
-      // react-doctor-disable-next-line react-doctor/no-locale-format-in-render -- a ready export only renders after the browser's first check, never on the server
       `available until ${until.format(new Date(value.expiresAt))}`,
   ].filter(Boolean)
   return (
@@ -158,13 +155,13 @@ function Ready({
         </Button>
         {blocked ? (
           <Button disabled>
-            <Download aria-hidden />
+            <Download />
             Download
           </Button>
         ) : (
           <Button asChild>
             <a href={exportDownloadUrl(value.id)} download>
-              <Download aria-hidden />
+              <Download />
               Download
             </a>
           </Button>

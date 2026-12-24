@@ -1,7 +1,4 @@
-import {
-  type SecurityStatus,
-  hasRecentSecurityProof,
-} from '@/components/auth/security-api'
+import { type SecurityStatus, proofDue } from '@/components/auth/security-api'
 
 type RefreshSecurity = () => Promise<{
   data?: SecurityStatus
@@ -19,16 +16,12 @@ export async function checkManagementProof(
   if (!result.data)
     throw new Error('Couldn’t refresh your security settings. Try again.')
   const status = result.data
-  const recent = requirePasskey
-    ? status.canUseRecentPasskey
-    : hasRecentSecurityProof(status)
-  if (recent) return null
-  if (requirePasskey || status.passkeyRequired)
+  const due = proofDue(status, requirePasskey)
+  if (!due) return null
+  if (due === 'passkey')
     return 'Confirm with a passkey again to continue. Your passkey confirmation lasts five minutes.'
-  if (!status.hasPassword)
-    return status.canUseRecentSso
-      ? null
-      : 'Confirm your identity with SSO again before making this change.'
+  if (due === 'sso')
+    return 'Confirm your identity with SSO again before making this change.'
   if (!proof.password) return 'Enter your current password to continue.'
   if (status.twoFactorEnabled && !proof.code?.trim())
     return 'Enter an authenticator or recovery code to continue.'

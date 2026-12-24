@@ -779,11 +779,6 @@ export function registerRoutes(app: Hono): void {
   )
   mountLazy(
     app,
-    '/api/profile/tips',
-    lazyRoute(() => import('@/app/api/profile/tips/route'))
-  )
-  mountLazy(
-    app,
     '/api/profile/upload-token',
     lazyRoute(() => import('@/app/api/profile/upload-token/route'))
   )

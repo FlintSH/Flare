@@ -303,7 +303,6 @@ function PermissionGroup({
     grantable.length > 0 && grantable.every((key) => granted.has(key))
   return (
     <Collapsible
-      key={group.id}
       open={Boolean(search) || expanded}
       onOpenChange={(open) => {
         if (search) return

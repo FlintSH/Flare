@@ -2,6 +2,8 @@
 
 import { type FormEvent, type ReactNode, useState } from 'react'
 
+import type { Serialized } from '@/types/dto/api-responses'
+
 import {
   formDialogBodyClassName,
   formDialogFooterClassName,
@@ -21,6 +23,7 @@ import {
   returnDestination,
   shownClientName,
 } from '@/lib/mcp/clients'
+import type { listConnections } from '@/lib/oauth/connections'
 import { cn } from '@/lib/utils'
 import { scrollFadeRef } from '@/lib/utils/scroll-fade'
 
@@ -38,16 +41,9 @@ import { type DialogState, SecretDialog, useCloseGuard } from './secret-dialog'
 import { adminConnectionEnd, shortDate } from './shared'
 
 /** An agent that signed in through the browser, as the integrations query lists it. */
-export type AgentConnection = {
-  id: string
-  /** The name the client gave itself. It is shown as text and trusted for nothing. */
-  clientName: string
-  /** The redirect address its sign-in returned to. */
-  returnsTo: string
-  scopes: string[]
-  createdAt: string
-  lastUsedAt: string | null
-}
+export type AgentConnection = Serialized<
+  Awaited<ReturnType<typeof listConnections>>[number]
+>
 
 const SAVE_FAILED = 'Couldn’t save the permissions. Try again.'
 const DISCONNECT_FAILED = 'Couldn’t disconnect the agent. Try again.'

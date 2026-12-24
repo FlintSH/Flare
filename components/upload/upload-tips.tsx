@@ -9,7 +9,7 @@ import {
 
 import Link from '@/lib/router/link'
 
-/** Which tips the Upload page shows, before the account hides them. */
+/** Which tips the Upload page shows, before they are hidden. */
 export type UploadTipsShown = {
   /** The role can choose upload profiles and the account has none yet. */
   createProfile: boolean

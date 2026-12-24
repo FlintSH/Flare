@@ -41,6 +41,7 @@ export const SPECTACLE_RECORDING_MODES = {
 } satisfies Record<SpectacleRecordingMode, SpectacleMode>
 
 export interface UploaderClientMeta<Options extends Record<string, unknown>> {
+  /** The tool's name: its chip, and what a new connection is called. */
   label: string
   /** POST clients send their options as a JSON body; GET clients have none. */
   method: 'GET' | 'POST'
@@ -129,7 +130,7 @@ const catalog = {
     contentType: 'text/plain',
   }),
   bash: clientMeta<Record<never, never>>({
-    label: 'Bash',
+    label: 'Bash script',
     method: 'GET',
     defaults: {},
     dependencies: () => ['curl', 'jq', 'file'],
