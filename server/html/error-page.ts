@@ -28,10 +28,7 @@ async function settingsOrDefaults(): Promise<FlareConfig> {
     timer = setTimeout(() => resolve(DEFAULT_CONFIG), SETTINGS_WAIT_MS)
   })
   try {
-    return await Promise.race([
-      getConfigOrDefaults().catch(() => DEFAULT_CONFIG),
-      fallback,
-    ])
+    return await Promise.race([getConfigOrDefaults(), fallback])
   } finally {
     clearTimeout(timer)
   }

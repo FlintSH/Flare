@@ -84,9 +84,7 @@ function useMembership(
   const [pendingId, setPendingId] = useState<string | null>(null)
   const [announcement, setAnnouncement] = useState('')
 
-  /** The member list and the search results, which never reject. */
-  const reloadLists = () =>
-    Promise.all([reload(), refreshSearch()]).catch(() => {})
+  const reloadLists = () => Promise.all([reload(), refreshSearch()])
 
   async function setMember(person: Person, member: boolean) {
     if (pendingId) return
@@ -101,11 +99,8 @@ function useMembership(
       await reloadLists()
       onChanged()
       if (person.id === actor?.id) {
-        // Their own permissions changed with it. The change is saved even
-        // if the session can't be read again now.
-        await refreshSession().catch((error: unknown) =>
-          console.error('Could not refresh the session:', error)
-        )
+        // Their own permissions changed with it.
+        await refreshSession()
         router.refresh()
       }
     } else {

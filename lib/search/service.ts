@@ -64,7 +64,7 @@ async function findOwnFiles(userId: string, query: string) {
   const looks =
     query.length < FIND_OCR_MINIMUM
       ? Promise.resolve([])
-      : visualMatches(userId, query).catch(() => [])
+      : visualMatches(userId, query)
   const named = await prisma.file.findMany({
     where: { userId, name: contains },
     orderBy: fileOrderBy('newest'),

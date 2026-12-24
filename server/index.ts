@@ -311,9 +311,7 @@ async function startServer() {
     boundPort = announce('Flare server (Node fallback)', fallback)
   }
 
-  void runStartupTasks().catch((error) => {
-    logger.error('Startup tasks failed', error as Error)
-  })
+  void runStartupTasks()
   openDirectPool()
 
   let shuttingDown = false

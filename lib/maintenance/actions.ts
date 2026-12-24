@@ -685,7 +685,7 @@ async function runCleanTempUploads(actorName: string) {
     }
 
     // 5. Remove abandoned export temporary spool directories.
-    await removeAbandonedSpools().catch(() => {})
+    await removeAbandonedSpools()
 
     if (
       scan &&

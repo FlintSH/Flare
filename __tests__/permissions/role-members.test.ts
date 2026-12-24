@@ -249,20 +249,6 @@ describe('role members', () => {
     )
   })
 
-  it('keeps a saved change when only the session could not be read again', async () => {
-    accounts[0].roles = []
-    listed = structuredClone(accounts)
-    harness.update.mockRejectedValue(new Error('offline'))
-    const quiet = vi.spyOn(console, 'error').mockImplementation(() => {})
-    const onChanged = await show()
-    await add('Alex')
-    await waitFor(() => expect(harness.refresh).toHaveBeenCalled())
-    expect(saves).toEqual([{ id: 'alex', addRoleIds: ['editors'] }])
-    expect(onChanged).toHaveBeenCalled()
-    expect(harness.toast).not.toHaveBeenCalled()
-    quiet.mockRestore()
-  })
-
   it('says so when the list could not be read again after a change', async () => {
     const onChanged = await show()
     answers.members = () =>

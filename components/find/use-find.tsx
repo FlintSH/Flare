@@ -6,7 +6,6 @@ import {
   type SetStateAction,
   useEffect,
   useMemo,
-  useRef,
   useState,
   useSyncExternalStore,
 } from 'react'
@@ -513,16 +512,7 @@ function useLookup(trimmed: string, held: boolean) {
     )
   }
 
-  // The words in the field now; none once the list has gone.
-  const latest = useRef<string | null>('')
-  useEffect(
-    () => () => {
-      latest.current = null
-    },
-    []
-  )
   useEffect(() => {
-    latest.current = trimmed
     if (held) return
     const controller = new AbortController()
     const timer = setTimeout(() => {
@@ -531,12 +521,9 @@ function useLookup(trimmed: string, held: boolean) {
         signal: controller.signal,
         fallback: 'Couldn’t search. Try again.',
       }).then(
-        (results) => {
-          if (latest.current === trimmed)
-            setLookup({ state: 'done', query: trimmed, results })
-        },
+        (results) => setLookup({ state: 'done', query: trimmed, results }),
         () => {
-          if (!controller.signal.aborted && latest.current === trimmed)
+          if (!controller.signal.aborted)
             setLookup({ state: 'failed', query: trimmed })
         }
       )
