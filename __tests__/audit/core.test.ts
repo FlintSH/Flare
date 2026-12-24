@@ -190,6 +190,7 @@ describe('safe durable audit events', () => {
           value: { smtp: 'secret' },
         },
         after: { name: 'invoice.pdf', visibility: 'PRIVATE' },
+        // @ts-expect-error -- naming a detail that would be dropped doesn't compile
         body: { password: 'secret' },
         headers: { authorization: 'secret' },
         error: 'secret database URL',
@@ -220,6 +221,36 @@ describe('safe durable audit events', () => {
       size: 4096,
       bytes: 1024,
     })
+  })
+
+  it('keeps the results of maintenance and search index events', async () => {
+    const orphans = {
+      scanId: 'scan-1',
+      provider: 'local',
+      requested: 3,
+      deleted: 2,
+      skipped: 0,
+      failed: 1,
+      reclaimedBytes: 1048576,
+    }
+    const scan = { orphansTotalCount: 0, suspectedUnmount: false }
+    const index = { files: 12 }
+    await recordAudit({
+      action: 'maintenance.delete_orphans',
+      category: 'settings',
+      details: orphans,
+    })
+    await recordAudit({
+      action: 'maintenance.scan',
+      category: 'settings',
+      details: scan,
+    })
+    await recordAudit({
+      action: 'search_index.queued',
+      category: 'settings',
+      details: index,
+    })
+    expect(events.map((event) => event.details)).toEqual([orphans, scan, index])
   })
 
   it('bounds strings, arrays and nesting, and removes non-finite numbers', () => {
