@@ -23,7 +23,9 @@ export function DashboardWrapper({
 }: DashboardShellData & { children: React.ReactNode }) {
   return (
     <FindHost features={features}>
-      <div className="relative flex flex-col flex-1 min-h-screen">
+      {/* The footer comes with the page: under its placeholder it would be in
+          view, then jump off screen. */}
+      <div className="relative flex flex-col flex-1 min-h-screen [&:has([data-page-loading])>footer]:hidden">
         <DynamicBackground />
         <PermissionGate permission="files.upload">
           <GlobalDropZone maxSize={maxUploadSize} saved={saved} />

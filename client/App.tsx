@@ -71,7 +71,7 @@ import {
 
 function DashboardRouteFallback() {
   return (
-    <div className="space-y-4">
+    <div data-page-loading className="space-y-4">
       <Skeleton className="h-9 w-40 rounded-lg" />
       <Skeleton className="h-64 w-full rounded-xl" />
     </div>
