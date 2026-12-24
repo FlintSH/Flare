@@ -8,6 +8,7 @@ import { namePastedFile, pasteBelongsElsewhere } from '@/lib/uploads/clipboard'
 import {
   type DropSnapshot,
   captureDropSnapshot,
+  carriesFiles,
 } from '@/lib/uploads/drop-entries'
 import type { IngestSettings } from '@/lib/uploads/ingest'
 import { type LinkFormat, formatLink } from '@/lib/uploads/link-formats'
@@ -102,8 +103,6 @@ export function useDropAnywhere(onSnapshot: (snapshot: DropSnapshot) => void) {
   )
   useEffect(() => {
     let depth = 0
-    const carriesFiles = (event: DragEvent) =>
-      Array.from(event.dataTransfer?.types ?? []).includes('Files')
     const enter = (event: DragEvent) => {
       if (!carriesFiles(event)) return
       depth += 1

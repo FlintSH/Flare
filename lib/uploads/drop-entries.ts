@@ -33,6 +33,10 @@ function normalizeRelativePath(raw: string | null | undefined): string | null {
   return trimmed.includes('/') ? trimmed : null
 }
 
+/** Whether a drag brings files, not only text or a link. */
+export const carriesFiles = (event: DragEvent) =>
+  Array.from(event.dataTransfer?.types ?? []).includes('Files')
+
 /**
  * Must be called synchronously inside the `drop` event handler: browsers clear
  * `DataTransferItemList` as soon as the handler yields.

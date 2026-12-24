@@ -13,6 +13,7 @@ import { quickUploadOptions, uploadSettingsParts } from '@/lib/uploads/choices'
 import {
   type DropSnapshot,
   captureDropSnapshot,
+  carriesFiles,
   readDropSnapshot,
 } from '@/lib/uploads/drop-entries'
 import { ingestUploadItems } from '@/lib/uploads/ingest'
@@ -92,44 +93,42 @@ export function GlobalDropZone({ maxSize, saved }: GlobalDropZoneProps) {
 
   const handleDragEnter = useCallback(
     (e: DragEvent) => {
+      if (!carriesFiles(e)) return
       e.preventDefault()
       e.stopPropagation()
 
       if (window.location.pathname.includes('/upload')) return
 
-      if (e.dataTransfer?.items && e.dataTransfer.items.length > 0) {
-        const hasFiles = Array.from(e.dataTransfer.items).some(
-          (item) => item.kind === 'file'
-        )
-        if (hasFiles) {
-          readDefaults()
-          setFolderId(dropFolder(window.location, user))
-          dragCount.current += 1
-          setIsDragging(true)
-          setOpened(true)
-        }
-      }
+      readDefaults()
+      setFolderId(dropFolder(window.location, user))
+      dragCount.current += 1
+      setIsDragging(true)
+      setOpened(true)
     },
     [user, readDefaults]
   )
 
   const handleDragLeave = useCallback((e: DragEvent) => {
+    if (!carriesFiles(e)) return
     e.preventDefault()
     e.stopPropagation()
 
-    dragCount.current -= 1
+    // Leaves on Upload get here too, though their enters aren't counted.
+    dragCount.current = Math.max(0, dragCount.current - 1)
     if (dragCount.current === 0) {
       setIsDragging(false)
     }
   }, [])
 
   const handleDragOver = useCallback((e: DragEvent) => {
+    if (!carriesFiles(e)) return
     e.preventDefault()
     e.stopPropagation()
   }, [])
 
   const handleDrop = useCallback(
     async (e: DragEvent) => {
+      if (!carriesFiles(e)) return
       e.preventDefault()
       e.stopPropagation()
 
