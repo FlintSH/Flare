@@ -219,6 +219,16 @@ describe('credentialIn', () => {
       )
     ).toBe('a token')
   })
+  it('finds one whose value has an encoded # or &, or beside a stray %', () => {
+    for (const query of ['password=%23abc1', 'password=%26abc1'])
+      expect(searchHold(`notes https://example.com/r?${query}`).reason).toBe(
+        'secret'
+      )
+    expect(credentialIn('see https://me:a%2Fb@example.com/')).toBe('a password')
+    expect(
+      credentialIn('see https://example.com/?q=100%&next=%2Fr%3Ftoken%3Dabc1')
+    ).toBe('a token')
+  })
   it('finds one that starts inside a word', () => {
     expect(credentialIn('Reset:https://example.com/r?token=abc1')).toBe(
       'a token'
