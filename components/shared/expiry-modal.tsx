@@ -1,5 +1,3 @@
-'use client'
-
 import { useState } from 'react'
 
 import { ExpiryAction } from '@/types/events'
@@ -359,7 +357,7 @@ function CustomDate({
               expiresAt && !fromPreset && selectedOption
             )}
           >
-            <CalendarIcon className="h-4 w-4" aria-hidden="true" />
+            <CalendarIcon className="h-4 w-4" />
             <span id="expiry-date-value">
               {expiresAt ? format(expiresAt, 'PPP p') : 'Pick a date and time'}
             </span>

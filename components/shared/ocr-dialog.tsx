@@ -1,5 +1,3 @@
-'use client'
-
 import { Copy, RotateCw } from 'lucide-react'
 
 import { Icons } from '@/components/shared/icons'

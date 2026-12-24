@@ -1,6 +1,4 @@
-'use client'
-
-import { type ButtonHTMLAttributes, type ReactNode, forwardRef } from 'react'
+import type { ComponentProps, ReactNode } from 'react'
 
 import { ChevronRight } from 'lucide-react'
 
@@ -62,17 +60,17 @@ export function RowText({
  * A row that opens for editing: the whole row is the button. Give it to a
  * `DialogTrigger asChild`, so focus returns to the row when its dialog closes.
  */
-export const RowButton = forwardRef<
-  HTMLButtonElement,
-  ButtonHTMLAttributes<HTMLButtonElement>
->(function RowButton({ className, children, ...props }, ref) {
+export function RowButton({
+  className,
+  children,
+  ...props
+}: ComponentProps<'button'>) {
   return (
     <button
-      ref={ref}
       type="button"
       data-flare-control=""
       className={cn(
-        'flex w-full items-center gap-3 rounded-xl p-4 text-left transition-colors hover:bg-muted/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background disabled:pointer-events-none',
+        'flex w-full items-center gap-3 rounded-xl p-4 text-left transition-colors hover:bg-muted/50 disabled:pointer-events-none',
         className
       )}
       {...props}
@@ -84,4 +82,4 @@ export const RowButton = forwardRef<
       />
     </button>
   )
-})
+}

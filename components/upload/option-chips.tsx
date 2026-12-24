@@ -1,11 +1,8 @@
-'use client'
-
 import {
   type ComponentProps,
   Fragment,
   type ReactNode,
   type Ref,
-  forwardRef,
   use,
   useRef,
   useState,
@@ -78,41 +75,34 @@ import { ChipWordingContext } from './chip-wording'
  * a dot, and says so to screen readers. Where there is nothing to go back to
  * (`wording.reset` is null), no chip is marked.
  */
-const Chip = forwardRef<
-  HTMLButtonElement,
-  ComponentProps<typeof Button> & {
-    icon: typeof Globe
-    name: string
-    value: string
-    picked?: boolean
-    invalid?: boolean
-    /** Nothing is set (no profile, unfiled, no tags): the chip names itself. */
-    empty?: boolean
-    /** What an empty chip shows, when not its name. */
-    label?: string
-    /** Room for a value made of two. */
-    wide?: boolean
-  }
->(function Chip(
-  {
-    icon: Icon,
-    name,
-    value,
-    picked,
-    invalid,
-    empty,
-    label,
-    wide,
-    className,
-    ...props
-  },
-  ref
-) {
+function Chip({
+  icon: Icon,
+  name,
+  value,
+  picked,
+  invalid,
+  empty,
+  label,
+  wide,
+  className,
+  ...props
+}: ComponentProps<typeof Button> & {
+  icon: typeof Globe
+  name: string
+  value: string
+  picked?: boolean
+  invalid?: boolean
+  /** Nothing is set (no profile, unfiled, no tags): the chip names itself. */
+  empty?: boolean
+  /** What an empty chip shows, when not its name. */
+  label?: string
+  /** Room for a value made of two. */
+  wide?: boolean
+}) {
   const wording = use(ChipWordingContext)
   const marked = !!picked && wording.reset !== null
   return (
     <Button
-      ref={ref}
       type="button"
       variant="outline"
       aria-label={`${name}: ${value}${marked ? `, ${wording.changed}` : ''}`}
@@ -151,7 +141,7 @@ const Chip = forwardRef<
       )}
     </Button>
   )
-})
+}
 
 /** Ends each menu whose value was set here: back to the one underneath. */
 function ResetItem({

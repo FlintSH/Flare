@@ -27,8 +27,5 @@
     "nsExports": "error",
     "nsTypes": "error"
   },
-  "ignore": ["**/*.tla.ts", "dist/**"],
-  "ignoreIssues": {
-    "components/ui/**": ["exports"]
-  }
+  "ignore": ["**/*.tla.ts", "dist/**"]
 }

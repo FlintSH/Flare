@@ -10,7 +10,7 @@ function Badge({
   className,
   variant,
   ...props
-}: React.HTMLAttributes<HTMLSpanElement> & VariantProps<typeof badgeVariants>) {
+}: React.ComponentProps<'span'> & VariantProps<typeof badgeVariants>) {
   return (
     <span className={cn(badgeVariants({ variant }), className)} {...props} />
   )
