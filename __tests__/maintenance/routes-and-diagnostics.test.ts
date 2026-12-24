@@ -94,7 +94,6 @@ vi.mock('@/lib/maintenance/health', () => ({
           },
         ],
         database: {
-          connected: true,
           latencyMs: 3,
           version: '16',
           sizeBytes: 2048,

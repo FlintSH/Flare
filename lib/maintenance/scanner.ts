@@ -166,19 +166,18 @@ export async function runStorageIntegrityScan(options: {
     bucket.bytes += obj.size
     prefixMap.set(prefix, bucket)
 
-    if (orphans.length < MAX_STORED_ORPHANS) {
-      orphans.push({
-        id: randomUUID(),
-        path: obj.path,
-        category,
-        size: obj.size,
-        modifiedAt: obj.modifiedAt.toISOString(),
-        prefix,
-      })
-    }
+    orphans.push({
+      id: randomUUID(),
+      path: obj.path,
+      category,
+      size: obj.size,
+      modifiedAt: obj.modifiedAt.toISOString(),
+      prefix,
+    })
   }
 
   orphans.sort((a, b) => b.size - a.size)
+  orphans.splice(MAX_STORED_ORPHANS)
   const orphanPrefixes: PrefixBreakdown[] = [...prefixMap.entries()]
     .map(([prefix, stats]) => ({ prefix, ...stats }))
     .sort((a, b) => b.bytes - a.bytes)
