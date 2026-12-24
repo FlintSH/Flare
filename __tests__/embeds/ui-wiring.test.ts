@@ -17,7 +17,7 @@ import {
   DEFAULT_APPEARANCE,
   DEFAULT_CUSTOMIZATION,
 } from '@/lib/customization/schema'
-import { DEFAULT_PERSONAL_EMBED, EMBED_LIMITS } from '@/lib/embeds/schema'
+import { DEFAULT_PERSONAL_EMBED, EMBED_LIMITS } from '@/lib/embeds/defaults'
 
 const session = vi.hoisted(() => ({ permissions: ['files.share'] as string[] }))
 

@@ -34,7 +34,7 @@ import {
 import { openFileSheet } from '@/lib/client/file-sheet'
 import { fileKind, fileTypeLabel, hasThumbnail } from '@/lib/files/file-kind'
 import { thumbnailLoader } from '@/lib/files/urls'
-import type { FolderView } from '@/lib/folders/schema'
+import type { FolderView } from '@/lib/folders/constants'
 import Link from '@/lib/router/link'
 import { cn, formatFileSize, getRelativeTime } from '@/lib/utils'
 

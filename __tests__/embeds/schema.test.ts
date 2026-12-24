@@ -9,10 +9,9 @@ import {
   DEFAULT_EMBED_CARD,
   DEFAULT_PERSONAL_EMBED,
   embedLayout,
-  personalEmbedSchema,
-  readPersonalEmbed,
   resolveEmbedSettings,
-} from '@/lib/embeds/schema'
+} from '@/lib/embeds/defaults'
+import { personalEmbedSchema, readPersonalEmbed } from '@/lib/embeds/schema'
 
 // The sharing section as every release before embeds saved it.
 const legacySharing = {

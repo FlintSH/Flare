@@ -1,13 +1,13 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
+import { inviteCreateSchema } from '@/lib/invites/policy'
 import {
   DEFAULT_INVITE_LIMITS,
   expiryOptionsFor,
-  inviteCreateSchema,
   inviteStatus,
   inviteUrl,
   usesOptionsFor,
-} from '@/lib/invites/policy'
+} from '@/lib/invites/rules'
 import {
   createInviteToken,
   hashInviteToken,

@@ -4,13 +4,15 @@ import { randomBytes } from 'node:crypto'
 import { recordAuditMany } from '@/lib/audit'
 import { lockUserRow } from '@/lib/database/locks'
 import { prisma } from '@/lib/database/prisma'
+import {
+  FOLDER_NAME_MAX_LENGTH,
+  type FolderView,
+} from '@/lib/folders/constants'
 import type {
   EnsureFoldersInput,
   FolderInput,
   FolderUpdate,
-  FolderView,
 } from '@/lib/folders/schema'
-import { FOLDER_NAME_MAX_LENGTH } from '@/lib/folders/schema'
 import { folderTreeIds } from '@/lib/folders/tree'
 import { HttpError } from '@/lib/http/errors'
 import { deleteAssociatedFiles } from '@/lib/library/delete-files'

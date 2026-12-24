@@ -7,9 +7,10 @@ import { setupAdminSchema } from '@/lib/setup/schema'
 import {
   accountNameSchema,
   accountPasswordSchema,
-  fitsPasswordHash,
 } from '@/lib/users/account-policy'
-import { isUrlIdDraft, urlIdSchema } from '@/lib/users/public-id'
+import { fitsPasswordHash } from '@/lib/users/account-rules'
+import { urlIdSchema } from '@/lib/users/public-id'
+import { isUrlIdDraft } from '@/lib/users/public-id-rules'
 
 const admin = {
   name: 'admin',

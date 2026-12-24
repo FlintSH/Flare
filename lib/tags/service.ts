@@ -2,7 +2,7 @@ import type { Prisma } from '@prisma/client'
 
 import { prisma } from '@/lib/database/prisma'
 import { HttpError } from '@/lib/http/errors'
-import { type RuleSource, matchesTagRule } from '@/lib/tags/schema'
+import { type RuleSource, matchesTagRule } from '@/lib/tags/constants'
 import { PROFILE_TAG_LIMIT } from '@/lib/uploads/schema'
 
 export class TagError extends HttpError {

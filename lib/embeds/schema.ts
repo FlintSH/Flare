@@ -1,35 +1,12 @@
 import { z } from 'zod'
 
 import {
-  DEFAULT_EMBED_CARD,
   DEFAULT_PERSONAL_EMBED,
   EMBED_LIMITS,
   EMBED_MODES,
-  type EmbedCardTemplates,
-  type EmbedLayout,
-  type EmbedMode,
-  type EmbedSettings,
   type PersonalEmbed,
-  embedLayout,
-  instanceEmbedCard,
-  resolveEmbedSettings,
 } from './defaults'
 import { EMBED_PLACEHOLDER_MESSAGE, isEmbedTemplate } from './template'
-
-export {
-  DEFAULT_EMBED_CARD,
-  DEFAULT_PERSONAL_EMBED,
-  EMBED_LIMITS,
-  EMBED_MODES,
-  type EmbedCardTemplates,
-  type EmbedLayout,
-  type EmbedMode,
-  type EmbedSettings,
-  type PersonalEmbed,
-  embedLayout,
-  instanceEmbedCard,
-  resolveEmbedSettings,
-}
 
 export const embedTemplateSchema = (limit: number) =>
   z.string().max(limit).refine(isEmbedTemplate, EMBED_PLACEHOLDER_MESSAGE)

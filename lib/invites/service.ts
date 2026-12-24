@@ -21,9 +21,9 @@ import {
   validateRoleAssignment,
 } from '@/lib/permissions/server'
 
+import type { InviteCreateInput } from './policy'
 import {
   INVITE_LINK_MESSAGES,
-  type InviteCreateInput,
   type InviteLimits,
   type InviteLinkStatus,
   type InvitePolicyView,
@@ -31,7 +31,7 @@ import {
   type InviteView,
   MAX_ACTIVE_INVITES,
   inviteStatus,
-} from './policy'
+} from './rules'
 import {
   createInviteToken,
   hashInviteToken,

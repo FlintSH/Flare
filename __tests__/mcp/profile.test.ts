@@ -7,8 +7,8 @@ import { DEFAULT_CONFIG } from '@/lib/config'
 import {
   DEFAULT_PERSONAL_EMBED,
   type PersonalEmbed,
-  readPersonalEmbed,
-} from '@/lib/embeds/schema'
+} from '@/lib/embeds/defaults'
+import { readPersonalEmbed } from '@/lib/embeds/schema'
 import { HttpError } from '@/lib/http/errors'
 import { loggers } from '@/lib/logger'
 import {
@@ -26,7 +26,7 @@ import {
 import { profileTools } from '@/lib/mcp/tools/profile'
 import { uploadProfileTools } from '@/lib/mcp/tools/upload-profiles'
 import { type Permission, hasPermission } from '@/lib/permissions/catalog'
-import type { TagView } from '@/lib/tags/schema'
+import type { TagView } from '@/lib/tags/constants'
 
 const mocks = vi.hoisted(() => ({
   account: vi.fn(),

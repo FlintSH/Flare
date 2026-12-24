@@ -38,9 +38,7 @@ import {
 } from './security/shared'
 import {
   type Session,
-  type SessionUser,
   buildSessionFromToken,
-  getRequestSession,
   getServerSession,
   validateExistingToken,
 } from './server'
@@ -58,9 +56,6 @@ import {
   SignInError,
   oidcErrorPath,
 } from './sign-in'
-
-export { getRequestSession, getServerSession }
-export type { Session, SessionUser }
 
 const userSelect = {
   id: true,

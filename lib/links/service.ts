@@ -10,7 +10,7 @@ import type {
   AccountShortLink,
   AccountShortLinkPage,
   ShortLink,
-} from '@/lib/links/schema'
+} from '@/lib/links/url'
 
 class ShortLinkError extends HttpError {
   constructor(message: string, status: number) {

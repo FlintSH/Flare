@@ -1,8 +1,8 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { DEFAULT_APPEARANCE } from '@/lib/customization/schema'
+import { DEFAULT_PERSONAL_EMBED } from '@/lib/embeds/defaults'
 import { ownerEmbed } from '@/lib/embeds/owner'
-import { DEFAULT_PERSONAL_EMBED } from '@/lib/embeds/schema'
 
 const mocks = vi.hoisted(() => ({ access: vi.fn() }))
 vi.mock('@/lib/permissions/server', () => ({ getUserAccess: mocks.access }))

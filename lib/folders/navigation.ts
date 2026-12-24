@@ -1,4 +1,4 @@
-import type { FolderView } from './schema'
+import type { FolderView } from './constants'
 
 export function folderTrail(
   folders: FolderView[],

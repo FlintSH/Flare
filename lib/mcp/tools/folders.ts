@@ -2,13 +2,12 @@ import * as z from 'zod'
 
 import { setAuditTarget } from '@/lib/audit'
 import { sharedFolderUrl } from '@/lib/files/urls'
-import { folderRoutes } from '@/lib/folders/http'
 import {
   FOLDER_NAME_MAX_LENGTH,
   type FolderView,
-  folderInputSchema,
-  folderUpdateSchema,
-} from '@/lib/folders/schema'
+} from '@/lib/folders/constants'
+import { folderRoutes } from '@/lib/folders/http'
+import { folderInputSchema, folderUpdateSchema } from '@/lib/folders/schema'
 import { createFolder, deleteFolder, updateFolder } from '@/lib/folders/service'
 
 import { compact, decodeCursor, pageOf } from '../results'
