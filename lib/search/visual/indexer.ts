@@ -278,7 +278,8 @@ async function release(
     failed: boolean
     /** Its text wasn't read this run, so a request still standing waits. */
     askable: boolean
-  }
+  },
+  startedAt: Date
 ) {
   const attempts = (file.attempts ?? 0) + 1
   const retry = outcome.ok === false && outcome.retry && attempts < MAX_ATTEMPTS
@@ -306,9 +307,15 @@ async function release(
       },
     })
     // Everything that is on worked, so nothing tries a failed part again.
-    // Also when Pause took the file off the queue meanwhile.
+    // Also when Pause took the file off the queue meanwhile, unless a newer
+    // run has recorded a failure since.
     if (outcome.ok === true)
-      await tx.searchIndexFailure.deleteMany({ where: { fileId: file.id } })
+      await tx.searchIndexFailure.deleteMany({
+        where: {
+          fileId: file.id,
+          ...(!count && { updatedAt: { lt: startedAt } }),
+        },
+      })
     if (!count) return
     // Its text is asked for and wasn't read, as when Index existing files
     // asked while this run held it: it waits for the next run.
@@ -491,14 +498,20 @@ async function indexClaimed(
           ? { ok: false, ...failed }
           : { ok: true }
     try {
-      await release(file, held, outcome, {
-        done: textDone,
-        failed: textFailed,
-        askable:
-          !textDone &&
-          textReadable(file.mimeType) &&
-          file.ocrModel !== OCR_MODEL.id,
-      })
+      await release(
+        file,
+        held,
+        outcome,
+        {
+          done: textDone,
+          failed: textFailed,
+          askable:
+            !textDone &&
+            textReadable(file.mimeType) &&
+            file.ocrModel !== OCR_MODEL.id,
+        },
+        startedAt
+      )
     } catch {
       // The claim runs out and the file is taken again.
     }

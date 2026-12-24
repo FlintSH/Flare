@@ -885,6 +885,25 @@ suite('visual search indexing against disposable PostgreSQL', () => {
     expect((await row('photo-new')).searchIndexPendingAt).toBeNull()
   })
 
+  it('keeps a newer run’s failure when an older run then finishes', async () => {
+    await settings(true, false)
+    await indexer.queueUpload({ id: 'photo-new', mimeType: 'image/jpeg' })
+    mocks.frames.mockImplementationOnce(async () => {
+      await indexer.clearQueue()
+      await settings(false, true)
+      await indexer.queueExistingFiles()
+      await onlyQueued('photo-new')
+      mocks.ocr.mockRejectedValueOnce(new Error('newer'))
+      await indexer.indexPendingFiles()
+      return [Buffer.alloc(1)]
+    })
+    await indexer.indexPendingFiles()
+    expect(await failureOf('photo-new')).toMatchObject({
+      attempts: 1,
+      error: 'newer',
+    })
+  })
+
   it('doesn’t read text an upload read while the run looked at the picture', async () => {
     await settings(true, true)
     await indexer.queueUpload({ id: 'photo-new', mimeType: 'image/jpeg' })
