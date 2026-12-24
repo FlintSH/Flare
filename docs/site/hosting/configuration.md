@@ -54,7 +54,7 @@ Use a stable, random `NEXTAUTH_SECRET` of at least 32 characters from the beginn
 
 ### Database connections
 
-Flare needs PostgreSQL 13 or later. Each Flare process keeps two connection pools to the database in `DATABASE_URL`:
+Flare needs PostgreSQL 13 or later. The database server's time zone doesn't matter. Each Flare process keeps two connection pools to the database in `DATABASE_URL`:
 
 - **Prisma's pool** serves pages, the API, writes, administration, and background workers. It holds up to `connection_limit` connections, or twice the machine's physical CPU count plus one when the URL doesn't set it (9 on a machine with four physical CPUs). For example, `postgresql://flare:password@db:5432/flare?schema=public&connection_limit=5` caps it at 5.
 - **The direct pool** uses Bun's built-in `Bun.SQL` client for the busiest requests: file delivery (raw, direct, media, and download links, `/api/files/…`, thumbnails, OCR text, and the MCP server's file lookups and transfers) and short-link redirects. It opens one connection at startup and adds another only while all of its connections are busy, up to 4, or `connection_limit` when that is lower, or exactly [`FLARE_PG_POOL_MAX`](#core-environment-variables) when set. A connection left idle for 30 seconds closes.

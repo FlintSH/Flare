@@ -6,6 +6,7 @@ import { promisify } from 'node:util'
 import { auditRetentionSetting } from '@/lib/audit/retention'
 import { getConfig } from '@/lib/config'
 import { prisma } from '@/lib/database/prisma'
+import { utc } from '@/lib/database/utc'
 import { getEmailConfig } from '@/lib/email/config'
 import { loadSharp } from '@/lib/files/thumbnail'
 import { ffmpegCommand } from '@/lib/files/video-poster'
@@ -374,7 +375,7 @@ export async function getMaintenanceSnapshot(
         provider,
         "writePending" AS write_pending,
         target::text AS target_text,
-        ("writePending" AND "createdAt" <= ${staleWriteBefore}) AS is_stale_write,
+        ("writePending" AND "createdAt" <= ${utc(staleWriteBefore)}) AS is_stale_write,
         COUNT(*) AS total_count,
         COUNT(*) FILTER (WHERE attempts > 0 AND "lastError" IS NOT NULL) AS failed_count,
         MIN("createdAt") AS oldest_created_at
@@ -573,7 +574,7 @@ export async function getMaintenanceSnapshot(
         "createdAt"
       FROM "StorageDeletion"
       WHERE status = 'blocked'
-         OR ("writePending" = true AND "createdAt" <= ${staleWriteBefore})
+         OR ("writePending" = true AND "createdAt" <= ${utc(staleWriteBefore)})
          OR (
            "writePending" = false
            AND target::text = ANY(${blockedTargetList}::text[])

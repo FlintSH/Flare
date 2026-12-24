@@ -330,13 +330,13 @@ export async function listLoginHistory(
 export async function cleanupSessionHistory() {
   await prisma.$executeRaw`
     WITH expired AS MATERIALIZED (
-      SELECT "id" FROM "LoginAttempt" WHERE "createdAt" < NOW() - ${LOGIN_HISTORY_DAYS} * INTERVAL '1 day'
+      SELECT "id" FROM "LoginAttempt" WHERE "createdAt" < (NOW() AT TIME ZONE 'UTC') - ${LOGIN_HISTORY_DAYS} * INTERVAL '1 day'
       ORDER BY "createdAt" LIMIT 1000 FOR UPDATE SKIP LOCKED
     ) DELETE FROM "LoginAttempt" USING expired WHERE "LoginAttempt"."id" = expired."id"
   `
   await prisma.$executeRaw`
     WITH expired AS MATERIALIZED (
-      SELECT "id" FROM "BrowserSession" WHERE "expiresAt" < NOW() - ${LOGIN_HISTORY_DAYS} * INTERVAL '1 day'
+      SELECT "id" FROM "BrowserSession" WHERE "expiresAt" < (NOW() AT TIME ZONE 'UTC') - ${LOGIN_HISTORY_DAYS} * INTERVAL '1 day'
       ORDER BY "expiresAt" LIMIT 1000 FOR UPDATE SKIP LOCKED
     ) DELETE FROM "BrowserSession" USING expired WHERE "BrowserSession"."id" = expired."id"
   `

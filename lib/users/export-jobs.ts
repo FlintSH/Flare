@@ -5,6 +5,7 @@ import { posix } from 'node:path'
 import { getConfig } from '@/lib/config'
 import { lockUserRow } from '@/lib/database/locks'
 import { prisma } from '@/lib/database/prisma'
+import { utc } from '@/lib/database/utc'
 import { HttpError } from '@/lib/http/errors'
 import { loggers } from '@/lib/logger'
 import { wakeIntervalWorker } from '@/lib/runtime/interval-worker'
@@ -225,8 +226,8 @@ export async function claimExport(
     const [row] = await tx.$queryRaw<Claimed[]>`
       WITH next AS (
         SELECT id, path, "storageTarget" FROM "DataExport"
-        WHERE (status = 'queued' AND ("leaseUntil" IS NULL OR "leaseUntil" <= ${now}))
-          OR (status = 'running' AND "leaseUntil" <= ${now})
+        WHERE (status = 'queued' AND ("leaseUntil" IS NULL OR "leaseUntil" <= ${utc(now)}))
+          OR (status = 'running' AND "leaseUntil" <= ${utc(now)})
         ORDER BY "createdAt", id
         LIMIT 1
         FOR UPDATE SKIP LOCKED
@@ -245,8 +246,8 @@ export async function claimExport(
         "storageTarget" = CASE WHEN ${storage !== null} AND job.attempts < ${EXPORT_ATTEMPTS}
           THEN ${storage ? JSON.stringify(storage.target) : null}::jsonb END,
         "leaseId" = ${leaseId},
-        "leaseUntil" = ${new Date(now.getTime() + EXPORT_LEASE_MS)},
-        "startedAt" = COALESCE(job."startedAt", ${now}), "updatedAt" = ${now}
+        "leaseUntil" = ${utc(new Date(now.getTime() + EXPORT_LEASE_MS))},
+        "startedAt" = COALESCE(job."startedAt", ${utc(now)}), "updatedAt" = ${utc(now)}
       FROM next WHERE job.id = next.id
       RETURNING job.*, next.path AS "previousPath",
         next."storageTarget" AS "previousTarget"

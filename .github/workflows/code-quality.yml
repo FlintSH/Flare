@@ -105,7 +105,7 @@ jobs:
           # two seconds.
           createdb -h 127.0.0.1 -U flare_test flare_migrated
           DATABASE_URL="postgresql://flare_test:public-ci-test-password@127.0.0.1:5432/flare_migrated" bun --bun x prisma migrate deploy
-          for suite in archive audit avatar customization data_export direct_pool email_auth email_config email_delivery expiry folders invites mcp migrations roles security server setup tags timeline visual_search access_matrix_account access_matrix_delivery access_matrix_export access_matrix_mcp access_matrix_shares access_matrix_tokens; do
+          for suite in archive audit avatar customization data_export direct_pool email_auth email_config email_delivery expiry folders invites mcp migrations roles security server setup tags time_zones timeline visual_search access_matrix_account access_matrix_delivery access_matrix_export access_matrix_mcp access_matrix_shares access_matrix_tokens; do
             createdb -h 127.0.0.1 -U flare_test -T flare_migrated "flare_test_$suite"
           done
           bun x vitest run

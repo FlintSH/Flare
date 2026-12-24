@@ -4,6 +4,7 @@ import { randomUUID } from 'node:crypto'
 import { recordAudit } from '@/lib/audit'
 import { lockStorageDeletionClaims } from '@/lib/database/locks'
 import { prisma } from '@/lib/database/prisma'
+import { utc } from '@/lib/database/utc'
 import { validateStoragePath } from '@/lib/security/paths'
 
 import { isMissingObject } from './missing'
@@ -54,16 +55,18 @@ export async function queueAccountFileDeletions(
   tx: Prisma.TransactionClient,
   userId: string
 ) {
+  const now = utc(new Date())
   // Copy directly in PostgreSQL: materializing a large library in JavaScript
   // and issuing hundreds of createMany calls makes account deletion time out.
   // Historical rows have no trustworthy target; retain their paths for recovery.
   await tx.$executeRaw`
     INSERT INTO "StorageDeletion"
-      (id, "ownerId", path, provider, target, "updatedAt")
+      (id, "ownerId", path, provider, target,
+       "availableAt", "createdAt", "updatedAt")
     SELECT gen_random_uuid()::text, "userId", path,
       CASE WHEN "storageTarget"->>'provider' IN ('local', 's3')
         THEN "storageTarget"->>'provider' ELSE 'unknown' END,
-      COALESCE("storageTarget", '{}'::jsonb), NOW()
+      COALESCE("storageTarget", '{}'::jsonb), ${now}, ${now}, ${now}
     FROM "File" WHERE "userId" = ${userId}
   `
   // A data export's ZIP, once a worker has claimed it. Locking the export
@@ -76,13 +79,13 @@ export async function queueAccountFileDeletions(
   `
   await tx.$executeRaw`
     INSERT INTO "StorageDeletion"
-      (id, "ownerId", path, provider, target, "availableAt", "updatedAt")
+      (id, "ownerId", path, provider, target,
+       "availableAt", "createdAt", "updatedAt")
     SELECT gen_random_uuid()::text, "userId", path,
       CASE WHEN "storageTarget"->>'provider' IN ('local', 's3')
         THEN "storageTarget"->>'provider' ELSE 'unknown' END,
       COALESCE("storageTarget", '{}'::jsonb),
-      GREATEST(NOW(), COALESCE("leaseUntil", NOW())) + INTERVAL '15 seconds',
-      NOW()
+      GREATEST(${now}, "leaseUntil") + INTERVAL '15 seconds', ${now}, ${now}
     FROM "DataExport" WHERE "userId" = ${userId} AND path IS NOT NULL
   `
 }
@@ -103,8 +106,8 @@ export async function claimStorageDeletions(): Promise<StorageDeletion[]> {
       WITH candidates AS (
         SELECT id FROM "StorageDeletion"
         WHERE "writePending" = false AND (
-          (status = 'pending' AND "availableAt" <= ${now})
-          OR (status = 'processing' AND "leaseUntil" <= ${now})
+          (status = 'pending' AND "availableAt" <= ${utc(now)})
+          OR (status = 'processing' AND "leaseUntil" <= ${utc(now)})
         )
         ORDER BY "availableAt", "createdAt", id
         LIMIT ${slots}
@@ -112,7 +115,7 @@ export async function claimStorageDeletions(): Promise<StorageDeletion[]> {
       )
       UPDATE "StorageDeletion" AS job
       SET status = 'processing', attempts = attempts + 1,
-        "leaseId" = ${leaseId}, "leaseUntil" = ${leaseUntil}, "updatedAt" = ${now}
+        "leaseId" = ${leaseId}, "leaseUntil" = ${utc(leaseUntil)}, "updatedAt" = ${utc(now)}
       FROM candidates WHERE job.id = candidates.id
       RETURNING job.*
     `

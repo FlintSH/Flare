@@ -2,6 +2,7 @@ import { Prisma } from '@prisma/client'
 
 import { recordAuditMany } from '@/lib/audit'
 import type { AuthenticatedUser } from '@/lib/auth/api-auth'
+import { utc } from '@/lib/database/utc'
 import { HttpError } from '@/lib/http/errors'
 import { hasPermission } from '@/lib/permissions/catalog'
 
@@ -60,6 +61,7 @@ export async function deleteAssociatedFiles(
         SELECT 1 FROM "VaultFileTag" link
         WHERE link."fileId" = f.id AND link."tagId" = ${source.tagId} AND NOT link.excluded
       )`
+  const now = utc(new Date())
   const removed = await tx.$queryRaw<
     { id: string; name: string; size: number }[]
   >`
@@ -67,11 +69,12 @@ export async function deleteAssociatedFiles(
       DELETE FROM "File" f WHERE f."userId" = ${userId} AND ${membership}
       RETURNING id, name, "userId", path, "storageTarget", size
     ), queued AS (
-      INSERT INTO "StorageDeletion" (id, "ownerId", path, provider, target, "updatedAt")
+      INSERT INTO "StorageDeletion" (id, "ownerId", path, provider, target,
+        "availableAt", "createdAt", "updatedAt")
       SELECT gen_random_uuid()::text, "userId", path,
         CASE WHEN "storageTarget"->>'provider' IN ('local', 's3')
           THEN "storageTarget"->>'provider' ELSE 'unknown' END,
-        COALESCE("storageTarget", '{}'::jsonb), NOW()
+        COALESCE("storageTarget", '{}'::jsonb), ${now}, ${now}, ${now}
       FROM removed
     )
     SELECT id, name, size FROM removed

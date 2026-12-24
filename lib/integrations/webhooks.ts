@@ -8,6 +8,7 @@ import {
   lockWebhookQueue,
 } from '@/lib/database/locks'
 import { prisma } from '@/lib/database/prisma'
+import { utc } from '@/lib/database/utc'
 import { decryptSecret } from '@/lib/security/secret-box'
 import { bytesToMB, mbToBytes } from '@/lib/utils/size'
 
@@ -165,13 +166,13 @@ export async function claimWebhookDeliveries(): Promise<WebhookDelivery[]> {
       WITH candidates AS (
         SELECT d.id FROM "WebhookDelivery" d JOIN "Webhook" w ON w.id = d."webhookId"
         WHERE w.enabled = true AND d.attempts < ${WEBHOOK_MAX_ATTEMPTS}
-          AND ((d.status = 'pending' AND d."availableAt" <= ${now})
-            OR (d.status = 'processing' AND d."leaseUntil" <= ${now}))
+          AND ((d.status = 'pending' AND d."availableAt" <= ${utc(now)})
+            OR (d.status = 'processing' AND d."leaseUntil" <= ${utc(now)}))
         ORDER BY d."availableAt", d."createdAt"
         LIMIT ${slots} FOR UPDATE OF d SKIP LOCKED
       )
       UPDATE "WebhookDelivery" d SET status = 'processing', attempts = attempts + 1,
-        "leaseId" = ${leaseId}, "leaseUntil" = ${leaseUntil}, "updatedAt" = ${now}
+        "leaseId" = ${leaseId}, "leaseUntil" = ${utc(leaseUntil)}, "updatedAt" = ${utc(now)}
       FROM candidates WHERE d.id = candidates.id RETURNING d.*
     `
   })
