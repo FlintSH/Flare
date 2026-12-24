@@ -32,6 +32,31 @@ export const RECOGNITION = {
 }
 
 /**
+ * The longest side the detector looks at. Finding lines needs less detail
+ * than reading them, and the detector's time and memory grow with the area:
+ * a 4032 px photo peaks near 1 GB at this size.
+ */
+const DETECTION_SIDE = 1920
+
+/**
+ * The size the detector sees: the image's own size, cut down so its long
+ * side is at most `DETECTION_SIDE` and up, as far as that allows, so its
+ * short side is at least 64, then rounded to multiples of 32, at least 32,
+ * which the network needs.
+ */
+export function detectionSize(width, height) {
+  const long = Math.max(width, height)
+  const short = Math.min(width, height)
+  let scale = Math.min(1, DETECTION_SIDE / long)
+  // Thin images are enlarged so the detector sees some height, but never
+  // past the long-side cap: a 4096 by 1 strip would otherwise become
+  // 262144 by 64.
+  if (short * scale < 64) scale = Math.min(64 / short, DETECTION_SIDE / long)
+  const round = (value) => Math.max(32, Math.round((value * scale) / 32) * 32)
+  return { width: round(width), height: round(height) }
+}
+
+/**
  * Detection input from RGB pixels already resized to the detection size:
  * BGR planes, normalised.
  */

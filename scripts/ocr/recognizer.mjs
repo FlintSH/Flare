@@ -2,15 +2,16 @@
 // when it has an image to read and stops it after a few idle minutes, so the
 // model's memory goes back to the system in between.
 //
-// Message in: { id, image, detection } where each is { data, width, height }
-// of RGB pixels, 3 bytes a pixel: the image as it is read, and the same
-// image at the size the detector looks at.
+// Message in: { id, source, maxPixels }: an image file's bytes, and the most
+// pixels it may have.
 // Messages out: { id, progress: { lines } } once the lines are found, then
-// { id, result: { text, confidence, lines } } or { id, error }.
+// { id, result: { text, confidence, lines } }, { id, result: { unreadable } }
+// when the bytes can't be decoded, or { id, error }.
 // The model directory is the first argument.
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import ort from 'onnxruntime-node'
+import sharp from 'sharp'
 
 import {
   arrangeLines,
@@ -18,6 +19,7 @@ import {
   cropLine,
   decodeLine,
   detectionInput,
+  detectionSize,
   lineShape,
   parseCharacters,
   recognitionBatch,
@@ -25,6 +27,11 @@ import {
 } from './pipeline.mjs'
 
 const directory = process.argv[2]
+/**
+ * The longest side an image is read at. Larger photos are scaled down;
+ * text that would be too small at this size is rarely meant to be read.
+ */
+const READ_SIDE = 4096
 /** Lines read with less confidence than this are left out as noise. */
 const MIN_SCORE = 0.5
 /** Lines the recognizer reads at once. */
@@ -57,20 +64,53 @@ function session(name) {
   return loading
 }
 
+// Every image arrives as a new buffer, so the cache never answers a request.
+sharp.cache(false)
+
+/**
+ * The image as the model reads it: turned upright, transparency on white,
+ * at most `READ_SIDE` on its long side, as RGB pixels, 3 bytes a pixel; and
+ * the same at the detector's size. Null when the bytes can't be decoded.
+ */
+async function decode(source, maxPixels) {
+  const decoded = await sharp(source, {
+    limitInputPixels: maxPixels,
+    // A GIF's first frame.
+    animated: false,
+  })
+    .rotate()
+    .flatten({ background: '#ffffff' })
+    .resize(READ_SIDE, READ_SIDE, { fit: 'inside', withoutEnlargement: true })
+    .removeAlpha()
+    .toColourspace('srgb')
+    .raw()
+    .toBuffer({ resolveWithObject: true })
+    .catch(() => null)
+  if (!decoded) return null
+  const { data, info } = decoded
+  const size = detectionSize(info.width, info.height)
+  const detection = await sharp(data, {
+    raw: { width: info.width, height: info.height, channels: 3 },
+  })
+    .resize(size.width, size.height, { fit: 'fill' })
+    .raw()
+    .toBuffer()
+  return {
+    image: { data, width: info.width, height: info.height },
+    detection: { data: detection, ...size },
+  }
+}
+
 async function read(id, image, detection) {
   const detector = await session('detection.onnx')
   const recognizer = await session('recognition.onnx')
   characters ??= parseCharacters(
     readFileSync(join(directory, 'recognition.yml'), 'utf8')
   )
-  const pixels = new Uint8Array(image.data)
+  const pixels = image.data
   const input = new ort.Tensor(
     'float32',
-    detectionInput(
-      new Uint8Array(detection.data),
-      detection.width,
-      detection.height
-    ),
+    detectionInput(detection.data, detection.width, detection.height),
     [1, 3, detection.height, detection.width]
   )
   const found = await detector.run({ [detector.inputNames[0]]: input })
@@ -139,8 +179,15 @@ process.on('message', (message) => {
   turn = turn
     .then(async () => {
       try {
-        const result = await read(message.id, message.image, message.detection)
-        process.send({ id: message.id, result })
+        const { id, source, maxPixels } = message
+        const decoded = await decode(source, maxPixels)
+        // Frees the last image's pixels before this one needs its own. Node,
+        // which the tests run on, has no Bun.
+        globalThis.Bun?.gc(true)
+        const result = decoded
+          ? await read(id, decoded.image, decoded.detection)
+          : { unreadable: 'The image could not be decoded' }
+        process.send({ id, result })
       } catch (error) {
         process.send({
           id: message.id,
