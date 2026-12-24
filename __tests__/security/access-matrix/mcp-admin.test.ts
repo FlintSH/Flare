@@ -34,8 +34,6 @@ vi.mock('@/lib/auth/server', () => ({
 const databaseUrl = requireMatrixDatabaseUrl('mcp')
 const suite = databaseUrl ? describe : describe.skip
 
-vi.setConfig({ testTimeout: 30_000 })
-
 suite.sequential('Access matrix: MCP server, admin tools, and OAuth', () => {
   let prisma: typeof import('@/lib/database/prisma').prisma
   let mcpRoute: typeof import('@/app/api/mcp/route')

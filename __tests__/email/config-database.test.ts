@@ -9,6 +9,8 @@ import {
   vi,
 } from 'vitest'
 
+import { testDatabaseUrl } from '../helpers/database'
+
 const authentication = vi.hoisted(() => ({ id: '' }))
 vi.mock('@/lib/auth/server', async (original) => ({
   ...(await original<object>()),
@@ -25,11 +27,8 @@ vi.mock('@/lib/http/access', async (importOriginal) => ({
   requireAccount: async () => ({ id: authentication.id }),
 }))
 
-const databaseUrl = process.env.FLARE_EMAIL_CONFIG_DATABASE_URL
+const databaseUrl = testDatabaseUrl('email_config')
 const suite = databaseUrl ? describe : describe.skip
-
-// Real queries; a full parallel run can take one past the 5 s default.
-vi.setConfig({ testTimeout: 30_000 })
 
 suite('email configuration against disposable PostgreSQL', () => {
   let prisma: typeof import('@/lib/database/prisma').prisma
@@ -40,12 +39,6 @@ suite('email configuration against disposable PostgreSQL', () => {
   let accountModule: typeof import('@/lib/email/account')
 
   beforeAll(async () => {
-    const url = new URL(databaseUrl!)
-    if (
-      !['localhost', '127.0.0.1'].includes(url.hostname) ||
-      !url.pathname.endsWith('_test')
-    )
-      throw new Error('Use an explicitly named disposable local _test database')
     vi.stubEnv('DATABASE_URL', databaseUrl!)
     vi.stubEnv('NEXTAUTH_SECRET', 'public-disposable-config-test-secret-2026')
     vi.stubEnv('NEXTAUTH_URL', 'https://flare.example.test')

@@ -14,6 +14,8 @@ import {
 
 import { DEFAULT_PERMISSIONS } from '@/lib/permissions/catalog'
 
+import { testDatabaseUrl } from '../helpers/database'
+
 const authentication = vi.hoisted(() => ({
   user: null as { id: string; permissions: string[] } | null,
 }))
@@ -22,11 +24,14 @@ vi.mock('@/lib/auth', () => ({
     authentication.user ? { user: authentication.user } : null,
 }))
 
-const databaseUrl = process.env.FLARE_CUSTOMIZATION_DATABASE_URL
+// Regression: upload locks must never acquire a second pooled connection
+// from inside a transaction. Exercise real multipart/part/completion routes
+// with the smallest supported PostgreSQL pool, including concurrent calls.
+const databaseUrl = testDatabaseUrl('customization', {
+  connection_limit: '1',
+  pool_timeout: '2',
+})
 const suite = databaseUrl ? describe : describe.skip
-
-// Real queries; a full parallel run can take one past the 5 s default.
-vi.setConfig({ testTimeout: 30_000 })
 
 suite('customization contracts against disposable PostgreSQL', () => {
   let prisma: typeof import('@/lib/database/prisma').prisma
@@ -46,18 +51,7 @@ suite('customization contracts against disposable PostgreSQL', () => {
   const chunkSessions: { id: string; providerId: string }[] = []
 
   beforeAll(async () => {
-    const url = new URL(databaseUrl!)
-    if (
-      !['localhost', '127.0.0.1'].includes(url.hostname) ||
-      !url.pathname.endsWith('_test')
-    )
-      throw new Error('Use an explicitly named disposable local _test database')
-    // Regression: upload locks must never acquire a second pooled connection
-    // from inside a transaction. Exercise real multipart/part/completion routes
-    // with the smallest supported PostgreSQL pool, including concurrent calls.
-    url.searchParams.set('connection_limit', '1')
-    url.searchParams.set('pool_timeout', '2')
-    vi.stubEnv('DATABASE_URL', url.toString())
+    vi.stubEnv('DATABASE_URL', databaseUrl!)
     vi.stubEnv(
       'NEXTAUTH_SECRET',
       'flare-public-customization-integration-test-secret'

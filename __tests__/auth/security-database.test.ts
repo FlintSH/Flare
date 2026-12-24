@@ -11,13 +11,10 @@ import {
 
 import type { Session } from '@/lib/auth/server'
 
-import { securityTestDatabaseUrl } from './security-database-guard'
+import { testDatabaseUrl } from '../helpers/database'
 
-const databaseUrl = process.env.FLARE_SECURITY_DATABASE_URL
+const databaseUrl = testDatabaseUrl('security')
 const suite = databaseUrl ? describe : describe.skip
-
-// Real queries; a full parallel run can take one past the 5 s default.
-vi.setConfig({ testTimeout: 30_000 })
 
 suite('account security against disposable PostgreSQL', () => {
   let prisma: typeof import('@/lib/database/prisma').prisma
@@ -49,8 +46,7 @@ suite('account security against disposable PostgreSQL', () => {
   })
 
   beforeAll(async () => {
-    const url = securityTestDatabaseUrl(databaseUrl!)
-    vi.stubEnv('DATABASE_URL', url.toString())
+    vi.stubEnv('DATABASE_URL', databaseUrl!)
     vi.stubEnv('NEXTAUTH_SECRET', 'disposable-security-test-key-32-characters')
     vi.stubEnv('NEXTAUTH_URL', 'http://localhost:3000')
     prisma = (await import('@/lib/database/prisma')).prisma

@@ -482,24 +482,20 @@ Database  ${state.database}flare
 Folder    ${state.dir}   (server.log, app/uploads)`)
 }
 
-/** What CI's Test step gives the suites, pointed at our PostgreSQL. */
-function suites(state) {
+/** The databases and Bun-only suites of CI's Test steps. */
+function suites() {
   const workflow = fs.readFileSync(
     path.join(ROOT, '.github/workflows/code-quality.yml'),
     'utf8'
   )
-  const variables = Object.fromEntries(
-    [...workflow.matchAll(/(FLARE_\w+_DATABASE_URL): \S+\/(\w+)/g)].map(
-      ([, name, database]) => [name, state.database + database]
-    )
-  )
-  const databases = /for database in ([\w\s]+?);/
+  const databases = /for suite in ([\w\s]+?);/
     .exec(workflow)?.[1]
     .split(/\s+/)
+    .map((suite) => `flare_test_${suite}`)
   const underBun = /bun --bun x vitest run (.+)/.exec(workflow)?.[1].split(' ')
-  if (!Object.keys(variables).length || !databases || !underBun)
+  if (!databases || !underBun)
     fail('code-quality.yml changed: suites() no longer finds its databases')
-  return { variables, databases, underBun }
+  return { databases, underBun }
 }
 
 const commands = {
@@ -565,8 +561,10 @@ const commands = {
       server: false,
       once: true,
     })
-    const { variables, databases, underBun } = suites(state)
-    const env = environment(kit, variables)
+    const { databases, underBun } = suites()
+    const env = environment(kit, {
+      FLARE_TEST_DATABASE_URL: `${state.database}flare_test`,
+    })
     run(bunIn(kit), ['--bun', 'x', 'prisma', 'migrate', 'deploy'], {
       env: { ...env, DATABASE_URL: `${state.database}flare` },
     })

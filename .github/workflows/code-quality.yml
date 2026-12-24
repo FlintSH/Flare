@@ -84,31 +84,8 @@ jobs:
       - name: Test
         env:
           PGPASSWORD: public-ci-test-password
-          FLARE_EMAIL_AUTH_DATABASE_URL: postgresql://flare_test:public-ci-test-password@127.0.0.1:5432/flare_email_test
-          FLARE_EMAIL_DELIVERY_DATABASE_URL: postgresql://flare_test:public-ci-test-password@127.0.0.1:5432/flare_email_delivery
-          FLARE_EMAIL_CONFIG_DATABASE_URL: postgresql://flare_test:public-ci-test-password@127.0.0.1:5432/flare_email_config_test
-          FLARE_CUSTOMIZATION_DATABASE_URL: postgresql://flare_test:public-ci-test-password@127.0.0.1:5432/flare_customization_test
-          FLARE_SETUP_DATABASE_URL: postgresql://flare_test:public-ci-test-password@127.0.0.1:5432/flare_setup_test
-          FLARE_TAGS_DATABASE_URL: postgresql://flare_test:public-ci-test-password@127.0.0.1:5432/flare_tags_test_ci
-          FLARE_ROLES_DATABASE_URL: postgresql://flare_test:public-ci-test-password@127.0.0.1:5432/flare_roles_test_ci
-          FLARE_AVATAR_DATABASE_URL: postgresql://flare_test:public-ci-test-password@127.0.0.1:5432/flare_avatar_test_ci
-          FLARE_FOLDERS_DATABASE_URL: postgresql://flare_test:public-ci-test-password@127.0.0.1:5432/flare_folders_test_ci
-          FLARE_SECURITY_DATABASE_URL: postgresql://flare_test:public-ci-test-password@127.0.0.1:5432/flare_security_test_ci
-          FLARE_TIMELINE_DATABASE_URL: postgresql://flare_test:public-ci-test-password@127.0.0.1:5432/flare_timeline_test_ci
-          FLARE_AUDIT_DATABASE_URL: postgresql://flare_test:public-ci-test-password@127.0.0.1:5432/flare_audit_test
-          FLARE_ARCHIVE_DATABASE_URL: postgresql://flare_test:public-ci-test-password@127.0.0.1:5432/flare_archive_test_ci
-          FLARE_INVITES_DATABASE_URL: postgresql://flare_test:public-ci-test-password@127.0.0.1:5432/flare_invites_test_ci
-          FLARE_EXPIRY_DATABASE_URL: postgresql://flare_test:public-ci-test-password@127.0.0.1:5432/flare_expiry_test
-          FLARE_MCP_DATABASE_URL: postgresql://flare_test:public-ci-test-password@127.0.0.1:5432/flare_mcp_test
-          FLARE_VISUAL_SEARCH_DATABASE_URL: postgresql://flare_test:public-ci-test-password@127.0.0.1:5432/flare_visual_search_test
-          FLARE_DATA_EXPORT_DATABASE_URL: postgresql://flare_test:public-ci-test-password@127.0.0.1:5432/flare_data_export_test
-          FLARE_DIRECT_POOL_DATABASE_URL: postgresql://flare_test:public-ci-test-password@127.0.0.1:5432/flare_direct_pool_test
-          # Only a way in: this suite creates databases of its own beside it.
-          FLARE_MIGRATIONS_DATABASE_URL: postgresql://flare_test:public-ci-test-password@127.0.0.1:5432/flare_migrations_test
-          # The server entry under Bun, as production runs it.
-          FLARE_SERVER_DATABASE_URL: postgresql://flare_test:public-ci-test-password@127.0.0.1:5432/flare_server_test
-          # Each access matrix test file uses flare_access_matrix_test_<file>.
-          FLARE_ACCESS_MATRIX_DATABASE_URL: postgresql://flare_test:public-ci-test-password@127.0.0.1:5432/flare_access_matrix_test
+          # Each suite uses the database flare_test_<suite> on this server.
+          FLARE_TEST_DATABASE_URL: postgresql://flare_test:public-ci-test-password@127.0.0.1:5432/flare_test
         run: |
           ready=false
           for attempt in $(seq 1 90); do
@@ -127,8 +104,8 @@ jobs:
           # two seconds.
           createdb -h 127.0.0.1 -U flare_test flare_migrated
           DATABASE_URL="postgresql://flare_test:public-ci-test-password@127.0.0.1:5432/flare_migrated" bun --bun x prisma migrate deploy
-          for database in flare_email_test flare_email_delivery flare_email_config_test flare_customization_test flare_setup_test flare_tags_test_ci flare_folders_test_ci flare_roles_test_ci flare_avatar_test_ci flare_security_test_ci flare_timeline_test_ci flare_audit_test flare_archive_test_ci flare_invites_test_ci flare_expiry_test flare_mcp_test flare_visual_search_test flare_data_export_test flare_direct_pool_test flare_migrations_test flare_access_matrix_test_mcp flare_access_matrix_test_delivery flare_access_matrix_test_shares flare_access_matrix_test_export flare_access_matrix_test_tokens flare_access_matrix_test_account flare_access_matrix_test_round_a flare_access_matrix_test_round_b flare_server_test; do
-            createdb -h 127.0.0.1 -U flare_test -T flare_migrated "$database"
+          for suite in archive audit avatar customization data_export direct_pool email_auth email_config email_delivery expiry folders invites mcp migrations roles security server setup tags timeline visual_search access_matrix_account access_matrix_delivery access_matrix_export access_matrix_mcp access_matrix_round_a access_matrix_round_b access_matrix_shares access_matrix_tokens; do
+            createdb -h 127.0.0.1 -U flare_test -T flare_migrated "flare_test_$suite"
           done
           bun x vitest run
 

@@ -49,6 +49,9 @@ vi.mock('@/lib/auth/server', async (original) => ({
   ...(await original<object>()),
   getServerSession: async () => state.session,
 }))
+const authDatabaseUrl = await vi.hoisted(async () =>
+  (await import('../helpers/database')).testDatabaseUrl('email_auth')
+)
 vi.mock('@/lib/database/prisma', async () => {
   const { PrismaClient } = await import('@prisma/client')
   const { withPrismaAudit } = await import('@/lib/audit/prisma')
@@ -57,8 +60,7 @@ vi.mock('@/lib/database/prisma', async () => {
     prisma: withPrismaAudit(
       new PrismaClient({
         datasourceUrl:
-          process.env.FLARE_EMAIL_AUTH_DATABASE_URL ||
-          'postgresql://unused@127.0.0.1/unused',
+          authDatabaseUrl ?? 'postgresql://unused@127.0.0.1/unused',
       })
     ),
   }
@@ -79,11 +81,7 @@ vi.mock('@/lib/config', async (original) => ({
   }),
 }))
 
-// Real queries; a full parallel run can take one past the 5 s default.
-vi.setConfig({ testTimeout: 30_000 })
-
-// Deliberately opt in to a disposable migrated database; never use DATABASE_URL.
-describe.skipIf(!process.env.FLARE_EMAIL_AUTH_DATABASE_URL)(
+describe.skipIf(!authDatabaseUrl)(
   'email account transactions (PostgreSQL)',
   () => {
     const ids: string[] = []
@@ -92,15 +90,6 @@ describe.skipIf(!process.env.FLARE_EMAIL_AUTH_DATABASE_URL)(
     let savedSecret: string | undefined
 
     beforeAll(async () => {
-      // The suite deletes the settings row and users.
-      const url = new URL(process.env.FLARE_EMAIL_AUTH_DATABASE_URL!)
-      if (
-        !['localhost', '127.0.0.1'].includes(url.hostname) ||
-        url.pathname !== '/flare_email_test'
-      )
-        throw new Error(
-          'Use a disposable local database named flare_email_test for these tests.'
-        )
       savedSecret = process.env.NEXTAUTH_SECRET
       process.env.NEXTAUTH_SECRET =
         'email-account-integration-test-secret-0123456789'

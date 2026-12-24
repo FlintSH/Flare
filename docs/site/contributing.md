@@ -232,37 +232,36 @@ node scripts/ci/chart.cjs --timings .github/assets/ci-speed/timings.json \
 
 Each side takes the head commits of pull request pushes. Every attempt of a commit's workflow runs is one sample, so re-running all jobs of all of a commit's workflows adds a sample; an attempt counts only once every workflow has finished in it, and a re-run of only the failed jobs does not count. GitHub's own code scanning and the preview controller are left out of both sides. The script prints the medians for the time from push to the last check, the runner time added over every job, and each job, and names any job that did not succeed, since a failed job is often a fast one. `chart.cjs` draws the comparison and a timeline of one typical push; it needs the handbook's dependencies and Chromium, as in [Browser checks](#browser-checks). Compare like with like: a commit that changes the lockfile or the Dockerfile runs colder than an ordinary one.
 
-## Database permission and avatar regression tests
+## Database tests
 
-The role/cleanup and avatar race suites require **two separate disposable PostgreSQL databases**. Create them on a loopback server with names beginning `flare_roles_test_` and `flare_avatar_test_`. Use a local test database role allowed to apply migrations and manage fixture tables. Both suites clear fixture tables in their dedicated databases. Do not use an application or browser-demo database for these tests.
-
-From the repository root, set connection URLs appropriate to that disposable server. These examples assume the local test role can connect without a password; supply your test server's authentication and port when needed:
+The suites that need real PostgreSQL are skipped without `FLARE_TEST_DATABASE_URL`; a skipped run is not database coverage. This command starts a disposable PostgreSQL server, gives every suite its own migrated database, runs the files you name (or all of them), and removes it all again:
 
 ```sh
-export FLARE_ROLES_DATABASE_URL='postgresql://flare_test@127.0.0.1:5432/flare_roles_test_local?schema=public'
-export FLARE_AVATAR_DATABASE_URL='postgresql://flare_test@127.0.0.1:5432/flare_avatar_test_local?schema=public'
-DATABASE_URL="$FLARE_ROLES_DATABASE_URL" bun x prisma migrate deploy
-DATABASE_URL="$FLARE_AVATAR_DATABASE_URL" bun x prisma migrate deploy
-bun x vitest run \
-  __tests__/permissions/database.test.ts \
-  __tests__/storage/avatar-database.test.ts
+node .agents/skills/verify/flare.mjs test __tests__/permissions/database.test.ts __tests__/storage/avatar-database.test.ts
 ```
 
-Apply migrations to both databases before running the suites. Missing either environment variable **skips that suite**; check the test output rather than treating a skipped run as coverage. CI supplies both URLs. The database checks exercise role authority, recovery safeguards, bulk account cleanup, original storage targets, upload/deletion races, and durable avatar intents. They use real PostgreSQL and local files, with controlled S3 SDK responses; they do not substitute for testing a real S3-compatible provider.
+To use a PostgreSQL server of your own, give the variable a URL that ends in `/flare_test`, on `localhost` or `127.0.0.1` and without options. Each suite uses the database `flare_test_<suite>` beside it and refuses any other URL. The suites delete every account, role, setting, and event there, so keep those databases for tests. The suite names are in the **Test** step of `.github/workflows/code-quality.yml`, which creates all of them. For one suite:
+
+```sh
+export FLARE_TEST_DATABASE_URL='postgresql://flare_test@127.0.0.1:5432/flare_test'
+createdb -h 127.0.0.1 -U flare_test flare_test_roles
+DATABASE_URL="${FLARE_TEST_DATABASE_URL}_roles" bun x prisma migrate deploy
+bun x vitest run __tests__/permissions/database.test.ts
+```
+
+The role and avatar suites exercise role authority, recovery safeguards, bulk account cleanup, original storage targets, upload/deletion races, and durable avatar intents. They use real PostgreSQL and local files, with controlled S3 SDK responses; they do not substitute for testing a real S3-compatible provider.
 
 The [browser/API role recipes](/admin/roles#reproduce-the-permission-checks-locally) cover the rendered controls and real session behavior separately.
 
 ## Server entry checks
 
-`__tests__/server/entry.test.ts` starts Flare's real server entry under Bun, as production runs it, and checks the listen address, client addresses of direct and proxied clients, the relative sign-in redirect, the same-origin write check, the drain on `SIGTERM`, and the logging of stray errors. It needs a migrated disposable database. `__tests__/server/connections.test.ts` checks the [time limits](/hosting/reverse-proxy#time-limits) against a small Bun server in about 25 seconds and needs no database. Both start `bun`, so it must be on `PATH`.
+`__tests__/server/entry.test.ts` starts Flare's real server entry under Bun, as production runs it, and checks the listen address, client addresses of direct and proxied clients, the relative sign-in redirect, the same-origin write check, the drain on `SIGTERM`, and the logging of stray errors. It needs a [test database](#database-tests). `__tests__/server/connections.test.ts` checks the [time limits](/hosting/reverse-proxy#time-limits) against a small Bun server in about 25 seconds and needs no database. Both start `bun`, so it must be on `PATH`.
 
 ```sh
-export FLARE_SERVER_DATABASE_URL='postgresql://flare_test@127.0.0.1:5432/flare_server_test_local?schema=public'
-DATABASE_URL="$FLARE_SERVER_DATABASE_URL" bun x prisma migrate deploy
-bun x vitest run __tests__/server/entry.test.ts __tests__/server/connections.test.ts
+node .agents/skills/verify/flare.mjs test __tests__/server/entry.test.ts __tests__/server/connections.test.ts
 ```
 
-Without `FLARE_SERVER_DATABASE_URL` the entry suite is skipped. The client-address checks connect from `127.0.0.2` to `127.0.0.4`, which Linux routes to loopback; where those addresses are missing, the checks are skipped.
+The client-address checks connect from `127.0.0.2` to `127.0.0.4`, which Linux routes to loopback; where those addresses are missing, the checks are skipped.
 
 ## Continuous library browser checks and demos
 
@@ -348,15 +347,11 @@ Set `FLARE_TIMELINE_SCHEMA_EVIDENCE` to a temporary JSON path to capture actual 
 
 ### Timeline API and capture output
 
-The timeline API regression suite needs a **separate disposable database**, because it clears users and events between cases. For example:
+The timeline API regression suite runs on its own [test database](#database-tests), not on the demo's `flare_timeline_test_local`:
 
 ```sh
-export FLARE_TIMELINE_DATABASE_URL='postgresql://flare_test@127.0.0.1:5432/flare_timeline_test_api'
-DATABASE_URL="$FLARE_TIMELINE_DATABASE_URL" bun x prisma migrate deploy
-bun x vitest run __tests__/files/timeline-database.test.ts
+node .agents/skills/verify/flare.mjs test __tests__/files/timeline-database.test.ts
 ```
-
-Create that database first and keep it separate from `flare_timeline_test_local`. The API suite accepts only PostgreSQL on `localhost` or `127.0.0.1`, with the exact database name `flare_timeline_test_api` or `flare_timeline_test_ci`. Omit the query string or use a single `schema=public`; other query parameters and URL fragments are rejected. Omitting `FLARE_TIMELINE_DATABASE_URL` skips the database suite; a skipped run is not database coverage. The code-quality CI workflow supplies and migrates its separate `flare_timeline_test_ci` database before running the suite.
 
 To refresh the screenshots and silent recordings, set `FLARE_TIMELINE_SCREENSHOTS` to a temporary screenshot directory and `FLARE_TIMELINE_VIDEOS` to a separate temporary recording directory before running the browser script. Recording requires `ffmpeg` on your `PATH` with its `libx264` H.264 encoder; ordinary browser checks and screenshots do not require it. The script converts the browser recordings to MP4 for playback in the handbook and PR links. Inspect every capture before replacing the nine canonical WebP sources in `docs/images/timeline/` and `timeline-scroll.mp4` / `timeline-mobile.mp4` in `.github/assets/timeline/`. The main suite captures seven screenshots; the tag-refresh and account-switch checks each capture one more. Keep one source for each asset; the handbook build prepares its own copies. Update the written transcripts in [demos](/demos#browse-a-large-library) if the recorded actions change. The mobile recording uses Chromium at a narrow viewport, not a physical phone. Keep temporary output, failed recordings, and fixture uploads out of Git.
 
@@ -364,38 +359,33 @@ Run these tools from a source checkout. The timeline fixture/capture scripts, th
 
 ## Search indexing database checks
 
-Use a **dedicated disposable local database** ending in `_test`. The suite clears users and indexing activity, changes the database time zone and claims pending files. It uses real PostgreSQL locks with simulated model responses.
+The suite clears users and indexing activity, changes the time zone of its [test database](#database-tests) and claims pending files. It uses real PostgreSQL locks with simulated model responses.
 
 ```sh
-export FLARE_VISUAL_SEARCH_DATABASE_URL='postgresql://flare_test@127.0.0.1:5432/flare_visual_search_test'
-DATABASE_URL="$FLARE_VISUAL_SEARCH_DATABASE_URL" bun x prisma migrate deploy
-bun run test __tests__/search/visual-index-database.test.ts
+node .agents/skills/verify/flare.mjs test __tests__/search/visual-index-database.test.ts
 ```
 
 The indexer runs with one connection. A separate client holds the settings lock in a transaction and checks that the file row remains available. Committing or rolling back releases the lock before the test waits for indexing to finish.
 
 ## Database migration checks
 
-`lib/database/migrations/` applies `prisma/migrations` when a container starts, on Prisma's own history table and lock. Its unit tests need no database. `__tests__/database/migrations-runtime.test.ts` runs it beside the Prisma CLI on real PostgreSQL: every migration, statement by statement and as a whole file, failed and resolved migrations, and two starters at once. Give it a local database named exactly `flare_migrations_test` and a user that may create databases and roles; each case creates a database of its own beside that one and drops it at the end.
+`lib/database/migrations/` applies `prisma/migrations` when a container starts, on Prisma's own history table and lock. Its unit tests need no database. `__tests__/database/migrations-runtime.test.ts` runs it beside the Prisma CLI on real PostgreSQL: every migration, statement by statement and as a whole file, failed and resolved migrations, and two starters at once. The PostgreSQL user must be allowed to create databases and roles: each case creates a database of its own beside the suite's [test database](#database-tests) and drops it at the end.
 
 ```sh
-export FLARE_MIGRATIONS_DATABASE_URL='postgresql://flare_test@127.0.0.1:5432/flare_migrations_test'
-bun x vitest run __tests__/database/migration
+node .agents/skills/verify/flare.mjs test __tests__/database/migration
 ```
 
-Without `FLARE_MIGRATIONS_DATABASE_URL` that suite is skipped. A migration with several statements runs in one transaction. One that PostgreSQL allows only outside a transaction, such as `CREATE INDEX CONCURRENTLY`, has to be alone in its file.
+A migration with several statements runs in one transaction. One that PostgreSQL allows only outside a transaction, such as `CREATE INDEX CONCURRENTLY`, has to be alone in its file.
 
 ## Direct PostgreSQL pool checks
 
-`__tests__/database/direct-pool.test.ts` checks how every `DATABASE_URL` option reaches the [direct pool](./hosting/configuration#database-connections) and needs no database. The pool itself runs only under Bun and outside test runs, so `__tests__/database/direct-pool-runtime.test.ts` starts one Bun process per case against a **disposable local database named exactly `flare_direct_pool_test`**. The guard accepts only `localhost` or `127.0.0.1`, with `schema` omitted or set to `public` and no other URL option. Each case adds its own account, file, and short link and removes them afterwards.
+`__tests__/database/direct-pool.test.ts` checks how every `DATABASE_URL` option reaches the [direct pool](./hosting/configuration#database-connections) and needs no database. The pool itself runs only under Bun and outside test runs, so `__tests__/database/direct-pool-runtime.test.ts` starts one Bun process per case against its [test database](#database-tests). Each case adds its own account, file, and short link and removes them afterwards.
 
 ```sh
-export FLARE_DIRECT_POOL_DATABASE_URL='postgresql://flare_test@127.0.0.1:5432/flare_direct_pool_test'
-DATABASE_URL="$FLARE_DIRECT_POOL_DATABASE_URL" bun x prisma migrate deploy
-bun x vitest run __tests__/database/direct-pool
+node .agents/skills/verify/flare.mjs test __tests__/database/direct-pool
 ```
 
-Without the variable the runtime cases are skipped. They cover `sslmode=prefer` against a server without TLS, as in CI, options Prisma ignores, an option that keeps the pool off with one warning, Prisma answering after a query error and after a lost connection, a click that isn't counted twice when the connection breaks after saving it, and connections opening under load and closing when idle.
+The runtime cases cover `sslmode=prefer` against a server without TLS, as in CI, options Prisma ignores, an option that keeps the pool off with one warning, Prisma answering after a query error and after a lost connection, a click that isn't counted twice when the connection breaks after saving it, and connections opening under load and closing when idle.
 
 ## Archive browser checks and demos
 
@@ -437,15 +427,13 @@ The archive reader has its own suite, which needs no database or browser. It bui
 bun x vitest run __tests__/archives/reader.test.ts
 ```
 
-The separate archive database suite requires its own disposable database; do not reuse the browser fixture database:
+The separate archive suite runs on its own [test database](#database-tests), not on the browser fixture's:
 
 ```sh
-export FLARE_ARCHIVE_DATABASE_URL='postgresql://flare_test@127.0.0.1:5432/flare_archive_test_local'
-DATABASE_URL="$FLARE_ARCHIVE_DATABASE_URL" bun x prisma migrate deploy
-bun x vitest run __tests__/archives/database.test.ts
+node .agents/skills/verify/flare.mjs test __tests__/archives/database.test.ts
 ```
 
-The suite accepts only local PostgreSQL databases named exactly `flare_archive_test_local` or `flare_archive_test_ci`, with the public schema. Without `FLARE_ARCHIVE_DATABASE_URL` it is skipped. It tests atomic publication and rollback, source ownership, quota, upload profiles and stale revisions, storage provenance, and safe filenames against real PostgreSQL, an in-memory storage provider, and real temporary-file codec operations. Shared archive tests also check current visibility/password access, revalidation after reading an archive, separate listing and entry rate budgets, and shared reads joining one listing. The streamed-preview tests cover byte ranges, inline media detection, damaged members, the extraction explanation, `202` progress polling with a cursor, owner role, session, and source changes during progress polls, a progress poll answered while a role change holds its lock, and unlock cookies. The browser demos separately exercise the actual local storage provider. These checks complement the codec and provider tests; they do not establish real S3 compatibility.
+It tests atomic publication and rollback, source ownership, quota, upload profiles and stale revisions, storage provenance, and safe filenames against real PostgreSQL, an in-memory storage provider, and real temporary-file codec operations. Shared archive tests also check current visibility/password access, revalidation after reading an archive, separate listing and entry rate budgets, and shared reads joining one listing. The streamed-preview tests cover byte ranges, inline media detection, damaged members, the extraction explanation, `202` progress polling with a cursor, owner role, session, and source changes during progress polls, a progress poll answered while a role change holds its lock, and unlock cookies. The browser demos separately exercise the actual local storage provider. These checks complement the codec and provider tests; they do not establish real S3 compatibility.
 
 Shared-request admission has separate handler and body-guard regression suites:
 
@@ -497,15 +485,13 @@ This check uses the exact public demonstration secret above and an HTTP `localho
 
 Optional `FLARE_SECURITY_SCREENSHOTS` output includes `proof-expired.webp` with password values masked. The check changes Alex's email/password and registers a passkey; reseed before another suite or demo run.
 
-For the separate authentication database regression suite, create and migrate a disposable local database named exactly `flare_security_test_local` (or `flare_security_test_ci` for CI), then run:
+Run the separate authentication suite on its [test database](#database-tests):
 
 ```sh
-export FLARE_SECURITY_DATABASE_URL='postgresql://flare_test@127.0.0.1:5432/flare_security_test_local'
-DATABASE_URL="$FLARE_SECURITY_DATABASE_URL" bun x prisma migrate deploy
-bun x vitest run __tests__/auth/security-database.test.ts
+node .agents/skills/verify/flare.mjs test __tests__/auth/security-database.test.ts
 ```
 
-Without that variable the database suite is skipped. The guard accepts only PostgreSQL URLs on `localhost` or `127.0.0.1`, using one of the two exact database names above and either no `schema` parameter or a single `schema=public`. Other URL query parameters are rejected. CI supplies its dedicated database. These tests cover atomic redemption for both code sets, stale-session fences, enrollment, encrypted secret handling, required-passkey transitions and fallback guards, and recovery for local and SSO-only accounts. They complement the browser ceremonies; neither substitutes for testing actual platform authenticators or a live identity provider.
+These tests cover atomic redemption for both code sets, stale-session fences, enrollment, encrypted secret handling, required-passkey transitions and fallback guards, and recovery for local and SSO-only accounts. They complement the browser ceremonies; neither substitutes for testing actual platform authenticators or a live identity provider.
 
 ## Sessions and audit browser checks and demos
 
@@ -581,15 +567,13 @@ It holds an unchanged real response after Alex’s session revocation has comple
 
 ### Audit database regression checks
 
-Create and migrate a separate local PostgreSQL database named exactly **`flare_audit_test`** before running the database suite. The guard accepts only `localhost` or `127.0.0.1`; supported URL options are `schema=public` and `connection_limit`. These tests erase users, roles, settings, and audit rows in that disposable database, so keep it separate from both the browser demo and an existing instance.
+The database cases use their own [test database](#database-tests); the core and API tests run without one.
 
 ```sh
-export FLARE_AUDIT_DATABASE_URL='postgresql://flare_test@127.0.0.1:5432/flare_audit_test'
-DATABASE_URL="$FLARE_AUDIT_DATABASE_URL" bun x prisma migrate deploy
-bun x vitest run __tests__/audit
+node .agents/skills/verify/flare.mjs test __tests__/audit
 ```
 
-Without `FLARE_AUDIT_DATABASE_URL`, database cases are skipped while core/API tests still run. The PostgreSQL cases verify commit/rollback handling, transaction connection use, safe settings and role snapshots, bulk filename retention beyond 1,000 files, tag metadata, email-failure outcomes, and avoiding recursive logging. Retention cases cover the cutoff, oldest-first batches, the per-run batch limit, the `audit.retention.applied` summary, and two clients pruning at once under the advisory lock. Leave at least two connections available so one transaction can hold the lock while the other attempts to prune. These checks complement the rendered browser flows and the session-security tests.
+The PostgreSQL cases verify commit/rollback handling, transaction connection use, safe settings and role snapshots, bulk filename retention beyond 1,000 files, tag metadata, email-failure outcomes, and avoiding recursive logging. Retention cases cover the cutoff, oldest-first batches, the per-run batch limit, the `audit.retention.applied` summary, and two clients pruning at once under the advisory lock. These checks complement the rendered browser flows and the session-security tests.
 
 ## Invite browser checks and demos
 
@@ -627,15 +611,13 @@ Capture screenshots and videos in separate runs, reseeding before each. Set only
 
 ### Invite database regression checks
 
-Create and migrate a separate local PostgreSQL database whose name starts with **`flare_invites_test_`**, for example `flare_invites_test_local`. The tests erase users, roles, settings, invites, and audit events in that database.
+The database cases use their own [test database](#database-tests); the policy and token unit tests run without one.
 
 ```sh
-export FLARE_INVITES_DATABASE_URL='postgresql://flare_test@127.0.0.1:5432/flare_invites_test_local'
-DATABASE_URL="$FLARE_INVITES_DATABASE_URL" bun x prisma migrate deploy
-bun x vitest run __tests__/invites
+node .agents/skills/verify/flare.mjs test __tests__/invites
 ```
 
-Without `FLARE_INVITES_DATABASE_URL`, database cases are skipped while the policy and token unit tests still run. The PostgreSQL cases use the real route handlers to cover closed-registration sign-up, role grants and their recheck when a link is used, member limits, the Everyone switch and its permissions, revocation, paused links, concurrent use of a single-use link, rollback of a failed registration, deletion of a creator's account, audit records without tokens, batched permission reads that match single-account reads, and the joined-account index.
+The PostgreSQL cases use the real route handlers to cover closed-registration sign-up, role grants and their recheck when a link is used, member limits, the Everyone switch and its permissions, revocation, paused links, concurrent use of a single-use link, rollback of a failed registration, deletion of a creator's account, audit records without tokens, batched permission reads that match single-account reads, and the joined-account index.
 
 ## MCP checks and captures
 
@@ -656,15 +638,13 @@ It reads those pages and compares them to:
 
 A failure prints each missing or wrong table row as the page should have it; paste the rows, then rewrite the surrounding prose to match the change. The test needs no database. It does not cover tool arguments, error messages, redirect URI rules, or interface labels, so read the tools, the modules under `lib/oauth`, and the components you changed against the pages yourself.
 
-The MCP database suite needs its own disposable PostgreSQL database, named exactly `flare_mcp_test` on `localhost` or `127.0.0.1`. It deletes every account, role, saved setting, and event there before each case:
+The MCP database suite uses its own [test database](#database-tests):
 
 ```sh
-export FLARE_MCP_DATABASE_URL='postgresql://flare_test@127.0.0.1:5432/flare_mcp_test'
-DATABASE_URL="$FLARE_MCP_DATABASE_URL" bun x prisma migrate deploy
-bun x vitest run __tests__/mcp/database.test.ts
+node .agents/skills/verify/flare.mjs test __tests__/mcp/database.test.ts
 ```
 
-Without `FLARE_MCP_DATABASE_URL` the suite is skipped; CI supplies it. Besides tokens, transfer URLs, and search, it runs agent sign-in against real PostgreSQL: registration, consent to a working connection, codes, refresh tokens, revocation, everything that ends an account's agents, pairs of operations that race, and cleanup. The other suites in `__tests__/mcp` and those in `__tests__/oauth` run without a database.
+Besides tokens, transfer URLs, and search, it runs agent sign-in against real PostgreSQL: registration, consent to a working connection, codes, refresh tokens, revocation, everything that ends an account's agents, pairs of operations that race, and cleanup. The other suites in `__tests__/mcp` and those in `__tests__/oauth` run without a database.
 
 The screenshots under `docs/images/agents/` and the recording `.github/assets/agents/connect-agent.webm` come from a production build on a disposable instance, signed in as a demonstration account. They follow the conventions of the invite captures: dark scheme, a 1440×1000 window, 390×844 for the phone, dialogs and the sign-in cards photographed as elements, and the recording at 1440×1000. To refresh them:
 

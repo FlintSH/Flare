@@ -38,8 +38,6 @@ vi.mock('@/lib/auth/server', () => ({
 const databaseUrl = requireMatrixDatabaseUrl('shares')
 const suite = databaseUrl ? describe : describe.skip
 
-vi.setConfig({ testTimeout: 30_000 })
-
 suite.sequential(
   'Access matrix: shared folders, short links, oEmbed, file settings, and pastes',
   () => {

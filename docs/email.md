@@ -217,16 +217,12 @@ IP addresses. All replicas must share the database and encryption secret.
 
 Use a local SMTP capture server such as Mailpit or a test-only SMTP fixture. Never
 send automated test messages to real users. Unit tests exercise policy, crypto,
-configuration, rendering, and the SMTP protocol. Database suites opt in only to
-explicitly supplied disposable databases:
+configuration, rendering, and the SMTP protocol. The database suites run on
+disposable databases of their own; see
+[Database tests](site/contributing.md#database-tests):
 
 ```sh
-FLARE_EMAIL_AUTH_DATABASE_URL=postgresql://dev@127.0.0.1:55432/flare_email_test \
-FLARE_EMAIL_DELIVERY_DATABASE_URL=postgresql://dev@127.0.0.1:55432/flare_email_delivery \
-FLARE_EMAIL_CONFIG_DATABASE_URL=postgresql://dev@127.0.0.1:55432/flare_email_config_test \
-bun run test
+node .agents/skills/verify/flare.mjs test __tests__/email
 ```
 
-Create and migrate those databases before running the tests. These suites delete
-their fixtures and must not point at an application database. The Code Quality CI
-job provisions these databases and runs the integration tests on every PR.
+The Code Quality CI job runs them on every PR.

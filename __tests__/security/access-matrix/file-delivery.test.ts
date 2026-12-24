@@ -39,8 +39,6 @@ vi.mock('@/lib/auth/server', () => ({
 const databaseUrl = requireMatrixDatabaseUrl('delivery')
 const suite = databaseUrl ? describe : describe.skip
 
-vi.setConfig({ testTimeout: 30_000 })
-
 // Minimal valid 1x1 PNG
 const TINY_PNG = Buffer.from(
   'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=',

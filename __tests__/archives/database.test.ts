@@ -17,6 +17,8 @@ import {
   vi,
 } from 'vitest'
 
+import { testDatabaseUrl } from '../helpers/database'
+
 const state = vi.hoisted(() => ({
   userId: 'archive-owner',
   version: 1,
@@ -87,11 +89,8 @@ const storage = {
   },
 }
 
-const databaseUrl = process.env.FLARE_ARCHIVE_DATABASE_URL
+const databaseUrl = testDatabaseUrl('archive')
 const suite = databaseUrl ? describe : describe.skip
-
-// Real queries; a full parallel run can take one past the 5 s default.
-vi.setConfig({ testTimeout: 30_000 })
 
 suite('archive publication against disposable PostgreSQL', () => {
   let prisma: typeof import('@/lib/database/prisma').prisma
@@ -108,21 +107,7 @@ suite('archive publication against disposable PostgreSQL', () => {
   let defaultPermissions: string[]
 
   beforeAll(async () => {
-    const url = new URL(databaseUrl!)
-    if (
-      !['postgres:', 'postgresql:'].includes(url.protocol) ||
-      !['localhost', '127.0.0.1'].includes(url.hostname) ||
-      !['/flare_archive_test_local', '/flare_archive_test_ci'].includes(
-        url.pathname
-      ) ||
-      [...url.searchParams].some(
-        ([key, value]) => key !== 'schema' || value !== 'public'
-      )
-    )
-      throw new Error(
-        'Use the exact disposable local flare_archive_test_local or flare_archive_test_ci database with public schema.'
-      )
-    vi.stubEnv('DATABASE_URL', url.toString())
+    vi.stubEnv('DATABASE_URL', databaseUrl!)
     prisma = (await import('@/lib/database/prisma')).prisma
     codec = await import('@/lib/archives/codec')
     listing = await import('@/app/api/files/[id]/archive/route')

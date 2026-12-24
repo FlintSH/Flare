@@ -258,4 +258,4 @@ Set `FLARE_ROLES_UI_SCREENSHOTS=docs/images/roles` only when intentionally refre
 
 To check that the dashboard bar follows the same permissions, run `node scripts/navigation/verify-ui.cjs` against this instance afterward. [Navigation browser checks](/contributing#navigation-browser-checks) describes what it covers.
 
-The separate [PostgreSQL regression recipe](/contributing#database-permission-and-avatar-regression-tests) verifies transaction, cleanup, and avatar-upload races. Set both `FLARE_ROLES_DATABASE_URL` and `FLARE_AVATAR_DATABASE_URL` to separate disposable databases; omitting either skips its suite. These are separate from the running browser-demo instance above.
+The separate [database tests](/contributing#database-tests) verify transaction, cleanup, and avatar-upload races on databases of their own, not on the running browser-demo instance above.

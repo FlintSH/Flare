@@ -10,6 +10,8 @@ import {
 } from '@/lib/permissions/catalog'
 import { EVERYONE_ROLE } from '@/lib/permissions/policy'
 
+import { testDatabaseUrl } from '../../helpers/database'
+
 export const MATRIX_ORIGIN = 'http://localhost:3190'
 export const ALLOWED_CORS_ORIGIN = 'http://allowed.example.test'
 export const EVIL_CORS_ORIGIN = 'http://evil.example.test'
@@ -28,28 +30,10 @@ export function matrixUrlId(base: string): string {
 /** The owner's URL ID, which names their upload directory. */
 export const matrixOwnerUrlId = () => matrixUrlId('own01')
 
-/**
- * The disposable database for one test file: `flare_access_matrix_test_<file>`
- * on the server `FLARE_ACCESS_MATRIX_DATABASE_URL` names. Each file resets its
- * own database, so the files can run in parallel.
- */
+/** The disposable database of one test file, so the files can run in parallel. */
 export function requireMatrixDatabaseUrl(file: string): string | null {
   matrixFile = file
-  const raw = process.env.FLARE_ACCESS_MATRIX_DATABASE_URL
-  if (!raw) return null
-  const url = new URL(raw)
-  if (
-    !['postgres:', 'postgresql:'].includes(url.protocol) ||
-    !['localhost', '127.0.0.1'].includes(url.hostname) ||
-    url.pathname !== '/flare_access_matrix_test' ||
-    !/^[a-z0-9_]+$/.test(file)
-  ) {
-    throw new Error(
-      `Refusing to run access matrix tests against non-disposable DB: ${url.pathname}`
-    )
-  }
-  url.pathname = `/flare_access_matrix_test_${file}`
-  return url.toString()
+  return testDatabaseUrl(`access_matrix_${file}`)
 }
 
 export interface MatrixWorld {
