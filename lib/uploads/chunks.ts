@@ -12,7 +12,7 @@ import { join } from 'node:path'
 import { z } from 'zod'
 
 import type { AuthenticatedUser } from '@/lib/auth/api-auth'
-import { getConfig } from '@/lib/config'
+import { getConfig, readConfig } from '@/lib/config'
 import { lockUploadSession } from '@/lib/database/locks'
 import { prisma } from '@/lib/database/prisma'
 import { hashFilePassword } from '@/lib/files/password-hash'
@@ -26,6 +26,7 @@ import { getStorageProviderForTarget } from '@/lib/storage/target-provider'
 import {
   captureStorageTarget,
   parseStorageTarget,
+  s3StorageTarget,
   sameStorageTarget,
 } from '@/lib/storage/targets'
 import type { StorageTarget } from '@/lib/storage/targets'
@@ -170,15 +171,18 @@ export interface UploadMetadata {
   storageTarget?: StorageTarget
 }
 
+const storageChanged = () =>
+  new UploadError(
+    'Storage changed during this upload. Please start a new upload.',
+    409
+  )
+
 /** A multipart ID belongs to the backend that started it, so a storage change ends the upload. */
 export async function getUploadStorage(metadata: UploadMetadata) {
   const target = parseStorageTarget(metadata.storageTarget)
   const storage = await getStorageProvider()
   if (!target || !sameStorageTarget(target, captureStorageTarget(storage)))
-    throw new UploadError(
-      'Storage changed during this upload. Please start a new upload.',
-      409
-    )
+    throw storageChanged()
   return storage
 }
 
@@ -734,6 +738,16 @@ async function joinAndPublish(
         mimeType: metadata.mimeType,
         size,
         signal: deadline,
+        // Downloads read the active storage, which may have changed while the
+        // parts were joined.
+        authorize: async (tx) => {
+          const { provider, s3 } = (await readConfig(tx)).settings.general
+            .storage
+          const active: StorageTarget =
+            provider === 's3' ? s3StorageTarget(s3) : { provider }
+          if (!sameStorageTarget(captureStorageTarget(storage), active))
+            throw storageChanged()
+        },
         ...settings,
       })
       return { file, created: true }

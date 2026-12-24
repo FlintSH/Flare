@@ -114,6 +114,7 @@ vi.mock('@/lib/storage/targets', () => ({
     provider: storage.kind,
   }),
   parseStorageTarget: (target: unknown) => target ?? null,
+  s3StorageTarget: () => ({ provider: 's3' }),
   sameStorageTarget: (a: { provider?: string }, b: { provider?: string }) =>
     a?.provider === b?.provider,
 }))
@@ -127,6 +128,12 @@ vi.mock('@/lib/uploads/finalize', () => ({
     displayName: filename,
     urlSafeName: filename,
   })),
+}))
+
+// Mocks outlive vi.resetModules(), so the options mock below and a freshly
+// imported chunks.ts keep sharing one HttpError class.
+vi.mock('@/lib/http/errors', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/http/errors')>()),
 }))
 
 vi.mock('@/lib/uploads/options', async (importOriginal) => {
@@ -399,6 +406,23 @@ describe('chunked upload concurrency & cleanup invariants', () => {
     ).rejects.toMatchObject({ status: 404 })
     expect(mocks.finalizeUpload).not.toHaveBeenCalled()
     expect(mocks.deleteFile).toHaveBeenLastCalledWith(metadata.fileKey)
+  })
+
+  it('refuses a file whose storage was switched while its parts were joined', async () => {
+    const { chunks, metadata } = await seedSession('switching1')
+    mocks.completeMultipartUpload.mockImplementation(async () => {
+      mocks.storageKind = 's3'
+    })
+    mocks.finalizeUpload.mockImplementation(async (input) => {
+      await input.authorize(input.transaction)
+      return publishes(metadata)()
+    })
+
+    await expect(
+      chunks.completeChunkUpload(user, 'switching1', complete)
+    ).rejects.toMatchObject({ status: 409 })
+    expect(mocks.committedFile).toBeNull()
+    expect(mocks.deleteFile).toHaveBeenCalledWith(metadata.fileKey)
   })
 
   it('keeps an upload usable after the S3 keys change', async () => {
