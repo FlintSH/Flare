@@ -4,18 +4,13 @@ import { type AddressInfo, isIP } from 'node:net'
 import { auditSettled } from '@/lib/audit'
 import { closePgPool, openDirectPool } from '@/lib/database/pg'
 import { prisma } from '@/lib/database/prisma'
-import {
-  listenHost,
-  listenPort,
-  recordListenPort,
-} from '@/lib/http/listen-address'
+import { listenPort, recordListenPort } from '@/lib/http/listen-address'
 import { loggers } from '@/lib/logger'
 import { runStartupTasks } from '@/lib/startup'
 
 import { createApp } from './app'
 import { CONNECTION_LIMITS, createRequestHandler, listen } from './connections'
 import { STALL_MS, untilDelivered } from './delivery'
-import { type StoppableServer, startNodeFallbackServer } from './node-fallback'
 
 const logger = loggers.startup
 
@@ -125,7 +120,7 @@ async function startServer() {
   const app = createApp()
   const { idleSeconds } = CONNECTION_LIMITS
 
-  let server: StoppableServer
+  let server: { stop(closeActiveConnections?: boolean): Promise<void> }
   let boundPort: number
   let closeVite: (() => Promise<void>) | undefined
   // The dev server keeps Vite's HMR WebSocket open for as long as a tab is,
@@ -285,7 +280,7 @@ async function startServer() {
     server = devServer
     closeActiveConnections = true
     boundPort = announce('Flare dev server', devServer)
-  } else if (typeof Bun !== 'undefined') {
+  } else {
     const handleRequest = createRequestHandler(app.fetch)
     const prodServer = listen((hostname) =>
       Bun.serve({
@@ -299,16 +294,6 @@ async function startServer() {
 
     server = prodServer
     boundPort = announce('Flare server', prodServer)
-  } else {
-    // Transitional fallback when invoked under Node.js (e.g. default-branch
-    // preview wrapper before main switches to Bun). Production runs on Bun.
-    const fallback = await startNodeFallbackServer(
-      app.fetch,
-      port,
-      listenHost()
-    )
-    server = fallback
-    boundPort = announce('Flare server (Node fallback)', fallback)
   }
 
   void runStartupTasks().catch((error) => {
