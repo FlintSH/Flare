@@ -5,7 +5,7 @@ import { ErrorAlert } from '@/components/shared/error-alert'
 import { Icons } from '@/components/shared/icons'
 import { Button } from '@/components/ui/button'
 
-import { signIn } from '@/lib/auth/client'
+import { signInWithSso } from '@/lib/auth/client'
 import {
   LOCAL_SIGN_IN_PATH,
   SSO_START_FAILED,
@@ -28,9 +28,7 @@ export function OidcAutoRedirect({
     : errorCode && getOidcErrorMessage(errorCode)
 
   function redirectToOidc() {
-    signIn('oidc', { callbackUrl: '/dashboard' }).catch(() =>
-      setStartFailed(true)
-    )
+    signInWithSso('/dashboard').catch(() => setStartFailed(true))
   }
 
   useEffect(() => {

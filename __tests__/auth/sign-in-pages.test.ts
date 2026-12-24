@@ -28,7 +28,7 @@ vi.mock('@/lib/config', async (importOriginal) => {
   }
 })
 vi.mock('@/lib/auth/server', () => ({
-  getRequestSession: mocks.session,
+  getServerSession: mocks.session,
 }))
 vi.mock('@/lib/email/config', () => ({
   getEmailCapabilities: mocks.capabilities,
@@ -41,7 +41,7 @@ vi.mock('@/lib/router/navigation', () => ({
   useRouter: () => ({ push: vi.fn(), refresh: vi.fn() }),
   useSearchParams: () => new URLSearchParams(),
 }))
-vi.mock('@/lib/auth/client', () => ({ signIn: vi.fn() }))
+vi.mock('@/lib/auth/client', () => ({ signInWith: vi.fn() }))
 vi.mock('@/components/customization/instance-brand', () => ({
   InstanceBrand: () => null,
 }))

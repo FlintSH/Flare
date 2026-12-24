@@ -34,7 +34,6 @@ vi.mock('@/lib/config', async (importOriginal) => ({
 }))
 // The metadata endpoints read no cookie; these prove nothing asks.
 vi.mock('@/lib/auth', () => ({
-  authOptions: {},
   getAccessSession: mocks.session,
 }))
 vi.mock('@/lib/auth/server', () => ({ getServerSession: mocks.session }))

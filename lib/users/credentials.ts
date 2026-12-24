@@ -3,22 +3,13 @@ import { randomUUID } from 'node:crypto'
 
 import { sessionRevocation } from '@/lib/auth/security/service'
 import { invalidateEmailTokens } from '@/lib/email/tokens'
-import { hashPassword } from '@/lib/security/password-hash'
-
-/**
- * The stored form of an account password: its Argon2id PHC hash. Hash before a
- * transaction, so that no lock waits for password hashing.
- */
-export function hashAccountPassword(password: string) {
-  return hashPassword(password)
-}
 
 export function newUploadToken() {
   return randomUUID()
 }
 
 interface CredentialChange {
-  /** A new password, as `hashAccountPassword` stores it. */
+  /** A new password, as `hashPassword` stores it. */
   password?: string
   /** A new sign-in address; `verified` when a link sent to it confirmed it. */
   email?: { address: string; verified: boolean }

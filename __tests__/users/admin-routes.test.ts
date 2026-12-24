@@ -2,7 +2,6 @@ import {
   POST as emailAction,
   GET as emailStatus,
 } from '@/app/api/users/[id]/email/route'
-import { POST as readUser } from '@/app/api/users/[id]/login/route'
 import { GET, POST, PUT } from '@/app/api/users/route'
 import type { User } from '@prisma/client'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
@@ -393,46 +392,6 @@ describe('PUT /api/users', () => {
       error: 'User not found',
     })
     expect(mocks.db.$transaction).not.toHaveBeenCalled()
-  })
-})
-
-describe('POST /api/users/[id]/login', () => {
-  const url = `https://flare.example/api/users/${target.id}/login`
-
-  it('answers one account by id', async () => {
-    const summary = {
-      id: target.id,
-      name: target.name,
-      email: target.email,
-      image: null,
-      roles: [],
-    }
-    mocks.db.user.findUnique.mockResolvedValue(summary)
-    const response = await readUser(
-      new Request(url, { method: 'POST' }),
-      params
-    )
-    expect(response.status).toBe(200)
-    expect(await response.json()).toEqual(summary)
-    expect(mocks.db.user.findUnique).toHaveBeenCalledWith({
-      where: { id: target.id },
-      select: { id: true, name: true, email: true, image: true, roles: true },
-    })
-  })
-
-  it('needs users.read and answers 404 for an unknown account', async () => {
-    signIn(['users.update'])
-    expect(
-      (await readUser(new Request(url, { method: 'POST' }), params)).status
-    ).toBe(403)
-    signIn(['users.read'])
-    mocks.db.user.findUnique.mockResolvedValue(null)
-    const response = await readUser(
-      new Request(url, { method: 'POST' }),
-      params
-    )
-    expect(response.status).toBe(404)
-    expect(await response.json()).toEqual({ error: 'User not found' })
   })
 })
 

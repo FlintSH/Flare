@@ -429,7 +429,7 @@ describe("every action that ends an account's agents", () => {
         'sessionRevocation',
         'changeCredentials'
       ).sort(),
-      'A new caller ends agents too: name what it does here and in the comment on sessionRevocation, and add it to the database suite'
+      'A new caller ends agents too: name what it does here and add it to the database suite'
     ).toEqual(expected.sort())
   })
 
@@ -451,36 +451,6 @@ describe("every action that ends an account's agents", () => {
     expect(body.indexOf('revokeAccountConnections(tx, userId')).toBeLessThan(
       body.indexOf('sessionVersion: { increment: 1 }')
     )
-  })
-
-  it('says at the hook which actions those are, and why', () => {
-    const source = readFileSync(
-      resolve(repo, 'lib/auth/security/service.ts'),
-      'utf8'
-    )
-    const start = source.indexOf('export async function sessionRevocation(')
-    // The comment as running text, however its lines are broken.
-    const comment = source
-      .slice(source.lastIndexOf('/**', start), start)
-      .replace(/\n \*/g, ' ')
-      .replace(/\s+/g, ' ')
-    for (const phrase of [
-      '"I may be compromised"',
-      '"How I sign in changed"',
-      'signing out everywhere',
-      'an administrator signing the account out',
-      'a new password',
-      'reset from an emailed link',
-      'a new sign-in address',
-      'turning the authenticator on or off',
-      'replacing its recovery codes',
-      'adding or removing a passkey',
-      'requiring passkeys or no longer requiring them',
-      'replacing passkey recovery codes',
-      'Signing out one session, renaming a passkey and losing a role permission end no agent',
-    ])
-      expect(comment, phrase).toContain(phrase)
-    expect(comment).not.toMatch(/[\u2013\u2014]/)
   })
 })
 

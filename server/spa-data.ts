@@ -16,7 +16,7 @@ import {
 } from '@/components/dashboard/navigation'
 import { initialThemeStyles } from '@/components/theme/initial-theme-styles'
 
-import { type Session, getRequestSession } from '@/lib/auth/server'
+import { type Session, getServerSession } from '@/lib/auth/server'
 import { SIGN_IN_PATH, isLocalSignIn } from '@/lib/auth/sign-in'
 import { getConfig, getConfigOrDefaults } from '@/lib/config'
 import { maxUploadLimitBytes } from '@/lib/config/limits'
@@ -204,7 +204,7 @@ export async function loadSpaBootstrap(
   const [config, setupComplete, session] = await Promise.all([
     getConfigOrDefaults(),
     pageSetupStatus(),
-    getRequestSession(request).catch((error: unknown) => {
+    getServerSession(request).catch((error: unknown) => {
       if (needsSession) throw error
       return undefined
     }),

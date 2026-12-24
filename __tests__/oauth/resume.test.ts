@@ -26,7 +26,6 @@ vi.mock('@/lib/config', async (importOriginal) => ({
   getConfig: mocks.config,
 }))
 vi.mock('@/lib/auth', () => ({
-  authOptions: {},
   getAccessSession: mocks.session,
 }))
 vi.mock('@/lib/auth/server', () => ({ getServerSession: mocks.session }))
@@ -348,12 +347,6 @@ describe('the proxy', () => {
   })
 
   it.each<[string, Record<string, string>]>([
-    ['a router prefetch', { ...NAVIGATION, 'next-router-prefetch': '1' }],
-    ['an RSC request', { ...NAVIGATION, rsc: '1' }],
-    [
-      'a request with a router state tree',
-      { ...NAVIGATION, 'next-router-state-tree': '%5B%22%22%5D' },
-    ],
     ['a browser prefetch', { ...NAVIGATION, 'sec-purpose': 'prefetch' }],
     [
       'a browser prerender',

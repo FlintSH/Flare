@@ -11,8 +11,9 @@ import {
   vi,
 } from 'vitest'
 
-import { signIn } from '@/lib/auth/client'
+import { signInWithSso } from '@/lib/auth/client'
 import { handleAuthRequest } from '@/lib/auth/handler'
+import { clearOidcDiscoveryCache } from '@/lib/auth/oidc'
 import type { FlareConfig } from '@/lib/config'
 import { type RoleSummary } from '@/lib/permissions/catalog'
 
@@ -413,9 +414,7 @@ function browser() {
       .join('; ')
     if (cookieHeader) headers.set('cookie', cookieHeader)
     const response = await handleAuthRequest(
-      new Request(url.toString(), { ...init, headers }),
-      url.pathname.replace(/^\/api\/auth\//, '').split('/'),
-      { secret: 'isolated-test-session-secret' }
+      new Request(url.toString(), { ...init, headers })
     )
     for (const header of response.headers.getSetCookie()) {
       const [pair, ...attrs] = header.split(';').map((part) => part.trim())
@@ -521,6 +520,7 @@ describe.sequential('OIDC protocol and application sign-in', () => {
     }
     issuer = `http://127.0.0.1:${address.port}`
     vi.stubEnv('NEXTAUTH_URL', 'http://localhost:3000')
+    vi.stubEnv('NEXTAUTH_SECRET', 'isolated-test-session-secret')
   })
 
   afterAll(async () => {
@@ -533,6 +533,7 @@ describe.sequential('OIDC protocol and application sign-in', () => {
 
   beforeEach(() => {
     vi.clearAllMocks()
+    clearOidcDiscoveryCache()
     db.rows = [makeUser()]
     db.sessions = []
     Object.assign(db.oidc, {
@@ -889,7 +890,7 @@ describe.sequential('OIDC protocol and application sign-in', () => {
       }
     )
     try {
-      await signIn('oidc', { callbackUrl: '/dashboard' })
+      await signInWithSso('/dashboard')
     } finally {
       vi.unstubAllGlobals()
     }

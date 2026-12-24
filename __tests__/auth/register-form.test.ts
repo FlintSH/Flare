@@ -16,13 +16,13 @@ import { LOCAL_SIGN_IN_PATH } from '@/lib/auth/sign-in'
 
 const mocks = vi.hoisted(() => ({
   register: vi.fn(),
-  signIn: vi.fn(),
+  signInWith: vi.fn(),
   push: vi.fn(),
 }))
 vi.mock('@/lib/router/navigation', () => ({
   useRouter: () => ({ push: mocks.push }),
 }))
-vi.mock('@/lib/auth/client', () => ({ signIn: mocks.signIn }))
+vi.mock('@/lib/auth/client', () => ({ signInWith: mocks.signInWith }))
 vi.mock('@/lib/client/request', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/client/request')>()),
   apiRequest: mocks.register,
@@ -48,9 +48,12 @@ it.each(['refused', 'offline'])(
   async (failure) => {
     mocks.register.mockResolvedValue({})
     if (failure === 'offline')
-      mocks.signIn.mockRejectedValue(new Error('Network error'))
+      mocks.signInWith.mockRejectedValue(new Error('Network error'))
     else
-      mocks.signIn.mockResolvedValue({ ok: false, error: 'CredentialsSignin' })
+      mocks.signInWith.mockResolvedValue({
+        ok: false,
+        error: 'CredentialsSignin',
+      })
     submit()
     const notice = await screen.findByRole('status')
     expect(notice.textContent).toContain('Account created.')
@@ -65,7 +68,7 @@ it.each(['refused', 'offline'])(
 
 it('preserves the verification step after a successful sign-in', async () => {
   mocks.register.mockResolvedValue({ nextAction: 'verify_email' })
-  mocks.signIn.mockResolvedValue({ ok: true, error: null })
+  mocks.signInWith.mockResolvedValue({ ok: true, error: null })
   submit()
   await waitFor(() =>
     expect(mocks.push).toHaveBeenCalledWith('/auth/verify-email')
@@ -84,7 +87,7 @@ it('allows retry when the registration request fails', async () => {
   const button = screen.getByRole('button', { name: 'Create account' })
   expect(button.hasAttribute('disabled')).toBe(false)
   mocks.register.mockResolvedValueOnce({})
-  mocks.signIn.mockResolvedValueOnce({ ok: true })
+  mocks.signInWith.mockResolvedValueOnce({ ok: true })
   fireEvent.submit(button.closest('form')!)
   await waitFor(() => expect(mocks.push).toHaveBeenCalledWith('/dashboard'))
 })

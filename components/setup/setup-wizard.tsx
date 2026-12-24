@@ -51,7 +51,7 @@ import { Label } from '@/components/ui/label'
 import { RadioGroup } from '@/components/ui/radio-group'
 import { Switch } from '@/components/ui/switch'
 
-import { signIn } from '@/lib/auth/client'
+import { signInWith } from '@/lib/auth/client'
 import { apiRequest } from '@/lib/client/request'
 import Link from '@/lib/router/link'
 import { useRouter } from '@/lib/router/navigation'
@@ -178,12 +178,11 @@ async function createInstance(
   })
   onCreated()
   try {
-    const session = await signIn('credentials', {
+    const { ok } = await signInWith('credentials', {
       email: data.admin.email,
       password: data.admin.password,
-      redirect: false,
     })
-    return Boolean(session?.ok && !session.error)
+    return ok
   } catch {
     return false
   }

@@ -14,7 +14,7 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 
-import { signIn } from '@/lib/auth/client'
+import { signInWith, signInWithSso } from '@/lib/auth/client'
 import {
   RECOVERY_CODE_INPUT_LENGTH,
   SECURITY_CODE_MAX_LENGTH,
@@ -50,19 +50,19 @@ interface LoginFormProps {
 
 type Credentials = { email: string; password: string }
 
-type SignInResult = Awaited<ReturnType<typeof signIn>>
+type SignInResult = Awaited<ReturnType<typeof signInWith>>
 
 /** What a password sign-in's answer asks the form to do next. */
 function credentialOutcome(
   result: SignInResult,
   twoFactorRequired: boolean
 ): 'two-factor' | 'passkey' | 'signed-in' | { error: string } {
-  if (result?.error === SignInError.TwoFactorRequired) return 'two-factor'
-  if (result?.error === SignInError.PasskeyRequired) return 'passkey'
-  if (!result || result.error)
+  if (result.error === SignInError.TwoFactorRequired) return 'two-factor'
+  if (result.error === SignInError.PasskeyRequired) return 'passkey'
+  if (result.error)
     return {
       error:
-        result?.error === SignInError.TooManyAttempts
+        result.error === SignInError.TooManyAttempts
           ? TOO_MANY_SIGN_IN_ATTEMPTS
           : twoFactorRequired
             ? 'That code didn’t work. Try a new authenticator code or an unused recovery code. If that fails, go back and check your password.'
@@ -73,8 +73,8 @@ function credentialOutcome(
 
 /** The error a passkey recovery sign-in's answer shows, or null when it worked. */
 function recoveryError(result: SignInResult) {
-  if (result?.ok && !result.error) return null
-  return result?.error === SignInError.TooManyAttempts
+  if (result.ok) return null
+  return result.error === SignInError.TooManyAttempts
     ? TOO_MANY_SIGN_IN_ATTEMPTS
     : 'Couldn’t sign in. Check your email and use an unused code from your latest set of passkey recovery codes.'
 }
@@ -120,7 +120,7 @@ export function LoginForm({
     setLoading('oidc')
     setError(null)
     try {
-      await signIn('oidc', { callbackUrl: '/dashboard' })
+      await signInWithSso('/dashboard')
     } catch {
       setError(SSO_START_FAILED)
       setLoading(null)
@@ -141,11 +141,9 @@ export function LoginForm({
 
   async function recoverWithCode(data: FormData) {
     try {
-      const result = await signIn('passkey-recovery', {
-        email: data.get('email'),
-        code: data.get('code'),
-        redirect: false,
-        callbackUrl: '/dashboard',
+      const result = await signInWith('passkey-recovery', {
+        email: String(data.get('email')),
+        code: String(data.get('code')),
       })
       const problem = recoveryError(result)
       if (problem) setError(problem)
@@ -158,11 +156,9 @@ export function LoginForm({
 
   async function signInWithPassword(data: FormData, credentials: Credentials) {
     try {
-      const result = await signIn('credentials', {
+      const result = await signInWith('credentials', {
         ...credentials,
-        ...(twoFactorRequired ? { code: data.get('code') } : {}),
-        redirect: false,
-        callbackUrl: '/dashboard',
+        ...(twoFactorRequired ? { code: String(data.get('code')) } : {}),
       })
       const outcome = credentialOutcome(result, twoFactorRequired)
       if (outcome === 'two-factor') {

@@ -12,7 +12,7 @@ import { assertPublicIdsFree } from './public-id-claim'
 export interface AccountEdit {
   name?: string
   email?: string
-  /** A new password, as `hashAccountPassword` stores it. */
+  /** A new password, as `hashPassword` stores it. */
   password?: string
   urlId?: string
   /** Null removes the vanity ID. */

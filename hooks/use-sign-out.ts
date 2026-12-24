@@ -15,7 +15,7 @@ export function useSignOut({
       // The local form. With SSO auto-login, the usual sign-in page sends the
       // person straight back to their provider, which signs them in again or,
       // once they deleted their account, can provision a new one.
-      await signOut({ callbackUrl: LOCAL_SIGN_IN_PATH })
+      await signOut(LOCAL_SIGN_IN_PATH)
     } catch (error) {
       if (onError) return onError(error)
       toastError('Couldn’t sign out', 'Try again.')

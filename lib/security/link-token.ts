@@ -1,8 +1,8 @@
 import { randomBytes } from 'node:crypto'
 
 /**
- * A secret that a link carries, such as an invite link or an emailed account
- * link: 256 random bits in base64url, 43 characters.
+ * A random secret: 256 bits in base64url, 43 characters. Shared folders,
+ * invites, emailed account links and sign-in challenges carry one.
  */
 export function newLinkToken() {
   return randomBytes(32).toString('base64url')

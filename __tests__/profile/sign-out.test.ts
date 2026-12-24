@@ -21,7 +21,7 @@ vi.mock('@/lib/auth/client', () => ({ signOut: vi.fn() }))
 vi.mock('@/hooks/use-toast', () => ({ toast }))
 
 const fetchMock = vi.fn<typeof fetch>()
-const localSignIn = { callbackUrl: '/auth/login?local=1' }
+const localSignIn = '/auth/login?local=1'
 
 beforeEach(() => {
   toast.mockReset()
@@ -105,7 +105,7 @@ describe('deleting your account', () => {
     await deleteAccount()
     expect(
       screen.getByRole('link', { name: 'Go to sign-in' }).getAttribute('href')
-    ).toBe(localSignIn.callbackUrl)
+    ).toBe(localSignIn)
     expect(toast).not.toHaveBeenCalled()
   })
 })

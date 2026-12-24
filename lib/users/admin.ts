@@ -17,9 +17,9 @@ import {
   requireActorPermission,
   validateRoleAssignment,
 } from '@/lib/permissions/server'
+import { hashPassword } from '@/lib/security/password-hash'
 
 import { createAccount } from './create-account'
-import { hashAccountPassword } from './credentials'
 import { updateAccount } from './update-account'
 
 // User administration for the Users page's routes and the MCP tools. Callers
@@ -176,7 +176,7 @@ export async function createUser(
   check?: UserAdminCheck
 ): Promise<UserResponse> {
   const hashedPassword = input.password
-    ? await hashAccountPassword(input.password)
+    ? await hashPassword(input.password)
     : undefined
 
   const user = await prisma.$transaction(async (tx) => {
@@ -271,7 +271,7 @@ export async function updateUser(
   }
 
   const passwordHash = input.password
-    ? await hashAccountPassword(input.password)
+    ? await hashPassword(input.password)
     : undefined
 
   const user = await prisma.$transaction(async (tx) => {

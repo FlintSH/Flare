@@ -1,8 +1,13 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { authOptions } from '@/lib/auth'
+import { credentialSignIns } from '@/lib/auth'
 import { handleAuthRequest } from '@/lib/auth/handler'
-import { authCookieNames, createCsrfToken, encodeJwt } from '@/lib/auth/jwt'
+import {
+  authCookieNames,
+  createCsrfToken,
+  decodeJwt,
+  encodeJwt,
+} from '@/lib/auth/jwt'
 import { getServerSession } from '@/lib/auth/server'
 import { DEFAULT_CONFIG } from '@/lib/config'
 import { DEFAULT_EMAIL_CONFIG } from '@/lib/email/schema'
@@ -224,6 +229,14 @@ describe('auth protocol handler (/api/auth/*)', () => {
     expect(
       ((await goodUpdate.json()) as { user: { id: string } }).user.id
     ).toBe('u-1')
+    // The new cookie leaves out the name an earlier version copied into it.
+    const [renewed] = goodUpdate.headers.getSetCookie()[0].split(';')
+    const kept = await decodeJwt({
+      token: renewed.slice(renewed.indexOf('=') + 1),
+      secret: SECRET,
+    })
+    expect(kept).toMatchObject({ id: 'u-1', sessionId: 'sess-1' })
+    expect(kept).not.toHaveProperty('name')
 
     const signout = await handleAuthRequest(
       new Request(`${APP}/api/auth/signout`, {
@@ -231,7 +244,7 @@ describe('auth protocol handler (/api/auth/*)', () => {
         headers: {
           'content-type': 'application/x-www-form-urlencoded',
           'x-auth-return-redirect': '1',
-          cookie: `${names.sessionToken}.0=${validJwe.slice(0, 20)}; ${names.sessionToken}.1=${validJwe.slice(20)}; ${names.csrfToken}=${cookieValue}`,
+          cookie: `${names.sessionToken}.0=${validJwe.slice(0, 20)}; ${names.sessionToken}.1=${validJwe.slice(20)}; ${names.csrfToken}=${encodeURIComponent(cookieValue)}`,
         },
         body: new URLSearchParams({
           csrfToken,
@@ -294,12 +307,8 @@ describe('auth protocol handler (/api/auth/*)', () => {
 
   it('reads a sign-in form with the largest passkey response', async () => {
     const { csrfToken, cookieValue } = createCsrfToken(SECRET)
-    const passkeyProvider = authOptions.providers[1]
-    if (passkeyProvider.type !== 'credentials')
-      throw new Error('Expected the passkey provider')
-    const authorize = vi
-      .spyOn(passkeyProvider.options, 'authorize')
-      .mockResolvedValueOnce(null)
+    const passkey = credentialSignIns.find(({ id }) => id === 'passkey')!
+    const authorize = vi.spyOn(passkey, 'authorize').mockResolvedValueOnce(null)
     const response = '"'.repeat(64 * 1024)
     const answer = await handleAuthRequest(
       new Request(`${APP}/api/auth/callback/passkey`, {
@@ -382,12 +391,8 @@ describe('auth protocol handler (/api/auth/*)', () => {
     )
     expect(noCsrf.status).toBe(403)
 
-    const credentialsProvider = authOptions.providers[0]
-    if (credentialsProvider.type !== 'credentials') {
-      throw new Error('Expected credentials provider')
-    }
     const authorizeSpy = vi
-      .spyOn(credentialsProvider.options, 'authorize')
+      .spyOn(credentialSignIns[0], 'authorize')
       .mockResolvedValueOnce(null)
 
     const invalid = await handleAuthRequest(

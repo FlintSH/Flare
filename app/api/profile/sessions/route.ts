@@ -1,10 +1,6 @@
 import { securityRoutes, securitySession } from '@/lib/auth/security/http'
 import { SecurityError } from '@/lib/auth/security/shared'
-import {
-  listBrowserSessions,
-  revokeBrowserSessions,
-  revokeOtherBrowserSessions,
-} from '@/lib/auth/sessions'
+import { listBrowserSessions, revokeBrowserSessions } from '@/lib/auth/sessions'
 import { routes } from '@/lib/http/route'
 
 const api = routes('/api/profile/sessions', securityRoutes)
@@ -22,8 +18,8 @@ export const GET = api(async (request) => {
 export const DELETE = api(async (request) => {
   const { session } = await securitySession(request)
   const except = new URL(request.url).searchParams.getAll('except')
-  if (!except.length) return revokeBrowserSessions(session)
+  if (!except.length) return revokeBrowserSessions(session, 'all')
   if (except.length > 1 || except[0] !== 'current')
     throw new SecurityError('Invalid security request.')
-  return revokeOtherBrowserSessions(session)
+  return revokeBrowserSessions(session, 'others')
 })

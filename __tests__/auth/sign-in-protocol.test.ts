@@ -44,7 +44,7 @@ describe('the passkey challenge cookie', () => {
       )
     ).toBe('abc_123')
     expect(readPasskeyChallengeCookie('flare-passkey-challenge=abc')).toBe('')
-    expect(readPasskeyChallengeCookie(undefined)).toBe('')
+    expect(readPasskeyChallengeCookie(null)).toBe('')
   })
 
   it('is read back without the host prefix on local HTTP development', () => {

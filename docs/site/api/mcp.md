@@ -1393,7 +1393,6 @@ No tool creates, shows, changes, rotates, or removes an API token, a screenshot 
 | -------------------------------------------- | ------------- | --------------- |
 | `/api/auth/{nextauth}`                       | GET, POST     | Never: sign-in  |
 | `/api/auth/register`                         | POST          | Never: sign-in  |
-| `/api/auth/registration-status`              | GET           | Never: sign-in  |
 | `/api/auth/passkeys/options`                 | POST          | Never: sign-in  |
 | `/api/auth/email/status`                     | GET           | Never: sign-in  |
 | `/api/auth/email/capabilities`               | GET           | Never: sign-in  |
@@ -1435,7 +1434,6 @@ These tools exist for an account whose role allows them, and the administration 
 | `/api/users`                     | POST    | `create_user`       | create_user gives the account no password and no role that holds a key permission, and creates no account while the Everyone role holds one. |
 | `/api/users`                     | PUT     | `update_user`       | update_user does not change the email address or the password, and adds no role that holds a key permission.                                 |
 | `/api/users/{id}`                | DELETE  | `delete_user`       | delete_user never deletes the account this connection acts as.                                                                               |
-| `/api/users/{id}/login`          | POST    | `get_user`          |                                                                                                                                              |
 | `/api/users/{id}/avatar`         | DELETE  | `update_user`       | update_user removes it with `remove_avatar`.                                                                                                 |
 | `/api/users/{id}/sessions`       | DELETE  | `update_user`       | update_user signs an account out with `sign_out`, never the account this connection acts as.                                                 |
 | `/api/users/{id}/email`          | GET     | `get_user`          | get_user answers it as `email_status`.                                                                                                       |
@@ -1487,7 +1485,6 @@ Logo and favicon uploads, and importing an appearance pack, stay in the browser,
 | `/api/oembed`                 | GET               | Not applicable: Flare's own pages |
 | `/api/favicon`                | GET               | Not applicable: Flare's own pages |
 | `/api/avatars/{filename}`     | GET               | Not applicable: Flare's own pages |
-| `/api/storage/type`           | GET               | Not applicable: Flare's own pages |
 | `/api/mcp`                    | POST, GET, DELETE | The MCP server itself             |
 | `/api/mcp/transfer/{ticket}`  | GET, POST         | The MCP server itself             |
 | `/api/oauth/register`         | POST              | The MCP server itself             |

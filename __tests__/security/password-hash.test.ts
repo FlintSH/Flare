@@ -46,8 +46,6 @@ vi.mock('@/lib/auth/sessions', () => ({
   findBrowserSession: vi.fn(),
   loginMetadata: vi.fn(() => ({ ipAddress: null, userAgent: null })),
   recordFailedLogin: authMocks.recordFailedLogin,
-  signOutBrowserSession: vi.fn(),
-  validateBrowserSession: vi.fn(),
 }))
 
 describe('password hashing (Argon2id + legacy bcrypt compatibility)', () => {
@@ -157,18 +155,10 @@ describe('credentials sign-in transparent rehash', () => {
     authMocks.findUnique.mockResolvedValue(user)
     authMocks.lockSecurityUser.mockResolvedValue(user)
 
-    const { authOptions } = await import('@/lib/auth')
-    const provider = authOptions.providers[0] as unknown as {
-      options: {
-        authorize: (
-          credentials: Record<string, string>,
-          req: { headers: Record<string, string> }
-        ) => Promise<{ id: string; sessionVersion: number } | null>
-      }
-    }
-    return provider.options.authorize(
+    const { credentialSignIns } = await import('@/lib/auth')
+    return credentialSignIns[0].authorize(
       { email: user.email, password },
-      { headers: {} }
+      new Headers()
     )
   }
 

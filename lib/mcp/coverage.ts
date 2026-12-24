@@ -242,7 +242,6 @@ export const API_COVERAGE: Record<
   // Signing in
   '/api/auth/{nextauth}': { GET: signIn, POST: signIn },
   '/api/auth/register': { POST: signIn },
-  '/api/auth/registration-status': { GET: signIn },
   '/api/auth/passkeys/options': { POST: signIn },
   '/api/auth/email/status': { GET: signIn },
   '/api/auth/email/capabilities': { GET: signIn },
@@ -297,8 +296,6 @@ export const API_COVERAGE: Record<
       'delete_user'
     ),
   },
-  // It answers one account's summary; nothing signs in.
-  '/api/users/{id}/login': { POST: tools('get_user') },
   '/api/users/{id}/avatar': {
     DELETE: noted(
       'update_user removes it with `remove_avatar`.',
@@ -449,7 +446,6 @@ export const API_COVERAGE: Record<
   '/api/oembed': { GET: browser },
   '/api/favicon': { GET: browser },
   '/api/avatars/{filename}': { GET: browser },
-  '/api/storage/type': { GET: browser },
 
   // The MCP server
   '/api/mcp': {

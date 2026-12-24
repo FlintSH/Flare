@@ -11,39 +11,25 @@ export interface OidcProfile {
   picture?: string | null
 }
 
-export interface OidcConfig {
+interface OidcConfig {
   autoProvision: boolean
   requireEmailVerified: boolean
   trustEmail?: boolean
   emailEnabled?: boolean
 }
 
-export interface ResolvedOidcUser {
-  id: string
-  name: string
-  email: string
-  image: string | null
-  sessionVersion: number
-}
-
 export type OidcResolveResult =
-  | { ok: true; user: ResolvedOidcUser }
+  | { ok: true; user: { id: string; sessionVersion: number } }
   | {
       ok: false
       reason:
         'no_email' | 'account_exists' | 'not_provisioned' | 'email_unverified'
     }
 
-const userSelect = {
+const existingSubjectSelect = {
   id: true,
   email: true,
-  name: true,
-  image: true,
   sessionVersion: true,
-} as const
-
-const existingSubjectSelect = {
-  ...userSelect,
   totpSecret: true,
   passkeyRequired: true,
   emailVerified: true,
@@ -83,7 +69,7 @@ export async function resolveOidcUser(
         },
       })
     }
-    return { ok: true, user: toResolvedUser(existingBySubject) }
+    return { ok: true, user: existingBySubject }
   }
 
   const email = profile.email
@@ -97,7 +83,7 @@ export async function resolveOidcUser(
 
   const existingByEmail = await prisma.user.findUnique({
     where: { email },
-    select: userSelect,
+    select: { id: true },
   })
 
   if (existingByEmail) {
@@ -132,21 +118,5 @@ export async function resolveOidcUser(
 
   if (!created) return { ok: false, reason: 'account_exists' }
 
-  return { ok: true, user: toResolvedUser(created) }
-}
-
-function toResolvedUser(user: {
-  id: string
-  email: string | null
-  name: string | null
-  image: string | null
-  sessionVersion: number
-}): ResolvedOidcUser {
-  return {
-    id: user.id,
-    email: user.email || '',
-    name: user.name || '',
-    image: user.image,
-    sessionVersion: user.sessionVersion,
-  }
+  return { ok: true, user: created }
 }

@@ -70,8 +70,6 @@ const ROUTES: RouteTable = {
   '/api/auth/passkeys/options': () =>
     import('@/app/api/auth/passkeys/options/route'),
   '/api/auth/register': () => import('@/app/api/auth/register/route'),
-  '/api/auth/registration-status': () =>
-    import('@/app/api/auth/registration-status/route'),
   '/api/auth/security/passkeys/options': () =>
     import('@/app/api/auth/security/passkeys/options/route'),
   '/api/auth/security/passkeys/recovery-codes': () =>
@@ -212,7 +210,6 @@ const ROUTES: RouteTable = {
   // Setup, Storage, Tags, Updates
   '/api/setup/check': () => import('@/app/api/setup/check/route'),
   '/api/setup': () => import('@/app/api/setup/route'),
-  '/api/storage/type': () => import('@/app/api/storage/type/route'),
   '/api/tags/:id/apply': () => import('@/app/api/tags/[id]/apply/route'),
   '/api/tags/:id': () => import('@/app/api/tags/[id]/route'),
   '/api/tags': () => import('@/app/api/tags/route'),
@@ -237,7 +234,6 @@ const ROUTES: RouteTable = {
   '/api/users/:id/files/:fileId': () =>
     import('@/app/api/users/[id]/files/[fileId]/route'),
   '/api/users/:id/files': () => import('@/app/api/users/[id]/files/route'),
-  '/api/users/:id/login': () => import('@/app/api/users/[id]/login/route'),
   '/api/users/:id/sessions': () =>
     import('@/app/api/users/[id]/sessions/route'),
   '/api/users/:id/urls/:urlId': () =>
@@ -265,7 +261,6 @@ const FILE_ROUTES: RouteTable = {
 /** The parameter that holds the rest of the path under each `*`. */
 const CATCH_ALL_PARAMS: Record<string, string> = {
   '/.well-known/oauth-protected-resource/*': 'resource',
-  '/api/auth/*': 'nextauth',
   '/api/files/*': 'path',
 }
 

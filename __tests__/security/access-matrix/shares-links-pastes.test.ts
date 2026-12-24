@@ -28,7 +28,6 @@ const sessionMock = vi.hoisted(() => ({
   current: null as ReturnType<typeof sessionFor> | null,
 }))
 vi.mock('@/lib/auth', () => ({
-  authOptions: {},
   getAccessSession: vi.fn(async () => sessionMock.current),
 }))
 vi.mock('@/lib/auth/server', () => ({

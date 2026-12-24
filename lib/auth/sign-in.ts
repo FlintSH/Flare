@@ -3,7 +3,7 @@ import { SECURITY_LIMIT_MINUTES } from './security/policy'
 // What the login page and the server's sign-in steps say to each other: the
 // errors a sign-in reports and the page's parameters. Browser-safe.
 
-/** Errors the credentials providers throw; NextAuth hands the form the code as `error`. */
+/** Errors a sign-in throws; the form gets the code as `error`. */
 export const SignInError = {
   /** The password is right, and the account also needs its authenticator. */
   TwoFactorRequired: 'TwoFactorRequired',

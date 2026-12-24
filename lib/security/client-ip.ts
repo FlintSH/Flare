@@ -92,15 +92,3 @@ export function clientNetwork(headers: HeaderSource): string | null {
   const zeros = Array<string>(8 - head.length - tail.length).fill('0')
   return `${[...head, ...zeros, ...tail].slice(0, 4).join(':')}::/64`
 }
-
-/** Reads a plain header record, as NextAuth passes to credential providers. */
-export function headerRecord(
-  record: Record<string, string | string[] | undefined> | undefined
-): HeaderSource {
-  return {
-    get(name) {
-      const value = record?.[name.toLowerCase()]
-      return Array.isArray(value) ? (value[0] ?? null) : (value ?? null)
-    },
-  }
-}

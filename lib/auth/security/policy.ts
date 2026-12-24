@@ -16,7 +16,6 @@ export const SECURITY_CODE_MAX_LENGTH = 80
 /** Room for an authenticator recovery code as typed, with hyphens or spaces. */
 export const RECOVERY_CODE_INPUT_LENGTH = 32
 
-/** Passkeys one account can register. */
 export const MAX_PASSKEYS = 10
 
 /** How long a security challenge lasts: a passkey sign-in or registration, or authenticator setup. */
@@ -32,7 +31,6 @@ export const RECENT_PROOF_WINDOW = 'five minutes'
 /** The window of each security attempt limit; a refused attempt waits this long. */
 export const SECURITY_LIMIT_MINUTES = 15
 
-/** How long a browser sign-in lasts. */
 export const BROWSER_SESSION_DAYS = 30
 /** How long sign-in attempts are kept, and sessions after they expire. */
 export const LOGIN_HISTORY_DAYS = 90

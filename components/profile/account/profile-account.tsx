@@ -16,7 +16,7 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 
-import { signIn, useSession } from '@/lib/auth/client'
+import { signInWithSso, useSession } from '@/lib/auth/client'
 import { RECOVERY_CODE_INPUT_LENGTH } from '@/lib/auth/security/policy'
 import { SSO_START_FAILED } from '@/lib/auth/sign-in'
 import { updateProfile } from '@/lib/client/profile'
@@ -389,8 +389,8 @@ function EmailChangeProof({
               variant="outline"
               disabled={isLoading}
               onClick={() =>
-                signIn('oidc', { callbackUrl: '/dashboard/profile' }).catch(
-                  () => toastError(SSO_START_FAILED)
+                signInWithSso('/dashboard/profile').catch(() =>
+                  toastError(SSO_START_FAILED)
                 )
               }
             >

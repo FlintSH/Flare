@@ -1,5 +1,5 @@
 import type { Prisma } from '@prisma/client'
-import { createHash, randomBytes, timingSafeEqual } from 'node:crypto'
+import { createHash, randomBytes } from 'node:crypto'
 
 import { setAuditActor, setAuditOutcome, setAuditTarget } from '@/lib/audit'
 import { lockSettings, lockUserRow } from '@/lib/database/locks'
@@ -7,6 +7,7 @@ import { prisma } from '@/lib/database/prisma'
 import { holdsAdminScope, isAdminScope } from '@/lib/integrations/bearer-routes'
 import { hashApiToken } from '@/lib/integrations/tokens'
 import { administrationOn } from '@/lib/mcp/settings'
+import { safeEqual } from '@/lib/security/safe-equal'
 
 import { findClient } from './clients'
 import {
@@ -125,12 +126,9 @@ const VERIFIER = /^[A-Za-z0-9\-._~]{43,128}$/
 
 /** Whether a verifier is the one whose S256 challenge the code was issued for. */
 function pkceMatches(verifier: string, challenge: string): boolean {
-  const computed = Buffer.from(
-    createHash('sha256').update(verifier).digest('base64url')
-  )
-  const expected = Buffer.from(challenge)
-  return (
-    computed.length === expected.length && timingSafeEqual(computed, expected)
+  return safeEqual(
+    createHash('sha256').update(verifier).digest('base64url'),
+    challenge
   )
 }
 

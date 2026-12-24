@@ -9,7 +9,7 @@ const mocks = vi.hoisted(() => ({
   getEmailConfig: vi.fn(),
   lockRoleChanges: vi.fn(),
   createAccount: vi.fn(),
-  hashAccountPassword: vi.fn(),
+  hashPassword: vi.fn(),
   recordAudit: vi.fn(),
   inviteFindUnique: vi.fn(),
   userFindFirst: vi.fn(),
@@ -35,8 +35,8 @@ vi.mock('@/lib/users/create-account', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/users/create-account')>()),
   createAccount: mocks.createAccount,
 }))
-vi.mock('@/lib/users/credentials', () => ({
-  hashAccountPassword: mocks.hashAccountPassword,
+vi.mock('@/lib/security/password-hash', () => ({
+  hashPassword: mocks.hashPassword,
 }))
 vi.mock('@/lib/audit', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/audit')>()),
@@ -68,7 +68,7 @@ function configWithRegistration(enabled: boolean) {
 beforeEach(() => {
   vi.resetAllMocks()
   mocks.getEmailConfig.mockResolvedValue(DEFAULT_EMAIL_CONFIG)
-  mocks.hashAccountPassword.mockResolvedValue('bcrypt-hash')
+  mocks.hashPassword.mockResolvedValue('bcrypt-hash')
   // An account exists, so setup is done.
   mocks.userFindFirst.mockResolvedValue({ id: 'admin' })
 })
@@ -99,7 +99,7 @@ describe('POST /api/auth/register before setup', () => {
 
       expect(response.status).toBe(404)
       expect(await response.text()).toBe('')
-      expect(mocks.hashAccountPassword).not.toHaveBeenCalled()
+      expect(mocks.hashPassword).not.toHaveBeenCalled()
       expect(mocks.lockRoleChanges).not.toHaveBeenCalled()
       expect(mocks.inviteFindUnique).not.toHaveBeenCalled()
       expect(mocks.createAccount).not.toHaveBeenCalled()
