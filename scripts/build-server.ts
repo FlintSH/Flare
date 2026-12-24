@@ -125,8 +125,8 @@ async function compileIntoBun(folder: string) {
       folder,
       ...serverEntries,
       '--bytecode',
-      // All of them would save another 30 ms a start and add 2.5 MB to every
-      // update.
+      // Compiling deeper functions too would save another 30 ms a start and add
+      // 2.5 MB to every update.
       '--bytecode-depth=1',
       '--format=esm',
       '--splitting',
