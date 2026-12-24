@@ -70,9 +70,7 @@ export const OCR_MODEL_BYTES = store.totalBytes
 /** Where the model is kept: `FLARE_OCR_MODEL_DIR`, or `uploads/.models/pp-ocrv6-small`. */
 export const ocrModelDirectory = store.directory
 export const ocrModelState = store.state
-/** Downloads the model when it isn't there yet; concurrent callers share it. */
 export const ensureOcrModel = store.ensure
-/** Whether a worker should try a download now, after any recent failure. */
 export const ocrDownloadMayStart = store.mayStart
 
 /**

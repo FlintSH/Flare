@@ -2,9 +2,13 @@ import { Prisma } from '@prisma/client'
 import { createHmac, randomBytes } from 'node:crypto'
 import { hostname } from 'node:os'
 
+import { getConfig } from '@/lib/config'
 import { prisma } from '@/lib/database/prisma'
 import { utc } from '@/lib/database/utc'
 import { loggers } from '@/lib/logger'
+
+import type { SearchIndexViewer } from './visual/indexer'
+import { countWaiting, waitingFor } from './visual/queue'
 
 /** One row per process: several can share a database. */
 const WORKER = `${hostname()}:${process.pid}`
@@ -111,10 +115,11 @@ const MIN_PACE_MS = 10_000
  * Files that left the queue done or given up on, for the pace: not one
  * waiting, nor one to be tried again, Pause or not.
  */
-const LEFT_QUEUE = Prisma.sql`"searchIndexPendingAt" IS NULL AND NOT EXISTS (
-  SELECT 1 FROM "SearchIndexFailure" s
-  WHERE s."fileId" = "File".id AND s."gaveUpAt" IS NULL
-)`
+const leftQueue = (waiting: Prisma.Sql) => Prisma.sql`NOT ${waiting}
+  AND NOT EXISTS (
+    SELECT 1 FROM "SearchIndexFailure" s
+    WHERE s."fileId" = f.id AND s."gaveUpAt" IS NULL
+  )`
 /** Finished files are listed for this long. */
 const RECENT_MS = 10 * 60_000
 
@@ -122,12 +127,6 @@ const KEY = randomBytes(32)
 /** A key for a file that lets a list keep its rows apart but names no file. */
 function opaque(id: string) {
   return createHmac('sha256', KEY).update(id).digest('base64url').slice(0, 16)
-}
-
-/** What the viewer may see of other accounts' files, as `SearchIndexViewer`. */
-export interface LiveViewer {
-  accounts: boolean
-  files: boolean
 }
 
 export interface LiveFile {
@@ -169,7 +168,6 @@ export interface SearchIndexLive {
    * finished in the last three minutes. Null until two have finished.
    */
   perMinute: number | null
-  /** What each worker is on now. */
   now: LiveWork[]
   /** The latest finished files, newest first. */
   recent: LiveResult[]
@@ -188,12 +186,14 @@ function kind(mimeType: string): LiveFile['kind'] {
  * shows or says.
  */
 export async function searchIndexLive(
-  viewer: LiveViewer,
+  viewer: SearchIndexViewer,
   options: { ocrModel: string; visualModel: string }
 ): Promise<SearchIndexLive> {
   const now = new Date()
+  const { general } = (await getConfig()).settings
+  const waiting = waitingFor(general)
   const [queued, activity, recent, spans, [pace]] = await Promise.all([
-    prisma.file.count({ where: { searchIndexPendingAt: { not: null } } }),
+    countWaiting(general),
     prisma.searchIndexActivity.findMany({
       where: { updatedAt: { gt: new Date(now.getTime() - STALE_MS) } },
       orderBy: { startedAt: 'asc' },
@@ -219,7 +219,7 @@ export async function searchIndexLive(
           ELSE length(f."ocrText") - length(replace(f."ocrText", E'\\n', '')) + 1
         END AS lines,
         s."gaveUpAt", s."fileId" IS NOT NULL AS "hasFailure",
-        f."searchIndexPendingAt" IS NOT NULL AS queued
+        ${waiting} AS queued
       FROM "File" f
       LEFT JOIN "FileVisualIndex" v
         ON v."fileId" = f.id AND v.model = ${options.visualModel}
@@ -233,9 +233,9 @@ export async function searchIndexLive(
           extract(epoch FROM (${utc(now)} - "searchIndexedAt")) / ${SPAN_SECONDS}
         )::int AS span,
         count(*) AS files
-      FROM "File"
+      FROM "File" f
       WHERE "searchIndexedAt" > ${utc(new Date(now.getTime() - SPANS * SPAN_SECONDS * 1000))}
-        AND ${LEFT_QUEUE}
+        AND ${leftQueue(waiting)}
       GROUP BY 1
     `),
     prisma.$queryRaw<
@@ -244,9 +244,9 @@ export async function searchIndexLive(
       Prisma.sql`
         SELECT count(*) AS files, min("searchIndexedAt") AS first,
           max("searchIndexedAt") AS last
-        FROM "File"
+        FROM "File" f
         WHERE "searchIndexedAt" > ${utc(new Date(now.getTime() - PACE_MS))}
-          AND ${LEFT_QUEUE}
+          AND ${leftQueue(waiting)}
       `
     ),
   ])

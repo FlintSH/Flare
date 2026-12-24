@@ -20,6 +20,7 @@ import {
   modelDirectory as visualModelDirectory,
   modelState as visualModelState,
 } from '@/lib/search/visual/model'
+import { countWaiting } from '@/lib/search/visual/queue'
 import { publicOrigin } from '@/lib/security/public-origin'
 import { sessionSecretWarnings } from '@/lib/startup/secrets'
 import { getStorageProvider, isStorageSettingsError } from '@/lib/storage'
@@ -508,7 +509,7 @@ export async function getMaintenanceSnapshot(
     prisma.dataExport.count({
       where: { expiresAt: { lte: now } },
     }),
-    prisma.file.count({ where: { searchIndexPendingAt: { not: null } } }),
+    countWaiting(config.settings.general),
     prisma.searchIndexFailure.count({ where: { gaveUpAt: { not: null } } }),
     prisma.file.count({ where: { ocrTagsPendingAt: { not: null } } }),
     prisma.$queryRaw<

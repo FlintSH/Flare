@@ -23,12 +23,7 @@ const REMEMBERED_QUERIES = 256
 /** The best-scoring files checked against the files table, at most. */
 const CANDIDATES = 2_000
 
-const stateKey = Symbol.for('flare.search.visualQueries')
-const processState = globalThis as typeof globalThis & {
-  [stateKey]?: Map<string, Promise<Float32Array>>
-}
-const queries: Map<string, Promise<Float32Array>> = (processState[stateKey] ??=
-  new Map())
+const queries = new Map<string, Promise<Float32Array>>()
 
 function queryVector(text: string): Promise<Float32Array> {
   const known = queries.get(text)
