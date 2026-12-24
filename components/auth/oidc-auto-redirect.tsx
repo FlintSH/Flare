@@ -1,12 +1,8 @@
-'use client'
-
 import { useEffect, useState } from 'react'
 
-import { AlertCircle } from 'lucide-react'
-
 import { AuthFooter, authLinkClassName } from '@/components/auth/auth-shell'
+import { ErrorAlert } from '@/components/shared/error-alert'
 import { Icons } from '@/components/shared/icons'
-import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 
 import { signIn } from '@/lib/auth/client'
@@ -50,10 +46,7 @@ export function OidcAutoRedirect({
     <div>
       <div className="space-y-6">
         {error ? (
-          <Alert variant="destructive">
-            <AlertCircle aria-hidden="true" />
-            <AlertDescription>{error}</AlertDescription>
-          </Alert>
+          <ErrorAlert error={error} />
         ) : (
           <p
             role="status"
@@ -67,7 +60,7 @@ export function OidcAutoRedirect({
             buttonText
           ) : (
             <>
-              <Icons.spinner className="animate-spin" aria-hidden="true" />
+              <Icons.spinner className="animate-spin" />
               {buttonText}
             </>
           )}

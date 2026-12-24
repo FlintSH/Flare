@@ -1,9 +1,11 @@
-'use client'
-
 import { type ReactNode, useCallback, useEffect, useState } from 'react'
 
-import { hasRecentSecurityProof } from '@/components/auth/security-api'
+import {
+  type SecurityStatus,
+  hasRecentSecurityProof,
+} from '@/components/auth/security-api'
 import { PasskeyConfirmation } from '@/components/profile/security/passkey-confirmation'
+import { FormError } from '@/components/shared/form-error'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
@@ -57,19 +59,8 @@ const NEEDS_PROOF = new Set(['enroll', 'change'])
 /** Changes that send a verification email, so another must wait. */
 const STARTS_COOLDOWN = new Set(['enroll', 'resend'])
 
-/**
- * Reads the security settings again before a change that may need a recent
- * passkey. Returns why the change must wait, or null when it can go ahead.
- */
-async function recentProofProblem(
-  refreshSecurity: ReturnType<typeof useSecurityStatus>['refetch']
-) {
-  const result = await refreshSecurity()
-  if (result.error) throw result.error
-  if (!result.data) throw new Error('Couldn’t refresh your security settings.')
-  if (result.data.passkeyRequired && !hasRecentSecurityProof(result.data))
-    return 'Confirm with your passkey again. Confirmation lasts five minutes.'
-  return null
+function passkeyDue(security: SecurityStatus | undefined) {
+  return security?.passkeyRequired === true && !hasRecentSecurityProof(security)
 }
 
 function statusLine(status: AccountEmailStatus) {
@@ -102,13 +93,12 @@ export function AccountEmail({
   const [changeOpen, setChangeOpen] = useState(false)
   const [cooldown, setCooldown] = useState(0)
   const passkeyRequired = security?.passkeyRequired === true
-  const needsPasskey =
-    security?.passkeyRequired === true && !hasRecentSecurityProof(security)
   const requiresPassword = status.requiresPassword && !passkeyRequired
+  const canChange = status.canRequestChange && !status.pendingEmail
 
   const passkeyConfirmation = (
     <PasskeyStep
-      needsPasskey={needsPasskey}
+      needsPasskey={passkeyDue(security)}
       passkeyRequired={passkeyRequired}
       busy={busy}
       onBusyChange={setBusy}
@@ -146,10 +136,13 @@ export function AccountEmail({
     setError('')
     setMessage('')
     try {
-      const problem = NEEDS_PROOF.has(path)
-        ? await recentProofProblem(refreshSecurity)
-        : null
-      if (problem) setError(problem)
+      // Asked first: a request the server refuses starts the resend cooldown.
+      const latest = NEEDS_PROOF.has(path) ? await refreshSecurity() : null
+      if (latest?.error) setError(latest.error.message)
+      else if (passkeyDue(latest?.data))
+        setError(
+          'Confirm with your passkey again. Confirmation lasts five minutes.'
+        )
       else await send(path, body)
     } catch (error) {
       setError(error instanceof Error ? error.message : UPDATE_FAILED)
@@ -184,30 +177,49 @@ export function AccountEmail({
           onResend={() => void action('resend', {})}
         />
       )}
-      <ChangeEmail
-        status={status}
-        busy={busy}
-        changeOpen={changeOpen}
-        onToggle={() => {
-          setChangeOpen(!changeOpen)
-          setPassword('')
-        }}
-        newEmail={newEmail}
-        onNewEmailChange={setNewEmail}
-        requiresPassword={requiresPassword}
-        password={password}
-        onPasswordChange={setPassword}
-        passkeyConfirmation={passkeyConfirmation}
-        onCancelPending={() => void action('cancel-change', {})}
-        onSubmit={() => void action('change', { email: newEmail, password })}
-      />
+      {status.pendingEmail && (
+        <PendingChange
+          pendingEmail={status.pendingEmail}
+          requiresOldEmail={status.requiresOldEmail}
+          busy={busy}
+          onCancel={() => void action('cancel-change', {})}
+        />
+      )}
+      {status.canChangeEmail && !status.canRequestChange && (
+        <p className="text-sm text-muted-foreground">
+          Verify your current address before changing it. If you can’t access
+          that inbox, contact your administrator.
+        </p>
+      )}
+      {canChange && (
+        <Button
+          type="button"
+          variant="outline"
+          disabled={busy}
+          onClick={() => {
+            setChangeOpen(!changeOpen)
+            setPassword('')
+          }}
+        >
+          {changeOpen ? 'Cancel' : 'Change email address'}
+        </Button>
+      )}
+      {changeOpen && canChange && (
+        <ChangeForm
+          busy={busy}
+          newEmail={newEmail}
+          onNewEmailChange={setNewEmail}
+          requiresPassword={requiresPassword}
+          requiresOldEmail={status.requiresOldEmail}
+          password={password}
+          onPasswordChange={setPassword}
+          passkeyConfirmation={passkeyConfirmation}
+          onSubmit={() => void action('change', { email: newEmail, password })}
+        />
+      )}
       <div aria-live="polite" className="space-y-2">
         {message && <p className="text-sm">{message}</p>}
-        {error && (
-          <p className="text-sm text-destructive" role="alert">
-            {error}
-          </p>
-        )}
+        <FormError error={error} />
       </div>
       {restricted && (
         <div className="flex flex-wrap gap-3">
@@ -229,78 +241,6 @@ export function AccountEmail({
         </div>
       )}
     </div>
-  )
-}
-
-/** A pending change, or the way to start one. */
-function ChangeEmail({
-  status,
-  busy,
-  changeOpen,
-  onToggle,
-  newEmail,
-  onNewEmailChange,
-  requiresPassword,
-  password,
-  onPasswordChange,
-  passkeyConfirmation,
-  onCancelPending,
-  onSubmit,
-}: {
-  status: AccountEmailStatus
-  busy: boolean
-  changeOpen: boolean
-  onToggle: () => void
-  newEmail: string
-  onNewEmailChange: (email: string) => void
-  requiresPassword: boolean
-  password: string
-  onPasswordChange: (password: string) => void
-  passkeyConfirmation: ReactNode
-  onCancelPending: () => void
-  onSubmit: () => void
-}) {
-  const canChange = status.canRequestChange && !status.pendingEmail
-  return (
-    <>
-      {status.pendingEmail && (
-        <PendingChange
-          pendingEmail={status.pendingEmail}
-          requiresOldEmail={status.requiresOldEmail}
-          busy={busy}
-          onCancel={onCancelPending}
-        />
-      )}
-      {status.canChangeEmail && !status.canRequestChange && (
-        <p className="text-sm text-muted-foreground">
-          Verify your current address before changing it. If you can’t access
-          that inbox, contact your administrator.
-        </p>
-      )}
-      {canChange && (
-        <Button
-          type="button"
-          variant="outline"
-          disabled={busy}
-          onClick={onToggle}
-        >
-          {changeOpen ? 'Cancel' : 'Change email address'}
-        </Button>
-      )}
-      {changeOpen && canChange && (
-        <ChangeForm
-          busy={busy}
-          newEmail={newEmail}
-          onNewEmailChange={onNewEmailChange}
-          requiresPassword={requiresPassword}
-          requiresOldEmail={status.requiresOldEmail}
-          password={password}
-          onPasswordChange={onPasswordChange}
-          passkeyConfirmation={passkeyConfirmation}
-          onSubmit={onSubmit}
-        />
-      )}
-    </>
   )
 }
 

@@ -535,83 +535,38 @@ function ImageStage({
           />
         )}
       </div>
-      <StageFooter
-        previous={previous}
-        next={next}
-        hasPrevious={hasPrevious}
-        hasNext={hasNext}
-        navigationPending={navigationPending}
-        ready={ready}
-        failed={failed}
-        zoom={zoom}
-        fit={fit}
-        scale={scale}
-        changeZoom={changeZoom}
-        setZoom={setZoom}
-      />
+      <footer className="flex shrink-0 items-center justify-center gap-2 px-2 pb-[max(1rem,env(safe-area-inset-bottom))] pt-4 sm:gap-6">
+        {(hasPrevious || hasNext) && (
+          <StepButton
+            onClick={previous}
+            disabled={!hasPrevious || navigationPending}
+            label="Previous image"
+            title="Previous image (←)"
+            icon={ChevronLeft}
+          />
+        )}
+        <ZoomControls
+          usable={ready && !failed}
+          zoom={zoom}
+          canZoomOut={scale > Math.min(fit, 0.25)}
+          canZoomIn={scale < 4}
+          changeZoom={changeZoom}
+          setZoom={setZoom}
+        />
+        {(hasPrevious || hasNext) && (
+          <StepButton
+            onClick={next}
+            disabled={!hasNext || navigationPending}
+            label="Next image"
+            title="Next image (→)"
+            icon={ChevronRight}
+          />
+        )}
+        <span className="sr-only" role="status">
+          {ready ? `Zoom ${Math.round(scale * 100)}%` : ''}
+        </span>
+      </footer>
     </div>
-  )
-}
-
-function StageFooter({
-  previous,
-  next,
-  hasPrevious,
-  hasNext,
-  navigationPending,
-  ready,
-  failed,
-  zoom,
-  fit,
-  scale,
-  changeZoom,
-  setZoom,
-}: {
-  previous: () => void
-  next: () => void
-  hasPrevious: boolean
-  hasNext: boolean
-  navigationPending: boolean
-  ready: boolean
-  failed: boolean
-  zoom: number | null
-  fit: number
-  scale: number
-  changeZoom: (direction: number) => void
-  setZoom: (zoom: number | null) => void
-}) {
-  return (
-    <footer className="flex shrink-0 items-center justify-center gap-2 px-2 pb-[max(1rem,env(safe-area-inset-bottom))] pt-4 sm:gap-6">
-      {(hasPrevious || hasNext) && (
-        <StepButton
-          onClick={previous}
-          disabled={!hasPrevious || navigationPending}
-          label="Previous image"
-          title="Previous image (←)"
-          icon={ChevronLeft}
-        />
-      )}
-      <ZoomControls
-        usable={ready && !failed}
-        zoom={zoom}
-        canZoomOut={scale > Math.min(fit, 0.25)}
-        canZoomIn={scale < 4}
-        changeZoom={changeZoom}
-        setZoom={setZoom}
-      />
-      {(hasPrevious || hasNext) && (
-        <StepButton
-          onClick={next}
-          disabled={!hasNext || navigationPending}
-          label="Next image"
-          title="Next image (→)"
-          icon={ChevronRight}
-        />
-      )}
-      <span className="sr-only" role="status">
-        {ready ? `Zoom ${Math.round(scale * 100)}%` : ''}
-      </span>
-    </footer>
   )
 }
 

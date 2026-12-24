@@ -102,6 +102,7 @@ beforeEach(() => {
   vi.clearAllMocks()
   mocks.cookies.clear()
   vi.stubGlobal('fetch', fetch)
+  vi.stubGlobal('window', { isSecureContext: false })
   mocks.capabilities.mockResolvedValue(email)
   mocks.session.mockResolvedValue(null)
   mocks.findFirst.mockResolvedValue({ id: 'admin' })

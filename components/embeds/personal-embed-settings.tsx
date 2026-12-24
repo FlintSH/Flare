@@ -19,6 +19,7 @@ import {
 } from '@/lib/embeds/defaults'
 import { isEmbedTemplate } from '@/lib/embeds/template'
 
+import { useFormRequest } from '@/hooks/use-form-request'
 import { useToast } from '@/hooks/use-toast'
 
 import { EmbedCardFields, OptionTiles } from './embed-fields'
@@ -45,8 +46,7 @@ export function PersonalEmbedSettings({
   const designId = useId()
   const [draft, setDraft] = useState(initial)
   const [saved, setSaved] = useState(initial)
-  const [busy, setBusy] = useState(false)
-  const [error, setError] = useState('')
+  const { busy, error, run } = useFormRequest()
   const { sharing } = appearance
   // Lines written and then switched off again change nothing that applies.
   const changed = (Object.keys(saved) as (keyof PersonalEmbed)[]).some(
@@ -109,10 +109,8 @@ export function PersonalEmbedSettings({
     })
   }
 
-  async function save() {
-    setBusy(true)
-    setError('')
-    try {
+  const save = () =>
+    run(async () => {
       await apiRequest('/api/profile/embed', {
         method: 'PATCH',
         body: draft,
@@ -120,15 +118,7 @@ export function PersonalEmbedSettings({
       })
       setSaved(draft)
       toast({ title: 'Your embed is saved' })
-    } catch (cause) {
-      setError(
-        cause instanceof Error
-          ? cause.message
-          : 'Couldn’t save embed settings. Try again.'
-      )
-    }
-    setBusy(false)
-  }
+    })
 
   return (
     <div className="grid min-w-0 gap-6 xl:grid-cols-[minmax(0,1.1fr)_minmax(280px,.9fr)]">

@@ -6,3 +6,8 @@
 export function characterCount(value: string): number {
   return [...value].length
 }
+
+/** "1 file", "6 files", kept on one line (a no-break space). */
+export function countOf(value: number, noun: string) {
+  return `${value.toLocaleString('en-US')} ${value === 1 ? noun : `${noun}s`}`
+}

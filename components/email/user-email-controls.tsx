@@ -1,20 +1,19 @@
-'use client'
-
 import { useCallback, useEffect, useState } from 'react'
 
+import { FormError } from '@/components/shared/form-error'
 import { Button } from '@/components/ui/button'
 
 import { apiRequest } from '@/lib/client/request'
 import type { UserEmailStatus } from '@/lib/email/eligibility'
+
+import { useFormRequest } from '@/hooks/use-form-request'
 
 import { fetchEmailCapabilities } from './api'
 
 export function UserEmailControls({ userId }: { userId: string }) {
   const [status, setStatus] = useState<UserEmailStatus | null>(null)
   const [enabled, setEnabled] = useState(false)
-  const [busy, setBusy] = useState(false)
-  const [error, setError] = useState('')
-  const [message, setMessage] = useState('')
+  const { busy, error, setError, message, setMessage, run } = useFormRequest()
   const refresh = useCallback(async () => {
     const result = await apiRequest<UserEmailStatus>(
       `/api/users/${encodeURIComponent(userId)}/email`
@@ -35,25 +34,16 @@ export function UserEmailControls({ userId }: { userId: string }) {
     return () => {
       active = false
     }
-  }, [refresh])
-  const action = async (value: 'exempt' | 'require' | 'resend') => {
-    setBusy(true)
-    setError('')
-    setMessage('')
-    try {
+  }, [refresh, setError])
+  const action = (value: 'exempt' | 'require' | 'resend') =>
+    run(async () => {
       const result = await apiRequest<{ message: string }>(
         `/api/users/${encodeURIComponent(userId)}/email`,
-        { body: { action: value } }
+        { body: { action: value }, fallback: 'Couldn’t update email policy.' }
       )
       setMessage(result.message)
       await refresh()
-    } catch (error) {
-      setError(
-        error instanceof Error ? error.message : 'Couldn’t update email policy.'
-      )
-    }
-    setBusy(false)
-  }
+    })
   if (!enabled) return null
   return (
     <div className="space-y-3 rounded-lg border p-4">
@@ -70,11 +60,7 @@ export function UserEmailControls({ userId }: { userId: string }) {
         )
       )}
       <div aria-live="polite">
-        {error && (
-          <p className="text-sm text-destructive" role="alert">
-            {error}
-          </p>
-        )}
+        <FormError error={error} />
         {message && <p className="text-sm">{message}</p>}
       </div>
     </div>

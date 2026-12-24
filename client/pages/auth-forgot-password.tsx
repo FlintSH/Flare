@@ -12,9 +12,7 @@ export default function AuthForgotPasswordPage({
 }: {
   data?: ForgotPasswordPageData | null
 }) {
-  const recoveryEnabled = data ? data.recoveryEnabled : null
-
-  if (recoveryEnabled === false) {
+  if (data?.recoveryEnabled === false) {
     return (
       <AuthShell
         title="Forgot your password?"
@@ -32,7 +30,7 @@ export default function AuthForgotPasswordPage({
       title="Forgot your password?"
       description="Enter your account email for a reset link."
     >
-      <ForgotPasswordForm recoveryEnabled={recoveryEnabled} />
+      <ForgotPasswordForm />
     </AuthShell>
   )
 }

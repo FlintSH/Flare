@@ -1,21 +1,18 @@
+// @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import {
-  ATTENTION_MS,
-  type AttentionPage,
-  watchAttention,
-} from '@/components/auth/attention'
+import { ATTENTION_MS, watchAttention } from '@/components/auth/attention'
 
-/** A window and document that only know what the watch asks of them. */
+const stops: (() => void)[] = []
+
+/** What the page says of itself, and the events that go with a change. */
 function fakePage({ visible = true, focused = true } = {}) {
   const state = { visible, focused }
-  const window = new EventTarget()
-  const document = Object.defineProperties(new EventTarget(), {
-    visibilityState: { get: () => (state.visible ? 'visible' : 'hidden') },
-    hasFocus: { value: () => state.focused },
-  })
+  vi.spyOn(document, 'visibilityState', 'get').mockImplementation(() =>
+    state.visible ? 'visible' : 'hidden'
+  )
+  vi.spyOn(document, 'hasFocus').mockImplementation(() => state.focused)
   return {
-    page: { window, document } as unknown as AttentionPage,
     blur() {
       state.focused = false
       window.dispatchEvent(new Event('blur'))
@@ -40,11 +37,12 @@ function fakePage({ visible = true, focused = true } = {}) {
   }
 }
 
-/** Watches a fake page; `attended()` is what a button guarded by it would see. */
+/** Watches the page; `attended()` is what a button guarded by it would see. */
 function watch(options?: Parameters<typeof fakePage>[0]) {
   const fake = fakePage(options)
   const reports: boolean[] = []
-  const stop = watchAttention((attended) => reports.push(attended), fake.page)
+  const stop = watchAttention((attended) => reports.push(attended))
+  stops.push(stop)
   return { ...fake, reports, stop, attended: () => reports.at(-1) ?? false }
 }
 
@@ -52,6 +50,8 @@ beforeEach(() => {
   vi.useFakeTimers()
 })
 afterEach(() => {
+  for (const stop of stops.splice(0)) stop()
+  vi.restoreAllMocks()
   vi.useRealTimers()
 })
 

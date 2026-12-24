@@ -1,18 +1,16 @@
-'use client'
-
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 
 import { consumeEarlyLoginState } from '@/client/bootstrap'
-import { AlertCircle, ArrowLeft, Fingerprint, ShieldCheck } from 'lucide-react'
+import { ArrowLeft, Fingerprint, ShieldCheck } from 'lucide-react'
 
 import { AuthFooter, authLinkClassName } from '@/components/auth/auth-shell'
 import {
+  canUsePasskeys,
   signInWithPasskey,
-  usePasskeysSupported,
 } from '@/components/auth/passkey-sign-in'
 import { passkeyError } from '@/components/auth/security-api'
+import { ErrorAlert } from '@/components/shared/error-alert'
 import { Icons } from '@/components/shared/icons'
-import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
@@ -50,6 +48,8 @@ interface LoginFormProps {
   /** Link to password recovery by email. */
   recoveryEnabled: boolean
 }
+
+type Credentials = { email: string; password: string }
 
 type SignInResult = Awaited<ReturnType<typeof signIn>>
 
@@ -95,24 +95,14 @@ export function LoginForm({
     const errorCode = searchParams.get('error')
     return errorCode ? getOidcErrorMessage(errorCode) : null
   })
-  const [shownParams, setShownParams] = useState(searchParams)
-  if (shownParams !== searchParams) {
-    setShownParams(searchParams)
-    const errorCode = searchParams.get('error')
-    if (errorCode) setError(getOidcErrorMessage(errorCode))
-  }
-  const passkeysSupported = usePasskeysSupported()
-  const [twoFactorRequired, setTwoFactorRequired] = useState(false)
+  const passkeysSupported = canUsePasskeys()
+  // The password sign-in waiting for its second factor, kept only in memory.
+  const [pending, setPending] = useState<Credentials | null>(null)
+  const twoFactorRequired = pending !== null
   const [useRecoveryCode, setUseRecoveryCode] = useState(false)
   const [passkeyRecovery, setPasskeyRecovery] = useState(false)
-  // Credentials stay in memory only while completing the second factor.
-  const pendingCredentials = useRef<{ email: string; password: string } | null>(
-    null
-  )
   const formRef = useRef<HTMLFormElement>(null)
-  const earlySubmitRef = useRef<{ email: string; password: string } | null>(
-    null
-  )
+  const earlySubmitRef = useRef<Credentials | null>(null)
   const busy = loading !== null
 
   useLayoutEffect(() => {
@@ -169,15 +159,7 @@ export function LoginForm({
     // eslint-disable-next-line react-hooks/exhaustive-deps -- one-shot handoff from pre-rendered login shell
   }, [])
 
-  useEffect(
-    () => () => {
-      pendingCredentials.current = null
-    },
-    []
-  )
-
   function finishSignIn() {
-    pendingCredentials.current = null
     // Only allow these fixed callbacks on the current origin.
     router.push(getSetupResumePathAfterSignIn(searchParams) ?? '/dashboard')
     router.refresh()
@@ -185,8 +167,7 @@ export function LoginForm({
 
   /** Leaves the second factor, into passkey recovery or back to the start. */
   function restart(recovery: boolean) {
-    pendingCredentials.current = null
-    setTwoFactorRequired(false)
+    setPending(null)
     setUseRecoveryCode(false)
     setPasskeyRecovery(recovery)
     setError(null)
@@ -232,10 +213,7 @@ export function LoginForm({
     setLoading(null)
   }
 
-  async function signInWithPassword(
-    data: FormData,
-    credentials: { email: string; password: string }
-  ) {
+  async function signInWithPassword(data: FormData, credentials: Credentials) {
     try {
       const result = await signIn('credentials', {
         ...credentials,
@@ -245,11 +223,9 @@ export function LoginForm({
       })
       const outcome = credentialOutcome(result, twoFactorRequired)
       if (outcome === 'two-factor') {
-        pendingCredentials.current = credentials
-        setTwoFactorRequired(true)
+        setPending(credentials)
       } else if (outcome === 'passkey') {
-        pendingCredentials.current = null
-        setTwoFactorRequired(false)
+        setPending(null)
         setError(
           'Use a registered passkey or a passkey recovery code. This account blocks password and SSO sign-in.'
         )
@@ -271,18 +247,13 @@ export function LoginForm({
     setError(null)
     const data = new FormData(event.currentTarget)
     if (passkeyRecovery) return recoverWithCode(data)
-    const credentials = twoFactorRequired
-      ? pendingCredentials.current
-      : {
-          email: data.get('email') as string,
-          password: data.get('password') as string,
-        }
-    if (!credentials) {
-      setTwoFactorRequired(false)
-      setLoading(null)
-      return
-    }
-    return signInWithPassword(data, credentials)
+    return signInWithPassword(
+      data,
+      pending ?? {
+        email: data.get('email') as string,
+        password: data.get('password') as string,
+      }
+    )
   }
 
   return (
@@ -302,12 +273,7 @@ export function LoginForm({
         ) : (
           <PasswordFields busy={busy} recoveryEnabled={recoveryEnabled} />
         )}
-        {error && (
-          <Alert variant="destructive">
-            <AlertCircle aria-hidden="true" />
-            <AlertDescription>{error}</AlertDescription>
-          </Alert>
-        )}
+        <ErrorAlert error={error} />
       </div>
       <div className="pt-6">
         <Button type="submit" className="h-11 w-full" disabled={busy}>
@@ -326,7 +292,7 @@ export function LoginForm({
           disabled={busy}
           onClick={() => restart(false)}
         >
-          <ArrowLeft aria-hidden="true" />
+          <ArrowLeft />
           Back to sign in
         </Button>
       )}
@@ -389,7 +355,7 @@ function SubmitLabel({
   if (loading)
     return (
       <>
-        <Icons.spinner className="animate-spin" aria-hidden="true" />
+        <Icons.spinner className="animate-spin" />
         Signing in…
       </>
     )
@@ -453,7 +419,7 @@ function TwoFactorFields({
   return (
     <>
       <div className="space-y-2 rounded-xl border bg-muted/30 p-4">
-        <ShieldCheck className="h-5 w-5 text-primary" aria-hidden="true" />
+        <ShieldCheck className="h-5 w-5 text-primary" />
         <h2 className="font-semibold tracking-tight">Verify your identity</h2>
         <p className="text-sm leading-relaxed text-muted-foreground">
           {useRecoveryCode
@@ -505,9 +471,7 @@ function PasswordFields({
   return (
     <>
       <div className="space-y-2">
-        <Label className="text-sm font-medium" htmlFor="email">
-          Email address
-        </Label>
+        <Label htmlFor="email">Email address</Label>
         <Input
           id="email"
           name="email"
@@ -521,9 +485,7 @@ function PasswordFields({
         />
       </div>
       <div className="space-y-2">
-        <Label className="text-sm font-medium" htmlFor="password">
-          Password
-        </Label>
+        <Label htmlFor="password">Password</Label>
         <Input
           id="password"
           name="password"
@@ -582,12 +544,12 @@ function OtherSignIns({
         >
           {loading === 'passkey' ? (
             <>
-              <Icons.spinner className="animate-spin" aria-hidden="true" />
+              <Icons.spinner className="animate-spin" />
               Waiting for your passkey…
             </>
           ) : (
             <>
-              <Fingerprint aria-hidden="true" />
+              <Fingerprint />
               Sign in with a passkey
             </>
           )}
@@ -603,7 +565,7 @@ function OtherSignIns({
         >
           {loading === 'oidc' ? (
             <>
-              <Icons.spinner className="animate-spin" aria-hidden="true" />
+              <Icons.spinner className="animate-spin" />
               Redirecting…
             </>
           ) : (
