@@ -13,6 +13,15 @@ const SETTLE_MS = 5_000
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
 
 /**
+ * Prisma's connection broke, or its `socket_timeout` ran out: the write may
+ * have been saved.
+ */
+function maybeSaved(error: unknown): boolean {
+  const { code, meta } = error as { code?: string; meta?: { code?: string } }
+  return code === 'P1017' || meta?.code === 'N/A'
+}
+
+/**
  * Totals of one table. Whatever is counted while a write runs goes out in the
  * next one, for all rows together, so a burst costs a few commits.
  *
@@ -22,7 +31,8 @@ const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
  * `e` is read; in a WHERE it can be skipped.
  *
  * A row somebody else has locked is skipped and tried again, so nothing waits
- * for a lock here and two servers can't deadlock.
+ * for a lock here and two servers can't deadlock. A total at the end of its
+ * column stays there: an overflow would fail the write for every row.
  */
 function totals<Total extends string>(table: string, columns: Total[]) {
   type Counts = Map<string, Record<Total, number>>
@@ -36,7 +46,7 @@ function totals<Total extends string>(table: string, columns: Total[]) {
       ORDER BY t."id" FOR NO KEY UPDATE OF t SKIP LOCKED
     ), saved AS (
       UPDATE "${table}" t
-      SET ${names.map((name) => `${name} = t.${name} + e.${name}`).join(', ')}
+      SET ${names.map((name) => `${name} = LEAST(t.${name}::bigint + e.${name}, 2147483647)`).join(', ')}
       FROM e JOIN free ON free."id" = e."id"
       WHERE t."id" = e."id"
       RETURNING t."id"
@@ -46,11 +56,13 @@ function totals<Total extends string>(table: string, columns: Total[]) {
 
   const newBatch = () => ({
     counts: new Map() as Counts,
-    visitors: [] as (() => void)[],
+    visitors: new Set<() => void>(),
   })
   let next = newBatch()
   let writing: Promise<void> | undefined
   let retry: ReturnType<typeof setTimeout> | undefined
+  /** A write failed. Until `retry` starts the next one, no visitor waits. */
+  let failing = false
 
   function add(id: string, counted: Partial<Record<Total, number>>) {
     const row = next.counts.get(id)
@@ -69,7 +81,14 @@ function totals<Total extends string>(table: string, columns: Total[]) {
     )
     const skipped = await viaDirectPool<{ id: string }[]>(
       (query) => query(text, [rows], 'write'),
-      () => prisma.$queryRawUnsafe(text, rows),
+      () =>
+        prisma.$queryRawUnsafe<{ id: string }[]>(text, rows).catch((error) => {
+          if (!maybeSaved(error)) throw error
+          loggers.db.warn(`May have lost some ${columns.join(' and ')}`, {
+            error: error.message,
+          })
+          return []
+        }),
       // The write may have been saved before its connection broke, and
       // nothing is counted twice.
       async () => []
@@ -78,28 +97,29 @@ function totals<Total extends string>(table: string, columns: Total[]) {
   }
 
   async function write() {
-    let pause: number
     do {
       const { counts, visitors } = next
       next = newBatch()
-      pause = LOCKED_MS
       let unsaved: Iterable<string>
       try {
         unsaved = await save(counts)
       } catch (error) {
         loggers.db.error(`Could not save ${columns.join(' and ')} yet`, error)
         unsaved = counts.keys()
-        pause = FAILED_MS
+        failing = true
       }
       for (const go of visitors) go()
       for (const id of unsaved) add(id, counts.get(id)!)
-    } while (next.visitors.length)
+    } while (next.visitors.size && !failing)
     writing = undefined
-    if (next.counts.size) retry = setTimeout(start, pause)
+    for (const go of next.visitors) go()
+    if (next.counts.size)
+      retry = setTimeout(start, failing ? FAILED_MS : LOCKED_MS)
   }
 
   function start() {
     clearTimeout(retry)
+    failing = false
     writing ??= write()
   }
 
@@ -111,12 +131,16 @@ function totals<Total extends string>(table: string, columns: Total[]) {
      */
     count(id: string, total: Total): Promise<void> {
       add(id, { [total]: 1 } as Partial<Record<Total, number>>)
+      if (failing) return Promise.resolve()
       return new Promise((resolve) => {
-        const enough = setTimeout(resolve, WAIT_MS)
-        next.visitors.push(() => {
+        const { visitors } = next
+        const go = () => {
           clearTimeout(enough)
+          visitors.delete(go)
           resolve()
-        })
+        }
+        const enough = setTimeout(go, WAIT_MS)
+        visitors.add(go)
         start()
       })
     },
@@ -125,7 +149,7 @@ function totals<Total extends string>(table: string, columns: Total[]) {
       while ((writing || next.counts.size) && Date.now() < end) {
         start()
         await Promise.race([writing, sleep(end - Date.now())])
-        if (next.counts.size) await sleep(LOCKED_MS)
+        if (next.counts.size) await sleep(failing ? WAIT_MS : LOCKED_MS)
       }
     },
   }

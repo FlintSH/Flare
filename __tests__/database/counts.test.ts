@@ -2,12 +2,16 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 type Row = { id: string } & Record<string, number>
 
-const mocks = vi.hoisted(() => ({ query: vi.fn(), error: vi.fn() }))
+const mocks = vi.hoisted(() => ({
+  query: vi.fn(),
+  error: vi.fn(),
+  warn: vi.fn(),
+}))
 vi.mock('@/lib/database/prisma', () => ({
   prisma: { $queryRawUnsafe: mocks.query },
 }))
 vi.mock('@/lib/logger', () => {
-  const logger = { error: mocks.error }
+  const logger = { error: mocks.error, warn: mocks.warn }
   return { loggers: new Proxy({}, { get: () => logger }) }
 })
 
@@ -94,6 +98,46 @@ describe('grouped counts', () => {
       [{ id: 'a', views: 1, downloads: 0 }],
       [{ id: 'a', views: 1, downloads: 0 }],
     ])
+  })
+
+  it('pauses after a failed write without holding the visitors that come', async () => {
+    let fail!: (error: Error) => void
+    mocks.query.mockImplementationOnce(
+      () => new Promise((_, reject) => (fail = reject))
+    )
+    const during = [
+      counts.countFile('a', 'views'),
+      counts.countFile('b', 'views'),
+    ]
+    fail(new Error('database is starting up'))
+    await Promise.all(during)
+    await counts.countFile('a', 'views')
+    await vi.advanceTimersByTimeAsync(4_999)
+    expect(mocks.query).toHaveBeenCalledOnce()
+    await vi.advanceTimersByTimeAsync(1)
+    expect(writes()[1]).toEqual([
+      { id: 'b', views: 1, downloads: 0 },
+      { id: 'a', views: 2, downloads: 0 },
+    ])
+    // The pause ended with that write.
+    await counts.countFile('a', 'views')
+    expect(mocks.query).toHaveBeenCalledTimes(3)
+    expect(mocks.error).toHaveBeenCalledOnce()
+  })
+
+  it.each([
+    ['the connection broke', { code: 'P1017' }],
+    ['socket_timeout ran out', { code: 'P2010', meta: { code: 'N/A' } }],
+  ])('counts nothing twice when %s', async (_, error) => {
+    mocks.query.mockRejectedValueOnce(Object.assign(new Error('lost'), error))
+    await counts.countFile('a', 'views')
+    await counts.countFile('a', 'views')
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(writes()).toEqual([
+      [{ id: 'a', views: 1, downloads: 0 }],
+      [{ id: 'a', views: 1, downloads: 0 }],
+    ])
+    expect(mocks.warn).toHaveBeenCalledOnce()
   })
 
   it('stops waiting for a slow write after a second', async () => {
