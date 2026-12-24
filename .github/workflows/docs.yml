@@ -105,7 +105,7 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: npm run build:releases --prefix docs/site
       - *browser
-      - name: Test stable content, archives, comparisons and explicit rolling access
+      - name: Test stable content, archives and explicit rolling access
         run: npm run test:releases --prefix docs/site
       - name: Save archive browser failure evidence
         if: failure()
