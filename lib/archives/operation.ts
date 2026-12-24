@@ -12,11 +12,7 @@ import type { StorageProvider } from '@/lib/storage'
 import { ArchiveError } from './errors'
 import { ARCHIVE_LIMITS } from './shared'
 
-const activeKey = Symbol.for('flare.archive.active-operations')
-const processState = globalThis as typeof globalThis & {
-  [key: symbol]: unknown
-}
-const active = (processState[activeKey] ??= new Set<string>()) as Set<string>
+const active = new Set<string>()
 export const ARCHIVE_CONCURRENCY = 2
 
 export class ArchiveOperation {

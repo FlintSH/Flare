@@ -3,9 +3,8 @@ import { z } from 'zod'
 
 import { setAuditActor, setAuditOutcome, setAuditTarget } from '@/lib/audit'
 import { getAccessSession } from '@/lib/auth'
-import { lockRoleChanges } from '@/lib/database/locks'
 import { prisma } from '@/lib/database/prisma'
-import { getEmailConfig, getEmailConfigForUpdate } from '@/lib/email/config'
+import { getEmailConfig } from '@/lib/email/config'
 import { requiresEmailVerification } from '@/lib/email/policy'
 import {
   type SessionInfo,
@@ -56,51 +55,25 @@ const limiters = {
 }
 
 export const SHARED_ARCHIVE_BODY_TIMEOUT_MS = 5_000
-export const SHARED_ARCHIVE_PENDING_BODIES = 32
-// Share routes can be compiled into separate Next bundles; keep one pool of
-// pending bodies per process rather than one per route module.
-const processState = globalThis as typeof globalThis & {
-  [key: symbol]: unknown
-}
-const bodyKey = Symbol.for('flare.archive.pending-share-bodies')
-const pendingBodies = (processState[bodyKey] ??=
-  new Set<symbol>()) as Set<symbol>
 
-/** Untrusted slow bodies never reserve archive reads or indexing work. */
+/** Reads a small body within its own deadline, before any archive work. */
 export async function sharedArchiveBody(request: Request, allowForm = false) {
-  if (pendingBodies.size >= SHARED_ARCHIVE_PENDING_BODIES)
-    throw new ArchiveError(
-      'Too many pending archive requests. Try again shortly.',
-      429
-    )
-  const pending = Symbol()
-  pendingBodies.add(pending)
-  const controller = new AbortController()
-  const abort = () =>
-    controller.abort(new ArchiveError('Archive request was cancelled.', 408))
-  const timer = setTimeout(
-    () =>
-      controller.abort(
-        new ArchiveError(
-          'Shared archive request body exceeded the five-second time limit.',
-          408
-        )
-      ),
-    SHARED_ARCHIVE_BODY_TIMEOUT_MS
-  )
-  timer.unref()
-  request.signal.addEventListener('abort', abort, { once: true })
-  if (request.signal.aborted) abort()
+  const deadline = AbortSignal.timeout(SHARED_ARCHIVE_BODY_TIMEOUT_MS)
   try {
-    controller.signal.throwIfAborted()
-    return await readSharedBody(request, controller.signal, allowForm)
+    return await readSharedBody(
+      request,
+      AbortSignal.any([request.signal, deadline]),
+      allowForm
+    )
   } catch (error) {
-    if (controller.signal.aborted) throw controller.signal.reason
+    if (request.signal.aborted)
+      throw new ArchiveError('Archive request was cancelled.', 408)
+    if (deadline.aborted)
+      throw new ArchiveError(
+        'Shared archive request body exceeded the five-second time limit.',
+        408
+      )
     throw error
-  } finally {
-    clearTimeout(timer)
-    request.signal.removeEventListener('abort', abort)
-    pendingBodies.delete(pending)
   }
 }
 
@@ -167,26 +140,21 @@ export type SharedArchiveAccess = {
   passwordChecked: boolean
   /**
    * A caller's own last check, for one that is not a browser visitor (an
-   * agent moderating through MCP). It runs in the locked recheck, after the
+   * agent moderating through MCP). It runs when access is rechecked, after the
    * visitor's own rules, as `ArchiveActor.authorize` does for the owner.
    * Throw to refuse. Share pages pass none.
    */
   authorize?: (tx: Prisma.TransactionClient) => Promise<void>
 }
 
-async function currentSession(
-  viewer: Viewer,
-  tx?: Prisma.TransactionClient
-): Promise<SessionInfo> {
+async function currentSession(viewer: Viewer): Promise<SessionInfo> {
   if (!viewer) return null
-  const client = tx ?? prisma
-  const user = await client.user.findUnique({ where: { id: viewer.id } })
+  const user = await prisma.user.findUnique({ where: { id: viewer.id } })
   if (!user || user.sessionVersion !== viewer.sessionVersion) return null
-  const email = tx ? await getEmailConfigForUpdate(tx) : await getEmailConfig()
-  if (requiresEmailVerification(user, email)) return null
+  if (requiresEmailVerification(user, await getEmailConfig())) return null
   // Naming the actor again replaces the credential, so it is named with it.
   setAuditActor({ id: user.id, name: user.name, tokenId: viewer.credential })
-  return { user: { id: user.id, ...(await getUserAccess(user.id, client)) } }
+  return { user: { id: user.id, ...(await getUserAccess(user.id)) } }
 }
 
 function denied(access: Awaited<ReturnType<typeof checkFileAccess>>) {
@@ -272,19 +240,29 @@ export function withArchiveUnlock(
   return response
 }
 
-/** The source must still be shared the same way and unchanged. */
-async function assertSharedSource(
+/**
+ * The source must still be shared the same way and unchanged. Expiration is
+ * worker-applied throughout sharing: a completed DELETE or SET_PRIVATE is
+ * observed here, a scheduled deadline alone is not a ban.
+ */
+export async function confirmSharedArchive(
   access: SharedArchiveAccess,
-  file: SharedSource | null,
-  session: () => Promise<SessionInfo>
+  signal: AbortSignal
 ) {
+  signal.throwIfAborted()
+  const file = await prisma.file.findUnique({
+    where: { id: access.file.id },
+    select: sharedSourceSelect,
+  })
   if (!file) throw new ArchiveError('Archive not found.', 404)
   const checkedFile = {
     ...file,
     password:
       file.password === access.verifiedPasswordHash ? null : file.password,
   }
-  denied(await checkFileAccess(checkedFile, await session()))
+  denied(
+    await checkFileAccess(checkedFile, await currentSession(access.viewer))
+  )
   if (
     file.userId !== access.file.userId ||
     file.name !== access.file.name ||
@@ -297,51 +275,10 @@ async function assertSharedSource(
       'The source archive changed. Refresh and try again.',
       409
     )
-}
-
-/** No bcrypt or storage I/O while holding locks; recheck the exact verified hash. */
-export async function recheckSharedArchive(
-  access: SharedArchiveAccess,
-  signal: AbortSignal
-) {
-  signal.throwIfAborted()
-  await prisma.$transaction(
-    async (tx) => {
-      await lockRoleChanges(tx)
-      // File deletion may lock File before updating its owner's quota. Do not
-      // hold a User row lock while waiting here; read fresh session authority
-      // after acquiring the source lock instead.
-      await tx.$queryRaw`SELECT id FROM "File" WHERE id = ${access.file.id} FOR SHARE`
-      const file = await tx.file.findUnique({
-        where: { id: access.file.id },
-        select: sharedSourceSelect,
-      })
-      await assertSharedSource(access, file, () =>
-        currentSession(access.viewer, tx)
-      )
-      await access.authorize?.(tx)
-      // Expiration is worker-applied throughout sharing. A completed DELETE or
-      // SET_PRIVATE is observed above; a scheduled deadline alone is not a ban.
-      signal.throwIfAborted()
-    },
-    { timeout: 10_000, maxWait: 10_000 }
-  )
-}
-
-/**
- * The same rules as {@link recheckSharedArchive}, read without locks. Partial
- * listings are polled every second and shouldn't queue behind role or file
- * writes; the finished listing and every file read use the locked recheck.
- */
-export async function confirmSharedArchive(
-  access: SharedArchiveAccess,
-  signal: AbortSignal
-) {
-  signal.throwIfAborted()
-  const file = await prisma.file.findUnique({
-    where: { id: access.file.id },
-    select: sharedSourceSelect,
-  })
-  await assertSharedSource(access, file, () => currentSession(access.viewer))
+  if (access.authorize)
+    await prisma.$transaction(access.authorize, {
+      timeout: 10_000,
+      maxWait: 10_000,
+    })
   signal.throwIfAborted()
 }

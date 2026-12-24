@@ -15,11 +15,12 @@ import { zipDataOffset } from './zip-reader'
 export function discardedBefore(
   index: ArchiveIndex,
   entry: IndexedEntry,
-  start: number
+  start: number,
+  end: number
 ) {
   if (index.format === 'tar') return 0
   if (index.format === 'zip') return entry.method === 0 ? 0 : start
-  return gzipDiscard(index.gzip, entry.offset + start)
+  return gzipDiscard(index.gzip, entry.offset + start, entry.offset + end)
 }
 
 /**

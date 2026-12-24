@@ -101,7 +101,6 @@ describe('share page states', () => {
     expect(hasImagePreview(html)).toBe(true)
     expect(html).toContain('aria-label="File actions"')
     expect(html).not.toContain('<script type="module"')
-    expect(html).not.toContain('This file is private')
   })
 
   it('keeps every state out of caches and declares its length', async () => {

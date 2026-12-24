@@ -13,8 +13,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Readable } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
-import { crc32, createGzip, deflateRawSync, gzipSync } from 'node:zlib'
-import * as tar from 'tar-stream'
+import { createGzip, gzipSync } from 'node:zlib'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import {
@@ -23,6 +22,8 @@ import {
   validateArchivePath,
 } from '@/lib/archives/codec'
 import { ARCHIVE_LIMITS, detectArchiveFormat } from '@/lib/archives/shared'
+
+import { rawZip, tarBytes } from '../fixtures/archives'
 
 let directory: string
 beforeEach(async () => {
@@ -36,86 +37,6 @@ async function file(bytes: Buffer, name = 'fixture.zip') {
   const path = join(directory, randomUUID())
   await writeFile(path, bytes)
   return { path, name }
-}
-
-/** A real stored ZIP fixture; no writer sanitizes the intentionally hostile paths. */
-function zip(
-  items: {
-    name: string
-    data?: Buffer
-    flags?: number
-    mode?: number
-    declaredSize?: number
-    crc?: number
-    method?: number
-  }[]
-) {
-  const contents: Buffer[] = []
-  const index: Buffer[] = []
-  let offset = 0
-  for (const item of items) {
-    const name = Buffer.from(item.name)
-    const data = item.data ?? Buffer.alloc(0)
-    const local = Buffer.alloc(30)
-    local.writeUInt32LE(0x04034b50)
-    local.writeUInt16LE(20, 4)
-    local.writeUInt16LE(item.flags ?? 0x800, 6)
-    local.writeUInt16LE(item.method ?? 0, 8)
-    local.writeUInt32LE(item.crc ?? crc32(data), 14)
-    local.writeUInt32LE(data.length, 18)
-    local.writeUInt32LE(item.declaredSize ?? data.length, 22)
-    local.writeUInt16LE(name.length, 26)
-    const central = Buffer.alloc(46)
-    central.writeUInt32LE(0x02014b50)
-    central.writeUInt16LE(0x314, 4)
-    local.copy(central, 6, 4, 28)
-    central.writeUInt32LE(
-      ((item.mode ?? (item.name.endsWith('/') ? 0o040755 : 0o100644)) *
-        65536) >>>
-        0,
-      38
-    )
-    central.writeUInt32LE(offset, 42)
-    contents.push(local, name, data)
-    index.push(central, name)
-    offset += local.length + name.length + data.length
-  }
-  const central = Buffer.concat(index)
-  const end = Buffer.alloc(22)
-  end.writeUInt32LE(0x06054b50)
-  end.writeUInt16LE(items.length, 8)
-  end.writeUInt16LE(items.length, 10)
-  end.writeUInt32LE(central.length, 12)
-  end.writeUInt32LE(offset, 16)
-  return Buffer.concat([...contents, central, end])
-}
-
-async function tarBytes(
-  entries: {
-    name: string
-    type?: tar.Header['type']
-    data?: string
-    linkname?: string
-  }[]
-) {
-  const pack = tar.pack()
-  const chunks: Buffer[] = []
-  const consuming = (async () => {
-    for await (const chunk of pack)
-      chunks.push(Buffer.from(chunk as Uint8Array))
-  })()
-  for (const entry of entries)
-    pack.entry(
-      {
-        name: entry.name,
-        type: entry.type ?? 'file',
-        linkname: entry.linkname,
-      },
-      entry.data ?? ''
-    )
-  pack.finalize()
-  await consuming
-  return Buffer.concat(chunks)
 }
 
 describe('archive format detection and paths', () => {
@@ -167,7 +88,7 @@ describe('archive format detection and paths', () => {
 describe('reading and staging archive contents', () => {
   it('verifies ZIP bytes and stages safely while retaining empty files and directories', async () => {
     const fixture = await file(
-      zip([
+      rawZip([
         { name: 'docs/readme.txt', data: Buffer.from('Hello archive') },
         { name: 'empty/' },
         { name: 'zero.txt' },
@@ -197,7 +118,7 @@ describe('reading and staging archive contents', () => {
   })
   it('reads a UTF-8 ZIP name stored without the UTF-8 flag', async () => {
     const fixture = await file(
-      zip([{ name: 'Présentation/Résumé.txt', flags: 0 }])
+      rawZip([{ name: 'Présentation/Résumé.txt', flags: 0 }])
     )
     const manifest = await readArchive(fixture.path, fixture.name)
     expect(manifest.entries[0].path).toBe('Présentation/Résumé.txt')
@@ -205,7 +126,7 @@ describe('reading and staging archive contents', () => {
   it('reads a ZIP with bytes before or after the archive', async () => {
     const staging = join(directory, 'staging')
     await mkdir(staging)
-    const bytes = zip([{ name: 'a.txt', data: Buffer.from('intact') }])
+    const bytes = rawZip([{ name: 'a.txt', data: Buffer.from('intact') }])
     for (const padded of [
       Buffer.concat([Buffer.alloc(100, 'M'), bytes]),
       Buffer.concat([bytes, Buffer.alloc(10)]),
@@ -219,10 +140,10 @@ describe('reading and staging archive contents', () => {
   })
   it('rejects a deflated ZIP file that declares no bytes but contains some', async () => {
     const member = { name: 'a.txt', method: 8, declaredSize: 0, crc: 0 }
-    const empty = await file(zip([{ ...member, data: deflateRawSync('') }]))
+    const empty = await file(rawZip([member]))
     expect((await readArchive(empty.path, empty.name)).totalBytes).toBe(0)
     const damaged = await file(
-      zip([{ ...member, data: deflateRawSync('hidden') }])
+      rawZip([{ ...member, data: Buffer.from('hidden') }])
     )
     await expect(readArchive(damaged.path, damaged.name)).rejects.toThrow(
       'integrity verification failed'
@@ -265,7 +186,7 @@ describe('reading and staging archive contents', () => {
   })
   it('allows an empty ZIP and TAR', async () => {
     for (const [name, bytes] of [
-      ['empty.zip', zip([])],
+      ['empty.zip', rawZip([])],
       ['empty.tar', await tarBytes([])],
     ] as const) {
       const fixture = await file(bytes, name)
@@ -290,7 +211,7 @@ describe('reading and staging archive contents', () => {
   )(
     'rejects hostile ZIP entries %# without publishing a manifest',
     async ({ entries }) => {
-      const fixture = await file(zip(entries))
+      const fixture = await file(rawZip(entries))
       await expect(readArchive(fixture.path, fixture.name)).rejects.toThrow()
     }
   )
@@ -308,11 +229,11 @@ describe('reading and staging archive contents', () => {
   )
   it('rejects too many entries and implied parent directories', async () => {
     const many = await file(
-      zip(Array.from({ length: 1001 }, (_, i) => ({ name: `file-${i}` })))
+      rawZip(Array.from({ length: 1001 }, (_, i) => ({ name: `file-${i}` })))
     )
     await expect(readArchive(many.path, many.name)).rejects.toThrow('1,000')
     const deep = await file(
-      zip(
+      rawZip(
         Array.from({ length: 501 }, (_, i) => ({ name: `directory-${i}/file` }))
       )
     )
@@ -344,7 +265,7 @@ describe('reading and staging archive contents', () => {
   it('rejects truncated ZIP/TAR and respects a cancelled operation', async () => {
     const tarContent = await tarBytes([{ name: 'hello', data: 'message' }])
     for (const [name, bytes] of [
-      ['broken.zip', zip([{ name: 'test' }]).subarray(0, 40)],
+      ['broken.zip', rawZip([{ name: 'test' }]).subarray(0, 40)],
       ['broken.tar', tarContent.subarray(0, 514)],
       ['footer.tar', tarContent.subarray(0, 1024)],
       ['empty.tar.gz', gzipSync('')],
@@ -352,7 +273,7 @@ describe('reading and staging archive contents', () => {
       const fixture = await file(bytes, name)
       await expect(readArchive(fixture.path, name)).rejects.toThrow()
     }
-    const fixture = await file(zip([{ name: 'test' }]))
+    const fixture = await file(rawZip([{ name: 'test' }]))
     await expect(
       readArchive(fixture.path, fixture.name, { signal: AbortSignal.abort() })
     ).rejects.toThrow()
