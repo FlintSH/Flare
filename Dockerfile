@@ -31,14 +31,27 @@ COPY prisma ./prisma
 # The postinstall script generates the Prisma client from prisma/.
 RUN bun install --frozen-lockfile
 
+FROM deps AS deps-arm64
+
+# On amd64, npm's onnxruntime also holds the WebGPU backend, 18 MB that Flare
+# never uses. The release of the same version on GitHub is built without it. If
+# the version check fails after an update, set the new version and checksum.
+FROM deps AS deps-amd64
+ARG ORT=1.31.1
+ADD --checksum=sha256:c849e36a1ef3e22d4ff217b9d1ce4a3cf5b9467b975610913ae959ad5b16bdc9 \
+  https://github.com/microsoft/onnxruntime/releases/download/v${ORT}/onnxruntime-linux-x64-${ORT}.tgz /tmp/ort.tgz
+RUN cd node_modules/onnxruntime-node && \
+    grep -F "\"version\": \"$ORT\"" package.json && \
+    tar -xzOf /tmp/ort.tgz "onnxruntime-linux-x64-$ORT/lib/libonnxruntime.so.$ORT" > ort.so && \
+    mv ort.so bin/napi-v6/linux/x64/libonnxruntime.so.1
+
 # sharp, onnxruntime and Prisma's engine, which hold native code. Every other
 # package is part of the server's bundle. They change at different times, so
 # each is a layer of its own.
-FROM deps AS packages
+FROM deps-${TARGETARCH} AS packages
 
-COPY docker/onnxruntime.ts docker/native-packages.ts ./docker/
-RUN bun docker/onnxruntime.ts && \
-    bun docker/native-packages.ts /layer/sharp/app/node_modules && \
+COPY docker/native-packages.ts ./docker/
+RUN bun docker/native-packages.ts /layer/sharp/app/node_modules && \
     mkdir -p /layer/onnxruntime/app/node_modules \
       /layer/prisma/app/node_modules/.prisma/client && \
     mv /layer/sharp/app/node_modules/onnxruntime-* \
