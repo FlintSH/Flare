@@ -78,7 +78,6 @@ const EXAMPLE_SIGN_IN_SECRETS = [
 const REASON_LABELS = {
   credentials: 'Never: credentials',
   'sign-in': 'Never: sign-in',
-  'full-control': 'Never: full control',
   'mail-delivery': 'Never: mail delivery',
   logos: 'Never: logos and favicon',
   browser: "Not applicable: Flare's own pages",

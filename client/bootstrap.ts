@@ -179,7 +179,6 @@ export interface SpaBootstrapPayload {
   title?: string
   appearance: AppearanceDocument
   legacyTheme: string
-  setupComplete?: boolean
   session?: Session | null
   showFooter: boolean
   showShareFooter: boolean

@@ -10,6 +10,7 @@ import { InstanceSettings } from '@/components/settings/instance-settings'
 import { DEFAULT_CONFIG, type FlareConfig } from '@/lib/config'
 
 const session = vi.hoisted(() => ({ permissions: [] as string[] }))
+const address = vi.hoisted(() => ({ section: 'access' }))
 const toast = vi.hoisted(() => vi.fn())
 vi.mock('@/hooks/use-toast', () => ({ useToast: () => ({ toast }) }))
 vi.mock('@/lib/auth/client', () => ({
@@ -21,7 +22,7 @@ vi.mock('@/lib/auth/client', () => ({
 vi.mock('@/lib/router/navigation', () => ({
   useRouter: () => ({ refresh: () => {}, replace: () => {}, push: () => {} }),
   usePathname: () => '/dashboard/settings',
-  useSearchParams: () => new URLSearchParams('section=access'),
+  useSearchParams: () => new URLSearchParams(`section=${address.section}`),
   useLinkStatus: () => ({ pending: false }),
 }))
 vi.mock('@/components/shared/image', () => ({
@@ -39,19 +40,25 @@ vi.mock('@/components/email/email-settings', () => ({
 const SWITCH = 'Allow administration through MCP'
 const fetchMock = vi.fn()
 
-function config(mcp: { enabled: boolean; administration: boolean }) {
-  const value: FlareConfig = structuredClone(DEFAULT_CONFIG)
-  value.settings.general.mcp = mcp
-  return value
-}
-function show(mcp = { enabled: true, administration: true }) {
+function show(
+  section: 'access' | 'storage',
+  change: (config: FlareConfig) => void = () => {}
+) {
+  address.section = section
+  window.history.replaceState(
+    null,
+    '',
+    `/dashboard/settings?section=${section}`
+  )
+  const initialConfig = structuredClone(DEFAULT_CONFIG)
+  change(initialConfig)
   render(
     createElement(
       QueryClientProvider,
       { client: new QueryClient() },
       createElement(InstanceSettings, {
-        initialConfig: config(mcp),
-        initialSection: 'access',
+        initialConfig,
+        initialSection: section,
         buildInfo: {
           version: '3.1.0',
           channel: 'stable',
@@ -65,6 +72,13 @@ function show(mcp = { enabled: true, administration: true }) {
     )
   )
 }
+const showMcp = (mcp = { enabled: true, administration: true }) =>
+  show('access', (config) => {
+    config.settings.general.mcp = mcp
+  })
+const link = (name: string) =>
+  screen.queryByRole('link', { name }) as HTMLAnchorElement | null
+
 const administration = () => screen.queryByRole('switch', { name: SWITCH })
 const save = () =>
   act(async () => {
@@ -78,8 +92,6 @@ const patches = () =>
 
 beforeEach(() => {
   session.permissions = ['administrator']
-  // The screen opens the section the address names.
-  window.history.replaceState(null, '', '/dashboard/settings?section=access')
   Element.prototype.scrollIntoView = () => {}
   vi.stubGlobal(
     'ResizeObserver',
@@ -112,7 +124,7 @@ afterEach(() => {
 
 describe('the administration through MCP switch', () => {
   it('is there only while the MCP server is on', () => {
-    show({ enabled: false, administration: true })
+    showMcp({ enabled: false, administration: true })
     expect(administration()).toBeNull()
     fireEvent.click(
       screen.getByRole('switch', { name: 'Enable the MCP server' })
@@ -122,7 +134,7 @@ describe('the administration through MCP switch', () => {
 
   it('is off, with the reason, for someone who manages access but is not an administrator', () => {
     session.permissions = ['settings.read', 'settings.security']
-    show()
+    showMcp()
     expect((administration() as HTMLButtonElement).disabled).toBe(true)
     expect(
       screen.getByText(/Only an administrator can change this\./)
@@ -138,13 +150,13 @@ describe('the administration through MCP switch', () => {
   })
 
   it('gives an administrator no reason, only the switch', () => {
-    show()
+    showMcp()
     expect((administration() as HTMLButtonElement).disabled).toBe(false)
     expect(screen.queryByText(/Only an administrator/)).toBeNull()
   })
 
   it('asks before turning a saved grant off, and Cancel keeps it', async () => {
-    show()
+    showMcp()
     fireEvent.click(administration()!)
     const dialog = screen.getByRole('alertdialog')
     expect(dialog.textContent).toContain('Turn off administration through MCP?')
@@ -157,7 +169,7 @@ describe('the administration through MCP switch', () => {
   })
 
   it('turns off on confirmation and saves with the other settings', async () => {
-    show()
+    showMcp()
     fireEvent.click(administration()!)
     fireEvent.click(screen.getByRole('button', { name: 'Turn off' }))
     expect(administration()!.getAttribute('aria-checked')).toBe('false')
@@ -169,7 +181,7 @@ describe('the administration through MCP switch', () => {
   })
 
   it('turns on without asking', async () => {
-    show({ enabled: true, administration: false })
+    showMcp({ enabled: true, administration: false })
     fireEvent.click(administration()!)
     expect(screen.queryByRole('alertdialog')).toBeNull()
     expect(administration()!.getAttribute('aria-checked')).toBe('true')
@@ -179,7 +191,7 @@ describe('the administration through MCP switch', () => {
   })
 
   it("shows the server's reason when the save is refused", async () => {
-    show({ enabled: true, administration: false })
+    showMcp({ enabled: true, administration: false })
     fetchMock.mockResolvedValue(
       Response.json(
         { error: 'You do not have permission to change these settings.' },
@@ -193,5 +205,79 @@ describe('the administration through MCP switch', () => {
       description: 'You do not have permission to change these settings.',
       variant: 'destructive',
     })
+  })
+})
+
+describe('the MCP server card', () => {
+  it('links to where an agent is connected once the server is saved on', () => {
+    showMcp({ enabled: true, administration: false })
+    expect(link('Connect an agent')?.getAttribute('href')).toBe(
+      '/dashboard/profile?section=integrations&new=agent#connections'
+    )
+  })
+
+  it('offers the link only to someone who can open Integrations', () => {
+    session.permissions = ['settings.security', 'settings.general']
+    showMcp({ enabled: true, administration: false })
+    expect(
+      screen.getByRole('switch', { name: 'Enable the MCP server' })
+    ).toBeTruthy()
+    expect(link('Connect an agent')).toBeNull()
+    expect(screen.getByText('Read the agents guide')).toBeTruthy()
+    cleanup()
+
+    session.permissions = ['settings.security', 'tokens.manage']
+    showMcp({ enabled: true, administration: false })
+    expect(link('Connect an agent')).not.toBeNull()
+  })
+
+  it('has nowhere to send people until the switch is saved', () => {
+    showMcp({ enabled: false, administration: false })
+    expect(link('Connect an agent')).toBeNull()
+    fireEvent.click(
+      screen.getByRole('switch', { name: 'Enable the MCP server' })
+    )
+    expect(link('Connect an agent')).toBeNull()
+  })
+})
+
+describe('the storage quotas card', () => {
+  const quota = () =>
+    screen.getByRole('spinbutton', {
+      name: 'Data quota per user',
+    }) as HTMLInputElement
+  const unit = () =>
+    screen.getByRole('combobox', {
+      name: 'Data quota per user unit',
+    }) as HTMLButtonElement
+
+  it('lets the quota be set only while user quotas are on', () => {
+    show('storage', (config) => {
+      config.settings.general.storage.quotas.enabled = false
+    })
+    expect(quota().disabled).toBe(true)
+    expect(unit().disabled).toBe(true)
+    fireEvent.click(screen.getByRole('switch', { name: 'User quotas' }))
+    expect(quota().disabled).toBe(false)
+    expect(unit().disabled).toBe(false)
+    fireEvent.click(screen.getByRole('switch', { name: 'User quotas' }))
+    expect(quota().disabled).toBe(true)
+  })
+
+  it('names the permission that exempts someone, and links to Roles', () => {
+    show('storage')
+    expect(
+      screen.getByText(
+        /Applies to everyone except users with “Bypass storage quota”\./
+      )
+    ).toBeTruthy()
+    expect(link('Manage roles')?.getAttribute('href')).toBe('/dashboard/roles')
+  })
+
+  it('leaves the link out for someone who cannot manage roles', () => {
+    session.permissions = ['settings.read', 'settings.storage']
+    show('storage')
+    expect(screen.getByText(/Bypass storage quota/)).toBeTruthy()
+    expect(link('Manage roles')).toBeNull()
   })
 })

@@ -1,15 +1,13 @@
-'use client'
-
 import {
   type CSSProperties,
   type FormEvent,
   useEffect,
+  useEffectEvent,
   useId,
-  useRef,
   useState,
 } from 'react'
 
-import { ArrowRight, Check, ImageIcon, InfoIcon, Loader2 } from 'lucide-react'
+import { ArrowRight, Check, ImageIcon, Loader2 } from 'lucide-react'
 
 import { Icons } from '@/components/shared/icons'
 import {
@@ -31,64 +29,13 @@ import {
   type AppearanceDocument,
   type CustomizationState,
   appearanceDocumentSchema,
-  customizationSchema,
 } from '@/lib/customization/schema'
 import { paletteVariables } from '@/lib/customization/theme'
-import Link from '@/lib/router/link'
 import {
   SETUP_APPEARANCE_PRESETS,
   type SetupAppearancePreset,
   createSetupAppearance,
 } from '@/lib/setup/appearance'
-
-type LoadResult =
-  { ok: true; settings: CustomizationState } | { ok: false; message: string }
-
-type SaveResult =
-  | { ok: true; settings: CustomizationState }
-  | { ok: false; conflict: boolean; message: string }
-
-async function loadCustomization(signal?: AbortSignal): Promise<LoadResult> {
-  try {
-    const data = await apiRequest<unknown>('/api/customization', {
-      signal,
-      fallback: 'Couldn’t load appearance settings. Try again.',
-    })
-    return { ok: true, settings: customizationSchema.parse(data) }
-  } catch (cause) {
-    return {
-      ok: false,
-      message:
-        cause instanceof Error
-          ? cause.message
-          : 'Couldn’t load appearance settings. Try again.',
-    }
-  }
-}
-
-async function publishAppearance(
-  revision: CustomizationState['revision'],
-  document: AppearanceDocument
-): Promise<SaveResult> {
-  try {
-    const data = await apiRequest<unknown>('/api/customization', {
-      body: { action: 'publish', revision, document },
-      fallback: 'Couldn’t save appearance settings. Try again.',
-    })
-    return { ok: true, settings: customizationSchema.parse(data) }
-  } catch (cause) {
-    const conflict = cause instanceof RefusedRequest && cause.status === 409
-    return {
-      ok: false,
-      conflict,
-      message: conflict
-        ? 'Appearance changed in another tab. Reload and review your choices before saving.'
-        : cause instanceof Error
-          ? cause.message
-          : 'Couldn’t save appearance settings. Try again.',
-    }
-  }
-}
 
 function previewStyle(document: AppearanceDocument): CSSProperties {
   return {
@@ -117,71 +64,68 @@ export function SetupAppearance({
   const [name, setName] = useState('')
   const [tagline, setTagline] = useState('')
   const [preset, setPreset] = useState<SetupAppearancePreset>('flare')
-  const [loading, setLoading] = useState(true)
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
   const [conflict, setConflict] = useState(false)
-  const submitting = useRef(false)
 
-  const applyLoad = (result: LoadResult) => {
-    if (result.ok) {
-      const current = result.settings
-      setSettings(current)
-      setName(current.published.brand.name)
-      setTagline(current.published.brand.tagline)
-      setPreset(current.published.theme.enabled ? 'current' : 'flare')
-      setConflict(false)
-    } else {
-      setError(result.message)
-    }
-    setLoading(false)
-  }
+  const skip = useEffectEvent(onSkip)
 
-  function load() {
-    setLoading(true)
-    setError('')
-    void loadCustomization().then(applyLoad)
-  }
-
-  // The first load starts in the loading state, so it only applies the result.
   useEffect(() => {
     const controller = new AbortController()
-    void loadCustomization(controller.signal).then((result) => {
-      if (!controller.signal.aborted) applyLoad(result)
-    })
+    apiRequest<CustomizationState>('/api/customization', {
+      signal: controller.signal,
+      fallback: 'Couldn’t load appearance settings. Try again.',
+    }).then(
+      (current) => {
+        // Made in Settings after this page loaded; saving would replace it.
+        if (current.draft || current.published.theme.enabled) {
+          skip()
+          return
+        }
+        setSettings(current)
+        setName(current.published.brand.name)
+        setTagline(current.published.brand.tagline)
+      },
+      (cause: Error) => {
+        if (!controller.signal.aborted) setError(cause.message)
+      }
+    )
     return () => controller.abort()
   }, [])
 
   const document = settings
     ? createSetupAppearance(settings.published, { name, tagline, preset })
     : null
-  const locked = loading || saving || conflict || !!settings?.draft
+  const locked = saving || conflict
 
   function publish(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
-    if (!settings || !document || locked || submitting.current) return
+    if (!settings || !document || locked) return
     const parsed = appearanceDocumentSchema.safeParse(document)
     if (!parsed.success) {
       setError(parsed.error.issues[0]?.message || 'Check your appearance.')
       return
     }
-    submitting.current = true
     setSaving(true)
     setError('')
-    void publishAppearance(settings.revision, parsed.data)
-      .then((result) => {
-        if (result.ok) {
-          setSettings(result.settings)
-          onComplete()
-          return
-        }
-        if (result.conflict) setConflict(true)
-        setError(result.message)
+    apiRequest('/api/customization', {
+      body: {
+        action: 'publish',
+        revision: settings.revision,
+        document: parsed.data,
+      },
+      fallback: 'Couldn’t save appearance settings. Try again.',
+    })
+      .then(onComplete, (cause: Error) => {
+        const changed = cause instanceof RefusedRequest && cause.status === 409
+        setConflict(changed)
+        setError(
+          changed
+            ? 'Appearance changed in another tab. Reload and review your choices before saving.'
+            : cause.message
+        )
       })
-      .finally(() => {
-        submitting.current = false
-        setSaving(false)
-      })
+      .finally(() => setSaving(false))
   }
 
   return (
@@ -189,15 +133,22 @@ export function SetupAppearance({
       <Card className="overflow-hidden">
         <CardContent className="space-y-6 pt-4 sm:pt-6">
           {error && (
-            <LoadErrorAlert
-              error={error}
-              conflict={conflict}
-              canRetry={conflict || !settings}
-              loading={loading}
-              onReload={load}
-            />
+            <Alert variant="destructive">
+              <AlertTitle>Appearance needs your attention</AlertTitle>
+              <AlertDescription>{error}</AlertDescription>
+              {(conflict || !settings) && (
+                <Button
+                  type="button"
+                  variant="outline"
+                  className="mt-3"
+                  onClick={() => window.location.reload()}
+                >
+                  {conflict ? 'Reload' : 'Try again'}
+                </Button>
+              )}
+            </Alert>
           )}
-          {loading && (
+          {!settings && !error && (
             <div
               className="flex items-center gap-2 py-8 text-sm text-muted-foreground"
               role="status"
@@ -206,10 +157,7 @@ export function SetupAppearance({
               Loading your appearance…
             </div>
           )}
-          {settings?.draft && (
-            <DraftNotice disabled={loading || saving} onReload={load} />
-          )}
-          {settings && document && !loading && (
+          {document && (
             <div className="grid items-start gap-6 lg:grid-cols-[1fr_0.9fr]">
               <AppearanceFields
                 id={id}
@@ -219,7 +167,6 @@ export function SetupAppearance({
                 onTaglineChange={setTagline}
                 preset={preset}
                 onPresetChange={setPreset}
-                showCurrent={settings.published.theme.enabled}
                 locked={locked}
               />
               <AppearancePreview document={document} name={name} />
@@ -228,7 +175,6 @@ export function SetupAppearance({
         </CardContent>
       </Card>
       <AppearanceActions
-        hasDraft={!!settings?.draft}
         saving={saving}
         canSave={!!document && !locked && !!name.trim()}
         onSkip={onSkip}
@@ -245,7 +191,6 @@ function AppearanceFields({
   onTaglineChange,
   preset,
   onPresetChange,
-  showCurrent,
   locked,
 }: {
   id: string
@@ -255,7 +200,6 @@ function AppearanceFields({
   onTaglineChange: (tagline: string) => void
   preset: SetupAppearancePreset
   onPresetChange: (preset: SetupAppearancePreset) => void
-  showCurrent: boolean
   locked: boolean
 }) {
   return (
@@ -298,16 +242,6 @@ function AppearanceFields({
           aria-labelledby={`${id}-presets`}
           className="grid-cols-2 gap-3"
         >
-          {showCurrent && (
-            <SetupOption
-              id={`${id}-current`}
-              value="current"
-              selected={preset === 'current'}
-              title="Current appearance"
-              description="Keep your published theme."
-              className="col-span-2"
-            />
-          )}
           {SETUP_APPEARANCE_PRESETS.map((option) => (
             <SetupOption
               key={option.id}
@@ -367,15 +301,7 @@ function AppearancePreview({
         </div>
         <div className="space-y-6 p-5">
           <div className="flex items-center gap-2.5">
-            {document.brand.logoDark || document.brand.logoLight ? (
-              <img
-                src={document.brand.logoDark || document.brand.logoLight}
-                alt=""
-                className="h-6 w-6 shrink-0 object-contain"
-              />
-            ) : (
-              <Icons.logo className="h-6 w-6 shrink-0" />
-            )}
+            <Icons.logo className="h-6 w-6 shrink-0" />
             <span className="break-words font-bold min-w-0">
               {name.trim() || 'Flare'}
             </span>
@@ -404,84 +330,11 @@ function AppearancePreview({
   )
 }
 
-function LoadErrorAlert({
-  error,
-  conflict,
-  canRetry,
-  loading,
-  onReload,
-}: {
-  error: string
-  conflict: boolean
-  canRetry: boolean
-  loading: boolean
-  onReload: () => void
-}) {
-  return (
-    <Alert variant="destructive">
-      <AlertTitle>Appearance needs your attention</AlertTitle>
-      <AlertDescription>{error}</AlertDescription>
-      {canRetry && (
-        <Button
-          type="button"
-          variant="outline"
-          className="mt-3"
-          disabled={loading}
-          onClick={onReload}
-        >
-          {conflict ? 'Reload latest appearance' : 'Try again'}
-        </Button>
-      )}
-    </Alert>
-  )
-}
-
-function DraftNotice({
-  disabled,
-  onReload,
-}: {
-  disabled: boolean
-  onReload: () => void
-}) {
-  return (
-    <Alert variant="info" role="status">
-      <InfoIcon aria-hidden="true" />
-      <AlertTitle>You already have an appearance draft</AlertTitle>
-      <AlertDescription>
-        Keep your published appearance to preserve the draft. Review and publish
-        it in Settings → Appearance.
-      </AlertDescription>
-      <div className="mt-3 flex flex-wrap gap-3">
-        <Button asChild variant="outline" size="sm">
-          <Link
-            href="/dashboard/settings?section=appearance"
-            target="_blank"
-            rel="noreferrer"
-          >
-            Review existing draft
-          </Link>
-        </Button>
-        <Button
-          type="button"
-          variant="ghost"
-          size="sm"
-          disabled={disabled}
-          onClick={onReload}
-        >
-          Reload appearance
-        </Button>
-      </div>
-    </Alert>
-  )
-}
-
 function AppearanceActions({
-  hasDraft,
   saving,
   canSave,
   onSkip,
 }: {
-  hasDraft: boolean
   saving: boolean
   canSave: boolean
   onSkip: () => void
@@ -495,7 +348,7 @@ function AppearanceActions({
         disabled={saving}
         className={setupSecondaryActionClassName}
       >
-        {hasDraft ? 'Keep published appearance' : 'Set up appearance later'}
+        Set up appearance later
       </Button>
       <Button
         type="submit"
@@ -504,13 +357,13 @@ function AppearanceActions({
       >
         {saving ? (
           <>
-            <Loader2 className="animate-spin" aria-hidden="true" />
+            <Loader2 className="animate-spin" />
             Saving appearance…
           </>
         ) : (
           <>
             Save and continue
-            <ArrowRight aria-hidden="true" />
+            <ArrowRight />
           </>
         )}
       </Button>

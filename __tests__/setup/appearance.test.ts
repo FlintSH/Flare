@@ -23,29 +23,6 @@ describe('setup appearance choices', () => {
     expect(DEFAULT_APPEARANCE.brand.name).toBe('Flare')
   })
 
-  it('preserves a published custom theme and unexposed fields on resume', () => {
-    const published = structuredClone(DEFAULT_APPEARANCE)
-    published.theme.enabled = true
-    published.theme.dark.primary = '#123456'
-    published.theme.font = 'mono'
-    published.brand.footerText = 'An existing footer'
-    published.sharing.titleTemplate = '{{filename}} on {{instanceName}}'
-    const document = createSetupAppearance(published, {
-      name: 'A new name',
-      tagline: 'A new tagline',
-      preset: 'current',
-    })
-    expect(document).toEqual({
-      ...published,
-      brand: {
-        ...published.brand,
-        name: 'A new name',
-        tagline: 'A new tagline',
-      },
-    })
-    expect(document.theme).not.toBe(published.theme)
-  })
-
   it.each(SETUP_APPEARANCE_PRESETS.filter((preset) => preset.id !== 'flare'))(
     'previews $name without mutating the published appearance',
     (preset) => {

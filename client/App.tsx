@@ -9,7 +9,6 @@ import {
 import { AuthProvider } from '@/components/providers/auth-provider'
 import { InputModality } from '@/components/providers/input-modality'
 import { QueryProvider } from '@/components/providers/query-provider'
-import { SetupChecker } from '@/components/setup/setup-checker'
 import { ThemeProvider } from '@/components/theme/theme-provider'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Toaster } from '@/components/ui/toaster'
@@ -468,9 +467,6 @@ export function App({
   const [legacyTheme, setLegacyTheme] = useState<string>(
     initialBootstrap.legacyTheme
   )
-  const [setupComplete, setSetupComplete] = useState<boolean | undefined>(
-    initialBootstrap.setupComplete
-  )
   const [showShareFooter, setShowShareFooter] = useState<boolean>(
     initialBootstrap.showShareFooter
   )
@@ -479,8 +475,6 @@ export function App({
   const handleShellUpdate = useCallback((update: SpaDataResponse) => {
     if (update.appearance) setAppearance(update.appearance)
     if (update.legacyTheme !== undefined) setLegacyTheme(update.legacyTheme)
-    if (update.setupComplete !== undefined)
-      setSetupComplete(update.setupComplete)
     if (update.showShareFooter !== undefined)
       setShowShareFooter(update.showShareFooter)
     if (update.head) syncDocumentHead(update.head)
@@ -522,7 +516,6 @@ export function App({
               appearance={appearance}
               legacyTheme={legacyTheme}
             >
-              <SetupChecker completed={setupComplete} />
               <div className="flex-1">
                 <ErrorBoundary
                   fallback={(retry) => <AppErrorFallback onRetry={retry} />}

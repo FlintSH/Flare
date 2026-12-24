@@ -57,7 +57,6 @@ import {
 } from './types'
 
 const execFileAsync = promisify(execFile)
-const HEAP_WARNING_BYTES = 1024 * 1024 * 1024
 const DIR_SIZE_CACHE_MS = 30_000
 
 export interface MaintenanceViewer {
@@ -1046,7 +1045,6 @@ export async function getMaintenanceSnapshot(
     rssBytes: memory.rss,
     heapUsedBytes: memory.heapUsed,
     heapTotalBytes: memory.heapTotal,
-    heapWarningBytes: HEAP_WARNING_BYTES,
     publicOrigin: origin?.origin ?? null,
     auditRetentionDays: auditRetention.days,
     auditRetentionError: auditRetention.error ?? null,

@@ -11,7 +11,6 @@ import type { ToolName } from './catalog'
 export const UNEXPOSED_REASONS = {
   credentials: 'An agent must not create, read or change credentials.',
   'sign-in': 'How people sign in and prove who they are stays in the browser.',
-  'full-control': 'Full control of the instance stays in the browser.',
   'mail-delivery':
     'Diagnosing and retrying mail delivery stays in the browser.',
   logos: 'Logos and the favicon are uploaded and removed only in the browser.',
@@ -373,12 +372,8 @@ export const API_COVERAGE: Record<
       'update_instance_settings changes registrations, storage, credits, OCR, visual search and the classic theme only; a new storage destination needs both S3 keys.',
       'update_instance_settings'
     ),
-    // The legacy write replaces every setting at once, sign-in and custom
-    // code included.
-    POST: not('full-control'),
   },
   '/api/settings/invites': {
-    GET: tools('get_instance_settings'),
     PUT: noted(
       'update_instance_settings sets it with `everyone_can_invite`, refused while the Everyone role holds a key permission.',
       'update_instance_settings'

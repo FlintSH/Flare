@@ -898,7 +898,7 @@ Some changes could create access that outlives the agent's connection. MCP refus
 6. **The MCP settings.** No tool turns the MCP server or administration through MCP on or off.
 7. **Secrets.** None is ever returned, `send_test_email` uses only the saved settings, and a saved S3 key is never sent to a new destination.
 8. **Credentials.** No tool creates, reads, or changes API tokens, the upload token, webhooks, or agent connections.
-9. **The acting account.** It cannot be deleted through MCP, and the setup section and the legacy `POST /api/settings` are not exposed.
+9. **The acting account.** It cannot be deleted through MCP, and the setup section is not exposed.
 
 A refusal of one of these rules changes nothing, says why, and, where a person can do it instead, names the place in Flare.
 
@@ -1280,7 +1280,6 @@ The third column is either tool names or one of these:
 | ------------------------------------- | -------------------------------------------------------------------------------- |
 | **Never: credentials**                | An agent must not create, read or change credentials.                            |
 | **Never: sign-in**                    | How people sign in and prove who they are stays in the browser.                  |
-| **Never: full control**               | Full control of the instance stays in the browser.                               |
 | **Never: mail delivery**              | Diagnosing and retrying mail delivery stays in the browser.                      |
 | **Never: logos and favicon**          | Logos and the favicon are uploaded and removed only in the browser.              |
 | **Not applicable: Flare's own pages** | It serves Flare's own pages and visitors.                                        |
@@ -1460,8 +1459,6 @@ These tools exist for an account whose role allows them, and the administration 
 | --------------------------------------- | ----------------- | ---------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `/api/settings`                         | GET               | `get_instance_settings`      | get_instance_settings shows a secret only as whether one is saved, and custom code only as whether it is set.                                                  |
 | `/api/settings`                         | PATCH             | `update_instance_settings`   | update_instance_settings changes registrations, storage, credits, OCR, visual search and the classic theme only; a new storage destination needs both S3 keys. |
-| `/api/settings`                         | POST              | Never: full control          |                                                                                                                                                                |
-| `/api/settings/invites`                 | GET               | `get_instance_settings`      |                                                                                                                                                                |
 | `/api/settings/invites`                 | PUT               | `update_instance_settings`   | update_instance_settings sets it with `everyone_can_invite`, refused while the Everyone role holds a key permission.                                           |
 | `/api/settings/email`                   | GET               | `get_instance_settings`      | get_instance_settings shows no delivery diagnostics or recent mail.                                                                                            |
 | `/api/settings/email`                   | PUT               | `update_email_settings`      | update_email_settings does not change the SMTP connection, the public address in emailed links or whether single sign-on addresses count as verified.          |
@@ -1481,7 +1478,7 @@ These tools exist for an account whose role allows them, and the administration 
 | `/api/customization/assets`             | POST              | Never: logos and favicon     |                                                                                                                                                                |
 | `/api/settings/favicon`                 | POST, DELETE      | Never: logos and favicon     |                                                                                                                                                                |
 
-The legacy `POST /api/settings` replaces every setting at once, sign-in and custom code included, so it stays out for good. Logo and favicon uploads, and importing an appearance pack, stay in the browser, and so do the delivery diagnostics and retries of the **Email** tab.
+Logo and favicon uploads, and importing an appearance pack, stay in the browser, and so do the delivery diagnostics and retries of the **Email** tab.
 
 ### Flare's own pages and the MCP server
 

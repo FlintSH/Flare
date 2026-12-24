@@ -144,7 +144,6 @@ vi.mock('@/lib/maintenance/health', async (importOriginal) => {
           rssBytes: 100,
           heapUsedBytes: 50,
           heapTotalBytes: 80,
-          heapWarningBytes: 1024 ** 3,
           publicOrigin: null,
           auditRetentionDays: null,
           auditRetentionError: null,

@@ -3,7 +3,10 @@ import {
   getSpaAssets,
   setAssetManifestForTest,
 } from '@/server/html/manifest'
+import { renderSpaShell } from '@/server/html/shell'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+
+import { DEFAULT_CONFIG } from '@/lib/config'
 
 const TEST_MANIFEST = {
   'client/main.tsx': {
@@ -95,5 +98,24 @@ describe('SPA active-route modulepreload and share-island isolation', () => {
           href.includes('vendor-dashboard')
       )
     ).toBe(false)
+  })
+})
+
+describe('the page the app starts from', () => {
+  it('sets the theme first and escapes script-breaking characters in the bootstrap JSON', async () => {
+    const payload = {
+      title: '</script><script>alert(1)</script>&\u2028\u2029',
+    }
+    const html = await (
+      await renderSpaShell({ config: DEFAULT_CONFIG, bootstrap: payload })
+    ).text()
+    expect(html).toContain('<style id="theme-initializer">')
+    expect(html).not.toContain('</script><script>alert(1)')
+    const json =
+      /<script id="__FLARE_BOOTSTRAP__" type="application\/json">([\s\S]*?)<\/script>/.exec(
+        html
+      )![1]
+    expect(json).toContain('\\u003c/script\\u003e\\u0026\\u2028\\u2029')
+    expect(JSON.parse(json)).toEqual(payload)
   })
 })

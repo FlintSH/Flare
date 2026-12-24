@@ -933,10 +933,7 @@ const MIRRORS: Record<ToolName, Mirror & { effects?: Record<string, Mirror> }> =
     },
     list_roles: { session: [['GET', 'app/api/roles/route.ts']] },
     get_instance_settings: {
-      session: [
-        ['GET', 'app/api/settings/invites/route.ts'],
-        ['GET', 'app/api/updates/check/route.ts'],
-      ],
+      session: [['GET', 'app/api/updates/check/route.ts']],
       effects: {
         email: { session: [['GET', 'app/api/settings/email/route.ts']] },
       },

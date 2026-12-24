@@ -160,7 +160,6 @@ describe('the coverage contract', () => {
     expect(Object.keys(UNEXPOSED_REASONS)).toEqual([
       'credentials',
       'sign-in',
-      'full-control',
       'mail-delivery',
       'logos',
       'browser',
@@ -286,7 +285,6 @@ describe('invites, administration and moderation', () => {
     ['GET /api/audit', ['search_audit_log']],
     ['GET /api/settings', ['get_instance_settings']],
     ['PATCH /api/settings', ['update_instance_settings']],
-    ['GET /api/settings/invites', ['get_instance_settings']],
     ['PUT /api/settings/invites', ['update_instance_settings']],
     ['GET /api/settings/email', ['get_instance_settings']],
     ['PUT /api/settings/email', ['update_email_settings']],
@@ -307,8 +305,6 @@ describe('invites, administration and moderation', () => {
   })
 
   it.each([
-    // The legacy write replaces every setting at once.
-    ['POST /api/settings', 'full-control'],
     ['POST /api/settings/email/retry', 'mail-delivery'],
     ['POST /api/customization/assets', 'logos'],
     ['POST /api/settings/favicon', 'logos'],

@@ -328,13 +328,7 @@ suite.sequential('invites against disposable PostgreSQL', () => {
     ).toHaveLength(1)
 
     authentication.userId = 'admin'
-    const read = await policy.GET(
-      new Request('http://localhost/api/settings/invites')
-    )
-    expect(await read.json()).toEqual({
-      everyoneCanInvite: true,
-      limits: { activeInvites: 5, usesPerInvite: 1, lifetimeDays: 30 },
-    })
+    expect(await invites.everyoneCanInvite()).toBe(true)
 
     // Member limits: single use, a bounded lifetime, and five active links.
     expect((await create({ maxUses: null }, 'member')).body.error).toBe(
@@ -632,10 +626,10 @@ suite.sequential('invites against disposable PostgreSQL', () => {
         },
       })
     )
-    const read = await (
-      await policy.GET(new Request('http://localhost/api/settings/invites'))
-    ).json()
-    expect(read.limits).toEqual({
+    const { readConfig } = await import('@/lib/config')
+    expect(
+      (await readConfig(prisma)).settings.general.registrations.inviteLimits
+    ).toEqual({
       activeInvites: 2,
       usesPerInvite: 3,
       lifetimeDays: 30,

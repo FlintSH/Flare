@@ -50,7 +50,7 @@ Choose an instance name, tagline, and starting look. **Live preview** shows the 
 
 <Screenshot src="/screenshots/documentation-links/setup-appearance.webp" alt="Setup appearance step showing the Flare default starting look and the Setup guide link" caption="Keep the Flare default or preview a starting look before publishing it." />
 
-For paired palettes, typography, backgrounds, logos, share-page layouts, and portable packs, open the [full appearance studio](/admin/appearance) after setup. Resuming onboarding begins from the published appearance, preserves fields the simple editor does not expose, and keeps an existing studio draft intact. If another administrator changes appearance while you are editing, reload and review the latest state before saving.
+For paired palettes, typography, backgrounds, logos, share-page layouts, and portable packs, open the [full appearance studio](/admin/appearance) after setup. This step replaces only the name, tagline and theme colors. Once Settings holds a studio draft or a published studio theme, resuming setup skips to email, so this step can't replace them. If another administrator changes appearance while you are editing, reload and review the latest state before saving.
 
 ## 5. Add account email, optionally
 
@@ -68,6 +68,6 @@ The ready step links to the workspace, a first upload, and the appearance studio
 
 Before account creation, form values live only in memory. Refreshing starts over; passwords and storage credentials are not put in browser storage or URLs.
 
-After creation, the address names the current step: `/setup?step=appearance`, `email`, or `ready`. Refreshing returns to that step; any other value opens the appearance step. If automatic sign-in fails, the account has still been created; use the offered sign-in link, and signing in returns you to the same step. A signed-out administrator can sign in to continue, but accounts without Administrator cannot administer setup. Older `/setup/email` links redirect to the email step in the unified flow.
+After creation, the address names the current step: `/setup?step=appearance`, `email`, or `ready`. Refreshing returns to that step; any other value opens the appearance step, or email once Settings holds a studio draft or a published studio theme. If automatic sign-in fails, the account has still been created; use the offered sign-in link, and signing in returns you to the same step. A signed-out administrator can sign in to continue, but accounts without Administrator cannot administer setup. Older `/setup/email` links redirect to the email step in the unified flow.
 
 Existing instances are not forced through setup after upgrading. Flare shows the setup form only when its database answers and holds no accounts. While Flare can't read its database, the home page and `/setup` show **Couldn’t load this page**, and other pages no longer send you to setup; earlier versions showed the first-run form during a database outage. See [Couldn’t load this page](/hosting/troubleshooting#couldn-t-load-this-page). If an established installation presents a fresh setup form while its database is reachable, Flare is connected to a database with no accounts. Check the database connection and persistent volumes before completing setup again; you may be looking at an empty database.

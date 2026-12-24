@@ -1,11 +1,11 @@
 import { GET } from '@/app/api/setup/check/route'
-import { registerRoutes } from '@/server/routes'
 import { loadSpaBootstrap } from '@/server/spa-data'
 import { Prisma } from '@prisma/client'
-import { Hono } from 'hono'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { configureAuditWriter } from '@/lib/audit'
+import { DEFAULT_CONFIG } from '@/lib/config'
+import { DEFAULT_APPEARANCE } from '@/lib/customization/defaults'
 import { loggers } from '@/lib/logger'
 import { isSetupComplete } from '@/lib/setup/status'
 
@@ -13,6 +13,8 @@ const mocks = vi.hoisted(() => ({
   findFirst: vi.fn(),
   session: vi.fn(),
 }))
+
+const shellConfig = structuredClone(DEFAULT_CONFIG)
 
 vi.mock('@/lib/database/prisma', () => ({
   prisma: { user: { findFirst: mocks.findFirst } },
@@ -27,11 +29,11 @@ vi.mock('@/lib/auth/server', async (importOriginal) => ({
   getServerSession: mocks.session,
   getRequestSession: mocks.session,
 }))
-vi.mock('@/lib/config', async (importOriginal) => {
-  const original = await importOriginal<typeof import('@/lib/config')>()
-  const getConfig = async () => original.DEFAULT_CONFIG
-  return { ...original, getConfig, getConfigOrDefaults: getConfig }
-})
+vi.mock('@/lib/config', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/config')>()),
+  getConfig: async () => shellConfig,
+  getConfigOrDefaults: async () => shellConfig,
+}))
 vi.mock('@/lib/email/config', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/email/config')>()),
   getEmailConfig: async () => ({ enabled: true, recovery: { enabled: false } }),
@@ -45,15 +47,6 @@ const outage = new Prisma.PrismaClientInitializationError(
 const admin = { user: { id: 'admin', permissions: ['administrator'] } }
 const check = () => GET(new Request('http://localhost/api/setup/check'))
 
-function createHomeApp() {
-  const app = new Hono()
-  app.onError((error) => {
-    throw error
-  })
-  registerRoutes(app)
-  return app
-}
-
 beforeEach(() => {
   vi.clearAllMocks()
   configureAuditWriter(vi.fn())
@@ -62,22 +55,6 @@ beforeEach(() => {
 })
 
 describe('setup status', () => {
-  it('treats any account as completed setup', async () => {
-    expect(await isSetupComplete()).toBe(true)
-    mocks.findFirst.mockResolvedValue(null)
-    expect(await isSetupComplete()).toBe(false)
-    expect(mocks.findFirst).toHaveBeenCalledWith({ select: { id: true } })
-  })
-
-  it('decides inside the transaction it is given', async () => {
-    const tx = { user: { findFirst: vi.fn().mockResolvedValue(null) } }
-    expect(
-      await isSetupComplete(tx as unknown as Prisma.TransactionClient)
-    ).toBe(false)
-    expect(tx.user.findFirst).toHaveBeenCalledOnce()
-    expect(mocks.findFirst).not.toHaveBeenCalled()
-  })
-
   it('passes a database error on instead of reporting a new instance', async () => {
     mocks.findFirst.mockRejectedValue(outage)
     await expect(isSetupComplete()).rejects.toBe(outage)
@@ -85,16 +62,6 @@ describe('setup status', () => {
 })
 
 describe('GET /api/setup/check', () => {
-  it('reports whether setup is complete', async () => {
-    let response = await check()
-    expect(response.status).toBe(200)
-    expect(await response.json()).toEqual({ completed: true })
-    mocks.findFirst.mockResolvedValue(null)
-    response = await check()
-    expect(response.status).toBe(200)
-    expect(await response.json()).toEqual({ completed: false })
-  })
-
   it('answers 503 rather than "not set up" while the database is unreachable', async () => {
     const log = vi.spyOn(loggers.startup, 'error').mockImplementation(() => {})
     mocks.findFirst.mockRejectedValue(outage)
@@ -107,23 +74,7 @@ describe('GET /api/setup/check', () => {
   })
 })
 
-describe('pages while the database is unreachable', () => {
-  it('sends a new instance from / to setup, and an outage to the error page', async () => {
-    const app = createHomeApp()
-    mocks.findFirst.mockResolvedValue(null)
-    const toSetup = await app.request('http://localhost/')
-    expect(toSetup.status).toBe(307)
-    expect(toSetup.headers.get('location')).toBe('/setup')
-
-    mocks.findFirst.mockResolvedValue({ id: 'admin' })
-    const toLogin = await app.request('http://localhost/')
-    expect(toLogin.status).toBe(307)
-    expect(toLogin.headers.get('location')).toBe('/auth/login')
-
-    mocks.findFirst.mockRejectedValue(outage)
-    await expect(app.request('http://localhost/')).rejects.toBe(outage)
-  })
-
+describe('the setup page and its session', () => {
   it('shows the wizard only for a new instance, never during an outage', async () => {
     const page = (step?: string) => {
       const search = step ? `?step=${encodeURIComponent(step)}` : ''
@@ -164,7 +115,40 @@ describe('pages while the database is unreachable', () => {
     }
     expect(resumeAccount.page.resumeStep).toBe('appearance')
 
+    // Saving the appearance step would replace what was made in Settings.
+    const { customization } = shellConfig.settings
+    for (const edit of [
+      { draft: DEFAULT_APPEARANCE },
+      {
+        published: {
+          ...DEFAULT_APPEARANCE,
+          theme: { ...DEFAULT_APPEARANCE.theme, enabled: true },
+        },
+      },
+    ]) {
+      shellConfig.settings.customization = { ...customization, ...edit }
+      const skipped = await page('appearance')
+      shellConfig.settings.customization = customization
+      expect(skipped.page).toMatchObject({ kind: 'setup', resumeStep: 'email' })
+    }
+
     mocks.findFirst.mockRejectedValue(outage)
     await expect(page()).rejects.toBe(outage)
+  })
+  it('leaves the session to the browser when the server cannot read it', async () => {
+    mocks.session.mockRejectedValue(new Error('NEXTAUTH_SECRET is missing'))
+    const page = await loadSpaBootstrap(
+      new Request('http://localhost/auth/forgot-password'),
+      '/auth/forgot-password',
+      ''
+    )
+    expect(page.session).toBeUndefined()
+    mocks.session.mockResolvedValue(admin)
+    const signedIn = await loadSpaBootstrap(
+      new Request('http://localhost/auth/forgot-password'),
+      '/auth/forgot-password',
+      ''
+    )
+    expect(signedIn.session).toEqual(admin)
   })
 })

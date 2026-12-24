@@ -724,9 +724,6 @@ describeMatrix(
       currentSession = sessionFor(world.users.owner, DEFAULT_PERMISSIONS)
       for (const res of await Promise.all([
         invites.GET(new Request(`${MATRIX_ORIGIN}/api/invites`)),
-        settingsInvites.GET(
-          new Request(`${MATRIX_ORIGIN}/api/settings/invites`)
-        ),
         audit.GET(new Request(`${MATRIX_ORIGIN}/api/audit`)),
         roles.GET(new Request(`${MATRIX_ORIGIN}/api/roles`)),
         users.GET(new Request(`${MATRIX_ORIGIN}/api/users`)),

@@ -1,7 +1,7 @@
 /**
- * Stores the settings a new instance starts with, or adds the sections an
- * older one lacks. In the image, start.sh has this done already; the script is
- * for source installs and for start commands of your own.
+ * Stores the settings a new instance starts with, unless some are saved. The
+ * server does this itself when it first needs them; the script is for the
+ * seeds that edit them before, and for start commands that still run it.
  */
 const { spawnSync } = require('node:child_process')
 const { existsSync } = require('node:fs')
