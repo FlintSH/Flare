@@ -189,6 +189,9 @@ describe('redirect addresses a client may register', () => {
 describe('schemes a client may return to', () => {
   // Handled by the browser or the operating system, which act on the address.
   it.each([
+    'intent',
+    'itms-services',
+    'search-ms',
     'x-apple.systempreferences',
     'vscode-webview',
     // Any scheme of the Windows family.
