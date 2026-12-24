@@ -235,7 +235,6 @@ export const API_COVERAGE: Record<
   // Credentials
   '/api/integrations': { GET: credentials, POST: credentials },
   '/api/profile/upload-token': { GET: credentials, POST: credentials },
-  // Each of these downloads carries the account's upload token.
 
   // Signing in
   '/api/auth/{nextauth}': { GET: signIn, POST: signIn },

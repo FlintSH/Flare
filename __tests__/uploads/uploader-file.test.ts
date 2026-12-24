@@ -9,8 +9,6 @@ import {
   uploaderToolOptions,
 } from '@/lib/uploads/uploader-clients/server'
 
-vi.mock('@/lib/database/prisma', () => ({ prisma: {} }))
-
 const SECRET = 'flr_made-for-this-tool'
 const credential = {
   token: SECRET,
