@@ -25,19 +25,12 @@ type Transaction = Prisma.TransactionClient
 
 /**
  * Whether the credential behind `principal`, read through `tx` as it is now,
- * may still use `scopes` over MCP: the token or connection is live (a
- * connection with an administration scope lasts 30 days) and holds every one
- * of them, and the server is still on, with administration on as well when
- * one of them is an `admin:*` scope.
+ * may still use `scopes` over MCP.
  *
- * It is asked in the transaction that makes an agent's work take effect, and
- * the answer cannot go stale before that transaction ends. For an agent that
- * signed in, the connection's row is held from here to the commit. A named
- * token's row must be held already: an upload takes it itself, and
- * `archiveActor` takes it for the archive services. Ending or editing the
- * credential therefore either finished before this read, and is seen by it,
- * or waits for the commit. Nothing is published after a credential's end has
- * committed.
+ * The answer cannot go stale before the transaction ends: a connection's row
+ * is locked from here to the commit, and a named token's must be already, by
+ * the upload or by `archiveActor`. Nothing is published after a credential's
+ * end has committed.
  */
 export async function credentialHolds(
   tx: Transaction,
@@ -115,17 +108,10 @@ export async function stillAllowed(
 }
 
 /**
- * The account an agent acts as, as the archive services take it: the
- * principal, the session version the account is on as the call starts, and
- * the last check on the credential.
- *
- * The services read access again under the account's locks, in the
- * transaction that publishes what they made and when a slow read is
- * rechecked. There they refuse if the account was signed out everywhere
- * meanwhile, as they do for the browser, and run this check: the credential
- * must still hold the scopes of `tool`. Its row is taken after the role lock
- * and the account's row, which the services hold by then, the order uploads
- * take it in (see `lib/oauth/connections.ts`).
+ * The account an agent acts as, as the archive services take it. They run
+ * `authorize` in the transaction that publishes what they made, after the
+ * role lock and the account's row (the order is in
+ * `lib/oauth/connections.ts`).
  */
 export async function archiveActor(
   principal: AgentPrincipal,
@@ -153,13 +139,9 @@ export async function archiveActor(
 }
 
 /**
- * The last check on a moderator's read of another account's archive, for
- * `SharedArchiveAccess.authorize`: what a call in moderator mode needs of
- * `tool`, read through `tx` as it is now. The credential is live and holds
- * the moderation scopes (which count only while MCP and administration
- * through it are on), and the role still holds the moderation permission.
- * The archive reader runs it in its locked recheck, after the file's row;
- * a named token's row is taken here, as `archiveActor` takes it.
+ * The last check on a moderator's read of another account's archive: the
+ * credential and the role still hold what moderating with `tool` needs. The
+ * archive reader runs it after it has locked the file's row.
  */
 export function moderatorCheck(principal: AgentPrincipal, tool: ToolName) {
   const { moderation }: ToolRow = TOOL_CATALOG[tool]
@@ -195,13 +177,9 @@ const archiveSourceSelect = {
 } satisfies Prisma.FileSelect
 
 /**
- * A moderator's standing to read an archive of `accountId`, for `read_file`
- * and for the moderator's archive-entry links, as the archive reader takes
- * it for anyone who is not the owner: the moderator's own
- * account and session version, so every recheck reads the moderator's role
- * (`content.read`), the file and the credential (`moderatorCheck`) as they
- * are then, and never the owner's.
- * No password stands in for it. Null when the account has no such file.
+ * A moderator's standing to read an archive of `accountId`. The viewer is the
+ * moderator, so every recheck reads the moderator's role, never the owner's,
+ * and no password stands in for it. Null when the account has no such file.
  */
 export async function moderatorArchiveAccess(
   principal: AgentPrincipal,

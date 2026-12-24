@@ -111,8 +111,6 @@ function contextFor(permissions: readonly Permission[]): ToolContext {
     request: new Request('https://flare.test/api/mcp', { method: 'POST' }),
     origin: 'https://flare.test',
     moderating: null,
-    mayModerate: false,
-    requireModeration: () => {},
     allows: () => {
       throw new Error('The role tools have no effects')
     },
@@ -284,13 +282,13 @@ describe('save_role', () => {
     state.roles = [...state.roles, role({ id: 'role-x', name: 'members' })]
     await expect(
       call('save_role', { role: 'Members', color: '#000000' })
-    ).rejects.toThrow('More than one role is called')
+    ).rejects.toThrow('Several roles are called')
     await expect(
       call('save_role', { role: 'Ghosts', color: '#000000' })
-    ).rejects.toThrow('No role has the ID or name')
+    ).rejects.toThrow('No role matches "Ghosts"')
   })
 
-  describe('key permissions (3.16 item 2)', () => {
+  describe('key permissions', () => {
     it.each(['administrator', 'settings.security', 'settings.email'])(
       'never creates a role with %s',
       async (permission) => {

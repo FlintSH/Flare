@@ -385,7 +385,7 @@ async function expectNotFound(response: Response) {
     headers: {
       'cache-control': 'no-store',
       'content-type': 'application/json',
-      'referrer-policy': 'no-referrer',
+      ...(state.enabled && { 'referrer-policy': 'no-referrer' }),
     },
     body: JSON.stringify(NOT_FOUND),
   })

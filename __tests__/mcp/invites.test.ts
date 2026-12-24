@@ -162,8 +162,6 @@ function contextFor(
     request: new Request(`${ORIGIN}/api/mcp`, { method: 'POST' }),
     origin: ORIGIN,
     moderating: null,
-    mayModerate: false,
-    requireModeration: () => {},
     allows: (effectName) => needsMet(effect(effectName), principal),
     recheck: async () => {},
     requireEffect(effectName) {
@@ -379,7 +377,7 @@ describe('list_invites', () => {
     expect(structured).not.toHaveProperty('links_withheld')
   })
 
-  describe('links that would grant a key permission (3.16 item 2)', () => {
+  describe('links that would grant a key permission', () => {
     const roleOf = (role: FakeRole) => ({
       id: role.id,
       name: role.name,
@@ -547,7 +545,7 @@ describe('create_invite', () => {
     expect(created).toHaveLength(1)
   })
 
-  describe('key permissions (3.16 item 2)', () => {
+  describe('key permissions', () => {
     const who = { scopes: ['invites:write', 'admin:users'] }
 
     it('refuses a role that holds one, decided in the creating transaction', async () => {

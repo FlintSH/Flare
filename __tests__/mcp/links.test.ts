@@ -19,15 +19,17 @@ import { type Permission, hasPermission } from '@/lib/permissions/catalog'
 
 const mocks = vi.hoisted(() => ({
   list: vi.fn(),
+  find: vi.fn(),
   create: vi.fn(),
   update: vi.fn(),
   remove: vi.fn(),
 }))
 vi.mock('@/lib/links/service', () => ({
-  listOwnShortLinks: mocks.list,
+  listAccountShortLinks: mocks.list,
+  findAccountShortLink: mocks.find,
   createShortLink: mocks.create,
   updateOwnShortLink: mocks.update,
-  deleteOwnShortLink: mocks.remove,
+  deleteAccountShortLink: mocks.remove,
 }))
 
 const ORIGIN = 'https://flare.test'
@@ -65,8 +67,6 @@ function contextFor(
     request: new Request(`${ORIGIN}/api/mcp`, { method: 'POST' }),
     origin: ORIGIN,
     moderating: null,
-    mayModerate: false,
-    requireModeration: () => {},
     allows: (effectName) => needsMet(effect(effectName), principal),
     recheck: async () => {},
     requireEffect(effectName) {
@@ -111,13 +111,34 @@ beforeEach(() => {
   vi.resetAllMocks()
 })
 
+/** What the service answers for some of the account's links. */
+const pageOf = (urls: ShortLink[], total = urls.length) => ({
+  urls,
+  pagination: { total, pages: 1, page: 1, limit: 20 },
+})
+/** The service's search among these links: by ID, else by code. */
+const findAmong =
+  (links: ShortLink[]) =>
+  async (userId: string, named: { id: string; shortCode: string }) =>
+    links.find((one) => one.userId === userId && one.id === named.id) ??
+    links.find(
+      (one) => one.userId === userId && one.shortCode === named.shortCode
+    ) ??
+    null
+
 describe('list_short_links', () => {
   it("answers the account's links with the address each one redirects from", async () => {
-    mocks.list.mockResolvedValue([
-      link(1, { shortCode: 'aB3_dE', targetUrl: 'https://example.com/a' }),
-    ])
-    const { structured } = await call('list_short_links', {})
-    expect(mocks.list).toHaveBeenCalledExactlyOnceWith('owner')
+    mocks.list.mockResolvedValue(
+      pageOf([
+        link(1, { shortCode: 'aB3_dE', targetUrl: 'https://example.com/a' }),
+      ])
+    )
+    const { structured } = await call('list_short_links', { query: ' docs ' })
+    expect(mocks.list).toHaveBeenCalledExactlyOnceWith('owner', {
+      offset: 0,
+      limit: 20,
+      search: 'docs',
+    })
     expect(structured).toEqual({
       links: [
         {
@@ -133,45 +154,19 @@ describe('list_short_links', () => {
     })
   })
 
-  it('keeps the links whose code or target contains the query, whatever the letter case', async () => {
-    mocks.list.mockResolvedValue([
-      link(1, { shortCode: 'DocsAB' }),
-      link(2, { targetUrl: 'https://example.com/DOCS/start' }),
-      link(3),
-    ])
-    const { structured } = await call('list_short_links', { query: ' docs ' })
-    expect(structured.links).toMatchObject([{ id: 'link-1' }, { id: 'link-2' }])
-    expect(structured.total).toBe(2)
-  })
-
-  it('answers 20 links a page unless asked, and continues from the cursor', async () => {
-    mocks.list.mockResolvedValue(
-      Array.from({ length: 45 }, (_, index) => link(index))
-    )
+  it('continues from the cursor, also with another limit', async () => {
+    mocks.list.mockResolvedValue(pageOf([link(1)], 45))
     const first = await call('list_short_links', {})
-    expect(first.structured.links).toHaveLength(20)
-    expect(first.structured.total).toBe(45)
     const second = await call('list_short_links', {
       cursor: first.structured.next_cursor,
+      limit: 25,
     })
-    expect(second.structured.links).toMatchObject(
-      Array.from({ length: 20 }, (_, index) => ({ id: `link-${index + 20}` }))
-    )
-    const last = await call('list_short_links', {
-      cursor: second.structured.next_cursor,
+    expect(mocks.list).toHaveBeenLastCalledWith('owner', {
+      offset: 20,
+      limit: 25,
+      search: '',
     })
-    expect(last.structured.links).toHaveLength(5)
-    expect(last.structured).not.toHaveProperty('next_cursor')
-
-    const wide = await call('list_short_links', { limit: 40 })
-    expect(wide.structured.links).toHaveLength(40)
-    const rest = await call('list_short_links', {
-      limit: 40,
-      cursor: wide.structured.next_cursor,
-    })
-    expect(rest.structured.links).toMatchObject(
-      Array.from({ length: 5 }, (_, index) => ({ id: `link-${index + 40}` }))
-    )
+    expect(second.structured).not.toHaveProperty('next_cursor')
   })
 
   it('refuses a cursor it did not give and a limit above 100', async () => {
@@ -279,7 +274,7 @@ describe('update_short_link', () => {
   ])(
     'finds the link by %s and changes only where it leads',
     async (_how, value) => {
-      mocks.list.mockResolvedValue(own)
+      mocks.find.mockImplementation(findAmong(own))
       mocks.update.mockResolvedValue({
         ...own[1],
         targetUrl: 'https://example.com/moved',
@@ -312,12 +307,12 @@ describe('update_short_link', () => {
         url: 'javascript:alert(1)',
       })
     ).rejects.toMatchObject({ name: 'ZodError' })
-    expect(mocks.list).not.toHaveBeenCalled()
+    expect(mocks.find).not.toHaveBeenCalled()
     expect(mocks.update).not.toHaveBeenCalled()
   })
 
   it("answers a link that isn't this account's like one that doesn't exist", async () => {
-    mocks.list.mockResolvedValue(own)
+    mocks.find.mockImplementation(findAmong(own))
     await expect(
       call('update_short_link', {
         link: 'someone-elses',
@@ -337,7 +332,7 @@ describe('delete_short_link', () => {
     link(2, { id: 'cm_second', shortCode: 'Zz9-_q' }),
   ]
   beforeEach(() => {
-    mocks.list.mockResolvedValue(own)
+    mocks.find.mockImplementation(findAmong(own))
   })
 
   it.each([
@@ -349,7 +344,6 @@ describe('delete_short_link', () => {
     const { structured, audit } = await call('delete_short_link', {
       link: value,
     })
-    expect(mocks.list).toHaveBeenCalledExactlyOnceWith('owner')
     expect(mocks.remove).toHaveBeenCalledExactlyOnceWith('owner', 'cm_second')
     expect(structured).toEqual({
       id: 'cm_second',

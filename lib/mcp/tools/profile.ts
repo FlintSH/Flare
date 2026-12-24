@@ -83,8 +83,6 @@ export function wordFor<Word extends string>(
 const named = (values: readonly string[]) =>
   values.map((value) => `\`${value}\``).join(', ')
 
-const UNBOUND = 'a connection that is not bound to a profile'
-
 /**
  * Why a named token's upload settings are fixed, and the connection to use
  * in its place, as a refusal says them; null for a connection that chooses
@@ -110,13 +108,9 @@ export async function fixedUploads({
   // A profile deleted since has only its ID left to go by.
   return {
     why: `This token is bound to the upload profile ${profile ? `"${profile.name}"` : id}`,
-    instead: UNBOUND,
+    instead: 'a connection that is not bound to a profile',
   }
 }
-
-// ---------------------------------------------------------------------------
-// update_profile
-// ---------------------------------------------------------------------------
 
 /** The longest display name a call may set; the profile page has no limit. */
 const NAME_MAX_LENGTH = 200
@@ -321,7 +315,6 @@ async function applyInOrder(steps: readonly Step[]) {
   const saved: string[] = []
   for (const [index, step] of steps.entries()) {
     try {
-      // react-doctor-disable-next-line react-doctor/async-await-in-loop -- steps apply in order so a failure reports exactly what was saved
       await step.apply()
     } catch (error) {
       // The services word their refusals for the person calling them, and
@@ -329,7 +322,7 @@ async function applyInOrder(steps: readonly Step[]) {
       const checked = error instanceof ToolError ? error : null
       const refusal = error instanceof HttpError ? error : null
       if (!checked && (!refusal || refusal.status >= 500))
-        logger.error('MCP tool update_profile failed', error as Error)
+        logger.error('MCP tool update_profile failed', error)
       const reason =
         checked || refusal
           ? sentence((checked ?? refusal)!.message)
@@ -368,7 +361,7 @@ export const accountSettingsSchema = z.object({
     ),
   avatar_url: z.string().optional().describe('Absent without an avatar'),
 })
-export type AccountSettings = z.infer<typeof accountSettingsSchema>
+type AccountSettings = z.infer<typeof accountSettingsSchema>
 
 /** The account's settings as they stand; null for an account that is gone. */
 export async function readAccountSettings(
@@ -460,7 +453,7 @@ export function requireNamedAction(
  * The check a service runs, with the account's row locked, on what `change`
  * does to every later upload of the account.
  */
-export async function uploadProof(
+async function uploadProof(
   context: ToolContext,
   effects: UploadEffects,
   change: (state: UploadState) => UploadState

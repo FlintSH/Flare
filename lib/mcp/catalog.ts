@@ -52,10 +52,8 @@ export type ToolRow = ToolNeeds & {
   /** What an argument needs when it makes the call do more. */
   effects?: Record<string, ToolNeeds>
   /**
-   * A second way to authorize the same tool: with its `account` argument it
-   * acts on that account's content as a moderator, and needs these instead
-   * of the row's own needs and effects. The tool is listed when either way
-   * is allowed; each call is checked against the way its arguments choose.
+   * What the tool needs, instead of the row's own needs and effects, to act
+   * on the content of the account its `account` argument names.
    */
   moderation?: ToolNeeds
   annotations: ToolAnnotations
@@ -625,11 +623,7 @@ export function needsMet(needs: ToolNeeds, subject: ToolSubject): boolean {
   )
 }
 
-/**
- * Whether the subject may call the tool for its own account (owner mode);
- * effects are checked per call. Transfer URLs made in owner mode are
- * rechecked with this.
- */
+/** Whether the subject may call the tool for its own account; effects are checked per call. */
 export function toolAllowed(name: ToolName, subject: ToolSubject): boolean {
   return needsMet(TOOL_CATALOG[name], subject)
 }
@@ -643,10 +637,7 @@ export function moderationAllowed(
   return Boolean(moderation && needsMet(moderation, subject))
 }
 
-/**
- * Whether the tool is listed for the subject: it may call it in either
- * mode. Each call is still checked against the mode its arguments choose.
- */
+/** Whether the tool is listed: the subject may call it in either mode. */
 export function toolListed(name: ToolName, subject: ToolSubject): boolean {
   return toolAllowed(name, subject) || moderationAllowed(name, subject)
 }

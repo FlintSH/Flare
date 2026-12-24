@@ -102,8 +102,6 @@ const context: ToolContext = {
   request: mcpRequest,
   origin: ORIGIN,
   moderating: null,
-  mayModerate: false,
-  requireModeration: () => {},
   allows: () => true,
   recheck: async () => {},
   requireEffect: () => {},
@@ -449,7 +447,7 @@ describe('search_files', () => {
 
     it('refuses a folder the account does not have and says where to look', async () => {
       expect(await failure(run('search_files', { folder: 'Taxes' }))).toBe(
-        'No folder matches "Taxes". Call list_folders to see the folders and their paths.'
+        'No folder matches "Taxes". Call list_folders to see the folders.'
       )
       expect(mocks.fileListPage).not.toHaveBeenCalled()
     })

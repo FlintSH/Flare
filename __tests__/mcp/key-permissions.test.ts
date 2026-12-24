@@ -7,7 +7,6 @@ import {
   grantsKey,
   holdsKeyPermission,
   keyHoldingRoles,
-  rolesGrantKey,
 } from '@/lib/mcp/key-permissions'
 import { resolveAccount } from '@/lib/mcp/moderation'
 import { ToolError } from '@/lib/mcp/tool'
@@ -104,22 +103,6 @@ describe('reading roles for the key permissions', () => {
     ).toBe(true)
     // An instance without an Everyone role yet holds nothing for everyone.
     expect(await everyoneHoldsKey(tx([]) as never)).toBe(false)
-  })
-
-  it('says whether assigning or attaching roles would hand one over, by their own permissions', async () => {
-    const client = tx()
-    expect(await rolesGrantKey(client as never, ['members'])).toBe(false)
-    expect(await rolesGrantKey(client as never, ['members', 'mail'])).toBe(true)
-    expect(await rolesGrantKey(client as never, ['admin'])).toBe(true)
-    expect(await rolesGrantKey(client as never, ['no-such-role'])).toBe(false)
-    expect(client.role.findMany).toHaveBeenLastCalledWith({
-      where: { id: { in: ['no-such-role'] } },
-      select: { permissions: true },
-    })
-    // Nothing to read for no roles.
-    client.role.findMany.mockClear()
-    expect(await rolesGrantKey(client as never, [])).toBe(false)
-    expect(client.role.findMany).not.toHaveBeenCalled()
   })
 
   it("counts Everyone's permissions in what an invite or new account would hold", async () => {

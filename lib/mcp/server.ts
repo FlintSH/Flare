@@ -21,7 +21,9 @@ import {
   type ToolNeeds,
   type ToolRow,
   missingNeeds,
+  moderationAllowed,
   needsMet,
+  toolListed,
 } from './catalog'
 import { ACCOUNT_ARGUMENT, withAccountArgument } from './moderation'
 import { stillAllowed } from './publish-check'
@@ -178,18 +180,6 @@ function refusal(
 
 const needsAdminScope = (needs: ToolNeeds) => needs.scopes.some(isAdminScope)
 
-/** Whether this tool, as defined, may be called for another account by `principal`. */
-const mayModerate = (tool: ToolDefinition, principal: AgentPrincipal) => {
-  const { moderation }: ToolRow = TOOL_CATALOG[tool.name]
-  return Boolean(
-    tool.moderation && moderation && needsMet(moderation, principal)
-  )
-}
-
-/** Whether `principal` may call the tool in either mode it has. */
-const mayCall = (tool: ToolDefinition, principal: AgentPrincipal) =>
-  needsMet(TOOL_CATALOG[tool.name], principal) || mayModerate(tool, principal)
-
 export function toolContext(
   tool: ToolDefinition,
   principal: AgentPrincipal,
@@ -212,21 +202,11 @@ export function toolContext(
   }
   // What the call has leaned on so far, for the check in the saving transaction.
   const required = new Set<string>()
-  const moderation = mayModerate(tool, principal)
   return {
     principal,
     request,
     origin: instanceOrigin(request),
     moderating,
-    mayModerate: moderation,
-    requireModeration() {
-      if (!moderation)
-        throw refusal(
-          row.moderation ?? { scopes: ['admin:content'], permissions: [] },
-          principal,
-          true
-        )
-    },
     allows: (name) => needsMet(effect(name), principal),
     requireEffect(name) {
       const needs = effect(name)
@@ -272,7 +252,7 @@ function toolFailure(tool: string, error: unknown) {
     return failure(error.issues[0]?.message ?? 'The arguments are not valid.')
   }
   setAuditOutcome('failure')
-  logger.error(`MCP tool ${tool} failed`, error as Error)
+  logger.error(`MCP tool ${tool} failed`, error)
   return failure(
     'Flare could not complete this call. Check the current state with a read tool before trying again.'
   )
@@ -280,12 +260,8 @@ function toolFailure(tool: string, error: unknown) {
 
 /**
  * The mode a call's arguments choose, and the arguments the tool runs with.
- * A tool whose row has moderation needs is in moderator mode exactly when
- * the call names an `account`; the argument is taken out before the tool
- * sees the rest. Any other tool refuses an `account` rather than run for the
- * caller's own account: the schema a call is parsed with always holds the
- * argument (see `buildServer`), so a tool's own schema, strict or not, never
- * drops or rejects it first, and every tool refuses it in the same words.
+ * Naming an `account` means moderator mode. A tool without one refuses the
+ * argument rather than run for the caller's own account.
  */
 function chooseMode(tool: ToolDefinition, args: unknown) {
   const given = (args ?? {}) as Record<string, unknown>
@@ -294,11 +270,6 @@ function chooseMode(tool: ToolDefinition, args: unknown) {
   if (!row.moderation)
     throw new ToolError(
       `${tool.name} acts only on this connection's own account and takes no "account". Call it without "account". The tools that can act on another account's content take "account" in their schemas.`,
-      'denied'
-    )
-  if (!tool.moderation)
-    throw new ToolError(
-      `${tool.name} cannot act on another account's content on this Flare instance. Call it without "account".`,
       'denied'
     )
   const { [ACCOUNT_ARGUMENT]: account, ...rest } = given
@@ -369,11 +340,9 @@ const definitions = new Map(TOOLS.map((tool) => [tool.name, tool]))
 
 /**
  * The server one request talks to: the tools its credential may call, in
- * catalog order. `calling` names the tool this request calls, which is
+ * catalog order. Pass `calling` for every `tools/call`: that tool is
  * registered even when the credential may not call it, so a client holding
- * an older list is told what the call lacks rather than that no such tool
- * exists. Listing never includes it. Pass it for every `tools/call`: a tool
- * that can moderate takes its `account` argument on every call only then.
+ * an older list is told what the call lacks.
  */
 export function buildServer(
   principal: AgentPrincipal,
@@ -391,17 +360,16 @@ export function buildServer(
   )
   for (const name of TOOL_NAMES) {
     const tool = definitions.get(name)
-    if (!tool || (name !== calling && !mayCall(tool, principal))) continue
+    if (!tool || (name !== calling && !toolListed(name, principal))) continue
     const { title, annotations }: ToolRow = TOOL_CATALOG[name]
-    // The `account` argument is listed only to connections that may use it,
-    // and required where the tool does nothing else for them. A call always
-    // parses it, on every tool, so naming an account without that right, or
-    // to a tool that never takes one, is refused in words instead of being
-    // dropped and run as the caller's own account.
+    // Listed only to connections that may use it, and required where the
+    // tool does nothing else for them. A call always parses it, so an account
+    // named without that right is refused instead of being dropped and the
+    // tool run on the caller's own account.
     const inputSchema =
       name === calling
         ? withAccountArgument(tool.input, false)
-        : mayModerate(tool, principal)
+        : moderationAllowed(name, principal)
           ? withAccountArgument(
               tool.input,
               !needsMet(TOOL_CATALOG[name], principal)

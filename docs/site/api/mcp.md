@@ -765,7 +765,7 @@ These three tools need `account:write`, **Change account settings** in the scope
 | `revision`            | Only when changing a profile: the `revision` last answered for it.                                                                                                  |
 
 - **Changing a profile changes only what the call names.** Settings left out stay as they are.
-- **`revision` refuses a stale edit.** Every save gives the profile a new `revision`. Pass the one `get_account` or the last save answered, and the call fails with `Nothing was saved` if the profile changed since, naming the revision it is at now. A given `revision` is checked even when the call changes only `make_default`. Without `revision`, the changes go onto the profile as it is.
+- **`revision` refuses a stale edit.** Every save gives the profile a new `revision`. Pass the one `get_account` or the last save answered, and the call fails with `Nothing was saved` if the profile changed since. A given `revision` is checked even when the call changes only `make_default`. Without `revision`, the changes go onto the profile as it is.
 - **Changes apply to later uploads only.** Files already uploaded keep what they have. Tokens bound to the profile follow its changes at once, and so does an [upload URL](#transfer-urls) made for such a token. A profile's folder that is deleted later is ignored, and the folder leaves the profile.
 - **The profile and the default are saved together.** A call that changes the profile and `make_default` either applies both or, when either is refused, leaves both as they were.
 - **Access is checked again in the transaction that saves or deletes**, as for `update_profile`: an agent that was disconnected or lost a permission the call needs while the call waited changes nothing.
@@ -874,7 +874,7 @@ Moderation adds no tools. Seven tools take an `account` argument, a user ID, ema
 | `search_files`      | Lists that account's files, newest first. Only `query`, `type`, `visibility` (`public` or `private`), `limit`, and `cursor` apply.             | `admin:content` | `content.read`   |
 | `get_file`          | One of that account's files, without its folder, tags, counts, or expiry.                                                                      | `admin:content` | `content.read`   |
 | `read_file`         | Reads one of that account's files, archives included, private and password-protected ones too, and makes its download links in moderator mode. | `admin:content` | `content.read`   |
-| `list_short_links`  | That account's short links. Keep the same `limit` while paging.                                                                                | `admin:content` | `content.read`   |
+| `list_short_links`  | That account's short links.                                                                                                                    | `admin:content` | `content.read`   |
 | `set_file_sharing`  | Changes the visibility and password of that account's files.                                                                                   | `admin:content` | `content.update` |
 | `delete_files`      | Deletes that account's files permanently.                                                                                                      | `admin:content` | `content.delete` |
 | `delete_short_link` | Deletes one of that account's short links.                                                                                                     | `admin:content` | `content.delete` |

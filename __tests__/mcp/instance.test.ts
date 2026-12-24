@@ -58,7 +58,9 @@ const tx = vi.hoisted(() => ({
     findUnique: async () => ({ value: state.config }),
   },
   role: {
-    findUnique: async () => ({ permissions: state.everyone }),
+    findMany: async () => [
+      { id: 'everyone', systemKey: 'everyone', permissions: state.everyone },
+    ],
   },
 }))
 

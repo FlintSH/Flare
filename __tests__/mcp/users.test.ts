@@ -232,8 +232,6 @@ function contextFor(
     request: new Request(`${ORIGIN}/api/mcp`, { method: 'POST' }),
     origin: ORIGIN,
     moderating: null,
-    mayModerate: false,
-    requireModeration: () => {},
     allows: (effectName) => needsMet(effect(effectName), principal),
     recheck: async () => {},
     requireEffect(effectName) {
@@ -547,7 +545,7 @@ describe('create_user', () => {
     nothingWritten()
   })
 
-  describe('key permissions (3.16 item 2)', () => {
+  describe('key permissions', () => {
     it('refuses a role that holds one', async () => {
       await expect(
         call('create_user', {
@@ -765,7 +763,7 @@ describe('update_user', () => {
     nothingWritten()
   })
 
-  describe('how anyone signs in (3.16 item 1)', () => {
+  describe('how anyone signs in', () => {
     it.each([
       ['email', 'new@example.com'],
       ['password', 'correct horse battery staple'],
@@ -810,7 +808,7 @@ describe('update_user', () => {
     })
   })
 
-  describe('roles and key permissions (3.16 item 2)', () => {
+  describe('roles and key permissions', () => {
     const holding = (...roleIds: string[]) => {
       state.users = state.users.map((user) =>
         user.id === 'sam' ? { ...user, roleIds } : user
@@ -856,7 +854,7 @@ describe('update_user', () => {
     })
   })
 
-  describe('exempting a key holder from email verification (3.16 item 1)', () => {
+  describe('exempting a key holder from email verification', () => {
     it('refuses it for an account whose role holds one, before anything is written', async () => {
       state.users = state.users.map((user) =>
         user.id === 'sam' ? { ...user, roleIds: [MAIL.id] } : user
@@ -935,7 +933,7 @@ describe('delete_user', () => {
     expect(audit).toMatchObject({ targetType: 'user', targetId: 'sam' })
   })
 
-  it('never deletes the acting account (3.16 item 8)', async () => {
+  it('never deletes the acting account', async () => {
     for (const user of [ACTOR, 'Alex', 'ALEX@example.com'])
       await expect(call('delete_user', { user })).rejects.toMatchObject({
         name: 'ToolError',

@@ -16,6 +16,8 @@ export interface AuditContext {
   transactionClient?: unknown
   prismaAuditDisabled?: boolean
   outcome?: AuditOutcome
+  action?: string
+  skipSuccess?: boolean
   /** Capacity load-shedding: never fall back to synchronous per-request DB inserts. */
   deferOverload?: boolean
 }
@@ -57,6 +59,18 @@ export function setAuditTarget(target: {
 export function setAuditOutcome(outcome: AuditOutcome) {
   const context = auditContext.getStore()
   if (context) context.outcome = outcome
+}
+
+/** Name the request by what it turned out to ask for. */
+export function setAuditAction(action: string) {
+  const context = auditContext.getStore()
+  if (context) context.action = action
+}
+
+/** Record this request only if it is refused or fails. */
+export function skipAuditSuccess() {
+  const context = auditContext.getStore()
+  if (context) context.skipSuccess = true
 }
 
 /** Mark a capacity-shed response so overload never floods PostgreSQL with synchronous inserts. */

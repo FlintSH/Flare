@@ -208,16 +208,6 @@ describe('the tool list and the catalog', () => {
     expect(TOOL_NAMES).toHaveLength(46)
   })
 
-  it('lets exactly the tools whose rows have moderation needs take an account', () => {
-    expect(
-      sorted(TOOLS.filter((tool) => tool.moderation).map((tool) => tool.name))
-    ).toEqual(
-      sorted(
-        TOOL_NAMES.filter((name) => (TOOL_CATALOG[name] as ToolRow).moderation)
-      )
-    )
-  })
-
   it.each(rows)('%s has a short title for people', (_name, row) => {
     expect(row.title.trim()).toBe(row.title)
     expect(row.title.length).toBeGreaterThan(3)

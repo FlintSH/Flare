@@ -2655,7 +2655,7 @@ suite.sequential('MCP against disposable PostgreSQL', () => {
             id: 'tess-note',
             ok: false,
             error:
-              'No file of that account has this ID. Use search_files with the same `account` to find it.',
+              'No file of that account matches. Use search_files with the same `account` to find it.',
           },
         ])
         expect(
@@ -4957,8 +4957,6 @@ suite.sequential('MCP against disposable PostgreSQL', () => {
               request: new Request(`${ORIGIN}/api/mcp`, { method: 'POST' }),
               origin: ORIGIN,
               moderating: null,
-              mayModerate: false,
-              requireModeration: () => {},
               allows: () => true,
               recheck: async () => {},
               requireEffect: () => {},
@@ -5528,8 +5526,6 @@ suite.sequential('MCP against disposable PostgreSQL', () => {
             request: new Request(`${ORIGIN}/api/mcp`, { method: 'POST' }),
             origin: ORIGIN,
             moderating: null,
-            mayModerate: false,
-            requireModeration: () => {},
             allows: () => true,
             recheck: async () => {},
             requireEffect: () => {},
@@ -6019,8 +6015,6 @@ suite.sequential('MCP against disposable PostgreSQL', () => {
           request: new Request(`${ORIGIN}/api/mcp`, { method: 'POST' }),
           origin: ORIGIN,
           moderating: null,
-          mayModerate: false,
-          requireModeration: () => {},
           allows: (effect) => catalog.needsMet(row.effects![effect], principal),
           recheck: async () => {},
           requireEffect(effect) {
@@ -6408,7 +6402,7 @@ suite.sequential('MCP against disposable PostgreSQL', () => {
               DELETING_TOKEN
             )
           ).rejects.toThrow(
-            `Nothing was saved: the upload profile "Safe" changed after revision ${read.updatedAt.toISOString()}. It is now at revision ${updatedAt}.`
+            'Nothing was saved: the upload profile "Safe" changed or was deleted. Read it with get_account, then call again.'
           )
           expect((await now()).defaultId).toBeNull()
           // At the revision it now has, it becomes the default.
@@ -8234,14 +8228,6 @@ suite.sequential('MCP against disposable PostgreSQL', () => {
             }),
           ])
           expect(await underLock((tx) => keys.everyoneHoldsKey(tx))).toBe(false)
-          expect(
-            await underLock((tx) => keys.rolesGrantKey(tx, [members.id]))
-          ).toBe(false)
-          expect(
-            await underLock((tx) =>
-              keys.rolesGrantKey(tx, [members.id, mail.id])
-            )
-          ).toBe(true)
           let holding = await underLock((tx) => keys.keyHoldingRoles(tx))
           expect(holding.everyone).toBe(false)
           expect([...holding.roleIds]).toEqual([mail.id])

@@ -98,10 +98,8 @@ vi.mock('@/lib/mcp/tools', async () => {
   })
   return {
     TOOLS: [
-      tool('search_files', { moderation: true }),
-      tool('delete_files', { moderation: true }),
-      // Its row has moderation needs; this definition does not take them up.
-      tool('list_short_links'),
+      tool('search_files'),
+      tool('delete_files'),
       tool('create_short_link'),
       tool('list_users'),
       tool('update_user', { effects: ['also_admin'] }),
@@ -267,19 +265,14 @@ describe('the account argument in a listed schema', () => {
     )
   })
 
-  it('is never offered by a tool that does not take it up, even to a moderator', async () => {
+  it('is never offered by a tool that takes none, even to a moderator', async () => {
     const who = principal(
-      [...OWNER, ...MODERATOR],
-      [...OWNER_PERMISSIONS, ...MODERATOR_PERMISSIONS]
+      [...OWNER, ...MODERATOR, 'urls:write'],
+      [...OWNER_PERMISSIONS, ...MODERATOR_PERMISSIONS, 'urls.create']
     )
-    const schema = await schemaOf(who, 'list_short_links')
+    const schema = await schemaOf(who, 'create_short_link')
+    expect(schema?.properties).toHaveProperty('query')
     expect(schema?.properties).not.toHaveProperty('account')
-    // Listed for what the connection may do with its own links, no more.
-    expect(
-      (await listed(principal(MODERATOR, MODERATOR_PERMISSIONS))).map(
-        ({ name }) => name
-      )
-    ).not.toContain('list_short_links')
   })
 })
 
@@ -295,7 +288,6 @@ describe('the mode a call chooses', () => {
     const [{ args, context }] = runs.calls
     expect(args).toEqual({ query: 'report' })
     expect(context.moderating).toBeNull()
-    expect(context.mayModerate).toBe(true)
   })
 
   it('runs in moderator mode with an account, which it takes out of the arguments', async () => {
@@ -308,9 +300,6 @@ describe('the mode a call chooses', () => {
     const [{ args, context }] = runs.calls
     expect(args).toEqual({ query: 'report' })
     expect(context.moderating).toBe('sam@example.com')
-    // The owner's needs do not apply: this connection has none of them.
-    expect(context.mayModerate).toBe(true)
-    expect(() => context.requireModeration()).not.toThrow()
   })
 
   it('checks the moderation needs, whatever schema the client holds', async () => {
@@ -344,20 +333,6 @@ describe('the mode a call chooses', () => {
     expect(answer.text).toMatch(
       /^Not allowed: this connection was not granted "Read files"/
     )
-    expect(runs.calls).toEqual([])
-  })
-
-  it('refuses an account for a tool that does not act on other accounts yet, instead of running it as the owner', async () => {
-    const who = principal(
-      [...OWNER, ...MODERATOR],
-      [...OWNER_PERMISSIONS, ...MODERATOR_PERMISSIONS]
-    )
-    const answer = await call(who, 'list_short_links', { account: 'sam' })
-    expect(answer.refused).toBe(true)
-    expect(answer.text).toBe(
-      'list_short_links cannot act on another account\'s content on this Flare instance. Call it without "account".'
-    )
-    expect(answer.outcome).toBe('denied')
     expect(runs.calls).toEqual([])
   })
 
@@ -429,16 +404,6 @@ describe('the mode a call chooses', () => {
     const answer = await call(who, 'search_files', { account: '   ' })
     expect(answer.refused).toBe(true)
     expect(runs.calls).toEqual([])
-  })
-
-  it('tells a tool in owner mode why it may not moderate, in words', async () => {
-    const who = principal(OWNER, OWNER_PERMISSIONS)
-    await call(who, 'search_files')
-    const [{ context }] = runs.calls
-    expect(context.mayModerate).toBe(false)
-    expect(() => context.requireModeration()).toThrow(
-      /^Not allowed on another account's content: this connection was not granted "Moderate content" \(admin:content\)/
-    )
   })
 
   it('keeps effects for owner mode: asking for one while moderating is a bug', async () => {
