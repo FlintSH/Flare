@@ -136,28 +136,6 @@ describe('role policy', () => {
       ...ROLE_DEFAULTS,
       permissions: [],
     })
-    expect(roleCreateSchema.safeParse({ name: `${name}n` }).success).toBe(false)
-    expect(
-      roleCreateSchema.safeParse({
-        name: 'Role',
-        description: 'd'.repeat(ROLE_LIMITS.description),
-      }).success
-    ).toBe(true)
-    expect(
-      roleCreateSchema.safeParse({
-        name: 'Role',
-        description: 'd'.repeat(ROLE_LIMITS.description + 1),
-      }).success
-    ).toBe(false)
-    for (const [position, valid] of [
-      [ROLE_LIMITS.position.min, true],
-      [ROLE_LIMITS.position.max, true],
-      [ROLE_LIMITS.position.max + 1, false],
-      [EVERYONE_POSITION, false],
-    ] as const)
-      expect(
-        roleCreateSchema.safeParse({ name: 'Role', position }).success
-      ).toBe(valid)
     // Only Everyone's own position passes an update; the role service refuses it elsewhere.
     expect(roleUpdateSchema.parse({ position: EVERYONE_POSITION })).toEqual({
       position: EVERYONE_POSITION,

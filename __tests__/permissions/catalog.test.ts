@@ -53,6 +53,7 @@ describe('role permission contracts', () => {
     { name: 'Good', permissions: ['files.read', 'files.read'] },
     { name: 'Good', position: 0 },
     { name: 'Good', position: 1.5 },
+    { name: 'Good', position: 1_000_001 },
     { name: 'Good', color: 'red' },
     { name: 'Good', systemKey: 'administrator' },
     { name: 'Good', description: 'a'.repeat(301) },
