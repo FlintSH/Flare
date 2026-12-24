@@ -49,6 +49,7 @@ function workingPath(path: string): string {
  * - `step`: the distance between two parts, as the text of a symbolic link
  * - `placed-N`: part N is in `file`, at the position and of the size it names;
  *   empty while the part arrives
+ * - `cut-ID`: `file` is being cut shorter, because a part broke off in it
  * - `part-N`: part N, waiting as a file of its own
  */
 const UNFINISHED_DIR = 'uploads/.parts'
@@ -155,12 +156,47 @@ export class LocalStorageProvider implements StorageProvider {
       return null
     }
     try {
-      const handle = await open(join(partsDir, 'file'), 'r+')
-      return { handle, position, claim }
+      // Only looked for once the claim is there: see `freePlace`.
+      const names = await readdir(partsDir)
+      if (!names.some((name) => name.startsWith('cut-'))) {
+        const handle = await open(join(partsDir, 'file'), 'r+')
+        return { handle, position, claim, step }
+      }
     } catch {
-      // The upload is being finished, or has ended.
-      await unlink(claim).catch(() => {})
-      return null
+      /* The upload is being finished, or has ended. */
+    }
+    await this.freePlace(partsDir, claim, step, totalSize).catch(() => {})
+    return null
+  }
+
+  /**
+   * Gives up a claim, and frees what was written behind the last one left. This
+   * can't take bytes from another part, in this process or another: a part
+   * makes its claim before it looks for `cut-ID`, and this makes `cut-ID`
+   * before it looks for claims. Of two at once, either the part sees the cut
+   * and doesn't use its place, or the cut sees the claim and stays behind it.
+   */
+  private async freePlace(
+    partsDir: string,
+    claim: string,
+    step: number,
+    totalSize: number
+  ) {
+    const cut = join(partsDir, `cut-${randomUUID()}`)
+    try {
+      await rename(claim, cut)
+    } catch {
+      return unlink(claim)
+    }
+    try {
+      const claimed = (await readdir(partsDir)).map((name) =>
+        Number(/^placed-(\d+)$/.exec(name)?.[1] ?? 0)
+      )
+      const end = Math.min(Math.max(...claimed) * step, totalSize)
+      const handle = await open(join(partsDir, 'file'), 'r+')
+      await handle.truncate(end).finally(() => handle.close())
+    } finally {
+      await unlink(cut)
     }
   }
 
@@ -221,7 +257,11 @@ export class LocalStorageProvider implements StorageProvider {
       } else await rename(tempPath, partPath)
     } catch (error) {
       // Nothing writes to the place any more, so the part can be sent again.
-      await unlink(place?.claim ?? tempPath).catch(() => {})
+      await (
+        place
+          ? this.freePlace(partsDir, place.claim, place.step, layout!.totalSize)
+          : unlink(tempPath)
+      ).catch(() => {})
       throw error
     }
 
@@ -231,12 +271,14 @@ export class LocalStorageProvider implements StorageProvider {
     }
   }
 
-  /** The parts that have arrived, and whether another is arriving in place. */
+  /** The parts that have arrived, and whether another may be changing `file`. */
   private async readParts(partsDir: string) {
     const parts = new Map<number, { size: number; position?: number }>()
-    let arriving = false
+    const names = await readdir(partsDir)
+    // One that broke off may still be cut out of the file.
+    let arriving = names.some((name) => name.startsWith('cut-'))
     await Promise.all(
-      (await readdir(partsDir)).map(async (name) => {
+      names.map(async (name) => {
         const [, kind, number] = /^(part|placed)-(\d+)$/.exec(name) ?? []
         if (!kind) return
         const file = join(partsDir, name)
