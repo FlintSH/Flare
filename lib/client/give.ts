@@ -212,3 +212,16 @@ export function searchHold(query: string): {
     return { reason: 'long', secret: null }
   return { reason: null, secret: null }
 }
+
+/**
+ * Whether a paste goes to a search field whole: more than one line, a secret
+ * or a link carrying a credential. A pasted secret (or credential link)
+ * replaces what's there, so it's judged, and held back, on its own.
+ */
+export function pasteIsWhole(pasted: string) {
+  const alone = searchHold(pasted).reason
+  const credentialLink =
+    alone === 'link' &&
+    Boolean(linkCarriesCredential(asLink(pasted.trim()) ?? ''))
+  return /\n/.test(pasted.trim()) || alone === 'secret' || credentialLink
+}

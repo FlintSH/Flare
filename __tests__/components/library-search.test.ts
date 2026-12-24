@@ -17,9 +17,6 @@ import { SearchField } from '@/components/dashboard/file-grid/search-field'
 import { type LibraryFilters, readLibraryFilters } from '@/lib/library/contract'
 import { type Narrowing, filterTokens } from '@/lib/library/narrowing'
 
-vi.mock('@/components/find/find-host', () => ({
-  useFindHost: () => ({ features: {}, manageTags: () => {} }),
-}))
 // The list of suggestions has its own checks in the browser suite. Here it
 // only keeps what the field hands it, so a test can do what a list would.
 const list = vi.hoisted(() => ({

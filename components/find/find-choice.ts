@@ -17,9 +17,10 @@ export const optionId = (
  * opens the best match. The library's field starts on none, so Enter keeps
  * the words as the library's search, unless the words are a filter's whole
  * name: then it starts on that filter. An arrow key picks any other row.
+ * `start` is chosen as soon as the list has it.
  */
-export function useChoice(find: Find, startOnFirst: boolean) {
-  const [picked, setPicked] = useState<string | undefined>(undefined)
+export function useChoice(find: Find, startOnFirst: boolean, start?: string) {
+  const [picked, setPicked] = useState(start)
   const rows = find.choosable
   const chosen = rows.find((row) => row.value === picked)
   const active = chosen ?? (startOnFirst ? rows[0] : undefined)
