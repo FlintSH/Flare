@@ -447,6 +447,7 @@ describe('chunked upload concurrency & cleanup invariants', () => {
   it('sweeps expired sessions under their lock, so a completion in flight keeps its file', async () => {
     vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
     const { chunks, metadata } = await seedSession('expiring1')
+    const worker = chunks.startUploadCleanupWorker()
 
     let releaseFinalize!: () => void
     const finalizeGate = new Promise<void>((r) => {
@@ -493,13 +494,14 @@ describe('chunked upload concurrency & cleanup invariants', () => {
       s3UploadId: 'mp-abandoned1',
       lastActivity: 0,
     })
-    vi.advanceTimersByTime(60 * 60 * 1000)
+    worker.wake()
     await vi.waitFor(() =>
       expect(mocks.abortMultipartUpload).toHaveBeenCalledWith(
         metadata.fileKey,
         'mp-abandoned1'
       )
     )
+    worker.stop()
   })
 
   it('cleans up orphan local part directories when a late part hits 409 already complete', async () => {

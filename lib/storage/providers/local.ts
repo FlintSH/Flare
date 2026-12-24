@@ -6,15 +6,19 @@ import {
   mkdir,
   open,
   opendir,
+  readFile,
   readdir,
+  readlink,
   rename,
   rm,
   rmdir,
   stat,
+  symlink,
   unlink,
   writeFile,
 } from 'fs/promises'
 import { randomUUID } from 'node:crypto'
+import { uptime } from 'node:os'
 import { Readable, Transform } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
 import { dirname, join, resolve } from 'path'
@@ -26,6 +30,7 @@ import type {
   ListStorageObjectsOptions,
   ListStorageObjectsResult,
   ListedStorageObject,
+  PartLayout,
   RandomAccessFile,
   RangeOptions,
   StorageObjectInfo,
@@ -38,6 +43,44 @@ function workingPath(path: string): string {
   return join(process.cwd(), path)
 }
 
+/**
+ * Unfinished uploads, one folder each, on the disk their file ends up on:
+ * - `file`: the file itself, growing in place; `joined` once it is being finished
+ * - `step`: the distance between two parts, as the text of a symbolic link
+ * - `placed-N`: part N is in `file`, at the position and of the size it names;
+ *   empty while the part arrives
+ * - `part-N`: part N, waiting as a file of its own
+ */
+const UNFINISHED_DIR = 'uploads/.parts'
+
+/**
+ * Removes unfinished uploads that no session knows and nobody has written to
+ * for `idleMs`. A new container starts without the sessions of the old one.
+ */
+export async function removeAbandonedParts(
+  known: ReadonlySet<string>,
+  idleMs: number
+) {
+  // The second is where earlier versions kept parts.
+  for (const root of [UNFINISHED_DIR, 'tmp/local-multipart']) {
+    for (const id of await readdir(workingPath(root)).catch(() => [])) {
+      if (known.has(id)) continue
+      const dir = join(workingPath(root), id)
+      const files = await readdir(dir).catch(() => [])
+      const changed = await Promise.all(
+        ['', ...files].map((name) =>
+          lstat(join(dir, name)).then(
+            ({ mtimeMs }) => mtimeMs,
+            () => 0
+          )
+        )
+      )
+      if (Date.now() - Math.max(...changed) > idleMs)
+        await rm(dir, { recursive: true, force: true })
+    }
+  }
+}
+
 export class LocalStorageProvider implements StorageProvider {
   readonly kind = 'local' as const
   readonly target = Object.freeze({ provider: 'local' as const })
@@ -46,7 +89,7 @@ export class LocalStorageProvider implements StorageProvider {
     if (!/^local-[A-Za-z0-9-]+$/.test(uploadId)) {
       throw new Error('Invalid upload ID')
     }
-    return join(process.cwd(), 'tmp', 'local-multipart', uploadId)
+    return join(workingPath(UNFINISHED_DIR), uploadId)
   }
 
   async initializeMultipartUpload(
@@ -57,7 +100,9 @@ export class LocalStorageProvider implements StorageProvider {
 
     const uploadId = `local-${Date.now()}-${Math.random().toString(36).substring(2)}`
 
-    await mkdir(this.getMultipartPartsDir(uploadId), { recursive: true })
+    const partsDir = this.getMultipartPartsDir(uploadId)
+    await mkdir(partsDir, { recursive: true })
+    await writeFile(join(partsDir, 'file'), '')
 
     return uploadId
   }
@@ -78,38 +123,100 @@ export class LocalStorageProvider implements StorageProvider {
     return { ETag }
   }
 
+  /**
+   * Opens the unfinished file for a part that fits in it, or resolves to null.
+   * Only one send of a part ever gets this, so a finished part is never
+   * overwritten. Parts of any other size, and parts sent again, wait as files
+   * of their own: that costs a copy, and nothing else.
+   */
+  private async openPlace(partsDir: string, part: number, layout: PartLayout) {
+    const { length, partSize, totalSize } = layout
+    const note = join(partsDir, 'step')
+    // The first part to arrive decides, unless the client said. One under
+    // 5 MiB, the least S3 takes, is probably the short last part: a proxy that
+    // buffers requests passes it on first. The text of a symbolic link is
+    // there as soon as the link is.
+    if (!partSize && length >= 5 * 1024 * 1024)
+      await symlink(String(length), note).catch(() => {})
+    const step = partSize ?? Number(await readlink(note).catch(() => 0))
+    const position = (part - 1) * step
+    const end = position + length
+    if (length === step ? end > totalSize : length > step || end !== totalSize)
+      return null
+    const claim = join(partsDir, `placed-${part}`)
+    try {
+      await writeFile(claim, '', { flag: 'wx' })
+    } catch {
+      return null
+    }
+    try {
+      const handle = await open(join(partsDir, 'file'), 'r+')
+      return { handle, position, claim }
+    } catch {
+      // The upload is being finished, or has ended.
+      await unlink(claim).catch(() => {})
+      return null
+    }
+  }
+
   async uploadPartStream(
     _path: string,
     uploadId: string,
     partNumber: number,
-    stream: Readable,
+    stream: AsyncIterable<Uint8Array>,
     maxBytes: number,
-    signal?: AbortSignal
+    signal?: AbortSignal,
+    layout?: PartLayout
   ): Promise<{ ETag: string; size: number }> {
     const partsDir = this.getMultipartPartsDir(uploadId)
     await mkdir(partsDir, { recursive: true })
 
     const partPath = join(partsDir, `part-${partNumber}`)
     const tempPath = join(partsDir, `part-${partNumber}.${randomUUID()}.tmp`)
+    const place = layout && (await this.openPlace(partsDir, partNumber, layout))
+    const position = place?.position ?? 0
     let size = 0
-    const limiter = new Transform({
-      transform(chunk: Buffer, _encoding, callback) {
-        size += chunk.length
-        if (size > maxBytes) {
-          const err = new Error('PART_SIZE_LIMIT')
-          err.name = 'PartSizeLimitError'
-          callback(err)
-          return
-        }
-        callback(null, chunk)
-      },
-    })
+    let held: Uint8Array[] = []
+    let heldBytes = 0
 
     try {
-      await pipeline(stream, limiter, createWriteStream(tempPath), { signal })
-      await rename(tempPath, partPath)
+      const handle = place?.handle ?? (await open(tempPath, 'wx'))
+      try {
+        const flush = async () => {
+          const at = position + size - heldBytes
+          const { bytesWritten } = await handle.writev(held, at)
+          if (bytesWritten !== heldBytes) throw new Error('Short write')
+          held = []
+          heldBytes = 0
+        }
+        for await (const chunk of stream) {
+          signal?.throwIfAborted()
+          size += chunk.byteLength
+          if (size > maxBytes) {
+            const err = new Error('PART_SIZE_LIMIT')
+            err.name = 'PartSizeLimitError'
+            throw err
+          }
+          held.push(chunk)
+          heldBytes += chunk.byteLength
+          // One system call takes at most 1,024 buffers.
+          if (heldBytes >= 1024 * 1024 || held.length === 1024) await flush()
+        }
+        signal?.throwIfAborted()
+        if (layout && size !== layout.length)
+          throw new Error('The part arrived incomplete')
+        if (heldBytes) await flush()
+      } finally {
+        await handle.close()
+      }
+      if (place) {
+        await writeFile(place.claim, `${position} ${size}`)
+        // An earlier send of this part.
+        await rm(partPath, { force: true })
+      } else await rename(tempPath, partPath)
     } catch (error) {
-      await unlink(tempPath).catch(() => {})
+      // Nothing writes to the place any more, so the part can be sent again.
+      await unlink(place?.claim ?? tempPath).catch(() => {})
       throw error
     }
 
@@ -119,37 +226,59 @@ export class LocalStorageProvider implements StorageProvider {
     }
   }
 
+  /** The parts that have arrived, and whether another is arriving in place. */
+  private async readParts(partsDir: string) {
+    const parts = new Map<number, { size: number; position?: number }>()
+    let arriving = false
+    await Promise.all(
+      (await readdir(partsDir)).map(async (name) => {
+        const [, kind, number] = /^(part|placed)-(\d+)$/.exec(name) ?? []
+        if (!kind) return
+        const file = join(partsDir, name)
+        try {
+          if (kind === 'part') {
+            parts.set(Number(number), { size: (await stat(file)).size })
+            return
+          }
+          const note = await readFile(file, 'utf8')
+          if (!note) {
+            arriving = true
+            return
+          }
+          // The machine went down since, and its last writes may be lost.
+          const { mtimeMs } = await stat(file)
+          if (mtimeMs < Date.now() - uptime() * 1000) return
+          // A part sent again since has its own file, and that one counts.
+          if (parts.has(Number(number))) return
+          const [position, size] = note.split(' ').map(Number)
+          parts.set(Number(number), { size, position })
+        } catch {
+          /* A part removed concurrently is simply omitted. */
+        }
+      })
+    )
+    return { parts, arriving }
+  }
+
   async listUploadedParts(
     _path: string,
     uploadId: string
   ): Promise<{ PartNumber: number; ETag: string; size: number }[]> {
-    const partsDir = this.getMultipartPartsDir(uploadId)
-    let entries: string[]
     try {
-      entries = await readdir(partsDir)
+      const { parts } = await this.readParts(
+        this.getMultipartPartsDir(uploadId)
+      )
+      return [...parts]
+        .map(([PartNumber, { size }]) => ({
+          PartNumber,
+          ETag: `"${uploadId}-${PartNumber}-${size}"`,
+          size,
+        }))
+        .sort((a, b) => a.PartNumber - b.PartNumber)
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code === 'ENOENT') return []
       throw error
     }
-
-    const parts: { PartNumber: number; ETag: string; size: number }[] = []
-    for (const name of entries) {
-      const match = /^part-(\d+)$/.exec(name)
-      if (!match) continue
-      const partNumber = Number(match[1])
-      if (!Number.isInteger(partNumber) || partNumber < 1) continue
-      try {
-        const info = await stat(join(partsDir, name))
-        parts.push({
-          PartNumber: partNumber,
-          ETag: `"${uploadId}-${partNumber}-${info.size}"`,
-          size: info.size,
-        })
-      } catch {
-        /* A part removed concurrently is simply omitted. */
-      }
-    }
-    return parts.sort((a, b) => a.PartNumber - b.PartNumber)
   }
 
   async abortMultipartUpload(_path: string, uploadId: string): Promise<void> {
@@ -190,16 +319,56 @@ export class LocalStorageProvider implements StorageProvider {
       }
       await unlink(from)
     }
-    const partPaths = [...parts]
-      .sort((a, b) => a.PartNumber - b.PartNumber)
-      .map(({ PartNumber }) => join(partsDir, `part-${PartNumber}`))
 
-    // A single part moves straight into place, unless it is on another
-    // file system.
+    // From here on a part finds no file to write into, and waits as its own.
+    // An earlier attempt may have come this far.
+    const joined = join(partsDir, 'joined')
+    await rename(join(partsDir, 'file'), joined).catch(
+      (error: NodeJS.ErrnoException) => {
+        if (error.code !== 'ENOENT') throw error
+      }
+    )
+    const stored = await this.readParts(partsDir)
+    let end = 0
+    const ordered = [...parts]
+      .sort((a, b) => a.PartNumber - b.PartNumber)
+      .map(({ PartNumber }) => {
+        const part = stored.parts.get(PartNumber)
+        if (!part) throw new Error(`Part ${PartNumber} has not arrived`)
+        const start = part.position ?? 0
+        const from = {
+          path: part.position === undefined ? `part-${PartNumber}` : 'joined',
+          range: { start, end: start + part.size - 1 },
+        }
+        stored.parts.delete(PartNumber)
+        end += part.size
+        return { ...part, from, offset: end - part.size }
+      })
+    const copy = ({ from }: (typeof ordered)[number]) =>
+      from.range.end < from.range.start
+        ? []
+        : createReadStream(join(partsDir, from.path), from.range)
+
+    // Usually every part is in its place, and the file only has to move.
+    const inPlace =
+      !stored.arriving &&
+      ordered.every((part) => (part.position ?? part.offset) === part.offset) &&
+      [...stored.parts.values()].every((part) => part.position === undefined)
     let moved = false
-    if (partPaths.length === 1) {
+    if (inPlace) {
+      const waiting = ordered.filter((part) => part.position === undefined)
+      const handle = await open(
+        joined,
+        waiting.length === ordered.length ? 'a' : 'r+'
+      )
+      await handle.truncate(end).finally(() => handle.close())
+      for (const part of waiting)
+        await pipeline(
+          copy(part),
+          createWriteStream(joined, { flags: 'r+', start: part.offset })
+        )
       try {
-        await moveIntoPlace(partPaths[0])
+        await moveIntoPlace(joined)
         moved = true
       } catch (error) {
         if ((error as NodeJS.ErrnoException).code !== 'EXDEV') throw error
@@ -210,7 +379,7 @@ export class LocalStorageProvider implements StorageProvider {
       const tempTarget = `${fullPath}.${randomUUID()}.tmp`
       try {
         await pipeline(async function* () {
-          for (const path of partPaths) yield* createReadStream(path)
+          for (const part of ordered) yield* copy(part)
         }, createWriteStream(tempTarget))
         await moveIntoPlace(tempTarget)
       } catch (error) {
@@ -417,6 +586,7 @@ export class LocalStorageProvider implements StorageProvider {
             if (!entry) break
             const relPath = `${current.prefix}/${entry.name}`
             if (
+              relPath === UNFINISHED_DIR ||
               relPath === 'uploads/.models' ||
               relPath === 'uploads/.flare-health'
             ) {

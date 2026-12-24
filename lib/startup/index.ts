@@ -47,6 +47,11 @@ export async function runStartupTasks() {
         ).startStorageDeletionWorker(),
     ],
     [
+      'unfinished uploads',
+      async () =>
+        (await import('@/lib/uploads/chunks')).startUploadCleanupWorker(),
+    ],
+    [
       'file expiry',
       async () =>
         (await import('@/lib/files/expiry-worker')).startFileExpiryWorker(),

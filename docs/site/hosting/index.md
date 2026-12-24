@@ -33,7 +33,7 @@ Browser / screenshot tool / API client
 
 The database contains accounts, permissions, file metadata, folders, tags, short links, upload profiles, integration credentials, settings, and queued jobs. File storage holds the actual uploaded bytes, avatars, and favicon. **Both are required for recovery.** Saving one without the other is not a complete backup.
 
-Flare also needs a writable temporary directory at `/app/tmp` in the official container. In-progress uploads use temporary files even when final storage is S3. A restart can interrupt these uploads; completed files live in your configured persistent storage.
+Flare also needs a writable temporary directory at `/app/tmp` in the official container. It holds a small file for each large upload in progress, with either kind of storage. Replacing the container ends these uploads; completed files live in your configured persistent storage.
 
 ## Before you launch
 
@@ -53,7 +53,7 @@ Keep sufficient local free space for temporary uploads as well as completed loca
 
 ### Multiple replicas and serverless hosts
 
-Use a single application replica unless you have tested your complete upload workflow across replicas. Database-backed email and webhook deliveries use leases, but that does not make the entire application stateless. Settings, role, and account changes, per-account storage accounting, and claims on the mail, webhook, and storage-deletion queues are serialized with PostgreSQL locks, so those stay consistent across replicas that share one database. Chunk-upload metadata and local multipart data use `/app/tmp`; some rate limits and OCR queues are process-local. S3 alone does not remove those constraints. A multi-replica design needs shared temporary storage or reliable upload affinity, consistent secrets, shared file access, coordinated changes, and workload-specific testing. Saved settings reach every replica on its next request, except storage settings, which need the other replicas restarted; see [how changes take effect](./configuration#how-changes-take-effect).
+Use a single application replica unless you have tested your complete upload workflow across replicas. Database-backed email and webhook deliveries use leases, but that does not make the entire application stateless. Settings, role, and account changes, per-account storage accounting, and claims on the mail, webhook, and storage-deletion queues are serialized with PostgreSQL locks, so those stay consistent across replicas that share one database. Chunk-upload metadata uses `/app/tmp`, and local parts wait in `/app/uploads/.parts`; some rate limits and OCR queues are process-local. S3 alone does not remove those constraints. A multi-replica design needs shared temporary storage or reliable upload affinity, consistent secrets, shared file access, coordinated changes, and workload-specific testing. Saved settings reach every replica on its next request, except storage settings, which need the other replicas restarted; see [how changes take effect](./configuration#how-changes-take-effect).
 
 Hosts that suspend or terminate the process between requests are a poor fit for Flare's background work. A static web host can serve these documentation pages, but cannot run the Flare application itself.
 

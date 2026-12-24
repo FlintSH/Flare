@@ -19,9 +19,11 @@ import { hashFilePassword } from '@/lib/files/password-hash'
 import { HttpError } from '@/lib/http/errors'
 import { parseInput, readJson } from '@/lib/http/request'
 import { loggers } from '@/lib/logger'
+import { startIntervalWorker } from '@/lib/runtime/interval-worker'
 import { safeJoin, validatePathSegment } from '@/lib/security/paths'
 import { getStorageProvider } from '@/lib/storage'
 import type { StorageProvider } from '@/lib/storage'
+import { removeAbandonedParts } from '@/lib/storage/providers/local'
 import { getStorageProviderForTarget } from '@/lib/storage/target-provider'
 import {
   parseStorageTarget,
@@ -95,8 +97,37 @@ export async function sweepExpiredSessions(deadline = Infinity) {
   return { removed, failed }
 }
 
-const cleanupTimer = setInterval(sweepExpiredSessions, 3_600_000)
-cleanupTimer.unref()
+/** Frees local parts whose session is gone, as after a container was replaced. */
+export async function sweepAbandonedParts() {
+  const known = new Set<string>()
+  const names = await readdir(TEMP_DIR).catch(
+    (error: NodeJS.ErrnoException) => {
+      if (error.code === 'ENOENT') return []
+      throw error
+    }
+  )
+  for (const name of names) {
+    if (!/^meta-[a-z0-9]+$/.test(name)) continue
+    // One that can't be read ends the sweep: nobody knows which parts it has.
+    const metadata = await readUploadMetadataFile(safeJoin(TEMP_DIR, name))
+    if (metadata) known.add(metadata.s3UploadId)
+  }
+  await removeAbandonedParts(known, CHUNK_SESSION_TTL_MS)
+}
+
+export function startUploadCleanupWorker() {
+  return startIntervalWorker({
+    key: 'upload-cleanup',
+    everyMs: 3_600_000,
+    firstRunAfterMs: 5_000,
+    logger: loggers.files,
+    failure: 'Could not clean up unfinished uploads; retrying on the next run.',
+    run: async () => {
+      await sweepExpiredSessions()
+      await sweepAbandonedParts()
+    },
+  })
+}
 
 const expired = ({ lastActivity }: UploadMetadata) =>
   Date.now() - lastActivity > CHUNK_SESSION_TTL_MS
