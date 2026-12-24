@@ -35,6 +35,7 @@ import {
 } from '@/lib/files/bulk'
 import { libraryChanged } from '@/lib/library/changes'
 
+import { toastError } from '@/hooks/toast-error'
 import { usePermissions } from '@/hooks/use-permissions'
 import { useRequestLifetime } from '@/hooks/use-request-lifetime'
 import { useToast } from '@/hooks/use-toast'
@@ -139,11 +140,7 @@ export function FilesSheet({
     onChanged(left)
     if (!left.length) {
       // Nothing is left to change: the sheet closes with the reason.
-      toast({
-        title: 'Couldn’t save changes',
-        description: report ?? TRY_AGAIN,
-        variant: 'destructive',
-      })
+      toastError('Couldn’t save changes', report ?? TRY_AGAIN)
       onClose()
       return false
     }

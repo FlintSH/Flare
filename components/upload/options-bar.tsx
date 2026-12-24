@@ -12,6 +12,7 @@ import { Input } from '@/components/ui/input'
 import { Popover, PopoverAnchor, PopoverContent } from '@/components/ui/popover'
 import { useListProfile } from '@/components/upload-profiles/profile-picker'
 
+import { errorMessage } from '@/lib/client/request'
 import {
   DEFAULT_PROFILE_NAME,
   type SavedProfiles,
@@ -451,11 +452,7 @@ function ProfileNameForm({
     try {
       await onSave(wanted)
     } catch (failure) {
-      setError(
-        failure instanceof Error
-          ? failure.message
-          : 'Couldn’t save your changes. Try again.'
-      )
+      setError(errorMessage(failure, 'Couldn’t save your changes. Try again.'))
       setBusy(false)
     }
   }

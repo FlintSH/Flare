@@ -1,7 +1,7 @@
 import { useEffect, useEffectEvent, useRef, useState } from 'react'
 
 import { copyText } from '@/lib/client/clipboard'
-import { apiRequest } from '@/lib/client/request'
+import { apiRequest, errorMessage } from '@/lib/client/request'
 import { useRouter } from '@/lib/router/navigation'
 import { expiryLabel, pinnedUploadOptions } from '@/lib/uploads/choices'
 import { namePastedFile, pasteBelongsElsewhere } from '@/lib/uploads/clipboard'
@@ -13,6 +13,7 @@ import type { IngestSettings } from '@/lib/uploads/ingest'
 import { type LinkFormat, formatLink } from '@/lib/uploads/link-formats'
 import type { TrayFile, UploadTray } from '@/lib/uploads/tray'
 
+import { toastError } from '@/hooks/toast-error'
 import { useToast } from '@/hooks/use-toast'
 
 import { filesLabel, linksLabel } from './batch-summary'
@@ -198,12 +199,7 @@ export function useTrayActions(tray: UploadTray, format: LinkFormat) {
         title:
           ready.length === 1 ? 'Copied' : `${linksLabel(ready.length)} copied`,
       })
-    } else
-      toast({
-        variant: 'destructive',
-        title: 'Couldn’t copy',
-        description: 'Open the file to copy its address.',
-      })
+    } else toastError('Couldn’t copy', 'Open the file to copy its address.')
   }
 
   const share = async (done: readonly TrayFile[]) => {
@@ -229,11 +225,7 @@ export function useTrayActions(tray: UploadTray, format: LinkFormat) {
       router.refresh()
       toast({ title: `Deleted ${textFileName(file)}` })
     } catch (failure) {
-      toast({
-        variant: 'destructive',
-        title: 'Couldn’t delete the file',
-        description: failure instanceof Error ? failure.message : 'Try again.',
-      })
+      toastError('Couldn’t delete the file', errorMessage(failure))
     }
   }
 
@@ -253,12 +245,10 @@ export function useTrayActions(tray: UploadTray, format: LinkFormat) {
         tray.amend(row.key, { visibility: 'PRIVATE' })
         made += 1
       } catch (failure) {
-        toast({
-          variant: 'destructive',
-          title: `Couldn’t make ${textFileName(row)} private`,
-          description:
-            failure instanceof Error ? failure.message : 'Try again.',
-        })
+        toastError(
+          `Couldn’t make ${textFileName(row)} private`,
+          errorMessage(failure)
+        )
         return
       }
     }

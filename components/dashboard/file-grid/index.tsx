@@ -48,6 +48,7 @@ import {
   openFileSheet,
   setSheetFiles,
 } from '@/lib/client/file-sheet'
+import { errorMessage } from '@/lib/client/request'
 import {
   LIBRARY_LISTS,
   libraryChanged,
@@ -72,6 +73,7 @@ import {
 import { rememberServerTimeline } from '@/lib/library/timeline-memory'
 import { allows } from '@/lib/permissions/actions'
 
+import { toastError } from '@/hooks/toast-error'
 import { SessionScoped, useAccountQuery } from '@/hooks/use-account-query'
 import { useFileFilters } from '@/hooks/use-file-filters'
 import { useFileLibraryPosition } from '@/hooks/use-file-library-position'
@@ -221,11 +223,7 @@ function useOpenSelection(
         FilesSheet.show(() => dialogs.setEditingFiles(fresh), stillSelected)
     } catch (error) {
       if (signal.aborted) return
-      toast({
-        title: 'Couldn’t open selected files',
-        description: error instanceof Error ? error.message : 'Try again.',
-        variant: 'destructive',
-      })
+      toastError('Couldn’t open selected files', errorMessage(error))
     }
   }
 }

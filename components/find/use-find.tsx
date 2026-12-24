@@ -19,7 +19,7 @@ import { PERSONAL_APPEARANCE } from '@/components/customization/personal-appeara
 import { copyText } from '@/lib/client/clipboard'
 import { openFileSheet } from '@/lib/client/file-sheet'
 import { asLink, linkCarriesCredential, searchHold } from '@/lib/client/give'
-import { apiRequest } from '@/lib/client/request'
+import { apiRequest, errorMessage } from '@/lib/client/request'
 import { LIBRARY_LISTS } from '@/lib/library/changes'
 import { type LibraryFilters, libraryHref } from '@/lib/library/contract'
 import {
@@ -38,6 +38,7 @@ import {
 import { type FindResults } from '@/lib/search/contract'
 import type { TagView } from '@/lib/tags/schema'
 
+import { toastError } from '@/hooks/toast-error'
 import { useAccountQuery, useAccountRefresh } from '@/hooks/use-account-query'
 import { useMatchCount } from '@/hooks/use-match-count'
 import { usePermissions } from '@/hooks/use-permissions'
@@ -342,11 +343,10 @@ function useCopyLink() {
   return async (text: string) => {
     if (await copyText(text)) toast({ title: 'Link copied' })
     else
-      toast({
-        title: 'Couldn’t copy',
-        description: 'Open it and copy the address from your browser.',
-        variant: 'destructive',
-      })
+      toastError(
+        'Couldn’t copy',
+        'Open it and copy the address from your browser.'
+      )
   }
 }
 
@@ -404,7 +404,6 @@ function useSaveTheme(
   setBusy: Dispatch<SetStateAction<boolean>>,
   close: () => void
 ) {
-  const { toast } = useToast()
   const refreshAppearance = useAccountRefresh(PERSONAL_APPEARANCE)
   return (themeMode: 'light' | 'dark') =>
     whileBusy(setBusy, async () => {
@@ -417,11 +416,7 @@ function useSaveTheme(
         await refreshAppearance()
         close()
       } catch (failure) {
-        toast({
-          title: 'Couldn’t switch theme',
-          description: failure instanceof Error ? failure.message : undefined,
-          variant: 'destructive',
-        })
+        toastError('Couldn’t switch theme', errorMessage(failure))
       }
     })
 }

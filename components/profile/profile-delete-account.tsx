@@ -17,7 +17,7 @@ import {
 } from '@/components/ui/alert-dialog'
 import { Button } from '@/components/ui/button'
 
-import { apiRequest } from '@/lib/client/request'
+import { apiRequest, errorMessage } from '@/lib/client/request'
 
 import { useSignOut } from '@/hooks/use-sign-out'
 
@@ -26,11 +26,7 @@ export function ProfileDeleteAccount({ canExport }: { canExport: boolean }) {
   const [error, setError] = useState('')
   const [open, setOpen] = useState(false)
   const failed = (cause: unknown) =>
-    setError(
-      cause instanceof Error
-        ? cause.message
-        : 'Couldn’t delete your account. Try again.'
-    )
+    setError(errorMessage(cause, 'Couldn’t delete your account. Try again.'))
   const signOut = useSignOut({ onError: failed })
 
   async function removeAccount() {

@@ -23,13 +23,14 @@ import {
   CollapsibleTrigger,
 } from '@/components/ui/collapsible'
 
-import { apiRequest } from '@/lib/client/request'
+import { apiRequest, errorMessage } from '@/lib/client/request'
 import type { SearchIndexLive } from '@/lib/search/activity'
 import type {
   SearchIndexAccount,
   SearchIndexStatus,
 } from '@/lib/search/visual/indexer'
 
+import { toastError } from '@/hooks/toast-error'
 import { usePermissions } from '@/hooks/use-permissions'
 import { useRememberedExpansion } from '@/hooks/use-remembered-expansion'
 import { useToast } from '@/hooks/use-toast'
@@ -463,11 +464,7 @@ function useSearchIndex(
       await queryClient.invalidateQueries({ queryKey: LIVE_KEY })
       toast({ title: actionTitle(method, answer) })
     } catch (error) {
-      toast({
-        title: 'Couldn’t change indexing',
-        description: error instanceof Error ? error.message : undefined,
-        variant: 'destructive',
-      })
+      toastError('Couldn’t change indexing', errorMessage(error))
     }
     setBusy(false)
   }

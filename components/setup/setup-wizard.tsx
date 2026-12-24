@@ -54,7 +54,7 @@ import { RadioGroup } from '@/components/ui/radio-group'
 import { Switch } from '@/components/ui/switch'
 
 import { signIn } from '@/lib/auth/client'
-import { refusal } from '@/lib/client/request'
+import { errorMessage, refusal } from '@/lib/client/request'
 import Link from '@/lib/router/link'
 import { useRouter } from '@/lib/router/navigation'
 import {
@@ -299,11 +299,7 @@ export function SetupWizard({
           go(customize ? 'appearance' : 'ready')
         },
         (cause: unknown) => {
-          showValidation(
-            cause instanceof Error
-              ? cause.message
-              : 'Couldn’t save setup. Try again.'
-          )
+          showValidation(errorMessage(cause, 'Couldn’t save setup. Try again.'))
         }
       )
       .finally(() => {

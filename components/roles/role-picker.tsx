@@ -16,6 +16,7 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog'
 
+import { errorMessage } from '@/lib/client/request'
 import type { RoleSummary } from '@/lib/permissions/catalog'
 import { canGrantPermissions } from '@/lib/permissions/policy'
 import { cn } from '@/lib/utils'
@@ -175,7 +176,7 @@ function NewRoleForm({
       // The picker lists the new role before it is ticked.
       if (id) await refreshRoles()
     } catch (cause) {
-      failure = cause instanceof Error ? cause.message : ROLE_NOT_SAVED
+      failure = errorMessage(cause, ROLE_NOT_SAVED)
     }
     onBusyChange(false)
     if (id && !failure) onCreated(id)

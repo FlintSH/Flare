@@ -15,6 +15,7 @@ import type {
 } from '@/lib/maintenance/types'
 import { cn } from '@/lib/utils'
 
+import { toastError } from '@/hooks/toast-error'
 import { toast } from '@/hooks/use-toast'
 
 import { ActionButton, Dot, SearchLink } from './shared'
@@ -28,11 +29,7 @@ async function copyDiagnostics() {
     await navigator.clipboard.writeText(JSON.stringify(report, null, 2))
     toast({ title: 'Diagnostics copied' })
   } catch {
-    toast({
-      title: 'Couldn’t copy diagnostics',
-      description: 'Try Download JSON instead.',
-      variant: 'destructive',
-    })
+    toastError('Couldn’t copy diagnostics', 'Try Download JSON instead.')
   }
 }
 

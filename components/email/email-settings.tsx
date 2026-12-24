@@ -38,7 +38,7 @@ import { RadioGroup } from '@/components/ui/radio-group'
 import { Switch } from '@/components/ui/switch'
 import { Textarea } from '@/components/ui/textarea'
 
-import { apiRequest } from '@/lib/client/request'
+import { apiRequest, errorMessage } from '@/lib/client/request'
 import type { EmailConfig } from '@/lib/email/schema'
 import { cn } from '@/lib/utils'
 
@@ -96,10 +96,7 @@ async function readSettings(): Promise<SettingsRead> {
     }
   } catch (error) {
     return {
-      error:
-        error instanceof Error
-          ? error.message
-          : 'Couldn’t load email settings.',
+      error: errorMessage(error, 'Couldn’t load email settings.'),
     }
   }
 }
@@ -506,9 +503,7 @@ export function EmailSettings({
       setMessage('Email settings saved.')
       onComplete?.(result.config)
     } catch (error) {
-      setError(
-        error instanceof Error ? error.message : 'Couldn’t save email settings.'
-      )
+      setError(errorMessage(error, 'Couldn’t save email settings.'))
     }
     setBusy(null)
   }
@@ -532,7 +527,7 @@ export function EmailSettings({
         })
       )
     } catch (error) {
-      setError(error instanceof Error ? error.message : 'Email test failed.')
+      setError(errorMessage(error, 'Email test failed.'))
     }
     setBusy(null)
   }
@@ -1353,11 +1348,7 @@ function DeliveryStatus({
       }
       await onRefresh()
     } catch (error) {
-      setError(
-        error instanceof Error
-          ? error.message
-          : 'Couldn’t refresh delivery status.'
-      )
+      setError(errorMessage(error, 'Couldn’t refresh delivery status.'))
     }
     setBusy(false)
   }

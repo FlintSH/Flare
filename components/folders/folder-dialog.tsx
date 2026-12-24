@@ -20,7 +20,7 @@ import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 
 import { copyText, copyWhenReady } from '@/lib/client/clipboard'
-import { apiRequest } from '@/lib/client/request'
+import { apiRequest, errorMessage } from '@/lib/client/request'
 import { sharedFolderUrl } from '@/lib/files/urls'
 import {
   FOLDER_NAME_MAX_LENGTH,
@@ -113,11 +113,7 @@ function useFolderRequest(blocked: boolean) {
     try {
       await operation()
     } catch (error) {
-      setError(
-        error instanceof Error
-          ? error.message
-          : 'Couldn’t update this folder. Try again.'
-      )
+      setError(errorMessage(error, 'Couldn’t update this folder. Try again.'))
     }
     setBusy(false)
   }

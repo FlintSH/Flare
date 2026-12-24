@@ -88,7 +88,7 @@ import {
 import { Switch } from '@/components/ui/switch'
 
 import { LOCAL_SIGN_IN_PATH } from '@/lib/auth/sign-in'
-import { apiRequest } from '@/lib/client/request'
+import { apiRequest, errorMessage } from '@/lib/client/request'
 import type { FlareConfig } from '@/lib/config'
 import {
   FAVICON_TYPE,
@@ -109,6 +109,7 @@ import { useRouter } from '@/lib/router/navigation'
 import { EXPORT_LIFETIME_CHOICES } from '@/lib/users/export-shared'
 import { cn } from '@/lib/utils'
 
+import { toastError } from '@/hooks/toast-error'
 import { useHydrated } from '@/hooks/use-hydrated'
 import { newIntentHref } from '@/hooks/use-new-intent'
 import { usePermissions } from '@/hooks/use-permissions'
@@ -541,11 +542,7 @@ export function InstanceSettings({
         title: 'Settings saved',
       })
     } catch (error) {
-      toast({
-        title: 'Couldn’t save settings',
-        description: error instanceof Error ? error.message : 'Try again.',
-        variant: 'destructive',
-      })
+      toastError('Couldn’t save settings', errorMessage(error))
     }
     setIsSaving(false)
   }
@@ -2374,11 +2371,7 @@ function FaviconCard({
 
                   const problem = faviconProblem(file)
                   if (problem) {
-                    toast({
-                      title: problem.title,
-                      description: problem.message,
-                      variant: 'destructive',
-                    })
+                    toastError(problem.title, problem.message)
                     return
                   }
 

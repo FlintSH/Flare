@@ -8,6 +8,7 @@ import { RefusedRequest, apiRequest } from '@/lib/client/request'
 import type { AccountFile, FileSettings } from '@/lib/files/manage'
 import type { AccountShortLink, AccountShortLinkPage } from '@/lib/links/schema'
 
+import { toastError } from '@/hooks/toast-error'
 import { useToast } from '@/hooks/use-toast'
 import type { PaginationData, User } from '@/hooks/use-user-management'
 
@@ -56,8 +57,8 @@ function requestUserUrls(userId: string, page: number, search: string) {
   return apiRequest<AccountShortLinkPage>(`/api/users/${userId}/urls?${params}`)
 }
 
-const failureMessage = (error: unknown, fallback: string) =>
-  error instanceof RefusedRequest ? error.message : fallback
+const failureMessage = (error: unknown) =>
+  error instanceof RefusedRequest ? error.message : 'Try again.'
 
 /** One user's files, as a moderator browses them: filtered and paged. */
 export function useUserFiles(user: User | null) {
@@ -94,9 +95,8 @@ export function useUserFiles(user: User | null) {
         // A page past the end comes back as the last page.
         setPage(data.pagination.page)
       })
-      .catch((error: unknown) => {
+      .catch(() => {
         if (!current()) return
-        console.error('Error fetching user files:', error)
         setFiles([])
         setPagination(null)
         setFailedPage(nextPage)
@@ -168,12 +168,7 @@ export function useUserFiles(user: User | null) {
         if (startedIn !== view.current) return
         fetchPage(user.id, files.length === 1 ? Math.max(1, page - 1) : page)
       } catch (error) {
-        console.error('Error deleting file:', error)
-        toast({
-          title: 'Couldn’t delete the file',
-          description: failureMessage(error, 'Try again.'),
-          variant: 'destructive',
-        })
+        toastError('Couldn’t delete the file', failureMessage(error))
       }
     },
     /**
@@ -207,12 +202,7 @@ export function useUserFiles(user: User | null) {
           hasPassword: updated.hasPassword,
         }
       } catch (error) {
-        console.error('Error updating file settings:', error)
-        toast({
-          title: 'Couldn’t update the file',
-          description: failureMessage(error, 'Try again.'),
-          variant: 'destructive',
-        })
+        toastError('Couldn’t update the file', failureMessage(error))
       }
     },
   }
@@ -248,9 +238,8 @@ export function useUserUrls(user: User | null) {
         setPagination(data.pagination)
         setPage(data.pagination.page)
       })
-      .catch((error: unknown) => {
+      .catch(() => {
         if (!current()) return
-        console.error('Error fetching user URLs:', error)
         setUrls([])
         setPagination(null)
         setFailedPage(nextPage)
@@ -316,12 +305,7 @@ export function useUserUrls(user: User | null) {
         if (startedIn !== view.current) return
         fetchPage(user.id, urls.length === 1 ? Math.max(1, page - 1) : page)
       } catch (error) {
-        console.error('Error deleting URL:', error)
-        toast({
-          title: 'Couldn’t delete the link',
-          description: failureMessage(error, 'Try again.'),
-          variant: 'destructive',
-        })
+        toastError('Couldn’t delete the link', failureMessage(error))
       }
     },
   }

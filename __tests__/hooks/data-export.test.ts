@@ -24,7 +24,7 @@ const server = vi.hoisted(() => ({
 }))
 
 vi.mock('@/hooks/use-toast', () => ({
-  useToast: () => ({ toast: server.toast }),
+  toast: server.toast,
 }))
 
 function prepared(overrides: Partial<PreparedExport> = {}): PreparedExport {

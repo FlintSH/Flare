@@ -15,6 +15,7 @@ import type {
 } from '@/lib/maintenance/types'
 import { formatBytes } from '@/lib/utils'
 
+import { toastError } from '@/hooks/toast-error'
 import { usePermissions } from '@/hooks/use-permissions'
 import { toast } from '@/hooks/use-toast'
 
@@ -85,11 +86,7 @@ export function Maintenance({
       })
     },
     onError: (error) => {
-      toast({
-        title: 'Maintenance request failed',
-        description: error.message,
-        variant: 'destructive',
-      })
+      toastError('Maintenance request failed', error.message)
       void client.invalidateQueries({ queryKey })
     },
   })

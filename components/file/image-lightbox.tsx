@@ -33,6 +33,7 @@ import {
 
 import { cn } from '@/lib/utils'
 
+import { toastError } from '@/hooks/toast-error'
 import { useToast } from '@/hooks/use-toast'
 
 export interface LightboxImage {
@@ -205,12 +206,10 @@ export function ImageLightbox({
                     )
                     toast({ title: 'Link copied' })
                   } catch {
-                    toast({
-                      title: 'Couldn’t copy the link',
-                      description:
-                        'Open the share page and copy its address from your browser.',
-                      variant: 'destructive',
-                    })
+                    toastError(
+                      'Couldn’t copy the link',
+                      'Open the share page and copy its address from your browser.'
+                    )
                   }
                 }}
               >

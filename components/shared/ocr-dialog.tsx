@@ -11,6 +11,7 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog'
 
+import { toastError } from '@/hooks/toast-error'
 import { useToast } from '@/hooks/use-toast'
 
 interface OcrDialogProps {
@@ -46,11 +47,10 @@ export function OcrDialog({
       await navigator.clipboard.writeText(text)
       toast({ title: 'Text copied' })
     } catch {
-      toast({
-        title: 'Couldn’t copy the text',
-        description: 'Select the text above and copy it instead.',
-        variant: 'destructive',
-      })
+      toastError(
+        'Couldn’t copy the text',
+        'Select the text above and copy it instead.'
+      )
     }
   }
 

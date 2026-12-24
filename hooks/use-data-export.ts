@@ -1,9 +1,14 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 
-import { RefusedRequest, apiRequest, retryable } from '@/lib/client/request'
+import {
+  RefusedRequest,
+  apiRequest,
+  errorMessage,
+  retryable,
+} from '@/lib/client/request'
 import { type PreparedExport, isActiveExport } from '@/lib/users/export-shared'
 
-import { useToast } from './use-toast'
+import { toastError } from '@/hooks/toast-error'
 
 export const PREPARED_EXPORT_URL = '/api/profile/export/prepared'
 /** The download of one finished export, so a replaced one is never served. */
@@ -69,7 +74,6 @@ export function useDataExport() {
   const [pending, setPending] = useState(false)
   /** Why the page can't show the export's current state, when it can't. */
   const [notice, setNotice] = useState<string | null>(null)
-  const { toast } = useToast()
   const generation = useRef(0)
 
   const show = useCallback((next: PreparedExport | null) => {
@@ -298,15 +302,12 @@ export function useDataExport() {
       setNotice(null)
       show(answer.export)
     } catch (error) {
-      toast({
-        title: failure,
-        description: timeout.signal.aborted
+      toastError(
+        failure,
+        timeout.signal.aborted
           ? 'Flare didn’t answer in time.'
-          : error instanceof Error
-            ? error.message
-            : 'Try again.',
-        variant: 'destructive',
-      })
+          : errorMessage(error)
+      )
       // The card has gone: nothing is left to show the answer.
       if (!gone.current) lookAgain(timeout.signal.aborted || retryable(error))
     }

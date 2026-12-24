@@ -17,7 +17,7 @@ import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 
 import { LOCAL_SIGN_IN_PATH } from '@/lib/auth/sign-in'
-import { apiRequest } from '@/lib/client/request'
+import { apiRequest, errorMessage } from '@/lib/client/request'
 import Link from '@/lib/router/link'
 import {
   ACCOUNT_PASSWORD_MIN_LENGTH,
@@ -77,11 +77,7 @@ export function ForgotPasswordForm({
       )
       setMessage(result.message)
     } catch (error) {
-      setError(
-        error instanceof Error
-          ? error.message
-          : 'Couldn’t request a password reset.'
-      )
+      setError(errorMessage(error, 'Couldn’t request a password reset.'))
     }
     setBusy(false)
   }
@@ -158,9 +154,7 @@ export function ResetPasswordForm({ token }: { token: string }) {
         result.message || 'Password updated. Sign in with your new password.'
       )
     } catch (error) {
-      setError(
-        error instanceof Error ? error.message : 'Couldn’t reset your password.'
-      )
+      setError(errorMessage(error, 'Couldn’t reset your password.'))
     }
     setBusy(false)
   }
@@ -249,9 +243,7 @@ export function VerifyEmailForm({ token }: { token: string }) {
       setMessage(result.message || 'Email confirmed.')
       setComplete(true)
     } catch (error) {
-      setError(
-        error instanceof Error ? error.message : 'Couldn’t confirm your email.'
-      )
+      setError(errorMessage(error, 'Couldn’t confirm your email.'))
     }
     setBusy(false)
   }

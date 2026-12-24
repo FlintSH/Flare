@@ -20,6 +20,7 @@ import type { SavedUploadSettings } from '@/lib/uploads/saved-settings'
 import { uploadTray } from '@/lib/uploads/tray'
 import { cn, formatBytes } from '@/lib/utils'
 
+import { toastError } from '@/hooks/toast-error'
 import { useFolders } from '@/hooks/use-folders'
 import { useFreshDefaults } from '@/hooks/use-fresh-defaults'
 import { usePermissions } from '@/hooks/use-permissions'
@@ -181,25 +182,19 @@ export function GlobalDropZone({ maxSize, saved }: GlobalDropZoneProps) {
         })
       }
       if (result.folderError) {
-        toast({
-          title: 'Uploaded without subfolders',
-          description: result.folderError,
-          variant: 'destructive',
-        })
+        toastError('Uploaded without subfolders', result.folderError)
       }
       if (result.refused > 0 && maxSize !== null) {
-        toast({
-          title: `${result.refused.toLocaleString('en-US')} ${result.refused === 1 ? 'file' : 'files'} over ${formatBytes(maxSize)}`,
-          description: 'Those weren’t uploaded.',
-          variant: 'destructive',
-        })
+        toastError(
+          `${result.refused.toLocaleString('en-US')} ${result.refused === 1 ? 'file' : 'files'} over ${formatBytes(maxSize)}`,
+          'Those weren’t uploaded.'
+        )
       }
       if (unreadable > 0) {
-        toast({
-          title: `${unreadable.toLocaleString('en-US')} ${unreadable === 1 ? 'item' : 'items'} couldn’t be read`,
-          description: 'Those were skipped from the dropped folder.',
-          variant: 'destructive',
-        })
+        toastError(
+          `${unreadable.toLocaleString('en-US')} ${unreadable === 1 ? 'item' : 'items'} couldn’t be read`,
+          'Those were skipped from the dropped folder.'
+        )
       }
     },
     [maxSize, queryClient, saved, toast, user]

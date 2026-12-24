@@ -17,6 +17,7 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 
+import { toastError } from '@/hooks/toast-error'
 import { useToast } from '@/hooks/use-toast'
 import { useUploadToken } from '@/hooks/use-upload-token'
 
@@ -41,11 +42,7 @@ export function UploadToken() {
       await navigator.clipboard.writeText(uploadToken)
       toast({ title: 'Upload token copied' })
     } catch {
-      toast({
-        title: 'Couldn’t copy token',
-        description: 'Show the token and copy it manually.',
-        variant: 'destructive',
-      })
+      toastError('Couldn’t copy token', 'Show the token and copy it manually.')
     }
   }
 

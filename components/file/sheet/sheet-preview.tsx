@@ -17,6 +17,7 @@ import { fileKind } from '@/lib/files/file-kind'
 import { fileUrls, thumbnailLoader } from '@/lib/files/urls'
 import { formatLink } from '@/lib/uploads/link-formats'
 
+import { toastError } from '@/hooks/toast-error'
 import { useToast } from '@/hooks/use-toast'
 
 import type { FileActions } from './file-sheet'
@@ -148,11 +149,10 @@ export function LinkBar({ file, link }: { file: FileType; link: string }) {
       copiedTimer.current = setTimeout(() => setCopied(false), 2000)
       toast({ title: 'Link copied' })
     } else
-      toast({
-        title: 'Couldn’t copy the link',
-        description: 'Select the link and copy it manually.',
-        variant: 'destructive',
-      })
+      toastError(
+        'Couldn’t copy the link',
+        'Select the link and copy it manually.'
+      )
   }
   return (
     <div className="flex items-center gap-2 px-5 py-4">

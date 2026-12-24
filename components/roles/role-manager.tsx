@@ -32,7 +32,7 @@ import { Button } from '@/components/ui/button'
 import { cardTitleClassName } from '@/components/ui/card'
 
 import { useSession } from '@/lib/auth/client'
-import { apiRequest } from '@/lib/client/request'
+import { apiRequest, errorMessage } from '@/lib/client/request'
 import {
   canGrantPermissions,
   isEveryoneRole,
@@ -203,9 +203,7 @@ export function RoleManager() {
           'Existing sessions and integrations use the new permissions immediately.',
       })
     } catch (error) {
-      setError(
-        error instanceof Error ? error.message : 'Couldn’t save this role.'
-      )
+      setError(errorMessage(error, 'Couldn’t save this role.'))
     }
     setBusy(false)
   }
@@ -230,9 +228,7 @@ export function RoleManager() {
             : undefined,
       })
     } catch (error) {
-      setError(
-        error instanceof Error ? error.message : 'Couldn’t delete this role.'
-      )
+      setError(errorMessage(error, 'Couldn’t delete this role.'))
     }
     setBusy(false)
     setDeleting(false)
@@ -306,11 +302,7 @@ export function RoleManager() {
                     // The member counts beside each role.
                     onChanged={() =>
                       void load().catch((error: unknown) =>
-                        setError(
-                          error instanceof Error
-                            ? error.message
-                            : 'Couldn’t load roles.'
-                        )
+                        setError(errorMessage(error, 'Couldn’t load roles.'))
                       )
                     }
                   />

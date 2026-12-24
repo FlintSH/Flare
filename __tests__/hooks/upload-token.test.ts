@@ -26,6 +26,7 @@ vi.mock('react', () => ({
   useEffect: () => {},
 }))
 vi.mock('@/hooks/use-toast', () => ({
+  toast: harness.toast,
   useToast: () => ({ toast: harness.toast }),
 }))
 

@@ -18,6 +18,7 @@ import {
 } from '@/lib/uploads/ingest'
 import type { UploadTray } from '@/lib/uploads/tray'
 
+import { toastError } from '@/hooks/toast-error'
 import { useToast } from '@/hooks/use-toast'
 
 /**
@@ -77,15 +78,11 @@ export function useUploadIngestion({
           })
         }
         if (result.folderError) {
-          toast({
-            variant: 'destructive',
-            title: 'Uploaded without subfolders',
-            description: result.folderError,
-          })
+          toastError('Uploaded without subfolders', result.folderError)
         }
       })
     },
-    [tray, maxSize, mounted, queryClient, toast]
+    [tray, maxSize, mounted, queryClient]
   )
 
   const addFlatFiles = useCallback(
@@ -173,14 +170,10 @@ export function useUploadIngestion({
         })
       }
       if (result.folderError) {
-        toast({
-          variant: 'destructive',
-          title: 'Uploaded without subfolders',
-          description: result.folderError,
-        })
+        toastError('Uploaded without subfolders', result.folderError)
       }
     })
-  }, [tray, mounted, queryClient, toast])
+  }, [tray, mounted, queryClient])
 
   return {
     refused,

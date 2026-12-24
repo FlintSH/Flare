@@ -28,6 +28,7 @@ import { RefusedRequest, apiRequest } from '@/lib/client/request'
 import { fileUrls } from '@/lib/files/urls'
 import { formatLink } from '@/lib/uploads/link-formats'
 
+import { toastError } from '@/hooks/toast-error'
 import { useOcr } from '@/hooks/use-ocr'
 import { usePermissions } from '@/hooks/use-permissions'
 import { useRequestLifetime } from '@/hooks/use-request-lifetime'
@@ -91,11 +92,10 @@ export function useFileActions(
       toast({ title: 'Link copied' })
     } catch {
       if (signal.aborted) return
-      toast({
-        title: 'Couldn’t copy the link',
-        description: 'Open the file and copy its address from your browser.',
-        variant: 'destructive',
-      })
+      toastError(
+        'Couldn’t copy the link',
+        'Open the file and copy its address from your browser.'
+      )
     }
   }
 
@@ -115,11 +115,7 @@ export function useFileActions(
       toast({ title: 'File deleted' })
     } catch (error) {
       if (signal.aborted) return
-      toast({
-        title: 'Couldn’t delete this file',
-        description: failure(error),
-        variant: 'destructive',
-      })
+      toastError('Couldn’t delete this file', failure(error))
     }
     if (!signal.aborted) setDeleting(false)
   }

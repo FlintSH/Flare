@@ -2,7 +2,7 @@
 
 import { type ComponentType, useSyncExternalStore } from 'react'
 
-import { toast } from '@/hooks/use-toast'
+import { toastError } from '@/hooks/toast-error'
 
 // The request made last, across every on-demand component. One that had to
 // wait for its code must not open after something that was asked for later.
@@ -76,11 +76,10 @@ export function onDemand<Props extends object>(
         () => {
           // Nobody is waiting for what they have since left behind.
           if (current())
-            toast({
-              title: 'Couldn’t open that',
-              description: 'Check your connection and try again.',
-              variant: 'destructive',
-            })
+            toastError(
+              'Couldn’t open that',
+              'Check your connection and try again.'
+            )
         }
       )
     },

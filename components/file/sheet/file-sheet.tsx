@@ -36,7 +36,7 @@ import {
 
 import { sheetNeighbor, sheetSeed } from '@/lib/client/file-sheet'
 import { isEditable } from '@/lib/client/paste-claim'
-import { RefusedRequest, apiRequest } from '@/lib/client/request'
+import { RefusedRequest, apiRequest, errorMessage } from '@/lib/client/request'
 import { fileTypeDescription } from '@/lib/files/file-kind'
 import { renameExtension } from '@/lib/files/name'
 import { fileUrls } from '@/lib/files/urls'
@@ -44,16 +44,12 @@ import { libraryChanged, onLibraryChange } from '@/lib/library/changes'
 import { uploadTray } from '@/lib/uploads/tray'
 import { cn, formatFileSize } from '@/lib/utils'
 
+import { toastError } from '@/hooks/toast-error'
 import { usePermissions } from '@/hooks/use-permissions'
 import { useToast } from '@/hooks/use-toast'
 
 import { FileExpiryRow, FolderRow, TagsRow } from './file-rows'
 import { LinkBar, SheetPreview } from './sheet-preview'
-
-const problem = (failure: unknown) =>
-  failure instanceof RefusedRequest || failure instanceof Error
-    ? failure.message
-    : 'Try again.'
 
 type SheetStatus = 'loading' | 'ready' | 'missing' | 'failed'
 
@@ -479,11 +475,7 @@ function FileSheetBody({
       })
       .catch((failure: unknown) => {
         if (!done) throw failure
-        toast({
-          title: 'Couldn’t save changes',
-          description: problem(failure),
-          variant: 'destructive',
-        })
+        toastError('Couldn’t save changes', errorMessage(failure))
         return false
       })
       .finally(() => {

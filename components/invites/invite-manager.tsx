@@ -57,7 +57,7 @@ import {
   SelectValue,
 } from '@/components/ui/select'
 
-import { apiRequest } from '@/lib/client/request'
+import { apiRequest, errorMessage } from '@/lib/client/request'
 import {
   INVITE_NOTE_MAX,
   type InvitePolicyView,
@@ -72,6 +72,7 @@ import { canGrantRole } from '@/lib/permissions/policy'
 import { cn } from '@/lib/utils'
 import { scrollFadeRef } from '@/lib/utils/scroll-fade'
 
+import { toastError } from '@/hooks/toast-error'
 import { SessionScoped, useAccountQuery } from '@/hooks/use-account-query'
 import { useNewIntent } from '@/hooks/use-new-intent'
 import { usePermissions } from '@/hooks/use-permissions'
@@ -213,11 +214,7 @@ function InviteWorkspace({
       })
       .catch((error: unknown) => {
         if (!active()) return
-        toast({
-          title: 'Couldn’t revoke the invite',
-          description: error instanceof Error ? error.message : 'Try again.',
-          variant: 'destructive',
-        })
+        toastError('Couldn’t revoke the invite', errorMessage(error))
       })
       .finally(() => {
         if (active()) setBusy(false)
@@ -232,11 +229,10 @@ function InviteWorkspace({
       )
       toast({ title: 'Invite link copied' })
     } catch {
-      toast({
-        title: 'Couldn’t copy the link',
-        description: 'Your browser blocked clipboard access.',
-        variant: 'destructive',
-      })
+      toastError(
+        'Couldn’t copy the link',
+        'Your browser blocked clipboard access.'
+      )
     }
   }
 
@@ -380,7 +376,7 @@ function CreateInviteDialog({
       )
       onCreated()
     } catch (error) {
-      setError(error instanceof Error ? error.message : CREATE_FAILED)
+      setError(errorMessage(error, CREATE_FAILED))
     }
     setSaving(false)
   }

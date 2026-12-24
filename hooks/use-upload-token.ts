@@ -4,6 +4,8 @@ import { UploadToken } from '@/types/components/profile'
 
 import { RefusedRequest, apiRequest } from '@/lib/client/request'
 
+import { toastError } from '@/hooks/toast-error'
+
 import { useToast } from './use-toast'
 
 const TOKEN_PATH = '/api/profile/upload-token'
@@ -16,21 +18,18 @@ export function useUploadToken(): UploadToken {
 
   // Loads the token; the flag is already up, from the start or from a reload.
   const loadToken = useCallback(() => {
-    const failed = 'Try again.'
     return apiRequest<{ uploadToken: string }>(TOKEN_PATH, {
-      fallback: failed,
+      fallback: 'Try again.',
     })
       .then((data) => setUploadToken(data.uploadToken))
       .catch((error: unknown) => {
-        console.error('Error fetching upload token:', error)
-        toast({
-          title: 'Couldn’t load upload token',
-          description: error instanceof RefusedRequest ? error.message : failed,
-          variant: 'destructive',
-        })
+        toastError(
+          'Couldn’t load upload token',
+          error instanceof RefusedRequest ? error.message : 'Try again.'
+        )
       })
       .finally(() => setIsLoadingToken(false))
-  }, [toast])
+  }, [])
 
   useEffect(() => {
     void loadToken()
@@ -42,12 +41,11 @@ export function useUploadToken(): UploadToken {
   }, [loadToken])
 
   const handleRefreshToken = async () => {
-    const failed = 'Try again.'
     setIsLoadingToken(true)
     try {
       const data = await apiRequest<{ uploadToken: string }>(TOKEN_PATH, {
         method: 'POST',
-        fallback: failed,
+        fallback: 'Try again.',
       })
       setUploadToken(data.uploadToken)
       toast({
@@ -56,12 +54,10 @@ export function useUploadToken(): UploadToken {
           'Update older tools with the new token. Named connections keep working.',
       })
     } catch (error) {
-      console.error('Error refreshing upload token:', error)
-      toast({
-        title: 'Couldn’t replace upload token',
-        description: error instanceof RefusedRequest ? error.message : failed,
-        variant: 'destructive',
-      })
+      toastError(
+        'Couldn’t replace upload token',
+        error instanceof RefusedRequest ? error.message : 'Try again.'
+      )
     }
     setIsLoadingToken(false)
   }

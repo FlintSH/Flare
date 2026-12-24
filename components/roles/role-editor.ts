@@ -1,4 +1,4 @@
-import { apiRequest } from '@/lib/client/request'
+import { apiRequest, errorMessage } from '@/lib/client/request'
 import { type RoleSummary, hasPermission } from '@/lib/permissions/catalog'
 import {
   type Access,
@@ -137,8 +137,6 @@ export function roleIdsWith(
   return member ? [...others, roleId] : others
 }
 
-const MEMBERSHIP_FAILED = 'Try again.'
-
 /**
  * Adds or removes one role on the account inside the server's role lock, so
  * concurrent changes by another administrator are preserved. Answers null once
@@ -156,10 +154,10 @@ export async function saveMembership(
         id: person.id,
         ...(member ? { addRoleIds: [roleId] } : { removeRoleIds: [roleId] }),
       },
-      fallback: MEMBERSHIP_FAILED,
+      fallback: 'Try again.',
     })
     return null
   } catch (error) {
-    return error instanceof Error ? error.message : MEMBERSHIP_FAILED
+    return errorMessage(error)
   }
 }

@@ -3,7 +3,7 @@
 import { signOut } from '@/lib/auth/client'
 import { LOCAL_SIGN_IN_PATH } from '@/lib/auth/sign-in'
 
-import { useToast } from '@/hooks/use-toast'
+import { toastError } from '@/hooks/toast-error'
 
 /**
  * Signs out to the sign-in form. A failure shows a toast, unless `onError`
@@ -12,7 +12,6 @@ import { useToast } from '@/hooks/use-toast'
 export function useSignOut({
   onError,
 }: { onError?: (error: unknown) => void } = {}) {
-  const { toast } = useToast()
   return async () => {
     try {
       // The local form. With SSO auto-login, the usual sign-in page sends the
@@ -21,12 +20,7 @@ export function useSignOut({
       await signOut({ callbackUrl: LOCAL_SIGN_IN_PATH })
     } catch (error) {
       if (onError) return onError(error)
-      console.error('Logout error:', error)
-      toast({
-        title: 'Couldn’t sign out',
-        description: 'Try again.',
-        variant: 'destructive',
-      })
+      toastError('Couldn’t sign out', 'Try again.')
     }
   }
 }

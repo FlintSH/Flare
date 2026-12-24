@@ -38,7 +38,7 @@ import {
   type AuditPage,
 } from '@/lib/audit/types'
 import { useSession } from '@/lib/auth/client'
-import { RefusedRequest, apiRequest } from '@/lib/client/request'
+import { RefusedRequest, apiRequest, errorMessage } from '@/lib/client/request'
 import { hasPermission } from '@/lib/permissions/catalog'
 import { useSearchParams } from '@/lib/router/navigation'
 import { cn } from '@/lib/utils'
@@ -600,8 +600,7 @@ async function loadAudit(
       ok: false,
       refused:
         cause instanceof RefusedRequest && [401, 403].includes(cause.status),
-      message:
-        cause instanceof Error ? cause.message : 'Couldn’t load audit events.',
+      message: errorMessage(cause, 'Couldn’t load audit events.'),
     }
   }
 }

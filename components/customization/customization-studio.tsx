@@ -64,7 +64,7 @@ import {
 } from '@/components/ui/select'
 import { Switch } from '@/components/ui/switch'
 
-import { apiRequest } from '@/lib/client/request'
+import { apiRequest, errorMessage } from '@/lib/client/request'
 import { saveBlobAsFile } from '@/lib/client/save-file'
 import { DEFAULT_APPEARANCE } from '@/lib/customization/defaults'
 import { LOGO_ACCEPT, logoProblem } from '@/lib/customization/logo'
@@ -369,11 +369,7 @@ export function CustomizationStudio({
       )
         router.refresh()
     } catch (cause) {
-      setError(
-        cause instanceof Error
-          ? cause.message
-          : 'Couldn’t apply this change. Try again.'
-      )
+      setError(errorMessage(cause, 'Couldn’t apply this change. Try again.'))
     }
     setBusy(false)
     if (reset) onThemeResetPending?.(false)
@@ -400,9 +396,7 @@ export function CustomizationStudio({
       )
       change('brand', { [variant]: url })
     } catch (cause) {
-      setError(
-        cause instanceof Error ? cause.message : 'Couldn’t upload the logo.'
-      )
+      setError(errorMessage(cause, 'Couldn’t upload the logo.'))
     }
     setLogoBusy(null)
   }

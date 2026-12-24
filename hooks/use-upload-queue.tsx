@@ -13,6 +13,7 @@ import { useRouter } from '@/lib/router/navigation'
 import type { UploadOptions, UploadResponse } from '@/lib/uploads/client'
 import { type UploadBatch, createUploadQueue } from '@/lib/uploads/queue'
 
+import { toastError } from '@/hooks/toast-error'
 import { usePermissions } from '@/hooks/use-permissions'
 import { toast } from '@/hooks/use-toast'
 
@@ -24,13 +25,12 @@ export async function copyUploadLinks(text: string, count = 1) {
     toast({ title: several ? 'Links copied' : 'Link copied' })
     return true
   } catch {
-    toast({
-      title: several ? 'Couldn’t copy the links' : 'Couldn’t copy the link',
-      description: several
+    toastError(
+      several ? 'Couldn’t copy the links' : 'Couldn’t copy the link',
+      several
         ? 'Open the files to copy their addresses.'
-        : 'Open the file to copy its address.',
-      variant: 'destructive',
-    })
+        : 'Open the file to copy its address.'
+    )
     return false
   }
 }

@@ -4,7 +4,7 @@ import { ToastAction } from '@/components/ui/toast'
 import { UPLOAD_PROFILES } from '@/components/upload-profiles/profile-picker'
 
 import { defaultsWritten, updateProfile } from '@/lib/client/profile'
-import { RefusedRequest } from '@/lib/client/request'
+import { RefusedRequest, errorMessage } from '@/lib/client/request'
 import {
   type SavedProfiles,
   saveDefaultUploadSettings,
@@ -13,6 +13,7 @@ import { useRouter } from '@/lib/router/navigation'
 import type { ExpiryAction, UploadSettingsOptions } from '@/lib/uploads/choices'
 import type { UploadProfileOptions } from '@/lib/uploads/schema'
 
+import { toastError } from '@/hooks/toast-error'
 import { useAccountRefresh } from '@/hooks/use-account-query'
 import { useToast } from '@/hooks/use-toast'
 
@@ -41,11 +42,7 @@ export function useSaveDefaults() {
     router.refresh()
   }
   const failed = (failure: unknown, title: string) =>
-    toast({
-      title,
-      description: failure instanceof Error ? failure.message : undefined,
-      variant: 'destructive',
-    })
+    toastError(title, errorMessage(failure))
 
   const writeExpiry = (expiration: Expiration, action: ExpiryAction) =>
     updateProfile(
@@ -100,8 +97,7 @@ export function useSaveDefaults() {
               // Not undone: offered again unless another write started.
               toast({
                 title: 'Couldn’t undo',
-                description:
-                  failure instanceof Error ? failure.message : undefined,
+                description: errorMessage(failure),
                 variant: 'destructive',
                 // Not when the server refused what's put back (a profile
                 // deleted since): trying again can't help.

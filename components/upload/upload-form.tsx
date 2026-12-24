@@ -3,14 +3,14 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 
 import { onHandoff, takeHandoff } from '@/lib/client/handoff'
-import { apiRequest } from '@/lib/client/request'
+import { apiRequest, errorMessage } from '@/lib/client/request'
 import { folderDestination } from '@/lib/library/contract'
 import { useRouter, useSearchParams } from '@/lib/router/navigation'
 import type { SavedUploadSettings } from '@/lib/uploads/saved-settings'
 import type { TrayFile } from '@/lib/uploads/tray'
 import { cn } from '@/lib/utils'
 
-import { useToast } from '@/hooks/use-toast'
+import { toastError } from '@/hooks/toast-error'
 import { useUploadTray } from '@/hooks/use-upload-tray'
 
 import { batchSummary, queueIsPaused } from './batch-summary'
@@ -80,7 +80,6 @@ export function UploadForm({
   const [tips, setTips] = useState(initialTips)
   const fileInput = useRef<HTMLInputElement>(null)
   const folderInput = useRef<HTMLInputElement>(null)
-  const { toast } = useToast()
   const router = useRouter()
 
   const savedProfileId = saved.profile?.id ?? null
@@ -147,11 +146,7 @@ export function UploadForm({
     } catch (failure) {
       if (!mounted.current) return
       setTips(shown)
-      toast({
-        variant: 'destructive',
-        title: 'Couldn’t hide the tips',
-        description: failure instanceof Error ? failure.message : 'Try again.',
-      })
+      toastError('Couldn’t hide the tips', errorMessage(failure))
     }
   }
 

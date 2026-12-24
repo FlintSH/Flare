@@ -25,7 +25,7 @@ import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { RadioGroup } from '@/components/ui/radio-group'
 
-import { apiRequest } from '@/lib/client/request'
+import { apiRequest, errorMessage } from '@/lib/client/request'
 import { DARK_PALETTE } from '@/lib/customization/defaults'
 import {
   type AppearanceDocument,
@@ -58,10 +58,10 @@ async function loadCustomization(signal?: AbortSignal): Promise<LoadResult> {
   } catch (cause) {
     return {
       ok: false,
-      message:
-        cause instanceof Error
-          ? cause.message
-          : 'Couldn’t load appearance settings. Try again.',
+      message: errorMessage(
+        cause,
+        'Couldn’t load appearance settings. Try again.'
+      ),
     }
   }
 }
@@ -93,10 +93,10 @@ async function publishAppearance(
     return {
       ok: false,
       conflict,
-      message:
-        cause instanceof Error
-          ? cause.message
-          : 'Couldn’t save appearance settings. Try again.',
+      message: errorMessage(
+        cause,
+        'Couldn’t save appearance settings. Try again.'
+      ),
     }
   }
 }

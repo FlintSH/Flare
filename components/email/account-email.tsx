@@ -8,7 +8,7 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 
-import { apiRequest } from '@/lib/client/request'
+import { apiRequest, errorMessage } from '@/lib/client/request'
 import type { AccountEmailStatus } from '@/lib/email/eligibility'
 import { useRouter } from '@/lib/router/navigation'
 
@@ -24,10 +24,7 @@ async function readEmailStatus(): Promise<StatusRead> {
     }
   } catch (error) {
     return {
-      error:
-        error instanceof Error
-          ? error.message
-          : 'Couldn’t load your email status.',
+      error: errorMessage(error, 'Couldn’t load your email status.'),
     }
   }
 }
@@ -152,7 +149,7 @@ export function AccountEmail({
       if (problem) setError(problem)
       else await send(path, body)
     } catch (error) {
-      setError(error instanceof Error ? error.message : UPDATE_FAILED)
+      setError(errorMessage(error, UPDATE_FAILED))
     }
     setBusy(false)
   }

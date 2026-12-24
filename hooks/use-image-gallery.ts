@@ -5,6 +5,7 @@ import type { FileType } from '@/types/components/file'
 import type { LibraryFilters } from '@/lib/library/contract'
 import { type GalleryPage, adjacentImagePage } from '@/lib/library/gallery'
 
+import { toastError } from '@/hooks/toast-error'
 import { toast } from '@/hooks/use-toast'
 
 interface GalleryState {
@@ -117,11 +118,10 @@ export function useImageGallery(
         })
         .catch(() => {
           if (!controller.signal.aborted)
-            toast({
-              title: 'Couldn’t load the next image',
-              description: 'Check your connection and try again.',
-              variant: 'destructive',
-            })
+            toastError(
+              'Couldn’t load the next image',
+              'Check your connection and try again.'
+            )
         })
         .finally(() => {
           if (request.current === controller) {

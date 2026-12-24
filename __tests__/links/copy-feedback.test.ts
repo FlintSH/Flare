@@ -17,7 +17,7 @@ const { copyText, toast } = vi.hoisted(() => ({
   toast: vi.fn(),
 }))
 vi.mock('@/lib/client/clipboard', () => ({ copyText }))
-vi.mock('@/hooks/use-toast', () => ({ useToast: () => ({ toast }) }))
+vi.mock('@/hooks/use-toast', () => ({ toast, useToast: () => ({ toast }) }))
 vi.mock('@/hooks/use-permissions', () => ({
   usePermissions: () => ({ can: () => true }),
 }))
