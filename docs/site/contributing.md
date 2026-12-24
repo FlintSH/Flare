@@ -87,7 +87,7 @@ The build needs GitHub API access. In CI, `GH_TOKEN` receives the read-only repo
 
 Trace claims to the source. A route existing under `/api/` does not mean a named token can call it. A “private” checkbox does not mean administrators cannot read the data. An account export is not a server backup. Explain these boundaries directly.
 
-Do not add filler to satisfy a gate. For an internal change with no user-visible effect, record why the existing guidance remains correct in the PR and review the relevant pages. Coverage checks are structural aids; they cannot establish that the prose is complete or true.
+A change that no user, administrator, operator, or integration can notice needs no handbook edit. The coverage check compares names and contracts with the source; it cannot establish that the prose is complete or true.
 
 ## Screenshots and recordings
 
@@ -122,7 +122,7 @@ npx playwright install chromium
 npm test
 ```
 
-Tests start a fresh production preview on port 4175 and cover local search, feature filtering, screenshot keyboard dismissal, upload-option precedence, additive role permissions and token scope intersection, safe API code generation, version/commit provenance, desktop/mobile overflow, failed asset requests, and automated WCAG checks in light and dark themes. Stop any previous preview on that port before running them. Reusing a preview after rebuilding can serve stale asset paths. Layout and WCAG checks visit every handbook page; font and palette checks verify the generated Flare defaults. Each of those page-by-page checks is split into four tests that share the pages between them, so the workers run them side by side, and one test confirms the four parts still cover every page. Locally the suite uses two workers; with `CI` set, as on GitHub's runners, it uses one per core. The Git policy fixture also proves that a later documentation commit cannot cover an earlier undocumented feature commit. Linux machines may need Playwright's system dependencies; CI uses `npx playwright install --with-deps --only-shell chromium`: the tests run headless, which needs only Chromium's headless shell.
+Tests start a fresh production preview on port 4175 and cover local search, feature filtering, screenshot keyboard dismissal, upload-option precedence, additive role permissions and token scope intersection, safe API code generation, version/commit provenance, desktop/mobile overflow, failed asset requests, and automated WCAG checks in light and dark themes. Stop any previous preview on that port before running them. Reusing a preview after rebuilding can serve stale asset paths. Layout and WCAG checks visit every handbook page; font and palette checks verify the generated Flare defaults. Each of those page-by-page checks is split into four tests that share the pages between them, so the workers run them side by side, and one test confirms the four parts still cover every page. Locally the suite uses two workers; with `CI` set, as on GitHub's runners, it uses one per core. Linux machines may need Playwright's system dependencies; CI uses `npx playwright install --with-deps --only-shell chromium`: the tests run headless, which needs only Chromium's headless shell.
 
 The separate `npm run test:releases` suite verifies the assembled stable site, release archives, and rolling preview after `npm run build:releases`. Run both suites when changing version navigation, comparisons, or publishing. Source-preview tests cannot establish that deployment selected the correct stable and rolling revisions.
 
@@ -781,16 +781,6 @@ The split keeps every character, both variable axes, hinting and all layout feat
 
 `npm run check:coverage` checks every API route file against the inventory, verifies all named-token operations, scopes, and current role requirements against `openapi.json`, checks that every permission key is covered in the roles guide, compares the downloadable webhook schema to its canonical version, and checks that supported environment variables appear in the configuration guide. It collects those variables from `process.env.NAME` and `FLARE_*` names in the `.ts`, `.tsx`, `.js`, `.mjs`, and `.sh` files under `lib/`, `app/`, `server/`, `client/`, and `scripts/`. It lists the email overrides with `lib/email/environment.ts`, the module the app uses to read them, so a new email setting needs its `FLARE_EMAIL_*` row in the configuration guide. The check loads that module, `lib/integrations/bearer-routes.ts`, and `lib/permissions/catalog.ts` without a bundler, so those three must import nothing but types.
 
-Changes to role and user-management components or `lib/permissions/` require administration guidance; changes to the bearer route table in `lib/integrations/bearer-routes.ts`, which maps API routes to permissions and token scopes, also require the API reference. The gate tests these paths with an isolated Git fixture.
-
-CI also checks each non-merge commit on pull requests and direct pushes to `main`:
-
-```sh
-npm run check:changes -- --base BASE_COMMIT_SHA
-```
-
-Replace `BASE_COMMIT_SHA` with the actual hexadecimal commit SHA you are comparing against. The gate requires related documentation areas to change in the same commit as user, administrator, hosting, or API code. A documentation follow-up commit does not cover an earlier feature commit; amend or reorganize the commits before submitting. It cannot verify semantic completeness; reviewers and agents must still use the coverage matrix in `AGENTS.md`.
-
 ## Publish an application release
 
 A release is one video, the [changelog](./changelog), and the ways to deploy it. The changelog is the only place that describes a release in words. Its notes on GitHub are made from there and stay short: the video under its title, a link to the changelog, and one **Download & Deploy** section.
@@ -877,8 +867,6 @@ The preview stamp is regenerated by `npm run assets`, which runs before `dev` an
 The handbook first shipped in 2.1.0. Version 2.0.0 has its original README and nine engineering guides; earlier stable releases have only their README. The archive presents these as legacy documentation, preserving the coverage that existed at the time. It does not claim that later handbook topics or interactive demonstrations existed in those releases. Historical examples may contain mutable `latest` image tags or external service links; archive readers should use explicit release tags when reproducing an older setup.
 
 Comparisons show added and removed source lines between the selected releases. Handbook snapshots include `docs/site/` Markdown, theme components, and downloadable JSON contracts such as OpenAPI; legacy snapshots include `README.md` and `docs/*.md`. Comparing a legacy release with a handbook release therefore shows earlier engineering guides as removed and handbook pages as added. These comparisons help locate changed instructions, but do not replace application release notes, migrations, or upgrade guidance. A moved page can appear as a removal and an addition. Preserve historical source content; update present-day explanations in the version browser or the current relevant guide.
-
-The same-commit documentation gate starts when the policy is introduced; it does not retroactively reject commits that predate the handbook.
 
 If a feature is renamed or removed, update navigation and incoming links in the same change. Keep a short redirect/link page when there are established external links. OpenAPI and example clients must change with the implementation; do not promise a versioning policy the server does not implement.
 

@@ -10,7 +10,7 @@ Describe the problem and resulting behavior, including the effect on existing in
 - [ ] Updated endpoint inventory, OpenAPI, event schema, and runnable examples for affected contracts.
 - [ ] Ran docs coverage, production build/link checks, and relevant browser checks.
 
-List the updated guides and evidence. If behavior is unchanged, explain why and record which documentation was reviewed.
+List the updated guides and evidence, or say that nothing a person or integration sees has changed.
 
 ## Validation
 
