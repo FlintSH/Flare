@@ -74,7 +74,7 @@ An export is downloaded through a temporary URL that needs no sign-in and works 
 
 ### What no agent can do
 
-Without [administration through MCP](#administration-through-mcp), an agent connected by an administrator still works only with that account's own files and settings, and its invites where it was allowed **Manage invites**: it cannot read or change users, roles, instance settings, the audit log, or other accounts' files. Whatever an agent was granted, it can never create or read API tokens, upload tokens, or webhooks, connect or change another agent, or change how anyone signs in; the [list below](#what-an-agent-can-never-do-whatever-it-was-granted) has every such rule. The [reference](/api/mcp#what-mcp-covers-of-the-http-api) lists every route and whether a tool covers it.
+Without [administration through MCP](#administration-through-mcp), an agent connected by an administrator still works only with that account's own files and settings, and its invites where it was allowed **Manage invites**: it cannot read or change users, roles, instance settings, the audit log, or other accounts' files. Whatever an agent was granted, it can never create or read API tokens, upload tokens, or webhooks, connect or change another agent, or change how anyone signs in; the [list below](#what-an-agent-can-never-do-whatever-it-was-granted) has every such rule.
 
 One risk remains and cannot be removed: an agent reads files, and a file can contain text written to steer the agent that reads it. Flare marks file contents as untrusted data for the agent, which lowers the risk without ending it. What a misled agent can do is limited to what its connection allows, so tell the people on your instance to [grant the least that works](/guide/agents#stay-safe).
 

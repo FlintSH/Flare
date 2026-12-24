@@ -479,7 +479,7 @@ A connection also ends when the client signs out of Flare itself, when it has no
 
 Searching matches file names and the text Flare has read from images. Changes to several files run on up to 50 files at a time, and the agent repeats the call for more.
 
-Whatever you allow, an agent can never create or read API tokens, your upload token, or webhooks, it can never connect or change another agent, and it can never change how you or anyone else signs in: email addresses, passwords, passkeys, and two-factor authentication. The [reference](/api/mcp#what-mcp-covers-of-the-http-api) lists every boundary.
+Whatever you allow, an agent can never create or read API tokens, your upload token, or webhooks, it can never connect or change another agent, and it can never change how you or anyone else signs in: email addresses, passwords, passkeys, and two-factor authentication. The [reference](/api/mcp#what-stays-in-the-browser) lists every boundary.
 
 ## Invite people
 
