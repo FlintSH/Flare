@@ -13,7 +13,6 @@ export function hashAccountPassword(password: string) {
   return hashPassword(password)
 }
 
-/** A new legacy upload token. */
 export function newUploadToken() {
   return randomUUID()
 }

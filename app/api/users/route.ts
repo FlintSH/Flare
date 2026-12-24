@@ -34,13 +34,8 @@ export const POST = api(async (request) => {
     ADMIN_PERMISSIONS.createUser
   )
 
-  const json = await readJson(request)
-  if (!json || typeof json !== 'object' || Array.isArray(json))
-    throw new HttpError(400, 'Provide a JSON object')
-
-  return apiResponse<UserResponse>(
-    await createUser(actor.id, parseInput(UserSchema, json))
-  )
+  const input = await readJson(request, UserSchema)
+  return apiResponse<UserResponse>(await createUser(actor.id, input))
 })
 
 export const PUT = api(async (request) => {

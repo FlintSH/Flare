@@ -85,9 +85,10 @@ describe('URL IDs', () => {
       expect(urlIdSchema.safeParse(id).error?.issues[0].message).toBe(
         'This URL path is reserved and cannot be used'
       )
-    expect(urlIdSchema.safeParse('abc').error?.issues[0].message).toBe(
-      'URL ID must be 5 alphanumeric characters'
-    )
+    for (const id of ['abc', 'aB3x9z', 'aB-x9'])
+      expect(urlIdSchema.safeParse(id).error?.issues[0].message, id).toBe(
+        'URL ID must be 5 alphanumeric characters'
+      )
   })
 
   it('let the field hold what can still become an ID, leaving reserved ones to the save', () => {
@@ -111,6 +112,8 @@ describe('public ID claims', () => {
       status: 400,
       message: 'URL ID is already in use',
     })
+    // File URLs try the URL ID before vanity IDs, so this ID would take over
+    // the other account's vanity links.
     const asVanity = holding({ id: 'other', urlId: 'other', vanityId: 'SPECC' })
     await expect(
       assertPublicIdsFree(

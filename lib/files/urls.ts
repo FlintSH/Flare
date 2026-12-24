@@ -60,7 +60,7 @@ function encodePath(path: string) {
  * A stored path under another of its owner's IDs: `/{from}/{name}` becomes
  * `/{to}/{name}`. A path under any other ID stays as it is.
  */
-export function withOwnerId(urlPath: string, from: string, to: string) {
+function withOwnerId(urlPath: string, from: string, to: string) {
   return urlPath.startsWith(`/${from}/`)
     ? `/${to}${urlPath.slice(from.length + 1)}`
     : urlPath

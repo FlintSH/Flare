@@ -639,6 +639,46 @@ suite.sequential('roles against disposable PostgreSQL', () => {
     ).rejects.toMatchObject({ status: 403 })
   })
 
+  it('moves an account’s file URLs to its new URL ID and leaves the stored paths', async () => {
+    const file = (userId: string, urlPath: string) => ({
+      userId,
+      name: 'notes.txt',
+      path: `uploads${urlPath}`,
+      urlPath,
+      mimeType: 'text/plain',
+      size: 1,
+    })
+    const own = ['/member/notes.txt', '/member/member/50%_a.txt', '/older/a']
+    const other = ['/admin/member/notes.txt', '/membership/notes.txt']
+    await prisma.file.createMany({
+      data: [
+        ...own.map((path) => file('member', path)),
+        ...other.map((path) => file('admin', path)),
+      ],
+    })
+    const users = await import('@/app/api/users/route')
+    for (const urlId of ['SPECC', 'aB3x9']) {
+      const response = await users.PUT(
+        new Request('http://localhost/api/users', {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ id: 'member', urlId }),
+        })
+      )
+      expect(response.status).toBe(200)
+      const files = await prisma.file.findMany()
+      expect(
+        Object.fromEntries(files.map(({ path, urlPath }) => [path, urlPath]))
+      ).toEqual({
+        'uploads/member/notes.txt': `/${urlId}/notes.txt`,
+        'uploads/member/member/50%_a.txt': `/${urlId}/member/50%_a.txt`,
+        'uploads/older/a': '/older/a',
+        'uploads/admin/member/notes.txt': '/admin/member/notes.txt',
+        'uploads/membership/notes.txt': '/membership/notes.txt',
+      })
+    }
+  })
+
   it('ignores unknown stored permission keys for account management, as the dashboard does', async () => {
     const { canGrantRole, userManagementRefusal } =
       await import('@/lib/permissions/policy')
