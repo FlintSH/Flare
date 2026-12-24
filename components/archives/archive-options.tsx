@@ -29,6 +29,7 @@ export function ArchiveOptionsRow({
   publicNote,
   onProfileChange,
   onFolderChange,
+  onFolderSaving,
   onManageProfiles,
 }: {
   profile: Profile
@@ -41,6 +42,7 @@ export function ArchiveOptionsRow({
   publicNote: { title: string; text: string }
   onProfileChange: (value: string | null) => void
   onFolderChange: (value: string | null) => void
+  onFolderSaving?: (saving: boolean) => void
   onManageProfiles: (from: HTMLElement | null) => void
 }) {
   const profileChip = useRef<HTMLButtonElement>(null)
@@ -98,6 +100,7 @@ export function ArchiveOptionsRow({
               disabled={disabled}
               saved="Unfiled"
               onChange={onFolderChange}
+              onSaving={onFolderSaving}
             />
           )}
         </div>

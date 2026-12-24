@@ -129,7 +129,7 @@ If you arrived through a [shared folder](./folders#share-a-folder), that folder'
 
 1. In your own **Files** library, open **Browse archive** and choose **Extract all**. Share-page browsers do not offer extraction.
 2. Set **New folder name** for the folder that will contain the extracted items. Check the file count under **Extract archive** and the storage estimate above **Extract files**.
-3. Open the folder chip to choose where that folder goes: an existing folder, or **Unfiled** for the top level. To save into a folder that doesn't exist yet, choose **New folder**, enter its name and choose **Create**; it is made inside the folder selected in the list.
+3. Open the folder chip to choose where that folder goes: an existing folder, or **Unfiled** for the top level. To save into a folder that doesn't exist yet, choose **New folder**, enter its name and choose **Create**; it is made inside the folder selected in the list, and **Extract files** waits until it is saved.
 4. With `uploadProfiles.manage`, the profile chip starts on **Private**. Keep it, or open it to pick an upload profile, listed with its visibility and expiration. A profile that shares its files shows a warning: **The extracted files will be public.**
 5. Choose **Extract files** and wait for the result.
 6. Choose **Open folder** to review the new files and their subfolders.

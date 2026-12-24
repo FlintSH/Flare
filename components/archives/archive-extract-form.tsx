@@ -75,6 +75,7 @@ export function ArchiveExtractForm({
     changed,
   } = useFolders()
   const [folderId, setFolderId] = useState<string | null>(file.folderId ?? null)
+  const [savingFolder, setSavingFolder] = useState(false)
   const [name, setName] = useState(() =>
     archiveBasename(file.name).slice(0, 80)
   )
@@ -92,6 +93,7 @@ export function ArchiveExtractForm({
   })
   const canSubmit =
     !busy &&
+    !savingFolder &&
     allows(user, 'extractArchive') &&
     profile.ready &&
     !destination.unavailable &&
@@ -192,6 +194,7 @@ export function ArchiveExtractForm({
             }}
             onProfileChange={setProfileId}
             onFolderChange={setFolderId}
+            onFolderSaving={setSavingFolder}
             onManageProfiles={profiles.manage}
           />
           <Alert variant="info" role="status">

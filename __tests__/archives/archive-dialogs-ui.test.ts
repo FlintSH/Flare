@@ -276,15 +276,18 @@ describe('ArchiveExtractForm', () => {
   it('warns before public output, makes a folder inside the chosen one, and sends both choices', async () => {
     const posted: unknown[] = []
     const listed = [...folders]
+    let made = () => {}
+    const saved = new Promise<void>((resolve) => (made = resolve))
     vi.stubGlobal(
       'fetch',
       vi.fn(async (input: string, init?: RequestInit) => {
         if (init?.method === 'POST') posted.push(JSON.parse(String(init.body)))
         if (input === '/api/folders' && init?.method === 'POST') {
-          const made = { ...folders[0], id: 'f-new', name: 'New' }
-          made.parentId = 'f-inbox'
-          listed.push(made)
-          return json({ data: made })
+          await saved
+          const folder = { ...folders[0], id: 'f-new', name: 'New' }
+          folder.parentId = 'f-inbox'
+          listed.push(folder)
+          return json({ data: folder })
         }
         if (input === '/api/files/arc-1/archive/extract')
           return json({
@@ -332,7 +335,16 @@ describe('ArchiveExtractForm', () => {
       target: { value: 'New' },
     })
     fireEvent.click(screen.getByRole('button', { name: 'Create' }))
+    // Leaving the list now would extract into the folder chosen before.
+    const submit = screen.getByRole<HTMLButtonElement>('button', {
+      name: 'Extract files',
+    })
+    fireEvent.keyDown(document.body, { key: 'Escape' })
+    expect(screen.getByPlaceholderText('Folder name')).toBeTruthy()
+    expect(submit.disabled).toBe(true)
+    made()
     await screen.findByRole('button', { name: 'Folder: New' })
+    expect(submit.disabled).toBe(false)
 
     fireEvent.click(screen.getByRole('button', { name: 'Extract files' }))
     expect(onBusyChange).toHaveBeenLastCalledWith(true)
