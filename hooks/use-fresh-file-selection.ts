@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 
 import type { FileType } from '@/types/components/file'
 
@@ -47,7 +47,7 @@ export function useFreshFileSelection(files: FileType[], scope: unknown) {
     }
   }, [key])
 
-  const refresh = useCallback(async () => {
+  const refresh = async () => {
     if (currentKey.current !== key) return null
     active.current?.abort()
     const controller = new AbortController()
@@ -68,14 +68,14 @@ export function useFreshFileSelection(files: FileType[], scope: unknown) {
           if (!stale()) setLoading(false)
         }
       })
-  }, [files, key])
+  }
 
   /**
    * Whether the selection this `refresh` belongs to is still the one on
    * screen: the same files in the same library and filters. For work that
    * finishes after `refresh` has answered.
    */
-  const isCurrent = useCallback(() => currentKey.current === key, [key])
+  const isCurrent = () => currentKey.current === key
 
   return { refresh, isCurrent, loading }
 }

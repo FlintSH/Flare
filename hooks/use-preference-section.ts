@@ -1,15 +1,11 @@
-'use client'
-
-import { useCallback, useEffect, useState } from 'react'
+import { useEffect, useState } from 'react'
 
 import {
   type PreferenceAnchorAliases,
   type PreferenceSectionAliases,
   resolvePreferenceUrl,
 } from '@/lib/preferences/navigation'
-
-/** Event dispatched by the SPA router after programmatic navigation. */
-const ROUTER_NAVIGATE_EVENT = 'flare:navigate'
+import { ROUTER_NAVIGATE_EVENT } from '@/lib/router/context'
 
 /** How long a card's address follows it while the page loads around it. */
 const SETTLE_MS = 3000
@@ -99,24 +95,21 @@ export function usePreferenceSection<T extends string>(
     }
   }, [navigation])
 
-  const selectSection = useCallback(
-    (
-      section: T,
-      { updateHistory = true }: { updateHistory?: boolean } = {}
-    ) => {
-      if (!sections.includes(section)) return
-      const url = new URL(window.location.href)
-      url.searchParams.set('section', section)
-      // A card anchor belongs to its section, not to the next sidebar choice.
-      url.hash = ''
-      if (updateHistory && url.href !== window.location.href) {
-        // Keep the page mounted so changing sections preserves unfinished edits.
-        window.history.pushState(null, '', url.pathname + url.search)
-      }
-      setNavigation({ section, hash: '' })
-    },
-    [sections]
-  )
+  const selectSection = (
+    section: T,
+    { updateHistory = true }: { updateHistory?: boolean } = {}
+  ) => {
+    if (!sections.includes(section)) return
+    const url = new URL(window.location.href)
+    url.searchParams.set('section', section)
+    // A card anchor belongs to its section, not to the next sidebar choice.
+    url.hash = ''
+    if (updateHistory && url.href !== window.location.href) {
+      // Keep the page mounted so changing sections preserves unfinished edits.
+      window.history.pushState(null, '', url.pathname + url.search)
+    }
+    setNavigation({ section, hash: '' })
+  }
 
   return [navigation.section, selectSection] as const
 }

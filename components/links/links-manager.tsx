@@ -54,7 +54,7 @@ import {
   shortLinkUrl,
   validateShortLinkInput,
 } from '@/lib/links/url'
-import { cn } from '@/lib/utils'
+import { cn, countOf } from '@/lib/utils'
 
 import { useKeptAccountData, useSessionScope } from '@/hooks/use-account-query'
 import { useHydrated } from '@/hooks/use-hydrated'
@@ -656,7 +656,7 @@ function ComposerNotes({
               /u/{existing.shortCode}
             </span>{' '}
             {withoutTracking && 'without tracking parameters '}·{' '}
-            {clicks(existing.clicks)}
+            {countOf(existing.clicks, 'click')}
           </span>
           {onCopyExisting && (
             <button
@@ -815,11 +815,11 @@ function LinkRow({
           {readable(link.targetUrl)}
         </a>
         <p className="mt-1 text-xs text-muted-foreground sm:hidden">
-          {clicks(link.clicks)} · {when(created)}
+          {countOf(link.clicks, 'click')} · {when(created)}
         </p>
       </div>
       <p className="hidden w-24 shrink-0 text-right text-sm tabular-nums text-muted-foreground sm:block">
-        {clicks(link.clicks)}
+        {countOf(link.clicks, 'click')}
       </p>
       <p className="hidden w-20 shrink-0 text-right text-sm text-muted-foreground md:block">
         <time dateTime={link.createdAt}>{when(created)}</time>
@@ -880,9 +880,6 @@ function LinkRow({
     </li>
   )
 }
-
-const clicks = (count: number) =>
-  `${count.toLocaleString('en-US')} ${count === 1 ? 'click' : 'clicks'}`
 
 const when = (date: Date) =>
   format(date, isSameYear(date, new Date()) ? 'MMM d' : 'MMM d, yyyy')

@@ -1,39 +1,14 @@
+// @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { useUserManagement } from '@/hooks/use-user-management'
 
-// Keep hook state across explicit renders without requiring a browser renderer.
-// Network completion and abort timing remain under the test's control.
+import { hookRenderer } from '../fixtures/hook'
+
 const harness = vi.hoisted(() => ({
-  slots: [] as unknown[],
-  cursor: 0,
-  effects: [] as (() => void)[],
   fetch: vi.fn(),
   toast: vi.fn(),
   refresh: vi.fn(),
-}))
-
-vi.mock('react', () => ({
-  useState: (initial: unknown) => {
-    const index = harness.cursor++
-    if (!(index in harness.slots)) harness.slots[index] = initial
-    return [
-      harness.slots[index],
-      (next: unknown) => {
-        harness.slots[index] =
-          typeof next === 'function' ? next(harness.slots[index]) : next
-      },
-    ]
-  },
-  useRef: (initial: unknown) => {
-    const index = harness.cursor++
-    if (!(index in harness.slots)) harness.slots[index] = { current: initial }
-    return harness.slots[index]
-  },
-  useCallback: (callback: unknown) => callback,
-  useEffect: (effect: () => void) => {
-    harness.effects.push(effect)
-  },
 }))
 vi.mock('@/lib/router/navigation', () => ({
   useRouter: () => ({ refresh: harness.refresh }),
@@ -43,13 +18,10 @@ vi.mock('@/hooks/use-toast', () => ({
   useToast: () => ({ toast: harness.toast }),
 }))
 
-function render(search = '') {
-  harness.cursor = 0
-  harness.effects = []
-  const result = useUserManagement({ search })
-  harness.effects.forEach((effect) => effect())
-  return result
-}
+const { render: show, unmount } = hookRenderer((search: string) =>
+  useUserManagement({ search })
+)
+const render = (search = '') => show(search)
 
 function listResponse(name: string) {
   return Response.json({
@@ -60,11 +32,13 @@ function listResponse(name: string) {
 
 beforeEach(() => {
   vi.clearAllMocks()
-  harness.slots = []
   vi.stubGlobal('fetch', harness.fetch)
 })
 
-afterEach(() => vi.unstubAllGlobals())
+afterEach(() => {
+  unmount()
+  vi.unstubAllGlobals()
+})
 
 describe('optional user fields', () => {
   it.each(['', '   '])(

@@ -550,7 +550,6 @@ function useLookup(trimmed: string, held: boolean) {
   return {
     lookup,
     retry: () => setRetry((value) => value + 1),
-    /** Whether these are still the words in the field. */
   }
 }
 

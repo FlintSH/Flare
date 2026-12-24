@@ -1,5 +1,3 @@
-'use client'
-
 import { signOut } from '@/lib/auth/client'
 import { LOCAL_SIGN_IN_PATH } from '@/lib/auth/sign-in'
 

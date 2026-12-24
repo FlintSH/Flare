@@ -267,7 +267,8 @@ export const LinkStatusContext = createContext<{ pending: boolean }>({
   pending: false,
 })
 
-const ROUTER_NAVIGATE_EVENT = 'flare:navigate'
+/** Dispatched after the router moves to another address. */
+export const ROUTER_NAVIGATE_EVENT = 'flare:navigate'
 
 /**
  * What a state writes to the history once it is on screen: Next.js wrote the

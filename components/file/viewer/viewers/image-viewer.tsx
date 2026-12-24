@@ -168,7 +168,6 @@ export function ImageViewer({
         <ImageLightbox
           images={[{ id: file.id, name: file.name, src }]}
           index={0}
-          onIndexChange={() => {}}
           onClose={() => setExpanded(false)}
           positionLabel="Image preview"
         />

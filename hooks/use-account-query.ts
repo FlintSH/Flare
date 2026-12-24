@@ -1,5 +1,3 @@
-'use client'
-
 import {
   Fragment,
   type ReactNode,
@@ -135,13 +133,10 @@ export function forgetEndedSessions(
 }
 
 /**
- * Forgets the answers read with access the session here no longer has.
- * Another account or signing out removes every one that isn't account data
- * (that goes with its session): it can hold what only the old account could
- * see, such as the indexing details in Settings. New roles for the same
- * account remove what no page shows and read again what one does, so the
- * page and its unsaved edits stay. Signing in keeps what was read signed
- * out, setup's answer included: it was public.
+ * Forgets the answers read with access the session here no longer has: all
+ * but account data (that goes with its session) after signing out or into
+ * another account. New roles for the same account only read them again, so
+ * the page and its unsaved edits stay. What was read signed out was public.
  */
 export function forgetOldAccess(
   client: QueryClient,
