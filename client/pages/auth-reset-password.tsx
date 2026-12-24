@@ -11,15 +11,8 @@ import { LOCAL_SIGN_IN_PATH } from '@/lib/auth/sign-in'
 import Link from '@/lib/router/link'
 import { useSearchParams } from '@/lib/router/navigation'
 
-import type { ResetPasswordPageData } from '../bootstrap'
-
-export default function AuthResetPasswordPage({
-  data,
-}: {
-  data?: ResetPasswordPageData | null
-}) {
-  const searchParams = useSearchParams()
-  const token = searchParams.get('token') ?? data?.token ?? ''
+export default function AuthResetPasswordPage() {
+  const token = useSearchParams().get('token')
 
   if (!token) {
     return (

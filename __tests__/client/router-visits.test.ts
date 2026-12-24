@@ -1,9 +1,9 @@
 // @vitest-environment jsdom
 /**
- * The SPA router keeps pages the way Next.js's App Router did for Flare:
- * a refresh or an address written by the page keeps it and what was typed
- * into it, a link keeps the page on screen until the next one is ready, and
- * sessions that change in or outside the page lead where they should.
+ * How the router keeps pages: a refresh or an address written by the page
+ * keeps it and what was typed into it, a link keeps the page on screen until
+ * the next one is ready, and sessions that change in or outside the page lead
+ * where they should.
  */
 import { createElement } from 'react'
 
@@ -357,7 +357,7 @@ describe('links', () => {
     await click('to settings')
     expect(shows('files')).toBe(true)
     expect(skeletons()).toBe(0)
-    // The address changes with the page, as Next.js wrote it on commit.
+    // The address changes with the page.
     expect(window.location.pathname).toBe('/dashboard')
 
     await loaded()
@@ -385,7 +385,7 @@ describe('links', () => {
     await settle(5)
     expect(settingsCalls()).toBe(1)
 
-    // Past the 30 seconds Next.js kept a prefetched page.
+    // Past the 30 seconds a prefetched page is kept.
     clock = 31_000
     act(() => {
       fireEvent.pointerLeave(link)
@@ -510,8 +510,7 @@ describe('Back and Forward', () => {
 
 describe('the route announcer', () => {
   function announced() {
-    const host = document.querySelector('flare-route-announcer')
-    const region = host?.shadowRoot?.querySelector('[aria-live]')
+    const region = document.querySelector('[aria-live="assertive"].sr-only')
     return {
       present: region?.getAttribute('role') === 'alert',
       text: region?.textContent ?? null,

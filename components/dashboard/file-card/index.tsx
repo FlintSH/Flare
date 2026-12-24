@@ -156,7 +156,6 @@ export function FileCard({
           </label>
         ) : (
           <Link
-            prefetch={false}
             href={urls.page}
             aria-label={`Open ${file.name}`}
             aria-haspopup="dialog"
@@ -193,7 +192,6 @@ export function FileCard({
       <div className="border-t border-border/40 p-2.5 sm:p-3">
         <div className="flex min-w-0 flex-wrap items-center justify-between gap-x-2 gap-y-0.5 sm:flex-nowrap">
           <Link
-            prefetch={false}
             href={urls.page}
             title={file.name}
             data-sheet-opener={onSelect ? file.id : undefined}

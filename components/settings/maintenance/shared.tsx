@@ -82,7 +82,6 @@ export function SearchLink() {
     <ActionButton asChild>
       <Link
         href={href}
-        prefetch={false}
         onClick={(event) => {
           if (
             event.button !== 0 ||

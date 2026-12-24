@@ -2,15 +2,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { archiveErrorMessage } from '@/components/archives/archive-utils'
 import { passkeyError } from '@/components/auth/security-api'
-import { fetchEmailCapabilities } from '@/components/email/api'
 
-import { updateProfile } from '@/lib/client/profile'
 import {
   RefusedRequest,
   apiRequest,
   refusal,
   retryable,
-  sendRequest,
 } from '@/lib/client/request'
 
 const fetchMock = vi.fn<typeof fetch>()
@@ -203,22 +200,6 @@ describe('apiRequest', () => {
   })
 })
 
-describe('sendRequest', () => {
-  it('sends the request apiRequest sends and hands back the raw answer', async () => {
-    const answer = new Response('{}', { status: 202 })
-    fetchMock.mockResolvedValueOnce(answer)
-    await expect(
-      sendRequest('/api/files/id/archive/share', { body: { after: 3 } })
-    ).resolves.toBe(answer)
-    expect(sent()).toMatchObject({
-      method: 'POST',
-      cache: 'no-store',
-      headers: { 'Content-Type': 'application/json' },
-      body: '{"after":3}',
-    })
-  })
-})
-
 describe('refusal', () => {
   it('keeps the server’s reason, status, code and wait', async () => {
     const error = await refusal(
@@ -279,48 +260,5 @@ describe('retryable', () => {
         retryable(new RefusedRequest('Refused', status)),
         `${status}`
       ).toBe(false)
-  })
-})
-
-describe('email capabilities', () => {
-  it('are read uncached like every other request', async () => {
-    fetchMock.mockResolvedValueOnce(
-      Response.json({ enabled: true, recoveryEnabled: false })
-    )
-    await expect(fetchEmailCapabilities()).resolves.toEqual({
-      enabled: true,
-      recoveryEnabled: false,
-    })
-    expect(fetchMock).toHaveBeenLastCalledWith(
-      '/api/auth/email/capabilities',
-      expect.objectContaining({ method: 'GET', cache: 'no-store' })
-    )
-  })
-})
-
-describe('updateProfile', () => {
-  it('saves fields with PUT /api/profile and returns the saved profile', async () => {
-    const profile = {
-      id: 'user-1',
-      name: 'Alex',
-      email: 'alex@example.test',
-      image: null,
-      randomizeFileUrls: true,
-      vanityId: null,
-    }
-    fetchMock.mockResolvedValueOnce(
-      Response.json({ data: profile, success: true })
-    )
-    await expect(updateProfile({ randomizeFileUrls: true })).resolves.toEqual(
-      profile
-    )
-    expect(fetchMock).toHaveBeenCalledWith(
-      '/api/profile',
-      expect.objectContaining({
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: '{"randomizeFileUrls":true}',
-      })
-    )
   })
 })

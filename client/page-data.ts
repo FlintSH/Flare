@@ -105,15 +105,8 @@ export function isClientImmediateRoute(
   hasSavedUploadSettings: boolean,
   hasUserId: boolean
 ): boolean {
-  const normalized = normalizePathname(pathname)
-  if (
-    normalized === '/auth/reset-password' ||
-    normalized === '/auth/verify-email'
-  ) {
-    return true
-  }
   if (!hasDashboardShell) return false
-  switch (normalized) {
+  switch (normalizePathname(pathname)) {
     case '/dashboard':
     case '/dashboard/urls':
     case '/dashboard/roles':
@@ -133,11 +126,11 @@ export function isClientImmediateRoute(
 export type PageData = ReturnType<typeof createPageData>
 
 /**
- * Decides what each visit shows, the way Next.js's router did for this app:
- * a refresh reads the page again while it stays on screen; a link uses a page
- * prefetched in the last 30 seconds or reads it again; Back and Forward show
- * what that visit showed; a link to the page already open, or an address
- * written straight to the history, keeps the page and its data.
+ * Decides what each visit shows: a refresh reads the page again while it stays
+ * on screen; a link uses a page prefetched in the last 30 seconds or reads it
+ * again; Back and Forward show what that visit showed; a link to the page
+ * already open, or an address written straight to the history, keeps the page
+ * and its data.
  */
 export function createPageData(bootstrap: SpaBootstrapPayload) {
   const context: PageContext = {
@@ -326,13 +319,10 @@ export function createPageData(bootstrap: SpaBootstrapPayload) {
         context.userId !== null
       )
     ) {
-      // Drawn at once, but the server is still asked, as every Next.js
-      // navigation did (a prefetch on its way answers it): a session that
-      // ended elsewhere then leads to sign-in rather than to a page whose
-      // reads all fail.
-      if (isDashboardPathname(pathname)) {
-        load(pathname, search, dataKey, prefetch?.promise)
-      }
+      // Drawn at once, but the server is still asked (a prefetch on its way
+      // answers it): a session that ended elsewhere then leads to sign-in
+      // rather than to a page whose reads all fail.
+      load(pathname, search, dataKey, prefetch?.promise)
       return remember(
         input.id,
         known(pathname, dataKey, { data: null, error: null, at: 0 })

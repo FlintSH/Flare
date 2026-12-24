@@ -1,5 +1,3 @@
-import { Suspense } from 'react'
-
 import { PageHeader, pagePanelClassName } from '@/components/layout/page-header'
 import { UploadForm } from '@/components/upload/upload-form'
 
@@ -17,14 +15,12 @@ export default function DashboardUploadPage({
         actionsBesideTitle
         title={<span id="upload-heading">Upload</span>}
       />
-      <Suspense>
-        <UploadForm
-          maxSize={data.maxSize}
-          saved={data.saved}
-          folder={data.folder}
-          tips={data.tips ?? null}
-        />
-      </Suspense>
+      <UploadForm
+        maxSize={data.maxSize}
+        saved={data.saved}
+        folder={data.folder}
+        tips={data.tips ?? null}
+      />
     </section>
   )
 }

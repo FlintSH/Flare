@@ -52,8 +52,6 @@ import { type Permission, hasPermission } from '@/lib/permissions/catalog'
 import {
   PROFILE_SECTIONS,
   PROFILE_SECTION_ALIASES,
-  SETTINGS_SECTIONS,
-  SETTINGS_SECTION_ALIASES,
   readPreferenceSection,
 } from '@/lib/preferences/navigation'
 import { getBuildInfo } from '@/lib/releases'
@@ -425,7 +423,6 @@ export async function loadSpaBootstrap(
           mode: 'open-invalid-invite',
           verificationRequired,
           message,
-          notice: `${message} You can still create an account without it.`,
         },
       }
     }
@@ -460,31 +457,22 @@ export async function loadSpaBootstrap(
   }
 
   if (pathname === '/auth/reset-password') {
-    const token = searchParams.get('token') || undefined
     return {
       ...base,
       title: `Choose a new password · ${base.title}`,
       robots: 'noindex, nofollow',
       referrer: 'no-referrer',
-      page: {
-        kind: 'reset-password',
-        token,
-      },
+      page: { kind: 'reset-password' },
     }
   }
 
   if (pathname === '/auth/verify-email') {
-    const token = searchParams.get('token') || undefined
     return {
       ...base,
       title: `Confirm your email · ${base.title}`,
       robots: 'noindex, nofollow',
       referrer: 'no-referrer',
-      page: {
-        kind: 'verify-email',
-        token,
-        signedIn: Boolean(session?.user),
-      },
+      page: { kind: 'verify-email' },
     }
   }
 
@@ -588,7 +576,7 @@ export async function loadSpaBootstrap(
         break
 
       case '/dashboard/users':
-        page = { kind: 'users', showInvites: canSeeInvites(activeUser) }
+        page = { kind: 'users' }
         break
 
       case '/dashboard/paste': {
@@ -648,12 +636,6 @@ export async function loadSpaBootstrap(
         page = {
           kind: 'settings',
           initialConfig: redactSettings(fullConfig),
-          initialSection: readPreferenceSection(
-            singleParam(searchParams, 'section'),
-            SETTINGS_SECTIONS,
-            'general',
-            SETTINGS_SECTION_ALIASES
-          ),
           buildInfo: getBuildInfo(),
           recovery,
           initialEveryoneCanInvite: inviteAccess,
@@ -663,7 +645,7 @@ export async function loadSpaBootstrap(
       }
 
       case '/dashboard/profile': {
-        const initialSection = readPreferenceSection(
+        const section = readPreferenceSection(
           singleParam(searchParams, 'section'),
           PROFILE_SECTIONS,
           'account',
@@ -671,7 +653,7 @@ export async function loadSpaBootstrap(
         )
         const invitesInUsers =
           canOpen(activeUser, '/dashboard/users') && canSeeInvites(activeUser)
-        if (invitesInUsers && initialSection === 'invites') {
+        if (invitesInUsers && section === 'invites') {
           const newInvite =
             singleParam(searchParams, 'new') === 'invite' ? '&new=invite' : ''
           return {
@@ -736,7 +718,6 @@ export async function loadSpaBootstrap(
           formattedQuota,
           formattedUsed,
           usagePercentage,
-          initialSection,
           initialEmbed: readPersonalEmbed(user.preferences),
           invitesInUsers,
           uploadBase: saved?.effective,

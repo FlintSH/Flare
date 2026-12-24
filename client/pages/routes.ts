@@ -1,23 +1,6 @@
-import { type ComponentType, type LazyExoticComponent, lazy } from 'react'
+import { lazy } from 'react'
 
 import { normalizePathname } from '@/lib/router/address'
-
-import type {
-  AuditPageData,
-  ConnectPageData,
-  DashboardFilesPageData,
-  ForgotPasswordPageData,
-  LoginPageData,
-  PastePageData,
-  ProfilePageData,
-  RegisterPageData,
-  ResetPasswordPageData,
-  SettingsPageData,
-  SetupPageData,
-  UploadPageData,
-  UsersPageData,
-  VerifyEmailPageData,
-} from '../bootstrap'
 
 const loadDashboardShell = () => import('./dashboard-shell')
 const loadDashboardFiles = () => import('./dashboard-files')
@@ -38,53 +21,23 @@ const loadAuthConnect = () => import('./auth-connect')
 const loadSetup = () => import('./setup')
 
 export const DashboardShell = lazy(loadDashboardShell)
-export const DashboardFilesPage: LazyExoticComponent<
-  ComponentType<{ data?: DashboardFilesPageData | null }>
-> = lazy(loadDashboardFiles)
-export const DashboardUploadPage: LazyExoticComponent<
-  ComponentType<{ data: UploadPageData }>
-> = lazy(loadDashboardUpload)
-export const DashboardPastePage: LazyExoticComponent<
-  ComponentType<{ data: PastePageData }>
-> = lazy(loadDashboardPaste)
-export const DashboardUrlsPage: LazyExoticComponent<ComponentType> =
-  lazy(loadDashboardUrls)
-export const DashboardProfilePage: LazyExoticComponent<
-  ComponentType<{ data: ProfilePageData }>
-> = lazy(loadDashboardProfile)
-export const DashboardUsersPage: LazyExoticComponent<
-  ComponentType<{ data?: UsersPageData | null }>
-> = lazy(loadDashboardUsers)
-export const DashboardRolesPage: LazyExoticComponent<ComponentType> =
-  lazy(loadDashboardRoles)
-export const DashboardAuditPage: LazyExoticComponent<
-  ComponentType<{ data?: AuditPageData | null }>
-> = lazy(loadDashboardAudit)
-export const DashboardSettingsPage: LazyExoticComponent<
-  ComponentType<{ data: SettingsPageData }>
-> = lazy(loadDashboardSettings)
+export const DashboardFilesPage = lazy(loadDashboardFiles)
+export const DashboardUploadPage = lazy(loadDashboardUpload)
+export const DashboardPastePage = lazy(loadDashboardPaste)
+export const DashboardUrlsPage = lazy(loadDashboardUrls)
+export const DashboardProfilePage = lazy(loadDashboardProfile)
+export const DashboardUsersPage = lazy(loadDashboardUsers)
+export const DashboardRolesPage = lazy(loadDashboardRoles)
+export const DashboardAuditPage = lazy(loadDashboardAudit)
+export const DashboardSettingsPage = lazy(loadDashboardSettings)
 
-export const AuthLoginPage: LazyExoticComponent<
-  ComponentType<{ data: LoginPageData }>
-> = lazy(loadAuthLogin)
-export const AuthRegisterPage: LazyExoticComponent<
-  ComponentType<{ data: RegisterPageData }>
-> = lazy(loadAuthRegister)
-export const AuthForgotPasswordPage: LazyExoticComponent<
-  ComponentType<{ data?: ForgotPasswordPageData | null }>
-> = lazy(loadAuthForgotPassword)
-export const AuthResetPasswordPage: LazyExoticComponent<
-  ComponentType<{ data?: ResetPasswordPageData | null }>
-> = lazy(loadAuthResetPassword)
-export const AuthVerifyEmailPage: LazyExoticComponent<
-  ComponentType<{ data?: VerifyEmailPageData | null }>
-> = lazy(loadAuthVerifyEmail)
-export const AuthConnectPage: LazyExoticComponent<
-  ComponentType<{ data: ConnectPageData }>
-> = lazy(loadAuthConnect)
-export const SetupPage: LazyExoticComponent<
-  ComponentType<{ data: SetupPageData }>
-> = lazy(loadSetup)
+export const AuthLoginPage = lazy(loadAuthLogin)
+export const AuthRegisterPage = lazy(loadAuthRegister)
+export const AuthForgotPasswordPage = lazy(loadAuthForgotPassword)
+export const AuthResetPasswordPage = lazy(loadAuthResetPassword)
+export const AuthVerifyEmailPage = lazy(loadAuthVerifyEmail)
+export const AuthConnectPage = lazy(loadAuthConnect)
+export const SetupPage = lazy(loadSetup)
 
 const CHUNK_LOADERS: Record<string, () => Promise<unknown>> = {
   '/dashboard': loadDashboardFiles,
@@ -121,23 +74,6 @@ export function preloadRouteChunk(pathname: string): Promise<void> {
 export function isDashboardPathname(pathname: string): boolean {
   const normalized = normalizePathname(pathname)
   return normalized === '/dashboard' || normalized.startsWith('/dashboard/')
-}
-
-const STATIC_ROUTE_TITLES: Record<string, string> = {
-  '/auth/forgot-password': 'Reset your password',
-  '/auth/reset-password': 'Choose a new password',
-  '/auth/verify-email': 'Confirm your email',
-  '/auth/connect': 'Connect an agent',
-}
-
-export function resolveDocumentTitle(
-  pathname: string,
-  brandName: string,
-  serverTitle?: string
-): string {
-  if (serverTitle) return serverTitle
-  const title = STATIC_ROUTE_TITLES[normalizePathname(pathname)]
-  return title ? `${title} · ${brandName}` : brandName
 }
 
 export function isKnownSpaRoute(pathname: string): boolean {

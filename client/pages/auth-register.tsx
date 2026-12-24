@@ -33,10 +33,8 @@ export default function AuthRegisterPage({ data }: { data: RegisterPageData }) {
       <AuthShell title="Create an account">
         <RegisterForm
           notice={
-            data.notice ??
-            (data.message
-              ? `${data.message} You can still create an account without it.`
-              : undefined)
+            data.message &&
+            `${data.message} You can still create an account without it.`
           }
           verificationRequired={data.verificationRequired}
         />

@@ -72,7 +72,6 @@ export function ProfileClient({
   formattedQuota,
   formattedUsed,
   usagePercentage,
-  initialSection,
   initialEmbed,
   appearance,
   invitesInUsers,
@@ -83,7 +82,6 @@ export function ProfileClient({
   const router = useRouter()
   const [activeSection, setSection] = usePreferenceSection(
     PROFILE_SECTIONS,
-    initialSection,
     PROFILE_SECTION_ALIASES,
     PROFILE_ANCHOR_ALIASES
   )

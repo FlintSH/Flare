@@ -415,7 +415,6 @@ async function saveFavicon(file: File | null): Promise<string | null> {
 
 export function InstanceSettings({
   initialConfig,
-  initialSection,
   buildInfo,
   recovery,
   initialEveryoneCanInvite,
@@ -431,7 +430,6 @@ export function InstanceSettings({
   const mcpUrl = `${publicAddress ?? browserAddress}/api/mcp`
   const [activeSection, setSection] = usePreferenceSection(
     SETTINGS_SECTIONS,
-    initialSection,
     SETTINGS_SECTION_ALIASES
   )
   const [studioDirty, setStudioDirty] = useState(false)

@@ -67,7 +67,6 @@ import {
   isDashboardPathname,
   isKnownSpaRoute,
   preloadRouteChunk,
-  resolveDocumentTitle,
 } from './pages/routes'
 
 function DashboardRouteFallback() {
@@ -144,11 +143,7 @@ function DashboardRouteContent({
         <DashboardRouteFallback />
       )
     case '/dashboard/users':
-      return (
-        <DashboardUsersPage
-          data={pageData?.kind === 'users' ? pageData : null}
-        />
-      )
+      return <DashboardUsersPage />
     case '/dashboard/roles':
       return <DashboardRolesPage />
     case '/dashboard/audit':
@@ -193,23 +188,15 @@ function StandaloneRouteContent({
         <StandaloneRouteFallback />
       )
     case '/auth/forgot-password':
-      return (
-        <AuthForgotPasswordPage
-          data={pageData?.kind === 'forgot-password' ? pageData : null}
-        />
+      return pageData?.kind === 'forgot-password' ? (
+        <AuthForgotPasswordPage data={pageData} />
+      ) : (
+        <StandaloneRouteFallback />
       )
     case '/auth/reset-password':
-      return (
-        <AuthResetPasswordPage
-          data={pageData?.kind === 'reset-password' ? pageData : null}
-        />
-      )
+      return <AuthResetPasswordPage />
     case '/auth/verify-email':
-      return (
-        <AuthVerifyEmailPage
-          data={pageData?.kind === 'verify-email' ? pageData : null}
-        />
-      )
+      return <AuthVerifyEmailPage />
     case '/auth/connect':
       return pageData?.kind === 'connect' ? (
         <AuthConnectPage data={pageData} />
@@ -247,9 +234,9 @@ function SpaRouterView({
   const accountKey = accountOf(session)
 
   // The visit's data. While a navigation or a refresh loads, its render waits
-  // here and the page already on screen stays, with its state, as it did
-  // under Next.js. Data read for another account is never shown; a page read
-  // signed out stays when someone signs in on it, as setup does.
+  // here and the page already on screen stays, with its state. Data read for
+  // another account is never shown; a page read signed out stays when someone
+  // signs in on it, as setup does.
   const resource = pageResourceOf(visit)
   const forAccount =
     resource !== null &&
@@ -269,8 +256,7 @@ function SpaRouterView({
   // seen here or in the server's answer: the page read for the old account
   // goes, and is read again for whoever is signed in now. What queries read
   // for it goes too (`ForgetEndedSessions`), without clearing them here: new
-  // roles for the same account keep the page, as before, and signing in
-  // keeps setup's answer.
+  // roles for the same account keep the page, as before.
   useEffect(() => {
     if (showsPage) return
     invalidateRouteDataCache()
@@ -317,12 +303,8 @@ function SpaRouterView({
   const pageData: SpaPageData | null = activeData?.page ?? null
 
   useEffect(() => {
-    document.title = resolveDocumentTitle(
-      normalizedPath,
-      appearance.brand.name,
-      activeData?.title
-    )
-  }, [normalizedPath, appearance.brand.name, activeData?.title])
+    document.title = activeData?.title ?? appearance.brand.name
+  }, [appearance.brand.name, activeData?.title])
 
   useEffect(() => {
     if (!activeData?.redirectTo) return
@@ -333,7 +315,7 @@ function SpaRouterView({
     }
   }, [activeData?.redirectTo, router])
 
-  // Like Next.js's retry: the error stays until the page has been read again.
+  // The error stays until the page has been read again.
   function handleDataRetry() {
     invalidateRouteDataCache()
     revalidate()
@@ -359,12 +341,7 @@ function SpaRouterView({
 
     return (
       <Suspense fallback={<StandaloneRouteFallback />}>
-        <DashboardShell
-          showFooter={shell.showFooter}
-          maxUploadSize={shell.maxUploadSize}
-          saved={shell.saved}
-          features={shell.features}
-        >
+        <DashboardShell {...shell}>
           <ErrorBoundary
             resetKey={`${accountKey}:${normalizedPath}`}
             fallback={(retry) => <DashboardErrorFallback onRetry={retry} />}
@@ -410,14 +387,7 @@ function SpaRouterView({
 }
 
 function syncDocumentHead(head: SpaDocumentHead): void {
-  if (typeof document === 'undefined') return
-
-  let themeStyle = document.getElementById('theme-initializer')
-  if (!themeStyle) {
-    themeStyle = document.createElement('style')
-    themeStyle.id = 'theme-initializer'
-    document.head.appendChild(themeStyle)
-  }
+  const themeStyle = document.getElementById('theme-initializer')!
   if (themeStyle.textContent !== head.themeCss) {
     themeStyle.textContent = head.themeCss
   }
@@ -437,17 +407,12 @@ function syncDocumentHead(head: SpaDocumentHead): void {
     existingCustomCss.remove()
   }
 
-  document.body?.classList.toggle(
+  document.body.classList.toggle(
     'font-sans',
     !head.customCss.includes('font-family')
   )
 
-  let iconLink = document.querySelector<HTMLLinkElement>('link[rel="icon"]')
-  if (!iconLink) {
-    iconLink = document.createElement('link')
-    iconLink.rel = 'icon'
-    document.head.appendChild(iconLink)
-  }
+  const iconLink = document.querySelector('link[rel="icon"]')!
   if (iconLink.getAttribute('href') !== head.favicon.href) {
     iconLink.setAttribute('href', head.favicon.href)
   }

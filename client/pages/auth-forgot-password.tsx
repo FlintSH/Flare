@@ -10,9 +10,9 @@ import type { ForgotPasswordPageData } from '../bootstrap'
 export default function AuthForgotPasswordPage({
   data,
 }: {
-  data?: ForgotPasswordPageData | null
+  data: ForgotPasswordPageData
 }) {
-  if (data?.recoveryEnabled === false) {
+  if (data.recoveryEnabled === false) {
     return (
       <AuthShell
         title="Forgot your password?"

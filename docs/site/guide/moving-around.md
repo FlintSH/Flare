@@ -158,7 +158,7 @@ The first time something is fetched it can still need a loading outline. Those i
 
 Earlier versions showed a loading outline of the whole page on every move between pages, and reloaded **Files** from scratch after a sheet was closed with **Back**. Nothing needs changing on upgrade.
 
-A tab keeps the version of Flare it loaded. If Flare is updated while the tab is open, the next page you open that the tab hasn't shown yet loads from the updated Flare in a full page load, which looks like a reload. If an upload is still running or a paste isn't saved, the browser asks first; choose to stay and the page shows **Couldn’t load this page** instead, with **Try again** for when you're ready.
+A tab keeps the version of Flare it loaded. If Flare is updated while the tab is open, the next page you open that the tab hasn't shown yet loads from the updated Flare in a full page load, which looks like a reload; **Couldn’t load this page** can show for a moment first. If an upload is still running or a paste isn't saved, the browser asks first; choose to stay and the page shows **Couldn’t load this page** instead, with **Try again** for when you're ready.
 
 ## Change defaults where you use them
 

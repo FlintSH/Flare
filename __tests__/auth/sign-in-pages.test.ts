@@ -3,7 +3,6 @@ import { createElement } from 'react'
 import type { LoginPageData, RegisterPageData } from '@/client/bootstrap'
 import AuthLoginPage from '@/client/pages/auth-login'
 import AuthRegisterPage from '@/client/pages/auth-register'
-import { resolveDocumentTitle } from '@/client/pages/routes'
 import { loadSpaBootstrap } from '@/server/spa-data'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -99,7 +98,10 @@ beforeEach(() => {
   vi.clearAllMocks()
   mocks.cookies.clear()
   vi.stubGlobal('fetch', fetch)
-  vi.stubGlobal('window', { isSecureContext: false })
+  vi.stubGlobal('window', {
+    isSecureContext: false,
+    location: { pathname: '/', search: '', hash: '' },
+  })
   mocks.capabilities.mockResolvedValue(email)
   mocks.session.mockResolvedValue(null)
   mocks.findFirst.mockResolvedValue({ id: 'admin' })
@@ -143,7 +145,6 @@ describe('sign-in pages', () => {
   ])('title %s with the name of the instance', async (path, title) => {
     const page = await loadSpaBootstrap(requestFor(path), path, '')
     expect(page.title).toBe(title)
-    expect(resolveDocumentTitle(path, 'Acme Files')).toBe(title)
   })
 
   it('send a new instance to setup instead of showing a form', async () => {
