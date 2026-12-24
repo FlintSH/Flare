@@ -26,7 +26,7 @@ import {
   SelectionBar,
 } from '@/components/dashboard/file-grid/library-parts'
 import { SearchField } from '@/components/dashboard/file-grid/search-field'
-import { returnToSelectionBar } from '@/components/dashboard/file-grid/selection-focus'
+import { useReturnToSelectionBar } from '@/components/dashboard/file-grid/selection-focus'
 import { SortMenu } from '@/components/dashboard/file-grid/sort-menu'
 import { VirtualFiles } from '@/components/dashboard/file-grid/virtual-files'
 import {
@@ -281,6 +281,7 @@ function FileLibrary({
   useNewIntent('tag', () => manageTags('new'), can('tags.manage'))
   const libraryHeading = useRef<HTMLHeadingElement>(null)
   const selectionBar = useRef<HTMLDivElement>(null)
+  const returnToSelectionBar = useReturnToSelectionBar(selectionBar)
   const searchBox = useRef<HTMLDivElement>(null)
   const searchInput = useRef<HTMLInputElement>(null)
   const [refreshKey, setRefreshKey] = useState(0)
@@ -535,9 +536,7 @@ function FileLibrary({
         }}
         // The selection stays for the next action; the keys go back to
         // the bar, not to the page.
-        onClosed={(action) =>
-          returnToSelectionBar(selectionBar.current, action)
-        }
+        onClosed={returnToSelectionBar}
         onSelectedFilesChange={setSelectedFiles}
         sameLibrary={sameLibrary}
       />
