@@ -214,7 +214,7 @@ If an action is refused, assign a role granting Administrator to another trusted
 
 The database migration replaces the former `USER`/`ADMIN` field with role assignments. Existing `ADMIN` accounts receive the Admin role. All accounts receive Everyone automatically, preserving the former personal capabilities without assigning an extra role to every user. Files, ownership, tokens, profiles, and SSO identities stay in place.
 
-Existing dashboard clients must replace scalar `role` values with `roleIds` on create/update and `roles` in responses. The user-list filter becomes `roleId`. Legacy values are not a compatibility API. See the [session API contract](/api/roles) and [upgrade checklist](/hosting/maintenance#upgrading-to-roles).
+Existing dashboard clients must replace scalar `role` values with `roleIds` on create/update and `roles` in responses. The user-list filter becomes `roleId`. Legacy values are not a compatibility API. See the [session API contract](/api/roles) and [3.0 upgrade notes](https://flintsh.github.io/Flare/versions/v3.0.0/hosting/maintenance.html#upgrading-to-roles).
 
 ## Troubleshoot access
 
