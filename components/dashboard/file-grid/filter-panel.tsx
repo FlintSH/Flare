@@ -498,6 +498,7 @@ export function FilterPanel({
   /** Opens or closes the panel, which starts short every time. */
   const show = (next: boolean) => {
     setCalendar(false)
+    setAllTags(false)
     onOpenChange(next)
   }
 
