@@ -366,6 +366,11 @@ describe('chunked upload concurrency & cleanup invariants', () => {
 
   it('keeps a joined file when publishing it fails, and publishes it on the next try', async () => {
     const { chunks, metadata } = await seedSession('commitfail1')
+    mocks.finalizeUpload.mockRejectedValueOnce(new Error('Connection lost'))
+    await expect(
+      chunks.completeChunkUpload(user, 'commitfail1', complete)
+    ).rejects.toThrow('Connection lost')
+
     mocks.finalizeUpload.mockImplementationOnce(async () => {
       mocks.commitFailNext = new Error('Serialization failure on commit')
     })
