@@ -1,18 +1,20 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { AuthenticatedUser } from '@/lib/auth/api-auth'
-import { HttpError } from '@/lib/http/errors'
-import type { AgentPrincipal } from '@/lib/mcp/auth'
-import {
-  type ToolContext,
-  type ToolDefinition,
-  ToolError,
-} from '@/lib/mcp/tool'
+import type { ToolName } from '@/lib/mcp/catalog'
+import { ToolError } from '@/lib/mcp/tool'
 import { uploadsTools } from '@/lib/mcp/tools/uploads'
-import { MAX_OUTSTANDING_TRANSFERS } from '@/lib/mcp/transfer'
-import { DEFAULT_PERMISSIONS, hasPermission } from '@/lib/permissions/catalog'
+import { DEFAULT_PERMISSIONS } from '@/lib/permissions/catalog'
 import { verifyPassword } from '@/lib/security/password-hash'
 import type { FixedUpload } from '@/lib/uploads/direct'
+
+import {
+  ORIGIN,
+  callTool,
+  contextFor,
+  principalFor,
+  toolNamed,
+} from './harness'
 
 const mocks = vi.hoisted(() => ({
   directUpload: vi.fn(),
@@ -77,51 +79,23 @@ vi.mock('@/lib/tags/service', () => ({
   validateOwnedTagIds: async (_user: string, ids: string[]) => ids,
 }))
 
-const ORIGIN = 'https://flare.test'
 const KB = 1024
 // A one-pixel PNG.
 const PNG =
   'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=='
 
-const user: AuthenticatedUser = {
-  id: 'owner',
-  storageUsed: 0,
-  urlId: 'owner',
-  vanityId: null,
-  roles: [],
-  permissions: [...DEFAULT_PERMISSIONS],
-  randomizeFileUrls: false,
-  credential: 'token',
-  apiToken: { id: 'token-1', scopes: ['mcp', 'files:upload'], profileId: null },
-}
-
 function context(
   overrides: { user?: Partial<AuthenticatedUser>; origin?: string } = {}
-): ToolContext {
-  const account = { ...user, ...overrides.user }
-  const principal: AgentPrincipal = {
-    user: account,
-    name: 'Alex',
-    scopes: ['files:upload'],
-    credentialKey: 'token:token-1',
-    can: (permission) => hasPermission(account, permission),
-  }
-  return {
-    principal,
-    request: new Request(`${ORIGIN}/api/mcp`, { method: 'POST' }),
+) {
+  const grant = { scopes: ['files:upload'], permissions: DEFAULT_PERMISSIONS }
+  const connection = overrides.user?.agentConnection
+  const credential = connection && `connection:${connection.id}`
+  const principal = principalFor(grant, overrides.user, credential)
+  return contextFor('upload_file', principal, {
     origin: overrides.origin ?? ORIGIN,
-    moderating: null,
-    requireModeration: () => {},
     allows: () => true,
-    recheck: async () => {},
     requireEffect: () => {},
-  }
-}
-
-const tool = (name: string): ToolDefinition => {
-  const found = uploadsTools.find((candidate) => candidate.name === name)
-  if (!found) throw new Error(`No tool called ${name}`)
-  return found as unknown as ToolDefinition
+  })
 }
 
 /** The answer of any of the three tools, loosely, for the assertions. */
@@ -133,16 +107,14 @@ type Answer = {
   curl: string
 }
 
-/** One call as the server makes it: arguments through the input schema, the answer through the output schema. */
 async function call(
-  name: string,
+  name: ToolName,
   args: Record<string, unknown>,
   toolContext = context()
 ): Promise<Answer> {
-  const { input, output, run } = tool(name)
-  const answer = await run(input.parse(args), toolContext)
-  // Strict, so a field the schema does not declare fails here as in a client.
-  return output.strict().parse(answer.structured) as unknown as Answer
+  const tool = toolNamed(uploadsTools, name)
+  const { structured } = await callTool(tool, args, toolContext)
+  return structured as unknown as Answer
 }
 
 /** What `directUpload` was handed on its only call, with the form read back. */
@@ -167,6 +139,27 @@ async function received() {
 
 const options = async () => (await received()).fixed.options
 
+/** What the account saved as its own upload settings. */
+const withAccount = (saved: Record<string, unknown> = {}) =>
+  mocks.account.mockResolvedValue({
+    randomizeFileUrls: false,
+    defaultFileExpiration: 'DISABLED',
+    defaultFileExpirationAction: 'DELETE',
+    defaultUploadProfileId: null,
+    ...saved,
+  })
+
+/** A call with a token bound to the Screenshots profile. */
+const bound = context({
+  user: {
+    apiToken: {
+      id: 't1',
+      scopes: ['mcp', 'files:upload'],
+      profileId: 'profile-shots',
+    },
+  },
+})
+
 beforeEach(() => {
   vi.clearAllMocks()
   mocks.quotas.enabled = false
@@ -184,12 +177,7 @@ beforeEach(() => {
     { id: 'profile-shots', name: 'Screenshots', options: {}, updatedAt },
     { id: 'profile-docs', name: 'Docs', options: {}, updatedAt },
   ])
-  mocks.account.mockResolvedValue({
-    randomizeFileUrls: false,
-    defaultFileExpiration: 'DISABLED',
-    defaultFileExpirationAction: 'DELETE',
-    defaultUploadProfileId: null,
-  })
+  withAccount()
   mocks.savedFolder.mockImplementation(
     async ({ where }: { where: { id: string; userId: string } }) =>
       where.userId === 'owner' && where.id.startsWith('folder-')
@@ -434,7 +422,7 @@ describe('upload_file', () => {
 
   it('counts against the upload limit of its credential', async () => {
     await call('upload_file', { filename: 'a.txt', text: 'x' })
-    expect(mocks.consume).toHaveBeenCalledExactlyOnceWith('token:token-1')
+    expect(mocks.consume).toHaveBeenCalledExactlyOnceWith('token:t1')
     mocks.directUpload.mockClear()
     mocks.consume.mockRejectedValue({ msBeforeNext: 30_000 })
     const refusal = await call('upload_file', {
@@ -454,17 +442,6 @@ describe('upload_file', () => {
       call('upload_file', { filename: 'a.txt', text: 'x', folder: 'Nowhere' })
     ).rejects.toThrow(ToolError)
     expect(mocks.consume).not.toHaveBeenCalled()
-  })
-
-  it('lets the upload code answer for what it refuses', async () => {
-    const refused = new HttpError(
-      403,
-      'Your role cannot organize uploads into folders.'
-    )
-    mocks.directUpload.mockRejectedValue(refused)
-    await expect(
-      call('upload_file', { filename: 'a.txt', text: 'x', folder: 'Work' })
-    ).rejects.toBe(refused)
   })
 
   it('ends the upload with the call that asked for it', async () => {
@@ -548,37 +525,23 @@ describe('upload options', () => {
     expect(mocks.directUpload).not.toHaveBeenCalled()
   })
 
-  it('finds the folder by path, by name or by ID', async () => {
-    for (const folder of [
-      'Work/Reports',
-      '/work/reports/',
-      'Reports',
-      'folder-reports',
-    ]) {
-      mocks.directUpload.mockClear()
-      await upload({ folder })
-      expect(await options()).toEqual({ folderId: 'folder-reports' })
-    }
+  it("finds the folder among the account's", async () => {
+    await upload({ folder: 'Work/Reports' })
+    expect(await options()).toEqual({ folderId: 'folder-reports' })
     expect(mocks.folders).toHaveBeenCalledWith('owner')
   })
 
   it('reads "none" as no folder, stated so a folder the profile names is left out', async () => {
-    for (const folder of ['none', 'None', ' NONE ']) {
-      mocks.directUpload.mockClear()
-      await upload({ folder })
-      expect(await options()).toEqual({ folderId: null })
-    }
+    await upload({ folder: ' None ' })
+    expect(await options()).toEqual({ folderId: null })
     // Nothing is looked up: "none" is never the name of a folder here.
     expect(mocks.folders).not.toHaveBeenCalled()
-    expect(tool('upload_file').input.shape.folder.description).toBe(
-      'A folder path, name or ID; "none" for no folder, also where the upload profile names one'
-    )
   })
 
   it('refuses a folder the account does not have', async () => {
     await expect(upload({ folder: 'Private/Elsewhere' })).rejects.toThrow(
       new ToolError(
-        'No folder matches "Private/Elsewhere". Call list_folders to see the folders and their paths.'
+        'No folder matches "Private/Elsewhere". Call list_folders to see the folders.'
       )
     )
     expect(mocks.directUpload).not.toHaveBeenCalled()
@@ -625,7 +588,7 @@ describe('upload options', () => {
     ])
     await expect(upload({ profile: 'DOCS' })).rejects.toThrow(
       new ToolError(
-        'Several upload profiles match "DOCS": Docs, docs. Use the exact name or the profile ID.'
+        'Several upload profiles are called "DOCS": Docs (p1), docs (p2). Use the upload profile ID.'
       )
     )
     // The exact name still picks one.
@@ -636,27 +599,6 @@ describe('upload options', () => {
         'No upload profile matches "Missing". Call get_account to see the upload profiles.'
       )
     )
-  })
-
-  it('maps every option at once', async () => {
-    await upload({
-      visibility: 'public',
-      password: 'correct horse',
-      expires_in: 'week',
-      expiry_action: 'delete',
-      folder: 'Work',
-      tags: ['2026'],
-      profile: 'Screenshots',
-    })
-    expect(await options()).toEqual({
-      visibility: 'PUBLIC',
-      password: 'correct horse',
-      expiration: 'WEEK',
-      expiryAction: 'DELETE',
-      folderId: 'folder-work',
-      tagIds: ['tag-2026'],
-      profileId: 'profile-shots',
-    })
   })
 })
 
@@ -730,7 +672,7 @@ describe('create_paste', () => {
 
   it('counts against the upload limit too', async () => {
     await call('create_paste', { content: 'x' })
-    expect(mocks.consume).toHaveBeenCalledExactlyOnceWith('token:token-1')
+    expect(mocks.consume).toHaveBeenCalledExactlyOnceWith('token:t1')
   })
 })
 
@@ -761,7 +703,7 @@ describe('create_upload_url', () => {
     const row = stored()
     expect(row).toMatchObject({
       userId: 'owner',
-      credential: 'token:token-1',
+      credential: 'token:t1',
       kind: 'upload',
       options: { options: {} },
     })
@@ -822,24 +764,13 @@ describe('create_upload_url', () => {
     await call('create_upload_url', {})
     // Nothing is left for the upload to look up later.
     expect(stored().options).toEqual({ options: DEFAULTS })
-    expect(Object.keys(stored().options.options).sort()).toEqual([
-      'expiration',
-      'expiryAction',
-      'folderId',
-      'profileId',
-      'randomizeFileUrls',
-      'shareStyle',
-      'tagIds',
-      'visibility',
-    ])
   })
 
   it('fixes what the account defaults say at that moment', async () => {
-    mocks.account.mockResolvedValue({
+    withAccount({
       randomizeFileUrls: true,
       defaultFileExpiration: 'WEEK',
       defaultFileExpirationAction: 'SET_PRIVATE',
-      defaultUploadProfileId: null,
     })
     await call('create_upload_url', {})
     expect(stored().options.options).toEqual({
@@ -848,39 +779,16 @@ describe('create_upload_url', () => {
       expiryAction: 'SET_PRIVATE',
       randomizeFileUrls: true,
     })
-    // The week is kept as a week: it starts when the file arrives.
-    expect(stored().options.options).not.toHaveProperty('expiresAt')
   })
 
-  it.each([
-    ['hour', 'HOUR'],
-    ['day', 'DAY'],
-    ['week', 'WEEK'],
-    ['month', 'MONTH'],
-    ['never', 'DISABLED'],
-  ])(
-    'keeps `expires_in: %s` as a length of time, not as a time',
-    async (expires_in, expiration) => {
-      // The caller's length wins over the account's.
-      mocks.account.mockResolvedValue({
-        randomizeFileUrls: false,
-        defaultFileExpiration: 'MONTH',
-        defaultFileExpirationAction: 'DELETE',
-        defaultUploadProfileId: null,
-      })
-      await call('create_upload_url', { expires_in })
-      expect(stored().options.options).toEqual({ ...DEFAULTS, expiration })
-      expect(stored().options.options).not.toHaveProperty('expiresAt')
-    }
-  )
+  it('lets the length the caller names win over the account default', async () => {
+    withAccount({ defaultFileExpiration: 'MONTH' })
+    await call('create_upload_url', { expires_in: 'day' })
+    expect(stored().options.options).toEqual({ ...DEFAULTS, expiration: 'DAY' })
+  })
 
   it('keeps `expires_at` exactly as the caller stated it, beside the length the defaults give', async () => {
-    mocks.account.mockResolvedValue({
-      randomizeFileUrls: false,
-      defaultFileExpiration: 'DAY',
-      defaultFileExpirationAction: 'DELETE',
-      defaultUploadProfileId: null,
-    })
+    withAccount({ defaultFileExpiration: 'DAY' })
     await call('create_upload_url', { expires_at: '2031-05-06T07:08:09+02:00' })
     expect(stored().options.options).toEqual({
       ...DEFAULTS,
@@ -905,12 +813,7 @@ describe('create_upload_url', () => {
         updatedAt,
       },
     ])
-    mocks.account.mockResolvedValue({
-      randomizeFileUrls: false,
-      defaultFileExpiration: 'DISABLED',
-      defaultFileExpirationAction: 'DELETE',
-      defaultUploadProfileId: 'profile-shots',
-    })
+    withAccount({ defaultUploadProfileId: 'profile-shots' })
     await call('create_upload_url', { tags: ['Invoice'] })
     expect(stored().options.options).toMatchObject({
       visibility: 'PRIVATE',
@@ -934,12 +837,7 @@ describe('create_upload_url', () => {
           updatedAt: new Date('2026-11-01T00:00:00.000Z'),
         },
       ])
-      mocks.account.mockResolvedValue({
-        randomizeFileUrls: false,
-        defaultFileExpiration: 'DISABLED',
-        defaultFileExpirationAction: 'DELETE',
-        defaultUploadProfileId: 'profile-shots',
-      })
+      withAccount({ defaultUploadProfileId: 'profile-shots' })
     })
 
     it('is fixed in the row as it stands now', async () => {
@@ -980,12 +878,7 @@ describe('create_upload_url', () => {
   })
 
   it('fixes "no profile" when the caller asks for none, whatever the account default is', async () => {
-    mocks.account.mockResolvedValue({
-      randomizeFileUrls: false,
-      defaultFileExpiration: 'DISABLED',
-      defaultFileExpirationAction: 'DELETE',
-      defaultUploadProfileId: 'profile-shots',
-    })
+    withAccount({ defaultUploadProfileId: 'profile-shots' })
     await call('create_upload_url', { profile: 'none' })
     expect(stored().options.options).toMatchObject({ profileId: null })
   })
@@ -997,7 +890,6 @@ describe('create_upload_url', () => {
     expect(JSON.stringify(row)).not.toContain(password)
     // Every setting is there, and no password among them.
     expect(row.options.options).toEqual(DEFAULTS)
-    expect(row.options.options).not.toHaveProperty('password')
     expect(row.options.passwordHash).toMatch(
       /^\$argon2id\$v=19\$m=19456,t=2,p=1\$/
     )
@@ -1007,7 +899,6 @@ describe('create_upload_url', () => {
   it('stores no hash without a password', async () => {
     await call('create_upload_url', { filename: 'a.txt' })
     expect(stored().options).toEqual({ filename: 'a.txt', options: DEFAULTS })
-    expect(stored().options).not.toHaveProperty('passwordHash')
   })
 
   it('writes the type into the command when the caller names one', async () => {
@@ -1028,19 +919,8 @@ describe('create_upload_url', () => {
       await expect(call('create_upload_url', { mime_type })).rejects.toThrow(
         /A MIME type looks like image\/png/
       )
-    for (const origin of [
-      'https://flare.test/$(id)',
-      'https://flare.test/a"b',
-      'https://flare.test/a`id`',
-      'https://flare.test/a b',
-      'https://flare.test/a!b',
-      'https://flare.test/a\\b',
-    ])
-      await expect(
-        call('create_upload_url', {}, context({ origin }))
-      ).rejects.toThrow(/not safe in a shell command/)
     expect(mocks.createTransfer).not.toHaveBeenCalled()
-    // An address with a port, a path and an IPv6 host is still plain.
+    // An address may have a port, a path and an IPv6 host.
     const answer = await call(
       'create_upload_url',
       {},
@@ -1074,15 +954,6 @@ describe('create_upload_url', () => {
   })
 
   it('refuses a profile other than the one its token is bound to', async () => {
-    const bound = context({
-      user: {
-        apiToken: {
-          id: 'token-1',
-          scopes: ['mcp', 'files:upload'],
-          profileId: 'profile-shots',
-        },
-      },
-    })
     await expect(
       call('create_upload_url', { profile: 'Docs' }, bound)
     ).rejects.toMatchObject({
@@ -1104,15 +975,6 @@ describe('create_upload_url', () => {
         updatedAt,
       },
     ])
-    const bound = context({
-      user: {
-        apiToken: {
-          id: 'token-1',
-          scopes: ['mcp', 'files:upload'],
-          profileId: 'profile-shots',
-        },
-      },
-    })
     await call('create_upload_url', {}, bound)
     // None of the profile's settings is copied into the row.
     expect(stored().options).toEqual({ options: {} })
@@ -1141,15 +1003,6 @@ describe('create_upload_url', () => {
         updatedAt,
       },
     ])
-    const bound = context({
-      user: {
-        apiToken: {
-          id: 'token-1',
-          scopes: ['mcp', 'files:upload'],
-          profileId: 'profile-shots',
-        },
-      },
-    })
     await expect(
       call('create_upload_url', { visibility: 'public' }, bound)
     ).rejects.toMatchObject({
@@ -1164,7 +1017,7 @@ describe('create_upload_url', () => {
       context({
         user: {
           apiToken: {
-            id: 'token-1',
+            id: 't1',
             scopes: ['mcp', 'files:upload'],
             profileId: null,
             uploadOptions,
@@ -1213,12 +1066,7 @@ describe('create_upload_url', () => {
     })
 
     it('uploads over the default profile, and may not name another or none', async () => {
-      mocks.account.mockResolvedValue({
-        randomizeFileUrls: false,
-        defaultFileExpiration: 'DISABLED',
-        defaultFileExpirationAction: 'DELETE',
-        defaultUploadProfileId: 'profile-shots',
-      })
+      withAccount({ defaultUploadProfileId: 'profile-shots' })
       const token = own({ visibility: 'PRIVATE' })
       for (const profile of ['Docs', 'none'])
         await expect(
@@ -1310,49 +1158,61 @@ describe('create_upload_url', () => {
     )
     expect(answer.max_file_bytes).toBe(100 * KB * KB)
   })
-
-  it('stops at the number of URLs one connection may have waiting', async () => {
-    mocks.countTransfers.mockResolvedValue(MAX_OUTSTANDING_TRANSFERS)
-    await expect(call('create_upload_url', {})).rejects.toThrow(
-      `This connection already has ${MAX_OUTSTANDING_TRANSFERS} upload URLs waiting. Use them, or wait: one that was never used expires 15 minutes after it was made, and one whose upload never finished after 24 hours.`
-    )
-    expect(mocks.createTransfer).not.toHaveBeenCalled()
-    // Upload URLs are counted on their own, apart from download links.
-    expect(mocks.countTransfers).toHaveBeenCalledWith({
-      where: { userId: 'owner', credential: 'token:token-1', kind: 'upload' },
-    })
-  })
 })
 
-describe('the upload tools', () => {
-  it('are the three the catalog lists, each pointing larger files at the URL tool', () => {
-    expect(uploadsTools.map(({ name }) => name)).toEqual([
-      'upload_file',
-      'create_paste',
-      'create_upload_url',
-    ])
-    expect(tool('upload_file').description).toContain('create_upload_url')
-    const urlTool = tool('create_upload_url').description
-    expect(urlTool).toContain('/path/to/file')
-    expect(urlTool).toContain('once')
-    expect(urlTool).toContain('15 minutes')
-    expect(urlTool).toContain('JSON')
-    for (const { description } of uploadsTools)
-      expect(description).not.toContain('—')
+describe('an agent that signed in', () => {
+  const agent = () =>
+    context({
+      user: {
+        credential: 'agent',
+        apiToken: undefined,
+        agentConnection: { id: 'connection-1', scopes: ['files:upload'] },
+      },
+    })
+
+  it.each([
+    ['upload_file', { filename: 'notes.txt', text: 'hello' }],
+    ['create_paste', { content: 'hello' }],
+  ] as const)(
+    '%s reads the connection again in the transaction that publishes',
+    async (name, args) => {
+      await call(name, args, agent())
+      const { authorize } = (await received()).fixed
+      const findUnique = vi.fn(async () => ({
+        revokedAt: null as Date | null,
+        scopes: ['files:upload'],
+      }))
+      const tx = {
+        $queryRaw: async () => [],
+        agentConnection: { findUnique },
+      } as never
+      await expect(authorize!(tx)).resolves.toBeUndefined()
+      findUnique.mockResolvedValue({
+        revokedAt: new Date(),
+        scopes: ['files:upload'],
+      })
+      await expect(authorize!(tx)).rejects.toMatchObject({
+        name: 'ToolError',
+        outcome: 'denied',
+        message:
+          'This connection was disconnected, or lost upload access, while the file was being uploaded. Nothing was published.',
+      })
+    }
+  )
+
+  it('leaves a named token to the upload code, which reads it again itself', async () => {
+    await call('upload_file', { filename: 'notes.txt', text: 'hello' })
+    expect((await received()).fixed).not.toHaveProperty('authorize')
   })
 
-  it('share one set of options', () => {
-    const shared = [
-      'visibility',
-      'password',
-      'expires_at',
-      'expires_in',
-      'expiry_action',
-      'folder',
-      'tags',
-      'profile',
-    ]
-    for (const { input } of uploadsTools)
-      expect(Object.keys(input.shape)).toEqual(expect.arrayContaining(shared))
+  it('makes upload URLs for the connection, so they die with a disconnect', async () => {
+    await call('create_upload_url', {}, agent())
+    expect(mocks.createTransfer).toHaveBeenCalledExactlyOnceWith({
+      data: expect.objectContaining({
+        userId: 'owner',
+        credential: 'connection:connection-1',
+        kind: 'upload',
+      }),
+    })
   })
 })

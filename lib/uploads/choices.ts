@@ -3,13 +3,13 @@
  * and what that comes to. The precedence is `mergeUploadOptions`': each choice
  * left unset falls back to the profile, then the account. Browser-safe.
  */
+import type { ExpiryAction } from '@/types/events'
 import { format } from 'date-fns'
 
 import type { UploadOptions } from './client'
 import { UPLOAD_DEFAULTS, type UploadProfileOptions } from './defaults'
 
 export type Visibility = 'PUBLIC' | 'PRIVATE'
-export type ExpiryAction = 'DELETE' | 'SET_PRIVATE'
 export type RelativeExpiration = 'HOUR' | 'DAY' | 'WEEK' | 'MONTH'
 
 export type Expiry =

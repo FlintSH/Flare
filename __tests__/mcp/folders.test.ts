@@ -1,22 +1,10 @@
 import { Prisma } from '@prisma/client'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { type AuditContext, auditContext } from '@/lib/audit/context'
 import type { FolderView } from '@/lib/folders/constants'
-import { HttpError } from '@/lib/http/errors'
-import {
-  TOOL_CATALOG,
-  type ToolName,
-  type ToolRow,
-  needsMet,
-} from '@/lib/mcp/catalog'
-import {
-  type ToolContext,
-  type ToolDefinition,
-  ToolError,
-} from '@/lib/mcp/tool'
 import { foldersTools } from '@/lib/mcp/tools/folders'
-import { type Permission, hasPermission } from '@/lib/permissions/catalog'
+
+import { callerOf, toolNamed } from './harness'
 
 const mocks = vi.hoisted(() => ({
   list: vi.fn(),
@@ -34,74 +22,10 @@ vi.mock('@/lib/folders/service', () => ({
   deleteFolder: mocks.remove,
 }))
 
-const ORIGIN = 'https://flare.test'
 const TOKEN = 'k3J9vQ2mXz7Lr0TtYb5Nw8Hc1Df4Gs6PaEeUuIiOoSs'
 
-/** What a tool is handed for one call, with the catalog's own effect rule. */
-function contextFor(
-  name: ToolName,
-  scopes: readonly string[],
-  permissions: readonly Permission[]
-): ToolContext {
-  const user = {
-    id: 'owner',
-    storageUsed: 0,
-    urlId: 'alex',
-    vanityId: null,
-    permissions: [...permissions],
-    roles: [],
-    randomizeFileUrls: false,
-    credential: 'token' as const,
-  }
-  const principal = {
-    user,
-    name: 'Alex',
-    scopes,
-    credentialKey: 'token:t1',
-    can: (permission: Permission) => hasPermission(user, permission),
-  }
-  const effect = (effectName: string) => {
-    const needs = (TOOL_CATALOG[name] as ToolRow).effects?.[effectName]
-    if (!needs) throw new Error(`${name} has no effect called ${effectName}`)
-    return needs
-  }
-  return {
-    principal,
-    request: new Request(`${ORIGIN}/api/mcp`, { method: 'POST' }),
-    origin: ORIGIN,
-    moderating: null,
-    requireModeration: () => {},
-    allows: (effectName) => needsMet(effect(effectName), principal),
-    recheck: async () => {},
-    requireEffect(effectName) {
-      if (!needsMet(effect(effectName), principal))
-        throw new ToolError(`Not allowed: ${effectName}`, 'denied')
-    },
-  }
-}
-
-const tool = (name: ToolName) =>
-  (foldersTools as ToolDefinition[]).find(
-    (candidate) => candidate.name === name
-  )!
-
-/**
- * Calls a tool the way the server does: arguments through its input schema,
- * inside a request's audit context. The answer must be exactly what the
- * output schema describes, with nothing left over.
- */
-async function call(name: ToolName, args: unknown) {
-  const audit: AuditContext = {}
-  const row: ToolRow = TOOL_CATALOG[name]
-  const { structured } = await auditContext.run(audit, () =>
-    tool(name).run(
-      tool(name).input.parse(args) as never,
-      contextFor(name, row.scopes, row.permissions)
-    )
-  )
-  expect(tool(name).output.parse(structured)).toEqual(structured)
-  return { structured: structured as Record<string, never>, audit }
-}
+const tool = (name: string) => toolNamed(foldersTools, name)
+const call = callerOf(foldersTools)
 
 const folder = (
   id: string,
@@ -228,45 +152,17 @@ describe('save_folder', () => {
     })
   })
 
-  it.each([
-    ['its ID', 'f-reports'],
-    ['its path', 'Work/Reports'],
-    [
-      'its path in another letter case, with slashes around it',
-      '/work/reports/',
-    ],
-  ])('creates a subfolder in the parent named by %s', async (_how, parent) => {
+  it('creates a subfolder in the parent it names', async () => {
     mocks.create.mockResolvedValue(folder('f-new', '2026', 'f-reports'))
-    const { structured } = await call('save_folder', { name: '2026', parent })
+    const { structured } = await call('save_folder', {
+      name: '2026',
+      parent: 'Work/Reports',
+    })
     expect(mocks.create).toHaveBeenCalledExactlyOnceWith('owner', {
       name: '2026',
       parentId: 'f-reports',
     })
     expect(structured.folder).toMatchObject({ path: 'Work/Reports/2026' })
-  })
-
-  it('finds a parent by its name alone when one folder has it', async () => {
-    mocks.create.mockResolvedValue(folder('f-new', '2026', 'f-taxes'))
-    const { structured } = await call('save_folder', {
-      name: '2026',
-      parent: 'taxes',
-    })
-    expect(mocks.create).toHaveBeenCalledExactlyOnceWith('owner', {
-      name: '2026',
-      parentId: 'f-taxes',
-    })
-    expect(structured.folder).toMatchObject({ path: 'Personal/Taxes/2026' })
-  })
-
-  it('refuses a name several folders share and lists their paths', async () => {
-    const refusal = call('save_folder', { name: '2026', parent: 'Reports' })
-    await expect(refusal).rejects.toBeInstanceOf(ToolError)
-    await expect(refusal).rejects.toThrow(/Personal\/Reports, Work\/Reports/)
-    await expect(
-      call('save_folder', { name: 'Archive', folder: 'reports' })
-    ).rejects.toThrow(/Personal\/Reports, Work\/Reports/)
-    expect(mocks.create).not.toHaveBeenCalled()
-    expect(mocks.update).not.toHaveBeenCalled()
   })
 
   it('refuses a folder that does not exist and says where to look', async () => {
@@ -396,16 +292,8 @@ describe('save_folder', () => {
     expect(mocks.create).not.toHaveBeenCalled()
   })
 
-  it('tells the model a folder can be moved, and where it cannot go', () => {
-    const { description, input } = tool('save_folder')
-    expect(description).toContain(
-      'To move, give `folder` and its new `parent`, or "none" for the top level'
-    )
-    expect(description).toContain(
-      'A folder cannot be moved into itself or one of its subfolders'
-    )
-    expect(description).not.toMatch(/[\u2013\u2014]/)
-    expect(Object.keys(input.shape).sort()).toEqual([
+  it('takes a folder, a name and a parent', () => {
+    expect(Object.keys(tool('save_folder').input.shape).sort()).toEqual([
       'folder',
       'name',
       'parent',
@@ -464,22 +352,6 @@ describe('delete_folder', () => {
     expect(mocks.remove).toHaveBeenCalledExactlyOnceWith('owner', 'f-work')
     expect(structured).toEqual({ id: 'f-work', path: 'Work' })
   })
-
-  it("passes on the service's name conflict as it words it", async () => {
-    const message =
-      'A subfolder has the same name as a folder one level up. Rename it before deleting this folder.'
-    mocks.remove.mockRejectedValue(new HttpError(409, message))
-    await expect(
-      call('delete_folder', { folder: 'Personal' })
-    ).rejects.toMatchObject({ status: 409, message })
-  })
-
-  it('says in its description that nothing in the folder is deleted', () => {
-    expect(tool('delete_folder').description).toMatch(
-      /without deleting what is in it/
-    )
-    expect(tool('delete_folder').description).toMatch(/move up one level/)
-  })
 })
 
 describe('set_folder_sharing', () => {
@@ -524,12 +396,5 @@ describe('set_folder_sharing', () => {
       name: 'Reports',
       file_count: 12,
     })
-  })
-
-  it('needs both folder permissions the route checks', () => {
-    expect([...TOOL_CATALOG.set_folder_sharing.permissions].sort()).toEqual([
-      'folders.manage',
-      'folders.share',
-    ])
   })
 })

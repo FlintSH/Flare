@@ -1,6 +1,7 @@
 import { createHmac, hkdfSync, randomBytes, timingSafeEqual } from 'node:crypto'
 
 import { ARCHIVE_UNLOCK_SECONDS } from '@/lib/archives/shared'
+import { parseCookieHeader } from '@/lib/runtime/request-scope'
 import { publicOrigin } from '@/lib/security/public-origin'
 
 /**
@@ -59,13 +60,8 @@ export function createArchiveUnlock(
 }
 
 export function readArchiveUnlock(request: Request) {
-  const header = request.headers.get('cookie')
-  if (!header) return null
-  for (const part of header.split(';')) {
-    const [name, ...value] = part.trim().split('=')
-    if (name === ARCHIVE_UNLOCK_COOKIE) return value.join('=')
-  }
-  return null
+  const cookies = parseCookieHeader(request.headers.get('cookie'))
+  return cookies.get(ARCHIVE_UNLOCK_COOKIE) ?? null
 }
 
 export function verifyArchiveUnlock(

@@ -23,7 +23,6 @@ vi.mock('@/lib/database/prisma', () => ({
 vi.mock('@/lib/audit', () => ({ recordAudit: async () => undefined }))
 
 const { limitEmailRequest } = await import('@/lib/email/rate-limit')
-const { DEFAULT_EMAIL_CONFIG } = await import('@/lib/email/schema')
 
 function request(headers: Record<string, string>) {
   return new Request('https://flare.test/api/files', { headers })
@@ -164,41 +163,34 @@ describe('rate limit keys', () => {
 })
 
 describe('other limiters', () => {
-  // A second request that shares the first one's key is refused.
-  const oncePerHour = {
-    ...DEFAULT_EMAIL_CONFIG,
-    limits: { ...DEFAULT_EMAIL_CONFIG.limits, ipPerHour: 1 },
-  }
-
   beforeEach(() => database.counts.clear())
 
   it('keys the email request limit on the same address', async () => {
-    await limitEmailRequest(
-      request({
-        'x-real-ip': real,
-        'x-forwarded-for': `198.51.100.3, ${real}`,
-      }),
-      oncePerHour
-    )
+    for (let sent = 0; sent < 20; sent++)
+      await limitEmailRequest(
+        request({
+          'x-real-ip': real,
+          'x-forwarded-for': `198.51.100.3, ${real}`,
+        })
+      )
     await expect(
       limitEmailRequest(
         request({
           'x-real-ip': real,
           'x-forwarded-for': `198.51.100.4, ${real}`,
-        }),
-        oncePerHour
+        })
       )
     ).rejects.toMatchObject({ status: 429 })
     await expect(
-      limitEmailRequest(request({ 'x-real-ip': '192.0.2.10' }), oncePerHour)
+      limitEmailRequest(request({ 'x-real-ip': '192.0.2.10' }))
     ).resolves.toBeUndefined()
   })
 
   it('counts email requests without an address together', async () => {
-    await limitEmailRequest(request({}), oncePerHour)
-    await expect(
-      limitEmailRequest(request({}), oncePerHour)
-    ).rejects.toMatchObject({ status: 429 })
+    for (let sent = 0; sent < 20; sent++) await limitEmailRequest(request({}))
+    await expect(limitEmailRequest(request({}))).rejects.toMatchObject({
+      status: 429,
+    })
   })
 
   it('reads the header records NextAuth passes to sign-in providers', () => {

@@ -508,12 +508,7 @@ describe('/api/users/[id]/email', () => {
         message: 'Email verification exemption updated.',
       })
       expect(limited()).toEqual([
-        [
-          'EmailRateLimit',
-          'email:ip:203.0.113.9',
-          enabled.limits.ipPerHour,
-          3600,
-        ],
+        ['EmailRateLimit', 'email:ip:203.0.113.9', 20, 3600],
       ])
       expect(mocks.tx.user.update).toHaveBeenCalledWith({
         where: { id: target.id },
@@ -557,30 +552,10 @@ describe('/api/users/[id]/email', () => {
       message: 'Verification email queued.',
     })
     expect(limited()).toEqual([
-      [
-        'EmailRateLimit',
-        'email:ip:203.0.113.9',
-        enabled.limits.ipPerHour,
-        3600,
-      ],
-      [
-        'EmailRateLimit',
-        'email:ip:203.0.113.9',
-        enabled.limits.ipPerHour,
-        3600,
-      ],
-      [
-        'EmailRateLimit',
-        'email:address:target@example.com',
-        enabled.limits.addressPerHour,
-        3600,
-      ],
-      [
-        'EmailRateLimit',
-        'email:cooldown:target@example.com',
-        1,
-        enabled.limits.resendSeconds,
-      ],
+      ['EmailRateLimit', 'email:ip:203.0.113.9', 20, 3600],
+      ['EmailRateLimit', 'email:ip:203.0.113.9', 20, 3600],
+      ['EmailRateLimit', 'email:address:target@example.com', 5, 3600],
+      ['EmailRateLimit', 'email:cooldown:target@example.com', 1, 60],
     ])
     expect(mocks.sendAccountToken).toHaveBeenCalledWith(
       mocks.tx,
@@ -773,12 +748,8 @@ describe('user administration for other callers', () => {
   })
 
   it('keys the email limits by an account instead of a client address', async () => {
-    await userEmailAction(
-      'operator',
-      target.id,
-      'resend',
-      (config, recipient) =>
-        limitEmailRequestBy('account:operator', config, recipient)
+    await userEmailAction('operator', target.id, 'resend', (recipient) =>
+      limitEmailRequestBy('account:operator', recipient)
     )
     expect(mocks.consumeLimit.mock.calls.map((call) => call[1])).toEqual([
       'email:account:operator',

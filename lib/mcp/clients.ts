@@ -2,7 +2,7 @@
  * How each MCP client is told about this server, and the permission presets
  * offered with it. Connect an agent in the profile and the handbook both read
  * this table, so a client's syntax is written once. Every client signs in
- * through the browser; most can take a named token instead.
+ * through the browser.
  *
  * Keep imports browser-safe: the dialog bundles this module for the
  * browser, and the handbook tests load the same client definitions.
@@ -15,8 +15,6 @@ import {
 
 /** The name clients list the server under. */
 export const MCP_SERVER_NAME = 'flare'
-/** The environment variable read by the snippets that keep the token out of a file. */
-export const MCP_TOKEN_VARIABLE = 'FLARE_TOKEN'
 
 export type AgentSnippet = {
   id: string
@@ -27,7 +25,7 @@ export type AgentSnippet = {
    * step's text, it marks code with backticks, as Markdown does.
    */
   note?: string
-  language: 'shell' | 'json' | 'toml' | 'text'
+  language: 'shell' | 'json' | 'text'
   code: string
 }
 
@@ -36,8 +34,6 @@ export type AgentLink = {
   id: string
   label: string
   href: string
-  /** Where a link that holds the token sends it, shown beside it. */
-  note?: string
 }
 
 export type AgentStep = {
@@ -56,7 +52,7 @@ export type AgentSetup = {
   links: AgentLink[]
 }
 
-type ClientName = {
+type LocalClient = {
   id: string
   /** The short name, as the client picker shows it. */
   label: string
@@ -68,24 +64,10 @@ type ClientName = {
 }
 
 /**
- * A client that can send a named token in the `Authorization` header instead
- * of signing in.
+ * A client that connects from its vendor's servers, so it can reach nothing
+ * but a public HTTPS address.
  */
-export type TokenClient = ClientName & {
-  method: 'token'
-  /**
-   * The steps for this server and this token. It throws without a token, so
-   * no install link that holds one can exist before it does.
-   */
-  setup: (url: string, token: string) => AgentSetup
-}
-
-/**
- * A client that only signs in. It connects from its vendor's servers, so it
- * can reach nothing but a public HTTPS address.
- */
-export type SignInClient = ClientName & {
-  method: 'sign-in'
+type CloudClient = LocalClient & {
   /** The client in a sentence, where the picker's short name is not enough. */
   name: string
   vendor: string
@@ -93,7 +75,7 @@ export type SignInClient = ClientName & {
   local: string
 }
 
-export type AgentClient = TokenClient | SignInClient
+export type AgentClient = LocalClient | CloudClient
 
 const ORDINARY = /^[\w@%+=:,./-]+$/
 
@@ -106,23 +88,6 @@ function quoted(value: string): string {
 function word(value: string): string {
   return ORDINARY.test(value) ? value : quoted(value)
 }
-
-const authorization = (token: string) => `Authorization: Bearer ${token}`
-
-/**
- * The header as one shell argument. Double quotes, as each vendor's docs
- * write it and as Windows shells also accept, while the token has nothing a
- * shell would expand inside them; single quotes otherwise.
- */
-function headerArgument(token: string): string {
-  const header = authorization(token)
-  return /^[\w@%+=:,./ -]+$/.test(header) ? `"${header}"` : quoted(header)
-}
-
-/** One line, for a command argument or a link. */
-const compact = (value: unknown) => JSON.stringify(value)
-/** Indented, for a file someone will read. */
-const pretty = (value: unknown) => JSON.stringify(value, null, 2)
 
 /** Base64 of the UTF-8 bytes; `btoa` alone refuses anything past Latin-1. */
 function base64(text: string): string {
@@ -165,40 +130,14 @@ export function reachableFromCloud(url: string): boolean {
   return host.includes('.') && !/\.(local|internal|lan|home\.arpa)$/.test(host)
 }
 
-function ready(url: string, token: string) {
-  if (!url || !token)
-    throw new Error('Setup steps need the server URL and a token.')
-}
-
 function addressed(url: string) {
   if (!url) throw new Error('Setup steps need the server URL.')
 }
 
 const TERMINAL = 'Terminal'
-const variableSnippet = (token: string, note?: string): AgentSnippet => ({
-  id: 'variable',
-  title: TERMINAL,
-  ...(note && { note }),
-  language: 'shell',
-  code: `export ${MCP_TOKEN_VARIABLE}=${word(token)}`,
-})
-const installNote = (app: string) =>
-  `The link contains the token and hands it to ${app}. Do not share it.`
-
 const RUN = 'Run this in a terminal.'
-const RUN_IN_PROJECT =
-  'Run this in a terminal, in the project you want to use Flare from. Add `--scope user` to use it in every project.'
 const installStep = (app: string) =>
   `Use this link on the computer that runs ${app}, then confirm the install in ${app}.`
-const REMOTE_SERVER =
-  'Add a remote MCP server with this URL. The transport is Streamable HTTP.'
-const CURSOR_FILE_NOTE =
-  'In a project, or `~/.cursor/mcp.json` for every project.'
-const cursorInstall = (server: unknown) =>
-  `cursor://anysphere.cursor-deeplink/mcp/install?name=${MCP_SERVER_NAME}&config=${encodeURIComponent(base64(compact(server)))}`
-/** `named` is the server as one line of JSON, with its name. */
-const vscodeInstall = (named: string) =>
-  `vscode:mcp/install?${encodeURIComponent(named)}`
 /** How every sign-in ends, whichever client started it. */
 const CONSENT = 'Flare opens in your browser, where you choose what it may do.'
 const urlSnippet = (url: string): AgentSnippet => ({
@@ -213,12 +152,14 @@ export const AGENT_CLIENTS = [
   {
     id: 'claude-code',
     label: 'Claude Code',
-    method: 'token',
     signIn(url) {
       addressed(url)
       return {
         steps: [
-          { text: RUN_IN_PROJECT, snippet: 'command' },
+          {
+            text: 'Run this in a terminal, in the project you want to use Flare from. Add `--scope user` to use it in every project.',
+            snippet: 'command',
+          },
           {
             text: `In Claude Code, run \`/mcp\`, choose ${MCP_SERVER_NAME} and authenticate. ${CONSENT}`,
           },
@@ -234,59 +175,10 @@ export const AGENT_CLIENTS = [
         links: [],
       }
     },
-    setup(url, token) {
-      ready(url, token)
-      return {
-        steps: [
-          { text: RUN_IN_PROJECT, snippet: 'command' },
-          {
-            text: `Check that ${MCP_SERVER_NAME} is listed as connected.`,
-            snippet: 'check',
-          },
-        ],
-        snippets: [
-          {
-            id: 'command',
-            title: TERMINAL,
-            language: 'shell',
-            code: `claude mcp add --transport http ${MCP_SERVER_NAME} ${word(url)} --header ${headerArgument(token)}`,
-          },
-          {
-            id: 'check',
-            title: TERMINAL,
-            language: 'shell',
-            code: 'claude mcp list',
-          },
-          {
-            id: 'file',
-            title: '.mcp.json',
-            note: `To share with a project. It reads the token from \`${MCP_TOKEN_VARIABLE}\`, so the file holds no secret.`,
-            language: 'json',
-            code: pretty({
-              mcpServers: {
-                [MCP_SERVER_NAME]: {
-                  type: 'http',
-                  url,
-                  headers: {
-                    Authorization: `Bearer \${${MCP_TOKEN_VARIABLE}}`,
-                  },
-                },
-              },
-            }),
-          },
-          variableSnippet(
-            token,
-            `Sets \`${MCP_TOKEN_VARIABLE}\` for \`.mcp.json\`. Run it in the shell that starts Claude Code.`
-          ),
-        ],
-        links: [],
-      }
-    },
   },
   {
     id: 'claude',
     label: 'Claude',
-    method: 'sign-in',
     name: 'Claude on desktop and the web',
     vendor: 'Anthropic',
     local: 'Claude Code',
@@ -308,7 +200,6 @@ export const AGENT_CLIENTS = [
   {
     id: 'chatgpt',
     label: 'ChatGPT',
-    method: 'sign-in',
     name: 'ChatGPT',
     vendor: 'OpenAI',
     local: 'Codex',
@@ -330,7 +221,6 @@ export const AGENT_CLIENTS = [
   {
     id: 'cursor',
     label: 'Cursor',
-    method: 'token',
     signIn(url) {
       addressed(url)
       const server = { url }
@@ -343,40 +233,20 @@ export const AGENT_CLIENTS = [
           {
             id: 'file',
             title: '.cursor/mcp.json',
-            note: CURSOR_FILE_NOTE,
+            note: 'In a project, or `~/.cursor/mcp.json` for every project.',
             language: 'json',
-            code: pretty({ mcpServers: { [MCP_SERVER_NAME]: server } }),
+            code: JSON.stringify(
+              { mcpServers: { [MCP_SERVER_NAME]: server } },
+              null,
+              2
+            ),
           },
         ],
         links: [
           {
             id: 'install',
             label: 'Add to Cursor',
-            href: cursorInstall(server),
-          },
-        ],
-      }
-    },
-    setup(url, token) {
-      ready(url, token)
-      const server = { url, headers: { Authorization: `Bearer ${token}` } }
-      return {
-        steps: [{ text: installStep('Cursor'), link: 'install' }],
-        snippets: [
-          {
-            id: 'file',
-            title: '.cursor/mcp.json',
-            note: CURSOR_FILE_NOTE,
-            language: 'json',
-            code: pretty({ mcpServers: { [MCP_SERVER_NAME]: server } }),
-          },
-        ],
-        links: [
-          {
-            id: 'install',
-            label: 'Add to Cursor',
-            href: cursorInstall(server),
-            note: installNote('Cursor'),
+            href: `cursor://anysphere.cursor-deeplink/mcp/install?name=${MCP_SERVER_NAME}&config=${encodeURIComponent(base64(JSON.stringify(server)))}`,
           },
         ],
       }
@@ -385,10 +255,9 @@ export const AGENT_CLIENTS = [
   {
     id: 'vscode',
     label: 'VS Code',
-    method: 'token',
     signIn(url) {
       addressed(url)
-      const named = compact({ name: MCP_SERVER_NAME, type: 'http', url })
+      const named = JSON.stringify({ name: MCP_SERVER_NAME, type: 'http', url })
       return {
         steps: [
           { text: installStep('VS Code'), link: 'install' },
@@ -408,42 +277,7 @@ export const AGENT_CLIENTS = [
           {
             id: 'install',
             label: 'Add to VS Code',
-            href: vscodeInstall(named),
-          },
-        ],
-      }
-    },
-    setup(url, token) {
-      ready(url, token)
-      const server = {
-        type: 'http',
-        url,
-        headers: { Authorization: `Bearer ${token}` },
-      }
-      const named = compact({ name: MCP_SERVER_NAME, ...server })
-      return {
-        steps: [{ text: installStep('VS Code'), link: 'install' }],
-        snippets: [
-          {
-            id: 'command',
-            title: TERMINAL,
-            language: 'shell',
-            code: `code --add-mcp ${quoted(named)}`,
-          },
-          {
-            id: 'file',
-            title: '.vscode/mcp.json',
-            note: 'In a workspace.',
-            language: 'json',
-            code: pretty({ servers: { [MCP_SERVER_NAME]: server } }),
-          },
-        ],
-        links: [
-          {
-            id: 'install',
-            label: 'Add to VS Code',
-            href: vscodeInstall(named),
-            note: installNote('VS Code'),
+            href: `vscode:mcp/install?${encodeURIComponent(named)}`,
           },
         ],
       }
@@ -452,7 +286,6 @@ export const AGENT_CLIENTS = [
   {
     id: 'codex',
     label: 'Codex',
-    method: 'token',
     signIn(url) {
       addressed(url)
       return {
@@ -485,41 +318,10 @@ export const AGENT_CLIENTS = [
         links: [],
       }
     },
-    setup(url, token) {
-      ready(url, token)
-      return {
-        steps: [
-          { text: RUN, snippet: 'command' },
-          {
-            text: `Codex reads the token from \`${MCP_TOKEN_VARIABLE}\`. Set it in the shell that starts Codex, or in your shell profile to keep it.`,
-            snippet: 'variable',
-          },
-        ],
-        snippets: [
-          {
-            id: 'command',
-            title: TERMINAL,
-            language: 'shell',
-            code: `codex mcp add ${MCP_SERVER_NAME} --url ${word(url)} --bearer-token-env-var ${MCP_TOKEN_VARIABLE}`,
-          },
-          variableSnippet(token),
-          {
-            id: 'file',
-            title: '~/.codex/config.toml',
-            note: 'In place of the first command.',
-            language: 'toml',
-            // A JSON string is also a TOML basic string.
-            code: `[mcp_servers.${MCP_SERVER_NAME}]\nurl = ${JSON.stringify(url)}\nbearer_token_env_var = "${MCP_TOKEN_VARIABLE}"`,
-          },
-        ],
-        links: [],
-      }
-    },
   },
   {
     id: 'gemini-cli',
     label: 'Gemini CLI',
-    method: 'token',
     signIn(url) {
       addressed(url)
       return {
@@ -540,89 +342,23 @@ export const AGENT_CLIENTS = [
         links: [],
       }
     },
-    setup(url, token) {
-      ready(url, token)
-      return {
-        steps: [{ text: RUN, snippet: 'command' }],
-        snippets: [
-          {
-            id: 'command',
-            title: TERMINAL,
-            language: 'shell',
-            code: `gemini mcp add --transport http --header ${headerArgument(token)} ${MCP_SERVER_NAME} ${word(url)}`,
-          },
-          {
-            id: 'file',
-            title: '~/.gemini/settings.json',
-            language: 'json',
-            code: pretty({
-              mcpServers: {
-                [MCP_SERVER_NAME]: {
-                  httpUrl: url,
-                  headers: { Authorization: `Bearer ${token}` },
-                },
-              },
-            }),
-          },
-        ],
-        links: [],
-      }
-    },
   },
   {
     id: 'other',
     label: 'Other',
-    method: 'token',
     signIn(url) {
       addressed(url)
       return {
         steps: [
-          { text: REMOTE_SERVER, snippet: 'url' },
           {
-            text: `The client signs in with OAuth. ${CONSENT} If the client cannot do that, use a token instead.`,
+            text: 'Add a remote MCP server with this URL. The transport is Streamable HTTP.',
+            snippet: 'url',
+          },
+          {
+            text: `The client signs in with OAuth. ${CONSENT} If the client cannot do that, create an API token with Agent access instead.`,
           },
         ],
         snippets: [urlSnippet(url)],
-        links: [],
-      }
-    },
-    setup(url, token) {
-      ready(url, token)
-      const host = hostOf(url)
-      // mcp-remote refuses plain HTTP beyond this computer unless told to.
-      const plainHttp =
-        url.toLowerCase().startsWith('http:') && !!host && !isLoopback(host)
-      return {
-        steps: [
-          { text: REMOTE_SERVER, snippet: 'url' },
-          { text: 'Send this header with every request.', snippet: 'header' },
-        ],
-        snippets: [
-          urlSnippet(url),
-          {
-            id: 'header',
-            title: 'Header',
-            language: 'text',
-            code: authorization(token),
-          },
-          {
-            id: 'bridge',
-            title: 'mcp-remote',
-            note: 'For a client that only starts local servers: add this as the server.',
-            language: 'json',
-            code: pretty({
-              command: 'npx',
-              args: [
-                '-y',
-                'mcp-remote',
-                url,
-                '--header',
-                authorization(token),
-                ...(plainHttp ? ['--allow-http'] : []),
-              ],
-            }),
-          },
-        ],
         links: [],
       }
     },
@@ -800,7 +536,7 @@ export function agentScopeChoices(
  * servers are ever out of reach.
  */
 export function outOfReach(client: AgentClient, url: string): string | null {
-  if (client.method !== 'sign-in' || reachableFromCloud(url)) return null
+  if (!('vendor' in client) || reachableFromCloud(url)) return null
   return `${client.name} connects from ${client.vendor}'s servers, so it needs a public HTTPS address. This instance's address is not one. A local client such as ${client.local} works with it.`
 }
 

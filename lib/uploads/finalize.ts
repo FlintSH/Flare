@@ -76,7 +76,7 @@ type UploadInput = {
   authorize?: (tx: Prisma.TransactionClient) => Promise<void>
 }
 
-/** What a sender that names no type sends. */
+/** What browsers and curl send for formats they have no type for (`.mkv`, `.7z`). */
 const UNNAMED_TYPE = 'application/octet-stream'
 
 /**

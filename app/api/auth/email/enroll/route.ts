@@ -15,6 +15,6 @@ export const POST = api(async (request) => {
     request,
     z.object({ password: z.string().max(1024).optional() })
   )
-  await limitEmailRequest(request, account.config, address)
+  await limitEmailRequest(request, address)
   return { message: await enrollEmail(account, password) }
 })

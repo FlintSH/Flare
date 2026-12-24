@@ -1,4 +1,3 @@
-import type { Prisma } from '@prisma/client'
 import type * as z from 'zod'
 
 import type { AgentPrincipal } from './auth'
@@ -35,20 +34,12 @@ export type ToolContext = {
   /** Flare's public address, without a trailing slash. */
   origin: string
   /**
-   * In moderator mode, the account the call names, exactly as the agent gave
-   * its `account` argument (a user ID, name or email: resolve it with
-   * `resolveAccount` in `lib/mcp/moderation.ts`); null in owner mode. The
-   * server chose the mode from the arguments and checked the row's
-   * `moderation` needs before `run`, so a tool only acts on it: run the
-   * services as `{ as: 'moderator', accountId }`, never as that account.
-   * `account` itself is not among `run`'s arguments.
+   * In moderator mode, the `account` argument as the agent gave it (resolve
+   * it with `moderatedAccount`); null in owner mode. The server has checked
+   * the row's `moderation` needs. Run the services as
+   * `{ as: 'moderator', accountId }`, never as that account.
    */
   moderating: string | null
-  /**
-   * Refuse the call, saying what is missing, unless this connection may use
-   * the tool on other accounts' content.
-   */
-  requireModeration(): void
   /**
    * Whether the credential and role allow an effect the tool's row names.
    * Effects are needs of owner mode: asking in moderator mode is a bug.
@@ -56,18 +47,6 @@ export type ToolContext = {
   allows(effect: string): boolean
   /** Refuse the call, saying what is missing, unless the effect is allowed. */
   requireEffect(effect: string): void
-  /**
-   * The call's access, asked again in the transaction that saves. Everything
-   * above is judged by the credential and the role as the call began, and a
-   * call can wait: for a lock, or while it reads a file. So a service that
-   * saves for a tool is handed this, and runs it once it holds the role lock
-   * and the account's row and before it writes. It refuses unless the
-   * credential is still live, the server still on, and the credential and
-   * the role still hold what the tool needs and what every effect the call
-   * required needs. The credential's row is held from here to the commit,
-   * so nothing is saved after its end has committed.
-   */
-  recheck(tx: Prisma.TransactionClient): Promise<void>
 }
 
 export type ToolDefinition<
@@ -82,21 +61,10 @@ export type ToolDefinition<
   output: Output
   /**
    * The answer's blocks are what the caller came for: a file's text, a
-   * picture. Clients that are given structured content show the model that
-   * and drop the blocks beside it, so such a tool sends its data as the first
-   * text block only, and declares no output schema.
+   * picture. Clients drop blocks beside structured content, so such a tool
+   * sends its data as the first text block and declares no output schema.
    */
   blocksOnly?: boolean
-  /**
-   * The tool acts on another account's content when the call names one in
-   * an `account` argument. Its catalog row must have `moderation` needs. The
-   * server adds that argument to the input schema of connections that may
-   * moderate (and parses it on every call, so one that may not is refused in
-   * words rather than run as the owner), selects the mode from it, checks
-   * it, and hands the account to `run` as `context.moderating`. `input`
-   * itself never declares `account`.
-   */
-  moderation?: true
   run(
     args: z.infer<Input>,
     context: ToolContext

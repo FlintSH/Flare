@@ -31,17 +31,6 @@ export type SettingsPatch = DeepPartial<FlareConfig['settings']>
 
 export interface SettingsPatchOptions {
   /**
-   * Decides which submitted credentials keep their saved values, changing the
-   * patch in place. It runs under the role lock, so a rule can compare with
-   * the settings as saved. By default blank credentials keep the saved ones,
-   * unless the change would send them to another S3 destination or OIDC
-   * issuer, which is refused.
-   */
-  credentials?: (
-    settings: SettingsPatch,
-    tx: Prisma.TransactionClient
-  ) => void | Promise<void>
-  /**
    * A caller's own refusal, run under the role lock with the account's current
    * access, after the permission checks and before anything is saved.
    */
@@ -66,7 +55,6 @@ export async function patchSettings(
       403,
       'You do not have permission to change these settings.'
     )
-  const credentials = options.credentials ?? keepSavedCredentialsInPlace
   return prisma.$transaction(async (tx) => {
     await lockRoleChanges(tx)
     const access = await getUserAccess(actor.id, tx)
@@ -80,7 +68,7 @@ export async function patchSettings(
     await requireActorPermission(tx, actor.id, permission)
     // Dropping a credential only removes leaves under a section, so it never
     // changes what the permission checks above saw.
-    await credentials(settings, tx)
+    await keepSavedCredentialsInPlace(settings, tx)
     await options.check?.(tx, access)
     const saved = await applyConfigUpdate(tx, {
       settings: settings as ConfigUpdate['settings'],
@@ -91,7 +79,7 @@ export async function patchSettings(
 }
 
 /** Keeps blank credentials at their saved values, but only where they were saved for. */
-export async function keepSavedCredentialsInPlace(
+async function keepSavedCredentialsInPlace(
   settings: SettingsPatch,
   tx: Prisma.TransactionClient
 ) {

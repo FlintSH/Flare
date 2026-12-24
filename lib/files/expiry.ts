@@ -1,4 +1,4 @@
-import { ExpiryAction } from '@/types/events'
+import type { ExpiryAction } from '@/types/events'
 import type { Event, Prisma } from '@prisma/client'
 
 import { recordAudit } from '@/lib/audit'
@@ -35,7 +35,7 @@ const PRUNE_BATCH = 10_000
 export type FileExpiry = { expiresAt: Date; action: ExpiryAction }
 
 export function isExpiryAction(value: unknown): value is ExpiryAction {
-  return Object.values<unknown>(ExpiryAction).includes(value)
+  return value === 'DELETE' || value === 'SET_PRIVATE'
 }
 
 /** The expiry a request asks for, or null without a time. */
@@ -155,7 +155,7 @@ export async function scheduleFileExpiration(
   fileId: string,
   request: unknown
 ): Promise<Date> {
-  const { expiresAt, action = ExpiryAction.DELETE } = (request ?? {}) as {
+  const { expiresAt, action = 'DELETE' } = (request ?? {}) as {
     expiresAt?: unknown
     action?: unknown
   }
@@ -257,7 +257,7 @@ export async function getFilesExpirationInfo(
         row.scheduledAt && {
           expiresAt: row.scheduledAt,
           // Every job records its action; deletion is the scheduling default.
-          action: isExpiryAction(action) ? action : ExpiryAction.DELETE,
+          action: isExpiryAction(action) ? action : 'DELETE',
         }
       )
   }
@@ -276,8 +276,7 @@ export async function applyFileExpiration(
     throw new Error('Invalid file expiration.')
   // Lazy provider initialization reads config; resolve before consuming the
   // transaction connection so a cold worker also supports a one-connection pool.
-  const storage =
-    action === ExpiryAction.DELETE ? await getStorageProvider() : null
+  const storage = action === 'DELETE' ? await getStorageProvider() : null
   await prisma.$transaction(
     async (tx) => {
       // Serializes deliveries with each other, quota changes and cancellation.
@@ -287,7 +286,7 @@ export async function applyFileExpiration(
       const file = await tx.file.findUnique({ where: { id: fileId } })
       const options = jsonObject(file?.uploadOptions ?? null)
       if (file?.userId === userId && stillScheduled(options, current)) {
-        if (action === ExpiryAction.DELETE) {
+        if (action === 'DELETE') {
           try {
             await storage!.deleteFile(file.path)
           } catch (error) {
@@ -298,7 +297,7 @@ export async function applyFileExpiration(
             where: { id: file.userId },
             data: { storageUsed: { decrement: file.size } },
           })
-        } else if (action === ExpiryAction.SET_PRIVATE) {
+        } else if (action === 'SET_PRIVATE') {
           await tx.file.update({
             where: { id: file.id },
             data: {

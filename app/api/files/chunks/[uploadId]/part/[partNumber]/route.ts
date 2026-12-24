@@ -7,19 +7,19 @@ import { preflight } from '@/lib/http/cors'
 import { routes } from '@/lib/http/route'
 import {
   LOCAL_MAX_PART_BYTES,
-  S3_PROXY_MAX_PART_BYTES,
   getUploadStorage,
   recordUploadedPart,
   requireUploadMetadata,
   touchUploadSession,
 } from '@/lib/uploads/chunks'
+import { MAX_UPLOAD_PARTS, PROXY_MAX_PART_BYTES } from '@/lib/uploads/defaults'
 import { uploadRoutes } from '@/lib/uploads/http'
 import { UploadError } from '@/lib/uploads/options'
 
 type Context = { params: Promise<{ uploadId: string; partNumber: string }> }
 function validPart(value: string) {
   const part = Number(value)
-  if (!Number.isInteger(part) || part < 1 || part > 10000)
+  if (!Number.isInteger(part) || part < 1 || part > MAX_UPLOAD_PARTS)
     throw new UploadError('Invalid part number.')
   return part
 }
@@ -64,7 +64,7 @@ export const PUT = api(async (request, { params }: Context) => {
 
   const routeCap = storage.uploadPartStream
     ? LOCAL_MAX_PART_BYTES
-    : S3_PROXY_MAX_PART_BYTES
+    : PROXY_MAX_PART_BYTES
   const maxBytes = Math.min(metadata.totalSize, routeCap)
   const limitLabel = routeCap === LOCAL_MAX_PART_BYTES ? '1 GB' : '64 MB'
 

@@ -4,6 +4,8 @@ import { GET as getMaintenance } from '@/app/api/settings/maintenance/route'
 import { POST as postScan } from '@/app/api/settings/maintenance/scan/route'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { ADMIN_PERMISSIONS } from '@/lib/permissions/admin-actions'
+
 const mockState = vi.hoisted(() => ({
   sessionUser: null as null | {
     id: string
@@ -164,6 +166,8 @@ describe('maintenance API routes and diagnostics redaction', () => {
       })
     )
     expect(actRes.status).toBe(403)
+    // No narrower permission opens either.
+    expect(ADMIN_PERMISSIONS.runMaintenance).toEqual(['administrator'])
   })
 
   it('redacts secrets, bucket names, origins, and file paths from diagnostics export', async () => {

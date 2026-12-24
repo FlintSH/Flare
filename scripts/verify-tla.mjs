@@ -71,7 +71,6 @@ const DIRECT_MODULES = [
   'lib/library/timeline-layout.ts',
   'lib/library/timeline-memory.ts',
   'lib/mcp/key-permissions.ts',
-  'lib/middleware/agent-sign-in.ts',
   'lib/oauth/cookies.ts',
   'lib/ocr/readable.ts',
   'lib/paste/insights.ts',

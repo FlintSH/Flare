@@ -51,7 +51,6 @@ describe('Inter on Flare’s pages', () => {
 
   it('draws text in Arial sized like Inter until Inter arrives, as next/font did', () => {
     const [fallback] = fontFaces('Inter Fallback')
-    expect(fallback).toBeDefined()
     expect(fallback).toContain("src: local('Arial');")
     expect(fallback).toContain('ascent-override: 89.79%;')
     expect(fallback).toContain('descent-override: 22.36%;')

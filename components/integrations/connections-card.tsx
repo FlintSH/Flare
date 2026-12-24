@@ -41,7 +41,6 @@ export function ConnectionsCard({
   data,
   env,
 }: {
-  /** The account's integrations; undefined until they load. */
   data?: Snapshot
   env: ConnectionsEnv
 }) {

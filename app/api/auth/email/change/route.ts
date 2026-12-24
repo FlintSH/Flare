@@ -21,6 +21,6 @@ export const POST = api(async (request) => {
       password: z.string().max(1024).optional(),
     })
   )
-  await limitEmailRequest(request, account.config, email)
+  await limitEmailRequest(request, email)
   return { message: await requestEmailChange(account, email, password) }
 })

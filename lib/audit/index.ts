@@ -10,9 +10,11 @@ import type { AuditInput } from './types'
 
 export {
   markAuditOverload,
+  setAuditAction,
   setAuditActor,
   setAuditOutcome,
   setAuditTarget,
+  skipAuditSuccess,
 } from './context'
 export type { AuditInput, AuditOutcome } from './types'
 
@@ -354,16 +356,21 @@ export async function auditRequest(
       withRequestScope(async () => {
         try {
           const response = await handle()
+          const context = auditContext.getStore()
           const outcome =
-            auditContext.getStore()?.outcome ??
+            context?.outcome ??
             (response.status === 401 || response.status === 403
               ? 'denied'
               : response.status >= 400
                 ? 'failure'
                 : 'success')
-          if (options.skipSuccess && outcome === 'success') return response
+          if (
+            (context?.skipSuccess ?? options.skipSuccess) &&
+            outcome === 'success'
+          )
+            return response
           const event = {
-            action,
+            action: context?.action ?? action,
             category,
             outcome,
             status: response.status,
@@ -373,7 +380,7 @@ export async function auditRequest(
           // A read that succeeded answers without waiting for its own log
           // entry, unless too many already wait. Changes, refusals and
           // failures are recorded first.
-          if (auditContext.getStore()?.deferOverload) recordOverloadAudit(event)
+          if (context?.deferOverload) recordOverloadAudit(event)
           else if (
             outcome === 'success' &&
             (options.read ?? (method === 'GET' || method === 'HEAD')) &&

@@ -199,8 +199,6 @@ describe('scoped API tokens', () => {
     for (const path of [
       '/api/profile',
       '/api/profile/upload-token',
-      '/api/profile/sharex',
-      '/api/profile/bash',
       '/api/settings',
       '/api/users',
       '/api/integrations',

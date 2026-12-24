@@ -134,9 +134,9 @@ The [MCP server](/admin/agents) that AI agents connect to has no environment var
 - **Forward `Authorization` and keep request paths intact**, as for the [REST API](/api/authentication#troubleshoot-a-401-or-403). Answers to `POST /api/mcp` are JSON or a short event stream sent with `X-Accel-Buffering: no`. The server announces nothing, so no client holds a connection open between calls. Most calls answer at once, but extracting or creating an archive can take up to two minutes, and nothing is sent until it is done: a proxy must wait that long for the answer. nginx's `proxy_read_timeout` defaults to 60 seconds, which is too short; the [example configuration](./reverse-proxy) sets 300.
 - **Uploads from agents are single requests.** An agent uploads a file from disk with one multipart `POST` to `/api/mcp/transfer/…`, up to the instance's maximum upload size, so the proxy's body limit must allow it. [Align all upload limits](./reverse-proxy#align-all-upload-limits) applies unchanged.
 - **An account export is one long download.** An agent's export is a single `GET` to `/api/mcp/transfer/…` that Flare builds while it sends, as large as everything the account stores. It cannot be resumed, so a proxy that cuts off long responses breaks it.
-- **Transfer URLs are short-lived bearer links, and they appear in proxy logs.** The path `/api/mcp/transfer/` followed by 43 characters is a secret: whoever has it can download one file, or one file inside an archive, for 10 minutes, upload one file within 15 minutes, or, with an export URL, download every file of one account once if the download starts within 15 minutes, all without a token. Flare rechecks the token and the role behind it on every use, records only the route template in its own audit log, and sends `Cache-Control: no-store` and `Referrer-Policy: no-referrer`. Access logs that record request paths hold these secrets for that long; treat them as you treat logs containing invite links (`/auth/register?invite=…`), or leave the path out of logging. Do not let a CDN cache anything under `/api/mcp`.
+- **Transfer URLs are short-lived bearer links, and they appear in proxy logs.** The path `/api/mcp/transfer/` followed by 43 characters is a secret: whoever has it can download one file, or one file inside an archive, for 10 minutes, upload one file within 15 minutes, or, with an export URL, download every file of one account if the download starts within 15 minutes, all without a token. Flare rechecks the token and the role behind it on every use, records only the route template in its own audit log, and sends `Cache-Control: no-store` and `Referrer-Policy: no-referrer`. Access logs that record request paths hold these secrets for that long; treat them as you treat logs containing invite links (`/auth/register?invite=…`), or leave the path out of logging. Do not let a CDN cache anything under `/api/mcp`.
 - **Browser-based MCP clients need `FLARE_CORS_ORIGINS`.** A request to `/api/mcp` with an `Origin` header that is neither Flare's own nor listed answers `403`. Command-line and desktop clients send no `Origin` and need nothing, and neither do the hosted Claude and ChatGPT apps, which call from their servers.
-- **Call limits are per process.** The 120 calls a minute and 30 uploads a minute that each token or signed-in agent may make, and the 30 administration changes (a change refused for missing access is given back) and 60 invite changes a minute that each account may make through MCP, are counted in memory, so they reset on restart and each replica counts by itself. The limit on client registrations, 10 an hour for each client address and redirect host, is counted in the database and uses the [client address your proxy forwards](./reverse-proxy#client-addresses-and-rate-limits).
+- **Call limits are per process.** The 120 calls a minute and 30 uploads a minute that each token or signed-in agent may make, and the 30 administration changes and 60 invite changes a minute that each account may make through MCP, are counted in memory, so they reset on restart and each replica counts by itself. The limit on client registrations, 10 an hour for each client address and redirect host, is counted in the database and uses the [client address your proxy forwards](./reverse-proxy#client-addresses-and-rate-limits).
 - **The audit log grows with use.** Every tool call is an audit event, reads included, and so are client registrations, sign-in requests, and connections made and ended. Set [`FLARE_AUDIT_RETENTION_DAYS`](#sessions-and-audit-configuration) if agents are busy and you keep no retention limit.
 - **Database.** Migration `20261121000000_agent_transfers` adds the `AgentTransfer` table, which holds a digest and an expiry for each outstanding transfer URL. Rows last minutes: each process deletes expired ones every 15 minutes, and deleting an account deletes its rows. Migration `20261122000000_agent_sign_in` adds `OAuthClient`, `OAuthCode`, `AgentConnection`, and `AgentToken` for sign-in; the same cleanup keeps them small. See the [upgrade note](./maintenance#mcp-server).
 
@@ -174,51 +174,43 @@ Every variable in the following tables also accepts a `_FILE` variant. For examp
 
 ### Connection and sending
 
-| Variable                           | Default                | Accepted values / effect                                                                 |
-| ---------------------------------- | ---------------------- | ---------------------------------------------------------------------------------------- |
-| `FLARE_EMAIL_ENABLED`              | `false`                | Turns automatic email sending and local email policies on or off                         |
-| `FLARE_EMAIL_SMTP_HOST`            | Empty                  | SMTP server hostname                                                                     |
-| `FLARE_EMAIL_SMTP_PORT`            | `465`                  | `1`–`65535`                                                                              |
-| `FLARE_EMAIL_SMTP_SECURITY`        | `tls`                  | `tls`, `starttls`, `none`                                                                |
-| `FLARE_EMAIL_SMTP_AUTHENTICATION`  | `true`                 | Whether SMTP login is required                                                           |
-| `FLARE_EMAIL_SMTP_USERNAME`        | Empty                  | SMTP username                                                                            |
-| `FLARE_EMAIL_SMTP_PASSWORD`        | Empty                  | SMTP password; prefer its `_FILE` form for mounted secrets                               |
-| `FLARE_EMAIL_SMTP_CA`              | Empty                  | PEM custom certificate authority content, not a filename; use `_FILE` to read a PEM file |
-| `FLARE_EMAIL_SMTP_TIMEOUT_SECONDS` | `15`                   | `3`–`120` seconds                                                                        |
-| `FLARE_EMAIL_FROM_NAME`            | `Flare`                | Sender display name                                                                      |
-| `FLARE_EMAIL_FROM_ADDRESS`         | Empty                  | Provider-authorized sender email address                                                 |
-| `FLARE_EMAIL_REPLY_TO`             | Empty                  | Optional reply-to email address                                                          |
-| `FLARE_EMAIL_PUBLIC_URL`           | Empty → `NEXTAUTH_URL` | Public account-link base; HTTPS required except for loopback testing                     |
+| Variable                          | Default                | Accepted values / effect                                                                 |
+| --------------------------------- | ---------------------- | ---------------------------------------------------------------------------------------- |
+| `FLARE_EMAIL_ENABLED`             | `false`                | Turns automatic email sending and local email policies on or off                         |
+| `FLARE_EMAIL_SMTP_HOST`           | Empty                  | SMTP server hostname                                                                     |
+| `FLARE_EMAIL_SMTP_PORT`           | `465`                  | `1`–`65535`                                                                              |
+| `FLARE_EMAIL_SMTP_SECURITY`       | `tls`                  | `tls`, `starttls`, `none`                                                                |
+| `FLARE_EMAIL_SMTP_AUTHENTICATION` | `true`                 | Whether SMTP login is required                                                           |
+| `FLARE_EMAIL_SMTP_USERNAME`       | Empty                  | SMTP username                                                                            |
+| `FLARE_EMAIL_SMTP_PASSWORD`       | Empty                  | SMTP password; prefer its `_FILE` form for mounted secrets                               |
+| `FLARE_EMAIL_SMTP_CA`             | Empty                  | PEM custom certificate authority content, not a filename; use `_FILE` to read a PEM file |
+| `FLARE_EMAIL_FROM_NAME`           | `Flare`                | Sender display name                                                                      |
+| `FLARE_EMAIL_FROM_ADDRESS`        | Empty                  | Provider-authorized sender email address                                                 |
+| `FLARE_EMAIL_REPLY_TO`            | Empty                  | Optional reply-to email address                                                          |
+| `FLARE_EMAIL_PUBLIC_URL`          | Empty → `NEXTAUTH_URL` | Public account-link base; HTTPS required except for loopback testing                     |
 
 ### Recovery, verification, and address changes
 
 | Variable                                   | Default   | Accepted values / effect                                                       |
 | ------------------------------------------ | --------- | ------------------------------------------------------------------------------ |
 | `FLARE_EMAIL_RECOVERY_ENABLED`             | `false`   | Password recovery for verified local accounts                                  |
-| `FLARE_EMAIL_RECOVERY_TOKEN_MINUTES`       | `30`      | `5`–`120` minutes                                                              |
 | `FLARE_EMAIL_RECOVERY_ROTATE_UPLOAD_TOKEN` | `false`   | Rotate the legacy upload token after a successful password reset               |
 | `FLARE_EMAIL_VERIFICATION_MODE`            | `off`     | `off`, `optional`, `new_users`, `all_users`                                    |
 | `FLARE_EMAIL_VERIFICATION_GRACE_DAYS`      | `7`       | `0`–`90` days for existing users when all-user enforcement is activated        |
 | `FLARE_EMAIL_VERIFICATION_ADMIN_CREATED`   | `inherit` | `inherit` or `exempt` for accounts created by administrators                   |
 | `FLARE_EMAIL_VERIFICATION_TRUST_OIDC`      | `false`   | Accept trusted provider proof for matching email when `email_verified` is true |
-| `FLARE_EMAIL_VERIFICATION_TOKEN_HOURS`     | `24`      | `1`–`168` hours                                                                |
 | `FLARE_EMAIL_CHANGES_ENABLED`              | `true`    | Allow confirmed address changes when email is enabled                          |
 | `FLARE_EMAIL_CHANGES_REQUIRE_OLD_EMAIL`    | `false`   | Require old-address approval as well as new-address confirmation               |
 
 Policy activation timestamps and the internal applied-mode marker are server-owned; they cannot be overridden through environment variables. Entering `all_users` starts a fresh existing-user grace window. Environment policy changes have no dashboard confirmation step, so verify an administrator's recovery address or exemption before applying them.
 
-### Limits and delivery
+### Limits
 
-| Variable                              | Default | Allowed range                                       |
-| ------------------------------------- | ------- | --------------------------------------------------- |
-| `FLARE_EMAIL_LIMITS_RESEND_SECONDS`   | `60`    | `30`–`3600`                                         |
-| `FLARE_EMAIL_LIMITS_ADDRESS_PER_HOUR` | `5`     | `1`–`100`                                           |
-| `FLARE_EMAIL_LIMITS_IP_PER_HOUR`      | `20`    | `1`–`1000`                                          |
-| `FLARE_EMAIL_LIMITS_DAILY_LIMIT`      | `500`   | `1`–`100000`                                        |
-| `FLARE_EMAIL_DELIVERY_MAX_ATTEMPTS`   | `3`     | `1`–`10`                                            |
-| `FLARE_EMAIL_DELIVERY_RETRY_SECONDS`  | `60`    | `10`–`3600`; starting delay for exponential backoff |
-| `FLARE_EMAIL_DELIVERY_CONCURRENCY`    | `2`     | `1`–`10` across the instance                        |
-| `FLARE_EMAIL_DELIVERY_RETENTION_DAYS` | `14`    | `1`–`90`                                            |
+| Variable                         | Default | Allowed range |
+| -------------------------------- | ------- | ------------- |
+| `FLARE_EMAIL_LIMITS_DAILY_LIMIT` | `500`   | `1`–`100000`  |
+
+Link lifetimes, the hourly limits, and delivery timing are [fixed](/admin/email#limits-and-delivery-history). `FLARE_EMAIL_SMTP_TIMEOUT_SECONDS`, `FLARE_EMAIL_RECOVERY_TOKEN_MINUTES`, `FLARE_EMAIL_VERIFICATION_TOKEN_HOURS`, `FLARE_EMAIL_LIMITS_RESEND_SECONDS`, `FLARE_EMAIL_LIMITS_ADDRESS_PER_HOUR`, `FLARE_EMAIL_LIMITS_IP_PER_HOUR`, and every `FLARE_EMAIL_DELIVERY_*` variable of versions up to 3.2.2 are ignored, as are values saved for them.
 
 ### Email branding
 

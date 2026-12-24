@@ -70,7 +70,6 @@ export function DeliveryHistory({
   data,
   refresh,
 }: {
-  /** The account's integrations; undefined until they load. */
   data?: Snapshot
   refresh: Refresh
 }) {

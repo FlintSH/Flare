@@ -2,7 +2,7 @@
 
 import { useState } from 'react'
 
-import { ExpiryAction } from '@/types/events'
+import type { ExpiryAction } from '@/types/events'
 import { format } from 'date-fns'
 import { CalendarIcon, Loader2 } from 'lucide-react'
 
@@ -56,7 +56,7 @@ export function ExpiryModal({
   onOpenChange,
   onConfirm,
   initialDate,
-  initialAction = ExpiryAction.DELETE,
+  initialAction = 'DELETE',
   title = 'Choose when it expires',
   description,
 }: ExpiryModalProps) {
@@ -183,8 +183,8 @@ function ExpiryForm({
         <ExpiryActionChoice
           action={action}
           onActionChange={setAction}
-          canDelete={permitted(ExpiryAction.DELETE)}
-          canMakePrivate={permitted(ExpiryAction.SET_PRIVATE)}
+          canDelete={permitted('DELETE')}
+          canMakePrivate={permitted('SET_PRIVATE')}
         />
         <div
           role="group"
@@ -278,22 +278,20 @@ function ExpiryActionChoice({
           <Button
             type="button"
             variant="outline"
-            aria-pressed={action === ExpiryAction.DELETE}
+            aria-pressed={action === 'DELETE'}
             disabled={!canDelete}
-            onClick={() => onActionChange(ExpiryAction.DELETE)}
-            className={cn(action === ExpiryAction.DELETE && selectedOption)}
+            onClick={() => onActionChange('DELETE')}
+            className={cn(action === 'DELETE' && selectedOption)}
           >
             Delete file
           </Button>
           <Button
             type="button"
             variant="outline"
-            aria-pressed={action === ExpiryAction.SET_PRIVATE}
+            aria-pressed={action === 'SET_PRIVATE'}
             disabled={!canMakePrivate}
-            onClick={() => onActionChange(ExpiryAction.SET_PRIVATE)}
-            className={cn(
-              action === ExpiryAction.SET_PRIVATE && selectedOption
-            )}
+            onClick={() => onActionChange('SET_PRIVATE')}
+            className={cn(action === 'SET_PRIVATE' && selectedOption)}
           >
             Set to private
           </Button>
@@ -529,7 +527,7 @@ function ExpirySummary({
   expiresAt: Date
   action: ExpiryAction
 }) {
-  const deletes = action === ExpiryAction.DELETE
+  const deletes = action === 'DELETE'
   return (
     <div className="flex items-start gap-2 rounded-xl border border-border bg-muted/30 p-3">
       <CalendarIcon className="mt-0.5 h-4 w-4 shrink-0 text-muted-foreground" />

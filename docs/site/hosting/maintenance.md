@@ -252,6 +252,8 @@ The [transfer URL cleanup worker](#background-workers) does this removal in the 
 
 Rotating `NEXTAUTH_SECRET` does not disconnect agents, since tokens are checked by digest. It only makes sign-ins that are waiting on the consent screen start again.
 
+Migration `20261224000000_drop_oauth_code_resource`, added after 3.2.2, drops a column of `OAuthCode` that always held this instance's own MCP address. Agents that are connected stay connected. If you go back to an older image without restoring the backup from before it, those agents keep working, but no new one can sign in.
+
 ### Video thumbnails
 
 Flare 3.2 shows a frame from each video on library cards, shared folder tiles, **View content**, the share page player, and [link previews](/guide/embeds), instead of a video icon and a generic picture. There is no setting to change. The official image applies one migration, `20261114000000_video_frames`, which adds an empty `VideoFrame` table and changes no rows.

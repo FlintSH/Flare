@@ -375,16 +375,12 @@ describe('starting a connection', () => {
     await click(button('New connection'))
     await click(screen.getByRole('radio', { name: 'AI agent' }))
     expect(screen.queryByRole('combobox', { name: 'Client' })).toBeNull()
-    expect(
-      screen.queryByRole('button', { name: 'Use a token instead' })
-    ).toBeNull()
     await click(button('Copy link'))
     expect(screen.getByText(url)).toBeTruthy()
     await click(button('Couldn’t copy'))
     expect(writeText).toHaveBeenLastCalledWith(url)
     expect(button('Copied')).toBeTruthy()
     await click(button('Manual setup'))
-    expect(button('Use a token instead')).toBeTruthy()
     await click(button('Back'))
     expect(button('Copy link')).toBeTruthy()
     expect(commands).toEqual([])
@@ -763,46 +759,6 @@ describe('dirty-close guard and one-time secret dialogs', () => {
     expect(screen.getByText('flr_once')).toBeTruthy()
     await click(within(dialog).getByRole('button', { name: 'Done' }))
     expect(screen.queryByRole('dialog')).toBeNull()
-  })
-
-  it('keeps an agent token one-time setup readable if MCP turns off', async () => {
-    let mcpEnabled = true
-    vi.stubGlobal(
-      'fetch',
-      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-        const url = String(input)
-        if (url.includes('/api/integrations')) {
-          if (!init?.body)
-            return Response.json(
-              snapshot({
-                mcp: { enabled: mcpEnabled, url: null, administration: false },
-              })
-            )
-          mcpEnabled = false
-          return Response.json({ secret: 'flr_agent_once' })
-        }
-        return Response.json({ data: [] })
-      })
-    )
-    const client = new QueryClient()
-    render(
-      createElement(
-        QueryClientProvider,
-        { client },
-        createElement(IntegrationsPanel, { embedded: true })
-      )
-    )
-    await screen.findByText('No connections yet.')
-    await click(button('New connection'))
-    await click(screen.getByRole('radio', { name: 'AI agent' }))
-    await click(button('Manual setup'))
-    await click(screen.getByRole('radio', { name: 'Claude Code' }))
-    await click(button('Use a token instead'))
-    await click(button('Create token'))
-    // The refresh triggered after creation returns mcp.enabled: false; the
-    // setup and its secret must remain readable on screen.
-    await screen.findByRole('heading', { name: 'Connect Claude Code' })
-    expect(screen.getByText(/flr_agent_once/)).toBeTruthy()
   })
 })
 

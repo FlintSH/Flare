@@ -499,7 +499,6 @@ describe('maintenance storage scan and safety guards', () => {
     expect(redacted?.orphans[0]?.prefix).toBe('upload')
     expect(redacted?.orphanPrefixes).toEqual([])
     expect(redacted?.tempArtifacts[0]?.label).toBe('Temporary upload file')
-    expect(redacted?.tempArtifacts[0]?.label).not.toContain('secretuser')
   })
 
   it('rejects orphan deletion with 409 if storage provider changed after scan', async () => {

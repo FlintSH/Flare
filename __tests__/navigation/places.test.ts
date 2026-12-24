@@ -1,5 +1,3 @@
-import { readFileSync, readdirSync, statSync } from 'node:fs'
-import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 
 import { canOpen, canSeeInvites } from '@/components/dashboard/navigation'
@@ -10,6 +8,8 @@ import {
   PROFILE_SECTIONS,
   SETTINGS_SECTIONS,
 } from '@/lib/preferences/navigation'
+
+import { componentSource } from './component-source'
 
 const user = (...permissions: Permission[]) => ({ id: 'u', permissions })
 const member = user(
@@ -304,17 +304,6 @@ describe('matchPlaces', () => {
 
 describe('every place lands somewhere', () => {
   // Each anchor Find links to is an element id some component renders.
-  const sources: string[] = []
-  const walk = (dir: string) => {
-    for (const name of readdirSync(dir)) {
-      const path = join(dir, name)
-      if (statSync(path).isDirectory()) walk(path)
-      else if (path.endsWith('.tsx')) sources.push(readFileSync(path, 'utf8'))
-    }
-  }
-  walk(join(__dirname, '../../components'))
-  const source = sources.join('\n')
-
   it.each(
     ALL_PLACES.filter(({ href }) => href.includes('#')).map(({ id, href }) => [
       id,
@@ -322,7 +311,9 @@ describe('every place lands somewhere', () => {
     ])
   )('%s → #%s', (_id, anchor) => {
     expect(
-      new RegExp(`id=(?:"${anchor}"|\\{embedded \\? '${anchor}')`).test(source),
+      new RegExp(`id=(?:"${anchor}"|\\{embedded \\? '${anchor}')`).test(
+        componentSource
+      ),
       `no component renders id="${anchor}"`
     ).toBe(true)
   })

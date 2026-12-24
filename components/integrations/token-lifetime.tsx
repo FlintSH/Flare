@@ -35,9 +35,7 @@ export function TokenLifetime({
   /** The choice, as `expiryChoices` lists it. */
   value: string
   onChange: (value: string) => void
-  /** The permissions ticked in the form. */
   scopes: readonly string[]
-  /** The token being edited; left out for a new one. */
   token?: Pick<Token, 'expiresAt' | 'scopes'>
   disabled?: boolean
 }) {

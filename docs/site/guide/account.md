@@ -230,7 +230,7 @@ Inspect the archive and open important files before deleting their originals.
 
 Before this change, **Export all data** built the ZIP while the browser downloaded it, held the whole download in the tab's memory before saving it, and stopped if you closed or reloaded the tab; very large accounts could fail to export. `user-data.json` now also gives each file's `entry`, `folder` and `tags`. `GET /api/profile/export` still streams the ZIP as before for a browser session or the account's legacy upload token (named tokens can't use it; agents use [`export_account`](./agents#export-your-account) instead). Its old `id` parameter and the `/api/profile/export/progress` stream are gone.
 
-An [AI agent you connected](./agents#export-your-account) can download the same ZIP through a one-time link. That link gives every file in your account to whoever has it, so read the guide before you ask for one.
+An [AI agent you connected](./agents#export-your-account) can download the same ZIP through a temporary link. That link gives every file in your account to whoever has it, so read the guide before you ask for one.
 
 ## Integrations and connected tools
 

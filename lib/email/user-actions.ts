@@ -12,7 +12,6 @@ import { lockEmailUser, sendAccountToken } from './account'
 import { getEmailConfig, getEmailConfigForUpdate } from './config'
 import { canResendVerification, userEmailStatus } from './eligibility'
 import { EmailHttpError } from './errors'
-import type { EmailConfig } from './schema'
 
 // An administrator's view of, and actions on, another account's email, for
 // the Users page's route and the MCP tools. Callers check the session's
@@ -26,10 +25,7 @@ export type UserEmailAction = (typeof USER_EMAIL_ACTIONS)[number]
  * recipient's when it sends to one. The route passes `limitEmailRequest` for
  * its client address; see `limitEmailRequestBy` for another key.
  */
-export type EmailRequestLimit = (
-  config: EmailConfig,
-  recipient?: string
-) => Promise<void>
+export type EmailRequestLimit = (recipient?: string) => Promise<void>
 
 /** Whether the account's address is verified, exempt or required, and whether a link can be resent. */
 export async function userEmailStatusFor(userId: string) {
@@ -62,7 +58,7 @@ export async function userEmailAction(
 ): Promise<{ message: string }> {
   let config = await getEmailConfig()
   if (!config.enabled) throw new EmailHttpError('Email is disabled.')
-  await limit(config)
+  await limit()
   await prisma.$transaction(async (tx) => {
     await lockRoleChanges(tx)
     config = await getEmailConfigForUpdate(tx)
@@ -76,7 +72,7 @@ export async function userEmailAction(
         throw new EmailHttpError(
           'This user must enroll their recovery address from their own profile.'
         )
-      if (user.email) await limit(config, user.email)
+      if (user.email) await limit(user.email)
       await sendAccountToken(tx, user, 'verify', config)
       return
     }

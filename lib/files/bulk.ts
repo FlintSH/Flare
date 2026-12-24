@@ -4,6 +4,8 @@
  * the checks, the audit entry and the answer a single change gets, and one
  * that fails doesn't stop the rest. Browser-safe.
  */
+import type { ExpiryAction } from '@/types/events'
+
 import { RefusedRequest } from '@/lib/client/request'
 
 /** Requests in flight at once: quick for 100 files, light on the server. */
@@ -107,8 +109,6 @@ export function sharedAccess(files: readonly { visibility: Access }[]) {
   return { value, public: open, private: closed }
 }
 
-type Outcome = 'DELETE' | 'SET_PRIVATE'
-
 /**
  * When the files expire: the one deadline when every file has the same one
  * with the same outcome (null otherwise), the outcome the deadlines set
@@ -116,7 +116,10 @@ type Outcome = 'DELETE' | 'SET_PRIVATE'
  * a deadline.
  */
 export function sharedExpiry(
-  files: readonly { expiresAt?: string | null; expiryAction?: Outcome | null }[]
+  files: readonly {
+    expiresAt?: string | null
+    expiryAction?: ExpiryAction | null
+  }[]
 ) {
   const expiring = files.filter((file) => file.expiresAt)
   const outcomeOf = (file: (typeof files)[number]) =>
@@ -132,7 +135,7 @@ export function sharedExpiry(
     expiring.every((file) => at(file) === at(first))
   return {
     expires: oneDeadline ? new Date(at(first)) : null,
-    outcome: oneOutcome ? outcomeOf(first) : ('DELETE' as Outcome),
+    outcome: oneOutcome ? outcomeOf(first) : ('DELETE' as ExpiryAction),
     pending: expiring.length,
   }
 }

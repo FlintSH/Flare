@@ -9,7 +9,7 @@ import {
   useState,
 } from 'react'
 
-import { ExpiryAction as ExpiryActionEnum } from '@/types/events'
+import type { ExpiryAction } from '@/types/events'
 import {
   ChevronDown,
   Clock,
@@ -49,7 +49,6 @@ import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group'
 
 import {
   type Expiry,
-  type ExpiryAction,
   RELATIVE_EXPIRATIONS,
   type RelativeExpiration,
   type Visibility,
@@ -604,14 +603,11 @@ export function ExpiryChip({
           onConfirm={async (date, chosen) => {
             if (!date) return onChange({ kind: 'never' }, action)
             // The dialog only opens when some action is allowed.
-            const allowed = permittedAction(
-              (chosen as ExpiryAction | undefined) ?? action,
-              canAct
-            )
+            const allowed = permittedAction(chosen ?? action, canAct)
             if (allowed) onChange({ kind: 'at', at: date }, allowed)
           }}
           initialDate={expiry.kind === 'at' ? expiry.at : null}
-          initialAction={action as ExpiryActionEnum}
+          initialAction={action}
         />
       )}
     </>

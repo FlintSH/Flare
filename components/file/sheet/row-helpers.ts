@@ -1,8 +1,7 @@
+import type { ExpiryAction } from '@/types/events'
 import { formatDistanceToNowStrict } from 'date-fns'
 
 /** What the sheet's rows share that isn't a component. */
-
-export type ExpiryOutcome = 'DELETE' | 'SET_PRIVATE'
 
 /** Esc in a field being edited closes that field, not what holds it. */
 export function keepForInlineEditor(event: { target: EventTarget | null }) {
@@ -12,7 +11,7 @@ export function keepForInlineEditor(event: { target: EventTarget | null }) {
 }
 
 /** What the Expires row says for one deadline, or none. */
-export function expirySummary(expires: Date | null, action: ExpiryOutcome) {
+export function expirySummary(expires: Date | null, action: ExpiryAction) {
   if (!expires) return 'Never'
   return `${action === 'SET_PRIVATE' ? 'Goes private' : 'Deleted'} ${formatDistanceToNowStrict(
     expires,

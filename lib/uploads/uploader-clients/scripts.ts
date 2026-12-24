@@ -276,7 +276,7 @@ function spectacleScreenshotScript(
   target: ScriptTarget,
   options: UploaderOptions<'spectacle'>
 ) {
-  const { captureMode, delay = 0, includePointer, useWayland } = options
+  const { captureMode, includePointer, useWayland } = options
   return `#!/bin/bash
 
 ${header(
@@ -294,7 +294,6 @@ ${createTempFile('/tmp/spectacle-XXXXXX.png')}
 ${lines(
   '# Capture screenshot with Spectacle',
   `SPECTACLE_ARGS="${SPECTACLE_CAPTURE_MODES[captureMode].flag} -b -n -o $TEMP_FILE"`,
-  delay > 0 && `SPECTACLE_ARGS="$SPECTACLE_ARGS -d ${delay}"`,
   includePointer && 'SPECTACLE_ARGS="$SPECTACLE_ARGS -p"'
 )}
 

@@ -1,11 +1,12 @@
 import { useState } from 'react'
 
+import type { ExpiryAction } from '@/types/events'
+
 import { DEFAULT_PROFILE_NAME, DEFAULT_ROW } from '@/lib/client/upload-settings'
 import { filePasswordHint } from '@/lib/files/password-rules'
 import { EXPIRY_EFFECTS, allows } from '@/lib/permissions/actions'
 import {
   type EffectiveUploadSettings,
-  type ExpiryAction,
   NO_CHOICES,
   type UploadChoices,
   accountSettings,

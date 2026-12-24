@@ -39,7 +39,6 @@ export const uploaderClients: {
       includePointer: z.boolean(),
       captureMode: z.enum(keysOf(SPECTACLE_CAPTURE_MODES)),
       recordingMode: z.enum(keysOf(SPECTACLE_RECORDING_MODES)),
-      delay: z.number().min(0).max(10000).optional(),
     }),
   },
   bash: { ...uploaderClientCatalog.bash, options: z.object({}) },

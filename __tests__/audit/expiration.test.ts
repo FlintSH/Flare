@@ -1,4 +1,4 @@
-import { ExpiryAction } from '@/types/events'
+import type { ExpiryAction } from '@/types/events'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { configureAuditWriter } from '@/lib/audit'
@@ -39,7 +39,7 @@ const file = {
   size: 12,
   uploadOptions: {
     expiresAt: expiresAt.toISOString(),
-    expiryAction: ExpiryAction.DELETE,
+    expiryAction: 'DELETE',
     password: 'private-password',
   },
 }
@@ -92,7 +92,7 @@ describe('file expiration audit actions', () => {
     await scheduleFileExpiration(
       { id: 'owner-1', permissions: ['files.share'] },
       'file-1',
-      { expiresAt: expiresAt.toISOString(), action: ExpiryAction.SET_PRIVATE }
+      { expiresAt: expiresAt.toISOString(), action: 'SET_PRIVATE' }
     )
     expect(recorded).toEqual([
       expect.objectContaining({
@@ -104,7 +104,7 @@ describe('file expiration audit actions', () => {
         details: {
           ownerId: 'owner-1',
           expiresAt: expiresAt.toISOString(),
-          expiryAction: ExpiryAction.SET_PRIVATE,
+          expiryAction: 'SET_PRIVATE',
         },
       }),
     ])
@@ -126,7 +126,7 @@ describe('file expiration audit actions', () => {
           ownerId: 'owner-1',
           count: 1,
           expiresAt: expiresAt.toISOString(),
-          expiryAction: ExpiryAction.DELETE,
+          expiryAction: 'DELETE',
         },
       }),
     ])
@@ -136,7 +136,7 @@ describe('file expiration audit actions', () => {
     expect(recorded).toEqual([])
   })
 
-  it.each([ExpiryAction.DELETE, ExpiryAction.SET_PRIVATE])(
+  it.each(['DELETE', 'SET_PRIVATE'] as const)(
     'records autonomous applied %s only after the mutation succeeds',
     async (action) => {
       await applyFileExpiration(job(action))
@@ -165,12 +165,12 @@ describe('file expiration audit actions', () => {
 
   it('does not claim an applied expiration when storage deletion fails or a stale worker observes cancellation', async () => {
     mocks.storageDelete.mockRejectedValue(new Error('Storage failure'))
-    await expect(applyFileExpiration(job(ExpiryAction.DELETE))).rejects.toThrow(
+    await expect(applyFileExpiration(job('DELETE'))).rejects.toThrow(
       'Storage failure'
     )
     expect(recorded).toEqual([])
     mocks.findEvent.mockResolvedValue({ ...event, status: 'COMPLETED' })
-    await applyFileExpiration(job(ExpiryAction.DELETE))
+    await applyFileExpiration(job('DELETE'))
     expect(recorded).toEqual([])
     expect(mocks.deleteFile).not.toHaveBeenCalled()
   })

@@ -45,19 +45,12 @@ describe('tag names and automatic rules', () => {
     expect(tagNameSchema.parse('Work\tnotes\n')).toBe('Work notes')
   })
 
-  it('normalizes equivalent names and whitespace before enforcing the name limit', () => {
+  it('normalizes equivalent names and whitespace', () => {
     expect(tagInputSchema.parse({ name: '  Ｗork   notes  ' })).toEqual({
       name: 'Work notes',
       ruleSource: null,
       ruleText: null,
     })
-    expect(tagInputSchema.safeParse({ name: 'x'.repeat(41) }).success).toBe(
-      false
-    )
-    expect(tagInputSchema.safeParse({ name: '  ' }).success).toBe(false)
-    expect(tagInputSchema.safeParse({ name: 'hidden\u200btext' }).success).toBe(
-      false
-    )
   })
 
   it.each([

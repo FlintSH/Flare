@@ -87,25 +87,17 @@ What can stop you here:
 
 Every client except Claude and ChatGPT can connect with a named API token in place of signing in. Use one for a client that cannot open a browser, such as an agent on a server, or when you want the connection to end on a date you choose.
 
-1. In **New connection**, choose **AI agent → Manual setup**, pick your client, then choose **Use a token instead**.
-2. Under **Allowed actions**, [choose what the agent may do](#choose-what-the-agent-may-do). Flare selects **Read and upload** when available.
-3. Check **Name**, which starts as the client's name (**Agent** for **Other**), and **Token expires**, which starts at **In 90 days**. The other choices are **In 30 days**, **In 1 year**, and **Never**. While an [administration action](#administer-the-instance) is ticked, **In 1 year** and **Never** are unavailable.
-4. Choose **Create token**. Flare creates a token for the agent and shows the steps for your client with the token already filled in. **Back** returns to the sign-in steps without creating anything.
-5. Follow the steps, then choose **Close**.
+1. In **New connection**, choose **API token** and enter a **Name**, such as the client's.
+2. Under **Allowed actions**, tick **Agent access**. The actions only agents use appear with the others. Tick [what the agent may do](#choose-what-the-agent-may-do); **Upload files** is ticked to start when your role allows it.
+3. Check **Token expires**, which starts at **In 90 days**. The other choices are **In 30 days**, **In 1 year**, and **Never**. While an [administration action](#administer-the-instance) is ticked, **In 1 year** and **Never** are unavailable.
+4. Choose **Create token** and copy the token before you choose **Done**. Flare shows it only this once.
+5. Follow **With a token** in the [steps for your client](#steps-for-each-client), with your token and your instance's MCP address in place of the examples.
 
-<div style="max-width: 576px; margin-inline: auto">
-<Screenshot src="/screenshots/agents/connect-token.webp" alt="New connection dialog on AI agent after Use a token instead, with Claude Code selected among six clients, Read and upload selected under Allowed actions, the Name Claude Code, Token expires set to In 90 days, and Back beside Create token" caption="The token form lists only the clients that can take a token." />
-</div>
-
-The token is shown only this once, in a step titled **Connect …** (**Connect your client** for **Other**), which closes only when you choose **Close** and stays readable even if an administrator turns the MCP server off while it is open. Copy what you need before you close the dialog: under **Other ways to set it up** it also offers a configuration file for your client and the token on its own. If you lose it, open its row under **Connections** and choose **Replace token**, then put the new token where your client keeps it, or [delete it](#disconnect-an-agent) and connect again.
-
-<div style="max-width: 576px; margin-inline: auto">
-<Screenshot src="/screenshots/agents/connect-steps.webp" alt="Connect Claude Code dialog with two numbered steps, the claude mcp add command with its token hidden, the claude mcp list command, each with a copy button, and a collapsed Other ways to set it up section" caption="The token steps for Claude Code. The token is hidden in this screenshot." />
-</div>
+If you lose the token, open its row under **Connections** and choose **Replace token**, then put the new token where your client keeps it, or [delete it](#disconnect-an-agent) and create another.
 
 ## Steps for each client
 
-Below, `https://files.example.com/api/mcp` stands for your instance's MCP address, which ends in `/api/mcp`, and `flr_YOUR_TOKEN` for a token. The dialog fills in both. Each client's first steps sign in through the browser, and **With a token** is the alternative.
+Below, `https://files.example.com/api/mcp` stands for your instance's MCP address, which ends in `/api/mcp`, and `flr_YOUR_TOKEN` for a token. **Manual setup** shows the sign-in steps with your address filled in. **With a token** is the [alternative](#use-a-token-instead) for a token you created.
 
 ### Claude Code
 
@@ -205,7 +197,7 @@ To set it up by hand, put this in `.cursor/mcp.json` in a project, or in `~/.cur
 }
 ```
 
-**With a token**, **Add to Cursor** hands Cursor a link that contains the token, so it is not shown here and has no **Copy link**. Do not share it. By hand, the file is:
+**With a token**, the file is:
 
 ```json
 {
@@ -231,7 +223,7 @@ From a terminal:
 code --add-mcp '{"name":"flare","type":"http","url":"https://files.example.com/api/mcp"}'
 ```
 
-**With a token**, **Add to VS Code** hands VS Code a link that contains the token, so it is not shown here and has no **Copy link**. Do not share it. From a terminal:
+**With a token**, run this instead:
 
 ```sh
 code --add-mcp '{"name":"flare","type":"http","url":"https://files.example.com/api/mcp","headers":{"Authorization":"Bearer flr_YOUR_TOKEN"}}'
@@ -326,7 +318,7 @@ Add a remote MCP server with this URL. The transport is Streamable HTTP.
 https://files.example.com/api/mcp
 ```
 
-The client signs in with OAuth. Flare opens in your browser, where you choose what it may do. If the client cannot do that, use a token instead. The [reference](/api/mcp#sign-in-with-oauth) has what a client needs to implement.
+The client signs in with OAuth. Flare opens in your browser, where you choose what it may do. If the client cannot do that, [create an API token with Agent access](#use-a-token-instead) instead. The [reference](/api/mcp#sign-in-with-oauth) has what a client needs to implement.
 
 **With a token**, send this header with every request:
 
@@ -349,27 +341,11 @@ For a client that only starts local servers, add `mcp-remote` as the server:
 }
 ```
 
-When your instance is served over plain `http` from another computer, the dialog adds `--allow-http` to those arguments, because `mcp-remote` otherwise refuses such an address.
-
-### Tested clients
-
-Two clients were run against a local instance on 2026-11-21:
-
-- **Claude Code 2.1.325** signed in through the browser: `claude mcp add --transport http`, authenticate, the consent screen, then `claude mcp list` reported `Connected`. Signing out in Claude Code revoked the connection in Flare.
-- **Codex CLI 0.169.0** started the sign-in itself on `codex mcp add`, went through the consent screen, and printed `Successfully logged in.`
-
-Both were also run with a token, with a model making real tool calls through the client: Claude Code looked up the account, uploaded text from the conversation, uploaded a file from disk through an upload URL and `curl`, searched, read text and an image back, and deleted. Codex looked up the account, uploaded text, and read it back, and it stopped to ask for approval before deleting, because Flare marks that tool as destructive.
-
-The archive, account, and export tools were run on 2026-11-22 against a production build of a local instance, with a token that held **Everything in my account** and a model making the calls:
-
-- **Claude Code 2.1.325** read the account settings, uploaded a ZIP from disk through an upload URL and `curl`, listed its entries and read a text entry, extracted it into a new folder (3 files), and made a TAR.GZ from two of them. It uploaded a public image and made it the avatar, changed the display name and the theme, created and deleted an upload profile, and exported the account: the returned `curl -fsS -o flare-export.zip` command downloaded a ZIP holding `user-data.json` and the files. Nothing was refused.
-- **Codex CLI 0.169.0**, run non-interactively (`codex exec`), listed 28 tools, looked up the account, searched, listed the archive and read an entry by its position, and created an archive. It did not change account settings: Codex answered `MCP tool call requires approval, but approval policy is never`, because Flare marks that tool as destructive and a non-interactive run cannot ask. See [stay safe](#stay-safe).
-
-The steps for Cursor, VS Code, and Gemini CLI follow each vendor's documentation and were not run here. Neither was `mcp-remote`. The [timeouts for archive calls](#give-archive-calls-enough-time) follow the vendors' documentation as well and were not tested here. **Claude on desktop and the web and ChatGPT were not run here either:** they need a public HTTPS address, which the test instance did not have. Their steps follow each vendor's documentation, and Flare's tests register clients with the fields and redirect addresses those two send.
+When your instance is served over plain `http` from another computer, add `--allow-http` to those arguments, because `mcp-remote` otherwise refuses such an address.
 
 ## Choose what the agent may do
 
-**Allowed actions** offers three presets and **Custom**. The consent screen, the token form, and [**Edit permissions**](#manage-connected-agents) share these choices. The table shows the full presets. Flare skips a preset if your role leaves it empty or gives it the same actions as the previous choice. If your role limits a preset, its description lists only the actions you can grant. If uploading is the only action left in **Read and upload**, it appears as **Upload only**.
+**Allowed actions** offers three presets and **Custom** on the consent screen and in [**Edit permissions**](#manage-connected-agents). A [token](#use-a-token-instead) has no presets: its form shows each action as a checkbox once **Agent access** is ticked. The table shows the full presets. Flare skips a preset if your role leaves it empty or gives it the same actions as the previous choice. If your role limits a preset, its description lists only the actions you can grant. If uploading is the only action left in **Read and upload**, it appears as **Upload only**.
 
 | Preset                       | The agent can                                                                                     | Actions it includes                                                                                                                                       |
 | ---------------------------- | ------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -396,10 +372,6 @@ The steps for Cursor, VS Code, and Gemini CLI follow each vendor's documentation
 
 **Manage invites** is in no preset. It appears under **Custom** when your role may create or manage invites, and lets an agent list, create, and revoke your invite links; see [invites](#invite-people). Administrators can also see administration actions there, when the instance allows them; see [administer the instance](#administer-the-instance).
 
-<div style="max-width: 576px; margin-inline: auto">
-<Screenshot src="/screenshots/agents/connect-custom.webp" alt="Token form of the New connection dialog on AI agent with Custom selected, showing checkboxes under Files, Short links, Account and Administration: Upload files, Read files, Read file contents and Read short links are checked; Organize files, Change sharing, Delete files, Manage short links, Change account settings, Manage invites, and the four administration actions View administration, Manage users and roles, Moderate content and Change instance settings are not. The Administration group warns that these actions affect other accounts and the instance." caption="Custom starts from the preset you had selected, here Read and upload. An administrator on an instance that allows administration through MCP also sees the Administration group." />
-</div>
-
 **Read and upload** leaves out deleting, sharing changes, managing short links, and changing account settings, because each of those can remove something, expose it, or change how your account behaves. Start there, and give an agent more only for work that needs it.
 
 An agent can never do more than you can:
@@ -413,8 +385,8 @@ An agent can never do more than you can:
 **Change account settings** is in **Everything in my account**, and a checkbox under **Custom**. It lets an agent change what you change under **Profile → Account** (**Identity**), your theme, **Profile → Uploads**, and **Profile → Embeds**. Know this before you allow it:
 
 - **An avatar an agent chooses is public.** The agent picks an image from your files, and Flare shows a copy of it wherever your account appears, to anyone. Picking one also needs **Read file contents**. Flare lets an agent use a private or password-protected image only if it also holds **Change sharing**, because that publishes the picture.
-- **Changing an expiry needs Delete files or Change sharing too.** Your default expiration and the expiration in each upload profile act on every later upload. For every way you upload, with no profile named, with your account's own settings, or with each profile, Flare works out what a file would take from your saved settings. An agent can make the saved action **delete** only if it also holds **Delete files**, and make it **make private** only if it holds **Change sharing**. That holds even while no expiration length is saved, because an upload can bring its own expiration and take the saved action. Setting a new expiration length needs both, because an upload can name either action itself and take your saved length. All of this includes changes that land elsewhere, such as removing or deleting a default profile so that your uploads take another action or length from your account. Turning an expiration off needs neither.
-- **Making your later uploads public needs Change sharing too.** An agent can set an upload profile to public, or remove a private profile you use by default, only if it also holds **Change sharing**, because every upload after that would be public. Making uploads private needs nothing more.
+- **Changing expirations or your Default needs more actions.** Both act on every later upload. To set an expiration length, leave a profile's expiration to your account, change which profile is your Default, or delete your Default profile, an agent must also hold **Delete files** and **Change sharing**. An expiration action on its own needs the one that matches it: **Delete files** for deleting, **Change sharing** for making private. Turning an expiration off needs neither.
+- **Making a profile's uploads public needs Change sharing too.** Making them private needs nothing more.
 - **Your sign-in is out of reach.** No agent can change your email address, your password, your passkeys, or two-factor authentication, see or revoke your sessions, or delete your account, whatever you allowed. You change those yourself in **Profile**.
 - **A new vanity URL breaks links that use the old one.** Links under your account's own URL ID keep working.
 - **Upload profiles and your Default are shared with your tools.** A changed profile or Default changes how every connection that uses it uploads from then on. When a profile is deleted, the connections that used it keep its settings as their own, so their uploads don't change.
@@ -479,7 +451,7 @@ A connection also ends when the client signs out of Flare itself, when it has no
 
 Searching matches file names and the text Flare has read from images. Changes to several files run on up to 50 files at a time, and the agent repeats the call for more.
 
-Whatever you allow, an agent can never create or read API tokens, your upload token, or webhooks, it can never connect or change another agent, and it can never change how you or anyone else signs in: email addresses, passwords, passkeys, and two-factor authentication. The [reference](/api/mcp#what-mcp-covers-of-the-http-api) lists every boundary.
+Whatever you allow, an agent can never create or read API tokens, your upload token, or webhooks, it can never connect or change another agent, and it can never change how you or anyone else signs in: email addresses, passwords, passkeys, and two-factor authentication. The [reference](/api/mcp#what-stays-in-the-browser) lists every boundary.
 
 ## Invite people
 
@@ -499,7 +471,7 @@ Read [agent access](/admin/agents#administration-through-mcp) before you allow a
 Where to find them:
 
 - **On the consent screen**, choose **Custom**. Under **Administration**, after **Account**, all permissions start unchecked. The group warns that these permissions cover other accounts and the instance. Granting any of them limits the connection to 30 days. **This connection ends on** shows the date.
-- **For a token**, choose **Custom** in **Use a token instead**, or select **Agent access** in **New connection → API token**. The **Administration** group warns that the agent can act on other accounts and the instance. Selecting any administration permission limits **Token expires** to 90 days. A longer choice changes to **In 90 days**.
+- **For a token**, select **Agent access** in **New connection → API token**. The **Administration** group warns that the agent can act on other accounts and the instance. Selecting any administration permission limits **Token expires** to 90 days. A longer choice changes to **In 90 days**.
 - **In Edit permissions** you can untick an administration action an agent holds, but not add one: those it does not hold are locked with **Connect the agent again to grant this.** Disconnect the agent and sign it in again to grant one.
 - **In the Connections list**, such an agent shows **Ends** and the date, 30 days after you allowed it. After that date it is disconnected and has to sign in again.
 
@@ -577,7 +549,7 @@ Looking inside an archive and reading a file in it answer quickly and need none 
 
 ## Export your account
 
-Ask an agent to export your account and it gets a one-time link to the same ZIP that **Export all data** builds under [**Profile → Your data**](./account#export-your-data): every file you store, and a `user-data.json` with your name, your email address, and a list of your files and short links. No other tool shows an agent your own email address, so an agent with **Read only** can learn it this way. (An agent with **View administration** also sees email addresses, of every account on the instance, yours included.) An agent that can run commands downloads it with one command:
+Ask an agent to export your account and it gets a temporary link to the same ZIP that **Export all data** builds under [**Profile → Your data**](./account#export-your-data): every file you store, and a `user-data.json` with your name, your email address, and a list of your files and short links. No other tool shows an agent your own email address, so an agent with **Read only** can learn it this way. (An agent with **View administration** also sees email addresses, of every account on the instance, yours included.) An agent that can run commands downloads it with one command:
 
 ```sh
 curl -fsS -o flare-export.zip "https://files.example.com/api/mcp/transfer/SECRET"
@@ -585,8 +557,8 @@ curl -fsS -o flare-export.zip "https://files.example.com/api/mcp/transfer/SECRET
 
 The export goes straight from Flare to the computer that runs the command and never passes through the model. It needs **Read files**, **Read file contents**, and **Read short links** together, which **Read only** has, and your role's `profile.export`.
 
-- **The link gives every file in your account to whoever has it.** It needs no sign-in, so for the 15 minutes it can be started, treat it like the files themselves. It stays in the agent's transcript.
-- **It works once.** The download has to start within 15 minutes. If it breaks off part way it cannot be resumed; ask the agent to export again.
+- **The link gives every file in your account to whoever has it.** It needs no sign-in, so for the 15 minutes it works, treat it like the files themselves. It stays in the agent's transcript.
+- **It works for 15 minutes.** The download has to start in that time, and the link can be used again until then. If a download breaks off part way it cannot be resumed; run the command again, or ask the agent to export again.
 - **It can be large and slow.** Flare builds the ZIP while it downloads. Make sure the computer has room for all your files.
 - **A client that cannot run commands** can only show you the link. Opening it in your browser downloads the ZIP.
 
@@ -636,16 +608,16 @@ For the other clients, delete the `flare` entry from the configuration file you 
 | The client cannot find where to sign in, or says the server offers no sign-in           | Use the address exactly as **Copy link** provides it. Sign-in is published for the instance's public address only, so a client that reaches Flare under another name or port is sent to an address that does not match. If the URL is right, a reverse proxy in front of Flare is not passing `/.well-known/` to it; ask whoever runs the instance to [check](/hosting/reverse-proxy#agent-sign-in). |
 | The client reports that it `refreshed its tokens too often in the last hour`            | The client renewed its access more than 30 times in an hour; a working client does it about once. It is still connected and works again within the hour. If it keeps happening, the client is renewing in a loop: update it, or disconnect it from its row under **Connections** and sign in again.                                                                                                  |
 | A connected agent starts reporting `401` or asks you to sign in again                   | Its connection ended: you or the client disconnected it, [something signed you out everywhere](#what-else-disconnects-agents), or it was unused for 90 days. Sign in again from the client.                                                                                                                                                                                                          |
-| A client with a token reports `401` or `unauthorized`                                   | The token was deleted, has expired, was replaced with **Replace token**, or was copied incompletely, or it has no **Agent access** because it was made as an **API token** without that box. With Codex or `.mcp.json`, check that `FLARE_TOKEN` is set in the shell that starts the client. Connect again to get a new token.                                                                       |
+| A client with a token reports `401` or `unauthorized`                                   | The token was deleted, has expired, was replaced with **Replace token**, or was copied incompletely, or it has no **Agent access** because it was made without that box. With Codex or `.mcp.json`, check that `FLARE_TOKEN` is set in the shell that starts the client. Its row under **Connections** lets you add **Agent access**, set a later date, or choose **Replace token**.                 |
 | The client reports `404` or `Not found`                                                 | The MCP server is turned off on this instance, or the address is not the one shown above **Copy link**, which ends in `/api/mcp`. Ask an administrator whether it is on.                                                                                                                                                                                                                             |
 | **New connection** offers no **AI agent**                                               | The MCP server is off, and the **Connections** card says **AI agents are off on this instance.** Without `tokens.manage`, **Connections** isn't shown at all.                                                                                                                                                                                                                                        |
-| A tool you expect is missing                                                            | The connection was not given that action, or your role lacks the permission behind it. Add the action with **Edit permissions**, or connect again with it for a token. An [administration action](#administer-the-instance) cannot be added to an existing connection: sign the agent in again and tick it, or create a new token with it. Then restart the client so it loads the tool list again.  |
+| A tool you expect is missing                                                            | The connection was not given that action, or your role lacks the permission behind it. Add the action with **Edit permissions**, or in **Edit connection** for a token. An [administration action](#administer-the-instance) cannot be added to an existing connection: sign the agent in again and tick it, or create a new token with it. Then restart the client so it loads the tool list again. |
 | The agent says `Not allowed`                                                            | The message names the missing action or role permission and how to grant it. Add an ordinary action with **Edit permissions**; an administration action needs a new sign-in or a new token. Ask an administrator about a role permission.                                                                                                                                                            |
 | The agent connects, but its upload or download links fail                               | Links are built from the instance's public address, so that address must be reachable from the computer the agent runs on. Use the address exactly as **Copy link** provides it. If it is wrong, an administrator has to correct the instance's public address.                                                                                                                                      |
 | An upload command answers `404`                                                         | The upload URL was already used or is older than 15 minutes. Ask the agent to upload again.                                                                                                                                                                                                                                                                                                          |
 | An archive call ends with a timeout after about a minute                                | The client stopped waiting before Flare finished. [Give archive calls enough time](#give-archive-calls-enough-time), then ask again.                                                                                                                                                                                                                                                                 |
 | The agent says `Another archive operation is running`                                   | Flare runs one archive operation for your account at a time, and two at once on the instance. Nothing was created. Ask again when the other one has finished, which takes at most two minutes.                                                                                                                                                                                                       |
-| An export command fails, or answers `404` or `409`                                      | An export link works once, and only if the download starts within 15 minutes. `409` means another download is using it. Ask the agent to export again.                                                                                                                                                                                                                                               |
+| An export command fails, or answers `404`                                               | The download has to start within 15 minutes, and one that broke off starts again from the beginning. Run the command again, or ask for a new one.                                                                                                                                                                                                                                                    |
 | The agent says a token is bound to an upload profile, or has upload settings of its own | Such a token cannot change upload profiles or your Default, and one with a profile extracts and creates archives only with that profile. Use an agent that signed in, or a token whose **Upload settings** are left alone.                                                                                                                                                                           |
 | An upload command answers `413`                                                         | The file is larger than the instance allows, larger than your remaining quota, or larger than a proxy in front of Flare accepts.                                                                                                                                                                                                                                                                     |
 | The agent says `Too many calls`                                                         | A connection may make 120 calls a minute. Wait a minute.                                                                                                                                                                                                                                                                                                                                             |

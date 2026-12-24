@@ -163,11 +163,7 @@ function NewConnection({
     value: string
     uploads: boolean
   } | null>(null)
-  // The address an agent's setup was written with once its token shows. The
-  // setup stays on screen even if the server is turned off under it.
-  const [setupUrl, setSetupUrl] = useState<string | null>(null)
   const origin = useOrigin()
-  const refresh = useRefreshAfter(env.refresh)
 
   if (secret)
     return (
@@ -201,19 +197,12 @@ function NewConnection({
     />
   )
 
-  const agentUrl = setupUrl ?? env.agentUrl
-  if (active === 'agent' && agentUrl)
+  if (kind === 'agent' && env.agentUrl)
     return (
       <ConnectAgent
-        url={agentUrl}
-        administration={env.administration}
+        url={env.agentUrl}
         dialog={dialog}
         unsaved={unsaved}
-        onCreated={() => {
-          setSetupUrl(agentUrl)
-          dialog.onSecret()
-          void refresh()
-        }}
         lead={lead}
       />
     )

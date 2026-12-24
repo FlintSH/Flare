@@ -1,8 +1,3 @@
-import type { Permission } from '@/lib/permissions/catalog'
-
-/** Every download carries the account upload token. */
-export const UPLOADER_DOWNLOAD_PERMISSION: Permission = 'tokens.manage'
-
 /** The share-page link in an upload response: `apiResponse(uploadLinks(…))`. */
 export const SHARE_LINK_PATH = 'data.pageUrl'
 
@@ -24,8 +19,6 @@ export const SPECTACLE_RECORDING_MODES = {
 
 export interface UploaderClientMeta<Options extends Record<string, unknown>> {
   label: string
-  /** POST clients send their options as a JSON body; GET clients have none. */
-  method: 'GET' | 'POST'
   defaults: Options
   /** Commands the generated script checks for before it does anything. */
   dependencies: (options: Options) => string[]
@@ -55,9 +48,6 @@ type SpectacleOptions = {
   includePointer: boolean
   captureMode: keyof typeof SPECTACLE_CAPTURE_MODES
   recordingMode: keyof typeof SPECTACLE_RECORDING_MODES
-  /** Milliseconds before a screenshot, for API callers; the form has
-   * no control for it. */
-  delay?: number
 }
 
 type UploaderOptionsById = {
@@ -82,7 +72,6 @@ export const uploaderClientCatalog: {
 } = {
   sharex: {
     label: 'ShareX',
-    method: 'GET',
     defaults: {},
     dependencies: () => [],
     fileName: () => 'sharex.sxcu',
@@ -90,7 +79,6 @@ export const uploaderClientCatalog: {
   },
   itake: {
     label: 'iTake',
-    method: 'GET',
     defaults: {},
     dependencies: () => [],
     fileName: () => 'itake.itup',
@@ -98,7 +86,6 @@ export const uploaderClientCatalog: {
   },
   flameshot: {
     label: 'Flameshot',
-    method: 'POST',
     defaults: { useWayland: false, useCompositor: false },
     dependencies: ({ useWayland }) =>
       screenshotDependencies('flameshot', useWayland),
@@ -107,7 +94,6 @@ export const uploaderClientCatalog: {
   },
   spectacle: {
     label: 'Spectacle',
-    method: 'POST',
     defaults: {
       scriptType: 'screenshot',
       useWayland: false,
@@ -122,7 +108,6 @@ export const uploaderClientCatalog: {
   },
   bash: {
     label: 'Bash',
-    method: 'GET',
     defaults: {},
     dependencies: () => ['curl', 'jq', 'file'],
     fileName: () => 'upload.sh',
@@ -134,21 +119,3 @@ export const uploaderClientCatalog: {
 export const UPLOADER_CLIENT_IDS = Object.keys(
   uploaderClientCatalog
 ) as UploaderClientId[]
-
-export function uploaderClientRequest<Id extends UploaderClientId>(
-  id: Id,
-  options: UploaderOptions<Id>,
-  profileId?: string
-): [string, RequestInit] {
-  const url = `/api/profile/${id}${profileId ? `?profileId=${encodeURIComponent(profileId)}` : ''}`
-  return uploaderClientCatalog[id].method === 'GET'
-    ? [url, {}]
-    : [
-        url,
-        {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(options),
-        },
-      ]
-}

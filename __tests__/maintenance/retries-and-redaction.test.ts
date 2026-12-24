@@ -57,7 +57,6 @@ vi.mock('@/lib/config', async () => {
 vi.mock('@/lib/email/config', () => ({
   getEmailConfig: vi.fn(async () => ({
     enabled: true,
-    delivery: { maxAttempts: 5 },
     verification: { enabled: true },
     recovery: { enabled: true },
   })),
@@ -268,7 +267,7 @@ describe('maintenance retry and cleanup safety', () => {
 
     expect(result).toMatchObject({ affected: 1, skipped: 2 })
     expect(pending(mockState.mailRows)).toEqual(['mail-valid'])
-    expect(mockState.mailRows[2]!.maxAttempts).toBe(5)
+    expect(mockState.mailRows[2]!.maxAttempts).toBe(3)
   })
 
   it('retries webhook deliveries except permanent 3xx/4xx failures and ones that just failed', async () => {

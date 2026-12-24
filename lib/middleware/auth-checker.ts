@@ -1,8 +1,6 @@
 import { getToken } from '@/lib/auth/jwt'
 import { loggers } from '@/lib/logger'
-import { RESUME_PATH } from '@/lib/oauth/constants'
 
-import { resumesAgentSignIn } from './agent-sign-in'
 import { isFileUrlPath } from './constants'
 
 const logger = loggers.middleware
@@ -35,10 +33,6 @@ export async function checkAuthentication(
       })
       return redirect('/auth/login')
     }
-
-    // Signed in, with a sign-in for an agent waiting: continue it. The
-    // endpoint clears the cookie, so this happens once.
-    if (resumesAgentSignIn(request)) return redirect(RESUME_PATH)
 
     return null
   } catch (error) {

@@ -12,7 +12,7 @@ import { createFolder, deleteFolder, updateFolder } from '@/lib/folders/service'
 
 import { compact, decodeCursor, pageOf } from '../results'
 import { ToolError, defineTool } from '../tool'
-import { NONE, accountFolders, folderPathMap, pickFolder } from './shared'
+import { accountFolders, folderPathMap, isNone, pickFolder } from './shared'
 
 const PAGE_SIZE = 200
 
@@ -111,7 +111,7 @@ const saveFolder = defineTool({
       parentId && paths.has(parentId) ? `${paths.get(parentId)}/${name}` : name
 
     const parent =
-      args.parent === undefined || args.parent.trim().toLowerCase() === NONE
+      args.parent === undefined || isNone(args.parent)
         ? null
         : pickFolder(folders, args.parent)
 

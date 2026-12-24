@@ -51,8 +51,7 @@ function view(row: DataExport, waiting = false): PreparedExport {
     status: row.status as ExportStatus,
     waiting,
     retrying: row.status === 'queued' && row.attempts > 0,
-    stage:
-      row.status === 'running' ? ((row.stage as ExportStage) ?? null) : null,
+    stage: row.status === 'running' ? (row.stage as ExportStage | null) : null,
     files: row.files,
     filesDone: row.filesDone,
     bytes: Number(row.bytes),
