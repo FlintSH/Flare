@@ -37,7 +37,7 @@ vi.mock('@/lib/auth/client', () => ({
 }))
 
 vi.mock('@/hooks/use-toast', () => ({
-  useToast: () => ({ toast: harness.toast }),
+  toast: harness.toast,
 }))
 
 const draft = (

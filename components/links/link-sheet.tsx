@@ -30,7 +30,7 @@ import { cn } from '@/lib/utils'
 
 import { toastError } from '@/hooks/toast-error'
 import { usePermissions } from '@/hooks/use-permissions'
-import { useToast } from '@/hooks/use-toast'
+import { toast } from '@/hooks/use-toast'
 
 import { useLinks } from './use-links'
 
@@ -127,7 +127,6 @@ function LinkSheetBody({
   onDeleted: () => void
 }) {
   const { can } = usePermissions()
-  const { toast } = useToast()
   const canEdit = can('links.create') && can('links.delete')
   const canDelete = can('links.delete')
   const short = shortLinkUrl(link.shortCode, window.location.origin)

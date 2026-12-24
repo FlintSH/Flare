@@ -20,7 +20,7 @@ import { apiRequest, errorMessage } from '@/lib/client/request'
 import { folderPath } from '@/lib/folders/navigation'
 
 import { FOLDER_REQUEST_FAILED, useFolders } from '@/hooks/use-folders'
-import { useToast } from '@/hooks/use-toast'
+import { toast } from '@/hooks/use-toast'
 
 export function MoveFilesDialog({
   files,
@@ -30,7 +30,6 @@ export function MoveFilesDialog({
   onClose: () => void
 }) {
   const { folders, loading, error: loadError, changed } = useFolders()
-  const { toast } = useToast()
   const [destination, setDestination] = useState<string | null | undefined>(
     undefined
   )

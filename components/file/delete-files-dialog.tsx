@@ -20,7 +20,7 @@ import { libraryChanged } from '@/lib/library/changes'
 import { scrollFadeRef } from '@/lib/utils/scroll-fade'
 
 import { useRequestLifetime } from '@/hooks/use-request-lifetime'
-import { useToast } from '@/hooks/use-toast'
+import { toast } from '@/hooks/use-toast'
 
 const TRY_AGAIN = 'Try again.'
 
@@ -40,7 +40,6 @@ export function DeleteFilesDialog({
 }) {
   const lifetime = useRequestLifetime()
   const client = useQueryClient()
-  const { toast } = useToast()
   const [busy, setBusy] = useState(false)
   const [done, setDone] = useState(0)
   const [failure, setFailure] = useState('')

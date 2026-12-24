@@ -1,13 +1,12 @@
-import { useIsMutating, useMutation } from '@tanstack/react-query'
-
 import type { UserResponse } from '@/types/dto/user'
+import { useIsMutating, useMutation } from '@tanstack/react-query'
 
 import { apiRequest } from '@/lib/client/request'
 import { useRouter } from '@/lib/router/navigation'
 
 import { useAccountRefresh } from './use-account-query'
 import { usePagedQuery } from './use-paged-query'
-import { useToast } from './use-toast'
+import { toast } from './use-toast'
 
 export type User = UserResponse
 
@@ -38,7 +37,6 @@ export function useUserManagement({
   /** Only accounts with this role; empty for all of them. */
   roleId: string
 }) {
-  const { toast } = useToast()
   const router = useRouter()
   const refresh = useAccountRefresh(USERS)
   const list = usePagedQuery<{

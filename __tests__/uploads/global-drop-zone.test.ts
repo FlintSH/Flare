@@ -7,7 +7,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { GlobalDropZone } from '@/components/dashboard/global-drop-zone'
 
 vi.mock('@tanstack/react-query', () => ({ useQueryClient: () => ({}) }))
-vi.mock('@/hooks/use-toast', () => ({ useToast: () => ({ toast: vi.fn() }) }))
+vi.mock('@/hooks/use-toast', () => ({ toast: vi.fn() }))
 vi.mock('@/hooks/use-permissions', () => ({
   usePermissions: () => ({ user: null }),
 }))

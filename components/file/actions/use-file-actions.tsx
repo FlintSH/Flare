@@ -24,7 +24,7 @@ import { toastError } from '@/hooks/toast-error'
 import { useOcr } from '@/hooks/use-ocr'
 import { usePermissions } from '@/hooks/use-permissions'
 import { useRequestLifetime } from '@/hooks/use-request-lifetime'
-import { useToast } from '@/hooks/use-toast'
+import { toast } from '@/hooks/use-toast'
 
 /** What an action does where the file is shown; one without an entry isn't offered. */
 export interface FileActionHandler {
@@ -54,7 +54,6 @@ export function useFileActions(
   { onDelete, onBrowseArchive, onEditTags, ocr: offersOcr }: FileActionsOptions
 ) {
   const { user } = usePermissions()
-  const { toast } = useToast()
   const lifetime = useRequestLifetime()
   const [deleting, setDeleting] = useState(false)
   const urls = fileUrls(file)

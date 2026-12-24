@@ -41,7 +41,7 @@ import { cn } from '@/lib/utils'
 
 import { useNewIntent } from '@/hooks/use-new-intent'
 import { type ListedRole as Role, useRoles } from '@/hooks/use-roles'
-import { useToast } from '@/hooks/use-toast'
+import { toast } from '@/hooks/use-toast'
 
 import {
   type Draft,
@@ -92,7 +92,6 @@ export function RoleManager() {
   const { data: session, update } = useSession()
   const actor = session?.user
   const router = useRouter()
-  const { toast } = useToast()
   const list = useRoles({ retry: false })
   const loading = !list.isFetchedAfterMount
   // Saving sends the whole role, so a list kept from an earlier page would

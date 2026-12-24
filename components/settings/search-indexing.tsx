@@ -33,7 +33,7 @@ import type {
 import { toastError } from '@/hooks/toast-error'
 import { usePermissions } from '@/hooks/use-permissions'
 import { useRememberedExpansion } from '@/hooks/use-remembered-expansion'
-import { useToast } from '@/hooks/use-toast'
+import { toast } from '@/hooks/use-toast'
 
 const megabytes = (bytes: number) => `${Math.round(bytes / 1e6)} MB`
 
@@ -408,7 +408,6 @@ function useSearchIndex(
   const STATUS_KEY = ['settings', 'search-index', saved.visualSearch, saved.ocr]
   const LIVE_KEY = ['settings', 'search-index', 'live']
   const queryClient = useQueryClient()
-  const { toast } = useToast()
   const [busy, setBusy] = useState(false)
   const enabled = saved.visualSearch || saved.ocr
 

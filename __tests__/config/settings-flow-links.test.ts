@@ -12,7 +12,7 @@ import { DEFAULT_CONFIG, type FlareConfig } from '@/lib/config'
 
 const session = vi.hoisted(() => ({ permissions: [] as string[] }))
 const address = vi.hoisted(() => ({ section: 'access' }))
-vi.mock('@/hooks/use-toast', () => ({ useToast: () => ({ toast: () => {} }) }))
+vi.mock('@/hooks/use-toast', () => ({ toast: () => {} }))
 vi.mock('@/lib/auth/client', () => ({
   useSession: () => ({
     status: 'authenticated',

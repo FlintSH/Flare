@@ -15,7 +15,7 @@ import type { UploadProfileOptions } from '@/lib/uploads/schema'
 
 import { toastError } from '@/hooks/toast-error'
 import { useAccountRefresh } from '@/hooks/use-account-query'
-import { useToast } from '@/hooks/use-toast'
+import { toast } from '@/hooks/use-toast'
 
 type Expiration = Required<UploadProfileOptions>['expiration']
 
@@ -34,7 +34,6 @@ const DEFAULT_USE =
  */
 export function useSaveDefaults() {
   const router = useRouter()
-  const { toast } = useToast()
   const refreshProfiles = useAccountRefresh(UPLOAD_PROFILES)
 
   const settle = async () => {

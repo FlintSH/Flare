@@ -42,7 +42,7 @@ import { cn, countOf, formatFileSize } from '@/lib/utils'
 
 import { toastError } from '@/hooks/toast-error'
 import { usePermissions } from '@/hooks/use-permissions'
-import { useToast } from '@/hooks/use-toast'
+import { toast } from '@/hooks/use-toast'
 
 import { FileExpiryRow, FolderRow, TagsRow } from './file-rows'
 import { LinkBar, SheetPreview } from './sheet-preview'
@@ -365,7 +365,6 @@ function FileSheetBody({
   onSaved: (saved: Partial<FileType>) => void
 }) {
   const { user } = usePermissions()
-  const { toast } = useToast()
   const client = useQueryClient()
   const [busy, setBusy] = useState<string | null>(null)
   const [browsing, setBrowsing] = useState(false)

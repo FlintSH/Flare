@@ -45,7 +45,7 @@ vi.mock('@/lib/auth/client', () => ({
 }))
 vi.mock('@/hooks/use-sign-out', () => ({ useSignOut: () => () => {} }))
 vi.mock('@/hooks/use-toast', () => ({
-  useToast: () => ({ toast: mocks.toast }),
+  toast: mocks.toast,
 }))
 
 vi.mock('@/components/profile/account', async () => ({

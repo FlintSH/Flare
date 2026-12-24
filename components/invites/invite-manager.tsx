@@ -79,7 +79,7 @@ import { SessionScoped, useAccountQuery } from '@/hooks/use-account-query'
 import { useNewIntent } from '@/hooks/use-new-intent'
 import { usePermissions } from '@/hooks/use-permissions'
 import { useRoles } from '@/hooks/use-roles'
-import { useToast } from '@/hooks/use-toast'
+import { toast } from '@/hooks/use-toast'
 
 type ListResponse = {
   invites: InviteView[]
@@ -155,7 +155,6 @@ function InviteWorkspace({
   context: 'profile' | 'users'
 }) {
   const { can } = usePermissions()
-  const { toast } = useToast()
   const manageAll = context === 'users' && can('invites.manage')
   const [scope, setScope] = useState<Scope>(manageAll ? 'all' : 'mine')
   const [status, setStatus] = useState<StatusFilter>('active')
@@ -668,7 +667,6 @@ function CreatedInvite({
   onClose: () => void
 }) {
   const { brand } = useAppearance()
-  const { toast } = useToast()
   const [error, setError] = useState('')
   const linkRef = useRef<HTMLInputElement>(null)
   const link = inviteUrl(window.location.origin, created.token)

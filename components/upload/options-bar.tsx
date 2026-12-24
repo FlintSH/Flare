@@ -31,7 +31,7 @@ import {
   PROFILE_TAG_LIMIT,
 } from '@/lib/uploads/defaults'
 
-import { useToast } from '@/hooks/use-toast'
+import { toast } from '@/hooks/use-toast'
 
 import {
   AccessChip,
@@ -246,7 +246,6 @@ function leftOut({ effective, passwordSet }: UploadOptionsState) {
  */
 function useProfileSaving(state: UploadOptionsState, defaults: SaveDefaults) {
   const { choices, setChoices, effective, profiles } = state
-  const { toast } = useToast()
   const listProfile = useListProfile()
   const data = profiles.data
   // What saving holds: the profile in effect with each pick over it.

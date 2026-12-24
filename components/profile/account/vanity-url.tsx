@@ -15,11 +15,10 @@ import {
   vanityIdDraft,
 } from '@/lib/users/public-id-rules'
 
-import { useToast } from '@/hooks/use-toast'
+import { toast } from '@/hooks/use-toast'
 
 /** The name that stands in for the account's ID in its file links. */
 export function VanityUrl({ user, onUpdate }: ProfileAccountProps) {
-  const { toast } = useToast()
   const [isLoading, setIsLoading] = useState(false)
   const [vanityId, setVanityId] = useState(user.vanityId || '')
   const [error, setError] = useState<string | null>(null)

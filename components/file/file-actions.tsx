@@ -30,7 +30,7 @@ import { cn } from '@/lib/utils'
 import { toastError } from '@/hooks/toast-error'
 import { useHydrated } from '@/hooks/use-hydrated'
 import { useOcr } from '@/hooks/use-ocr'
-import { useToast } from '@/hooks/use-toast'
+import { toast } from '@/hooks/use-toast'
 
 /**
  * The file's content as text, decoded as the preview decodes it so a UTF-16
@@ -61,7 +61,6 @@ export function FileActions({
   isTextBased = false,
   layout = 'toolbar',
 }: FileActionsProps) {
-  const { toast } = useToast()
   // Made once hydrated, so the actions stay disabled until they can run.
   const urls: FileUrls | undefined = useHydrated()
     ? fileUrls(

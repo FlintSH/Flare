@@ -24,7 +24,7 @@ vi.mock('@/lib/client/request', async (original) => ({
   ...(await original<typeof import('@/lib/client/request')>()),
   apiRequest: request,
 }))
-vi.mock('@/hooks/use-toast', () => ({ useToast: () => ({ toast }) }))
+vi.mock('@/hooks/use-toast', () => ({ toast }))
 
 /** How many rows match, two pages of them. */
 let total: number

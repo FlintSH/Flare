@@ -41,7 +41,6 @@ vi.mock('@/lib/router/navigation', () => ({
 }))
 vi.mock('@/hooks/use-toast', () => ({
   toast: harness.toast,
-  useToast: () => ({ toast: harness.toast }),
 }))
 const list = <T>(items: T[]) => ({
   loading: false,

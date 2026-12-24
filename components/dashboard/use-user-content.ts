@@ -10,7 +10,7 @@ import { toastError } from '@/hooks/toast-error'
 import { useAccountRefresh } from '@/hooks/use-account-query'
 import { useDebounced } from '@/hooks/use-debounced'
 import { usePagedQuery } from '@/hooks/use-paged-query'
-import { useToast } from '@/hooks/use-toast'
+import { toast } from '@/hooks/use-toast'
 import type { PaginationData } from '@/hooks/use-user-management'
 
 /** One user's files or short links, as a moderator pages through them. */
@@ -20,7 +20,6 @@ function useUserContent<T extends { pagination: PaginationData }>(
   search: string,
   filters: Record<string, string> = {}
 ) {
-  const { toast } = useToast()
   const settled = useDebounced(search, 300)
   const list = usePagedQuery<T>(
     `user-${kind}`,

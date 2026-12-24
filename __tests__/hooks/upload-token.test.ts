@@ -10,7 +10,7 @@ import { useUploadToken } from '@/hooks/use-upload-token'
 import { hookRenderer } from '../fixtures/hook'
 
 const toast = vi.hoisted(() => vi.fn())
-vi.mock('@/hooks/use-toast', () => ({ useToast: () => ({ toast }) }))
+vi.mock('@/hooks/use-toast', () => ({ toast }))
 const session = {
   status: 'authenticated',
   data: { user: { id: 'ada', sessionId: 'browser' } },

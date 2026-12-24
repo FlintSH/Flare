@@ -11,7 +11,7 @@ import {
   useAccountQuery,
   useSessionScope,
 } from './use-account-query'
-import { useToast } from './use-toast'
+import { toast } from './use-toast'
 
 const TOKEN_PATH = '/api/profile/upload-token'
 type Answer = { uploadToken: string }
@@ -25,7 +25,6 @@ export function useUploadToken() {
   )
   const [replacing, setReplacing] = useState(false)
   const [showToken, setShowToken] = useState(false)
-  const { toast } = useToast()
 
   const handleRefreshToken = async () => {
     setReplacing(true)

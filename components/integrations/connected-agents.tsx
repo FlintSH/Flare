@@ -25,7 +25,7 @@ import { cn } from '@/lib/utils'
 import { scrollFadeRef } from '@/lib/utils/scroll-fade'
 
 import { usePermissions } from '@/hooks/use-permissions'
-import { useToast } from '@/hooks/use-toast'
+import { toast } from '@/hooks/use-toast'
 
 import { sendCommand, whileBusy } from './commands'
 import { ConfirmButton } from './confirm-button'
@@ -184,7 +184,6 @@ function EditPermissions({
 }) {
   const { busy } = dialog
   const { can } = usePermissions()
-  const { toast } = useToast()
   const name = shownClientName(connection.clientName)
   const available = offeredScopes(can, true, administration).map(
     ({ scope }) => scope

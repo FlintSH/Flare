@@ -22,7 +22,7 @@ import { useFolders } from '@/hooks/use-folders'
 import { useFreshDefaults } from '@/hooks/use-fresh-defaults'
 import { usePermissions } from '@/hooks/use-permissions'
 import { useTags } from '@/hooks/use-tags'
-import { useToast } from '@/hooks/use-toast'
+import { toast } from '@/hooks/use-toast'
 
 import { dropFolder } from './drop-folder'
 
@@ -65,7 +65,6 @@ async function scanGlobalDropSnapshot(
 }
 
 export function GlobalDropZone({ maxSize, saved }: GlobalDropZoneProps) {
-  const { toast } = useToast()
   const { user } = usePermissions()
   const queryClient = useQueryClient()
   // Whether the overlay has shown at all on this page.

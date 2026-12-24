@@ -57,7 +57,7 @@ import { cn, countOf } from '@/lib/utils'
 import { toastError } from '@/hooks/toast-error'
 import { useSessionScope } from '@/hooks/use-account-query'
 import { usePermissions } from '@/hooks/use-permissions'
-import { useToast } from '@/hooks/use-toast'
+import { toast } from '@/hooks/use-toast'
 
 import { useLinks } from './use-links'
 
@@ -84,7 +84,6 @@ function AccountLinks() {
   const canCreate = can('links.create')
   const canDelete = can('links.delete')
   const { origin } = window.location
-  const { toast } = useToast()
 
   const { query: list, links, change } = useLinks()
   const [query, setQuery] = useState('')

@@ -33,7 +33,6 @@ vi.mock('@/lib/auth/client', () => ({
 vi.mock('@tanstack/react-query', () => ({ useQueryClient: () => ({}) }))
 vi.mock('@/hooks/use-toast', () => ({
   toast: harness.toast,
-  useToast: () => ({ toast: harness.toast }),
 }))
 vi.mock('@/lib/library/changes', () => ({
   libraryChanged: harness.libraryChanged,

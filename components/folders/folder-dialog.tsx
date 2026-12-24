@@ -29,7 +29,7 @@ import { folderTreeIds } from '@/lib/folders/tree'
 
 import { FOLDER_REQUEST_FAILED, useFolders } from '@/hooks/use-folders'
 import { useUsedBy } from '@/hooks/use-saved-uses'
-import { useToast } from '@/hooks/use-toast'
+import { toast } from '@/hooks/use-toast'
 
 export type FolderAction =
   | { kind: 'create'; parentId: string | null }
@@ -213,7 +213,6 @@ function FolderNamePanel({
   onCreated: (folder: FolderView) => void
 }) {
   const { changed } = useFolders()
-  const { toast } = useToast()
   const [name, setName] = useState(existing?.name ?? '')
   const { busy } = request
   const save = () =>
@@ -293,7 +292,6 @@ function FolderMovePanel({
   onMoved?: (folder: FolderView) => void
 }) {
   const { folders, changed } = useFolders()
-  const { toast } = useToast()
   const move = (parentId: string | null) =>
     request.run(async () => {
       if (parentId === folder.parentId) return onClose()
@@ -391,7 +389,6 @@ function FolderSharePanel({
   onClose,
 }: PanelProps & { folder: FolderView }) {
   const { folders, loading, error: loadError, changed } = useFolders()
-  const { toast } = useToast()
   const [copiedToken, setCopiedToken] = useState<string | null>(null)
   // The link can be changed elsewhere, or go with the folder.
   const gone =
@@ -514,7 +511,6 @@ function FolderDeletePanel({
   onDeleted: (folder: FolderView) => void
 }) {
   const { folders, changed } = useFolders()
-  const { toast } = useToast()
   const { busy } = request
   const ids = folderTreeIds(folder.id, folders)
   const count = folders.reduce(

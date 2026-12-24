@@ -34,7 +34,7 @@ vi.mock('@/lib/auth/client', () => ({
 }))
 
 vi.mock('@/hooks/use-toast', () => ({
-  useToast: () => ({ toast: harness.toast }),
+  toast: harness.toast,
 }))
 
 const folder = (id: string, parentId: string | null = null): FolderView => ({

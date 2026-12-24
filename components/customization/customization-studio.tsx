@@ -88,7 +88,7 @@ import { cn } from '@/lib/utils'
 
 import { useHydrated } from '@/hooks/use-hydrated'
 import { usePermissions } from '@/hooks/use-permissions'
-import { useToast } from '@/hooks/use-toast'
+import { toast } from '@/hooks/use-toast'
 
 import { AppearancePreview } from './appearance-preview'
 import { RecoveryLink } from './recovery-link'
@@ -278,7 +278,6 @@ export function CustomizationStudio({
   themeResetBlocked?: boolean
 }) {
   const router = useRouter()
-  const { toast } = useToast()
   // The Custom CSS and HTML editors render only for this permission.
   const customStyles = usePermissions().can(CUSTOM_STYLES_PERMISSION)
   const [state, setState] = useState(initialState)

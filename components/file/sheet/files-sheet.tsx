@@ -27,7 +27,7 @@ import { countOf } from '@/lib/utils'
 import { toastError } from '@/hooks/toast-error'
 import { usePermissions } from '@/hooks/use-permissions'
 import { useRequestLifetime } from '@/hooks/use-request-lifetime'
-import { useToast } from '@/hooks/use-toast'
+import { toast } from '@/hooks/use-toast'
 
 /** The first few names, and how many more there are. */
 function named(files: readonly FileType[]) {
@@ -64,7 +64,6 @@ export function FilesSheet({
   onChanged: (files: FileType[]) => void
 }) {
   const { user } = usePermissions()
-  const { toast } = useToast()
   const client = useQueryClient()
   const lifetime = useRequestLifetime()
   const mixId = useId()
