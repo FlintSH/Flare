@@ -9,7 +9,6 @@ const slowModel = () =>
 describe('a model process', () => {
   it('lets a stopped process exit without failing its replacement’s work', async () => {
     const model = modelProcess({
-      key: 'flare.test.slowModel',
       name: 'Test model',
       script: slowModel,
       args: () => [],
@@ -31,7 +30,6 @@ describe('a model process', () => {
   it('stops a process that never gets ready, and starts another', async () => {
     let silent = true
     const model = modelProcess({
-      key: 'flare.test.silentModel',
       name: 'Test model',
       script: slowModel,
       args: () => (silent ? ['--silent'] : []),
@@ -50,7 +48,6 @@ describe('a model process', () => {
 
   it('stops when idle, and starts again for the next request', async () => {
     const model = modelProcess({
-      key: 'flare.test.idleModel',
       name: 'Test model',
       script: slowModel,
       args: () => [],

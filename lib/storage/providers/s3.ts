@@ -21,7 +21,7 @@ import { Transform, addAbortSignal } from 'node:stream'
 import type { Readable } from 'node:stream'
 
 import { contentDisposition } from '@/lib/files/content-disposition'
-import { loggers } from '@/lib/logger'
+import { createLogger } from '@/lib/logger'
 import { validateStoragePath } from '@/lib/security/paths'
 import { MAX_UPLOAD_PARTS } from '@/lib/uploads/defaults'
 
@@ -30,6 +30,7 @@ import { s3StorageTarget } from '../targets'
 import type { StorageTarget } from '../targets'
 import type {
   IncompleteMultipartUpload,
+  ListIncompleteMultipartOptions,
   ListIncompleteMultipartResult,
   ListStorageObjectsOptions,
   ListStorageObjectsResult,
@@ -40,7 +41,7 @@ import type {
   StorageProvider,
 } from '../types'
 
-const logger = loggers.storage.getChildLogger('s3')
+const logger = createLogger('s3')
 
 const MIN_PART_SIZE = 5 * 1024 * 1024
 
@@ -770,14 +771,7 @@ export class S3StorageProvider implements StorageProvider {
   }
 
   async listIncompleteMultipartUploads(
-    options: {
-      maxUploads?: number
-      deadlineMs?: number
-      knownUrlIds?: ReadonlySet<string>
-      olderThan?: Date
-      excludeUploadIds?: ReadonlySet<string>
-      signal?: AbortSignal
-    } = {}
+    options: ListIncompleteMultipartOptions = {}
   ): Promise<ListIncompleteMultipartResult> {
     const maxUploads = options.maxUploads ?? 1000
     const deadline = Date.now() + (options.deadlineMs ?? 15_000)

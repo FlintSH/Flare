@@ -6,7 +6,7 @@ import {
   useState,
 } from 'react'
 
-import { TOOL_COPY } from '@/components/profile/tools/tool-catalog'
+import { TOOL_COPY, toolName } from '@/components/profile/tools/tool-catalog'
 import { ToolOptions } from '@/components/profile/tools/tool-options'
 import { switchesFor } from '@/components/profile/tools/tool-switches'
 import { Button } from '@/components/ui/button'
@@ -18,7 +18,7 @@ import {
   type UploaderClientId,
 } from '@/lib/uploads/uploader-clients/catalog'
 
-import { useToast } from '@/hooks/use-toast'
+import { toast } from '@/hooks/use-toast'
 
 import { ChipRadio } from './chip-radio'
 import { runInDialog, sendCommand, useRefreshAfter } from './commands'
@@ -59,7 +59,7 @@ function offeredKinds(
     ...(env.tools
       ? UPLOADER_CLIENT_IDS.map((tool) => ({
           value: tool,
-          label: TOOL_COPY[tool].name,
+          label: toolName(tool),
         }))
       : []),
     ...(env.mcpOn && env.agentUrl
@@ -159,7 +159,7 @@ function NewConnection({
     ? active
     : kinds[0].value
   const tool = kind === 'token' || kind === 'agent' ? null : kind
-  const unsaved = draftUnsaved(draft, opened, tool ? TOOL_COPY[tool].name : '')
+  const unsaved = draftUnsaved(draft, opened, tool ? toolName(tool) : '')
   const lead = kinds.length > 1 && (
     <ChipRadio
       label="What to connect"
@@ -232,12 +232,11 @@ function NewForm({
   const { busy } = dialog
   // "Upload files" was ticked by hand, so its settings open below the tick.
   const [revealed, setRevealed] = useState(false)
-  const { toast } = useToast()
   const refresh = useRefreshAfter(env.refresh)
   useCloseGuard(dialog, { unsaved })
 
   const { scopes, settings, switches } = draft
-  const name = draft.name ?? (tool ? TOOL_COPY[tool].name : '')
+  const name = draft.name ?? (tool ? toolName(tool) : '')
   const uploads = scopes.includes(UPLOAD_SCOPE)
 
   async function createToken() {

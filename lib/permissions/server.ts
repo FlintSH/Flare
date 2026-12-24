@@ -303,8 +303,8 @@ export async function assertAccessibleAdministrator(
       )
       const canSignInNow =
         !user.passkeyRequired ||
-        (user._count?.passkeys ?? 0) > 0 ||
-        (Boolean(user.email) && (user._count?.passkeyRecoveryCodes ?? 0) > 0)
+        user._count.passkeys > 0 ||
+        (Boolean(user.email) && user._count.passkeyRecoveryCodes > 0)
       return hasFallback && canSignInNow && hasDurableEmailAccess(user, email)
     })
   )

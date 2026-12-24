@@ -13,20 +13,24 @@ import {
   redactEmailConfig,
   validateEnabledEmail,
 } from '@/lib/email/schema'
-import { sanitizeLogUrl } from '@/lib/logger/url'
 import { encryptSecret } from '@/lib/security/secret-box'
 
 afterEach(() => vi.unstubAllEnvs())
 
 describe('email upgrade and configuration boundaries', () => {
-  it('adds disabled email defaults to old config without changing any existing setting', () => {
+  it('adds email and OCR defaults to old config without changing any existing setting', () => {
     const legacy = structuredClone(DEFAULT_CONFIG)
     delete (legacy.settings as Partial<typeof legacy.settings>).email
+    const { general } = legacy.settings
+    delete (general as Partial<typeof general>).ocr
     legacy.settings.general.registrations.enabled = false
     legacy.settings.general.oidc.enforceSso = true
     const upgraded = configSchema.parse(legacy)
     expect(upgraded.settings.email).toEqual(DEFAULT_EMAIL_CONFIG)
-    expect(upgraded.settings.general).toEqual(legacy.settings.general)
+    expect(upgraded.settings.general).toEqual({
+      ...legacy.settings.general,
+      ocr: { enabled: true },
+    })
     expect(upgraded.settings.appearance).toEqual(legacy.settings.appearance)
   })
 
@@ -118,17 +122,6 @@ describe('email upgrade and configuration boundaries', () => {
         publicUrl: 'https://user:password@example.test',
       })
     ).toThrow()
-  })
-
-  it('removes recovery tokens and credentials from request log URLs', () => {
-    expect(
-      sanitizeLogUrl(
-        'https://user:secret@flare.example.test/auth/reset-password?token=secret-token#fragment'
-      )
-    ).toBe('https://flare.example.test/auth/reset-password')
-    expect(sanitizeLogUrl('/auth/verify-email?token=secret')).toBe(
-      '/auth/verify-email'
-    )
   })
 
   it('does not accept operator overrides of internal policy dates or state', () => {

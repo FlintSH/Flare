@@ -43,8 +43,7 @@ it('hashes plain passwords and leaves hashes and empty ones alone', async () => 
   // Only while it is still the password that was read.
   expect(where).toEqual({ id: 'plain', password: 'legacy secret' })
   expect(await verifyPassword('legacy secret', data.password)).toBe(true)
-  expect(log).toHaveBeenCalledWith('Hashed 1 file passwords')
-  expect(log).toHaveBeenCalledWith('Skipped 2 already hashed passwords')
+  expect(log).toHaveBeenCalledExactlyOnceWith('Hashed 1 file passwords')
 })
 
 it('goes on after a row it cannot store, and names the file', async () => {

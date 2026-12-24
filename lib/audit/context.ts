@@ -22,11 +22,7 @@ export interface AuditContext {
   deferOverload?: boolean
 }
 
-const globalAudit = globalThis as typeof globalThis & {
-  flareAuditContext?: AsyncLocalStorage<AuditContext>
-}
-export const auditContext = (globalAudit.flareAuditContext ??=
-  new AsyncLocalStorage<AuditContext>())
+export const auditContext = new AsyncLocalStorage<AuditContext>()
 
 /** Called only after authenticating the identity, never from request parameters. */
 export function setAuditActor(actor: {

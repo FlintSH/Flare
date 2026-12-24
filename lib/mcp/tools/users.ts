@@ -195,7 +195,19 @@ const listUsersTool = defineTool({
 async function emailStatuses(ids: string[]) {
   if (!ids.length) return new Map<string, UserEmailStatus>()
   const [users, config] = await Promise.all([
-    prisma.user.findMany({ where: { id: { in: ids } } }),
+    prisma.user.findMany({
+      where: { id: { in: ids } },
+      select: {
+        id: true,
+        email: true,
+        emailVerified: true,
+        emailVerifiedFor: true,
+        emailVerificationSource: true,
+        emailExempt: true,
+        createdAt: true,
+        pendingEmail: true,
+      },
+    }),
     getEmailConfig(),
   ])
   return new Map(

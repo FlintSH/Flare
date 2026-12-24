@@ -17,7 +17,6 @@ const mockState = vi.hoisted(() => ({
 }))
 
 vi.mock('@/lib/auth', () => ({
-  authOptions: {},
   getAccessSession: vi.fn(async () =>
     mockState.sessionUser ? { user: mockState.sessionUser } : null
   ),

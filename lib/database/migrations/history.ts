@@ -5,14 +5,12 @@ import path from 'node:path'
 
 import { quoteName } from './connection'
 
-/** A migration in the migrations folder. */
 export interface Migration {
   name: string
   /** What its `migration.sql` says, or `null` when the file is missing. */
   script: string | null
 }
 
-/** A row of Prisma's history table. */
 export interface HistoryRow {
   id: string
   name: string
@@ -22,7 +20,7 @@ export interface HistoryRow {
 }
 
 /** Runs raw statements: the client itself, or one of its transactions. */
-export type Queryable = Pick<
+type Queryable = Pick<
   Prisma.TransactionClient,
   '$executeRawUnsafe' | '$queryRawUnsafe'
 >
@@ -136,7 +134,6 @@ export async function readHistory(db: Queryable): Promise<HistoryRow[] | null> {
   )
 }
 
-/** The tables in a schema, by name. */
 export async function tableNames(
   db: Queryable,
   schema: string

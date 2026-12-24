@@ -84,7 +84,6 @@ vi.mock('@/lib/tags/service', () => ({
   applyProfileTags: vi.fn(),
   applyAutomaticTags: vi.fn(),
   validateOwnedTagIds: async (_user: string, ids: string[]) => ids,
-  TagError: class extends Error {},
 }))
 vi.mock('@/lib/integrations/webhooks', () => ({ enqueueFileReady: vi.fn() }))
 // Images are queued for OCR once published; the queue answers with a promise.

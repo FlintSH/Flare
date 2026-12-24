@@ -1,8 +1,5 @@
 import { apiRequest } from '@/lib/client/request'
-import {
-  ENSURE_FOLDERS_MAX_PATHS,
-  type FolderView,
-} from '@/lib/folders/constants'
+import { ENSURE_FOLDERS_MAX_PATHS } from '@/lib/folders/constants'
 
 export interface ResolvedFolderRef {
   readonly id: string
@@ -24,14 +21,13 @@ export async function ensureDroppedFolders(
   for (let i = 0; i < paths.length; i += ENSURE_FOLDERS_MAX_PATHS) {
     const chunk = paths.slice(i, i + ENSURE_FOLDERS_MAX_PATHS)
     // One at a time: paths come shallowest first, so parents exist before children.
-    const data = await apiRequest<{ folders: Record<string, FolderView> }>(
-      '/api/folders/ensure',
-      {
-        method: 'POST',
-        body: { parentId, paths: chunk },
-        fallback: 'Could not create the dropped folders.',
-      }
-    )
+    const data = await apiRequest<{
+      folders: Record<string, ResolvedFolderRef>
+    }>('/api/folders/ensure', {
+      method: 'POST',
+      body: { parentId, paths: chunk },
+      fallback: 'Could not create the dropped folders.',
+    })
     for (const [key, folder] of Object.entries(data.folders)) {
       resolved.set(key, { id: folder.id, name: folder.name })
     }

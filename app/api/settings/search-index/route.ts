@@ -9,9 +9,16 @@ import {
   searchIndexStatus,
 } from '@/lib/search/visual/indexer'
 
-const api = routes('/api/settings/search-index', {
-  failure: { message: 'Internal server error' },
-})
+const audit = (action: string, files: number) =>
+  recordAudit({
+    category: 'settings',
+    action,
+    targetType: 'setting',
+    targetName: 'Search indexing',
+    details: { files },
+  })
+
+const api = routes('/api/settings/search-index')
 
 /**
  * How far indexing for search has come, across every account's files. Counts
@@ -33,13 +40,7 @@ export const POST = api(
       ADMIN_PERMISSIONS.manageSearchIndex
     )
     const queued = await queueExistingFiles()
-    await recordAudit({
-      category: 'settings',
-      action: 'search_index.queued',
-      targetType: 'setting',
-      targetName: 'Search indexing',
-      details: { files: queued },
-    })
+    await audit('search_index.queued', queued)
     return { queued, status: await searchIndexStatus(namesVisibleTo(user)) }
   },
   { failure: { message: 'Could not queue files for indexing' } }
@@ -53,13 +54,7 @@ export const DELETE = api(
       ADMIN_PERMISSIONS.manageSearchIndex
     )
     const cleared = await clearQueue()
-    await recordAudit({
-      category: 'settings',
-      action: 'search_index.cleared',
-      targetType: 'setting',
-      targetName: 'Search indexing',
-      details: { files: cleared },
-    })
+    await audit('search_index.cleared', cleared)
     return { cleared, status: await searchIndexStatus(namesVisibleTo(user)) }
   },
   { failure: { message: 'Could not stop indexing' } }

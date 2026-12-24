@@ -1,5 +1,3 @@
-'use client'
-
 import * as React from 'react'
 
 import { ChevronLeft, ChevronRight } from 'lucide-react'
@@ -11,14 +9,12 @@ import { cn } from '@/lib/utils'
 
 import './touch-controls.css'
 
-export type CalendarProps = React.ComponentProps<typeof DayPicker>
-
 function Calendar({
   className,
   classNames,
   showOutsideDays = true,
   ...props
-}: CalendarProps) {
+}: React.ComponentProps<typeof DayPicker>) {
   return (
     <DayPicker
       showOutsideDays={showOutsideDays}
@@ -82,6 +78,5 @@ function Calendar({
     />
   )
 }
-Calendar.displayName = 'Calendar'
 
 export { Calendar }

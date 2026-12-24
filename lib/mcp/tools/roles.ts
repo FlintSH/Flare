@@ -2,7 +2,11 @@ import * as z from 'zod'
 
 import { setAuditTarget } from '@/lib/audit'
 import { prisma } from '@/lib/database/prisma'
-import { ALL_PERMISSIONS, PERMISSION_GROUPS } from '@/lib/permissions/catalog'
+import {
+  ALL_PERMISSIONS,
+  PERMISSION_GROUPS,
+  type RoleSummary,
+} from '@/lib/permissions/catalog'
 import { EVERYONE_ROLE, ROLE_LIMITS } from '@/lib/permissions/policy'
 import {
   type RoleChangeCheck,
@@ -111,15 +115,7 @@ const roleRowSchema = z.object({
 })
 type RoleRow = z.infer<typeof roleRowSchema>
 
-function roleRow(role: {
-  id: string
-  name: string
-  description: string
-  color: string
-  position: number
-  systemKey: string | null
-  permissions: string[]
-}): RoleRow {
+function roleRow(role: RoleSummary): RoleRow {
   return compact({
     id: role.id,
     name: role.name,

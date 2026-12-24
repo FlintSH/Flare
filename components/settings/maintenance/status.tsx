@@ -8,6 +8,7 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
 
+import { copyText } from '@/lib/client/clipboard'
 import { apiRequest } from '@/lib/client/request'
 import type {
   AttentionItem,
@@ -15,6 +16,7 @@ import type {
 } from '@/lib/maintenance/types'
 import { cn } from '@/lib/utils'
 
+import { toastError } from '@/hooks/toast-error'
 import { toast } from '@/hooks/use-toast'
 
 import { ActionButton, Dot } from './shared'
@@ -23,17 +25,10 @@ import { CleanUploads, type StorageActions } from './storage'
 const diagnostics = '/api/settings/maintenance/diagnostics'
 
 async function copyDiagnostics() {
-  try {
-    const report = await apiRequest(diagnostics)
-    await navigator.clipboard.writeText(JSON.stringify(report, null, 2))
+  const report = await apiRequest(diagnostics).catch(() => null)
+  if (report && (await copyText(JSON.stringify(report, null, 2))))
     toast({ title: 'Diagnostics copied' })
-  } catch {
-    toast({
-      title: 'Couldn’t copy diagnostics',
-      description: 'Try Download JSON instead.',
-      variant: 'destructive',
-    })
-  }
+  else toastError('Couldn’t copy diagnostics', 'Try Download JSON instead.')
 }
 
 function summarizeStatus(snapshot: MaintenanceSnapshot): {

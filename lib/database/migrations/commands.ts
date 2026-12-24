@@ -21,7 +21,6 @@ import {
   readMigrations,
 } from './history'
 import {
-  ScriptError,
   applyMigrations,
   markApplied,
   markRolledBack,
@@ -46,12 +45,7 @@ Each uses DATABASE_URL, and db execute also takes --url and --file.`
 /** Prints an error the way the Prisma CLI does. */
 export function printError(error: unknown): void {
   const { code, message } = asDatabaseError(error)
-  // Only the line, because a script for `db execute` may hold a password.
-  const place =
-    error instanceof ScriptError
-      ? `\n\nThe statement starts on line ${error.statement.line} of the script.`
-      : ''
-  console.error(`Error: ${code ? `${code}\n\n` : ''}${message}${place}\n`)
+  console.error(`Error: ${code ? `${code}\n\n` : ''}${message}\n`)
 }
 
 export function databaseUrl(): string {

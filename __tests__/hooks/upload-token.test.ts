@@ -1,100 +1,62 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+// @vitest-environment jsdom
+import { type ReactNode, createElement } from 'react'
+
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { act } from '@testing-library/react'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
 import { useUploadToken } from '@/hooks/use-upload-token'
 
-// Keeps hook state across explicit renders without a browser renderer.
-const harness = vi.hoisted(() => ({
-  slots: [] as unknown[],
-  cursor: 0,
-  toast: vi.fn(),
-}))
+import { hookRenderer } from '../fixtures/hook'
 
-vi.mock('react', () => ({
-  useState: (initial: unknown) => {
-    const index = harness.cursor++
-    if (!(index in harness.slots)) harness.slots[index] = initial
-    return [
-      harness.slots[index],
-      (next: unknown) => {
-        harness.slots[index] =
-          typeof next === 'function' ? next(harness.slots[index]) : next
-      },
-    ]
-  },
-  useCallback: (callback: unknown) => callback,
-  // The test loads the token itself.
-  useEffect: () => {},
-}))
-vi.mock('@/hooks/use-toast', () => ({
-  useToast: () => ({ toast: harness.toast }),
-}))
+const toast = vi.hoisted(() => vi.fn())
+vi.mock('@/hooks/use-toast', () => ({ toast }))
+const session = {
+  status: 'authenticated',
+  data: { user: { id: 'ada', sessionId: 'browser' } },
+}
+vi.mock('@/lib/auth/client', () => ({ useSession: () => session }))
 
 const fetchMock = vi.fn<typeof fetch>()
-
-function render() {
-  harness.cursor = 0
-  // eslint-disable-next-line react-hooks/rules-of-hooks
-  return useUploadToken()
-}
+const client = new QueryClient()
+const { render, unmount } = hookRenderer(
+  () => useUploadToken(),
+  ({ children }: { children: ReactNode }) =>
+    createElement(QueryClientProvider, { client }, children)
+)
 
 beforeEach(() => {
-  harness.slots = []
-  harness.toast.mockReset()
-  fetchMock.mockReset()
   vi.stubGlobal('fetch', fetchMock)
   vi.spyOn(console, 'error').mockImplementation(() => {})
 })
+afterEach(() => {
+  unmount()
+  vi.unstubAllGlobals()
+  vi.restoreAllMocks()
+})
 
-describe('account upload token', () => {
-  it('loads and replaces the token', async () => {
-    fetchMock
-      .mockResolvedValueOnce(Response.json({ uploadToken: 'first' }))
-      .mockResolvedValueOnce(Response.json({ uploadToken: 'second' }))
-    await render().handleLoadToken()
-    expect(render().uploadToken).toBe('first')
-    await render().handleRefreshToken()
-    expect(render().uploadToken).toBe('second')
-    expect(fetchMock).toHaveBeenLastCalledWith(
-      '/api/profile/upload-token',
-      expect.objectContaining({ method: 'POST' })
-    )
-    expect(harness.toast).toHaveBeenCalledWith({
-      title: 'Upload token replaced',
-      description:
-        'Update older tools with the new token. Named connections keep working.',
-    })
-  })
-
-  it('shows the server’s reason when it refuses', async () => {
-    fetchMock.mockResolvedValueOnce(
-      Response.json({ error: 'Too many requests' }, { status: 429 })
-    )
-    await render().handleRefreshToken()
-    expect(harness.toast).toHaveBeenCalledWith({
+it.each([
+  [
+    Response.json({ error: 'Too many requests' }, { status: 429 }),
+    'Too many requests',
+  ],
+  [new Response('Bad gateway', { status: 502 }), 'Try again.'],
+])(
+  'keeps the token and says why when it can’t be replaced',
+  async (refusal, reason) => {
+    fetchMock.mockResolvedValueOnce(Response.json({ uploadToken: 'first' }))
+    render()
+    await vi.waitFor(() => expect(render().uploadToken).toBe('first'))
+    fetchMock.mockResolvedValueOnce(refusal)
+    await act(() => render().handleRefreshToken())
+    expect(toast).toHaveBeenLastCalledWith({
       title: 'Couldn’t replace upload token',
-      description: 'Too many requests',
+      description: reason,
       variant: 'destructive',
     })
-  })
-
-  it('keeps its own message when the server gives no reason or cannot be reached', async () => {
-    fetchMock
-      .mockResolvedValueOnce(new Response('Bad gateway', { status: 502 }))
-      .mockRejectedValueOnce(new TypeError('Failed to fetch'))
-    await render().handleLoadToken()
-    await render().handleRefreshToken()
-    expect(harness.toast.mock.calls.map(([notice]) => notice)).toEqual([
-      {
-        title: 'Couldn’t load upload token',
-        description: 'Try again.',
-        variant: 'destructive',
-      },
-      {
-        title: 'Couldn’t replace upload token',
-        description: 'Try again.',
-        variant: 'destructive',
-      },
-    ])
-    expect(render().isLoadingToken).toBe(false)
-  })
-})
+    expect(render()).toMatchObject({
+      uploadToken: 'first',
+      isLoadingToken: false,
+    })
+  }
+)

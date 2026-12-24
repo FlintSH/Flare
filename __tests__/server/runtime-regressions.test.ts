@@ -1,20 +1,14 @@
 // @vitest-environment jsdom
 import { createElement, useState } from 'react'
 
-import {
-  fetchRouteData,
-  getCachedRouteData,
-  invalidateRouteDataCache,
-  routeDataSearch,
-  sessionCacheIdentity,
-} from '@/client/bootstrap'
+import { routeDataSearch } from '@/client/bootstrap'
 import { serveStaticFile } from '@/server/static'
 import { act, fireEvent, render, screen } from '@testing-library/react'
 import { mkdir, mkdtemp, rm, utimes, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { gzipSync } from 'node:zlib'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it } from 'vitest'
 
 import { RouterProvider } from '@/lib/router/context'
 import {
@@ -68,7 +62,7 @@ describe('RouterProvider external history writes', () => {
     const SECTIONS = ['general', 'appearance', 'email'] as const
     function SettingsProbe() {
       const router = useRouter()
-      const [section] = usePreferenceSection(SECTIONS, 'general')
+      const [section] = usePreferenceSection(SECTIONS)
       const [draft, setDraft] = useState('unsaved-value')
       return createElement(
         'div',
@@ -111,13 +105,43 @@ describe('RouterProvider external history writes', () => {
     expect(screen.getByTestId('draft').textContent).toBe('edited-value')
   })
 
+  it('draws the section a link from another page names, not the first one', async () => {
+    window.history.replaceState(null, '', '/dashboard')
+
+    const SECTIONS = ['general', 'appearance'] as const
+    const drawn = new Set<string>()
+    function Settings() {
+      const [section] = usePreferenceSection(SECTIONS)
+      drawn.add(section)
+      return null
+    }
+    function App() {
+      const router = useRouter()
+      if (usePathname() === '/dashboard/settings')
+        return createElement(Settings)
+      return createElement(
+        'button',
+        {
+          onClick: () => router.push('/dashboard/settings?section=appearance'),
+        },
+        'Open appearance'
+      )
+    }
+    render(createElement(RouterProvider, null, createElement(App)))
+    await act(async () => {
+      fireEvent.click(screen.getByText('Open appearance'))
+    })
+
+    expect([...drawn]).toEqual(['appearance'])
+  })
+
   it('ignores cross-pathname router.push events in usePreferenceSection so destination query stays intact', async () => {
     window.history.replaceState(null, '', '/dashboard/profile?section=account')
 
     const PROFILE_SECTIONS = ['account', 'security'] as const
     function ProfileProbe() {
       const router = useRouter()
-      const [section] = usePreferenceSection(PROFILE_SECTIONS, 'account')
+      const [section] = usePreferenceSection(PROFILE_SECTIONS)
       return createElement(
         'div',
         null,
@@ -146,51 +170,7 @@ describe('RouterProvider external history writes', () => {
   })
 })
 
-describe('route data cache session isolation', () => {
-  afterEach(() => {
-    invalidateRouteDataCache()
-    vi.restoreAllMocks()
-  })
-
-  it('isolates cached route responses by account identity', async () => {
-    const userA = sessionCacheIdentity({
-      user: {
-        id: 'user-a',
-        roles: [{ id: 'role-user', name: 'User' }],
-        emailAccessRequired: false,
-      },
-    } as never)
-    const userB = sessionCacheIdentity({
-      user: {
-        id: 'user-b',
-        roles: [{ id: 'role-user', name: 'User' }],
-        emailAccessRequired: false,
-      },
-    } as never)
-
-    vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
-      new Response(
-        JSON.stringify({
-          title: 'Profile A',
-          page: { kind: 'dashboard' },
-        }),
-        { status: 200, headers: { 'content-type': 'application/json' } }
-      )
-    )
-
-    const resultA = await fetchRouteData('/dashboard/profile', '', {
-      sessionIdentity: userA,
-    })
-    expect(resultA.title).toBe('Profile A')
-    expect(getCachedRouteData('/dashboard/profile', '', userA)?.title).toBe(
-      'Profile A'
-    )
-    expect(getCachedRouteData('/dashboard/profile', '', userB)).toBeNull()
-
-    invalidateRouteDataCache()
-    expect(getCachedRouteData('/dashboard/profile', '', userA)).toBeNull()
-  })
-
+describe('routeDataSearch', () => {
   it('ignores client-owned query changes for Settings and Profile while keeping server-significant queries', () => {
     expect(routeDataSearch('/dashboard/settings', '?section=email')).toBe('')
     expect(
@@ -275,6 +255,33 @@ describe('serveStaticFile precompressed variants', () => {
     )
     expect(rawRes?.headers.get('content-encoding')).toBeNull()
     expect(await rawRes?.text()).toBe('console.log("hello world")')
+  })
+
+  it('never reads outside its folder', async () => {
+    tempDir = await mkdtemp(path.join(os.tmpdir(), 'flare-static-'))
+    const assetsDir = path.join(tempDir, 'assets')
+    await mkdir(assetsDir)
+    await writeFile(path.join(tempDir, 'secret.txt'), 'secret')
+    for (const name of [
+      '../secret.txt',
+      '..%2fsecret.txt',
+      '%2e%2e/secret.txt',
+      'a/..%2f..%2fsecret.txt',
+      '..%5csecret.txt',
+      '%2fsecret.txt',
+      'secret.txt%00',
+      '%E0%A4%A',
+      '',
+    ])
+      expect(
+        await serveStaticFile(
+          new Request('http://localhost/assets/x'),
+          assetsDir,
+          name,
+          'no-store'
+        ),
+        name
+      ).toBeNull()
   })
 
   it('unpacks a script the build kept only compressed for a client that takes neither form', async () => {

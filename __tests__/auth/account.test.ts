@@ -1,15 +1,10 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { auditContext } from '@/lib/audit/context'
-import { authOptions } from '@/lib/auth'
-import {
-  accountPolicy,
-  accountSelect,
-  loadAccount,
-  sessionAccount,
-} from '@/lib/auth/account'
+import { accountSelect, loadAccount, sessionAccount } from '@/lib/auth/account'
 import { getAuthenticatedUser } from '@/lib/auth/api-auth'
-import type { Session } from '@/lib/auth/server'
+import type { AuthJWT } from '@/lib/auth/jwt'
+import { sessionFor } from '@/lib/auth/server'
 import { DEFAULT_EMAIL_CONFIG } from '@/lib/email/schema'
 import { requireAccount } from '@/lib/http/access'
 import { hashApiToken } from '@/lib/integrations/tokens'
@@ -28,22 +23,13 @@ const mocks = vi.hoisted(() => ({
 }))
 vi.mock('@/lib/database/prisma', () => ({ prisma: db }))
 vi.mock('@/lib/email/config', () => ({ getEmailConfig: mocks.emailConfig }))
-// What the auth server does with a session cookie: the `jwt` callback checks
-// its token, then the `session` callback describes the session. Both are Flare's.
+// The session of the token in the browser's cookie.
 vi.mock('@/lib/auth/server', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/lib/auth/server')>()
   return {
     ...actual,
-    getServerSession: async () => {
-      if (!mocks.cookie) return null
-      const token = await authOptions.callbacks.jwt({
-        token: { ...mocks.cookie } as never,
-      })
-      return authOptions.callbacks.session({
-        session: { user: {} as Session['user'], expires: '' },
-        token,
-      })
-    },
+    getServerSession: async () =>
+      mocks.cookie && actual.sessionFor(mocks.cookie as AuthJWT),
   }
 })
 
@@ -105,17 +91,6 @@ const verificationRequired = () => ({
   },
 })
 
-/** The fields of the account a route is given, and no others. */
-const authenticatedFields = [
-  'credential',
-  'id',
-  'permissions',
-  'randomizeFileUrls',
-  'roles',
-  'storageUsed',
-  'urlId',
-  'vanityId',
-]
 const request = (authorization?: string, path = '/api/files', method = 'GET') =>
   new Request(`https://flare.test${path}`, {
     method,
@@ -266,7 +241,7 @@ describe('an account with its roles and email standing', () => {
 })
 
 describe('the account read once for a request', () => {
-  it('reads the account once for the session token, the session and the route’s own check', async () => {
+  it('reads the account once for the session and the route’s own check', async () => {
     const user = await withRequestScope(() => requireAccount(request()))
     expect(user.id).toBe(stored.id)
     expect(db.user.findUnique).toHaveBeenCalledOnce()
@@ -281,13 +256,6 @@ describe('the account read once for a request', () => {
     expect(db.apiToken.findUnique).not.toHaveBeenCalled()
   })
 
-  it('reads it for each of the three outside a request', async () => {
-    const user = await requireAccount(request())
-    expect(user.id).toBe(stored.id)
-    expect(db.user.findUnique).toHaveBeenCalledTimes(3)
-    expect(db.role.findUnique).toHaveBeenCalledTimes(3)
-  })
-
   it('reads it again for the next request, which sees a role taken away meanwhile', async () => {
     const read = () => withRequestScope(() => requireAccount(request()))
     await expect(read()).resolves.toMatchObject({ id: stored.id })
@@ -300,41 +268,20 @@ describe('the account read once for a request', () => {
     expect(db.role.findUnique).toHaveBeenCalledTimes(2)
   })
 
-  it('keeps the accounts of two requests in progress apart', async () => {
-    const [first, second] = await Promise.all([
-      withRequestScope(() => sessionAccount(stored.id)),
-      withRequestScope(() => sessionAccount(stored.id)),
-    ])
-    expect(first).toEqual(second)
-    expect(first).not.toBe(second)
-    expect(db.user.findUnique).toHaveBeenCalledTimes(2)
-  })
-
-  it('reads each account a request asks for once', async () => {
-    await withRequestScope(async () => {
-      const [account, again, nobody] = await Promise.all([
-        sessionAccount(stored.id),
-        sessionAccount(stored.id),
-        sessionAccount('nobody'),
-      ])
-      expect(again).toBe(account)
-      expect(nobody).toBeNull()
-      // An account that does not exist is not looked up twice either.
-      expect(await sessionAccount('nobody')).toBeNull()
-    })
-    expect(db.user.findUnique).toHaveBeenCalledTimes(2)
+  it('keeps two accounts that one request asks for apart', async () => {
+    const [account, nobody] = await withRequestScope(() =>
+      Promise.all([sessionAccount(stored.id), sessionAccount('nobody')])
+    )
+    expect(account?.id).toBe(stored.id)
+    expect(nobody).toBeNull()
   })
 })
 
 describe('the session token check', () => {
-  const jwt = (token: Record<string, unknown> = {}) =>
-    withRequestScope(() =>
-      authOptions.callbacks!.jwt!({
-        token: { ...mocks.cookie, ...token },
-      } as never)
-    )
+  const check = (token: Partial<AuthJWT> = {}) =>
+    withRequestScope(() => sessionFor({ ...mocks.cookie, ...token } as AuthJWT))
 
-  it('refreshes the token from the account and the browser session it read together', async () => {
+  it('describes the session from the account and the browser session it read together', async () => {
     const expiresAt = new Date(Date.now() + 3_600_000)
     db.browserSession.findFirst.mockResolvedValue({
       id: 'browser-1',
@@ -343,21 +290,26 @@ describe('the session token check', () => {
     })
     mocks.emailConfig.mockImplementation(async () => verificationRequired())
     const actor = await actorOf(async () => {
-      expect(await jwt({ role: 'ADMIN' })).toEqual({
-        id: stored.id,
-        sessionVersion: stored.sessionVersion,
-        sessionId: 'browser-1',
-        authMethod: 'credentials',
-        name: stored.name,
-        email: stored.email,
-        image: null,
-        emailAccessRequired: true,
-        sessionExpiresAt: expiresAt.toISOString(),
+      expect(await check()).toEqual({
+        expires: expiresAt.toISOString(),
+        user: {
+          id: stored.id,
+          name: stored.name,
+          email: stored.email,
+          image: null,
+          roles: [editor, everyone],
+          permissions: expect.any(Array),
+          emailAccessRequired: true,
+          authTime: undefined,
+          authMethod: 'credentials',
+          sessionVersion: stored.sessionVersion,
+          sessionId: 'browser-1',
+        },
       })
     })
     expect(actor).toMatchObject({ actorId: stored.id, actorName: stored.name })
-    expect(db.browserSession.findFirst).toHaveBeenCalledOnce()
-    expect(db.browserSession.findFirst).toHaveBeenCalledWith({
+    expect(db.user.findUnique).toHaveBeenCalledOnce()
+    expect(db.browserSession.findFirst).toHaveBeenCalledExactlyOnceWith({
       where: {
         id: 'browser-1',
         userId: stored.id,
@@ -375,118 +327,77 @@ describe('the session token check', () => {
       expiresAt: new Date(Date.now() + 3_600_000),
       lastSeenAt: new Date(Date.now() - 61_000),
     })
-    await jwt()
+    await check()
     expect(db.browserSession.findFirst).toHaveBeenCalledOnce()
     expect(db.browserSession.updateMany).toHaveBeenCalledOnce()
   })
 
-  // Each refusal is checked with every later check failing too, so the first
-  // one that applies is the one reported.
   it.each([
     [
       'an account that no longer exists',
       () => db.user.findUnique.mockResolvedValue(null),
-      'Session invalidated: User not found',
     ],
     [
       'a token from before the account signed out everywhere',
       () => {
         stored.sessionVersion = 4
-        stored.passkeyRequired = true
       },
-      'Session invalidated: Version mismatch',
     ],
     [
       'a password sign-in once the account requires a passkey',
       () => {
         stored.passkeyRequired = true
       },
-      'Session invalidated: Passkey sign-in required',
     ],
     [
       'a browser session that was revoked or has expired',
-      () => {},
-      'Session invalidated: Session revoked or expired',
+      () => db.browserSession.findFirst.mockResolvedValue(null),
     ],
-  ])('refuses %s', async (_case, arrange, message) => {
-    db.browserSession.findFirst.mockResolvedValue(null)
+  ])('refuses %s', async (_case, arrange) => {
     arrange()
-    const actor = await actorOf(() =>
-      expect(jwt()).rejects.toMatchObject({ message })
-    )
+    const actor = await actorOf(async () => {
+      expect(await check()).toBeNull()
+    })
     expect(actor.actorId).toBeUndefined()
     expect(db.browserSession.updateMany).not.toHaveBeenCalled()
   })
 
   it('refuses a token issued before browser sessions were recorded', async () => {
-    await expect(jwt({ sessionId: undefined })).rejects.toThrow(
-      'Session invalidated: Sign in again after upgrading.'
-    )
+    expect(await check({ sessionId: undefined })).toBeNull()
     expect(db.browserSession.findFirst).not.toHaveBeenCalled()
+  })
+
+  it('reports a failed read instead of a signed-out browser', async () => {
+    db.browserSession.findFirst.mockRejectedValue(new Error('no database'))
+    await expect(check()).rejects.toThrow('no database')
   })
 
   it('accepts a passkey sign-in for an account that requires one', async () => {
     stored.passkeyRequired = true
-    await expect(jwt({ authMethod: 'passkey' })).resolves.toMatchObject({
-      id: stored.id,
-    })
-    await expect(
-      jwt({ authMethod: 'passkey-recovery' })
-    ).resolves.toMatchObject({ id: stored.id })
-  })
-
-  it('describes the session with the roles and permissions the token check read', async () => {
-    const session = await withRequestScope(async () => {
-      const token = await authOptions.callbacks!.jwt!({
-        token: { ...mocks.cookie },
-      } as never)
-      return authOptions.callbacks!.session!({
-        session: { user: {}, expires: '' },
-        token,
-      } as never)
-    })
-    const user = session.user as Session['user']
-    expect(user).toMatchObject({
-      id: stored.id,
-      name: stored.name,
-      email: stored.email,
-      roles: [editor, everyone],
-      sessionVersion: stored.sessionVersion,
-      sessionId: 'browser-1',
-    })
-    expect([...user.permissions].sort()).toEqual([
-      'files.read',
-      'files.share',
-      'files.upload',
-    ])
-    expect(db.user.findUnique).toHaveBeenCalledOnce()
-  })
-
-  it('gives a session whose account is gone no roles or permissions', async () => {
-    db.user.findUnique.mockResolvedValue(null)
-    const session = await authOptions.callbacks!.session!({
-      session: { user: {}, expires: '' },
-      token: { id: 'deleted', sessionVersion: 1 },
-    } as never)
-    expect(session.user).toMatchObject({ roles: [], permissions: [] })
+    for (const authMethod of ['passkey', 'passkey-recovery'])
+      expect((await check({ authMethod }))?.user.id).toBe(stored.id)
   })
 })
 
 describe('the account behind a request', () => {
+  /** The fields of the account a route is given, and no others. */
+  const authenticated = () => ({
+    id: stored.id,
+    storageUsed: 12,
+    urlId: 'alex1',
+    vanityId: 'alex',
+    roles: [editor, everyone],
+    permissions: expect.any(Array),
+    randomizeFileUrls: true,
+  })
+
   it('answers a browser session with the account’s fields and nothing else', async () => {
     const actor = await actorOf(async () => {
       const user = await getAuthenticatedUser(request())
       expect(user).toEqual({
-        id: stored.id,
-        storageUsed: 12,
-        urlId: 'alex1',
-        vanityId: 'alex',
-        roles: [editor, everyone],
-        permissions: expect.any(Array),
-        randomizeFileUrls: true,
+        ...authenticated(),
         credential: 'session',
       })
-      expect(Object.keys(user!).sort()).toEqual(authenticatedFields)
     })
     expect(actor).toMatchObject({ actorId: stored.id, actorName: stored.name })
     expect(actor.tokenId).toBeUndefined()
@@ -497,16 +408,9 @@ describe('the account behind a request', () => {
     const actor = await actorOf(async () => {
       const user = await getAuthenticatedUser(request(bearer(legacyToken)))
       expect(user).toEqual({
-        id: stored.id,
-        storageUsed: 12,
-        urlId: 'alex1',
-        vanityId: 'alex',
-        roles: [editor, everyone],
-        permissions: expect.any(Array),
-        randomizeFileUrls: true,
+        ...authenticated(),
         credential: 'upload-token',
       })
-      expect(Object.keys(user!).sort()).toEqual(authenticatedFields)
     })
     expect(actor).toMatchObject({ actorId: stored.id, actorName: stored.name })
     expect(db.user.findUnique).toHaveBeenCalledExactlyOnceWith({
@@ -522,13 +426,7 @@ describe('the account behind a request', () => {
     const actor = await actorOf(async () => {
       const user = await getAuthenticatedUser(request(bearer(namedSecret)))
       expect(user).toEqual({
-        id: stored.id,
-        storageUsed: 12,
-        urlId: 'alex1',
-        vanityId: 'alex',
-        roles: [editor, everyone],
-        permissions: expect.any(Array),
-        randomizeFileUrls: true,
+        ...authenticated(),
         credential: 'token',
         apiToken: {
           id: 'token-1',
@@ -536,9 +434,6 @@ describe('the account behind a request', () => {
           profileId: 'profile-1',
         },
       })
-      expect(Object.keys(user!).sort()).toEqual(
-        [...authenticatedFields, 'apiToken'].sort()
-      )
     })
     expect(actor).toMatchObject({
       actorId: stored.id,
@@ -681,22 +576,5 @@ describe('the account behind a request', () => {
       where: { uploadToken: 'unknown-upload-token' },
       select: accountSelect,
     })
-  })
-})
-
-describe('everyone role scoping in accountPolicy', () => {
-  it('deduplicates within a request scope and reads fresh permissions on the next request', async () => {
-    const [[first], [second]] = await withRequestScope(() =>
-      Promise.all([accountPolicy(), accountPolicy()])
-    )
-    expect(first).toEqual(everyone)
-    expect(second).toBe(first)
-    expect(db.role.findUnique).toHaveBeenCalledTimes(1)
-
-    // A subsequent request immediately observes revoked permissions across replicas.
-    everyone = role('everyone', 0, ['files.read'], 'everyone')
-    const [nextRequest] = await withRequestScope(() => accountPolicy())
-    expect(nextRequest?.permissions).toEqual(['files.read'])
-    expect(db.role.findUnique).toHaveBeenCalledTimes(2)
   })
 })

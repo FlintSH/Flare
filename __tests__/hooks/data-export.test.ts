@@ -9,7 +9,7 @@ import {
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { ProfileExport } from '@/components/profile/export'
+import { ProfileExport } from '@/components/profile/export/profile-export'
 
 import type { PreparedExport } from '@/lib/users/export-shared'
 
@@ -29,7 +29,7 @@ const server = vi.hoisted(() => ({
 }))
 
 vi.mock('@/hooks/use-toast', () => ({
-  useToast: () => ({ toast: server.toast }),
+  toast: server.toast,
 }))
 
 vi.mock('@/lib/auth/client', () => ({

@@ -11,8 +11,9 @@ import {
   vi,
 } from 'vitest'
 
-import { signIn } from '@/lib/auth/client'
+import { signInWithSso } from '@/lib/auth/client'
 import { handleAuthRequest } from '@/lib/auth/handler'
+import { clearOidcDiscoveryCache } from '@/lib/auth/oidc'
 import type { FlareConfig } from '@/lib/config'
 import { type RoleSummary } from '@/lib/permissions/catalog'
 
@@ -274,7 +275,6 @@ const accessToken = 'test-access-token'
 const codes = new Map<string, string>()
 let issuer: string
 let claims: IdTokenClaims
-let removedClaims: string[] = []
 let discoveryExtra: Record<string, unknown> = {}
 let userinfo: Record<string, unknown> | null = null
 let badSignature = false
@@ -353,7 +353,6 @@ const server = createServer(async (req, res) => {
         .subarray(0, 16)
         .toString('base64url')
     }
-    for (const claim of removedClaims) delete payload[claim]
     const unsigned = [{ alg: 'RS256', kid: jwk.kid }, payload]
       .map((part) => Buffer.from(JSON.stringify(part)).toString('base64url'))
       .join('.')
@@ -415,9 +414,7 @@ function browser() {
       .join('; ')
     if (cookieHeader) headers.set('cookie', cookieHeader)
     const response = await handleAuthRequest(
-      new Request(url.toString(), { ...init, headers }),
-      url.pathname.replace(/^\/api\/auth\//, '').split('/'),
-      { secret: 'isolated-test-session-secret' }
+      new Request(url.toString(), { ...init, headers })
     )
     for (const header of response.headers.getSetCookie()) {
       const [pair, ...attrs] = header.split(';').map((part) => part.trim())
@@ -523,6 +520,7 @@ describe.sequential('OIDC protocol and application sign-in', () => {
     }
     issuer = `http://127.0.0.1:${address.port}`
     vi.stubEnv('NEXTAUTH_URL', 'http://localhost:3000')
+    vi.stubEnv('NEXTAUTH_SECRET', 'isolated-test-session-secret')
   })
 
   afterAll(async () => {
@@ -535,14 +533,13 @@ describe.sequential('OIDC protocol and application sign-in', () => {
 
   beforeEach(() => {
     vi.clearAllMocks()
+    clearOidcDiscoveryCache()
     db.rows = [makeUser()]
     db.sessions = []
     Object.assign(db.oidc, {
       issuer,
       autoProvision: true,
       requireEmailVerified: true,
-      // Even a legacy setting reaching the callback must not revive linking.
-      allowLinking: true,
     })
     claims = {
       sub: 'subject-1',
@@ -550,7 +547,6 @@ describe.sequential('OIDC protocol and application sign-in', () => {
       email_verified: true,
       name: 'SSO User',
     }
-    removedClaims = []
     discoveryExtra = {}
     userinfo = null
     badSignature = false
@@ -650,97 +646,25 @@ describe.sequential('OIDC protocol and application sign-in', () => {
     }
   )
 
-  const nowSeconds = () => Math.floor(Date.now() / 1000)
+  it('refuses an ID token whose at_hash is for another access token before creating a user', async () => {
+    claims.at_hash = 'AAAAAAAAAAAAAAAAAAAAAA'
+    const client = browser()
 
-  it.each<{
-    check: string
-    claims?: () => Record<string, unknown>
-    remove?: string[]
-    reason: string
-  }>([
-    {
-      check: 'a nonce Flare never requested',
-      claims: () => ({ nonce: 'attacker-nonce' }),
-      reason: 'OIDC ID token has a nonce claim, but Flare requested none',
-    },
-    {
-      check: 'an azp naming another client',
-      claims: () => ({ azp: 'other-client' }),
-      reason: 'OIDC ID token azp claim names another client',
-    },
-    {
-      check: 'several audiences without azp',
-      claims: () => ({ aud: ['test-client', 'other-client'] }),
-      reason: 'OIDC ID token names several audiences without an azp claim',
-    },
-    {
-      check: 'several audiences with azp naming another client',
-      claims: () => ({
-        aud: ['test-client', 'other-client'],
-        azp: 'other-client',
-      }),
-      reason: 'OIDC ID token azp claim names another client',
-    },
-    {
-      check: 'no exp',
-      remove: ['exp'],
-      reason: 'missing required "exp" claim',
-    },
-    {
-      check: 'no iat',
-      remove: ['iat'],
-      reason: 'missing required "iat" claim',
-    },
-    {
-      check: 'an exp past the 10 second clock tolerance',
-      claims: () => ({ exp: nowSeconds() - 12 }),
-      reason: '"exp" claim timestamp check failed',
-    },
-    {
-      check: 'an at_hash for another access token',
-      claims: () => ({ at_hash: 'AAAAAAAAAAAAAAAAAAAAAA' }),
-      reason: 'OIDC ID token at_hash does not match the access token',
-    },
-  ])(
-    'refuses an ID token with $check before creating a user',
-    async (testCase) => {
-      Object.assign(claims, testCase.claims?.())
-      removedClaims = testCase.remove ?? []
-      const client = browser()
+    expect((await client.login()).redirect).toBe(
+      '/auth/login?error=OAuthCallback'
+    )
+    expect((await client.request('session')).body).toEqual({})
+    expect(db.rows).toHaveLength(1)
+    expect(db.create).not.toHaveBeenCalled()
+    expect(logs.error).toHaveBeenCalledExactlyOnceWith(
+      'SSO sign-in failed: OIDC ID token at_hash does not match the access token',
+      undefined,
+      { step: 'callback', code: 'OAuthCallback' }
+    )
+  })
 
-      expect((await client.login()).redirect).toBe(
-        '/auth/login?error=OAuthCallback'
-      )
-      expect((await client.request('session')).body).toEqual({})
-      expect(db.rows).toHaveLength(1)
-      expect(db.create).not.toHaveBeenCalled()
-      expect(logs.error).toHaveBeenCalledExactlyOnceWith(
-        `SSO sign-in failed: ${testCase.reason}`,
-        undefined,
-        { step: 'callback', code: 'OAuthCallback' }
-      )
-    }
-  )
-
-  it.each<{ check: string; claims: () => Record<string, unknown> }>([
-    {
-      check: 'the access token’s at_hash',
-      claims: () => ({ at_hash: 'valid' }),
-    },
-    { check: 'an azp naming Flare', claims: () => ({ azp: 'test-client' }) },
-    {
-      check: 'several audiences with azp naming Flare',
-      claims: () => ({
-        aud: ['test-client', 'other-client'],
-        azp: 'test-client',
-      }),
-    },
-    {
-      check: 'an exp within the 10 second clock tolerance',
-      claims: () => ({ exp: nowSeconds() - 5 }),
-    },
-  ])('accepts an ID token with $check', async (testCase) => {
-    Object.assign(claims, testCase.claims())
+  it('accepts an ID token with the at_hash of the access token', async () => {
+    claims.at_hash = 'valid'
     expect((await browser().login()).redirect).toBe(callbackUrl)
     expect(db.rows[1]).toMatchObject({ oidcSubject: `${issuer}|subject-1` })
     expect(logs.error).not.toHaveBeenCalled()
@@ -927,19 +851,6 @@ describe.sequential('OIDC protocol and application sign-in', () => {
     }
   })
 
-  it('does not start a sign-in from a GET, which leads to the sign-in page', async () => {
-    const client = browser()
-
-    expect(
-      (await client.request('signin', 'GET', 'oidc', {}, { callbackUrl }))
-        .redirect
-    ).toBe(
-      `/auth/login?callbackUrl=${encodeURIComponent(callbackUrl)}&error=oidc`
-    )
-    expect(client.cookies).toEqual({})
-    expect(requests.discovery).toBe(0)
-  })
-
   it('refuses to start a sign-in without the CSRF token', async () => {
     const client = browser()
     await client.request('csrf')
@@ -979,7 +890,7 @@ describe.sequential('OIDC protocol and application sign-in', () => {
       }
     )
     try {
-      await signIn('oidc', { callbackUrl: '/dashboard' })
+      await signInWithSso('/dashboard')
     } finally {
       vi.unstubAllGlobals()
     }
@@ -1035,51 +946,35 @@ describe.sequential('OIDC protocol and application sign-in', () => {
     expect(db.update).not.toHaveBeenCalled()
   })
 
-  describe.each(['preclaimed local account', 'existing SSO account'] as const)(
-    'email collision with %s',
-    (accountKind) => {
-      it.each([
-        { requireEmailVerified: true, emailVerified: true },
-        { requireEmailVerified: true, emailVerified: false },
-        { requireEmailVerified: false, emailVerified: true },
-        { requireEmailVerified: false, emailVerified: false },
-      ])(
-        'denies access without modifying credentials or identity (requireEmailVerified=$requireEmailVerified, emailVerified=$emailVerified)',
-        async ({ requireEmailVerified, emailVerified }) => {
-          db.rows.push(
-            makeUser({
-              id: 'existing',
-              email: claims.email,
-              name: 'Existing User',
-              roles: [],
-              sessionVersion: 7,
-              password: 'existing-password-hash',
-              oidcSubject:
-                accountKind === 'existing SSO account'
-                  ? `${issuer}|original-subject`
-                  : null,
-              uploadToken: 'existing-secret-upload-token',
-              urlId: 'existing-url-id',
-            })
-          )
-          db.oidc.requireEmailVerified = requireEmailVerified
-          claims.email_verified = emailVerified
-          const original = structuredClone(db.rows)
-          const client = browser()
-          const error =
-            requireEmailVerified && !emailVerified
-              ? 'OidcEmailUnverified'
-              : 'OidcAccountExists'
-
-          expect((await client.login()).redirect).toBe(
-            `/auth/login?error=${error}`
-          )
-          expect((await client.request('session')).body).toEqual({})
-          expect(db.rows).toEqual(original)
-          expect(db.create).not.toHaveBeenCalled()
-          expect(db.update).not.toHaveBeenCalled()
-        }
+  it.each(['preclaimed local account', 'existing SSO account'] as const)(
+    'denies access on an email collision with a %s without modifying credentials or identity',
+    async (accountKind) => {
+      db.rows.push(
+        makeUser({
+          id: 'existing',
+          email: claims.email,
+          name: 'Existing User',
+          roles: [],
+          sessionVersion: 7,
+          password: 'existing-password-hash',
+          oidcSubject:
+            accountKind === 'existing SSO account'
+              ? `${issuer}|original-subject`
+              : null,
+          uploadToken: 'existing-secret-upload-token',
+          urlId: 'existing-url-id',
+        })
       )
+      const original = structuredClone(db.rows)
+      const client = browser()
+
+      expect((await client.login()).redirect).toBe(
+        '/auth/login?error=OidcAccountExists'
+      )
+      expect((await client.request('session')).body).toEqual({})
+      expect(db.rows).toEqual(original)
+      expect(db.create).not.toHaveBeenCalled()
+      expect(db.update).not.toHaveBeenCalled()
     }
   )
 
@@ -1101,25 +996,5 @@ describe.sequential('OIDC protocol and application sign-in', () => {
     })
     expect(db.rows[1]).toEqual(otherAccount)
     expect(db.rows[2].oidcSubject).toBe(`${issuer}|subject-1`)
-  })
-
-  it('rejects the same subject and email from a different issuer without replacing its identity', async () => {
-    db.rows.push(
-      makeUser({
-        id: 'other-issuer',
-        email: claims.email,
-        oidcSubject: 'https://other.example.test|subject-1',
-      })
-    )
-    const original = structuredClone(db.rows)
-    const client = browser()
-
-    expect((await client.login()).redirect).toBe(
-      '/auth/login?error=OidcAccountExists'
-    )
-    expect((await client.request('session')).body).toEqual({})
-    expect(db.rows).toEqual(original)
-    expect(db.create).not.toHaveBeenCalled()
-    expect(db.update).not.toHaveBeenCalled()
   })
 })

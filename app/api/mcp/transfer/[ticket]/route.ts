@@ -37,7 +37,7 @@ import {
   uploadOf,
 } from '@/lib/mcp/transfer'
 import { whileOn } from '@/lib/oauth/http'
-import { uploadLimiter } from '@/lib/security/rate-limit'
+import { spendLimit, uploadLimiter } from '@/lib/security/rate-limit'
 import { directUpload } from '@/lib/uploads/direct'
 import { uploadRoutes } from '@/lib/uploads/http'
 import { exportAccountData } from '@/lib/users/export'
@@ -288,13 +288,7 @@ export const POST = whileOn(
           'This upload URL is in use by another upload, or was already used. If that upload fails the URL can be used again; otherwise call create_upload_url for a new one.'
         )
       try {
-        try {
-          await uploadLimiter.consume(transfer.credential)
-        } catch {
-          throw new HttpError(429, 'Too many requests', {
-            headers: { 'Retry-After': String(uploadLimiter.duration) },
-          })
-        }
+        await spendLimit(uploadLimiter, transfer.credential)
         const { options, filename, passwordHash } = uploadOf(transfer)
         // The URL fixed every option when it was made; the form's fields and
         // the request's headers and query are not read.

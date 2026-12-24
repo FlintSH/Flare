@@ -1,6 +1,7 @@
 import { hash } from 'bcryptjs'
 import {
   afterAll,
+  afterEach,
   beforeAll,
   beforeEach,
   describe,
@@ -26,6 +27,7 @@ suite('account security against disposable PostgreSQL', () => {
   let shared: typeof import('@/lib/auth/security/shared')
   let passkeys: typeof import('@/lib/auth/security/passkeys')
   let auth: typeof import('@/lib/auth')
+  let server: typeof import('@/lib/auth/server')
   let required: typeof import('@/lib/auth/security/required-passkeys')
   let browserSessions: typeof import('@/lib/auth/sessions')
   let password: string
@@ -59,6 +61,7 @@ suite('account security against disposable PostgreSQL', () => {
     shared = await import('@/lib/auth/security/shared')
     passkeys = await import('@/lib/auth/security/passkeys')
     auth = await import('@/lib/auth')
+    server = await import('@/lib/auth/server')
     required = await import('@/lib/auth/security/required-passkeys')
     browserSessions = await import('@/lib/auth/sessions')
     password = await hash('correct test password', 4)
@@ -78,10 +81,31 @@ suite('account security against disposable PostgreSQL', () => {
       },
     })
   })
+  afterEach(() => vi.restoreAllMocks())
   afterAll(async () => {
     await prisma?.$disconnect()
     vi.unstubAllEnvs()
   })
+
+  const owner = () =>
+    prisma.user.findUniqueOrThrow({ where: { id: 'security-owner' } })
+
+  /** Makes `change` land between the next read of accounts and its lock. */
+  function raceAfterRead(
+    method: 'findMany' | 'findUnique',
+    change: () => Promise<unknown>
+  ) {
+    const read = prisma.user[method].bind(prisma.user) as (
+      args: unknown
+    ) => Promise<unknown>
+    vi.spyOn(prisma.user, method).mockImplementationOnce((async (
+      args: unknown
+    ) => {
+      const snapshot = await read(args)
+      await change()
+      return snapshot
+    }) as never)
+  }
 
   async function trackedSession(version = 1, method = 'credentials') {
     const record = await browserSessions.createBrowserSession(
@@ -123,20 +147,18 @@ suite('account security against disposable PostgreSQL', () => {
     })
   }
   function authorizeProvider(id = 'credentials') {
-    const provider = auth.authOptions.providers.find((item) => {
-      const value = item as unknown as { id: string; options?: { id?: string } }
-      return (value.options?.id || value.id) === id
-    }) as unknown as {
-      options: {
-        authorize: (
-          credentials: Record<string, string>,
-          req: { headers: Record<string, string> }
-        ) => Promise<Record<string, unknown> | null>
-      }
-    }
+    const { authorize } = auth.credentialSignIns.find((item) => item.id === id)!
     return (credentials: Record<string, string>) =>
-      provider.options.authorize(credentials, { headers: {} })
+      authorize(credentials, new Headers())
   }
+  /** Whether a cookie holding the tracked session's token still signs in. */
+  const isSignedIn = async ({ user }: Session) =>
+    (await server.sessionFor({
+      id: user.id,
+      sessionVersion: user.sessionVersion!,
+      sessionId: user.sessionId,
+      authMethod: user.authMethod,
+    })) !== null
   async function requirePasskey(version = 1) {
     await addPasskey()
     return required.setPasskeyRequired(session(version, 'passkey'), true)
@@ -172,9 +194,7 @@ suite('account security against disposable PostgreSQL', () => {
     ).toBe(true)
     expect(await prisma.passkeyRecoveryCode.count()).toBe(10)
     expect(await prisma.recoveryCode.count()).toBe(0)
-    const stored = await prisma.user.findUniqueOrThrow({
-      where: { id: 'security-owner' },
-    })
+    const stored = await owner()
     expect(stored).toMatchObject({ passkeyRequired: true, sessionVersion: 2 })
     expect(
       JSON.stringify(await prisma.passkeyRecoveryCode.findMany())
@@ -198,10 +218,7 @@ suite('account security against disposable PostgreSQL', () => {
     await expect(
       required.setPasskeyRequired(session(1, 'passkey'), true)
     ).rejects.toThrow('Add an email')
-    expect(
-      (await prisma.user.findUniqueOrThrow({ where: { id: 'security-owner' } }))
-        .passkeyRequired
-    ).toBe(false)
+    expect((await owner()).passkeyRequired).toBe(false)
     expect(await prisma.passkeyRecoveryCode.count()).toBe(0)
   })
   it('blocks password, authenticator, and old recovery logins while passkeys are required', async () => {
@@ -236,40 +253,18 @@ suite('account security against disposable PostgreSQL', () => {
       data: { oidcSubject: `${issuer}|subject` },
     })
     await requirePasskey()
-    const signIn = auth.authOptions.callbacks!.signIn as unknown as (
-      input: Record<string, unknown>
-    ) => Promise<unknown>
     expect(
-      await signIn({
-        user: {},
-        account: { provider: 'oidc' },
-        profile: { sub: 'subject', email: 'test@example.invalid' },
-      })
-    ).toBe('/auth/login?local=1&error=OidcPasskeyRequired')
-    const jwt = auth.authOptions.callbacks!.jwt as unknown as (
-      input: Record<string, unknown>
-    ) => Promise<Record<string, unknown>>
-    for (const authMethod of ['credentials', 'oidc', 'recovery', undefined]) {
-      await expect(
-        jwt({
-          token: { id: 'security-owner', sessionVersion: 2, authMethod },
-          trigger: 'update',
-          session: {
-            user: { authMethod: 'passkey-recovery', authTime: Date.now() },
-          },
-        })
-      ).rejects.toThrow('Passkey sign-in required')
-    }
-    expect(
-      await jwt({
-        token: {
-          id: 'security-owner',
-          sessionVersion: 2,
-          sessionId: (await trackedSession(2, 'passkey')).user.sessionId,
-          authMethod: 'passkey',
-        },
-      })
-    ).toMatchObject({ authMethod: 'passkey' })
+      await auth.resolveSsoSignIn(
+        { sub: 'subject', email: 'test@example.invalid' },
+        new Headers()
+      )
+    ).toEqual({ refusal: '/auth/login?local=1&error=OidcPasskeyRequired' })
+    const tracked = await trackedSession(2)
+    for (const authMethod of ['credentials', 'oidc', 'recovery', undefined])
+      expect(
+        await isSignedIn({ ...tracked, user: { ...tracked.user, authMethod } })
+      ).toBe(false)
+    expect(await isSignedIn(await trackedSession(2, 'passkey'))).toBe(true)
   })
   it('supports password-free SSO-only emergency recovery and last-code repair', async () => {
     await prisma.user.update({
@@ -291,30 +286,20 @@ suite('account security against disposable PostgreSQL', () => {
     expect(recovered).toMatchObject({ id: 'security-owner', sessionVersion: 2 })
     expect(recovered).not.toHaveProperty('password')
     expect(await prisma.passkeyRecoveryCode.count()).toBe(0)
-    const jwt = auth.authOptions.callbacks!.jwt as unknown as (
-      input: Record<string, unknown>
-    ) => Promise<Record<string, unknown>>
-    const token = await jwt({
-      token: {},
-      user: recovered,
-      account: { provider: 'passkey-recovery' },
-    })
-    expect(token.authMethod).toBe('passkey-recovery')
-    const recoverySession = session(
-      2,
-      token.authMethod as string,
-      token.authTime as number
+    const token = await auth.startSession(
+      recovered!,
+      'passkey-recovery',
+      new Headers()
     )
+    expect(token.authMethod).toBe('passkey-recovery')
+    const recoverySession = session(2, token.authMethod, token.authTime)
     expect(
       await passkeys.registrationOptions(recoverySession, {}, 'Replacement key')
     ).toHaveProperty('challengeId')
     expect(
       (await required.rotatePasskeyRecoveryCodes(recoverySession)).recoveryCodes
     ).toHaveLength(10)
-    expect(
-      (await prisma.user.findUniqueOrThrow({ where: { id: 'security-owner' } }))
-        .passkeyRequired
-    ).toBe(true)
+    expect((await owner()).passkeyRequired).toBe(true)
     expect(
       await required.authenticatePasskeyRecovery('test@example.invalid', code)
     ).toBeNull()
@@ -355,7 +340,7 @@ suite('account security against disposable PostgreSQL', () => {
     ].entries()) {
       expect(
         await authorize({ email, code: enabled.recoveryCodes![index] })
-      ).toMatchObject({ id: 'security-owner', email: 'Test@Example.Invalid' })
+      ).toMatchObject({ id: 'security-owner' })
       expect(await prisma.passkeyRecoveryCode.count()).toBe(9 - index)
     }
   })
@@ -385,7 +370,7 @@ suite('account security against disposable PostgreSQL', () => {
           email: email.toUpperCase(),
           code: enabled.recoveryCodes![0],
         })
-      ).toMatchObject({ id: 'security-owner', email })
+      ).toMatchObject({ id: 'security-owner' })
       expect(await prisma.passkeyRecoveryCode.count()).toBe(9)
     }
   )
@@ -448,62 +433,40 @@ suite('account security against disposable PostgreSQL', () => {
         uploadToken: 'case-variant-account',
       },
     })
-    const lookup = prisma.user.findMany.bind(prisma.user)
-    const spy = vi
-      .spyOn(prisma.user, 'findMany')
-      .mockImplementationOnce((async (
-        args: Parameters<typeof prisma.user.findMany>[0]
-      ) => {
-        const snapshot = await lookup(args)
-        await prisma.user.update({
-          where: { id: 'case-variant-account' },
-          data: { email: 'Test@Example.Invalid' },
-        })
-        return snapshot
-      }) as unknown as typeof prisma.user.findMany)
-    try {
-      expect(
-        await required.authenticatePasskeyRecovery(
-          'test@example.invalid',
-          enabled.recoveryCodes![0]
-        )
-      ).toBeNull()
-      expect(await prisma.passkeyRecoveryCode.count()).toBe(10)
-    } finally {
-      spy.mockRestore()
-    }
+    raceAfterRead('findMany', () =>
+      prisma.user.update({
+        where: { id: 'case-variant-account' },
+        data: { email: 'Test@Example.Invalid' },
+      })
+    )
+    expect(
+      await required.authenticatePasskeyRecovery(
+        'test@example.invalid',
+        enabled.recoveryCodes![0]
+      )
+    ).toBeNull()
+    expect(await prisma.passkeyRecoveryCode.count()).toBe(10)
   })
   it.each(['email', 'sessionVersion'] as const)(
     'preserves dedicated codes when %s changes after the recovery lookup',
     async (changedField) => {
       const enabled = await requirePasskey()
-      const lookup = prisma.user.findMany.bind(prisma.user)
-      const spy = vi
-        .spyOn(prisma.user, 'findMany')
-        .mockImplementationOnce((async (
-          args: Parameters<typeof prisma.user.findMany>[0]
-        ) => {
-          const snapshot = await lookup(args)
-          await prisma.user.update({
-            where: { id: 'security-owner' },
-            data:
-              changedField === 'email'
-                ? { email: 'changed@example.invalid' }
-                : { sessionVersion: { increment: 1 } },
-          })
-          return snapshot
-        }) as unknown as typeof prisma.user.findMany)
-      try {
-        expect(
-          await required.authenticatePasskeyRecovery(
-            'TEST@EXAMPLE.INVALID',
-            enabled.recoveryCodes![0]
-          )
-        ).toBeNull()
-        expect(await prisma.passkeyRecoveryCode.count()).toBe(10)
-      } finally {
-        spy.mockRestore()
-      }
+      raceAfterRead('findMany', () =>
+        prisma.user.update({
+          where: { id: 'security-owner' },
+          data:
+            changedField === 'email'
+              ? { email: 'changed@example.invalid' }
+              : { sessionVersion: { increment: 1 } },
+        })
+      )
+      expect(
+        await required.authenticatePasskeyRecovery(
+          'TEST@EXAMPLE.INVALID',
+          enabled.recoveryCodes![0]
+        )
+      ).toBeNull()
+      expect(await prisma.passkeyRecoveryCode.count()).toBe(10)
     }
   )
   it('requires current strong proof for all factor management while enforced', async () => {
@@ -521,10 +484,7 @@ suite('account security against disposable PostgreSQL', () => {
     await service.changeTotp(session(3, 'passkey-recovery'), {}, true)
     expect(await prisma.passkeyRecoveryCode.count()).toBe(10)
     expect(await prisma.recoveryCode.count()).toBe(0)
-    expect(
-      (await prisma.user.findUniqueOrThrow({ where: { id: 'security-owner' } }))
-        .passkeyRequired
-    ).toBe(true)
+    expect((await owner()).passkeyRequired).toBe(true)
   })
   it('preserves authenticator codes when mode is disabled and invalidates dedicated codes', async () => {
     const totp = await enroll()
@@ -547,10 +507,7 @@ suite('account security against disposable PostgreSQL', () => {
         enabled.recoveryCodes![0]
       )
     ).toBeNull()
-    expect(
-      (await prisma.user.findUniqueOrThrow({ where: { id: 'security-owner' } }))
-        .totpSecret
-    ).toBeTruthy()
+    expect((await owner()).totpSecret).toBeTruthy()
     await redeem(totp.recoveryCodes[0])
     const reenabled = await required.setPasskeyRequired(
       session(4, 'passkey'),
@@ -572,10 +529,7 @@ suite('account security against disposable PostgreSQL', () => {
       results.filter((result) => result.status === 'fulfilled')
     ).toHaveLength(1)
     expect(await prisma.passkey.count()).toBe(1)
-    expect(
-      (await prisma.user.findUniqueOrThrow({ where: { id: 'security-owner' } }))
-        .passkeyRequired
-    ).toBe(true)
+    expect((await owner()).passkeyRequired).toBe(true)
   })
   it('fences expired, stale and concurrent policy mutations', async () => {
     await addPasskey()
@@ -603,9 +557,7 @@ suite('account security against disposable PostgreSQL', () => {
       data: { password: null, oidcSubject: 'issuer|sso-only' },
     })
     await requirePasskey()
-    const user = await prisma.user.findUniqueOrThrow({
-      where: { id: 'security-owner' },
-    })
+    const user = await owner()
     // Email changes prove identity without a second factor.
     const emailProof = (signedIn: Session) =>
       service.assertFreshIdentity(user, {}, signedIn, { secondFactor: false })
@@ -627,9 +579,7 @@ suite('account security against disposable PostgreSQL', () => {
   it('asks email changes for the password and security changes for every factor', async () => {
     // Enabling the authenticator signed the account out: version 2.
     await enroll()
-    const user = await prisma.user.findUniqueOrThrow({
-      where: { id: 'security-owner' },
-    })
+    const user = await owner()
     const signedIn = session(2)
     const proof = { password: 'correct test password' }
     // The password alone proves an email change, even with an authenticator.
@@ -667,9 +617,7 @@ suite('account security against disposable PostgreSQL', () => {
       where: { id: 'security-owner' },
       data: { password: null, oidcSubject: 'issuer|sso-only' },
     })
-    const user = await prisma.user.findUniqueOrThrow({
-      where: { id: 'security-owner' },
-    })
+    const user = await owner()
     const email = (authTime: number) =>
       service.assertFreshIdentity(user, {}, session(1, 'oidc', authTime), {
         secondFactor: false,
@@ -714,8 +662,7 @@ suite('account security against disposable PostgreSQL', () => {
       clientSecret: 'public-test-secret',
     }
     await prisma.config.create({
-      // react-doctor-disable-next-line react-doctor/no-json-parse-stringify-clone -- stores the config as the Json column does
-      data: { key: 'flare_config', value: JSON.parse(JSON.stringify(config)) },
+      data: { key: 'flare_config', value: config },
     })
     await expect(
       required.setPasskeyRequired(session(2, 'passkey-recovery'), false)
@@ -723,14 +670,10 @@ suite('account security against disposable PostgreSQL', () => {
     config.settings.general.oidc.issuer = 'https://idp.example'
     await prisma.config.update({
       where: { key: 'flare_config' },
-      // react-doctor-disable-next-line react-doctor/no-json-parse-stringify-clone -- stores the config as the Json column does
-      data: { value: JSON.parse(JSON.stringify(config)) },
+      data: { value: config },
     })
     await required.setPasskeyRequired(session(2, 'passkey-recovery'), false)
-    expect(
-      (await prisma.user.findUniqueOrThrow({ where: { id: 'security-owner' } }))
-        .passkeyRequired
-    ).toBe(false)
+    expect((await owner()).passkeyRequired).toBe(false)
     await prisma.user.update({
       where: { id: 'security-owner' },
       data: { totpSecret: 'legacy-local-totp' },
@@ -745,8 +688,7 @@ suite('account security against disposable PostgreSQL', () => {
     config.settings.general.oidc.enabled = false
     await prisma.config.update({
       where: { key: 'flare_config' },
-      // react-doctor-disable-next-line react-doctor/no-json-parse-stringify-clone -- stores the config as the Json column does
-      data: { value: JSON.parse(JSON.stringify(config)) },
+      data: { value: config },
     })
     await expect(
       passkeys.changePasskey(session(3, 'passkey'), 'primary-passkey', {})
@@ -788,90 +730,45 @@ suite('account security against disposable PostgreSQL', () => {
     ).rejects.toThrow('TooManyAttempts')
   })
 
-  it('requires a second factor in the actual NextAuth credentials authorizer and never returns secrets', async () => {
-    const provider = auth.authOptions.providers[0] as unknown as {
-      options: {
-        authorize: (
-          credentials: Record<string, string>,
-          req: { headers: Record<string, string> }
-        ) => Promise<unknown>
-      }
-    }
+  it('requires a second factor in the password sign-in and never returns secrets', async () => {
+    const authorize = authorizeProvider()
     const credentials = {
       email: 'test@example.invalid',
       password: 'correct test password',
     }
-    expect(
-      await provider.options.authorize(
-        { ...credentials, password: 'wrong' },
-        { headers: {} }
-      )
-    ).toBeNull()
-    const result = await provider.options.authorize(credentials, {
-      headers: {},
-    })
+    expect(await authorize({ ...credentials, password: 'wrong' })).toBeNull()
+    const result = await authorize(credentials)
     expect(result).toMatchObject({ id: 'security-owner', sessionVersion: 1 })
     expect(result).not.toHaveProperty('password')
     expect(result).not.toHaveProperty('totpSecret')
     const enrolled = await enroll()
-    await expect(
-      provider.options.authorize(credentials, { headers: {} })
-    ).rejects.toThrow('TwoFactorRequired')
+    await expect(authorize(credentials)).rejects.toThrow('TwoFactorRequired')
+    expect(await authorize({ ...credentials, code: '000000' })).toBeNull()
     expect(
-      await provider.options.authorize(
-        { ...credentials, code: '000000' },
-        { headers: {} }
-      )
-    ).toBeNull()
-    expect(
-      await provider.options.authorize(
-        { ...credentials, code: enrolled.recoveryCodes[0] },
-        { headers: {} }
-      )
+      await authorize({ ...credentials, code: enrolled.recoveryCodes[0] })
     ).toMatchObject({ id: 'security-owner', sessionVersion: 2 })
     expect(
-      await provider.options.authorize(
-        { ...credentials, code: enrolled.recoveryCodes[0] },
-        { headers: {} }
-      )
+      await authorize({ ...credentials, code: enrolled.recoveryCodes[0] })
     ).toBeNull()
   })
 
   it('rejects a password login whose email or security version changes during verification', async () => {
-    const provider = auth.authOptions.providers[0] as unknown as {
-      options: {
-        authorize: (
-          credentials: Record<string, string>,
-          req: { headers: Record<string, string> }
-        ) => Promise<unknown>
-      }
-    }
-    const lookup = prisma.user.findUnique.bind(prisma.user)
-    const spy = vi
-      .spyOn(prisma.user, 'findUnique')
-      .mockImplementationOnce((async (
-        args: Parameters<typeof prisma.user.findUnique>[0]
-      ) => {
-        const snapshot = await lookup(args)
-        await prisma.user.update({
-          where: { id: 'security-owner' },
-          data: {
-            email: 'changed@example.invalid',
-            sessionVersion: { increment: 1 },
-          },
-        })
-        return snapshot
-      }) as unknown as typeof prisma.user.findUnique)
-    try {
-      expect(
-        await provider.options.authorize(
-          { email: 'test@example.invalid', password: 'correct test password' },
-          { headers: {} }
-        )
-      ).toBeNull()
-    } finally {
-      spy.mockRestore()
-    }
+    const authorize = authorizeProvider()
+    raceAfterRead('findUnique', () =>
+      prisma.user.update({
+        where: { id: 'security-owner' },
+        data: {
+          email: 'changed@example.invalid',
+          sessionVersion: { increment: 1 },
+        },
+      })
+    )
+    expect(
+      await authorize({
+        email: 'test@example.invalid',
+        password: 'correct test password',
+      })
+    ).toBeNull()
   })
 
   it('upgrades a legacy bcrypt hash on sign-in without auditing it as a password change', async () => {
@@ -888,12 +785,7 @@ suite('account security against disposable PostgreSQL', () => {
     ).toMatchObject({ id: 'security-owner', sessionVersion: 1 })
     await auditSettled()
 
-    expect(
-      await prisma.user.findUniqueOrThrow({
-        where: { id: 'security-owner' },
-        select: { password: true, sessionVersion: true },
-      })
-    ).toEqual({
+    expect(await owner()).toMatchObject({
       password: expect.stringMatching(/^\$argon2id\$/),
       sessionVersion: 1,
     })
@@ -908,79 +800,51 @@ suite('account security against disposable PostgreSQL', () => {
     async ({ next }) => {
       const { hashPassword } = await import('@/lib/security/password-hash')
       const upgraded = await hashPassword(next)
-      const lookup = prisma.user.findUnique.bind(prisma.user)
       // The other request's write lands between this one's read and its lock.
-      const spy = vi
-        .spyOn(prisma.user, 'findUnique')
-        .mockImplementationOnce((async (
-          args: Parameters<typeof prisma.user.findUnique>[0]
-        ) => {
-          const snapshot = await lookup(args)
-          await prisma.user.update({
-            where: { id: 'security-owner' },
-            data: { password: upgraded },
-          })
-          return snapshot
-        }) as unknown as typeof prisma.user.findUnique)
-      try {
-        const result = await authorizeProvider()({
-          email: 'test@example.invalid',
-          password: 'correct test password',
+      raceAfterRead('findUnique', () =>
+        prisma.user.update({
+          where: { id: 'security-owner' },
+          data: { password: upgraded },
         })
-        if (next === 'correct test password') {
-          expect(result).toMatchObject({ id: 'security-owner' })
-          // Nothing for the login history: the session records the success.
-          expect(await prisma.loginAttempt.count()).toBe(0)
-        } else {
-          expect(result).toBeNull()
-          expect(await prisma.loginAttempt.findFirstOrThrow()).toMatchObject({
-            outcome: 'failure',
-          })
-        }
-      } finally {
-        spy.mockRestore()
+      )
+      const result = await authorizeProvider()({
+        email: 'test@example.invalid',
+        password: 'correct test password',
+      })
+      if (next === 'correct test password') {
+        expect(result).toMatchObject({ id: 'security-owner' })
+        // Nothing for the login history: the session records the success.
+        expect(await prisma.loginAttempt.count()).toBe(0)
+      } else {
+        expect(result).toBeNull()
+        expect(await prisma.loginAttempt.findFirstOrThrow()).toMatchObject({
+          outcome: 'failure',
+        })
       }
       // The stored hash is the other request's, not rewritten again.
-      expect(
-        (
-          await prisma.user.findUniqueOrThrow({
-            where: { id: 'security-owner' },
-          })
-        ).password
-      ).toBe(upgraded)
+      expect((await owner()).password).toBe(upgraded)
     }
   )
 
-  it('rejects stale JWT versions and ignores client attempts to refresh authentication proof', async () => {
-    const jwt = auth.authOptions.callbacks!.jwt as unknown as (
-      input: Record<string, unknown>
-    ) => Promise<Record<string, unknown>>
-    await expect(
-      jwt({
-        token: { id: 'security-owner', sessionVersion: 0 },
-        trigger: 'update',
-      })
-    ).rejects.toThrow('Version mismatch')
+  it('rejects stale session versions and answers the proof the cookie holds', async () => {
+    const current = await trackedSession()
+    const stale = {
+      ...current,
+      user: { ...current.user, sessionVersion: 0 },
+    }
+    expect(await isSignedIn(stale)).toBe(false)
     const authTime = Date.now() - 600000
-    const token = await jwt({
-      token: {
-        id: 'security-owner',
-        sessionVersion: 1,
-        sessionId: (await trackedSession()).user.sessionId,
-        authTime,
-        authMethod: 'credentials',
-      },
-      trigger: 'update',
-      session: {
-        user: {
-          authTime: Date.now(),
-          authMethod: 'passkey',
+    expect(
+      (
+        await server.sessionFor({
+          id: 'security-owner',
           sessionVersion: 1,
-        },
-      },
-    })
-    expect(token.authTime).toBe(authTime)
-    expect(token.authMethod).toBe('credentials')
+          sessionId: current.user.sessionId,
+          authTime,
+          authMethod: 'credentials',
+        })
+      )?.user
+    ).toMatchObject({ authTime, authMethod: 'credentials' })
   })
 
   it('lets a last recovery-code login restore protection without a second code', async () => {
@@ -992,37 +856,20 @@ suite('account security against disposable PostgreSQL', () => {
         hash: { not: crypto.recoveryHash('security-owner', lastCode) },
       },
     })
-    const provider = auth.authOptions.providers[0] as unknown as {
-      options: {
-        authorize: (
-          credentials: Record<string, string>,
-          req: { headers: Record<string, string> }
-        ) => Promise<unknown>
-      }
-    }
-    const user = await provider.options.authorize(
-      {
-        email: 'test@example.invalid',
-        password: 'correct test password',
-        code: lastCode,
-      },
-      { headers: {} }
-    )
-    expect(user).toMatchObject({ authenticationMethod: 'recovery' })
-    expect(await prisma.recoveryCode.count()).toBe(0)
-    const jwt = auth.authOptions.callbacks!.jwt as unknown as (
-      input: Record<string, unknown>
-    ) => Promise<Record<string, unknown>>
-    const token = await jwt({
-      token: {},
-      user,
-      account: { provider: 'credentials' },
+    const authorize = authorizeProvider()
+    const user = await authorize({
+      email: 'test@example.invalid',
+      password: 'correct test password',
+      code: lastCode,
     })
+    expect(user).toMatchObject({ usedRecoveryCode: true })
+    expect(await prisma.recoveryCode.count()).toBe(0)
+    const token = await auth.startSession(user!, 'credentials', new Headers())
     expect(token.authMethod).toBe('recovery')
     const recovered = session(
-      token.sessionVersion as number,
-      token.authMethod as string,
-      token.authTime as number
+      token.sessionVersion,
+      token.authMethod,
+      token.authTime
     )
     expect(
       await passkeys.registrationOptions(recovered, {}, 'Replacement passkey')
@@ -1033,45 +880,18 @@ suite('account security against disposable PostgreSQL', () => {
     const replacement = await service.changeTotp(recovered, {}, false)
     expect(replacement.recoveryCodes).toHaveLength(10)
     expect(await prisma.recoveryCode.count()).toBe(10)
-    expect(
-      (await prisma.user.findUniqueOrThrow({ where: { id: 'security-owner' } }))
-        .sessionVersion
-    ).toBe(3)
+    expect((await owner()).sessionVersion).toBe(3)
   })
 
-  it('does not trust recovery proof from OAuth profiles or client session updates', async () => {
-    const jwt = auth.authOptions.callbacks!.jwt as unknown as (
-      input: Record<string, unknown>
-    ) => Promise<Record<string, unknown>>
-    const user = await prisma.user.findUniqueOrThrow({
-      where: { id: 'security-owner' },
-    })
-    const oidc = await jwt({
-      token: {},
-      user: { ...user, authenticationMethod: 'recovery' },
-      account: { provider: 'oidc' },
-    })
-    expect(oidc.authMethod).toBe('oidc')
-    const authTime = Date.now() - 600000
-    const updated = await jwt({
-      token: {
-        id: user.id,
-        sessionVersion: 1,
-        sessionId: (await trackedSession()).user.sessionId,
-        authTime,
-        authMethod: 'credentials',
-      },
-      trigger: 'update',
-      session: {
-        user: {
-          authTime: Date.now(),
-          authMethod: 'recovery',
-          authenticationMethod: 'recovery',
-        },
-      },
-    })
-    expect(updated.authMethod).toBe('credentials')
-    expect(updated.authTime).toBe(authTime)
+  it('counts recovery proof only from a password sign-in', async () => {
+    const user = {
+      id: 'security-owner',
+      sessionVersion: 1,
+      usedRecoveryCode: true,
+    }
+    expect(
+      (await auth.startSession(user, 'oidc', new Headers())).authMethod
+    ).toBe('oidc')
   })
 
   it('requires fresh identity, encrypts pending setup, enables only with valid code, and revokes sessions', async () => {
@@ -1092,9 +912,7 @@ suite('account security against disposable PostgreSQL', () => {
       setup.challengeId
     )
     expect(result.recoveryCodes).toHaveLength(10)
-    const user = await prisma.user.findUniqueOrThrow({
-      where: { id: 'security-owner' },
-    })
+    const user = await owner()
     expect(user.sessionVersion).toBe(2)
     expect(user.totpSecret).not.toContain(setup.secret)
     expect(await prisma.authChallenge.count()).toBe(0)
@@ -1111,10 +929,7 @@ suite('account security against disposable PostgreSQL', () => {
     await expect(service.enableTotp(session(), code, '')).rejects.toThrow(
       'expired'
     )
-    expect(
-      (await prisma.user.findUniqueOrThrow({ where: { id: 'security-owner' } }))
-        .totpSecret
-    ).toBeNull()
+    expect((await owner()).totpSecret).toBeNull()
     expect(await prisma.recoveryCode.count()).toBe(0)
     expect(
       await service.enableTotp(session(), code, setup.challengeId)
@@ -1165,10 +980,7 @@ suite('account security against disposable PostgreSQL', () => {
     await expect(redeem(enrolled.recoveryCodes[1])).rejects.toThrow(
       'authentication code'
     )
-    expect(
-      (await prisma.user.findUniqueOrThrow({ where: { id: 'security-owner' } }))
-        .sessionVersion
-    ).toBe(3)
+    expect((await owner()).sessionVersion).toBe(3)
   })
   it('fences pending enrollment and stale sessions after a password/session change', async () => {
     const setup = await service.setupTotp(session(), {
@@ -1274,10 +1086,7 @@ suite('account security against disposable PostgreSQL', () => {
       service.changeTotp(session(2, 'passkey', Date.now() - 301000), {}, true)
     ).rejects.toThrow('current password')
     await service.changeTotp(session(2, 'passkey'), {}, true)
-    expect(
-      (await prisma.user.findUniqueOrThrow({ where: { id: 'security-owner' } }))
-        .totpSecret
-    ).toBeNull()
+    expect((await owner()).totpSecret).toBeNull()
     expect(await prisma.recoveryCode.count()).toBe(0)
   })
   it('cleans expired attempt buckets while retaining active limits', async () => {
@@ -1332,21 +1141,12 @@ suite('account security against disposable PostgreSQL', () => {
     expect((await prisma.authRateLimit.findFirstOrThrow()).count).toBe(6)
   })
   it('tracks successful authentication in a revocable server record and rejects legacy cookies', async () => {
-    const jwt = auth.authOptions.callbacks!.jwt as unknown as (
-      input: Record<string, unknown>
-    ) => Promise<Record<string, unknown>>
-    await expect(
-      jwt({ token: { id: 'security-owner', sessionVersion: 1 } })
-    ).rejects.toThrow('Sign in again after upgrading')
+    expect(await isSignedIn(session())).toBe(false)
     const user = await authorizeProvider()({
       email: 'test@example.invalid',
       password: 'correct test password',
     })
-    const token = await jwt({
-      token: {},
-      user,
-      account: { provider: 'credentials' },
-    })
+    const token = await auth.startSession(user!, 'credentials', new Headers())
     expect(token.sessionId).toEqual(expect.any(String))
     expect(await prisma.browserSession.count()).toBe(1)
     expect(await prisma.loginAttempt.findFirstOrThrow()).toMatchObject({
@@ -1354,14 +1154,14 @@ suite('account security against disposable PostgreSQL', () => {
       authMethod: 'credentials',
       outcome: 'success',
     })
-    await expect(jwt({ token })).resolves.toMatchObject({
-      sessionId: token.sessionId,
-    })
+    expect((await server.sessionFor(token))?.user.sessionId).toBe(
+      token.sessionId
+    )
     await browserSessions.signOutBrowserSession(
       'security-owner',
-      token.sessionId as string
+      token.sessionId!
     )
-    await expect(jwt({ token })).rejects.toThrow('Session revoked or expired')
+    expect(await server.sessionFor(token)).toBeNull()
   })
 
   it('logs failures against known accounts without saving supplied credentials or treating the second-factor prompt as failure', async () => {
@@ -1417,26 +1217,21 @@ suite('account security against disposable PostgreSQL', () => {
       /sessionVersion|second-owner|uploadToken/
     )
     await expect(
-      browserSessions.revokeBrowserSessions(current, foreign.id)
+      browserSessions.revokeBrowserSessions(current, { id: foreign.id })
     ).rejects.toMatchObject({ status: 404 })
     expect(
-      await browserSessions.revokeBrowserSessions(current, other.user.sessionId)
+      await browserSessions.revokeBrowserSessions(current, {
+        id: other.user.sessionId!,
+      })
     ).toEqual({ revokedCount: 1, signedOut: false })
+    expect(await isSignedIn(current)).toBe(true)
     await expect(
-      browserSessions.validateBrowserSession(
-        'security-owner',
-        current.user.sessionId,
-        1
-      )
-    ).resolves.toBeTruthy()
-    await expect(
-      browserSessions.revokeBrowserSessions(other)
+      browserSessions.revokeBrowserSessions(other, 'all')
     ).rejects.toMatchObject({ status: 401 })
     expect(
-      await browserSessions.revokeBrowserSessions(
-        current,
-        current.user.sessionId
-      )
+      await browserSessions.revokeBrowserSessions(current, {
+        id: current.user.sessionId!,
+      })
     ).toEqual({ revokedCount: 1, signedOut: true })
   })
 
@@ -1470,7 +1265,9 @@ suite('account security against disposable PostgreSQL', () => {
       data: { expiresAt: new Date(Date.now() - 1000) },
     })
 
-    expect(await browserSessions.revokeOtherBrowserSessions(current)).toEqual({
+    expect(
+      await browserSessions.revokeBrowserSessions(current, 'others')
+    ).toEqual({
       revokedCount: 2,
       signedOut: false,
     })
@@ -1480,21 +1277,9 @@ suite('account security against disposable PostgreSQL', () => {
       current.user.sessionId,
     ])
     expect(listing.sessions[0].current).toBe(true)
-    await expect(
-      browserSessions.validateBrowserSession(
-        'security-owner',
-        current.user.sessionId,
-        1
-      )
-    ).resolves.toBeTruthy()
+    expect(await isSignedIn(current)).toBe(true)
     for (const other of [phone, laptop])
-      await expect(
-        browserSessions.validateBrowserSession(
-          'security-owner',
-          other.user.sessionId,
-          1
-        )
-      ).rejects.toMatchObject({ status: 401 })
+      expect(await isSignedIn(other)).toBe(false)
     // The earlier end is kept as it was.
     expect(
       (
@@ -1504,24 +1289,29 @@ suite('account security against disposable PostgreSQL', () => {
       ).revokedAt
     ).toEqual(new Date('2026-01-01T00:00:00Z'))
     // Another account's sessions are not this account's "everywhere else".
-    await expect(
-      browserSessions.validateBrowserSession('second-owner', foreign.id, 1)
-    ).resolves.toBeTruthy()
+    expect(
+      await browserSessions.findBrowserSession('second-owner', foreign.id, 1)
+    ).toBeTruthy()
     // No version change: the caller's cookie, API credentials and a new
     // sign-in all keep working.
-    expect(
-      await prisma.user.findUniqueOrThrow({ where: { id: 'security-owner' } })
-    ).toMatchObject({ sessionVersion: 1, uploadToken: 'security-token' })
+    expect(await owner()).toMatchObject({
+      sessionVersion: 1,
+      uploadToken: 'security-token',
+    })
     await expect(trackedSession()).resolves.toBeTruthy()
 
     // Nothing left to sign out is not an error.
     const fresh = await browserSessions.listBrowserSessions(current)
     expect(fresh.sessions).toHaveLength(2)
-    expect(await browserSessions.revokeOtherBrowserSessions(current)).toEqual({
+    expect(
+      await browserSessions.revokeBrowserSessions(current, 'others')
+    ).toEqual({
       revokedCount: 1,
       signedOut: false,
     })
-    expect(await browserSessions.revokeOtherBrowserSessions(current)).toEqual({
+    expect(
+      await browserSessions.revokeBrowserSessions(current, 'others')
+    ).toEqual({
       revokedCount: 0,
       signedOut: false,
     })
@@ -1531,44 +1321,38 @@ suite('account security against disposable PostgreSQL', () => {
     const current = await trackedSession()
     const other = await trackedSession()
     // A session someone else already ended cannot end the rest.
-    await browserSessions.revokeBrowserSessions(current, other.user.sessionId)
+    await browserSessions.revokeBrowserSessions(current, {
+      id: other.user.sessionId!,
+    })
     await expect(
-      browserSessions.revokeOtherBrowserSessions(other)
+      browserSessions.revokeBrowserSessions(other, 'others')
     ).rejects.toMatchObject({ status: 401 })
     // Nor can a cookie from before the account's sessions were all ended,
     // or one without a session record.
     await expect(
-      browserSessions.revokeOtherBrowserSessions({
-        ...current,
-        user: { ...current.user, sessionVersion: 0 },
-      })
-    ).rejects.toMatchObject({ status: 401 })
-    await expect(
-      browserSessions.revokeOtherBrowserSessions(session())
-    ).rejects.toMatchObject({ status: 401 })
-    await expect(
-      browserSessions.validateBrowserSession(
-        'security-owner',
-        current.user.sessionId,
-        1
+      browserSessions.revokeBrowserSessions(
+        { ...current, user: { ...current.user, sessionVersion: 0 } },
+        'others'
       )
-    ).resolves.toBeTruthy()
+    ).rejects.toMatchObject({ status: 401 })
+    await expect(
+      browserSessions.revokeBrowserSessions(session(), 'others')
+    ).rejects.toMatchObject({ status: 401 })
+    expect(await isSignedIn(current)).toBe(true)
   })
 
   it('fences concurrent login and revoke-all with the account version and preserves API credentials', async () => {
     const current = await trackedSession()
     await trackedSession()
     const outcomes = await Promise.allSettled([
-      browserSessions.revokeBrowserSessions(current),
+      browserSessions.revokeBrowserSessions(current, 'all'),
       browserSessions.createBrowserSession('security-owner', 1, 'passkey', {
         ipAddress: null,
         userAgent: null,
       }),
     ])
     expect(outcomes[0].status).toBe('fulfilled')
-    const user = await prisma.user.findUniqueOrThrow({
-      where: { id: 'security-owner' },
-    })
+    const user = await owner()
     expect(user).toMatchObject({
       sessionVersion: 2,
       uploadToken: 'security-token',
@@ -1578,18 +1362,7 @@ suite('account security against disposable PostgreSQL', () => {
         where: { userId: user.id, sessionVersion: 2, revokedAt: null },
       })
     ).toBe(0)
-    const jwt = auth.authOptions.callbacks!.jwt as unknown as (
-      input: Record<string, unknown>
-    ) => Promise<unknown>
-    await expect(
-      jwt({
-        token: {
-          id: user.id,
-          sessionVersion: 1,
-          sessionId: current.user.sessionId,
-        },
-      })
-    ).rejects.toThrow('Version mismatch')
+    expect(await isSignedIn(current)).toBe(false)
     await expect(
       browserSessions.createBrowserSession(user.id, 1, 'credentials', {
         ipAddress: null,
@@ -1605,7 +1378,7 @@ suite('account security against disposable PostgreSQL', () => {
     const original = await prisma.browserSession.findUniqueOrThrow({
       where: { id },
     })
-    await browserSessions.validateBrowserSession('security-owner', id, 1)
+    expect(await isSignedIn(current)).toBe(true)
     expect(
       (await prisma.browserSession.findUniqueOrThrow({ where: { id } }))
         .lastSeenAt
@@ -1614,7 +1387,7 @@ suite('account security against disposable PostgreSQL', () => {
       where: { id },
       data: { lastSeenAt: new Date(Date.now() - 120000) },
     })
-    await browserSessions.validateBrowserSession('security-owner', id, 1)
+    expect(await isSignedIn(current)).toBe(true)
     expect(
       (
         await prisma.browserSession.findUniqueOrThrow({ where: { id } })
@@ -1624,9 +1397,7 @@ suite('account security against disposable PostgreSQL', () => {
       where: { id },
       data: { expiresAt: new Date(0) },
     })
-    await expect(
-      browserSessions.validateBrowserSession('security-owner', id, 1)
-    ).rejects.toThrow('expired')
+    expect(await isSignedIn(current)).toBe(false)
     expect(
       (await browserSessions.listBrowserSessions(current)).sessions
     ).toHaveLength(0)

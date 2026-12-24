@@ -26,7 +26,7 @@ Text that is only spaces or empty lines can't be created. While the paste is bei
 
 ### Your draft
 
-What you've written stays while you move around Flare: open **Files** and come back, and the text and name are still there. Reloading the page, closing the tab or signing out ends the draft, so while it has text the browser asks first, on whichever Flare page is open. A paste that finishes after you left and came back clears its own text only, not anything you typed since. Drafts are kept in the tab's memory only, never in browser storage, because pastes often hold logs, keys and other private text.
+What you've written stays while you move around Flare: open **Files** and come back, and the text and name are still there. Reloading the page, closing the tab or signing out ends the draft, so while it has text the browser asks first, on whichever Flare page is open. If the draft gains text while a paste is being created, all of it stays, including the text just published. Drafts are kept in the tab's memory only, never in browser storage, because pastes often hold logs, keys and other private text.
 
 Choose **Open in Paste** on [Upload](./uploading#upload-from-your-browser) or any other [paste card](./moving-around#paste-anywhere). If you already have a draft, Flare adds the text after a blank line and tells you. If the text appears to contain a credential, the whole draft starts private. Review it before sharing.
 

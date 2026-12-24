@@ -27,6 +27,20 @@ export function hasRecentSecurityProof(status: SecurityStatus): boolean {
   )
 }
 
+/** The proof an account still has to give before a security change, or null. */
+export function proofDue(
+  status: SecurityStatus,
+  requirePasskey = false
+): 'passkey' | 'password' | 'sso' | null {
+  if (
+    requirePasskey ? status.canUseRecentPasskey : hasRecentSecurityProof(status)
+  )
+    return null
+  if (requirePasskey || status.passkeyRequired) return 'passkey'
+  if (status.hasPassword) return 'password'
+  return status.canUseRecentSso ? null : 'sso'
+}
+
 export function recentSecurityProofName(status: SecurityStatus): string {
   return status.canUseRecentPasskey
     ? 'passkey'
@@ -46,6 +60,9 @@ export function passkeyError(error: unknown): string {
     if (error.name === 'SecurityError') {
       return 'Passkeys need the configured HTTPS address (or localhost). Open your instance at its usual address and try again.'
     }
+    // A lost connection, in the browser's words.
+    if (error instanceof TypeError)
+      return 'Couldn’t complete the request. Try again.'
     return error.message
   }
   return 'Couldn’t use this passkey. Try again.'

@@ -1,12 +1,10 @@
-'use client'
-
-import { useEffect, useRef, useState } from 'react'
+import { useState } from 'react'
 
 import { Check, Copy, ExternalLink, Link2, Loader2, Lock } from 'lucide-react'
 
 import { useDeleteFilesOption } from '@/components/delete-files-option'
 import { FolderPicker } from '@/components/folders/folder-picker'
-import { movedFolderToast } from '@/components/folders/folder-words'
+import { FormError } from '@/components/shared/form-error'
 import { Button } from '@/components/ui/button'
 import {
   Dialog,
@@ -20,17 +18,18 @@ import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 
 import { copyText, copyWhenReady } from '@/lib/client/clipboard'
-import { apiRequest } from '@/lib/client/request'
+import { apiRequest, errorMessage } from '@/lib/client/request'
 import { sharedFolderUrl } from '@/lib/files/urls'
 import {
   FOLDER_NAME_MAX_LENGTH,
   type FolderView,
 } from '@/lib/folders/constants'
+import { folderPath } from '@/lib/folders/navigation'
 import { folderTreeIds } from '@/lib/folders/tree'
 
 import { FOLDER_REQUEST_FAILED, useFolders } from '@/hooks/use-folders'
 import { useUsedBy } from '@/hooks/use-saved-uses'
-import { useToast } from '@/hooks/use-toast'
+import { toast } from '@/hooks/use-toast'
 
 export type FolderAction =
   | { kind: 'create'; parentId: string | null }
@@ -59,61 +58,18 @@ function describe(kind: FolderAction['kind'], existing: FolderView | null) {
   }
 }
 
-/**
- * A focus refresh can revoke or rotate the link while this dialog remains
- * open, so a fresh list replaces the link shown here.
- */
-function useShareToken(
-  fresh: boolean,
-  current: FolderView | undefined,
-  existing: FolderView | null
-) {
-  const serverToken = current?.shareToken ?? null
-  const syncKey = fresh ? `token:${serverToken ?? ''}` : 'stale'
-  const [token, setToken] = useState(() =>
-    fresh ? serverToken : (existing?.shareToken ?? null)
-  )
-  const [copiedToken, setCopiedToken] = useState<string | null>(null)
-  const [syncedKey, setSyncedKey] = useState(syncKey)
-  if (syncedKey !== syncKey) {
-    setSyncedKey(syncKey)
-    if (fresh) {
-      setToken(serverToken)
-    }
-  }
-  return [
-    token,
-    setToken,
-    !!token && token === copiedToken,
-    setCopiedToken,
-  ] as const
-}
-
-/** Unavailable means the folder (or the parent to create in) is gone. */
-function isUnavailable(
-  action: FolderAction,
-  folders: FolderView[],
-  current: FolderView | undefined
-) {
-  if (action.kind !== 'create') return !current
-  return (
-    !!action.parentId &&
-    !folders.some((folder) => folder.id === action.parentId)
-  )
-}
-
 /** The dialog's one request at a time, and what the last one failed with. */
-function useFolderRequest(blocked: boolean) {
+function useFolderRequest() {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const run = async (operation: () => Promise<void>) => {
-    if (busy || blocked) return
+    if (busy) return
     setBusy(true)
     setError('')
     try {
       await operation()
     } catch (error) {
-      setError((error as Error).message)
+      setError(errorMessage(error, 'Couldn’t update this folder. Try again.'))
     }
     setBusy(false)
   }
@@ -123,8 +79,6 @@ function useFolderRequest(blocked: boolean) {
 /** What each kind of panel is given to do its part. */
 type PanelProps = {
   request: ReturnType<typeof useFolderRequest>
-  /** The folder, or the parent a new one goes in, is gone. */
-  blocked: boolean
   onClose: () => void
 }
 
@@ -146,12 +100,10 @@ export function FolderDialog({
   /** What takes the focus as the dialog closes, such as what opened it. */
   returnFocus?: () => HTMLElement | null
 }) {
-  const { folders, loading, error: loadError } = useFolders()
+  const { folders } = useFolders()
   const snapshot = action.kind === 'create' ? null : action.folder
   const current = folders.find((folder) => folder.id === snapshot?.id)
-  const fresh = !loading && !loadError
-  const unavailable = fresh && isUnavailable(action, folders, current)
-  const request = useFolderRequest(unavailable)
+  const request = useFolderRequest()
   // The destination list is making a new folder, which closing waits for.
   const [saving, setSaving] = useState(false)
   return (
@@ -176,17 +128,12 @@ export function FolderDialog({
             {describe(action.kind, current ?? snapshot)}
           </DialogDescription>
         </DialogHeader>
-        {unavailable && (
-          <UnavailableNotice creating={action.kind === 'create'} />
-        )}
         <FolderPanel
           action={action}
           current={current}
-          fresh={fresh}
           saving={saving}
           onSaving={setSaving}
           request={request}
-          blocked={unavailable}
           onClose={onClose}
           {...events}
         />
@@ -199,7 +146,6 @@ export function FolderDialog({
 function FolderPanel({
   action,
   current,
-  fresh,
   saving,
   onSaving,
   onCreated,
@@ -211,8 +157,6 @@ function FolderPanel({
     action: FolderAction
     /** The folder as the list has it now, when it does. */
     current: FolderView | undefined
-    /** The list has loaded, so `current` is what the server holds. */
-    fresh: boolean
     saving: boolean
     onSaving: (saving: boolean) => void
   }) {
@@ -251,24 +195,8 @@ function FolderPanel({
         <FolderDeletePanel {...panel} folder={folder} onDeleted={onDeleted} />
       )
     default:
-      return (
-        <FolderSharePanel
-          {...panel}
-          folder={folder}
-          current={current}
-          fresh={fresh}
-        />
-      )
+      return <FolderSharePanel {...panel} folder={folder} />
   }
-}
-
-function FormError({ error }: { error: string }) {
-  if (!error) return null
-  return (
-    <p role="alert" className="text-sm text-destructive">
-      {error}
-    </p>
-  )
 }
 
 /** Create and rename: the name, and the request that saves it. */
@@ -276,7 +204,6 @@ function FolderNamePanel({
   existing,
   parentId,
   request,
-  blocked,
   onClose,
   onCreated,
 }: PanelProps & {
@@ -286,7 +213,6 @@ function FolderNamePanel({
   onCreated: (folder: FolderView) => void
 }) {
   const { changed } = useFolders()
-  const { toast } = useToast()
   const [name, setName] = useState(existing?.name ?? '')
   const { busy } = request
   const save = () =>
@@ -337,7 +263,7 @@ function FolderNamePanel({
         >
           Cancel
         </Button>
-        <Button type="submit" disabled={busy || blocked || !name.trim()}>
+        <Button type="submit" disabled={busy || !name.trim()}>
           {busy && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
           {existing ? 'Save name' : 'Create folder'}
         </Button>
@@ -356,7 +282,6 @@ function FolderMovePanel({
   saving,
   onSaving,
   request,
-  blocked,
   onClose,
   onMoved,
 }: PanelProps & {
@@ -367,12 +292,6 @@ function FolderMovePanel({
   onMoved?: (folder: FolderView) => void
 }) {
   const { folders, changed } = useFolders()
-  const { toast } = useToast()
-  // The list as it is now, for a move that began before it last loaded.
-  const listed = useRef(folders)
-  useEffect(() => {
-    listed.current = folders
-  })
   const move = (parentId: string | null) =>
     request.run(async () => {
       if (parentId === folder.parentId) return onClose()
@@ -383,7 +302,14 @@ function FolderMovePanel({
       })
       void changed()
       onMoved?.(folder)
-      toast(movedFolderToast(listed.current, parentId))
+      const path = parentId && folderPath(folders, parentId)
+      toast({
+        title: !parentId
+          ? 'Moved to the top level'
+          : path
+            ? `Moved to ${path}`
+            : 'Folder moved',
+      })
       onClose()
     })
   return (
@@ -397,7 +323,7 @@ function FolderMovePanel({
         exclude={[folder.id]}
         value={folder.parentId}
         onChange={(parentId) => void move(parentId)}
-        disabled={request.busy || blocked}
+        disabled={request.busy}
         onCreating={(state) => onSaving(state === 'saving')}
       />
       <FormError error={request.error} />
@@ -420,10 +346,10 @@ function FolderMovePanel({
 function ShareActions({
   shared,
   busy,
-  blocked,
   onClose,
   share,
-}: Pick<PanelProps, 'blocked' | 'onClose'> & {
+}: {
+  onClose: () => void
   shared: boolean
   busy: boolean
   share: (sharing: boolean) => void
@@ -434,7 +360,7 @@ function ShareActions({
         <Button
           variant="outline"
           className="text-destructive hover:text-destructive"
-          disabled={busy || blocked}
+          disabled={busy}
           onClick={() => void share(false)}
         >
           Disable link
@@ -448,7 +374,7 @@ function ShareActions({
         {shared ? 'Done' : 'Cancel'}
       </Button>
       {!shared && (
-        <Button disabled={busy || blocked} onClick={() => void share(true)}>
+        <Button disabled={busy} onClick={() => void share(true)}>
           {busy && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
           Create and copy link
         </Button>
@@ -459,28 +385,20 @@ function ShareActions({
 
 function FolderSharePanel({
   folder,
-  current,
-  fresh,
   request,
-  blocked,
   onClose,
-}: PanelProps & {
-  folder: FolderView
-  current: FolderView | undefined
-  fresh: boolean
-}) {
-  const { changed } = useFolders()
-  const { toast } = useToast()
-  const [token, setToken, copied, setCopiedToken] = useShareToken(
-    fresh,
-    current,
-    folder
-  )
+}: PanelProps & { folder: FolderView }) {
+  const { folders, loading, error: loadError, changed } = useFolders()
+  const [copiedToken, setCopiedToken] = useState<string | null>(null)
+  // The link can be changed elsewhere, or go with the folder.
+  const gone =
+    !loading && !loadError && !folders.some(({ id }) => id === folder.id)
+  const token = gone ? null : folder.shareToken
+  const copied = !!token && token === copiedToken
   const { busy } = request
-  const shareUrl =
-    token && typeof window !== 'undefined'
-      ? sharedFolderUrl(token, { origin: window.location.origin })
-      : ''
+  const shareUrl = token
+    ? sharedFolderUrl(token, { origin: window.location.origin })
+    : ''
   function reportCopy(linkToken: string, success: boolean) {
     setCopiedToken(success ? linkToken : null)
     if (!success)
@@ -507,8 +425,7 @@ function FolderSharePanel({
           )
         : null
       const saved = await saving
-      setToken(saved.shareToken)
-      void changed()
+      await changed()
       if (copying && saved.shareToken)
         reportCopy(saved.shareToken, await copying)
       else toast({ title: 'Folder link disabled' })
@@ -543,7 +460,7 @@ function FolderSharePanel({
               variant="outline"
               size="icon"
               aria-label="Copy folder link"
-              disabled={busy || blocked}
+              disabled={busy}
               onClick={() =>
                 void request.run(async () =>
                   reportCopy(token, await copyText(shareUrl))
@@ -577,7 +494,6 @@ function FolderSharePanel({
       <ShareActions
         shared={Boolean(token)}
         busy={busy}
-        blocked={blocked}
         onClose={onClose}
         share={share}
       />
@@ -585,20 +501,9 @@ function FolderSharePanel({
   )
 }
 
-function UnavailableNotice({ creating }: { creating: boolean }) {
-  return (
-    <p role="alert" className="text-sm text-destructive">
-      {creating
-        ? 'Parent folder unavailable. Close this dialog and choose another.'
-        : 'Folder unavailable. Close this dialog to return to your files.'}
-    </p>
-  )
-}
-
 function FolderDeletePanel({
   folder,
   request,
-  blocked,
   onClose,
   onDeleted,
 }: PanelProps & {
@@ -606,7 +511,6 @@ function FolderDeletePanel({
   onDeleted: (folder: FolderView) => void
 }) {
   const { folders, changed } = useFolders()
-  const { toast } = useToast()
   const { busy } = request
   const ids = folderTreeIds(folder.id, folders)
   const count = folders.reduce(
@@ -661,7 +565,7 @@ function FolderDeletePanel({
         </Button>
         <Button
           variant="destructive"
-          disabled={busy || blocked}
+          disabled={busy}
           onClick={() => void remove()}
         >
           {busy && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}

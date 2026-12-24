@@ -40,6 +40,7 @@ export const PUBLIC_PATHS = [
   '/assets/',
   '/fonts/',
   '/logos/',
+  '/favicon.ico',
   '/icon.svg',
   '/video-poster.png',
   '/auth/login',

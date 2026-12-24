@@ -1,7 +1,7 @@
 import { z } from 'zod'
 
 import { prisma } from '@/lib/database/prisma'
-import { HttpError } from '@/lib/http/errors'
+import { HttpError, everyIssue } from '@/lib/http/errors'
 import { parseInput, readJson } from '@/lib/http/request'
 import type { RouteContract } from '@/lib/http/route'
 import { assertEmailEncryptionKey } from '@/lib/security/secret-box'
@@ -17,13 +17,7 @@ import {
 import { describeMailError, verifySmtp } from './transport'
 
 export const emailSettingsRoutes: RouteContract = {
-  invalid: (error) =>
-    new HttpError(
-      400,
-      error.issues
-        .map((issue) => `${issue.path.join('.')}: ${issue.message}`)
-        .join('; ')
-    ),
+  invalid: everyIssue,
   failure: { message: 'Could not update email settings' },
 }
 
@@ -55,7 +49,6 @@ export async function emailDiagnostics(enabled: boolean) {
         status: true,
         attempts: true,
         createdAt: true,
-        sentAt: true,
         lastError: true,
       },
     }),
@@ -100,7 +93,6 @@ export async function emailPolicyImpact(config: EmailConfig) {
   }
 }
 
-/** Check the SMTP connection, or send one test message to a recipient. */
 export interface EmailTest {
   action: 'connection' | 'send'
   recipient?: string
@@ -136,7 +128,6 @@ export async function testEmailSettings(
     : 'SMTP server accepted the test message. Check your inbox to confirm delivery.'
 }
 
-/** Tests delivery with the saved email settings and nothing else. */
 export async function testSavedEmailSettings(test: EmailTest) {
   return testEmailSettings(await getSavedEmailConfig(), test)
 }

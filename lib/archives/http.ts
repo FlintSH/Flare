@@ -9,7 +9,6 @@ import { HttpError } from '@/lib/http/errors'
 import { prismaAnswers } from '@/lib/http/prisma'
 import { apiResponse } from '@/lib/http/response'
 import type { RouteContract } from '@/lib/http/route'
-import { loggers } from '@/lib/logger'
 import { type Permission, hasPermission } from '@/lib/permissions/catalog'
 import { getUserAccess } from '@/lib/permissions/server'
 import { StorageTargetChangedError } from '@/lib/storage/target-provider'
@@ -156,7 +155,11 @@ export const archiveRoutes: RouteContract = {
     // A final access recheck may fail inside a transaction's scoped context.
     if (error instanceof ArchiveError && error.accessDenied)
       setAuditOutcome('denied')
-    if (error instanceof HttpError && error.status === 429)
+    if (
+      error instanceof HttpError &&
+      error.status === 429 &&
+      !error.headers['Retry-After']
+    )
       return new HttpError(429, error.message, {
         headers: {
           'Retry-After': String(
@@ -177,5 +180,4 @@ export const archiveRoutes: RouteContract = {
   invalid: (error) =>
     new HttpError(400, error.issues[0]?.message || 'Invalid archive request.'),
   failure: { message: 'Archive operation could not be completed.' },
-  logger: loggers.files,
 }

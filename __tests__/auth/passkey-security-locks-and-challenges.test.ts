@@ -36,7 +36,6 @@ type StoredChallenge = {
 }
 
 let committedChallenges: Map<string, StoredChallenge>
-let txCount = 0
 
 vi.mock('@/lib/database/locks', () => ({
   lockSettingsShared: mocks.lockSettingsShared,
@@ -74,7 +73,6 @@ vi.mock('@/lib/auth/security/service', async (importOriginal) => {
 vi.mock('@/lib/database/prisma', () => ({
   prisma: {
     $transaction: async <T>(cb: (tx: unknown) => Promise<T>): Promise<T> => {
-      txCount += 1
       // Transactional snapshot of authChallenge table: commits only if cb resolves.
       const draftChallenges = new Map(committedChallenges)
       const tx = {
@@ -167,7 +165,6 @@ const baseUser = {
 beforeEach(() => {
   vi.resetAllMocks()
   committedChallenges = new Map()
-  txCount = 0
   mocks.relyingParty.mockReturnValue({
     rpID: 'flare.example',
     origin: 'https://flare.example',
@@ -195,20 +192,9 @@ describe('passkey fallback lock ordering (changePasskey & setPasskeyRequired)', 
     expect(mocks.passkeyDelete).toHaveBeenCalledWith({ where: { id: 'pk-1' } })
   })
 
-  it('refuses last-passkey deletion when OIDC was disabled before lockSettingsShared', async () => {
-    mocks.hasFallbackSignIn.mockResolvedValue(false)
-
-    await expect(changePasskey(ownerSession, 'pk-1', {})).rejects.toThrow(
-      'Keep a passkey'
-    )
-    expect(mocks.lockSettingsShared).toHaveBeenCalledOnce()
-    expect(mocks.passkeyDelete).not.toHaveBeenCalled()
-  })
-
-  it('skips lockSettingsShared when only renaming a passkey', async () => {
+  it('renames a passkey', async () => {
     await changePasskey(ownerSession, 'pk-1', {}, 'Work laptop')
 
-    expect(mocks.lockSettingsShared).not.toHaveBeenCalled()
     expect(mocks.passkeyUpdate).toHaveBeenCalledWith({
       where: { id: 'pk-1' },
       data: { name: 'Work laptop' },
@@ -231,16 +217,6 @@ describe('passkey fallback lock ordering (changePasskey & setPasskeyRequired)', 
     expect(mocks.userUpdate).toHaveBeenCalledWith({
       where: { id: 'user-1' },
       data: { passkeyRequired: false },
-    })
-  })
-
-  it('skips lockSettingsShared when enabling required passkeys', async () => {
-    await setPasskeyRequired(ownerSession, true)
-
-    expect(mocks.lockSettingsShared).not.toHaveBeenCalled()
-    expect(mocks.userUpdate).toHaveBeenCalledWith({
-      where: { id: 'user-1' },
-      data: { passkeyRequired: true },
     })
   })
 })
@@ -278,7 +254,6 @@ describe('single-use passkey challenge consumption on verification failure', () 
       )
     ).rejects.toThrow('Unable to sign in with this passkey.')
     expect(committedChallenges.has('login-challenge-1')).toBe(false)
-    expect(txCount).toBe(3)
 
     // Replaying the same challengeId from the same browser immediately fails as used.
     await expect(

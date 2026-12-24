@@ -132,7 +132,7 @@ Some changes would hand out access that outlives the agent's connection. MCP ref
 - **The MCP settings.** Neither switch on the **MCP server** card.
 - **Secrets.** No agent reads an S3 key, the single sign-on client secret, or the SMTP password, and a saved S3 key is never sent to a new bucket or endpoint: changing the destination needs both keys in the same call.
 - **Credentials.** API tokens, upload tokens, webhooks, and agent connections.
-- **The account it acts as.** An agent cannot delete it, and setup and the legacy whole-settings write are not reachable.
+- **The account it acts as.** An agent cannot delete it, and setup is not reachable.
 
 ### What a misled agent can still do
 

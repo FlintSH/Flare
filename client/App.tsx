@@ -1,31 +1,23 @@
-import {
-  Suspense,
-  use,
-  useCallback,
-  useEffect,
-  useMemo,
-  useRef,
-  useState,
-} from 'react'
+import { Suspense, use, useCallback, useEffect, useRef, useState } from 'react'
+
+import { ThemeProvider } from 'next-themes'
 
 import { AppearanceProvider } from '@/components/customization/appearance-provider'
 import {
-  type DashboardPage,
   PROFILE_ITEM,
   canOpen,
+  isDashboardPage,
 } from '@/components/dashboard/navigation'
 import { AuthProvider } from '@/components/providers/auth-provider'
 import { InputModality } from '@/components/providers/input-modality'
 import { QueryProvider } from '@/components/providers/query-provider'
-import { SetupChecker } from '@/components/setup/setup-checker'
-import { ThemeProvider } from '@/components/theme/theme-provider'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Toaster } from '@/components/ui/toaster'
 
 import { getSession, useSession } from '@/lib/auth/client'
 import { SIGN_IN_PATH } from '@/lib/auth/sign-in'
 import type { AppearanceDocument } from '@/lib/customization/schema'
-import { showsShareFooter } from '@/lib/customization/sharing'
+import { normalizePathname } from '@/lib/router/address'
 import {
   RouterProvider,
   resolveSpaUrl,
@@ -39,11 +31,9 @@ import {
   type SpaDocumentHead,
   type SpaPageData,
   invalidateRouteDataCache,
-  prefetchRouteData,
-  readInitialBootstrap,
+  prefetchPage,
 } from './bootstrap'
 import {
-  LEGACY_REDIRECTS,
   type PageData,
   type PageResult,
   accountOf,
@@ -76,22 +66,8 @@ import {
   SetupPage,
   isDashboardPathname,
   isKnownSpaRoute,
-  normalizePathname,
   preloadRouteChunk,
-  resolveDocumentTitle,
 } from './pages/routes'
-
-const DASHBOARD_PAGES: ReadonlySet<string> = new Set<DashboardPage>([
-  '/dashboard',
-  '/dashboard/upload',
-  '/dashboard/paste',
-  '/dashboard/urls',
-  '/dashboard/profile',
-  '/dashboard/users',
-  '/dashboard/roles',
-  '/dashboard/audit',
-  '/dashboard/settings',
-])
 
 function DashboardRouteFallback() {
   return (
@@ -167,11 +143,7 @@ function DashboardRouteContent({
         <DashboardRouteFallback />
       )
     case '/dashboard/users':
-      return (
-        <DashboardUsersPage
-          data={pageData?.kind === 'users' ? pageData : null}
-        />
-      )
+      return <DashboardUsersPage />
     case '/dashboard/roles':
       return <DashboardRolesPage />
     case '/dashboard/audit':
@@ -186,8 +158,6 @@ function DashboardRouteContent({
       ) : (
         <DashboardRouteFallback />
       )
-    case '/dashboard/customize':
-      return <DashboardRouteFallback />
     default:
       return <NotFoundPage showFooter={showShareFooter} />
   }
@@ -216,23 +186,15 @@ function StandaloneRouteContent({
         <StandaloneRouteFallback />
       )
     case '/auth/forgot-password':
-      return (
-        <AuthForgotPasswordPage
-          data={pageData?.kind === 'forgot-password' ? pageData : null}
-        />
+      return pageData?.kind === 'forgot-password' ? (
+        <AuthForgotPasswordPage data={pageData} />
+      ) : (
+        <StandaloneRouteFallback />
       )
     case '/auth/reset-password':
-      return (
-        <AuthResetPasswordPage
-          data={pageData?.kind === 'reset-password' ? pageData : null}
-        />
-      )
+      return <AuthResetPasswordPage />
     case '/auth/verify-email':
-      return (
-        <AuthVerifyEmailPage
-          data={pageData?.kind === 'verify-email' ? pageData : null}
-        />
-      )
+      return <AuthVerifyEmailPage />
     case '/auth/connect':
       return pageData?.kind === 'connect' ? (
         <AuthConnectPage data={pageData} />
@@ -270,9 +232,9 @@ function SpaRouterView({
   const accountKey = accountOf(session)
 
   // The visit's data. While a navigation or a refresh loads, its render waits
-  // here and the page already on screen stays, with its state, as it did
-  // under Next.js. Data read for another account is never shown; a page read
-  // signed out stays when someone signs in on it, as setup does.
+  // here and the page already on screen stays, with its state. Data read for
+  // another account is never shown; a page read signed out stays when someone
+  // signs in on it, as setup does.
   const resource = pageResourceOf(visit)
   const forAccount =
     resource !== null &&
@@ -292,8 +254,7 @@ function SpaRouterView({
   // seen here or in the server's answer: the page read for the old account
   // goes, and is read again for whoever is signed in now. What queries read
   // for it goes too (`ForgetEndedSessions`), without clearing them here: new
-  // roles for the same account keep the page, as before, and signing in
-  // keeps setup's answer.
+  // roles for the same account keep the page, as before.
   useEffect(() => {
     if (showsPage) return
     invalidateRouteDataCache()
@@ -310,14 +271,7 @@ function SpaRouterView({
   }, [activeData, onShellUpdate, result.at])
 
   const isDashboard = isDashboardPathname(normalizedPath)
-  const legacyRedirect = LEGACY_REDIRECTS[normalizedPath]
   const knownRoute = isKnownSpaRoute(normalizedPath)
-
-  useEffect(() => {
-    if (legacyRedirect) {
-      router.replace(legacyRedirect)
-    }
-  }, [legacyRedirect, router])
 
   useEffect(() => {
     if (!isDashboard || sessionStatus === 'loading') return
@@ -330,8 +284,8 @@ function SpaRouterView({
       return
     }
     if (
-      DASHBOARD_PAGES.has(normalizedPath) &&
-      !canOpen(session.user, normalizedPath as DashboardPage)
+      isDashboardPage(normalizedPath) &&
+      !canOpen(session.user, normalizedPath)
     ) {
       router.replace(PROFILE_ITEM.href)
     }
@@ -340,12 +294,8 @@ function SpaRouterView({
   const pageData: SpaPageData | null = activeData?.page ?? null
 
   useEffect(() => {
-    document.title = resolveDocumentTitle(
-      normalizedPath,
-      appearance.brand.name,
-      activeData?.title
-    )
-  }, [normalizedPath, appearance.brand.name, activeData?.title])
+    document.title = activeData?.title ?? appearance.brand.name
+  }, [appearance.brand.name, activeData?.title])
 
   useEffect(() => {
     if (!activeData?.redirectTo) return
@@ -356,7 +306,7 @@ function SpaRouterView({
     }
   }, [activeData?.redirectTo, router])
 
-  // Like Next.js's retry: the error stays until the page has been read again.
+  // The error stays until the page has been read again.
   function handleDataRetry() {
     invalidateRouteDataCache()
     revalidate()
@@ -369,12 +319,11 @@ function SpaRouterView({
     return <NotFoundPage showFooter={effectiveShowShareFooter} />
   }
 
-  const waiting =
-    !showsPage || Boolean(legacyRedirect) || Boolean(activeData?.redirectTo)
+  const waiting = !showsPage || Boolean(activeData?.redirectTo)
 
   if (isDashboard) {
     const shell = effectiveDashboardShell ?? {
-      showFooter: initialBootstrap.showFooter ?? true,
+      showFooter: initialBootstrap.showFooter,
       maxUploadSize: null,
       saved: null,
       features: { agents: false },
@@ -382,12 +331,7 @@ function SpaRouterView({
 
     return (
       <Suspense fallback={<StandaloneRouteFallback />}>
-        <DashboardShell
-          showFooter={shell.showFooter}
-          maxUploadSize={shell.maxUploadSize}
-          saved={shell.saved}
-          features={shell.features}
-        >
+        <DashboardShell {...shell}>
           <ErrorBoundary
             resetKey={`${accountKey}:${normalizedPath}`}
             fallback={(retry) => <DashboardErrorFallback onRetry={retry} />}
@@ -433,14 +377,7 @@ function SpaRouterView({
 }
 
 function syncDocumentHead(head: SpaDocumentHead): void {
-  if (typeof document === 'undefined') return
-
-  let themeStyle = document.getElementById('theme-initializer')
-  if (!themeStyle) {
-    themeStyle = document.createElement('style')
-    themeStyle.id = 'theme-initializer'
-    document.head.appendChild(themeStyle)
-  }
+  const themeStyle = document.getElementById('theme-initializer')!
   if (themeStyle.textContent !== head.themeCss) {
     themeStyle.textContent = head.themeCss
   }
@@ -460,17 +397,12 @@ function syncDocumentHead(head: SpaDocumentHead): void {
     existingCustomCss.remove()
   }
 
-  document.body?.classList.toggle(
+  document.body.classList.toggle(
     'font-sans',
     !head.customCss.includes('font-family')
   )
 
-  let iconLink = document.querySelector<HTMLLinkElement>('link[rel="icon"]')
-  if (!iconLink) {
-    iconLink = document.createElement('link')
-    iconLink.rel = 'icon'
-    document.head.appendChild(iconLink)
-  }
+  const iconLink = document.querySelector('link[rel="icon"]')!
   if (iconLink.getAttribute('href') !== head.favicon.href) {
     iconLink.setAttribute('href', head.favicon.href)
   }
@@ -482,32 +414,22 @@ function syncDocumentHead(head: SpaDocumentHead): void {
 export function App({
   initialBootstrap,
 }: {
-  initialBootstrap?: SpaBootstrapPayload
+  initialBootstrap: SpaBootstrapPayload
 }) {
-  const bootstrap = useMemo(
-    () => initialBootstrap ?? readInitialBootstrap(),
-    [initialBootstrap]
-  )
-
   const [appearance, setAppearance] = useState<AppearanceDocument>(
-    bootstrap.appearance
+    initialBootstrap.appearance
   )
-  const [legacyTheme, setLegacyTheme] = useState<string>(bootstrap.legacyTheme)
-  const [setupComplete, setSetupComplete] = useState<boolean | undefined>(
-    bootstrap.setupComplete
+  const [legacyTheme, setLegacyTheme] = useState<string>(
+    initialBootstrap.legacyTheme
   )
   const [showShareFooter, setShowShareFooter] = useState<boolean>(
-    () =>
-      bootstrap.showShareFooter ??
-      showsShareFooter(bootstrap.appearance, bootstrap.showFooter ?? true)
+    initialBootstrap.showShareFooter
   )
-  const [pages] = useState(() => createPageData(bootstrap))
+  const [pages] = useState(() => createPageData(initialBootstrap))
 
   const handleShellUpdate = useCallback((update: SpaDataResponse) => {
     if (update.appearance) setAppearance(update.appearance)
     if (update.legacyTheme !== undefined) setLegacyTheme(update.legacyTheme)
-    if (update.setupComplete !== undefined)
-      setSetupComplete(update.setupComplete)
     if (update.showShareFooter !== undefined)
       setShowShareFooter(update.showShareFooter)
     if (update.head) syncDocumentHead(update.head)
@@ -520,11 +442,9 @@ export function App({
   }, [])
 
   const handlePrefetch = useCallback(
-    (href: string) => {
-      const resolved = resolveSpaUrl(href)
-      if (!resolved) return
-      preloadRouteChunk(resolved.pathname)
-      prefetchRouteData(href, pages.identity())
+    (url: URL) => {
+      preloadRouteChunk(url.pathname)
+      prefetchPage(url.pathname, url.search, pages.identity())
     },
     [pages]
   )
@@ -546,20 +466,18 @@ export function App({
         disableTransitionOnChange
       >
         <QueryProvider>
-          <AuthProvider session={bootstrap.session}>
+          <AuthProvider session={initialBootstrap.session}>
             <AppearanceProvider
               appearance={appearance}
               legacyTheme={legacyTheme}
             >
-              <SetupChecker completed={setupComplete} />
               <div className="flex-1">
                 <ErrorBoundary
                   fallback={(retry) => <AppErrorFallback onRetry={retry} />}
                 >
-                  {/* Shown only if the first page's data isn't in the HTML. */}
                   <Suspense fallback={<StandaloneRouteFallback />}>
                     <SpaRouterView
-                      initialBootstrap={bootstrap}
+                      initialBootstrap={initialBootstrap}
                       appearance={appearance}
                       showShareFooter={showShareFooter}
                       pages={pages}

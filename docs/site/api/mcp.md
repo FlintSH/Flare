@@ -775,7 +775,7 @@ Some changes could create access that outlives the agent's connection. MCP refus
 6. **The MCP settings.** No tool turns the MCP server or administration through MCP on or off.
 7. **Secrets.** None is ever returned, `send_test_email` uses only the saved settings, and a saved S3 key is never sent to a new destination.
 8. **Credentials.** No tool creates, reads, or changes API tokens, the upload token, webhooks, or agent connections.
-9. **The acting account.** It cannot be deleted through MCP, and the setup section and the legacy `POST /api/settings` are not exposed.
+9. **The acting account.** It cannot be deleted through MCP, and the setup section is not exposed.
 
 A refusal of one of these rules changes nothing, says why, and, where a person can do it instead, names the place in Flare.
 

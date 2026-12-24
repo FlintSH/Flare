@@ -2,7 +2,6 @@ import type { Prisma, User } from '@prisma/client'
 
 import { lockRoleChanges } from '@/lib/database/locks'
 import { lockEmailUser } from '@/lib/email/account'
-import { withOwnerId } from '@/lib/files/urls'
 import { HttpError } from '@/lib/http/errors'
 
 import { changeCredentials } from './credentials'
@@ -13,7 +12,7 @@ import { assertPublicIdsFree } from './public-id-claim'
 export interface AccountEdit {
   name?: string
   email?: string
-  /** A new password, as `hashAccountPassword` stores it. */
+  /** A new password, as `hashPassword` stores it. */
   password?: string
   urlId?: string
   /** Null removes the vanity ID. */
@@ -117,16 +116,11 @@ export async function updateAccount<Select extends Prisma.UserSelect>(
   if (urlIdChanged) {
     // Storage paths stay: moving objects could strand files if a storage or
     // database write failed.
-    const files = await tx.file.findMany({
-      where: { userId: account.id },
-      select: { id: true, urlPath: true },
-    })
-    for (const file of files)
-      // react-doctor-disable-next-line react-doctor/async-await-in-loop -- updates run inside the transaction, which runs one query at a time
-      await tx.file.update({
-        where: { id: file.id },
-        data: { urlPath: withOwnerId(file.urlPath, account.urlId, urlId) },
-      })
+    const from = `/${account.urlId}/`
+    await tx.$executeRaw`
+      UPDATE "File"
+      SET "urlPath" = ${`/${urlId}/`} || substr("urlPath", ${from.length + 1}::int)
+      WHERE "userId" = ${account.id} AND starts_with("urlPath", ${from})`
   }
   return tx.user.update({
     where: { id: account.id },
@@ -139,5 +133,5 @@ export async function updateAccount<Select extends Prisma.UserSelect>(
       ...(roles && { roles }),
     },
     select,
-  }) as Promise<Prisma.UserGetPayload<{ select: Select }>>
+  })
 }

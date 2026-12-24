@@ -1,5 +1,5 @@
 import { DEFAULT_CONFIG, type FlareConfig } from '@/lib/config'
-import { DEFAULT_APPEARANCE } from '@/lib/customization/defaults'
+import { RECOVERY_APPEARANCE } from '@/lib/customization/defaults'
 import {
   defaultClassicColors,
   legacyColors,
@@ -21,10 +21,7 @@ export function initialThemeStyles(
       )),
   }
   const appearance = recovery
-    ? {
-        ...DEFAULT_APPEARANCE,
-        theme: { ...DEFAULT_APPEARANCE.theme, enabled: true },
-      }
+    ? RECOVERY_APPEARANCE
     : config.settings.customization.published
 
   const cssVariables = Object.entries(customColors)
@@ -37,10 +34,5 @@ export function initialThemeStyles(
   return `:root {
     ${cssVariables}
     --radius: 0.75rem;
-    --chart-1: 220 70% 50%;
-    --chart-2: 160 60% 45%;
-    --chart-3: 30 80% 55%;
-    --chart-4: 280 65% 60%;
-    --chart-5: 340 75% 55%;
   }${themeStyles(appearance)}`
 }

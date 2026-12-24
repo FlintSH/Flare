@@ -9,7 +9,7 @@ import { parseByteRange } from '@/lib/http/byte-range'
 import { readJson } from '@/lib/http/request'
 import { loggers } from '@/lib/logger'
 import { getRequestHeaders } from '@/lib/runtime/request-scope'
-import { clientIp } from '@/lib/security/client-ip'
+import { clientNetwork } from '@/lib/security/client-ip'
 import { sanitizeDisplayName } from '@/lib/security/paths'
 import { getStorageProvider } from '@/lib/storage'
 import { isMissingObject } from '@/lib/storage/missing'
@@ -35,6 +35,8 @@ import {
   busyStreamResponse,
   fileRequester,
   openGuardedStreamResponse,
+  openOrRelease,
+  prepareSignal,
 } from './stream-guard'
 
 const logger = loggers.files
@@ -378,7 +380,7 @@ export async function authorizeFile<S extends Prisma.FileSelect = object>(
   const file = found as typeof found & DeliveredFile
   setAuditTarget({ type: 'file', id: file.id, name: file.name })
   const access = await checkFileAccess(file, session, password, {
-    requester: clientIp(request.headers),
+    requester: clientNetwork(request.headers),
   })
   if (access.allowed) return { file, session, password }
   setAuditOutcome('denied')
@@ -397,7 +399,7 @@ export async function checkPageAccess(
   const session = await getAccessSession()
   const resolvedHeaders = requestHeaders ?? getRequestHeaders() ?? new Headers()
   const access = await checkFileAccess(file, session, password, {
-    requester: clientIp(resolvedHeaders),
+    requester: clientNetwork(resolvedHeaders),
   })
   return { session, access }
 }
@@ -619,10 +621,7 @@ export async function serveFile(
   // The header keeps a `..` in a name, as archive members need, but stored
   // files have always been sent without one.
   const name = sanitizeDisplayName(file.name)
-  const prepareTimeoutMs =
-    delivery.prepareTimeoutMs ?? FILE_STREAM_LIMITS.prepareTimeoutMs
-  const boundedSignal = () =>
-    AbortSignal.any([request.signal, AbortSignal.timeout(prepareTimeoutMs)])
+  const boundedSignal = () => prepareSignal(request, delivery.prepareTimeoutMs)
   try {
     const storage = await getStorageProvider()
     if (delivery.signedRedirect) {
@@ -691,13 +690,9 @@ export async function serveFile(
     if (release === 'busy') return busyStreamResponse()
 
     if (delivery.whole) {
-      let body: Readable
-      try {
-        body = await storage.getFileStream(file.path, undefined, request.signal)
-      } catch (error) {
-        release()
-        throw error
-      }
+      const body = await openOrRelease(release, () =>
+        storage.getFileStream(file.path, undefined, request.signal)
+      )
       return await respond(
         request,
         file,
@@ -757,17 +752,9 @@ export async function serveFile(
         init,
         release
       )
-    let body: Readable
-    try {
-      body = await storage.getFileStream(
-        file.path,
-        range ?? undefined,
-        request.signal
-      )
-    } catch (error) {
-      release()
-      throw error
-    }
+    const body = await openOrRelease(release, () =>
+      storage.getFileStream(file.path, range ?? undefined, request.signal)
+    )
     const room = sendsStreamsWithoutLength() ? reserveSizedBody(length) : null
     if (room)
       return await respondWithBytes(
@@ -802,15 +789,6 @@ async function countDelivery(
     await count(file.id, 'downloads', signal)
 }
 
-function prepareSignalFor(request: Request, delivery: Delivery) {
-  return AbortSignal.any([
-    request.signal,
-    AbortSignal.timeout(
-      delivery.prepareTimeoutMs ?? FILE_STREAM_LIMITS.prepareTimeoutMs
-    ),
-  ])
-}
-
 /**
  * Answer with a local file that Bun sends itself, with its length. The stream
  * slot covers counting and checking the file; Bun's idle timeout then covers
@@ -827,7 +805,7 @@ async function respondWithFile(
   try {
     // Invalid headers throw here, before a view or download is counted.
     const headers = new Headers(init.headers)
-    const signal = prepareSignalFor(request, delivery)
+    const signal = prepareSignal(request, delivery.prepareTimeoutMs)
     // Bun opens the file only after this returns. One that can't be opened
     // fails before its view or download is counted, and one deleted while it
     // was counted answers 404 rather than Bun's error.
@@ -862,7 +840,7 @@ async function respondWithBytes(
   let held = false
   try {
     const headers = new Headers(init.headers)
-    const signal = prepareSignalFor(request, delivery)
+    const signal = prepareSignal(request, delivery.prepareTimeoutMs)
     const prepareTimeoutMs =
       delivery.prepareTimeoutMs ?? FILE_STREAM_LIMITS.prepareTimeoutMs
     const started = performance.now()

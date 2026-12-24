@@ -241,13 +241,10 @@ export async function collectProtectedReferences(
         user.image.startsWith('http://') ||
         user.image.startsWith('https://')
       ) {
-        try {
-          const parsed = new URL(user.image)
-          const avatarMatch = /\/avatars\/([\w\-.]+)$/.exec(parsed.pathname)
-          if (avatarMatch?.[1]) add(`uploads/avatars/${avatarMatch[1]}`)
-        } catch {
-          /* Ignore malformed external URL. */
-        }
+        const avatarMatch = /\/avatars\/([\w\-.]+)$/.exec(
+          URL.parse(user.image)?.pathname ?? ''
+        )
+        if (avatarMatch?.[1]) add(`uploads/avatars/${avatarMatch[1]}`)
       }
     }
   }

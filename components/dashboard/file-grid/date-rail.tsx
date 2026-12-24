@@ -1,4 +1,10 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import {
+  useEffect,
+  useEffectEvent,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from 'react'
 
 import { createPortal } from 'react-dom'
 
@@ -10,8 +16,6 @@ import {
 } from '@/components/ui/dialog'
 
 import { cn } from '@/lib/utils'
-
-import { useHydrated } from '@/hooks/use-hydrated'
 
 interface DateRailProps {
   /**
@@ -39,19 +43,14 @@ export function DateRail({
   scrolling,
   onSeek,
 }: DateRailProps) {
-  // The rail is portaled into the page body, which the server doesn't have.
-  const hydrated = useHydrated()
   const [browsing, setBrowsing] = useState(false)
   const openedAt = useRef(row)
-  const current = useRef(row)
+  const browse = useEffectEvent(() => {
+    openedAt.current = row
+    setBrowsing(true)
+  })
   useEffect(() => {
-    current.current = row
-  }, [row])
-  useEffect(() => {
-    onBrowse(() => {
-      openedAt.current = current.current
-      setBrowsing(true)
-    })
+    onBrowse(() => browse())
     return () => onBrowse(null)
   }, [onBrowse])
   // What had focus when the dialog opened (the Sort button), read before the
@@ -75,7 +74,6 @@ export function DateRail({
     )
     onSeek(Math.round(ratio * (rowCount - 1)))
   }
-  if (!hydrated) return null
   return (
     <>
       <Dialog modal={false} open={browsing} onOpenChange={setBrowsing}>
@@ -127,7 +125,7 @@ export function DateRail({
       </Dialog>
       {createPortal(
         <div
-          className="fixed hidden min-[1360px]:block bottom-[18vh] right-0 top-[max(8rem,28vh)] z-30 w-10 sm:right-2"
+          className="fixed hidden min-[1360px]:block bottom-[18vh] right-2 top-[max(8rem,28vh)] z-30 w-10"
           onMouseEnter={() => setHovered(true)}
           onMouseLeave={() => setHovered(false)}
         >
@@ -174,29 +172,18 @@ export function DateRail({
             onPointerMove={(event) => {
               if (dragging) seek(event.clientY)
             }}
-            onPointerUp={(event) => {
-              setDragging(false)
-              if (event.currentTarget.hasPointerCapture(event.pointerId))
-                event.currentTarget.releasePointerCapture(event.pointerId)
-            }}
-            onPointerCancel={() => setDragging(false)}
             onLostPointerCapture={() => setDragging(false)}
           >
             <div
               className={cn(
-                'absolute bottom-3.5 left-1/2 top-3.5 w-px -translate-x-1/2 bg-border transition-opacity motion-reduce:transition-none',
-                // At rest the track stays faintly visible where the rail sits in
-                // the page gutter, so the thumb reads as a scrubber on a rail.
-                // Narrower screens put the rail over the content column (the
-                // header panel above the grid), so there it appears only while
-                // scrolling, hovered, focused or dragged.
-                visible ? 'opacity-100' : 'opacity-0 min-[1360px]:opacity-70'
+                'absolute bottom-3.5 left-1/2 top-3.5 w-px -translate-x-1/2 bg-border transition-opacity',
+                visible ? 'opacity-100' : 'opacity-70'
               )}
             />
             <span
               aria-hidden="true"
               className={cn(
-                'pointer-events-none absolute right-10 top-0 whitespace-nowrap text-xs tabular-nums text-muted-foreground transition-opacity motion-reduce:transition-none',
+                'pointer-events-none absolute right-10 top-0 whitespace-nowrap text-xs tabular-nums text-muted-foreground transition-opacity',
                 visible ? 'opacity-100' : 'opacity-0'
               )}
             >
@@ -205,7 +192,7 @@ export function DateRail({
             <span
               aria-hidden="true"
               className={cn(
-                'pointer-events-none absolute bottom-0 right-10 whitespace-nowrap text-xs tabular-nums text-muted-foreground transition-opacity motion-reduce:transition-none',
+                'pointer-events-none absolute bottom-0 right-10 whitespace-nowrap text-xs tabular-nums text-muted-foreground transition-opacity',
                 visible ? 'opacity-100' : 'opacity-0'
               )}
             >
@@ -217,16 +204,14 @@ export function DateRail({
             >
               <div
                 className={cn(
-                  'h-7 w-1 -translate-y-1/2 rounded-full transition-colors motion-reduce:transition-none',
-                  visible
-                    ? 'bg-primary/80'
-                    : 'bg-transparent min-[1360px]:bg-muted-foreground/40'
+                  'h-7 w-1 -translate-y-1/2 rounded-full transition-colors',
+                  visible ? 'bg-primary/80' : 'bg-muted-foreground/40'
                 )}
               />
               <div
                 aria-hidden="true"
                 className={cn(
-                  'pointer-events-none absolute right-4 top-0 -translate-y-1/2 whitespace-nowrap rounded-lg border border-border bg-overlay px-3 py-1.5 text-xs font-medium text-popover-foreground shadow-lg shadow-black/20 dark:shadow-black/60 transition-opacity motion-reduce:transition-none',
+                  'pointer-events-none absolute right-4 top-0 -translate-y-1/2 whitespace-nowrap rounded-lg border border-border bg-overlay px-3 py-1.5 text-xs font-medium text-popover-foreground shadow-lg shadow-black/20 dark:shadow-black/60 transition-opacity',
                   visible ? 'opacity-100' : 'opacity-0'
                 )}
               >

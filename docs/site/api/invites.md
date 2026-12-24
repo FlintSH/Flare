@@ -14,7 +14,6 @@ The [OpenAPI document](/openapi.json) continues to describe only named-token ope
 | `GET /api/invites`          | `scope=mine`: `invites.create` or `invites.manage`; `scope=all`: `invites.manage`                 | `{ invites, pagination, policy }`                  |
 | `POST /api/invites`         | `invites.create`; `users.roles` and delegation authority to attach roles; member limits may apply | `201 { invite }`, including the new link's `token` |
 | `DELETE /api/invites/{id}`  | `invites.create` for your own invite, or `invites.manage` for anyone's                            | `{ invite }` with status `revoked`                 |
-| `GET /api/settings/invites` | `settings.read`                                                                                   | `{ everyoneCanInvite, limits }`                    |
 | `PUT /api/settings/invites` | `settings.security` and your own `invites.create`                                                 | `{ everyoneCanInvite }`                            |
 | `POST /api/auth/register`   | Public; an active `invite` works while registration is closed                                     | `{ user, nextAction }`, unchanged                  |
 
@@ -102,13 +101,13 @@ Attaching roles requires `users.roles` and follows role delegation: each role mu
 
 ## Change who can invite
 
-`GET /api/settings/invites` returns `{ "everyoneCanInvite": false, "limits": { "activeInvites": 5, "usesPerInvite": 1, "lifetimeDays": 30 } }`. `PUT /api/settings/invites` accepts exactly `{ "everyoneCanInvite": true }` or `false` and adds or removes `invites.create` on the Everyone role. It changes no other permission and doesn't need `roles.manage` or the delegation checks of [`PATCH /api/roles/{id}`](./roles#delegation-and-errors). Repeating the current value succeeds without another change. Change member limits through the [delegated settings route](./roles#delegated-settings-writes) using `settings.general.registrations.inviteLimits`, which requires `settings.security`.
+`PUT /api/settings/invites` accepts exactly `{ "everyoneCanInvite": true }` or `false` and adds or removes `invites.create` on the Everyone role. It changes no other permission and doesn't need `roles.manage` or the delegation checks of [`PATCH /api/roles/{id}`](./roles#delegation-and-errors). Repeating the current value succeeds without another change. Change member limits through the [delegated settings route](./roles#delegated-settings-writes) using `settings.general.registrations.inviteLimits`, which requires `settings.security`.
 
 ## Register with an invite
 
-`POST /api/auth/register` accepts an optional `invite` string alongside `name`, `email`, and `password`. When registration is closed, a request without `invite` still returns `404` with an empty body. A request with `invite` is checked even when registration is open, so an unusable invite never silently creates an account without its roles.
+`POST /api/auth/register` accepts an optional `invite` string alongside `name`, `email`, and `password`. When registration is closed, a valid request without `invite` still returns `404` with an empty body. A request with `invite` is checked even when registration is open, so an unusable invite never silently creates an account without its roles.
 
-Before setup has created the first administrator, every request returns `404` with an empty body, with or without `invite`. See [first-run setup](/admin/setup#_1-create-the-administrator).
+Before setup has created the first administrator, every valid request returns `404` with an empty body, with or without `invite`. See [first-run setup](/admin/setup#_1-create-the-administrator).
 
 The invite is used in the same transaction that creates the account. A rejected registration, such as a duplicate email address, does not use it up. Concurrent requests cannot exceed `maxUses`. Invite failures return `400`:
 

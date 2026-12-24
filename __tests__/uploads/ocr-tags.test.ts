@@ -58,7 +58,7 @@ vi.mock('@/lib/tags/service', () => ({
 vi.mock('@/lib/logger', () => ({
   loggers: {
     ocr: { info: vi.fn(), error: vi.fn(), warn: vi.fn(), debug: vi.fn() },
-    files: { error: vi.fn() },
+    api: { error: vi.fn() },
   },
 }))
 vi.mock('@/lib/ocr/model', () => ({
@@ -93,8 +93,6 @@ let file = newFile()
 
 beforeEach(async () => {
   vi.resetModules()
-  // A fresh queue: the module keeps one per process.
-  delete (globalThis as Record<symbol, unknown>)[Symbol.for('flare.ocr.queue')]
   ;({ GET } = await import('@/app/api/files/[id]/ocr/route'))
   ;({ ocrQueue } = await import('@/lib/ocr'))
   ;({ processImageOCRTask } = await import('@/lib/ocr/processor'))

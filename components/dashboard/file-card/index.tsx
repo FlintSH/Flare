@@ -1,5 +1,3 @@
-'use client'
-
 import { type MouseEvent, useState } from 'react'
 
 import { FileType } from '@/types/components/file'
@@ -20,7 +18,7 @@ import {
 import { FileActionMenuItems } from '@/components/file/actions/file-action-menu'
 import { useFileActions } from '@/components/file/actions/use-file-actions'
 import { FileTypeIcon } from '@/components/file/file-type-icon'
-import { preloadFileSheet } from '@/components/file/sheet/file-sheet-code'
+import { FileSheet } from '@/components/file/sheet/file-sheet-code'
 import { VideoBadge } from '@/components/file/video-badge'
 import Image from '@/components/shared/image'
 import { Button } from '@/components/ui/button'
@@ -33,7 +31,6 @@ import {
 
 import { openFileSheet } from '@/lib/client/file-sheet'
 import { fileKind, fileTypeLabel, hasThumbnail } from '@/lib/files/file-kind'
-import { thumbnailLoader } from '@/lib/files/urls'
 import type { FolderView } from '@/lib/folders/constants'
 import Link from '@/lib/router/link'
 import { cn, formatFileSize, getRelativeTime } from '@/lib/utils'
@@ -46,15 +43,12 @@ const labelClassName =
   'inline-flex h-5 min-w-0 items-center gap-1 overflow-hidden rounded-md border border-border/60 bg-muted/70 px-1.5 text-xs text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none'
 const compactCount = new Intl.NumberFormat('en-US', { notation: 'compact' })
 
-const graphemes =
-  typeof Intl.Segmenter === 'function' ? new Intl.Segmenter() : null
+const graphemes = new Intl.Segmenter()
 
 // Only the first part shrinks. Keep revision numbers and extensions together
-// and split on graphemes where available, or code points in older browsers.
+// and split on graphemes.
 function CardName({ name }: { name: string }) {
-  const parts = graphemes
-    ? Array.from(graphemes.segment(name), (part) => part.segment)
-    : Array.from(name)
+  const parts = Array.from(graphemes.segment(name), (part) => part.segment)
   // Prefer a complete trailing word like "v12.txt" when one fits.
   const end = parts.slice(-Math.min(11, Math.ceil(parts.length / 2)))
   const boundary = end.findIndex(
@@ -125,7 +119,7 @@ export function FileCard({
   })
   // The sheet a click opens, and the dialogs its menu opens, come ahead of it.
   const preload = () => {
-    preloadFileSheet()
+    FileSheet.preload()
     preloadDialogs()
   }
   return (
@@ -159,7 +153,6 @@ export function FileCard({
           </label>
         ) : (
           <Link
-            prefetch={false}
             href={urls.page}
             aria-label={`Open ${file.name}`}
             aria-haspopup="dialog"
@@ -196,7 +189,6 @@ export function FileCard({
       <div className="border-t border-border/40 p-2.5 sm:p-3">
         <div className="flex min-w-0 flex-wrap items-center justify-between gap-x-2 gap-y-0.5 sm:flex-nowrap">
           <Link
-            prefetch={false}
             href={urls.page}
             title={file.name}
             data-sheet-opener={onSelect ? file.id : undefined}
@@ -241,13 +233,12 @@ function CardPreview({
       <>
         <Image
           key={thumbnail}
-          loader={thumbnailLoader}
+          resized
           src={thumbnail}
           alt={file.name}
           fill
           className="object-cover opacity-0 data-[loaded=true]:opacity-100"
           sizes="(min-width: 1280px) 25vw, (min-width: 1024px) 33vw, (min-width: 640px) 50vw, 100vw"
-          loading="lazy"
           // Hide native alt text and the broken-image glyph until the image loads.
           onLoad={(event) => {
             event.currentTarget.dataset.loaded = 'true'

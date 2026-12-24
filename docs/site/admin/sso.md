@@ -84,7 +84,7 @@ Flare identifies an OIDC account by **issuer and subject**, not by its email alo
 
 When the ID token has no email, Flare asks the provider's userinfo endpoint for the same subject and takes both the address and `email_verified` from that answer. An `email_verified` in the ID token without an address there vouches for nothing, so an address userinfo doesn't mark verified counts as unverified. Flare 3.2.0 and earlier read only the ID token and refused such a sign-in. Some rolling builds from December 2026 took the ID token's `email_verified` for the userinfo address.
 
-Precreating a local user with the same email does **not** provision an SSO identity. An explicit account-linking flow is not available. Local users continue using their password, and linked users use their original provider identity. Older configuration data containing `allowLinking` may be accepted, but that field is ignored.
+Precreating a local user with the same email does **not** provision an SSO identity. An explicit account-linking flow is not available. Local users continue using their password, and linked users use their original provider identity.
 
 Changing providers or issuer URLs can make previously linked identities appear new. Plan such a move as an account migration; simply preserving email addresses does not preserve the link. Flare does not expose a general unlink/relink workflow.
 

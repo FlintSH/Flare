@@ -2,6 +2,7 @@ import { type FormEvent, useId, useRef, useState } from 'react'
 
 import { Send } from 'lucide-react'
 
+import { ConfirmDialog } from '@/components/shared/confirm-dialog'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent } from '@/components/ui/card'
@@ -12,7 +13,7 @@ import { Label } from '@/components/ui/label'
 import { WEBHOOK_URL_MAX_LENGTH } from '@/lib/integrations/limits'
 
 import { useNewIntent } from '@/hooks/use-new-intent'
-import { useToast } from '@/hooks/use-toast'
+import { toast } from '@/hooks/use-toast'
 
 import { ActionCardHeader, AddTrigger } from './action-card-header'
 import {
@@ -22,7 +23,6 @@ import {
   sendCommand,
   useRun,
 } from './commands'
-import { ConfirmButton } from './confirm-button'
 import { NO_NAME, NameField } from './connection-fields'
 import { DialogStep } from './dialog-step'
 import { RowButton, RowText, rowClassName } from './row-parts'
@@ -303,7 +303,6 @@ function EditWebhook({
   refresh: Refresh
   onDeleted: () => void
 }) {
-  const { toast } = useToast()
   const [fields, setFields] = useState({ name: hook.name, url: hook.url })
   const [view, setView] = useState<'form' | 'replace'>('form')
   const [error, setError] = useState('')
@@ -403,11 +402,21 @@ function EditWebhook({
       footer={
         <>
           <div className="grid grid-cols-2 gap-2 sm:flex">
-            <ConfirmButton
-              label="Delete"
+            <ConfirmDialog
+              trigger={
+                <Button
+                  type="button"
+                  variant="ghost"
+                  className="text-destructive hover:bg-danger/10 hover:text-destructive"
+                  disabled={dialog.busy}
+                >
+                  Delete
+                </Button>
+              }
+              confirmLabel="Delete"
+              destructive
               title={`Delete ${hook.name}?`}
               description="This stops deliveries and deletes the webhook’s history."
-              disabled={dialog.busy}
               onConfirm={() => void remove()}
             />
             <Button

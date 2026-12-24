@@ -1,7 +1,6 @@
 /**
  * How Flare's Bun server listens and treats the connection under each
- * request: the client's address, and time limits that keep those of Node's
- * HTTP server, which Flare ran on before. Bun's own single idle timeout
+ * request: the client's address, and time limits. Bun's own single idle timeout
  * would close a connection while Flare is still working on its answer.
  */
 import { listenHost } from '@/lib/http/listen-address'
@@ -16,8 +15,7 @@ export interface ConnectionLimits {
    */
   idleSeconds: number
   /**
-   * Seconds a request body may take to arrive with pauses of any length, as
-   * Node's `requestTimeout` allowed.
+   * Seconds a request body may take to arrive with pauses of any length.
    */
   bodySeconds: number
 }
@@ -28,9 +26,8 @@ export const CONNECTION_LIMITS: ConnectionLimits = {
 }
 
 /**
- * Starts a server on the one address `listenHost` picks or, as `next start`
- * did, on every IPv4 and IPv6 address: `::`, or `0.0.0.0` where the system
- * has no IPv6.
+ * Starts a server on the one address `listenHost` picks or on every IPv4 and
+ * IPv6 address: `::`, or `0.0.0.0` where the system has no IPv6.
  */
 export function listen<T>(start: (hostname: string) => T): T {
   const host = listenHost()
@@ -46,7 +43,7 @@ export function listen<T>(start: (hostname: string) => T): T {
 }
 
 /** What the handler uses of the Bun server a request arrived on. */
-export interface ConnectionControl {
+interface ConnectionControl {
   requestIP(request: Request): { address: string } | null
   timeout(request: Request, seconds: number): void
 }
@@ -68,7 +65,7 @@ export function responseSentCheck(
 
 /**
  * Gives a request without `X-Forwarded-For` the address of the socket it
- * came from, as Next.js did, so rate limits, sessions and login history count
+ * came from, so rate limits, sessions and login history count
  * each client that connects directly as itself. A header the request carries
  * wins: a proxy's, or one a client that reaches the port directly sends.
  */

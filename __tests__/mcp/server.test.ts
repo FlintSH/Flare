@@ -13,11 +13,7 @@ import {
   type ToolRow,
   toolAllowed,
 } from '@/lib/mcp/catalog'
-import {
-  MCP_CALLS_PER_MINUTE,
-  SERVER_INSTRUCTIONS,
-  instanceOrigin,
-} from '@/lib/mcp/server'
+import { MCP_CALLS_PER_MINUTE, SERVER_INSTRUCTIONS } from '@/lib/mcp/server'
 import { TOOLS } from '@/lib/mcp/tools'
 import { DEFAULT_PERMISSIONS } from '@/lib/permissions/catalog'
 
@@ -715,21 +711,5 @@ describe('the rate limit', () => {
       await call(who, '2025-11-25', 'search_files')
     const listed = await rpc(who, '2025-11-25', 'tools/list')
     expect(listed.result?.tools?.length).toBeGreaterThan(0)
-  })
-})
-
-describe('instanceOrigin', () => {
-  const request = new Request('http://10.0.0.5:3000/api/mcp')
-
-  it('is the public address every generated link uses, without a trailing slash', () => {
-    vi.stubEnv('NEXTAUTH_URL', 'https://files.example.com/')
-    expect(instanceOrigin(request)).toBe('https://files.example.com')
-    vi.stubEnv('NEXTAUTH_URL', 'https://example.com/flare/')
-    expect(instanceOrigin(request)).toBe('https://example.com/flare')
-  })
-
-  it("falls back to the request's origin when no public address is set", () => {
-    vi.stubEnv('NEXTAUTH_URL', '')
-    expect(instanceOrigin(request)).toBe('http://10.0.0.5:3000')
   })
 })

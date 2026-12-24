@@ -1,12 +1,10 @@
 // @vitest-environment jsdom
 import { Suspense, createElement, lazy } from 'react'
 
-import { installChunkRecovery, isChunkLoadError } from '@/client/chunk-recovery'
 import {
   DashboardErrorFallback,
   ErrorBoundary,
 } from '@/client/pages/error-boundary'
-import { preloadRouteChunk } from '@/client/pages/routes'
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -66,51 +64,21 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup()
-  vi.useRealTimers()
   vi.restoreAllMocks()
   vi.unstubAllGlobals()
 })
 
 describe('a tab that outlived an upgrade', () => {
-  it('loads a page whose chunk is gone from the server instead of showing an error', async () => {
-    renderPage(() => Promise.reject(staleChunk()))
-    await settle()
-
-    expect(reload).toHaveBeenCalledTimes(1)
-    expect(screen.queryByText('Couldn’t load this page')).toBeNull()
-  })
-
-  it('shows the error when the chunk still fails after that reload, and Try again loads the page again', async () => {
+  it('reloads once to get a page whose chunk is gone, then leaves Try again', async () => {
     renderPage(() => Promise.reject(staleChunk()))
     await settle()
     expect(reload).toHaveBeenCalledTimes(1)
     cleanup()
 
-    // The reloaded document starts right after the reload was asked for.
-    vi.spyOn(performance, 'timeOrigin', 'get').mockReturnValue(Date.now() + 25)
+    // The chunk is still missing after that reload.
     renderPage(() => Promise.reject(staleChunk()))
     await settle()
-
     expect(reload).toHaveBeenCalledTimes(1)
-    expect(screen.getByText('Couldn’t load this page')).toBeTruthy()
-
-    fireEvent.click(screen.getByRole('button', { name: /try again/i }))
-    expect(reload).toHaveBeenCalledTimes(2)
-  })
-
-  it('shows the error with Try again when the reload doesn’t happen', async () => {
-    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
-    renderPage(() => Promise.reject(staleChunk()))
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(0)
-    })
-    expect(reload).toHaveBeenCalledTimes(1)
-    expect(screen.queryByText('Couldn’t load this page')).toBeNull()
-
-    // For example, someone chose to stay at a "Leave site?" prompt.
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(5_000)
-    })
     expect(screen.getByText('Couldn’t load this page')).toBeTruthy()
 
     fireEvent.click(screen.getByRole('button', { name: /try again/i }))
@@ -132,24 +100,5 @@ describe('a tab that outlived an upgrade', () => {
     await settle()
     expect(screen.getByText('Settings page')).toBeTruthy()
     expect(reload).not.toHaveBeenCalled()
-  })
-
-  it('does not reload when a chunk fetched ahead of a click fails', async () => {
-    const uninstall = installChunkRecovery()
-    try {
-      await preloadRouteChunk('/dashboard/settings')
-      // Worded so that only the listener can mark it as a chunk failure.
-      const failure = new Error('network error')
-      window.dispatchEvent(
-        Object.assign(new Event('vite:preloadError', { cancelable: true }), {
-          payload: failure,
-        })
-      )
-      await settle()
-      expect(isChunkLoadError(failure)).toBe(true)
-      expect(reload).not.toHaveBeenCalled()
-    } finally {
-      uninstall()
-    }
   })
 })

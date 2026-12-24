@@ -234,7 +234,11 @@ suite('email configuration against disposable PostgreSQL', () => {
   it('serializes independent email and appearance writes without losing either change', async () => {
     await Promise.all([
       configModule.saveEmailConfig(workingConfig()),
-      appConfig.updateConfig({ settings: { appearance: { theme: 'light' } } }),
+      prisma.$transaction((tx) =>
+        appConfig.applyConfigUpdate(tx, {
+          settings: { appearance: { theme: 'light' } },
+        })
+      ),
     ])
     const actual = await appConfig.getConfig()
     expect(actual.settings.appearance.theme).toBe('light')

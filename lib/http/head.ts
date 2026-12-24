@@ -5,13 +5,9 @@ const MEASURE_MS = 1000
 
 /**
  * The answer to a HEAD request made from the GET response: the same status
- * and headers, no body. The body is cancelled so a stream behind it stops.
- *
- * A bodiless response with neither `Content-Length` nor `Transfer-Encoding`
- * goes out as `Content-Length: 0` on Bun, which is not what GET sends. So the
- * answer keeps a declared `Content-Length`, measures a short body, and
- * reports `Transfer-Encoding: chunked` for a long or streamed one, as GET
- * would send it (RFC 9112 §6.1 allows that header on HEAD).
+ * and headers, no body. Bun would send `Content-Length: 0` for one that
+ * declares neither a length nor `Transfer-Encoding: chunked`, which RFC 9112
+ * §6.1 allows on HEAD.
  */
 export async function headResponse(response: Response): Promise<Response> {
   const body = response.body

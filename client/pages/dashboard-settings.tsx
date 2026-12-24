@@ -7,14 +7,5 @@ export default function DashboardSettingsPage({
 }: {
   data: SettingsPageData
 }) {
-  return (
-    <InstanceSettings
-      initialConfig={data.initialConfig}
-      initialSection={data.initialSection}
-      buildInfo={data.buildInfo}
-      recovery={data.recovery}
-      initialEveryoneCanInvite={data.initialEveryoneCanInvite}
-      publicAddress={data.publicAddress}
-    />
-  )
+  return <InstanceSettings {...data} />
 }

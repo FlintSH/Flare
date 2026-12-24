@@ -1,9 +1,9 @@
 // @vitest-environment jsdom
 /**
- * The SPA router keeps pages the way Next.js's App Router did for Flare:
- * a refresh or an address written by the page keeps it and what was typed
- * into it, a link keeps the page on screen until the next one is ready, and
- * sessions that change in or outside the page lead where they should.
+ * How the router keeps pages: a refresh or an address written by the page
+ * keeps it and what was typed into it, a link keeps the page on screen until
+ * the next one is ready, and sessions that change in or outside the page lead
+ * where they should.
  */
 import { createElement } from 'react'
 
@@ -60,7 +60,6 @@ const probes = vi.hoisted(() => ({
 /** What the server says: who is signed in, and how its pages read. */
 const server = vi.hoisted(() => ({
   session: null as unknown,
-  setupComplete: true,
   version: 1,
   delay: 40,
   calls: [] as string[],
@@ -73,7 +72,6 @@ vi.mock('@/client/pages/routes', async (importOriginal) => {
   const { default: Link } = await import('@/lib/router/link')
   const { IntentLink } = await import('@/components/shared/intent-link')
   const { useFreshDefaults } = await import('@/hooks/use-fresh-defaults')
-  const { useMarkSetupComplete } = await import('@/hooks/use-setup-status')
   const { syncClientSession } = await import('@/lib/auth/client')
   const { useQueryClient } = await import('@tanstack/react-query')
   const h = React.createElement
@@ -84,7 +82,6 @@ vi.mock('@/client/pages/routes', async (importOriginal) => {
       const router = useRouter()
       const [draft, setDraft] = React.useState('initial')
       const defaults = useFreshDefaults()
-      const markSetupComplete = useMarkSetupComplete()
       const queryClient = useQueryClient()
       React.useEffect(() => {
         probes.client = queryClient
@@ -120,11 +117,8 @@ vi.mock('@/client/pages/routes', async (importOriginal) => {
           'button',
           {
             type: 'button',
-            // What setup does once the instance exists: note it, sign in.
-            onClick: () => {
-              markSetupComplete()
-              syncClientSession(fixtures.admin as never)
-            },
+            // What setup does once the instance exists.
+            onClick: () => syncClientSession(fixtures.admin as never),
           },
           'finish setup'
         ),
@@ -187,7 +181,6 @@ function answer(path: string) {
       path === '/auth/forgot-password'
         ? 'Reset your password · Flare'
         : 'Flare',
-    setupComplete: server.setupComplete,
     session,
     showFooter: true,
     showShareFooter: true,
@@ -208,7 +201,6 @@ let clock = 0
 
 beforeEach(() => {
   server.session = fixtures.admin
-  server.setupComplete = true
   server.version = 1
   server.delay = 40
   server.calls = []
@@ -234,9 +226,6 @@ beforeEach(() => {
         headers: { 'content-type': 'application/json' },
       })
     if (url.pathname === '/api/auth/session') return json(server.session)
-    if (url.pathname === '/api/setup/check') {
-      return json({ completed: server.setupComplete })
-    }
     if (url.pathname === '/_flare/data') {
       const path = url.searchParams.get('path') ?? ''
       server.calls.push(`${path}${url.searchParams.get('search') ?? ''}`)
@@ -368,7 +357,7 @@ describe('links', () => {
     await click('to settings')
     expect(shows('files')).toBe(true)
     expect(skeletons()).toBe(0)
-    // The address changes with the page, as Next.js wrote it on commit.
+    // The address changes with the page.
     expect(window.location.pathname).toBe('/dashboard')
 
     await loaded()
@@ -396,7 +385,7 @@ describe('links', () => {
     await settle(5)
     expect(settingsCalls()).toBe(1)
 
-    // Past the 30 seconds Next.js kept a prefetched page.
+    // Past the 30 seconds a prefetched page is kept.
     clock = 31_000
     act(() => {
       fireEvent.pointerLeave(link)
@@ -408,6 +397,39 @@ describe('links', () => {
     await click('intent to settings')
     expect(shows('settings')).toBe(true)
     expect(settingsCalls()).toBe(2)
+  })
+
+  it('wait for a prefetch on its way instead of asking again', async () => {
+    await renderAt('/dashboard')
+    fireEvent.pointerEnter(screen.getByText('intent to settings'))
+    await click('intent to settings')
+    await loaded()
+    expect(shows('settings')).toBe(true)
+    expect(server.calls).toEqual(['/dashboard/settings'])
+  })
+
+  it('leave out a page prefetched before the session changed', async () => {
+    await renderAt('/dashboard')
+    const link = screen.getByText('intent to settings')
+    // Signed out elsewhere for a moment: the answer leads to sign-in.
+    server.session = null
+    fireEvent.pointerEnter(link)
+    await loaded()
+    server.session = fixtures.admin
+    server.version = 2
+    fireEvent.pointerLeave(link)
+    fireEvent.pointerEnter(link)
+    await loaded()
+    expect(server.calls).toHaveLength(2)
+
+    server.session = fixtures.promoted
+    server.version = 3
+    const { syncClientSession } = await import('@/lib/auth/client')
+    await act(async () => syncClientSession(fixtures.promoted as never))
+    await click('intent to settings')
+    await loaded()
+    expect(shows('settings')).toBe(true)
+    expect(text('marker')).toBe('v3')
   })
 
   it('read a page again when they return to it', async () => {
@@ -488,8 +510,7 @@ describe('Back and Forward', () => {
 
 describe('the route announcer', () => {
   function announced() {
-    const host = document.querySelector('flare-route-announcer')
-    const region = host?.shadowRoot?.querySelector('[aria-live]')
+    const region = document.querySelector('[aria-live="assertive"].sr-only')
     return {
       present: region?.getAttribute('role') === 'alert',
       text: region?.textContent ?? null,
@@ -586,11 +607,9 @@ describe('sessions', () => {
 
   async function finishSetup() {
     server.session = null
-    server.setupComplete = false
     await renderAt('/setup')
     await click('edit')
     // The instance now exists and its first account signs in.
-    server.setupComplete = true
     server.session = fixtures.admin
     await click('finish setup')
     await loaded()
@@ -601,9 +620,6 @@ describe('sessions', () => {
     expect(shows('setup')).toBe(true)
     expect(probes.unmounts.setup ?? 0).toBe(0)
     expect(text('draft')).toBe('edited')
-    expect(probes.client!.getQueryData(['setup-status'])).toEqual({
-      completed: true,
-    })
   })
 
   it('open the files page after setup instead of setup again', async () => {

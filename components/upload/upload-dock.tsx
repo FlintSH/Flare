@@ -38,8 +38,8 @@ import { type LinkFormat, formatLink } from '@/lib/uploads/link-formats'
 import type { PauseState, TrayFile } from '@/lib/uploads/tray'
 import { cn } from '@/lib/utils'
 
+import { toastError } from '@/hooks/toast-error'
 import { usePermissions } from '@/hooks/use-permissions'
-import { useToast } from '@/hooks/use-toast'
 import { useUploadTray } from '@/hooks/use-upload-tray'
 
 import {
@@ -101,11 +101,7 @@ function useDockOffset(
   }, [ref, visible])
 }
 
-function useDockClipboard(
-  format: LinkFormat,
-  done: readonly TrayFile[],
-  toast: ReturnType<typeof useToast>['toast']
-) {
+function useDockClipboard(format: LinkFormat, done: readonly TrayFile[]) {
   const [copiedKeys, setCopiedKeys] = useState<ReadonlySet<number>>(new Set())
   const [copiedRows, setCopiedRows] = useState<readonly TrayFile[] | null>(null)
   const copyTimers = useRef<
@@ -141,11 +137,7 @@ function useDockClipboard(
       }, 1600)
       copyTimers.current.set(file.key, timer)
     } else {
-      toast({
-        variant: 'destructive',
-        title: 'Couldn’t copy the link',
-        description: 'Open the file to copy its address.',
-      })
+      toastError('Couldn’t copy the link', 'Open the file to copy its address.')
     }
   }
 
@@ -170,14 +162,12 @@ function useDockClipboard(
       }, 1600)
       copyTimers.current.set('batch', timer)
     } else {
-      toast({
-        variant: 'destructive',
-        title:
-          done.length === 1
-            ? 'Couldn’t copy the link'
-            : 'Couldn’t copy the links',
-        description: 'Open Upload or Files to copy addresses.',
-      })
+      toastError(
+        done.length === 1
+          ? 'Couldn’t copy the link'
+          : 'Couldn’t copy the links',
+        'Open Upload or Files to copy addresses.'
+      )
     }
   }
 
@@ -193,7 +183,6 @@ function useDockClipboard(
 export function UploadDock() {
   const pathname = usePathname()
   const { user } = usePermissions()
-  const { toast } = useToast()
   const [format] = useLinkFormat()
   const {
     tray,
@@ -233,8 +222,7 @@ export function UploadDock() {
   const dockRef = useRef<HTMLElement>(null)
   const { copiedKeys, copiedBatch, copyFile, copyAll } = useDockClipboard(
     format,
-    summary.done,
-    toast
+    summary.done
   )
 
   const visible = isDockVisible(
@@ -315,7 +303,7 @@ export function UploadDock() {
     <section
       ref={dockRef}
       aria-label="Uploads"
-      className="fixed inset-x-3 bottom-3 z-40 overflow-hidden rounded-xl border border-border/80 bg-overlay/95 text-popover-foreground shadow-xl shadow-black/20 backdrop-blur-xl dark:shadow-black/60 sm:inset-x-auto sm:bottom-4 sm:right-4 sm:w-[388px]"
+      className="fixed inset-x-3 bottom-3 z-40 overflow-hidden rounded-xl border border-border/80 bg-overlay text-popover-foreground shadow-xl shadow-black/20 dark:shadow-black/60 sm:inset-x-auto sm:bottom-4 sm:right-4 sm:w-[388px]"
     >
       <DockHeader
         heading={heading}

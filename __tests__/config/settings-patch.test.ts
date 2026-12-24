@@ -1,4 +1,4 @@
-import { PATCH, POST } from '@/app/api/settings/route'
+import { PATCH } from '@/app/api/settings/route'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { DEFAULT_CONFIG, SETTINGS_NOT_SAVED } from '@/lib/config'
@@ -209,24 +209,6 @@ describe('saved secrets stay with the destination they were saved for', () => {
       expect(response.status, JSON.stringify(oidc)).toBe(200)
     }
   })
-
-  it('refuses the whole-settings form moving saved keys too', async () => {
-    const config = savedWithSecrets()
-    config.settings.general.storage.s3.endpoint =
-      'https://attacker.example.test'
-    config.settings.general.storage.s3.accessKeyId = ''
-    config.settings.general.storage.s3.secretAccessKey = ''
-    const response = await POST(
-      new Request('https://flare.test/api/settings', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(config),
-      })
-    )
-    expect(response.status).toBe(400)
-    expect((await response.json()).error).toMatch(/S3 bucket, region, endpoint/)
-    expect(mocks.apply).not.toHaveBeenCalled()
-  })
 })
 
 describe('PATCH /api/settings', () => {
@@ -266,26 +248,9 @@ describe('PATCH /api/settings', () => {
     expect(mocks.administrator).toHaveBeenCalledWith(mocks.tx)
   })
 
-  it('takes one section by name', async () => {
-    mocks.session.mockResolvedValue({
-      user: { id: 'member', permissions: ['appearance.manage'] },
-    })
-    mocks.access.mockResolvedValue({
-      roles: [],
-      permissions: ['appearance.manage'],
-    })
-    const response = await patch({
-      section: 'appearance',
-      data: { theme: 'light' },
-    })
-    expect(response.status).toBe(200)
-    expect(mocks.apply).toHaveBeenCalledWith(mocks.tx, {
-      settings: { appearance: { theme: 'light' } },
-    })
-  })
-
   it.each([
     ['nothing', {}],
+    ['one section by name', { section: 'appearance', data: {} }],
     ['a list', { settings: [1] }],
     ['text', { settings: 'general' }],
   ])('asks for settings when given %s', async (_case, body) => {
@@ -417,9 +382,7 @@ describe('PATCH /api/settings', () => {
   })
 
   it('answers an unexpected failure with the settings message', async () => {
-    const logged = vi
-      .spyOn(loggers.config, 'error')
-      .mockImplementation(() => {})
+    const logged = vi.spyOn(loggers.api, 'error').mockImplementation(() => {})
     mocks.apply.mockRejectedValue(new Error('connection reset'))
     const response = await patch({
       settings: { general: { storage: { provider: 'local' } } },

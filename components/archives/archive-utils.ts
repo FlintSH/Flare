@@ -28,11 +28,6 @@ export function archiveSelectionSize(files: { size: number }[]) {
 export const TEXT_PREVIEW_BYTES = ARCHIVE_BROWSE_LIMITS.textPreviewBytes
 export const IMAGE_PREVIEW_BYTES = ARCHIVE_BROWSE_LIMITS.imagePreviewBytes
 
-// The archive forms scroll between their title and actions, like the other
-// long form dialogs (components/shared/form-styles.ts).
-export const ARCHIVE_FORM_DIALOG_CLASS =
-  'flex max-h-[calc(100dvh-2rem)] flex-col [&>div:first-child]:flex [&>div:first-child]:min-h-0 [&>div:first-child]:flex-col [&>div:first-child]:gap-5 [&>div:first-child]:space-y-0'
-
 export type ArchiveProfileSnapshot = {
   id: string
   revision: string
@@ -173,20 +168,6 @@ export function searchArchiveRows(tree: ArchiveTree, search: string) {
     .sort(compareRows)
 }
 
-/** Rows shown for a folder, or for a search across the whole archive. */
-export function archiveEntriesAt(
-  entries: ArchiveEntry[],
-  directory: string,
-  search: string
-): ArchiveEntry[] {
-  const tree = buildArchiveTree(entries)
-  return (
-    search.trim()
-      ? searchArchiveRows(tree, search)
-      : archiveFolderRows(tree, directory)
-  ).map((row) => ({ path: row.path, type: row.type, size: row.size }))
-}
-
 export function archiveOutputName(name: string, format: ArchiveOutputFormat) {
   const stem = name.trim().replace(/\.(zip|tar\.gz|tgz)$/i, '')
   return `${stem || 'Archive'}.${format}`
@@ -206,7 +187,10 @@ export function archivePreviewKind(path: string): ArchivePreviewKind | null {
 }
 
 export function archiveErrorMessage(error: unknown) {
-  return error instanceof Error ? error.message : ARCHIVE_REQUEST_FAILED
+  // A TypeError is a lost connection, in the browser's words.
+  return error instanceof Error && !(error instanceof TypeError)
+    ? error.message
+    : ARCHIVE_REQUEST_FAILED
 }
 
 function sleep(ms: number, signal?: AbortSignal) {

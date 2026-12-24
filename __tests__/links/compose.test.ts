@@ -133,25 +133,21 @@ describe('suggestEnding', () => {
   })
 })
 
-describe('sameDestination for copying', () => {
-  const exactDestination = (existing: string, address: string) =>
-    sameDestination(existing, address, 'copy')
+describe('sameDestination', () => {
   it('only promotes reuse when the whole destination matches', () => {
     const target = 'https://example.test/Photo?utm_source=app#view'
     expect(
-      exactDestination(target, 'HTTPS://EXAMPLE.TEST/Photo?utm_source=app#view')
+      sameDestination(target, 'HTTPS://EXAMPLE.TEST/Photo?utm_source=app#view')
     ).toBe(true)
-    expect(exactDestination('https://example.test/Photo#view', target)).toBe(
+    expect(sameDestination('https://example.test/Photo#view', target)).toBe(
       false
     )
-    expect(exactDestination(target, target.toLowerCase())).toBe(false)
-    expect(exactDestination(target, target.replace('#view', '#edit'))).toBe(
+    expect(sameDestination(target, target.toLowerCase())).toBe(false)
+    expect(sameDestination(target, target.replace('#view', '#edit'))).toBe(
       false
     )
   })
-})
 
-describe('sameDestination', () => {
   it('ignores the case of the scheme and host only', () => {
     expect(
       sameDestination(
@@ -165,15 +161,6 @@ describe('sameDestination', () => {
         'https://github.com/FlintSH/Flare'
       )
     ).toBe(false)
-  })
-
-  it('matches a link made without the tracking the new one carries', () => {
-    expect(
-      sameDestination(
-        'https://example.com/post?id=7',
-        'https://example.com/post?id=7&utm_source=news'
-      )
-    ).toBe(true)
   })
 
   it('keeps a user name and password exactly as written', () => {

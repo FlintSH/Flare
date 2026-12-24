@@ -138,6 +138,25 @@ async function finishMail(
   })
 }
 
+/**
+ * Whether the account link in `mail`, if it carries one, still works. A deleted
+ * token sets `tokenId` to null, and its orphaned link must never be sent.
+ */
+async function accountLinkValid(mail: MailOutbox, now: Date) {
+  if (!mail.tokenId) return !isEmailLinkPurpose(mail.purpose)
+  const token = await prisma.emailToken.findUnique({
+    where: { id: mail.tokenId },
+  })
+  return (
+    token !== null &&
+    !token.consumedAt &&
+    token.expiresAt > now &&
+    token.email === mail.recipient &&
+    token.userId === mail.userId &&
+    token.purpose === mail.purpose
+  )
+}
+
 export async function deliverClaimedMail(
   mail: MailOutbox,
   config: EmailConfig
@@ -163,27 +182,7 @@ export async function deliverClaimedMail(
     })
     return false
   }
-  if (mail.tokenId) {
-    const token = await prisma.emailToken.findUnique({
-      where: { id: mail.tokenId },
-    })
-    if (
-      !token ||
-      token.consumedAt ||
-      token.expiresAt <= now ||
-      token.email !== mail.recipient ||
-      token.userId !== mail.userId ||
-      token.purpose !== mail.purpose
-    ) {
-      await finishMail(mail, {
-        status: 'cancelled',
-        payload: '',
-        lastError: 'The account link is no longer valid.',
-      })
-      return false
-    }
-  } else if (isEmailLinkPurpose(mail.purpose)) {
-    // A deleted token sets tokenId to null. Never send its orphaned account link.
+  if (!(await accountLinkValid(mail, now))) {
     await finishMail(mail, {
       status: 'cancelled',
       payload: '',
@@ -192,27 +191,6 @@ export async function deliverClaimedMail(
     return false
   }
 
-  // Renew claims during slow SMTP exchanges. Crash recovery uses the last lease.
-  let renewing = false
-  const heartbeat = setInterval(() => {
-    if (renewing) return
-    renewing = true
-    prisma.mailOutbox
-      .updateMany({
-        where: {
-          id: mail.id,
-          status: 'processing',
-          leaseId: mail.leaseId,
-          leaseUntil: { gt: new Date() },
-        },
-        data: { leaseUntil: new Date(Date.now() + LEASE_MS) },
-      })
-      .catch(() => undefined)
-      .finally(() => {
-        renewing = false
-      })
-  }, 30_000)
-  heartbeat.unref()
   try {
     // Delivery credentials and enablement may change after a worker claims a batch.
     // A test deliberately uses the administrator's unsaved candidate configuration.
@@ -270,8 +248,6 @@ export async function deliverClaimedMail(
       lastError: describeMailError(error),
     })
     return false
-  } finally {
-    clearInterval(heartbeat)
   }
 }
 
@@ -326,23 +302,7 @@ export async function retryMail(id: string): Promise<boolean> {
     !emailLinkAvailable(config, mail.purpose)
   )
     return false
-  if (mail.tokenId) {
-    const token = await prisma.emailToken.findUnique({
-      where: { id: mail.tokenId },
-    })
-    if (
-      !token ||
-      token.consumedAt ||
-      token.expiresAt <= now ||
-      token.email !== mail.recipient ||
-      token.userId !== mail.userId ||
-      token.purpose !== mail.purpose
-    )
-      return false
-  } else if (isEmailLinkPurpose(mail.purpose)) {
-    // A deleted token sets tokenId to null. Never revive its orphaned account link.
-    return false
-  }
+  if (!(await accountLinkValid(mail, now))) return false
   const result = await prisma.mailOutbox.updateMany({
     where: { id, status: 'failed' },
     data: {

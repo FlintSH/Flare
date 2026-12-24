@@ -2,7 +2,6 @@ import { escapeHtml } from '@/lib/security/html'
 
 export { escapeHtml }
 
-/** Alias of {@link escapeHtml} for HTML attribute values. */
 export function escapeAttr(value: string): string {
   return escapeHtml(value)
 }

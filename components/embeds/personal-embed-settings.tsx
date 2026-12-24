@@ -1,5 +1,3 @@
-'use client'
-
 import { useId, useState } from 'react'
 
 import { InfoIcon, SlidersHorizontal } from 'lucide-react'
@@ -21,13 +19,14 @@ import {
 } from '@/lib/embeds/defaults'
 import { isEmbedTemplate } from '@/lib/embeds/template'
 
-import { useToast } from '@/hooks/use-toast'
+import { useFormRequest } from '@/hooks/use-form-request'
+import { toast } from '@/hooks/use-toast'
 
-import { EmbedCardFields, EmbedModePicker } from './embed-fields'
+import { EmbedCardFields, OptionTiles } from './embed-fields'
 import {
   EMBED_MODE_CHOICES,
   EMBED_MODE_OPTIONS,
-  type EmbedModeOption,
+  type OptionTile,
 } from './embed-mode-choices'
 import { EmbedPreview } from './embed-preview'
 
@@ -43,12 +42,10 @@ export function PersonalEmbedSettings({
   appearance: Pick<AppearanceDocument, 'brand' | 'sharing'>
   uploader: string
 }) {
-  const { toast } = useToast()
   const designId = useId()
   const [draft, setDraft] = useState(initial)
   const [saved, setSaved] = useState(initial)
-  const [busy, setBusy] = useState(false)
-  const [error, setError] = useState('')
+  const { busy, error, run } = useFormRequest()
   const { sharing } = appearance
   // Lines written and then switched off again change nothing that applies.
   const changed = (Object.keys(saved) as (keyof PersonalEmbed)[]).some(
@@ -71,7 +68,7 @@ export function PersonalEmbedSettings({
     return (
       <div className="space-y-6">
         <Alert variant="info" role="status">
-          <InfoIcon aria-hidden="true" />
+          <InfoIcon />
           <AlertDescription>
             This instance uses one embed for every account.
           </AlertDescription>
@@ -80,7 +77,7 @@ export function PersonalEmbedSettings({
       </div>
     )
 
-  const modeOptions: EmbedModeOption<PersonalEmbed['mode']>[] = [
+  const modeOptions: OptionTile<PersonalEmbed['mode']>[] = [
     {
       value: 'inherit',
       title: 'Instance default',
@@ -111,10 +108,8 @@ export function PersonalEmbedSettings({
     })
   }
 
-  async function save() {
-    setBusy(true)
-    setError('')
-    try {
+  const save = () =>
+    run(async () => {
       await apiRequest('/api/profile/embed', {
         method: 'PATCH',
         body: draft,
@@ -122,15 +117,7 @@ export function PersonalEmbedSettings({
       })
       setSaved(draft)
       toast({ title: 'Your embed is saved' })
-    } catch (cause) {
-      setError(
-        cause instanceof Error
-          ? cause.message
-          : 'Couldn’t save embed settings. Try again.'
-      )
-    }
-    setBusy(false)
-  }
+    })
 
   return (
     <div className="grid min-w-0 gap-6 xl:grid-cols-[minmax(0,1.1fr)_minmax(280px,.9fr)]">
@@ -145,7 +132,7 @@ export function PersonalEmbedSettings({
         )}
         <Card>
           <CardContent className="space-y-6 p-4 sm:p-6">
-            <EmbedModePicker
+            <OptionTiles
               label="Embed mode"
               options={modeOptions}
               value={draft.mode}

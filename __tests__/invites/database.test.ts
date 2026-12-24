@@ -72,7 +72,6 @@ suite.sequential('invites against disposable PostgreSQL', () => {
     await prisma.config.create({
       data: {
         key: 'flare_config',
-        // react-doctor-disable-next-line react-doctor/no-json-parse-stringify-clone -- stores the config as the Json column does
         value: JSON.parse(
           JSON.stringify({
             ...DEFAULT_CONFIG,
@@ -253,6 +252,11 @@ suite.sequential('invites against disposable PostgreSQL', () => {
       }),
     ])
     expect((await list('scope=mine&status=active')).body.invites).toEqual([])
+    // Revoking an ended invite leaves it as it ended.
+    expect(await invites.revokeInvite('admin', invite.id)).toMatchObject({
+      status: 'used',
+      revokedAt: null,
+    })
 
     authentication.userId = 'admin'
     const listed = await users.GET(call('/api/users', 'GET'))
@@ -328,13 +332,7 @@ suite.sequential('invites against disposable PostgreSQL', () => {
     ).toHaveLength(1)
 
     authentication.userId = 'admin'
-    const read = await policy.GET(
-      new Request('http://localhost/api/settings/invites')
-    )
-    expect(await read.json()).toEqual({
-      everyoneCanInvite: true,
-      limits: { activeInvites: 5, usesPerInvite: 1, lifetimeDays: 30 },
-    })
+    expect(await invites.everyoneCanInvite()).toBe(true)
 
     // Member limits: single use, a bounded lifetime, and five active links.
     expect((await create({ maxUses: null }, 'member')).body.error).toBe(
@@ -592,6 +590,11 @@ suite.sequential('invites against disposable PostgreSQL', () => {
     expect(await invites.inspectInvite(team.token)).toEqual({
       status: 'expired',
     })
+    expect(await invites.revokeInvite('admin', team.id)).toMatchObject({
+      status: 'expired',
+      revokedAt: null,
+    })
+    expect((await list('scope=mine&status=ended')).body.invites).toHaveLength(1)
     expect(
       (await join(randomBytes(32).toString('base64url'), 'Guess')).body.code
     ).toBe('invite_invalid')
@@ -632,10 +635,10 @@ suite.sequential('invites against disposable PostgreSQL', () => {
         },
       })
     )
-    const read = await (
-      await policy.GET(new Request('http://localhost/api/settings/invites'))
-    ).json()
-    expect(read.limits).toEqual({
+    const { readConfig } = await import('@/lib/config')
+    expect(
+      (await readConfig(prisma)).settings.general.registrations.inviteLimits
+    ).toEqual({
       activeInvites: 2,
       usesPerInvite: 3,
       lifetimeDays: 30,
@@ -706,12 +709,6 @@ suite.sequential('invites against disposable PostgreSQL', () => {
     for (const id of ['admin', 'member', 'lead'])
       expect(batched.get(id)).toEqual(await service.getUserAccess(id))
     expect(await service.getUsersAccess([])).toEqual(new Map())
-    // Joined-account lookups and creator deletion use this index.
-    expect(
-      await prisma.$queryRaw<{ indexname: string }[]>`
-        SELECT indexname FROM pg_indexes
-        WHERE tablename = 'User' AND indexname = 'User_inviteId_idx'`
-    ).toHaveLength(1)
   })
 
   it('validates list queries and create payloads', async () => {

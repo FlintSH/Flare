@@ -92,7 +92,7 @@ export async function processImageOCRTask({
       outcome: 'failure',
       details: { reason: 'Image recognition or storage access failed' },
     })
-    logger.error(`OCR processing failed for file ${filePath}`, error as Error, {
+    logger.error(`OCR processing failed for file ${filePath}`, error, {
       fileId,
     })
 

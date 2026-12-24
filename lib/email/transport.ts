@@ -6,15 +6,9 @@ import type { RenderedEmail } from './templates'
 
 const SMTP_TIMEOUT_MS = 15_000
 
-export interface OutgoingEmail extends RenderedEmail {
+interface OutgoingEmail extends RenderedEmail {
   recipient: string
   messageId?: string
-}
-
-export interface MailTransport {
-  verify(): Promise<void>
-  send(message: OutgoingEmail): Promise<void>
-  close(): void
 }
 
 /** Only this error type may carry an already-sanitized message across API layers. */
@@ -66,8 +60,7 @@ export function isPermanentMailError(error: unknown): boolean {
   )
 }
 
-export function createSmtpTransport(config: EmailConfig): MailTransport {
-  const { smtp } = config
+function createSmtpTransport({ smtp }: EmailConfig) {
   const options: SMTPTransport.Options = {
     host: smtp.host,
     port: smtp.port,
@@ -86,43 +79,10 @@ export function createSmtpTransport(config: EmailConfig): MailTransport {
     greetingTimeout: SMTP_TIMEOUT_MS,
     socketTimeout: SMTP_TIMEOUT_MS,
     dnsTimeout: SMTP_TIMEOUT_MS,
-    logger: false,
-    debug: false,
     disableFileAccess: true,
     disableUrlAccess: true,
   }
-  const transport = nodemailer.createTransport(options)
-  return {
-    async verify() {
-      await transport.verify()
-    },
-    async send(message) {
-      const result = await transport.sendMail({
-        from: {
-          name: config.fromName || config.branding.instanceName || 'Flare',
-          address: config.fromAddress,
-        },
-        to: { name: '', address: message.recipient },
-        replyTo: config.replyTo
-          ? { name: '', address: config.replyTo }
-          : undefined,
-        subject: message.subject,
-        text: message.text,
-        html: message.html,
-        messageId: message.messageId,
-        disableFileAccess: true,
-        disableUrlAccess: true,
-      })
-      if (!result.accepted.length) {
-        throw Object.assign(new Error('SMTP recipient rejected.'), {
-          responseCode: 550,
-        })
-      }
-    },
-    close() {
-      transport.close()
-    },
-  }
+  return nodemailer.createTransport(options)
 }
 
 export async function verifySmtp(config: EmailConfig): Promise<void> {
@@ -141,7 +101,27 @@ export async function sendMail(
   if (!config.enabled) throw new Error('Email delivery is disabled.')
   const transport = createSmtpTransport(config)
   try {
-    await transport.send(message)
+    const result = await transport.sendMail({
+      from: {
+        name: config.fromName || config.branding.instanceName || 'Flare',
+        address: config.fromAddress,
+      },
+      to: { name: '', address: message.recipient },
+      replyTo: config.replyTo
+        ? { name: '', address: config.replyTo }
+        : undefined,
+      subject: message.subject,
+      text: message.text,
+      html: message.html,
+      messageId: message.messageId,
+      disableFileAccess: true,
+      disableUrlAccess: true,
+    })
+    if (!result.accepted.length) {
+      throw Object.assign(new Error('SMTP recipient rejected.'), {
+        responseCode: 550,
+      })
+    }
   } finally {
     transport.close()
   }

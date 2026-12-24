@@ -1,5 +1,3 @@
-'use client'
-
 import { type CSSProperties, useState } from 'react'
 
 import {
@@ -19,28 +17,20 @@ import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 
 import type { AppearanceDocument } from '@/lib/customization/schema'
-import { showsShareFooter } from '@/lib/customization/sharing'
-import { paletteVariables } from '@/lib/customization/theme'
+import {
+  FILE_PASSWORD_DESCRIPTION,
+  FILE_PASSWORD_TITLE,
+  showsShareFooter,
+} from '@/lib/customization/sharing'
 import { cn } from '@/lib/utils'
+
+import { previewVariables } from './preview-variables'
 
 const previewToggleClassName =
   'h-7 gap-1.5 px-2 text-xs text-muted-foreground hover:text-foreground [&_svg]:size-3.5'
 
 type Theme = AppearanceDocument['theme']
 type Sharing = AppearanceDocument['sharing']
-
-function previewVariables(theme: Theme, mode: 'light' | 'dark') {
-  return {
-    ...paletteVariables(theme[mode]),
-    '--radius': `${theme.radius}rem`,
-    fontFamily:
-      theme.font === 'mono'
-        ? 'ui-monospace, monospace'
-        : theme.font === 'system'
-          ? 'system-ui, sans-serif'
-          : 'var(--font-inter)',
-  } as CSSProperties
-}
 
 function backgroundStyle(background: Theme['background']): CSSProperties {
   return {
@@ -77,14 +67,12 @@ export function AppearancePreview({
     mode === 'light'
       ? brand.logoLight || brand.logoDark
       : brand.logoDark || brand.logoLight
-  const variables = previewVariables(theme, mode)
+  const variables = previewVariables(theme, theme[mode])
 
   return (
     <section className="space-y-4" aria-label="Appearance preview">
       <div className="flex items-center justify-between gap-3">
-        <div>
-          <h2 className="font-medium text-sm">Preview of your draft</h2>
-        </div>
+        <h2 className="font-medium text-sm">Preview of your draft</h2>
         {/* The app's segmented style: no track, the selected mode filled. */}
         <ModeToggle mode={mode} onModeChange={onModeChange} />
       </div>
@@ -156,7 +144,7 @@ export function AppearancePreview({
             onProtectedChange(false)
           }}
         >
-          <FileImage aria-hidden="true" />
+          <FileImage />
           {codePreview ? 'Preview image' : 'Preview code'}
         </Button>
         <Button
@@ -167,13 +155,13 @@ export function AppearancePreview({
           aria-pressed={protectedPreview}
           onClick={() => onProtectedChange(!protectedPreview)}
         >
-          <Lock aria-hidden="true" />
+          <Lock />
           {protectedPreview ? 'Show image' : 'Preview protected state'}
         </Button>
       </div>
       {!theme.enabled && (
         <Alert variant="info" role="status">
-          <InfoIcon aria-hidden="true" />
+          <InfoIcon />
           <AlertDescription>
             To publish these colors, enable Use studio theme. Any custom CSS
             stays active.
@@ -226,12 +214,12 @@ function ProtectedSample({ radius }: { radius: number }) {
       style={{ borderRadius: `${radius}rem` }}
     >
       <Lock className="h-7 w-7 mx-auto text-muted-foreground" />
-      <p className="text-sm font-medium">Password protected file</p>
+      <p className="text-sm font-medium">{FILE_PASSWORD_TITLE}</p>
       <p className="text-xs text-muted-foreground">
-        Enter a password to access this file.
+        {FILE_PASSWORD_DESCRIPTION}
       </p>
       <div className="rounded-md border text-xs text-left p-3 text-muted-foreground">
-        Enter password
+        File password
       </div>
       <div className="bg-primary text-primary-foreground rounded-md py-2 text-xs">
         Access file

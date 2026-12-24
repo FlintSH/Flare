@@ -7,14 +7,9 @@
 export function publicOrigin(
   env: Record<string, string | undefined> = process.env
 ): URL | null {
-  if (!env.NEXTAUTH_URL) return null
-  let url: URL
-  try {
-    url = new URL(env.NEXTAUTH_URL)
-  } catch {
-    return null
-  }
-  return ['http:', 'https:'].includes(url.protocol) &&
+  const url = URL.parse(env.NEXTAUTH_URL ?? '')
+  return url &&
+    ['http:', 'https:'].includes(url.protocol) &&
     !url.username &&
     !url.password
     ? url

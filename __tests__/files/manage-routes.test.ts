@@ -156,7 +156,7 @@ describe("the owner's file routes", () => {
     expect(deleted.status).toBe(200)
     expect(await deleted.json()).toEqual({ success: true })
 
-    vi.spyOn(loggers.files, 'error').mockImplementation(() => {})
+    vi.spyOn(loggers.api, 'error').mockImplementation(() => {})
     mocks.tx.file.delete.mockRejectedValue(new Error('database unavailable'))
     const failed = await deleteOwn(
       request('/api/files/file-one', 'DELETE'),
@@ -250,12 +250,20 @@ describe('the moderation file routes', () => {
     })
   })
 
+  it('refuses a deletion without permission before it looks for the file', async () => {
+    signIn('moderator', 'content.update')
+    const response = await remove()
+    expect(response.status).toBe(403)
+    expect(files.findUnique).not.toHaveBeenCalled()
+    expect(mocks.tx.file.delete).not.toHaveBeenCalled()
+  })
+
   it('keeps its unexpected-failure body', async () => {
-    vi.spyOn(loggers.files, 'error').mockImplementation(() => {})
+    vi.spyOn(loggers.api, 'error').mockImplementation(() => {})
     files.update.mockRejectedValue(new Error('database unavailable'))
     const response = await patch({ visibility: 'PUBLIC' })
     expect(response.status).toBe(500)
-    expect(await response.json()).toEqual({ error: 'Internal Server Error' })
+    expect(await response.json()).toEqual({ error: 'Internal server error' })
   })
 })
 
@@ -334,11 +342,11 @@ describe('the moderation file list', () => {
   })
 
   it('keeps its unexpected-failure body and logs the cause', async () => {
-    const logged = vi.spyOn(loggers.files, 'error').mockImplementation(() => {})
+    const logged = vi.spyOn(loggers.api, 'error').mockImplementation(() => {})
     files.count.mockRejectedValue(new Error('database unavailable'))
     const response = await list('')
     expect(response.status).toBe(500)
-    expect(await response.json()).toEqual({ error: 'Internal Server Error' })
+    expect(await response.json()).toEqual({ error: 'Internal server error' })
     expect(logged).toHaveBeenCalledWith(
       'GET /api/users/[id]/files failed',
       expect.any(Error)

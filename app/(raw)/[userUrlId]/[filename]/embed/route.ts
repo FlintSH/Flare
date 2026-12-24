@@ -11,16 +11,12 @@ import { findFile } from '@/lib/files/delivery'
 import { fileKind } from '@/lib/files/file-kind'
 import { videoPosterWithin } from '@/lib/files/video-poster'
 import { routes } from '@/lib/http/route'
-import { loggers } from '@/lib/logger'
-import { clientIp } from '@/lib/security/client-ip'
+import { clientNetwork } from '@/lib/security/client-ip'
 import { getStorageProvider } from '@/lib/storage'
 
 type Context = { params: Promise<{ userUrlId: string; filename: string }> }
 
-const api = routes('/[userUrlId]/[filename]/embed', {
-  failure: { message: 'Internal server error' },
-  logger: loggers.files,
-})
+const api = routes('/[userUrlId]/[filename]/embed')
 
 // The answer depends on who asks and on settings that change, and an app
 // keeps its own copy of the preview anyway.
@@ -44,7 +40,7 @@ const pageHeaders = {
 }
 
 /**
- * What a link-preview fetcher gets for a share link, which the proxy sends
+ * What a link-preview fetcher gets for a share link, which its route sends
  * here: the file itself where the app shows that on its own, and otherwise a
  * small page of preview tags. Opened directly, it shows the card any app gets.
  */
@@ -61,7 +57,7 @@ export const GET = api(
     if (!file) return new Response(null, { status: 404, headers })
     setAuditTarget({ type: 'file', id: file.id, name: file.name })
     const access = await checkFileAccess(file, session, password, {
-      requester: clientIp(request.headers),
+      requester: clientNetwork(request.headers),
     })
     if (!access.allowed) setAuditOutcome('denied')
     const appearance = config.settings.customization.published

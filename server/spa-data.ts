@@ -5,27 +5,25 @@ import type {
   SpaDocumentHead,
   SpaPageData,
 } from '@/client/bootstrap'
-import { normalizeShellConfig, resolveFaviconLink } from '@/server/html/shell'
+import { resolveFaviconLink } from '@/server/html/shell'
 
 import { filtersFromAddress } from '@/components/audit/audit-filters'
 import {
-  type DashboardPage,
   PROFILE_ITEM,
   canOpen,
   canSeeInvites,
+  isDashboardPage,
 } from '@/components/dashboard/navigation'
 import { initialThemeStyles } from '@/components/theme/initial-theme-styles'
 
-import { type Session, getRequestSession } from '@/lib/auth/server'
+import { type Session, getServerSession } from '@/lib/auth/server'
 import { SIGN_IN_PATH, isLocalSignIn } from '@/lib/auth/sign-in'
 import { getConfig, getConfigOrDefaults } from '@/lib/config'
 import { maxUploadLimitBytes } from '@/lib/config/limits'
 import { isOidcProviderConfigured } from '@/lib/config/oidc'
 import { redactSettings } from '@/lib/config/views'
 import { customStylesheet } from '@/lib/customization/custom-code'
-import { DEFAULT_APPEARANCE } from '@/lib/customization/defaults'
-import { isAppearanceRecovery } from '@/lib/customization/recovery'
-import { RECOVERY_PATHS } from '@/lib/customization/recovery-request'
+import { RECOVERY_APPEARANCE } from '@/lib/customization/defaults'
 import { showsShareFooter } from '@/lib/customization/sharing'
 import { prisma } from '@/lib/database/prisma'
 import { getDocumentationUrl } from '@/lib/documentation'
@@ -53,17 +51,14 @@ import { allows } from '@/lib/permissions/actions'
 import { type Permission, hasPermission } from '@/lib/permissions/catalog'
 import {
   PROFILE_SECTIONS,
-  PROFILE_SECTION_ALIASES,
-  SETTINGS_SECTIONS,
-  SETTINGS_SECTION_ALIASES,
   readPreferenceSection,
 } from '@/lib/preferences/navigation'
 import { getBuildInfo } from '@/lib/releases'
+import { normalizePathname, normalizeSearch } from '@/lib/router/address'
 import { parseCookieHeader } from '@/lib/runtime/request-scope'
 import { publicOrigin } from '@/lib/security/public-origin'
 import {
   SETUP_PATH,
-  getSetupResumePath,
   getSetupSignInPath,
   getSetupStep,
 } from '@/lib/setup/navigation'
@@ -71,43 +66,16 @@ import { isSetupComplete, pageSetupStatus } from '@/lib/setup/status'
 import { storageQuotaBytes } from '@/lib/uploads/capacity'
 import { ownFolder, savedUploadSettings } from '@/lib/uploads/saved-settings'
 import { findUserSummary } from '@/lib/users/admin'
-import { hiddenTips } from '@/lib/users/tips'
 import { bytesToMB, formatFileSize } from '@/lib/utils'
 
 export interface SpaBootstrap extends SpaBootstrapPayload {
+  path: string
+  search: string
+  recovery: boolean
   description?: string
   robots?: string
   referrer?: string
   head?: SpaDocumentHead
-}
-
-function normalizeSearchString(search: string): string {
-  if (!search || search === '?') return ''
-  return search.startsWith('?') ? search : `?${search}`
-}
-
-function normalizePath(pathname: string): string {
-  if (!pathname) return '/'
-  if (pathname.length > 1 && pathname.endsWith('/')) {
-    return pathname.slice(0, -1)
-  }
-  return pathname
-}
-
-const DASHBOARD_PAGES = new Set<DashboardPage>([
-  '/dashboard',
-  '/dashboard/upload',
-  '/dashboard/paste',
-  '/dashboard/urls',
-  '/dashboard/profile',
-  '/dashboard/users',
-  '/dashboard/roles',
-  '/dashboard/audit',
-  '/dashboard/settings',
-])
-
-function isDashboardPage(pathname: string): pathname is DashboardPage {
-  return DASHBOARD_PAGES.has(pathname as DashboardPage)
 }
 
 const INITIAL_LIBRARY_TARGET_FILES = 16
@@ -122,13 +90,7 @@ async function loadInitialDashboardLibrary(
   if (!sessionId) return undefined
   // Only prefetch on initial HTML document loads of `/dashboard`, never on
   // client-side `/_flare/data` navigations.
-  let requestPathname: string
-  try {
-    requestPathname = normalizePath(new URL(request.url).pathname)
-  } catch {
-    return undefined
-  }
-  if (requestPathname !== '/dashboard') return undefined
+  if (new URL(request.url).pathname !== '/dashboard') return undefined
 
   const filters = readLibraryFilters(searchParams)
   // Keep initial HTML TTFB fast: skip search queries and deep legacy page offsets.
@@ -230,53 +192,44 @@ export async function loadSpaBootstrap(
   rawPathname: string,
   rawSearch: string
 ): Promise<SpaBootstrap> {
-  const pathname = normalizePath(rawPathname)
-  const normalizedSearch = normalizeSearchString(rawSearch)
-  const searchParams = new URLSearchParams(
-    normalizedSearch.startsWith('?')
-      ? normalizedSearch.slice(1)
-      : normalizedSearch
-  )
+  const pathname = normalizePathname(rawPathname)
+  const normalizedSearch = normalizeSearch(rawSearch)
+  const searchParams = new URLSearchParams(normalizedSearch)
 
-  const [config, headerRecovery, setupComplete, session] = await Promise.all([
+  // While the database can't say who is signed in, the sign-in pages still
+  // render. Any other page fails instead of sending a signed-in person there.
+  const needsSession =
+    !pathname.startsWith('/auth/') || pathname === '/auth/connect'
+
+  const [config, setupComplete, session] = await Promise.all([
     getConfigOrDefaults(),
-    isAppearanceRecovery(),
     pageSetupStatus(),
-    getRequestSession(request).catch(() => undefined),
+    getServerSession(request).catch((error: unknown) => {
+      if (needsSession) throw error
+      return undefined
+    }),
   ])
 
-  const queryRecovery =
-    RECOVERY_PATHS.includes(pathname) &&
+  // The live session decides: a token's old admin role is not sufficient.
+  const recovery =
+    pathname === '/dashboard/settings' &&
     singleParam(searchParams, 'recovery') === '1' &&
     Boolean(session?.user) &&
     !session?.user?.emailAccessRequired &&
     hasPermission(session?.user, 'appearance.manage')
-  const recovery = headerRecovery || queryRecovery
 
   const appearance = recovery
-    ? {
-        ...DEFAULT_APPEARANCE,
-        theme: { ...DEFAULT_APPEARANCE.theme, enabled: true },
-      }
+    ? RECOVERY_APPEARANCE
     : config.settings.customization.published
 
-  let isSpaDataRequest = false
-  try {
-    isSpaDataRequest =
-      normalizePath(new URL(request.url).pathname) === '/_flare/data'
-  } catch {
-    isSpaDataRequest = false
-  }
-
   let head: SpaDocumentHead | undefined
-  if (isSpaDataRequest) {
-    const normalized = normalizeShellConfig(config)
+  if (new URL(request.url).pathname === '/_flare/data') {
     head = {
-      themeCss: initialThemeStyles(normalized, recovery),
+      themeCss: initialThemeStyles(config, recovery),
       customCss: recovery
         ? ''
-        : customStylesheet(normalized.settings.advanced.customCSS),
-      favicon: resolveFaviconLink(normalized),
+        : customStylesheet(config.settings.advanced.customCSS),
+      favicon: resolveFaviconLink(config),
     }
   }
 
@@ -288,7 +241,6 @@ export async function loadSpaBootstrap(
     appearance,
     legacyTheme: config.settings.appearance.theme,
     recovery,
-    setupComplete,
     session,
     showFooter: config.settings.general.credits.showFooter,
     showShareFooter: showsShareFooter(
@@ -298,43 +250,12 @@ export async function loadSpaBootstrap(
     ...(head ? { head } : {}),
   }
 
-  // Pure redirect aliases
-  if (pathname === '/setup/email') {
-    return { ...base, redirectTo: getSetupResumePath('email') }
-  }
-
-  if (pathname === '/dashboard/customize') {
-    const authRedirect = pageSessionRedirect(session)
-    if (authRedirect) return { ...base, redirectTo: authRedirect }
-    if (!hasPermission(session!.user, 'appearance.manage')) {
-      return { ...base, redirectTo: '/dashboard/profile?section=account' }
-    }
-    const recoverySuffix =
-      singleParam(searchParams, 'recovery') === '1' ? '&recovery=1' : ''
-    return {
-      ...base,
-      redirectTo: `/dashboard/settings?section=appearance${recoverySuffix}`,
-    }
-  }
-
-  if (pathname === '/dashboard/integrations') {
-    const authRedirect = pageSessionRedirect(session)
-    if (authRedirect) return { ...base, redirectTo: authRedirect }
-    return { ...base, redirectTo: '/dashboard/profile?section=integrations' }
-  }
-
-  if (pathname === '/dashboard/upload-profiles') {
-    const authRedirect = pageSessionRedirect(session)
-    if (authRedirect) return { ...base, redirectTo: authRedirect }
-    return {
-      ...base,
-      redirectTo: '/dashboard/profile?section=uploads#upload-profiles',
-    }
-  }
-
   // Auth & setup routes
   if (pathname === '/setup') {
-    const documentationUrl = getDocumentationUrl(getBuildInfo(), 'setup')
+    const documentationUrl = getDocumentationUrl(
+      getBuildInfo(),
+      'admin/setup.html'
+    )
     if (!(await isSetupComplete())) {
       return {
         ...base,
@@ -350,12 +271,18 @@ export async function loadSpaBootstrap(
       return { ...base, redirectTo: '/dashboard' }
     }
     const email = await getEmailConfig()
+    const { draft, published } = config.settings.customization
+    let resumeStep = getSetupStep(step)
+    // The appearance step only knows its own starting looks. Saving it would
+    // replace a theme or draft made in Settings.
+    if (resumeStep === 'appearance' && (draft || published.theme.enabled))
+      resumeStep = 'email'
     return {
       ...base,
       page: {
         kind: 'setup',
         documentationUrl,
-        resumeStep: getSetupStep(step),
+        resumeStep,
         initialEmailEnabled: email.enabled,
         initialEmailRecoveryEnabled: email.enabled && email.recovery.enabled,
       },
@@ -457,7 +384,6 @@ export async function loadSpaBootstrap(
           mode: 'open-invalid-invite',
           verificationRequired,
           message,
-          notice: `${message} You can still create an account without it.`,
         },
       }
     }
@@ -481,7 +407,7 @@ export async function loadSpaBootstrap(
     )
     return {
       ...base,
-      title: 'Reset your password · Flare',
+      title: `Reset your password · ${base.title}`,
       robots: 'noindex, nofollow',
       referrer: 'no-referrer',
       page: {
@@ -492,37 +418,28 @@ export async function loadSpaBootstrap(
   }
 
   if (pathname === '/auth/reset-password') {
-    const token = searchParams.get('token') || undefined
     return {
       ...base,
-      title: 'Choose a new password · Flare',
+      title: `Choose a new password · ${base.title}`,
       robots: 'noindex, nofollow',
       referrer: 'no-referrer',
-      page: {
-        kind: 'reset-password',
-        token,
-      },
+      page: { kind: 'reset-password' },
     }
   }
 
   if (pathname === '/auth/verify-email') {
-    const token = searchParams.get('token') || undefined
     return {
       ...base,
-      title: 'Confirm your email · Flare',
+      title: `Confirm your email · ${base.title}`,
       robots: 'noindex, nofollow',
       referrer: 'no-referrer',
-      page: {
-        kind: 'verify-email',
-        token,
-        signedIn: Boolean(session?.user),
-      },
+      page: { kind: 'verify-email' },
     }
   }
 
   if (pathname === '/auth/connect') {
     const meta = {
-      title: 'Connect an agent · Flare',
+      title: `Connect an agent · ${base.title}`,
       robots: 'noindex, nofollow',
       referrer: 'no-referrer',
     }
@@ -620,7 +537,7 @@ export async function loadSpaBootstrap(
         break
 
       case '/dashboard/users':
-        page = { kind: 'users', showInvites: canSeeInvites(activeUser) }
+        page = { kind: 'users' }
         break
 
       case '/dashboard/paste': {
@@ -633,12 +550,11 @@ export async function loadSpaBootstrap(
 
       case '/dashboard/upload': {
         const requestedFolder = searchParams.get('folder')
-        const [saved, folder, hidden] = await Promise.all([
+        const [saved, folder] = await Promise.all([
           savedForShell
             ? Promise.resolve(savedForShell)
             : savedUploadSettings(activeUser.id),
           ownFolder(activeUser.id, folderDestination(requestedFolder)),
-          hiddenTips(activeUser.id),
         ])
         if (!saved) return { ...base, dashboard, redirectTo: SIGN_IN_PATH }
         const tips = {
@@ -652,10 +568,7 @@ export async function loadSpaBootstrap(
           maxSize: maxSizeBytes,
           saved,
           folder,
-          tips:
-            !hidden.includes('upload') && (tips.createProfile || tips.tools)
-              ? tips
-              : null,
+          tips: tips.createProfile || tips.tools ? tips : null,
         }
         break
       }
@@ -680,12 +593,6 @@ export async function loadSpaBootstrap(
         page = {
           kind: 'settings',
           initialConfig: redactSettings(fullConfig),
-          initialSection: readPreferenceSection(
-            singleParam(searchParams, 'section'),
-            SETTINGS_SECTIONS,
-            'general',
-            SETTINGS_SECTION_ALIASES
-          ),
           buildInfo: getBuildInfo(),
           recovery,
           initialEveryoneCanInvite: inviteAccess,
@@ -695,15 +602,14 @@ export async function loadSpaBootstrap(
       }
 
       case '/dashboard/profile': {
-        const initialSection = readPreferenceSection(
+        const section = readPreferenceSection(
           singleParam(searchParams, 'section'),
           PROFILE_SECTIONS,
-          'account',
-          PROFILE_SECTION_ALIASES
+          'account'
         )
         const invitesInUsers =
           canOpen(activeUser, '/dashboard/users') && canSeeInvites(activeUser)
-        if (invitesInUsers && initialSection === 'invites') {
+        if (invitesInUsers && section === 'invites') {
           const newInvite =
             singleParam(searchParams, 'new') === 'invite' ? '&new=invite' : ''
           return {
@@ -762,7 +668,6 @@ export async function loadSpaBootstrap(
           formattedQuota,
           formattedUsed,
           usagePercentage,
-          initialSection,
           initialEmbed: readPersonalEmbed(user.preferences),
           invitesInUsers,
           uploadBase: saved?.effective,

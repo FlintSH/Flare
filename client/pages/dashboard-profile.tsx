@@ -7,18 +7,5 @@ export default function DashboardProfilePage({
 }: {
   data: ProfilePageData
 }) {
-  return (
-    <ProfileClient
-      user={data.user}
-      quotasEnabled={data.quotasEnabled}
-      formattedQuota={data.formattedQuota}
-      formattedUsed={data.formattedUsed}
-      usagePercentage={data.usagePercentage}
-      initialSection={data.initialSection}
-      initialEmbed={data.initialEmbed}
-      appearance={data.appearance}
-      invitesInUsers={data.invitesInUsers}
-      uploadBase={data.uploadBase}
-    />
-  )
+  return <ProfileClient {...data} />
 }

@@ -11,7 +11,7 @@ import {
   fileSettingsSchema,
   updateFileSettings,
 } from '@/lib/files/manage'
-import { FILE_PASSWORD_MIN_LENGTH } from '@/lib/files/password-policy'
+import { FILE_PASSWORD_MIN_LENGTH } from '@/lib/files/password-rules'
 import { fileUrls } from '@/lib/files/urls'
 import { fileFoldersInputSchema } from '@/lib/folders/schema'
 import { moveFilesToFolder } from '@/lib/folders/service'

@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { loginMetadata } from '@/lib/auth/sessions'
-import { clientIp, headerRecord } from '@/lib/security/client-ip'
+import { clientIp, clientNetwork } from '@/lib/security/client-ip'
 import {
   rateLimit,
   requestLimit,
@@ -124,6 +124,7 @@ describe('client address precedence', () => {
       ['::', '::'],
       // IPv4-compatible (deprecated) is not IPv4-mapped.
       ['::203.0.113.9', '::cb00:7109'],
+      ['2001:db8:1:2::203.0.113.9', '2001:db8:1:2::cb00:7109'],
     ]
     for (const [value, expected] of cases)
       expect(clientIp(new Headers({ 'x-real-ip': value }))).toBe(expected)
@@ -131,32 +132,68 @@ describe('client address precedence', () => {
 })
 
 describe('rate limit keys', () => {
+  it('group IPv6 addresses by their /64 network and keep IPv4 addresses apart', () => {
+    const cases: [string, string][] = [
+      ['2001:db8:abcd:1::1', '2001:db8:abcd:1::/64'],
+      ['2001:0db8:abcd:0001:ffff:1234::9', '2001:db8:abcd:1::/64'],
+      ['2001:db8:abcd:1:1:2:3:4', '2001:db8:abcd:1::/64'],
+      ['2001:db8::1', '2001:db8:0:0::/64'],
+      ['2001:db8:0:0:1::1', '2001:db8:0:0::/64'],
+      ['::1:2:3:4:5', '0:0:0:1::/64'],
+      ['1::', '1:0:0:0::/64'],
+      ['::ffff:198.51.100.5', '198.51.100.5'],
+      ['198.51.100.5', '198.51.100.5'],
+    ]
+    for (const [value, expected] of cases)
+      expect(clientNetwork(new Headers({ 'x-real-ip': value }))).toBe(expected)
+    expect(clientNetwork(new Headers())).toBeNull()
+  })
+
+  it('do not give a client a new budget for another address of its network', async () => {
+    const limiter = requestLimit('client-ip-network', 1)
+    const from = (address: string) =>
+      rateLimit(request({ 'x-real-ip': address }), limiter)
+    await from('2001:db8:abcd:1::1')
+    await expect(from('2001:db8:abcd:1::2')).rejects.toMatchObject({
+      status: 429,
+    })
+    await from('2001:db8:abcd:2::1')
+
+    database.counts.clear()
+    const email = (address: string) =>
+      limitEmailRequest(request({ 'x-real-ip': address }))
+    for (let sent = 0; sent < 20; sent++) await email('2001:db8:abcd:1::1')
+    await expect(email('2001:db8:abcd:1::2')).rejects.toMatchObject({
+      status: 429,
+    })
+  })
+
   it('cannot be reset by changing a spoofed X-Forwarded-For entry', async () => {
     const limiter = requestLimit('client-ip-spoofing', 1)
-    const first = await rateLimit(
+    await rateLimit(
       request({
         'x-real-ip': real,
         'x-forwarded-for': `198.51.100.1, ${real}`,
       }),
       limiter
     )
-    expect(first).toBeNull()
-    const second = await rateLimit(
-      request({
-        'x-real-ip': real,
-        'x-forwarded-for': `198.51.100.2, ${real}`,
-      }),
-      limiter
-    )
-    expect(second?.status).toBe(429)
+    await expect(
+      rateLimit(
+        request({
+          'x-real-ip': real,
+          'x-forwarded-for': `198.51.100.2, ${real}`,
+        }),
+        limiter
+      )
+    ).rejects.toMatchObject({ status: 429 })
   })
 
   it('counts requests without an address as the loopback address in per-process limits', async () => {
     const limiter = requestLimit('client-ip-missing', 1)
-    expect(await rateLimit(request({}), limiter)).toBeNull()
-    expect(
-      (await rateLimit(request({ 'x-real-ip': '127.0.0.1' }), limiter))?.status
-    ).toBe(429)
+    await rateLimit(request({}), limiter)
+    await expect(
+      rateLimit(request({ 'x-real-ip': '127.0.0.1' }), limiter)
+    ).rejects.toMatchObject({ status: 429 })
     expect(requesterKey(request({}))).toBe('ip:127.0.0.1')
     expect(requesterKey(request({ 'x-real-ip': real }))).toBe(`ip:${real}`)
   })
@@ -191,21 +228,6 @@ describe('other limiters', () => {
     await expect(limitEmailRequest(request({}))).rejects.toMatchObject({
       status: 429,
     })
-  })
-
-  it('reads the header records NextAuth passes to sign-in providers', () => {
-    expect(
-      clientIp(
-        headerRecord({
-          'x-real-ip': real,
-          'x-forwarded-for': `198.51.100.4, ${real}`,
-        })
-      )
-    ).toBe(real)
-    expect(clientIp(headerRecord({ 'x-real-ip': [real, '10.0.0.9'] }))).toBe(
-      real
-    )
-    expect(clientIp(headerRecord(undefined))).toBeNull()
   })
 })
 

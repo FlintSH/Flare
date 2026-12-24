@@ -1,9 +1,9 @@
 import { Prisma, User } from '@prisma/client'
-import { randomBytes } from 'node:crypto'
 
 import type { Session } from '@/lib/auth/server'
 import { prisma } from '@/lib/database/prisma'
 import { revokeAccountConnections } from '@/lib/oauth/connections'
+import { newLinkToken } from '@/lib/security/link-token'
 import { verifyPassword } from '@/lib/security/password-hash'
 
 import {
@@ -155,7 +155,7 @@ export async function issueChallenge(
   return tx.authChallenge.create({
     data: {
       ...data,
-      id: randomBytes(32).toString('base64url'),
+      id: newLinkToken(),
       expiresAt: new Date(Date.now() + SECURITY_CHALLENGE_MINUTES * 60_000),
     },
   })
@@ -191,25 +191,8 @@ export async function consumeChallenge(
  * Signing an account out everywhere, for the caller's update of its row:
  * deletes its pending security challenges, ends every agent it signed in and
  * returns the change that moves its session version on, which ends every
- * browser session once saved.
- *
- * An agent's tokens are a way into the account as a session is, so the
- * actions that end the sessions end the agents too, in the same transaction.
- * Every one of them comes through here:
- *
- * - "I may be compromised": signing out everywhere, an administrator signing
- *   the account out (in the browser, or through an agent's `update_user`
- *   with `sign_out`, which never reaches the acting account), and a new
- *   password, whether changed in the profile, set by an administrator or
- *   reset from an emailed link.
- * - "How I sign in changed": a new sign-in address; turning the authenticator
- *   on or off, or replacing its recovery codes; adding or removing a passkey;
- *   requiring passkeys or no longer requiring them; replacing passkey
- *   recovery codes.
- *
- * Signing out one session, renaming a passkey and losing a role permission
- * end no agent. Named API tokens are not touched either: their owner revokes
- * those one by one.
+ * browser session once saved. Every sign-out everywhere and every change to
+ * how the account signs in comes through here. Named API tokens keep working.
  */
 export async function sessionRevocation(
   tx: Prisma.TransactionClient,

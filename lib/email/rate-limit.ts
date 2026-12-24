@@ -1,24 +1,11 @@
 import { HttpError } from '@/lib/http/errors'
-import { clientIp } from '@/lib/security/client-ip'
+import { clientNetwork } from '@/lib/security/client-ip'
 import { consumeLimit } from '@/lib/security/database-limit'
 
 import { RESEND_SECONDS } from './eligibility'
 
 const REQUESTER_PER_HOUR = 20
 const ADDRESS_PER_HOUR = 5
-
-/** A full email limit refused the request; it resets in `retryAfter` seconds. */
-export class EmailRateLimitError extends HttpError {
-  readonly retryAfter: number
-
-  constructor(retryAfter: number) {
-    super(429, 'Too many email requests. Please try again later.', {
-      headers: { 'Retry-After': String(retryAfter) },
-    })
-    this.name = 'EmailRateLimitError'
-    this.retryAfter = retryAfter
-  }
-}
 
 async function consumeEmailLimit(key: string, limit: number, seconds: number) {
   const { allowed, resetsIn } = await consumeLimit(
@@ -27,12 +14,17 @@ async function consumeEmailLimit(key: string, limit: number, seconds: number) {
     limit,
     seconds
   )
-  if (!allowed) throw new EmailRateLimitError(resetsIn)
+  if (!allowed)
+    throw new HttpError(
+      429,
+      'Too many email requests. Please try again later.',
+      { headers: { 'Retry-After': String(resetsIn) } }
+    )
 }
 
 /** Counts an email request by its client address, then by `address` when it sends to one. */
 export async function limitEmailRequest(req: Request, address?: string) {
-  const ip = clientIp(req.headers) ?? 'unknown'
+  const ip = clientNetwork(req.headers) ?? 'unknown'
   await limitEmailRequestBy(`ip:${ip}`, address)
 }
 

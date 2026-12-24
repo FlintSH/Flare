@@ -110,14 +110,9 @@ const createShortLinkTool = defineTool({
 
 /** The code a short URL or `/u/` path names; anything else is taken as the code itself. */
 function shortCodeOf(value: string) {
-  let path = value
-  if (/^https?:\/\//i.test(value)) {
-    try {
-      path = new URL(value).pathname
-    } catch {
-      return value
-    }
-  }
+  const path = /^https?:\/\//i.test(value)
+    ? (URL.parse(value)?.pathname ?? value)
+    : value
   return /^\/u\/([^/]+)\/?$/.exec(path)?.[1] ?? value
 }
 

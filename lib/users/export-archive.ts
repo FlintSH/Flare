@@ -47,7 +47,6 @@ export type ExportedAccount = NonNullable<
   Awaited<ReturnType<typeof findExportedAccount>>
 >
 
-/** The account's own fields for `user-data.json`, or null when it is gone. */
 export function findExportedAccount(userId: string) {
   return prisma.user.findUnique({
     where: { id: userId },
@@ -60,7 +59,6 @@ const filesUpTo = (userId: string, snapshotAt: Date) => ({
   uploadedAt: { lte: snapshotAt },
 })
 
-/** How many stored files an export taken at `snapshotAt` reads, and their size. */
 export async function archiveTotals(
   userId: string,
   snapshotAt: Date
@@ -252,14 +250,8 @@ async function recordSpool() {
 }
 
 const SPOOL_PREFIX = 'flare-export-'
-/**
- * This process's spools; any other is another process's, or left by a crash.
- * Kept on the process, since route bundles can load their own copy of this
- * module.
- */
-const ownSpools: Set<string> = ((
-  globalThis as { [key: symbol]: Set<string> | undefined }
-)[Symbol.for('flare.users.export-spools')] ??= new Set<string>())
+/** This process's spools; any other is another process's, or left by a crash. */
+const ownSpools = new Set<string>()
 
 /**
  * Deletes spools left by processes that stopped while exporting: they hold
@@ -273,7 +265,6 @@ export async function removeAbandonedSpools(): Promise<void> {
     // A container restarted in place can give this process the PID of the
     // one that crashed, so a spool under this PID that isn't ours is stale.
     if (pid !== process.pid && running(pid)) continue
-    // react-doctor-disable-next-line react-doctor/async-await-in-loop -- startup cleanup of a few stale spools; one at a time keeps disk load low
     await rm(join(tmpdir(), name), { recursive: true, force: true }).catch(
       () => {}
     )
@@ -423,14 +414,13 @@ export type AccountArchive = {
  * The account's data export as one ZIP stream: the stored files uploaded up
  * to `snapshotAt`, then `user-data.json`, then `skipped-files.txt` when
  * storage could not open some. Files are opened one at a time as the archive
- * reaches them, so nothing is staged or held whole, and a slow reader slows
- * storage reads instead of filling memory. `user-data.json` comes last so it
- * describes exactly the entries written, even as the account changes.
+ * reaches them, so a slow reader slows storage reads instead of filling memory.
+ * `user-data.json` comes last so it describes exactly the entries written, even
+ * as the account changes.
  *
- * A file missing from storage is skipped; any other failure to open one
- * fails the archive. A file that fails part-way fails the
- * archive, which is destroyed with that error rather than ending with a cut-off
- * file. Aborting `signal` stops reading and ends the archive unfinished.
+ * A file missing from storage is skipped; any other failure to open or read one
+ * destroys the archive with that error rather than ending with a cut-off file.
+ * Aborting `signal` stops reading and ends the archive unfinished.
  */
 export function accountArchive(
   account: ExportedAccount,
@@ -472,10 +462,8 @@ export function accountArchive(
   )
   archive.on('error', (error) => {
     if (settled) return
-    // Next.js cancels the body with ResponseAborted when the client leaves.
-    if (error.name === 'AbortError' || error.name === 'ResponseAborted')
-      return settle()
-    logger.error('Data export archive failed', error as Error)
+    if (error.name === 'AbortError') return settle()
+    logger.error('Data export archive failed', error)
     settle(error)
   })
   // `close` after `end` is a finished archive; without `end`, the reader went
@@ -583,7 +571,7 @@ export function accountArchive(
         })
         await write(opened, {
           name,
-          date: new Date(file.uploadedAt),
+          date: file.uploadedAt,
           store: !COMPRESSIBLE.test(file.mimeType),
         })
         if (abort.signal.aborted) return
@@ -622,7 +610,7 @@ export function accountArchive(
     })
   })()
     .catch((error) => {
-      if (!abort.signal.aborted) settle(error as Error)
+      if (!abort.signal.aborted) settle(error)
     })
     .finally(() => spool?.remove())
 

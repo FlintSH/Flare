@@ -1,4 +1,4 @@
-import type { Prisma, PrismaClient } from '@prisma/client'
+import type { Prisma } from '@prisma/client'
 import {
   afterAll,
   beforeAll,
@@ -9,6 +9,7 @@ import {
   vi,
 } from 'vitest'
 
+import type { AuditedClient } from '@/lib/audit/prisma'
 import {
   ALL_PERMISSIONS,
   DEFAULT_PERMISSIONS,
@@ -42,7 +43,7 @@ vi.mock('@/lib/auth/server', async (importOriginal) => {
 describeMatrix(
   'access matrix: account, auth, invite, admin, and public routes',
   () => {
-    let prisma: PrismaClient
+    let prisma: AuditedClient
     let world: MatrixWorld
 
     const ownerToken = 'flr_matrix_acct_owner_token_0123456789'
@@ -113,7 +114,6 @@ describeMatrix(
       const customAssets = await import('@/app/api/customization/assets/route')
       const profile = await import('@/app/api/profile/route')
       const profileEmbed = await import('@/app/api/profile/embed/route')
-      const profileTips = await import('@/app/api/profile/tips/route')
       const profileAvatar = await import('@/app/api/profile/avatar/route')
       const profileToken = await import('@/app/api/profile/upload-token/route')
 
@@ -293,17 +293,6 @@ describeMatrix(
           )
         ).status
       ).toBe(403)
-      expect(
-        (
-          await profileTips.POST(
-            jsonPost(
-              '/api/profile/tips',
-              { hide: 'upload' },
-              { origin: MATRIX_ORIGIN }
-            )
-          )
-        ).status
-      ).toBe(200)
       expect(
         (
           await profileToken.GET(
@@ -633,15 +622,11 @@ describeMatrix(
         await import('@/app/api/users/[id]/files/[fileId]/route')
       const userUrls = await import('@/app/api/users/[id]/urls/route')
       const userUrlId = await import('@/app/api/users/[id]/urls/[urlId]/route')
-      const userLogin = await import('@/app/api/users/[id]/login/route')
 
       // Regular owner gets 403 on all admin/invite routes
       currentSession = sessionFor(world.users.owner, DEFAULT_PERMISSIONS)
       for (const res of await Promise.all([
         invites.GET(new Request(`${MATRIX_ORIGIN}/api/invites`)),
-        settingsInvites.GET(
-          new Request(`${MATRIX_ORIGIN}/api/settings/invites`)
-        ),
         audit.GET(new Request(`${MATRIX_ORIGIN}/api/audit`)),
         roles.GET(new Request(`${MATRIX_ORIGIN}/api/roles`)),
         users.GET(new Request(`${MATRIX_ORIGIN}/api/users`)),
@@ -660,13 +645,6 @@ describeMatrix(
         userEmail.GET(
           new Request(
             `${MATRIX_ORIGIN}/api/users/${world.users.other.id}/email`
-          ),
-          { params: Promise.resolve({ id: world.users.other.id }) }
-        ),
-        userLogin.POST(
-          new Request(
-            `${MATRIX_ORIGIN}/api/users/${world.users.other.id}/login`,
-            { method: 'POST', headers: { origin: MATRIX_ORIGIN } }
           ),
           { params: Promise.resolve({ id: world.users.other.id }) }
         ),
@@ -863,10 +841,8 @@ describeMatrix(
       const updatesCheck = await import('@/app/api/updates/check/route')
       const setupCheck = await import('@/app/api/setup/check/route')
       const setupPost = await import('@/app/api/setup/route')
-      const regStatus = await import('@/app/api/auth/registration-status/route')
       const register = await import('@/app/api/auth/register/route')
       const health = await import('@/app/api/health/route')
-      const storageType = await import('@/app/api/storage/type/route')
       const favicon = await import('@/app/api/favicon/route')
       const avatars = await import('@/app/api/avatars/[filename]/route')
 
@@ -1127,13 +1103,6 @@ describeMatrix(
       ).toBe(400)
       expect(
         (
-          await regStatus.GET(
-            new Request(`${MATRIX_ORIGIN}/api/auth/registration-status`)
-          )
-        ).status
-      ).toBe(200)
-      expect(
-        (
           await register.POST(
             jsonPost('/api/auth/register', {
               name: 'Uninvited',
@@ -1144,13 +1113,6 @@ describeMatrix(
         ).status
       ).toBe(404)
       expect((await health.GET()).status).toBe(200)
-      expect(
-        (
-          await storageType.GET(
-            new Request(`${MATRIX_ORIGIN}/api/storage/type`)
-          )
-        ).status
-      ).toBe(200)
       expect(
         (await favicon.GET(new Request(`${MATRIX_ORIGIN}/api/favicon`))).status
       ).toBe(404)

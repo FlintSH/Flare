@@ -8,13 +8,11 @@ import type { Logger } from '@/lib/logger'
  * request ID, and stops after a few idle minutes, so the model's memory goes
  * back to the system in between.
  *
- * The script receives `{ id, ...message }` and answers `{ id, result }` or
- * `{ id, error }`, and may send `{ id, progress }` while it works. It sends
- * `{ ready: true }` once it is listening.
+ * The script sends `{ ready: true }` once it is listening. It answers
+ * `{ id, ...message }` with `{ id, result }` or `{ id, error }`, and may send
+ * `{ id, progress }` before that.
  */
 export interface ModelProcessOptions {
-  /** Shared by every copy of the module in one server process. */
-  key: string
   /** For error messages: "Visual search embedder". */
   name: string
   /** The script's path, read when the process starts. */
@@ -59,19 +57,13 @@ type Answer = {
 }
 
 export function modelProcess(options: ModelProcessOptions) {
-  // Route bundles each load their own copy of this module; they share one
-  // process.
-  const stateKey = Symbol.for(options.key)
-  const processState = globalThis as typeof globalThis & {
-    [key: symbol]: ProcessState | undefined
-  }
-  const state: ProcessState = (processState[stateKey] ??= {
+  const state: ProcessState = {
     child: null,
     ready: null,
     pending: new Map(),
     nextId: 1,
     idle: null,
-  })
+  }
 
   function failAll(child: ChildProcess, error: Error) {
     for (const [id, pending] of state.pending) {

@@ -1,5 +1,6 @@
 import { useState } from 'react'
 
+import { ConfirmDialog } from '@/components/shared/confirm-dialog'
 import { CardTitle } from '@/components/ui/card'
 
 import type {
@@ -9,7 +10,6 @@ import type {
 } from '@/lib/maintenance/types'
 import { cn, shortDateTime } from '@/lib/utils'
 
-import { Confirm } from './confirm'
 import { age } from './format'
 import { ActionButton, CheckRow, type Controls, SearchLink } from './shared'
 
@@ -83,20 +83,22 @@ function BlockedDeletions({
       </ul>
       {dismissableItems.length > 0 && (
         <div className="flex justify-end py-2">
-          <Confirm
+          <ConfirmDialog
+            trigger={
+              <ActionButton disabled={disabled}>
+                Dismiss selected ({ids.length})
+              </ActionButton>
+            }
             disabled={disabled}
             title={`Dismiss ${ids.length} blocked ${ids.length === 1 ? 'deletion' : 'deletions'}?`}
             description="This removes the selected jobs from the queue. Their stored objects will not be deleted by Flare."
-            label="Dismiss"
+            confirmLabel="Dismiss"
+            destructive
             onConfirm={() => {
               controls.run({ action: 'dismiss_storage_deletions', ids })
               setSelected(new Set())
             }}
-          >
-            <ActionButton disabled={disabled}>
-              Dismiss selected ({ids.length})
-            </ActionButton>
-          </Confirm>
+          />
         </div>
       )}
     </details>

@@ -12,13 +12,7 @@ import {
   REQUEST_COOKIE,
   RESUME_PATH,
 } from '@/lib/oauth/constants'
-import {
-  clearedCookies,
-  fitsCookie,
-  pendingCookies,
-  pendingQuery,
-  storedQuery,
-} from '@/lib/oauth/cookies'
+import { fitsCookie, pendingQuery, storedQuery } from '@/lib/oauth/cookies'
 
 import { auditEvents, mcpConfig } from './harness'
 
@@ -28,7 +22,6 @@ vi.mock('@/lib/config', async (importOriginal) => ({
   getConfig: mocks.config,
 }))
 vi.mock('@/lib/auth', () => ({
-  authOptions: {},
   getAccessSession: mocks.session,
 }))
 vi.mock('@/lib/auth/server', () => ({ getServerSession: mocks.session }))
@@ -59,24 +52,6 @@ afterEach(async () => {
 })
 
 describe('the cookies that carry a sign-in across the login page', () => {
-  it('last ten minutes; only the marker can be read by scripts', () => {
-    expect(pendingCookies(STORED, true)).toEqual([
-      `flare_oauth_request=${STORED}; Path=/; Max-Age=600; SameSite=Lax; Secure; HttpOnly`,
-      'flare_oauth_pending=1; Path=/; Max-Age=600; SameSite=Lax; Secure',
-    ])
-    expect(pendingCookies(STORED, false)).toEqual([
-      `flare_oauth_request=${STORED}; Path=/; Max-Age=600; SameSite=Lax; HttpOnly`,
-      'flare_oauth_pending=1; Path=/; Max-Age=600; SameSite=Lax',
-    ])
-  })
-
-  it('are cleared with the attributes they were set with', () => {
-    expect(clearedCookies(true)).toEqual([
-      'flare_oauth_request=; Path=/; Max-Age=0; SameSite=Lax; Secure; HttpOnly',
-      'flare_oauth_pending=; Path=/; Max-Age=0; SameSite=Lax; Secure',
-    ])
-  })
-
   it('store a query in characters that are safe in a cookie', () => {
     const stored = storedQuery(
       new URLSearchParams({
@@ -281,17 +256,10 @@ describe('GET /api/oauth/authorize/resume', () => {
 describe('the page middleware', () => {
   const waiting = `${REQUEST_COOKIE}=${STORED}; ${PENDING_COOKIE}=1`
   async function visit(request: Request): Promise<Response> {
-    const decision = await evaluatePageMiddleware(request)
-    const pathname = new URL(request.url).pathname
-    if (decision.kind === 'response') {
-      return applySecurityHeaders(pathname, decision.response)
-    }
     return applySecurityHeaders(
-      pathname,
-      new Response(null, {
-        status: 200,
-        headers: { 'x-middleware-next': '1' },
-      })
+      new URL(request.url).pathname,
+      (await evaluatePageMiddleware(request)) ??
+        new Response(null, { headers: { 'x-middleware-next': '1' } })
     )
   }
 

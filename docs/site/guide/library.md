@@ -96,7 +96,7 @@ You can type a filter instead of opening the panel. Type a filter's name, such a
 <Screenshot src="/screenshots/library-search/filter-panel-phone.webp" alt="The Filter panel on a phone: the field shows Search and a Filter button counting 2, and the panel under it has Images with a dashed outline and PNG chosen beneath it, Public chosen, the tags, and Clear filters at the bottom" caption="On a phone the field and Sort share one row. Several filters show as a count on the Filter button, and the panel opens under the field." />
 </div>
 
-On a phone, one filter shows in the field as its token until you type. With words in the field, more than one filter, or a token too long to show whole (a date range that crosses a new year, a long tag name), the tokens give up their room and the Filter button shows how many filters are on. Tap it to open the panel, where the chosen filters are marked. On a short screen the panel scrolls, and its lower edge fades while there is more below.
+On a phone, one filter shows in the field as its token until you type. A long name is cut short. With words in the field, or more than one filter, the tokens give up their room and the Filter button shows how many filters are on. Tap it to open the panel, where the chosen filters are marked. On a short screen the panel scrolls, and its lower edge fades while there is more below.
 
 To take filters out:
 
@@ -107,7 +107,7 @@ The **×** at the end of the field is there once you've typed words. It clears t
 
 All of these keep the folder you are browsing and the order. A date token names the dates in your browser’s time zone. To leave the folder too, choose **All files** in the folder browser.
 
-When nothing matches, the empty library says what found nothing and has one button, the change that brings files back: **Clear filters** when filters are on (**Clear filter** for one; your words and the folder stay), **Search all files** when you searched inside a folder, or **Clear search**. Flare counts your words before it chooses, so the button doesn't lead to a second empty result: in a folder with filters on it is **Search all files** when the folder has no match even without the filters, and when your words match nothing in your whole library it is **Clear search**. While the list under the field is open, its rows are the ways out (**Search all files**, or the filter your words name), and the empty library's button waits until the list closes. When your words are a filter's whole name, such as `today`, and no file is called that, the button makes them the filter instead: **Filter by Today**. That is offered only where the filter has files to show; otherwise the button is one of the others. A tag that no file has yet says so and, if you can tag files, how to give it some. Inside a folder, a tag with files elsewhere is a filter that found nothing there.
+When nothing matches, the empty library says so and has one button: **Clear search**, **Clear filter** or **Clear filters**, or **Clear search and filters** when both are on. It takes all of them out and keeps the folder. To take out only one filter, or keep your words, use the tokens and the **×** in the field. A tag that no file has yet says so and, if you can tag files, how to give it some. Inside a folder, a tag with files elsewhere is a filter that found nothing there.
 
 ### Combine them
 
@@ -158,7 +158,7 @@ Choose an image card to open its [sheet](./moving-around#a-sheet-for-every-file-
 
 The top-right copy control copies the current image’s address in the format you last chose beside **Copy** on **Upload** or in a file's sheet: its share page (**Copy link**), the image itself (**Copy direct link**), or a Markdown image (**Copy Markdown**). Like the copy item on file cards, it appears only for roles with `files.share`; earlier builds showed it in the viewer to every role. **Open share page** takes you to that page in the same tab for every role; browser Back returns to the library. These actions do not change visibility or remove password protection. If copying fails (for example, clipboard access is blocked), open the share page and copy the address from your browser.
 
-If an image disappears from the filtered results while you browse, Flare may ask you to choose another image. If a next image fails to load, check your connection and retry.
+If an image disappears from the filtered results while you browse, Flare may ask you to choose another image. If the next image fails to load, the message gives Flare's reason when there is one. Otherwise check your connection and retry.
 
 <Screenshot src="/screenshots/timeline/library-image-viewer.webp" alt="Full-screen image viewer opened from the continuous library, with copy-link, share-page, download, navigation, and zoom controls" caption="Open any loaded image and continue through the filtered collection beyond the visible cards." />
 
@@ -177,7 +177,9 @@ Earlier versions put every action in this menu and in a row of buttons over the 
 
 The sheet shows **Access**, **Folder**, **Tags** and **Activity** to everyone who can see the file and lets you change each only with the permission it needs; **Password** and **Expires** appear only to roles that can change them. **Access** and **Password** require `files.share`; **Expires** requires `files.update`. Neither grant implies the other: a person allowed to share can manage passwords without file-edit permission, and a person allowed to edit can change expiration without sharing permission. Scheduling **Then delete** still additionally requires `files.delete`, and **Then make private** requires `files.share`; the sheet starts on the one your role can use. **Move** needs `files.update` and `folders.manage`, and tags need `files.update` and `tags.manage`. A file outside any folder shows **Unfiled** in the **Folder** row, and **Move** lists **Unfiled**, your folders and **New folder**. With no tags, the **Tags** row shows **None** with **Add**; once the file has tags, they're listed with **Edit**.
 
-If a visibility, password, expiration, or delete action fails, its message gives Flare's reason when there is one, for example **File not found** for a file deleted in another tab, or **Permission denied** after your role changed. Without a reason, for example when the connection drops, it says **Try again.** Earlier versions said **Please try again.** for every failure. After any of these actions succeeds, the library reloads to show the changed file.
+If a visibility, password, or expiration change fails, its message gives Flare's reason when there is one, for example **File not found** for a file deleted in another tab, or **Permission denied** after your role changed. Without a reason, for example when the connection drops, it says **Try again.** Earlier versions said **Please try again.** for every failure. After any of these actions succeeds, the library reloads to show the changed file.
+
+If **Delete file** fails, the confirmation stays open and says why. Choose **Try again** to retry, or **Keep file** to leave it.
 
 When you confirm **Delete file**, the file's size stops counting toward your storage use in **Profile → Your data** at once. Flare removes the stored copy in the same step. If the storage service fails at that moment, the file is still deleted from your library and you see **File deleted**; Flare records the failure for your administrator, who may need to remove the leftover copy.
 
@@ -193,7 +195,7 @@ The selection bar shows how many files you’ve selected and the **100-file limi
 
 The selection bar counts your selection against that limit, for example **2 selected · up to 100**. **Select visible files** shows a dash when only some of the files on screen are selected; choose it to add the others. When it is checked, choosing it again removes the files on screen from your selection and keeps the rest.
 
-The image viewer, the archive browser, the date filter's calendar, and the tag, move, expiration, archive and delete dialogs are downloaded the first time you use one, usually while the pointer or keyboard focus is already on its button, instead of with the library. A dialog still on its way doesn't open once you have chosen another action, changed the selected files or the filters, or pressed **Done**. If the download fails, a notification says **Couldn’t open that**; choose the action again.
+The image viewer, the archive browser, the date filter's calendar, and the tag, move, expiration, archive and delete dialogs are downloaded the first time you use one, usually while the pointer or keyboard focus is already on its button, instead of with the library. A dialog still on its way doesn't open once you have chosen another action, changed the selected files or the filters, or pressed **Done**. If the download fails, a notification says **Couldn’t open that**. Choose the action again, or choose **Reload** in the notification if Flare was updated after you opened the tab.
 
 Before **Create archive**, **Move**, **Edit tags**, **Access and expiration**, or **Delete** opens, Flare fetches current details for every selected file, including cards outside the visible window. If that check fails, retry the action. If a selected file is no longer available, choose **Done** and select the remaining files again.
 

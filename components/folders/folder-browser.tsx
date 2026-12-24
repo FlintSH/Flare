@@ -1,5 +1,3 @@
-'use client'
-
 import { type RefObject, useId, useRef, useState } from 'react'
 
 import {
@@ -253,7 +251,7 @@ function FolderToolbar({
             )
           }
         >
-          <FolderPlus className="h-4 w-4" aria-hidden="true" />
+          <FolderPlus className="h-4 w-4" />
           {/* Beside the library buttons a phone shows the icon alone; the
               name is still what a screen reader says. */}
           {compactCreate ? (
@@ -372,13 +370,12 @@ function LibraryNav({
           className="gap-1.5 px-2 text-sm text-muted-foreground sm:px-3"
         >
           {/* A phone gives the icon's room to New folder, beside it. */}
-          <Folder className="hidden h-4 w-4 sm:block" aria-hidden="true" />
+          <Folder className="hidden h-4 w-4 sm:block" />
           {inFolder ? 'Subfolders' : 'Folders'}
           <span className="tabular-nums">{folderCount}</span>
           <ChevronDown
-            aria-hidden="true"
             className={cn(
-              'h-3.5 w-3.5 transition-transform motion-reduce:transition-none',
+              'h-3.5 w-3.5 transition-transform',
               expanded && 'rotate-180'
             )}
           />
@@ -567,7 +564,7 @@ function FolderTrail({
               data-flare-control
               type="button"
               onClick={() => onChange(null)}
-              className="rounded px-1 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
+              className="rounded px-1 hover:text-foreground"
             >
               Folders
             </button>
@@ -579,10 +576,7 @@ function FolderTrail({
                 key={folder.id}
                 className="flex min-w-0 shrink items-center gap-1"
               >
-                <ChevronRight
-                  aria-hidden="true"
-                  className="h-3.5 w-3.5 shrink-0"
-                />
+                <ChevronRight className="h-3.5 w-3.5 shrink-0" />
                 <button
                   data-flare-control
                   type="button"
@@ -590,7 +584,7 @@ function FolderTrail({
                   aria-current={last ? 'page' : undefined}
                   title={folder.name}
                   className={cn(
-                    'max-w-56 truncate rounded px-1 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background',
+                    'max-w-56 truncate rounded px-1 hover:text-foreground',
                     last && 'font-medium text-foreground'
                   )}
                 >

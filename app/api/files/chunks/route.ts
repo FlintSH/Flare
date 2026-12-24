@@ -19,9 +19,8 @@ import { authorizeUploadRequest } from '@/lib/uploads/rate-limit'
 const api = routes('/api/files/chunks', uploadRoutes)
 
 export const POST = api(async (request) => {
-  const authorized = await authorizeUploadRequest(request)
-  if (authorized instanceof Response) return authorized
-  return { data: await initializeChunkUpload(request, authorized) }
+  const user = await authorizeUploadRequest(request)
+  return { data: await initializeChunkUpload(request, user) }
 })
 
 /** The completion names its upload; `completeChunkUpload` reads the rest. */

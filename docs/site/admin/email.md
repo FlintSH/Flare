@@ -66,7 +66,7 @@ Recovery works for **local-password accounts whose current email address has ver
 
 Reset links expire after **30 minutes**. Opening the link does not consume it; submitting the reset does. The new password follows the rules for every account password, at least 8 characters and at most 72 UTF-8 bytes, and Flare stores only its Argon2id hash. Successful reset invalidates browser sessions and obsolete email action/reset tokens, while preserving both authenticator and dedicated passkey recovery codes. The account upload token that older screenshot tool setups use is preserved unless **Rotate upload tokens after a password reset** is enabled; its hint reads **Replaces the account upload token that older setups use. Connections keep working.** Connections, including scoped API tokens and screenshot tools connected one by one, keep working either way; manage them separately.
 
-Recovery requests do not reveal whether the submitted email belongs to an eligible account. If an old user never enrolled a recovery address, an administrator must help them regain access; the stored address alone is insufficient. An exemption from verification does not enable recovery.
+Recovery requests do not reveal whether the submitted email belongs to an eligible account. If Flare can't queue the reset email, the person sees the usual answer and the server log says **Password reset email could not be queued** with the reason. If an old user never enrolled a recovery address, an administrator must help them regain access; the stored address alone is insufficient. An exemption from verification does not enable recovery.
 
 A password reset does not disable [two-factor authentication](/guide/security), reset either recovery-code set, remove passkeys, or turn off **Require passkey to sign in**. With that requirement off, a user with local two-factor authentication still needs their authenticator or an unused authenticator recovery code after resetting the password. With it on, the new password cannot sign in: use a registered passkey or a dedicated passkey recovery code. Email verification remains enforced after passkey or emergency recovery sign-in when required by policy.
 
@@ -93,7 +93,7 @@ The second control is off by default. When enabled, proof is tied to the account
 
 ## Brand account messages
 
-Advanced branding includes instance name, logo URL, accent color, support address, footer, introductory text, subject prefix, and separate verification/reset/change subjects. Flare generates HTML and plain-text versions and escapes the configured text. It does not accept arbitrary HTML email templates, attachments, or executable template code.
+Advanced branding includes instance name, logo URL, accent color, support address, footer, introductory text, subject prefix, and separate verification/reset/change subjects. The message that asks the current address to approve a change always has the subject **Approve your email address change**, after your prefix. Flare generates HTML and plain-text versions and escapes the configured text. It does not accept arbitrary HTML email templates, attachments, or executable template code.
 
 Use sender-domain SPF, DKIM, and DMARC settings as provided by your mail service. Flare does not receive provider bounce webhooks in this release, so investigate provider logs when mail is accepted but does not arrive.
 

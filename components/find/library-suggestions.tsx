@@ -1,10 +1,7 @@
-'use client'
-
 import { type Ref, useEffect, useImperativeHandle } from 'react'
 
 import type { LibraryFilters } from '@/lib/library/contract'
 import type { Narrowing } from '@/lib/library/narrowing'
-import type { InstanceFeatures } from '@/lib/navigation/places'
 
 import { optionId, useChoice } from './find-choice'
 import { FindList } from './find-list'
@@ -24,8 +21,6 @@ export interface SuggestionControls {
   move: (step: 1 | -1) => boolean
   /** Runs the chosen row. False when none is chosen: Enter is the field's. */
   run: () => boolean
-  /** Copies the chosen row's link. */
-  copy: () => void
 }
 
 /**
@@ -40,32 +35,26 @@ export function LibrarySuggestions({
   listId,
   controlsRef,
   onState,
-  features,
   close,
   leaving,
   narrow,
-  onManageTags,
 }: {
   query: string
   filters: LibraryFilters
   listId: string
   controlsRef: Ref<SuggestionControls>
   onState: (state: SuggestionState) => void
-  features: InstanceFeatures
   close: (restoreFocus?: boolean) => void
   leaving: () => void
   narrow: (changes: Narrowing) => void
-  onManageTags: () => void
 }) {
   const find = useFind({
     query,
     place: 'library',
-    features,
     close,
     leaving,
     narrow,
     filters,
-    onManageTags,
   })
   const choice = useChoice(find, false)
   const expanded =
@@ -84,9 +73,6 @@ export function LibrarySuggestions({
       if (!active || find.busy) return false
       void active.run()
       return true
-    },
-    copy: () => {
-      if (active?.copy) void find.copy(active.copy)
     },
   }))
   // The field above owns the combobox's aria state, but this list loads on
@@ -110,7 +96,7 @@ export function LibrarySuggestions({
           active={active?.value}
           onPick={choice.pick}
           nothingFound={false}
-          className="absolute left-0 top-[calc(100%+8px)] z-40 max-h-[min(24rem,calc(100dvh-16rem))] w-full rounded-2xl border border-border bg-overlay shadow-xl shadow-black/20 motion-safe:animate-in motion-safe:fade-in-0 motion-safe:slide-in-from-top-1 dark:shadow-black/60"
+          className="absolute left-0 top-[calc(100%+8px)] z-40 max-h-[min(24rem,calc(100dvh-16rem))] w-full rounded-2xl border border-border bg-overlay shadow-xl shadow-black/20 animate-in fade-in-0 slide-in-from-top-1 dark:shadow-black/60"
         />
       )}
       <p className="sr-only" role="status" aria-live="polite">

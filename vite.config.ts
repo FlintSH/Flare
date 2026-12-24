@@ -82,7 +82,7 @@ export default defineConfig({
                 /node_modules[\\/](?:next-themes|@radix-ui[\\/]react-toast|lucide-react|clsx|tailwind-merge|class-variance-authority)[\\/]/.test(
                   id
                 ) ||
-                /[\\/](?:components[\\/](?:ui[\\/]toast(?:er)?|theme[\\/]theme-provider|file[\\/]viewer[\\/]components[\\/]loading-state)|hooks[\\/](?:use-toast|use-ocr|use-request-lifetime)|lib[\\/](?:utils|client[\\/]request|files[\\/]urls))\.[tj]sx?$/.test(
+                /[\\/](?:components[\\/](?:ui[\\/]toast(?:er)?|file[\\/]viewer[\\/]components[\\/]loading-state)|hooks[\\/](?:use-toast|use-ocr|use-request-lifetime)|lib[\\/](?:utils|client[\\/]request|files[\\/]urls))\.[tj]sx?$/.test(
                   id
                 ),
               priority: 45,
@@ -95,7 +95,7 @@ export default defineConfig({
                 ) ||
                 (!id.includes('node_modules') &&
                   !/\.css(?:\?|$)/.test(id) &&
-                  /[\\/](?:components[\\/](?:ui[\\/](?:button|input|label|alert|skeleton|card|avatar)|shared[\\/]icons|providers[\\/]appearance-context|dashboard[\\/]navigation|auth[\\/](?:passkey-sign-in|security-api))|hooks[\\/]use-account-query|lib[\\/](?:library[\\/]timeline-memory|files[\\/](?:file-kind|expiry-notice)|customization[\\/](?:defaults|sharing)|auth[\\/](?:client|sign-in|security[\\/]policy)|router[\\/]|permissions[\\/](?:catalog|actions)|setup[\\/]navigation|navigation[\\/]|middleware[\\/]constants))/.test(
+                  /[\\/](?:components[\\/](?:ui[\\/](?:button|input|label|alert|skeleton|card|avatar)|shared[\\/](?:icons|public-classes)|providers[\\/]appearance-context|dashboard[\\/]navigation|auth[\\/](?:passkey-sign-in|security-api))|hooks[\\/]use-account-query|lib[\\/](?:library[\\/]timeline-memory|files[\\/](?:file-kind|expiry-notice)|customization[\\/](?:defaults|sharing)|auth[\\/](?:client|sign-in|security[\\/]policy)|router[\\/]|permissions[\\/](?:catalog|actions)|setup[\\/]navigation|navigation[\\/]|middleware[\\/]constants))/.test(
                     id
                   )),
               priority: 40,
@@ -114,7 +114,7 @@ export default defineConfig({
               test: (id: string) =>
                 !id.includes('node_modules') &&
                 !/\.css(?:\?|$)/.test(id) &&
-                /[\\/](?:components[\\/](?:delete-files-option|ui[\\/](?:dialog|select|popover|dropdown-menu|tooltip|tabs|alert-dialog|checkbox|scroll-area|badge|command|separator|textarea|progress|table|sheet)|file[\\/](?:actions|sheet[\\/]file-sheet-code)|folders[\\/](?:folder-picker|folder-browser)|tags[\\/]tag-picker|archives[\\/]archive-utils|upload[\\/](?:profile-picker|tray\.|tray-display\.|give|handoff|upload-settings\.|upload-filename\.|profile\.|constants|use-lazy-preview)|intake|dashboard[\\/]file-card[\\/]actions|find[\\/]find-host|shared[\\/](?:scroll-fade|image|intent-link))|hooks[\\/](?:use-match-count|use-saved-uses|use-new-intent|use-remembered-expansion|use-folders|use-tags|use-library-list|use-permissions|use-hydrated|use-sign-out)|lib[\\/](?:library|folders|tags|uploads|clipboard|client[\\/](?:clipboard|give|paste-claim|file-sheet|handoff|upload-settings|profile)|files[\\/]detect-language|oauth[\\/]constants))/.test(
+                /[\\/](?:components[\\/](?:delete-files-option|ui[\\/](?:dialog|select|popover|dropdown-menu|tabs|alert-dialog|checkbox|scroll-area|badge|command|separator|textarea|progress|table|sheet)|file[\\/](?:actions|sheet[\\/]file-sheet-code)|folders[\\/](?:folder-picker|folder-browser)|tags[\\/]tag-picker|archives[\\/]archive-utils|upload[\\/](?:profile-picker|tray\.|tray-display\.|give|handoff|upload-settings\.|upload-filename\.|profile\.|constants|use-lazy-preview)|intake|dashboard[\\/]file-card[\\/]actions|find[\\/]find-host|shared[\\/](?:scroll-fade|image|intent-link|move-along-row))|hooks[\\/](?:use-match-count|use-saved-uses|use-new-intent|use-remembered-expansion|use-folders|use-tags|use-library-list|use-permissions|use-hydrated|use-sign-out)|lib[\\/](?:library|folders|tags|uploads|clipboard|client[\\/](?:clipboard|give|paste-claim|file-sheet|handoff|upload-settings|profile)|files[\\/]detect-language|oauth[\\/]constants))/.test(
                   id
                 ),
               minShareCount: 2,

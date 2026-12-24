@@ -5,8 +5,8 @@ import { setAuditOutcome } from '@/lib/audit'
 import { HttpError } from '@/lib/http/errors'
 import { isAdminScope, scopeLabel } from '@/lib/integrations/bearer-routes'
 import { loggers } from '@/lib/logger'
+import { issuer } from '@/lib/oauth/urls'
 import { getBuildInfo } from '@/lib/releases'
-import { publicOrigin } from '@/lib/security/public-origin'
 import { requestLimit } from '@/lib/security/rate-limit'
 
 import type { AgentPrincipal } from './auth'
@@ -56,14 +56,6 @@ export const SERVER_INSTRUCTIONS = [
   'Links in results open in a browser; private files need the owner to be signed in.',
   'Call get_account first to see what this connection may do and the upload limits. Deleting is permanent: Flare has no trash.',
 ].join(' ')
-
-/** Flare's public address without a trailing slash, as every generated link uses it. */
-export function instanceOrigin(request: Request): string {
-  return (publicOrigin()?.href ?? new URL(request.url).origin).replace(
-    /\/+$/,
-    ''
-  )
-}
 
 /**
  * How a credential is given an administration scope it lacks. Edit
@@ -133,7 +125,7 @@ export function toolContext(
   return {
     principal,
     request,
-    origin: instanceOrigin(request),
+    origin: issuer(request),
     moderating,
     allows: (name) => needsMet(effect(name), principal),
     requireEffect(name) {

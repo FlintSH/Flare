@@ -16,7 +16,8 @@ import {
 } from '@/lib/uploads/ingest'
 import type { UploadTray } from '@/lib/uploads/tray'
 
-import { useToast } from '@/hooks/use-toast'
+import { toastError } from '@/hooks/toast-error'
+import { toast } from '@/hooks/use-toast'
 
 /**
  * Coordinates drag-and-drop folder traversal, file/folder picker selection,
@@ -36,7 +37,6 @@ export function useUploadIngestion({
   baseFolderId: string | null
 }) {
   const queryClient = useQueryClient()
-  const { toast } = useToast()
   const [refused, setRefused] = useState(0)
   const [unreadable, setUnreadable] = useState(0)
   const [scanning, setScanning] = useState<{ found: number } | null>(null)
@@ -56,11 +56,7 @@ export function useUploadIngestion({
     if (result.createdFolders)
       void queryClient.invalidateQueries({ queryKey: [LIBRARY_LISTS.folders] })
     if (result.folderError)
-      toast({
-        variant: 'destructive',
-        title: 'Uploaded without subfolders',
-        description: result.folderError,
-      })
+      toastError('Uploaded without subfolders', result.folderError)
   }
 
   const ingestItems = (items: readonly DroppedUploadItem[]) => {

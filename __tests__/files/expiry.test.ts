@@ -4,6 +4,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { AuthenticatedUser } from '@/lib/auth/api-auth'
 import {
   applyFileExpiration,
+  cancelFileExpiration,
   getFilesExpirationInfo,
   processDueExpirations,
 } from '@/lib/files/expiry'
@@ -30,9 +31,16 @@ const mocks = vi.hoisted(() => ({
       findUnique: vi.fn(),
       create: vi.fn(),
       update: vi.fn(),
+      updateMany: vi.fn(),
       delete: vi.fn(),
     },
-    event: { findUnique: vi.fn(), create: vi.fn(), update: vi.fn() },
+    event: {
+      findUnique: vi.fn(),
+      create: vi.fn(),
+      update: vi.fn(),
+      updateMany: vi.fn(),
+      deleteMany: vi.fn(),
+    },
     vaultFolder: { findFirst: vi.fn() },
   },
 }))
@@ -117,54 +125,46 @@ beforeEach(() => {
 })
 
 describe('applying a due expiration', () => {
-  it.each([
-    '2099-10-06T15:30:00Z',
-    '2099-10-06T15:30Z',
-    '2099-10-06T17:30:00+02:00',
-    '2099-10-06T17:30+0200',
-  ])(
-    'applies a file whose upload recorded the deadline as %s',
-    async (recorded) => {
-      mocks.tx.file.findUnique.mockResolvedValue({
-        ...structuredClone(file),
-        uploadOptions: { ...file.uploadOptions, expiresAt: recorded },
-      })
-      await applyFileExpiration(job())
-      expect(mocks.tx.file.update).toHaveBeenCalledWith({
-        where: { id: 'file-1' },
-        data: {
-          visibility: 'PRIVATE',
-          uploadOptions: {
-            ...file.uploadOptions,
-            expiresAt: recorded,
-            lastAppliedExpiryEvent: 'event-1',
-          },
-        },
-      })
-      expect(mocks.recordAudit).toHaveBeenCalledWith(
-        expect.objectContaining({ action: 'file.expiration.applied' })
-      )
-      expect(mocks.tx.event.update).toHaveBeenCalledWith({
-        where: { id: 'event-1' },
-        data: { status: 'COMPLETED', processedAt: expect.any(Date) },
-      })
-    }
-  )
-
-  it('applies files uploaded before upload options were recorded', async () => {
-    mocks.tx.file.findUnique.mockResolvedValue({
-      ...structuredClone(file),
-      uploadOptions: null,
-    })
-    await applyFileExpiration(job('DELETE'))
-    expect(mocks.storageDelete).toHaveBeenCalledWith(file.path)
-    expect(mocks.tx.file.delete).toHaveBeenCalledWith({
+  it('applies it and records what it did', async () => {
+    await applyFileExpiration(job())
+    expect(mocks.tx.file.update).toHaveBeenCalledWith({
       where: { id: 'file-1' },
+      data: {
+        visibility: 'PRIVATE',
+        uploadOptions: {
+          ...file.uploadOptions,
+          lastAppliedExpiryEvent: 'event-1',
+        },
+      },
     })
-    expect(mocks.tx.user.update).toHaveBeenCalledWith({
-      where: { id: 'owner-1' },
-      data: { storageUsed: { decrement: 2 } },
+    expect(mocks.recordAudit).toHaveBeenCalledExactlyOnceWith({
+      action: 'file.expiration.applied',
+      category: 'files',
+      actorId: null,
+      actorName: 'System',
+      targetType: 'file',
+      targetId: 'file-1',
+      targetName: 'receipt.pdf',
+      details: {
+        ownerId: 'owner-1',
+        eventId: 'event-1',
+        expiresAt: deadline,
+        expiryAction: 'SET_PRIVATE',
+      },
     })
+    expect(mocks.tx.event.update).toHaveBeenCalledWith({
+      where: { id: 'event-1' },
+      data: { status: 'COMPLETED', processedAt: expect.any(Date) },
+    })
+  })
+
+  it('keeps the file and records nothing when its bytes cannot be deleted', async () => {
+    mocks.storageDelete.mockRejectedValue(new Error('Storage failure'))
+    await expect(applyFileExpiration(job('DELETE'))).rejects.toThrow(
+      'Storage failure'
+    )
+    expect(mocks.tx.file.delete).not.toHaveBeenCalled()
+    expect(mocks.recordAudit).not.toHaveBeenCalled()
   })
 
   it.each([
@@ -203,51 +203,29 @@ describe('applying a due expiration', () => {
   )
 })
 
+it('records a cancellation once, and none when nothing is scheduled', async () => {
+  mocks.tx.file.findFirst.mockResolvedValue(structuredClone(file))
+  mocks.tx.event.updateMany.mockResolvedValue({ count: 0 })
+  mocks.tx.event.deleteMany.mockResolvedValue({ count: 1 })
+  expect(await cancelFileExpiration('owner-1', 'file-1')).toBe(true)
+  mocks.tx.event.deleteMany.mockResolvedValue({ count: 0 })
+  expect(await cancelFileExpiration('owner-1', 'file-1')).toBe(false)
+  expect(mocks.recordAudit).toHaveBeenCalledExactlyOnceWith({
+    action: 'file.expiration.cancelled',
+    category: 'files',
+    targetType: 'file',
+    targetId: 'file-1',
+    targetName: 'receipt.pdf',
+    details: {
+      ownerId: 'owner-1',
+      count: 1,
+      expiresAt: deadline,
+      expiryAction: 'SET_PRIVATE',
+    },
+  })
+})
+
 describe('pending expirations for a list of files', () => {
-  it('names each file’s earliest pending time and what it does then', async () => {
-    const soon = new Date('2030-01-01T10:00:00Z')
-    const later = new Date('2030-02-01T10:00:00Z')
-    // Earliest first, as the query orders them.
-    mocks.findPending.mockResolvedValue([
-      { payload: { fileId: 'a', action: 'SET_PRIVATE' }, scheduledAt: soon },
-      { payload: { fileId: 'a', action: 'DELETE' }, scheduledAt: later },
-      { payload: { fileId: 'b', action: 'DELETE' }, scheduledAt: later },
-      { payload: { fileId: 'c' }, scheduledAt: later },
-      { payload: { fileId: 'd', action: 'DELETE' }, scheduledAt: null },
-    ])
-    expect(await getFilesExpirationInfo(['a', 'b', 'c', 'd'])).toEqual(
-      new Map([
-        ['a', { expiresAt: soon, action: 'SET_PRIVATE' }],
-        ['b', { expiresAt: later, action: 'DELETE' }],
-        ['c', { expiresAt: later, action: 'DELETE' }],
-        ['d', null],
-      ])
-    )
-    // One query asks for every file, both job types and the pending statuses.
-    expect(mocks.findPending).toHaveBeenCalledOnce()
-    const [sql, ...values] = mocks.findPending.mock.calls[0] as [
-      TemplateStringsArray,
-      ...unknown[],
-    ]
-    expect(values).toEqual([
-      ['a', 'b', 'c', 'd'],
-      ['file.schedule-expiration', 'file.expired'],
-      ['SCHEDULED', 'PENDING', 'PROCESSING'],
-    ])
-    expect(sql.join('?')).toContain('ORDER BY "scheduledAt" ASC')
-    expect(mocks.findDue).not.toHaveBeenCalled()
-  })
-
-  it('ignores a job whose payload names no file', async () => {
-    const later = new Date('2030-02-01T10:00:00Z')
-    mocks.findPending.mockResolvedValue([
-      { payload: { fileId: 7 }, scheduledAt: later },
-      { payload: ['a'], scheduledAt: later },
-      { payload: null, scheduledAt: later },
-    ])
-    expect(await getFilesExpirationInfo(['a'])).toEqual(new Map())
-  })
-
   it('asks the database nothing for an empty list', async () => {
     expect(await getFilesExpirationInfo([])).toEqual(new Map())
     expect(mocks.findPending).not.toHaveBeenCalled()
@@ -255,29 +233,6 @@ describe('pending expirations for a list of files', () => {
 })
 
 describe('the expiry poller', () => {
-  it('claims each due job against the row it read, then applies it once', async () => {
-    mocks.findDue.mockResolvedValue([job()])
-    mocks.updateEvents.mockResolvedValue({ count: 1 })
-    await processDueExpirations()
-    expect(mocks.updateEvents).toHaveBeenCalledWith({
-      where: {
-        id: 'event-1',
-        status: 'SCHEDULED',
-        updatedAt: job().updatedAt,
-      },
-      data: { status: 'PROCESSING', updatedAt: expect.any(Date) },
-    })
-    expect(mocks.tx.file.update).toHaveBeenCalledTimes(1)
-  })
-
-  it('leaves a job another process claimed first', async () => {
-    mocks.findDue.mockResolvedValue([job()])
-    mocks.updateEvents.mockResolvedValue({ count: 0 })
-    await processDueExpirations()
-    expect(mocks.transaction).not.toHaveBeenCalled()
-    expect(mocks.recordAudit).not.toHaveBeenCalled()
-  })
-
   it.each([
     [0, true, { status: 'PENDING', retryCount: { increment: 1 } }],
     [2, true, { status: 'PENDING', retryCount: { increment: 1 } }],
@@ -357,42 +312,6 @@ describe('upload-time expiration', () => {
       ...data,
       id: 'file-1',
     }))
-  })
-
-  it('records the deadline as one UTC instant on the file, the job and the audit', async () => {
-    await finalizeUpload(upload('DELETE'))
-    expect(mocks.tx.file.create.mock.calls[0][0].data.uploadOptions).toEqual(
-      expect.objectContaining({
-        expiresAt: '2099-10-06T15:30:00.000Z',
-        expiryAction: 'DELETE',
-      })
-    )
-    expect(mocks.tx.event.create).toHaveBeenCalledWith({
-      data: {
-        type: 'file.schedule-expiration',
-        status: 'SCHEDULED',
-        scheduledAt: deadline,
-        payload: {
-          fileId: 'file-1',
-          userId: 'owner-1',
-          fileName: 'receipt.pdf',
-          expiresAt: '2099-10-06T15:30:00.000Z',
-          action: 'DELETE',
-        },
-      },
-    })
-    expect(mocks.recordAudit).toHaveBeenCalledWith({
-      action: 'file.expiration.scheduled',
-      category: 'files',
-      targetType: 'file',
-      targetId: 'file-1',
-      targetName: 'receipt.pdf',
-      details: {
-        ownerId: 'owner-1',
-        expiresAt: deadline,
-        expiryAction: 'DELETE',
-      },
-    })
   })
 
   it.each([

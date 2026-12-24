@@ -1,10 +1,6 @@
-'use client'
-
-import { useSyncExternalStore } from 'react'
-
 import type { PublicKeyCredentialRequestOptionsJSON } from '@simplewebauthn/browser'
 
-import { signIn } from '@/lib/auth/client'
+import { signInWith } from '@/lib/auth/client'
 import { SignInError, TOO_MANY_SIGN_IN_ATTEMPTS } from '@/lib/auth/sign-in'
 import { apiRequest } from '@/lib/client/request'
 
@@ -20,15 +16,13 @@ export async function signInWithPasskey(expectedUserId?: string) {
     ]
   )
   const response = await startAuthentication({ optionsJSON: options })
-  const result = await signIn('passkey', {
+  const result = await signInWith('passkey', {
     challengeId,
     response: JSON.stringify(response),
     ...(expectedUserId ? { expectedUserId } : {}),
-    redirect: false,
-    callbackUrl: '/dashboard',
   })
-  if (!result?.ok || result.error) {
-    if (result?.error === SignInError.TooManyAttempts)
+  if (!result.ok) {
+    if (result.error === SignInError.TooManyAttempts)
       throw new Error(TOO_MANY_SIGN_IN_ATTEMPTS)
     throw new Error(
       expectedUserId
@@ -38,13 +32,6 @@ export async function signInWithPasskey(expectedUserId?: string) {
   }
 }
 
-const unchanging = () => () => {}
-
-/** Whether this browser can use a passkey; false while the server renders. */
-export function usePasskeysSupported() {
-  return useSyncExternalStore(
-    unchanging,
-    () => window.isSecureContext && !!window.PublicKeyCredential,
-    () => false
-  )
-}
+/** Whether this browser can use a passkey. */
+export const canUsePasskeys = () =>
+  window.isSecureContext && !!window.PublicKeyCredential

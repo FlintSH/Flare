@@ -14,10 +14,6 @@ import { ErrorState } from './error-state'
 import { stageMaxHeightClassName } from './loading-state'
 import { PreviewPlaceholder } from './preview-placeholder'
 
-/** Markdown prose wraps to the width; code, logs and other text keep their
- * lines and scroll sideways, so columns stay aligned. */
-const WRAPPED_LANGUAGES = new Set<Language>(['markdown'])
-
 const failedContent = () => 'Couldn’t load this text.'
 
 /** A typical line of text or code, in bytes, for guessing a file's length. */
@@ -98,7 +94,8 @@ export function TextContent({
     () => [
       grammar ?? NO_GRAMMAR,
       codeViewerTheme(dark),
-      ...(WRAPPED_LANGUAGES.has(language) ? [EditorView.lineWrapping] : []),
+      // Prose wraps; code and logs keep their lines, so columns stay aligned.
+      ...(language === 'markdown' ? [EditorView.lineWrapping] : []),
     ],
     [grammar, language, dark]
   )

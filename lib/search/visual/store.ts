@@ -12,7 +12,7 @@ import {
  * One account's vectors, kept in memory so a search reads them once. Each
  * search reads the rows written since shortly before the newest one seen.
  * Deleted files are dropped when the whole set is read again: after
- * `RELOAD_MS`, or sooner when a search finds one (`forgetDeleted`).
+ * `RELOAD_MS`, or sooner when a search finds one (`forgetAccount`).
  */
 type AccountVectors = {
   ids: string[]
@@ -47,15 +47,11 @@ type StoreState = {
   loading: Map<string, Promise<AccountVectors>>
 }
 
-const stateKey = Symbol.for('flare.search.visualStore')
-const processState = globalThis as typeof globalThis & {
-  [stateKey]?: StoreState
-}
-const state: StoreState = (processState[stateKey] ??= {
+const state: StoreState = {
   accounts: new Map(),
   bytes: 0,
   loading: new Map(),
-})
+}
 
 type Row = {
   fileId: string
@@ -170,7 +166,8 @@ async function readChanged(
   })
 }
 
-function drop(userId: string) {
+/** Forgets an account's vectors, so the next search reads the set again. */
+export function forgetAccount(userId: string) {
   const held = state.accounts.get(userId)
   if (!held) return
   state.accounts.delete(userId)
@@ -178,7 +175,7 @@ function drop(userId: string) {
 }
 
 function keep(userId: string, entry: AccountVectors) {
-  drop(userId)
+  forgetAccount(userId)
   // An account larger than the whole cache is read for each search instead.
   if (entry.bytes > CACHE_BYTES) return
   state.accounts.set(userId, entry)
@@ -237,14 +234,6 @@ export async function scoreAccount(
       ),
     }
   })
-}
-
-/**
- * Forgets an account's vectors after a search found files deleted since
- * they were read, so the next search reads the set again without them.
- */
-export function forgetDeleted(userId: string) {
-  drop(userId)
 }
 
 /** Forgets every account's vectors, as when indexing starts over. */

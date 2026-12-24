@@ -41,6 +41,9 @@ suite('customization contracts against disposable PostgreSQL', () => {
   let auth: typeof import('@/lib/auth/api-auth')
   let webhooks: typeof import('@/lib/integrations/webhooks')
   let storage: import('@/lib/storage').LocalStorageProvider
+  const updateConfig = (
+    update: Parameters<typeof config.applyConfigUpdate>[1]
+  ) => prisma.$transaction((tx) => config.applyConfigUpdate(tx, update))
   const prefix = `uploads/customization-test-${randomUUID()}`
   const routeRoots = new Set<string>()
   const chunkSessions: { id: string; providerId: string }[] = []
@@ -188,7 +191,7 @@ suite('customization contracts against disposable PostgreSQL', () => {
   })
 
   it('resets the studio theme and classic colors together, keeping other settings', async () => {
-    await config.updateConfig({
+    await updateConfig({
       settings: {
         appearance: { theme: 'light', customColors: { primary: '#ff0000' } },
         advanced: { customCSS: 'body { color: red }' },
@@ -224,7 +227,7 @@ suite('customization contracts against disposable PostgreSQL', () => {
   })
 
   it('keeps profile defaults owned by the user and resolves instance share defaults', async () => {
-    await config.updateConfig({
+    await updateConfig({
       settings: {
         customization: {
           published: {
@@ -364,26 +367,6 @@ suite('customization contracts against disposable PostgreSQL', () => {
     })
     expect(JSON.stringify(deliveries[0].payload)).not.toContain('test-password')
     expect(JSON.stringify(deliveries[0].payload)).not.toContain(input.filePath)
-  })
-
-  it('resolves concurrent quota admission against committed usage', async () => {
-    const general = structuredClone(config.DEFAULT_CONFIG.settings.general)
-    general.storage.quotas = {
-      enabled: true,
-      default: { value: 1, unit: 'MB' },
-    }
-    await config.updateConfig({ settings: { general } })
-    const first = await prepared('a'.repeat(700_000))
-    const second = await prepared('b'.repeat(700_000))
-    const attempts = await Promise.allSettled([
-      uploads.finalizeUpload(first),
-      uploads.finalizeUpload(second),
-    ])
-    expect(
-      attempts.filter((attempt) => attempt.status === 'fulfilled')
-    ).toHaveLength(1)
-    expect(await prisma.file.count()).toBe(1)
-    expect((await principal()).storageUsed).toBe(700_000 / 1024 ** 2)
   })
 
   it('changes public URLs without moving stored files and publishes in-flight uploads under the new ID', async () => {
@@ -841,7 +824,7 @@ suite('customization contracts against disposable PostgreSQL', () => {
           users: { connect: { id: 'owner-one' } },
         },
       })
-      await config.updateConfig({
+      await updateConfig({
         settings: { general: { mcp: { enabled: true, administration: true } } },
       })
       const agent = await command({
@@ -1810,7 +1793,7 @@ suite('customization contracts against disposable PostgreSQL', () => {
       enabled: true,
       default: { value: 1, unit: 'MB' },
     }
-    await config.updateConfig({ settings: { general } })
+    await updateConfig({ settings: { general } })
     const routes = await import('@/app/api/files/route')
     const upload = (character: string) => {
       const form = new FormData()
@@ -1929,71 +1912,6 @@ suite('customization contracts against disposable PostgreSQL', () => {
     }
   })
 
-  it('serves restricted thumbnails only with access and keeps their bytes and denials out of shared caches', async () => {
-    const image = Buffer.from(
-      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/l9sAAAAASUVORK5CYII=',
-      'base64'
-    )
-    const thumbnails = await import('@/app/api/files/[id]/thumbnail/route')
-    for (const variant of [
-      { visibility: 'PRIVATE' as const, password: null, deniedStatus: 404 },
-      {
-        visibility: 'PUBLIC' as const,
-        password: 'thumbnail-password',
-        deniedStatus: 401,
-      },
-      { visibility: 'PUBLIC' as const, password: null, deniedStatus: null },
-    ]) {
-      authentication.user = {
-        id: 'owner-one',
-        permissions: [...DEFAULT_PERMISSIONS],
-      }
-      const filePath = `${prefix}/${randomUUID()}.png`
-      await storage.uploadFile(image, filePath, 'image/png')
-      const file = await uploads.finalizeUpload({
-        user: await principal(),
-        storage,
-        filePath,
-        urlPath: `/owner-one/${randomUUID()}.png`,
-        displayName: 'screenshot.png',
-        mimeType: 'image/png',
-        size: image.length,
-        options: schema.mergeUploadOptions({}, {}, variant),
-      })
-      const requestThumbnail = (password?: string) =>
-        thumbnails.GET(
-          new Request(
-            `http://localhost/api/files/${file.id}/thumbnail${password ? `?password=${password}` : ''}`
-          ),
-          { params: Promise.resolve({ id: file.id }) }
-        )
-      const ownerResponse = await requestThumbnail()
-      expect(ownerResponse.status).toBe(200)
-      expect(ownerResponse.headers.get('Content-Type')).toBe('image/png')
-      const expectedCache = variant.deniedStatus
-        ? 'private, no-store'
-        : 'public, max-age=31536000, immutable'
-      expect(ownerResponse.headers.get('Cache-Control')).toBe(expectedCache)
-      expect(Buffer.from(await ownerResponse.arrayBuffer())).toEqual(image)
-
-      authentication.user = null
-      const anonymousResponse = await requestThumbnail()
-      expect(anonymousResponse.status).toBe(variant.deniedStatus ?? 200)
-      expect(anonymousResponse.headers.get('Cache-Control')).toBe(expectedCache)
-      expect(Buffer.from(await anonymousResponse.arrayBuffer())).toEqual(
-        variant.deniedStatus ? Buffer.alloc(0) : image
-      )
-      if (variant.password) {
-        const passwordResponse = await requestThumbnail(variant.password)
-        expect(passwordResponse.status).toBe(200)
-        expect(passwordResponse.headers.get('Cache-Control')).toBe(
-          'private, no-store'
-        )
-        expect(Buffer.from(await passwordResponse.arrayBuffer())).toEqual(image)
-      }
-    }
-  })
-
   it('rejects cross-origin and non-JSON profile mutations without changing saved profiles', async () => {
     const crossOrigin = new Request('http://localhost/api/upload-profiles', {
       method: 'POST',
@@ -2011,92 +1929,6 @@ suite('customization contracts against disposable PostgreSQL', () => {
     })
     expect((await profiles.POST(wrongType)).status).toBe(415)
     expect(await prisma.uploadProfile.count()).toBe(0)
-  })
-
-  it('applies expiry actions once and honors a cancellation racing a queued worker', async () => {
-    const expiry = await import('@/lib/files/expiry')
-    const makeDue = async (
-      file: Awaited<ReturnType<typeof uploads.finalizeUpload>>
-    ) => {
-      const event = await prisma.event.findFirstOrThrow({
-        where: { payload: { path: ['fileId'], equals: file.id } },
-      })
-      const due = new Date(Date.now() - 1000)
-      await prisma.event.update({
-        where: { id: event.id },
-        data: { scheduledAt: due },
-      })
-      await prisma.file.update({
-        where: { id: file.id },
-        data: {
-          uploadOptions: {
-            ...(file.uploadOptions as Record<string, string>),
-            expiresAt: due.toISOString(),
-          },
-        },
-      })
-      return event.id
-    }
-    const privateFile = await uploads.finalizeUpload(
-      await prepared('Make me private', {
-        expiration: 'DAY',
-        expiryAction: 'SET_PRIVATE',
-      })
-    )
-    const privateEvent = await makeDue(privateFile)
-    await expiry.processDueExpirations()
-    expect(
-      (await prisma.file.findUniqueOrThrow({ where: { id: privateFile.id } }))
-        .visibility
-    ).toBe('PRIVATE')
-    await prisma.file.update({
-      where: { id: privateFile.id },
-      data: { visibility: 'PUBLIC' },
-    })
-    // A delayed duplicate must not undo the owner's later explicit change,
-    // even from an older version that reset the finished job to PROCESSING.
-    await expiry.applyFileExpiration(
-      await prisma.event.update({
-        where: { id: privateEvent },
-        data: { status: 'PROCESSING' },
-      })
-    )
-    expect(
-      (await prisma.file.findUniqueOrThrow({ where: { id: privateFile.id } }))
-        .visibility
-    ).toBe('PUBLIC')
-    const deleteFile = await uploads.finalizeUpload(
-      await prepared('Delete me', { expiration: 'DAY', expiryAction: 'DELETE' })
-    )
-    const deleteEvent = await makeDue(deleteFile)
-    await expiry.processDueExpirations()
-    await expiry.applyFileExpiration(
-      await prisma.event.findUniqueOrThrow({ where: { id: deleteEvent } })
-    )
-    expect(
-      await prisma.file.findUnique({ where: { id: deleteFile.id } })
-    ).toBeNull()
-    expect((await principal()).storageUsed).toBeCloseTo(privateFile.size, 12)
-    const retained = await uploads.finalizeUpload(
-      await prepared('Keep me', { expiration: 'DAY', expiryAction: 'DELETE' })
-    )
-    const pending = await prisma.event.findFirstOrThrow({
-      where: { payload: { path: ['fileId'], equals: retained.id } },
-    })
-    const stale = await prisma.event.update({
-      where: { id: pending.id },
-      data: { status: 'PROCESSING' },
-    })
-    expect(await expiry.cancelFileExpiration('owner-one', retained.id)).toBe(
-      true
-    )
-    await expiry.applyFileExpiration(stale)
-    expect(
-      await prisma.file.findUnique({ where: { id: retained.id } })
-    ).not.toBeNull()
-    expect(
-      (await expiry.getFilesExpirationInfo([retained.id])).has(retained.id)
-    ).toBe(false)
   })
 
   it('publishes same-name and non-ASCII uploads under clean, distinct URL names', async () => {

@@ -2,6 +2,7 @@ import { Prisma } from '@prisma/client'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { FolderView } from '@/lib/folders/constants'
+import { HttpError } from '@/lib/http/errors'
 import { foldersTools } from '@/lib/mcp/tools/folders'
 
 import { callerOf, toolNamed } from './harness'
@@ -254,11 +255,9 @@ describe('save_folder', () => {
   })
 
   it('words a move into itself or its own subfolder as the service does', async () => {
-    const { FolderError } = await vi.importActual<
-      typeof import('@/lib/folders/service')
-    >('@/lib/folders/service')
     mocks.update.mockRejectedValue(
-      new FolderError(
+      new HttpError(
+        400,
         'A folder cannot be moved into itself or one of its subfolders.'
       )
     )

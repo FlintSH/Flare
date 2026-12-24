@@ -1,6 +1,7 @@
 import { ToastAction } from '@/components/ui/toast'
 import { UPLOAD_PROFILES } from '@/components/upload-profiles/profile-picker'
 
+import { errorMessage } from '@/lib/client/request'
 import {
   DEFAULT_USE,
   type SavedProfiles,
@@ -10,7 +11,7 @@ import { useRouter } from '@/lib/router/navigation'
 import type { UploadSettingsOptions } from '@/lib/uploads/choices'
 
 import { useAccountRefresh } from '@/hooks/use-account-query'
-import { useToast } from '@/hooks/use-toast'
+import { toast } from '@/hooks/use-toast'
 
 /** Whether this tab is saving the Default, or undoing that. */
 const saving = { now: false }
@@ -21,7 +22,6 @@ const saving = { now: false }
  */
 export function useSaveDefaults() {
   const router = useRouter()
-  const { toast } = useToast()
   const refreshProfiles = useAccountRefresh(UPLOAD_PROFILES)
 
   const settle = async () => {
@@ -30,7 +30,7 @@ export function useSaveDefaults() {
   }
   const failureNotice = (title: string, failure: unknown) => ({
     title,
-    description: failure instanceof Error ? failure.message : undefined,
+    description: errorMessage(failure),
     variant: 'destructive' as const,
   })
   const busyNotice = () =>

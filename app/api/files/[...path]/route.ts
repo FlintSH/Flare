@@ -2,13 +2,10 @@ import { authorizeFile, serveFile } from '@/lib/files/delivery'
 import { fileRequester, withFileAdmission } from '@/lib/files/stream-guard'
 import { preflight } from '@/lib/http/cors'
 import { routes } from '@/lib/http/route'
-import { loggers } from '@/lib/logger'
 
 type Context = { params: Promise<{ path: string[] }> }
 
 const api = routes('/api/files/[...path]', {
-  failure: { message: 'Internal server error' },
-  logger: loggers.files,
   cors: 'file',
 })
 

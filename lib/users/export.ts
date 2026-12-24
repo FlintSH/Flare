@@ -21,10 +21,7 @@ export const exportFilename = (startedAt: Date) =>
  */
 export async function exportAccountData(
   userId: string,
-  {
-    signal,
-    prepareTimeoutMs = FILE_STREAM_LIMITS.prepareTimeoutMs,
-  }: { signal: AbortSignal; prepareTimeoutMs?: number }
+  { signal }: { signal: AbortSignal }
 ): Promise<{ filename: string; body: ReadableStream<Uint8Array> }> {
   signal.throwIfAborted()
   // Finish account and storage lookups under a bounded deadline BEFORE taking
@@ -32,7 +29,7 @@ export async function exportAccountData(
   // never holds stream capacity.
   const prepareSignal = AbortSignal.any([
     signal,
-    AbortSignal.timeout(prepareTimeoutMs),
+    AbortSignal.timeout(FILE_STREAM_LIMITS.prepareTimeoutMs),
   ])
   const account = await untilAborted(findExportedAccount(userId), prepareSignal)
   if (!account) throw new HttpError(404, 'User not found')

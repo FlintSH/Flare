@@ -60,7 +60,7 @@ function encodePath(path: string) {
  * A stored path under another of its owner's IDs: `/{from}/{name}` becomes
  * `/{to}/{name}`. A path under any other ID stays as it is.
  */
-export function withOwnerId(urlPath: string, from: string, to: string) {
+function withOwnerId(urlPath: string, from: string, to: string) {
   return urlPath.startsWith(`/${from}/`)
     ? `/${to}${urlPath.slice(from.length + 1)}`
     : urlPath
@@ -112,6 +112,12 @@ export function fileUrls(
  * is resized from and its share page and link previews show.
  */
 export const VIDEO_POSTER_SIZE = 1280
+
+/**
+ * The widths thumbnails are made in. A request gets the first one that is at
+ * least as wide as it asked for, or the last.
+ */
+export const THUMBNAIL_WIDTHS = [256, 384, 640, 828, 1080, 1920] as const
 
 /** A thumbnail's address with the width a resized copy is wanted in. */
 export function thumbnailLoader({

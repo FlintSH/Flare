@@ -324,7 +324,7 @@ function SetupSteps({ setup }: { setup: AgentSetup }) {
       </ol>
       {others.length > 0 && (
         <Collapsible className="rounded-xl border bg-muted/30">
-          <CollapsibleTrigger className="group flex w-full items-center justify-between gap-3 rounded-xl p-4 text-left text-sm font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background">
+          <CollapsibleTrigger className="group flex w-full items-center justify-between gap-3 rounded-xl p-4 text-left text-sm font-medium">
             Other ways to set it up
             <ChevronDown className="h-4 w-4 shrink-0 transition-transform group-data-[state=open]:rotate-180" />
           </CollapsibleTrigger>

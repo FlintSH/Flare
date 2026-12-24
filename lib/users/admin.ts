@@ -17,9 +17,9 @@ import {
   requireActorPermission,
   validateRoleAssignment,
 } from '@/lib/permissions/server'
+import { hashPassword } from '@/lib/security/password-hash'
 
 import { createAccount } from './create-account'
-import { hashAccountPassword } from './credentials'
 import { updateAccount } from './update-account'
 
 // User administration for the Users page's routes and the MCP tools. Callers
@@ -38,7 +38,6 @@ export interface UserListQuery {
   limit?: number
 }
 
-/** The directory query as the Users page sends it in a URL. */
 export function userListQuery(searchParams: URLSearchParams): UserListQuery {
   return {
     search: searchParams.get('search'),
@@ -93,7 +92,7 @@ export async function listUsers(
   }
 }
 
-const userRowSelect = {
+const accountRowSelect = {
   id: true,
   name: true,
   email: true,
@@ -102,13 +101,17 @@ const userRowSelect = {
   urlId: true,
   vanityId: true,
   storageUsed: true,
-  invite: { select: { creator: { select: { id: true, name: true } } } },
   _count: {
     select: {
       files: true,
       shortenedUrls: true,
     },
   },
+} as const satisfies Prisma.UserSelect
+
+const userRowSelect = {
+  ...accountRowSelect,
+  invite: { select: { creator: { select: { id: true, name: true } } } },
 } as const satisfies Prisma.UserSelect
 
 function userRow(
@@ -143,7 +146,6 @@ export const userSummarySelect = {
   roles: true,
 } as const satisfies Prisma.UserSelect
 
-/** One account by its id or email, or null. */
 export function findUserSummary(where: Prisma.UserWhereUniqueInput) {
   return prisma.user.findUnique({ where, select: userSummarySelect })
 }
@@ -173,16 +175,8 @@ export async function createUser(
   input: NewUser,
   check?: UserAdminCheck
 ): Promise<UserResponse> {
-  const exists = await prisma.user.findUnique({
-    where: { email: input.email },
-  })
-
-  if (exists) {
-    throw new HttpError(400, 'User already exists')
-  }
-
   const hashedPassword = input.password
-    ? await hashAccountPassword(input.password)
+    ? await hashPassword(input.password)
     : undefined
 
   const user = await prisma.$transaction(async (tx) => {
@@ -263,15 +257,6 @@ export async function updateUser(
   input: UserEdit,
   check?: UserAdminCheck
 ): Promise<UserResponse> {
-  if (
-    input.roleIds !== undefined &&
-    (input.addRoleIds !== undefined || input.removeRoleIds !== undefined)
-  ) {
-    throw new HttpError(
-      400,
-      'Send either roleIds or addRoleIds/removeRoleIds, not both'
-    )
-  }
   const requiredPermission = userUpdatePermission(
     Object.entries(input)
       .filter(([, value]) => value !== undefined)
@@ -286,7 +271,7 @@ export async function updateUser(
   }
 
   const passwordHash = input.password
-    ? await hashAccountPassword(input.password)
+    ? await hashPassword(input.password)
     : undefined
 
   const user = await prisma.$transaction(async (tx) => {
@@ -343,22 +328,7 @@ export async function updateUser(
             }
           : undefined,
       },
-      {
-        id: true,
-        name: true,
-        email: true,
-        image: true,
-        roles: true,
-        urlId: true,
-        vanityId: true,
-        storageUsed: true,
-        _count: {
-          select: {
-            files: true,
-            shortenedUrls: true,
-          },
-        },
-      }
+      accountRowSelect
     )
     await assertAccessibleAdministrator(tx, latestConfig)
     return updated

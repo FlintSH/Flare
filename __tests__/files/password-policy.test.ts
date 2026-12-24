@@ -2,10 +2,8 @@ import { PATCH } from '@/app/api/files/[id]/route'
 import { PATCH as moderatePATCH } from '@/app/api/users/[id]/files/[fileId]/route'
 import { describe, expect, it, vi } from 'vitest'
 
-import {
-  filePasswordHint,
-  newFilePasswordSchema,
-} from '@/lib/files/password-policy'
+import { newFilePasswordSchema } from '@/lib/files/password-policy'
+import { filePasswordHint } from '@/lib/files/password-rules'
 import { errorResponse } from '@/lib/http/route'
 import { uploadRoutes } from '@/lib/uploads/http'
 import { parseUploadFields } from '@/lib/uploads/options'

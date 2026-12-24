@@ -1,5 +1,3 @@
-'use client'
-
 import type { ReactNode } from 'react'
 
 import { Check } from 'lucide-react'
@@ -44,7 +42,7 @@ export function FolderOption({
     >
       {icon}
       <span className="min-w-0 flex-1 break-words">{label}</span>
-      {selected && <Check aria-hidden="true" />}
+      {selected && <Check />}
     </button>
   )
 }

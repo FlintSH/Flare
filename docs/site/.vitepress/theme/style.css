@@ -992,17 +992,6 @@ summary:focus-visible {
 .screenshot-button img {
   width: 100%;
 }
-.enlarge-hint {
-  position: absolute;
-  right: 10px;
-  bottom: 10px;
-  padding: 4px 9px;
-  border: 1px solid var(--control);
-  border-radius: 6px;
-  background: var(--overlay);
-  color: var(--foreground);
-  font-size: 11px;
-}
 /* A picture that opens on click needs no sign on top of it. Archived releases
    still render the old hint, so it is hidden here for them too. */
 .enlarge-hint {
@@ -1405,9 +1394,6 @@ select:disabled {
   .VPNavBar > .wrapper > .container {
     gap: 20px;
     padding-inline: 16px;
-  }
-  .VPNavBarSearch {
-    flex-grow: 1;
   }
   .VPNavBarSearch .DocSearch-Button-Placeholder,
   .VPNavBarSearch .DocSearch-Button-Keys {

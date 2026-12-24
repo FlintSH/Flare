@@ -8,17 +8,9 @@ import {
 
 import { AlertCircle, MoreHorizontal, Plus } from 'lucide-react'
 
+import { ConfirmDialog } from '@/components/shared/confirm-dialog'
 import { MetaLine } from '@/components/shared/meta-line'
 import { Alert, AlertDescription } from '@/components/ui/alert'
-import {
-  AlertDialog,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-} from '@/components/ui/alert-dialog'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { cardTitleClassName } from '@/components/ui/card'
@@ -34,6 +26,7 @@ import { useSaveDefaults } from '@/components/upload/save-defaults'
 import { useSettingsSummary } from '@/components/upload/use-upload-options'
 
 import { setDefaultProfile } from '@/lib/client/profile'
+import { errorMessage } from '@/lib/client/request'
 import {
   DEFAULT_NAME_TAKEN,
   DEFAULT_PROFILE_NAME,
@@ -48,9 +41,10 @@ import {
   accountSettings,
 } from '@/lib/uploads/choices'
 
+import { toastError } from '@/hooks/toast-error'
 import { useAccountRefresh } from '@/hooks/use-account-query'
 import { useNewIntent } from '@/hooks/use-new-intent'
-import { useToast } from '@/hooks/use-toast'
+import { dismissToast, toast } from '@/hooks/use-toast'
 
 import {
   type EditorDraft,
@@ -95,9 +89,6 @@ function editorTarget(row: SettingsRow): EditorTarget {
     : { kind: 'profile', profile: row.profile, isDefault: row.isDefault }
 }
 
-const failureMessage = (failure: unknown) =>
-  failure instanceof Error ? failure.message : SAVE_FAILED
-
 async function whileBusy(
   setBusy: (busy: boolean) => void,
   work: () => Promise<void>
@@ -133,7 +124,6 @@ const takesDefaultName = (target: EditorTarget, draft: EditorDraft) =>
  */
 export function ProfileManager() {
   const { data, error } = useUploadProfiles()
-  const { toast, dismiss } = useToast()
   const refreshProfiles = useAccountRefresh(UPLOAD_PROFILES)
   const { settle, saveDefault } = useSaveDefaults()
   const summary = useSettingsSummary(data?.canShare)
@@ -192,7 +182,7 @@ export function ProfileManager() {
         toast({ title: `${saved.name} saved` })
       } else {
         // An Undo still offered for an earlier save could delete this one.
-        dismiss()
+        dismissToast()
         await saveDefaultUploadSettings(
           // The profile as the editor opened it, so a change made elsewhere
           // since then is refused instead of written over.
@@ -241,11 +231,10 @@ export function ProfileManager() {
             : `${profile.name} is no longer the default`,
         })
       } catch (failure) {
-        toast({
-          title: 'Couldn’t change the default',
-          description: failureMessage(failure),
-          variant: 'destructive',
-        })
+        toastError(
+          'Couldn’t change the default',
+          errorMessage(failure, SAVE_FAILED)
+        )
       }
       await settle()
     })
@@ -262,7 +251,7 @@ export function ProfileManager() {
         await settle()
         setConfirming(false)
       } catch (failure) {
-        setDeleteError(failureMessage(failure))
+        setDeleteError(errorMessage(failure, SAVE_FAILED))
       }
     })
   }
@@ -337,23 +326,25 @@ export function ProfileManager() {
         onSave={save}
         onCloseAutoFocus={editor.onCloseAutoFocus}
       />
-      <DeleteDialog
+      <ConfirmDialog
         open={confirming}
-        name={deleting?.profile?.name ?? ''}
-        lines={
+        onOpenChange={setConfirming}
+        title={`Delete ${deleting?.profile?.name ?? ''}?`}
+        description={
           deleting?.profile && data
             ? deleteConsequences({
                 usedBy: deleting.profile.usedBy ?? [],
                 isDefault: deleting.isDefault,
                 account: accountSettings(data),
                 canShare: data.canShare,
-              })
-            : []
+              }).join(' ')
+            : ''
         }
         busy={busy}
         error={deleteError}
-        onCancel={() => setConfirming(false)}
-        onDelete={remove}
+        confirmLabel="Delete"
+        destructive
+        onConfirm={remove}
         onCloseAutoFocus={(event) => {
           event.preventDefault()
           if (deleting?.profile) menuButton(deleting.profile.id)?.focus()
@@ -488,53 +479,5 @@ function RowMenu({
         </DropdownMenuItem>
       </DropdownMenuContent>
     </DropdownMenu>
-  )
-}
-
-/** Asks before a profile is deleted, and says what that changes. */
-function DeleteDialog({
-  open,
-  name,
-  lines,
-  busy,
-  error,
-  onCancel,
-  onDelete,
-  onCloseAutoFocus,
-}: {
-  open: boolean
-  name: string
-  lines: readonly string[]
-  busy: boolean
-  error: string
-  onCancel: () => void
-  onDelete: () => void
-  onCloseAutoFocus: (event: Event) => void
-}) {
-  return (
-    <AlertDialog
-      open={open}
-      onOpenChange={(next) => !next && !busy && onCancel()}
-    >
-      <AlertDialogContent onCloseAutoFocus={onCloseAutoFocus}>
-        <AlertDialogHeader>
-          <AlertDialogTitle className="break-words">
-            Delete {name}?
-          </AlertDialogTitle>
-          <AlertDialogDescription>{lines.join(' ')}</AlertDialogDescription>
-        </AlertDialogHeader>
-        {error && (
-          <p role="alert" className="text-sm text-destructive">
-            {error}
-          </p>
-        )}
-        <AlertDialogFooter>
-          <AlertDialogCancel disabled={busy}>Cancel</AlertDialogCancel>
-          <Button variant="destructive" disabled={busy} onClick={onDelete}>
-            {busy ? 'Deleting…' : 'Delete'}
-          </Button>
-        </AlertDialogFooter>
-      </AlertDialogContent>
-    </AlertDialog>
   )
 }

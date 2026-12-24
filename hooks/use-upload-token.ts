@@ -1,77 +1,62 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useState } from 'react'
 
-import { UploadToken } from '@/types/components/profile'
+import { useQueryClient } from '@tanstack/react-query'
 
 import { RefusedRequest, apiRequest } from '@/lib/client/request'
 
-import { useToast } from './use-toast'
+import { toastError } from '@/hooks/toast-error'
+
+import {
+  accountKey,
+  useAccountQuery,
+  useSessionScope,
+} from './use-account-query'
+import { toast } from './use-toast'
 
 const TOKEN_PATH = '/api/profile/upload-token'
+type Answer = { uploadToken: string }
 
-export function useUploadToken(): UploadToken {
-  const [uploadToken, setUploadToken] = useState<string | null>(null)
-  const [isLoadingToken, setIsLoadingToken] = useState(true)
+export function useUploadToken() {
+  const client = useQueryClient()
+  const scope = useSessionScope()
+  const { data, isFetching, refetch } = useAccountQuery<Answer>(
+    'upload-token',
+    TOKEN_PATH
+  )
+  const [replacing, setReplacing] = useState(false)
   const [showToken, setShowToken] = useState(false)
-  const { toast } = useToast()
-
-  // Loads the token; the flag is already up, from the start or from a reload.
-  const loadToken = useCallback(() => {
-    const failed = 'Try again.'
-    return apiRequest<{ uploadToken: string }>(TOKEN_PATH, {
-      fallback: failed,
-    })
-      .then((data) => setUploadToken(data.uploadToken))
-      .catch((error: unknown) => {
-        console.error('Error fetching upload token:', error)
-        toast({
-          title: 'Couldn’t load upload token',
-          description: error instanceof RefusedRequest ? error.message : failed,
-          variant: 'destructive',
-        })
-      })
-      .finally(() => setIsLoadingToken(false))
-  }, [toast])
-
-  useEffect(() => {
-    void loadToken()
-  }, [loadToken])
-
-  const handleLoadToken = async () => {
-    setIsLoadingToken(true)
-    await loadToken()
-  }
 
   const handleRefreshToken = async () => {
-    const failed = 'Try again.'
-    setIsLoadingToken(true)
+    setReplacing(true)
     try {
-      const data = await apiRequest<{ uploadToken: string }>(TOKEN_PATH, {
+      const answer = await apiRequest<Answer>(TOKEN_PATH, {
         method: 'POST',
-        fallback: failed,
+        fallback: 'Try again.',
       })
-      setUploadToken(data.uploadToken)
+      const queryKey = accountKey('upload-token', scope, TOKEN_PATH)
+      // A read still under way could bring the old token back.
+      await client.cancelQueries({ queryKey })
+      client.setQueryData(queryKey, answer)
       toast({
         title: 'Upload token replaced',
         description:
           'Update older tools with the new token. Named connections keep working.',
       })
     } catch (error) {
-      console.error('Error refreshing upload token:', error)
-      toast({
-        title: 'Couldn’t replace upload token',
-        description: error instanceof RefusedRequest ? error.message : failed,
-        variant: 'destructive',
-      })
+      toastError(
+        'Couldn’t replace upload token',
+        error instanceof RefusedRequest ? error.message : 'Try again.'
+      )
     }
-    setIsLoadingToken(false)
+    setReplacing(false)
   }
 
   return {
-    uploadToken,
-    isLoadingToken,
+    uploadToken: data?.uploadToken,
+    isLoadingToken: (isFetching && !data) || replacing,
     showToken,
     setShowToken,
-    handleLoadToken,
+    handleLoadToken: () => void refetch(),
     handleRefreshToken,
   }
 }

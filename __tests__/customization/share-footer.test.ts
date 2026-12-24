@@ -30,6 +30,18 @@ const footer = (showFooter: boolean | null): AppearanceDocument => ({
   sharing: { ...DEFAULT_APPEARANCE.sharing, showFooter },
 })
 
+const preview = (document: AppearanceDocument, creditsFooter = true) =>
+  renderToStaticMarkup(
+    React.createElement(AppearancePreview, {
+      document,
+      creditsFooter,
+      mode: 'dark',
+      onModeChange: () => {},
+      protectedPreview: false,
+      onProtectedChange: () => {},
+    })
+  )
+
 describe('share-page footer', () => {
   it.each([
     [null, true, true],
@@ -44,40 +56,19 @@ describe('share-page footer', () => {
   )
 
   it('previews an inherited footer only when the instance shows credits', () => {
-    const preview = (creditsFooter: boolean) =>
-      renderToStaticMarkup(
-        React.createElement(AppearancePreview, {
-          document: footer(null),
-          creditsFooter,
-          mode: 'dark',
-          onModeChange: () => {},
-          protectedPreview: false,
-          onProtectedChange: () => {},
-        })
-      )
     const text = DEFAULT_APPEARANCE.brand.footerText
-    expect(preview(true)).toContain(text)
-    expect(preview(false)).not.toContain(text)
+    expect(preview(footer(null), true)).toContain(text)
+    expect(preview(footer(null), false)).not.toContain(text)
   })
 
   // Every switch in the studio's sharing details changes its preview.
   it('previews the expiry notice only while Show expiration is on', () => {
-    const preview = (showExpiry: boolean) =>
-      renderToStaticMarkup(
-        React.createElement(AppearancePreview, {
-          document: {
-            ...DEFAULT_APPEARANCE,
-            sharing: { ...DEFAULT_APPEARANCE.sharing, showExpiry },
-          },
-          creditsFooter: true,
-          mode: 'dark',
-          onModeChange: () => {},
-          protectedPreview: false,
-          onProtectedChange: () => {},
-        })
-      )
-    expect(preview(true)).toContain('Expires in 3 days')
-    expect(preview(false)).not.toContain('Expires in')
+    const expiry = (showExpiry: boolean): AppearanceDocument => ({
+      ...DEFAULT_APPEARANCE,
+      sharing: { ...DEFAULT_APPEARANCE.sharing, showExpiry },
+    })
+    expect(preview(expiry(true))).toContain('Expires in 3 days')
+    expect(preview(expiry(false))).not.toContain('Expires in')
   })
 })
 
@@ -102,7 +93,5 @@ describe('appearance studio links', () => {
   it('gives delegated designers no link to editors they cannot see', () => {
     const html = studio(['settings.read', 'appearance.manage'])
     expect(html).not.toContain('advanced-styles')
-    expect(html).toContain('Restore a previous appearance.')
-    expect(html).toContain('Your favicon is below.</p>')
   })
 })

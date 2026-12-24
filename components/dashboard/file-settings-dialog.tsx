@@ -1,6 +1,4 @@
-'use client'
-
-import { useId, useRef, useState } from 'react'
+import { useId, useState } from 'react'
 
 import {
   type StoredFileAccess,
@@ -91,7 +89,6 @@ function FileSettingsRows({
   // What the list said, then what each save answers with.
   const [access, setAccess] = useState(() => fileAccess(file))
   const [busy, setBusy] = useState<'visibility' | 'password' | null>(null)
-  const running = useRef(false)
   const unknownId = useId()
 
   /** Saves one change, `key` busy while it runs; true once it saved. */
@@ -100,14 +97,10 @@ function FileSettingsRows({
     changes: FileSettings,
     done: string
   ) {
-    // A ref as well as the state: two clicks in one frame both see `busy`
-    // unset, but not this.
-    if (running.current) return false
-    running.current = true
+    if (busy) return false
     setBusy(key)
     const saved = await onSave(changes, done)
     if (saved) setAccess(saved)
-    running.current = false
     setBusy(null)
     return Boolean(saved)
   }

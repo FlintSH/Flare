@@ -167,7 +167,6 @@ describe.skipIf(!process.env.FLARE_EMAIL_AUTH_DATABASE_URL)(
       email: EmailConfig,
       tx: Pick<Prisma.TransactionClient, 'config'> = prisma
     ) {
-      // react-doctor-disable-next-line react-doctor/no-json-parse-stringify-clone -- stores the config as the Json column does
       const value = JSON.parse(
         JSON.stringify({
           ...DEFAULT_CONFIG,
@@ -230,6 +229,15 @@ describe.skipIf(!process.env.FLARE_EMAIL_AUTH_DATABASE_URL)(
         issueEmailToken(tx, { userId: account.id, email, purpose, expiresAt })
       )
     }
+    const stored = (account: User) =>
+      prisma.user.findUniqueOrThrow({ where: { id: account.id } })
+    const storedToken = ({ record }: { record: { id: string } }) =>
+      prisma.emailToken.findUniqueOrThrow({ where: { id: record.id } })
+    const tokens = (account: User, where: Prisma.EmailTokenWhereInput = {}) =>
+      prisma.emailToken.count({ where: { userId: account.id, ...where } })
+    function signIn({ id, sessionVersion }: User, permissions: string[] = []) {
+      state.session = { user: { id, sessionVersion, permissions } }
+    }
     function request(body: unknown) {
       return new Request('https://flare.example/api/auth/email/enroll', {
         method: 'POST',
@@ -265,18 +273,14 @@ describe.skipIf(!process.env.FLARE_EMAIL_AUTH_DATABASE_URL)(
         emailVerificationSource: null,
       })
       await requestPasswordReset(account.email!, config)
-      expect(
-        await prisma.emailToken.count({ where: { userId: account.id } })
-      ).toBe(0)
+      expect(await tokens(account)).toBe(0)
       const bearerRequest = request({ password: 'old-password' })
       bearerRequest.headers.set(
         'authorization',
         `Bearer ${account.uploadToken}`
       )
       expect((await enroll(bearerRequest)).status).toBe(401)
-      state.session = {
-        user: { id: account.id, sessionVersion: account.sessionVersion },
-      }
+      signIn(account)
       expect((await resend(request({}))).status).toBe(400)
       // Expire this account's cooldown between intentional negative attempts.
       await expireRequestLimits()
@@ -289,28 +293,12 @@ describe.skipIf(!process.env.FLARE_EMAIL_AUTH_DATABASE_URL)(
         response.status,
         JSON.stringify(await response.clone().json())
       ).toBe(200)
-      const mail = await prisma.mailOutbox.findFirstOrThrow({
-        where: { userId: account.id, purpose: 'verify' },
-      })
-      const payload = JSON.parse(decryptSecret(mail.payload, 'outbox')) as {
-        text: string
-      }
-      const match = payload.text.match(
-        /https:\/\/flare\.example\/auth\/verify-email\?token=([A-Za-z0-9_-]+)/
-      )
-      expect(match).not.toBeNull()
-      await confirmEmailToken(match![1], config)
-      const verified = await prisma.user.findUniqueOrThrow({
-        where: { id: account.id },
-      })
+      await confirmEmailToken(await changeLink(account.id, 'verify'), config)
+      const verified = await stored(account)
       expect(verified.emailVerifiedFor).toBe(account.email)
       expect(verified.emailVerificationSource).toBe('email')
       await requestPasswordReset(account.email!, config)
-      expect(
-        await prisma.emailToken.count({
-          where: { userId: account.id, purpose: 'reset' },
-        })
-      ).toBe(1)
+      expect(await tokens(account, { purpose: 'reset' })).toBe(1)
     })
 
     it('allows only one concurrent reset and revokes sessions and outstanding links atomically', async () => {
@@ -324,19 +312,13 @@ describe.skipIf(!process.env.FLARE_EMAIL_AUTH_DATABASE_URL)(
       expect(
         results.filter((result) => result.status === 'fulfilled')
       ).toHaveLength(1)
-      const updated = await prisma.user.findUniqueOrThrow({
-        where: { id: account.id },
-      })
+      const updated = await stored(account)
       expect(updated.sessionVersion).toBe(account.sessionVersion + 1)
       expect(updated.uploadToken).toBe(account.uploadToken)
       expect(await verifyPassword('old-password', updated.password!)).toBe(
         false
       )
-      expect(
-        await prisma.emailToken.count({
-          where: { userId: account.id, consumedAt: null },
-        })
-      ).toBe(0)
+      expect(await tokens(account, { consumedAt: null })).toBe(0)
     })
 
     it('saves each credential change in one account update, recording one audit event', async () => {
@@ -378,9 +360,7 @@ describe.skipIf(!process.env.FLARE_EMAIL_AUTH_DATABASE_URL)(
       expect(await updates(() => confirmEmailToken(change.token, config))).toBe(
         1
       )
-      const updated = await prisma.user.findUniqueOrThrow({
-        where: { id: account.id },
-      })
+      const updated = await stored(account)
       expect(updated).toMatchObject({
         name: 'Renamed',
         email: newEmail,
@@ -416,17 +396,8 @@ describe.skipIf(!process.env.FLARE_EMAIL_AUTH_DATABASE_URL)(
       await expect(
         resetPassword(stale.token, 'new-password', config)
       ).rejects.toThrow('invalid or expired')
-      expect(
-        (
-          await prisma.emailToken.findUniqueOrThrow({
-            where: { id: stale.record.id },
-          })
-        ).consumedAt
-      ).toBeNull()
-      expect(
-        (await prisma.user.findUniqueOrThrow({ where: { id: account.id } }))
-          .password
-      ).toBe(passwordHash)
+      expect((await storedToken(stale)).consumedAt).toBeNull()
+      expect((await stored(account)).password).toBe(passwordHash)
     })
 
     it('never adds a local password to an SSO-only account and refuses ambiguous legacy addresses', async () => {
@@ -435,18 +406,14 @@ describe.skipIf(!process.env.FLARE_EMAIL_AUTH_DATABASE_URL)(
         oidcSubject: `issuer|${randomUUID()}`,
       })
       await requestPasswordReset(account.email!, config)
-      expect(
-        await prisma.emailToken.count({ where: { userId: account.id } })
-      ).toBe(0)
+      expect(await tokens(account)).toBe(0)
       const local = await user()
       await user({
         email: local.email!.toUpperCase(),
         emailVerifiedFor: local.email!.toUpperCase(),
       })
       await requestPasswordReset(local.email!, config)
-      expect(
-        await prisma.emailToken.count({ where: { userId: local.id } })
-      ).toBe(0)
+      expect(await tokens(local)).toBe(0)
     })
 
     it('requires both mailboxes when configured and keeps the new-address link usable after early confirmation', async () => {
@@ -462,18 +429,10 @@ describe.skipIf(!process.env.FLARE_EMAIL_AUTH_DATABASE_URL)(
       await expect(confirmEmailToken(change.token, config)).rejects.toThrow(
         'Approve the change'
       )
-      expect(
-        (
-          await prisma.emailToken.findUniqueOrThrow({
-            where: { id: change.record.id },
-          })
-        ).consumedAt
-      ).toBeNull()
+      expect((await storedToken(change)).consumedAt).toBeNull()
       await confirmEmailToken(approval.token, config)
       await confirmEmailToken(change.token, config)
-      const updated = await prisma.user.findUniqueOrThrow({
-        where: { id: account.id },
-      })
+      const updated = await stored(account)
       expect(updated.email).toBe(newEmail)
       expect(updated.emailVerifiedFor).toBe(newEmail)
       expect(updated.pendingEmail).toBeNull()
@@ -517,9 +476,7 @@ describe.skipIf(!process.env.FLARE_EMAIL_AUTH_DATABASE_URL)(
       })
       for (const lookalike of [`a_b-${id}@example.com`, `a%-${id}@example.com`])
         await requestPasswordReset(lookalike, config)
-      expect(
-        await prisma.emailToken.count({ where: { userId: holder.id } })
-      ).toBe(0)
+      expect(await tokens(holder)).toBe(0)
 
       const address = `a_b-${id}@example.com`
       const registered = await register(
@@ -545,9 +502,7 @@ describe.skipIf(!process.env.FLARE_EMAIL_AUTH_DATABASE_URL)(
 
       const changer = await user()
       await user({ email: `abc-${id}@example.com` })
-      state.session = {
-        user: { id: changer.id, sessionVersion: changer.sessionVersion },
-      }
+      signIn(changer)
       const change = await changeEmail(
         request({ email: `a_c-${id}@example.com`, password: 'old-password' })
       )
@@ -584,35 +539,22 @@ describe.skipIf(!process.env.FLARE_EMAIL_AUTH_DATABASE_URL)(
 
     it('does not fabricate old-address approval when the policy makes it optional', async () => {
       const account = await user()
-      state.session = {
-        user: { id: account.id, sessionVersion: account.sessionVersion },
-      }
+      signIn(account)
       const email = `${randomUUID()}@new.example`
       const response = await changeEmail(
         request({ email, password: 'old-password' })
       )
       expect(response.status).toBe(200)
-      const pending = await prisma.user.findUniqueOrThrow({
-        where: { id: account.id },
-      })
+      const pending = await stored(account)
       expect(pending.pendingEmailOldConfirmed).toBe(false)
-      expect(
-        await prisma.emailToken.count({
-          where: { userId: account.id, purpose: 'change_approval' },
-        })
-      ).toBe(0)
+      expect(await tokens(account, { purpose: 'change_approval' })).toBe(0)
       await confirmEmailToken(await changeLink(account.id), config)
-      expect(
-        (await prisma.user.findUniqueOrThrow({ where: { id: account.id } }))
-          .email
-      ).toBe(email)
+      expect((await stored(account)).email).toBe(email)
     })
 
     it('requires real old-address approval when an administrator tightens policy during a pending change', async () => {
       const account = await user()
-      state.session = {
-        user: { id: account.id, sessionVersion: account.sessionVersion },
-      }
+      signIn(account)
       const email = `${randomUUID()}@new.example`
       expect(
         (await changeEmail(request({ email, password: 'old-password' }))).status
@@ -624,16 +566,12 @@ describe.skipIf(!process.env.FLARE_EMAIL_AUTH_DATABASE_URL)(
       await expect(confirmEmailToken(link, staleConfig)).rejects.toThrow(
         'Start the email change again'
       )
-      const pending = await prisma.user.findUniqueOrThrow({
-        where: { id: account.id },
-      })
+      const pending = await stored(account)
       expect(pending.email).toBe(account.email)
       expect(pending.pendingEmail).toBe(email)
       expect(pending.pendingEmailOldConfirmed).toBe(false)
       expect(
-        await prisma.emailToken.count({
-          where: { userId: account.id, purpose: 'change', consumedAt: null },
-        })
+        await tokens(account, { purpose: 'change', consumedAt: null })
       ).toBe(1)
 
       // Restart under the new policy; the endpoint now sends both confirmations.
@@ -649,22 +587,14 @@ describe.skipIf(!process.env.FLARE_EMAIL_AUTH_DATABASE_URL)(
         await changeLink(account.id, 'change_approval'),
         config
       )
-      expect(
-        (await prisma.user.findUniqueOrThrow({ where: { id: account.id } }))
-          .pendingEmailOldConfirmed
-      ).toBe(true)
+      expect((await stored(account)).pendingEmailOldConfirmed).toBe(true)
       await confirmEmailToken(newLink, config)
-      expect(
-        (await prisma.user.findUniqueOrThrow({ where: { id: account.id } }))
-          .email
-      ).toBe(email)
+      expect((await stored(account)).email).toBe(email)
     })
 
     it('waits for a concurrent settings transaction before deciding whether old-address approval is required', async () => {
       const account = await user()
-      state.session = {
-        user: { id: account.id, sessionVersion: account.sessionVersion },
-      }
+      signIn(account)
       const email = `${randomUUID()}@new.example`
       expect(
         (await changeEmail(request({ email, password: 'old-password' }))).status
@@ -706,10 +636,7 @@ describe.skipIf(!process.env.FLARE_EMAIL_AUTH_DATABASE_URL)(
         await settings
       }
       expect((await outcome)?.message).toContain('Start the email change again')
-      expect(
-        (await prisma.user.findUniqueOrThrow({ where: { id: account.id } }))
-          .email
-      ).toBe(account.email)
+      expect((await stored(account)).email).toBe(account.email)
     })
 
     it('preserves required passkeys and both recovery-code collections after an email password reset', async () => {
@@ -735,9 +662,7 @@ describe.skipIf(!process.env.FLARE_EMAIL_AUTH_DATABASE_URL)(
       })
       const reset = await token(account)
       await resetPassword(reset.token, 'new-password', config)
-      const updated = await prisma.user.findUniqueOrThrow({
-        where: { id: account.id },
-      })
+      const updated = await stored(account)
       expect(updated).toMatchObject({
         passkeyRequired: true,
         totpSecret: 'retained-authenticator',
@@ -765,9 +690,7 @@ describe.skipIf(!process.env.FLARE_EMAIL_AUTH_DATABASE_URL)(
       await exhaustDailyQuota()
       const reset = await token(account)
       await resetPassword(reset.token, 'new-password', config)
-      const updated = await prisma.user.findUniqueOrThrow({
-        where: { id: account.id },
-      })
+      const updated = await stored(account)
       expect(updated.uploadToken).not.toBe(account.uploadToken)
       expect(await verifyPassword('new-password', updated.password!)).toBe(true)
     })
@@ -821,19 +744,11 @@ describe.skipIf(!process.env.FLARE_EMAIL_AUTH_DATABASE_URL)(
       // Simulate a request whose earlier ordinary config read is already stale.
       state.enforceSso = false
       await requestPasswordReset(account.email!, config)
-      expect(
-        await prisma.emailToken.count({ where: { userId: account.id } })
-      ).toBe(1)
+      expect(await tokens(account)).toBe(1)
       await expect(
         resetPassword(reset.token, 'new-password', config)
       ).rejects.toThrow('recovery is disabled')
-      expect(
-        (
-          await prisma.emailToken.findUniqueOrThrow({
-            where: { id: reset.record.id },
-          })
-        ).consumedAt
-      ).toBeNull()
+      expect((await storedToken(reset)).consumedAt).toBeNull()
     })
 
     it('keeps the last admin exemption even while an all-user grace period permits temporary access', async () => {
@@ -848,21 +763,12 @@ describe.skipIf(!process.env.FLARE_EMAIL_AUTH_DATABASE_URL)(
         emailVerificationSource: null,
       })
       await persistConfig(config)
-      state.session = {
-        user: {
-          id: account.id,
-          permissions: ['administrator'],
-          sessionVersion: account.sessionVersion,
-        },
-      }
+      signIn(account, ['administrator'])
       const response = await adminEmail(request({ action: 'require' }), {
         params: Promise.resolve({ id: account.id }),
       })
       expect(response.status).toBe(409)
-      expect(
-        (await prisma.user.findUniqueOrThrow({ where: { id: account.id } }))
-          .emailExempt
-      ).toBe(true)
+      expect((await stored(account)).emailExempt).toBe(true)
     })
 
     it('answers the account and its administrators with the same resend and change rules', async () => {
@@ -871,13 +777,7 @@ describe.skipIf(!process.env.FLARE_EMAIL_AUTH_DATABASE_URL)(
         emailVerifiedFor: null,
         emailVerificationSource: 'pending_local',
       })
-      state.session = {
-        user: {
-          id: account.id,
-          permissions: ['administrator'],
-          sessionVersion: account.sessionVersion,
-        },
-      }
+      signIn(account, ['administrator'])
       const status = await emailStatus(
         new Request('https://flare.example/api/auth/email/status')
       )
@@ -887,7 +787,6 @@ describe.skipIf(!process.env.FLARE_EMAIL_AUTH_DATABASE_URL)(
         canChangeEmail: true,
         canRequestChange: false,
         canResend: true,
-        hasPassword: true,
         requiresPassword: true,
         verifyBy: null,
       })
@@ -909,28 +808,46 @@ describe.skipIf(!process.env.FLARE_EMAIL_AUTH_DATABASE_URL)(
       expect((await enforced.json()).recoveryEnabled).toBe(false)
     })
 
+    it('does not enroll or resend with a stale enabled policy', async () => {
+      const account = await user({
+        emailVerifiedFor: null,
+        emailVerificationSource: 'pending_local',
+      })
+      signIn(account)
+      // The request read `config` before an administrator turned email off.
+      await persistConfig({ ...config, enabled: false })
+      for (const send of [enroll, resend]) {
+        const response = await send(request({ password: 'old-password' }))
+        expect(response.status).toBe(400)
+        expect(await response.json()).toEqual({ error: 'Email is disabled.' })
+        await expireRequestLimits()
+      }
+      expect(await tokens(account)).toBe(0)
+    })
+
+    it('refuses a change that needs approval for an account without a current address', async () => {
+      config.changes.requireOldEmail = true
+      await persistConfig(config)
+      const newEmail = `${randomUUID()}@new.example`
+      const account = await user({ email: null, pendingEmail: newEmail })
+      const change = await token(account, 'change', newEmail)
+      await expect(confirmEmailToken(change.token, config)).rejects.toThrow(
+        'Approve the change'
+      )
+      expect((await stored(account)).email).toBeNull()
+    })
+
     it('does not issue or consume reset tokens using a stale enabled policy', async () => {
       const account = await user()
       const reset = await token(account)
       await persistConfig({ ...config, enabled: false })
       await requestPasswordReset(account.email!, config)
-      expect(
-        await prisma.emailToken.count({ where: { userId: account.id } })
-      ).toBe(1)
+      expect(await tokens(account)).toBe(1)
       await expect(
         resetPassword(reset.token, 'new-password', config)
       ).rejects.toThrow('recovery is disabled')
-      expect(
-        (
-          await prisma.emailToken.findUniqueOrThrow({
-            where: { id: reset.record.id },
-          })
-        ).consumedAt
-      ).toBeNull()
-      expect(
-        (await prisma.user.findUniqueOrThrow({ where: { id: account.id } }))
-          .password
-      ).toBe(passwordHash)
+      expect((await storedToken(reset)).consumedAt).toBeNull()
+      expect((await stored(account)).password).toBe(passwordHash)
     })
 
     it('applies the current upload-token rotation policy when a reset request has an older snapshot', async () => {
@@ -941,17 +858,12 @@ describe.skipIf(!process.env.FLARE_EMAIL_AUTH_DATABASE_URL)(
         recovery: { ...config.recovery, rotateUploadToken: true },
       })
       await resetPassword(reset.token, 'new-password', config)
-      expect(
-        (await prisma.user.findUniqueOrThrow({ where: { id: account.id } }))
-          .uploadToken
-      ).not.toBe(account.uploadToken)
+      expect((await stored(account)).uploadToken).not.toBe(account.uploadToken)
     })
 
     it('accepts the public origin behind a proxy and no other, not even the email link address', async () => {
       const account = await user()
-      state.session = {
-        user: { id: account.id, sessionVersion: account.sessionVersion },
-      }
+      signIn(account)
       const enrollFrom = (origin: string) =>
         enroll(
           new Request('http://internal:3000/api/auth/email/enroll', {

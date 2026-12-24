@@ -13,11 +13,6 @@ function isApiPath(pathname: string) {
   return pathname.startsWith('/api/') || pathname.startsWith('/_flare/')
 }
 
-/**
- * Creates Flare's Hono application with request-context middleware, security
- * headers, static assets, all 123 Web-Standard route handlers, SPA shell
- * routes, and Zero-JS public share pages.
- */
 export function createApp(): Hono {
   const app = new Hono()
 
@@ -36,7 +31,7 @@ export function createApp(): Hono {
   })
 
   // Every answer leaves through here: pages and JSON go out gzipped to a
-  // client that accepts it, as Next.js sent pages.
+  // client that accepts it.
   app.use('*', async (c, next) => {
     await next()
     const response = await compressResponse(c.req.raw, c.res)

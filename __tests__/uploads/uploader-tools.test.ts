@@ -9,7 +9,7 @@ import {
   type ToolSwitches,
 } from '@/components/profile/tools/tool-switches'
 
-import { saveResponseAsFile } from '@/lib/client/save-file'
+import { saveBlobAsFile } from '@/lib/client/save-file'
 import {
   SPECTACLE_CAPTURE_MODES,
   SPECTACLE_RECORDING_MODES,
@@ -55,13 +55,13 @@ describe('the options of a screenshot tool', () => {
   })
 })
 
-describe('saveResponseAsFile', () => {
+describe('saveBlobAsFile', () => {
   afterEach(() => {
     vi.unstubAllGlobals()
     vi.useRealTimers()
   })
 
-  async function save(response: Response, fallbackName: string) {
+  it('starts the download before it releases the address', () => {
     const anchor = { href: '', download: '', click: vi.fn(), remove: vi.fn() }
     vi.useFakeTimers()
     vi.stubGlobal('document', {
@@ -76,34 +76,11 @@ describe('saveResponseAsFile', () => {
         revokeObjectURL: revoke,
       })
     )
-    await saveResponseAsFile(response, fallbackName)
+    saveBlobAsFile(new Blob(['file']), 'upload.sh')
+    expect(anchor.download).toBe('upload.sh')
     expect(anchor.click).toHaveBeenCalled()
     expect(revoke).not.toHaveBeenCalled()
     vi.runAllTimers()
     expect(revoke).toHaveBeenCalledWith('blob:download')
-    return anchor.download
-  }
-
-  it.each([
-    [
-      'attachment; filename="screenshot-user-itake.itup"',
-      'screenshot-user-itake.itup',
-    ],
-    ['attachment; filename=plain-name.sh', 'plain-name.sh'],
-    [
-      `attachment; filename="r%C3%A9sum%C3%A9.pdf"; filename*=UTF-8''r%C3%A9sum%C3%A9.pdf`,
-      'résumé.pdf',
-    ],
-  ])('uses the name the server sent in %s', async (header, name) => {
-    const response = new Response('file', {
-      headers: { 'Content-Disposition': header },
-    })
-    expect(await save(response, 'flare-itake.itup')).toBe(name)
-  })
-
-  it('falls back when the server sent no name', async () => {
-    expect(await save(new Response('file'), 'flare-upload.sh')).toBe(
-      'flare-upload.sh'
-    )
   })
 })

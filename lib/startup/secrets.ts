@@ -3,12 +3,15 @@
 const PUBLISHED_SECRETS = new Set(['your-secret-key-here'])
 
 /**
- * Startup warnings for a weak NEXTAUTH_SECRET. These never stop startup:
- * refusing to boot would lock an upgraded instance out until its operator
- * reads the logs. NextAuth reports a missing secret itself.
+ * Startup warnings for a missing or weak NEXTAUTH_SECRET. These never stop
+ * startup: refusing to boot would lock an upgraded instance out until its
+ * operator reads the logs.
  */
 export function sessionSecretWarnings(secret: string | undefined): string[] {
-  if (!secret) return []
+  if (!secret)
+    return [
+      'NEXTAUTH_SECRET is not set, so nobody can sign in. Set a stable random value of at least 32 characters (for example with: openssl rand -hex 32) and restart Flare.',
+    ]
   if (PUBLISHED_SECRETS.has(secret))
     return [
       'NEXTAUTH_SECRET is still the published example value from an earlier docker-compose.yml or .env.example, so anyone can sign session tokens for this instance. Generate a new value (for example with: openssl rand -hex 32) and recreate the container. Everyone has to sign in again once.',

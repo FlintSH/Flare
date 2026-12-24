@@ -10,8 +10,9 @@ import {
 } from '@/lib/client/request'
 import { type PreparedExport, isActiveExport } from '@/lib/users/export-shared'
 
+import { toastError } from '@/hooks/toast-error'
+
 import { ACCOUNT_DATA, accountKey, useSessionScope } from './use-account-query'
-import { useToast } from './use-toast'
 
 export const PREPARED_EXPORT_URL = '/api/profile/export/prepared'
 /** The download of one finished export, so a replaced one is never served. */
@@ -79,7 +80,6 @@ function ask(path: string, options?: RequestOptions) {
 
 /** The account's data export, followed while it is prepared. */
 export function useDataExport() {
-  const { toast } = useToast()
   const client = useQueryClient()
   const scope = useSessionScope()
   const queryKey = accountKey('data-export', scope)
@@ -102,19 +102,14 @@ export function useDataExport() {
       client.setQueryData(queryKey, following(undefined, answer))
     },
     onError: (error, method) => {
-      toast({
-        title:
-          method === 'POST'
-            ? 'Couldn’t start the export'
-            : 'Couldn’t remove the export',
-        // Only the time limit aborts a request, and Chrome before 124 doesn't
-        // call that a TimeoutError.
-        description:
-          error instanceof DOMException
-            ? 'Flare didn’t answer in time.'
-            : error.message,
-        variant: 'destructive',
-      })
+      toastError(
+        method === 'POST'
+          ? 'Couldn’t start the export'
+          : 'Couldn’t remove the export',
+        error instanceof DOMException
+          ? 'Flare didn’t answer in time.'
+          : error.message
+      )
       void client.invalidateQueries({ queryKey })
     },
   })

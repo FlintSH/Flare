@@ -4,6 +4,7 @@ import type {
   EffectiveUploadSettings,
   UploadSettingsOptions,
 } from '@/lib/uploads/choices'
+import type { UploaderFile } from '@/lib/uploads/uploader-clients/server'
 
 import type { Refresh } from './commands'
 import type { AgentConnection } from './connected-agents'
@@ -52,11 +53,7 @@ export type Snapshot = {
 }
 
 /** A screenshot tool's file, as `connect-tool` and `rotate-token` answer it. */
-export type ToolDownload = {
-  filename: string
-  contentType: string
-  content: string
-}
+export type ToolDownload = UploaderFile
 
 export type ConnectionsEnv = {
   can: (permission: Permission) => boolean

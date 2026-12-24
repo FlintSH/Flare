@@ -1,5 +1,3 @@
-'use client'
-
 import { useState } from 'react'
 
 import type { FileType } from '@/types/components/file'
@@ -22,7 +20,7 @@ import { libraryChanged } from '@/lib/library/changes'
 import { scrollFadeRef } from '@/lib/utils/scroll-fade'
 
 import { useRequestLifetime } from '@/hooks/use-request-lifetime'
-import { useToast } from '@/hooks/use-toast'
+import { toast } from '@/hooks/use-toast'
 
 const TRY_AGAIN = 'Try again.'
 
@@ -42,7 +40,6 @@ export function DeleteFilesDialog({
 }) {
   const lifetime = useRequestLifetime()
   const client = useQueryClient()
-  const { toast } = useToast()
   const [busy, setBusy] = useState(false)
   const [done, setDone] = useState(0)
   const [failure, setFailure] = useState('')
@@ -70,10 +67,10 @@ export function DeleteFilesDialog({
     if (signal.aborted) return
     const failed = outcomes.filter((outcome) => outcome.error)
     const deleted = outcomes.length - failed.length
-    if (deleted) void libraryChanged(client)
     // Keep the selection's order for the files left.
     const left = new Set(failed.map((outcome) => outcome.file.id))
     onRemaining(files.filter((file) => left.has(file.id)))
+    if (deleted) void libraryChanged(client)
     if (!failed.length) {
       toast({ title: count === 1 ? 'File deleted' : `${count} files deleted` })
       onClose()

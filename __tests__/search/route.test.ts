@@ -9,7 +9,6 @@ const mocks = vi.hoisted(() => ({
   expiry: vi.fn(),
 }))
 vi.mock('@/lib/auth', () => ({
-  authOptions: {},
   getAccessSession: mocks.session,
 }))
 vi.mock('@/lib/database/prisma', () => ({

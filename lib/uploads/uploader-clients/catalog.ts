@@ -18,6 +18,7 @@ export const SPECTACLE_RECORDING_MODES = {
 }
 
 export interface UploaderClientMeta<Options extends Record<string, unknown>> {
+  /** The tool's name: its chip, and what a new connection is called. */
   label: string
   defaults: Options
   /** Commands the generated script checks for before it does anything. */
@@ -107,7 +108,7 @@ export const uploaderClientCatalog: {
     contentType: 'text/plain',
   },
   bash: {
-    label: 'Bash',
+    label: 'Bash script',
     defaults: {},
     dependencies: () => ['curl', 'jq', 'file'],
     fileName: () => 'upload.sh',

@@ -1,12 +1,9 @@
-'use client'
-
 import {
   type ReactNode,
   createContext,
   useCallback,
   useContext,
   useEffect,
-  useMemo,
   useState,
 } from 'react'
 
@@ -22,19 +19,13 @@ const FindPalette = onDemand(() =>
   import('@/components/find/find-palette').then((module) => module.FindPalette)
 )
 
-interface FindHostValue {
-  features: InstanceFeatures
-  /** Opens the tag manager over whatever page this is: its list, or a new tag. */
-  manageTags: (start?: 'new') => void
-}
+const ManageTagsContext = createContext<((start?: 'new') => void) | null>(null)
 
-const FindContext = createContext<FindHostValue | null>(null)
-
-/** What a search field on a dashboard page needs from the dashboard. */
-export function useFindHost() {
-  const host = useContext(FindContext)
-  if (!host) throw new Error('useFindHost needs a FindHost above it')
-  return host
+/** Opens the tag manager over whatever page this is: its list, or a new tag. */
+export function useManageTags() {
+  const manageTags = useContext(ManageTagsContext)
+  if (!manageTags) throw new Error('useManageTags needs a FindHost above it')
+  return manageTags
 }
 
 /**
@@ -94,17 +85,11 @@ export function FindHost({
     return () => window.removeEventListener('keydown', key)
   }, [open, start])
 
-  const manageTags = useCallback(
-    (start?: 'new') => TagManager.show(() => setManagingTags(start ?? 'list')),
-    []
-  )
-  const value = useMemo(
-    () => ({ features, manageTags }),
-    [features, manageTags]
-  )
+  const manageTags = (start?: 'new') =>
+    TagManager.show(() => setManagingTags(start ?? 'list'))
 
   return (
-    <FindContext.Provider value={value}>
+    <ManageTagsContext.Provider value={manageTags}>
       {children}
       {open && (
         <FindPalette
@@ -120,7 +105,7 @@ export function FindHost({
             if (!showing) setManagingTags(false)
           }}
           // "New tag" in search opens the manager on its form, not its list.
-          {...(managingTags === 'new' && { startNew: true })}
+          startNew={managingTags === 'new'}
           // Files filtered by a tag that's gone would show nothing.
           onDeleted={(id) => {
             const { pathname, search } = window.location
@@ -132,6 +117,6 @@ export function FindHost({
           }}
         />
       )}
-    </FindContext.Provider>
+    </ManageTagsContext.Provider>
   )
 }

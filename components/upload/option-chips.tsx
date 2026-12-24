@@ -3,7 +3,6 @@ import {
   Fragment,
   type ReactNode,
   type Ref,
-  forwardRef,
   use,
   useRef,
   useState,
@@ -22,8 +21,6 @@ import {
   Tag,
 } from 'lucide-react'
 
-import { filePasswordFieldProps } from '@/components/file/file-password-field'
-import { FilePasswordHint } from '@/components/file/file-password-hint'
 import { FolderPicker } from '@/components/folders/folder-picker'
 import { ExpiryModal } from '@/components/shared/expiry-modal'
 import { TagPicker } from '@/components/tags/tag-picker'
@@ -47,6 +44,7 @@ import {
 } from '@/components/ui/popover'
 import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group'
 
+import { filePasswordHint } from '@/lib/files/password-rules'
 import {
   type Expiry,
   RELATIVE_EXPIRATIONS,
@@ -76,41 +74,34 @@ import { ChipWordingContext } from './chip-wording'
  * a dot, and says so to screen readers. Where there is nothing to go back to
  * (`wording.reset` is null), no chip is marked.
  */
-const Chip = forwardRef<
-  HTMLButtonElement,
-  ComponentProps<typeof Button> & {
-    icon: typeof Globe
-    name: string
-    value: string
-    picked?: boolean
-    invalid?: boolean
-    /** Nothing is set (no profile, unfiled, no tags): the chip names itself. */
-    empty?: boolean
-    /** What an empty chip shows, when not its name. */
-    label?: string
-    /** Room for a value made of two. */
-    wide?: boolean
-  }
->(function Chip(
-  {
-    icon: Icon,
-    name,
-    value,
-    picked,
-    invalid,
-    empty,
-    label,
-    wide,
-    className,
-    ...props
-  },
-  ref
-) {
+function Chip({
+  icon: Icon,
+  name,
+  value,
+  picked,
+  invalid,
+  empty,
+  label,
+  wide,
+  className,
+  ...props
+}: ComponentProps<typeof Button> & {
+  icon: typeof Globe
+  name: string
+  value: string
+  picked?: boolean
+  invalid?: boolean
+  /** Nothing is set (no profile, unfiled, no tags): the chip names itself. */
+  empty?: boolean
+  /** What an empty chip shows, when not its name. */
+  label?: string
+  /** Room for a value made of two. */
+  wide?: boolean
+}) {
   const wording = use(ChipWordingContext)
   const marked = !!picked && wording.reset !== null
   return (
     <Button
-      ref={ref}
       type="button"
       variant="outline"
       aria-label={`${name}: ${value}${marked ? `, ${wording.changed}` : ''}`}
@@ -143,7 +134,7 @@ const Chip = forwardRef<
       )}
     </Button>
   )
-})
+}
 
 /** Ends each menu whose value was set here: back to the one underneath. */
 function ResetItem({
@@ -457,6 +448,7 @@ function PasswordField({
   password: AccessPassword
 }) {
   const hintId = `${id}-hint`
+  const hint = password.value ? filePasswordHint(password.value) : null
   return (
     <div className="space-y-2 border-t border-border/60 pt-4">
       <Label htmlFor={id}>
@@ -469,9 +461,14 @@ function PasswordField({
         autoComplete="new-password"
         value={password.value}
         onChange={(event) => password.onChange(event.target.value)}
-        {...filePasswordFieldProps(hintId, password.value)}
+        aria-invalid={Boolean(hint)}
+        aria-describedby={hint ? hintId : undefined}
       />
-      <FilePasswordHint id={hintId} password={password.value} />
+      {hint && (
+        <p id={hintId} className="text-sm text-destructive">
+          {hint}
+        </p>
+      )}
       {!password.problem && (
         <p className="text-xs text-muted-foreground">
           Visitors need the password to open the link.
@@ -508,7 +505,9 @@ export function ExpiryChip({
   const trigger = useRef<HTMLButtonElement>(null)
   const [custom, setCustom] = useState(false)
   // A role that can neither delete nor make private can only pick Never.
-  const schedulable = permittedAction(action, canAct) !== null
+  // Otherwise a time keeps an action the role may use, so the upload can't
+  // fail on it after every byte is sent.
+  const allowed = permittedAction(action, canAct)
   const value =
     expiry.kind === 'never'
       ? 'never'
@@ -534,9 +533,6 @@ export function ExpiryChip({
             onValueChange={(next) => {
               if (next === 'custom') return
               if (next === 'never') return onChange({ kind: 'never' }, action)
-              // Keep an action the role may use, so the upload can't fail
-              // on it after every byte is sent.
-              const allowed = permittedAction(action, canAct)
               if (allowed)
                 onChange(
                   { kind: 'after', after: next as RelativeExpiration },
@@ -549,7 +545,7 @@ export function ExpiryChip({
               <DropdownMenuRadioItem
                 key={option.value}
                 value={option.value}
-                disabled={!schedulable}
+                disabled={!allowed}
               >
                 After {option.label}
               </DropdownMenuRadioItem>
@@ -557,7 +553,7 @@ export function ExpiryChip({
             {fixedDate && (
               <DropdownMenuRadioItem
                 value="custom"
-                disabled={!schedulable}
+                disabled={!allowed}
                 onSelect={() => setCustom(true)}
               >
                 {expiry.kind === 'at'
@@ -592,22 +588,18 @@ export function ExpiryChip({
           {picked && <ResetItem saved={saved} onSelect={onReset} />}
         </DropdownMenuContent>
       </DropdownMenu>
-      {fixedDate && (
+      {fixedDate && custom && allowed && (
         <ExpiryModal
-          isOpen={custom}
           onOpenChange={(open) => {
             setCustom(open)
             // The menu item that opened the dialog is gone; return to the chip.
             if (!open) requestAnimationFrame(() => trigger.current?.focus())
           }}
-          onConfirm={async (date, chosen) => {
-            if (!date) return onChange({ kind: 'never' }, action)
-            // The dialog only opens when some action is allowed.
-            const allowed = permittedAction(chosen ?? action, canAct)
-            if (allowed) onChange({ kind: 'at', at: date }, allowed)
-          }}
+          onConfirm={async (date) =>
+            onChange({ kind: 'at', at: date }, allowed)
+          }
           initialDate={expiry.kind === 'at' ? expiry.at : null}
-          initialAction={action}
+          action={allowed}
         />
       )}
     </>

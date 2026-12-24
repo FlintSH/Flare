@@ -10,7 +10,7 @@ export interface EmailPolicyUser {
   createdAt: Date
 }
 
-type VerificationMode = EmailConfig['verification']['mode']
+export type VerificationMode = EmailConfig['verification']['mode']
 
 export function effectiveVerificationMode(
   config: Pick<EmailConfig, 'enabled' | 'verification'>

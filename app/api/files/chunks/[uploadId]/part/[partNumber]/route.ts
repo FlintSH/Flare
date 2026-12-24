@@ -4,6 +4,7 @@ import { Readable } from 'node:stream'
 import { prisma } from '@/lib/database/prisma'
 import { requireAccount } from '@/lib/http/access'
 import { preflight } from '@/lib/http/cors'
+import { readBody } from '@/lib/http/request'
 import { routes } from '@/lib/http/route'
 import {
   LOCAL_MAX_PART_BYTES,
@@ -66,7 +67,7 @@ export const PUT = api(async (request, { params }: Context) => {
     ? LOCAL_MAX_PART_BYTES
     : PROXY_MAX_PART_BYTES
   const maxBytes = Math.min(metadata.totalSize, routeCap)
-  const limitLabel = routeCap === LOCAL_MAX_PART_BYTES ? '1 GB' : '64 MB'
+  const tooLarge = `Upload parts must be at most ${routeCap === LOCAL_MAX_PART_BYTES ? '1 GB' : '64 MB'}.`
 
   // Upload bytes completely outside the database session lock so parallel parts
   // run at full disk/network speed without holding a PostgreSQL connection.
@@ -100,34 +101,12 @@ export const PUT = api(async (request, { params }: Context) => {
       sha256 = hasher.digest('hex')
     } catch (error) {
       if (error instanceof Error && error.name === 'PartSizeLimitError')
-        throw new UploadError(
-          `Upload parts must be at most ${limitLabel}.`,
-          413
-        )
+        throw new UploadError(tooLarge, 413)
       throw error
     }
   } else {
-    const reader = request.body.getReader()
-    const chunks: Uint8Array[] = []
-    size = 0
-    try {
-      while (true) {
-        const { value, done } = await reader.read()
-        if (done) break
-        size += value.byteLength
-        if (size > maxBytes) {
-          await reader.cancel()
-          throw new UploadError(
-            `Upload parts must be at most ${limitLabel}.`,
-            413
-          )
-        }
-        chunks.push(value)
-      }
-    } finally {
-      reader.releaseLock()
-    }
-    const buffer = Buffer.concat(chunks)
+    const buffer = await readBody(request, maxBytes, { tooLarge })
+    size = buffer.byteLength
     sha256 = createHash('sha256').update(buffer).digest('hex')
     const result = await storage.uploadPart(
       metadata.fileKey,

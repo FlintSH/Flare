@@ -1,5 +1,6 @@
 export { cn, shortDateTime } from './formatting'
 export { formatBytes, bytesToMB, mbToBytes, formatFileSize } from './size'
+export { countOf } from './text'
 
 export function getRelativeTime(date: Date): string {
   const now = new Date()

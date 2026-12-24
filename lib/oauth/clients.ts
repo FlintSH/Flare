@@ -2,7 +2,7 @@ import { randomBytes } from 'node:crypto'
 import * as z from 'zod'
 
 import { prisma } from '@/lib/database/prisma'
-import { clientIp } from '@/lib/security/client-ip'
+import { clientNetwork } from '@/lib/security/client-ip'
 import { consumeLimit } from '@/lib/security/database-limit'
 
 import {
@@ -103,14 +103,6 @@ const ANSWER_PARAMETERS = [
   'error_uri',
 ]
 
-function parsed(value: string): URL | null {
-  try {
-    return new URL(value)
-  } catch {
-    return null
-  }
-}
-
 const isLoopback = (url: URL) =>
   url.protocol === 'http:' && LOOPBACK_HOSTS.includes(url.hostname)
 
@@ -122,8 +114,8 @@ const isLoopback = (url: URL) =>
  * short link or a shared file on it can lead anywhere.
  */
 export function onOwnOrigin(redirectUri: string, issuer: string): boolean {
-  const own = parsed(issuer)
-  const url = parsed(redirectUri)
+  const own = URL.parse(issuer)
+  const url = URL.parse(redirectUri)
   if (!own || !url) return false
   // An instance served on this computer answers to every name of it.
   if (isLoopback(own) && isLoopback(url)) return own.port === url.port
@@ -154,7 +146,7 @@ export function redirectUriProblem(
   if (!value || /[\s\\\u0000-\u001f\u007f]/.test(value))
     return 'A redirect URI holds a space, a backslash or a control character.'
   if (value.includes('#')) return 'A redirect URI must not have a fragment.'
-  const url = parsed(value)
+  const url = URL.parse(value)
   if (!url) return 'A redirect URI is not an absolute URL.'
   const taken = ANSWER_PARAMETERS.find((name) => url.searchParams.has(name))
   if (taken)
@@ -190,11 +182,11 @@ export function redirectMatches(
   // The rules first, as they stand now, whatever was registered under them.
   if (redirectUriProblem(presented)) return false
   if (registered.includes(presented)) return true
-  const url = parsed(presented)
+  const url = URL.parse(presented)
   if (!url || !isLoopback(url)) return false
   const wanted = withoutPort(url)
   return registered.some((candidate) => {
-    const known = parsed(candidate)
+    const known = URL.parse(candidate)
     return known !== null && isLoopback(known) && withoutPort(known) === wanted
   })
 }
@@ -278,7 +270,7 @@ export function readRegistration(
 
 /** The host a registration's limit is counted under: where it returns to. */
 function redirectHost(uri: string): string {
-  const url = parsed(uri)
+  const url = URL.parse(uri)
   if (!url) return 'unknown'
   return url.protocol === 'http:' || url.protocol === 'https:'
     ? url.hostname
@@ -296,7 +288,7 @@ const HOUR = 60 * 60
  * and processes.
  */
 async function limitRegistration(request: Request, redirectUri: string) {
-  const address = clientIp(request.headers) ?? 'unknown'
+  const address = clientNetwork(request.headers) ?? 'unknown'
   const limits = [
     {
       key: `oauth-register:${address}:${redirectHost(redirectUri)}`,

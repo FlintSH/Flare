@@ -37,7 +37,7 @@ import {
 } from '@/lib/archives/shared'
 import { retryable, sendRequest } from '@/lib/client/request'
 import { fileIdUrls } from '@/lib/files/urls'
-import { cn, formatBytes } from '@/lib/utils'
+import { cn, countOf, formatBytes } from '@/lib/utils'
 
 import { ArchiveEntryPreview } from './archive-entry-preview'
 import {
@@ -60,8 +60,6 @@ import {
 
 const ROW_HEIGHT = 44
 const UNLOCK_RENEW_MS = (ARCHIVE_UNLOCK_SECONDS * 1000 * 3) / 4
-const count = (value: number, noun: string, plural = `${noun}s`) =>
-  `${value.toLocaleString('en-US')} ${value === 1 ? noun : plural}`
 
 type LoadState =
   | { status: 'loading' | 'busy' }
@@ -248,7 +246,8 @@ export function ArchiveBrowserContent({
           file={file}
           source={source}
           gallery={gallery}
-          onIndexChange={(index) => {
+          onMove={(step) => {
+            const index = gallery.index + step
             setGallery({ ...gallery, index })
             setSelected(gallery.images[index])
           }}
@@ -278,13 +277,13 @@ function ArchiveGallery({
   file,
   source,
   gallery,
-  onIndexChange,
+  onMove,
   onClose,
 }: {
   file: ArchiveFileRef
   source: ArchiveSource
   gallery: Gallery
-  onIndexChange: (index: number) => void
+  onMove: (step: -1 | 1) => void
   onClose: () => void
 }) {
   return (
@@ -299,7 +298,7 @@ function ArchiveGallery({
         downloadUrl: archiveEntryHref(file.id, source, image.position),
       }))}
       index={gallery.index}
-      onIndexChange={onIndexChange}
+      onMove={onMove}
       onClose={onClose}
     />
   )
@@ -518,9 +517,9 @@ function summaryText(
   sourceKind: ArchiveSource['kind']
 ) {
   if (listing)
-    return `${listing.format.toUpperCase()} · ${count(listing.fileCount, 'file')} · ${count(folderCount, 'folder')} · ${formatBytes(listing.totalBytes)} unpacked`
+    return `${listing.format.toUpperCase()} · ${countOf(listing.fileCount, 'file')} · ${countOf(folderCount, 'folder')} · ${formatBytes(listing.totalBytes)} unpacked`
   if (indexing)
-    return `Reading ${indexing.format.toUpperCase()}… ${count(indexing.entriesFound, 'entry', 'entries')} found`
+    return `Reading ${indexing.format.toUpperCase()}… ${countOf(indexing.entriesFound, 'entry', 'entries')} found`
   if (state.status === 'busy')
     return 'Other archives are still loading. Retrying shortly…'
   if (sourceKind === 'share') return 'Loading file and folder details…'
@@ -766,7 +765,7 @@ function ArchiveBreadcrumbs({
       ))}
       {search && (
         <span className="ml-auto py-1">
-          {count(resultCount, 'search result')} across archive
+          {countOf(resultCount, 'search result')} across archive
         </span>
       )}
     </nav>

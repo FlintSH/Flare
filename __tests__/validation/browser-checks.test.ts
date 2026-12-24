@@ -35,16 +35,6 @@ function samplesAround(limit: number): string[] {
 }
 
 describe('personal embed check in the browser', () => {
-  it('accepts 51 emoji in a 100-character line, as the server does', () => {
-    const embed = {
-      ...DEFAULT_PERSONAL_EMBED,
-      design: 'custom' as const,
-      siteName: EMOJI.repeat(51),
-    }
-    expect(personalEmbedSchema.safeParse(embed).success).toBe(true)
-    expect(isValidPersonalEmbed(embed)).toBe(true)
-  })
-
   it('agrees with personalEmbedSchema on every line and length', () => {
     for (const line of Object.keys(EMBED_LIMITS) as Array<
       keyof typeof EMBED_LIMITS

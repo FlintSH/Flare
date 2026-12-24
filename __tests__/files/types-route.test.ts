@@ -74,7 +74,7 @@ describe('GET /api/files/types', () => {
   })
 
   it('answers a failed read with a logged 500 and no database detail', async () => {
-    const logged = vi.spyOn(loggers.files, 'error').mockImplementation(() => {})
+    const logged = vi.spyOn(loggers.api, 'error').mockImplementation(() => {})
     mocks.query.mockRejectedValue(new Error('private connection secret'))
     const response = await types()
     expect(response.status).toBe(500)

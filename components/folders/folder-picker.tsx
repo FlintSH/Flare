@@ -1,5 +1,3 @@
-'use client'
-
 import {
   type ReactNode,
   type RefObject,
@@ -19,6 +17,7 @@ import { PickerFrame } from '@/components/tags/tag-picker'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 
+import { errorMessage } from '@/lib/client/request'
 import {
   FOLDER_NAME_MAX_LENGTH,
   type FolderView,
@@ -47,8 +46,6 @@ export type FolderPickerProps = {
   exclude?: readonly string[]
   /** New folders go inside the chosen folder rather than at the top level. */
   nest?: boolean
-  /** Whether New folder is offered. The role's `folders.manage` by default. */
-  canCreate?: boolean
   disabled?: boolean
   /** Names the list for screen readers. */
   label?: string
@@ -103,16 +100,13 @@ function pickerView(
       : ('ready' as const)
   // The folder a new one goes inside, when the caller nests them.
   const parent = nest && typeof value === 'string' ? value : null
-  const parentMissing =
-    !!parent && state === 'ready' && !folders.some(({ id }) => id === parent)
-  const inside = parent && !parentMissing ? folderPath(folders, parent) : null
+  const inside = parent && folderPath(folders, parent)
   const canCreate = mayCreate && state === 'ready'
   // A search that found nothing is most likely the name wanted.
   const unmatched = wanted && !matching.length && !none ? search.trim() : ''
   // Made straight from the search. Inside a folder, the naming row comes
   // first, because it says where the new folder goes.
-  const quick =
-    canCreate && unmatched && !inside && !parentMissing ? unmatched : null
+  const quick = canCreate && unmatched && !inside ? unmatched : null
   return {
     state,
     /**
@@ -141,7 +135,6 @@ function pickerView(
     /** A search found nothing, and Create doesn't say as much. */
     noMatches: !!unmatched && !quick,
     parent,
-    parentMissing,
     /** The path a new folder goes inside, when not the top level. */
     inside,
   }
@@ -150,7 +143,6 @@ function pickerView(
 /** Naming and making a new folder in the picker's list. */
 function useNewFolder({
   parent,
-  blocked,
   disabled,
   named,
   add,
@@ -160,8 +152,6 @@ function useNewFolder({
 }: {
   /** The folder it goes inside, or null for the top level. */
   parent: string | null
-  /** The folder it would go inside is gone. */
-  blocked: boolean
   disabled: boolean
   /** The folder that already has a name there, if one does. */
   named: (name: string) => FolderView | undefined
@@ -207,7 +197,7 @@ function useNewFolder({
   const create = async (typed = name, focus = true) => {
     const { signal } = lifetime.current
     const wanted = typed.trim()
-    if (signal.aborted || locked || blocked || !wanted) return
+    if (signal.aborted || locked || !wanted) return
     // A folder of that name is already there: it is the one meant.
     const found = named(wanted)
     if (found) return finish(found.id, focus)
@@ -218,7 +208,10 @@ function useNewFolder({
     try {
       folder = await createFolder(wanted, parent, signal)
     } catch (failure) {
-      if (!signal.aborted) setError((failure as Error).message)
+      if (!signal.aborted)
+        setError(
+          errorMessage(failure, 'Couldn’t create this folder. Try again.')
+        )
     }
     if (signal.aborted) return
     setBusy(false)
@@ -255,7 +248,6 @@ export function FolderPicker({
   noFolder = 'Unfiled',
   exclude,
   nest = false,
-  canCreate: mayCreate,
   disabled = false,
   label = 'Folder',
   framed = false,
@@ -271,7 +263,7 @@ export function FolderPicker({
     noFolder,
     nest,
     value,
-    mayCreate: mayCreate ?? allows(user, 'manageFolders'),
+    mayCreate: allows(user, 'manageFolders'),
   })
   const choose = (folderId: string) => {
     setSearch('')
@@ -279,7 +271,6 @@ export function FolderPicker({
   }
   const creating = useNewFolder({
     parent: view.parent,
-    blocked: view.parentMissing,
     disabled,
     named: view.named,
     add: list.add,
@@ -437,7 +428,7 @@ function FolderRows({
     <>
       {view.none && (
         <FolderOption
-          icon={<Inbox aria-hidden="true" />}
+          icon={<Inbox />}
           label={view.none}
           selected={value === null}
           disabled={disabled}
@@ -447,7 +438,7 @@ function FolderRows({
       {view.matching.map((folder) => (
         <FolderOption
           key={folder.id}
-          icon={<Folder aria-hidden="true" />}
+          icon={<Folder />}
           label={folder.path}
           selected={value === folder.id}
           disabled={disabled}
@@ -480,7 +471,7 @@ function NewFolder({
   disabled: boolean
 }) {
   const { refocus } = creating
-  const { quick, inside, parentMissing: blocked } = view
+  const { quick, inside } = view
   return (
     <div className={cn(view.divided && 'mt-1 border-t border-border/60 pt-1')}>
       {creating.naming ? (
@@ -489,7 +480,6 @@ function NewFolder({
           onNameChange={creating.setName}
           inside={inside}
           busy={creating.busy}
-          blocked={blocked}
           onSubmit={() => void creating.create()}
           onCancel={creating.stop}
         />
@@ -501,13 +491,13 @@ function NewFolder({
           onClick={() => void creating.create(quick)}
           className={underListClassName}
         >
-          <Plus className="h-4 w-4 shrink-0" aria-hidden="true" />
+          <Plus className="h-4 w-4 shrink-0" />
           <span className="min-w-0 break-words">Create “{quick}”</span>
         </button>
       ) : (
         <NewFolderButton
           refocusRef={refocus}
-          disabled={creating.locked || blocked}
+          disabled={creating.locked}
           // A search that found nothing is the name to start from.
           onClick={() => creating.start(view.unmatched)}
         />
@@ -538,7 +528,7 @@ function NewFolderButton({
       onClick={onClick}
       className={underListClassName}
     >
-      <Plus className="h-4 w-4 shrink-0" aria-hidden="true" />
+      <Plus className="h-4 w-4 shrink-0" />
       New folder
     </button>
   )
@@ -550,7 +540,6 @@ function NewFolderRow({
   onNameChange,
   inside,
   busy,
-  blocked,
   onSubmit,
   onCancel,
 }: {
@@ -559,13 +548,12 @@ function NewFolderRow({
   /** The path of the folder it goes inside, when not the top level. */
   inside: string | null
   busy: boolean
-  blocked: boolean
   onSubmit: () => void
   onCancel: () => void
 }) {
   return (
     // Escape leaves the naming: the picker's frame sees to it.
-    <div className="space-y-1.5 p-1" data-naming-folder="">
+    <div className="space-y-1.5 p-1">
       <div className="flex items-center gap-1.5">
         <Input
           autoFocus
@@ -588,7 +576,7 @@ function NewFolderRow({
           type="button"
           size="sm"
           className="h-9 shrink-0"
-          disabled={busy || blocked || !name.trim()}
+          disabled={busy || !name.trim()}
           onClick={onSubmit}
         >
           Create
@@ -602,7 +590,7 @@ function NewFolderRow({
           disabled={busy}
           onClick={onCancel}
         >
-          <X className="h-4 w-4" aria-hidden="true" />
+          <X className="h-4 w-4" />
         </Button>
       </div>
       {inside && (

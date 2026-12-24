@@ -23,7 +23,7 @@ export type ProfileSettings = z.infer<typeof profileSettingsSchema>
 /** A change to how the account signs in. Only the profile route makes one. */
 export interface CredentialChange {
   email?: string
-  /** A new password, as `hashAccountPassword` stores it. */
+  /** A new password, as `hashPassword` stores it. */
   password?: string
   /** Whether account email is enabled, which decides how an address is claimed. */
   emailEnabled: boolean

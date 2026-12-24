@@ -23,7 +23,6 @@ vi.mock('@/lib/mcp/settings', () => ({
 }))
 // Both would answer an administrator if anything asked them.
 vi.mock('@/lib/auth', () => ({
-  authOptions: {},
   getAccessSession: mocks.session,
 }))
 vi.mock('@/lib/auth/server', () => ({ getServerSession: mocks.serverSession }))

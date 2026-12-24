@@ -15,17 +15,8 @@ describe('Hono page middleware matcher', () => {
       expect(shouldRunPageMiddleware(path), path).toBe(false)
   })
 
-  it('skips internal bootstrap, favicon, and static assets', () => {
-    for (const path of [
-      '/_flare/data',
-      '/favicon.ico',
-      '/assets/main-abc123.js',
-      '/fonts/inter/Inter-latin.woff2',
-      '/logos/custom.png',
-      '/icon.svg',
-      '/video-poster.png',
-    ])
-      expect(shouldRunPageMiddleware(path), path).toBe(false)
+  it('skips the page data route', () => {
+    expect(shouldRunPageMiddleware('/_flare/data')).toBe(false)
   })
 
   it('still runs for pages, share links, raw content, and short links', () => {

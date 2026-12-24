@@ -8,7 +8,6 @@ import { requireSession } from '@/lib/http/access'
 import { HttpError } from '@/lib/http/errors'
 import { readJson } from '@/lib/http/request'
 import { routes } from '@/lib/http/route'
-import { loggers } from '@/lib/logger'
 
 type Context = { params: Promise<{ id: string }> }
 
@@ -16,7 +15,6 @@ const api = routes('/api/files/[id]', {
   invalid: (error) =>
     new HttpError(400, filePasswordIssue(error) ?? 'Invalid request body'),
   failure: { message: 'Failed to update file' },
-  logger: loggers.files,
 })
 
 export const PATCH = api(async (request, { params }: Context) => {

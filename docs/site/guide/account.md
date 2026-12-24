@@ -23,7 +23,7 @@ On a phone or narrow window, open the section menu at the top to see all your av
 | **Invites**      | Your [invite links](./invites), unless you manage invites in **Users**                                        |
 | **Your data**    | Storage, export, and deleting your account                                                                    |
 
-The section and card address can be bookmarked, and browser Back and Forward return to earlier choices. Older addresses still work: `?section=appearance` opens **Account**, and links to the security cards under **Account** open them under **Security**.
+The section and card address can be bookmarked, and browser Back and Forward return to earlier choices.
 
 Switching sections keeps unfinished edits available in the same page, but does not save them. Use each card's save action before leaving or reloading Profile.
 

@@ -17,7 +17,7 @@ const mocks = vi.hoisted(() => ({
 vi.mock('@/lib/http/access', () => ({ requireAccount: mocks.account }))
 vi.mock('@/lib/security/rate-limit', () => ({
   rateLimit: async () => null,
-  uploadLimiter: {},
+  uploadLimiter: { reward: async () => {} },
 }))
 vi.mock('@/lib/database/prisma', () => ({
   prisma: {
@@ -136,7 +136,7 @@ describe('direct uploads', () => {
   })
 
   it('answers a profile or naming change in the form as chunk completion does, without logging it', async () => {
-    const logged = vi.spyOn(loggers.files, 'error')
+    const logged = vi.spyOn(loggers.api, 'error')
     const profile = await send({ profileId: 'other' })
     expect(profile.status).toBe(403)
     expect(await profile.json()).toEqual({

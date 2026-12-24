@@ -1,4 +1,4 @@
-import type { Prisma, PrismaClient } from '@prisma/client'
+import type { Prisma } from '@prisma/client'
 import { createHash, randomBytes } from 'node:crypto'
 import { mkdir, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
@@ -13,6 +13,7 @@ import {
   vi,
 } from 'vitest'
 
+import type { AuditedClient } from '@/lib/audit/prisma'
 import { DEFAULT_PERMISSIONS } from '@/lib/permissions/catalog'
 import { encryptSecret } from '@/lib/security/secret-box'
 
@@ -60,7 +61,7 @@ async function buildHostileTarBuffer(): Promise<Buffer> {
 describeMatrix(
   'creative attacks round B: OAuth 2.1, bound tokens, email gating, header spoofing, TAR symlinks',
   () => {
-    let prisma: PrismaClient
+    let prisma: AuditedClient
     let world: MatrixWorld
     const tempPaths: string[] = []
 

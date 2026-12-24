@@ -23,7 +23,7 @@ Changing `POSTGRES_PASSWORD` in Compose does not change a password inside an alr
 
 If migrations failed, preserve the logs and take a database backup before corrective work. Do not substitute `prisma db push`, remove migrations, or reset the database to bypass an error.
 
-The log names the migration, the statement that failed, and PostgreSQL's error. PostgreSQL undid that migration as a whole and keeps the ones before it. Each start now stops with `P3009` until you say what became of the migration. Fix the cause first, then mark it as undone and start Flare, which applies it again:
+The log names the migration and PostgreSQL's error. The database container's log has PostgreSQL's full message, for example with the name of a constraint. PostgreSQL undid that migration as a whole and keeps the ones before it. Each start now stops with `P3009` until you say what became of the migration. Fix the cause first, then mark it as undone and start Flare, which applies it again:
 
 ```sh
 docker compose run --rm flare bun x prisma migrate resolve --rolled-back NAME
@@ -32,7 +32,7 @@ docker compose up -d
 
 If you made the migration's changes by hand instead, use `--applied NAME`.
 
-A container that was killed during a migration, by `docker kill`, the end of the stop timeout, or a lack of memory, shows only `P3009` at its next start. A migration of several statements was undone, so use `--rolled-back`. PostgreSQL may have finished one that is a single statement, such as `CREATE INDEX`: look whether its change is there, and use `--applied` if it is.
+A container that was killed during a migration, by `docker kill`, the end of the stop timeout, or a lack of memory, shows only `P3009` at its next start. PostgreSQL may have finished that migration or undone it as a whole: look whether its changes are there, and use `--applied` if they are and `--rolled-back` if not.
 
 `P1002` means that another container or command has been migrating the same database for more than 10 seconds. The container stops, and its restart policy tries again.
 
@@ -44,7 +44,7 @@ All replicas must use the same authentication secret. A secret regenerated on ev
 
 ## Couldn’t load this page
 
-While Flare can't read its database, for example because PostgreSQL is stopped, unreachable, or rejecting the configured account, pages show **Couldn’t load this page**, API requests that read the instance settings answer `500`, and `GET /api/setup/check` answers `503`. No page sends visitors to setup. Earlier versions treated an unreadable database as a new instance and showed the first-run setup form instead, and a request that couldn't read the settings used the defaults: open registration, local storage, and the stock appearance.
+While Flare can't read its database, for example because PostgreSQL is stopped, unreachable, or rejecting the configured account, pages show **Couldn’t load this page**, API requests that read the instance settings answer `500`, and `GET /api/setup/check` answers `503`. No page sends visitors to setup. Nobody is signed out: a session that can't be checked keeps its cookie, and an open tab keeps working once the database answers again. The sign-in form says **Couldn’t sign in. Try again.** instead of calling the password wrong, and the attempt isn't recorded as a failed sign-in. Earlier versions treated an unreadable database as a new instance and showed the first-run setup form instead, and a request that couldn't read the settings used the defaults: open registration, local storage, and the stock appearance.
 
 Check the database the same way as for a container that never becomes healthy:
 
@@ -57,13 +57,13 @@ docker compose logs --tail=150 flare
 
 Flare draws the error page on the server, without the app's scripts: status `500`, the instance's published appearance when Flare can read it within a second and the default appearance otherwise, **Try again** to load the same address, and **Go to your files**. It is sent with `Cache-Control: private, no-cache, no-store, max-age=0, must-revalidate`, so no proxy or CDN keeps it. An unexpected failure on an `/api/` or `/_flare/` address answers `500` with `{ "error": "Internal server error" }` and `Cache-Control: private, no-store` instead.
 
-Flare logs the database error under `GET /api/setup/check failed` when a browser checks setup, under each failing API route, as `Unhandled server error on GET /path` for the page or request that failed, and as `Could not read settings; page shell uses defaults` when it draws the frame around the error message with the default appearance. Once the database answers again, choose **Try again** or reload the page; nothing in Flare needs repairing. In earlier versions, **Try again** showed the error again until the page was reloaded. If the setup form appears while the database is reachable, Flare is connected to a database with no accounts: read [Files disappear after redeploying](#files-disappear-after-redeploying) before you complete setup again.
+Flare logs the database error under each failing API route, as `Unhandled server error on GET /path` for the page or request that failed, and as `Could not read settings; page shell uses defaults` when it draws the frame around the error message with the default appearance. Once the database answers again, choose **Try again** or reload the page; nothing in Flare needs repairing. In earlier versions, **Try again** showed the error again until the page was reloaded. If the setup form appears while the database is reachable, Flare is connected to a database with no accounts: read [Files disappear after redeploying](#files-disappear-after-redeploying) before you complete setup again.
 
 Pages and requests fail the same way while the saved settings document doesn't pass Flare's checks, for example after an edit made directly in the database, and the logged error names the value that failed. Correct that value, or restore it from your [database backup](./maintenance); the next request uses it without a restart. Earlier versions quietly used the default settings until the document was corrected.
 
 ## Startup logs warn about NEXTAUTH_SECRET
 
-Flare warns at startup when `NEXTAUTH_SECRET` is `your-secret-key-here`, the example value in earlier versions of the repository's `docker-compose.yml` and `.env.example`, or shorter than 32 characters. Anyone can sign session tokens with the published example. A short value also blocks authenticator setup, and invite links, webhooks, and saved SMTP passwords unless `FLARE_EMAIL_ENCRYPTION_KEY` is set.
+Flare warns at startup when `NEXTAUTH_SECRET` is not set, when it is `your-secret-key-here`, the example value in earlier versions of the repository's `docker-compose.yml` and `.env.example`, and when it is shorter than 32 characters. Without a value nobody can sign in. Anyone can sign session tokens with the published example. A short value also blocks authenticator setup, and invite links, webhooks, and saved SMTP passwords unless `FLARE_EMAIL_ENCRYPTION_KEY` is set.
 
 Generate a value with `openssl rand -hex 32`, set it, and recreate the container. Replacing the published example signs everyone out once and loses nothing else, because Flare never encrypted data with a value that short. Replacing a secret that is already 32 characters or longer is different: follow [secrets and key rotation](/hosting/maintenance#secrets-and-key-rotation) so enrolled authenticators stay readable. [Upgrading from the earlier Compose file](/hosting/docker#upgrade-from-the-earlier-repository-compose-file) covers the whole change.
 

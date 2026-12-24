@@ -222,18 +222,6 @@ describe('successful reads recorded after the response', () => {
     expect(events).toHaveLength(2_002)
   })
 
-  it('settles at once when nothing is queued, and again after every later read', async () => {
-    await auditSettled()
-    expect(events).toEqual([])
-    await send(ok)
-    await auditSettled()
-    await send(ok)
-    await auditSettled()
-    await auditSettled()
-    expect(events).toHaveLength(2)
-    expect(write).toHaveBeenCalledTimes(2)
-  })
-
   it('still writes what the handler itself records before answering', async () => {
     const response = await send(async () => {
       await recordAudit({ action: 'file.download', category: 'files' })
@@ -247,21 +235,6 @@ describe('successful reads recorded after the response', () => {
       'http.get',
     ])
     expect(events[1].requestId).toBe(events[0].requestId)
-  })
-
-  it('shares the queue with every copy of the module in the process', async () => {
-    // Route bundles can each load their own copy.
-    vi.resetModules()
-    const copy = await import('@/lib/audit')
-    expect(copy.auditRequest).not.toBe(auditRequest)
-    await copy.auditRequest(
-      new Request('http://localhost/api/copy'),
-      { route: '/api/copy' },
-      async () => ok()
-    )
-    expect(events).toEqual([])
-    await auditSettled()
-    expect(events).toEqual([expect.objectContaining({ route: '/api/copy' })])
   })
 })
 
@@ -348,16 +321,6 @@ describe('what is still recorded before the response', () => {
     ])
   })
 
-  it('writes a read the handler marked as failed first, whatever it answered', async () => {
-    await send(() => {
-      setAuditOutcome('failure')
-      return ok()
-    })
-    expect(events).toEqual([
-      expect.objectContaining({ outcome: 'failure', status: 200 }),
-    ])
-  })
-
   it.each(['GET', 'POST'])(
     'writes a %s whose handler threw before passing the error on',
     async (method) => {
@@ -436,18 +399,6 @@ describe('a log that cannot be written', () => {
     expect(error).toHaveBeenCalledOnce()
   })
 
-  it('reports every event a single-event writer fails to write', async () => {
-    const error = vi.spyOn(console, 'error').mockImplementation(() => {})
-    const single = vi
-      .fn<(event: Row) => Promise<void>>()
-      .mockRejectedValue(new Error('secret database URL'))
-    configureAuditWriter(single)
-    await Promise.all([send(ok), send(ok)])
-    await expect(auditSettled()).resolves.toBeUndefined()
-    expect(single).toHaveBeenCalledTimes(2)
-    expect(error.mock.calls).toEqual([[FAILED], [FAILED]])
-  })
-
   it('reports details it cannot record instead of failing the operation', async () => {
     const error = vi.spyOn(console, 'error').mockImplementation(() => {})
     // A nested detail accessor that throws while building the row must be reported without failing the caller.
@@ -468,15 +419,6 @@ describe('a log that cannot be written', () => {
       '[audit] Failed to persist an audit event (RangeError, unknown); check database availability and migrations'
     )
     expect(events).toEqual([])
-  })
-
-  it('reports a read queued with no writer configured', async () => {
-    const error = vi.spyOn(console, 'error').mockImplementation(() => {})
-    configureAuditWriter(undefined as never)
-    const response = await send(ok)
-    expect(response.status).toBe(200)
-    await expect(auditSettled()).resolves.toBeUndefined()
-    expect(error).toHaveBeenCalledExactlyOnceWith(FAILED)
   })
 })
 

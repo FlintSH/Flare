@@ -1,5 +1,4 @@
 import type { Prisma } from '@prisma/client'
-import type { InputJsonValue } from '@prisma/client/runtime/library'
 import { z } from 'zod'
 
 import { legacyAppearanceUpdateSchema } from '@/lib/customization/legacy-appearance'
@@ -97,9 +96,7 @@ export const configSchema = z.object({
       credits: z.object({
         showFooter: z.boolean(),
       }),
-      ocr: z.object({
-        enabled: z.boolean().default(true),
-      }),
+      ocr: z.object({ enabled: z.boolean().default(true) }).prefault({}),
       // Search by what images and videos show, with a model that runs inside
       // Flare. Off until an administrator turns it on, which downloads the
       // model; settings saved before it existed read as off.
@@ -162,7 +159,6 @@ export const DEFAULT_CONFIG: FlareConfig = configSchema.parse({
         maxUploadSize: { value: 100, unit: 'MB' },
       },
       credits: { showFooter: true },
-      ocr: {},
     },
     appearance: { favicon: null, customColors: CLASSIC_PALETTE },
     advanced: { customCSS: '', customHead: '' },
@@ -215,8 +211,8 @@ export async function replaceConfig(
   const wasOn = administrationSaved(await readSavedConfigValue(tx))
   await tx.config.upsert({
     where: { key: CONFIG_KEY },
-    create: { key: CONFIG_KEY, value: next as InputJsonValue },
-    update: { value: next as InputJsonValue },
+    create: { key: CONFIG_KEY, value: next },
+    update: { value: next },
   })
   // Off takes every administration scope away. On does too: nothing can
   // rightly hold one while it was off, so whatever slipped in is not revived.
@@ -272,21 +268,16 @@ type ConfigRevision = { id: string; xmin: string }
 type CachedConfigRow = ConfigRevision & {
   /** The saved JSON as read, deep-frozen. Parse it; never edit it. */
   value: unknown
+  /** `value` as the schema reads it, once a caller needed it. */
+  parsed?: ReturnType<typeof configSchema.safeParse>
 }
-type ConfigCacheState = {
+const cache: {
   row?: CachedConfigRow
   /** One revision query for the calls made in the same event-loop turn. */
   revision?: Promise<ConfigRevision | undefined>
   /** One value read for concurrent calls that found the same new revision. */
   loading?: ConfigRevision & { promise: Promise<CachedConfigRow | null> }
-}
-
-// One copy per process, shared by every route bundle that loads this module.
-const stateKey = Symbol.for('flare.config.saved-row')
-const processState = globalThis as typeof globalThis & {
-  [stateKey]?: ConfigCacheState
-}
-const cache = (processState[stateKey] ??= {})
+} = {}
 
 function sameRevision(
   current: ConfigRevision | undefined,
@@ -295,7 +286,7 @@ function sameRevision(
   return current?.id === revision.id && current.xmin === revision.xmin
 }
 
-function deepFreeze<T>(value: T): T {
+export function deepFreeze<T>(value: T): T {
   if (value && typeof value === 'object' && !Object.isFrozen(value)) {
     Object.freeze(value)
     for (const child of Object.values(value)) deepFreeze(child)
@@ -360,28 +351,12 @@ export async function readSavedConfigRow(): Promise<CachedConfigRow | null> {
   return cache.loading.promise
 }
 
-// The row is shared by the whole process, but each route bundle loads its own
-// copy of this module, and a development reload brings a new schema, so each
-// copy keeps the parse its own schema made.
-const parsedRows = new WeakMap<
-  CachedConfigRow,
-  { config: FlareConfig } | { error: unknown }
->()
-
-function parseSavedConfig(row: CachedConfigRow): FlareConfig {
-  let parsed = parsedRows.get(row)
-  if (!parsed) {
-    try {
-      // Shared by every caller until the row changes, so make it read-only.
-      parsed = { config: deepFreeze(configSchema.parse(row.value)) }
-    } catch (error) {
-      // The same saved value always fails the same way; report it without re-parsing.
-      parsed = { error }
-    }
-    parsedRows.set(row, parsed)
-  }
-  if ('error' in parsed) throw parsed.error
-  return parsed.config
+/** Stores the settings a new instance starts with, unless some are saved. */
+export async function saveDefaultConfig(client: ConfigClient) {
+  await client.config.createMany({
+    data: { key: CONFIG_KEY, value: DEFAULT_CONFIG },
+    skipDuplicates: true,
+  })
 }
 
 /**
@@ -392,14 +367,14 @@ function parseSavedConfig(row: CachedConfigRow): FlareConfig {
  */
 export async function getConfig(): Promise<FlareConfig> {
   const row = await readSavedConfigRow()
-  if (row) return parseSavedConfig(row)
-  // The start script's config migration saves the defaults; this covers a
-  // database it hasn't prepared.
-  await prisma.config.createMany({
-    data: { key: CONFIG_KEY, value: DEFAULT_CONFIG as InputJsonValue },
-    skipDuplicates: true,
-  })
-  return DEFAULT_CONFIG
+  if (!row) {
+    await saveDefaultConfig(prisma)
+    return DEFAULT_CONFIG
+  }
+  row.parsed ??= configSchema.safeParse(row.value)
+  if (!row.parsed.success) throw row.parsed.error
+  // Shared by every caller until the row changes, so make it read-only.
+  return deepFreeze(row.parsed.data)
 }
 
 /**
@@ -434,7 +409,9 @@ export class ConfigValidationError extends HttpError {
   }
 }
 
-function isPlainObject(value: unknown): value is Record<string, unknown> {
+export function isPlainObject(
+  value: unknown
+): value is Record<string, unknown> {
   return (
     Boolean(value) &&
     typeof value === 'object' &&
@@ -500,15 +477,8 @@ export async function applyConfigUpdate(
         s3: { ...storage.s3, ...usable.data.s3 },
       }
     }
-    const { advanced } = checked.data.settings
-    if (update.settings?.advanced?.customCSS !== undefined)
-      advanced.customCSS = advanced.customCSS.replace(/\n{3,}/g, '\n\n').trim()
     return checked.data
   })
   logger.info('Configuration updated successfully')
   return saved
-}
-
-export async function updateConfig(update: ConfigUpdate): Promise<FlareConfig> {
-  return prisma.$transaction((tx) => applyConfigUpdate(tx, update))
 }

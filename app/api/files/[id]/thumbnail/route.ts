@@ -7,13 +7,11 @@ import { videoPoster } from '@/lib/files/video-poster'
 import { preflight } from '@/lib/http/cors'
 import { textResponse } from '@/lib/http/response'
 import { routes } from '@/lib/http/route'
-import { loggers } from '@/lib/logger'
 
 type Context = { params: Promise<{ id: string }> }
 
 const api = routes('/api/files/[id]/thumbnail', {
   failure: { message: 'Error serving thumbnail' },
-  logger: loggers.files,
   cors: 'file',
 })
 

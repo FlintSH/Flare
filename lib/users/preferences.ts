@@ -1,10 +1,10 @@
-import type { InputJsonValue } from '@prisma/client/runtime/library'
+import type { InputJsonValue, JsonObject } from '@prisma/client/runtime/library'
 
 import { lockUserRow } from '@/lib/database/locks'
 import { prisma } from '@/lib/database/prisma'
 
 /** The parts of an account's preferences, each saved by its own setting. */
-export type PreferencePart = 'customization' | 'embed' | 'tips'
+type PreferencePart = 'customization' | 'embed'
 
 /**
  * Saves one part of an account's preferences and leaves the others as they
@@ -24,16 +24,13 @@ export async function savePreference(
       where: { id: userId },
       select: { preferences: true },
     })
-    const previous =
+    const previous: JsonObject =
       user.preferences &&
       typeof user.preferences === 'object' &&
       !Array.isArray(user.preferences)
         ? user.preferences
         : {}
-    const saved =
-      typeof value === 'function'
-        ? value((previous as Record<string, unknown>)[part])
-        : value
+    const saved = typeof value === 'function' ? value(previous[part]) : value
     await tx.user.update({
       where: { id: userId },
       data: { preferences: { ...previous, [part]: saved } as InputJsonValue },

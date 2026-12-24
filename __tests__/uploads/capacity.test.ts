@@ -113,7 +113,7 @@ describe('recorded sizes', () => {
   it('converts between bytes and the megabytes files and accounts record', () => {
     expect(mbToBytes(bytesToMB(700_000))).toBe(700_000)
     expect(bytesToMB(MB)).toBe(1)
-    expect(formatFileSize(bytesToMB(1536))).toBe('1.50 KB')
+    expect(formatFileSize(bytesToMB(1536))).toBe('1.5 KB')
     expect(formatFileSize(0)).toBe('0 B')
   })
 })

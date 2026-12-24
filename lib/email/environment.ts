@@ -1,7 +1,3 @@
-// Import nothing here except types. docs/site/scripts/check-coverage.mjs strips
-// the types and imports this module as a data: URL, where no other module can
-// be resolved, to require every override in the configuration reference.
-
 type Settings = Record<string, unknown>
 
 // The verification policy transition records these, so an operator can't
@@ -25,7 +21,7 @@ function leafEntries(value: Settings, prefix = ''): [string, unknown][] {
     const path = prefix ? `${prefix}.${key}` : key
     return entry !== null && typeof entry === 'object'
       ? leafEntries(entry as Settings, path)
-      : [[path, entry] as [string, unknown]]
+      : [[path, entry]]
   })
 }
 

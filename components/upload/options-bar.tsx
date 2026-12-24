@@ -12,12 +12,14 @@ import {
   useListProfile,
 } from '@/components/upload-profiles/profile-picker'
 
+import { errorMessage } from '@/lib/client/request'
 import {
   DEFAULT_PROFILE_NAME,
   DEFAULT_ROW,
   type SavedProfiles,
   createUploadProfile,
 } from '@/lib/client/upload-settings'
+import { folderValue } from '@/lib/folders/navigation'
 import {
   expiryLabel,
   sameSettings,
@@ -25,7 +27,7 @@ import {
 } from '@/lib/uploads/choices'
 import { PROFILE_NAME_MAX_LENGTH } from '@/lib/uploads/defaults'
 
-import { useToast } from '@/hooks/use-toast'
+import { toast } from '@/hooks/use-toast'
 
 import {
   AccessChip,
@@ -87,8 +89,6 @@ export function UploadOptionsBar({
   const saved = state.unpicked
   const set = (change: Partial<Choices>) =>
     setChoices((current) => ({ ...current, ...change }))
-  const folderName = (id: string | null | undefined) =>
-    id ? folders.folders.find((folder) => folder.id === id)?.name : undefined
 
   // The page says which lists exist, so chips don't appear as they load.
   // Each chip the role can use is always there, so profiles, folders and
@@ -144,7 +144,7 @@ export function UploadOptionsBar({
               picked={effective.picked.folder}
               invalid={folders.missing}
               disabled={disabled}
-              saved={folderName(saved.folderId) ?? 'Unfiled'}
+              saved={folderValue(saved.folderId, folders)}
               // The saved folder chosen again is no choice at all.
               onChange={(folderId) =>
                 set({
@@ -215,7 +215,6 @@ function leftOut({ effective, passwordSet }: UploadOptionsState) {
  */
 function useProfileSaving(state: UploadOptionsState) {
   const { choices, setChoices, effective, profiles } = state
-  const { toast } = useToast()
   const { settle, saveDefault } = useSaveDefaults()
   const listProfile = useListProfile()
   const data = profiles.data
@@ -408,11 +407,7 @@ function ProfileNameForm({
     try {
       await onSave(wanted)
     } catch (failure) {
-      setError(
-        failure instanceof Error
-          ? failure.message
-          : 'Couldn’t save your changes. Try again.'
-      )
+      setError(errorMessage(failure, 'Couldn’t save your changes. Try again.'))
       setBusy(false)
     }
   }

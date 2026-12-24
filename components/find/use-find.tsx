@@ -1,5 +1,3 @@
-'use client'
-
 import {
   type Dispatch,
   type ReactNode,
@@ -7,22 +5,22 @@ import {
   useEffect,
   useMemo,
   useState,
-  useSyncExternalStore,
 } from 'react'
 
 import { FileType } from '@/types/components/file'
 import { useTheme } from 'next-themes'
 
 import { PERSONAL_APPEARANCE } from '@/components/customization/personal-appearance'
+import { copyAndSay } from '@/components/shared/copy-and-say'
 
-import { copyText } from '@/lib/client/clipboard'
 import { openFileSheet } from '@/lib/client/file-sheet'
 import { asLink, linkCarriesCredential, searchHold } from '@/lib/client/give'
-import { apiRequest } from '@/lib/client/request'
+import { apiRequest, errorMessage } from '@/lib/client/request'
 import { LIBRARY_LISTS } from '@/lib/library/changes'
 import { type LibraryFilters, libraryHref } from '@/lib/library/contract'
 import {
   type Narrowing,
+  isNarrowed,
   knownFileTypes,
   suggestFilters,
 } from '@/lib/library/narrowing'
@@ -37,10 +35,11 @@ import {
 import { type FindResults } from '@/lib/search/contract'
 import type { TagView } from '@/lib/tags/constants'
 
+import { toastError } from '@/hooks/toast-error'
 import { useAccountQuery, useAccountRefresh } from '@/hooks/use-account-query'
+import { useDebounced } from '@/hooks/use-debounced'
 import { useMatchCount } from '@/hooks/use-match-count'
 import { usePermissions } from '@/hooks/use-permissions'
-import { useToast } from '@/hooks/use-toast'
 
 import { fileRow, typedGroups } from './find-groups'
 import { rememberFind } from './find-memory'
@@ -49,16 +48,15 @@ const DEBOUNCE_MS = 150
 
 export type Lookup =
   | { state: 'idle' }
-  | { state: 'loading'; query: string; previous: FindResults | null }
+  | { state: 'loading'; previous: FindResults | null }
   | { state: 'done'; query: string; results: FindResults }
-  | { state: 'failed'; query: string }
+  | { state: 'failed' }
 
 export interface FindRow {
   value: string
   icon: ReactNode
   title: string
   meta?: string
-  /** What Enter does. */
   run: () => void | Promise<void>
   /** What ⌘/Ctrl+Enter copies. */
   copy?: string
@@ -75,7 +73,6 @@ export interface FindGroup {
 }
 
 export interface FindOptions {
-  /** What's in the field, as typed. */
   query: string
   /**
    * Where search is. The library's own field narrows the grid below it as you
@@ -84,7 +81,8 @@ export interface FindOptions {
    * files, links, pages and settings too.
    */
   place: 'library' | 'overlay'
-  features: InstanceFeatures
+  /** The overlay's, for the pages and settings it lists. */
+  features?: InstanceFeatures
   /** Puts the list away. `false` when a row went somewhere: focus stays there. */
   close: (restoreFocus?: boolean) => void
   /**
@@ -92,7 +90,7 @@ export interface FindOptions {
    * library's field puts back the search it had before these words.
    */
   leaving: () => void
-  onManageTags: (start?: 'new') => void
+  onManageTags?: (start?: 'new') => void
   /** The library's field: adds the filter the words named, in place. */
   narrow?: (changes: Narrowing) => void
   /** The library's field: what's narrowing the grid now. */
@@ -106,7 +104,6 @@ export type SuggestionContext = Parameters<typeof suggestFilters>[2]
 /** Whatever a row needs from the field it's listed under. */
 export interface RowContext {
   user: Permissions['user']
-  can: Permissions['can']
   query: string
   trimmed: string
   reason: HoldReason
@@ -120,21 +117,8 @@ export interface RowContext {
   go: (href: string, handsBack?: boolean) => void
   close: (restoreFocus?: boolean) => void
   leaving: () => void
-  onManageTags: (start?: 'new') => void
+  onManageTags?: (start?: 'new') => void
   openFile: (file: FileType) => void
-}
-
-/** Holds the busy flag up while `work` runs, however it ends. */
-async function whileBusy(
-  setBusy: Dispatch<SetStateAction<boolean>>,
-  work: () => Promise<void>
-) {
-  setBusy(true)
-  try {
-    await work()
-  } finally {
-    setBusy(false)
-  }
 }
 
 /**
@@ -152,7 +136,7 @@ export function useFind({
   narrow,
   filters,
 }: FindOptions) {
-  const { user, can } = usePermissions()
+  const { user } = usePermissions()
   const { resolvedTheme } = useTheme()
   const inLibrary = place === 'library'
   const trimmed = query.trim()
@@ -163,16 +147,10 @@ export function useFind({
     leaving,
   })
   const [busy, setBusy] = useState(false)
-  const places = useMemo(() => placesFor(user, features), [user, features])
-  const starts = useMemo(
-    () => startsFor(user, places, features),
-    [user, places, features]
-  )
-  // Once per change of words: a long paste is scanned once, not per render.
-  const { reason, secret: heldTextSecret } = useMemo(
-    () => searchHold(query),
-    [query]
-  )
+  const places = features ? placesFor(user, features) : []
+  const starts = features ? startsFor(user, places, features) : []
+  // The compiler doesn't memoize this one: a long paste is scanned once here.
+  const { reason, secret } = useMemo(() => searchHold(query), [query])
   const carried =
     reason === 'link' ? linkCarriesCredential(asLink(trimmed) ?? '') : null
 
@@ -183,15 +161,14 @@ export function useFind({
   // Nothing to search when the role can list none of what's searched.
   const canSearch = canFiles || allows(user, 'viewLinks')
   const { lookup, retry } = useLookup(trimmed, !!reason || !canSearch)
+  // A folder or filter hides the rest of the library from the grid, so the
+  // library's field offers the matches from everywhere as well.
   const keptOut = useKeptOut(
     trimmed,
     reason,
-    narrowedLibrary(inLibrary, onFiles, params, filters)
-  )
-  const origin = useSyncExternalStore(
-    subscribeToNothing,
-    browserOrigin,
-    noOrigin
+    filters && (filters.folder || isNarrowed({ ...filters, search: '' }))
+      ? filters
+      : undefined
   )
 
   // With nothing typed the overlay lists the newest files; the library's
@@ -200,7 +177,6 @@ export function useFind({
 
   const ctx: RowContext = {
     user,
-    can,
     query,
     trimmed,
     reason,
@@ -224,11 +200,8 @@ export function useFind({
         canFiles,
         context,
         keptOut,
-        origin,
         retry,
-        held: {
-          heldTextSecret,
-        },
+        secret,
         places,
         // The theme row names the theme it switches to, once that's known.
         starts: resolvedTheme
@@ -240,8 +213,6 @@ export function useFind({
   const shown = lookup.state === 'loading' ? markStale(groups) : groups
   const rows = shown.flatMap((group) => group.rows)
   const choosable = rows.filter((row) => !row.stale)
-
-  const copy = useCopyLink()
 
   return {
     groups: shown,
@@ -259,33 +230,13 @@ export function useFind({
     }),
     busy,
     trimmed,
-    copy,
+    copy: copyLink,
   }
 }
-
-/** Address keys that don't narrow what the library's grid shows. */
-const UNNARROWING = new Set(['search', 'sortBy', 'groupBy', 'file', 'link'])
-const narrowsLibrary = (key: string) => !UNNARROWING.has(key)
 
 /** With nothing typed the overlay lists the newest files. */
 const recentGroups = (rows: FindRow[]): FindGroup[] =>
   rows.length ? [{ heading: 'Recent', rows }] : []
-
-/**
- * A folder or filter hides the rest of the library from the grid, so the
- * library's field shows matching files from everywhere as well: its filters,
- * when they narrow.
- */
-function narrowedLibrary(
-  inLibrary: boolean,
-  onFiles: boolean,
-  params: ReturnType<typeof useSearchParams>,
-  filters: LibraryFilters | undefined
-) {
-  return inLibrary && onFiles && [...params.keys()].some(narrowsLibrary)
-    ? filters
-    : undefined
-}
 
 /** What the list says about itself beside its rows. */
 function listState({
@@ -314,9 +265,7 @@ function listState({
       lookup.state !== 'loading' &&
       lookup.state !== 'failed',
     announcement: announce(trimmed, lookup.state, inLibrary, rows.length),
-    /** New words are on their way to an answer. */
     searching: lookup.state === 'loading',
-    /** The words have their answer. */
     answered: lookup.state === 'done',
   }
 }
@@ -336,18 +285,12 @@ function markStale(groups: FindGroup[]): FindGroup[] {
 }
 
 /** Copies a link, and says whether it could. */
-function useCopyLink() {
-  const { toast } = useToast()
-  return async (text: string) => {
-    if (await copyText(text)) toast({ title: 'Link copied' })
-    else
-      toast({
-        title: 'Couldn’t copy',
-        description: 'Open it and copy the address from your browser.',
-        variant: 'destructive',
-      })
-  }
-}
+const copyLink = (link: string) =>
+  copyAndSay(link, {
+    done: 'Link copied',
+    failed: 'Couldn’t copy',
+    hint: 'Open it and copy the address from your browser.',
+  })
 
 /** Where rows go: another page, or a file's sheet over this one. */
 function useRowNavigation({
@@ -403,34 +346,26 @@ function useSaveTheme(
   setBusy: Dispatch<SetStateAction<boolean>>,
   close: () => void
 ) {
-  const { toast } = useToast()
   const refreshAppearance = useAccountRefresh(PERSONAL_APPEARANCE)
-  return (themeMode: 'light' | 'dark') =>
-    whileBusy(setBusy, async () => {
-      try {
-        await apiRequest('/api/customization/preferences', {
-          method: 'PATCH',
-          body: { themeMode },
-          fallback: 'Try again.',
-        })
-        await refreshAppearance()
-        close()
-      } catch (failure) {
-        toast({
-          title: 'Couldn’t switch theme',
-          description: failure instanceof Error ? failure.message : undefined,
-          variant: 'destructive',
-        })
-      }
-    })
+  return async (themeMode: 'light' | 'dark') => {
+    setBusy(true)
+    try {
+      await apiRequest('/api/customization/preferences', {
+        method: 'PATCH',
+        body: { themeMode },
+        fallback: 'Try again.',
+      })
+      await refreshAppearance()
+      close()
+    } catch (failure) {
+      toastError('Couldn’t switch theme', errorMessage(failure))
+    }
+    setBusy(false)
+  }
 }
 
 /** The groups a search answers, whose rows go stale when new words come. */
 const RESULT_GROUPS = new Set(['Files', 'Folders', 'Links'])
-
-const subscribeToNothing = () => () => {}
-const browserOrigin = () => window.location.origin
-const noOrigin = () => ''
 
 /** What the status line says about the list. */
 function announce(
@@ -481,7 +416,6 @@ function startLookup(current: Lookup, trimmed: string): Lookup {
     ? current
     : {
         state: 'loading',
-        query: trimmed,
         previous:
           current.state === 'done'
             ? current.results
@@ -523,8 +457,7 @@ function useLookup(trimmed: string, held: boolean) {
       }).then(
         (results) => setLookup({ state: 'done', query: trimmed, results }),
         () => {
-          if (!controller.signal.aborted)
-            setLookup({ state: 'failed', query: trimmed })
+          if (!controller.signal.aborted) setLookup({ state: 'failed' })
         }
       )
     }, DEBOUNCE_MS)
@@ -537,16 +470,12 @@ function useLookup(trimmed: string, held: boolean) {
   return {
     lookup,
     retry: () => setRetry((value) => value + 1),
-    /** Whether these are still the words in the field. */
   }
 }
 
 /**
- * Whether the folder or filters keep a match out of the grid is the grid's
- * own question, so the endpoint that fills it answers, for any words the grid
- * takes: the words counted in the whole library and in this view. (The lookup
- * can't: it wants two letters, and reads the text in images from three; the
- * grid takes one.) `filters` only for the library's field over a narrowed view.
+ * Whether the folder or filters keep a match out of the grid. The endpoint
+ * that fills the grid counts it: the lookup needs two letters, the grid one.
  */
 function useKeptOut(
   trimmed: string,
@@ -554,11 +483,7 @@ function useKeptOut(
   filters: LibraryFilters | undefined
 ) {
   // The words once typing pauses: what the counts are asked for.
-  const [settled, setSettled] = useState('')
-  useEffect(() => {
-    const timer = setTimeout(() => setSettled(trimmed), DEBOUNCE_MS)
-    return () => clearTimeout(timer)
-  }, [trimmed])
+  const settled = useDebounced(trimmed, DEBOUNCE_MS)
   const counted =
     !!filters &&
     (!reason || reason === 'short') &&

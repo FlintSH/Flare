@@ -3,7 +3,7 @@ import * as z from 'zod'
 
 import { getConfig } from '@/lib/config'
 import { hashFilePassword } from '@/lib/files/password-hash'
-import { FILE_PASSWORD_MIN_LENGTH } from '@/lib/files/password-policy'
+import { FILE_PASSWORD_MIN_LENGTH } from '@/lib/files/password-rules'
 import { uploadLimiter } from '@/lib/security/rate-limit'
 import { uploadCapacity } from '@/lib/uploads/capacity'
 import { PROFILE_TAG_LIMIT } from '@/lib/uploads/defaults'

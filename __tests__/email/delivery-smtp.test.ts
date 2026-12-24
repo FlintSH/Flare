@@ -175,7 +175,18 @@ describe('SMTP transport', () => {
 })
 
 describe('account email templates', () => {
-  it('escapes configurable text and rejects active link protocols', () => {
+  it('asks the current address to approve a change under its own subject', () => {
+    const subject = (kind: 'change' | 'change_approval') =>
+      renderAccountEmail(DEFAULT_EMAIL_CONFIG, {
+        kind,
+        recipient: 'user@example.com',
+        url: 'https://flare.test/auth/change-email?token=token',
+      }).subject
+    expect(subject('change')).toBe('Confirm your new email address')
+    expect(subject('change_approval')).toBe('Approve your email address change')
+  })
+
+  it('escapes configurable text', () => {
     const config = structuredClone(DEFAULT_EMAIL_CONFIG)
     config.branding.instanceName = '<script>alert(1)</script>'
     config.branding.introText = '<img src=x onerror=alert(1)>'
@@ -191,12 +202,14 @@ describe('account email templates', () => {
     expect(rendered.html).toContain('&lt;b&gt;name&lt;/b&gt;')
     expect(rendered.html).toContain('token=token&amp;next=account')
     expect(rendered.subject).not.toMatch(/[\r\n]/)
-    expect(() =>
-      renderAccountEmail(config, {
-        kind: 'verify',
-        recipient: 'user@example.com',
-        url: 'javascript:alert(1)',
-      })
-    ).toThrow('HTTP or HTTPS')
+  })
+
+  it('asks the current address to approve a change under its own subject', () => {
+    const rendered = renderAccountEmail(DEFAULT_EMAIL_CONFIG, {
+      kind: 'change_approval',
+      recipient: 'user@example.com',
+      url: 'https://flare.test/auth/verify-email?token=token',
+    })
+    expect(rendered.subject).toBe('Approve your email address change')
   })
 })

@@ -1,12 +1,13 @@
-// What the Connections list says about each screenshot tool: its name, where
-// it runs, and the words around its download.
-import type { UploaderClientId } from '@/lib/uploads/uploader-clients/catalog'
+// What the Connections list says about each screenshot tool: where it
+// runs, and the words around its download.
+import {
+  type UploaderClientId,
+  uploaderClientCatalog,
+} from '@/lib/uploads/uploader-clients/catalog'
 
 import type { ToolSwitches } from './tool-switches'
 
 type ToolCopy = {
-  /** The tool's name: its chip, and what a new connection is called. */
-  name: string
   /** Where it runs and what its file does. */
   about: string
   /** The button that makes the file and saves it. */
@@ -17,7 +18,6 @@ type ToolCopy = {
 
 export const TOOL_COPY: Record<UploaderClientId, ToolCopy> = {
   sharex: {
-    name: 'ShareX',
     about: 'On Windows, open the .sxcu file in ShareX.',
     download: () => 'Download config',
     downloaded: {
@@ -26,7 +26,6 @@ export const TOOL_COPY: Record<UploaderClientId, ToolCopy> = {
     },
   },
   itake: {
-    name: 'iTake',
     about: 'On macOS 15 or later, import the .itup file into iTake.',
     download: () => 'Download config',
     downloaded: {
@@ -35,7 +34,6 @@ export const TOOL_COPY: Record<UploaderClientId, ToolCopy> = {
     },
   },
   flameshot: {
-    name: 'Flameshot',
     about: 'On Linux, run the script with Bash.',
     download: () => 'Download script',
     downloaded: {
@@ -45,7 +43,6 @@ export const TOOL_COPY: Record<UploaderClientId, ToolCopy> = {
     },
   },
   spectacle: {
-    name: 'Spectacle',
     about: 'On KDE Plasma, run the screenshot or recording script with Bash.',
     download: ({ spectacle }) =>
       `Download ${spectacle.scriptType === 'recording' ? 'recording' : 'screenshot'} script`,
@@ -56,7 +53,6 @@ export const TOOL_COPY: Record<UploaderClientId, ToolCopy> = {
     },
   },
   bash: {
-    name: 'Bash script',
     about: 'Pass a file path to the script, as in bash upload.sh photo.png.',
     download: () => 'Download script',
     downloaded: {
@@ -68,4 +64,4 @@ export const TOOL_COPY: Record<UploaderClientId, ToolCopy> = {
 
 /** A tool's name, or what to call a connection made for one no longer known. */
 export const toolName = (tool: UploaderClientId | null) =>
-  tool ? TOOL_COPY[tool].name : 'Screenshot tool'
+  tool ? uploaderClientCatalog[tool].label : 'Screenshot tool'

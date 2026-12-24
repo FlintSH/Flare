@@ -5,11 +5,7 @@ type Env = Record<string, string | undefined>
 
 const DEFAULT_PORT = 3000
 
-// The server records its port here once it listens. Bundles share one copy.
-const portKey = Symbol.for('flare.http.listen-port')
-const processState = globalThis as typeof globalThis & {
-  [portKey]?: number
-}
+let listeningOn: number | undefined
 
 /** `PORT`, or 3000 when it is unset or not a port number. */
 export function listenPort(env: Env = process.env): number {
@@ -19,10 +15,10 @@ export function listenPort(env: Env = process.env): number {
 
 /**
  * The one address `FLARE_LISTEN_HOST` names, or null to listen on every IPv4
- * and IPv6 address, as `next start` did. Without it, an IP address in
- * `HOSTNAME` counts too, because the 3.2.0 image listened on that one alone,
- * and ignoring it would open a port someone keeps local. A name there never
- * counts: login shells and container runtimes set it to the machine's name.
+ * and IPv6 address. Without it, an IP address in `HOSTNAME` counts too: the
+ * 3.2.0 image listened on that one alone, and ignoring it would open a port
+ * someone keeps local. A name there never counts: login shells and container
+ * runtimes set it to the machine's name.
  */
 export function listenHost(env: Env = process.env): string | null {
   const value = env.FLARE_LISTEN_HOST?.trim()
@@ -35,7 +31,7 @@ export function listenHost(env: Env = process.env): string | null {
 
 /** Records the port the server listens on, which the OS picks for port 0. */
 export function recordListenPort(port: number) {
-  processState[portKey] = port
+  listeningOn = port
 }
 
 function isLoopback(host: string) {
@@ -48,11 +44,10 @@ function isLoopback(host: string) {
 
 /**
  * The origin people have when they open Flare directly rather than through
- * its public address, such as `http://localhost:3000`. It is `localhost` and
- * the port Flare listens on, unless it listens on one address
- * that isn't a loopback one. As with the Next.js server Flare ran on before,
- * `X-Forwarded-Proto: https` makes the scheme `https`, and neither `Host`
- * nor `X-Forwarded-Host` is ever read.
+ * its public address, such as `http://localhost:3000`: `localhost`, unless
+ * Flare listens on one address that isn't a loopback one. `X-Forwarded-Proto:
+ * https` makes the scheme `https`, and neither `Host` nor `X-Forwarded-Host` is
+ * ever read.
  */
 export function listenOrigin(headers: HeaderSource): string | null {
   const host = listenHost()
@@ -65,10 +60,6 @@ export function listenOrigin(headers: HeaderSource): string | null {
   const scheme = headers.get('x-forwarded-proto')?.includes('https')
     ? 'https'
     : 'http'
-  const port = processState[portKey] ?? listenPort()
-  try {
-    return new URL(`${scheme}://${name}:${port}`).origin
-  } catch {
-    return null
-  }
+  const port = listeningOn ?? listenPort()
+  return URL.parse(`${scheme}://${name}:${port}`)?.origin ?? null
 }

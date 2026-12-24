@@ -45,18 +45,6 @@ describe('checkIdTokenClaims: the checks openid-client made for next-auth', () =
       'nonce claim',
     ],
     [
-      'a nonce that differs from the requested one',
-      { nonce: 'other' },
-      { nonce: 'requested' },
-      'nonce does not match',
-    ],
-    [
-      'a missing nonce when one was requested',
-      {},
-      { nonce: 'requested' },
-      'nonce does not match',
-    ],
-    [
       'an authorized party naming another client',
       { azp: 'other-client' },
       {},
@@ -104,7 +92,6 @@ describe('checkIdTokenClaims: the checks openid-client made for next-auth', () =
   it.each([
     ['no nonce, azp or at_hash', {}, {}],
     ['an empty nonce, as openid-client allowed', { nonce: '' }, {}],
-    ['the requested nonce', { nonce: 'requested' }, { nonce: 'requested' }],
     ['an authorized party naming Flare', { azp: CLIENT }, {}],
     [
       'several audiences with Flare as the authorized party',

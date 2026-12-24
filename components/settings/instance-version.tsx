@@ -1,5 +1,3 @@
-'use client'
-
 import { useEffect, useState } from 'react'
 
 import type { BuildInfo, UpdateInfo } from '@/types/dto/updates'
@@ -9,17 +7,16 @@ import { Button } from '@/components/ui/button'
 
 import { apiRequest } from '@/lib/client/request'
 
-type UpdateCheck = { ok: true; data: UpdateInfo } | { ok: false }
-
-async function requestUpdateInfo(signal?: AbortSignal): Promise<UpdateCheck> {
+async function requestUpdateInfo(
+  signal?: AbortSignal
+): Promise<UpdateInfo | null> {
   try {
-    const data = await apiRequest<UpdateInfo>('/api/updates/check', {
+    return await apiRequest<UpdateInfo>('/api/updates/check', {
       signal,
       whole: true,
     })
-    return { ok: true, data }
   } catch {
-    return { ok: false }
+    return null
   }
 }
 
@@ -29,9 +26,9 @@ export function InstanceVersion({ buildInfo }: { buildInfo: BuildInfo }) {
   const [updateInfo, setUpdateInfo] = useState<UpdateInfo | null>(null)
   const [error, setError] = useState<string | null>(null)
 
-  const applyCheck = (result: UpdateCheck) => {
-    setUpdateInfo(result.ok ? result.data : null)
-    setError(result.ok ? null : 'Update check failed. Try again.')
+  const applyCheck = (result: UpdateInfo | null) => {
+    setUpdateInfo(result)
+    setError(result ? null : 'Update check failed. Try again.')
     setIsChecking(false)
   }
 
@@ -102,7 +99,6 @@ export function InstanceVersion({ buildInfo }: { buildInfo: BuildInfo }) {
         >
           <RefreshCw
             className={`h-3.5 w-3.5${isChecking ? ' animate-spin' : ''}`}
-            aria-hidden="true"
           />
           <span className="hidden sm:inline">
             {isChecking ? 'Checking…' : 'Check for updates'}
@@ -150,7 +146,7 @@ function UpdateStatus({
         {isRolling
           ? 'Update available'
           : `Update available: ${updateInfo.latestVersion}`}
-        <ArrowUpRight className="h-3.5 w-3.5" aria-hidden="true" />
+        <ArrowUpRight className="h-3.5 w-3.5" />
       </a>
       {isRolling &&
         updateInfo.latestCommitSha &&

@@ -34,7 +34,6 @@ const DEADLOCK_CHECKED_MODELS = new Set([
 
 const DIRECT_MODULES = [
   'components/auth/security-api.ts',
-  'components/customization/personal-appearance.ts',
   'components/dashboard/user-list-utils.ts',
   'components/file/checker-tone.ts',
   'components/file/viewer/types.ts',

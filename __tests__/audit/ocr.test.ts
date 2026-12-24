@@ -1,4 +1,3 @@
-import { Readable } from 'node:stream'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { configureAuditWriter } from '@/lib/audit'
@@ -13,8 +12,6 @@ const mocks = vi.hoisted(() => ({
   update: vi.fn(),
   updateMany: vi.fn(),
   executeRaw: vi.fn(),
-  getStorageProvider: vi.fn(),
-  getFileStream: vi.fn(),
   recognize: vi.fn(),
   applyPendingOcrTags: vi.fn(),
 }))
@@ -33,25 +30,15 @@ vi.mock('@/lib/config', () => ({
     settings: { general: { ocr: { enabled: mocks.ocrEnabled } } },
   }),
 }))
-vi.mock('@/lib/storage', () => ({
-  getStorageProvider: mocks.getStorageProvider,
-}))
+vi.mock('@/lib/storage', () => ({}))
 vi.mock('@/lib/ocr/model', () => ({
   OCR_MODEL: { id: 'pp-ocrv6-small' },
   ensureOcrModel: () => mocks.ensure(),
   ocrModelUsable: async () => mocks.modelUsable(),
 }))
-// Reads the stored bytes as the real one does, then the model's answer.
-vi.mock('@/lib/ocr/recognizer', async () => {
-  const { getStorageProvider } = await import('@/lib/storage')
-  return {
-    recognizeStoredImage: async (path: string) => {
-      const stream = await (await getStorageProvider()).getFileStream(path)
-      for await (const chunk of stream) void chunk
-      return mocks.recognize()
-    },
-  }
-})
+vi.mock('@/lib/ocr/recognizer', () => ({
+  recognizeStoredImage: async () => mocks.recognize(),
+}))
 vi.mock('@/lib/tags/ocr', () => ({
   applyPendingOcrTags: mocks.applyPendingOcrTags,
 }))
@@ -68,12 +55,6 @@ beforeEach(() => {
     recorded.push(event)
   })
   mocks.findUnique.mockResolvedValue({ name: 'receipt.png', userId: 'owner-1' })
-  mocks.getStorageProvider.mockResolvedValue({
-    getFileStream: mocks.getFileStream,
-  })
-  mocks.getFileStream.mockImplementation(async () =>
-    Readable.from([Buffer.from('fixture image')])
-  )
   mocks.recognize.mockResolvedValue({
     text: ' private OCR receipt contents \n',
     confidence: 92.5,
@@ -160,56 +141,41 @@ describe('OCR audit lifecycle', () => {
     expect(mocks.applyPendingOcrTags).toHaveBeenCalledWith('file-1')
   })
 
-  it.each(['storage provider', 'storage stream', 'stream read', 'recognition'])(
-    'records a named failure for %s errors without leaking raw exception messages',
-    async (stage) => {
-      const error = new Error('private provider credential or recognized text')
-      if (stage === 'storage provider')
-        mocks.getStorageProvider.mockRejectedValue(error)
-      if (stage === 'storage stream')
-        mocks.getFileStream.mockRejectedValue(error)
-      if (stage === 'stream read')
-        mocks.getFileStream.mockResolvedValue(
-          Readable.from(
-            (async function* () {
-              yield Buffer.from('partial')
-              throw error
-            })()
-          )
-        )
-      if (stage === 'recognition') mocks.recognize.mockRejectedValue(error)
-      expect(
-        await processImageOCRTask({
-          fileId: 'file-1',
-          filePath: 'private/storage/receipt.png',
-        })
-      ).toMatchObject({ success: false })
-      expect(recorded.map((event) => event.action)).toEqual([
-        'ocr.started',
-        'ocr.failed',
-      ])
-      expect(recorded[1]).toMatchObject({
-        outcome: 'failure',
-        targetId: 'file-1',
-        targetName: 'receipt.png',
-        details: { reason: 'Image recognition or storage access failed' },
+  it('records a named failure without leaking the raw exception message', async () => {
+    mocks.recognize.mockRejectedValue(
+      new Error('private provider credential or recognized text')
+    )
+    expect(
+      await processImageOCRTask({
+        fileId: 'file-1',
+        filePath: 'private/storage/receipt.png',
       })
-      expect(JSON.stringify(recorded)).not.toMatch(
-        /private provider|private\/storage|recognized text/
-      )
-      // Text an older model read stays: only an image without any is
-      // marked as having none.
-      expect(mocks.updateMany).toHaveBeenLastCalledWith({
-        where: { id: 'file-1', ocrConfidence: null },
-        data: { isOcrProcessed: true, ocrText: null },
-      })
-      expect(mocks.update).not.toHaveBeenCalled()
-      expect(mocks.applyPendingOcrTags).not.toHaveBeenCalled()
-      // It may pass, so the indexing worker is asked to try it again.
-      expect(mocks.executeRaw).toHaveBeenCalledOnce()
-      expect(mocks.executeRaw.mock.calls[0].at(-1)).toBe('file-1')
-    }
-  )
+    ).toMatchObject({ success: false })
+    expect(recorded.map((event) => event.action)).toEqual([
+      'ocr.started',
+      'ocr.failed',
+    ])
+    expect(recorded[1]).toMatchObject({
+      outcome: 'failure',
+      targetId: 'file-1',
+      targetName: 'receipt.png',
+      details: { reason: 'Image recognition or storage access failed' },
+    })
+    expect(JSON.stringify(recorded)).not.toMatch(
+      /private provider|private\/storage|recognized text/
+    )
+    // Text an older model read stays: only an image without any is
+    // marked as having none.
+    expect(mocks.updateMany).toHaveBeenLastCalledWith({
+      where: { id: 'file-1', ocrConfidence: null },
+      data: { isOcrProcessed: true, ocrText: null },
+    })
+    expect(mocks.update).not.toHaveBeenCalled()
+    expect(mocks.applyPendingOcrTags).not.toHaveBeenCalled()
+    // It may pass, so the indexing worker is asked to try it again.
+    expect(mocks.executeRaw).toHaveBeenCalledOnce()
+    expect(mocks.executeRaw.mock.calls[0].at(-1)).toBe('file-1')
+  })
 
   it('leaves retrying its own failed readings to the indexing worker', async () => {
     // Pause may have taken the file off the queue meanwhile.

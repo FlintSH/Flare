@@ -76,9 +76,9 @@ describe('the sheet for several files', () => {
       ],
       ...all
     )
-    expect(html).toContain('<h2>5 files</h2>')
+    expect(html).toContain('<h2>5\u00a0files</h2>')
     expect(html).toContain('<p>a.png, b.png, c.png and 2 more</p>')
-    expect(sheet([file('a.png')], ...all)).toContain('<h2>1 file</h2>')
+    expect(sheet([file('a.png')], ...all)).toContain('<h2>1\u00a0file</h2>')
   })
 
   it('has the file sheet’s Access and Expires rows, and no others', () => {

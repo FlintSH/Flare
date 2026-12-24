@@ -5,13 +5,6 @@ import { HttpError } from '@/lib/http/errors'
 import { type RuleSource, matchesTagRule } from '@/lib/tags/constants'
 import { PROFILE_TAG_LIMIT } from '@/lib/uploads/defaults'
 
-export class TagError extends HttpError {
-  constructor(message: string, status = 400) {
-    super(status, message)
-    this.name = 'TagError'
-  }
-}
-
 export async function validateOwnedTagIds(
   userId: string,
   tagIds: string[],
@@ -19,13 +12,14 @@ export async function validateOwnedTagIds(
 ): Promise<string[]> {
   const ids = [...new Set(tagIds)]
   if (ids.length > PROFILE_TAG_LIMIT)
-    throw new TagError(`Choose up to ${PROFILE_TAG_LIMIT} tags.`)
+    throw new HttpError(400, `Choose up to ${PROFILE_TAG_LIMIT} tags.`)
   if (!ids.length) return ids
   const count = await (transaction ?? prisma).vaultTag.count({
     where: { userId, id: { in: ids } },
   })
   if (count !== ids.length)
-    throw new TagError(
+    throw new HttpError(
+      400,
       'One or more tags are unavailable. Choose your tags again.'
     )
   return ids
@@ -84,12 +78,12 @@ export async function changeFileTags(
       where: { id: input.tagId, userId },
       select: { id: true },
     })
-    if (!tag) throw new TagError('Tag not found.', 404)
+    if (!tag) throw new HttpError(404, 'Tag not found.')
     const ownedFiles = await tx.file.count({
       where: { id: { in: fileIds }, userId },
     })
     if (ownedFiles !== fileIds.length)
-      throw new TagError('One or more files are unavailable.', 404)
+      throw new HttpError(404, 'One or more files are unavailable.')
     const excluded = input.action === 'remove'
     await tx.vaultFileTag.createMany({
       data: fileIds.map((fileId) => ({ fileId, tagId: tag.id, excluded })),
@@ -112,9 +106,10 @@ export async function applyTagToExistingFiles(
     where: { id: tagId, userId },
     select: { id: true, ruleSource: true, ruleText: true },
   })
-  if (!tag) throw new TagError('Tag not found.', 404)
+  if (!tag) throw new HttpError(404, 'Tag not found.')
   if (!tag.ruleSource || !tag.ruleText)
-    throw new TagError(
+    throw new HttpError(
+      400,
       'Add an automatic rule before applying it to existing files.'
     )
 

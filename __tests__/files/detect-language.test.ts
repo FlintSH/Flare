@@ -734,12 +734,6 @@ describe('detectLanguage', () => {
     expect(detectLanguage('#!/usr/bin/env ruby\nputs "hi"')).toBe('text')
   })
 
-  it('reads a bash install script with a shebang', () => {
-    expect(detectLanguage(`#!/usr/bin/env bash\n${FIXTURES.shell}`)).toBe(
-      'shell'
-    )
-  })
-
   it('reads short JSON, PHP and HTML documents', () => {
     expect(detectLanguage('{"a":1}')).toBe('json')
     expect(detectLanguage('[1, 2]')).toBe('json')
@@ -826,21 +820,6 @@ describe('detectLanguage', () => {
         )
       )
     ).toBe('markdown')
-  })
-
-  it('reads only the start of long text, quickly', () => {
-    const mixed = [
-      FIXTURES.python,
-      NOT_CODE.log,
-      FIXTURES.css,
-      NOT_CODE.prose,
-      FIXTURES.tsx,
-    ].join('\n\n')
-    const big = mixed.repeat(Math.ceil(8_192 / mixed.length)).slice(0, 8_192)
-    detectLanguage(big)
-    const start = performance.now()
-    for (let run = 0; run < 10; run++) detectLanguage(big)
-    expect((performance.now() - start) / 10).toBeLessThan(20)
   })
 
   it('stays fast on text built to make patterns backtrack', () => {

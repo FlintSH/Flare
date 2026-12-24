@@ -47,7 +47,8 @@ async function canListenOn(address: string) {
 
 async function startFlare(
   env: Record<string, string> = {},
-  preload?: string
+  preload?: string,
+  cwd?: string
 ): Promise<Flare> {
   const port = await freePort()
   // Uploads and temporary files go to a folder of the test's own, and
@@ -59,7 +60,7 @@ async function startFlare(
     'bun',
     [...(preload ? ['--preload', preload] : []), ENTRY],
     {
-      cwd: directory,
+      cwd: cwd ?? directory,
       env: {
         PATH: process.env.PATH,
         HOME: process.env.HOME,
@@ -312,7 +313,7 @@ async function servedAsset(flare: Flare, name: string, size: number) {
 
 /**
  * Downloads `pathname` on a connection of its own, reading `rate` bytes a
- * second, and stops reading for good once `stopAt` bytes have arrived.
+ * second, and stops once `stopAt` bytes have arrived until `resume` is called.
  */
 function slowDownload(
   port: number,
@@ -323,30 +324,32 @@ function slowDownload(
   let incoming: IncomingMessage | undefined
   let reachedStop: () => void = () => {}
   const stopped = new Promise<void>((resolve) => (reachedStop = resolve))
-  const finished = new Promise<{ bytes: number; at: number }>(
-    (resolve, reject) => {
-      const outgoing = request(
-        { host: '127.0.0.1', port, path: pathname, agent: false },
-        (response) => {
-          incoming = response
-          response.on('data', (chunk: Buffer) => {
-            received += chunk.length
-            response.pause()
-            if (received >= stopAt) return reachedStop()
-            setTimeout(() => response.resume(), (chunk.length / rate) * 1000)
-          })
-          response.on('end', () => resolve({ bytes: received, at: Date.now() }))
-          response.on('error', reject)
-        }
-      )
-      outgoing.on('error', reject)
-      outgoing.end()
-    }
-  )
+  const finished = new Promise<number>((resolve, reject) => {
+    const outgoing = request(
+      { host: '127.0.0.1', port, path: pathname, agent: false },
+      (response) => {
+        incoming = response
+        response.on('data', (chunk: Buffer) => {
+          received += chunk.length
+          response.pause()
+          if (received >= stopAt) return reachedStop()
+          setTimeout(() => response.resume(), (chunk.length / rate) * 1000)
+        })
+        response.on('end', () => resolve(received))
+        response.on('error', reject)
+      }
+    )
+    outgoing.on('error', reject)
+    outgoing.end()
+  })
   return {
     finished,
     stopped,
     received: () => received,
+    resume: () => {
+      stopAt = Number.POSITIVE_INFINITY
+      incoming?.resume()
+    },
     close: () => incoming?.destroy(),
   }
 }
@@ -361,21 +364,30 @@ suite('Flare server entry on SIGTERM during a download', () => {
     started.push(flare)
     const size = 16 * MiB
     const asset = await servedAsset(flare, 'delivery.bin', size)
-    const exited = flare.exited.then((code) => ({ code, at: Date.now() }))
-    // At 4 MiB/s the client is still reading 4 seconds in, while the last
-    // megabytes wait in the kernel's buffers once Flare has sent them.
-    const download = slowDownload(flare.port, asset, { rate: 4 * MiB })
+    // The client leaves the last 256 KiB in the kernel's buffers, where Flare
+    // has sent them but nobody has read them.
+    const download = slowDownload(flare.port, asset, {
+      rate: 4 * MiB,
+      stopAt: size - MiB / 4,
+    })
     while (download.received() < MiB) await sleep(20)
     flare.child.kill('SIGTERM')
 
-    const received = await download.finished
-    const exit = await exited
-    expect(received.bytes).toBe(size)
-    expect(exit.code).toBe(0)
-    // Before, Flare exited once the last bytes were queued, about a second
-    // before this client had read them.
-    expect(exit.at).toBeGreaterThanOrEqual(received.at)
-    expect(flare.output()).toMatch(/Waiting for 1 connection to finish/)
+    await download.stopped
+    const running = () => flare.child.exitCode === null
+    const waiting = /Waiting for 1 connection to finish/
+    while (running() && !waiting.test(flare.output())) await sleep(20)
+    expect(flare.output()).toMatch(waiting)
+    // Ten of Flare's checks, and well within the 5 seconds it allows a client
+    // that stops reading.
+    await sleep(1000)
+    expect(download.received()).toBeLessThan(size)
+    expect(running(), 'Flare exited before the client had the file').toBe(true)
+
+    download.resume()
+    expect(await download.finished).toBe(size)
+    expect(await flare.exited).toBe(0)
+    expect(flare.output()).not.toMatch(/Stopped waiting/)
   }, 60_000)
 
   it('stops waiting for a client that stops reading', async () => {
@@ -411,11 +423,18 @@ suite('Flare server entry on SIGTERM during a download', () => {
   }, 60_000)
 })
 
-suite('Flare server entry with FLARE_LISTEN_HOST', () => {
+suite('Flare server entry with FLARE_LISTEN_HOST and AUTH_SECRET', () => {
   let flare: Flare
 
   beforeAll(async () => {
-    flare = await startFlare({ FLARE_LISTEN_HOST: '127.0.0.1' }, STRAY_ERRORS)
+    flare = await startFlare(
+      {
+        FLARE_LISTEN_HOST: '127.0.0.1',
+        NEXTAUTH_SECRET: '',
+        AUTH_SECRET: 'server-entry-test-secret-for-a-disposable-database',
+      },
+      STRAY_ERRORS
+    )
   }, 40_000)
 
   afterAll(() => stopFlare(flare))
@@ -428,6 +447,13 @@ suite('Flare server entry with FLARE_LISTEN_HOST', () => {
     ).rejects.toThrow()
   })
 
+  it('takes AUTH_SECRET as the session secret when NEXTAUTH_SECRET is empty', async () => {
+    await expect
+      .poll(flare.output, { timeout: 10_000 })
+      .toContain('Startup tasks completed')
+    expect(flare.output()).not.toContain('NEXTAUTH_SECRET is not set')
+  }, 15_000)
+
   it('logs a stray error or rejection and keeps serving', async () => {
     flare.child.kill('SIGUSR2')
     // The two arrive in either order.
@@ -439,4 +465,37 @@ suite('Flare server entry with FLARE_LISTEN_HOST', () => {
     expect(flare.output()).toMatch(/Unhandled promise rejection/)
     expect((await send(flare.port, { path: '/api/health' })).status).toBe(200)
   })
+})
+
+suite('Flare server entry in development', () => {
+  let flare: Flare | undefined
+
+  afterAll(() => stopFlare(flare))
+
+  it('serves pages, modules and hot reload on one port, then exits on SIGTERM', async () => {
+    // Vite reads its settings and modules from the repository.
+    flare = await startFlare(
+      { NODE_ENV: 'development' },
+      undefined,
+      process.cwd()
+    )
+    const { port } = flare
+    const page = await send(port, { path: '/setup' })
+    expect(page.status).toBe(200)
+    expect(page.body).toContain('/client/main.tsx')
+
+    const script = await send(port, { path: '/client/main.tsx' })
+    expect(script.status).toBe(200)
+    expect(script.headers['content-type']).toContain('javascript')
+
+    const hotReload = new WebSocket(`ws://127.0.0.1:${port}/`, 'vite-hmr')
+    const greeting = await new Promise((resolve, reject) => {
+      hotReload.onmessage = (event) => resolve(event.data)
+      hotReload.onerror = reject
+    })
+    expect(greeting).toBe('{"type":"connected"}')
+
+    flare.child.kill('SIGTERM')
+    expect(await flare.exited, flare.output()).toBe(0)
+  }, 60_000)
 })

@@ -5,11 +5,11 @@ import sharp from 'sharp'
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import {
-  THUMBNAIL_WIDTHS,
   resizedThumbnail,
   thumbnailState,
   thumbnailWidth,
 } from '@/lib/files/thumbnail'
+import { THUMBNAIL_WIDTHS } from '@/lib/files/urls'
 
 const mocks = vi.hoisted(() => ({
   getFileStream: vi.fn(),

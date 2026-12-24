@@ -1,6 +1,6 @@
 import type { FlareConfig } from './index'
 
-type OidcSettings = FlareConfig['settings']['general']['oidc']
+export type OidcSettings = FlareConfig['settings']['general']['oidc']
 
 function trimTrailingSlashes(value: string) {
   let end = value.length

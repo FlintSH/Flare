@@ -1,14 +1,13 @@
 import { useEffect, useRef, useState } from 'react'
 
+import type { UploadPageData } from '@/client/bootstrap'
+
 import { onHandoff, takeHandoff } from '@/lib/client/handoff'
-import { apiRequest } from '@/lib/client/request'
 import { folderDestination } from '@/lib/library/contract'
-import { useRouter, useSearchParams } from '@/lib/router/navigation'
-import type { SavedUploadSettings } from '@/lib/uploads/saved-settings'
+import { useSearchParams } from '@/lib/router/navigation'
 import type { TrayFile } from '@/lib/uploads/tray'
 import { cn } from '@/lib/utils'
 
-import { useToast } from '@/hooks/use-toast'
 import { useUploadTray } from '@/hooks/use-upload-tray'
 
 import { batchSummary, queueIsPaused } from './batch-summary'
@@ -21,17 +20,27 @@ import {
   EmptyDropZone,
   RefusedNote,
 } from './upload-batch'
-import { UploadTips, type UploadTipsShown } from './upload-tips'
+import { UploadTips } from './upload-tips'
+import { useDropAnywhere } from './use-drop-anywhere'
 import {
   uploadSettings,
   useCopyShortcut,
-  useDropAnywhere,
   usePasteFiles,
   useTabTitleProgress,
   useTrayActions,
 } from './use-upload-form'
 import { useUploadIngestion } from './use-upload-ingestion'
 import { useUploadOptions } from './use-upload-options'
+
+const TIPS_HIDDEN_KEY = 'flare:upload-tips-hidden'
+
+function readTipsHidden() {
+  try {
+    return localStorage.getItem(TIPS_HIDDEN_KEY) !== null
+  } catch {
+    return false
+  }
+}
 
 /**
  * The Upload page. Files and entire folders go up the moment they land, with
@@ -42,16 +51,8 @@ export function UploadForm({
   maxSize,
   saved,
   folder,
-  tips: initialTips = null,
-}: {
-  /** Maximum file size in bytes, or null when unlimited. */
-  maxSize: number | null
-  saved: SavedUploadSettings
-  /** The folder a link to Upload names, when it is the account's. */
-  folder?: { id: string; name: string } | null
-  /** The tips to show while nothing is listed, unless the account hid them. */
-  tips?: UploadTipsShown | null
-}) {
+  tips,
+}: Omit<UploadPageData, 'kind'>) {
   const searchParams = useSearchParams()
   const requested = folderDestination(searchParams.get('folder'))
   const options = useUploadOptions(
@@ -73,11 +74,9 @@ export function UploadForm({
   } = useUploadTray()
   const [format, setFormat] = useLinkFormat()
   const [deleting, setDeleting] = useState<TrayFile | null>(null)
-  const [tips, setTips] = useState(initialTips)
+  const [tipsHidden, setTipsHidden] = useState(readTipsHidden)
   const fileInput = useRef<HTMLInputElement>(null)
   const folderInput = useRef<HTMLInputElement>(null)
-  const { toast } = useToast()
-  const router = useRouter()
 
   const savedProfileId = saved.profile?.id ?? null
   const settings = uploadSettings(options, savedProfileId)
@@ -123,23 +122,12 @@ export function UploadForm({
   const actions = useTrayActions(tray, format)
   useCopyShortcut(tray, format, actions.flash)
 
-  const hideTips = async () => {
-    const shown = tips
-    setTips(null)
+  const hideTips = () => {
+    setTipsHidden(true)
     try {
-      await apiRequest('/api/profile/tips', {
-        method: 'POST',
-        body: { hide: 'upload' },
-        fallback: 'Try again.',
-      })
-      router.refresh()
-    } catch (failure) {
-      setTips(shown)
-      toast({
-        variant: 'destructive',
-        title: 'Couldn’t hide the tips',
-        description: failure instanceof Error ? failure.message : 'Try again.',
-      })
+      localStorage.setItem(TIPS_HIDDEN_KEY, '1')
+    } catch {
+      /* Hidden on this page only. */
     }
   }
 
@@ -185,7 +173,8 @@ export function UploadForm({
             onChooseFiles={chooseFiles}
             onChooseFolder={chooseFolder}
             tips={
-              tips && <UploadTips shown={tips} onHide={() => void hideTips()} />
+              tips &&
+              !tipsHidden && <UploadTips shown={tips} onHide={hideTips} />
             }
           />
         ) : (

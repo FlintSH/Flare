@@ -2,7 +2,8 @@ import { Prisma } from '@prisma/client'
 
 import { prisma } from '@/lib/database/prisma'
 import { fileSort } from '@/lib/files/gallery-navigation'
-import { FileListInputError, fileListFilters } from '@/lib/files/list-filters'
+import { fileListFilters } from '@/lib/files/list-filters'
+import { HttpError } from '@/lib/http/errors'
 import {
   type FileTimeline,
   isDateOrder,
@@ -35,13 +36,13 @@ export async function fileTimeline(
 ): Promise<FileTimeline> {
   const requestedGroup = params.get('groupBy') || 'none'
   if (!isGrouping(requestedGroup))
-    throw new FileListInputError('groupBy must be none, month, week, or year')
+    throw new HttpError(400, 'groupBy must be none, month, week, or year')
   const timezone = params.get('timezone') || 'UTC'
   try {
     if (/^[+-]/.test(timezone)) throw new Error('Expected IANA time zone')
     new Intl.DateTimeFormat('en', { timeZone: timezone })
   } catch {
-    throw new FileListInputError('timezone must be a valid IANA time zone')
+    throw new HttpError(400, 'timezone must be a valid IANA time zone')
   }
   // Upload timestamps default to the database clock. Using that same clock
   // avoids hiding new files when a remote database is ahead of the app host.

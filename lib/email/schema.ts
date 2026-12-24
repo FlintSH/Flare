@@ -1,6 +1,5 @@
 import { z } from 'zod'
 
-import defaults from './defaults.json'
 import { EmailHttpError } from './errors'
 
 const line = z
@@ -28,7 +27,7 @@ const webUrl = z.union([
 ])
 const date = z.string().datetime().nullable()
 
-// Browser-safe schema and shared JSON defaults also consumed by startup migration.
+// Browser-safe schema.
 export const emailConfigSchema = z.object({
   enabled: z.boolean().default(false),
   smtp: z
@@ -104,8 +103,7 @@ export const emailConfigSchema = z.object({
 })
 
 export type EmailConfig = z.infer<typeof emailConfigSchema>
-export const DEFAULT_EMAIL_CONFIG: EmailConfig =
-  emailConfigSchema.parse(defaults)
+export const DEFAULT_EMAIL_CONFIG: EmailConfig = emailConfigSchema.parse({})
 
 export function validateEnabledEmail(config: EmailConfig): void {
   if (!config.enabled) return

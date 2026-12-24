@@ -85,7 +85,7 @@ async function readSharedBody(
   const type = mediaType(request)
   if (allowForm && type === 'application/x-www-form-urlencoded') {
     const fields = new URLSearchParams(
-      (await readBody(request, ARCHIVE_BODY_LIMIT, signal)).toString('utf8')
+      (await readBody(request, ARCHIVE_BODY_LIMIT, { signal })).toString('utf8')
     )
     if ([...fields.keys()].some((key) => fields.getAll(key).length !== 1))
       throw new ArchiveError('Use each archive field only once.', 400)
@@ -109,7 +109,7 @@ export async function sharedArchiveGuard(
 ) {
   refuseApiCredentials(request)
   assertSameOrigin(request)
-  return rateLimit(request, limiters[kind])
+  await rateLimit(request, limiters[kind])
 }
 
 const sharedSourceSelect = {

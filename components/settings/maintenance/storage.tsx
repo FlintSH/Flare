@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react'
 
+import { ConfirmDialog } from '@/components/shared/confirm-dialog'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
@@ -14,7 +15,6 @@ import { formatBytes, shortDateTime } from '@/lib/utils'
 
 import { usePermissions } from '@/hooks/use-permissions'
 
-import { Confirm } from './confirm'
 import { MountWarning, type ReviewKind } from './review'
 import { ActionButton, type Controls } from './shared'
 
@@ -25,15 +25,17 @@ export type StorageActions = Controls & {
 
 export function CleanUploads({ actions }: { actions: StorageActions }) {
   return (
-    <Confirm
+    <ConfirmDialog
+      trigger={
+        <ActionButton disabled={actions.cleanupDisabled}>Clean up</ActionButton>
+      }
       title="Clean up abandoned uploads?"
       description="Flare removes expired upload sessions, leftover temporary files and abandoned multipart uploads. This cannot be undone."
       disabled={actions.cleanupDisabled}
-      label="Clean up"
+      confirmLabel="Clean up"
+      destructive
       onConfirm={() => actions.run({ action: 'clean_temp_uploads' })}
-    >
-      <ActionButton disabled={actions.cleanupDisabled}>Clean up</ActionButton>
-    </Confirm>
+    />
   )
 }
 

@@ -2,8 +2,9 @@ import { useState } from 'react'
 
 import { apiRequest } from '@/lib/client/request'
 
+import { toastError } from '@/hooks/toast-error'
 import { useAccountRefresh } from '@/hooks/use-account-query'
-import { useToast } from '@/hooks/use-toast'
+import { toast } from '@/hooks/use-toast'
 
 import { UPLOAD_PROFILES } from '../upload-profiles/profile-picker'
 
@@ -60,7 +61,6 @@ export type Run = (
  * with the outcome in a toast. `busy` is true while one runs.
  */
 export function useRun(refresh: Refresh): { busy: boolean; run: Run } {
-  const { toast } = useToast()
   const [busy, setBusy] = useState(false)
   async function run(command: Record<string, unknown>, done: string) {
     setBusy(true)
@@ -68,7 +68,7 @@ export function useRun(refresh: Refresh): { busy: boolean; run: Run } {
       await sendCommand(command)
       toast({ title: done })
     } catch (error) {
-      toast({ title: (error as Error).message, variant: 'destructive' })
+      toastError((error as Error).message)
     }
     await refresh()
     setBusy(false)

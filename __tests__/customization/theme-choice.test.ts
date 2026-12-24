@@ -10,12 +10,12 @@ import {
   screen,
   waitFor,
 } from '@testing-library/react'
+import { ThemeProvider } from 'next-themes'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { AppearanceProvider } from '@/components/customization/appearance-provider'
 import { UserNav } from '@/components/dashboard/user-nav'
 import { ThemeChoice } from '@/components/theme/theme-choice'
-import { ThemeProvider } from '@/components/theme/theme-provider'
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -50,7 +50,7 @@ vi.mock('@/lib/router/navigation', () => ({
   useLinkStatus: () => ({ pending: false }),
 }))
 vi.mock('@/hooks/use-toast', () => ({
-  useToast: () => ({ toast: mocks.toast }),
+  toast: mocks.toast,
 }))
 
 const PREFERENCES = '/api/customization/preferences'
@@ -314,6 +314,29 @@ describe('the theme row of the account menu', () => {
     await waitFor(() => expect(checked()).toEqual(['Light']))
   })
 
+  it('goes back to the saved theme when two quick choices both fail', async () => {
+    saved = 'dark'
+    openMenu('system')
+    await waitFor(() => expect(checked()).toEqual(['Dark']))
+    const waiting: ((response?: Response) => void)[] = []
+    hold = () =>
+      new Promise<Response | void>((resolve) => waiting.push(resolve))
+    holdRead = () => new Promise(() => {})
+    const refused = () =>
+      answer({ error: 'Preferences could not be saved.' }, 500)
+
+    fireEvent.click(choice('Light'))
+    await waitFor(() => expect(writes).toEqual(['light']))
+    fireEvent.click(choice('System'))
+    await waitFor(() => expect(themed()).toBe('system'))
+    await act(async () => waiting[0](refused()))
+    await waitFor(() => expect(writes).toEqual(['light', 'system']))
+    await act(async () => waiting[1](refused()))
+    await waitFor(() => expect(mocks.toast).toHaveBeenCalledTimes(1))
+    expect(themed()).toBe('dark')
+    await waitFor(() => expect(checked()).toEqual(['Dark']))
+  })
+
   it('follows the instance again when the saved theme was never read', async () => {
     holdRead = async () => answer({ error: 'Unavailable.' }, 500)
     openMenu('dark')
@@ -328,83 +351,22 @@ describe('the theme row of the account menu', () => {
     await waitFor(() => expect(page()).toEqual(['dark']))
   })
 
-  it('is one stop for Up and Down, and Left and Right move along it', async () => {
+  it('moves along the row with Left and Right, without choosing', async () => {
     openMenu('system')
     await waitFor(() => expect(checked()).toEqual(['System']))
     const focused = () => document.activeElement?.textContent
-    const press = (key: string, init: KeyboardEventInit = {}) =>
-      fireEvent.keyDown(document.activeElement!, { key, ...init })
+    const press = (key: string) =>
+      fireEvent.keyDown(document.activeElement!, { key })
 
     act(() => choice('System').focus())
     press('ArrowRight')
     expect(focused()).toBe('Light')
     press('ArrowRight')
-    expect(focused()).toBe('Dark')
-    // No wrapping inside the row.
     press('ArrowRight')
     expect(focused()).toBe('Dark')
     press('ArrowLeft')
     expect(focused()).toBe('Light')
-
-    press('ArrowDown')
-    expect(focused()).toBe('Sign out')
-    act(() => choice('Light').focus())
-    press('ArrowUp')
-    expect(focused()).toBe('Profile')
-
-    // A shortcut that uses an arrow key is not a move inside the menu.
-    act(() => choice('Light').focus())
-    press('ArrowRight', { altKey: true })
-    expect(focused()).toBe('Light')
-    // Moving does not choose.
     expect(writes).toEqual([])
-  })
-
-  it('arrives on the chosen mode by keyboard, and where it points by pointer', async () => {
-    saved = 'light'
-    openMenu()
-    await waitFor(() => expect(checked()).toEqual(['Light']))
-    const profile = screen.getByRole('menuitem', { name: 'Profile' })
-    const signOut = screen.getByRole('menuitem', { name: 'Sign out' })
-    const focused = () => document.activeElement?.textContent
-    /** Focus moves as the menu moves it: onto the nearest end of the row. */
-    const arrive = (from: HTMLElement, name: string) =>
-      act(() => {
-        from.focus()
-        const to = choice(name)
-        to.focus()
-        fireEvent.focus(to, { relatedTarget: from })
-      })
-
-    document.documentElement.dataset.input = 'keyboard'
-    arrive(profile, 'System')
-    expect(focused()).toBe('Light')
-    arrive(signOut, 'Dark')
-    expect(focused()).toBe('Light')
-    // Along the row, focus goes where the arrow sends it.
-    fireEvent.keyDown(document.activeElement!, { key: 'ArrowRight' })
-    expect(focused()).toBe('Dark')
-
-    document.documentElement.dataset.input = 'pointer'
-    arrive(profile, 'System')
-    expect(focused()).toBe('System')
-    delete document.documentElement.dataset.input
-    expect(writes).toEqual([])
-  })
-
-  it('arrives on the instance’s mode for an account that has never chosen', async () => {
-    openMenu('light')
-    await waitFor(() => expect(checked()).toEqual(['Light']))
-    const profile = screen.getByRole('menuitem', { name: 'Profile' })
-    document.documentElement.dataset.input = 'keyboard'
-    act(() => {
-      profile.focus()
-      const to = choice('System')
-      to.focus()
-      fireEvent.focus(to, { relatedTarget: profile })
-    })
-    expect(document.activeElement?.textContent).toBe('Light')
-    delete document.documentElement.dataset.input
   })
 })
 

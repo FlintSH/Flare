@@ -1,23 +1,25 @@
-'use client'
-
 import { useState } from 'react'
 
 import {
   type SecurityStatus,
   hasRecentSecurityProof,
+  proofDue,
   recentSecurityProofName,
 } from '@/components/auth/security-api'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 
-import { signIn } from '@/lib/auth/client'
+import { signInWithSso } from '@/lib/auth/client'
 import {
   RECOVERY_CODE_INPUT_LENGTH,
   TOTP_CODE_PATTERN,
   TOTP_DIGITS,
   TOTP_PLACEHOLDER,
 } from '@/lib/auth/security/policy'
+import { SSO_START_FAILED } from '@/lib/auth/sign-in'
+
+import { toastError } from '@/hooks/toast-error'
 
 import { PasskeyConfirmation } from './passkey-confirmation'
 
@@ -34,29 +36,25 @@ export function SecurityProof({
   onConfirmed: () => Promise<void>
   onBusyChange: (busy: boolean) => void
 }) {
-  const recent = requirePasskey
-    ? status.canUseRecentPasskey
-    : hasRecentSecurityProof(status) ||
-      (!status.passkeyRequired && !status.hasPassword && status.canUseRecentSso)
-
-  if (recent) return <RecentProof status={status} />
-
-  if (requirePasskey || status.passkeyRequired) {
-    return (
-      <PasskeyConfirmation
-        busy={busy}
-        onConfirmed={onConfirmed}
-        onBusyChange={onBusyChange}
-        allowRecovery={!requirePasskey && status.passkeyRequired}
-      />
-    )
+  switch (proofDue(status, requirePasskey)) {
+    case 'passkey':
+      return (
+        <PasskeyConfirmation
+          busy={busy}
+          onConfirmed={onConfirmed}
+          onBusyChange={onBusyChange}
+          allowRecovery={!requirePasskey}
+        />
+      )
+    case 'sso':
+      return <SsoProof busy={busy} />
+    case 'password':
+      return (
+        <PasswordProof twoFactorEnabled={status.twoFactorEnabled} busy={busy} />
+      )
+    default:
+      return <RecentProof status={status} />
   }
-
-  if (!status.hasPassword) return <SsoProof busy={busy} />
-
-  return (
-    <PasswordProof twoFactorEnabled={status.twoFactorEnabled} busy={busy} />
-  )
 }
 
 function RecentProof({ status }: { status: SecurityStatus }) {
@@ -80,9 +78,9 @@ function SsoProof({ busy }: { busy: boolean }) {
         variant="outline"
         disabled={busy}
         onClick={() =>
-          signIn('oidc', {
-            callbackUrl: '/dashboard/profile#sign-in-security',
-          })
+          signInWithSso(
+            '/dashboard/profile?section=security#sign-in-security'
+          ).catch(() => toastError(SSO_START_FAILED))
         }
       >
         Confirm with SSO

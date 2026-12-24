@@ -1,5 +1,8 @@
 import { type FormEvent, type ReactNode, useState } from 'react'
 
+import type { Serialized } from '@/types/dto/api-responses'
+
+import { ConfirmDialog } from '@/components/shared/confirm-dialog'
 import { Button } from '@/components/ui/button'
 import { DialogTrigger } from '@/components/ui/dialog'
 
@@ -9,12 +12,12 @@ import {
   returnDestination,
   shownClientName,
 } from '@/lib/mcp/clients'
+import type { listConnections } from '@/lib/oauth/connections'
 
 import { usePermissions } from '@/hooks/use-permissions'
-import { useToast } from '@/hooks/use-toast'
+import { toast } from '@/hooks/use-toast'
 
 import { runInDialog, sendCommand } from './commands'
-import { ConfirmButton } from './confirm-button'
 import { permissionSummary } from './connection-model'
 import { DialogStep } from './dialog-step'
 import { RowButton, RowText, rowClassName } from './row-parts'
@@ -24,16 +27,9 @@ import { type DialogState, SecretDialog, useCloseGuard } from './secret-dialog'
 import { adminConnectionEnd, shortDate } from './shared'
 
 /** An agent that signed in through the browser, as the integrations query lists it. */
-export type AgentConnection = {
-  id: string
-  /** The name the client gave itself. It is shown as text and trusted for nothing. */
-  clientName: string
-  /** The redirect address its sign-in returned to. */
-  returnsTo: string
-  scopes: string[]
-  createdAt: string
-  lastUsedAt: string | null
-}
+export type AgentConnection = Serialized<
+  Awaited<ReturnType<typeof listConnections>>[number]
+>
 
 const SAVE_FAILED = 'Couldn’t save the permissions. Try again.'
 const DISCONNECT_FAILED = 'Couldn’t disconnect the agent. Try again.'
@@ -154,7 +150,6 @@ function EditPermissions({
 }) {
   const { busy } = dialog
   const { can } = usePermissions()
-  const { toast } = useToast()
   const name = shownClientName(connection.clientName)
   const available = offeredScopes(can, true, administration).map(
     ({ scope }) => scope
@@ -203,11 +198,21 @@ function EditPermissions({
       footerClassName="sm:justify-between"
       footer={
         <>
-          <ConfirmButton
-            label="Disconnect"
+          <ConfirmDialog
+            trigger={
+              <Button
+                type="button"
+                variant="ghost"
+                className="text-destructive hover:bg-danger/10 hover:text-destructive"
+                disabled={busy}
+              >
+                Disconnect
+              </Button>
+            }
+            confirmLabel="Disconnect"
+            destructive
             title={`Disconnect ${name}?`}
             description="The agent loses access until it signs in again."
-            disabled={busy}
             onConfirm={disconnect}
           />
           <div className="grid grid-cols-2 gap-2 sm:flex">

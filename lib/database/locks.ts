@@ -8,7 +8,6 @@ type RowTx = Pick<Prisma.TransactionClient, '$queryRaw'>
 // older versions during a rolling deploy, so a key never changes or repeats.
 // Take locks in the order they appear in this file.
 
-/** One chunked upload session. */
 export async function lockUploadSession(tx: Tx, uploadId: string) {
   await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`flare-upload:${uploadId}`}, 0))`
 }
@@ -69,7 +68,6 @@ export async function lockWebhookQueue(tx: Tx, userId: string) {
   await tx.$executeRaw`SELECT pg_advisory_xact_lock(712347213, hashtext(${userId}))`
 }
 
-/** Claims on the mail outbox. */
 export async function lockMailClaims(tx: Tx) {
   await tx.$executeRaw`SELECT pg_advisory_xact_lock(712347203)`
 }
@@ -79,22 +77,12 @@ export async function lockMailBudget(tx: Tx) {
   await tx.$executeRaw`SELECT pg_advisory_xact_lock(712347201)`
 }
 
-/** Claims on queued storage deletions. */
 export async function lockStorageDeletionClaims(tx: Tx) {
   await tx.$executeRaw`SELECT pg_advisory_xact_lock(712347205)`
 }
 
-/** Claims on queued webhook deliveries. */
 export async function lockWebhookDeliveryClaims(tx: Tx) {
   await tx.$executeRaw`SELECT pg_advisory_xact_lock(712347211)`
-}
-
-/** Audit retention, which one process runs at a time; false when another holds it. */
-export async function tryLockAuditRetention(tx: RowTx): Promise<boolean> {
-  const [row] = await tx.$queryRaw<{ locked: boolean }[]>`
-    SELECT pg_try_advisory_xact_lock(712347214) AS "locked"
-  `
-  return Boolean(row?.locked)
 }
 
 /** Serializes brief maintenance scan-snapshot writes across processes. */

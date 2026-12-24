@@ -12,7 +12,6 @@ import {
 } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { UploadsSection } from '@/components/profile/uploads-section'
 import { ProfileManager } from '@/components/upload-profiles/profile-manager'
 
 const harness = vi.hoisted(() => ({
@@ -41,7 +40,8 @@ vi.mock('@/lib/router/navigation', () => ({
   useLinkStatus: () => ({ pending: false }),
 }))
 vi.mock('@/hooks/use-toast', () => ({
-  useToast: () => ({ toast: harness.toast, dismiss: harness.dismiss }),
+  toast: harness.toast,
+  dismissToast: harness.dismiss,
 }))
 const list = <T>(items: T[]) => ({
   loading: false,
@@ -599,18 +599,5 @@ describe('what the address can open', () => {
       'The Default already has that name.'
     )
     expect(calls('/api/upload-profiles', 'POST')).toHaveLength(0)
-  })
-})
-
-describe('the Uploads section', () => {
-  it('has no settings for a role without upload profiles', () => {
-    harness.permissions = MEMBER
-    show(createElement(UploadsSection))
-    expect(
-      screen.getByText('Your role can’t change upload settings.')
-    ).toBeTruthy()
-    expect(screen.queryByRole('button')).toBeNull()
-    // The profile routes need the permission this role lacks.
-    expect(calls('/api/upload-profiles')).toHaveLength(0)
   })
 })

@@ -6,15 +6,15 @@ import {
   DEFAULT_TOOL_SWITCHES,
   switchesFor,
 } from '@/components/profile/tools/tool-switches'
+import { ConfirmDialog } from '@/components/shared/confirm-dialog'
 import { Button } from '@/components/ui/button'
 
 import { saveBlobAsFile } from '@/lib/client/save-file'
 import { ADMIN_SCOPES } from '@/lib/integrations/bearer-routes'
 
-import { useToast } from '@/hooks/use-toast'
+import { toast } from '@/hooks/use-toast'
 
 import { runInDialog, sendCommand, useRefreshAfter } from './commands'
-import { ConfirmButton } from './confirm-button'
 import {
   ExpiryField,
   NO_NAME,
@@ -181,7 +181,6 @@ function RenewStep({
   const { busy } = dialog
   const tool = tokenTool(token)
   const [switches, setSwitches] = useState(DEFAULT_TOOL_SWITCHES)
-  const { toast } = useToast()
   const refresh = useRefreshAfter(env.refresh)
   const failed = tool ? DOWNLOAD_FAILED : REPLACE_FAILED
 
@@ -292,7 +291,6 @@ function EditForm({
   // A screenshot tool's connection only uploads; its permissions are fixed.
   const forTool = token.tool !== null
   const tool = tokenTool(token)
-  const { toast } = useToast()
   const refresh = useRefreshAfter(env.refresh)
   const uploads = (forTool ? token.scopes : form.scopes).includes(UPLOAD_SCOPE)
 
@@ -330,15 +328,25 @@ function EditForm({
       footer={
         <>
           <div className="grid grid-cols-2 gap-2 sm:flex">
-            <ConfirmButton
-              label="Delete"
+            <ConfirmDialog
+              trigger={
+                <Button
+                  type="button"
+                  variant="ghost"
+                  className="text-destructive hover:bg-danger/10 hover:text-destructive"
+                  disabled={busy}
+                >
+                  Delete
+                </Button>
+              }
+              confirmLabel="Delete"
+              destructive
               title={`Delete ${token.name}?`}
               description={
                 forTool
                   ? `${toolName(tool)} stops uploading with the file you downloaded.`
                   : 'Anything that uses its token stops working.'
               }
-              disabled={busy}
               onConfirm={() => void remove()}
             />
             {/* A tool this version does not know has no file to make again. */}

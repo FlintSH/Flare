@@ -2,6 +2,7 @@ import { Prisma } from '@prisma/client'
 import { readFileSync } from 'node:fs'
 
 import {
+  deepFreeze,
   getConfig,
   readSavedConfigRow,
   readSavedConfigValue,
@@ -23,7 +24,6 @@ import { emailOverrides } from './environment'
 import { EmailHttpError } from './errors'
 import { effectiveVerificationMode, isEnforcedVerificationMode } from './policy'
 import {
-  DEFAULT_EMAIL_CONFIG,
   EmailConfig,
   emailConfigSchema,
   redactEmailConfig,
@@ -56,8 +56,8 @@ export function resolveEmailConfig(
         throw new Error(`Set only one of ${name} and ${name}_FILE`)
       try {
         value = readFileSync(env[`${name}_FILE`]!, 'utf8').trimEnd()
-      } catch {
-        throw new Error(`Could not read ${name}_FILE`)
+      } catch (cause) {
+        throw new Error(`Could not read ${name}_FILE`, { cause })
       }
     }
     if (value === undefined) continue
@@ -148,62 +148,18 @@ export async function getEmailConfigForUpdate(
   return config
 }
 
-const EMAIL_OVERRIDE_ENV_NAMES = emailOverrides(DEFAULT_EMAIL_CONFIG).map(
-  ({ name }) => name
+// A mounted secret can change under a running process; plain variables can't.
+const readsSecretFiles = Object.entries(process.env).some(
+  ([name, value]) => value && /^FLARE_EMAIL_.+_FILE$/.test(name)
 )
-const EMAIL_FILE_ENV_NAMES = [
-  ...EMAIL_OVERRIDE_ENV_NAMES.map((name) => `${name}_FILE`),
-  'FLARE_EMAIL_ENCRYPTION_KEY_FILE',
-]
-const EMAIL_SCALAR_ENV_NAMES = [
-  ...EMAIL_OVERRIDE_ENV_NAMES,
-  'NEXTAUTH_URL',
-  'FLARE_EMAIL_ENCRYPTION_KEY',
-  'NEXTAUTH_SECRET',
-]
 
-function deepFreeze<T>(value: T): T {
-  if (value && typeof value === 'object' && !Object.isFrozen(value)) {
-    Object.freeze(value)
-    for (const child of Object.values(value)) deepFreeze(child)
-  }
-  return value
-}
-
-function captureEmailEnv(
-  env: Environment = process.env
-): (string | undefined)[] | null {
-  for (const fileVar of EMAIL_FILE_ENV_NAMES) {
-    if (env[fileVar]) return null
-  }
-  return EMAIL_SCALAR_ENV_NAMES.map((name) => env[name])
-}
-
-function sameEmailEnv(
-  a: (string | undefined)[],
-  b: (string | undefined)[]
-): boolean {
-  if (a.length !== b.length) return false
-  for (let i = 0; i < a.length; i++) {
-    if (a[i] !== b[i]) return false
-  }
-  return true
-}
-
-// Keyed by the CachedConfigRow instance from readSavedConfigRow(), so every
-// committed revision gets a new WeakMap entry automatically and old rows GC.
-const cachedEffectiveConfigs = new WeakMap<
-  object,
-  { env: (string | undefined)[]; config: EmailConfig }
->()
+// Keyed by the row object of `readSavedConfigRow`, a new one for every change.
+const effectiveConfigs = new WeakMap<object, EmailConfig>()
 
 export async function getEmailConfig(): Promise<EmailConfig> {
   const row = await readSavedConfigRow()
-  const env = row ? captureEmailEnv() : null
-  if (row && env) {
-    const cached = cachedEffectiveConfigs.get(row)
-    if (cached && sameEmailEnv(cached.env, env)) return cached.config
-  }
+  const cached = row && effectiveConfigs.get(row)
+  if (cached) return cached
   const settings = (
     row?.value as { settings?: { email?: unknown } } | null | undefined
   )?.settings
@@ -212,11 +168,7 @@ export async function getEmailConfig(): Promise<EmailConfig> {
   // commit. Ordinary reads take the lock only to record an environment transition.
   if (config.verification.appliedMode !== effectiveVerificationMode(config))
     return prisma.$transaction(getEmailConfigForUpdate)
-  if (row && env) {
-    const frozen = deepFreeze(config)
-    cachedEffectiveConfigs.set(row, { env, config: frozen })
-    return frozen
-  }
+  if (row && !readsSecretFiles) effectiveConfigs.set(row, deepFreeze(config))
   return config
 }
 
@@ -360,8 +312,7 @@ export async function saveEmailConfig(
     candidate.verification.requiredSince = transition.requiredSince
     candidate.verification.graceEndsAt = transition.graceEndsAt
     candidate.verification.appliedMode = transition.appliedMode
-    validateEffectiveConfig(candidate)
-    const finalConfig = resolveEmailConfig(candidate).config
+    const finalConfig = validateEffectiveConfig(candidate)
     if (finalConfig.enabled && finalConfig.verification.mode === 'all_users') {
       await assertAccessibleAdministrator(tx, finalConfig)
     }

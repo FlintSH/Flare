@@ -40,7 +40,7 @@ vi.mock('@/lib/email/config', () => ({
   getEmailConfig: mocks.emailConfig,
   getEmailConfigForUpdate: vi.fn(),
 }))
-vi.mock('@/lib/logger', () => ({ loggers: { files: { error: mocks.error } } }))
+vi.mock('@/lib/logger', () => ({ loggers: { api: { error: mocks.error } } }))
 
 const events: Prisma.AuditEventCreateManyInput[] = []
 const secret = 'flr_fixture-secret-never-persist'
@@ -232,40 +232,17 @@ describe('timeline authentication and audit integration', () => {
     })
   })
 
-  it('denies an upload-only token without falling back to an eligible browser session', async () => {
-    namedToken(['files:upload'])
-    const response = await GET(request(secret))
-    expect(response.status).toBe(401)
-    expect(await response.json()).toEqual({ error: 'Unauthorized' })
-    expect(mocks.session).not.toHaveBeenCalled()
-    expect(mocks.apiToken.update).not.toHaveBeenCalled()
+  it('denies a token whose account lost files.read while keeping the actor', async () => {
+    permissions = ['files.upload']
+    namedToken(['files:read'])
+    expect((await GET(request(secret))).status).toBe(403)
     expect(mocks.queryRaw).not.toHaveBeenCalled()
-    const event = await auditResult(401, 'denied')
-    expect(event.actorId).toBeUndefined()
-    expect(event.actorName).toBe('Anonymous')
-    expect(event.details).not.toHaveProperty('tokenId')
+    expect(await auditResult(403, 'denied')).toMatchObject({
+      actorId: account.id,
+      actorName: account.name,
+      details: { tokenId: 'named-read-token-id' },
+    })
   })
-
-  it.each(['browser', 'named token'])(
-    'denies revoked files.read permission for a %s while preserving the verified actor',
-    async (method) => {
-      permissions = ['files.upload']
-      if (method === 'named token') namedToken(['files:read'])
-      const response = await GET(
-        request(method === 'named token' ? secret : undefined)
-      )
-      expect(response.status).toBe(403)
-      expect(mocks.queryRaw).not.toHaveBeenCalled()
-      const event = await auditResult(403, 'denied')
-      expect(event).toMatchObject({
-        actorId: account.id,
-        actorName: account.name,
-      })
-      if (method === 'named token')
-        expect(event.details).toHaveProperty('tokenId', 'named-read-token-id')
-      else expect(event.details).not.toHaveProperty('tokenId')
-    }
-  )
 
   it('skips the search-plan transaction when no search query is given', async () => {
     const response = await GET(
@@ -290,14 +267,5 @@ describe('timeline authentication and audit integration', () => {
     expect(mocks.executeRaw.mock.invocationCallOrder[0]).toBeLessThan(
       mocks.file.count.mock.invocationCallOrder[0]
     )
-  })
-
-  it('denies a missing or revoked browser session before accessing library metadata', async () => {
-    mocks.session.mockResolvedValue(null)
-    const response = await GET(request())
-    expect(response.status).toBe(401)
-    expect(mocks.user.findUnique).not.toHaveBeenCalled()
-    expect(mocks.queryRaw).not.toHaveBeenCalled()
-    expect((await auditResult(401, 'denied')).actorName).toBe('Anonymous')
   })
 })

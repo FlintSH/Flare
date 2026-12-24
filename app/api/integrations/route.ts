@@ -6,9 +6,7 @@ import {
   runIntegrationCommand,
 } from '@/lib/integrations/service'
 
-const api = routes('/api/integrations', {
-  failure: { message: 'Internal server error' },
-})
+const api = routes('/api/integrations')
 
 // The panel reloads this every five seconds while it is open.
 export const GET = api(

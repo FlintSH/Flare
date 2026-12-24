@@ -4,7 +4,6 @@ import { fileTypeLabel } from '@/lib/files/file-kind'
 import { EMBED_LIMITS, type EmbedCardTemplates } from './defaults'
 import { type EmbedValues, cutToLimit, renderTemplate } from './template'
 
-/** What a card can say about one file. */
 export interface EmbedFile {
   name: string
   /** As shown to people, such as `1.8 MB`. */

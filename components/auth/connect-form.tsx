@@ -1,8 +1,4 @@
-'use client'
-
 import { useEffect, useState } from 'react'
-
-import { AlertCircle } from 'lucide-react'
 
 import { useAttention, watchRestore } from '@/components/auth/attention'
 import {
@@ -10,8 +6,8 @@ import {
   useAgentScopes,
 } from '@/components/integrations/scope-picker'
 import { adminConnectionEnd } from '@/components/integrations/shared'
+import { ErrorAlert } from '@/components/shared/error-alert'
 import { Icons } from '@/components/shared/icons'
-import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 
 import { RefusedRequest, apiRequest } from '@/lib/client/request'
@@ -37,7 +33,6 @@ const UNATTENDED =
 
 type Decision = 'approve' | 'deny'
 
-/** Posts the decision and returns where the browser goes next. */
 async function postDecision(
   request: string,
   decision: Decision,
@@ -54,17 +49,11 @@ async function postDecision(
 }
 
 /**
- * The consent screen of an agent's sign-in: what is asking, where the browser
- * goes back to, which account, what the agent may do, and the decision.
- * Either decision posts the request back and follows the address the server
- * answers with, which leads to the client. A sign-in grants at least one
- * action, so an account that can be given none can only cancel.
- *
- * Allow does nothing until the page has been in front of the person for a
- * moment, and again whenever it stops being: a click meant for another page
- * must not be able to grant access. Cancel grants nothing, so it never
- * waits. Nothing here acts without script: there is no form to submit and no
- * link, only buttons whose handlers arrive with the script.
+ * The consent screen of an agent's sign-in. Allow does nothing until the page
+ * has been in front of the person for a moment, and again whenever it stops
+ * being: a click meant for another page must not be able to grant access.
+ * Cancel grants nothing, so it never waits. Nothing here is a form or a link,
+ * so nothing acts without script.
  */
 export function ConnectForm({
   request,
@@ -159,12 +148,7 @@ export function ConnectForm({
             : 'Your role allows none of the actions this agent asked for, so there is nothing to allow.'}
         </p>
       )}
-      {error && (
-        <Alert variant="destructive">
-          <AlertCircle aria-hidden="true" />
-          <AlertDescription>{error}</AlertDescription>
-        </Alert>
-      )}
+      <ErrorAlert error={error} />
       {left ? (
         <p role="status" className="text-center text-sm text-muted-foreground">
           {left === 'approve'
@@ -217,7 +201,7 @@ function DecisionButtons({
       >
         {busy === 'deny' ? (
           <>
-            <Icons.spinner className="animate-spin" aria-hidden="true" />
+            <Icons.spinner className="animate-spin" />
             Cancelling…
           </>
         ) : (
@@ -234,7 +218,7 @@ function DecisionButtons({
         >
           {busy === 'approve' ? (
             <>
-              <Icons.spinner className="animate-spin" aria-hidden="true" />
+              <Icons.spinner className="animate-spin" />
               Connecting…
             </>
           ) : (

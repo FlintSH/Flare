@@ -1,6 +1,5 @@
 import {
   SHARE_ISLAND_OCR_EXPORT,
-  resetAssetManifestCache,
   setAssetManifestForTest,
 } from '@/server/html/manifest'
 import { renderNotFoundPage } from '@/server/html/not-found'
@@ -160,7 +159,7 @@ beforeEach(() => {
 })
 
 afterEach(() => {
-  resetAssetManifestCache()
+  setAssetManifestForTest()
 })
 
 describe('share page theme', () => {

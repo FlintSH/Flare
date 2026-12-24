@@ -224,13 +224,8 @@ async function accountFile<S extends Prisma.FileSelect & { userId: true }>(
 ): Promise<Prisma.FileGetPayload<{ select: S }>> {
   const value = reference.trim()
   let path: string | null = null
-  if (/^https?:\/\//i.test(value)) {
-    try {
-      path = new URL(value).pathname
-    } catch {
-      path = null
-    }
-  } else if (value.startsWith('/')) path = value
+  if (/^https?:\/\//i.test(value)) path = URL.parse(value)?.pathname ?? null
+  else if (value.startsWith('/')) path = value
   let file: Prisma.FileGetPayload<{ select: S }> | null = null
   if (path !== null) {
     const [userUrlId, ...rest] = path.split('/').filter(Boolean)

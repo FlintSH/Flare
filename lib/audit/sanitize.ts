@@ -2,8 +2,7 @@ import { auditedModels } from './models'
 
 // Metadata is an allowlist, including at each nested level. New integrations
 // must deliberately choose a safe field; raw payloads and errors never pass.
-const keys = new Set([
-  ...Object.values(auditedModels).flatMap((model) => model?.fields ?? []),
+const detailNames = [
   // Details of database change events.
   'before',
   'beforeObserved',
@@ -21,28 +20,15 @@ const keys = new Set([
   'fileId',
   'folderId',
   'ownerId',
-  'profileId',
   'size',
   'bytes',
   'expiresAt',
   'attempts',
-  'retryCount',
-  'maxRetries',
-  'maxAttempts',
-  'type',
   'provider',
   'durationMs',
   'tokenId',
-  'sessionId',
-  'method',
-  'all',
-  'current',
   'truncated',
   'eventId',
-  'success',
-  'authenticationMethod',
-  'failureCode',
-  'revokedCount',
   'confidence',
   'textLength',
   'authMethod',
@@ -61,6 +47,48 @@ const keys = new Set([
   'complete',
   // Overload shedding summaries.
   'omitted',
+  // Maintenance scans and actions.
+  'scanId',
+  'objectsScanned',
+  'orphansTotalCount',
+  'orphansTotalBytes',
+  'missingTotalCount',
+  'unknownTargetFileCount',
+  'tempArtifactsTotalCount',
+  'quotaDriftCount',
+  'suspectedUnmount',
+  'suspectedRestore',
+  'ok',
+  'writeMs',
+  'readMs',
+  'deleteMs',
+  'totalMs',
+  'requested',
+  'deleted',
+  'cleaned',
+  'removed',
+  'updated',
+  'dismissed',
+  'cleared',
+  'affected',
+  'skipped',
+  'failed',
+  'reclaimedBytes',
+  'totalDeltaMb',
+  'total',
+  'queue',
+  'mode',
+  'worker',
+  // Search indexing: how many files were queued or taken off the queue.
+  'files',
+] as const
+/** Naming another detail in an event doesn't compile, because it would be dropped. */
+export type AuditDetails = Partial<
+  Record<(typeof detailNames)[number], unknown>
+>
+const keys = new Set<string>([
+  ...Object.values(auditedModels).flatMap((model) => model?.fields ?? []),
+  ...detailNames,
 ])
 const safeField = /^[a-zA-Z][a-zA-Z0-9_.]{0,99}$/
 

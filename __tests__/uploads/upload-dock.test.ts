@@ -20,7 +20,7 @@ vi.mock('@/lib/router/navigation', () => ({
 vi.mock('@/hooks/use-permissions', () => ({
   usePermissions: () => ({ user: undefined }),
 }))
-vi.mock('@/hooks/use-toast', () => ({ useToast: () => ({ toast: () => {} }) }))
+vi.mock('@/hooks/use-toast', () => ({ toast: () => {} }))
 
 vi.stubGlobal(
   'ResizeObserver',

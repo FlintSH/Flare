@@ -428,6 +428,7 @@ describe('the File type filter', () => {
       )
     ).toBe('Word document')
     expect(fileTypeLabel('application/msword')).toBe('Word document')
+    expect(fileTypeLabel('application/vnd.ms-excel')).toBe('Excel spreadsheet')
     expect(fileTypeLabel('image/webp')).toBe('WEBP')
     // Code goes by its language, and a made-up prefix isn't part of a name.
     expect(fileTypeLabel('text/x-python')).toBe('Python')

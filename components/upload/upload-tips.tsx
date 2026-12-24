@@ -9,16 +9,15 @@ import {
 
 import Link from '@/lib/router/link'
 
-/** Which tips the Upload page shows, before the account hides them. */
-export type UploadTipsShown = {
+/** Which tips the Upload page shows, before they are hidden. */
+type UploadTipsShown = {
   /** The role can choose upload profiles and the account has none yet. */
   createProfile: boolean
   /** The role can download the screenshot tools. */
   tools: boolean
 }
 
-const linkClassName =
-  'block rounded-sm px-2 py-2 text-sm hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring'
+const linkClassName = 'block rounded-sm px-2 py-2 text-sm hover:bg-muted'
 
 export function UploadTips({
   shown,

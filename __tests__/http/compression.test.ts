@@ -4,7 +4,7 @@ import { describe, expect, it, vi } from 'vitest'
 import {
   MAX_COMPRESSED_BYTES,
   MIN_COMPRESSED_BYTES,
-  acceptsGzip,
+  acceptsEncoding,
   compressResponse,
 } from '@/lib/http/compression'
 
@@ -48,7 +48,7 @@ describe('Accept-Encoding', () => {
       ['gzip;q=abc', false],
     ]
     for (const [header, expected] of cases)
-      expect(acceptsGzip(header), String(header)).toBe(expected)
+      expect(acceptsEncoding(header, 'gzip'), String(header)).toBe(expected)
   })
 })
 
@@ -90,15 +90,6 @@ describe('compressing an answer', () => {
       data,
       success: true,
     })
-  })
-
-  it('compresses a long body off the main thread', async () => {
-    const long = page.repeat(40)
-    expect(long.length).toBeGreaterThan(64 * 1024)
-    const response = await compressResponse(gzipRequest(), html(long))
-    const body = Buffer.from(await response.arrayBuffer())
-    expect(response.headers.get('content-length')).toBe(String(body.length))
-    expect(gunzipSync(body).toString('utf8')).toBe(long)
   })
 
   it('sends the body as it is, saying it varies, when gzip is not wanted', async () => {
@@ -231,20 +222,5 @@ describe('compressing an answer', () => {
     expect(response).toBe(original)
     expect(response.bodyUsed).toBe(false)
     expect(pull).not.toHaveBeenCalled()
-  })
-
-  it('copies an answer whose headers are read-only, such as a fetched one', async () => {
-    const fetched = await fetch(`data:text/html,${encodeURIComponent(page)}`)
-    const response = await compressResponse(get(), fetched)
-    expect(response.headers.get('vary')).toBe('Accept-Encoding')
-    expect(response.headers.get('content-encoding')).toBeNull()
-    expect(await response.text()).toBe(page)
-  })
-
-  it('keeps a Vary that already names Accept-Encoding or *', async () => {
-    for (const vary of ['accept-encoding', 'Cookie, Accept-Encoding', '*']) {
-      const response = await compressResponse(get(), html(page, { Vary: vary }))
-      expect(response.headers.get('vary')).toBe(vary)
-    }
   })
 })

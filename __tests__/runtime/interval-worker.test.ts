@@ -49,28 +49,6 @@ describe('interval workers', () => {
     expect(run).toHaveBeenCalledTimes(3)
   })
 
-  it('shares a worker with every copy of the module in the process', async () => {
-    const run = vi.fn()
-    const worker = start({ run })
-    // Route bundles and instrumentation can each load their own copy.
-    vi.resetModules()
-    const copy = await import('@/lib/runtime/interval-worker')
-    expect(copy.startIntervalWorker).not.toBe(startIntervalWorker)
-    const second = vi.fn()
-    expect(
-      copy.startIntervalWorker({
-        key: 'test-worker',
-        everyMs: 1_000,
-        logger: { warn },
-        failure: FAILURE,
-        run: second,
-      })
-    ).toBe(worker)
-    await vi.advanceTimersByTimeAsync(5_000)
-    expect(run).toHaveBeenCalledTimes(1)
-    expect(second).not.toHaveBeenCalled()
-  })
-
   it('attributes every run to System, not to the request that started it', async () => {
     const stores: unknown[] = []
     const request = { actorId: 'admin-1', actorName: 'Admin' }

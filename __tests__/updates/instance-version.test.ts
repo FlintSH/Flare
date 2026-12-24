@@ -1,21 +1,23 @@
+// @vitest-environment jsdom
 import { createElement } from 'react'
 
 import type { BuildInfo, UpdateInfo } from '@/types/dto/updates'
-import { renderToStaticMarkup } from 'react-dom/server'
-import { describe, expect, it, vi } from 'vitest'
+import { cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { InstanceVersion } from '@/components/settings/instance-version'
 
-const state = vi.hoisted(() => ({ values: [] as unknown[] }))
+const fetchMock = vi.fn<typeof fetch>()
 
-// Render the completed update response with React's real server renderer.
-// Only hook state is supplied here; link markup comes from the component.
-vi.mock('react', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('react')>()),
-  useState: () => [state.values.shift(), vi.fn()],
-  useCallback: (callback: unknown) => callback,
-  useEffect: vi.fn(),
-}))
+beforeEach(() => {
+  fetchMock.mockReset()
+  vi.stubGlobal('fetch', fetchMock)
+})
+
+afterEach(() => {
+  cleanup()
+  vi.unstubAllGlobals()
+})
 
 const installedSha = '1111111aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'
 const latestSha = '2222222bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb'
@@ -42,84 +44,95 @@ const rollingUpdate: UpdateInfo = {
   message: 'A new rolling release is available.',
 }
 
-function render(buildInfo: BuildInfo, updateInfo: UpdateInfo) {
-  state.values = [false, updateInfo, null]
-  const html = renderToStaticMarkup(
-    createElement(InstanceVersion, { buildInfo })
-  )
-  const links = [...html.matchAll(/<a\b([^>]*)>([\s\S]*?)<\/a>/g)].map(
-    ([, attributes, content]) => ({
-      href: attributes.match(/\bhref="([^"]*)"/)?.[1],
-      content,
-    })
-  )
-  return { html, links }
+function respond(updateInfo: UpdateInfo) {
+  fetchMock.mockResolvedValueOnce(Response.json(updateInfo))
 }
 
-describe('instance version update links', () => {
-  it('links both the installed and incoming rolling commits separately from the release', () => {
-    const { links } = render(rollingBuild, rollingUpdate)
+function show(buildInfo: BuildInfo) {
+  render(createElement(InstanceVersion, { buildInfo }))
+}
 
-    expect(links).toEqual([
+const checkButton = () =>
+  screen.getByRole('button', { name: 'Check for updates' })
+
+function links() {
+  return screen.queryAllByRole('link').map((link) => ({
+    href: link.getAttribute('href'),
+    content: link.textContent,
+  }))
+}
+
+describe('instance version', () => {
+  it('checks a rolling build when the card opens and links both commits separately from the release', async () => {
+    respond(rollingUpdate)
+    show(rollingBuild)
+
+    expect(screen.getByRole('status').textContent).toBe('Checking for updates…')
+    expect(checkButton()).toHaveProperty('disabled', true)
+    await screen.findByText('Update available')
+    expect(links()).toEqual([
       { href: installedCommitUrl, content: installedSha.slice(0, 7) },
-      {
-        href: rollingReleaseUrl,
-        content: expect.stringMatching(/^Update available(?:<|$)/),
-      },
+      { href: rollingReleaseUrl, content: 'Update available' },
       { href: latestCommitUrl, content: latestSha.slice(0, 7) },
     ])
+    expect(fetchMock).toHaveBeenCalledTimes(1)
   })
 
-  it('shows only the installed commit when the rolling release is current', () => {
-    const { html, links } = render(rollingBuild, {
+  it('shows only the installed commit when the rolling release is current', async () => {
+    respond({
       ...rollingUpdate,
       hasUpdate: false,
       latestCommitSha: installedSha,
       latestCommitUrl: installedCommitUrl,
       message: 'You are running the latest rolling release.',
     })
+    show(rollingBuild)
 
-    expect(links).toEqual([
+    await screen.findByText('You are running the latest rolling release.')
+    expect(links()).toEqual([
       { href: installedCommitUrl, content: installedSha.slice(0, 7) },
     ])
-    expect(html).toContain('You are running the latest rolling release.')
   })
 
-  it('keeps the rolling release link usable when the incoming commit is unavailable', () => {
-    const { links } = render(rollingBuild, {
+  it('keeps the rolling release link usable when the incoming commit is unavailable', async () => {
+    respond({
       ...rollingUpdate,
       latestCommitSha: undefined,
       latestCommitUrl: undefined,
     })
+    show(rollingBuild)
 
-    expect(links).toEqual([
+    await screen.findByText('Update available')
+    expect(links()).toEqual([
       { href: installedCommitUrl, content: installedSha.slice(0, 7) },
-      {
-        href: rollingReleaseUrl,
-        content: expect.stringMatching(/^Update available(?:<|$)/),
-      },
+      { href: rollingReleaseUrl, content: 'Update available' },
     ])
   })
 
-  it('preserves the stable release version and download link', () => {
+  it('checks a stable build only when asked, and says when a check failed', async () => {
     const releaseUrl = `${repositoryUrl}/releases/tag/v2.1.0`
-    const { links } = render(
-      { ...rollingBuild, channel: 'stable' },
-      {
-        currentVersion: '2.0.0',
-        channel: 'stable',
-        hasUpdate: true,
-        latestVersion: '2.1.0',
-        releaseUrl,
-        message: 'A new version is available.',
-      }
-    )
+    show({ ...rollingBuild, channel: 'stable' })
+    expect(fetchMock).not.toHaveBeenCalled()
 
-    expect(links).toEqual([
-      {
-        href: releaseUrl,
-        content: expect.stringMatching(/^Update available: 2\.1\.0(?:<|$)/),
-      },
+    fetchMock.mockResolvedValueOnce(
+      Response.json({ error: 'Failed to check for updates' }, { status: 500 })
+    )
+    fireEvent.click(checkButton())
+    await screen.findByText('Update check failed. Try again.')
+    expect(links()).toEqual([])
+
+    respond({
+      currentVersion: '2.0.0',
+      channel: 'stable',
+      hasUpdate: true,
+      latestVersion: '2.1.0',
+      releaseUrl,
+      message: 'A new version is available.',
+    })
+    fireEvent.click(checkButton())
+    await screen.findByText('Update available: 2.1.0')
+    expect(links()).toEqual([
+      { href: releaseUrl, content: 'Update available: 2.1.0' },
     ])
   })
 })

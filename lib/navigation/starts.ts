@@ -39,7 +39,6 @@ export interface Start {
   href?: string
   /** A dialog Find opens in place instead of going to `href`. */
   opens?: 'tags'
-  /** Words that ask for it. */
   verbs: readonly string[]
   /** What it makes, in the words people use. */
   keywords: readonly string[]

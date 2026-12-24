@@ -2,13 +2,11 @@ import { filePasswordIssue } from '@/lib/files/password-policy'
 import { HttpError } from '@/lib/http/errors'
 import { prismaAnswers } from '@/lib/http/prisma'
 import type { RouteContract } from '@/lib/http/route'
-import { loggers } from '@/lib/logger'
 
 export const uploadRoutes: RouteContract = {
   invalid: (error) =>
     new HttpError(400, filePasswordIssue(error) ?? 'Invalid upload options.'),
   failure: { message: 'Upload could not be completed.' },
-  logger: loggers.files,
 }
 
 export const uploadProfileRoutes: RouteContract = {
@@ -18,5 +16,4 @@ export const uploadProfileRoutes: RouteContract = {
   invalid: (error) =>
     new HttpError(400, error.issues[0]?.message || 'Invalid profile.'),
   failure: { message: 'Could not save upload profile.' },
-  logger: loggers.files,
 }

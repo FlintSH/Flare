@@ -6,21 +6,16 @@ import {
   useEffectEvent,
 } from 'react'
 
+import type { ShareIslandProps } from '@/server/html/share-file'
+import { ThemeProvider } from 'next-themes'
 import { type Root, createRoot } from 'react-dom/client'
 
 import { LoadingState } from '@/components/file/viewer/components/loading-state'
-import type { FileViewerFile } from '@/components/file/viewer/types'
-import { ThemeProvider } from '@/components/theme/theme-provider'
 import { Toaster } from '@/components/ui/toaster'
 
 import { fileUrls } from '@/lib/files/urls'
 
 import { useOcr } from '@/hooks/use-ocr'
-
-export interface ShareIslandProps {
-  file: FileViewerFile
-  verifiedPassword?: string
-}
 
 const ArchiveViewer = lazy(() =>
   import('@/components/file/viewer/viewers/archive-viewer').then((m) => ({
@@ -47,10 +42,7 @@ const OcrDialog = lazy(() =>
 )
 
 function resolvedDocumentTheme(): 'dark' | 'light' {
-  return typeof document !== 'undefined' &&
-    document.documentElement.classList.contains('dark')
-    ? 'dark'
-    : 'light'
+  return document.documentElement.classList.contains('dark') ? 'dark' : 'light'
 }
 
 /**
@@ -145,8 +137,8 @@ let ocrRoot: Root | null = null
 let ocrRequestCounter = 0
 
 /**
- * Lazily mount and trigger the OCR extraction dialog on a Zero-JS image share
- * page when the visitor clicks "Extract text".
+ * Open the OCR dialog on an image share page when the visitor clicks
+ * "Extract text".
  */
 export function openOcrDialog({
   url,
@@ -155,7 +147,6 @@ export function openOcrDialog({
   url: string
   filename?: string
 }): void {
-  if (typeof document === 'undefined') return
   let host = document.getElementById('flare-ocr-island')
   if (!host) {
     host = document.createElement('div')
@@ -171,18 +162,9 @@ export function openOcrDialog({
   )
 }
 
-function mountShareIsland(): void {
-  if (typeof document === 'undefined') return
-  const mount = document.getElementById('flare-share-island')
-  if (!mount) return
-  const rawProps = mount.dataset.props
-  if (!rawProps) return
-  try {
-    const props = JSON.parse(rawProps) as ShareIslandProps
-    createRoot(mount).render(<ShareViewerIsland {...props} />)
-  } catch {
-    // Malformed island payload; leave server-rendered fallback untouched.
-  }
+// Image share pages load this script without a viewer to mount.
+const mount = document.getElementById('flare-share-island')
+if (mount) {
+  const props = JSON.parse(mount.dataset.props!) as ShareIslandProps
+  createRoot(mount).render(<ShareViewerIsland {...props} />)
 }
-
-mountShareIsland()

@@ -1,31 +1,19 @@
 import { syncClientSession } from '@/lib/auth/client'
 import type { Session } from '@/lib/auth/server'
+import { normalizePathname } from '@/lib/router/address'
 import type { PrepareVisitInput, RouterVisit } from '@/lib/router/context'
-import { getSetupResumePath } from '@/lib/setup/navigation'
 
 import {
   type DashboardShellData,
   type SpaBootstrapPayload,
   type SpaDataResponse,
-  fetchRouteData,
+  fetchPage,
   invalidateRouteDataCache,
-  readCachedRoute,
+  readPrefetch,
   routeDataSearch,
   sessionCacheIdentity,
 } from './bootstrap'
-import {
-  isDashboardPathname,
-  isKnownSpaRoute,
-  normalizePathname,
-} from './pages/routes'
-
-/** Old addresses the view sends on to where their page lives now. */
-export const LEGACY_REDIRECTS: Record<string, string> = {
-  '/setup/email': getSetupResumePath('email'),
-  '/dashboard/integrations': '/dashboard/profile?section=integrations',
-  '/dashboard/upload-profiles':
-    '/dashboard/profile?section=uploads#upload-profiles',
-}
+import { isDashboardPathname, isKnownSpaRoute } from './pages/routes'
 
 /** What a visit shows: its page's data, or why there is none. */
 export interface PageResult {
@@ -108,15 +96,8 @@ export function isClientImmediateRoute(
   hasSavedUploadSettings: boolean,
   hasUserId: boolean
 ): boolean {
-  const normalized = normalizePathname(pathname)
-  if (
-    normalized === '/auth/reset-password' ||
-    normalized === '/auth/verify-email'
-  ) {
-    return true
-  }
   if (!hasDashboardShell) return false
-  switch (normalized) {
+  switch (normalizePathname(pathname)) {
     case '/dashboard':
     case '/dashboard/urls':
     case '/dashboard/roles':
@@ -133,57 +114,14 @@ export function isClientImmediateRoute(
   }
 }
 
-function initialResult(
-  bootstrap: SpaBootstrapPayload,
-  dataKey: string,
-  account: string
-): PageResult | null {
-  const path = normalizePathname(
-    bootstrap.path ??
-      (typeof window !== 'undefined' ? window.location.pathname : '/')
-  )
-  const search = routeDataSearch(
-    path,
-    bootstrap.search ??
-      (typeof window !== 'undefined' ? window.location.search : '')
-  )
-  if (`${path}${search}` !== dataKey) return null
-  if (accountOf(bootstrap.session) !== account) return null
-  if (
-    bootstrap.page === undefined &&
-    bootstrap.redirectTo === undefined &&
-    bootstrap.notFound === undefined
-  ) {
-    return null
-  }
-  return {
-    data: {
-      title: bootstrap.title,
-      appearance: bootstrap.appearance,
-      legacyTheme: bootstrap.legacyTheme,
-      recovery: bootstrap.recovery,
-      setupComplete: bootstrap.setupComplete,
-      session: bootstrap.session,
-      showFooter: bootstrap.showFooter,
-      showShareFooter: bootstrap.showShareFooter,
-      dashboard: bootstrap.dashboard,
-      page: bootstrap.page,
-      redirectTo: bootstrap.redirectTo,
-      notFound: bootstrap.notFound,
-    },
-    error: null,
-    at: 0,
-  }
-}
-
 export type PageData = ReturnType<typeof createPageData>
 
 /**
- * Decides what each visit shows, the way Next.js's router did for this app:
- * a refresh reads the page again while it stays on screen; a link uses a page
- * prefetched in the last 30 seconds or reads it again; Back and Forward show
- * what that visit showed; a link to the page already open, or an address
- * written straight to the history, keeps the page and its data.
+ * Decides what each visit shows: a refresh reads the page again while it stays
+ * on screen; a link uses a page prefetched in the last 30 seconds or reads it
+ * again; Back and Forward show what that visit showed; a link to the page
+ * already open, or an address written straight to the history, keeps the page
+ * and its data.
  */
 export function createPageData(bootstrap: SpaBootstrapPayload) {
   const context: PageContext = {
@@ -283,14 +221,10 @@ export function createPageData(bootstrap: SpaBootstrapPayload) {
     pathname: string,
     search: string,
     dataKey: string,
-    force: boolean
+    answer = fetchPage(pathname, search)
   ): PageResource {
     const request = { ...context }
-    const promise = fetchRouteData(pathname, search, {
-      force,
-      keep: false,
-      sessionIdentity: request.identity,
-    }).then(
+    const promise = answer.then(
       (data) => {
         const result = reconcile(data, request)
         noteShell(request.account, result)
@@ -328,8 +262,8 @@ export function createPageData(bootstrap: SpaBootstrapPayload) {
     const search = routeDataSearch(pathname, input.location.search)
     const dataKey = `${pathname}${search}`
 
-    // Unknown addresses and old aliases are answered by the view itself.
-    if (!isKnownSpaRoute(pathname) || LEGACY_REDIRECTS[pathname]) {
+    // Unknown addresses are answered by the view itself.
+    if (!isKnownSpaRoute(pathname)) {
       return remember(
         input.id,
         known(pathname, dataKey, { data: null, error: null, at: 0 })
@@ -337,14 +271,14 @@ export function createPageData(bootstrap: SpaBootstrapPayload) {
     }
 
     switch (input.kind) {
-      case 'initial': {
-        const initial = initialResult(bootstrap, dataKey, context.account)
-        if (initial)
-          return remember(input.id, known(pathname, dataKey, initial))
-        break
-      }
+      // The document's address, whose data came with it.
+      case 'initial':
+        return remember(
+          input.id,
+          known(pathname, dataKey, { data: bootstrap, error: null, at: 0 })
+        )
       case 'refresh':
-        return remember(input.id, load(pathname, search, dataKey, true))
+        return remember(input.id, load(pathname, search, dataKey))
       case 'traverse': {
         const shown = visits.get(input.id)
         if (reusable(shown, pathname)) return remember(input.id, again(shown))
@@ -360,9 +294,9 @@ export function createPageData(bootstrap: SpaBootstrapPayload) {
       }
     }
 
-    const cached = readCachedRoute(pathname, search, context.identity)
-    if (cached) {
-      const result = { data: cached.data, error: null, at: cached.fetchedAt }
+    const prefetch = readPrefetch(pathname, search, context.identity)
+    if (prefetch?.data) {
+      const result = { data: prefetch.data, error: null, at: prefetch.at }
       noteShell(context.account, result)
       return remember(input.id, known(pathname, dataKey, result))
     }
@@ -376,20 +310,20 @@ export function createPageData(bootstrap: SpaBootstrapPayload) {
         context.userId !== null
       )
     ) {
-      // Drawn at once, but the server is still asked, as every Next.js
-      // navigation did (a prefetch on its way answers it): a session that
-      // ended elsewhere then leads to sign-in rather than to a page whose
-      // reads all fail.
-      if (isDashboardPathname(pathname)) {
-        void load(pathname, search, dataKey, false).promise
-      }
+      // Drawn at once, but the server is still asked (a prefetch on its way
+      // answers it): a session that ended elsewhere then leads to sign-in
+      // rather than to a page whose reads all fail.
+      load(pathname, search, dataKey, prefetch?.promise)
       return remember(
         input.id,
         known(pathname, dataKey, { data: null, error: null, at: 0 })
       )
     }
 
-    return remember(input.id, load(pathname, search, dataKey, false))
+    return remember(
+      input.id,
+      load(pathname, search, dataKey, prefetch?.promise)
+    )
   }
 
   return {

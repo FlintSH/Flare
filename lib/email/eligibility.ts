@@ -3,6 +3,7 @@ import { localSignInAllowed } from '@/lib/config/oidc'
 import { emailLinkAvailable } from './links'
 import {
   type EmailPolicyUser,
+  type VerificationMode,
   effectiveVerificationMode,
   hasVerifiedEmail,
   requiresEmailVerification,
@@ -18,7 +19,6 @@ import type { EmailConfig } from './schema'
 export const RESEND_SECONDS = 60
 
 type SsoSettings = Parameters<typeof localSignInAllowed>[0]
-type VerificationMode = EmailConfig['verification']['mode']
 
 export interface EmailStatusUser extends EmailPolicyUser {
   password: string | null
@@ -32,7 +32,6 @@ export interface EmailCapabilities {
   recoveryEnabled: boolean
   /** The mode in force: `off` while email is disabled. */
   verificationMode: VerificationMode
-  changesEnabled: boolean
 }
 
 /** `GET /api/users/{id}/email`: an account's email, for an administrator. */
@@ -58,8 +57,6 @@ export interface AccountEmailStatus {
   canChangeEmail: boolean
   canEnroll: boolean
   canResend: boolean
-  hasPassword: boolean
-  /** The same as `hasPassword`. */
   requiresPassword: boolean
   requiresOldEmail: boolean
   resendSeconds: number
@@ -117,12 +114,11 @@ export function emailCapabilities(
     enabled: config.enabled,
     recoveryEnabled: passwordRecoveryAvailable(config, sso),
     verificationMode: effectiveVerificationMode(config),
-    changesEnabled: emailChangesEnabled(config),
   }
 }
 
 export function userEmailStatus(
-  user: EmailStatusUser,
+  user: Omit<EmailStatusUser, 'password'>,
   config: EmailConfig
 ): UserEmailStatus {
   return {
@@ -140,7 +136,6 @@ export function accountEmailStatus(
   sso: SsoSettings
 ): AccountEmailStatus {
   const { canResend, ...state } = userEmailStatus(user, config)
-  const hasPassword = Boolean(user.password)
   return {
     enabled: config.enabled,
     recoveryEnabled: passwordRecoveryAvailable(config, sso),
@@ -149,8 +144,7 @@ export function accountEmailStatus(
     canChangeEmail: emailChangesEnabled(config),
     canEnroll: config.enabled && !state.verified,
     canResend,
-    hasPassword,
-    requiresPassword: hasPassword,
+    requiresPassword: Boolean(user.password),
     requiresOldEmail: config.changes.requireOldEmail,
     resendSeconds: RESEND_SECONDS,
     graceEndsAt: config.verification.graceEndsAt,

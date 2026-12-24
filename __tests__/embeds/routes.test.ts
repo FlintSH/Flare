@@ -109,6 +109,11 @@ function request(path: string, agent?: string) {
   })
 }
 
+const embedOf = (name: string, agent?: string, query = '') =>
+  embed(request(`/owner/${name}/embed${query}`, agent), params(name))
+const mediaOf = (name: string, agent?: string, query = '') =>
+  media(request(`/owner/${name}/media${query}`, agent), params(name))
+
 beforeEach(() => {
   vi.resetAllMocks()
   vi.stubEnv('NEXTAUTH_URL', 'https://flare.example')
@@ -124,10 +129,7 @@ beforeEach(() => {
 
 describe('what a link-preview fetcher is sent', () => {
   it('redirects an app that shows images on their own to the image', async () => {
-    const response = await embed(
-      request('/owner/photo.png/embed', DISCORD),
-      params('photo.png')
-    )
+    const response = await embedOf('photo.png', DISCORD)
     expect(response.status).toBe(307)
     expect(response.headers.get('location')).toBe('/owner/photo.png/raw')
     expect(response.headers.get('cache-control')).toBe('private, no-store')
@@ -135,16 +137,17 @@ describe('what a link-preview fetcher is sent', () => {
   })
 
   it('sends other apps, and anyone opening it, the card as a small page', async () => {
-    const response = await embed(
-      request('/owner/photo.png/embed', 'Twitterbot/1.0'),
-      params('photo.png')
-    )
+    const response = await embedOf('photo.png', 'Twitterbot/1.0')
     expect(response.status).toBe(200)
     expect(response.headers.get('content-type')).toBe(
       'text/html; charset=utf-8'
     )
+    // Nothing in the page may load or run.
+    expect(response.headers.get('content-security-policy')).toBe(
+      "default-src 'none'; sandbox"
+    )
     const html = await response.text()
-    expect(html).toContain('<title>photo.png (2.00 MB)</title>')
+    expect(html).toContain('<title>photo.png (2 MB)</title>')
     expect(html).toContain(
       '<meta property="og:image" content="https://flare.example/owner/photo.png/raw">'
     )
@@ -153,10 +156,7 @@ describe('what a link-preview fetcher is sent', () => {
 
   it('sends the card for every file once the instance chooses rich embeds', async () => {
     mocks.sharing = { embedMode: 'rich', embedColor: '#5b8def' }
-    const response = await embed(
-      request('/owner/photo.png/embed', DISCORD),
-      params('photo.png')
-    )
+    const response = await embedOf('photo.png', DISCORD)
     expect(response.status).toBe(200)
     expect(await response.text()).toContain(
       '<meta name="theme-color" content="#5b8def">'
@@ -173,29 +173,13 @@ describe('what a link-preview fetcher is sent', () => {
         },
       },
     })
-    const own = await embed(
-      request('/owner/photo.png/embed', DISCORD),
-      params('photo.png')
-    )
+    const own = await embedOf('photo.png', DISCORD)
     expect(await own.text()).toContain(
       '<meta property="og:site_name" content="mira.example">'
     )
     mocks.ownerPermissions = ['files.read']
-    const revoked = await embed(
-      request('/owner/photo.png/embed', DISCORD),
-      params('photo.png')
-    )
+    const revoked = await embedOf('photo.png', DISCORD)
     expect(revoked.status).toBe(307)
-  })
-
-  it('sends the page with a policy that lets nothing in it load or run', async () => {
-    const response = await embed(
-      request('/owner/photo.png/embed', 'Twitterbot/1.0'),
-      params('photo.png')
-    )
-    expect(response.headers.get('content-security-policy')).toBe(
-      "default-src 'none'; sandbox"
-    )
   })
 
   it('never puts a signed storage URL in a video preview', async () => {
@@ -204,10 +188,7 @@ describe('what a link-preview fetcher is sent', () => {
     mocks.publicUrl.mockResolvedValue(
       'https://bucket.example/clip.mp4?X-Amz-Expires=21600'
     )
-    const response = await embed(
-      request('/owner/clip.mp4/embed', DISCORD),
-      params('clip.mp4')
-    )
+    const response = await embedOf('clip.mp4', DISCORD)
     const html = await response.text()
     expect(html).toContain(
       '<meta property="og:video" content="https://flare.example/owner/clip.mp4/media">'
@@ -223,9 +204,7 @@ describe('what a link-preview fetcher is sent', () => {
       width: 405,
       height: 720,
     })
-    const html = await (
-      await embed(request('/owner/clip.mp4/embed', DISCORD), params('clip.mp4'))
-    ).text()
+    const html = await (await embedOf('clip.mp4', DISCORD)).text()
     expect(mocks.poster).toHaveBeenCalledWith(
       expect.objectContaining({ id: video.id, path: video.path }),
       expect.any(Number)
@@ -239,27 +218,18 @@ describe('what a link-preview fetcher is sent', () => {
 
   it('never reads a frame of a video the fetcher may not open', async () => {
     mocks.findFile.mockResolvedValue({ ...video, visibility: 'PRIVATE' })
-    const response = await embed(
-      request('/owner/clip.mp4/embed', DISCORD),
-      params('clip.mp4')
-    )
+    const response = await embedOf('clip.mp4', DISCORD)
     expect(response.status).toBe(404)
     expect(mocks.poster).not.toHaveBeenCalled()
   })
 
   it('answers a missing or private file with nothing', async () => {
     mocks.findFile.mockResolvedValue({ ...image, visibility: 'PRIVATE' })
-    const hidden = await embed(
-      request('/owner/photo.png/embed', DISCORD),
-      params('photo.png')
-    )
+    const hidden = await embedOf('photo.png', DISCORD)
     expect(hidden.status).toBe(404)
     expect(await hidden.text()).toBe('')
     mocks.findFile.mockResolvedValue(null)
-    const missing = await embed(
-      request('/owner/nothing.png/embed', DISCORD),
-      params('nothing.png')
-    )
+    const missing = await embedOf('nothing.png', DISCORD)
     expect(missing.status).toBe(404)
   })
 
@@ -268,20 +238,14 @@ describe('what a link-preview fetcher is sent', () => {
       ...image,
       password: hashSync(password, 4),
     })
-    const locked = await embed(
-      request('/owner/photo.png/embed', DISCORD),
-      params('photo.png')
-    )
+    const locked = await embedOf('photo.png', DISCORD)
     expect(locked.status).toBe(200)
     const html = await locked.text()
     expect(html).toContain('<title>Protected file - Flare</title>')
     expect(html).not.toMatch(/photo\.png\/raw|Mira|2\.00 MB/)
 
     const query = new URLSearchParams({ password })
-    const unlocked = await embed(
-      request(`/owner/photo.png/embed?${query}`, DISCORD),
-      params('photo.png')
-    )
+    const unlocked = await embedOf('photo.png', DISCORD, `?${query}`)
     expect(unlocked.status).toBe(307)
     expect(unlocked.headers.get('location')).toBe(
       `/owner/photo.png/raw?${query}`
@@ -289,7 +253,7 @@ describe('what a link-preview fetcher is sent', () => {
   })
 
   it('records the request against the file', async () => {
-    await embed(request('/owner/photo.png/embed', DISCORD), params('photo.png'))
+    await embedOf('photo.png', DISCORD)
     await auditSettled()
     expect(mocks.audit).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -308,10 +272,7 @@ describe('the media address', () => {
       .mockResolvedValueOnce('https://bucket.example/clip.mp4?sig=1')
       .mockResolvedValueOnce('https://bucket.example/clip.mp4?sig=2')
     for (const signature of ['1', '2']) {
-      const response = await media(
-        request('/owner/clip.mp4/media'),
-        params('clip.mp4')
-      )
+      const response = await mediaOf('clip.mp4')
       expect(response.status).toBe(302)
       expect(response.headers.get('location')).toBe(
         `https://bucket.example/clip.mp4?sig=${signature}`
@@ -327,20 +288,14 @@ describe('the media address', () => {
 
   it("leads to the file's raw content when storage has no URL of its own", async () => {
     mocks.findFile.mockResolvedValue(video)
-    const response = await media(
-      request('/owner/clip.mp4/media'),
-      params('clip.mp4')
-    )
+    const response = await mediaOf('clip.mp4')
     expect(response.status).toBe(302)
     expect(response.headers.get('location')).toBe('/owner/clip.mp4/raw')
   })
 
   it('never hands out a storage URL for other kinds of file', async () => {
     mocks.publicUrl.mockResolvedValue('https://bucket.example/photo.png?sig=1')
-    const response = await media(
-      request('/owner/photo.png/media'),
-      params('photo.png')
-    )
+    const response = await mediaOf('photo.png')
     expect(response.headers.get('location')).toBe('/owner/photo.png/raw')
     expect(mocks.publicUrl).not.toHaveBeenCalled()
   })
@@ -348,10 +303,7 @@ describe('the media address', () => {
   it('checks access before answering, and keeps the password in the address', async () => {
     mocks.publicUrl.mockResolvedValue('https://bucket.example/clip.mp4?sig=1')
     mocks.findFile.mockResolvedValue({ ...video, visibility: 'PRIVATE' })
-    const hidden = await media(
-      request('/owner/clip.mp4/media'),
-      params('clip.mp4')
-    )
+    const hidden = await mediaOf('clip.mp4')
     expect(hidden.status).toBe(404)
     expect(hidden.headers.get('location')).toBeNull()
 
@@ -359,10 +311,7 @@ describe('the media address', () => {
       ...video,
       password: hashSync(password, 4),
     })
-    const locked = await media(
-      request('/owner/clip.mp4/media'),
-      params('clip.mp4')
-    )
+    const locked = await mediaOf('clip.mp4')
     expect(locked.status).toBe(401)
     expect(locked.headers.get('location')).toBeNull()
     // No cache may keep a refusal where the redirect belongs.
@@ -370,10 +319,7 @@ describe('the media address', () => {
 
     mocks.publicUrl.mockResolvedValue(null)
     const query = new URLSearchParams({ password })
-    const unlocked = await media(
-      request(`/owner/clip.mp4/media?${query}`),
-      params('clip.mp4')
-    )
+    const unlocked = await mediaOf('clip.mp4', undefined, `?${query}`)
     expect(unlocked.headers.get('location')).toBe(
       `/owner/clip.mp4/raw?${query}`
     )
@@ -391,7 +337,7 @@ describe('oEmbed', () => {
     expect(await response.json()).toEqual({
       version: '1.0',
       type: 'link',
-      title: 'photo.png (2.00 MB)',
+      title: 'photo.png (2 MB)',
       author_name: 'Mira',
       provider_name: 'Flare',
       provider_url: 'https://flare.example',

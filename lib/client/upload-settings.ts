@@ -40,15 +40,11 @@ const postProfile = (input: NewProfile) =>
     fallback: SAVE_FAILED,
   })
 
-/**
- * Whether a name is the Default's. Only the Default goes by it, so no other
- * profile can be given it from here and be taken for the first row.
- */
+/** Only the Default goes by its name, so no other profile is given it here. */
 export function isDefaultName(name: string) {
   return name.trim().toLowerCase() === DEFAULT_PROFILE_NAME.toLowerCase()
 }
 
-/** Said when a profile is named like the Default. */
 export const DEFAULT_NAME_TAKEN = 'The Default already has that name.'
 
 /**

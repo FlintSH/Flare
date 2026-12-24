@@ -78,7 +78,7 @@ Earlier versions kept these settings in selects and a closed **Upload options** 
 
 An upload with a **Delete it** expiration requires `files.delete`; **Make it private** requires `files.share`. The menu disables an action your role can't use, and picking a time keeps an action it can. A role with neither can only choose **Never**. If your Default or the profile you picked expires files with an action your role can't use, the page says so under the options bar and holds files until you choose **Never** or the other action. To change it for good, update the profile or your Default, or ask the administrator for the permission.
 
-The 1 hour to 1 month choices count from when each file arrives, so a file uploaded a minute after another expires a minute later. **Pick a date…** opens a dialog with shortcuts, a calendar and a time, and sets one moment for every file you add with it.
+The 1 hour to 1 month choices count from when each file arrives, so a file uploaded a minute after another expires a minute later. **Pick a date…** asks for a date and time in the future and sets that moment for every file you add with it. To make the files private instead of deleting them, open the menu again once the date is set and choose **Make it private**.
 
 <Screenshot src="/screenshots/workspace/upload-expiration.png" alt="Expiration menu open on the Upload page, with Never, After 1 hour to After 1 month and Pick a date, and Delete it or Make it private below" caption="Choose when the files expire and what happens to them then." />
 
@@ -138,7 +138,7 @@ Choose **Upload tips** below the file and folder buttons on an empty **Upload** 
 
 <Screenshot src="/screenshots/workspace/upload-tips.png" alt="Upload tips menu open below Choose files and Choose folder, with links to screenshot tools and upload profiles and a Hide these tips button" caption="Open Upload tips when you want to set up future uploads." />
 
-**Hide these tips** permanently hides the button across your devices. If saving fails, open the menu and try again. If you hid the tips in an earlier version, they stay hidden. Both destinations remain available from **Profile** if your role allows them.
+**Hide these tips** hides the button in this browser. Both destinations remain available from **Profile** if your role allows them.
 
 ## Size limits, file types, and larger files
 

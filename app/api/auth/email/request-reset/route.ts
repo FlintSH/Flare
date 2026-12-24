@@ -7,8 +7,10 @@ import { emailLinkAvailable } from '@/lib/email/links'
 import { limitEmailRequest } from '@/lib/email/rate-limit'
 import { readJson } from '@/lib/http/request'
 import { routes } from '@/lib/http/route'
+import { createLogger } from '@/lib/logger'
 
 const api = routes('/api/auth/email/request-reset', emailRoutes)
+const logger = createLogger('email')
 
 export const POST = api(async (request) => {
   const started = Date.now()
@@ -25,8 +27,8 @@ export const POST = api(async (request) => {
     // Delivery/admission failures must not reveal whether this address has an account.
     try {
       await requestPasswordReset(email, config)
-    } catch {
-      /* Generic response is intentional. */
+    } catch (error) {
+      logger.error('Password reset email could not be queued', error)
     }
     return { message }
   } finally {

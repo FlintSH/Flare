@@ -40,6 +40,11 @@ export async function refusal(response: Response, fallback = UNEXPLAINED) {
   )
 }
 
+/** What to say about a failure: its own message, or the fallback without one. */
+export function errorMessage(error: unknown, fallback = 'Try again.') {
+  return error instanceof Error ? error.message : fallback
+}
+
 /**
  * Whether asking again can help: no answer arrived, or the server timed out,
  * was busy or failed. Any other refusal answers the same way every time.
@@ -53,9 +58,24 @@ export function retryable(error: unknown) {
   )
 }
 
+/** Refused for what was asked, such as a malformed id: there is nothing to open. */
+export const refusedFor = (failure: unknown) =>
+  failure instanceof RefusedRequest &&
+  failure.status >= 400 &&
+  !retryable(failure)
+/** Rejects a lost connection with `fallback`, not the browser's words for it. */
+function lostConnection(fallback: string) {
+  return (error: unknown): never => {
+    // Still a TypeError, as from `fetch`. An abort is not one.
+    if (error instanceof TypeError)
+      throw new TypeError(fallback, { cause: error })
+    throw error
+  }
+}
+
 interface AnswerOptions {
   signal?: AbortSignal
-  /** The message for a refusal that gives no reason. */
+  /** The message for a refusal that gives no reason, or a lost connection. */
   fallback?: string
   /** Read the whole answer, such as a page with its `pagination`, not only its `data`. */
   whole?: boolean
@@ -74,7 +94,7 @@ export async function readAnswer<T>(
   { signal, fallback = UNEXPLAINED, whole = false }: AnswerOptions = {}
 ): Promise<T> {
   if (!response.ok) throw await refusal(response, fallback)
-  const body = await response.text()
+  const body = await response.text().catch(lostConnection(fallback))
   signal?.throwIfAborted()
   if (!body) return {} as T
   let answer
@@ -96,7 +116,7 @@ export interface RequestOptions extends AnswerOptions {
 /** Sends a request to Flare's API, uncached, and returns its raw answer. */
 export function sendRequest(
   path: string,
-  { method, body, signal }: RequestOptions = {}
+  { method, body, signal, fallback = UNEXPLAINED }: RequestOptions = {}
 ) {
   const form = body instanceof FormData
   return fetch(path, {
@@ -108,12 +128,12 @@ export function sendRequest(
         ? undefined
         : { 'Content-Type': 'application/json' },
     body: body === undefined ? undefined : form ? body : JSON.stringify(body),
-  })
+  }).catch(lostConnection(fallback))
 }
 
 /**
- * A request to Flare's API, answered as `readAnswer` reads it. A network
- * failure rejects as `fetch` does.
+ * A request to Flare's API, answered as `readAnswer` reads it. A lost
+ * connection rejects with a TypeError that carries the fallback.
  */
 export async function apiRequest<T>(
   path: string,

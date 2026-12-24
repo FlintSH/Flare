@@ -53,11 +53,20 @@ describe('role permission contracts', () => {
     { name: 'Good', permissions: ['files.read', 'files.read'] },
     { name: 'Good', position: 0 },
     { name: 'Good', position: 1.5 },
+    { name: 'Good', position: 1_000_001 },
     { name: 'Good', color: 'red' },
     { name: 'Good', systemKey: 'administrator' },
     { name: 'Good', description: 'a'.repeat(301) },
   ])('rejects invalid role input %j', (input) => {
     expect(roleCreateSchema.safeParse(input).success).toBe(false)
+  })
+
+  it.each([
+    { name: 'Good', position: 1 },
+    { name: 'Good', position: 1_000_000 },
+    { name: 'Good', description: 'a'.repeat(300) },
+  ])('accepts role input at its limits %j', (input) => {
+    expect(roleCreateSchema.safeParse(input).success).toBe(true)
   })
 
   it('allows partial updates without silently replacing omitted values', () => {

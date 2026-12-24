@@ -22,20 +22,6 @@ export interface AccountEmailInput {
   newEmail?: string
 }
 
-function safeUrl(value: string): string {
-  const url = new URL(value)
-  if (
-    !['https:', 'http:'].includes(url.protocol) ||
-    url.username ||
-    url.password
-  ) {
-    throw new Error(
-      'Email links must use an HTTP or HTTPS URL without credentials.'
-    )
-  }
-  return url.toString()
-}
-
 /** Editable text is escaped; administrators cannot inject active template content. */
 export function renderAccountEmail(
   config: EmailConfig,
@@ -48,22 +34,22 @@ export function renderAccountEmail(
     { subject: string; body: string; action?: string }
   > = {
     verify: {
-      subject: branding.verificationSubject || 'Verify your email address',
+      subject: branding.verificationSubject,
       body: `Confirm this email address for your ${instance} account. This link can only be used once and will expire.`,
       action: 'Verify email address',
     },
     reset: {
-      subject: branding.resetSubject || 'Reset your password',
+      subject: branding.resetSubject,
       body: `A password reset was requested for your ${instance} account. If this was you, use the link below to choose a new password. If you did not request it, you can ignore this email.`,
       action: 'Reset password',
     },
     change: {
-      subject: branding.changeSubject || 'Confirm your new email address',
+      subject: branding.changeSubject,
       body: `Confirm this address to use it for your ${instance} account. Your current email address remains active until the change is complete.`,
       action: 'Confirm new email address',
     },
     change_approval: {
-      subject: branding.changeSubject || 'Approve your email address change',
+      subject: 'Approve your email address change',
       body: `An email address change${input.newEmail ? ` to ${input.newEmail}` : ''} was requested for your ${instance} account. Approve the change only if you requested it and recognize the new address.`,
       action: 'Approve email change',
     },
@@ -83,7 +69,7 @@ export function renderAccountEmail(
   const message = messages[input.kind]
   if (message.action && !input.url)
     throw new Error('An account action email requires a URL.')
-  const url = input.url ? safeUrl(input.url) : undefined
+  const { url } = input
   const subject = [branding.subjectPrefix, message.subject]
     .filter(Boolean)
     .join(' ')
@@ -103,15 +89,12 @@ export function renderAccountEmail(
   ]
     .filter(Boolean)
     .join('\n\n')
-  const accent = /^#[0-9a-fA-F]{6}$/.test(branding.accentColor)
-    ? branding.accentColor
-    : '#f97316'
   const logo = branding.logoUrl
-    ? `<img src="${escapeHtml(safeUrl(branding.logoUrl))}" alt="${escapeHtml(instance)}" style="max-height:56px;max-width:240px">`
+    ? `<img src="${escapeHtml(branding.logoUrl)}" alt="${escapeHtml(instance)}" style="max-height:56px;max-width:240px">`
     : ''
   const action =
     url && message.action
-      ? `<p style="margin:28px 0"><a href="${escapeHtml(url)}" style="background:${accent};color:#111827;padding:12px 20px;border-radius:8px;display:inline-block;text-decoration:none;font-weight:bold">${escapeHtml(message.action)}</a></p><p style="font-size:12px;word-break:break-all">Or open this link: <a href="${escapeHtml(url)}">${escapeHtml(url)}</a></p>`
+      ? `<p style="margin:28px 0"><a href="${escapeHtml(url)}" style="background:${branding.accentColor};color:#111827;padding:12px 20px;border-radius:8px;display:inline-block;text-decoration:none;font-weight:bold">${escapeHtml(message.action)}</a></p><p style="font-size:12px;word-break:break-all">Or open this link: <a href="${escapeHtml(url)}">${escapeHtml(url)}</a></p>`
       : ''
   const html = `<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1"><meta charset="utf-8"></head><body style="margin:0;background:#f5f5f5;font-family:Arial,sans-serif;color:#171717"><main style="max-width:560px;margin:32px auto;padding:32px;background:#fff;border-radius:12px">${logo}<h1 style="font-size:24px">${escapeHtml(instance)}</h1><p>${escapeHtml(greeting)}</p>${branding.introText ? `<p>${escapeHtml(branding.introText)}</p>` : ''}<p style="line-height:1.6">${escapeHtml(message.body)}</p>${action}${url ? '<p style="font-size:12px;color:#666">Account links are single-use. Do not share them.</p>' : ''}${support ? `<p>${escapeHtml(support)}</p>` : ''}${branding.footer ? `<hr style="border:0;border-top:1px solid #e5e5e5"><p style="font-size:12px;color:#666">${escapeHtml(branding.footer)}</p>` : ''}</main></body></html>`
   return { subject, text, html }
