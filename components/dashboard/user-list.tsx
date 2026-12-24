@@ -1,6 +1,4 @@
-'use client'
-
-import { useEffect, useRef, useState } from 'react'
+import { useRef, useState } from 'react'
 
 import {
   Activity,
@@ -17,13 +15,10 @@ import {
 
 import { activityHref } from '@/components/audit/audit-filters'
 import { PageControls } from '@/components/dashboard/page-controls'
-import {
-  useUserFiles,
-  useUserUrls,
-} from '@/components/dashboard/use-user-content'
 import { UserContentDialog } from '@/components/dashboard/user-content-dialog'
 import { accountName } from '@/components/dashboard/user-list-utils'
 import { UserEmailControls } from '@/components/email/user-email-controls'
+import { initials } from '@/components/roles/people'
 import { PermissionGate } from '@/components/roles/permission-gate'
 import { RoleBadges } from '@/components/roles/role-badges'
 import { RolePicker } from '@/components/roles/role-picker'
@@ -101,6 +96,7 @@ import {
 import { countOf, formatFileSize } from '@/lib/utils'
 import { scrollFadeRef } from '@/lib/utils/scroll-fade'
 
+import { useDebounced } from '@/hooks/use-debounced'
 import { useNewIntent } from '@/hooks/use-new-intent'
 import { usePermissions } from '@/hooks/use-permissions'
 import { useRoles } from '@/hooks/use-roles'
@@ -114,6 +110,28 @@ import {
 type Can = (permission: Permission) => boolean
 type Role = NonNullable<ReturnType<typeof useRoles>['data']>['roles'][number]
 
+function UserTableHeader() {
+  return (
+    <TableHeader className="sr-only bg-muted/30 sm:not-sr-only sm:table-header-group">
+      <TableRow>
+        <TableHead className="pl-3 sm:pl-4">User</TableHead>
+        <TableHead className="hidden w-32 sm:table-cell lg:w-auto">
+          Roles
+        </TableHead>
+        <TableHead className="hidden lg:table-cell">URL ID</TableHead>
+        <TableHead className="hidden text-right lg:table-cell">Files</TableHead>
+        <TableHead className="hidden whitespace-nowrap text-right lg:table-cell">
+          Storage used
+        </TableHead>
+        <TableHead className="hidden text-right lg:table-cell">Links</TableHead>
+        <TableHead className="w-[136px] pr-3 text-right sm:pr-4">
+          Actions
+        </TableHead>
+      </TableRow>
+    </TableHeader>
+  )
+}
+
 function UserTableSkeleton() {
   return (
     <div
@@ -122,23 +140,7 @@ function UserTableSkeleton() {
       aria-busy="true"
     >
       <Table>
-        <TableHeader className="sr-only bg-muted/30 sm:not-sr-only sm:table-header-group">
-          <TableRow>
-            <TableHead className="pl-4">User</TableHead>
-            <TableHead className="hidden sm:table-cell">Roles</TableHead>
-            <TableHead className="hidden lg:table-cell">URL ID</TableHead>
-            <TableHead className="hidden text-right lg:table-cell">
-              Files
-            </TableHead>
-            <TableHead className="hidden text-right lg:table-cell">
-              Storage used
-            </TableHead>
-            <TableHead className="hidden text-right lg:table-cell">
-              Links
-            </TableHead>
-            <TableHead className="pr-4 text-right">Actions</TableHead>
-          </TableRow>
-        </TableHeader>
+        <UserTableHeader />
         <TableBody>
           {Array.from({ length: 3 }, (_, index) => (
             <TableRow key={index}>
@@ -188,20 +190,20 @@ export function UserList() {
       permissions: resolvePermissions(target.roles),
     })
   const [search, setSearch] = useState('')
-  const [query, setQuery] = useState('')
+  const settled = useDebounced(search, 250)
+  // Clearing the field needn't wait.
+  const query = search && settled
   const [role, setRole] = useState('ALL')
-  useEffect(() => {
-    const timer = setTimeout(() => setQuery(search), 250)
-    return () => clearTimeout(timer)
-  }, [search])
-  const management = useUserManagement({ search: query, roleId: role })
-  const { isLoading, currentPage, pagination, fetchUsers } = management
+  const management = useUserManagement({
+    search: query,
+    roleId: role === 'ALL' ? '' : role,
+  })
+  const { isLoading, pagination } = management
 
   const [isDialogOpen, setIsDialogOpen] = useState(false)
   const [editingUser, setEditingUser] = useState<User | null>(null)
   const [viewingUser, setViewingUser] = useState<User | null>(null)
-  const files = useUserFiles(viewingUser)
-  const urls = useUserUrls(viewingUser)
+  const [isContentOpen, setIsContentOpen] = useState(false)
   const rowMenuTrigger = useRef<HTMLButtonElement | null>(null)
   const restoreRowMenuFocus = (event: Event) => {
     event.preventDefault()
@@ -216,10 +218,6 @@ export function UserList() {
   const [userToDelete, setUserToDelete] = useState<User | null>(null)
   const [userToSignOut, setUserToSignOut] = useState<User | null>(null)
 
-  useEffect(() => {
-    fetchUsers()
-  }, [fetchUsers])
-
   const startNewUser = () => {
     setEditingUser(null)
     setIsDialogOpen(true)
@@ -227,39 +225,11 @@ export function UserList() {
   // Search and links elsewhere start an account with `?new=user`.
   useNewIntent('user', startNewUser, can('users.create'))
 
-  const handleViewFiles = (user: User) => {
-    files.reset()
-    urls.reset()
-    setViewingUser(user)
-  }
-
-  const handleRemoveAvatar = async (userId: string) => {
-    try {
-      await management.removeUserAvatar(userId)
-    } catch (error) {
-      console.error('Error removing avatar:', error)
-    }
-  }
-
-  const handleDeleteUser = async (userId: string) => {
-    try {
-      await management.deleteUser(userId)
-      // The confirmation closed when it was answered. One opened since, for
-      // someone else, stays as it is.
-      setUserToDelete((current) => (current?.id === userId ? null : current))
-    } catch (error) {
-      console.error('Error during user deletion process:', error)
-    }
-  }
-
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center gap-3">
         <div className="relative min-w-0 basis-full sm:max-w-sm sm:flex-1 sm:basis-auto">
-          <Search
-            className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground"
-            aria-hidden="true"
-          />
+          <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
           <Input
             type="search"
             aria-label="Search users"
@@ -286,7 +256,7 @@ export function UserList() {
         </Select>
         <PermissionGate permission="users.create">
           <Button onClick={startNewUser} className="ml-auto">
-            <Plus className="h-4 w-4" aria-hidden="true" />
+            <Plus className="h-4 w-4" />
             New user
           </Button>
         </PermissionGate>
@@ -301,7 +271,6 @@ export function UserList() {
             size="sm"
             onClick={() => {
               setSearch('')
-              setQuery('')
               setRole('ALL')
             }}
           >
@@ -324,9 +293,14 @@ export function UserList() {
               setEditingUser(user)
               setIsDialogOpen(true)
             }}
-            onViewFiles={() => handleViewFiles(user)}
+            onViewFiles={() => {
+              setViewingUser(user)
+              setIsContentOpen(true)
+            }}
             onSignOut={() => setUserToSignOut(user)}
-            onRemoveAvatar={() => handleRemoveAvatar(user.id)}
+            onRemoveAvatar={() =>
+              void management.removeUserAvatar(user.id).catch(reported)
+            }
             onDelete={() => {
               setUserToDelete(user)
               setIsDeleteDialogOpen(true)
@@ -359,14 +333,9 @@ export function UserList() {
 
       <UserContentDialog
         user={viewingUser}
-        files={files}
-        urls={urls}
+        open={isContentOpen}
         can={can}
-        onClose={() => {
-          files.cancel()
-          urls.cancel()
-          setViewingUser(null)
-        }}
+        onClose={() => setIsContentOpen(false)}
         onCloseAutoFocus={restoreRowMenuFocus}
       />
 
@@ -385,20 +354,12 @@ export function UserList() {
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
-            <AlertDialogCancel
-              onClick={() => {
-                setUserToDelete(null)
-                setIsDeleteDialogOpen(false)
-              }}
-            >
-              Cancel
-            </AlertDialogCancel>
+            <AlertDialogCancel>Cancel</AlertDialogCancel>
             <AlertDialogAction
               className={destructiveActionClassName}
               onClick={() => {
-                if (userToDelete) {
-                  handleDeleteUser(userToDelete.id)
-                }
+                if (userToDelete)
+                  void management.deleteUser(userToDelete.id).catch(reported)
               }}
             >
               Delete user
@@ -412,22 +373,23 @@ export function UserList() {
         onDone={() => setUserToSignOut(null)}
         onCloseAutoFocus={restoreRowMenuFocus}
       />
-      {pagination && pagination.pages > 1 && (
-        <div className="flex justify-center">
-          <PageControls
-            page={currentPage}
-            pages={pagination.pages}
-            noun="users"
-            busy={isLoading}
-            onPage={(page) => fetchUsers(page)}
-          />
-        </div>
+      {pagination && pagination.pageCount > 1 && (
+        <PageControls
+          page={pagination.page}
+          pages={pagination.pageCount}
+          noun="users"
+          busy={isLoading}
+          onPage={management.showPage}
+        />
       )}
     </div>
   )
 }
 
 type Management = ReturnType<typeof useUserManagement>
+
+/** A failed change has already said so in a toast. */
+const reported = () => {}
 
 /** What the line above the table says. */
 function usersStatus(
@@ -442,7 +404,7 @@ function usersStatus(
 
 /** The users table, or what stands in for it while there's none to show. */
 function UsersResults({
-  management: { loadError, isLoading, users, currentPage, fetchUsers },
+  management: { loadError, isLoading, users, retry },
   renderRow,
 }: {
   management: Management
@@ -455,13 +417,8 @@ function UsersResults({
         className="rounded-xl border bg-card px-4 py-8 text-center"
       >
         <p className="font-semibold">Couldn’t load users</p>
-        <Button
-          variant="outline"
-          size="sm"
-          className="mt-3"
-          onClick={() => fetchUsers(currentPage)}
-        >
-          <RefreshCw className="h-4 w-4" aria-hidden="true" />
+        <Button variant="outline" size="sm" className="mt-3" onClick={retry}>
+          <RefreshCw className="h-4 w-4" />
           Try again
         </Button>
       </div>
@@ -487,27 +444,7 @@ function UsersResults({
           <col />
           <col className="w-[136px]" />
         </colgroup>
-        <TableHeader className="sr-only bg-muted/30 sm:not-sr-only sm:table-header-group">
-          <TableRow>
-            <TableHead className="pl-3 sm:pl-4">User</TableHead>
-            <TableHead className="hidden w-32 sm:table-cell lg:w-auto">
-              Roles
-            </TableHead>
-            <TableHead className="hidden lg:table-cell">URL ID</TableHead>
-            <TableHead className="hidden text-right lg:table-cell">
-              Files
-            </TableHead>
-            <TableHead className="hidden whitespace-nowrap text-right lg:table-cell">
-              Storage used
-            </TableHead>
-            <TableHead className="hidden text-right lg:table-cell">
-              Links
-            </TableHead>
-            <TableHead className="w-[136px] pr-3 text-right sm:pr-4">
-              Actions
-            </TableHead>
-          </TableRow>
-        </TableHeader>
+        <UserTableHeader />
         <TableBody>{users.map(renderRow)}</TableBody>
       </Table>
     </div>
@@ -519,14 +456,7 @@ function UserIdentity({ user }: { user: User }) {
     <div className="flex items-center gap-3">
       <Avatar className="hidden h-8 w-8 shrink-0 sm:flex">
         <AvatarImage src={user.image || undefined} alt="" />
-        <AvatarFallback>
-          {user.name
-            ?.split(' ')
-            .map((name) => name[0])
-            .join('')
-            .slice(0, 2)
-            .toUpperCase()}
-        </AvatarFallback>
+        <AvatarFallback>{initials(user.name)}</AvatarFallback>
       </Avatar>
       <div className="min-w-0 lg:max-w-[240px] xl:max-w-sm">
         <p className="truncate font-semibold" title={accountName(user)}>
@@ -645,7 +575,7 @@ function UserRow({
             aria-label={`Edit ${accountName(user)}`}
             title="Edit user"
           >
-            <Edit2 className="h-3.5 w-3.5" aria-hidden="true" />
+            <Edit2 className="h-3.5 w-3.5" />
             Edit
           </Button>
           <UserRowMenu
@@ -686,7 +616,7 @@ function UserRowMenu({
           aria-label={`More actions for ${accountName(user)}`}
           title="More actions"
         >
-          <MoreVertical className="h-4 w-4" aria-hidden="true" />
+          <MoreVertical className="h-4 w-4" />
         </Button>
       </DropdownMenuTrigger>
       <DropdownMenuContent
@@ -703,7 +633,7 @@ function UserRowMenu({
           onSelect={onViewFiles}
           aria-label={`View content for ${accountName(user)}`}
         >
-          <FolderOpen aria-hidden="true" />
+          <FolderOpen />
           View content
         </DropdownMenuItem>
         {can('audit.read') && (
@@ -712,7 +642,7 @@ function UserRowMenu({
               href={activityHref(user.id)}
               aria-label={`View activity for ${accountName(user)}`}
             >
-              <Activity aria-hidden="true" />
+              <Activity />
               View activity
             </IntentLink>
           </DropdownMenuItem>
@@ -723,7 +653,7 @@ function UserRowMenu({
             onSelect={onSignOut}
             aria-label={`Revoke sessions for ${accountName(user)}`}
           >
-            <LogOut aria-hidden="true" />
+            <LogOut />
             Revoke sessions
           </DropdownMenuItem>
         )}
@@ -733,7 +663,7 @@ function UserRowMenu({
             onSelect={onRemoveAvatar}
             aria-label={`Remove avatar for ${accountName(user)}`}
           >
-            <UserX aria-hidden="true" />
+            <UserX />
             Remove avatar
           </DropdownMenuItem>
         )}
@@ -744,7 +674,7 @@ function UserRowMenu({
           disabled={!can('users.delete') || !canManage}
           aria-label={`Delete ${accountName(user)}`}
         >
-          <Trash2 aria-hidden="true" />
+          <Trash2 />
           Delete user
         </DropdownMenuItem>
       </DropdownMenuContent>
@@ -815,8 +745,8 @@ function UserForm({
         })
       }
       onDone()
-    } catch (error) {
-      console.error('Error saving user:', error)
+    } catch {
+      // The form stays open on what was typed; the change said why it failed.
     }
   }
 

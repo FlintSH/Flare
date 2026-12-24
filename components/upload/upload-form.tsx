@@ -24,10 +24,10 @@ import {
   RefusedNote,
 } from './upload-batch'
 import { UploadTips, type UploadTipsShown } from './upload-tips'
+import { useDropAnywhere } from './use-drop-anywhere'
 import {
   uploadSettings,
   useCopyShortcut,
-  useDropAnywhere,
   useMounted,
   usePasteFiles,
   useTabTitleProgress,

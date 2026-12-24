@@ -25,6 +25,7 @@ import {
   formDialogFooterClassName,
 } from '@/components/shared/form-styles'
 import { MetaLine } from '@/components/shared/meta-line'
+import { Pager } from '@/components/shared/pager'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import {
   AlertDialog,
@@ -614,43 +615,6 @@ function InviteRow({
   )
 }
 
-function InvitePager({
-  pagination,
-  fetching,
-  onPage,
-}: {
-  pagination: ListResponse['pagination']
-  fetching: boolean
-  onPage: (page: number) => void
-}) {
-  return (
-    <nav
-      aria-label="Invite pages"
-      className="flex items-center justify-between gap-3 text-sm"
-    >
-      <Button
-        variant="outline"
-        size="sm"
-        disabled={pagination.page <= 1 || fetching}
-        onClick={() => onPage(pagination.page - 1)}
-      >
-        Previous
-      </Button>
-      <span className="text-muted-foreground">
-        Page {pagination.page} of {pagination.pageCount}
-      </span>
-      <Button
-        variant="outline"
-        size="sm"
-        disabled={pagination.page >= pagination.pageCount || fetching}
-        onClick={() => onPage(pagination.page + 1)}
-      >
-        Next
-      </Button>
-    </nav>
-  )
-}
-
 function RevokeInviteDialog({
   revoking,
   busy,
@@ -1037,9 +1001,11 @@ function InviteList({
         </ul>
       )}
       {pagination && pagination.pageCount > 1 && (
-        <InvitePager
-          pagination={pagination}
-          fetching={list.isFetching}
+        <Pager
+          label="Invite pages"
+          page={pagination.page}
+          pages={pagination.pageCount}
+          busy={list.isFetching}
           onPage={onPage}
         />
       )}

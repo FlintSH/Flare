@@ -5,11 +5,6 @@ import { apiRequest } from '@/lib/client/request'
 import { useRouter } from '@/lib/router/navigation'
 import { expiryLabel, pinnedUploadOptions } from '@/lib/uploads/choices'
 import { namePastedFile, pasteBelongsElsewhere } from '@/lib/uploads/clipboard'
-import {
-  type DropSnapshot,
-  captureDropSnapshot,
-  carriesFiles,
-} from '@/lib/uploads/drop-entries'
 import type { IngestSettings } from '@/lib/uploads/ingest'
 import { type LinkFormat, formatLink } from '@/lib/uploads/link-formats'
 import type { TrayFile, UploadTray } from '@/lib/uploads/tray'
@@ -93,48 +88,6 @@ export function useMounted() {
     }
   }, [])
   return mounted
-}
-
-/** Files or folders dropped anywhere on the page; whether some are being dragged now. */
-export function useDropAnywhere(onSnapshot: (snapshot: DropSnapshot) => void) {
-  const [dragging, setDragging] = useState(false)
-  const handleDrop = useEffectEvent((snapshot: DropSnapshot) =>
-    onSnapshot(snapshot)
-  )
-  useEffect(() => {
-    let depth = 0
-    const enter = (event: DragEvent) => {
-      if (!carriesFiles(event)) return
-      depth += 1
-      setDragging(true)
-    }
-    const leave = (event: DragEvent) => {
-      if (!carriesFiles(event)) return
-      depth = Math.max(0, depth - 1)
-      if (!depth) setDragging(false)
-    }
-    const over = (event: DragEvent) => {
-      if (carriesFiles(event)) event.preventDefault()
-    }
-    const drop = (event: DragEvent) => {
-      if (!carriesFiles(event)) return
-      event.preventDefault()
-      depth = 0
-      setDragging(false)
-      handleDrop(captureDropSnapshot(event.dataTransfer))
-    }
-    document.addEventListener('dragenter', enter)
-    document.addEventListener('dragleave', leave)
-    document.addEventListener('dragover', over)
-    document.addEventListener('drop', drop)
-    return () => {
-      document.removeEventListener('dragenter', enter)
-      document.removeEventListener('dragleave', leave)
-      document.removeEventListener('dragover', over)
-      document.removeEventListener('drop', drop)
-    }
-  }, [])
-  return dragging
 }
 
 /** Upload owns files. Text and links bubble to the dashboard's paste card. */
@@ -283,36 +236,26 @@ export function useCopyShortcut(
   flash: (keys: readonly number[]) => void
 ) {
   const { toast } = useToast()
-  const formatRef = useRef(format)
-  const flashRef = useRef(flash)
-  useEffect(() => {
-    formatRef.current = format
-    flashRef.current = flash
-  })
   const [announcement, setAnnouncement] = useState('')
+  const copying = useEffectEvent((event: ClipboardEvent) => {
+    if (!event.clipboardData || copyBelongsElsewhere(event)) return
+    const state = tray.getState()
+    const ready = state.files.filter(
+      (file) => file.batch === state.batch && file.result
+    )
+    if (!ready.length) return
+    event.preventDefault()
+    event.clipboardData.setData('text/plain', textFor(ready, format))
+    if (ready.length <= 50) flash(ready.map((row) => row.key))
+    const said =
+      ready.length === 1 ? 'Link copied' : `${linksLabel(ready.length)} copied`
+    setAnnouncement(said)
+    toast({ title: said })
+  })
   useEffect(() => {
-    const copying = (event: ClipboardEvent) => {
-      if (!event.clipboardData || copyBelongsElsewhere(event)) return
-      const state = tray.getState()
-      const ready = state.files.filter(
-        (file) => file.batch === state.batch && file.result
-      )
-      if (!ready.length) return
-      event.preventDefault()
-      event.clipboardData.setData(
-        'text/plain',
-        textFor(ready, formatRef.current)
-      )
-      if (ready.length <= 50) flashRef.current(ready.map((row) => row.key))
-      const said =
-        ready.length === 1
-          ? 'Link copied'
-          : `${linksLabel(ready.length)} copied`
-      setAnnouncement(said)
-      toast({ title: said })
-    }
-    document.addEventListener('copy', copying)
-    return () => document.removeEventListener('copy', copying)
-  }, [tray, toast])
+    const copied = (event: ClipboardEvent) => copying(event)
+    document.addEventListener('copy', copied)
+    return () => document.removeEventListener('copy', copied)
+  }, [])
   return announcement
 }

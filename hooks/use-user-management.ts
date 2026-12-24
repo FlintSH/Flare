@@ -1,17 +1,12 @@
-import {
-  type Dispatch,
-  type SetStateAction,
-  useCallback,
-  useEffect,
-  useRef,
-  useState,
-} from 'react'
+import { useIsMutating, useMutation } from '@tanstack/react-query'
 
 import type { UserResponse } from '@/types/dto/user'
 
 import { apiRequest } from '@/lib/client/request'
 import { useRouter } from '@/lib/router/navigation'
 
+import { useAccountRefresh } from './use-account-query'
+import { usePagedQuery } from './use-paged-query'
 import { useToast } from './use-toast'
 
 export type User = UserResponse
@@ -32,243 +27,98 @@ export interface UserFormData {
   vanityId?: string | null
 }
 
-export interface UseUserManagementOptions {
-  search?: string
-  roleId?: string
-  onUserDeleted?: (userId: string) => void
-  onUserUpdated?: (user: User) => void
-  onUserCreated?: (user: User) => void
-}
+const USERS = 'users'
 
-/** Counts a mutation as pending while it runs, however it ends. */
-async function counted<T>(
-  setPending: Dispatch<SetStateAction<number>>,
-  work: () => Promise<T>
-): Promise<T> {
-  try {
-    setPending((count) => count + 1)
-    return await work()
-  } finally {
-    setPending((count) => count - 1)
-  }
-}
-
-export function useUserManagement(options: UseUserManagementOptions = {}) {
-  const [users, setUsers] = useState<User[]>([])
-  const [isLoading, setIsLoading] = useState(true)
-  const [pendingMutations, setPendingMutations] = useState(0)
-  const [currentPage, setCurrentPage] = useState(1)
-  const [pagination, setPagination] = useState<PaginationData | null>(null)
-  const [loadError, setLoadError] = useState(false)
-  const pendingRequest = useRef<AbortController | null>(null)
-  const search = options.search || ''
-  const role = options.roleId || 'ALL'
-  const latestQuery = useRef({ search, role })
-  useEffect(() => {
-    latestQuery.current = { search, role }
-  }, [search, role])
-  useEffect(() => () => pendingRequest.current?.abort(), [])
+/** The accounts an administrator manages, a page at a time, and the changes to them. */
+export function useUserManagement({
+  search,
+  roleId,
+}: {
+  search: string
+  /** Only accounts with this role; empty for all of them. */
+  roleId: string
+}) {
   const { toast } = useToast()
   const router = useRouter()
-
-  const fetchUsers = useCallback(
-    async (page: number = 1) => {
-      pendingRequest.current?.abort()
-      const controller = new AbortController()
-      pendingRequest.current = controller
-      setIsLoading(true)
-      setLoadError(false)
-      // An in-flight mutation can retain an older fetch callback. Refresh the
-      // current query, resetting its page if the filters changed meanwhile.
-      const query = latestQuery.current
-      const requestedPage =
-        query.search === search && query.role === role ? page : 1
-      const params = new URLSearchParams({
-        page: String(requestedPage),
-        limit: '25',
-        search: query.search,
-        ...(query.role !== 'ALL' ? { roleId: query.role } : {}),
+  const refresh = useAccountRefresh(USERS)
+  const list = usePagedQuery<{
+    data?: User[]
+    pagination?: Omit<PaginationData, 'pages'> & { pageCount: number }
+  }>(USERS, '/api/users', { limit: '25', search, roleId }, { whole: true })
+  const { mutateAsync } = useMutation({
+    mutationKey: [USERS],
+    // Offline, a change fails now instead of waiting to run later.
+    networkMode: 'always',
+    mutationFn: async (change: {
+      path?: string
+      method: 'POST' | 'PUT' | 'DELETE'
+      body?: object
+      done: string
+      failure: string
+    }) => {
+      await apiRequest(`/api/users${change.path ?? ''}`, {
+        method: change.method,
+        body: change.body,
+        fallback: 'Try again.',
       })
-      try {
-        const data = await apiRequest<{
-          data?: User[]
-          pagination?: Omit<PaginationData, 'pages'> & { pageCount: number }
-        }>(`/api/users?${params}`, {
-          signal: controller.signal,
-          whole: true,
-        })
-        if (!controller.signal.aborted) {
-          setUsers(data.data || [])
-          setPagination(
-            data.pagination
-              ? { ...data.pagination, pages: data.pagination.pageCount }
-              : null
-          )
-          setCurrentPage(data.pagination?.page ?? requestedPage)
-        }
-      } catch (error) {
-        if (!controller.signal.aborted) {
-          setLoadError(true)
-          console.error('Error fetching users:', error)
-          toast({
-            title: 'Couldn’t load users',
-            description: 'Try again.',
-            variant: 'destructive',
-          })
-        }
-      }
-      if (!controller.signal.aborted) setIsLoading(false)
+      await refresh()
     },
-    [toast, search, role]
-  )
-
-  const createUser = useCallback(
-    (formData: UserFormData) =>
-      counted(setPendingMutations, async () => {
-        try {
-          const newUser = await apiRequest<User>('/api/users', {
-            body: formData,
-            fallback: 'Try again.',
-          })
-
-          await fetchUsers(1)
-
-          if (options.onUserCreated) {
-            options.onUserCreated(newUser)
-          }
-
-          toast({
-            title: 'User created',
-          })
-
-          return newUser
-        } catch (error) {
-          console.error('Error creating user:', error)
-          toast({
-            title: 'Couldn’t create user',
-            description: error instanceof Error ? error.message : 'Try again.',
-            variant: 'destructive',
-          })
-          throw error
-        }
+    onSuccess: (_, { done }) => toast({ title: done }),
+    onError: (error, { failure }) =>
+      toast({
+        title: failure,
+        description: error.message,
+        variant: 'destructive',
       }),
-    [fetchUsers, toast, options]
-  )
-
-  const updateUser = useCallback(
-    (userId: string, formData: UserFormData) =>
-      counted(setPendingMutations, async () => {
-        try {
-          const updatedUser = await apiRequest<User>('/api/users', {
-            method: 'PUT',
-            body: {
-              ...formData,
-              password: formData.password || undefined,
-              ...(formData.vanityId !== undefined
-                ? { vanityId: formData.vanityId?.trim() || null }
-                : {}),
-              id: userId,
-            },
-            fallback: 'Try again.',
-          })
-
-          await fetchUsers(currentPage)
-
-          if (options.onUserUpdated) {
-            options.onUserUpdated(updatedUser)
-          }
-
-          toast({
-            title: 'User updated',
-          })
-
-          return updatedUser
-        } catch (error) {
-          console.error('Error updating user:', error)
-          toast({
-            title: 'Couldn’t update user',
-            description: error instanceof Error ? error.message : 'Try again.',
-            variant: 'destructive',
-          })
-          throw error
-        }
-      }),
-    [currentPage, fetchUsers, toast, options]
-  )
-
-  const deleteUser = useCallback(
-    (userId: string) =>
-      counted(setPendingMutations, async () => {
-        try {
-          await apiRequest(`/api/users/${userId}`, {
-            method: 'DELETE',
-            fallback: 'Try again.',
-          })
-
-          await fetchUsers(currentPage)
-
-          if (options.onUserDeleted) {
-            options.onUserDeleted(userId)
-          }
-
-          toast({
-            title: 'User deleted',
-          })
-
-          router.refresh()
-        } catch (error) {
-          console.error('Error deleting user:', error)
-          toast({
-            title: 'Couldn’t delete user',
-            description: error instanceof Error ? error.message : 'Try again.',
-            variant: 'destructive',
-          })
-          throw error
-        }
-      }),
-    [currentPage, fetchUsers, toast, router, options]
-  )
-
-  const removeUserAvatar = useCallback(
-    (userId: string) =>
-      counted(setPendingMutations, async () => {
-        try {
-          await apiRequest(`/api/users/${userId}/avatar`, {
-            method: 'DELETE',
-            fallback: 'Try again.',
-          })
-
-          setUsers((prevUsers) =>
-            prevUsers.map((user) =>
-              user.id === userId ? { ...user, image: null } : user
-            )
-          )
-
-          toast({
-            title: 'Avatar removed',
-          })
-        } catch (error) {
-          console.error('Error removing avatar:', error)
-          toast({
-            title: 'Couldn’t remove the avatar',
-            description: error instanceof Error ? error.message : 'Try again.',
-            variant: 'destructive',
-          })
-        }
-      }),
-    [toast]
-  )
+  })
+  const changing = useIsMutating({ mutationKey: [USERS] }) > 0
 
   return {
-    users,
-    isLoading: isLoading || pendingMutations > 0,
-    loadError,
-    currentPage,
-    pagination,
-    fetchUsers,
-    createUser,
-    updateUser,
-    deleteUser,
-    removeUserAvatar,
+    users: list.data?.data ?? [],
+    pagination: list.data?.pagination,
+    isLoading: list.isFetching || changing,
+    loadError: list.isError,
+    retry: () => void list.refetch(),
+    showPage: list.showPage,
+    // Each says how it went, and rejects when it didn't.
+    async createUser(body: UserFormData) {
+      await mutateAsync({
+        method: 'POST',
+        body,
+        done: 'User created',
+        failure: 'Couldn’t create user',
+      })
+      list.showPage(1)
+    },
+    updateUser: (id: string, form: UserFormData) =>
+      mutateAsync({
+        method: 'PUT',
+        body: {
+          ...form,
+          password: form.password || undefined,
+          ...(form.vanityId !== undefined && {
+            vanityId: form.vanityId?.trim() || null,
+          }),
+          id,
+        },
+        done: 'User updated',
+        failure: 'Couldn’t update user',
+      }),
+    async deleteUser(id: string) {
+      await mutateAsync({
+        path: `/${id}`,
+        method: 'DELETE',
+        done: 'User deleted',
+        failure: 'Couldn’t delete user',
+      })
+      router.refresh()
+    },
+    removeUserAvatar: (id: string) =>
+      mutateAsync({
+        path: `/${id}/avatar`,
+        method: 'DELETE',
+        done: 'Avatar removed',
+        failure: 'Couldn’t remove the avatar',
+      }),
   }
 }

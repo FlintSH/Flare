@@ -1,6 +1,4 @@
-'use client'
-
-import { type ReactNode, useEffect, useId, useState } from 'react'
+import { type ReactNode, useId, useState } from 'react'
 
 import { Check, Loader2, Search } from 'lucide-react'
 
@@ -11,6 +9,7 @@ import { cn } from '@/lib/utils'
 import { scrollFadeRef } from '@/lib/utils/scroll-fade'
 
 import { useAccountQuery } from '@/hooks/use-account-query'
+import { useDebounced } from '@/hooks/use-debounced'
 
 import { PEOPLE_SEARCH, type Person, initials } from './people'
 
@@ -44,12 +43,8 @@ export function PersonSearch({
 }) {
   const listId = useId()
   const [text, setText] = useState('')
-  const [query, setQuery] = useState('')
+  const query = useDebounced(text.trim(), 200)
   const [active, setActive] = useState<string | null>(null)
-  useEffect(() => {
-    const timer = setTimeout(() => setQuery(text.trim()), 200)
-    return () => clearTimeout(timer)
-  }, [text])
   const found = useAccountQuery<{ data?: Person[] }>(
     PEOPLE_SEARCH,
     `/api/users?${new URLSearchParams({ search: query, page: '1', limit: '8' })}`,
