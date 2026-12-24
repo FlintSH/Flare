@@ -18,7 +18,7 @@ import type {
   UserFiles,
   UserUrls,
 } from '@/components/dashboard/use-user-content'
-import { countOf } from '@/components/dashboard/user-list-utils'
+import { accountName, countOf } from '@/components/dashboard/user-list-utils'
 import { FileTypeIcon } from '@/components/file/file-type-icon'
 import {
   destructiveActionClassName,
@@ -178,7 +178,9 @@ export function UserContentDialog({
           className={cn(formDialogClassName, 'max-w-4xl')}
         >
           <DialogHeader className="shrink-0">
-            <DialogTitle>{user?.name}&apos;s content</DialogTitle>
+            <DialogTitle>
+              {user && accountName(user)}&apos;s content
+            </DialogTitle>
             <DialogDescription className="break-all">
               {user?.email}
             </DialogDescription>
@@ -205,7 +207,7 @@ export function UserContentDialog({
 
               <TabsContent value="files" tabIndex={-1}>
                 <UserFilesTab
-                  owner={user?.name}
+                  owner={user?.name ?? undefined}
                   files={files}
                   can={can}
                   onSettings={(file) => {
@@ -220,7 +222,11 @@ export function UserContentDialog({
               </TabsContent>
 
               <TabsContent value="urls" tabIndex={-1}>
-                <UserUrlsTab owner={user?.name} urls={urls} can={can} />
+                <UserUrlsTab
+                  owner={user?.name ?? undefined}
+                  urls={urls}
+                  can={can}
+                />
               </TabsContent>
             </Tabs>
           </div>
@@ -373,8 +379,10 @@ function UserFilesTab({
           <SelectContent>
             <SelectItem value="all">All file types</SelectItem>
             <SelectItem value="image/">Images</SelectItem>
+            <SelectItem value="video/">Videos</SelectItem>
+            <SelectItem value="audio/">Audio</SelectItem>
             <SelectItem value="text/">Text</SelectItem>
-            <SelectItem value="application/">Documents</SelectItem>
+            <SelectItem value="application/">Other files</SelectItem>
           </SelectContent>
         </Select>
       </div>
@@ -666,6 +674,7 @@ function UserUrlRow({
 }) {
   // react-doctor-disable-next-line react-doctor/no-locale-format-in-render -- these rows only exist after a client fetch the moderator starts, so nothing here is server-rendered to mismatch
   const created = new Date(url.createdAt).toLocaleDateString()
+  const [confirming, setConfirming] = useState(false)
   return (
     <TableRow>
       <TableCell className="py-3 pl-4">
@@ -733,13 +742,35 @@ function UserUrlRow({
             <DropdownMenuItem
               disabled={!canDelete}
               className="text-destructive focus:text-destructive"
-              onClick={onDelete}
+              onClick={() => setConfirming(true)}
             >
               <Trash2 className="h-4 w-4" />
               Delete
             </DropdownMenuItem>
           </DropdownMenuContent>
         </DropdownMenu>
+        <AlertDialog open={confirming} onOpenChange={setConfirming}>
+          <AlertDialogContent>
+            <AlertDialogHeader>
+              <AlertDialogTitle>Delete this link?</AlertDialogTitle>
+              <AlertDialogDescription>
+                <span className="break-all font-mono text-foreground">
+                  {shortLinkUrl(url.shortCode)}
+                </span>{' '}
+                will stop working. Anyone on this instance can reuse its ending.
+              </AlertDialogDescription>
+            </AlertDialogHeader>
+            <AlertDialogFooter>
+              <AlertDialogCancel>Cancel</AlertDialogCancel>
+              <AlertDialogAction
+                className={destructiveActionClassName}
+                onClick={onDelete}
+              >
+                Delete link
+              </AlertDialogAction>
+            </AlertDialogFooter>
+          </AlertDialogContent>
+        </AlertDialog>
       </TableCell>
     </TableRow>
   )

@@ -1,5 +1,10 @@
 import type { AccountFile, FileSettings } from '@/lib/files/manage'
 
+/** What to call an account, also one stored without a name. */
+export function accountName(user: { name: string | null }) {
+  return user.name || 'Unnamed account'
+}
+
 /** "1 file", "6 files", kept on one line (a no-break space). */
 export function countOf(value: number, noun: string) {
   return `${value.toLocaleString('en-US')} ${value === 1 ? noun : `${noun}s`}`
