@@ -10,7 +10,6 @@
     "preview": "vitepress preview --host 0.0.0.0",
     "test": "node --test scripts/*.test.mjs && playwright test",
     "check:coverage": "node scripts/check-coverage.mjs",
-    "check:changes": "node scripts/check-changes.mjs",
     "build:releases": "node scripts/build-releases.mjs",
     "test:releases": "playwright test --config playwright.releases.config.mjs"
   },

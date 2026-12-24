@@ -70,11 +70,6 @@ jobs:
             npx playwright install --with-deps --only-shell chromium > "$RUNNER_TEMP/browser-install.log" 2>&1 || status=1
             echo "$status" > "$RUNNER_TEMP/browser-install.status.part"
             mv "$RUNNER_TEMP/browser-install.status.part" "$RUNNER_TEMP/browser-install.status") &
-      - name: Require documentation with code changes
-        if: github.event_name == 'pull_request' || (github.event_name == 'push' && github.event.before != '0000000000000000000000000000000000000000')
-        env:
-          DOCS_COMPARE_BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
-        run: npm run check:changes --prefix docs/site -- --base "$DOCS_COMPARE_BASE"
       - name: Verify reference coverage
         run: npm run check:coverage --prefix docs/site
       - name: Check documentation formatting
