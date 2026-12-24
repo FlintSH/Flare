@@ -17,7 +17,7 @@ const mocks = vi.hoisted(() => ({
 vi.mock('@/lib/database/prisma', () => ({
   prisma: {
     vaultFolder: { findUnique: mocks.folder },
-    file: { findFirst: mocks.file, findMany: async () => [] },
+    file: { findFirst: mocks.file },
   },
 }))
 vi.mock('@/lib/auth', () => ({ getAccessSession: mocks.session }))

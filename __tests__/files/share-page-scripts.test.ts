@@ -60,7 +60,6 @@ vi.mock('@/lib/database/prisma', () => ({
   prisma: {
     file: {
       findUnique: async () => mocks.file,
-      findMany: async () => [],
       update: async () => mocks.file,
     },
     user: { findUnique: async () => null },

@@ -238,22 +238,24 @@ suite.sequential(
         },
       })
       const at = (hours: number) => new Date(Date.now() + hours * 3_600_000)
-      // `+05:00` and no seconds, as earlier versions stored a request's form.
-      const local = (hours: number) =>
-        `${at(hours + 5)
+      // An offset and no seconds, as earlier versions stored a request's form.
+      const local = (hours: number, offset = 5) =>
+        `${at(hours + offset)
           .toISOString()
-          .slice(0, 16)}+05:00`
+          .slice(0, 16)}${offset < 0 ? '-' : '+'}05:00`
       const options: Record<string, object | undefined> = {
         'no-options.txt': undefined,
         'never.txt': { expiresAt: null },
         'later.txt': { expiresAt: at(1).toISOString() },
         'later-offset.txt': { expiresAt: local(1) },
+        'later-west.txt': { expiresAt: local(1, -5) },
         'public-again.txt': {
           expiresAt: at(-1).toISOString(),
           lastAppliedExpiryEvent: 'event-1',
         },
         'expired.txt': { expiresAt: at(-1).toISOString() },
         'expired-offset.txt': { expiresAt: local(-1) },
+        'expired-offset-long-ago.txt': { expiresAt: local(-48) },
       }
       const ids: Record<string, string> = {}
       for (const [name, uploadOptions] of Object.entries(options))
@@ -275,12 +277,14 @@ suite.sequential(
       const view = await sharedFolderMod.getSharedFolder(shareToken)
       expect(view!.files.map((file) => file.name).sort()).toEqual([
         'later-offset.txt',
+        'later-west.txt',
         'later.txt',
         'never.txt',
         'no-options.txt',
         'public-again.txt',
       ])
-      expect(view!.total).toBe(5)
+      // An older record due within the last day is only left out of the list.
+      expect(view!.total).toBe(7)
 
       const link = `/api/oembed?url=${encodeURIComponent(`${MATRIX_ORIGIN}/${uid}/`)}`
       const tile = async (name: string) =>
