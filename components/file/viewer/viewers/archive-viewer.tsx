@@ -1,5 +1,3 @@
-'use client'
-
 import { ArchiveBrowserContent } from '@/components/archives/archive-browser-content'
 
 import type { ArchiveFormat } from '@/lib/archives/shared'

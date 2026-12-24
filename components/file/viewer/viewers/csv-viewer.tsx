@@ -1,8 +1,6 @@
-import { useMemo } from 'react'
-
 import { Sheet } from 'lucide-react'
 
-import { cn } from '@/lib/utils'
+import { cn, countOf } from '@/lib/utils'
 
 import { ErrorState } from '../components/error-state'
 import {
@@ -14,9 +12,6 @@ import { usePreviewText } from '../preview-text'
 import { parseTable } from './parse-table'
 
 const failedSpreadsheet = () => 'Couldn’t load this spreadsheet.'
-
-const count = (value: number, noun: string) =>
-  `${value.toLocaleString('en-US')} ${noun}${value === 1 ? '' : 's'}`
 
 /** A table row's height and a typical row's size, for the loading state. */
 const ROW_HEIGHT = 37
@@ -34,11 +29,8 @@ export function CsvViewer({
   delimiter?: '\t'
 }) {
   const preview = usePreviewText(url, failedSpreadsheet)
-  const csvData = useMemo(
-    () =>
-      preview.status === 'ready' ? parseTable(preview.text, delimiter) : [],
-    [preview, delimiter]
-  )
+  const csvData =
+    preview.status === 'ready' ? parseTable(preview.text, delimiter) : []
 
   if (preview.status === 'loading')
     return (
@@ -115,7 +107,7 @@ export function CsvViewer({
       </div>
       {/* The first row is shown as the header, so it isn't counted. */}
       <p className="shrink-0 border-t border-border/60 px-4 py-2 text-xs tabular-nums text-muted-foreground sm:px-5">
-        {count(csvData.length - 1, 'row')} · {count(columns, 'column')}
+        {countOf(csvData.length - 1, 'row')} · {countOf(columns, 'column')}
       </p>
     </div>
   )

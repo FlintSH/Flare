@@ -24,3 +24,15 @@ export function folderPath(folders: FolderView[], id: string): string {
     .map((folder) => folder.name)
     .join(' / ')
 }
+
+/** What stands for a file's folder: its name, or why there is none. */
+export function folderValue(
+  folderId: string | null | undefined,
+  { folders, loading }: { folders: FolderView[]; loading: boolean }
+) {
+  if (!folderId) return 'Unfiled'
+  return (
+    folders.find(({ id }) => id === folderId)?.name ??
+    (loading ? 'Loading folder…' : 'Folder')
+  )
+}

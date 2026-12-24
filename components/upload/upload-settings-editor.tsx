@@ -3,6 +3,7 @@
 import { useId } from 'react'
 
 import { DEFAULT_PROFILE_NAME } from '@/lib/client/upload-settings'
+import { folderValue } from '@/lib/folders/navigation'
 import {
   type EffectiveUploadSettings,
   type UploadSettingsOptions,
@@ -381,27 +382,15 @@ function EditorFolder({
   return (
     <FolderChip
       folderId={folderId}
-      value={folderValue(folderId, name(folderId), gone, folders.loading)}
+      value={gone ? 'Folder unavailable' : folderValue(folderId, folders)}
       picked={editing.set.folder}
       invalid={gone}
       disabled={editing.disabled}
-      saved={name(editing.under.folderId) ?? 'Unfiled'}
+      saved={folderValue(editing.under.folderId, folders)}
       onChange={(next) => editing.change({ folderId: next })}
       onReset={() => editing.inherit('folderId')}
     />
   )
-}
-
-/** What the folder chip says: the folder's name, or why there is none. */
-function folderValue(
-  folderId: string | null,
-  name: string | undefined,
-  gone: boolean,
-  loading: boolean
-) {
-  if (gone) return 'Folder unavailable'
-  if (!folderId) return 'Unfiled'
-  return name ?? (loading ? 'Loading folder…' : 'Folder')
 }
 
 function EditorTags({ editing }: { editing: Editing }) {

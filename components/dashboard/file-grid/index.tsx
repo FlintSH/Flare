@@ -631,7 +631,6 @@ function FileLibrary({
                 setSelectedFiles((current) =>
                   current.filter((entry) => entry.id !== id)
                 )
-                refreshFiles()
               }}
               onBrowseArchive={
                 isArchiveCandidate(file.name, file.mimeType)

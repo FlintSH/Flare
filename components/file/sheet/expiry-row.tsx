@@ -1,5 +1,3 @@
-'use client'
-
 import { type KeyboardEvent, useEffect, useRef, useState } from 'react'
 
 import { ExpiryModal } from '@/components/dashboard/library-dialogs'
@@ -51,7 +49,6 @@ export function ExpiryRow({
   outcome: ExpiryOutcome
   /** Something expires, so Never has a deadline to remove. */
   pending: boolean
-  /** What the row says now. */
   summary: string
   /** An expiry change is saving. */
   saving: boolean

@@ -6,6 +6,7 @@ import { Check, Copy, Download, ShieldCheck } from 'lucide-react'
 
 import { Button } from '@/components/ui/button'
 
+import { copyText } from '@/lib/client/clipboard'
 import { saveBlobAsFile } from '@/lib/client/save-file'
 
 export function RecoveryCodes({
@@ -23,13 +24,9 @@ export function RecoveryCodes({
   const [copyError, setCopyError] = useState(false)
 
   async function copyCodes() {
-    try {
-      await navigator.clipboard.writeText(codes.join('\n'))
-      setCopied(true)
-      setCopyError(false)
-    } catch {
-      setCopyError(true)
-    }
+    const done = await copyText(codes.join('\n'))
+    if (done) setCopied(true)
+    setCopyError(!done)
   }
 
   function downloadCodes() {

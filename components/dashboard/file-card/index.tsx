@@ -20,7 +20,7 @@ import {
 import { FileActionMenuItems } from '@/components/file/actions/file-action-menu'
 import { useFileActions } from '@/components/file/actions/use-file-actions'
 import { FileTypeIcon } from '@/components/file/file-type-icon'
-import { preloadFileSheet } from '@/components/file/sheet/file-sheet-code'
+import { FileSheet } from '@/components/file/sheet/file-sheet-code'
 import { VideoBadge } from '@/components/file/video-badge'
 import Image from '@/components/shared/image'
 import { Button } from '@/components/ui/button'
@@ -125,7 +125,7 @@ export function FileCard({
   })
   // The sheet a click opens, and the dialogs its menu opens, come ahead of it.
   const preload = () => {
-    preloadFileSheet()
+    FileSheet.preload()
     preloadDialogs()
   }
   return (

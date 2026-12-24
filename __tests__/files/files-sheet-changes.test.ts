@@ -138,7 +138,7 @@ describe('changing several files in their sheet', () => {
     ])
     expect(handedBack()).toEqual(['a PRIVATE', 'b PRIVATE', 'c PRIVATE'])
     expect(harness.toast).toHaveBeenCalledWith({
-      title: '3 files now private',
+      title: '3\u00a0files now private',
     })
     expect(harness.libraryChanged).toHaveBeenCalledTimes(1)
     expect(screen.queryByRole('alert')).toBeNull()
@@ -242,7 +242,7 @@ describe('changing several files in their sheet', () => {
     ])
     expect(new Date(at as string).getTime()).toBeGreaterThan(Date.now())
     expect(harness.toast).toHaveBeenCalledWith({
-      title: 'Expiration set for 2 files',
+      title: 'Expiration set for 2\u00a0files',
     })
 
     // Never, on the files as they were: one deadline to remove.
@@ -265,7 +265,7 @@ describe('changing several files in their sheet', () => {
       )
     ).toEqual([null, undefined])
     expect(harness.toast).toHaveBeenLastCalledWith({
-      title: '2 files no longer expire',
+      title: '2\u00a0files no longer expire',
     })
   })
 })

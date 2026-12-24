@@ -1,5 +1,3 @@
-'use client'
-
 import {
   type PointerEvent,
   type RefObject,
@@ -30,10 +28,9 @@ import {
   checkerClassName,
   checkerToneFor,
 } from '@/components/file/checker-tone'
+import { copyAndSay } from '@/components/shared/copy-and-say'
 
 import { cn } from '@/lib/utils'
-
-import { useToast } from '@/hooks/use-toast'
 
 export interface LightboxImage {
   id: string
@@ -88,7 +85,6 @@ export function ImageLightbox({
   canCopyLink = false,
   copyAs,
 }: ImageLightboxProps) {
-  const { toast } = useToast()
   const hasPrevious = hasPreviousProp ?? index > 0
   const hasNext = hasNextProp ?? index < images.length - 1
   // What had focus when the viewer opened, read before the dialog (which
@@ -194,24 +190,16 @@ export function ImageLightbox({
                 className={controlClass}
                 aria-label={copyAs?.label ?? 'Copy link'}
                 title={copyAs?.label ?? 'Copy link'}
-                onClick={async () => {
-                  try {
-                    const link = new URL(
-                      current.shareUrl!,
-                      window.location.origin
-                    ).href
-                    await navigator.clipboard.writeText(
-                      copyAs ? copyAs.text(link, current) : link
-                    )
-                    toast({ title: 'Link copied' })
-                  } catch {
-                    toast({
-                      title: 'Couldn’t copy the link',
-                      description:
-                        'Open the share page and copy its address from your browser.',
-                      variant: 'destructive',
-                    })
-                  }
+                onClick={() => {
+                  const link = new URL(
+                    current.shareUrl!,
+                    window.location.origin
+                  ).href
+                  void copyAndSay(copyAs ? copyAs.text(link, current) : link, {
+                    done: 'Link copied',
+                    failed: 'Couldn’t copy the link',
+                    hint: 'Open the share page and copy its address from your browser.',
+                  })
                 }}
               >
                 <Link className="h-5 w-5" />

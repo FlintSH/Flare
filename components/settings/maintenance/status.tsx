@@ -8,6 +8,7 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
 
+import { copyText } from '@/lib/client/clipboard'
 import { apiRequest } from '@/lib/client/request'
 import type {
   AttentionItem,
@@ -23,17 +24,15 @@ import { CleanUploads, type StorageActions } from './storage'
 const diagnostics = '/api/settings/maintenance/diagnostics'
 
 async function copyDiagnostics() {
-  try {
-    const report = await apiRequest(diagnostics)
-    await navigator.clipboard.writeText(JSON.stringify(report, null, 2))
+  const report = await apiRequest(diagnostics).catch(() => null)
+  if (report && (await copyText(JSON.stringify(report, null, 2))))
     toast({ title: 'Diagnostics copied' })
-  } catch {
+  else
     toast({
       title: 'Couldn’t copy diagnostics',
       description: 'Try Download JSON instead.',
       variant: 'destructive',
     })
-  }
 }
 
 function plural(count: number, singular: string, pluralWord: string) {

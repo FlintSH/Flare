@@ -1,5 +1,3 @@
-'use client'
-
 import { type ReactNode, useId, useRef, useState } from 'react'
 
 import { Globe, Loader2, Lock, type LucideIcon } from 'lucide-react'
@@ -15,14 +13,6 @@ import { cn } from '@/lib/utils'
  * own sheet, the sheet for several files, and the dialog a moderator changes
  * another account's file in.
  */
-
-/** The sheet beside the page: full width on a phone, its rows edge to edge. */
-export const sheetClassName =
-  'flex w-full flex-col gap-0 overflow-hidden p-0 outline-none sm:max-w-[30rem]'
-
-/** A light scrim, no blur: the page you came from stays in view. */
-export const sheetOverlayClassName =
-  'bg-[color-mix(in_srgb,var(--scrim)_60%,transparent)] backdrop-blur-none'
 
 /** One property: its name in a narrow column, its value and controls beside it. */
 export function Row({
@@ -142,10 +132,7 @@ export function Segments<Value extends string>({
             )}
           >
             {Icon && (
-              <Icon
-                className={cn('h-3.5 w-3.5', on && 'text-primary')}
-                aria-hidden="true"
-              />
+              <Icon className={cn('h-3.5 w-3.5', on && 'text-primary')} />
             )}
             {option.label}
           </button>
@@ -203,7 +190,6 @@ export function PasswordRow({
   /** Null when unknown: a moderator's list doesn't say it for a file with a password. */
   visibility: Access | null
   hasPassword: boolean
-  /** A password change is saving. */
   saving: boolean
   /** Any change is saving: the controls wait. */
   locked: boolean

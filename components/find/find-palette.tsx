@@ -35,10 +35,10 @@ function focusedOrItsButton() {
 }
 
 /**
- * Search, brought to wherever you are: ⌘K on a page that has no search field
- * of its own in view. A card over the page on wide screens, the whole screen
- * on a phone. Typed words are searched once they could mean something; pasted
- * secrets, links and long text never are.
+ * Search over any page, opened with ⌘K or from the account menu. A card over
+ * the page on wide screens, the whole screen on a phone. Typed words are
+ * searched once they could mean something; pasted secrets, links and long text
+ * never are.
  */
 export function FindPalette({
   onClose,

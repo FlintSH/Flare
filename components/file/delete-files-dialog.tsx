@@ -1,5 +1,3 @@
-'use client'
-
 import { useState } from 'react'
 
 import type { FileType } from '@/types/components/file'
@@ -70,10 +68,10 @@ export function DeleteFilesDialog({
     if (signal.aborted) return
     const failed = outcomes.filter((outcome) => outcome.error)
     const deleted = outcomes.length - failed.length
-    if (deleted) void libraryChanged(client)
     // Keep the selection's order for the files left.
     const left = new Set(failed.map((outcome) => outcome.file.id))
     onRemaining(files.filter((file) => left.has(file.id)))
+    if (deleted) void libraryChanged(client)
     if (!failed.length) {
       toast({ title: count === 1 ? 'File deleted' : `${count} files deleted` })
       onClose()

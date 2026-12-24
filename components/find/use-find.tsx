@@ -15,8 +15,8 @@ import { FileType } from '@/types/components/file'
 import { useTheme } from 'next-themes'
 
 import { PERSONAL_APPEARANCE } from '@/components/customization/personal-appearance'
+import { copyAndSay } from '@/components/shared/copy-and-say'
 
-import { copyText } from '@/lib/client/clipboard'
 import { openFileSheet } from '@/lib/client/file-sheet'
 import { asLink, linkCarriesCredential, searchHold } from '@/lib/client/give'
 import { apiRequest } from '@/lib/client/request'
@@ -242,8 +242,6 @@ export function useFind({
   const rows = shown.flatMap((group) => group.rows)
   const choosable = rows.filter((row) => !row.stale)
 
-  const copy = useCopyLink()
-
   return {
     groups: shown,
     rows,
@@ -260,7 +258,7 @@ export function useFind({
     }),
     busy,
     trimmed,
-    copy,
+    copy: copyLink,
   }
 }
 
@@ -337,18 +335,12 @@ function markStale(groups: FindGroup[]): FindGroup[] {
 }
 
 /** Copies a link, and says whether it could. */
-function useCopyLink() {
-  const { toast } = useToast()
-  return async (text: string) => {
-    if (await copyText(text)) toast({ title: 'Link copied' })
-    else
-      toast({
-        title: 'Couldn’t copy',
-        description: 'Open it and copy the address from your browser.',
-        variant: 'destructive',
-      })
-  }
-}
+const copyLink = (link: string) =>
+  copyAndSay(link, {
+    done: 'Link copied',
+    failed: 'Couldn’t copy',
+    hint: 'Open it and copy the address from your browser.',
+  })
 
 /** Where rows go: another page, or a file's sheet over this one. */
 function useRowNavigation({
