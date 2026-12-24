@@ -136,7 +136,7 @@ export async function sharedArchiveGuard(
 ) {
   refuseApiCredentials(request)
   assertSameOrigin(request)
-  return rateLimit(request, limiters[kind])
+  await rateLimit(request, limiters[kind])
 }
 
 const sharedSourceSelect = {

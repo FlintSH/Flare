@@ -39,8 +39,7 @@ const api = routes('/api/auth/register', {
 })
 
 export const POST = api(async (request) => {
-  const limited = await rateLimit(request, authLimiter)
-  if (limited) return limited
+  await rateLimit(request, authLimiter)
 
   const [config, setupComplete] = await Promise.all([
     getConfig(),

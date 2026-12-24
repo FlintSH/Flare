@@ -24,8 +24,7 @@ export const GET = api(
   async (request, { params }: Context) => {
     const { id } = await params
     setAuditTarget({ type: 'file', id })
-    const limited = await sharedArchiveGuard(request, 'entry')
-    if (limited) return limited
+    await sharedArchiveGuard(request, 'entry')
     const query = new URL(request.url).searchParams
     const access = await authorizeSharedArchive(
       id,
@@ -45,8 +44,7 @@ export const POST = api(
   async (request, { params }: Context) => {
     const { id } = await params
     setAuditTarget({ type: 'file', id })
-    const limited = await sharedArchiveGuard(request, 'entry')
-    if (limited) return limited
+    await sharedArchiveGuard(request, 'entry')
     const input = parseInput(
       sharedArchiveEntrySchema,
       await sharedArchiveBody(request, true)

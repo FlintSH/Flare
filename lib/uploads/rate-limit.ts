@@ -3,8 +3,8 @@ import { requireAccount } from '@/lib/http/access'
 import { clientIp } from '@/lib/security/client-ip'
 import {
   rateLimit,
-  rateLimitAccount,
   requestLimit,
+  spendLimit,
   uploadLimiter,
 } from '@/lib/security/rate-limit'
 
@@ -32,27 +32,20 @@ function authenticatedUploadLimit(): number {
  */
 export async function authorizeUploadRequest(
   request: Request
-): Promise<AuthenticatedUser | Response> {
-  const limited = await rateLimit(request, uploadLimiter)
-  if (limited) return limited
+): Promise<AuthenticatedUser> {
+  await rateLimit(request, uploadLimiter)
 
   const user = await requireAccount(request)
 
-  // Return the pre-auth IP point once the request is verified as an authorized
-  // account. Guarded for unit tests that mock `uploadLimiter` as a stub object.
-  if (typeof uploadLimiter.reward === 'function') {
-    const ip = clientIp(request.headers) ?? '127.0.0.1'
-    await uploadLimiter.reward(ip, 1).catch(() => {})
-  }
+  const ip = clientIp(request.headers) ?? '127.0.0.1'
+  await uploadLimiter.reward(ip, 1).catch(() => {})
 
   const perAccount = authenticatedUploadLimit()
-  if (perAccount > 0) {
-    const accountLimited = await rateLimitAccount(
-      user.id,
-      requestLimit(`upload-account:${perAccount}`, perAccount)
+  if (perAccount > 0)
+    await spendLimit(
+      requestLimit(`upload-account:${perAccount}`, perAccount),
+      `user:${user.id}`
     )
-    if (accountLimited) return accountLimited
-  }
 
   return user
 }

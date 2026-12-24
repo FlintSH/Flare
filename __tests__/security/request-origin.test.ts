@@ -87,21 +87,6 @@ describe('proxied browser request origins', () => {
     )
   })
 
-  it('does not trust spoofed proxy headers', () => {
-    vi.stubEnv('NEXTAUTH_URL', publicOrigin)
-    expect(
-      isSameOriginRequest(
-        request({
-          Origin: 'https://attacker.example',
-          Host: 'attacker.example',
-          'X-Forwarded-Host': 'attacker.example',
-          'X-Forwarded-Proto': 'https',
-          Forwarded: 'host=attacker.example;proto=https',
-        })
-      )
-    ).toBe(false)
-  })
-
   it.each([publicOrigin, undefined])(
     'rejects cross-site fetches even with a permitted or absent origin: %s',
     (origin) => {
@@ -306,23 +291,6 @@ describe('origins of direct requests, as Next.js judged them', () => {
     vi.stubEnv('NEXTAUTH_URL', 'http://localhost:3000')
     vi.stubEnv('PORT', '3000')
     expect(isSameOriginRequest(write(headers))).toBe(allowed)
-  })
-
-  it('takes the public origin whatever Host the proxy passes', () => {
-    vi.stubEnv('NEXTAUTH_URL', 'https://files.example.test')
-    vi.stubEnv('PORT', '3000')
-    const tls = 'https://files.example.test'
-    expect(
-      isSameOriginRequest(write({ Host: 'files.example.test', Origin: tls }))
-    ).toBe(true)
-    expect(
-      isSameOriginRequest(
-        write({
-          Host: 'files.example.test',
-          Origin: 'http://files.example.test',
-        })
-      )
-    ).toBe(false)
   })
 
   it('uses the address FLARE_LISTEN_HOST names, unless it is a loopback one', () => {

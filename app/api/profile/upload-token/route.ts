@@ -27,8 +27,7 @@ export const GET = api(async (request) => {
 })
 
 export const POST = api(async (request) => {
-  const limited = await rateLimit(request, generalLimiter)
-  if (limited) return limited
+  await rateLimit(request, generalLimiter)
 
   const user = await requireAccount(request)
 

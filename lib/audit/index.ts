@@ -133,13 +133,7 @@ export async function recordAuditMany(
 ): Promise<void> {
   if (!inputs.length) return
   const context = auditContext.getStore()
-  let events: QueuedEvent[]
-  try {
-    events = inputs.map(inRequest)
-  } catch (error) {
-    reportAuditFailure(error)
-    return
-  }
+  const events = inputs.map(inRequest)
   if (context?.pending) {
     for (const event of events) context.pending.push(event)
     return
