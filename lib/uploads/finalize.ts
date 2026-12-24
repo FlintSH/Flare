@@ -313,7 +313,7 @@ export function enqueueUploadProcessing(file: {
   void queueUpload(file).catch((error) =>
     loggers.files.warn('Could not queue an upload for visual search', {
       fileId: file.id,
-      error: error instanceof Error ? error.message : String(error),
+      error,
     })
   )
 }

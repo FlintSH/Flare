@@ -61,25 +61,16 @@ vi.mock('@/lib/storage', () => ({
   }),
 }))
 
-const { ffmpegCommand, readyVideoPoster, videoPoster } =
-  await import('@/lib/files/video-poster')
+const {
+  clearVideoPosterMemoryCache,
+  ffmpegCommand,
+  readyVideoPoster,
+  videoPoster,
+  videoPosterState,
+} = await import('@/lib/files/video-poster')
 
 /** Forgets what this process made, as a restart does. */
-function restart() {
-  const state = (
-    globalThis as unknown as Record<
-      symbol,
-      {
-        cached: Map<string, unknown>
-        bytes: number
-        failed: Map<string, number>
-      }
-    >
-  )[Symbol.for('flare.files.videoPosters')]
-  state.cached.clear()
-  state.bytes = 0
-  state.failed.clear()
-}
+const restart = () => clearVideoPosterMemoryCache('all')
 
 // GitHub's Ubuntu runners and Flare's Docker image have ffmpeg; a machine
 // without it skips the checks that need one.
@@ -366,10 +357,7 @@ describe.skipIf(!ffmpeg)('frames saved with their file', () => {
     if (!made || made === 'busy') throw new Error('No frame')
     restart()
     await Promise.all([readyVideoPoster(file), readyVideoPoster(file)])
-    const state = (globalThis as unknown as Record<symbol, { bytes: number }>)[
-      Symbol.for('flare.files.videoPosters')
-    ]
-    expect(state.bytes).toBe(made.image.length)
+    expect(videoPosterState.bytes).toBe(made.image.length)
   })
 
   it('gives the share page only a frame that is ready, and starts one', async () => {

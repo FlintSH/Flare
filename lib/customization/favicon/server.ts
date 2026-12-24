@@ -9,7 +9,6 @@ import {
   acquireFileStreamSlot,
   busyStreamResponse,
   fileRequester,
-  isStreamAbort,
   readBoundedStream,
   toGuardedWebStream,
 } from '@/lib/files/stream-guard'
@@ -185,8 +184,7 @@ async function readIcon(
     if (!bytes) return null
     return { kind: 'buffer', bytes }
   } catch (error) {
-    if (request.signal.aborted || isStreamAbort(error))
-      return { kind: 'aborted' }
+    if (request.signal.aborted) return { kind: 'aborted' }
     if (isMissingObject(error)) return null
     throw error
   }

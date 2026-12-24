@@ -45,20 +45,12 @@ const SENT_CHECK_MS = 100
 
 type Sending = { sent: () => boolean; release: () => void }
 
-// Route bundles each load their own copy of this module; they share one budget.
-const budgetKey = Symbol.for('flare.files.sized-body-budget')
-const processState = globalThis as typeof globalThis & {
-  [budgetKey]?: {
-    reserved: number
-    sending: Set<Sending>
-    timer?: ReturnType<typeof setInterval>
-    soon?: ReturnType<typeof setImmediate>
-  }
-}
-const budget = (processState[budgetKey] ??= {
-  reserved: 0,
-  sending: new Set(),
-})
+const budget: {
+  reserved: number
+  sending: Set<Sending>
+  timer?: ReturnType<typeof setInterval>
+  soon?: ReturnType<typeof setImmediate>
+} = { reserved: 0, sending: new Set() }
 
 /** Bytes of in-memory bodies this process holds now. */
 export function sizedBodyBytesHeld(): number {
@@ -138,10 +130,9 @@ export function reserveSizedBody(bytes: number): SizedBodyReservation | null {
  * within `waitMs`: a copy of what was read goes back to the front of `stream`,
  * which is left paused for the caller to stream. The caller keeps the body's
  * reservation until the response is sent, since those bytes go out from memory
- * first. Rejects, and destroys `stream`, when
- * it fails, closes, ends early or runs long, sends nothing for `idleMs`
- * (rejecting with `stalled()`), or `signal` aborts. A `progress` event on the
- * stream counts as activity too.
+ * first. Rejects, and destroys `stream`, when it fails, closes, ends early or
+ * runs long, sends nothing for `idleMs` (rejecting with `stalled()`), or
+ * `signal` aborts. A `progress` event on the stream counts as activity too.
  */
 export function readSizedBody(
   stream: Readable,

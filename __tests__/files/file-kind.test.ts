@@ -103,8 +103,12 @@ describe('fileKind', () => {
       language: 'php',
     })
     // Code Flare has no grammar for still opens as text.
-    expect(fileKind({ mimeType: 'text/x-ruby' })).toEqual({
+    expect(fileKind({ mimeType: 'application/x-ruby' })).toEqual({
       kind: 'code',
+      language: 'text',
+    })
+    expect(fileKind({ mimeType: 'text/x-ruby' })).toEqual({
+      kind: 'text',
       language: 'text',
     })
   })
@@ -423,6 +427,7 @@ describe('the File type filter', () => {
         'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
       )
     ).toBe('Word document')
+    expect(fileTypeLabel('application/msword')).toBe('Word document')
     expect(fileTypeLabel('image/webp')).toBe('WEBP')
     // Code goes by its language, and a made-up prefix isn't part of a name.
     expect(fileTypeLabel('text/x-python')).toBe('Python')

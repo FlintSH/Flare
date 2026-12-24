@@ -11,6 +11,7 @@ import { Readable } from 'node:stream'
 import { setImmediate as nextTurn } from 'node:timers/promises'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { rejectOnAbort } from '@/lib/archives/stream-slice'
 import { auditRequest, auditSettled, configureAuditWriter } from '@/lib/audit'
 import { serveFile } from '@/lib/files/delivery'
 import {
@@ -1040,6 +1041,18 @@ describe('file delivery, admission, and upload disconnect resilience', () => {
     ).rejects.toMatchObject({ name: 'TimeoutError' })
     expect(Date.now() - t2).toBeLessThan(2000)
     expect(release).toHaveBeenCalledTimes(1)
+
+    // 5. openGuardedStreamResponse ends onReady() after prepareTimeoutMs.
+    await expect(
+      openGuardedStreamResponse(
+        new Request('https://flare.test/api/avatars/a.jpg'),
+        Readable.from([Buffer.from('hi')]),
+        { headers: {} },
+        release,
+        { prepareTimeoutMs: 40, onReady: rejectOnAbort }
+      )
+    ).rejects.toMatchObject({ name: 'TimeoutError' })
+    expect(release).toHaveBeenCalledTimes(2)
   })
 
   it('schedules late cleanup past settleGraceMs and waits for write settlement on limit-hit disconnect', async () => {

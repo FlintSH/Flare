@@ -55,18 +55,15 @@ type ThumbnailState = {
   waiting: (() => void)[]
 }
 
-// Route bundles each load their own copy of this module; they share one cache.
-const stateKey = Symbol.for('flare.files.thumbnails')
-const processState = globalThis as typeof globalThis & {
-  [stateKey]?: ThumbnailState
-}
-const state: ThumbnailState = (processState[stateKey] ??= {
+const state: ThumbnailState = {
   cached: new Map(),
   bytes: 0,
   making: new Map(),
   running: 0,
   waiting: [],
-})
+}
+/** For tests. */
+export { state as thumbnailState }
 
 const resizer = modelProcess({
   key: 'flare.files.thumbnailWorker',
@@ -188,10 +185,7 @@ async function make(
   // Every browser that asked has since given up, as when cards scroll out of
   // view while their previews wait. Don't make what nobody will see.
   if (requesters.every((signal) => signal?.aborted)) return null
-  const reason = (error: unknown) => ({
-    fileId: file.id,
-    error: error instanceof Error ? error.message : String(error),
-  })
+  const reason = (error: unknown) => ({ fileId: file.id, error })
   let source: Buffer | null
   try {
     source = await load(file)

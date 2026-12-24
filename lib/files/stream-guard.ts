@@ -25,7 +25,6 @@ export const FILE_STREAM_LIMITS = {
   maxWaiting: 512,
   /** Queued requests one identified requester may hold while waiting for a slot. */
   perRequesterWaiting: 128,
-  /** How long a request waits for a stream slot before answering 503. */
   queueWaitMs: 5_000,
   /** How long pre-response opening and counter writes may hold a stream slot. */
   prepareTimeoutMs: 30_000,
@@ -62,28 +61,13 @@ type StreamSlotState = {
   waitingByRequester: Map<string, number>
 }
 
-type InFlightState = {
-  total: number
-  byIp: Map<string, number>
-}
-
-// Route bundles each load their own copy of this module; they share one gate.
-const stateKey = Symbol.for('flare.files.stream-slots')
-const inFlightKey = Symbol.for('flare.files.in-flight-requests')
-const processState = globalThis as typeof globalThis & {
-  [stateKey]?: StreamSlotState
-  [inFlightKey]?: InFlightState
-}
-const state: StreamSlotState = (processState[stateKey] ??= {
+const state: StreamSlotState = {
   total: 0,
   requesters: new Map(),
   waiting: [],
   waitingByRequester: new Map(),
-})
-const inFlight: InFlightState = (processState[inFlightKey] ??= {
-  total: 0,
-  byIp: new Map(),
-})
+}
+const inFlight = { total: 0, byIp: new Map<string, number>() }
 
 function increment(counts: Map<string, number>, key: string | null) {
   if (!key) return
@@ -326,10 +310,6 @@ export function busyStreamResponse(): Response {
   )
 }
 
-export function isStreamAbort(error: unknown): boolean {
-  return error instanceof Error && error.name === 'ResponseAborted'
-}
-
 /**
  * Read a Node `Readable` into a Buffer with an independent per-chunk idle
  * deadline (not reliant on Smithy's deferred socket timeout), optional byte
@@ -421,15 +401,10 @@ export async function readBoundedStream(
 
 /**
  * Wrap a paused Node `Readable` in a Web `ReadableStream` that never leaks its
- * underlying socket or file descriptor:
- * - Keeps `body` paused until the consumer actually pulls, so delayed readers
- *   do not lose initial chunks.
- * - Destroys `body` when `signal` aborts, even if the framework skips reading
- *   the response body after a pre-pipe client disconnect.
- * - Destroys `body` if no bytes move for `idleMs`, or if a trickle reader
- *   averages less than `minBytesPerSecond` after `idleMs`.
- * - Refreshes one timer per chunk instead of allocating a new timer each time.
- * - Invokes `onClose` exactly once when the underlying stream ends or aborts.
+ * underlying socket or file descriptor: `body` is destroyed when `signal`
+ * aborts, even if nobody ever reads it, when no bytes move for `idleMs`, or
+ * when the reader averages less than `minBytesPerSecond` after that. `onClose`
+ * runs exactly once.
  */
 export function toGuardedWebStream(
   body: Readable,
@@ -613,7 +588,11 @@ export async function openGuardedStreamResponse(
   stream: Readable,
   init: ResponseInit,
   release: () => void,
-  options: { prepareTimeoutMs?: number } = {}
+  options: {
+    prepareTimeoutMs?: number
+    /** Runs once the stream is open; `signal` ends the preparation. */
+    onReady?: (signal: AbortSignal) => void | Promise<void>
+  } = {}
 ): Promise<Response> {
   const prepareTimeoutMs =
     options.prepareTimeoutMs ?? FILE_STREAM_LIMITS.prepareTimeoutMs
@@ -664,6 +643,10 @@ export async function openGuardedStreamResponse(
     if (stream instanceof ReadStream && stream.pending)
       await once(stream, 'open', { signal: prepareSignal })
     if (failure) throw failure
+    // Invalid headers throw here, before a view or download is counted.
+    const headers = new Headers(init.headers)
+    await options.onReady?.(prepareSignal)
+    if (failure) throw failure
     if (stream.destroyed || stream.closed)
       throw failure ?? new Error('Storage stream closed before serving')
     if (request.signal.aborted) {
@@ -676,7 +659,7 @@ export async function openGuardedStreamResponse(
       onClose: release,
     })
     stream.off('error', onError)
-    return new Response(body, init)
+    return new Response(body, { ...init, headers })
   } catch (error) {
     destroyStream()
     if (failure) throw failure

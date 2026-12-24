@@ -75,7 +75,7 @@ export async function sweepExpiredSessions(deadline = Infinity) {
   const warn = (session: string, error: unknown) =>
     loggers.files.warn('Could not clean up a chunked upload', {
       session,
-      error: error instanceof Error ? error.message : String(error),
+      error,
     })
   // The directory is created on the first chunk upload.
   for (const name of await readdir(TEMP_DIR).catch(() => [])) {
@@ -136,7 +136,7 @@ async function abortUploadSessionStorage(metadata: UploadMetadata) {
     // Finished or already aborted, so storage holds no parts.
     if (error instanceof Error && error.name === 'NoSuchUpload') return true
     loggers.files.warn('Could not abort an abandoned chunked upload', {
-      error: error instanceof Error ? error.message : String(error),
+      error,
     })
     return false
   }
@@ -573,7 +573,7 @@ export async function getChunkUploadStatus(
     }
     loggers.files.warn(
       'Could not list multipart parts from storage; falling back to session metadata',
-      { error: error instanceof Error ? error.message : String(error) }
+      { error }
     )
     storageParts = recordedParts()
   }

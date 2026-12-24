@@ -6,7 +6,6 @@ import {
   FILE_STREAM_LIMITS,
   acquireFileStreamSlot,
   busyStreamResponse,
-  isStreamAbort,
   openGuardedStreamResponse,
   withFileAdmission,
 } from '@/lib/files/stream-guard'
@@ -155,8 +154,7 @@ export const GET = api((request) =>
         release
       )
     } catch (error) {
-      if (request.signal.aborted || isStreamAbort(error))
-        return new Response(null, { status: 204 })
+      if (request.signal.aborted) return new Response(null, { status: 204 })
       // The ZIP is gone, or the storage it was written to has been replaced.
       if (isMissingObject(error) || error instanceof StorageTargetChangedError)
         throw gone()

@@ -123,7 +123,7 @@ async function fetchGitHub<T>(
       // background. If that fails, the answer stays until a later one works.
       requestOnce(path, schema).catch((error: unknown) => {
         loggers.api.warn('Update check could not refresh a GitHub answer', {
-          error: error instanceof Error ? error.message : String(error),
+          error,
         })
       })
     }

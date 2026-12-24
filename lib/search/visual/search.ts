@@ -127,7 +127,7 @@ export async function visualMatches(
     )
   } catch (error) {
     logger.debug('Visual search unavailable for a query', {
-      error: error instanceof Error ? error.message : String(error),
+      error,
     })
     return []
   } finally {
