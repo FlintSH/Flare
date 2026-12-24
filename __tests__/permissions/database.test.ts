@@ -20,6 +20,8 @@ import { DEFAULT_EMAIL_CONFIG } from '@/lib/email/schema'
 import { ALL_PERMISSIONS, DEFAULT_PERMISSIONS } from '@/lib/permissions/catalog'
 import { s3StorageTarget } from '@/lib/storage/targets'
 
+import { testDatabaseUrl } from '../helpers/database'
+
 const authentication = vi.hoisted(() => ({
   userId: 'admin',
   permissions: ['administrator'] as string[],
@@ -37,11 +39,8 @@ vi.mock('@/lib/auth', () => ({
       : null,
 }))
 
-const databaseUrl = process.env.FLARE_ROLES_DATABASE_URL
+const databaseUrl = testDatabaseUrl('roles')
 const suite = databaseUrl ? describe : describe.skip
-
-// Real queries; a full parallel run can take one past the 5 s default.
-vi.setConfig({ testTimeout: 30_000 })
 
 suite.sequential('roles against disposable PostgreSQL', () => {
   let prisma: typeof import('@/lib/database/prisma').prisma
@@ -57,13 +56,7 @@ suite.sequential('roles against disposable PostgreSQL', () => {
   const s3Mock = mockClient(S3Client)
 
   beforeAll(async () => {
-    const url = new URL(databaseUrl!)
-    if (
-      !['localhost', '127.0.0.1'].includes(url.hostname) ||
-      !/^\/flare_roles_test_/.test(url.pathname)
-    )
-      throw new Error('Use a disposable local flare_roles_test_ database')
-    vi.stubEnv('DATABASE_URL', url.toString())
+    vi.stubEnv('DATABASE_URL', databaseUrl!)
     prisma = (await import('@/lib/database/prisma')).prisma
     service = await import('@/lib/permissions/server')
     collection = await import('@/app/api/roles/route')

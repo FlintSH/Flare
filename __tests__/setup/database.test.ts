@@ -10,6 +10,8 @@ import {
 
 import { verifyPassword } from '@/lib/security/password-hash'
 
+import { testDatabaseUrl } from '../helpers/database'
+
 // Exercise bootstrap persistence independently of the per-process HTTP limiter.
 vi.mock('@/lib/security/rate-limit', () => ({
   rateLimit: async () => null,
@@ -17,11 +19,8 @@ vi.mock('@/lib/security/rate-limit', () => ({
   authLimiter: {},
 }))
 
-const databaseUrl = process.env.FLARE_SETUP_DATABASE_URL
+const databaseUrl = testDatabaseUrl('setup')
 const suite = databaseUrl ? describe : describe.skip
-
-// Real queries; a full parallel run can take one past the 5 s default.
-vi.setConfig({ testTimeout: 30_000 })
 
 suite('setup contracts against disposable PostgreSQL', () => {
   let prisma: typeof import('@/lib/database/prisma').prisma
@@ -30,12 +29,6 @@ suite('setup contracts against disposable PostgreSQL', () => {
   let storage: typeof import('@/lib/storage')
 
   beforeAll(async () => {
-    const url = new URL(databaseUrl!)
-    if (
-      !['localhost', '127.0.0.1'].includes(url.hostname) ||
-      !url.pathname.endsWith('_test')
-    )
-      throw new Error('Use an explicitly named disposable local _test database')
     vi.stubEnv('DATABASE_URL', databaseUrl!)
     prisma = (await import('@/lib/database/prisma')).prisma
     setup = await import('@/app/api/setup/route')

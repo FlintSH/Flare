@@ -20,13 +20,15 @@ import {
 import { DEFAULT_EMAIL_CONFIG } from '@/lib/email/schema'
 import { sendMail } from '@/lib/email/transport'
 
+const databaseUrl = await vi.hoisted(async () =>
+  (await import('../helpers/database')).testDatabaseUrl('email_delivery')
+)
 vi.mock('@/lib/database/prisma', async () => {
   const { PrismaClient } = await import('@prisma/client')
   return {
     prisma: new PrismaClient({
       datasourceUrl:
-        process.env.FLARE_EMAIL_DELIVERY_DATABASE_URL ||
-        'postgresql://unused:unused@127.0.0.1:1/unused',
+        databaseUrl ?? 'postgresql://unused:unused@127.0.0.1:1/unused',
     }),
   }
 })
@@ -36,8 +38,6 @@ vi.mock('@/lib/email/transport', async (original) => ({
   sendMail: vi.fn().mockResolvedValue(undefined),
 }))
 
-// Opt-in: this suite owns a disposable database, never the running instance DB.
-const databaseUrl = process.env.FLARE_EMAIL_DELIVERY_DATABASE_URL
 let databaseReady = false
 const config = {
   ...structuredClone(DEFAULT_EMAIL_CONFIG),
@@ -52,21 +52,10 @@ const message = {
   html: '<p>test</p>',
 }
 
-// Real queries; a full parallel run can take one past the 5 s default.
-vi.setConfig({ testTimeout: 30_000 })
-
 describe.skipIf(!databaseUrl)(
   'PostgreSQL outbox concurrency and restart recovery',
   () => {
     beforeAll(async () => {
-      const url = new URL(databaseUrl!)
-      if (
-        !['localhost', '127.0.0.1'].includes(url.hostname) ||
-        url.pathname !== '/flare_email_delivery'
-      )
-        throw new Error(
-          'Use a disposable local database named flare_email_delivery for these tests.'
-        )
       vi.stubEnv(
         'FLARE_EMAIL_ENCRYPTION_KEY',
         'disposable-delivery-test-key-at-least-32-characters'

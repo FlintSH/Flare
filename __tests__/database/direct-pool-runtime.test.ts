@@ -2,10 +2,12 @@ import { type ChildProcess, spawn } from 'node:child_process'
 import path from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
+import { testDatabaseUrl } from '../helpers/database'
+
 // The direct pool runs only under Bun and outside test runs, so each case
 // starts __tests__/fixtures/direct-pool-child.ts in its own Bun process
 // against a disposable, migrated database.
-const databaseUrl = process.env.FLARE_DIRECT_POOL_DATABASE_URL
+const databaseUrl = testDatabaseUrl('direct_pool')
 const suite = databaseUrl ? describe : describe.skip
 
 vi.setConfig({ testTimeout: 60_000 })
@@ -23,23 +25,6 @@ afterEach(() => {
 const repo = path.resolve(__dirname, '../..')
 const LOCATION = 'https://example.com/%F0%9F%98%80/%C3%BCn%C3%AF?q=a%20b'
 
-function checkedUrl(raw: string): URL {
-  const url = new URL(raw)
-  if (
-    !['postgres:', 'postgresql:'].includes(url.protocol) ||
-    !['localhost', '127.0.0.1'].includes(url.hostname) ||
-    url.pathname !== '/flare_direct_pool_test' ||
-    !!url.hash ||
-    [...url.searchParams].some(
-      ([key, value]) => key !== 'schema' || value !== 'public'
-    )
-  )
-    throw new Error(
-      'Use a local database named flare_direct_pool_test with the public schema; never an application database'
-    )
-  return url
-}
-
 interface Run {
   result: Record<string, unknown>
   logs: string[]
@@ -50,7 +35,7 @@ async function run(
   params: Record<string, string>,
   extraEnv: Record<string, string> = {}
 ): Promise<Run> {
-  const url = checkedUrl(databaseUrl!)
+  const url = new URL(databaseUrl!)
   url.searchParams.set('schema', 'public')
   url.searchParams.set('application_name', `flare-direct-pool-${scenario}`)
   for (const [key, value] of Object.entries(params))

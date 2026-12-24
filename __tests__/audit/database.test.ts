@@ -16,6 +16,8 @@ import { auditContext } from '@/lib/audit/context'
 import { withPrismaAudit } from '@/lib/audit/prisma'
 import { pruneAuditEvents } from '@/lib/audit/retention'
 
+import { testDatabaseUrl } from '../helpers/database'
+
 // Request-level cases run real routes against this suite's audited client.
 const routes = vi.hoisted(() => ({ prisma: undefined as unknown }))
 vi.mock('@/lib/database/prisma', () => ({
@@ -37,29 +39,14 @@ vi.mock('@/lib/storage', () => ({
   }),
 }))
 
-const databaseUrl = process.env.FLARE_AUDIT_DATABASE_URL
+const databaseUrl = testDatabaseUrl('audit')
 const suite = databaseUrl ? describe : describe.skip
-
-// Real queries; a full parallel run can take one past the 5 s default.
-vi.setConfig({ testTimeout: 30_000 })
 
 suite.sequential('audit against disposable PostgreSQL', () => {
   let base: PrismaClient
   let prisma: PrismaClient
   beforeAll(() => {
-    const url = new URL(databaseUrl!)
-    if (
-      !['postgres:', 'postgresql:'].includes(url.protocol) ||
-      !['localhost', '127.0.0.1'].includes(url.hostname) ||
-      url.pathname !== '/flare_audit_test' ||
-      [...url.searchParams.keys()].some(
-        (key) => !['schema', 'connection_limit'].includes(key)
-      ) ||
-      (url.searchParams.has('schema') &&
-        url.searchParams.get('schema') !== 'public')
-    )
-      throw new Error('Use the disposable local flare_audit_test database')
-    base = new PrismaClient({ datasources: { db: { url: url.toString() } } })
+    base = new PrismaClient({ datasources: { db: { url: databaseUrl! } } })
     prisma = withPrismaAudit(base)
     routes.prisma = prisma
   })
@@ -203,7 +190,7 @@ suite.sequential('audit against disposable PostgreSQL', () => {
       // A second client has its own connections, like another replica.
       // Unextended, so the suite's audit writer stays on its own client.
       const replica = new PrismaClient({
-        datasources: { db: { url: new URL(databaseUrl!).toString() } },
+        datasources: { db: { url: databaseUrl! } },
       })
       try {
         const runs = await Promise.all([

@@ -23,6 +23,8 @@ import {
 import { lockRoleChanges } from '@/lib/database/locks'
 import { DEFAULT_PERMISSIONS } from '@/lib/permissions/catalog'
 
+import { testDatabaseUrl } from '../helpers/database'
+
 const authentication = vi.hoisted(() => ({
   userId: '',
   permissions: [] as string[],
@@ -36,7 +38,7 @@ vi.mock('@/lib/auth', () => ({
   }),
 }))
 
-const databaseUrl = process.env.FLARE_AVATAR_DATABASE_URL
+const databaseUrl = testDatabaseUrl('avatar')
 const suite = databaseUrl ? describe : describe.skip
 const memberId = `avatar-member-${randomUUID()}`
 const adminId = `avatar-admin-${randomUUID()}`
@@ -52,9 +54,6 @@ function deferred<T>() {
   })
   return { promise, resolve }
 }
-
-// Real queries; a full parallel run can take one past the 5 s default.
-vi.setConfig({ testTimeout: 30_000 })
 
 suite.sequential(
   'avatar publication and cleanup against isolated PostgreSQL',
@@ -73,13 +72,7 @@ suite.sequential(
     const s3 = mockClient(S3Client)
 
     beforeAll(async () => {
-      const url = new URL(databaseUrl!)
-      if (
-        !['127.0.0.1', 'localhost'].includes(url.hostname) ||
-        !/^\/flare_avatar_test_/.test(url.pathname)
-      )
-        throw new Error('Use a disposable local flare_avatar_test_ database')
-      vi.stubEnv('DATABASE_URL', url.toString())
+      vi.stubEnv('DATABASE_URL', databaseUrl!)
       prisma = (await import('@/lib/database/prisma')).prisma
       permissions = await import('@/lib/permissions/server')
       cleanup = await import('@/lib/storage/deletion')

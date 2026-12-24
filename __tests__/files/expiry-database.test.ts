@@ -12,13 +12,10 @@ import {
   vi,
 } from 'vitest'
 
-// A database of its own: these tests claim every due job, and the other
-// suites clear the Event table between tests.
-const databaseUrl = process.env.FLARE_EXPIRY_DATABASE_URL
-const suite = databaseUrl ? describe : describe.skip
+import { testDatabaseUrl } from '../helpers/database'
 
-// Real queries; a full parallel run can take one past the 5 s default.
-vi.setConfig({ testTimeout: 30_000 })
+const databaseUrl = testDatabaseUrl('expiry')
+const suite = databaseUrl ? describe : describe.skip
 
 suite('file expiry against disposable PostgreSQL', () => {
   let prisma: typeof import('@/lib/database/prisma').prisma
@@ -31,13 +28,7 @@ suite('file expiry against disposable PostgreSQL', () => {
   const minute = 60_000
 
   beforeAll(async () => {
-    const url = new URL(databaseUrl!)
-    if (
-      !['localhost', '127.0.0.1'].includes(url.hostname) ||
-      !url.pathname.endsWith('_test')
-    )
-      throw new Error('Use an explicitly named disposable local _test database')
-    vi.stubEnv('DATABASE_URL', url.toString())
+    vi.stubEnv('DATABASE_URL', databaseUrl!)
     prisma = (await import('@/lib/database/prisma')).prisma
     expiry = await import('@/lib/files/expiry')
     uploads = await import('@/lib/uploads/finalize')
