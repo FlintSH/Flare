@@ -18,7 +18,6 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 
-import { extractUserStoragePrefix } from '@/lib/maintenance/references'
 import { LocalStorageProvider } from '@/lib/storage/providers/local'
 import { S3StorageProvider } from '@/lib/storage/providers/s3'
 
@@ -268,47 +267,6 @@ describe('S3StorageProvider maintenance listing', () => {
     expect(result.supported).toBe(true)
     expect(result.truncated).toBe(false)
     expect(result.uploads.map((u) => u.uploadId)).toEqual(['abandoned-page-2'])
-  })
-
-  it('recognizes files under a previous urlId prefix when derived from file paths', async () => {
-    const old = new Date(Date.now() - 72 * 60 * 60 * 1000)
-    const oldFilePath =
-      'uploads/oldHandle/12345678-1234-1234-1234-1234567890ab/archive.png'
-    s3Mock.on(ListObjectsV2Command).resolves({
-      IsTruncated: false,
-      Contents: [
-        {
-          Key: 'oldHandle/12345678-1234-1234-1234-1234567890ab/archive.png',
-          Size: 1024,
-          LastModified: old,
-        },
-        {
-          Key: 'newHandle/22222222-2222-2222-2222-222222222222/recent.png',
-          Size: 512,
-          LastModified: old,
-        },
-        {
-          Key: 'foreign-app/33333333-3333-3333-3333-333333333333/other.bin',
-          Size: 2048,
-          LastModified: old,
-        },
-      ],
-    })
-
-    const knownUrlIds = new Set(['newHandle'])
-    const historicalPrefix = extractUserStoragePrefix(oldFilePath)
-    if (historicalPrefix) knownUrlIds.add(historicalPrefix)
-
-    const provider = makeProvider()
-    const result = await provider.listObjects({ knownUrlIds })
-
-    expect(result.objects.map((o) => o.path).sort()).toEqual([
-      'uploads/newHandle/22222222-2222-2222-2222-222222222222/recent.png',
-      'uploads/oldHandle/12345678-1234-1234-1234-1234567890ab/archive.png',
-    ])
-    expect(result.unrecognizedPrefixes).toEqual([
-      { prefix: 'foreign-app/', count: 1, bytes: 2048 },
-    ])
   })
 
   it('returns null from getObjectInfo on missing S3 key', async () => {

@@ -1003,7 +1003,11 @@ async function testWebhook(tx: Transaction, userId: string, id: string) {
   return { ok: true }
 }
 
-async function retryDelivery(tx: Transaction, userId: string, id: string) {
+export async function retryDelivery(
+  tx: Transaction,
+  userId: string,
+  id: string
+) {
   await lockWebhookQueue(tx, userId)
   const delivery = await tx.webhookDelivery.findFirst({
     where: { id, status: 'failed', webhook: { userId, enabled: true } },

@@ -20,6 +20,7 @@ import { parseInput, readJson } from '@/lib/http/request'
 import { loggers } from '@/lib/logger'
 import { safeJoin, validatePathSegment } from '@/lib/security/paths'
 import { getStorageProvider } from '@/lib/storage'
+import { getStorageProviderForTarget } from '@/lib/storage/target-provider'
 import {
   captureStorageTarget,
   parseStorageTarget,
@@ -62,26 +63,34 @@ export const S3_PROXY_MAX_PART_BYTES = 64 * 1024 * 1024
 /** Browser direct-to-S3 presigned PUT part ceiling (10,000 parts easily covers 5 TiB). */
 export const S3_DIRECT_MAX_PART_BYTES = 1024 * 1024 * 1024
 
-const cleanupTimer = setInterval(async () => {
-  try {
-    for (const name of await readdir(TEMP_DIR)) {
-      if (!/^meta-[a-z0-9]+$/.test(name)) continue
-      try {
-        const path = safeJoin(TEMP_DIR, name)
-        const metadata = await readUploadMetadataFile(path)
-        if (
-          metadata &&
-          Date.now() - metadata.lastActivity > CHUNK_SESSION_TTL_MS
-        )
-          await forgetExpiredSession(name.slice('meta-'.length))
-      } catch {
-        /* Another process may have removed the expired session. */
-      }
+/**
+ * Removes the sessions nobody touched for 24 hours and frees their parts. A
+ * session that can't be read or locked is left alone.
+ */
+export async function sweepExpiredSessions(deadline = Infinity) {
+  const removed: string[] = []
+  let failed = 0
+  // The directory is created on the first chunk upload.
+  for (const name of await readdir(TEMP_DIR).catch(() => [])) {
+    if (Date.now() >= deadline) break
+    if (!/^meta-[a-z0-9]+$/.test(name)) continue
+    const metadata = await readUploadMetadataFile(
+      safeJoin(TEMP_DIR, name)
+    ).catch(() => null)
+    const expired =
+      metadata && Date.now() - metadata.lastActivity > CHUNK_SESSION_TTL_MS
+    if (!expired) continue
+    const id = name.slice('meta-'.length)
+    try {
+      if (!(await forgetExpiredSession(id))) removed.push(id)
+    } catch {
+      failed++
     }
-  } catch {
-    /* The directory is created on the first chunk upload. */
   }
-}, 3_600_000)
+  return { removed, failed }
+}
+
+const cleanupTimer = setInterval(sweepExpiredSessions, 3_600_000)
 cleanupTimer.unref()
 
 function metadataPath(id: string): string {
@@ -102,7 +111,9 @@ async function readUploadMetadataFile(
 
 async function abortUploadSessionStorage(metadata: UploadMetadata) {
   try {
-    const storage = await getUploadStorage(metadata)
+    const target = parseStorageTarget(metadata.storageTarget)
+    if (!target) return
+    const storage = await getStorageProviderForTarget(target)
     await storage.abortMultipartUpload(metadata.fileKey, metadata.s3UploadId)
   } catch (error) {
     // Storage that changed or already forgot the upload has nothing to free.
@@ -533,42 +544,38 @@ export async function getChunkUploadStatus(
     size: number
     sha256?: string
   }[]
-  if (storage.listUploadedParts) {
-    try {
-      const listed = await storage.listUploadedParts(
-        metadata.fileKey,
-        metadata.s3UploadId
-      )
-      storageParts = listed.map((part) => {
-        const rec = recordedByPart.get(part.PartNumber)
-        return {
-          ...part,
-          ...(rec?.sha256 && rec.etag === part.ETag
-            ? { sha256: rec.sha256 }
-            : {}),
-        }
-      })
-    } catch (error) {
-      const code =
-        typeof error === 'object' && error !== null && 'name' in error
-          ? String((error as { name: unknown }).name)
-          : ''
-      if (code === 'NoSuchUpload') {
-        const finishedNow = await withUploadLock(id, (tx) =>
-          tx.file.findFirst({
-            where: { userId: user.id, path: metadata.fileKey },
-          })
-        )
-        if (finishedNow) return completedStatus(finishedNow)
-        throw new UploadError('Upload not found.', 404)
+  try {
+    const listed = await storage.listUploadedParts(
+      metadata.fileKey,
+      metadata.s3UploadId
+    )
+    storageParts = listed.map((part) => {
+      const rec = recordedByPart.get(part.PartNumber)
+      return {
+        ...part,
+        ...(rec?.sha256 && rec.etag === part.ETag
+          ? { sha256: rec.sha256 }
+          : {}),
       }
-      loggers.files.warn(
-        'Could not list multipart parts from storage; falling back to session metadata',
-        { error: error instanceof Error ? error.message : String(error) }
+    })
+  } catch (error) {
+    const code =
+      typeof error === 'object' && error !== null && 'name' in error
+        ? String((error as { name: unknown }).name)
+        : ''
+    if (code === 'NoSuchUpload') {
+      const finishedNow = await withUploadLock(id, (tx) =>
+        tx.file.findFirst({
+          where: { userId: user.id, path: metadata.fileKey },
+        })
       )
-      storageParts = recordedParts()
+      if (finishedNow) return completedStatus(finishedNow)
+      throw new UploadError('Upload not found.', 404)
     }
-  } else {
+    loggers.files.warn(
+      'Could not list multipart parts from storage; falling back to session metadata',
+      { error: error instanceof Error ? error.message : String(error) }
+    )
     storageParts = recordedParts()
   }
 

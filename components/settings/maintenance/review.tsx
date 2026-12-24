@@ -21,10 +21,10 @@ import {
   MAX_ORPHAN_DELETE_BATCH,
   type StorageScanReport,
 } from '@/lib/maintenance/types'
-import { cn, formatBytes, mbToBytes } from '@/lib/utils'
+import { cn, formatBytes, mbToBytes, shortDateTime } from '@/lib/utils'
 
 import { Confirm } from './confirm'
-import { age, timestamp } from './format'
+import { age } from './format'
 import { ActionButton, CheckRow, type Controls } from './shared'
 
 export type ReviewKind = 'missing' | 'orphans'
@@ -95,7 +95,7 @@ function Candidate({
             <Badge className="capitalize">{item.category}</Badge>
           )}
           {item.owner}
-          <time dateTime={item.at} title={timestamp(item.at)}>
+          <time dateTime={item.at} title={shortDateTime(item.at)}>
             {age(item.at, scannedAt)} old at scan
           </time>
         </span>
@@ -261,11 +261,11 @@ export function StorageReview({
 
   function submit(typedConfirm?: string) {
     if (disabled) return
-    const base = { scanId: report.scanId, confirmCount: count }
+    const { scanId } = report
     controls.run(
       orphans
-        ? { action: 'delete_orphans', ...base, candidateIds: ids, typedConfirm }
-        : { action: 'remove_missing_files', ...base, fileIds: ids }
+        ? { action: 'delete_orphans', scanId, candidateIds: ids, typedConfirm }
+        : { action: 'remove_missing_files', scanId, fileIds: ids }
     )
     close()
   }
@@ -300,7 +300,7 @@ export function StorageReview({
             {orphans
               ? 'No database record points to these objects.'
               : 'These records point to files the scan couldn’t find.'}{' '}
-            {report.targetSummary} · {timestamp(report.scannedAt)}
+            {report.targetSummary} · {shortDateTime(report.scannedAt)}
           </DialogDescription>
         </DialogHeader>
         {report.suspectedUnmount && <MountWarning />}

@@ -43,10 +43,7 @@ export const POST = api(async (request) => {
   const result = await startExport(user.id, replaces)
   return Response.json(
     { export: result.export },
-    {
-      status: result.started ? 202 : 200,
-      headers: { 'Cache-Control': 'private, no-store' },
-    }
+    { status: result.started ? 202 : 200 }
   )
 })
 

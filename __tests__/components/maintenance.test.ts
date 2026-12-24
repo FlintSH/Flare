@@ -90,7 +90,6 @@ describe('Maintenance storage review', () => {
       action: 'delete_orphans',
       scanId: 'scan-1',
       candidateIds: ['two'],
-      confirmCount: 1,
       typedConfirm: '1',
     })
   })
@@ -108,7 +107,6 @@ describe('Maintenance storage review', () => {
       action: 'remove_missing_files',
       scanId: 'scan-1',
       fileIds: ['file-1'],
-      confirmCount: 1,
     })
   })
 

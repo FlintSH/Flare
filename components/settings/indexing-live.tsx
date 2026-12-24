@@ -89,7 +89,7 @@ function fileLabel(file: LiveFile) {
       : 'A file'
 }
 
-function accountLabel(account: NonNullable<LiveFile['account']>) {
+export function accountLabel(account: NonNullable<LiveFile['account']>) {
   return account.name || account.email || 'Unnamed account'
 }
 

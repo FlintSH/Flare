@@ -92,7 +92,6 @@ export async function buildRedactedDiagnostics() {
           scannedAt: snapshot.lastScan.scannedAt,
           durationMs: snapshot.lastScan.durationMs,
           provider: snapshot.lastScan.provider,
-          graceHours: snapshot.lastScan.graceHours,
           truncated: snapshot.lastScan.truncated,
           objectsScanned: snapshot.lastScan.objectsScanned,
           referencedObjects: snapshot.lastScan.referencedObjects,
@@ -108,7 +107,6 @@ export async function buildRedactedDiagnostics() {
           missingTotalCount: snapshot.lastScan.missingTotalCount,
           tempArtifactsTotalCount: snapshot.lastScan.tempArtifactsTotalCount,
           tempArtifactsTotalBytes: snapshot.lastScan.tempArtifactsTotalBytes,
-          quotaDriftCount: snapshot.lastScan.quotaDriftCount,
           unrecognizedS3PrefixCount:
             snapshot.lastScan.unrecognizedS3PrefixCount,
         }

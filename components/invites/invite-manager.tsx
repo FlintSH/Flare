@@ -69,7 +69,7 @@ import {
   usesOptionsFor,
 } from '@/lib/invites/rules'
 import { canGrantRole } from '@/lib/permissions/policy'
-import { cn } from '@/lib/utils'
+import { cn, shortDateTime } from '@/lib/utils'
 import { scrollFadeRef } from '@/lib/utils/scroll-fade'
 
 import { SessionScoped, useAccountQuery } from '@/hooks/use-account-query'
@@ -105,13 +105,6 @@ const statusLabels: Record<InviteStatus, string> = {
 
 function StatusPill({ status }: { status: InviteStatus }) {
   return <Badge variant={statusVariants[status]}>{statusLabels[status]}</Badge>
-}
-
-function absolute(value: string) {
-  return new Date(value).toLocaleString(undefined, {
-    dateStyle: 'medium',
-    timeStyle: 'short',
-  })
 }
 
 function lifetime(invite: InviteView) {
@@ -630,9 +623,9 @@ function usageItems(invite: InviteView) {
       key: 'lifetime',
       text: lifetime(invite),
       title: invite.revokedAt
-        ? absolute(invite.revokedAt)
+        ? shortDateTime(invite.revokedAt)
         : invite.expiresAt
-          ? absolute(invite.expiresAt)
+          ? shortDateTime(invite.expiresAt)
           : undefined,
     },
   ]
@@ -659,7 +652,7 @@ function creationItems(
       text: `Created ${formatDistanceToNow(new Date(invite.createdAt), {
         addSuffix: true,
       })}`,
-      title: absolute(invite.createdAt),
+      title: shortDateTime(invite.createdAt),
     },
   ]
 }
@@ -875,7 +868,7 @@ function CreatedInvite({
             {
               key: 'expires',
               text: created.expiresAt
-                ? `Expires ${absolute(created.expiresAt)}`
+                ? `Expires ${shortDateTime(created.expiresAt)}`
                 : 'Never expires',
             },
             ...(created.roles.length > 0
