@@ -26,8 +26,9 @@ const recognizer = modelProcess({
   name: 'OCR',
   script: () => childScriptPath('scripts/ocr/recognizer.mjs'),
   args: () => [ocrModelDirectory().path],
-  // Stops after five idle minutes, returning its memory.
-  idleMs: 5 * 60 * 1000,
+  // Stops after an idle minute, returning its memory. Starting it again costs
+  // about half a second, and uploads don't wait for their text.
+  idleMs: 60 * 1000,
   // A page of small print can take tens of seconds on a slow core.
   requestMs: 2 * 60 * 1000,
   logger: loggers.ocr,
