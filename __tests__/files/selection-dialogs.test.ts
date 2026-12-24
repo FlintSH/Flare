@@ -257,3 +257,34 @@ describe('the selection, when one of its dialogs closes', () => {
     expect(acted).not.toHaveBeenCalled()
   })
 })
+
+it.each(['libraryLoading', 'refreshing'] as const)(
+  'a bar button keeps the keys but does nothing during %s',
+  (flag) => {
+    const bar = (busy: boolean) =>
+      createElement(SelectionBar, {
+        barRef: createRef<HTMLDivElement>(),
+        user: { permissions: ['administrator'] },
+        files: [],
+        selectedFiles: [file('a')],
+        onSelectedFilesChange: () => {},
+        libraryLoading: false,
+        refreshing: false,
+        [flag]: busy,
+        onAction: acted,
+        onDone: () => {},
+      })
+    const { rerender } = render(bar(false))
+    const move = screen.getByRole<HTMLButtonElement>('button', { name: 'Move' })
+    move.focus()
+    rerender(bar(true))
+    expect(focused()).toBe('move')
+    // A browser takes the focus from a disabled button; jsdom doesn't.
+    expect(move.disabled).toBe(false)
+    press('Move')
+    expect(acted).not.toHaveBeenCalled()
+    rerender(bar(false))
+    press('Move')
+    expect(acted.mock.calls).toEqual([['move']])
+  }
+)
