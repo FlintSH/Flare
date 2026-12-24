@@ -2,13 +2,7 @@ import { z } from 'zod'
 
 import { PASSWORD_MAX_BYTES } from '@/lib/users/account-rules'
 
-import {
-  FILE_PASSWORD_MIN_LENGTH,
-  filePasswordHint,
-  filePasswordProblem,
-} from './password-rules'
-
-export { FILE_PASSWORD_MIN_LENGTH, filePasswordHint }
+import { FILE_PASSWORD_MIN_LENGTH, filePasswordProblem } from './password-rules'
 
 /**
  * A new file password. An empty string keeps its existing meaning: no

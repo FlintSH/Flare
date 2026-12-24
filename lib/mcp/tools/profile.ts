@@ -10,14 +10,13 @@ import {
   readPersonalAppearance,
 } from '@/lib/customization/schema'
 import { prisma } from '@/lib/database/prisma'
-import { personalEmbedsAllowed, savePersonalEmbed } from '@/lib/embeds/personal'
 import {
   EMBED_LIMITS,
   EMBED_MODES,
   type PersonalEmbed,
-  personalEmbedSchema,
-  readPersonalEmbed,
-} from '@/lib/embeds/schema'
+} from '@/lib/embeds/defaults'
+import { personalEmbedsAllowed, savePersonalEmbed } from '@/lib/embeds/personal'
+import { personalEmbedSchema, readPersonalEmbed } from '@/lib/embeds/schema'
 import { EMBED_PLACEHOLDERS } from '@/lib/embeds/template'
 import { readBoundedStream } from '@/lib/files/stream-guard'
 import { HttpError } from '@/lib/http/errors'

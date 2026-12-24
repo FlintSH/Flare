@@ -9,7 +9,7 @@ import type {
 import { emailPolicyImpact } from '@/lib/email/admin'
 import { getEmailSettingsView } from '@/lib/email/config'
 import { type EmailConfig, redactEmailConfig } from '@/lib/email/schema'
-import { EMBED_MODES } from '@/lib/embeds/schema'
+import { EMBED_MODES } from '@/lib/embeds/defaults'
 import { everyoneCanInvite } from '@/lib/invites/service'
 
 import { compact } from '../results'

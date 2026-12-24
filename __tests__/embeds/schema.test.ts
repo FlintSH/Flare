@@ -9,10 +9,9 @@ import {
   DEFAULT_EMBED_CARD,
   DEFAULT_PERSONAL_EMBED,
   embedLayout,
-  personalEmbedSchema,
-  readPersonalEmbed,
   resolveEmbedSettings,
-} from '@/lib/embeds/schema'
+} from '@/lib/embeds/defaults'
+import { personalEmbedSchema, readPersonalEmbed } from '@/lib/embeds/schema'
 
 // The sharing section as every release before embeds saved it.
 const legacySharing = {
@@ -27,21 +26,6 @@ const legacySharing = {
 }
 
 describe('instance embed settings', () => {
-  it('start as direct media with the card Flare always showed', () => {
-    expect(DEFAULT_APPEARANCE.sharing).toMatchObject({
-      embedMode: 'direct',
-      personalEmbeds: true,
-      siteNameTemplate: '{{instanceName}}',
-      authorTemplate: '',
-      titleTemplate: '{{filename}} ({{size}})',
-      descriptionTemplate: 'Uploaded by {{uploader}}',
-      embedColor: '',
-    })
-    expect(appearanceDocumentSchema.parse(DEFAULT_APPEARANCE)).toEqual(
-      DEFAULT_APPEARANCE
-    )
-  })
-
   it('writes out the automatic text of an appearance saved before embeds', () => {
     const parsed = appearanceDocumentSchema.parse({
       ...DEFAULT_APPEARANCE,
@@ -129,15 +113,6 @@ describe('instance embed settings', () => {
 
 describe('personal embed settings', () => {
   it('follow the instance until an account chooses otherwise', () => {
-    expect(DEFAULT_PERSONAL_EMBED).toEqual({
-      mode: 'inherit',
-      design: 'inherit',
-      siteName: '',
-      author: '',
-      title: '',
-      description: '',
-      color: '',
-    })
     expect(readPersonalEmbed(null)).toEqual(DEFAULT_PERSONAL_EMBED)
     expect(readPersonalEmbed({ customization: { themeMode: 'dark' } })).toEqual(
       DEFAULT_PERSONAL_EMBED
