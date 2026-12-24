@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { useUserManagement } from '@/hooks/use-user-management'
 
@@ -63,8 +63,6 @@ beforeEach(() => {
   harness.slots = []
   vi.stubGlobal('fetch', harness.fetch)
 })
-
-afterEach(() => vi.unstubAllGlobals())
 
 describe('optional user fields', () => {
   it.each(['', '   '])(

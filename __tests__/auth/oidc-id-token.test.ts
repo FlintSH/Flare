@@ -8,15 +8,7 @@ import {
 } from 'jose'
 import { createHash } from 'node:crypto'
 import { type Server, createServer } from 'node:http'
-import {
-  afterAll,
-  afterEach,
-  beforeAll,
-  describe,
-  expect,
-  it,
-  vi,
-} from 'vitest'
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 
 import {
   checkIdTokenClaims,
@@ -205,10 +197,6 @@ describe('verifyIdToken', () => {
   })
 
   afterAll(() => new Promise<void>((resolve) => server.close(() => resolve())))
-
-  afterEach(() => {
-    vi.useRealTimers()
-  })
 
   it('requires exp and iat as openid-client did, with its 10 second tolerance', async () => {
     served = [keys.get('first')!.jwk]

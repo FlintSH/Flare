@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 
 import { RefusedRequest } from '@/lib/client/request'
 import {
@@ -10,10 +10,6 @@ import {
 
 const named = (...names: string[]) => names.map((name) => ({ name }))
 const live = () => new AbortController().signal
-
-afterEach(() => {
-  vi.restoreAllMocks()
-})
 
 describe('eachFile', () => {
   it('changes every file and answers in the files’ order', async () => {

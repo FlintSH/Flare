@@ -70,7 +70,6 @@ beforeEach(() => {
 })
 
 afterEach(() => {
-  vi.unstubAllGlobals()
   client.clear()
 })
 

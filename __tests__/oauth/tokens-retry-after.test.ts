@@ -111,9 +111,7 @@ beforeEach(() => {
 
 afterEach(async () => {
   await auditSettled()
-  vi.useRealTimers()
   vi.unstubAllEnvs()
-  vi.restoreAllMocks()
 })
 
 describe('refreshTokens hourly pair limit Retry-After', () => {

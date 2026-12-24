@@ -7,7 +7,7 @@ import {
 import { PUT as chooseDefault } from '@/app/api/upload-profiles/default/route'
 import { GET, POST } from '@/app/api/upload-profiles/route'
 import { Prisma } from '@prisma/client'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { RECIPE_MAX_BYTES, uploadRecipeSchema } from '@/lib/uploads/schema'
 
@@ -86,9 +86,6 @@ beforeEach(() => {
     updatedAt,
   }))
   database.apiToken.findMany.mockResolvedValue([])
-})
-afterEach(() => {
-  vi.useRealTimers()
 })
 
 describe('upload profile requests', () => {

@@ -59,7 +59,6 @@ beforeEach(() => {
 
 afterEach(() => {
   client.clear()
-  vi.unstubAllGlobals()
 })
 
 describe('the Integrations panel', () => {

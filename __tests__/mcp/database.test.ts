@@ -1500,7 +1500,6 @@ suite.sequential('MCP against disposable PostgreSQL', () => {
           },
         })
       })
-      afterEach(() => vi.restoreAllMocks())
 
       /**
        * Object storage kept in memory. Every file is recorded as stored
@@ -2585,7 +2584,6 @@ suite.sequential('MCP against disposable PostgreSQL', () => {
         await audit.auditSettled()
         events.length = 0
       })
-      afterEach(() => vi.restoreAllMocks())
 
       const moderate = (name: string, args: Record<string, unknown>) =>
         callTool(name, { ...args, account: 'mcp-sam' }, MODERATOR_TOKEN)
@@ -4653,7 +4651,6 @@ suite.sequential('MCP against disposable PostgreSQL', () => {
           },
         })
       })
-      afterEach(() => vi.restoreAllMocks())
 
       describe('a consent decision and a sign-out everywhere', () => {
         const signOutEverywhere = () =>
@@ -5992,7 +5989,6 @@ suite.sequential('MCP against disposable PostgreSQL', () => {
       const gates: Array<() => void> = []
       afterEach(() => {
         for (const open of gates.splice(0)) open()
-        vi.restoreAllMocks()
       })
       function gate() {
         const made = door()
@@ -6503,9 +6499,6 @@ suite.sequential('MCP against disposable PostgreSQL', () => {
             },
           },
         })
-      })
-      afterEach(() => {
-        vi.restoreAllMocks()
       })
 
       type Principal = Awaited<ReturnType<typeof principalOf>>

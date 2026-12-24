@@ -149,7 +149,6 @@ describe('RouterProvider external history writes', () => {
 describe('route data cache session isolation', () => {
   afterEach(() => {
     invalidateRouteDataCache()
-    vi.restoreAllMocks()
   })
 
   it('isolates cached route responses by account identity', async () => {

@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import {
   type EmailStatusUser,
@@ -53,7 +53,6 @@ beforeEach(() => {
   vi.useFakeTimers()
   vi.setSystemTime(new Date('2026-01-15T00:00:00.000Z'))
 })
-afterEach(() => vi.useRealTimers())
 
 describe('email capabilities', () => {
   it('report nothing while email is disabled, whatever is saved', () => {

@@ -115,7 +115,6 @@ beforeEach(() => {
 })
 afterEach(() => {
   unmount()
-  vi.unstubAllGlobals()
 })
 
 describe('authoritative file tag memberships', () => {

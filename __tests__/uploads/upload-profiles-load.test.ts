@@ -78,7 +78,6 @@ beforeEach(() => {
 
 afterEach(() => {
   client.clear()
-  vi.unstubAllGlobals()
 })
 
 describe('loading upload profiles', () => {

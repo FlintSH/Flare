@@ -90,7 +90,6 @@ beforeEach(() => {
   db.removes = {}
   db.free = []
 })
-afterEach(() => vi.useRealTimers())
 
 describe('cleaning up after agent sign-in', () => {
   it('removes expired codes, unused registrations, expired pairs and ended connections, in that order', async () => {

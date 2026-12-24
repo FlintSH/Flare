@@ -43,7 +43,6 @@ describe('audit retention worker', () => {
   afterEach(() => {
     worker?.stop()
     worker = undefined
-    vi.useRealTimers()
   })
 
   it('schedules nothing unless retention is set to a valid number of days', () => {

@@ -144,7 +144,6 @@ beforeEach(() => {
 afterEach(async () => {
   await auditSettled()
   vi.unstubAllEnvs()
-  vi.useRealTimers()
 })
 
 const signedIn = (user: Partial<typeof alex> = {}) => {

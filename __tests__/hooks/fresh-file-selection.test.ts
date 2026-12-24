@@ -1,5 +1,5 @@
 import type { FileType } from '@/types/components/file'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { useFreshFileSelection } from '@/hooks/use-fresh-file-selection'
 
@@ -121,7 +121,6 @@ beforeEach(() => {
     )
   )
 })
-afterEach(() => vi.unstubAllGlobals())
 
 describe('fresh retained file selections', () => {
   it('fetches every retained ID without view filters and uses current tags, names, and sizes in selection order', async () => {

@@ -1,7 +1,6 @@
 // @vitest-environment jsdom
 import { createElement } from 'react'
 
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import {
   act,
   cleanup,
@@ -10,7 +9,7 @@ import {
   screen,
   within,
 } from '@testing-library/react'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { ConnectForm } from '@/components/auth/connect-form'
 import {
@@ -34,21 +33,14 @@ import { TokenLifetime } from '@/components/integrations/token-lifetime'
 
 import { ADMIN_SCOPES, API_SCOPES } from '@/lib/integrations/bearer-routes'
 
+import { renderWithQueries } from '../helpers/ui'
+
 const session = vi.hoisted(() => ({
   permissions: ['administrator'] as string[],
 }))
-vi.mock('@/lib/auth/client', () => ({
-  useSession: () => ({
-    status: 'authenticated',
-    data: {
-      user: {
-        id: 'alex',
-        sessionId: 'alex-browser',
-        permissions: session.permissions,
-      },
-    },
-  }),
-}))
+vi.mock('@/lib/auth/client', async () =>
+  (await import('../helpers/mocks')).signedInClient(() => session.permissions)
+)
 vi.mock('@/components/shared/image', () => ({
   default: () => null,
   Image: () => null,
@@ -84,21 +76,6 @@ const viewIn = (locale: string) =>
 beforeEach(() => {
   session.permissions = ['administrator']
   viewIn('en-US')
-  // jsdom lays nothing out; the dialogs and Custom's reveal ask it to.
-  Element.prototype.scrollIntoView = () => {}
-  vi.stubGlobal(
-    'ResizeObserver',
-    class {
-      observe() {}
-      unobserve() {}
-      disconnect() {}
-    }
-  )
-})
-afterEach(() => {
-  cleanup()
-  vi.unstubAllGlobals()
-  vi.restoreAllMocks()
 })
 
 describe('when a connection with an administration scope ends', () => {
@@ -279,13 +256,7 @@ describe('the 90-day rule for tokens with an administration scope', () => {
       },
       children: null,
     }
-    render(
-      createElement(
-        QueryClientProvider,
-        { client: new QueryClient() },
-        createElement(NewConnectionDialog, dialog)
-      )
-    )
+    renderWithQueries(createElement(NewConnectionDialog, dialog))
     // The dialog opens on the agent, beside the other kinds of connection.
     expect(
       screen
@@ -470,14 +441,7 @@ describe('the Integrations panel passes on whether administration is on', () => 
           : Response.json({ data: [] })
       )
     )
-    const client = new QueryClient()
-    render(
-      createElement(
-        QueryClientProvider,
-        { client },
-        createElement(IntegrationsPanel, { embedded: true })
-      )
-    )
+    renderWithQueries(createElement(IntegrationsPanel, { embedded: true }))
     await screen.findByText('Admin agent')
   }
 

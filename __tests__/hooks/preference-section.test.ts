@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import {
   PROFILE_ANCHOR_ALIASES,
@@ -150,11 +150,6 @@ beforeEach(() => {
   })
   vi.stubGlobal('document', { getElementById: vi.fn(() => target) })
   vi.stubGlobal('HTMLDetailsElement', Details)
-})
-
-afterEach(() => {
-  vi.unstubAllGlobals()
-  vi.useRealTimers()
 })
 
 describe('preference browser navigation', () => {

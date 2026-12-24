@@ -1,17 +1,12 @@
 // @vitest-environment jsdom
 import { createElement } from 'react'
 
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import {
-  cleanup,
-  fireEvent,
-  render,
-  screen,
-  waitFor,
-} from '@testing-library/react'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { fireEvent, screen, waitFor } from '@testing-library/react'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { RoleManager } from '@/components/roles/role-manager'
+
+import { renderWithQueries } from '../helpers/ui'
 
 const harness = vi.hoisted(() => ({ toast: vi.fn() }))
 vi.mock('@/lib/auth/client', () => ({
@@ -60,19 +55,6 @@ let writes: string[]
 beforeEach(() => {
   vi.clearAllMocks()
   writes = []
-  Element.prototype.scrollIntoView = () => {}
-  vi.stubGlobal(
-    'ResizeObserver',
-    class {
-      observe() {}
-      unobserve() {}
-      disconnect() {}
-    }
-  )
-  vi.stubGlobal(
-    'matchMedia',
-    () => ({ matches: false }) as unknown as MediaQueryList
-  )
   vi.stubGlobal(
     'fetch',
     vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -89,19 +71,9 @@ beforeEach(() => {
     })
   )
 })
-afterEach(() => {
-  cleanup()
-  vi.unstubAllGlobals()
-})
 
 async function show() {
-  render(
-    createElement(
-      QueryClientProvider,
-      { client: new QueryClient() },
-      createElement(RoleManager)
-    )
-  )
+  renderWithQueries(createElement(RoleManager))
   await screen.findByRole('button', { name: /^Editors/ })
 }
 const button = (name: string | RegExp) => screen.getByRole('button', { name })

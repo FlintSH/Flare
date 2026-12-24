@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
 import { createElement } from 'react'
 
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { act, fireEvent, render, screen } from '@testing-library/react'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { ProfileExport } from '@/components/profile/export'
 
@@ -13,6 +13,8 @@ import {
   WATCH_MS,
   exportDownloadUrl,
 } from '@/hooks/use-data-export'
+
+import { json } from '../helpers/mocks'
 
 const server = vi.hoisted(() => ({
   export: null as PreparedExport | null,
@@ -48,12 +50,6 @@ function prepared(overrides: Partial<PreparedExport> = {}): PreparedExport {
     ...overrides,
   }
 }
-
-const json = (body: unknown, status = 200) =>
-  new Response(JSON.stringify(body), {
-    status,
-    headers: { 'Content-Type': 'application/json' },
-  })
 
 /** Answers the export routes from `server`, as Flare would. */
 async function answer(input: RequestInfo | URL, init?: RequestInit) {
@@ -104,12 +100,6 @@ beforeEach(() => {
   server.bodies = []
   server.toast.mockReset()
   vi.stubGlobal('fetch', vi.fn(answer))
-})
-
-afterEach(() => {
-  cleanup()
-  vi.useRealTimers()
-  vi.unstubAllGlobals()
 })
 
 describe('preparing a data export on the profile page', () => {

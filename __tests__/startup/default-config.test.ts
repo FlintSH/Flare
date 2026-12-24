@@ -1,5 +1,5 @@
 import type { PrismaClient } from '@prisma/client'
-import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { beforeEach, expect, it, vi } from 'vitest'
 
 import { configSchema } from '@/lib/config'
 import emailDefaults from '@/lib/email/defaults.json'
@@ -10,7 +10,6 @@ vi.mock('@/lib/database/prisma', () => ({ prisma: {} }))
 beforeEach(() => {
   vi.spyOn(console, 'log').mockImplementation(() => {})
 })
-afterEach(() => vi.restoreAllMocks())
 
 function clientWith(value?: unknown) {
   const config = {

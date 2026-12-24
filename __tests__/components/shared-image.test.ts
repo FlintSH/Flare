@@ -2,7 +2,7 @@
 import { createElement } from 'react'
 
 import { cleanup, fireEvent, render } from '@testing-library/react'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 
 import Image, { type ImageProps } from '@/components/shared/image'
 
@@ -21,8 +21,6 @@ function img(props: ImageProps) {
   const { container } = render(createElement(Image, props))
   return container.querySelector('img')!
 }
-
-afterEach(cleanup)
 
 describe('Image', () => {
   it('offers moderation thumbnails every width next/image did', () => {

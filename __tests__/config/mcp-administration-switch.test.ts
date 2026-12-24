@@ -1,13 +1,14 @@
 // @vitest-environment jsdom
 import { createElement } from 'react'
 
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { act, fireEvent, screen } from '@testing-library/react'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { InstanceSettings } from '@/components/settings/instance-settings'
 
 import { DEFAULT_CONFIG, type FlareConfig } from '@/lib/config'
+
+import { renderWithQueries } from '../helpers/ui'
 
 const session = vi.hoisted(() => ({ permissions: [] as string[] }))
 const toast = vi.hoisted(() => vi.fn())
@@ -45,21 +46,17 @@ function config(mcp: { enabled: boolean; administration: boolean }) {
   return value
 }
 function show(mcp = { enabled: true, administration: true }) {
-  render(
-    createElement(
-      QueryClientProvider,
-      { client: new QueryClient() },
-      createElement(InstanceSettings, {
-        initialConfig: config(mcp),
-        initialSection: 'access',
-        buildInfo: {
-          version: '3.1.0',
-          channel: 'stable',
-          commitSha: null,
-          commitUrl: null,
-        },
-      })
-    )
+  renderWithQueries(
+    createElement(InstanceSettings, {
+      initialConfig: config(mcp),
+      initialSection: 'access',
+      buildInfo: {
+        version: '3.1.0',
+        channel: 'stable',
+        commitSha: null,
+        commitUrl: null,
+      },
+    })
   )
 }
 const administration = () => screen.queryByRole('switch', { name: SWITCH })
@@ -77,34 +74,10 @@ beforeEach(() => {
   session.permissions = ['administrator']
   // The screen opens the section the address names.
   window.history.replaceState(null, '', '/dashboard/settings?section=access')
-  Element.prototype.scrollIntoView = () => {}
-  vi.stubGlobal(
-    'ResizeObserver',
-    class {
-      observe() {}
-      unobserve() {}
-      disconnect() {}
-    }
-  )
-  vi.stubGlobal(
-    'matchMedia',
-    () =>
-      ({
-        matches: false,
-        addEventListener() {},
-        removeEventListener() {},
-        addListener() {},
-        removeListener() {},
-      }) as unknown as MediaQueryList
-  )
   fetchMock.mockReset()
   toast.mockReset()
   fetchMock.mockResolvedValue(Response.json({ data: {} }))
   vi.stubGlobal('fetch', fetchMock)
-})
-afterEach(() => {
-  cleanup()
-  vi.unstubAllGlobals()
 })
 
 describe('the administration through MCP switch', () => {

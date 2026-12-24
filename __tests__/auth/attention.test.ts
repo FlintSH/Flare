@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import {
   ATTENTION_MS,
@@ -55,9 +55,6 @@ function watch(options?: Parameters<typeof fakePage>[0], wait?: number) {
 
 beforeEach(() => {
   vi.useFakeTimers()
-})
-afterEach(() => {
-  vi.useRealTimers()
 })
 
 describe('waiting for a page to have the person in front of it', () => {

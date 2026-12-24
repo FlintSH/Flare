@@ -82,7 +82,6 @@ beforeEach(() => {
 
 afterEach(() => {
   unsubscribe()
-  vi.unstubAllGlobals()
 })
 
 async function started() {

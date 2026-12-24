@@ -49,7 +49,6 @@ function preflightRequest(path: string, method: string, origin = SITE) {
 
 afterEach(() => {
   vi.unstubAllEnvs()
-  vi.restoreAllMocks()
 })
 
 describe('reading FLARE_CORS_ORIGINS', () => {

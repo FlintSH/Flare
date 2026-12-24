@@ -17,7 +17,6 @@ beforeEach(() => {
 afterEach(() => {
   worker?.stop()
   worker = undefined
-  vi.useRealTimers()
 })
 
 describe('authentication retention worker', () => {

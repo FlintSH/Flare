@@ -6,7 +6,7 @@ import {
   reloadAfterChunkError,
   reloadPage,
 } from '@/client/chunk-recovery'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 let reload: ReturnType<typeof vi.fn>
 
@@ -30,11 +30,6 @@ function documentStartsIn(ms: number) {
 beforeEach(() => {
   window.sessionStorage.clear()
   stubLocation('/dashboard/profile?section=uploads')
-})
-
-afterEach(() => {
-  vi.restoreAllMocks()
-  vi.unstubAllGlobals()
 })
 
 describe('chunk load errors', () => {

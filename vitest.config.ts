@@ -16,5 +16,6 @@ export default defineConfig({
     include: ['**/*.test.ts'],
     exclude: ['node_modules', 'dist', '.next', 'coverage'],
     pool: 'forks',
+    setupFiles: ['__tests__/helpers/setup.ts'],
   },
 })

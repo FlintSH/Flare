@@ -1,6 +1,5 @@
 import {
   afterAll,
-  afterEach,
   beforeAll,
   beforeEach,
   describe,
@@ -67,7 +66,6 @@ suite('email configuration against disposable PostgreSQL', () => {
       },
     })
   })
-  afterEach(() => vi.restoreAllMocks())
   afterAll(async () => {
     await prisma?.$disconnect()
     vi.unstubAllEnvs()
@@ -268,14 +266,6 @@ suite('email configuration against disposable PostgreSQL', () => {
     ).toBe('off')
   })
 
-  function deferred() {
-    let resolve!: () => void
-    const promise = new Promise<void>((done) => {
-      resolve = done
-    })
-    return { promise, resolve }
-  }
-
   async function profileAccount() {
     const { hash } = await import('bcryptjs')
     const account = await prisma.user.create({
@@ -303,8 +293,8 @@ suite('email configuration against disposable PostgreSQL', () => {
 
   it('rejects a direct profile address change when email is enabled after its initial policy read', async () => {
     const account = await profileAccount()
-    const waiting = deferred()
-    const resume = deferred()
+    const waiting = Promise.withResolvers<void>()
+    const resume = Promise.withResolvers<void>()
     const readPolicy = configModule.getEmailConfigForUpdate
     vi.spyOn(configModule, 'getEmailConfigForUpdate').mockImplementationOnce(
       async (tx) => {
@@ -334,8 +324,8 @@ suite('email configuration against disposable PostgreSQL', () => {
 
   it('holds policy activation until an in-flight legacy profile change commits', async () => {
     const account = await profileAccount()
-    const waiting = deferred()
-    const resume = deferred()
+    const waiting = Promise.withResolvers<void>()
+    const resume = Promise.withResolvers<void>()
     const lockUser = accountModule.lockEmailUser
     vi.spyOn(accountModule, 'lockEmailUser').mockImplementationOnce(
       async (tx, id) => {
@@ -374,8 +364,8 @@ suite('email configuration against disposable PostgreSQL', () => {
 
   it('uses newly enabled policy for password-change session invalidation', async () => {
     const account = await profileAccount()
-    const waiting = deferred()
-    const resume = deferred()
+    const waiting = Promise.withResolvers<void>()
+    const resume = Promise.withResolvers<void>()
     const readPolicy = configModule.getEmailConfigForUpdate
     vi.spyOn(configModule, 'getEmailConfigForUpdate').mockImplementationOnce(
       async (tx) => {

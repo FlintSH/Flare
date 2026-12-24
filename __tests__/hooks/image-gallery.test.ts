@@ -1,5 +1,5 @@
 import type { FileType } from '@/types/components/file'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { LibraryFilters } from '@/lib/library/contract'
 import type { GalleryPage } from '@/lib/library/gallery'
@@ -160,8 +160,6 @@ beforeEach(() => {
   vi.clearAllMocks()
   vi.stubGlobal('fetch', harness.fetch)
 })
-
-afterEach(() => vi.unstubAllGlobals())
 
 describe('image gallery refresh lifecycle', () => {
   it('opens on the chosen image alone and finds its neighbors by its ID', async () => {

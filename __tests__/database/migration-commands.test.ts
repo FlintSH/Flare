@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { beforeEach, expect, it, vi } from 'vitest'
 
 import {
   printError,
@@ -14,7 +14,6 @@ beforeEach(() => {
   printed = []
   vi.spyOn(console, 'error').mockImplementation((line) => printed.push(line))
 })
-afterEach(() => vi.restoreAllMocks())
 
 it.each([
   [['migrate', 'diff', '--from-url', URL_WITH_PASSWORD], 'migrate diff'],

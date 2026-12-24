@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 const jobs = vi.hoisted(() => ({
   claimExport: vi.fn(async () => null),
@@ -31,7 +31,6 @@ describe('the data export worker', () => {
     vi.useFakeTimers()
     vi.clearAllMocks()
   })
-  afterEach(() => vi.useRealTimers())
 
   it('lets go of a storage lookup that never answers and keeps working', async () => {
     const { startDataExportWorker } = await import('@/lib/users/export-worker')

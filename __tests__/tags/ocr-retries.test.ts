@@ -94,7 +94,6 @@ beforeEach(() => {
 afterEach(() => {
   worker?.stop()
   worker = undefined
-  vi.useRealTimers()
 })
 
 describe('durable OCR tag retries', () => {

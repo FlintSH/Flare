@@ -29,7 +29,6 @@ function fontFaces(family: string) {
 
 afterEach(() => {
   resetAssetManifestCache()
-  vi.restoreAllMocks()
   vi.unstubAllEnvs()
 })
 

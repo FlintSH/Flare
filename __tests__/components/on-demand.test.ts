@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { createElement } from 'react'
 
-import { act, cleanup, render, screen } from '@testing-library/react'
+import { act, render, screen } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { onDemand } from '@/components/shared/on-demand'
@@ -29,7 +29,6 @@ function loader() {
 }
 
 afterEach(() => {
-  cleanup()
   toast.mockClear()
 })
 

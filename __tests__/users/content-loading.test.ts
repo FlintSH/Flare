@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, cleanup, renderHook } from '@testing-library/react'
+import { act, renderHook } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
 
 import {
@@ -17,10 +17,7 @@ vi.mock('@/lib/client/request', () => ({ apiRequest: request }))
 vi.mock('@/hooks/use-toast', () => ({ useToast: () => ({ toast }) }))
 
 afterEach(() => {
-  cleanup()
-  vi.restoreAllMocks()
   vi.clearAllMocks()
-  vi.useRealTimers()
 })
 
 const user = { id: 'alice' } as User

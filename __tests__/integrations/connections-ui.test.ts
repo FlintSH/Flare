@@ -1,15 +1,7 @@
 // @vitest-environment jsdom
 import { createElement } from 'react'
 
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import {
-  act,
-  cleanup,
-  fireEvent,
-  render,
-  screen,
-  within,
-} from '@testing-library/react'
+import { act, cleanup, fireEvent, screen, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { IntegrationsPanel } from '@/components/integrations/integrations-panel'
@@ -20,19 +12,12 @@ import type { Snapshot, Token } from '@/components/integrations/types'
 import { saveBlobAsFile } from '@/lib/client/save-file'
 import { UPLOAD_DEFAULTS } from '@/lib/uploads/schema'
 
+import { renderWithQueries } from '../helpers/ui'
+
 const session = vi.hoisted(() => ({ permissions: [] as string[] }))
-vi.mock('@/lib/auth/client', () => ({
-  useSession: () => ({
-    status: 'authenticated',
-    data: {
-      user: {
-        id: 'alex',
-        sessionId: 'alex-browser',
-        permissions: session.permissions,
-      },
-    },
-  }),
-}))
+vi.mock('@/lib/auth/client', async () =>
+  (await import('../helpers/mocks')).signedInClient(() => session.permissions)
+)
 vi.mock('@/components/shared/image', () => ({
   default: () => null,
   Image: () => null,
@@ -132,13 +117,7 @@ function serve(data: Snapshot, answer: unknown = { ok: true }) {
 
 async function panel(data: Snapshot, answer?: unknown) {
   serve(data, answer)
-  render(
-    createElement(
-      QueryClientProvider,
-      { client: new QueryClient() },
-      createElement(IntegrationsPanel, { embedded: true })
-    )
-  )
+  renderWithQueries(createElement(IntegrationsPanel, { embedded: true }))
   await screen.findByRole('button', { name: 'New connection' })
   await screen.findByText(
     data.tokens.length || data.connections?.length
@@ -160,19 +139,8 @@ const kinds = () =>
 beforeEach(() => {
   session.permissions = MEMBER
   address.search = ''
-  Element.prototype.scrollIntoView = () => {}
-  vi.stubGlobal(
-    'ResizeObserver',
-    class {
-      observe() {}
-      unobserve() {}
-      disconnect() {}
-    }
-  )
 })
 afterEach(() => {
-  cleanup()
-  vi.unstubAllGlobals()
   vi.clearAllMocks()
 })
 
@@ -784,14 +752,7 @@ describe('dirty-close guard and one-time secret dialogs', () => {
         return Response.json({ data: [] })
       })
     )
-    const client = new QueryClient()
-    render(
-      createElement(
-        QueryClientProvider,
-        { client },
-        createElement(IntegrationsPanel, { embedded: true })
-      )
-    )
+    renderWithQueries(createElement(IntegrationsPanel, { embedded: true }))
     await screen.findByText('No connections yet.')
     await click(button('New connection'))
     await click(screen.getByRole('radio', { name: 'AI agent' }))

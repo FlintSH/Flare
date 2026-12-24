@@ -80,7 +80,6 @@ beforeEach(() => {
   database.vaultFolder.findFirst.mockResolvedValue({ id: 'marketing' })
 })
 afterEach(() => {
-  vi.useRealTimers()
   vi.unstubAllEnvs()
 })
 

@@ -3,7 +3,6 @@ import { rm, stat } from 'node:fs/promises'
 import { join } from 'node:path'
 import {
   afterAll,
-  afterEach,
   beforeAll,
   beforeEach,
   describe,
@@ -55,8 +54,6 @@ suite('file expiry against disposable PostgreSQL', () => {
       data: { id: owner, name: owner, urlId: owner, uploadToken: owner },
     })
   })
-
-  afterEach(() => vi.useRealTimers())
 
   afterAll(async () => {
     await prisma?.$disconnect()

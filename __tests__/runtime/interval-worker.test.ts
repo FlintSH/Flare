@@ -30,9 +30,6 @@ beforeEach(() => {
 })
 afterEach(() => {
   for (const worker of started.splice(0)) worker.stop()
-  // Restore spies before the real timers, or a spy would put a fake timer back.
-  vi.restoreAllMocks()
-  vi.useRealTimers()
 })
 
 describe('interval workers', () => {

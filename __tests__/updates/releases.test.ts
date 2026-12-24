@@ -88,9 +88,7 @@ beforeEach(() => {
 afterEach(async () => {
   await Promise.allSettled(answerCache()?.fetching.values() ?? [])
   answerCache()?.kept.clear()
-  vi.useRealTimers()
   vi.unstubAllEnvs()
-  vi.unstubAllGlobals()
 })
 
 describe('build identification', () => {

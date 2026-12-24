@@ -9,7 +9,7 @@ import {
   screen,
   within,
 } from '@testing-library/react'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { FilterPanel } from '@/components/dashboard/file-grid/filter-panel'
 import { SearchField } from '@/components/dashboard/file-grid/search-field'
@@ -144,10 +144,6 @@ beforeEach(() => {
   vi.useFakeTimers()
   // jsdom has no media queries: a wide screen with a mouse.
   window.matchMedia = vi.fn().mockReturnValue({ matches: false })
-})
-afterEach(() => {
-  cleanup()
-  vi.useRealTimers()
 })
 
 describe('the library’s search field', () => {

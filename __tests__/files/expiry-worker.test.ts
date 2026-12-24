@@ -26,7 +26,6 @@ beforeEach(() => {
 afterEach(() => {
   worker?.stop()
   worker = undefined
-  vi.useRealTimers()
 })
 
 describe('file expiry poller', () => {

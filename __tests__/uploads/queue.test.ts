@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { UploadOptions, UploadResponse } from '@/lib/uploads/client'
 import { createUploadQueue, uploadActivity } from '@/lib/uploads/queue'
@@ -52,10 +52,6 @@ beforeEach(() => {
   vi.spyOn(URL, 'revokeObjectURL').mockImplementation((url) => {
     revoked.push(url)
   })
-})
-
-afterEach(() => {
-  vi.restoreAllMocks()
 })
 
 describe('an upload queue', () => {

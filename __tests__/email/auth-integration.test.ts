@@ -670,14 +670,8 @@ describe.skipIf(!process.env.FLARE_EMAIL_AUTH_DATABASE_URL)(
         (await changeEmail(request({ email, password: 'old-password' }))).status
       ).toBe(200)
       const link = await changeLink(account.id)
-      let release!: () => void
-      let ready!: () => void
-      const blocked = new Promise<void>((resolve) => {
-        release = resolve
-      })
-      const locked = new Promise<void>((resolve) => {
-        ready = resolve
-      })
+      const blocked = Promise.withResolvers<void>()
+      const locked = Promise.withResolvers<void>()
       const settings = prisma.$transaction(
         async (tx) => {
           await tx.$executeRaw`SELECT pg_advisory_xact_lock(721150092)`
@@ -688,12 +682,12 @@ describe.skipIf(!process.env.FLARE_EMAIL_AUTH_DATABASE_URL)(
             },
             tx
           )
-          ready()
-          await blocked
+          locked.resolve()
+          await blocked.promise
         },
         { timeout: 10000 }
       )
-      await locked
+      await locked.promise
       const confirmation = confirmEmailToken(link, config)
       const outcome = confirmation.then(
         () => null,
@@ -702,7 +696,7 @@ describe.skipIf(!process.env.FLARE_EMAIL_AUTH_DATABASE_URL)(
       try {
         await waitForSettingsLockWaiter()
       } finally {
-        release()
+        blocked.resolve()
         await settings
       }
       expect((await outcome)?.message).toContain('Start the email change again')

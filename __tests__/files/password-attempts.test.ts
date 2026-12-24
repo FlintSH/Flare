@@ -39,7 +39,6 @@ function protectedFile(hash = passwordHash): FileAccessInfo {
 const visitor = (requester: string | null = '203.0.113.7') => ({ requester })
 
 afterEach(() => {
-  vi.useRealTimers()
   bcrypt.compare.mockClear()
 })
 

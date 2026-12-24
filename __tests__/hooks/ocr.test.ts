@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { useOcr } from '@/hooks/use-ocr'
 
@@ -61,8 +61,6 @@ beforeEach(() => {
   fetchMock.mockReset()
   vi.stubGlobal('fetch', fetchMock)
 })
-
-afterEach(() => vi.unstubAllGlobals())
 
 describe('extracting text from an image', () => {
   it('opens the dialog with the text once Flare answers', async () => {

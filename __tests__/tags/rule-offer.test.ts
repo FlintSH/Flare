@@ -1,15 +1,8 @@
 // @vitest-environment jsdom
 import { createElement } from 'react'
 
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import {
-  cleanup,
-  fireEvent,
-  render,
-  screen,
-  waitFor,
-} from '@testing-library/react'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { fireEvent, screen, waitFor } from '@testing-library/react'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { TagManager } from '@/components/tags/tag-manager'
 import {
@@ -23,23 +16,17 @@ import type { TagView } from '@/lib/tags/schema'
 
 import { savedUses, usedByLine } from '@/hooks/use-saved-uses'
 
+import { json } from '../helpers/mocks'
+import { renderWithQueries } from '../helpers/ui'
+
 const harness = vi.hoisted(() => ({
   permissions: [] as string[],
   toast: vi.fn(),
 }))
 
-vi.mock('@/lib/auth/client', () => ({
-  useSession: () => ({
-    status: 'authenticated',
-    data: {
-      user: {
-        id: 'ada',
-        sessionId: 'ada-browser',
-        permissions: harness.permissions,
-      },
-    },
-  }),
-}))
+vi.mock('@/lib/auth/client', async () =>
+  (await import('../helpers/mocks')).signedInClient(() => harness.permissions)
+)
 
 vi.mock('@/hooks/use-toast', () => ({
   useToast: () => ({ toast: harness.toast }),
@@ -54,19 +41,6 @@ const draft = (
 const saved = { ruleSource: 'filename' as const, ruleText: 'invoice' }
 const plain = { ruleSource: null, ruleText: null }
 
-const json = (body: unknown, status = 200) =>
-  new Response(JSON.stringify(body), {
-    status,
-    headers: { 'Content-Type': 'application/json' },
-  })
-
-function mountManager(element: React.ReactElement) {
-  const client = new QueryClient({
-    defaultOptions: { queries: { retry: false, retryOnMount: false } },
-  })
-  return render(createElement(QueryClientProvider, { client }, element))
-}
-
 beforeEach(() => {
   harness.permissions = [
     'tags.manage',
@@ -75,19 +49,6 @@ beforeEach(() => {
     'tokens.manage',
   ]
   harness.toast.mockReset()
-  vi.stubGlobal(
-    'ResizeObserver',
-    class {
-      observe() {}
-      unobserve() {}
-      disconnect() {}
-    }
-  )
-})
-
-afterEach(() => {
-  cleanup()
-  vi.unstubAllGlobals()
 })
 
 describe('savesNewRule', () => {
@@ -246,7 +207,7 @@ describe('TagManager UI', () => {
       })
     )
     const onOpenChange = vi.fn()
-    mountManager(
+    renderWithQueries(
       createElement(TagManager, {
         open: true,
         startNew: true,
@@ -308,7 +269,7 @@ describe('TagManager UI', () => {
         return json({ data: [ruledTag, plainTag] })
       })
     )
-    mountManager(
+    renderWithQueries(
       createElement(TagManager, {
         open: true,
         onOpenChange: vi.fn(),
@@ -345,7 +306,7 @@ describe('TagManager UI', () => {
       json({ data: [plainTag] })
     )
     vi.stubGlobal('fetch', fetchMock)
-    mountManager(
+    renderWithQueries(
       createElement(TagManager, {
         open: true,
         onOpenChange: vi.fn(),

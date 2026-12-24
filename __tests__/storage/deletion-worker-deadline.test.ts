@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 const queue = vi.hoisted(() => ({
   claimStorageDeletions: vi.fn(),
@@ -15,7 +15,6 @@ describe('the storage cleanup worker', () => {
     vi.useFakeTimers()
     vi.clearAllMocks()
   })
-  afterEach(() => vi.useRealTimers())
 
   it('moves on from a claim that never answers', async () => {
     const { startStorageDeletionWorker, STORAGE_DELETION_CLAIM_DEADLINE_MS } =

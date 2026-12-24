@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
 import { createElement } from 'react'
 
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { act, fireEvent, render, screen } from '@testing-library/react'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { FileSheetHost } from '@/components/file/sheet/file-sheet-host'
 
@@ -44,7 +44,6 @@ beforeEach(() => {
   code.ready = () => Promise.resolve()
   visit('')
 })
-afterEach(() => cleanup())
 
 describe('FileSheetHost', () => {
   it('goes back when closing a sheet it opened, so Back does not reopen it', () => {

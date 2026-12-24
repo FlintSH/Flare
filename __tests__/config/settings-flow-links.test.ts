@@ -3,12 +3,14 @@ import { createElement } from 'react'
 
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { cleanup, fireEvent, render, screen } from '@testing-library/react'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { InstanceSettings } from '@/components/settings/instance-settings'
 import { SearchIndexing } from '@/components/settings/search-indexing'
 
 import { DEFAULT_CONFIG, type FlareConfig } from '@/lib/config'
+
+import { renderWithQueries } from '../helpers/ui'
 
 const session = vi.hoisted(() => ({ permissions: [] as string[] }))
 const address = vi.hoisted(() => ({ section: 'access' }))
@@ -48,21 +50,17 @@ function show(
   )
   const initialConfig = structuredClone(DEFAULT_CONFIG)
   change(initialConfig)
-  render(
-    createElement(
-      QueryClientProvider,
-      { client: new QueryClient() },
-      createElement(InstanceSettings, {
-        initialConfig,
-        initialSection: section,
-        buildInfo: {
-          version: '3.1.0',
-          channel: 'stable',
-          commitSha: null,
-          commitUrl: null,
-        },
-      })
-    )
+  renderWithQueries(
+    createElement(InstanceSettings, {
+      initialConfig,
+      initialSection: section,
+      buildInfo: {
+        version: '3.1.0',
+        channel: 'stable',
+        commitSha: null,
+        commitUrl: null,
+      },
+    })
   )
 }
 const link = (name: string) =>
@@ -70,34 +68,10 @@ const link = (name: string) =>
 
 beforeEach(() => {
   session.permissions = ['administrator']
-  Element.prototype.scrollIntoView = () => {}
-  vi.stubGlobal(
-    'ResizeObserver',
-    class {
-      observe() {}
-      unobserve() {}
-      disconnect() {}
-    }
-  )
-  vi.stubGlobal(
-    'matchMedia',
-    () =>
-      ({
-        matches: false,
-        addEventListener() {},
-        removeEventListener() {},
-        addListener() {},
-        removeListener() {},
-      }) as unknown as MediaQueryList
-  )
   vi.stubGlobal(
     'fetch',
     vi.fn(async () => Response.json({ data: {} }))
   )
-})
-afterEach(() => {
-  cleanup()
-  vi.unstubAllGlobals()
 })
 
 describe('the MCP server card', () => {

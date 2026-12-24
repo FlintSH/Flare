@@ -1,7 +1,7 @@
 import React from 'react'
 
 import { renderToStaticMarkup } from 'react-dom/server'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 
 import { TOOL_COPY } from '@/components/profile/tools/tool-catalog'
 import { ToolOptions } from '@/components/profile/tools/tool-options'
@@ -115,11 +115,6 @@ describe('the screenshot tools a connection can be made for', () => {
 })
 
 describe('saveResponseAsFile', () => {
-  afterEach(() => {
-    vi.unstubAllGlobals()
-    vi.useRealTimers()
-  })
-
   async function save(response: Response, fallbackName: string) {
     const anchor = { href: '', download: '', click: vi.fn(), remove: vi.fn() }
     vi.useFakeTimers()

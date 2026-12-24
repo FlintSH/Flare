@@ -1,5 +1,5 @@
 import type { FileType } from '@/types/components/file'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { FileTimeline, LibraryFilters } from '@/lib/library/contract'
 import {
@@ -172,7 +172,6 @@ beforeEach(() => {
     )
   )
 })
-afterEach(() => vi.unstubAllGlobals())
 
 describe('virtual file library requests', () => {
   it.each(['bob:first-browser', 'alice:replacement-browser'])(

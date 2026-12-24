@@ -25,25 +25,10 @@ const harness = vi.hoisted(() => ({
   },
 }))
 
-vi.mock('@/lib/auth/client', () => ({
-  useSession: () => ({
-    status: 'authenticated',
-    data: {
-      user: {
-        id: 'ada',
-        sessionId: 'ada-browser',
-        permissions: [
-          'files.upload',
-          'files.share',
-          'files.delete',
-          'folders.manage',
-          'tags.manage',
-          'uploadProfiles.manage',
-        ],
-      },
-    },
-  }),
-}))
+vi.mock('@/lib/auth/client', async () => {
+  const { UPLOADER, signedInClient } = await import('../helpers/mocks')
+  return signedInClient(() => UPLOADER)
+})
 vi.mock('@/hooks/use-folders', () => ({
   useFolders: () => harness.folders,
 }))

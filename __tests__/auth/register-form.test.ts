@@ -1,13 +1,7 @@
 // @vitest-environment jsdom
 import { createElement } from 'react'
 
-import {
-  cleanup,
-  fireEvent,
-  render,
-  screen,
-  waitFor,
-} from '@testing-library/react'
+import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
 
 import { RegisterForm } from '@/components/auth/register-form'
@@ -28,7 +22,6 @@ vi.mock('@/lib/client/request', async (importOriginal) => ({
   apiRequest: mocks.register,
 }))
 afterEach(() => {
-  cleanup()
   vi.resetAllMocks()
 })
 

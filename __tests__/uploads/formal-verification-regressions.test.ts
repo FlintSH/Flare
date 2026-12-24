@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { AuthenticatedUser } from '@/lib/auth/api-auth'
 import type { FlareConfig } from '@/lib/config'
@@ -100,10 +100,6 @@ describe('upload queue mid-flight removal, clear, and dispose invariants (Bugs 3
     vi.spyOn(URL, 'revokeObjectURL').mockImplementation((url) => {
       revoked.push(url)
     })
-  })
-
-  afterEach(() => {
-    vi.restoreAllMocks()
   })
 
   it('skips files removed or cleared while uploading is in progress', async () => {
@@ -209,10 +205,6 @@ describe('resume store, clipboard, speed meter, and tray claim invariants (Bugs 
         },
       },
     })
-  })
-
-  afterEach(() => {
-    vi.unstubAllGlobals()
   })
 
   it('rejects password options against passwordless sessions, Invalid Date, and expired/corrupt entries (Bug 3C)', () => {

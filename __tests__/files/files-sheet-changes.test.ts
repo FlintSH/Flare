@@ -3,15 +3,8 @@ import { createElement } from 'react'
 
 import type { FileType } from '@/types/components/file'
 import { ExpiryAction } from '@/types/events'
-import {
-  act,
-  cleanup,
-  fireEvent,
-  render,
-  screen,
-  waitFor,
-} from '@testing-library/react'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { FilesSheet } from '@/components/file/sheet/files-sheet'
 
@@ -19,17 +12,13 @@ const harness = vi.hoisted(() => ({
   toast: vi.fn(),
   libraryChanged: vi.fn(async () => {}),
 }))
-vi.mock('@/lib/auth/client', () => ({
-  useSession: () => ({
-    status: 'authenticated',
-    data: {
-      user: {
-        id: 'owner',
-        permissions: ['files.share', 'files.update', 'files.delete'],
-      },
-    },
-  }),
-}))
+vi.mock('@/lib/auth/client', async () =>
+  (await import('../helpers/mocks')).signedInClient(() => [
+    'files.share',
+    'files.update',
+    'files.delete',
+  ])
+)
 vi.mock('@tanstack/react-query', () => ({ useQueryClient: () => ({}) }))
 vi.mock('@/hooks/use-toast', () => ({
   useToast: () => ({ toast: harness.toast }),
@@ -93,7 +82,6 @@ beforeEach(() => {
   vi.clearAllMocks()
   asked = []
   answers = {}
-  Element.prototype.scrollIntoView = () => {}
   vi.spyOn(console, 'error').mockImplementation(() => {})
   vi.stubGlobal(
     'fetch',
@@ -111,12 +99,6 @@ beforeEach(() => {
       })
     })
   )
-})
-
-afterEach(() => {
-  cleanup()
-  vi.unstubAllGlobals()
-  vi.restoreAllMocks()
 })
 
 describe('changing several files in their sheet', () => {

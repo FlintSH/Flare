@@ -138,8 +138,6 @@ beforeEach(() => {
 })
 afterEach(() => {
   unmount()
-  vi.useRealTimers()
-  vi.unstubAllGlobals()
 })
 
 describe('file library history positions', () => {

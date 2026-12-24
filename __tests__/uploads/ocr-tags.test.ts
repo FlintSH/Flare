@@ -1,5 +1,5 @@
 import { Readable } from 'node:stream'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 // The OCR queue remembers in-flight work and recent failures per process, so
 // each test loads a fresh copy of the route and queue.
@@ -135,7 +135,6 @@ beforeEach(async () => {
     }
   })
 })
-afterEach(() => vi.useRealTimers())
 
 async function getOcr() {
   return GET(new Request('https://flare.test/api/files/file/ocr'), {

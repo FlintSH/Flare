@@ -1,5 +1,5 @@
 import { POST as ensureFoldersRoute } from '@/app/api/folders/ensure/route'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { ingestUploadItems, releaseHeldUploadItems } from '@/lib/uploads/ingest'
 import {
@@ -49,10 +49,6 @@ describe('resume store', () => {
         },
       },
     })
-  })
-
-  afterEach(() => {
-    vi.unstubAllGlobals()
   })
 
   it('fingerprints files consistently and never persists password-protected uploads', async () => {

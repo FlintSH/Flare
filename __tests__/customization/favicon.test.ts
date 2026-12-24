@@ -164,7 +164,6 @@ describe('favicon upload, serving and page links', () => {
   })
 
   afterEach(async () => {
-    vi.restoreAllMocks()
     process.chdir(originalCwd)
     await rm(directory, { recursive: true, force: true })
   })

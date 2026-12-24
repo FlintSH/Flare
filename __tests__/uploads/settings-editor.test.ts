@@ -1,15 +1,8 @@
 // @vitest-environment jsdom
 import { createElement, useState } from 'react'
 
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import {
-  cleanup,
-  fireEvent,
-  render,
-  screen,
-  waitFor,
-} from '@testing-library/react'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import {
   UploadSettingsEditor,
@@ -17,25 +10,12 @@ import {
 } from '@/components/upload/upload-settings-editor'
 import { UploadTips } from '@/components/upload/upload-tips'
 
-vi.mock('@/lib/auth/client', () => ({
-  useSession: () => ({
-    status: 'authenticated',
-    data: {
-      user: {
-        id: 'ada',
-        sessionId: 'ada-browser',
-        permissions: [
-          'files.upload',
-          'files.share',
-          'files.delete',
-          'folders.manage',
-          'tags.manage',
-          'uploadProfiles.manage',
-        ],
-      },
-    },
-  }),
-}))
+import { renderWithQueries } from '../helpers/ui'
+
+vi.mock('@/lib/auth/client', async () => {
+  const { UPLOADER, signedInClient } = await import('../helpers/mocks')
+  return signedInClient(() => UPLOADER)
+})
 
 const profile = (id: string, name: string, options: object) => ({
   id,
@@ -81,15 +61,6 @@ const saved = () => given.mock.lastCall![0]
 beforeEach(() => {
   given.mockClear()
   vi.stubGlobal(
-    'ResizeObserver',
-    class {
-      observe() {}
-      unobserve() {}
-      disconnect() {}
-    }
-  )
-  Element.prototype.scrollIntoView = () => {}
-  vi.stubGlobal(
     'fetch',
     vi.fn(
       async (path: string) =>
@@ -98,11 +69,6 @@ beforeEach(() => {
         })
     )
   )
-})
-
-afterEach(() => {
-  cleanup()
-  vi.unstubAllGlobals()
 })
 
 /** The editor with its value held as a form holds it. */
@@ -126,12 +92,7 @@ function Editor({
 }
 
 async function show(props: Parameters<typeof Editor>[0]) {
-  const client = new QueryClient({
-    defaultOptions: { queries: { retry: false } },
-  })
-  render(
-    createElement(QueryClientProvider, { client }, createElement(Editor, props))
-  )
+  renderWithQueries(createElement(Editor, props))
   // The chips wait for the profiles.
   await waitFor(() =>
     expect(

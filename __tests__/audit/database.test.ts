@@ -2,7 +2,6 @@ import { type Prisma, PrismaClient } from '@prisma/client'
 import { Readable } from 'node:stream'
 import {
   afterAll,
-  afterEach,
   beforeAll,
   beforeEach,
   describe,
@@ -77,7 +76,6 @@ suite.sequential('audit against disposable PostgreSQL', () => {
       },
     })
   })
-  afterEach(() => vi.restoreAllMocks())
   afterAll(async () => {
     await base?.$disconnect()
   })

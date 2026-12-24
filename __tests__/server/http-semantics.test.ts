@@ -4,33 +4,19 @@ import { gunzipSync } from 'node:zlib'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { configureAuditWriter } from '@/lib/audit'
-import { DEFAULT_APPEARANCE } from '@/lib/customization/defaults'
 import { canonicalPath } from '@/lib/http/canonical-path'
 import { CORS_ENV } from '@/lib/http/cors'
 import { DOCUMENT_CACHE_CONTROL } from '@/lib/http/document'
 import { headResponse } from '@/lib/http/head'
 import { loggers } from '@/lib/logger'
 
+import { shellConfig } from '../helpers/shell-config'
+
 const mocks = vi.hoisted(() => ({
   findFirst: vi.fn(),
   findFile: vi.fn(),
   session: vi.fn(),
 }))
-
-const shellConfig = {
-  settings: {
-    appearance: { theme: 'system' },
-    customization: { published: DEFAULT_APPEARANCE },
-    general: {
-      credits: { showFooter: true },
-      mcp: { enabled: false },
-      storage: {
-        maxUploadSize: { value: 100, unit: 'MB', unlimited: false },
-        quotas: { enabled: false, default: { value: 1, unit: 'GB' } },
-      },
-    },
-  },
-}
 
 vi.mock('@/lib/database/prisma', () => ({
   prisma: {
@@ -79,7 +65,6 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.unstubAllEnvs()
-  vi.useRealTimers()
 })
 
 describe('one address per route', () => {

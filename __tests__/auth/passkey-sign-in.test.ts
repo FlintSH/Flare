@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { signInWithPasskey } from '@/components/auth/passkey-sign-in'
 
@@ -26,7 +26,6 @@ describe('browser passkey confirmation', () => {
     mocks.authenticate.mockResolvedValue({ id: 'public-test-credential' })
     mocks.signIn.mockResolvedValue({ ok: true, error: null })
   })
-  afterEach(() => vi.unstubAllGlobals())
 
   it('binds in-place confirmation to the account currently being edited, without navigating', async () => {
     await signInWithPasskey('current-account-id')

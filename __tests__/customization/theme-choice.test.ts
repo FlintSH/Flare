@@ -2,15 +2,8 @@
 import { type ComponentProps, createElement } from 'react'
 
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import {
-  act,
-  cleanup,
-  fireEvent,
-  render,
-  screen,
-  waitFor,
-} from '@testing-library/react'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { AppearanceProvider } from '@/components/customization/appearance-provider'
 import { UserNav } from '@/components/dashboard/user-nav'
@@ -24,6 +17,8 @@ import {
 } from '@/components/ui/dropdown-menu'
 
 import { DEFAULT_APPEARANCE } from '@/lib/customization/defaults'
+
+import { json as answer } from '../helpers/mocks'
 
 const mocks = vi.hoisted(() => ({
   permissions: ['appearance.personal'] as string[],
@@ -67,12 +62,6 @@ let hold: ((mode: string) => Promise<Response | void>) | null
 let holdRead: (() => Promise<Response | void>) | null
 let client: QueryClient
 
-const answer = (body: unknown, status = 200) =>
-  new Response(JSON.stringify(body), {
-    status,
-    headers: { 'Content-Type': 'application/json' },
-  })
-
 beforeEach(() => {
   saved = 'inherit'
   writes = []
@@ -83,21 +72,6 @@ beforeEach(() => {
   mocks.toast.mockClear()
   client = new QueryClient()
   localStorage.clear()
-  // The theme provider asks what the system prefers.
-  vi.stubGlobal('matchMedia', () => ({
-    matches: false,
-    addListener() {},
-    removeListener() {},
-  }))
-  // Radix measures the menu it places.
-  vi.stubGlobal(
-    'ResizeObserver',
-    class {
-      observe() {}
-      unobserve() {}
-      disconnect() {}
-    }
-  )
   vi.stubGlobal(
     'fetch',
     vi.fn(async (path: string, init?: RequestInit) => {
@@ -114,10 +88,6 @@ beforeEach(() => {
       return answer({ data: { themeMode } })
     })
   )
-})
-afterEach(() => {
-  cleanup()
-  vi.unstubAllGlobals()
 })
 
 /** The menu as the app holds it: on a page themed in the instance's mode. */

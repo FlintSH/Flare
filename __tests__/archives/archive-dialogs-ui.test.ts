@@ -2,15 +2,8 @@
 import { createElement } from 'react'
 
 import type { FileType } from '@/types/components/file'
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import {
-  cleanup,
-  fireEvent,
-  render,
-  screen,
-  waitFor,
-} from '@testing-library/react'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { fireEvent, screen, waitFor } from '@testing-library/react'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { ArchiveBrowserContent } from '@/components/archives/archive-browser-content'
 import { ArchiveExtractForm } from '@/components/archives/archive-extract-form'
@@ -24,26 +17,14 @@ import { Dialog, DialogContent } from '@/components/ui/dialog'
 import type { ArchiveManifest } from '@/lib/archives/shared'
 import type { FolderView } from '@/lib/folders/schema'
 
+import { json } from '../helpers/mocks'
+import { renderWithQueries } from '../helpers/ui'
+
 const harness = vi.hoisted(() => ({ permissions: [] as string[] }))
 
-vi.mock('@/lib/auth/client', () => ({
-  useSession: () => ({
-    status: 'authenticated',
-    data: {
-      user: {
-        id: 'ada',
-        sessionId: 'ada-browser',
-        permissions: harness.permissions,
-      },
-    },
-  }),
-}))
-
-const json = (body: unknown, status = 200) =>
-  new Response(JSON.stringify(body), {
-    status,
-    headers: { 'Content-Type': 'application/json' },
-  })
+vi.mock('@/lib/auth/client', async () =>
+  (await import('../helpers/mocks')).signedInClient(() => harness.permissions)
+)
 
 const folders: FolderView[] = [
   {
@@ -97,13 +78,6 @@ const sampleManifest: ArchiveManifest = {
   totalBytes: 12,
 }
 
-function mount(element: React.ReactElement) {
-  const client = new QueryClient({
-    defaultOptions: { queries: { retry: false, retryOnMount: false } },
-  })
-  return render(createElement(QueryClientProvider, { client }, element))
-}
-
 beforeEach(() => {
   harness.permissions = [
     'files.upload',
@@ -113,26 +87,13 @@ beforeEach(() => {
     'uploadProfiles.manage',
     'tags.manage',
   ]
-  vi.stubGlobal(
-    'ResizeObserver',
-    class {
-      observe() {}
-      unobserve() {}
-      disconnect() {}
-    }
-  )
-})
-
-afterEach(() => {
-  cleanup()
-  vi.unstubAllGlobals()
 })
 
 describe('archive listing errors', () => {
   it.each(['owner', 'share'] as const)(
     'points to the available download action for unsupported archives on %s',
     (kind) => {
-      mount(
+      renderWithQueries(
         createElement(ArchiveBrowserContent, {
           file: { id: 'arc-1', name: 'bundle.7z' },
           format: null,
@@ -157,7 +118,7 @@ describe('archive listing errors', () => {
       vi.stubGlobal('fetch', async () =>
         json({ error: 'Incomplete archive.' }, 400)
       )
-      mount(
+      renderWithQueries(
         createElement(ArchiveBrowserContent, {
           file: { id: 'arc-1', name: 'bundle.zip' },
           source: kind === 'owner' ? { kind: 'owner' } : { kind: 'share' },
@@ -242,7 +203,7 @@ describe('CreateArchiveDialog', () => {
         return json({ data: folders })
       })
     )
-    mount(
+    renderWithQueries(
       createElement(CreateArchiveDialog, {
         files: sampleFiles,
         initialFolderId: 'f-inbox',
@@ -283,7 +244,7 @@ describe('CreateArchiveDialog', () => {
     harness.permissions = ['files.upload', 'files.read']
     const fetchMock = vi.fn(async () => json({ data: [] }))
     vi.stubGlobal('fetch', fetchMock)
-    mount(
+    renderWithQueries(
       createElement(CreateArchiveDialog, {
         files: sampleFiles,
         initialFolderId: 'f-inbox',
@@ -315,7 +276,7 @@ describe('ArchiveExtractForm', () => {
       })
     )
     const onBusyChange = vi.fn()
-    const view = mount(
+    const view = renderWithQueries(
       createElement(
         Dialog,
         { open: true },

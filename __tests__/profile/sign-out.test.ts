@@ -1,6 +1,6 @@
 import type { ReactElement, ReactNode } from 'react'
 
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { AccountEmail } from '@/components/email/account-email'
 import { ProfileDeleteAccount } from '@/components/profile/profile-delete-account'
@@ -55,10 +55,6 @@ beforeEach(() => {
   vi.mocked(signOut).mockReset()
   fetchMock.mockReset()
   vi.stubGlobal('fetch', fetchMock)
-})
-
-afterEach(() => {
-  vi.unstubAllGlobals()
 })
 
 describe('useSignOut', () => {

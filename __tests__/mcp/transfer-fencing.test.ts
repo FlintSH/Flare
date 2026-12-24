@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import {
   EXPORT_HOLD_HOURS,
@@ -120,10 +120,6 @@ beforeEach(() => {
       return before - table.rows.length
     }
   )
-})
-
-afterEach(() => {
-  vi.useRealTimers()
 })
 
 describe('fenced MCP transfer ticket claim/release/consume lifecycle', () => {

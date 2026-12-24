@@ -218,9 +218,6 @@ beforeEach(() => {
   table.failing = false
   table.warn.mockClear()
 })
-afterEach(() => {
-  vi.useRealTimers()
-})
 
 describe('making a transfer URL', () => {
   it('answers a URL whose secret is stored only as a digest', async () => {

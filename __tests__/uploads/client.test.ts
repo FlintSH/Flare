@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import {
   type ChunkResumeState,
@@ -163,10 +163,6 @@ beforeEach(() => {
   FakeRequest.mostInFlight = 0
   FakeRequest.server = (request) => request.respond(200, { data: uploaded })
   vi.stubGlobal('XMLHttpRequest', FakeRequest)
-})
-
-afterEach(() => {
-  vi.unstubAllGlobals()
 })
 
 describe('the size rule', () => {

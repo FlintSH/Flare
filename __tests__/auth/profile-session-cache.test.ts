@@ -138,7 +138,6 @@ beforeEach(() => {
 
 afterEach(() => {
   client.clear()
-  vi.unstubAllGlobals()
 })
 
 describe('profile activity query ownership', () => {

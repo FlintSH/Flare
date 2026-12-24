@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { archiveRoutes } from '@/lib/archives/http'
 import { ArchiveOperation } from '@/lib/archives/operation'
@@ -67,9 +67,6 @@ function unfinished(form = false) {
 describe('independently bounded shared archive request bodies', () => {
   beforeEach(() => {
     vi.useFakeTimers()
-  })
-  afterEach(() => {
-    vi.useRealTimers()
   })
 
   it.each([false, true])(
