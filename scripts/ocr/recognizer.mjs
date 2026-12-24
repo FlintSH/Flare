@@ -21,6 +21,7 @@ import {
   lineShape,
   parseCharacters,
   recognitionBatch,
+  recognitionGroups,
   scaleBoxes,
 } from './pipeline.mjs'
 
@@ -96,8 +97,11 @@ async function read(id, image, detection) {
     .map((box) => ({ quad: box.quad, width: lineShape(box.quad).width }))
     .sort((a, b) => a.width - b.width)
   const pieces = []
-  for (let start = 0; start < lines.length; start += BATCH) {
-    const group = lines.slice(start, start + BATCH).map((line) => ({
+  for (const similar of recognitionGroups(lines, BATCH)) {
+    // Frees the last batch's answer, up to 24 MB, before the next one. Node,
+    // which the tests run on, has no Bun.
+    globalThis.Bun?.gc(true)
+    const group = similar.map((line) => ({
       quad: line.quad,
       ...cropLine(pixels, image.width, image.height, line.quad),
     }))
