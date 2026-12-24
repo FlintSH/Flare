@@ -31,14 +31,27 @@ COPY prisma ./prisma
 # The postinstall script generates the Prisma client from prisma/.
 RUN bun install --frozen-lockfile
 
+FROM deps AS deps-arm64
+
+# On amd64, npm's onnxruntime also holds the WebGPU backend, 18 MB that Flare
+# never uses. The release of the same version on GitHub is built without it. If
+# the version check fails after an update, set the new version and checksum.
+FROM deps AS deps-amd64
+ARG ORT=1.31.1
+ADD --checksum=sha256:c849e36a1ef3e22d4ff217b9d1ce4a3cf5b9467b975610913ae959ad5b16bdc9 \
+  https://github.com/microsoft/onnxruntime/releases/download/v${ORT}/onnxruntime-linux-x64-${ORT}.tgz /tmp/ort.tgz
+RUN cd node_modules/onnxruntime-node && \
+    grep -F "\"version\": \"$ORT\"" package.json && \
+    tar -xzOf /tmp/ort.tgz "onnxruntime-linux-x64-$ORT/lib/libonnxruntime.so.$ORT" > ort.so && \
+    mv ort.so bin/napi-v6/linux/x64/libonnxruntime.so.1
+
 # sharp, onnxruntime and Prisma's engine, which hold native code. Every other
 # package is part of the server's bundle. They change at different times, so
 # each is a layer of its own.
-FROM deps AS packages
+FROM deps-${TARGETARCH} AS packages
 
-COPY docker/onnxruntime.ts docker/native-packages.ts ./docker/
-RUN bun docker/onnxruntime.ts && \
-    bun docker/native-packages.ts /layer/sharp/app/node_modules && \
+COPY docker/native-packages.ts ./docker/
+RUN bun docker/native-packages.ts /layer/sharp/app/node_modules && \
     mkdir -p /layer/onnxruntime/app/node_modules \
       /layer/prisma/app/node_modules/.prisma/client && \
     mv /layer/sharp/app/node_modules/onnxruntime-* \
@@ -60,15 +73,16 @@ ARG FLARE_SKIP_BUILD_TYPECHECK=
 RUN FLARE_SKIP_BUILD_TYPECHECK=$FLARE_SKIP_BUILD_TYPECHECK bun run build
 
 # Flare's own files. public/ rarely changes and gets its own layer. server.js,
-# the two scripts and the Prisma command are where earlier images had them, for
-# start commands that people wrote.
+# the Prisma command and the two scripts, which now prepare the whole database,
+# are where earlier images had them, for start commands that people wrote.
 RUN mkdir -p /layer/public/app /layer/app/app/scripts \
       /layer/app/app/node_modules/.bin \
       /layer/app/app/node_modules/prisma/build && \
     mv public /layer/public/app/ && \
     mv dist prisma package.json scripts/start.sh /layer/app/app/ && \
-    mv scripts/migrate-config.js scripts/hash-file-passwords.js \
-      /layer/app/app/scripts/ && \
+    ln -s ../dist/server/prepare.mjs /layer/app/app/scripts/migrate-config.js && \
+    ln -s ../dist/server/prepare.mjs \
+      /layer/app/app/scripts/hash-file-passwords.js && \
     mv docker/prisma.js /layer/app/app/node_modules/prisma/build/index.js && \
     ln -s ../prisma/build/index.js /layer/app/app/node_modules/.bin/prisma && \
     ln -s dist/server/index.mjs /layer/app/app/server.js && \
