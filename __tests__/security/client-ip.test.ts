@@ -154,9 +154,11 @@ describe('rate limit keys', () => {
     const limiter = requestLimit('client-ip-network', 1)
     const from = (address: string) =>
       rateLimit(request({ 'x-real-ip': address }), limiter)
-    expect(await from('2001:db8:abcd:1::1')).toBeNull()
-    expect((await from('2001:db8:abcd:1::2'))?.status).toBe(429)
-    expect(await from('2001:db8:abcd:2::1')).toBeNull()
+    await from('2001:db8:abcd:1::1')
+    await expect(from('2001:db8:abcd:1::2')).rejects.toMatchObject({
+      status: 429,
+    })
+    await from('2001:db8:abcd:2::1')
 
     database.counts.clear()
     const email = (address: string) =>
