@@ -1,5 +1,3 @@
-import path from 'node:path'
-
 // What the image runs, as PID 1. A start with nothing to migrate only asks the
 // database whether that is so. Any other start runs prepare.ts first, in a
 // process of its own, which waits for PostgreSQL and says what is wrong.
@@ -26,11 +24,12 @@ const { isPrepared } = await import('@/lib/startup/prepared')
 if (await isPrepared()) {
   console.log('Database is up to date.')
 } else {
-  const script = `prepare${path.extname(import.meta.path)}`
-  prepare = Bun.spawn(
-    [process.execPath, path.join(import.meta.dirname, script)],
-    { stdio: ['ignore', 'inherit', 'inherit'] }
-  )
+  // prepare.ts from source, prepare.mjs in a build. This file's own name doesn't
+  // tell: compiled into a program, it ends in .js.
+  const script = Bun.resolveSync('./prepare', import.meta.dirname)
+  prepare = Bun.spawn([process.execPath, script], {
+    stdio: ['ignore', 'inherit', 'inherit'],
+  })
   const status = await prepare.exited
   if (stopStatus ?? status) process.exit(stopStatus ?? status)
   prepare = undefined
