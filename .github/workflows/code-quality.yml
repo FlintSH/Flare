@@ -1,14 +1,15 @@
 name: Code Quality
 
+# On main, Rolling Release and Release call this before they publish.
 on:
-  push:
-    branches: [main]
   pull_request:
     branches: [main]
+  workflow_call:
 
-# A newer push to a pull request replaces the run for the older one.
+# A newer push to a pull request replaces the run for the older one. In a
+# called workflow, github.workflow is the name of the caller.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.sha }}
+  group: code-quality-${{ github.workflow }}-${{ github.event.pull_request.number || github.sha }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:

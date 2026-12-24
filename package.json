@@ -27,8 +27,7 @@
     "knip:deps": "knip --dependencies",
     "knip:files": "knip --files",
     "knip:prod": "knip --production",
-    "knip:fix": "knip --fix",
-    "doctor": "bunx react-doctor@latest"
+    "knip:fix": "knip --fix"
   },
   "trustedDependencies": [
     "@prisma/client",

@@ -1,14 +1,20 @@
 name: Docker Test
 
+# On main, Rolling Release and Release call this for the images they built.
 on:
-  push:
-    branches: [main]
   pull_request:
     branches: [main]
+  workflow_call:
+    inputs:
+      image:
+        description: A pushed image to test, without the -amd64 or -arm64 at the end of its tag
+        type: string
+        required: true
 
-# A newer push to a pull request replaces the run for the older one.
+# A newer push to a pull request replaces the run for the older one. In a
+# called workflow, github.workflow is the name of the caller.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.sha }}
+  group: docker-test-${{ github.workflow }}-${{ github.event.pull_request.number || github.sha }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
@@ -55,6 +61,7 @@ jobs:
       # Code Quality checks types; this job checks that the image builds and
       # starts.
       - name: Build Docker image
+        if: ${{ !inputs.image }}
         run: |
           docker build \
             --platform "${{ matrix.platform }}" \
@@ -62,6 +69,15 @@ jobs:
             --tag "flare:test-${{ steps.generate_tag.outputs.TAG_SUFFIX }}" \
             --progress plain \
             .
+
+      - name: Pull the image to publish
+        if: ${{ inputs.image }}
+        env:
+          IMAGE: ${{ inputs.image }}
+          PLATFORM: ${{ matrix.platform }}
+        run: |
+          docker pull "$IMAGE-${PLATFORM#linux/}"
+          docker tag "$IMAGE-${PLATFORM#linux/}" "flare:test-${{ steps.generate_tag.outputs.TAG_SUFFIX }}"
 
       # Lists the layers in the job summary, with what an update from the
       # rolling image downloads. Fails over the budget in the script, and when
