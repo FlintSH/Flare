@@ -12,7 +12,7 @@ const mocks = vi.hoisted(() => ({
   file: {} as Record<string, unknown>,
   config: undefined as unknown,
   session: null as unknown,
-  update: vi.fn(),
+  countView: vi.fn(),
 }))
 
 const image = {
@@ -41,9 +41,13 @@ vi.mock('@/lib/permissions/server', async (importOriginal) => ({
   ...(await importOriginal<object>()),
   getUserAccess: async () => ({ permissions: ['files.share'] }),
 }))
+vi.mock('@/lib/files/delivery', async (importOriginal) => ({
+  ...(await importOriginal<object>()),
+  countView: mocks.countView,
+}))
 vi.mock('@/lib/database/prisma', () => ({
   prisma: {
-    file: { findUnique: async () => mocks.file, update: mocks.update },
+    file: { findUnique: async () => mocks.file },
     user: { findUnique: async () => null },
     vaultFolder: {
       findUnique: async () => ({ id: 'folder-1', name: 'Holiday' }),
@@ -88,7 +92,7 @@ beforeEach(async () => {
   mocks.file = image
   mocks.session = null
   await saveSharing({})
-  mocks.update.mockClear()
+  mocks.countView.mockClear()
   drawn = vi.spyOn(shell, 'renderZeroJsDocument')
 })
 
@@ -105,7 +109,7 @@ describe('reusing a finished share page', () => {
       'content-encoding': 'gzip',
       vary: 'User-Agent, Accept-Encoding',
     })
-    expect(mocks.update).toHaveBeenCalledTimes(2)
+    expect(mocks.countView).toHaveBeenCalledTimes(2)
   })
 
   it.each([
