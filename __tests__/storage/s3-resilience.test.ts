@@ -476,13 +476,16 @@ describe('S3 connection pool resilience', () => {
 
   it('interrupts retry backoff at readTotalTimeoutMs and headTotalTimeoutMs and answers 500 (never 204) on metadata timeout', async () => {
     retryAfterKey = 'retry-backoff.mp4'
-    const shortTotal = makeProvider({
+    const timeouts = {
       readHeadersTimeoutMs: 10_000,
       readTotalTimeoutMs: 160,
       headTimeoutMs: 10_000,
       headTotalTimeoutMs: 160,
-    })
-    state.provider = shortTotal
+    }
+    const shortTotal = makeProvider(timeouts)
+    // The first client still waits after its 503 and would ask nothing.
+    const stalled = makeProvider(timeouts)
+    state.provider = stalled
     try {
       const readStart = Date.now()
       await expect(
@@ -496,16 +499,20 @@ describe('S3 connection pool resilience', () => {
       ).rejects.toMatchObject({ name: 'TimeoutError' })
       expect(Date.now() - headStart).toBeLessThan(800)
 
-      // Stalled HeadObject through rawGET must answer 500 on both GET and HEAD, never 204.
+      // A stalled S3 request must answer 500 on both GET and HEAD, never 204.
       retryAfterKey = null
+      brokenErrorKey = 'walkthrough.mp4'
       headDelayMs = 1_000
       for (const method of ['GET', 'HEAD'] as const) {
+        const asked = counts.get + counts.head
         const response = await raw({ method })
         expect(response.status).toBe(500)
+        expect(counts.get + counts.head).toBe(asked + 1)
       }
       await auditSettled()
     } finally {
       shortTotal.retire()
+      stalled.retire()
     }
   }, 10000)
 
