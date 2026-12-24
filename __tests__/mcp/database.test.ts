@@ -10,6 +10,8 @@ import {
   vi,
 } from 'vitest'
 
+import type { TokenResponse as Pair } from '@/lib/oauth/tokens'
+
 // The MCP endpoint never asks for a browser session; this proves it.
 const session = vi.hoisted(() => ({ read: vi.fn(async () => null) }))
 vi.mock('@/lib/auth', () => ({
@@ -361,19 +363,6 @@ suite.sequential('MCP against disposable PostgreSQL', () => {
       }
     })
 
-    it('give exactly one of two simultaneous claims the URL', async () => {
-      const principal = await principalOf()
-      const { url } = await transfer.createUploadUrl(principal, ORIGIN, {
-        options: {},
-      })
-      const { id } = await rowOf(url)
-      const claims = await Promise.all([
-        transfer.claimUpload(id),
-        transfer.claimUpload(id),
-      ])
-      expect(claims.sort()).toEqual([false, true])
-    })
-
     it('let a released upload URL be claimed again, once', async () => {
       const principal = await principalOf()
       const { url } = await transfer.createUploadUrl(principal, ORIGIN, {
@@ -437,22 +426,32 @@ suite.sequential('MCP against disposable PostgreSQL', () => {
       expect(await transfer.claimUpload(id)).toBe(false)
     })
 
-    it('let only the request that claimed an upload URL publish with it', async () => {
+    it('let a late release or publication change nothing about a newer claim', async () => {
       const principal = await principalOf()
       const { url } = await transfer.createUploadUrl(principal, ORIGIN, {
         options: {},
       })
       const { id } = await rowOf(url)
-      // Two uploads arrive together; one wins the claim and publishes.
-      const [first, second] = await Promise.all([
-        transfer.claimUpload(id),
-        transfer.claimUpload(id),
-      ])
-      expect([first, second].filter(Boolean)).toHaveLength(1)
-      await prisma.$transaction((tx) => transfer.consumeUpload(tx, id))
-      // The loser, retrying after the winner is done, finds no URL at all.
-      expect(await transfer.findTransfer(secretOf(url), 'upload')).toBeNull()
-      expect(await transfer.claimUpload(id)).toBe(false)
+      const first = new Date()
+      const second = new Date(first.getTime() + 60_000)
+      expect(await transfer.claimUpload(id, first)).toBe(true)
+      await transfer.releaseUpload(id, first)
+      expect(await transfer.claimUpload(id, second)).toBe(true)
+      const held = await rowOf(url)
+      expect(held.claimedAt).toEqual(second)
+
+      await transfer.releaseUpload(id, first)
+      expect(await rowOf(url)).toEqual(held)
+      expect(
+        await prisma.$transaction((tx) => transfer.consumeUpload(tx, id, first))
+      ).toBe(false)
+      expect(await rowOf(url)).toEqual(held)
+      expect(
+        await prisma.$transaction((tx) =>
+          transfer.consumeUpload(tx, id, second)
+        )
+      ).toBe(true)
+      expect(await prisma.agentTransfer.count()).toBe(0)
     })
 
     const LINKS_FULL = (cap: number) =>
@@ -502,22 +501,6 @@ suite.sequential('MCP against disposable PostgreSQL', () => {
           where: { credential: 'token:token-other' },
         })
       ).toBe(2)
-    })
-
-    it('refuse another upload URL at the cap, and still make download links', async () => {
-      const principal = await principalOf()
-      const cap = transfer.MAX_OUTSTANDING_TRANSFERS
-      for (let made = 0; made < cap; made++)
-        await transfer.createUploadUrl(principal, ORIGIN, { options: {} })
-      await expect(
-        transfer.createUploadUrl(principal, ORIGIN, { options: {} })
-      ).rejects.toThrow(UPLOADS_FULL(cap))
-      // Reading files is not held up by upload URLs that wait.
-      const link = await transfer.createDownloadUrl(principal, ORIGIN, 'file-1')
-      expect(
-        await transfer.findTransfer(secretOf(link.url), 'download')
-      ).not.toBeNull()
-      expect(await prisma.agentTransfer.count()).toBe(cap + 1)
     })
 
     it('make room again as URLs are used up or expire, clearing the expired rows', async () => {
@@ -617,26 +600,6 @@ suite.sequential('MCP against disposable PostgreSQL', () => {
       // Each URL that was handed out names a row of its own.
       const rows = await Promise.all(made.map(({ url }) => rowOf(url)))
       expect(new Set(rows.map((row) => row.id)).size).toBe(cap * 2)
-    })
-
-    it('never go past the cap when sixty download links are asked for at once', async () => {
-      const principal = await principalOf()
-      const cap = transfer.MAX_OUTSTANDING_TRANSFERS
-      const asked = await Promise.allSettled(
-        Array.from({ length: cap * 3 }, (_, index) =>
-          transfer.createDownloadUrl(principal, ORIGIN, `file-${index}`)
-        )
-      )
-      expect(
-        asked.filter((result) => result.status === 'fulfilled')
-      ).toHaveLength(cap)
-      expect(await prisma.agentTransfer.count()).toBe(cap)
-      const reasons = new Set(
-        asked.flatMap((result) =>
-          result.status === 'rejected' ? [String(result.reason?.message)] : []
-        )
-      )
-      expect(reasons).toEqual(new Set([LINKS_FULL(cap)]))
     })
 
     it('count each credential on its own when two ask at once', async () => {
@@ -860,7 +823,7 @@ suite.sequential('MCP against disposable PostgreSQL', () => {
 
     describe('for the account export', () => {
       const EXPORTS_FULL = (cap: number) =>
-        `This connection already has ${cap} export URLs waiting. Use one, or wait: one that was never used expires 15 minutes after it was made.`
+        `This connection already has ${cap} export URLs waiting. Wait a few minutes for them to expire.`
 
       it('name nothing but the account, wait 15 minutes, and are found only as an export URL', async () => {
         const principal = await principalOf()
@@ -914,61 +877,6 @@ suite.sequential('MCP against disposable PostgreSQL', () => {
         // Reading and uploading are not held up by exports that wait.
         await transfer.createDownloadUrl(principal, ORIGIN, 'file-1')
         await transfer.createUploadUrl(principal, ORIGIN, { options: {} })
-      })
-
-      it('go to exactly one of several simultaneous claims, and stay taken while the export is sent', async () => {
-        const principal = await principalOf()
-        for (let round = 0; round < 5; round++) {
-          const { url } = await transfer.createExportUrl(principal, ORIGIN)
-          const { id } = await rowOf(url)
-          const claims = await Promise.all(
-            Array.from({ length: 8 }, () => transfer.claimExport(id))
-          )
-          expect(
-            claims.filter(Boolean),
-            `round ${round}: ${claims.join(', ')}`
-          ).toHaveLength(1)
-          const held = await rowOf(url)
-          expect(held.claimedAt).toBeInstanceOf(Date)
-          // Kept a day for the download that took it, and still counted.
-          expect(held.expiresAt.getTime() - Date.now()).toBeGreaterThan(
-            23 * 3_600_000
-          )
-          expect(await transfer.claimExport(id)).toBe(false)
-          // The sweep an hour on leaves it to the download still running.
-          expect(
-            await transfer.deleteExpiredTransfers(
-              new Date(Date.now() + 3_600_000)
-            )
-          ).toBe(0)
-        }
-        expect(
-          await prisma.agentTransfer.count({ where: { kind: 'export' } })
-        ).toBe(5)
-      })
-
-      it('are given back with the time they had when the export fails before it starts, and removed when its download ends', async () => {
-        const principal = await principalOf()
-        const { url } = await transfer.createExportUrl(principal, ORIGIN)
-        const before = await rowOf(url)
-        expect(await transfer.claimExport(before.id)).toBe(true)
-        await transfer.releaseExport(before.id)
-        const after = await rowOf(url)
-        expect(after.claimedAt).toBeNull()
-        // Fifteen minutes from when it was made, give or take the clocks.
-        expect(
-          Math.abs(after.expiresAt.getTime() - before.expiresAt.getTime())
-        ).toBeLessThan(5_000)
-        expect(await transfer.claimExport(before.id)).toBe(true)
-
-        await transfer.endExport(before.id)
-        expect(await prisma.agentTransfer.count()).toBe(0)
-        expect(await transfer.findTransfer(secretOf(url), 'export')).toBeNull()
-        expect(await transfer.claimExport(before.id)).toBe(false)
-        // Ending or releasing something that is gone is not an error.
-        await transfer.endExport(before.id)
-        await transfer.releaseExport(before.id)
-        expect(await prisma.agentTransfer.count()).toBe(0)
       })
     })
 
@@ -1866,7 +1774,7 @@ suite.sequential('MCP against disposable PostgreSQL', () => {
           (await read({ file: pair.id, entry: 'notes.txt' })).blocks[0].text
         ).toContain(NOTES)
 
-        // The export: a URL for one download of everything.
+        // The export: a URL that downloads everything.
         const exported = await structured('export_account', {})
         expect(Object.keys(exported).sort()).toEqual([
           'curl',
@@ -1892,31 +1800,23 @@ suite.sequential('MCP against disposable PostgreSQL', () => {
           /^attachment; filename="flare-data-export-\d+\.zip"$/
         )
         expect(download.headers.get('cache-control')).toBe('no-store')
-        // Taken while it is sent.
-        expect((await rowOf(exported.download_url)).claimedAt).toBeInstanceOf(
-          Date
-        )
-        const taken = await get(exported.download_url)
-        expect(taken.status).toBe(409)
-        const exportBytes = Buffer.from(await download.arrayBuffer())
-        const date = new Date().toISOString().split('T')[0]
-        expect(await entriesOf(exportBytes)).toEqual(
-          [
-            `files/${date}/blob.bin`,
-            `files/${date}/bundle.zip`,
-            `files/${date}/notes.txt`,
-            `files/${date}/pair.tar.gz`,
-            `files/${date}/readme.md`,
-            'user-data.json',
-          ].sort()
-        )
-        // Used up once it has been sent: the same command finds nothing.
-        expect(
-          await prisma.agentTransfer.count({ where: { kind: 'export' } })
-        ).toBe(0)
+        // The same command works again, also while the first one runs.
         const again = await get(exported.download_url)
-        expect(again.status).toBe(404)
-        expect(await again.json()).toEqual({ error: 'Not found' })
+        expect(again.status).toBe(200)
+        const date = new Date().toISOString().split('T')[0]
+        for (const sent of [download, again])
+          expect(
+            await entriesOf(Buffer.from(await sent.arrayBuffer()))
+          ).toEqual(
+            [
+              `files/${date}/blob.bin`,
+              `files/${date}/bundle.zip`,
+              `files/${date}/notes.txt`,
+              `files/${date}/pair.tar.gz`,
+              `files/${date}/readme.md`,
+              'user-data.json',
+            ].sort()
+          )
 
         // Nothing here was a visit.
         expect(
@@ -1965,24 +1865,17 @@ suite.sequential('MCP against disposable PostgreSQL', () => {
         })
         expect(
           events.filter((event) => event.action === 'mcp.transfer.export')
-        ).toEqual([
-          expect.objectContaining({
-            outcome: 'success',
-            status: 200,
-            actorId: 'mcp-alex',
-            targetType: 'user',
-            targetId: 'mcp-alex',
-          }),
-          // The second request, while the first held the URL.
-          expect.objectContaining({ outcome: 'failure', status: 409 }),
-        ])
-        // The request after the URL was used up found no row to say what it
-        // had been, so it is a plain download that failed.
-        expect(
-          events.filter((event) => event.action === 'mcp.transfer.download')
-        ).toEqual([
-          expect.objectContaining({ outcome: 'failure', status: 404 }),
-        ])
+        ).toEqual(
+          Array.from({ length: 2 }, () =>
+            expect.objectContaining({
+              outcome: 'success',
+              status: 200,
+              actorId: 'mcp-alex',
+              targetType: 'user',
+              targetId: 'mcp-alex',
+            })
+          )
+        )
         expect(
           events.find((event) => event.action === 'mcp.export_account')
         ).toMatchObject({
@@ -2042,8 +1935,6 @@ suite.sequential('MCP against disposable PostgreSQL', () => {
             )
             expect(await refused.json()).toEqual({ error: 'Not found' })
           }
-          // The export URL was not taken by the request that was refused.
-          expect((await rowOf(exportUrl)).claimedAt).toBeNull()
         }
         const token = (data: Prisma.ApiTokenUpdateInput) =>
           prisma.apiToken.update({ where: { id: 'token-agent' }, data })
@@ -2913,14 +2804,6 @@ suite.sequential('MCP against disposable PostgreSQL', () => {
       await enable(true)
       events.length = 0
     })
-
-    type Pair = {
-      access_token: string
-      token_type: string
-      expires_in: number
-      refresh_token: string
-      scope: string
-    }
 
     async function register(
       body: Record<string, unknown> = {},

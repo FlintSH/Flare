@@ -195,7 +195,7 @@ export const API_COVERAGE: Record<
   },
   '/api/profile/export': { GET: tools('export_account') },
   // The export page prepares exports in the background; agents get the
-  // same ZIP streamed from export_account's one-time URL.
+  // same ZIP streamed from export_account's temporary URL.
   '/api/profile/export/prepared': {
     GET: browser,
     POST: browser,

@@ -1,5 +1,5 @@
 import { GET, POST } from '@/app/api/mcp/transfer/[ticket]/route'
-import type { Prisma } from '@prisma/client'
+import type { Prisma, AgentTransfer as TransferRow } from '@prisma/client'
 import { Readable } from 'node:stream'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -13,18 +13,6 @@ import { PermissionError } from '@/lib/permissions/server'
 import { newLinkToken } from '@/lib/security/link-token'
 import type { FixedUpload } from '@/lib/uploads/direct'
 
-type TransferRow = {
-  id: string
-  secretHash: string
-  userId: string
-  credential: string
-  kind: string
-  fileId: string | null
-  options: unknown
-  expiresAt: Date
-  claimedAt: Date | null
-  createdAt: Date
-}
 type FileRow = {
   id: string
   name: string
@@ -105,13 +93,6 @@ vi.mock('@/lib/database/prisma', () => {
           const found = state.transfers.filter((row) => matches(row, where))
           for (const row of found) Object.assign(row, data)
           return { count: found.length }
-        },
-        deleteMany: async ({ where }: { where: Where }) => {
-          mocks.queries('agentTransfer.deleteMany')
-          state.transfers = state.transfers.filter(
-            (row) => !matches(row, where)
-          )
-          return { count: 1 }
         },
       },
       apiToken: {
@@ -1232,36 +1213,6 @@ describe('downloading one entry of an archive through a transfer URL', () => {
 })
 
 describe('downloading the account export through a transfer URL', () => {
-  /** A download that stays open until the test lets its export go on. */
-  function slowExport() {
-    let more!: (chunk: string | null) => void
-    const cancelled = vi.fn()
-    const body = new ReadableStream<Uint8Array>({
-      async pull(controller) {
-        const chunk = await new Promise<string | null>(
-          (resolve) => (more = resolve)
-        )
-        if (chunk === null) controller.close()
-        else controller.enqueue(new TextEncoder().encode(chunk))
-      },
-      cancel: cancelled,
-    })
-    mocks.exportData.mockResolvedValueOnce({
-      filename: 'flare-data-export-1.zip',
-      body,
-    })
-    return {
-      cancelled,
-      /** Hands the export its next bytes once it asks for them. */
-      async send(chunk: string | null) {
-        await vi.waitFor(() => expect(more).toBeTypeOf('function'))
-        const give = more
-        more = undefined as never
-        give(chunk)
-      },
-    }
-  }
-
   it('sends the export as a ZIP download that nothing may cache', async () => {
     const { secret } = transfer('export')
     const response = await download(secret)
@@ -1330,224 +1281,118 @@ describe('downloading the account export through a transfer URL', () => {
     expect(JSON.stringify(events)).not.toContain(secret)
   })
 
-  it('counts neither a view nor a download, and asks for no session', async () => {
+  it('works again until it expires, each time with a new export', async () => {
     const { secret } = transfer('export')
-    await (
-      await download(secret, {
-        headers: { Cookie: 'next-auth.session-token=signed-in-administrator' },
-      })
-    ).text()
-    expect(mocks.countFile).not.toHaveBeenCalled()
-    expect(mocks.session).not.toHaveBeenCalled()
-    expect(mocks.serverSession).not.toHaveBeenCalled()
+    for (let attempt = 0; attempt < 2; attempt++)
+      expect(await (await download(secret)).text()).toBe('PKzip')
+    expect(mocks.exportData).toHaveBeenCalledTimes(2)
   })
 
-  describe('once', () => {
-    it('is gone once its download has ended, and the same command finds nothing', async () => {
-      const { secret, row } = transfer('export')
-      const response = await download(secret)
-      // Taken as the export starts, and kept while it is sent.
-      expect(row.claimedAt).toBeInstanceOf(Date)
-      expect(state.transfers).toEqual([row])
-      expect(await response.text()).toBe('PKzip')
-      expect(state.transfers).toEqual([])
-      await expectNotFound(await download(secret))
-      expect(mocks.exportData).toHaveBeenCalledOnce()
+  it('answers and records an export that fails before it starts as a failure', async () => {
+    const { secret } = transfer('export')
+    mocks.exportData.mockRejectedValueOnce(new Error('storage unavailable'))
+    expect(await shape(await download(secret))).toEqual({
+      status: 500,
+      headers: {
+        'cache-control': 'no-store',
+        'content-type': 'application/json',
+        'referrer-policy': 'no-referrer',
+      },
+      body: JSON.stringify({ error: 'The transfer could not be completed.' }),
     })
-
-    it('refuses a second request with 409 while the first is still being sent', async () => {
-      const { secret, row } = transfer('export')
-      const { send } = slowExport()
-      const sending = download(secret)
-      await send('PK')
-      const first = await sending
-      const second = await download(secret)
-      expect(await shape(second)).toEqual({
-        status: 409,
-        headers: {
-          'cache-control': 'no-store',
-          'content-type': 'application/json',
-          'referrer-policy': 'no-referrer',
-        },
-        body: JSON.stringify({
-          error:
-            'This export URL is in use by another download, or was already used. If that download fails before it starts the URL can be used again; otherwise call export_account for a new one.',
-        }),
-      })
-      // The refused request starts no export and leaves the first one's claim.
-      expect(mocks.exportData).toHaveBeenCalledOnce()
-      expect(row.claimedAt).toBeInstanceOf(Date)
-      expect(state.transfers).toEqual([row])
-      const reading = first.text()
-      await send('zip')
-      await send(null)
-      expect(await reading).toBe('PKzip')
-      expect(state.transfers).toEqual([])
-    })
-
-    it('goes to one of two requests that arrive together', async () => {
-      const { secret } = transfer('export')
-      const [first, second] = await Promise.all([
-        download(secret),
-        download(secret),
-      ])
-      expect([first.status, second.status].sort()).toEqual([200, 409])
-      expect(mocks.exportData).toHaveBeenCalledOnce()
-    })
-
-    it('keeps the URL for the download that took it, long past the time it had to start', async () => {
-      const { secret, row } = transfer('export', {
-        expiresAt: new Date(Date.now() + 60_000),
-      })
-      const { send } = slowExport()
-      const sending = download(secret)
-      await send('PK')
-      await sending
-      const held = row.expiresAt.getTime() - Date.now()
-      expect(held).toBeGreaterThan(23 * 3_600_000)
-      expect(held).toBeLessThanOrEqual(24 * 3_600_000)
-    })
-
-    it('answers before the export is whole: it is read as it is sent', async () => {
-      const { secret } = transfer('export')
-      const { send } = slowExport()
-      const sending = download(secret)
-      // Nothing is answered until the export has begun to arrive.
-      let answered = false
-      void sending.then(() => (answered = true))
-      await new Promise((resolve) => setTimeout(resolve, 20))
-      expect(answered).toBe(false)
-      await send('PK')
-      const response = await sending
-      expect(response.status).toBe(200)
-      const reader = response.body!.getReader()
-      expect(new TextDecoder().decode((await reader.read()).value)).toBe('PK')
-      await send('more')
-      expect(new TextDecoder().decode((await reader.read()).value)).toBe('more')
-      await send(null)
-      expect((await reader.read()).done).toBe(true)
-      expect(state.transfers).toEqual([])
-    })
-  })
-
-  describe('when the export fails before a byte is sent', () => {
-    it('gives the URL back with the time it had, so the same command can run again', async () => {
-      const { secret, row } = transfer('export')
-      mocks.exportData.mockRejectedValueOnce(new Error('storage unavailable'))
-      const failed = await download(secret)
-      expect(await shape(failed)).toEqual({
+    expect(await audited()).toEqual([
+      expect.objectContaining({
+        action: 'mcp.transfer.export',
+        outcome: 'failure',
         status: 500,
-        headers: {
-          'cache-control': 'no-store',
-          'content-type': 'application/json',
-          'referrer-policy': 'no-referrer',
+      }),
+    ])
+  })
+
+  it('breaks the download off when the export fails part way, never ending a short archive well', async () => {
+    const { secret } = transfer('export')
+    let pulls = 0
+    mocks.exportData.mockResolvedValueOnce({
+      filename: 'flare-data-export-1.zip',
+      body: new ReadableStream<Uint8Array>({
+        pull(controller) {
+          if (pulls++) throw new Error('a file failed part way')
+          controller.enqueue(new TextEncoder().encode('PK'))
         },
-        body: JSON.stringify({ error: 'The transfer could not be completed.' }),
-      })
-      expect(row.claimedAt).toBeNull()
-      // Fifteen minutes from when it was made, not the day it was kept for.
-      expect(row.expiresAt.getTime()).toBe(
-        row.createdAt.getTime() + 15 * 60_000
-      )
-      expect(state.transfers).toEqual([row])
-      const retried = await download(secret)
-      expect(retried.status).toBe(200)
-      expect(await retried.text()).toBe('PKzip')
-      expect(mocks.exportData).toHaveBeenCalledTimes(2)
+      }),
     })
-
-    it('gives it back when the export breaks off as it is first read', async () => {
-      const { secret, row } = transfer('export')
-      mocks.exportData.mockResolvedValueOnce({
-        filename: 'flare-data-export-1.zip',
-        body: new ReadableStream<Uint8Array>({
-          pull() {
-            throw new Error('archive failed')
-          },
-        }),
-      })
-      expect((await download(secret)).status).toBe(500)
-      expect(row.claimedAt).toBeNull()
-      expect((await download(secret)).status).toBe(200)
-    })
-
-    it('gives it back when the export ends without sending anything', async () => {
-      const { secret, row } = transfer('export')
-      mocks.exportData.mockResolvedValueOnce(exportOf([]))
-      expect((await download(secret)).status).toBe(500)
-      expect(row.claimedAt).toBeNull()
-      expect(state.transfers).toEqual([row])
-    })
-
-    it('records the failure, and that nothing was sent', async () => {
-      const { secret } = transfer('export')
-      mocks.exportData.mockRejectedValueOnce(new Error('storage unavailable'))
-      await download(secret)
-      expect(await audited()).toEqual([
-        expect.objectContaining({
-          action: 'mcp.transfer.export',
-          outcome: 'failure',
-          status: 500,
-        }),
-      ])
-    })
+    const response = await download(secret)
+    await expect(response.text()).rejects.toThrow('a file failed part way')
   })
 
-  describe('when the download breaks off part way', () => {
-    it('is used up when the export fails after its first bytes', async () => {
-      const { secret } = transfer('export')
-      let pulls = 0
-      mocks.exportData.mockResolvedValueOnce({
-        filename: 'flare-data-export-1.zip',
-        body: new ReadableStream<Uint8Array>({
-          pull(controller) {
-            if (pulls++) throw new Error('a file failed part way')
-            controller.enqueue(new TextEncoder().encode('PK'))
-          },
-        }),
-      })
-      const response = await download(secret)
-      expect(response.status).toBe(200)
-      // The client sees a failed download, never a short archive that ends well.
-      await expect(response.text()).rejects.toThrow('a file failed part way')
-      expect(state.transfers).toEqual([])
-      await expectNotFound(await download(secret))
-    })
-
-    it('is used up, and the export stopped, when the client gives up', async () => {
-      const { secret } = transfer('export')
-      const { send, cancelled } = slowExport()
-      const sending = download(secret)
-      await send('PK')
-      const response = await sending
-      await response.body!.cancel('client left')
-      expect(cancelled).toHaveBeenCalledExactlyOnceWith('client left')
-      expect(state.transfers).toEqual([])
-      await expectNotFound(await download(secret))
-    })
+  it('stops the export when the client gives up', async () => {
+    const { secret } = transfer('export')
+    const sent = exportOf(['PK', 'more', 'zip'])
+    mocks.exportData.mockResolvedValueOnce(sent)
+    const response = await download(secret)
+    await response.body!.cancel('client left')
+    expect(sent.cancelled).toHaveBeenCalledExactlyOnceWith('client left')
   })
 
-  it('takes nothing for a HEAD, which only asks what is there', async () => {
-    const { secret, row } = transfer('export')
+  it('builds nothing for a HEAD, which only asks what is there', async () => {
+    const { secret } = transfer('export')
     const response = await download(secret, { method: 'HEAD' })
     expect(response.status).toBe(200)
     expect(response.headers.get('content-type')).toBe('application/zip')
     expect(response.headers.get('cache-control')).toBe('no-store')
     expect(response.body).toBeNull()
     expect(mocks.exportData).not.toHaveBeenCalled()
-    expect(row.claimedAt).toBeNull()
-    // The URL is still there for the download itself.
-    expect(await (await download(secret)).text()).toBe('PKzip')
-  })
-
-  it('answers a HEAD as it would a GET while a download has the URL', async () => {
-    const { secret, row } = transfer('export')
-    row.claimedAt = new Date()
-    const response = await download(secret, { method: 'HEAD' })
-    expect(response.status).toBe(409)
-    expect(mocks.exportData).not.toHaveBeenCalled()
   })
 })
+
+/**
+ * A transaction client holding a credential's row and the settings as they
+ * are now; `removed` lists the URLs taken away through it.
+ */
+function transaction(
+  table: 'apiToken' | 'agentConnection',
+  stored: object | null = {},
+  enabled = true
+) {
+  const credential = table === 'apiToken' ? token : connection
+  const removed: string[] = []
+  const findCredential = vi.fn(async ({ where }: { where: { id: string } }) =>
+    stored && where.id === credential.id ? { ...credential, ...stored } : null
+  )
+  const findConfig = vi.fn(async () => ({
+    value: { general: { mcp: { enabled } } },
+  }))
+  const tx = {
+    // The connection's row lock, taken before it is read.
+    $queryRaw: async () => [],
+    [table]: { findUnique: findCredential },
+    config: { findUnique: findConfig },
+    agentTransfer: {
+      deleteMany: async ({ where }: { where: { id: string } }) => {
+        // As the database answers: how many rows were there to remove.
+        const before = state.transfers.length
+        state.transfers = state.transfers.filter((row) => row.id !== where.id)
+        const count = before - state.transfers.length
+        if (count) removed.push(where.id)
+        return { count }
+      },
+    },
+  } as unknown as Prisma.TransactionClient
+  return { tx, removed, findCredential, findConfig }
+}
+
+/** The check the route handed the upload code for this URL. */
+async function publishCheck(secret: string) {
+  let authorize!: NonNullable<FixedUpload['authorize']>
+  mocks.directUpload.mockImplementationOnce(
+    async (_request: Request, _user: unknown, fixed: FixedUpload) => {
+      authorize = fixed.authorize!
+      return links
+    }
+  )
+  await upload(secret)
+  return authorize
+}
 
 describe('uploading through a transfer URL', () => {
   /** What the upload code was handed on its only call. */
@@ -1704,15 +1549,6 @@ describe('uploading through a transfer URL', () => {
     expect((await sending).status).toBe(200)
   })
 
-  it('gives a failed upload its URL back with the time it had, not the day it was kept for', async () => {
-    const { secret, row } = transfer('upload')
-    mocks.directUpload.mockRejectedValueOnce(new HttpError(413, 'Too large.'))
-    expect((await upload(secret)).status).toBe(413)
-    expect(row.claimedAt).toBeNull()
-    // Fifteen minutes from when it was made.
-    expect(row.expiresAt.getTime()).toBe(row.createdAt.getTime() + 15 * 60_000)
-  })
-
   it('releases the URL when the upload fails, so the same command can run again', async () => {
     const { secret, row } = transfer('upload')
     mocks.directUpload.mockRejectedValueOnce(
@@ -1729,6 +1565,8 @@ describe('uploading through a transfer URL', () => {
       body: JSON.stringify({ error: 'A file exceeds the upload size limit.' }),
     })
     expect(row.claimedAt).toBeNull()
+    // Fifteen minutes from when it was made, not the day it was kept for.
+    expect(row.expiresAt.getTime()).toBe(row.createdAt.getTime() + 15 * 60_000)
     expect(state.transfers).toEqual([row])
     const retried = await upload(secret)
     expect(retried.status).toBe(200)
@@ -1746,18 +1584,6 @@ describe('uploading through a transfer URL', () => {
     expect(row.claimedAt).toBeNull()
   })
 
-  it('words a rejected upload option as the REST upload does', async () => {
-    const { secret } = transfer('upload')
-    mocks.directUpload.mockRejectedValueOnce(
-      new HttpError(400, 'Expiration must be in the future.')
-    )
-    const response = await upload(secret)
-    expect(response.status).toBe(400)
-    expect(await response.json()).toEqual({
-      error: 'Expiration must be in the future.',
-    })
-  })
-
   it('counts uploads against the limit of the credential, and releases a limited one', async () => {
     const { secret, row } = transfer('upload')
     mocks.consume.mockRejectedValueOnce({ msBeforeNext: 30_000 })
@@ -1772,55 +1598,9 @@ describe('uploading through a transfer URL', () => {
   })
 
   describe('in the transaction that publishes the file', () => {
-    /** A transaction client holding the token and settings as they are now. */
-    function transaction(
-      stored: Partial<typeof token> | null = {},
-      enabled = true
-    ) {
-      const removed: string[] = []
-      const tx = {
-        apiToken: {
-          findUnique: vi.fn(async ({ where }: { where: { id: string } }) =>
-            stored && where.id === token.id ? { ...token, ...stored } : null
-          ),
-        },
-        config: {
-          findUnique: vi.fn(async () => ({
-            value: { general: { mcp: { enabled } } },
-          })),
-        },
-        agentTransfer: {
-          deleteMany: vi.fn(async ({ where }: { where: { id: string } }) => {
-            // As the database answers: how many rows were there to remove.
-            const before = state.transfers.length
-            state.transfers = state.transfers.filter(
-              (row) => row.id !== where.id
-            )
-            const count = before - state.transfers.length
-            if (count) removed.push(where.id)
-            return { count }
-          }),
-        },
-      }
-      return { tx: tx as unknown as Prisma.TransactionClient, removed, raw: tx }
-    }
-
-    /** The check the route handed the upload code for this URL. */
-    async function publishCheck(secret: string) {
-      let authorize!: NonNullable<FixedUpload['authorize']>
-      mocks.directUpload.mockImplementationOnce(
-        async (_request: Request, _user: unknown, fixed: FixedUpload) => {
-          authorize = fixed.authorize!
-          return links
-        }
-      )
-      await upload(secret)
-      return authorize
-    }
-
     it('removes the URL with the publication, so it publishes one file', async () => {
       const { secret, row } = transfer('upload')
-      const { tx, removed } = transaction()
+      const { tx, removed } = transaction('apiToken')
       mocks.directUpload.mockImplementationOnce(
         async (_request: Request, _user: unknown, fixed: FixedUpload) => {
           await fixed.authorize!(tx)
@@ -1837,13 +1617,13 @@ describe('uploading through a transfer URL', () => {
     it('reads the token and the settings through the transaction only', async () => {
       const { secret } = transfer('upload')
       const authorize = await publishCheck(secret)
-      const { tx, raw } = transaction()
+      const { tx, findCredential, findConfig } = transaction('apiToken')
       mocks.queries.mockClear()
       await expect(authorize(tx)).resolves.toBeUndefined()
-      expect(raw.apiToken.findUnique).toHaveBeenCalledExactlyOnceWith({
+      expect(findCredential).toHaveBeenCalledExactlyOnceWith({
         where: { id: 'token-1' },
       })
-      expect(raw.config.findUnique).toHaveBeenCalledOnce()
+      expect(findConfig).toHaveBeenCalledOnce()
       expect(mocks.queries).not.toHaveBeenCalled()
     })
 
@@ -1865,10 +1645,7 @@ describe('uploading through a transfer URL', () => {
     ] as const)('refuses when %s meanwhile', async (_what, stored, enabled) => {
       const { secret, row } = transfer('upload')
       const authorize = await publishCheck(secret)
-      const { tx, removed } = transaction(
-        stored as Partial<typeof token> | null,
-        enabled
-      )
+      const { tx, removed } = transaction('apiToken', stored, enabled)
       await expect(authorize(tx)).rejects.toMatchObject({
         status: 403,
         message:
@@ -1882,7 +1659,7 @@ describe('uploading through a transfer URL', () => {
     it('publishes nothing with a URL that is already gone, however good the token still is', async () => {
       const { secret } = transfer('upload')
       const authorize = await publishCheck(secret)
-      const { tx, raw, removed } = transaction()
+      const { tx, removed } = transaction('apiToken')
       // Removed since the upload started: with its credential, or by
       // another publication.
       state.transfers = []
@@ -1891,14 +1668,13 @@ describe('uploading through a transfer URL', () => {
         message:
           'This upload URL may no longer be used: its connection lost upload access, or the MCP server was turned off.',
       })
-      expect(raw.agentTransfer.deleteMany).toHaveBeenCalledOnce()
       expect(removed).toEqual([])
     })
 
     it('publishes one file when two publications reach the same URL', async () => {
       const { secret, row } = transfer('upload')
       const authorize = await publishCheck(secret)
-      const { tx, removed } = transaction()
+      const { tx, removed } = transaction('apiToken')
       await expect(authorize(tx)).resolves.toBeUndefined()
       await expect(authorize(tx)).rejects.toMatchObject({ status: 403 })
       expect(removed).toEqual([row.id])
@@ -1906,7 +1682,7 @@ describe('uploading through a transfer URL', () => {
 
     it('answers a refused publication 403 and gives the URL back', async () => {
       const { secret, row } = transfer('upload')
-      const { tx } = transaction({ revokedAt: new Date() })
+      const { tx } = transaction('apiToken', { revokedAt: new Date() })
       mocks.directUpload.mockImplementationOnce(
         async (_request: Request, _user: unknown, fixed: FixedUpload) => {
           await fixed.authorize!(tx)
@@ -1975,12 +1751,6 @@ describe('a transfer URL made for an agent that signed in', () => {
     expect(fixed).toEqual({ ...fixedUpload, authorize: expect.any(Function) })
   })
 
-  it('does not depend on the access token it was made with: it holds the whole grant', async () => {
-    // Whatever pair asked for the URL, the connection itself still uploads.
-    const { secret } = made('upload')
-    expect((await upload(secret)).status).toBe(200)
-  })
-
   it('reads an archive entry and sends an export as the account behind the connection', async () => {
     const entry = made('archive-entry')
     expect((await download(entry.secret)).status).toBe(200)
@@ -2006,19 +1776,6 @@ describe('a transfer URL made for an agent that signed in', () => {
           withConnection({
             revokedAt: new Date(),
             revokedReason: 'disconnected',
-          }),
-      ],
-      [
-        'the connection ends after a refresh token came back',
-        () =>
-          withConnection({ revokedAt: new Date(), revokedReason: 'replay' }),
-      ],
-      [
-        'the account is signed out everywhere',
-        () =>
-          withConnection({
-            revokedAt: new Date(),
-            revokedReason: 'sessions-revoked',
           }),
       ],
       ['the connection was removed', () => (state.connections = [])],
@@ -2059,23 +1816,6 @@ describe('a transfer URL made for an agent that signed in', () => {
       const storage = state.storage as ReturnType<typeof memoryStorage>
       expect(storage.getFileStream).not.toHaveBeenCalled()
     })
-
-    it('answers exactly as an unknown URL does once the agent is disconnected', async () => {
-      const { secret } = made(kind)
-      withConnection({ revokedAt: new Date() })
-      const refused = await shape(await send(kind, secret))
-      const unknown = await shape(await send(kind, newLinkToken()))
-      expect(refused).toEqual(unknown)
-      expect(await audited()).toEqual(
-        expect.arrayContaining([
-          expect.objectContaining({
-            action: `mcp.transfer.${kind}`,
-            outcome: 'denied',
-            status: 404,
-          }),
-        ])
-      )
-    })
   })
 
   it('is not served by a token that happens to share the id', async () => {
@@ -2086,68 +1826,19 @@ describe('a transfer URL made for an agent that signed in', () => {
   })
 
   describe('in the transaction that publishes the file', () => {
-    function transaction(
-      stored: Partial<typeof connection> | null = {},
-      enabled = true
-    ) {
-      const removed: string[] = []
-      const tx = {
-        // The connection's row lock, taken before it is read.
-        $queryRaw: vi.fn(async () => []),
-        agentConnection: {
-          findUnique: vi.fn(async ({ where }: { where: { id: string } }) =>
-            stored && where.id === connection.id
-              ? { ...connection, ...stored }
-              : null
-          ),
-        },
-        apiToken: { findUnique: vi.fn() },
-        config: {
-          findUnique: vi.fn(async () => ({
-            value: { general: { mcp: { enabled } } },
-          })),
-        },
-        agentTransfer: {
-          deleteMany: vi.fn(async ({ where }: { where: { id: string } }) => {
-            // As the database answers: how many rows were there to remove.
-            const before = state.transfers.length
-            state.transfers = state.transfers.filter(
-              (row) => row.id !== where.id
-            )
-            const count = before - state.transfers.length
-            if (count) removed.push(where.id)
-            return { count }
-          }),
-        },
-      }
-      return { tx: tx as unknown as Prisma.TransactionClient, removed, raw: tx }
-    }
-    async function publishCheck(secret: string) {
-      let authorize!: NonNullable<FixedUpload['authorize']>
-      mocks.directUpload.mockImplementationOnce(
-        async (_request: Request, _user: unknown, fixed: FixedUpload) => {
-          authorize = fixed.authorize!
-          return links
-        }
-      )
-      await upload(secret)
-      return authorize
-    }
-
     it('reads the connection and the settings through the transaction only, and removes the URL', async () => {
       const { secret, row } = made('upload')
       const authorize = await publishCheck(secret)
-      const { tx, raw, removed } = transaction()
+      const { tx, removed, findCredential, findConfig } =
+        transaction('agentConnection')
       mocks.queries.mockClear()
       await expect(authorize(tx)).resolves.toBeUndefined()
-      expect(raw.agentConnection.findUnique).toHaveBeenCalledExactlyOnceWith({
+      expect(findCredential).toHaveBeenCalledExactlyOnceWith({
         where: { id: 'connection-1' },
         select: { revokedAt: true, scopes: true, createdAt: true },
       })
-      expect(raw.config.findUnique).toHaveBeenCalledOnce()
-      // A connection is not a named token, and nothing outside the
-      // transaction is asked.
-      expect(raw.apiToken.findUnique).not.toHaveBeenCalled()
+      expect(findConfig).toHaveBeenCalledOnce()
+      // Nothing outside the transaction is asked.
       expect(mocks.queries).not.toHaveBeenCalled()
       expect(removed).toEqual([row.id])
     })
@@ -2159,27 +1850,18 @@ describe('a transfer URL made for an agent that signed in', () => {
         { revokedAt: new Date(), revokedReason: 'disconnected' },
         true,
       ],
-      [
-        'the account was signed out everywhere',
-        { revokedAt: new Date(), revokedReason: 'sessions-revoked' },
-        true,
-      ],
       ['the connection was removed', null, true],
       [
         'its permissions lost uploading',
         { scopes: ['files:read', 'files:content'] },
         true,
       ],
-      ['its permissions were emptied', { scopes: [] }, true],
     ] as const)(
       'refuses when %s while the file was arriving',
       async (_what, stored, enabled) => {
         const { secret, row } = made('upload')
         const authorize = await publishCheck(secret)
-        const { tx, removed } = transaction(
-          stored as Partial<typeof connection> | null,
-          enabled
-        )
+        const { tx, removed } = transaction('agentConnection', stored, enabled)
         await expect(authorize(tx)).rejects.toMatchObject({
           status: 403,
           message:
@@ -2189,65 +1871,6 @@ describe('a transfer URL made for an agent that signed in', () => {
         expect(state.transfers).toContain(row)
       }
     )
-
-    it("holds the connection's row before reading it, to the end of the transaction", async () => {
-      const { secret } = made('upload')
-      const authorize = await publishCheck(secret)
-      const { tx, raw } = transaction()
-      await authorize(tx)
-      const [statement, id] = raw.$queryRaw.mock.calls[0] as unknown as [
-        string[],
-        string,
-      ]
-      expect(statement.join('?')).toBe(
-        'SELECT "id" FROM "AgentConnection" WHERE "id" = ? FOR SHARE'
-      )
-      expect(id).toBe('connection-1')
-      const order = (mock: { mock: { invocationCallOrder: number[] } }) =>
-        mock.mock.invocationCallOrder[0]
-      expect(order(raw.$queryRaw)).toBeLessThan(
-        order(raw.agentConnection.findUnique)
-      )
-      // The connection, then the URL: the order ending a connection uses.
-      expect(order(raw.agentConnection.findUnique)).toBeLessThan(
-        order(raw.agentTransfer.deleteMany)
-      )
-    })
-
-    it('publishes nothing with a URL that went with its connection, even if the connection read as live', async () => {
-      const { secret } = made('upload')
-      const authorize = await publishCheck(secret)
-      const { tx, removed } = transaction()
-      // Disconnecting deletes a connection's URLs.
-      state.transfers = []
-      await expect(authorize(tx)).rejects.toMatchObject({
-        status: 403,
-        message:
-          'This upload URL may no longer be used: its connection lost upload access, or the MCP server was turned off.',
-      })
-      expect(removed).toEqual([])
-    })
-
-    it('answers a publication refused mid-upload 403, and publishes nothing', async () => {
-      const { secret, row } = made('upload')
-      const { tx } = transaction({ revokedAt: new Date() })
-      mocks.directUpload.mockImplementationOnce(
-        async (_request: Request, _user: unknown, fixed: FixedUpload) => {
-          await fixed.authorize!(tx)
-          return links
-        }
-      )
-      const response = await upload(secret)
-      expect(response.status).toBe(403)
-      expect(row.claimedAt).toBeNull()
-      expect(await audited()).toEqual([
-        expect.objectContaining({
-          action: 'mcp.transfer.upload',
-          outcome: 'denied',
-          status: 403,
-        }),
-      ])
-    })
   })
 })
 

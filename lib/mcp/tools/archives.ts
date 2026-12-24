@@ -316,14 +316,12 @@ const createArchiveTool = defineTool({
 
 const exportAccountTool = defineTool({
   name: 'export_account',
-  description: `Get a one-time URL that downloads this account's data export: one ZIP holding every file the account stores, and a JSON file that lists them and the account's short links. It holds every file and link, so it can be very large and take a long time to download; none of it passes through this conversation. Run the returned \`curl\` command once: the download has to start within ${EXPORT_MINUTES} minutes and the URL works one time. If the download is refused, the command fails and saves no ZIP.`,
+  description: `Get a temporary URL that downloads this account's data export: one ZIP holding every file the account stores, and a JSON file that lists them and the account's short links. It holds every file and link, so it can be very large and take a long time to download; none of it passes through this conversation. Run the returned \`curl\` command: the download has to start within ${EXPORT_MINUTES} minutes. If the download is refused, the command fails and saves no ZIP.`,
   input: z.strictObject({}),
   output: z.object({
     download_url: z.string(),
     expires_at: z.string().describe('When the URL stops starting a download'),
-    curl: z
-      .string()
-      .describe('Run once; it saves the export as flare-export.zip'),
+    curl: z.string().describe('Saves the export as flare-export.zip'),
   }),
   async run(_args, { principal, origin }) {
     shellSafeOrigin(origin)

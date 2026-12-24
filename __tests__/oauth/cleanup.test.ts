@@ -286,6 +286,8 @@ describe('the cleanup worker', () => {
 
   it('sweeps transfer URLs and then sign-in leftovers, every 15 minutes', async () => {
     worker = startTransferCleanupWorker()
+    // Started twice, it is still one worker.
+    expect(startTransferCleanupWorker()).toBe(worker)
     await vi.advanceTimersByTimeAsync(15 * 60_000 - 1)
     expect(db.calls).toEqual([])
     await vi.advanceTimersByTimeAsync(1)
@@ -293,6 +295,9 @@ describe('the cleanup worker', () => {
     await vi.advanceTimersByTimeAsync(15 * 60_000)
     expect(names()).toEqual([...ONE_RUN, ...ONE_RUN])
     expect(db.warn).not.toHaveBeenCalled()
+    worker.stop()
+    await vi.advanceTimersByTimeAsync(15 * 60_000)
+    expect(names()).toEqual([...ONE_RUN, ...ONE_RUN])
   })
 
   it('says so on its own line when the sign-in cleanup fails, without what failed, and tries again', async () => {

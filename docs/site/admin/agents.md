@@ -70,7 +70,7 @@ To keep agents on your instance from any of this, remove the role permission beh
 
 Agents extract and create archives through the same code as the library, with the same [limits](/guide/archives#supported-sizes-and-formats). They also share its capacity: Flare runs one archive operation for an account at a time and two in each Flare process, whether a person or an agent started them, so while an agent's operation runs, someone's **Extract all** is refused with **Another archive operation is running. Try again shortly.**, and the other way round.
 
-An export is downloaded through a temporary URL that needs no sign-in and works once, if the download starts within 15 minutes. Whoever holds that URL in those minutes gets every file of the account, so it is worth more than any other link an agent receives. It appears in the agent's transcript and in [proxy access logs](/hosting/configuration#mcp-server).
+An export is downloaded through a temporary URL that needs no sign-in and works for 15 minutes, any number of times. Whoever holds that URL in those minutes gets every file of the account, so it is worth more than any other link an agent receives. It appears in the agent's transcript and in [proxy access logs](/hosting/configuration#mcp-server).
 
 ### What no agent can do
 

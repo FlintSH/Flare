@@ -28,14 +28,11 @@ import { ToolError } from '@/lib/mcp/tool'
 import {
   type TransferKind,
   type TransferMode,
-  claimExport,
   claimUpload,
   consumeUpload,
-  endExport,
   entryOf,
   findTransfer,
   modeOf,
-  releaseExport,
   releaseUpload,
   uploadOf,
 } from '@/lib/mcp/transfer'
@@ -215,53 +212,8 @@ async function sendEntry(request: Request, transfer: Transfer) {
 }
 
 /**
- * `body` once its first bytes have arrived, so an export that fails before
- * any byte is sent fails here, and not inside an answer already under way.
- * `ended` runs once, when the body has been read to its end, broke off, or
- * was given up on.
- */
-async function begun(
-  body: ReadableStream<Uint8Array>,
-  ended: () => Promise<void>
-): Promise<ReadableStream<Uint8Array>> {
-  const reader = body.getReader()
-  const opening = await reader.read()
-  if (opening.done) throw new Error('The export ended before it sent anything')
-  let first: Uint8Array | undefined = opening.value
-  let over = false
-  const end = async () => {
-    if (over) return
-    over = true
-    await ended()
-  }
-  // Read only as it is asked for, so a slow download still slows the export.
-  return new ReadableStream<Uint8Array>({
-    async pull(controller) {
-      if (first) {
-        controller.enqueue(first)
-        first = undefined
-        return
-      }
-      try {
-        const next = await reader.read()
-        if (!next.done) return controller.enqueue(next.value)
-        await end()
-        controller.close()
-      } catch (error) {
-        await end()
-        controller.error(error)
-      }
-    },
-    async cancel(reason) {
-      await end()
-      await reader.cancel(reason)
-    },
-  })
-}
-
-/**
- * The account's data export, once. The row says whose export it is, and
- * nothing in the request can change what is exported.
+ * The account's data export. The row says whose export it is, and nothing in
+ * the request can change what is exported.
  */
 async function sendExport(request: Request, transfer: Transfer) {
   const principal = await holder(transfer, 'export_account')
@@ -272,39 +224,23 @@ async function sendExport(request: Request, transfer: Transfer) {
     name: principal.name ?? undefined,
   })
   const headers = { 'Content-Type': 'application/zip' }
-  const inUse = () =>
-    new HttpError(
-      409,
-      'This export URL is in use by another download, or was already used. If that download fails before it starts the URL can be used again; otherwise call export_account for a new one.'
-    )
-  // HEAD is answered with GET's headers and no body. Asking what is here
-  // takes nothing: the URL is still to be used, unless a download has it.
-  // The ZIP is made as it is sent, so its length is not known ahead.
-  if (request.method === 'HEAD') {
-    if (transfer.claimedAt) throw inUse()
+  // HEAD is answered with GET's headers and no body. The ZIP is made as it is
+  // sent, so its length is not known ahead.
+  if (request.method === 'HEAD')
     return new Response(null, {
       headers: { ...headers, 'Transfer-Encoding': 'chunked' },
     })
-  }
-  // One request gets the URL, even of two that arrive together.
-  const claimedAt = new Date()
-  if (!(await claimExport(transfer.id, claimedAt))) throw inUse()
   try {
     const { filename, body } = await exportAccountData(principal.user.id, {
       signal: request.signal,
     })
-    // From its first byte the URL is used up; it goes when the download ends.
-    const sent = await begun(body, () => endExport(transfer.id, claimedAt))
-    return new Response(sent, {
+    return new Response(body, {
       headers: {
         ...headers,
         'Content-Disposition': `attachment; filename="${filename}"`,
       },
     })
   } catch (error) {
-    // Not a byte was sent: give the URL back, so the same command can be run
-    // again until it expires.
-    await releaseExport(transfer.id, claimedAt)
     // An account deleted this instant answers like a URL that went with it.
     if (error instanceof HttpError && error.status === 404) return notFound()
     throw error

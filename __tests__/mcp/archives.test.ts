@@ -1073,7 +1073,7 @@ describe('export_account', () => {
     expect(input.safeParse({ files: ['one'] }).success).toBe(false)
   })
 
-  it('answers a one-time URL with the command that downloads the export', async () => {
+  it('answers a temporary URL with the command that downloads the export', async () => {
     const before = Date.now()
     const answer = await call('export_account', {})
     expect(Object.keys(answer).sort()).toEqual([
@@ -1119,7 +1119,7 @@ describe('export_account', () => {
     const error = await refused(call('export_account', {}))
     expect(error).toBeInstanceOf(TransferLimitError)
     expect(error.message).toBe(
-      `This connection already has ${MAX_OUTSTANDING_TRANSFERS} export URLs waiting. Use one, or wait: one that was never used expires 15 minutes after it was made.`
+      `This connection already has ${MAX_OUTSTANDING_TRANSFERS} export URLs waiting. Wait a few minutes for them to expire.`
     )
     expect(mocks.createTransfer).not.toHaveBeenCalled()
     // Counted on their own, apart from download links and upload URLs.
@@ -1166,11 +1166,10 @@ describe('export_account', () => {
     })
   })
 
-  it('says the export holds every file and link, can be large, and works once', () => {
+  it('says the export holds every file and link and can be large', () => {
     const { description } = tool('export_account')
     expect(description).toMatch(/every file and link/)
     expect(description).toMatch(/very large/)
-    expect(description).toMatch(/one-time URL/)
     expect(description).toMatch(/within 15 minutes/)
     expect(description).toMatch(/`curl`/)
     expect(description).not.toMatch(/\n/)
