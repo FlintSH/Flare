@@ -32,6 +32,12 @@ const MODES = [
 ] as const satisfies readonly { value: Mode; label: string }[]
 
 /**
+ * What the account had saved when the choices still on their way were made.
+ * Kept here, not in the menu, which may close and open again meanwhile.
+ */
+let kept: Saved | undefined
+
+/**
  * The account's theme, as one row of an open menu, for people who may choose
  * their own (`appearance.personal`). A choice shows at once and is saved to
  * the account, so it follows the person to other devices.
@@ -66,16 +72,16 @@ export function ThemeChoice() {
         fallback: 'Your theme couldn’t be saved.',
       }),
     onMutate: async (themeMode) => {
+      if (last()) kept = client.getQueryData<Saved>(key)
       // A read still on its way would put the old theme back.
       await client.cancelQueries({ queryKey: key })
-      const before = client.getQueryData<Saved>(key)
       client.setQueryData<Saved>(key, { data: { themeMode } })
-      return before
     },
     onSuccess: (saved) => {
+      kept = saved
       if (last()) client.setQueryData<Saved>(key, saved)
     },
-    onError: (failure, _themeMode, before) => {
+    onError: (failure) => {
       if (!last()) return
       toast({
         title: 'Couldn’t switch theme',
@@ -85,8 +91,8 @@ export function ThemeChoice() {
       // The theme the account had comes back at once. It is then read again:
       // a write can be saved without its answer arriving. Not awaited, so the
       // next choice doesn't wait for the read.
-      if (before) {
-        client.setQueryData<Saved>(key, before)
+      if (kept) {
+        client.setQueryData<Saved>(key, kept)
         void client.invalidateQueries({ queryKey: key })
       } else void client.resetQueries({ queryKey: key })
     },

@@ -314,6 +314,29 @@ describe('the theme row of the account menu', () => {
     await waitFor(() => expect(checked()).toEqual(['Light']))
   })
 
+  it('goes back to the saved theme when two quick choices both fail', async () => {
+    saved = 'dark'
+    openMenu('system')
+    await waitFor(() => expect(checked()).toEqual(['Dark']))
+    const waiting: ((response?: Response) => void)[] = []
+    hold = () =>
+      new Promise<Response | void>((resolve) => waiting.push(resolve))
+    holdRead = () => new Promise(() => {})
+    const refused = () =>
+      answer({ error: 'Preferences could not be saved.' }, 500)
+
+    fireEvent.click(choice('Light'))
+    await waitFor(() => expect(writes).toEqual(['light']))
+    fireEvent.click(choice('System'))
+    await waitFor(() => expect(themed()).toBe('system'))
+    await act(async () => waiting[0](refused()))
+    await waitFor(() => expect(writes).toEqual(['light', 'system']))
+    await act(async () => waiting[1](refused()))
+    await waitFor(() => expect(mocks.toast).toHaveBeenCalledTimes(1))
+    expect(themed()).toBe('dark')
+    await waitFor(() => expect(checked()).toEqual(['Dark']))
+  })
+
   it('follows the instance again when the saved theme was never read', async () => {
     holdRead = async () => answer({ error: 'Unavailable.' }, 500)
     openMenu('dark')
