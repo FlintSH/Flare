@@ -1,9 +1,8 @@
-'use client'
-
 import { useId, useRef } from 'react'
 
 import { LogOut, Search } from 'lucide-react'
 
+import { initials } from '@/components/roles/people'
 import { IntentLink } from '@/components/shared/intent-link'
 import { ThemeChoice } from '@/components/theme/theme-choice'
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar'
@@ -24,7 +23,6 @@ import { hasPermission } from '@/lib/permissions/catalog'
 import { usePathname } from '@/lib/router/navigation'
 import { cn } from '@/lib/utils'
 
-import { useHydrated } from '@/hooks/use-hydrated'
 import { useSignOut } from '@/hooks/use-sign-out'
 
 import { barMenuItemClassName, barMenuProps } from './bar-menu'
@@ -39,18 +37,11 @@ export function UserNav() {
   const pathname = usePathname()
   const signOut = useSignOut()
   const user = session?.user
-  const initials = user?.name
-    ?.split(' ')
-    .map((n) => n[0])
-    .join('')
-    .slice(0, 2)
-    .toUpperCase()
   const onProfile = isCurrentPage(pathname, PROFILE_ITEM.href)
   const accountId = useId()
   // Search was chosen: it opens once the menu has closed and let go of focus.
   const searching = useRef(false)
-  // The key depends on the reader's platform, so it waits for hydration.
-  const shortcut = useHydrated() ? findShortcut() : ''
+  const shortcut = findShortcut()
 
   return (
     <DropdownMenu modal={false}>
@@ -72,7 +63,7 @@ export function UserNav() {
             <AvatarImage src={user?.image || undefined} alt="" />
             {/* The edge keeps light initials from melting into a light bar. */}
             <AvatarFallback className="border border-border">
-              {initials || 'F'}
+              {initials(user?.name) || 'F'}
             </AvatarFallback>
           </Avatar>
         </Button>
@@ -113,7 +104,7 @@ export function UserNav() {
           }}
           className={barMenuItemClassName}
         >
-          <Search className="text-muted-foreground" aria-hidden="true" />
+          <Search className="text-muted-foreground" />
           Search
           {shortcut && <DropdownMenuShortcut>{shortcut}</DropdownMenuShortcut>}
         </DropdownMenuItem>
@@ -140,7 +131,7 @@ export function UserNav() {
         )}
         <DropdownMenuSeparator className="-mx-1.5" />
         <DropdownMenuItem onSelect={signOut} className={barMenuItemClassName}>
-          <LogOut className="text-muted-foreground" aria-hidden="true" />
+          <LogOut className="text-muted-foreground" />
           Sign out
         </DropdownMenuItem>
       </DropdownMenuContent>
