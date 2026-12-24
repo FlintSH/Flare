@@ -199,3 +199,18 @@ export function releaseBuildInfo(release, latest, renderer, builtAt) {
     renderer: { commit: renderer.commit, dirty: renderer.dirty },
   }
 }
+
+/**
+ * Archived pages use parts the shared stylesheet no longer covers, such as an
+ * older homepage. Add the release's own rules for classes missing from it.
+ */
+export function withReleaseStyles(shared, original) {
+  const classes = (css) => css.match(/\.[a-z][\w-]*/gi) || []
+  const known = new Set(classes(shared))
+  const own = original
+    .replace(/\/\*[\s\S]*?\*\//g, '')
+    .replace(/([^{}]+)\{[^{}]*\}/g, (rule, selector) =>
+      classes(selector).some((name) => !known.has(name)) ? rule : ''
+    )
+  return shared + own
+}

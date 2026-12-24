@@ -21,6 +21,7 @@ import {
   releaseBuildInfo,
   releaseSource,
   rollingSource,
+  withReleaseStyles,
 } from './release-data.mjs'
 
 const site = resolve(dirname(fileURLToPath(import.meta.url)), '..')
@@ -76,6 +77,8 @@ async function copy(source, target) {
 }
 
 async function overlayChrome(target) {
+  const stylesheet = resolve(target, '.vitepress/theme/style.css')
+  const releaseStyles = await readFile(stylesheet, 'utf8')
   for (const name of [
     'BuildStamp.vue',
     'VersionHistory.vue',
@@ -94,6 +97,8 @@ async function overlayChrome(target) {
       resolve(target, '.vitepress/theme', name)
     )
   }
+  const shared = await readFile(stylesheet, 'utf8')
+  await writeFile(stylesheet, withReleaseStyles(shared, releaseStyles))
   await copy(resolve(site, 'versions.md'), resolve(target, 'versions.md'))
   const indexPath = resolve(target, '.vitepress/theme/index.js')
   const original = await readFile(indexPath, 'utf8')

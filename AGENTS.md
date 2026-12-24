@@ -79,8 +79,7 @@ appropriate to the implementation change in addition to these docs checks.
 - Verify against source, not memory or marketing copy. Document actual defaults,
   inheritance, units, roles, visibility rules, and limitations explicitly.
 - Keep secrets out of URLs, screenshots, committed examples, and browser storage.
-  Use environment variables/placeholders. Do not add real network calls to the
-  docs playground without an explicitly designed and reviewed security model.
+  Use environment variables/placeholders.
 - Never imply named tokens authorize session-only or admin endpoints.
 - Take screenshots and recordings from the real app with demonstration data, and
   check them for stale controls and private data. Label simulations as simulations.

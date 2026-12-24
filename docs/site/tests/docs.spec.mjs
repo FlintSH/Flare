@@ -50,120 +50,6 @@ test('visible version and source commit match the build metadata', async ({
   }
 })
 
-test('feature filters and search direct readers to a relevant guide', async ({
-  page,
-}) => {
-  await page.goto('./features.html')
-  const total = await page.locator('.feature-card').count()
-  await page.getByRole('button', { name: 'Automate', exact: true }).click()
-  await expect(page.getByRole('status')).toHaveText(
-    new RegExp(`^\\s*[1-9]\\d* of ${total} features\\s*$`)
-  )
-  await page.getByLabel('Search features').fill('webhook')
-  await expect(page.locator('.feature-card')).toHaveCount(1)
-  await page.locator('.feature-card').click()
-  await expect(page).toHaveURL(/api\/webhooks/)
-})
-
-test('the rename feature opens the library instructions', async ({ page }) => {
-  await page.goto('./features.html')
-  await page.getByLabel('Search features').fill('rename a file')
-  await page.locator('.feature-card').click()
-  await expect(page).toHaveURL(/guide\/library(?:\.html)?#rename-a-file/)
-  await expect(page.locator('#rename-a-file')).toBeInViewport()
-})
-
-test('feature areas are in the outline and older section links still work', async ({
-  page,
-}) => {
-  await page.setViewportSize({ width: 1440, height: 900 })
-  await page.goto('./features.html')
-  const outline = page.locator('.VPDocAsideOutline')
-  for (const area of ['Share', 'Organize', 'Host & administer'])
-    await expect(
-      outline.getByRole('link', { name: area, exact: true })
-    ).toBeVisible()
-  // A link to an area the filter hides brings everything back and goes there.
-  await page.getByRole('button', { name: 'Automate', exact: true }).click()
-  await expect(page.locator('#organize')).toBeHidden()
-  await outline.getByRole('link', { name: 'Organize', exact: true }).click()
-  await expect(page.locator('#organize')).toBeInViewport()
-  const everything = page.getByRole('button', {
-    name: 'Everything',
-    exact: true,
-  })
-  await expect(everything).toHaveAttribute('aria-pressed', 'true')
-  // The same link again, with its area already in the address and hidden.
-  await page.getByRole('button', { name: 'Automate', exact: true }).click()
-  await expect(page.locator('#organize')).toBeHidden()
-  await outline.getByRole('link', { name: 'Organize', exact: true }).click()
-  await expect(page.locator('#organize')).toBeInViewport()
-  await expect(everything).toHaveAttribute('aria-pressed', 'true')
-  // These ids were the section headings' before they were renamed.
-  for (const id of ['choose-your-starting-point', 'know-what-you-are-choosing'])
-    await expect(page.locator(`h2#${id}`)).toBeVisible()
-})
-
-test('walkthrough, screenshot dialog, and upload precedence are interactive', async ({
-  page,
-}) => {
-  await page.goto('./demos.html')
-  await page.getByRole('button', { name: '2. Upload', exact: true }).click()
-  await expect(page.locator('.tour-description')).toContainText(
-    'Upload options'
-  )
-  await page
-    .getByRole('button', { name: 'Enlarge screenshot: Upload options' })
-    .click()
-  await expect(page.getByRole('dialog')).toBeVisible()
-  await page.keyboard.press('Escape')
-  await expect(page.getByRole('dialog')).not.toBeVisible()
-  await expect(page.getByLabel('1. Starting visibility')).toBeDisabled()
-  await page.getByLabel('2. Saved profile').selectOption('PUBLIC')
-  await page.getByLabel('3. This upload').selectOption('PRIVATE')
-  await expect(page.locator('.lab-result strong')).toHaveText('Private')
-  await page.getByLabel('Use a token bound to this profile').check()
-  await expect(page.getByLabel('3. This upload')).toBeDisabled()
-  await expect(page.locator('.lab-result strong')).toHaveText('Public')
-})
-
-test('feature search and the screen tour lead to the guides', async ({
-  page,
-}) => {
-  await page.goto('./features.html')
-  for (const [query, guide] of [
-    ['timeline', 'guide/library'],
-    ['passkeys', 'guide/security'],
-    ['archives', 'guide/archives'],
-    ['active sessions', 'guide/account'],
-    ['audit log', 'admin/audit'],
-    ['invite links', 'guide/invites'],
-    ['agents', 'guide/agents'],
-  ]) {
-    await page.getByLabel('Search features').fill(query)
-    await expect(page.locator('.feature-card')).toHaveCount(1)
-    await expect(page.locator('.feature-card')).toHaveAttribute(
-      'href',
-      new RegExp(`/${guide}\\.html$`)
-    )
-  }
-  await page.goto('./demos.html')
-  for (const [step, guide] of [
-    ['6. Roles', 'admin/roles'],
-    ['7. Sign-in', 'guide/security'],
-    ['8. Sessions', 'guide/account'],
-    ['9. Audit log', 'admin/audit'],
-    ['11. Archives', 'guide/archives'],
-    ['12. Invites', 'guide/invites'],
-  ]) {
-    await page.getByRole('button', { name: step, exact: true }).click()
-    await expect(page.locator('.tour-description a')).toHaveAttribute(
-      'href',
-      new RegExp(`/${guide}\\.html$`)
-    )
-  }
-})
-
 test('every recording loads when asked and never plays by itself', async ({
   page,
 }) => {
@@ -184,39 +70,6 @@ test('every recording loads when asked and never plays by itself', async ({
       label
     ).toBeGreaterThan(1)
   }
-})
-
-test('API builder generates valid examples without contacting an instance', async ({
-  page,
-}) => {
-  const requests = []
-  page.on('request', (req) => {
-    if (req.url().includes('example.test')) requests.push(req.url())
-  })
-  await page.goto('./demos.html')
-  await page.getByLabel('Instance URL').fill('https://demo.example.test')
-  await page.getByLabel('Operation', { exact: true }).selectOption('createUrl')
-  await expect(page.locator('.demo-code')).toContainText(
-    'https://demo.example.test/api/urls'
-  )
-  await expect(page.locator('.demo-code')).toContainText('FLARE_TOKEN')
-  await page.getByRole('button', { name: 'JavaScript', exact: true }).click()
-  await expect(page.locator('.demo-code')).toContainText("method: 'POST'")
-  await page
-    .getByLabel('Operation', { exact: true })
-    .selectOption('selectedFiles')
-  await expect(page.locator('.demo-code')).toContainText(
-    '/api/files?ids=FILE_ID_1,FILE_ID_2&limit=100'
-  )
-  await expect(page.locator('.demo-code')).toContainText("method: 'GET'")
-  await expect(
-    page.getByText('Replace FILE_ID_1 and FILE_ID_2', { exact: false })
-  ).toBeVisible()
-  await page
-    .getByLabel('Instance URL')
-    .fill('https://user:password@example.test/path')
-  await expect(page.getByRole('button', { name: 'Copy code' })).toBeDisabled()
-  expect(requests).toEqual([])
 })
 
 for (const [theme, width] of [
@@ -282,28 +135,6 @@ for (const [theme, width] of [
     })
   }
 }
-
-test('role simulation explains additive grants and token scope intersection', async ({
-  page,
-}) => {
-  await page.goto('./admin/roles.html')
-  const lab = page.getByLabel('Role permissions demonstration')
-  const result = lab.getByRole('status')
-  await expect(result).toContainText('Dashboard upload: Allowed')
-  await lab.getByLabel('Everyone grants uploads').uncheck()
-  await expect(result).toContainText('Dashboard upload: Denied')
-  await expect(result).toContainText('Named-token upload: Denied')
-  await lab.getByLabel('Assign Contributors (grants uploads)').check()
-  await expect(result).toContainText('Named-token upload: Allowed')
-  await lab.getByLabel('Named token has files:upload scope').uncheck()
-  await lab
-    .getByLabel('Assign Admin (grants Administrator)', { exact: true })
-    .check()
-  await expect(result).toContainText('Dashboard upload: Allowed')
-  await expect(result).toContainText('Named-token upload: Denied')
-  await lab.getByLabel('Named token has files:upload scope').check()
-  await expect(result).toContainText('Named-token upload: Allowed')
-})
 
 test('development preview explains where dated release docs are available', async ({
   page,

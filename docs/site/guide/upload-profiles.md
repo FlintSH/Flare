@@ -12,8 +12,6 @@ Upload settings decide what a new file gets: who can open it, when it expires, w
 
 Saving profiles, choosing one on **Upload** and **Paste**, and choosing which profile is the Default need `uploadProfiles.manage`. Without it, uploads use your Default, and with `profile.update` you can still change its expiry and file naming. Uploading with any settings needs `files.upload`, and a profile never grants a permission your [roles](/admin/roles) leave out.
 
-[Try the upload-options lab](/demos#upload-options-lab) to explore how saved settings and one-off choices combine before changing your account.
-
 ## The settings
 
 The same buttons, called chips, appear wherever settings are chosen. Each shows its current value. A chip you changed is marked with a dot, and its menu offers a way back: **Use saved setting** on **Upload** and **Paste**, **Use inherited setting** on a profile or a connection. Your Default's chips have no dot and no way back, because nothing sits under them.

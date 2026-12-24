@@ -26,8 +26,6 @@ export function getBuildInfo() {
     )
   } catch {
     // Source archives may not include Git metadata. Do not invent a revision.
-    if (/^[a-f0-9]{40}$/i.test(process.env.GITHUB_SHA || ''))
-      commit = process.env.GITHUB_SHA
   }
   return {
     version,

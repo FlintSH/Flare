@@ -11,6 +11,7 @@ import {
   rollingIdentity,
   rollingSource,
   selectReleases,
+  withReleaseStyles,
 } from './release-data.mjs'
 
 const publishedAt = '2026-09-20T09:30:00Z'
@@ -295,4 +296,24 @@ test('records clean source provenance separately from dirty renderer provenance'
   assert.equal(info.release.latest, true)
   assert.equal(info.release.publishedAt, publishedAt)
   assert.equal(info.builtAt, '2026-10-01T00:00:00Z')
+})
+
+test('archives keep their own rules for classes the shared stylesheet dropped', () => {
+  const shared =
+    '.button { color: red; }\n@media print { .button { top: 0; } }\n'
+  const original = `/* Old .home-hero { } */
+.button { color: blue; }
+.home-hero { margin: 0; }
+.button, .path-card { gap: 1px; }
+@media (max-width: 850px) {
+  .button { gap: 2px; }
+  .home-hero { gap: 3px; }
+}
+`
+  const styles = withReleaseStyles(shared, original)
+  assert.ok(styles.startsWith(shared))
+  assert.equal(
+    styles.slice(shared.length).replace(/\s+/g, ' ').trim(),
+    '.home-hero { margin: 0; } .button, .path-card { gap: 1px; } @media (max-width: 850px) { .home-hero { gap: 3px; } }'
+  )
 })

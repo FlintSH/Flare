@@ -54,8 +54,6 @@ For example, removing **Upload files** from a **Readers** role will not stop upl
 
 The **Administrator** permission is a wildcard with full access. A role named “Administrator” without that permission is just another role; a differently named role containing it has full administrator access. Grant it only to people trusted with the entire instance.
 
-<RoleLab />
-
 ## Permission reference
 
 These are the keys used in role records and the session permission list. The interface groups them by the work they enable.

@@ -138,7 +138,7 @@ The assignment replaces that account's additional roles, so use an account creat
 await request(`/api/roles/${encodeURIComponent(role.id)}`, 'DELETE')
 ```
 
-Removing the demo role removes its assignments, leaving the account's Everyone permissions. This is a session example, not a token recipe. The [API request builder](/api/#explore-a-request) continues to offer only supported named-token operations.
+Removing the demo role removes its assignments, leaving the account's Everyone permissions. This is a session example, not a token recipe.
 
 ## Revoke browser sessions
 

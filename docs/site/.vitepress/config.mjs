@@ -1,16 +1,10 @@
 import { readFileSync } from 'node:fs'
 import { defineConfig } from 'vitepress'
-import { getBuildInfo } from '../scripts/build-info.mjs'
 import { productNavigation } from '../scripts/product-home.mjs'
 
-let buildInfo
-try {
-  buildInfo = JSON.parse(
-    readFileSync(new URL('../public/build-info.json', import.meta.url), 'utf8')
-  )
-} catch {
-  buildInfo = getBuildInfo()
-}
+const buildInfo = JSON.parse(
+  readFileSync(new URL('../public/build-info.json', import.meta.url), 'utf8')
+)
 
 const base = process.env.DOCS_BASE || '/'
 if (!base.startsWith('/') || !base.endsWith('/')) {

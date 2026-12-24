@@ -28,12 +28,6 @@ The response includes `data.pageUrl`, the share page to send to someone, alongsi
 
 <Screenshot src="/screenshots/handbook/integrations.webp" alt="Profile Integrations with the Connections card listing an API token and a screenshot tool with New connection, and the Webhooks card with New webhook and Delivery history" caption="Each account manages its own connections, webhook destinations, and delivery history in Profile → Integrations." />
 
-## Explore a request
-
-Use the builder to see how your choices change a request. It generates a command locally; run the command against your own instance when you are ready.
-
-<ApiPlayground />
-
 ## Choose the right connection
 
 | What you want to do                                                | Start here                                                                |
@@ -86,7 +80,7 @@ Uploads follow the same maximum file size, storage quotas, file checks, upload p
 
 The API paths currently have no version prefix. These references describe the implementation shipped with the documentation. Webhook payloads do carry an explicit `version: 1`; check that field when processing events. Use the documentation from your Flare release when maintaining an older instance.
 
-The [sessions and audit routes](./activity) require an interactive browser session. The request builder deliberately offers no token-authenticated session-revocation or audit operation. Audit events do not add a webhook type; `file.ready` and its schema/signing/retry behavior are unchanged.
+The [sessions and audit routes](./activity) require an interactive browser session. Audit events do not add a webhook type; `file.ready` and its schema/signing/retry behavior are unchanged.
 
 Over the REST API, named tokens currently cover file listing/uploads and short links. Account administration, token/webhook management, file deletion, changing an existing file's settings, and organization management are dashboard operations. The [endpoint inventory](./endpoint-inventory) identifies their authentication boundaries without implying that they are additional bearer-token APIs.
 
