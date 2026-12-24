@@ -1,6 +1,6 @@
 'use client'
 
-import { type FormEvent, useEffect, useRef, useState } from 'react'
+import { type FormEvent, useRef, useState } from 'react'
 
 import { type UseQueryResult } from '@tanstack/react-query'
 import { formatDistanceToNow } from 'date-fns'
@@ -158,15 +158,6 @@ function InviteWorkspace({
   const [creating, setCreating] = useState(false)
   const [revoking, setRevoking] = useState<InviteView | null>(null)
   const [busy, setBusy] = useState(false)
-  const lifecycle = useRef<AbortController | null>(null)
-  useEffect(() => {
-    const controller = new AbortController()
-    lifecycle.current = controller
-    return () => {
-      controller.abort()
-      if (lifecycle.current === controller) lifecycle.current = null
-    }
-  }, [])
   const list = useAccountQuery<ListResponse>(
     'invites',
     `/api/invites?scope=${scope}&status=${status}&page=${page}&limit=20`,
@@ -193,18 +184,13 @@ function InviteWorkspace({
   )
 
   function revoke() {
-    const controller = lifecycle.current
-    if (!revoking || busy || !controller || controller.signal.aborted) return
-    const active = () =>
-      lifecycle.current === controller && !controller.signal.aborted
+    if (!revoking || busy) return
     setBusy(true)
     void apiRequest(`/api/invites/${encodeURIComponent(revoking.id)}`, {
       method: 'DELETE',
-      signal: controller.signal,
       fallback: 'Try again.',
     })
       .then(async () => {
-        if (!active()) return
         setRevoking(null)
         toast({
           title: 'Invite revoked',
@@ -212,16 +198,13 @@ function InviteWorkspace({
         await list.refetch()
       })
       .catch((error: unknown) => {
-        if (!active()) return
         toast({
           title: 'Couldn’t revoke the invite',
           description: error instanceof Error ? error.message : 'Try again.',
           variant: 'destructive',
         })
       })
-      .finally(() => {
-        if (active()) setBusy(false)
-      })
+      .finally(() => setBusy(false))
   }
 
   async function copy(invite: InviteView) {

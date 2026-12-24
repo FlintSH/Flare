@@ -8,6 +8,7 @@ import {
   render,
   screen,
   waitFor,
+  within,
 } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -33,7 +34,8 @@ vi.mock('@/lib/router/navigation', () => ({
   useSearchParams: () => new URLSearchParams(window.location.search),
   useLinkStatus: () => ({ pending: false }),
 }))
-vi.mock('@/hooks/use-toast', () => ({ useToast: () => ({ toast: () => {} }) }))
+const { toast } = vi.hoisted(() => ({ toast: vi.fn() }))
+vi.mock('@/hooks/use-toast', () => ({ useToast: () => ({ toast }) }))
 
 const LIMITS = { activeInvites: 2, usesPerInvite: 1, lifetimeDays: 30 }
 /** What the server says the account may do, read with each list. */
@@ -75,7 +77,7 @@ afterEach(() => {
 
 async function show(address: string) {
   window.history.replaceState(null, '', address)
-  render(
+  const page = render(
     createElement(
       QueryClientProvider,
       { client: new QueryClient() },
@@ -83,6 +85,7 @@ async function show(address: string) {
     )
   )
   await screen.findByTestId('invite-limits')
+  return page
 }
 const dialog = () => screen.queryByRole('dialog', { name: 'New invite' })
 
@@ -140,4 +143,49 @@ describe('new invite', () => {
     await waitFor(() => expect(open.hasAttribute('disabled')).toBe(false))
     expect(dialog()).toBeNull()
   })
+})
+
+it('finishes a revoke and says so after the page is left', async () => {
+  const invite = {
+    id: 'invite-1',
+    note: 'Friends',
+    status: 'active',
+    uses: 0,
+    maxUses: 1,
+    expiresAt: null,
+    revokedAt: null,
+    createdAt: '2026-12-01T00:00:00.000Z',
+    creator: { id: 'robin', name: 'Robin' },
+    roles: [],
+    members: [],
+    memberCount: 0,
+    token: null,
+    canRevoke: true,
+  }
+  vi.mocked(fetch).mockImplementation(async () =>
+    Response.json({
+      invites: [invite],
+      pagination: { total: 1, pageCount: 1, page: 1, limit: 20 },
+      policy,
+    })
+  )
+  const page = await show('/dashboard/profile?section=invites')
+  fireEvent.click(await screen.findByRole('button', { name: /^Revoke/ }))
+  let finish!: (response: Response) => void
+  vi.mocked(fetch).mockReturnValueOnce(
+    new Promise((resolve) => (finish = resolve))
+  )
+  fireEvent.click(
+    within(screen.getByRole('alertdialog')).getByRole('button', {
+      name: /^Revoke/,
+    })
+  )
+  const [address, init] = vi.mocked(fetch).mock.lastCall!
+  expect([address, init?.method]).toEqual(['/api/invites/invite-1', 'DELETE'])
+  page.unmount()
+  expect(init?.signal?.aborted).not.toBe(true)
+  finish(new Response(null, { status: 204 }))
+  await waitFor(() =>
+    expect(toast).toHaveBeenCalledWith({ title: 'Invite revoked' })
+  )
 })
