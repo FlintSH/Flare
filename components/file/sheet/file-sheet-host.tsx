@@ -2,6 +2,8 @@
 
 import { useEffect, useRef, useState } from 'react'
 
+import { isChunkLoadError, reloadPage } from '@/client/chunk-recovery'
+
 import { FileSheet } from '@/components/file/sheet/file-sheet-code'
 import { onDemand } from '@/components/shared/on-demand'
 import { Button } from '@/components/ui/button'
@@ -197,6 +199,7 @@ function useSheetCode(id: string | null, linkId: string | null) {
   if (shownBefore !== shown) {
     setShownBefore(shown)
     setFailedFor(null)
+    setAttempt(0)
   }
   const codeFailed = failedFor === loading
   useEffect(() => {
@@ -205,11 +208,18 @@ function useSheetCode(id: string | null, linkId: string | null) {
     ;(id ? FileSheet : LinkSheet)
       .ready()
       .then(() => live && setFailedFor(null))
-      .catch(() => live && setFailedFor(loading))
+      .catch((error: unknown) => {
+        if (!live) return
+        setFailedFor(loading)
+        // Try again failed too: after an update, only a reload finds the code.
+        // Offline, a reload would only lose the page.
+        if (attempt > 0 && navigator.onLine && isChunkLoadError(error))
+          reloadPage()
+      })
     return () => {
       live = false
     }
-  }, [id, linkId, loading])
+  }, [id, linkId, loading, attempt])
   return { codeFailed, retry: () => setAttempt((value) => value + 1) }
 }
 

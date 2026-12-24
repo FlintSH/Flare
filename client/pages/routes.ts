@@ -132,10 +132,10 @@ export function isDashboardPathname(pathname: string): boolean {
 }
 
 const STATIC_ROUTE_TITLES: Record<string, string> = {
-  '/auth/forgot-password': 'Reset your password · Flare',
-  '/auth/reset-password': 'Choose a new password · Flare',
-  '/auth/verify-email': 'Confirm your email · Flare',
-  '/auth/connect': 'Connect an agent · Flare',
+  '/auth/forgot-password': 'Reset your password',
+  '/auth/reset-password': 'Choose a new password',
+  '/auth/verify-email': 'Confirm your email',
+  '/auth/connect': 'Connect an agent',
 }
 
 export function resolveDocumentTitle(
@@ -144,8 +144,8 @@ export function resolveDocumentTitle(
   serverTitle?: string
 ): string {
   if (serverTitle) return serverTitle
-  const normalized = normalizePathname(pathname)
-  return STATIC_ROUTE_TITLES[normalized] ?? (brandName || 'Flare')
+  const title = STATIC_ROUTE_TITLES[normalizePathname(pathname)]
+  return title ? `${title} · ${brandName}` : brandName
 }
 
 export function isKnownSpaRoute(pathname: string): boolean {

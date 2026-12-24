@@ -2,7 +2,6 @@ import { z } from 'zod'
 
 import { storageSettingsSchema } from '@/lib/storage/settings'
 import {
-  ACCOUNT_PASSWORD_MIN_LENGTH,
   accountNameSchema,
   accountPasswordSchema,
 } from '@/lib/users/account-policy'
@@ -13,13 +12,7 @@ import {
 export const setupAdminSchema = z.object({
   name: z.string().trim().pipe(accountNameSchema),
   email: z.string().trim().email('Enter a valid email address'),
-  password: z
-    .string()
-    .min(
-      ACCOUNT_PASSWORD_MIN_LENGTH,
-      `Password must be at least ${ACCOUNT_PASSWORD_MIN_LENGTH} characters`
-    )
-    .pipe(accountPasswordSchema),
+  password: accountPasswordSchema,
 })
 
 export const setupSchema = z.object({

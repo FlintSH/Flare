@@ -3,6 +3,7 @@ import { createElement } from 'react'
 import type { LoginPageData, RegisterPageData } from '@/client/bootstrap'
 import AuthLoginPage from '@/client/pages/auth-login'
 import AuthRegisterPage from '@/client/pages/auth-register'
+import { resolveDocumentTitle } from '@/client/pages/routes'
 import { loadSpaBootstrap } from '@/server/spa-data'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -19,6 +20,7 @@ vi.mock('@/lib/config', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/lib/config')>()
   const config = structuredClone(actual.DEFAULT_CONFIG)
   config.settings.general.registrations.enabled = true
+  config.settings.customization.published.brand.name = 'Acme Files'
   return {
     ...actual,
     getConfig: async () => config,
@@ -132,6 +134,17 @@ describe('sign-in pages', () => {
     const form = await register()
     expect(form).toContain('Create an account')
     expect(form).not.toContain(verificationNotice)
+  })
+
+  it.each([
+    ['/auth/forgot-password', 'Reset your password · Acme Files'],
+    ['/auth/reset-password', 'Choose a new password · Acme Files'],
+    ['/auth/verify-email', 'Confirm your email · Acme Files'],
+    ['/auth/connect', 'Connect an agent · Acme Files'],
+  ])('title %s with the name of the instance', async (path, title) => {
+    const page = await loadSpaBootstrap(requestFor(path), path, '')
+    expect(page.title).toBe(title)
+    expect(resolveDocumentTitle(path, 'Acme Files')).toBe(title)
   })
 
   it('send a new instance to setup instead of showing a form', async () => {

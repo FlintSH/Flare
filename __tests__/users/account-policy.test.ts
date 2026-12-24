@@ -71,7 +71,9 @@ describe('account passwords', () => {
       (password: string) => accountPasswordSchema.safeParse(password),
     ],
   ])('need 8 characters and at most 72 bytes in %s', (_, parse) => {
-    expect(parse('1234567').success).toBe(false)
+    expect(firstError(parse('1234567'))).toBe(
+      'Password must be at least 8 characters'
+    )
     expect(parse('12345678').success).toBe(true)
     expect(parse('a'.repeat(72)).success).toBe(true)
     // 18 four-byte characters are exactly 72 bytes; one more is too long.
@@ -80,15 +82,6 @@ describe('account passwords', () => {
       expect(firstError(parse(password))).toBe(
         'Password must use at most 72 bytes.'
       )
-  })
-
-  it('keep the wording each form already showed for a short password', () => {
-    expect(
-      firstError(setupAdminSchema.safeParse({ ...admin, password: 'short' }))
-    ).toBe('Password must be at least 8 characters')
-    expect(firstError(accountPasswordSchema.safeParse('short'))).toBe(
-      'Too small: expected string to have >=8 characters'
-    )
   })
 
   it('share the byte limit with file passwords', () => {

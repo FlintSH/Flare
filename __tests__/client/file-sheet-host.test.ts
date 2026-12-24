@@ -9,6 +9,11 @@ import { FileSheetHost } from '@/components/file/sheet/file-sheet-host'
 import { openFileSheet } from '@/lib/client/file-sheet'
 
 const code = vi.hoisted(() => ({ ready: () => Promise.resolve() }))
+const reloadPage = vi.hoisted(() => vi.fn())
+vi.mock('@/client/chunk-recovery', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/client/chunk-recovery')>()),
+  reloadPage,
+}))
 const router = vi.hoisted(() => ({
   push: vi.fn(),
   replace: vi.fn(),
@@ -120,5 +125,27 @@ describe('FileSheetHost', () => {
     fails = false
     fireEvent.click(screen.getByText('Try again'))
     expect(await screen.findByText('close a')).toBeTruthy()
+  })
+
+  it('reloads the page when Try again finds the code gone', async () => {
+    code.ready = () =>
+      Promise.reject(
+        new TypeError('Failed to fetch dynamically imported module: /old.js')
+      )
+    visit('?file=a')
+    const { rerender } = render(createElement(FileSheetHost))
+    expect(await screen.findByText('Couldn’t open it')).toBeTruthy()
+    const onLine = vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false)
+    fireEvent.click(screen.getByText('Try again'))
+    expect(await screen.findByText('Couldn’t open it')).toBeTruthy()
+    expect(reloadPage).not.toHaveBeenCalled()
+
+    onLine.mockRestore()
+    fireEvent.click(screen.getByText('Try again'))
+    await vi.waitFor(() => expect(reloadPage).toHaveBeenCalledOnce())
+    // Another sheet starts over: it says so before anything reloads.
+    visit('?file=b', () => rerender(createElement(FileSheetHost)))
+    expect(await screen.findByText('Couldn’t open it')).toBeTruthy()
+    expect(reloadPage).toHaveBeenCalledOnce()
   })
 })

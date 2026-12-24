@@ -19,6 +19,11 @@ import { type StoppableServer, startNodeFallbackServer } from './node-fallback'
 
 const logger = loggers.startup
 
+// next-auth's other name for the session secret, which 3.2.2 still signed in
+// with. Everything else reads NEXTAUTH_SECRET.
+if (process.env.AUTH_SECRET)
+  process.env.NEXTAUTH_SECRET ||= process.env.AUTH_SECRET
+
 const MAX_REQUEST_BODY_BYTES = Number.MAX_SAFE_INTEGER
 
 // As under Next.js, a stray error is logged and Flare keeps serving.

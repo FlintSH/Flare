@@ -8,6 +8,7 @@ import {
 } from 'node:crypto'
 
 import { parseCookieHeader } from '@/lib/runtime/request-scope'
+import { publicOrigin } from '@/lib/security/public-origin'
 
 import { BROWSER_SESSION_DAYS } from './security/policy'
 
@@ -54,8 +55,7 @@ export interface AuthCookieNames {
 }
 
 export function resolveAuthSecret(explicit?: string): string {
-  const secret =
-    explicit ?? process.env.NEXTAUTH_SECRET ?? process.env.AUTH_SECRET
+  const secret = explicit ?? process.env.NEXTAUTH_SECRET
   if (!secret) {
     throw new Error('NEXTAUTH_SECRET is not set')
   }
@@ -119,7 +119,7 @@ export async function decodeJwt(params: {
 
 export function shouldUseSecureAuthCookies(): boolean {
   if (process.env.NEXTAUTH_URL !== undefined) {
-    return process.env.NEXTAUTH_URL.startsWith('https://')
+    return publicOrigin()?.protocol === 'https:'
   }
   return Boolean(process.env.VERCEL)
 }
