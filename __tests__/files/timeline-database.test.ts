@@ -377,6 +377,26 @@ suite('file timeline against disposable PostgreSQL', () => {
     })
   })
 
+  it('counts a month that starts with a repeated hour by the range it gives', async () => {
+    // Havana sets its clocks back from 1:00 to 0:00 on November 1, 2026: this
+    // is the first 0:30, before the midnight November is counted from. The
+    // oldest file, so nothing earlier brings October in.
+    await file('2026-11-01T04:30:00.000Z')
+    await file('2026-11-01T05:30:00.000Z')
+    const { buckets } = await getTimeline({ timezone: 'America/Havana' })
+    expect(buckets.map(({ from, count }) => [from, count])).toEqual([
+      ['2026-11-01T05:00:00.000Z', 1],
+      ['2026-10-01T04:00:00.000Z', 1],
+    ])
+    for (const { from, to, count } of buckets) {
+      const page = await getFiles({
+        dateFrom: from!,
+        dateTo: new Date(Date.parse(to!) - 1).toISOString(),
+      })
+      expect(page.pagination.total).toBe(count)
+    }
+  })
+
   it('keeps SQL aggregates and metadata pages equivalent for every filter, including excluded tags and foreign IDs', async () => {
     await prisma.vaultFolder.createMany({
       data: [
