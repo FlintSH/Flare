@@ -16,8 +16,8 @@ export interface AuditContext {
   transactionClient?: unknown
   prismaAuditDisabled?: boolean
   outcome?: AuditOutcome
-  /** Capacity load-shedding: never fall back to synchronous per-request DB inserts. */
-  deferOverload?: boolean
+  /** Flare was too busy to do what was asked, so there is nothing to record. */
+  overloaded?: boolean
 }
 
 const globalAudit = globalThis as typeof globalThis & {
@@ -59,8 +59,8 @@ export function setAuditOutcome(outcome: AuditOutcome) {
   if (context) context.outcome = outcome
 }
 
-/** Mark a capacity-shed response so overload never floods PostgreSQL with synchronous inserts. */
+/** Leave a `503` sent because Flare is too busy out of the audit log. */
 export function markAuditOverload() {
   const context = auditContext.getStore()
-  if (context) context.deferOverload = true
+  if (context) context.overloaded = true
 }

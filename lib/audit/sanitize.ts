@@ -59,8 +59,6 @@ const keys = new Set([
   'retentionDays',
   'cutoff',
   'complete',
-  // Overload shedding summaries.
-  'omitted',
 ])
 const safeField = /^[a-zA-Z][a-zA-Z0-9_.]{0,99}$/
 

@@ -345,74 +345,17 @@ describe('requester normalization, concurrency gate, and overload auditing', () 
     ;(after as () => void)()
   })
 
-  it('never executes synchronous DB audit inserts for 3,000 shed 503 responses and summarizes overflow', async () => {
-    let unblockFirst: (() => void) | undefined
-    const written: Array<Record<string, unknown>> = []
-    let singleWrites = 0
-    let batchWrites = 0
-
-    const writeOne = vi.fn(async (event: Record<string, unknown>) => {
-      singleWrites++
-      written.push(event)
-    })
-    const writeMany = vi.fn(async (batch: Array<Record<string, unknown>>) => {
-      batchWrites++
-      if (batchWrites === 1) {
-        await new Promise<void>((resolve) => {
-          unblockFirst = resolve
-        })
-      }
-      written.push(...batch)
-    })
-    configureAuditWriter(writeOne, writeMany)
-
-    try {
-      // Submit 3,000 capacity-shed responses while the DB audit writer is blocked.
-      // Every single response must return immediately without waiting on Postgres,
-      // and healthy reads must keep using the deferred queue rather than falling
-      // back to synchronous single-row inserts.
-      const responses = await Promise.all(
-        Array.from({ length: 3_000 }, () =>
-          auditRequest(
-            new Request('https://flare.test/flint/demo.png/raw'),
-            { route: '/[userUrlId]/[filename]/raw', action: 'file.read' },
-            async () => busyStreamResponse()
-          )
-        )
-      )
-      expect(responses).toHaveLength(3_000)
-      expect(responses.every((res) => res.status === 503)).toBe(true)
-      expect(singleWrites).toBe(0)
-
-      const healthy = await auditRequest(
-        new Request('https://flare.test/flint/demo.png/raw'),
-        { route: '/[userUrlId]/[filename]/raw', action: 'file.read' },
-        async () => new Response('ok')
-      )
-      expect(healthy.status).toBe(200)
-      expect(singleWrites).toBe(0)
-
-      await nextTurn()
-      expect(batchWrites).toBe(1)
-      expect(singleWrites).toBe(0)
-
-      unblockFirst?.()
-      unblockFirst = undefined
-      await auditSettled()
-
-      // First 500 overload events + 1 healthy read queued in batches (500 + 1);
-      // remaining 2,500 shed events summarized without blocking healthy reads.
-      expect(batchWrites).toBe(1)
-      expect(singleWrites).toBe(2)
-      expect(written[written.length - 1]).toMatchObject({
-        action: 'system.overload_audit_summarized',
-        category: 'system',
-        status: 503,
-        details: { omitted: 2_500 },
-      })
-    } finally {
-      unblockFirst?.()
-    }
+  it('keeps answers that Flare is busy out of the audit log', async () => {
+    const write = vi.fn(async () => {})
+    configureAuditWriter(write)
+    const busy = await auditRequest(
+      new Request('https://flare.test/flint/demo.png/raw'),
+      { route: '/[userUrlId]/[filename]/raw', action: 'file.read' },
+      async () => busyStreamResponse()
+    )
+    expect(busy.status).toBe(503)
+    await auditSettled()
+    expect(write).not.toHaveBeenCalled()
   })
 })
 
