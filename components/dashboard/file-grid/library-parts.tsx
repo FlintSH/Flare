@@ -61,6 +61,7 @@ import { allows } from '@/lib/permissions/actions'
 import type { PermissionSubject } from '@/lib/permissions/catalog'
 import Link from '@/lib/router/link'
 import { formatLink } from '@/lib/uploads/link-formats'
+import { cn } from '@/lib/utils'
 
 import type { useImageGallery } from '@/hooks/use-image-gallery'
 
@@ -180,6 +181,7 @@ export function SelectionBar({
   const selectedIds = new Set(selectedFiles.map((file) => file.id))
   const allVisibleSelected =
     files.length > 0 && files.every((file) => selectedIds.has(file.id))
+  const unavailable = !selectedFiles.length || libraryLoading || refreshing
   const someVisibleSelected = files.some((file) => selectedIds.has(file.id))
   // "Select visible files" shows a dash when only some are selected. Set
   // after every render: a click clears the browser's flag even when the
@@ -260,15 +262,15 @@ export function SelectionBar({
               key={action}
               size="sm"
               variant="outline"
-              className={
-                action === 'delete'
-                  ? 'text-destructive hover:text-destructive'
-                  : undefined
-              }
-              disabled={!selectedFiles.length || libraryLoading || refreshing}
-              // Where the keys go back to when its dialog closes.
+              className={cn(
+                'aria-disabled:pointer-events-none aria-disabled:text-muted-foreground aria-disabled:opacity-50 aria-disabled:grayscale',
+                action === 'delete' && 'text-destructive hover:text-destructive'
+              )}
+              // Not `disabled`, which would take the focus from the button
+              // that has it, or gets it back when its dialog closes.
+              aria-disabled={unavailable}
               data-action={action}
-              onClick={() => onAction(action)}
+              onClick={() => !unavailable && onAction(action)}
               // Fetched while the pointer travels to the button.
               onPointerEnter={BATCH_DIALOGS[action].preload}
               onFocus={BATCH_DIALOGS[action].preload}
