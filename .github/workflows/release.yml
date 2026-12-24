@@ -108,8 +108,8 @@ jobs:
           push: true
           platforms: linux/amd64
           tags: |
-            ${{ env.DOCKERHUB_REGISTRY }}/flintsh/flare:${{ needs.check-version.outputs.version }}-amd64
-            ${{ env.GHCR_REGISTRY }}/flintsh/flare:${{ needs.check-version.outputs.version }}-amd64
+            ${{ env.DOCKERHUB_REGISTRY }}/flintsh/flare:${{ needs.check-version.outputs.version }}-${{ github.run_id }}-amd64
+            ${{ env.GHCR_REGISTRY }}/flintsh/flare:${{ needs.check-version.outputs.version }}-${{ github.run_id }}-amd64
 
   docker-arm64:
     name: Build and Push Docker Image (ARM64)
@@ -151,8 +151,8 @@ jobs:
           push: true
           platforms: linux/arm64
           tags: |
-            ${{ env.DOCKERHUB_REGISTRY }}/flintsh/flare:${{ needs.check-version.outputs.version }}-arm64
-            ${{ env.GHCR_REGISTRY }}/flintsh/flare:${{ needs.check-version.outputs.version }}-arm64
+            ${{ env.DOCKERHUB_REGISTRY }}/flintsh/flare:${{ needs.check-version.outputs.version }}-${{ github.run_id }}-arm64
+            ${{ env.GHCR_REGISTRY }}/flintsh/flare:${{ needs.check-version.outputs.version }}-${{ github.run_id }}-arm64
 
   docker-test:
     name: Docker Test
@@ -162,10 +162,11 @@ jobs:
       contents: read
     uses: ./.github/workflows/docker-test.yml
     with:
-      image: ghcr.io/flintsh/flare:${{ needs.check-version.outputs.version }}
+      image: ghcr.io/flintsh/flare:${{ needs.check-version.outputs.version }}-${{ github.run_id }}
 
   # The version and latest are published only after every check has passed, from
-  # the images that were tested.
+  # the images that were tested. Those have the run in their tags, because a
+  # second run for the same version builds its own.
   docker-manifest:
     name: Create Multi-Architecture Manifest
     runs-on: ubuntu-latest
@@ -213,12 +214,14 @@ jobs:
       - name: Create and push multi-arch manifests
         env:
           VERSION: ${{ needs.check-version.outputs.version }}
+          TESTED: ${{ needs.check-version.outputs.version }}-${{ github.run_id }}
         run: |
           for image in "$DOCKERHUB_REGISTRY/flintsh/flare" "$GHCR_REGISTRY/flintsh/flare"; do
             docker buildx imagetools create -t "$image:latest" -t "$image:$VERSION" \
-              "$image:$VERSION-amd64" "$image:$VERSION-arm64"
+              "$image:$TESTED-amd64" "$image:$TESTED-arm64"
             for arch in amd64 arm64; do
-              docker buildx imagetools create -t "$image:latest-$arch" "$image:$VERSION-$arch"
+              docker buildx imagetools create -t "$image:latest-$arch" -t "$image:$VERSION-$arch" \
+                "$image:$TESTED-$arch"
             done
           done
 
