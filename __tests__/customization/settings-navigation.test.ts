@@ -25,6 +25,27 @@ const shellConfig = {
   },
 }
 
+const savedConfig = {
+  settings: {
+    appearance: { theme: 'system' },
+    customization: { published: DEFAULT_APPEARANCE },
+    email: { smtp: { password: 'private-mail-password' } },
+    general: {
+      credits: { showFooter: true },
+      mcp: { enabled: false },
+      oidc: { clientSecret: 'private-oidc-secret' },
+      storage: {
+        maxUploadSize: { value: 100, unit: 'MB', unlimited: false },
+        quotas: { enabled: false, default: { value: 1, unit: 'GB' } },
+        s3: {
+          secretAccessKey: 'private-s3-secret',
+          accessKeyId: 'private-s3-key',
+        },
+      },
+    },
+  },
+}
+
 vi.mock('@/lib/auth/server', () => ({ getRequestSession: mocks.session }))
 vi.mock('@/lib/database/prisma', () => ({
   prisma: {
@@ -120,26 +141,7 @@ describe('settings permission and legacy navigation', () => {
   ])(
     'loads an authorized section without exposing email credentials: %s',
     async (section, expected) => {
-      mocks.config.mockResolvedValue({
-        settings: {
-          appearance: { theme: 'system' },
-          customization: { published: DEFAULT_APPEARANCE },
-          email: { smtp: { password: 'private-mail-password' } },
-          general: {
-            credits: { showFooter: true },
-            mcp: { enabled: false },
-            oidc: { clientSecret: 'private-oidc-secret' },
-            storage: {
-              maxUploadSize: { value: 100, unit: 'MB', unlimited: false },
-              quotas: { enabled: false, default: { value: 1, unit: 'GB' } },
-              s3: {
-                secretAccessKey: 'private-s3-secret',
-                accessKeyId: 'private-s3-key',
-              },
-            },
-          },
-        },
-      })
+      mocks.config.mockResolvedValue(savedConfig)
       mocks.recovery.mockResolvedValue(false)
       const bootstrap = await openRoute('/dashboard/settings', { section })
       expect(bootstrap.redirectTo).toBeUndefined()
@@ -157,6 +159,24 @@ describe('settings permission and legacy navigation', () => {
       )
       expect(JSON.stringify(bootstrap.page)).not.toContain('private-s3-secret')
       expect(JSON.stringify(bootstrap.page)).not.toContain('private-s3-key')
+    }
+  )
+
+  it.each([
+    [['administrator'], '1', true],
+    [['settings.read', 'appearance.manage'], '1', true],
+    [['settings.read', 'appearance.manage'], 'true', false],
+    [['settings.read'], '1', false],
+  ])(
+    'opens recovery only for someone who may change the appearance: %j, %s',
+    async (permissions, recovery, expected) => {
+      mocks.session.mockResolvedValue({
+        user: { id: 'operator', permissions, roles: [] },
+      })
+      mocks.config.mockResolvedValue(savedConfig)
+      const bootstrap = await openRoute('/dashboard/settings', { recovery })
+      expect(bootstrap.page?.kind).toBe('settings')
+      expect(bootstrap.recovery).toBe(expected)
     }
   )
 })
