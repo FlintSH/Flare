@@ -3,22 +3,26 @@ import {
   hasRecentSecurityProof,
 } from '@/components/auth/security-api'
 
-type RefreshSecurity = () => Promise<{
-  data?: SecurityStatus
-  error: Error | null
-}>
-
-/** Reveal expired proof controls before submitting an account-security change. */
-export async function checkManagementProof(
-  refresh: RefreshSecurity,
+/**
+ * Rechecks what the server still accepts as proof before a security change is
+ * sent. Returns what to ask the person for, or null when nothing is missing.
+ */
+export async function checkIdentityProof(
+  refresh: () => Promise<{ data?: SecurityStatus; error: Error | null }>,
   proof: { password?: string; code?: string },
-  requirePasskey = false
+  {
+    requirePasskey = false,
+    passwordChange = false,
+  }: { requirePasskey?: boolean; passwordChange?: boolean } = {}
 ): Promise<string | null> {
-  const result = await refresh()
-  if (result.error) throw result.error
-  if (!result.data)
-    throw new Error('Couldn’t refresh your security settings. Try again.')
-  const status = result.data
+  const { data: status, error } = await refresh()
+  if (error) throw error
+  if (!status) throw new Error('Couldn’t confirm your identity. Try again.')
+  if (passwordChange) {
+    if (!status.hasPassword)
+      return 'Change your SSO password with your identity provider.'
+    if (!proof.password) return 'Enter your current password to continue.'
+  }
   const recent = requirePasskey
     ? status.canUseRecentPasskey
     : hasRecentSecurityProof(status)

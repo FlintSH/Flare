@@ -29,8 +29,8 @@ import { useSecurityStatus } from '@/hooks/use-security-status'
 import { useSignOut } from '@/hooks/use-sign-out'
 import { useToast } from '@/hooks/use-toast'
 
+import { checkIdentityProof } from '../security/identity-proof'
 import { PasskeyConfirmation } from '../security/passkey-confirmation'
-import { checkProfileProof } from '../security/profile-proof'
 
 /** Uploads a new avatar; the session and profile still need reading again. */
 async function uploadAvatar(file: File) {
@@ -121,11 +121,10 @@ export function ProfileAccount({ user, onUpdate }: ProfileAccountProps) {
       securityCode: emailSecurityCodeRef.current?.value || undefined,
     }
     if (changesEmail) {
-      const requirement = await checkProfileProof(
-        refreshSecurity,
-        'email',
-        proof
-      )
+      const requirement = await checkIdentityProof(refreshSecurity, {
+        password: proof.currentPassword,
+        code: proof.securityCode,
+      })
       if (requirement) {
         setProofNotice(requirement)
         return
