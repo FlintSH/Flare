@@ -1,5 +1,3 @@
-'use client'
-
 import { type ButtonHTMLAttributes, type ReactNode, forwardRef } from 'react'
 
 import { ChevronRight } from 'lucide-react'
@@ -17,26 +15,17 @@ export function RowText({
   badge,
   meta,
   uploads,
-  muted = false,
 }: {
   name: string
-  /** A status badge; it follows the name on its line. */
   badge?: ReactNode
   meta: MetaItem[]
   /** What its uploads get, in one line, for a row that uploads. */
-  uploads?: string
-  /** A row that no longer works. */
-  muted?: boolean
+  uploads?: string | null
 }) {
   return (
     <span className="block min-w-0 flex-1">
       <span className="flex flex-wrap items-center gap-x-2 gap-y-1">
-        <span
-          className={cn(
-            'min-w-0 break-words text-sm font-semibold',
-            muted && 'text-muted-foreground'
-          )}
-        >
+        <span className="min-w-0 break-words text-sm font-semibold">
           {name}
         </span>
         {badge}
@@ -58,10 +47,7 @@ export function RowText({
   )
 }
 
-/**
- * A row that opens for editing: the whole row is the button. Give it to a
- * `DialogTrigger asChild`, so focus returns to the row when its dialog closes.
- */
+/** A row that opens for editing, for a `DialogTrigger asChild`. */
 export const RowButton = forwardRef<
   HTMLButtonElement,
   ButtonHTMLAttributes<HTMLButtonElement>
@@ -78,10 +64,7 @@ export const RowButton = forwardRef<
       {...props}
     >
       {children}
-      <ChevronRight
-        className="h-4 w-4 shrink-0 text-muted-foreground"
-        aria-hidden="true"
-      />
+      <ChevronRight className="h-4 w-4 shrink-0 text-muted-foreground" />
     </button>
   )
 })

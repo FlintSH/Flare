@@ -344,9 +344,8 @@ async function handSettingsToTokensIn(
 
 /**
  * Answers whether a profile was deleted; false for one that was not there.
- * The tokens bound to it keep its settings as their own. A token that names
- * a profile deleted before tokens kept anything stays as it is, and its
- * uploads stay refused. `check` runs under the lock and throws to refuse.
+ * The tokens bound to it keep its settings as their own. `check` runs under
+ * the lock and throws to refuse.
  */
 export async function deleteProfile(
   userId: string,

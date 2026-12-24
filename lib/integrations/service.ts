@@ -3,14 +3,13 @@ import { z } from 'zod'
 
 import { readConfig } from '@/lib/config'
 import {
-  lockIntegrationChanges,
   lockRoleChangesShared,
   lockUserRow,
   lockWebhookQueue,
 } from '@/lib/database/locks'
 import { prisma } from '@/lib/database/prisma'
 import { HttpError } from '@/lib/http/errors'
-import { scopeAvailable } from '@/lib/mcp/catalog'
+import { scopesBeyondRole } from '@/lib/mcp/catalog'
 import { administrationOn, mcpEnabled } from '@/lib/mcp/settings'
 import {
   listConnections,
@@ -140,7 +139,6 @@ const updateAgentCommand = z.strictObject({
 const integrationCommand = z.discriminatedUnion('action', [
   createTokenCommand,
   updateTokenCommand,
-  z.strictObject({ action: z.literal('revoke-token'), id }),
   z.strictObject({ action: z.literal('delete-token'), id }),
   rotateTokenCommand,
   connectToolCommand,
@@ -162,7 +160,6 @@ const integrationCommand = z.discriminatedUnion('action', [
 const commandPermission = {
   'create-token': 'tokens.manage',
   'update-token': 'tokens.manage',
-  'revoke-token': 'tokens.manage',
   'delete-token': 'tokens.manage',
   'rotate-token': 'tokens.manage',
   // A tool's file carries a credential, as the older downloads do.
@@ -187,7 +184,6 @@ const tokenSelect = {
   uploadOptions: true,
   tool: true,
   expiresAt: true,
-  revokedAt: true,
   lastUsedAt: true,
   createdAt: true,
 } as const
@@ -210,8 +206,7 @@ type StoredToken = Prisma.ApiTokenGetPayload<{ select: typeof tokenSelect }>
  * read shows as settings with nothing chosen, which still fix its uploads.
  */
 function tokenRow(token: StoredToken) {
-  if (token.uploadOptions === null || token.uploadOptions === undefined)
-    return token
+  if (token.uploadOptions === null) return token
   const settings = uploadProfileOptionsSchema.safeParse(token.uploadOptions)
   const read: UploadProfileOptions = settings.success ? settings.data : {}
   return { ...token, uploadOptions: read }
@@ -303,48 +298,13 @@ const invalidCommand = () =>
 
 type Command = z.infer<typeof integrationCommand>
 
-/**
- * Whether a command must lock the account's `"User"` row before taking
- * `lockIntegrationChanges`:
- * - `create-token`, `connect-tool`, and `create-webhook` insert a row with
- *   `userId REFERENCES "User"("id")`, which acquires `FOR KEY SHARE` on the
- *   `"User"` row in PostgreSQL. Taking `lockUserRow` (`FOR UPDATE`) before
- *   `lockIntegrationChanges` preserves the canonical `lib/database/locks.ts`
- *   order (`User -> IntegrationChanges`) and prevents an AB-BA deadlock with
- *   concurrent commands (such as `update-token` with upload settings or
- *   tag/folder/profile deletions) that take `"User" FOR UPDATE` first.
- * - `update-token` with `profileId` or `uploadOptions` writes or clears upload
- *   settings, which must serialize with profile/tag/folder deletions on the
- *   account's row lock (`lockUploadProfiles` = `lockUserRow`).
- */
-function locksUserRow(command: Command): boolean {
-  if (
-    command.action === 'create-token' ||
-    command.action === 'connect-tool' ||
-    command.action === 'create-webhook'
-  )
-    return true
-  return (
-    command.action === 'update-token' &&
-    (command.profileId !== undefined || command.uploadOptions !== undefined)
-  )
-}
-
-/** Whether a scope set requires MCP switch and role-permission validation. */
-function scopesNeedAgentCheck(scopes: readonly ApiScope[]): boolean {
-  return (
-    scopes.includes(MCP_SCOPE) ||
-    scopes.some((scope) => scope !== MCP_SCOPE && !scopeWorksOverApi(scope))
-  )
-}
-
 /** Whether a command checks MCP switches or current role permissions inside the transaction. */
 function checksRoleAuthority(command: Command): boolean {
   return (
     command.action === 'update-agent' ||
     ((command.action === 'create-token' || command.action === 'update-token') &&
       command.scopes !== undefined &&
-      scopesNeedAgentCheck(command.scopes))
+      command.scopes.some((scope) => !scopeWorksOverApi(scope)))
   )
 }
 
@@ -372,32 +332,18 @@ export async function runIntegrationCommand(account: Account, body: unknown) {
     await resolveWebhookTarget(command.url)
   const userId = account.id
   return prisma.$transaction(async (tx) => {
-    // Commands that validate MCP switches or role permissions take the shared
-    // settings+role lock first (in `lib/database/locks.ts` order, before
-    // `lockUserRow` and `lockIntegrationChanges`): turning MCP or
-    // administration off (`lockSettings`) and changing or demoting roles
-    // (`lockRoleChanges`) both take exclusive locks on those keys, so they
-    // either commit before this read, and are seen by it, or wait until this
-    // transaction commits.
+    // Locks go in the order of `lib/database/locks.ts`. Turning MCP or
+    // administration off and changing roles take the first exclusively, so
+    // they are either seen by this command or wait for it.
     if (checksRoleAuthority(command)) await lockRoleChangesShared(tx)
-    // Take the account's `"User"` row lock before `lockIntegrationChanges`
-    // whenever the command inserts a row referencing `"User"` (`create-token`,
-    // `connect-tool`, `create-webhook`) or modifies token upload settings
-    // (`update-token` with `profileId`/`uploadOptions`). This matches
-    // `lib/database/locks.ts` order (`User -> IntegrationChanges`) so an
-    // implicit PostgreSQL FK `FOR KEY SHARE` on `"User"` never deadlocks
-    // against a concurrent transaction holding `"User" FOR UPDATE` while
-    // waiting on `lockIntegrationChanges`.
-    if (locksUserRow(command)) await lockUserRow(tx, userId)
-    // Bound management changes across replicas, including test/retry admission.
-    await lockIntegrationChanges(tx, userId)
+    // One change at a time for the account, across replicas: its limits hold,
+    // and no profile, tag or folder it names is deleted meanwhile.
+    await lockUserRow(tx, userId)
     switch (command.action) {
       case 'create-token':
         return createToken(tx, userId, command)
       case 'update-token':
         return updateToken(tx, userId, command)
-      case 'revoke-token':
-        return revokeToken(tx, userId, command.id)
       case 'delete-token':
         return deleteToken(tx, userId, command.id)
       case 'rotate-token':
@@ -457,10 +403,8 @@ async function assertAgentScopes(
   action: 'create-token' | 'update-token',
   scopes: readonly ApiScope[]
 ) {
-  const agentOnly = scopes.filter(
-    (scope) => scope !== MCP_SCOPE && !scopeWorksOverApi(scope)
-  )
-  if (!scopes.includes(MCP_SCOPE) && !agentOnly.length) return
+  const agentOnly = scopes.filter((scope) => !scopeWorksOverApi(scope))
+  if (!agentOnly.length) return
   const { mcp } = (await readConfig(tx)).settings.general
   if (!mcp.enabled)
     throw new IntegrationError(
@@ -493,15 +437,7 @@ function assertRoleAllows(
   scopes: readonly ApiScope[],
   administration: boolean
 ) {
-  const unavailable = scopes.filter(
-    (scope) =>
-      !scopeAvailable(
-        scope,
-        (permission) => hasPermission(account, permission),
-        true,
-        administration
-      )
-  )
+  const unavailable = scopesBeyondRole(account, scopes, administration)
   if (unavailable.length)
     throw new IntegrationError(
       `Your role does not allow ${scopeLabels(unavailable)}. Remove ${unavailable.length === 1 ? 'it' : 'them'} and try again.`
@@ -513,7 +449,6 @@ async function assertTokenRoom(tx: Transaction, userId: string) {
   const active = await tx.apiToken.count({
     where: {
       userId,
-      revokedAt: null,
       OR: [{ expiresAt: null }, { expiresAt: { gt: new Date() } }],
     },
   })
@@ -624,7 +559,7 @@ async function createToken(
   }
 }
 
-const TOKEN_GONE = 'Token not found or already revoked.'
+const TOKEN_GONE = 'Token not found.'
 
 /**
  * Changes a token without changing its secret. Whatever its owner could
@@ -642,7 +577,7 @@ async function updateToken(
   if (Object.values(changes).every((value) => value === undefined))
     throw invalidCommand()
   const current = await tx.apiToken.findFirst({
-    where: { id: input.id, userId, revokedAt: null },
+    where: { id: input.id, userId },
     select: tokenSelect,
   })
   if (!current) throw new IntegrationError(TOKEN_GONE)
@@ -712,15 +647,6 @@ async function updateToken(
   return { token: tokenRow(token) }
 }
 
-async function revokeToken(tx: Transaction, userId: string, id: string) {
-  const { count } = await tx.apiToken.updateMany({
-    where: { id, userId, revokedAt: null },
-    data: { revokedAt: new Date() },
-  })
-  if (!count) throw new IntegrationError(TOKEN_GONE)
-  return { ok: true }
-}
-
 /**
  * Deletes the transfer URLs an agent made with a token, so nothing made with
  * a secret that was replaced, or with a token that is gone, opens anything.
@@ -739,10 +665,9 @@ async function endTokenTransfers(tx: Transaction, userId: string, id: string) {
   `
 }
 
-/** Removes a token's row, live or revoked. Whatever used it stops at once. */
 async function deleteToken(tx: Transaction, userId: string, id: string) {
   const { count } = await tx.apiToken.deleteMany({ where: { id, userId } })
-  if (!count) throw new IntegrationError('Token not found.')
+  if (!count) throw new IntegrationError(TOKEN_GONE)
   await endTokenTransfers(tx, userId, id)
   return { ok: true }
 }
@@ -789,7 +714,7 @@ async function rotateToken(
   input: z.infer<typeof rotateTokenCommand>
 ) {
   const current = await tx.apiToken.findFirst({
-    where: { id: input.id, userId, revokedAt: null },
+    where: { id: input.id, userId },
     select: { id: true, name: true, tool: true },
   })
   if (!current) throw new IntegrationError(TOKEN_GONE)
@@ -827,7 +752,7 @@ async function rotateToken(
 
 /**
  * Connects one screenshot tool: a named token of its own that only uploads,
- * answered as the tool's ready-to-use file. Each tool can be revoked without
+ * answered as the tool's ready-to-use file. Each tool can be deleted without
  * stopping the others, which the account-wide upload token never allowed.
  */
 async function connectTool(

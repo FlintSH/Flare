@@ -3863,10 +3863,10 @@ suite.sequential('MCP against disposable PostgreSQL', () => {
           act: () => editAccount({ name: 'Alex the Second' }, 'self'),
         },
         {
-          name: 'revoking a named API token',
+          name: 'deleting a named API token',
           act: () =>
             integrations.runIntegrationCommand(administrator('mcp-alex'), {
-              action: 'revoke-token',
+              action: 'delete-token',
               id: 'token-other',
             }),
         },
@@ -4332,7 +4332,7 @@ suite.sequential('MCP against disposable PostgreSQL', () => {
           expect(await response.json()).toEqual({ error })
         }
 
-        type Why = 'ended' | 'signed out' | 'token revoked'
+        type Why = 'ended' | 'signed out' | 'token deleted'
         type Publisher = {
           name: string
           scopes: string[]
@@ -4354,7 +4354,7 @@ suite.sequential('MCP against disposable PostgreSQL', () => {
             }),
             refused: (work, why) =>
               expect(work).rejects.toThrow(
-                why === 'token revoked' ? TOKEN_REFUSED : CALL_REFUSED
+                why === 'token deleted' ? TOKEN_REFUSED : CALL_REFUSED
               ),
           },
           {
@@ -4365,7 +4365,7 @@ suite.sequential('MCP against disposable PostgreSQL', () => {
             refused: (work, why) =>
               expectUrlRefused(
                 work as Promise<Response>,
-                why === 'token revoked' ? TOKEN_REFUSED : URL_REFUSED
+                why === 'token deleted' ? TOKEN_REFUSED : URL_REFUSED
               ),
           },
           ...(
@@ -4627,35 +4627,29 @@ suite.sequential('MCP against disposable PostgreSQL', () => {
               const update = (data: Prisma.ApiTokenUpdateInput) =>
                 prisma.apiToken.update({ where: { id: 'token-agent' }, data })
               const tokenRow = () =>
-                prisma.apiToken.findUniqueOrThrow({
-                  where: { id: 'token-agent' },
-                })
-              const revokeToken = () =>
+                prisma.apiToken.findUnique({ where: { id: 'token-agent' } })
+              const deleteToken = () =>
                 integrations.runIntegrationCommand(alex(), {
-                  action: 'revoke-token',
+                  action: 'delete-token',
                   id: 'token-agent',
                 })
               beforeEach(() => update({ scopes: ['mcp', ...scopes] }))
 
-              it('makes revoking it wait until it is published, when it was checked first', async () => {
-                await expectChangeWaits(TOKEN, revokeToken, async () =>
-                  expect((await tokenRow()).revokedAt).toBeNull()
+              it('makes deleting it wait until it is published, when it was checked first', async () => {
+                await expectChangeWaits(TOKEN, deleteToken, async () =>
+                  expect(await tokenRow()).not.toBeNull()
                 )
-                expect((await tokenRow()).revokedAt).toBeInstanceOf(Date)
+                expect(await tokenRow()).toBeNull()
               })
 
-              it('publishes nothing after it was revoked, though it had started', () =>
-                expectRefusedAfter(TOKEN, revokeToken, 'token revoked'))
+              it('publishes nothing after it was deleted, though it had started', () =>
+                expectRefusedAfter(TOKEN, deleteToken, 'token deleted'))
 
-              it('waits for a revocation that has not committed yet, then publishes nothing', () =>
+              it('waits for a deletion that has not committed yet, then publishes nothing', () =>
                 expectRefusedBehind(
                   TOKEN,
-                  (tx) =>
-                    tx.apiToken.update({
-                      where: { id: 'token-agent' },
-                      data: { revokedAt: new Date() },
-                    }),
-                  'token revoked'
+                  (tx) => tx.apiToken.delete({ where: { id: 'token-agent' } }),
+                  'token deleted'
                 ))
 
               it('publishes nothing after files:upload was taken away from it', () =>

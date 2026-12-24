@@ -7,6 +7,7 @@ const mocks = vi.hoisted(() => ({
   transaction: vi.fn(),
   tx: {
     $executeRaw: vi.fn(),
+    $queryRaw: vi.fn(),
     webhook: { delete: vi.fn(), findFirst: vi.fn() },
   },
 }))
@@ -75,7 +76,7 @@ describe('integrations route', () => {
     expect(await invalid.json()).toEqual({
       error: 'Check the integration settings and try again.',
     })
-    const forbidden = await post({ action: 'revoke-token', id: 'token' })
+    const forbidden = await post({ action: 'delete-token', id: 'token' })
     expect(forbidden.status).toBe(403)
     expect(await forbidden.json()).toEqual({
       error: 'You do not have permission to perform this action.',

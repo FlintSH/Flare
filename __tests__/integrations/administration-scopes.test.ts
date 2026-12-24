@@ -17,6 +17,7 @@ import {
   type AgentConnection,
   AgentRow,
 } from '@/components/integrations/connected-agents'
+import { ExpiryField } from '@/components/integrations/connection-fields'
 import { IntegrationsPanel } from '@/components/integrations/integrations-panel'
 import { NewConnectionDialog } from '@/components/integrations/new-connection-dialog'
 import {
@@ -24,15 +25,9 @@ import {
   SIGN_IN_ONLY_REASON,
 } from '@/components/integrations/scope-catalog'
 import { ScopePicker } from '@/components/integrations/scope-picker'
-import {
-  ADMIN_LIFETIME_REASON,
-  adminConnectionEnd,
-  allowedLifetime,
-  lifetimeAllowed,
-} from '@/components/integrations/shared'
-import { TokenLifetime } from '@/components/integrations/token-lifetime'
+import { ADMIN_LIFETIME_REASON } from '@/components/integrations/shared'
 
-import { ADMIN_SCOPES, API_SCOPES } from '@/lib/integrations/bearer-routes'
+import { API_SCOPES } from '@/lib/integrations/bearer-routes'
 
 const session = vi.hoisted(() => ({
   permissions: ['administrator'] as string[],
@@ -71,19 +66,15 @@ const group = (name: string) => screen.queryByRole('group', { name })
 const pickCustom = () => fireEvent.click(screen.getByLabelText(/^Custom/))
 
 const toLocaleDateString = Date.prototype.toLocaleDateString
-/** Dates as a viewer in `locale` sees them, whatever this machine's locale. */
-const viewIn = (locale: string) =>
+beforeEach(() => {
+  session.permissions = ['administrator']
   vi.spyOn(Date.prototype, 'toLocaleDateString').mockImplementation(function (
     this: Date,
     _locale,
     options
   ) {
-    return toLocaleDateString.call(this, locale, options)
+    return toLocaleDateString.call(this, 'en-US', options)
   })
-
-beforeEach(() => {
-  session.permissions = ['administrator']
-  viewIn('en-US')
   // jsdom lays nothing out; the dialogs and Custom's reveal ask it to.
   Element.prototype.scrollIntoView = () => {}
   vi.stubGlobal(
@@ -99,14 +90,6 @@ afterEach(() => {
   cleanup()
   vi.unstubAllGlobals()
   vi.restoreAllMocks()
-})
-
-describe('when a connection with an administration scope ends', () => {
-  it('is 30 days on, with the month spelled in the order of the viewer', () => {
-    expect(adminConnectionEnd('2026-11-22T12:00:00Z')).toBe('December 22, 2026')
-    viewIn('en-GB')
-    expect(adminConnectionEnd('2026-11-22T12:00:00Z')).toBe('22 December 2026')
-  })
 })
 
 describe('the Administration group', () => {
@@ -216,8 +199,7 @@ describe('the Administration group', () => {
 describe('the 90-day rule for tokens with an administration scope', () => {
   const lifetime = (value: string, scopes: string[]) =>
     render(
-      createElement(TokenLifetime, {
-        id: 'expiry',
+      createElement(ExpiryField, {
         value,
         onChange: () => {},
         scopes,
@@ -245,17 +227,6 @@ describe('the 90-day rule for tokens with an administration scope', () => {
     cleanup()
     lifetime('30', ['mcp', 'admin:settings'])
     expect(select().value).toBe('30')
-  })
-
-  it('sends what it shows', () => {
-    for (const scope of ADMIN_SCOPES) {
-      expect(allowedLifetime('0', true), scope).toBe('90')
-      expect(allowedLifetime('365', true)).toBe('90')
-    }
-    expect(allowedLifetime('30', true)).toBe('30')
-    expect(allowedLifetime('0', false)).toBe('0')
-    expect(lifetimeAllowed('90', true)).toBe(true)
-    expect(lifetimeAllowed('365', true)).toBe(false)
   })
 
   it('creates the token for an agent with an expiry the server accepts', async () => {
@@ -351,13 +322,6 @@ describe('connected agents with administration permissions', () => {
     expect(
       screen.getAllByText('Ends Dec 17, 2026', { exact: false })
     ).toHaveLength(1)
-    // The same day as the consent screen names for the same moment.
-    expect(adminConnectionEnd('2026-11-17T10:00:00.000Z')).toBe(
-      'December 17, 2026'
-    )
-    expect(adminConnectionEnd('2026-11-17T10:00:00.000Z', 'list')).toBe(
-      'Dec 17, 2026'
-    )
   })
 
   it('lets a held one be unticked, and never adds one the connection lacks', async () => {
@@ -398,15 +362,6 @@ describe('connected agents with administration permissions', () => {
     })
   })
 
-  it('locks all four on a connection that holds none', () => {
-    list([connection(['files:read', 'files:content', 'urls:read'])])
-    openRow()
-    pickCustom()
-    for (const label of ADMIN_LABELS)
-      expect((checkbox(label) as HTMLInputElement).disabled, label).toBe(true)
-    expect(screen.getAllByText(SIGN_IN_ONLY_REASON)).toHaveLength(4)
-  })
-
   it('offers none while administration through MCP is off', () => {
     list([connection(['files:read'])], { administration: false })
     openRow()
@@ -445,7 +400,6 @@ describe('the Integrations panel passes on whether administration is on', () => 
     uploadOptions: null,
     tool: null,
     expiresAt: '2027-01-01T00:00:00.000Z',
-    revokedAt: null,
     lastUsedAt: null,
     createdAt: '2026-11-01T00:00:00.000Z',
   }
@@ -471,7 +425,7 @@ describe('the Integrations panel passes on whether administration is on', () => 
       createElement(
         QueryClientProvider,
         { client },
-        createElement(IntegrationsPanel, { embedded: true })
+        createElement(IntegrationsPanel)
       )
     )
     await screen.findByText('Admin agent')

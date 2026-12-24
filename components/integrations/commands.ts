@@ -1,5 +1,3 @@
-'use client'
-
 import { useState } from 'react'
 
 import { apiRequest } from '@/lib/client/request'
@@ -9,10 +7,9 @@ import { useToast } from '@/hooks/use-toast'
 
 import { UPLOAD_PROFILES } from '../upload-profiles/profile-picker'
 
-/** What a command that gives no reason fails with. */
 const COMMAND_FAILED = 'Couldn’t save the integration. Try again.'
 
-/** Sends one command to the account's integrations; rejects with the reason. */
+/** Rejects with the server's reason, or with `fallback` when it gives none. */
 export function sendCommand<T = unknown>(
   command: Record<string, unknown>,
   fallback = COMMAND_FAILED
@@ -24,10 +21,6 @@ export function sendCommand<T = unknown>(
   })
 }
 
-export const failureReason = (error: unknown, fallback = COMMAND_FAILED) =>
-  error instanceof Error ? error.message : fallback
-
-/** Reads the lists again after a command. */
 export type Refresh = () => Promise<unknown>
 
 /**
@@ -39,30 +32,28 @@ export function useRefreshAfter(refresh: Refresh): Refresh {
   return () => Promise.all([refresh(), profilesChanged()])
 }
 
-/**
- * Runs a dialog's command, busy until it ends. Resolves to why it was
- * refused, for the dialog to show, or to nothing when it went through.
- */
-export function whileBusy(
+/** Runs a dialog's command, busy until it ends, and shows why it was refused. */
+export async function runInDialog(
   dialog: { onBusyChange: (busy: boolean) => void },
-  work: () => Promise<void>,
-  fallback: string
-): Promise<string> {
+  onError: (error: string) => void,
+  work: () => Promise<void>
+) {
+  onError('')
   dialog.onBusyChange(true)
-  return work()
-    .then(
-      () => '',
-      (reason: unknown) => failureReason(reason, fallback)
-    )
-    .finally(() => dialog.onBusyChange(false))
+  try {
+    await work()
+  } catch (error) {
+    onError((error as Error).message)
+  } finally {
+    dialog.onBusyChange(false)
+  }
 }
 
-/** Runs a command from a row, saying how it went in a toast. */
 export type Run = (
   command: Record<string, unknown>,
   /** What to say once it is done. */
   done: string
-) => Promise<boolean>
+) => Promise<void>
 
 /**
  * Commands that need no form (pause, test, retry, delete): one at a time,
@@ -71,20 +62,16 @@ export type Run = (
 export function useRun(refresh: Refresh): { busy: boolean; run: Run } {
   const { toast } = useToast()
   const [busy, setBusy] = useState(false)
-  function run(command: Record<string, unknown>, done: string) {
+  async function run(command: Record<string, unknown>, done: string) {
     setBusy(true)
-    return sendCommand(command)
-      .then(
-        () => null,
-        (error: unknown) => failureReason(error)
-      )
-      .then(async (failed) => {
-        if (failed) toast({ title: failed, variant: 'destructive' })
-        else toast({ title: done })
-        await refresh()
-        return !failed
-      })
-      .finally(() => setBusy(false))
+    try {
+      await sendCommand(command)
+      toast({ title: done })
+    } catch (error) {
+      toast({ title: (error as Error).message, variant: 'destructive' })
+    }
+    await refresh()
+    setBusy(false)
   }
   return { busy, run }
 }

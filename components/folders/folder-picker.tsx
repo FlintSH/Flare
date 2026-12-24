@@ -218,12 +218,7 @@ function useNewFolder({
     try {
       folder = await createFolder(wanted, parent, signal)
     } catch (failure) {
-      if (!signal.aborted)
-        setError(
-          failure instanceof Error
-            ? failure.message
-            : 'Couldn’t create this folder. Try again.'
-        )
+      if (!signal.aborted) setError((failure as Error).message)
     }
     if (signal.aborted) return
     setBusy(false)

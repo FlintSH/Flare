@@ -18,7 +18,11 @@ import {
   routeNeeds,
 } from '@/lib/permissions/actions'
 import { ADMIN_PERMISSIONS } from '@/lib/permissions/admin-actions'
-import type { Permission } from '@/lib/permissions/catalog'
+import {
+  type Permission,
+  type PermissionSubject,
+  hasPermission,
+} from '@/lib/permissions/catalog'
 import { settingsFieldPermission } from '@/lib/permissions/settings'
 
 /** What a call, or one of its effects, needs on top of being authenticated. */
@@ -670,3 +674,19 @@ export function scopeAvailable(
     )
   })
 }
+
+/** Of these scopes, those the account's role cannot use through MCP right now. */
+export const scopesBeyondRole = (
+  account: PermissionSubject,
+  scopes: readonly string[],
+  administration: boolean
+) =>
+  scopes.filter(
+    (scope) =>
+      !scopeAvailable(
+        scope,
+        (permission) => hasPermission(account, permission),
+        true,
+        administration
+      )
+  )

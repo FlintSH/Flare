@@ -1,5 +1,3 @@
-'use client'
-
 import { useRef, useState } from 'react'
 
 import { ChevronDown } from 'lucide-react'
@@ -22,7 +20,6 @@ import { useNewIntent } from '@/hooks/use-new-intent'
 import { useTags } from '@/hooks/use-tags'
 
 import { ActionCardHeader, AddTrigger } from './action-card-header'
-import { useRun } from './commands'
 import { AgentRow } from './connected-agents'
 import { listConnections, uploadsWith } from './connection-model'
 import { NewConnectionDialog, type NewKind } from './new-connection-dialog'
@@ -46,7 +43,6 @@ export function ConnectionsCard({
 }) {
   const [start, setStart] = useState<NewKind | null>(null)
   const addButton = useRef<HTMLButtonElement>(null)
-  const { busy, run } = useRun(env.refresh)
   const abilities = useUploadAbilities()
   const profiles = useUploadProfiles()
   const folders = useFolders()
@@ -137,8 +133,6 @@ export function ConnectionsCard({
                       tags,
                       canShare: abilities.share,
                     })}
-                    busy={busy}
-                    run={run}
                     onDeleted={focusAdd}
                   />
                 )
@@ -181,10 +175,7 @@ function OlderSetups() {
     <Collapsible className="rounded-xl border bg-muted/30">
       <CollapsibleTrigger className="group flex w-full items-center justify-between gap-3 rounded-xl p-4 text-left text-sm font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background">
         Older setups
-        <ChevronDown
-          className="h-4 w-4 shrink-0 transition-transform group-data-[state=open]:rotate-180"
-          aria-hidden="true"
-        />
+        <ChevronDown className="h-4 w-4 shrink-0 transition-transform group-data-[state=open]:rotate-180" />
       </CollapsibleTrigger>
       <CollapsibleContent className="px-4 pb-4">
         <UploadToken />

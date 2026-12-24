@@ -113,11 +113,7 @@ function useFolderRequest(blocked: boolean) {
     try {
       await operation()
     } catch (error) {
-      setError(
-        error instanceof Error
-          ? error.message
-          : 'Couldn’t update this folder. Try again.'
-      )
+      setError((error as Error).message)
     }
     setBusy(false)
   }

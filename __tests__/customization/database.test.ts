@@ -810,28 +810,24 @@ suite('customization contracts against disposable PostgreSQL', () => {
       for (const body of [
         { action: 'update-token', id: theirs.id, name: 'Taken' },
         { action: 'rotate-token', id: theirs.id },
-        { action: 'revoke-token', id: theirs.id },
+        { action: 'delete-token', id: theirs.id },
       ])
         expect((await command(body)).body).toEqual({
-          error: 'Token not found or already revoked.',
+          error: 'Token not found.',
         })
-      expect(
-        (await command({ action: 'delete-token', id: theirs.id })).body
-      ).toEqual({ error: 'Token not found.' })
       expect(await stored(theirs.id)).toMatchObject({
         name: 'Theirs',
         hash: 'their-digest',
-        revokedAt: null,
       })
 
-      // A revoked token stays revoked: no edit and no new secret.
-      await command({ action: 'revoke-token', id: mine.body.token.id })
+      // A deleted token stays gone: no edit and no new secret.
+      await command({ action: 'delete-token', id: mine.body.token.id })
       for (const body of [
         { action: 'update-token', id: mine.body.token.id, name: 'Back' },
         { action: 'rotate-token', id: mine.body.token.id },
       ])
         expect((await command(body)).body).toEqual({
-          error: 'Token not found or already revoked.',
+          error: 'Token not found.',
         })
       expect(await asToken(mine.body.secret)).toBeNull()
 
@@ -943,8 +939,7 @@ suite('customization contracts against disposable PostgreSQL', () => {
       // The other token is untouched.
       expect(await asToken(other.body.secret)).not.toBeNull()
 
-      // Deleting removes the row, live or revoked, and its transfer URLs.
-      await command({ action: 'revoke-token', id: other.body.token.id })
+      // Deleting removes the row and its transfer URLs.
       expect(
         (await command({ action: 'delete-token', id: other.body.token.id }))
           .body
@@ -1044,8 +1039,6 @@ suite('customization contracts against disposable PostgreSQL', () => {
       const own = await bind('Own settings', {
         uploadOptions: { visibility: 'PRIVATE', expiration: 'HOUR' },
       })
-      const revoked = await bind('Revoked')
-      await command({ action: 'revoke-token', id: revoked.body.token.id })
       const expired = await bind('Expired')
       await prisma.apiToken.update({
         where: { id: expired.body.token.id },
@@ -1124,7 +1117,7 @@ suite('customization contracts against disposable PostgreSQL', () => {
         expiryAction: 'SET_PRIVATE',
         folderId: null,
       }
-      for (const { body } of [plain, revoked, expired])
+      for (const { body } of [plain, expired])
         expect(await stored(body.token.id)).toMatchObject({
           profileId: null,
           uploadOptions: kept,

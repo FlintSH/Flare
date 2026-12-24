@@ -429,6 +429,7 @@ model ApiToken {
   // `flameshot`, `spectacle` or `bash`. Null for a plain API token.
   tool          String?
   expiresAt     DateTime?
+  // Only 3.2.2 and earlier set this: tokens are now deleted, not revoked.
   revokedAt     DateTime?
   lastUsedAt    DateTime?
   createdAt     DateTime  @default(now())

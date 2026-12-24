@@ -1,5 +1,3 @@
-'use client'
-
 import { type ReactNode, useId, useState } from 'react'
 
 import { ChevronDown, ExternalLink, Info } from 'lucide-react'
@@ -46,7 +44,6 @@ export function ConnectAgent({
   unsaved,
   lead,
 }: {
-  /** The MCP endpoint clients connect to. */
   url: string
   dialog: DialogState
   /** The dialog's other forms hold something that closing would lose. */
@@ -89,7 +86,6 @@ export function ConnectAgent({
                 Client
               </p>
               <ChipRadio
-                compact
                 labelledBy={`${id}-client`}
                 value={clientId}
                 onValueChange={(value) => setClientId(value as AgentClientId)}
@@ -123,7 +119,7 @@ function ClientSteps({ client, url }: { client: AgentClient; url: string }) {
   if (blocked)
     return (
       <Alert variant="info" role="status">
-        <Info aria-hidden="true" />
+        <Info />
         <AlertDescription>{blocked}</AlertDescription>
       </Alert>
     )
@@ -271,7 +267,7 @@ function InstallLink({ link }: { link: AgentLink }) {
     <div className="flex flex-wrap gap-2">
       <Button asChild>
         <a href={link.href} rel="noreferrer">
-          <ExternalLink aria-hidden="true" />
+          <ExternalLink />
           {link.label}
         </a>
       </Button>
@@ -330,10 +326,7 @@ function SetupSteps({ setup }: { setup: AgentSetup }) {
         <Collapsible className="rounded-xl border bg-muted/30">
           <CollapsibleTrigger className="group flex w-full items-center justify-between gap-3 rounded-xl p-4 text-left text-sm font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background">
             Other ways to set it up
-            <ChevronDown
-              className="h-4 w-4 shrink-0 transition-transform group-data-[state=open]:rotate-180"
-              aria-hidden="true"
-            />
+            <ChevronDown className="h-4 w-4 shrink-0 transition-transform group-data-[state=open]:rotate-180" />
           </CollapsibleTrigger>
           <CollapsibleContent className="space-y-4 px-4 pb-4">
             {others.map((other) => (
