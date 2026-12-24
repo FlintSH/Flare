@@ -17,137 +17,13 @@ import type { StorageProvider } from './types'
 
 export const STORAGE_DELETION_CONCURRENCY = 4
 export const STORAGE_DELETION_LEASE_MS = 120_000
-export const STORAGE_DELETION_HEARTBEAT_MS = 30_000
 export const STORAGE_DELETION_RETRY_MS = 30_000
 export const STORAGE_DELETION_MAX_RETRY_MS = 3_600_000
 /**
- * How long one try, finding the storage and deleting from it, may take
- * before it is retried later instead. Longer than S3's own cleanup deadlines
- * (30 s to tidy a data export's unfinished uploads, then 30 s to delete).
+ * How long finding the storage and deleting from it may take before the job
+ * is retried later. Shorter than the lease, so the lease needs no renewal.
  */
 export const STORAGE_DELETION_DEADLINE_MS = 90_000
-
-// Deletes sent that storage hasn't answered yet, by target and path. A retry
-// never piles another request onto a delete still outstanding.
-const pendingKey = Symbol.for('flare.storage.pending-deletions')
-// Local deletes running per process. A local delete can't be cancelled, so a
-// volume that stops answering keeps each one's file system thread: one at a
-// time, which is plenty for deletes that take moments.
-const localKey = Symbol.for('flare.storage.local-deletions')
-const processState = globalThis as typeof globalThis & {
-  [pendingKey]?: Set<string>
-  [localKey]?: { running: number; waiting: (() => void)[] }
-}
-const pending = (processState[pendingKey] ??= new Set())
-const local = (processState[localKey] ??= { running: 0, waiting: [] })
-export const STORAGE_DELETION_LOCAL_AT_ONCE = 1
-/**
- * How long a local delete waits for a slot. Healthy deletes take moments; a
- * job still waiting gives its claim back, so a hung volume's backlog can't
- * hold every claim slot while other storage has work.
- */
-export const STORAGE_DELETION_SLOT_WAIT_MS = 5_000
-
-class StillDeleting extends Error {}
-
-/**
- * Waits for a local delete slot; the returned function gives it back. A slot
- * given back goes straight to the job that has waited longest, so a newcomer
- * can't take it first.
- */
-async function localSlot(signal: AbortSignal): Promise<() => void> {
-  signal.throwIfAborted()
-  if (local.running < STORAGE_DELETION_LOCAL_AT_ONCE) local.running++
-  else
-    await new Promise<void>((resolve, reject) => {
-      let settled = false
-      const giveUp = () => {
-        if (settled) return
-        settled = true
-        clearTimeout(timer)
-        signal.removeEventListener('abort', giveUp)
-        const index = local.waiting.indexOf(next)
-        if (index !== -1) local.waiting.splice(index, 1)
-        reject(new StillDeleting())
-      }
-      // Called with the slot already this job's.
-      const next = () => {
-        if (settled) return
-        settled = true
-        clearTimeout(timer)
-        signal.removeEventListener('abort', giveUp)
-        resolve()
-      }
-      const timer = setTimeout(giveUp, STORAGE_DELETION_SLOT_WAIT_MS)
-      local.waiting.push(next)
-      signal.addEventListener('abort', giveUp, { once: true })
-    })
-  let given = false
-  return () => {
-    if (given) return
-    given = true
-    const next = local.waiting.shift()
-    if (next) next()
-    else local.running--
-  }
-}
-
-/** Finds the job's storage and deletes from it, giving up at the deadline. */
-async function deleteWithDeadline(
-  job: StorageDeletion,
-  jobSignal: AbortSignal
-): Promise<void> {
-  const key = JSON.stringify([job.provider, job.target, job.path])
-  const stop = new AbortController()
-  // The job's own deadline stops this try too.
-  const onJobStop = () => stop.abort(jobSignal.reason)
-  jobSignal.addEventListener('abort', onJobStop, { once: true })
-  let waiting = false
-  const work = (async () => {
-    const storage = await deletionProvider(job)
-    stop.signal.throwIfAborted()
-    if (!(await renewLease(job))) throw new LeaseLost()
-    // Already being deleted: no need to wait for a slot to find that out.
-    if (pending.has(key)) throw new StillDeleting()
-    waiting = storage.kind === 'local'
-    const release = waiting ? await localSlot(stop.signal) : () => {}
-    waiting = false
-    // A try given up on before this point never sends its delete, and
-    // neither does one whose path another try is deleting: checked and
-    // reserved together, just before sending.
-    if (stop.signal.aborted || pending.has(key)) {
-      release()
-      throw stop.signal.aborted ? stop.signal.reason : new StillDeleting()
-    }
-    pending.add(key)
-    try {
-      await storage.deleteFile(job.path, stop.signal)
-    } catch (error) {
-      if (!isMissingObject(error)) throw error
-    } finally {
-      pending.delete(key)
-      release()
-    }
-  })()
-  work.catch(() => {})
-  let deadline: NodeJS.Timeout | undefined
-  try {
-    await Promise.race([
-      work,
-      new Promise<never>((_, reject) => {
-        deadline = setTimeout(() => {
-          // Still waiting behind deletes storage hasn't answered.
-          const held = waiting
-          stop.abort(new Error('Storage deletion timed out'))
-          reject(held ? new StillDeleting() : stop.signal.reason)
-        }, STORAGE_DELETION_DEADLINE_MS)
-      }),
-    ])
-  } finally {
-    clearTimeout(deadline)
-    jobSignal.removeEventListener('abort', onJobStop)
-  }
-}
 
 /** The caller establishes ownership and commits this with the record mutation. */
 export async function queueStorageDeletion(
@@ -253,7 +129,6 @@ export async function claimStorageDeletions(): Promise<StorageDeletion[]> {
 }
 
 class StorageTargetUnknown extends Error {}
-class LeaseLost extends Error {}
 
 async function deletionProvider(
   job: StorageDeletion
@@ -277,67 +152,43 @@ function leaseWhere(job: StorageDeletion) {
   }
 }
 
-async function renewLease(job: StorageDeletion): Promise<boolean> {
-  const renewed = await prisma.storageDeletion.updateMany({
-    where: leaseWhere(job),
-    data: { leaseUntil: new Date(Date.now() + STORAGE_DELETION_LEASE_MS) },
-  })
-  return renewed.count === 1
+async function deleteObject(
+  job: StorageDeletion,
+  signal: AbortSignal
+): Promise<void> {
+  const storage = await deletionProvider(job)
+  try {
+    await storage.deleteFile(job.path, signal)
+  } catch (error) {
+    if (!isMissingObject(error)) throw error
+  }
 }
 
 /** Storage I/O runs outside transactions; only the current lease may acknowledge. */
 export async function processStorageDeletion(
   job: StorageDeletion
 ): Promise<boolean> {
-  // A database wait that never ends gives up the job, not the worker. One
-  // deadline covers the whole job: once it passes, nothing late starts a
-  // heartbeat or a delete, so the lease runs out and any process claims it.
-  const jobStop = new AbortController()
-  const deadline = setTimeout(
-    () => jobStop.abort(new Error('Storage cleanup job timed out')),
-    STORAGE_DELETION_LEASE_MS
-  )
-  const gaveUp = new Promise<false>((resolve) =>
-    jobStop.signal.addEventListener('abort', () => resolve(false), {
-      once: true,
-    })
-  )
-  // A job given up on may still finish in the background; every write it
-  // makes is fenced by its lease, so a late audit event is all it can add.
-  try {
-    return await Promise.race([processWithinLease(job, jobStop.signal), gaveUp])
-  } finally {
-    clearTimeout(deadline)
-  }
-}
-
-async function processWithinLease(
-  job: StorageDeletion,
-  signal: AbortSignal
-): Promise<boolean> {
-  if (job.writePending || !job.leaseId || !(await renewLease(job))) return false
-  if (signal.aborted) return false
-  let heartbeatBusy = false
-  const heartbeat = setInterval(() => {
-    if (heartbeatBusy) return
-    heartbeatBusy = true
-    void renewLease(job)
-      .catch(() => false)
-      .finally(() => {
-        heartbeatBusy = false
-      })
-  }, STORAGE_DELETION_HEARTBEAT_MS)
-  heartbeat.unref()
-  const stopRenewing = () => clearInterval(heartbeat)
-  signal.addEventListener('abort', stopRenewing, { once: true })
+  if (job.writePending || !job.leaseId) return false
+  const renewed = await prisma.storageDeletion.updateMany({
+    where: leaseWhere(job),
+    data: { leaseUntil: new Date(Date.now() + STORAGE_DELETION_LEASE_MS) },
+  })
+  if (renewed.count !== 1) return false
+  const stop = new AbortController()
+  let deadline: NodeJS.Timeout | undefined
   try {
     validateStoragePath(job.path)
-    try {
-      await deleteWithDeadline(job, signal)
-    } catch (error) {
-      if (error instanceof LeaseLost) return false
-      throw error
-    }
+    // A local delete ignores the signal once sent, so the race is what stops
+    // waiting for a hung volume.
+    await Promise.race([
+      deleteObject(job, stop.signal),
+      new Promise<never>((_, reject) => {
+        deadline = setTimeout(() => {
+          stop.abort()
+          reject(new Error('Storage deletion timed out'))
+        }, STORAGE_DELETION_DEADLINE_MS)
+      }),
+    ])
     const completed = await prisma.storageDeletion.deleteMany({
       where: leaseWhere(job),
     })
@@ -372,9 +223,7 @@ async function processWithinLease(
             ? 'Unknown storage provenance'
             : error instanceof StorageTargetChangedError
               ? 'Storage target changed'
-              : error instanceof StillDeleting
-                ? 'Storage has not answered earlier deletes; retry scheduled'
-                : 'Storage deletion failed; retry scheduled',
+              : 'Storage deletion failed; retry scheduled',
       },
     })
     const delay = Math.min(
@@ -397,14 +246,11 @@ async function processWithinLease(
             ? 'Storage provenance is unknown; verify the original object location before assigning a cleanup target.'
             : error instanceof StorageTargetChangedError
               ? 'Storage target changed; restore matching S3 bucket, region, endpoint and path style to resume cleanup.'
-              : error instanceof StillDeleting
-                ? 'Storage has not answered earlier deletes; retrying. Check that the storage volume or bucket responds.'
-                : 'Storage deletion failed; retrying. Check storage credentials, connectivity and permissions.',
+              : 'Storage deletion failed; retrying. Check storage credentials, connectivity and permissions.',
       },
     })
     return false
   } finally {
-    clearInterval(heartbeat)
-    signal.removeEventListener('abort', stopRenewing)
+    clearTimeout(deadline)
   }
 }

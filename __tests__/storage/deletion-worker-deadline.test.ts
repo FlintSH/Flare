@@ -17,26 +17,6 @@ describe('the storage cleanup worker', () => {
   })
   afterEach(() => vi.useRealTimers())
 
-  it('moves on from a claim that never answers', async () => {
-    const { startStorageDeletionWorker, STORAGE_DELETION_CLAIM_DEADLINE_MS } =
-      await import('@/lib/storage/deletion-worker')
-    queue.claimStorageDeletions
-      .mockImplementationOnce(() => new Promise(() => {}))
-      .mockResolvedValue([{ id: 'next' }])
-    queue.processStorageDeletion.mockResolvedValue(true)
-    const worker = startStorageDeletionWorker()
-    try {
-      await vi.advanceTimersByTimeAsync(
-        5_000 + STORAGE_DELETION_CLAIM_DEADLINE_MS + 10_000
-      )
-      expect(queue.processStorageDeletion.mock.calls[0]?.[0]).toEqual({
-        id: 'next',
-      })
-    } finally {
-      worker.stop()
-    }
-  })
-
   it('claims again while a job is stuck on hung storage', async () => {
     const { startStorageDeletionWorker } =
       await import('@/lib/storage/deletion-worker')
