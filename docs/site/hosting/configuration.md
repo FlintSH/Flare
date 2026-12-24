@@ -59,7 +59,9 @@ Flare needs PostgreSQL 13 or later. Each Flare process keeps two connection pool
 - **Prisma's pool** serves pages, the API, writes, administration, and background workers. It holds up to `connection_limit` connections, or twice the machine's physical CPU count plus one when the URL doesn't set it (9 on a machine with four physical CPUs). For example, `postgresql://flare:password@db:5432/flare?schema=public&connection_limit=5` caps it at 5.
 - **The direct pool** uses Bun's built-in `Bun.SQL` client for the busiest requests: file delivery (raw, direct, media, and download links, `/api/files/…`, thumbnails, OCR text, and the MCP server's file lookups and transfers) and short-link redirects. It opens one connection at startup and adds another only while all of its connections are busy, up to 4, or `connection_limit` when that is lower, or exactly [`FLARE_PG_POOL_MAX`](#core-environment-variables) when set. A connection left idle for 30 seconds closes.
 
-View, download, and click totals and the audit events of successful reads are saved on up to 2 connections of their own (1 when the direct pool may open only 1), so a write that waits never holds up a file. One process therefore uses at most `connection_limit` plus 6 connections, or `connection_limit` plus `FLARE_PG_POOL_MAX` plus 2. Leave that much room for every running process, replicas included, within PostgreSQL's `max_connections`, beside backups, migrations, and other clients.
+One process therefore uses at most `connection_limit` plus 4 connections, or `connection_limit` plus `FLARE_PG_POOL_MAX`. Leave that much room for every running process, replicas included, within PostgreSQL's `max_connections`, beside backups, migrations, and other clients.
+
+Each process also opens up to 2 connections that only save view, download, and click totals and the audit events of successful reads (1 when the direct pool may open only 1), so a write that waits never holds up a file. Add them to that room.
 
 The direct pool reads `DATABASE_URL` the way Prisma does:
 
