@@ -60,7 +60,7 @@ export async function exportAccountData(
     // turn that granted the queued stream slot.
     signal.throwIfAborted()
     const snapshotAt = new Date()
-    const { archive } = accountArchive(account, {
+    const { archive } = await accountArchive(account, {
       storage,
       snapshotAt,
       signal: stopped,

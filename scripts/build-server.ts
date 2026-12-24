@@ -4,6 +4,7 @@ import { promisify } from 'node:util'
 import { brotliCompress, constants as zlibConstants } from 'node:zlib'
 
 import { CHILD_SCRIPTS } from '../lib/runtime/child-scripts'
+import { checkStartImports } from './start-imports'
 
 const brotliCompressAsync = promisify(brotliCompress)
 
@@ -81,6 +82,7 @@ async function bundle(
     }
     process.exit(1)
   }
+  checkStartImports(options.entrypoints, result.metafile!)
   for (const file of Object.keys(result.metafile!.inputs)) bundled.add(file)
 
   // A stack trace needs only the positions from a map, and the copies of the

@@ -2,14 +2,21 @@ import { type FlareConfig, getConfig } from '@/lib/config'
 import { loggers } from '@/lib/logger'
 
 import { LocalStorageProvider } from './providers/local'
-import { S3StorageProvider } from './providers/s3'
 import { storageSettingsSchema } from './settings'
 import type { StorageProvider } from './types'
 
 const logger = loggers.storage
 
 export type { StorageProvider, RangeOptions } from './types'
-export { LocalStorageProvider, S3StorageProvider }
+export { LocalStorageProvider }
+
+/** The AWS SDK takes megabytes of memory, so only S3 storage loads it. */
+let s3Module: typeof import('./providers/s3') | undefined
+
+/** Must finish before a provider for S3 settings is built. */
+export async function loadS3Provider(): Promise<void> {
+  s3Module ??= await import('./providers/s3')
+}
 
 type SavedStorage = Pick<
   FlareConfig['settings']['general']['storage'],
@@ -31,7 +38,10 @@ export function createStorageProvider(storage: SavedStorage): StorageProvider {
     throw new StorageSettingsError(settings.error.issues[0].message)
   const { provider, s3 } = settings.data
   return provider === 's3'
-    ? new S3StorageProvider({ ...s3, endpoint: s3.endpoint || undefined })
+    ? new s3Module!.S3StorageProvider({
+        ...s3,
+        endpoint: s3.endpoint || undefined,
+      })
     : new LocalStorageProvider()
 }
 
@@ -104,5 +114,7 @@ export function savedStorageProvider(storage: SavedStorage): StorageProvider {
 }
 
 export async function getStorageProvider(): Promise<StorageProvider> {
-  return savedStorageProvider((await getConfig()).settings.general.storage)
+  const { storage } = (await getConfig()).settings.general
+  if (storage.provider === 's3') await loadS3Provider()
+  return savedStorageProvider(storage)
 }

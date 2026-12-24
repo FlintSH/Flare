@@ -80,6 +80,7 @@ vi.mock('@/lib/storage', async () => {
   }
   return {
     getStorageProvider: vi.fn(async () => storage),
+    loadS3Provider: async () => {},
     savedStorageProvider: () => storage,
     StorageSettingsError: class extends Error {},
   }
