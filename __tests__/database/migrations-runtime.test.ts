@@ -1,5 +1,7 @@
 import type { PrismaClient } from '@prisma/client'
 import { type ChildProcess, spawn } from 'node:child_process'
+import { once } from 'node:events'
+import { type AddressInfo, createServer } from 'node:net'
 import path from 'node:path'
 import {
   afterAll,
@@ -137,6 +139,7 @@ function run(url: string, ...args: string[]) {
 }
 
 const PREPARE = 'server/prepare.ts'
+const START = 'server/start.ts'
 const PRISMA_CLI = 'node_modules/prisma/build/index.js'
 
 /** Waits for a program to end and returns its exit status and output. */
@@ -578,5 +581,74 @@ suite('database migrations', () => {
         expect(program.output.text).toMatch(/Stopping before Flare starts\s*$/)
       }
     )
+  })
+
+  describe('server/start.ts', () => {
+    afterEach(() => vi.unstubAllEnvs())
+
+    /** Starts Flare as the image does, and stops it once it listens. */
+    async function start(url: URL) {
+      const probe = createServer().listen(0, '127.0.0.1')
+      await once(probe, 'listening')
+      vi.stubEnv('PORT', String((probe.address() as AddressInfo).port))
+      vi.stubEnv('FLARE_LISTEN_HOST', '127.0.0.1')
+      probe.close()
+      await once(probe, 'close')
+
+      const program = run(url.href, START)
+      let running = true
+      void program.ended.then(() => (running = false))
+      await vi.waitFor(
+        () => {
+          if (running) expect(program.output.text).toContain('listening on')
+        },
+        { timeout: 30_000 }
+      )
+      program.child.kill('SIGTERM')
+      return result(program)
+    }
+
+    it('prepares the database only when there is something to do', async () => {
+      const url = await emptyDatabase('entry')
+      const first = await start(url)
+      expect(first).toMatchObject({ status: 0 })
+      expect(first.text).toContain('Running database migrations')
+      const client = await open(url)
+      expect(await history(client)).toEqual(
+        all.map(({ name }) => `${name} finished`)
+      )
+
+      const second = await start(url)
+      expect(second).toMatchObject({ status: 0 })
+      expect(second.text).toContain('Database is up to date.')
+      expect(second.text).not.toContain('Running')
+
+      const user = await client.user.create({
+        data: { name: 'test', urlId: 'test', uploadToken: 'test' },
+      })
+      const { id } = await client.file.create({
+        data: {
+          name: 'a.txt',
+          urlPath: '/a.txt',
+          mimeType: 'text/plain',
+          size: 1,
+          path: 'a.txt',
+          password: 'legacy secret',
+          userId: user.id,
+        },
+      })
+      expect(await start(url)).toMatchObject({ status: 0 })
+      const file = await client.file.findUniqueOrThrow({ where: { id } })
+      expect(file.password).toMatch(/^\$argon2id\$/)
+
+      // A migration is missing, but its tables are already there.
+      await client.$executeRaw`DELETE FROM _prisma_migrations WHERE migration_name = ${all[0].name}`
+      for (const code of ['P3018', 'P3009']) {
+        const failed = await start(url)
+        expect(failed).toMatchObject({ status: 1 })
+        expect(failed.text).toContain(code)
+        expect(failed.text).not.toContain('listening on')
+      }
+    })
   })
 })
