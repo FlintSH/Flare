@@ -2,8 +2,8 @@ import type { UserResponse } from '@/types/dto/user'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { type AuditContext, auditContext } from '@/lib/audit/context'
-import { EmailRateLimitError } from '@/lib/email/rate-limit'
 import { DEFAULT_EMAIL_CONFIG } from '@/lib/email/schema'
+import { HttpError } from '@/lib/http/errors'
 import {
   TOOL_CATALOG,
   type ToolName,
@@ -747,7 +747,9 @@ describe('update_user', () => {
   })
 
   it("passes on a single change's failure as it is: nothing was saved", async () => {
-    mocks.emailAction.mockRejectedValue(new EmailRateLimitError(60))
+    mocks.emailAction.mockRejectedValue(
+      new HttpError(429, 'Too many email requests. Please try again later.')
+    )
     await expect(
       call('update_user', { user: 'sam', email_verification: 'resend' })
     ).rejects.toThrow('Too many email requests. Please try again later.')

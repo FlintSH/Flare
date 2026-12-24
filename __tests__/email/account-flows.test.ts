@@ -7,7 +7,6 @@ import {
   enrollEmail,
   resendVerification,
 } from '@/lib/email/account'
-import { EmailRateLimitError } from '@/lib/email/rate-limit'
 import { DEFAULT_EMAIL_CONFIG, type EmailConfig } from '@/lib/email/schema'
 
 const mocks = vi.hoisted(() => {
@@ -152,12 +151,5 @@ describe('email account transaction invariants', () => {
     )
     // Must not call findFirst with a null email filter.
     expect(mocks.tx.emailToken.findFirst).not.toHaveBeenCalled()
-  })
-
-  it('EmailRateLimitError exposes retryAfter without constructor parameter properties', () => {
-    const err = new EmailRateLimitError(42)
-    expect(err.retryAfter).toBe(42)
-    expect(err.status).toBe(429)
-    expect(err.headers).toEqual({ 'Retry-After': '42' })
   })
 })

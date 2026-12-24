@@ -8,17 +8,10 @@ import {
   VISIBILITY_FILTERS,
 } from '@/lib/library/contract'
 
-export class FileListInputError extends HttpError {
-  constructor(message: string) {
-    super(400, message)
-    this.name = 'FileListInputError'
-  }
-}
-
 function dateValue(value: string, name: string): Date {
   const date = new Date(value)
   if (Number.isNaN(date.getTime()))
-    throw new FileListInputError(`${name} must be a valid date`)
+    throw new HttpError(400, `${name} must be a valid date`)
   return date
 }
 
@@ -48,7 +41,8 @@ export function fileListFilters(
       new Set(ids).size !== ids.length ||
       ids.some((id) => !id || id.length > 128 || /[\s\x00-\x1f\x7f]/.test(id))
     )
-      throw new FileListInputError(
+      throw new HttpError(
+        400,
         `ids must contain 1 to ${BATCH_LIMIT} distinct file IDs, each at most 128 characters without whitespace or control characters`
       )
     add({ id: { in: ids } }, Prisma.sql`f.id IN (${Prisma.join(ids)})`)
@@ -140,7 +134,8 @@ export function fileListFilters(
           : option.value === value
       )
       if (!filter)
-        throw new FileListInputError(
+        throw new HttpError(
+          400,
           'visibility must be public, private, or hasPassword'
         )
       if ('visibility' in filter) {

@@ -1,7 +1,7 @@
 import { Prisma } from '@prisma/client'
 
 import { prisma } from '@/lib/database/prisma'
-import { TagError } from '@/lib/tags/service'
+import { HttpError } from '@/lib/http/errors'
 
 type FileTagMembership = {
   id: string
@@ -27,7 +27,7 @@ export async function fileTagMembership(userId: string, fileIds: string[]) {
     GROUP BY f.id
   `)
   if (files.length !== ids.length)
-    throw new TagError('One or more files are no longer available.', 404)
+    throw new HttpError(404, 'One or more files are no longer available.')
   const byId = new Map(files.map((file) => [file.id, file]))
   return ids.map((id) => byId.get(id)!)
 }

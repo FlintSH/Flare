@@ -1,8 +1,8 @@
 'use client'
 
 import { apiRequest } from '@/lib/client/request'
+import type { FolderView } from '@/lib/folders/constants'
 import { folderTrail } from '@/lib/folders/navigation'
-import type { FolderView } from '@/lib/folders/schema'
 import { LIBRARY_LISTS } from '@/lib/library/changes'
 
 import { useLibraryList } from '@/hooks/use-library-list'

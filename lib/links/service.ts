@@ -12,13 +12,6 @@ import type {
   ShortLink,
 } from '@/lib/links/schema'
 
-class ShortLinkError extends HttpError {
-  constructor(message: string, status: number) {
-    super(status, message)
-    this.name = 'ShortLinkError'
-  }
-}
-
 const shortLinkSelect = {
   id: true,
   shortCode: true,
@@ -91,7 +84,7 @@ async function createCustomLink(
         where: { shortCode: { equals: code, mode: 'insensitive' } },
         select: { id: true },
       })
-      if (taken) throw new ShortLinkError(ENDING_TAKEN, 409)
+      if (taken) throw new HttpError(409, ENDING_TAKEN)
       return linkView(
         await tx.shortenedUrl.create({
           data: { shortCode: code, targetUrl, userId },
@@ -101,7 +94,7 @@ async function createCustomLink(
     })
   } catch (error) {
     // A generated code can still match exactly.
-    if (uniqueConflict(error)) throw new ShortLinkError(ENDING_TAKEN, 409)
+    if (uniqueConflict(error)) throw new HttpError(409, ENDING_TAKEN)
     throw error
   }
 }
@@ -126,7 +119,7 @@ export async function updateOwnShortLink(
     )
   } catch (error) {
     // Deleted between the check and the write.
-    if (recordNotFound(error)) throw new ShortLinkError('URL not found', 404)
+    if (recordNotFound(error)) throw new HttpError(404, 'URL not found')
     throw error
   }
 }
@@ -153,8 +146,8 @@ async function assertOwnLink(userId: string, id: string) {
     where: { id },
     select: { userId: true },
   })
-  if (!link) throw new ShortLinkError('URL not found', 404)
-  if (link.userId !== userId) throw new ShortLinkError('Unauthorized', 403)
+  if (!link) throw new HttpError(404, 'URL not found')
+  if (link.userId !== userId) throw new HttpError(403, 'Unauthorized')
 }
 
 /** The owner's links, newest first; with `id`, just that one (if theirs). */
@@ -177,7 +170,7 @@ export async function deleteOwnShortLink(userId: string, id: string) {
     await prisma.shortenedUrl.delete({ where: { id } })
   } catch (error) {
     // Deleted between the check and the delete.
-    if (recordNotFound(error)) throw new ShortLinkError('URL not found', 404)
+    if (recordNotFound(error)) throw new HttpError(404, 'URL not found')
     throw error
   }
 }
@@ -239,7 +232,7 @@ export async function deleteAccountShortLink(userId: string, id: string) {
   const { count } = await prisma.shortenedUrl.deleteMany({
     where: { id, userId },
   })
-  if (!count) throw new ShortLinkError('URL not found', 404)
+  if (!count) throw new HttpError(404, 'URL not found')
 }
 
 /**

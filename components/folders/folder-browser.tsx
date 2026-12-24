@@ -1,5 +1,3 @@
-'use client'
-
 import { type RefObject, useId, useRef, useState } from 'react'
 
 import {
@@ -29,8 +27,8 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
 
+import type { FolderView } from '@/lib/folders/constants'
 import { folderTrail } from '@/lib/folders/navigation'
-import type { FolderView } from '@/lib/folders/schema'
 import { UNFILED, uploadHref } from '@/lib/library/contract'
 import { allows } from '@/lib/permissions/actions'
 import Link from '@/lib/router/link'
@@ -253,7 +251,7 @@ function FolderToolbar({
             )
           }
         >
-          <FolderPlus className="h-4 w-4" aria-hidden="true" />
+          <FolderPlus className="h-4 w-4" />
           {/* Beside the library buttons a phone shows the icon alone; the
               name is still what a screen reader says. */}
           {compactCreate ? (
@@ -372,13 +370,12 @@ function LibraryNav({
           className="gap-1.5 px-2 text-sm text-muted-foreground sm:px-3"
         >
           {/* A phone gives the icon's room to New folder, beside it. */}
-          <Folder className="hidden h-4 w-4 sm:block" aria-hidden="true" />
+          <Folder className="hidden h-4 w-4 sm:block" />
           {inFolder ? 'Subfolders' : 'Folders'}
           <span className="tabular-nums">{folderCount}</span>
           <ChevronDown
-            aria-hidden="true"
             className={cn(
-              'h-3.5 w-3.5 transition-transform motion-reduce:transition-none',
+              'h-3.5 w-3.5 transition-transform',
               expanded && 'rotate-180'
             )}
           />
@@ -579,10 +576,7 @@ function FolderTrail({
                 key={folder.id}
                 className="flex min-w-0 shrink items-center gap-1"
               >
-                <ChevronRight
-                  aria-hidden="true"
-                  className="h-3.5 w-3.5 shrink-0"
-                />
+                <ChevronRight className="h-3.5 w-3.5 shrink-0" />
                 <button
                   data-flare-control
                   type="button"

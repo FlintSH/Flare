@@ -11,15 +11,7 @@ import {
   ENSURE_FOLDERS_MAX_DEPTH,
   ENSURE_FOLDERS_MAX_PATHS,
   FOLDER_NAME_MAX_LENGTH,
-  type FolderView,
 } from './constants'
-
-export {
-  ENSURE_FOLDERS_MAX_DEPTH,
-  ENSURE_FOLDERS_MAX_PATHS,
-  FOLDER_NAME_MAX_LENGTH,
-  type FolderView,
-}
 
 export const folderNameSchema = z
   .string()
