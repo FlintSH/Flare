@@ -5,6 +5,7 @@ import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Readable } from 'node:stream'
+import { buffer } from 'node:stream/consumers'
 import { gzipSync } from 'node:zlib'
 import * as tar from 'tar-stream'
 import {
@@ -1065,6 +1066,22 @@ suite('archive publication against disposable PostgreSQL', () => {
     expect((await extract(file.id)).status).toBe(403)
     expect(await prisma.file.count()).toBe(1)
   })
+  it('refuses to extract a TAR with a symlink or an entry outside its folder', async () => {
+    for (const hostile of [
+      { name: 'link.txt', type: 'symlink', linkname: '/etc/passwd' },
+      { name: '../escape.txt' },
+    ] as const) {
+      const pack = tar.pack()
+      pack.entry({ name: 'good.txt' }, 'good')
+      pack.entry(hostile, '')
+      pack.finalize()
+      const file = await source('hostile.tar', await buffer(pack))
+      expect((await extract(file.id)).status).toBe(400)
+    }
+    expect(await prisma.file.count()).toBe(2)
+    expect(await prisma.vaultFolder.count()).toBe(0)
+  })
+
   it('atomically extracts a private folder tree, preserves zero-byte files and sources, and bypasses the account default profile', async () => {
     const profile = await prisma.uploadProfile.create({
       data: {
