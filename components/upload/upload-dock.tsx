@@ -36,7 +36,6 @@ import { usePathname } from '@/lib/router/navigation'
 import {
   type FolderScanActivity,
   folderScanActivity,
-  setUploadDockMounted,
 } from '@/lib/uploads/activity'
 import { type LinkFormat, formatLink } from '@/lib/uploads/link-formats'
 import type { PauseState, TrayFile, UploadTray } from '@/lib/uploads/tray'
@@ -257,11 +256,6 @@ export function UploadDock() {
     confirmTarget,
     currentConfirmTarget
   )
-
-  useEffect(() => {
-    setUploadDockMounted(!onUploadPage)
-    return () => setUploadDockMounted(false)
-  }, [onUploadPage])
 
   useDockOffset(dockRef, visible)
 

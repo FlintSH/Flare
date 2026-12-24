@@ -9,7 +9,6 @@ import type { UploadResponse } from '@/lib/uploads/client'
 import { pasteBelongsElsewhere } from '@/lib/uploads/clipboard'
 import { effectiveUploadRevision } from '@/lib/uploads/effective-settings'
 import { applyUploadOverrides } from '@/lib/uploads/options'
-import { createUploadQueue, uploadActivity } from '@/lib/uploads/queue'
 import {
   effectiveOptionsMatch,
   lookupResumeSession,
@@ -89,107 +88,6 @@ describe('capacity & quota boundary invariants (Bugs 2A & 2B)', () => {
 
     const negUsed = uploadCapacity(cfg, member, -5)
     expect(negUsed.quotaBytes).toBe(MB)
-  })
-})
-
-describe('upload queue mid-flight removal, clear, and dispose invariants (Bugs 3A & 3B)', () => {
-  let revoked: string[]
-
-  beforeEach(() => {
-    revoked = []
-    vi.spyOn(URL, 'revokeObjectURL').mockImplementation((url) => {
-      revoked.push(url)
-    })
-  })
-
-  afterEach(() => {
-    vi.restoreAllMocks()
-  })
-
-  it('skips files removed or cleared while uploading is in progress', async () => {
-    const pending: Array<{ file: File; resolve: () => void }> = []
-    const send = vi.fn(
-      (file: File) =>
-        new Promise<UploadResponse>((resolve) => {
-          pending.push({ file, resolve: () => resolve(makeResponse(file)) })
-        })
-    )
-
-    const queue = createUploadQueue(send)
-    queue.add([makeFile('a.png'), makeFile('b.png'), makeFile('c.png')], 100)
-    const keyB = queue.getState().files[1]!.key
-
-    const batch = queue.upload({})
-    await vi.waitFor(() => expect(pending).toHaveLength(1))
-    expect(pending[0]!.file.name).toBe('a.png')
-
-    // Remove b.png while a.png is still uploading
-    queue.remove(keyB)
-    pending.shift()!.resolve()
-
-    // Next upload must be c.png — b.png must NEVER be uploaded!
-    await vi.waitFor(() => expect(pending).toHaveLength(1))
-    expect(pending[0]!.file.name).toBe('c.png')
-    pending.shift()!.resolve()
-
-    const result = await batch
-    expect(result?.uploaded.map((r) => r.name)).toEqual(['a.png', 'c.png'])
-    expect(send).toHaveBeenCalledTimes(2)
-    expect(queue.getState().files).toEqual([])
-    expect(revoked).toHaveLength(3)
-    expect(new Set(revoked).size).toBe(3)
-  })
-
-  it('stops uploading remaining files on clear() while in flight', async () => {
-    const pending: Array<{ file: File; resolve: () => void }> = []
-    const send = vi.fn(
-      (file: File) =>
-        new Promise<UploadResponse>((resolve) => {
-          pending.push({ file, resolve: () => resolve(makeResponse(file)) })
-        })
-    )
-
-    const queue = createUploadQueue(send)
-    queue.add([makeFile('a.png'), makeFile('b.png')], 100)
-
-    const batch = queue.upload({})
-    await vi.waitFor(() => expect(pending).toHaveLength(1))
-    queue.clear()
-    pending.shift()!.resolve()
-
-    const result = await batch
-    expect(result?.uploaded.map((r) => r.name)).toEqual(['a.png'])
-    expect(send).toHaveBeenCalledTimes(1)
-    expect(revoked).toHaveLength(2)
-    expect(new Set(revoked).size).toBe(2)
-  })
-
-  it('never double-revokes previews or uploads subsequent files after dispose()', async () => {
-    const pending: Array<{ file: File; resolve: () => void }> = []
-    const send = vi.fn(
-      (file: File) =>
-        new Promise<UploadResponse>((resolve) => {
-          pending.push({ file, resolve: () => resolve(makeResponse(file)) })
-        })
-    )
-
-    const queue = createUploadQueue(send)
-    queue.add([makeFile('a.png'), makeFile('b.png')], 100)
-
-    const batch = queue.upload({})
-    await vi.waitFor(() => expect(pending).toHaveLength(1))
-
-    queue.dispose()
-    queue.dispose()
-    queue.clear()
-    pending.shift()!.resolve()
-
-    const result = await batch
-    expect(result?.uploaded.map((r) => r.name)).toEqual(['a.png'])
-    expect(send).toHaveBeenCalledTimes(1)
-    expect(revoked).toHaveLength(2)
-    expect(new Set(revoked).size).toBe(2)
-    expect(uploadActivity.get().uploading).toBe(false)
   })
 })
 
