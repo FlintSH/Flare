@@ -45,6 +45,12 @@ const BATCH = 16
  * leaves its files to be claimed again after this.
  */
 const LEASE_MS = 15 * 60 * 1000
+/**
+ * Claims are renewed once less than this is left of them. One file must take
+ * less between two checks: storage, stills, the model and one OCR wait are
+ * about 5 minutes together.
+ */
+const RENEW_MS = 10 * 60 * 1000
 /** How long reading one image's text may hold up indexing. */
 const OCR_WAIT_MS = 2 * 60 * 1000
 /** Waits for one file's reading, renewing the claims between them. */
@@ -252,6 +258,15 @@ async function renew(ids: string[], held: Date, lease: Date) {
   return new Set(kept.map(({ id }) => id))
 }
 
+/** Whether this run still holds the file. */
+async function holds(id: string, held: Date) {
+  const file = await prisma.file.findFirst({
+    where: { id, searchIndexPendingAt: held },
+    select: { id: true },
+  })
+  return file !== null
+}
+
 type Outcome =
   | { ok: true }
   /** Visual search waits for its model; the file waits too, without failing. */
@@ -399,14 +414,17 @@ async function indexClaimed(
 ) {
   let held = claimed
   for (const [index, file] of files.entries()) {
-    const lease = leaseUntil()
-    const owned = await renew(
-      files.slice(index).map(({ id }) => id),
-      held,
-      lease
-    )
-    held = lease
-    if (!owned.has(file.id)) continue
+    // Renewing writes every remaining file's row and its index entries again.
+    if (held.getTime() - Date.now() < RENEW_MS) {
+      const lease = leaseUntil()
+      const owned = await renew(
+        files.slice(index).map(({ id }) => id),
+        held,
+        lease
+      )
+      held = lease
+      if (!owned.has(file.id)) continue
+    } else if (!(await holds(file.id, held))) continue
     const visual =
       can.visual && visuallyIndexable(file.mimeType) && !file.indexed
     // Text is read only when asked for: by Index existing files, or for an
