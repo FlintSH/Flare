@@ -1383,11 +1383,6 @@ No tool creates, shows, changes, rotates, or removes an API token, a screenshot 
 | --------------------------- | --------- | ------------------ |
 | `/api/integrations`         | GET, POST | Never: credentials |
 | `/api/profile/upload-token` | GET, POST | Never: credentials |
-| `/api/profile/sharex`       | GET       | Never: credentials |
-| `/api/profile/itake`        | GET       | Never: credentials |
-| `/api/profile/bash`         | GET       | Never: credentials |
-| `/api/profile/flameshot`    | POST      | Never: credentials |
-| `/api/profile/spectacle`    | POST      | Never: credentials |
 
 ### Signing in
 

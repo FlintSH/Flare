@@ -14,7 +14,6 @@ import {
   actionPermissions,
   allows,
 } from '@/lib/permissions/actions'
-import { UPLOADER_DOWNLOAD_PERMISSION } from '@/lib/uploads/uploader-clients'
 
 const role = (...permissions: string[]) => ({ permissions })
 
@@ -55,7 +54,7 @@ describe('action permissions', () => {
     ])
     expect(actionPermissions('uploaderTools')).toEqual([
       ...upload,
-      UPLOADER_DOWNLOAD_PERMISSION,
+      'tokens.manage',
     ])
     expect(allows(role('pastes.create'), 'createPaste')).toBe(false)
     expect(allows(role('tokens.manage'), 'uploaderTools')).toBe(false)

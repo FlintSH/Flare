@@ -290,8 +290,8 @@ async function handleSpaPage(c: Context): Promise<Response> {
 }
 
 /**
- * Registers all 128 Web-Standard route modules (16 hot-path eager routes and
- * 112 code-split lazy routes), internal SPA bootstrap routes, pure server
+ * Registers all 123 Web-Standard route modules (16 hot-path eager routes and
+ * 107 code-split lazy routes), internal SPA bootstrap routes, pure server
  * redirects, SPA shell routes, Zero-JS public share pages, and 404 fallback
  * onto `app` in strict precedence order.
  */
@@ -716,11 +716,6 @@ export function registerRoutes(app: Hono): void {
   )
   mountLazy(
     app,
-    '/api/profile/bash',
-    lazyRoute(() => import('@/app/api/profile/bash/route'))
-  )
-  mountLazy(
-    app,
     '/api/profile/embed',
     lazyRoute(() => import('@/app/api/profile/embed/route'))
   )
@@ -741,16 +736,6 @@ export function registerRoutes(app: Hono): void {
   )
   mountLazy(
     app,
-    '/api/profile/flameshot',
-    lazyRoute(() => import('@/app/api/profile/flameshot/route'))
-  )
-  mountLazy(
-    app,
-    '/api/profile/itake',
-    lazyRoute(() => import('@/app/api/profile/itake/route'))
-  )
-  mountLazy(
-    app,
     '/api/profile/login-history',
     lazyRoute(() => import('@/app/api/profile/login-history/route'))
   )
@@ -766,16 +751,6 @@ export function registerRoutes(app: Hono): void {
     app,
     '/api/profile/sessions',
     lazyRoute(() => import('@/app/api/profile/sessions/route'))
-  )
-  mountLazy(
-    app,
-    '/api/profile/sharex',
-    lazyRoute(() => import('@/app/api/profile/sharex/route'))
-  )
-  mountLazy(
-    app,
-    '/api/profile/spectacle',
-    lazyRoute(() => import('@/app/api/profile/spectacle/route'))
   )
   mountLazy(
     app,

@@ -236,11 +236,6 @@ export const API_COVERAGE: Record<
   '/api/integrations': { GET: credentials, POST: credentials },
   '/api/profile/upload-token': { GET: credentials, POST: credentials },
   // Each of these downloads carries the account's upload token.
-  '/api/profile/sharex': { GET: credentials },
-  '/api/profile/itake': { GET: credentials },
-  '/api/profile/bash': { GET: credentials },
-  '/api/profile/flameshot': { POST: credentials },
-  '/api/profile/spectacle': { POST: credentials },
 
   // Signing in
   '/api/auth/{nextauth}': { GET: signIn, POST: signIn },

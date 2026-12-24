@@ -99,7 +99,7 @@ describeMatrix(
         body: JSON.stringify(body),
       })
 
-    it('enforces boundaries on integrations, upload profiles, customization, profile, and uploader config routes', async () => {
+    it('enforces boundaries on integrations, upload profiles, customization, and profile routes', async () => {
       const integrations = await import('@/app/api/integrations/route')
       const profiles = await import('@/app/api/upload-profiles/route')
       const profileId = await import('@/app/api/upload-profiles/[id]/route')
@@ -116,11 +116,6 @@ describeMatrix(
       const profileTips = await import('@/app/api/profile/tips/route')
       const profileAvatar = await import('@/app/api/profile/avatar/route')
       const profileToken = await import('@/app/api/profile/upload-token/route')
-      const sharex = await import('@/app/api/profile/sharex/route')
-      const itake = await import('@/app/api/profile/itake/route')
-      const bash = await import('@/app/api/profile/bash/route')
-      const flameshot = await import('@/app/api/profile/flameshot/route')
-      const spectacle = await import('@/app/api/profile/spectacle/route')
 
       // 1. Integrations: owner creates a token, other cannot revoke/delete/update it; SSRF private IP blocked
       currentSession = sessionFor(world.users.owner, DEFAULT_PERMISSIONS)
@@ -246,75 +241,7 @@ describeMatrix(
         ).status
       ).toBe(404)
 
-      // Uploader config routes reject foreign profileId and carry private, no-store
-      for (const [label, fn] of [
-        [
-          'sharex',
-          () =>
-            sharex.GET(
-              new Request(
-                `${MATRIX_ORIGIN}/api/profile/sharex?profileId=${prof.id}`
-              )
-            ),
-        ],
-        [
-          'itake',
-          () =>
-            itake.GET(
-              new Request(
-                `${MATRIX_ORIGIN}/api/profile/itake?profileId=${prof.id}`
-              )
-            ),
-        ],
-        [
-          'bash',
-          () =>
-            bash.GET(
-              new Request(
-                `${MATRIX_ORIGIN}/api/profile/bash?profileId=${prof.id}`
-              )
-            ),
-        ],
-        [
-          'flameshot',
-          () =>
-            flameshot.POST(
-              jsonPost(
-                '/api/profile/flameshot',
-                { profileId: prof.id, useWayland: false, useCompositor: false },
-                { origin: MATRIX_ORIGIN }
-              )
-            ),
-        ],
-        [
-          'spectacle',
-          () =>
-            spectacle.POST(
-              jsonPost(
-                '/api/profile/spectacle',
-                {
-                  profileId: prof.id,
-                  scriptType: 'screenshot',
-                  useWayland: false,
-                  includePointer: false,
-                  captureMode: 'region',
-                  recordingMode: 'region',
-                },
-                { origin: MATRIX_ORIGIN }
-              )
-            ),
-        ],
-      ] as const) {
-        expect((await fn()).status, `${label} foreign profile`).toBe(404)
-      }
-
-      // Owner sharex succeeds with private, no-store
       currentSession = sessionFor(world.users.owner, DEFAULT_PERMISSIONS)
-      const sharexOk = await sharex.GET(
-        new Request(`${MATRIX_ORIGIN}/api/profile/sharex`)
-      )
-      expect(sharexOk.status).toBe(200)
-      expect(sharexOk.headers.get('cache-control')).toBe('private, no-store')
 
       // 3. Customization: regular user gets only published state and 403 on writes/assets
       const custGet = await customization.GET(
