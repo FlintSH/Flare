@@ -107,8 +107,10 @@ export function useDataExport() {
           method === 'POST'
             ? 'Couldn’t start the export'
             : 'Couldn’t remove the export',
+        // Only the time limit aborts a request, and Chrome before 124 doesn't
+        // call that a TimeoutError.
         description:
-          error.name === 'TimeoutError'
+          error instanceof DOMException
             ? 'Flare didn’t answer in time.'
             : error.message,
         variant: 'destructive',
