@@ -5088,7 +5088,7 @@ suite.sequential('MCP against disposable PostgreSQL', () => {
 
       it('copies an image of the account as its avatar', async () => {
         await prisma.apiToken.update({
-          where: { id: 'token-settings' },
+          where: { id: 'token-deleting' },
           data: { scopes: { push: 'files:content' } },
         })
         const image = Buffer.concat([
