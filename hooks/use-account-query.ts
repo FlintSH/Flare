@@ -227,28 +227,6 @@ export function useAccountQuery<T>(
   })
 }
 
-/**
- * For a page that keeps its own copy of some account data: the copy it had
- * when last left (`kept`), to draw at once while it reads the data again,
- * and `keep` to update that copy. Kept like `ACCOUNT_DATA`.
- */
-export function useKeptAccountData<T>(name: string) {
-  const client = useQueryClient()
-  const scope = useSessionScope()
-  const kept = scope
-    ? client.getQueryData<T>(accountKey(name, scope))
-    : undefined
-  const keep = useCallback(
-    (value: T) => {
-      if (!scope) return
-      client.setQueryDefaults([name], ACCOUNT_DATA)
-      client.setQueryData(accountKey(name, scope), value)
-    },
-    [client, name, scope]
-  )
-  return { kept, keep }
-}
-
 /** Reads every open query of this name again; resolves once they have loaded. */
 export function useAccountRefresh(name: string) {
   const client = useQueryClient()

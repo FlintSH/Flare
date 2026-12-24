@@ -1,6 +1,4 @@
-'use client'
-
-import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
 
 import { format, isSameYear } from 'date-fns'
 import {
@@ -39,7 +37,7 @@ import { Skeleton } from '@/components/ui/skeleton'
 
 import { copyText, copyWhenReady } from '@/lib/client/clipboard'
 import { openLinkSheet } from '@/lib/client/file-sheet'
-import { LINKS_CHANGED, asLink, linkCarriesCredential } from '@/lib/client/give'
+import { asLink, linkCarriesCredential } from '@/lib/client/give'
 import { claimPaste, isEditable } from '@/lib/client/paste-claim'
 import { RefusedRequest, apiRequest } from '@/lib/client/request'
 import {
@@ -54,12 +52,13 @@ import {
   shortLinkUrl,
   validateShortLinkInput,
 } from '@/lib/links/url'
-import { cn } from '@/lib/utils'
+import { cn, countOf } from '@/lib/utils'
 
-import { useKeptAccountData, useSessionScope } from '@/hooks/use-account-query'
-import { useHydrated } from '@/hooks/use-hydrated'
+import { useSessionScope } from '@/hooks/use-account-query'
 import { usePermissions } from '@/hooks/use-permissions'
 import { useToast } from '@/hooks/use-toast'
+
+import { useLinks } from './use-links'
 
 /**
  * A destination as people read it: without `https://`, which says nothing.
@@ -70,18 +69,6 @@ const readable = (url: string) => url.replace(/^https:\/\//i, '')
 
 const problem = (failure: unknown, fallback: string) =>
   failure instanceof Error ? failure.message : fallback
-
-async function fetchLinks(signal?: AbortSignal) {
-  const data = await apiRequest<{ urls?: ShortLink[] }>('/api/urls', {
-    signal,
-  })
-  return data.urls ?? []
-}
-
-const loadProblem = (failure: unknown) =>
-  failure instanceof RefusedRequest || !(failure instanceof Error)
-    ? 'Couldn’t load your links.'
-    : failure.message
 
 /**
  * The Links page: shorten a link, optionally under an ending of your own,
@@ -98,70 +85,15 @@ function AccountLinks() {
   const { can } = usePermissions()
   const canCreate = can('links.create')
   const canDelete = can('links.delete')
-  const hydrated = useHydrated()
-  const origin = hydrated ? window.location.origin : ''
+  const { origin } = window.location
   const { toast } = useToast()
 
-  // The list as it was last time draws at once while it's read again.
-  const { kept, keep } = useKeptAccountData<ShortLink[]>('short-links')
-  const [links, setLinks] = useState<ShortLink[]>(() => kept ?? [])
-  const [loading, setLoading] = useState(!kept)
-  const [loadError, setLoadError] = useState('')
-  const requestVersion = useRef(0)
-  const loaded = useRef(false)
-  useEffect(() => {
-    if (loaded.current) keep(links)
-  }, [links, keep])
+  const { query: list, links, change } = useLinks()
   const [query, setQuery] = useState('')
   const [fresh, setFresh] = useState<string>()
   const [copied, setCopied] = useState<string>()
   const [deleting, setDeleting] = useState<ShortLink | null>(null)
   const [announcement, setAnnouncement] = useState('')
-
-  const load = useCallback(
-    /** `quiet`: a re-read after a change, which keeps the list on failure. */
-    (signal?: AbortSignal, quiet = false) => {
-      const version = ++requestVersion.current
-      const stale = () => signal?.aborted || version !== requestVersion.current
-      return fetchLinks(signal)
-        .then(
-          (urls) => {
-            if (stale()) return
-            setLinks(urls)
-            setLoadError('')
-            loaded.current = true
-          },
-          (failure) => {
-            if (stale()) return
-            // The list on screen, the new row included, stays right; only a
-            // list that never loaded needs the error and Try again.
-            if (quiet && loaded.current) return
-            setLoadError(loadProblem(failure))
-          }
-        )
-        .finally(() => {
-          if (!stale()) setLoading(false)
-        })
-    },
-    [setLinks]
-  )
-
-  useEffect(() => {
-    const controller = new AbortController()
-    void load(controller.signal)
-    return () => controller.abort()
-  }, [load])
-  // A change made in a link's sheet shows here too.
-  useEffect(() => {
-    const changed = () => void load(undefined, true)
-    window.addEventListener(LINKS_CHANGED, changed)
-    return () => window.removeEventListener(LINKS_CHANGED, changed)
-  }, [load])
-
-  // After a change, read the list again. A read already under way started
-  // before the change and would put the old list back, so its answer is
-  // dropped (see `requestVersion`) in favour of this one.
-  const reconcile = () => void load(undefined, true)
 
   // A new link is marked for a moment, then looks like the rest.
   useEffect(() => {
@@ -170,15 +102,12 @@ function AccountLinks() {
     return () => clearTimeout(timer)
   }, [fresh])
 
-  const shown = useMemo(() => {
-    const needle = query.trim().toLowerCase()
-    if (!needle) return links
-    return links.filter(
-      (link) =>
-        link.shortCode.toLowerCase().includes(needle) ||
-        link.targetUrl.toLowerCase().includes(needle)
-    )
-  }, [links, query])
+  const needle = query.trim().toLowerCase()
+  const shown = links.filter(
+    (link) =>
+      link.shortCode.toLowerCase().includes(needle) ||
+      link.targetUrl.toLowerCase().includes(needle)
+  )
 
   const showCopied = (link: ShortLink) => {
     setCopied(link.id)
@@ -189,7 +118,7 @@ function AccountLinks() {
   }
 
   const copy = async (link: ShortLink, source: 'row' | 'composer') => {
-    const url = shortLinkUrl(link.shortCode, window.location.origin)
+    const url = shortLinkUrl(link.shortCode, origin)
     setAnnouncement('')
     if (await copyText(url)) {
       // The composer can match a row outside the viewport or search results.
@@ -208,19 +137,11 @@ function AccountLinks() {
 
   const listError = (
     <Alert variant="destructive">
-      <AlertCircle aria-hidden="true" />
+      <AlertCircle />
       <AlertDescription className="flex flex-wrap items-center justify-between gap-3">
-        <span>{loadError}</span>
-        <Button
-          variant="outline"
-          size="sm"
-          onClick={() => {
-            // Rows already on screen stay while the list is read again.
-            if (!links.length) setLoading(true)
-            void load()
-          }}
-        >
-          <RefreshCw aria-hidden="true" />
+        Couldn’t load your links.
+        <Button variant="outline" size="sm" onClick={() => void list.refetch()}>
+          <RefreshCw />
           Try again
         </Button>
       </AlertDescription>
@@ -261,11 +182,10 @@ function AccountLinks() {
               links={links}
               onCopyExisting={(link) => void copy(link, 'composer')}
               onCreated={(link, copying) => {
-                setLinks((current) => [link, ...current])
+                change((current) => [link, ...current])
                 // The new link always shows, whatever was searched for.
                 setQuery('')
                 setFresh(link.id)
-                reconcile()
                 const made = shortLinkUrl(link.shortCode, origin)
                 void copying.then((copiedNow) => {
                   if (copiedNow) showCopied(link)
@@ -285,7 +205,7 @@ function AccountLinks() {
       </p>
 
       <div className="mt-6">
-        {loading ? (
+        {list.isPending ? (
           <div
             role="status"
             aria-label="Loading links"
@@ -299,7 +219,7 @@ function AccountLinks() {
             ))}
           </div>
         ) : links.length === 0 ? (
-          loadError ? (
+          list.isError ? (
             listError
           ) : (
             <p className="rounded-xl border border-dashed px-4 py-8 text-center text-sm text-muted-foreground">
@@ -313,7 +233,7 @@ function AccountLinks() {
         ) : (
           <>
             {/* Links made here stay usable while the list can't load. */}
-            {loadError && <div className="mb-3">{listError}</div>}
+            {list.isError && <div className="mb-3">{listError}</div>}
             <ul
               aria-labelledby="links-heading"
               className="divide-y divide-border/70 overflow-hidden rounded-xl border"
@@ -340,9 +260,8 @@ function AccountLinks() {
         origin={origin}
         onClose={() => setDeleting(null)}
         onDeleted={(gone) => {
-          setLinks((current) => current.filter((link) => link.id !== gone.id))
+          change((current) => current.filter((link) => link.id !== gone.id))
           setDeleting(null)
-          reconcile()
           toast({ title: 'Link deleted' })
         }}
       />
@@ -374,33 +293,20 @@ function LinkComposer({
   const [removed, setRemoved] = useState<Removed | null>(null)
   const host = origin.replace(/^https?:\/\//, '')
   const address = withScheme(url)
-  const tracking = useMemo(() => trackingParameters(address), [address])
+  const tracking = trackingParameters(address)
   // Warn before making an address with credentials public.
-  const carries = useMemo(
-    () => (address ? linkCarriesCredential(address) : null),
-    [address]
-  )
-  const suggestion = useMemo(
-    () => (code ? null : suggestEnding(address)),
-    [address, code]
-  )
-  const exact = useMemo(
-    () =>
-      address
-        ? links.find((link) => sameDestination(link.targetUrl, address, 'copy'))
-        : undefined,
-    [links, address]
-  )
-  const existing = useMemo(
-    () =>
-      exact ??
-      (tracking
-        ? links.find((link) =>
-            sameDestination(link.targetUrl, tracking.cleaned, 'copy')
-          )
-        : undefined),
-    [exact, links, tracking]
-  )
+  const carries = address ? linkCarriesCredential(address) : null
+  const suggestion = code ? null : suggestEnding(address)
+  const exact = address
+    ? links.find((link) => sameDestination(link.targetUrl, address, 'copy'))
+    : undefined
+  const existing =
+    exact ??
+    (tracking
+      ? links.find((link) =>
+          sameDestination(link.targetUrl, tracking.cleaned, 'copy')
+        )
+      : undefined)
   const reuse = !code && exact
 
   const change = (next: string) => {
@@ -498,9 +404,7 @@ function LinkComposer({
           disabled={busy || !url.trim()}
           className="h-10 sm:w-auto"
         >
-          {busy ? (
-            <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
-          ) : null}
+          {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : null}
           {reuse ? 'Copy existing link' : 'Shorten'}
           {!busy && (
             <kbd className="opacity-80 ml-1 hidden rounded border border-current/30 px-1 font-sans text-xs [@media(pointer:fine)]:sm:inline">
@@ -656,7 +560,7 @@ function ComposerNotes({
               /u/{existing.shortCode}
             </span>{' '}
             {withoutTracking && 'without tracking parameters '}·{' '}
-            {clicks(existing.clicks)}
+            {countOf(existing.clicks, 'click')}
           </span>
           {onCopyExisting && (
             <button
@@ -775,7 +679,7 @@ function LinkRow({
   return (
     <li
       className={cn(
-        'flex items-center gap-3 px-4 py-3 transition-colors duration-700 motion-reduce:transition-none',
+        'flex items-center gap-3 px-4 py-3 transition-colors duration-700',
         fresh && 'bg-primary/10'
       )}
     >
@@ -815,11 +719,11 @@ function LinkRow({
           {readable(link.targetUrl)}
         </a>
         <p className="mt-1 text-xs text-muted-foreground sm:hidden">
-          {clicks(link.clicks)} · {when(created)}
+          {countOf(link.clicks, 'click')} · {when(created)}
         </p>
       </div>
       <p className="hidden w-24 shrink-0 text-right text-sm tabular-nums text-muted-foreground sm:block">
-        {clicks(link.clicks)}
+        {countOf(link.clicks, 'click')}
       </p>
       <p className="hidden w-20 shrink-0 text-right text-sm text-muted-foreground md:block">
         <time dateTime={link.createdAt}>{when(created)}</time>
@@ -832,11 +736,7 @@ function LinkRow({
         aria-label={`Copy ${shortLinkUrl(link.shortCode, origin)}`}
         onClick={onCopy}
       >
-        {copied ? (
-          <Check className="h-4 w-4" aria-hidden="true" />
-        ) : (
-          <Copy className="h-4 w-4" aria-hidden="true" />
-        )}
+        {copied ? <Check className="h-4 w-4" /> : <Copy className="h-4 w-4" />}
         <span className="hidden sm:inline">{copied ? 'Copied' : 'Copy'}</span>
       </Button>
       <DropdownMenu modal={false}>
@@ -859,7 +759,7 @@ function LinkRow({
           <DropdownMenuSeparator />
           <DropdownMenuItem asChild>
             <a href={link.targetUrl} target="_blank" rel="noopener noreferrer">
-              <ArrowUpRight className="h-4 w-4" aria-hidden="true" />
+              <ArrowUpRight className="h-4 w-4" />
               Open destination
             </a>
           </DropdownMenuItem>
@@ -870,7 +770,7 @@ function LinkRow({
                 onSelect={onDelete}
                 className="text-destructive focus:text-destructive"
               >
-                <Trash2 className="h-4 w-4" aria-hidden="true" />
+                <Trash2 className="h-4 w-4" />
                 Delete
               </DropdownMenuItem>
             </>
@@ -880,9 +780,6 @@ function LinkRow({
     </li>
   )
 }
-
-const clicks = (count: number) =>
-  `${count.toLocaleString('en-US')} ${count === 1 ? 'click' : 'clicks'}`
 
 const when = (date: Date) =>
   format(date, isSameYear(date, new Date()) ? 'MMM d' : 'MMM d, yyyy')
@@ -945,9 +842,7 @@ function DeleteLinkDialog({
             onClick={() => void remove()}
             disabled={busy}
           >
-            {busy && (
-              <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
-            )}
+            {busy && <Loader2 className="h-4 w-4 animate-spin" />}
             Delete link
           </Button>
         </AlertDialogFooter>
