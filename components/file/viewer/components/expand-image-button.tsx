@@ -7,10 +7,9 @@ import { cn } from '@/lib/utils'
  * just the image, so it sits on the picture's own corner. The disc is dark
  * with a light edge in both themes, so it reads on light and dark artwork.
  */
-export function ExpandImageButton({
-  className,
-  ...props
-}: React.ButtonHTMLAttributes<HTMLButtonElement>) {
+export function ExpandImageButton(
+  props: React.ButtonHTMLAttributes<HTMLButtonElement>
+) {
   return (
     <button
       type="button"
@@ -23,12 +22,11 @@ export function ExpandImageButton({
         'after:absolute after:-inset-1.5 after:content-[""]',
         // Over a photo the usual ring can match the pixels behind it, so it
         // sits between two page-coloured bands and reads on any image.
-        'focus-visible:outline-none focus-visible:shadow-[0_0_0_2px_hsl(var(--background)),0_0_0_4px_hsl(var(--ring)),0_0_0_6px_hsl(var(--background))]',
-        className
+        'focus-visible:outline-none focus-visible:shadow-[0_0_0_2px_hsl(var(--background)),0_0_0_4px_hsl(var(--ring)),0_0_0_6px_hsl(var(--background))]'
       )}
       {...props}
     >
-      <Maximize2 className="h-4 w-4" aria-hidden="true" />
+      <Maximize2 className="h-4 w-4" />
     </button>
   )
 }

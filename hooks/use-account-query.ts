@@ -191,7 +191,7 @@ export function ForgetEndedSessions() {
 
 export type AccountQueryOptions<T> = Omit<
   UseQueryOptions<T, Error, T>,
-  'queryKey' | 'queryFn' | 'staleTime' | 'gcTime' | 'enabled' | 'meta'
+  'queryKey' | 'queryFn' | 'staleTime' | 'enabled' | 'meta'
 > & {
   enabled?: boolean
   /** Tells apart reads of one path that must not share data. */
@@ -204,7 +204,7 @@ export type AccountQueryOptions<T> = Omit<
 
 /**
  * Reads `path` for the signed-in session, and only while there is one. Each
- * session has its own data, kept as `ACCOUNT_DATA` says.
+ * session has its own data, kept as `ACCOUNT_DATA` says unless `gcTime` does.
  */
 export function useAccountQuery<T>(
   name: string,
@@ -219,34 +219,12 @@ export function useAccountQuery<T>(
 ) {
   const scope = useSessionScope()
   return useQuery({
-    ...options,
     ...ACCOUNT_DATA,
+    ...options,
     queryKey: accountKey(name, scope, path, ...key),
     queryFn: ({ signal }) => apiRequest<T>(path, { signal, fallback, whole }),
     enabled: !!scope && enabled,
   })
-}
-
-/**
- * For a page that keeps its own copy of some account data: the copy it had
- * when last left (`kept`), to draw at once while it reads the data again,
- * and `keep` to update that copy. Kept like `ACCOUNT_DATA`.
- */
-export function useKeptAccountData<T>(name: string) {
-  const client = useQueryClient()
-  const scope = useSessionScope()
-  const kept = scope
-    ? client.getQueryData<T>(accountKey(name, scope))
-    : undefined
-  const keep = useCallback(
-    (value: T) => {
-      if (!scope) return
-      client.setQueryDefaults([name], ACCOUNT_DATA)
-      client.setQueryData(accountKey(name, scope), value)
-    },
-    [client, name, scope]
-  )
-  return { kept, keep }
 }
 
 /** Reads every open query of this name again; resolves once they have loaded. */

@@ -18,6 +18,7 @@ import {
 import { useAppearance } from '@/components/providers/appearance-context'
 import { RoleBadges } from '@/components/roles/role-badges'
 import { RolePicker } from '@/components/roles/role-picker'
+import { copyAndSay } from '@/components/shared/copy-and-say'
 import {
   destructiveActionClassName,
   formDialogBodyClassName,
@@ -57,6 +58,7 @@ import {
   SelectValue,
 } from '@/components/ui/select'
 
+import { copyText } from '@/lib/client/clipboard'
 import { apiRequest } from '@/lib/client/request'
 import {
   INVITE_NOTE_MAX,
@@ -224,20 +226,13 @@ function InviteWorkspace({
       })
   }
 
-  async function copy(invite: InviteView) {
+  function copy(invite: InviteView) {
     if (!invite.token) return
-    try {
-      await navigator.clipboard.writeText(
-        inviteUrl(window.location.origin, invite.token)
-      )
-      toast({ title: 'Invite link copied' })
-    } catch {
-      toast({
-        title: 'Couldn’t copy the link',
-        description: 'Your browser blocked clipboard access.',
-        variant: 'destructive',
-      })
-    }
+    void copyAndSay(inviteUrl(window.location.origin, invite.token), {
+      done: 'Invite link copied',
+      failed: 'Couldn’t copy the link',
+      hint: 'Your browser blocked clipboard access.',
+    })
   }
 
   return (
@@ -280,7 +275,7 @@ function InviteWorkspace({
         userId={userId}
         busy={busy}
         onRetry={() => void list.refetch()}
-        onCopy={(invite) => void copy(invite)}
+        onCopy={copy}
         onRevoke={setRevoking}
         onPage={setPage}
       />
@@ -388,17 +383,16 @@ function CreateInviteDialog({
   async function copyLink() {
     const request = Symbol()
     copyRequest.current = request
-    try {
-      await navigator.clipboard.writeText(link)
-      // A late clipboard result must not close a subsequent invite.
-      if (copyRequest.current !== request) return
-      onOpenChange(false)
-      reset()
-      toast({ title: 'Invite link copied' })
-    } catch {
-      if (copyRequest.current !== request) return
-      setError('Your browser blocked clipboard access. Select and copy it.')
-    }
+    const copied = await copyText(link)
+    // A late clipboard result must not close a subsequent invite.
+    if (copyRequest.current !== request) return
+    if (!copied)
+      return setError(
+        'Your browser blocked clipboard access. Select and copy it.'
+      )
+    onOpenChange(false)
+    reset()
+    toast({ title: 'Invite link copied' })
   }
 
   return (

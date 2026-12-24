@@ -18,7 +18,6 @@ import type {
   UserFiles,
   UserUrls,
 } from '@/components/dashboard/use-user-content'
-import { countOf } from '@/components/dashboard/user-list-utils'
 import { FileTypeIcon } from '@/components/file/file-type-icon'
 import {
   destructiveActionClassName,
@@ -74,7 +73,7 @@ import type { AccountFile } from '@/lib/files/manage'
 import { fileUrls } from '@/lib/files/urls'
 import { type AccountShortLink, shortLinkUrl } from '@/lib/links/url'
 import type { Permission } from '@/lib/permissions/catalog'
-import { cn, formatFileSize } from '@/lib/utils'
+import { cn, countOf, formatFileSize } from '@/lib/utils'
 import { scrollFadeRef } from '@/lib/utils/scroll-fade'
 
 import type { User } from '@/hooks/use-user-management'

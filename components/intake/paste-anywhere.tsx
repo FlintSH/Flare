@@ -134,9 +134,7 @@ export function PasteAnywhere({
 
   const dismiss = useCallback(() => {
     setGift(null)
-    const back = returnFocus.current
-    returnFocus.current = null
-    if (back?.isConnected) back.focus()
+    if (returnFocus.current?.isConnected) returnFocus.current.focus()
   }, [])
 
   useEffect(() => {
@@ -163,7 +161,7 @@ export function PasteAnywhere({
         return
       }
       event.preventDefault()
-      if (!returnFocus.current)
+      if (!gift)
         returnFocus.current =
           document.activeElement instanceof HTMLElement
             ? document.activeElement
@@ -189,10 +187,6 @@ export function PasteAnywhere({
   useEffect(() => {
     if (!gift) return
     ;(action.current ?? dismissButton.current)?.focus({ preventScroll: true })
-  }, [gift])
-  // Leaving the card any way but Dismiss lets go of where focus was.
-  useEffect(() => {
-    if (!gift) returnFocus.current = null
   }, [gift])
 
   const preview = usePastedImage(gift)

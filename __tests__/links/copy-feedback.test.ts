@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { createElement } from 'react'
 
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import {
   cleanup,
   fireEvent,
@@ -21,9 +22,11 @@ vi.mock('@/hooks/use-toast', () => ({ useToast: () => ({ toast }) }))
 vi.mock('@/hooks/use-permissions', () => ({
   usePermissions: () => ({ can: () => true }),
 }))
-vi.mock('@/hooks/use-account-query', () => ({
-  useSessionScope: () => ({ key: 'demo' }),
-  useKeptAccountData: () => ({ keep: vi.fn() }),
+vi.mock('@/lib/auth/client', () => ({
+  useSession: () => ({
+    status: 'authenticated',
+    data: { user: { id: 'owner', sessionId: 'browser' } },
+  }),
 }))
 
 const link = {
@@ -41,7 +44,13 @@ beforeEach(async () => {
   vi.stubGlobal('matchMedia', () => ({ matches: false }))
   vi.stubGlobal('fetch', async () => Response.json({ urls: [link] }))
   copyText.mockResolvedValue(true)
-  render(createElement(LinksManager))
+  render(
+    createElement(
+      QueryClientProvider,
+      { client: new QueryClient() },
+      createElement(LinksManager)
+    )
+  )
   await waitFor(rowCopy)
 })
 

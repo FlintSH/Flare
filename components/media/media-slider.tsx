@@ -1,5 +1,3 @@
-'use client'
-
 import { useRef, useState } from 'react'
 
 import { cn } from '@/lib/utils'
@@ -8,7 +6,6 @@ interface MediaSliderProps {
   label: string
   value: number
   max: number
-  /** How far an arrow key moves the value. */
   step: number
   /** How the value reads to a screen reader. */
   valueText: string
@@ -46,14 +43,10 @@ const tones = {
 }
 
 /**
- * The player's seek and volume sliders. A visually hidden range input gives
- * it the keyboard and screen-reader behaviour of a native slider; the pointer
- * is read here, so a click lands exactly where it points.
- *
- * A click or a drag doesn't move focus to the range input on purpose: focus
- * lands on the player, so after setting the volume with the pointer the
- * arrow keys still seek and change the volume as they do everywhere else on
- * the player. Tabbing to a slider is what hands it the arrow keys.
+ * The player's seek and volume sliders: a visually hidden range input for the
+ * keyboard and screen readers, with the pointer read here. A click or drag
+ * leaves focus on the player on purpose, so the arrow keys still seek and
+ * change the volume afterwards; tabbing to a slider hands them to it.
  */
 export function MediaSlider({
   label,

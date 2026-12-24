@@ -9,7 +9,7 @@ interface PreviewPlaceholderProps extends Omit<
   icon: LucideIcon
   title: React.ReactNode
   /** Use a heading when the placeholder replaces a whole preview. */
-  titleAs?: 'h2' | 'h3' | 'p'
+  titleAs?: 'h2' | 'p'
   description?: React.ReactNode
 }
 
@@ -34,7 +34,7 @@ export function PreviewPlaceholder({
       )}
       {...props}
     >
-      <Icon className="mb-1 h-5 w-5 text-muted-foreground" aria-hidden="true" />
+      <Icon className="mb-1 h-5 w-5 text-muted-foreground" />
       <Title className="text-balance text-sm font-semibold">{title}</Title>
       {description && (
         <p className="max-w-xs text-pretty text-sm leading-relaxed text-muted-foreground">

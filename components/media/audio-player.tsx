@@ -1,5 +1,3 @@
-'use client'
-
 import { useRef } from 'react'
 
 import { FastForward, Loader2, Pause, Play, Rewind } from 'lucide-react'
@@ -24,7 +22,6 @@ interface AudioPlayerProps {
   src?: string
   /** Names the player to screen readers. */
   name: string
-  /** Called when the browser can't play the file. */
   onError?: () => void
   className?: string
 }
@@ -82,9 +79,9 @@ export function AudioPlayer({
           className="inline-flex h-12 w-12 shrink-0 items-center justify-center rounded-full bg-primary text-primary-foreground shadow transition-[background-color,transform] hover:bg-primary/90 active:scale-95 disabled:opacity-50"
         >
           {state.waiting ? (
-            <Loader2 className="h-5 w-5 animate-spin" aria-hidden="true" />
+            <Loader2 className="h-5 w-5 animate-spin" />
           ) : state.playing ? (
-            <Pause className="h-5 w-5 fill-current" aria-hidden="true" />
+            <Pause className="h-5 w-5 fill-current" />
           ) : (
             <Play
               className="h-5 w-5 translate-x-px fill-current"
@@ -105,7 +102,7 @@ export function AudioPlayer({
           title={`Back ${SEEK_JUMP} seconds (J)`}
           className={mediaButtonClassName('surface')}
         >
-          <Rewind className="h-[18px] w-[18px]" aria-hidden="true" />
+          <Rewind className="h-[18px] w-[18px]" />
         </button>
         <button
           type="button"
@@ -115,7 +112,7 @@ export function AudioPlayer({
           title={`Forward ${SEEK_JUMP} seconds (L)`}
           className={mediaButtonClassName('surface')}
         >
-          <FastForward className="h-[18px] w-[18px]" aria-hidden="true" />
+          <FastForward className="h-[18px] w-[18px]" />
         </button>
         <SpeedButton media={media} tone="surface" disabled={idle} />
         <div className="ml-auto flex min-w-0 items-center">

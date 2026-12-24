@@ -2,6 +2,7 @@
 
 import { Copy, Eye, EyeOff } from 'lucide-react'
 
+import { copyAndSay } from '@/components/shared/copy-and-say'
 import {
   AlertDialog,
   AlertDialogAction,
@@ -17,7 +18,6 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 
-import { useToast } from '@/hooks/use-toast'
 import { useUploadToken } from '@/hooks/use-upload-token'
 
 /**
@@ -33,20 +33,14 @@ export function UploadToken() {
     handleLoadToken,
     handleRefreshToken,
   } = useUploadToken()
-  const { toast } = useToast()
 
-  const copyToken = async () => {
+  const copyToken = () => {
     if (!uploadToken) return
-    try {
-      await navigator.clipboard.writeText(uploadToken)
-      toast({ title: 'Upload token copied' })
-    } catch {
-      toast({
-        title: 'Couldn’t copy token',
-        description: 'Show the token and copy it manually.',
-        variant: 'destructive',
-      })
-    }
+    void copyAndSay(uploadToken, {
+      done: 'Upload token copied',
+      failed: 'Couldn’t copy token',
+      hint: 'Show the token and copy it manually.',
+    })
   }
 
   return (

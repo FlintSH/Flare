@@ -15,8 +15,7 @@ export const optionId = (
 /**
  * Which row the keys are on. The overlay starts on its first row, so Enter
  * opens the best match. The library's field starts on none, so Enter keeps
- * the words as the library's search, unless the words are a filter's whole
- * name: then it starts on that filter. An arrow key picks any other row.
+ * the words as the library's search. An arrow key picks any other row.
  * `start` is chosen as soon as the list has it.
  */
 export function useChoice(find: Find, startOnFirst: boolean, start?: string) {

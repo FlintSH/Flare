@@ -22,8 +22,6 @@ import {
   Tag,
 } from 'lucide-react'
 
-import { filePasswordFieldProps } from '@/components/file/file-password-field'
-import { FilePasswordHint } from '@/components/file/file-password-hint'
 import { FolderPicker } from '@/components/folders/folder-picker'
 import { ExpiryModal } from '@/components/shared/expiry-modal'
 import { TagPicker } from '@/components/tags/tag-picker'
@@ -47,6 +45,7 @@ import {
 } from '@/components/ui/popover'
 import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group'
 
+import { filePasswordHint } from '@/lib/files/password-rules'
 import {
   type Expiry,
   type ExpiryAction,
@@ -458,6 +457,7 @@ function PasswordField({
   password: AccessPassword
 }) {
   const hintId = `${id}-hint`
+  const hint = password.value ? filePasswordHint(password.value) : null
   return (
     <div className="space-y-2 border-t border-border/60 pt-4">
       <Label htmlFor={id}>
@@ -470,9 +470,14 @@ function PasswordField({
         autoComplete="new-password"
         value={password.value}
         onChange={(event) => password.onChange(event.target.value)}
-        {...filePasswordFieldProps(hintId, password.value)}
+        aria-invalid={Boolean(hint)}
+        aria-describedby={hint ? hintId : undefined}
       />
-      <FilePasswordHint id={hintId} password={password.value} />
+      {hint && (
+        <p id={hintId} className="text-sm text-destructive">
+          {hint}
+        </p>
+      )}
       {!password.problem && (
         <p className="text-xs text-muted-foreground">
           Visitors need the password to open the link.

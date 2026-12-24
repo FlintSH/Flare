@@ -1,15 +1,13 @@
 import { useEffect, useState } from 'react'
 
-import type { StreamParser } from '@codemirror/language'
+import { StreamLanguage, type StreamParser } from '@codemirror/language'
+import { tags } from '@lezer/highlight'
 import type { Extension } from '@uiw/react-codemirror'
 
 import type { Language } from '@/lib/files/file-kind'
 
-/** A stream grammar, with the language package loaded alongside it. */
-async function legacy(parser: StreamParser<unknown>): Promise<Extension> {
-  const { StreamLanguage } = await import('@codemirror/language')
-  return StreamLanguage.define(parser)
-}
+const legacy = (parser: StreamParser<unknown>): Extension =>
+  StreamLanguage.define(parser)
 
 /**
  * Each grammar is downloaded when a file in its language is shown, so a page
@@ -62,10 +60,8 @@ const GRAMMARS: Record<Exclude<Language, 'text'>, () => Promise<Extension>> = {
     legacy((await import('@codemirror/legacy-modes/mode/toml')).toml),
   // Keys and values read like YAML's: a property, then a string.
   ini: async () => {
-    const [{ properties }, { tags }] = await Promise.all([
-      import('@codemirror/legacy-modes/mode/properties'),
-      import('@lezer/highlight'),
-    ])
+    const { properties } =
+      await import('@codemirror/legacy-modes/mode/properties')
     return legacy({
       ...properties,
       tokenTable: {
@@ -80,7 +76,6 @@ const GRAMMARS: Record<Exclude<Language, 'text'>, () => Promise<Extension>> = {
 /** Plain text gets no grammar, so prose and logs aren't coloured as code. */
 export const NO_GRAMMAR: Extension = []
 
-/** CodeMirror's grammar for a language. */
 export async function loadCodeGrammar(language: Language): Promise<Extension> {
   return language === 'text' ? NO_GRAMMAR : GRAMMARS[language]()
 }
@@ -97,7 +92,6 @@ export function useCodeGrammar(language: Language): Extension | undefined {
   }>()
 
   useEffect(() => {
-    if (language === 'text') return
     let current = true
     const settle = (grammar: Extension) => {
       if (current) setLoaded({ language, grammar })

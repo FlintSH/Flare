@@ -13,9 +13,6 @@ const ADDRESS_INSIDE = /(?:https?:\/\/|www\.)[^\s<>"'`]+/gi
 /** The words of a text, split where spaces, markup or quoting would end an address. */
 const ADDRESS_IN_TEXT = /[^\s<>"'`()[\]{}]+/g
 
-/** The open Links page reloads its list on this (a link made elsewhere). */
-export const LINKS_CHANGED = 'flare:links-changed'
-
 /**
  * What a link inside a text carries (its first such link), in words, or
  * null: the same rule as for a link on its own.

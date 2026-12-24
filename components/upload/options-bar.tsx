@@ -17,6 +17,7 @@ import {
   type SavedProfiles,
   createUploadProfile,
 } from '@/lib/client/upload-settings'
+import { folderValue } from '@/lib/folders/navigation'
 import {
   type EffectiveUploadSettings,
   expiryLabel,
@@ -172,7 +173,7 @@ export function UploadOptionsBar({
               picked={effective.picked.folder}
               invalid={folders.missing}
               disabled={disabled}
-              saved={folderName(saved.folderId) ?? 'Unfiled'}
+              saved={folderValue(saved.folderId, folders)}
               // The saved folder chosen again is no choice at all.
               onChange={(folderId) =>
                 set({

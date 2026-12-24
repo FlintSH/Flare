@@ -22,7 +22,6 @@ import {
   useUserUrls,
 } from '@/components/dashboard/use-user-content'
 import { UserContentDialog } from '@/components/dashboard/user-content-dialog'
-import { countOf } from '@/components/dashboard/user-list-utils'
 import { UserEmailControls } from '@/components/email/user-email-controls'
 import { PermissionGate } from '@/components/roles/permission-gate'
 import { RoleBadges } from '@/components/roles/role-badges'
@@ -98,7 +97,7 @@ import {
   isUrlIdDraft,
   vanityIdDraft,
 } from '@/lib/users/public-id-rules'
-import { formatFileSize } from '@/lib/utils'
+import { countOf, formatFileSize } from '@/lib/utils'
 import { scrollFadeRef } from '@/lib/utils/scroll-fade'
 
 import { useNewIntent } from '@/hooks/use-new-intent'
