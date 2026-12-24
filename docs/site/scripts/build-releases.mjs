@@ -25,7 +25,7 @@ import {
   rollingSource,
   selectReleases,
 } from './release-data.mjs'
-import { prepareLegacy } from './release-render.mjs'
+import { prepareLegacy, withReleaseStyles } from './release-render.mjs'
 import {
   recoverDirectoryPublication,
   replaceDirectory,
@@ -121,17 +121,8 @@ async function overlayChrome(target, legacy) {
       resolve(target, '.vitepress/theme', name)
     )
   }
-  // Archived pages use parts the shared stylesheet no longer covers, such as an
-  // older homepage. Add the release's own rules for classes missing from it.
-  const classes = (css) => css.match(/\.[a-z][\w-]*/gi) || []
   const shared = await readFile(stylesheet, 'utf8')
-  const known = new Set(classes(shared))
-  const own = original
-    .replace(/\/\*[\s\S]*?\*\//g, '')
-    .replace(/([^{}]+)\{[^{}]*\}/g, (rule, selector) =>
-      classes(selector).some((name) => !known.has(name)) ? rule : ''
-    )
-  await writeFile(stylesheet, shared + own)
+  await writeFile(stylesheet, withReleaseStyles(shared, original))
   await copy(resolve(site, 'versions.md'), resolve(target, 'versions.md'))
   for (const screenshot of [
     'handbook/docs-versions.webp',

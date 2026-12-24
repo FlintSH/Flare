@@ -15,7 +15,11 @@ import {
   rollingSource,
   selectReleases,
 } from './release-data.mjs'
-import { prepareLegacy, renderLegacyMarkdown } from './release-render.mjs'
+import {
+  prepareLegacy,
+  renderLegacyMarkdown,
+  withReleaseStyles,
+} from './release-render.mjs'
 
 const publishedAt = '2026-09-20T09:30:00Z'
 const release = (tag, overrides = {}) => ({
@@ -476,4 +480,24 @@ test('legacy pages add an accessible title only when the original has no h1', as
     /<h1 id="original-setup-title">Original setup title<\/h1>/
   )
   assert.match(example, /<h1 v-pre>\{\{ caller\(\) \}\} &lt;script&gt;<\/h1>/)
+})
+
+test('archives keep their own rules for classes the shared stylesheet dropped', () => {
+  const shared =
+    '.button { color: red; }\n@media print { .button { top: 0; } }\n'
+  const original = `/* Old .home-hero { } */
+.button { color: blue; }
+.home-hero { margin: 0; }
+.button, .path-card { gap: 1px; }
+@media (max-width: 850px) {
+  .button { gap: 2px; }
+  .home-hero { gap: 3px; }
+}
+`
+  const styles = withReleaseStyles(shared, original)
+  assert.ok(styles.startsWith(shared))
+  assert.equal(
+    styles.slice(shared.length).replace(/\s+/g, ' ').trim(),
+    '.home-hero { margin: 0; } .button, .path-card { gap: 1px; } @media (max-width: 850px) { .home-hero { gap: 3px; } }'
+  )
 })

@@ -12,6 +12,21 @@ const escapeAttribute = (value) =>
     .replaceAll('<', '&lt;')
     .replaceAll('>', '&gt;')
 
+/**
+ * Archived pages use parts the shared stylesheet no longer covers, such as an
+ * older homepage. Add the release's own rules for classes missing from it.
+ */
+export function withReleaseStyles(shared, original) {
+  const classes = (css) => css.match(/\.[a-z][\w-]*/gi) || []
+  const known = new Set(classes(shared))
+  const own = original
+    .replace(/\/\*[\s\S]*?\*\//g, '')
+    .replace(/([^{}]+)\{[^{}]*\}/g, (rule, selector) =>
+      classes(selector).some((name) => !known.has(name)) ? rule : ''
+    )
+  return shared + own
+}
+
 /** Render historical Markdown without evaluating Vue, scripts or event handlers. */
 export function renderLegacyMarkdown(source, rewriteUrl = (url) => url) {
   const md = new MarkdownIt({ html: true, linkify: true })
