@@ -689,6 +689,33 @@ describe('chunked uploads', () => {
   })
 })
 
+describe('a whole file a proxy refuses', () => {
+  it('goes up in parts, whose retries don’t send the whole file again', async () => {
+    let whole = 0
+    let parts = 0
+    FakeRequest.server = (request) => {
+      if (request.url === '/api/files') {
+        whole += 1
+        request.respond(413, '<html>Too large</html>', 'Payload Too Large')
+      } else if (request.url === '/api/files/chunks') {
+        request.respond(200, { data: { uploadId: 'abc123', fileKey: 'k' } })
+      } else {
+        parts += 1
+        request.respond(503, '', 'Service Unavailable')
+      }
+    }
+    await expect(
+      uploadFile(sized(6 * MiB), {}, undefined, undefined, {
+        maxRetries: 2,
+        retryBaseMs: 0,
+        partConcurrency: 1,
+      })
+    ).rejects.toMatchObject({ status: 503 })
+    expect(whole).toBe(1)
+    expect(parts).toBe(3)
+  })
+})
+
 describe('pastes', () => {
   const paste = () => new File(['hi'], 'paste.txt', { type: 'text/plain' })
 
@@ -1042,6 +1069,24 @@ describe('refusals that a retry cannot fix', () => {
     })
     expect(resA).toEqual(completedFileA)
     expect(initCalls).toBe(0)
+
+    // The same on plain HTTP, where browsers have no SubtleCrypto.
+    rememberResumeSession('acct-1', {
+      fingerprint: fpA,
+      optionsDigest: digest,
+      uploadId: 'up-a',
+      partSize,
+      expiresAt: Date.now() + 3600_000,
+    })
+    const secure = crypto
+    vi.stubGlobal('crypto', {})
+    expect(
+      await uploadFile(fileA, options, undefined, undefined, {
+        accountId: 'acct-1',
+      })
+    ).toEqual(completedFileA)
+    expect(initCalls).toBe(0)
+    vi.stubGlobal('crypto', secure)
 
     // 2. Different fileB (same head/tail/mtime, different middle) fails part 2 hash check and uploads fresh.
     rememberResumeSession('acct-1', {

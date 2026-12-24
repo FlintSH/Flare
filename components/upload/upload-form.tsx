@@ -95,7 +95,6 @@ export function UploadForm({
     settings,
     canCreateFolders: options.can.chooseFolder,
     baseFolderId: options.effective.folderId,
-    mounted,
   })
 
   useEffect(() => {

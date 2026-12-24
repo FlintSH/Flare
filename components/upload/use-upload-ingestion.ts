@@ -1,6 +1,6 @@
 'use client'
 
-import { type RefObject, useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 
 import { useQueryClient } from '@tanstack/react-query'
 
@@ -8,8 +8,8 @@ import { LIBRARY_LISTS } from '@/lib/library/changes'
 import {
   type DropSnapshot,
   type DroppedUploadItem,
+  createDropScans,
   itemsFromFileList,
-  readDropSnapshot,
 } from '@/lib/uploads/drop-entries'
 import {
   type IngestSettings,
@@ -30,32 +30,26 @@ export function useUploadIngestion({
   settings,
   canCreateFolders,
   baseFolderId,
-  mounted,
 }: {
   tray: UploadTray
   maxSize: number | null
   settings: IngestSettings
   canCreateFolders: boolean
   baseFolderId: string | null
-  mounted: RefObject<boolean>
 }) {
   const queryClient = useQueryClient()
   const { toast } = useToast()
   const [refused, setRefused] = useState(0)
   const [unreadable, setUnreadable] = useState(0)
   const [scanning, setScanning] = useState<{ found: number } | null>(null)
-  const scanAbort = useRef<AbortController | null>(null)
+  const [scans] = useState(() => createDropScans(setScanning))
 
   const latestRef = useRef({ settings, canCreateFolders, baseFolderId })
   useEffect(() => {
     latestRef.current = { settings, canCreateFolders, baseFolderId }
   })
 
-  useEffect(() => {
-    return () => {
-      scanAbort.current?.abort()
-    }
-  }, [])
+  useEffect(() => scans.cancel, [scans])
 
   const ingestItems = useCallback(
     (items: readonly DroppedUploadItem[]) => {
@@ -69,8 +63,7 @@ export function useUploadIngestion({
         canCreateFolders: current.canCreateFolders,
         baseFolderId: current.baseFolderId,
       }).then((result) => {
-        if (!mounted.current) return
-        setRefused(result.refused)
+        setRefused((count) => count + result.refused)
         if (result.createdFolders) {
           void queryClient.invalidateQueries({
             queryKey: [LIBRARY_LISTS.folders],
@@ -85,12 +78,13 @@ export function useUploadIngestion({
         }
       })
     },
-    [tray, maxSize, mounted, queryClient, toast]
+    [tray, maxSize, queryClient, toast]
   )
 
   const addFlatFiles = useCallback(
     (selected: readonly File[]) => {
       if (!selected.length) return
+      setRefused(0)
       setUnreadable(0)
       ingestItems(itemsFromFileList(selected))
     },
@@ -100,6 +94,7 @@ export function useUploadIngestion({
   const addPickedFolder = useCallback(
     (files: FileList | null) => {
       if (!files?.length) return
+      setRefused(0)
       setUnreadable(0)
       ingestItems(itemsFromFileList(files))
     },
@@ -107,56 +102,23 @@ export function useUploadIngestion({
   )
 
   const handleDropSnapshot = useCallback(
-    (snapshot: DropSnapshot) => {
-      scanAbort.current?.abort()
-      const controller = new AbortController()
-      scanAbort.current = controller
+    async (snapshot: DropSnapshot) => {
+      setRefused(0)
       setUnreadable(0)
-
-      let shown = false
-      const revealTimer = setTimeout(() => {
-        if (!controller.signal.aborted && mounted.current) {
-          shown = true
-          setScanning({ found: 0 })
-        }
-      }, 150)
-
-      void readDropSnapshot(snapshot, {
-        signal: controller.signal,
-        onProgress: (found) => {
-          if (shown && !controller.signal.aborted && mounted.current) {
-            setScanning({ found })
-          }
-        },
-      })
-        .then((result) => {
-          clearTimeout(revealTimer)
-          if (scanAbort.current === controller) scanAbort.current = null
-          if (!mounted.current) return
-          setScanning(null)
-          if (controller.signal.aborted) return
-          setUnreadable(result.unreadable)
-          if (result.items.length) {
-            ingestItems(result.items)
-          } else if (result.hadFolders) {
-            toast({
-              title: 'That folder is empty',
-              description: 'No files were found inside it.',
-            })
-          }
+      const result = await scans.read(snapshot)
+      if (!result) return
+      setUnreadable((count) => count + result.unreadable)
+      if (result.items.length) {
+        ingestItems(result.items)
+      } else if (result.hadFolders) {
+        toast({
+          title: 'That folder is empty',
+          description: 'No files were found inside it.',
         })
-        .catch(() => {
-          clearTimeout(revealTimer)
-          if (scanAbort.current === controller) scanAbort.current = null
-          if (mounted.current) setScanning(null)
-        })
+      }
     },
-    [ingestItems, mounted, toast]
+    [ingestItems, scans, toast]
   )
-
-  const cancelScan = useCallback(() => {
-    scanAbort.current?.abort()
-  }, [])
 
   const releaseHeld = useCallback(() => {
     const current = latestRef.current
@@ -166,7 +128,6 @@ export function useUploadIngestion({
       canCreateFolders: current.canCreateFolders,
       baseFolderId: current.baseFolderId,
     }).then((result) => {
-      if (!mounted.current) return
       if (result.createdFolders) {
         void queryClient.invalidateQueries({
           queryKey: [LIBRARY_LISTS.folders],
@@ -180,7 +141,7 @@ export function useUploadIngestion({
         })
       }
     })
-  }, [tray, mounted, queryClient, toast])
+  }, [tray, queryClient, toast])
 
   return {
     refused,
@@ -190,7 +151,7 @@ export function useUploadIngestion({
     addFlatFiles,
     addPickedFolder,
     handleDropSnapshot,
-    cancelScan,
+    cancelScan: scans.cancel,
     releaseHeld,
   }
 }

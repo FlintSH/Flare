@@ -1,4 +1,5 @@
 import { POST as ensureFoldersRoute } from '@/app/api/folders/ensure/route'
+import { createHash } from 'node:crypto'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { ingestUploadItems, releaseHeldUploadItems } from '@/lib/uploads/ingest'
@@ -115,7 +116,7 @@ describe('resume store', () => {
   it('verifies resumed parts cryptographically and rejects mismatched effective options', async () => {
     const payload = new Uint8Array([10, 20, 30, 40, 50, 60, 70, 80])
     const modified = new Uint8Array([10, 20, 30, 99, 50, 60, 70, 80])
-    const sha = (await sha256Hex(payload))!
+    const sha = await sha256Hex(payload)
     const md5 = md5Hex(payload)
 
     expect(
@@ -177,6 +178,23 @@ describe('resume store', () => {
       )
     ).toBe(false)
   })
+})
+
+describe('SHA-256 on plain HTTP', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals()
+  })
+
+  it.each([0, 3, 55, 56, 64, 1_100_003])(
+    'matches the server’s for %i bytes',
+    async (length) => {
+      const bytes = Uint8Array.from({ length }, (_, i) => (i * 167) >>> 3)
+      const expected = createHash('sha256').update(bytes).digest('hex')
+      expect(await sha256Hex(bytes)).toBe(expected)
+      vi.stubGlobal('crypto', {})
+      expect(await sha256Hex(bytes)).toBe(expected)
+    }
+  )
 })
 
 describe('POST /api/folders/ensure route', () => {

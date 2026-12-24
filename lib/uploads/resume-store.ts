@@ -101,16 +101,75 @@ export function md5Hex(input: Uint8Array): string {
   return toHex(out)
 }
 
-export async function sha256Hex(bytes: Uint8Array): Promise<string | null> {
-  if (typeof crypto === 'undefined' || !crypto.subtle) return null
-  try {
-    const buffer = new ArrayBuffer(bytes.byteLength)
-    new Uint8Array(buffer).set(bytes)
-    const hash = await crypto.subtle.digest('SHA-256', buffer)
-    return toHex(new Uint8Array(hash))
-  } catch {
-    return null
+const PRIMES: number[] = []
+for (let n = 2; PRIMES.length < 64; n++)
+  if (PRIMES.every((prime) => n % prime)) PRIMES.push(n)
+const fraction = (value: number) => ((value % 1) * 0x100000000) | 0
+const SHA256_K = PRIMES.map((prime) => fraction(Math.cbrt(prime)))
+
+/** FIPS 180-4 SHA-256, for plain HTTP, where browsers have no SubtleCrypto. */
+async function sha256(input: Uint8Array): Promise<Uint8Array> {
+  const padded = new Uint8Array(Math.ceil((input.length + 9) / 64) * 64)
+  padded.set(input)
+  padded[input.length] = 0x80
+  const view = new DataView(padded.buffer)
+  view.setBigUint64(padded.length - 8, BigInt(input.length) * 8n)
+
+  const hash = PRIMES.slice(0, 8).map((prime) => fraction(Math.sqrt(prime)))
+  const w = new Int32Array(64)
+  for (let offset = 0; offset < padded.length; offset += 64) {
+    // Parts can be 64 MiB: let the page respond after every MiB.
+    if (offset && offset % 1048576 === 0)
+      await new Promise((resolve) => setTimeout(resolve))
+    let [a, b, c, d, e, f, g, h] = hash
+    for (let i = 0; i < 64; i++) {
+      if (i < 16) w[i] = view.getInt32(offset + i * 4)
+      else {
+        const x = w[i - 15]
+        const y = w[i - 2]
+        w[i] =
+          w[i - 16] +
+          w[i - 7] +
+          (((x >>> 7) | (x << 25)) ^ ((x >>> 18) | (x << 14)) ^ (x >>> 3)) +
+          (((y >>> 17) | (y << 15)) ^ ((y >>> 19) | (y << 13)) ^ (y >>> 10))
+      }
+      const s1 =
+        ((e >>> 6) | (e << 26)) ^
+        ((e >>> 11) | (e << 21)) ^
+        ((e >>> 25) | (e << 7))
+      const s0 =
+        ((a >>> 2) | (a << 30)) ^
+        ((a >>> 13) | (a << 19)) ^
+        ((a >>> 22) | (a << 10))
+      const t = (h + s1 + ((e & f) ^ (~e & g)) + SHA256_K[i] + w[i]) | 0
+      h = g
+      g = f
+      f = e
+      e = (d + t) | 0
+      d = c
+      c = b
+      b = a
+      a = (t + s0 + ((b & c) ^ (b & d) ^ (c & d))) | 0
+    }
+    hash[0] = (hash[0] + a) | 0
+    hash[1] = (hash[1] + b) | 0
+    hash[2] = (hash[2] + c) | 0
+    hash[3] = (hash[3] + d) | 0
+    hash[4] = (hash[4] + e) | 0
+    hash[5] = (hash[5] + f) | 0
+    hash[6] = (hash[6] + g) | 0
+    hash[7] = (hash[7] + h) | 0
   }
+  const out = new DataView(new ArrayBuffer(32))
+  hash.forEach((word, i) => out.setInt32(i * 4, word))
+  return new Uint8Array(out.buffer)
+}
+
+export async function sha256Hex(bytes: Uint8Array): Promise<string> {
+  if (!crypto.subtle) return toHex(await sha256(bytes))
+  const buffer = new ArrayBuffer(bytes.byteLength)
+  new Uint8Array(buffer).set(bytes)
+  return toHex(new Uint8Array(await crypto.subtle.digest('SHA-256', buffer)))
 }
 
 /**
@@ -129,35 +188,16 @@ export async function verifyResumedPart(
   if (chunk.size !== part.size) return false
   const bytes = new Uint8Array(await chunk.arrayBuffer())
   if (part.sha256 && /^[a-f0-9]{64}$/i.test(part.sha256)) {
-    const actual = await sha256Hex(bytes)
-    return actual !== null && actual === part.sha256.toLowerCase()
+    return (await sha256Hex(bytes)) === part.sha256.toLowerCase()
   }
   const stripped = part.ETag.replace(/^"|"$/g, '')
   if (/^[a-f0-9]{64}$/i.test(stripped)) {
-    const actual = await sha256Hex(bytes)
-    return actual !== null && actual === stripped.toLowerCase()
+    return (await sha256Hex(bytes)) === stripped.toLowerCase()
   }
   if (/^[a-f0-9]{32}$/i.test(stripped)) {
     return md5Hex(bytes) === stripped.toLowerCase()
   }
   return false
-}
-
-/** Simple deterministic 64-bit FNV-1a fallback when SubtleCrypto is absent (HTTP origins). */
-function fallbackHash(data: Uint8Array): string {
-  let h1 = 0x811c9dc5
-  let h2 = 0x01000193
-  for (let i = 0; i < data.length; i++) {
-    const b = data[i]!
-    h1 = Math.imul(h1 ^ b, 0x01000193) >>> 0
-    h2 = Math.imul(h2 ^ ((b + i) & 0xff), 0x01000193) >>> 0
-  }
-  return `${h1.toString(16).padStart(8, '0')}${h2.toString(16).padStart(8, '0')}`
-}
-
-async function digestBytes(bytes: Uint8Array): Promise<string> {
-  const sha = await sha256Hex(bytes)
-  return sha ?? fallbackHash(bytes)
 }
 
 /**
@@ -186,7 +226,7 @@ export async function fingerprintFile(file: File): Promise<string> {
   combined.set(meta, 0)
   combined.set(new Uint8Array(headBuf), meta.byteLength)
   combined.set(new Uint8Array(tailBuf), meta.byteLength + headBuf.byteLength)
-  return digestBytes(combined)
+  return sha256Hex(combined)
 }
 
 /**

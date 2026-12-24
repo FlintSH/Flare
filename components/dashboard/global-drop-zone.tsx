@@ -11,9 +11,8 @@ import { allows } from '@/lib/permissions/actions'
 import { setFolderScanActivity } from '@/lib/uploads/activity'
 import { quickUploadOptions, uploadSettingsParts } from '@/lib/uploads/choices'
 import {
-  type DropSnapshot,
   captureDropSnapshot,
-  readDropSnapshot,
+  createDropScans,
 } from '@/lib/uploads/drop-entries'
 import { ingestUploadItems } from '@/lib/uploads/ingest'
 import type { SavedUploadSettings } from '@/lib/uploads/saved-settings'
@@ -34,37 +33,9 @@ interface GlobalDropZoneProps {
   saved: SavedUploadSettings | null
 }
 
-async function scanGlobalDropSnapshot(
-  snapshot: DropSnapshot,
-  controller: AbortController,
-  scanAbort: React.MutableRefObject<AbortController | null>
-) {
-  const cancel = () => controller.abort()
-  let shown = false
-  const revealTimer = setTimeout(() => {
-    if (!controller.signal.aborted) {
-      shown = true
-      setFolderScanActivity({ found: 0, cancel })
-    }
-  }, 150)
-
-  try {
-    return await readDropSnapshot(snapshot, {
-      signal: controller.signal,
-      onProgress: (found) => {
-        if (shown && !controller.signal.aborted) {
-          setFolderScanActivity({ found, cancel })
-        }
-      },
-    })
-  } finally {
-    clearTimeout(revealTimer)
-    if (scanAbort.current === controller) {
-      scanAbort.current = null
-      setFolderScanActivity(null)
-    }
-  }
-}
+const scans = createDropScans((scan) =>
+  setFolderScanActivity(scan && { ...scan, cancel: scans.cancel })
+)
 
 export function GlobalDropZone({ maxSize, saved }: GlobalDropZoneProps) {
   const { toast } = useToast()
@@ -76,19 +47,10 @@ export function GlobalDropZone({ maxSize, saved }: GlobalDropZoneProps) {
   // Enter and leave fire for every child element; the zone hides when the
   // count is back to zero.
   const dragCount = useRef(0)
-  const scanAbort = useRef<AbortController | null>(null)
   const [folderId, setFolderId] = useState<string | null>(null)
   const { read: readDefaults, reading } = useFreshDefaults()
 
-  useEffect(() => {
-    return () => {
-      if (scanAbort.current) {
-        scanAbort.current.abort()
-        scanAbort.current = null
-        setFolderScanActivity(null)
-      }
-    }
-  }, [])
+  useEffect(() => scans.cancel, [])
 
   const handleDragEnter = useCallback(
     (e: DragEvent) => {
@@ -143,17 +105,10 @@ export function GlobalDropZone({ maxSize, saved }: GlobalDropZoneProps) {
       const snapshot = captureDropSnapshot(e.dataTransfer)
       if (!snapshot.entries.length && !snapshot.files.length) return
 
-      scanAbort.current?.abort()
-      const controller = new AbortController()
-      scanAbort.current = controller
-
       const openFolderId = dropFolder(window.location, user)
-      const { items, unreadable, hadFolders } = await scanGlobalDropSnapshot(
-        snapshot,
-        controller,
-        scanAbort
-      )
-      if (controller.signal.aborted) return
+      const dropped = await scans.read(snapshot)
+      if (!dropped) return
+      const { items, unreadable, hadFolders } = dropped
 
       if (items.length === 0) {
         if (hadFolders) {
