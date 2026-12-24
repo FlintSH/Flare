@@ -113,12 +113,7 @@ export function fileUrls(
  */
 export const VIDEO_POSTER_SIZE = 1280
 
-/**
- * A `next/image` loader for thumbnail URLs: the same address with the width
- * the browser picked, which Flare answers with a resized copy. Flare resizes
- * its own thumbnails because Next's optimizer fetches without the viewer's
- * session, so it could never show a private or password-protected image.
- */
+/** A thumbnail's address with the width a resized copy is wanted in. */
 export function thumbnailLoader({
   src,
   width,

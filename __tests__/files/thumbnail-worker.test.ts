@@ -1,4 +1,4 @@
-import { type ChildProcess, execFileSync } from 'node:child_process'
+import { execFileSync } from 'node:child_process'
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -16,7 +16,11 @@ import {
   vi,
 } from 'vitest'
 
-import { resizedThumbnail } from '@/lib/files/thumbnail'
+import {
+  resizedThumbnail,
+  thumbnailState,
+  thumbnailWorkerState,
+} from '@/lib/files/thumbnail'
 
 const mocks = vi.hoisted(() => ({
   getFileStream: vi.fn(),
@@ -30,36 +34,8 @@ vi.mock('node:os', async (importOriginal) => ({
   availableParallelism: () => mocks.cores,
 }))
 
-type Kept = {
-  cached: Map<string, Buffer | null>
-  bytes: number
-  making: Map<string, unknown>
-  running: number
-  waiting: unknown[]
-}
-
-type WorkerState = {
-  child: ChildProcess | null
-  ready: Promise<ChildProcess> | null
-  pending: Map<number, unknown>
-  nextId: number
-  idle: ReturnType<typeof setTimeout> | null
-  scriptPath?: string
-  idleMs?: number
-  requestMs?: number
-  graceMs?: number
-  startupMs?: number
-}
-
-const kept = () =>
-  (globalThis as unknown as Record<symbol, Kept>)[
-    Symbol.for('flare.files.thumbnails')
-  ]
-
-const workerState = () =>
-  (globalThis as unknown as Record<symbol, WorkerState>)[
-    Symbol.for('flare.files.thumbnailWorker')
-  ]
+const kept = () => thumbnailState
+const workerState = () => thumbnailWorkerState
 
 const stored = new Map<string, Buffer>()
 function file(name: string, bytes?: Buffer, size = 1) {

@@ -95,7 +95,6 @@ export async function parseSingleFileUpload({
     let filePromise: Promise<void> = Promise.resolve()
     let uploadSettled = true
     let resolvedFilePath = ''
-    let lateCleanupScheduled = false
     let limitHit: UploadLimit = null
     let settled = false
 
@@ -125,8 +124,7 @@ export async function parseSingleFileUpload({
         }),
       ])
       if (timer) clearTimeout(timer)
-      if (!uploadSettled && !lateCleanupScheduled) {
-        lateCleanupScheduled = true
+      if (!uploadSettled) {
         void filePromise
           .catch(() => {})
           .finally(() => {
@@ -197,15 +195,11 @@ export async function parseSingleFileUpload({
       // the cut-off file as if it were complete.
       fileStream.on('limit', () => {
         limitHit = quotaIsBinding ? 'quota' : 'size'
-        // Abort the in-progress storage write and stop reading the client.
         const limitError = new Error('FILE_SIZE_LIMIT')
-        if (!uploadAbort.signal.aborted) uploadAbort.abort(limitError)
         fileStream.destroy(limitError)
-        nodeStream.unpipe(bb)
-        nodeStream.destroy()
-        void settleActiveUpload().then(() =>
-          finish({ upload: null, fields, limitHit })
-        )
+        // busboy still writes to its own state after this event, so it can
+        // only be destroyed once this returns.
+        queueMicrotask(() => fail(limitError))
       })
 
       uploadSettled = false
@@ -240,7 +234,7 @@ export async function parseSingleFileUpload({
       // during storage ends the parse now and lets the rest of the body drain.
       filePromise.catch((error) => {
         fileStream.resume()
-        fail(error as Error)
+        fail(error)
       })
     })
 

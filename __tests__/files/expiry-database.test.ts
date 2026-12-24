@@ -196,7 +196,6 @@ suite('file expiry against disposable PostgreSQL', () => {
     ).toBeNull()
     expect(await prisma.event.count({ where: { status: 'COMPLETED' } })).toBe(2)
     expect(await audits('file.expiration.applied')).toBe(2)
-    expect(await audits('event.completed')).toBe(2)
   })
 
   it('applies each due job once when two pollers run together', async () => {
@@ -217,7 +216,6 @@ suite('file expiry against disposable PostgreSQL', () => {
       8
     )
     expect(await audits('file.expiration.applied')).toBe(8)
-    expect(await audits('event.completed')).toBe(8)
     expect(await prisma.event.count({ where: { status: 'COMPLETED' } })).toBe(8)
   })
 

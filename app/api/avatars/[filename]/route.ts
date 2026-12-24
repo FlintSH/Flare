@@ -5,9 +5,7 @@ import {
   acquireFileStreamSlot,
   busyStreamResponse,
   fileRequester,
-  isStreamAbort,
   openGuardedStreamResponse,
-  withFileAdmission,
 } from '@/lib/files/stream-guard'
 import { loggers } from '@/lib/logger'
 import { sanitizeFilename } from '@/lib/security/paths'
@@ -31,75 +29,72 @@ export async function GET(
   request: Request,
   { params }: { params: Promise<{ filename: string }> }
 ) {
-  return withFileAdmission(request, async () => {
+  try {
+    const { filename } = await params
+
+    let safeFilename: string
     try {
-      const { filename } = await params
+      safeFilename = sanitizeFilename(filename)
+    } catch {
+      return new Response(null, { status: 400 })
+    }
 
-      let safeFilename: string
-      try {
-        safeFilename = sanitizeFilename(filename)
-      } catch {
-        return new Response(null, { status: 400 })
-      }
+    const avatar = await findAvatar(safeFilename)
+    if (!avatar) return new Response(null, { status: 404 })
+    // Historical avatars have no provenance; keep their existing read behavior.
+    // New uploads always resolve their captured target, never another backend.
+    if (avatar.recorded && !avatar.target)
+      return new Response(null, { status: 503 })
+    const storageProvider = avatar.target
+      ? await getStorageProviderForTarget(avatar.target)
+      : await getStorageProvider()
 
-      const avatar = await findAvatar(safeFilename)
-      if (!avatar) return new Response(null, { status: 404 })
-      // Historical avatars have no provenance; keep their existing read behavior.
-      // New uploads always resolve their captured target, never another backend.
-      if (avatar.recorded && !avatar.target)
-        return new Response(null, { status: 503 })
-      const storageProvider = avatar.target
-        ? await getStorageProviderForTarget(avatar.target)
-        : await getStorageProvider()
+    if (request.method === 'HEAD') {
+      const size = await storageProvider.getFileSize(
+        avatar.path,
+        AbortSignal.any([
+          request.signal,
+          AbortSignal.timeout(FILE_STREAM_LIMITS.prepareTimeoutMs),
+        ])
+      )
+      return new Response(null, {
+        headers: { ...avatarHeaders, 'Content-Length': String(size) },
+      })
+    }
 
-      if (request.method === 'HEAD') {
-        const size = await storageProvider.getFileSize(
-          avatar.path,
-          AbortSignal.any([
-            request.signal,
-            AbortSignal.timeout(FILE_STREAM_LIMITS.prepareTimeoutMs),
-          ])
-        )
-        return new Response(null, {
-          headers: { ...avatarHeaders, 'Content-Length': String(size) },
-        })
-      }
+    const release = await acquireFileStreamSlot(
+      fileRequester(request),
+      request.signal
+    )
+    if (release === 'aborted') return new Response(null, { status: 204 })
+    if (release === 'busy') return busyStreamResponse()
 
-      const release = await acquireFileStreamSlot(
-        fileRequester(request),
+    let stream: Readable
+    try {
+      stream = await storageProvider.getFileStream(
+        avatar.path,
+        undefined,
         request.signal
       )
-      if (release === 'aborted') return new Response(null, { status: 204 })
-      if (release === 'busy') return busyStreamResponse()
-
-      let stream: Readable
-      try {
-        stream = await storageProvider.getFileStream(
-          avatar.path,
-          undefined,
-          request.signal
-        )
-      } catch (error) {
-        release()
-        throw error
-      }
-
-      return await openGuardedStreamResponse(
-        request,
-        stream,
-        { headers: avatarHeaders },
-        release
-      )
     } catch (error) {
-      if (request.signal.aborted || isStreamAbort(error))
-        return new Response(null, { status: 204 })
-      if (error instanceof StorageTargetChangedError)
-        return new Response(null, { status: 503 })
-      if (isMissingObject(error)) return new Response(null, { status: 404 })
-      logger.error('Avatar serve error', error as Error, {
-        filename: (await params).filename,
-      })
-      return new Response(null, { status: 500 })
+      release()
+      throw error
     }
-  })
+
+    return await openGuardedStreamResponse(
+      request,
+      stream,
+      { headers: avatarHeaders },
+      release
+    )
+  } catch (error) {
+    if (request.signal.aborted) return new Response(null, { status: 204 })
+    if (error instanceof StorageTargetChangedError)
+      return new Response(null, { status: 503 })
+    if (isMissingObject(error)) return new Response(null, { status: 404 })
+    logger.error('Avatar serve error', error, {
+      filename: (await params).filename,
+    })
+    return new Response(null, { status: 500 })
+  }
 }

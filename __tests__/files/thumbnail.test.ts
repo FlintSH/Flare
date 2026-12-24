@@ -7,6 +7,7 @@ import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   THUMBNAIL_WIDTHS,
   resizedThumbnail,
+  thumbnailState,
   thumbnailWidth,
 } from '@/lib/files/thumbnail'
 
@@ -24,17 +25,7 @@ vi.mock('node:os', async (importOriginal) => ({
 
 const MiB = 1024 ** 2
 /** The copies the module keeps for the whole process. */
-type Kept = {
-  cached: Map<string, Buffer | null>
-  bytes: number
-  making: Map<string, unknown>
-  running: number
-  waiting: unknown[]
-}
-const kept = () =>
-  (globalThis as unknown as Record<symbol, Kept>)[
-    Symbol.for('flare.files.thumbnails')
-  ]
+const kept = () => thumbnailState
 
 /** What storage holds, by path. */
 const stored = new Map<string, Buffer>()

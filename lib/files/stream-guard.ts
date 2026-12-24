@@ -7,16 +7,11 @@ import { markAuditOverload } from '@/lib/audit'
 import { clientIp } from '@/lib/security/client-ip'
 
 /**
- * Per-process bounds on file-delivery requests and active storage-backed
- * streams so a burst of downloads, stalled readers, or one noisy client
- * cannot exhaust database connections, S3 sockets, local file descriptors, or
- * memory.
+ * Per-process bounds on active storage-backed streams so a burst of downloads,
+ * stalled readers, or one noisy client cannot exhaust S3 sockets, local file
+ * descriptors, or memory.
  */
 export const FILE_STREAM_LIMITS = {
-  /** Concurrent in-flight file-delivery requests admitted before DB/storage work. */
-  maxInFlight: 768,
-  /** Concurrent in-flight file-delivery requests admitted per client IP (/64 for IPv6). */
-  perIpInFlight: 192,
   /** Active file responses streaming from storage at once per process. */
   total: 256,
   /** Active streams one identified requester (account or IP) may hold at once. */
@@ -25,7 +20,6 @@ export const FILE_STREAM_LIMITS = {
   maxWaiting: 512,
   /** Queued requests one identified requester may hold while waiting for a slot. */
   perRequesterWaiting: 128,
-  /** How long a request waits for a stream slot before answering 503. */
   queueWaitMs: 5_000,
   /** How long pre-response opening and counter writes may hold a stream slot. */
   prepareTimeoutMs: 30_000,
@@ -43,11 +37,6 @@ export type FileStreamLimits = {
   queueWaitMs: number
 }
 
-export type FileAdmissionLimits = {
-  maxInFlight: number
-  perIpInFlight: number
-}
-
 type Waiter = {
   requester: string | null
   totalLimit: number
@@ -62,28 +51,12 @@ type StreamSlotState = {
   waitingByRequester: Map<string, number>
 }
 
-type InFlightState = {
-  total: number
-  byIp: Map<string, number>
-}
-
-// Route bundles each load their own copy of this module; they share one gate.
-const stateKey = Symbol.for('flare.files.stream-slots')
-const inFlightKey = Symbol.for('flare.files.in-flight-requests')
-const processState = globalThis as typeof globalThis & {
-  [stateKey]?: StreamSlotState
-  [inFlightKey]?: InFlightState
-}
-const state: StreamSlotState = (processState[stateKey] ??= {
+const state: StreamSlotState = {
   total: 0,
   requesters: new Map(),
   waiting: [],
   waitingByRequester: new Map(),
-})
-const inFlight: InFlightState = (processState[inFlightKey] ??= {
-  total: 0,
-  byIp: new Map(),
-})
+}
 
 function increment(counts: Map<string, number>, key: string | null) {
   if (!key) return
@@ -175,56 +148,6 @@ export function fileRequester(
   if (userId) return `user:${userId}`
   const ip = normalizeRequesterIp(clientIp(request.headers))
   return ip ? `ip:${ip}` : null
-}
-
-/**
- * Instant, zero-I/O admission gate run at the start of file-delivery routes
- * before session lookups, Prisma queries, or S3 metadata calls. Returns an
- * idempotent release function, `'aborted'` when the client already left, or
- * `'busy'` when the process or client IP is saturated.
- */
-export function admitFileRequest(
-  request: Request,
-  limits: FileAdmissionLimits = FILE_STREAM_LIMITS,
-  options: { allowAborted?: boolean } = {}
-): (() => void) | 'busy' | 'aborted' {
-  if (!options.allowAborted && request.signal.aborted) return 'aborted'
-  const ip = normalizeRequesterIp(clientIp(request.headers))
-  const ipActive = ip ? (inFlight.byIp.get(ip) ?? 0) : 0
-  if (
-    inFlight.total >= limits.maxInFlight ||
-    (ip && ipActive >= limits.perIpInFlight)
-  )
-    return 'busy'
-  inFlight.total++
-  increment(inFlight.byIp, ip)
-  let released = false
-  return () => {
-    if (released) return
-    released = true
-    inFlight.total = Math.max(0, inFlight.total - 1)
-    decrement(inFlight.byIp, ip)
-  }
-}
-
-/** Run a file-delivery handler behind the pre-authorization admission gate. */
-export async function withFileAdmission(
-  request: Request,
-  run: () => Promise<Response>,
-  options: { limits?: FileAdmissionLimits; allowAborted?: boolean } = {}
-): Promise<Response> {
-  const release = admitFileRequest(
-    request,
-    options.limits ?? FILE_STREAM_LIMITS,
-    { allowAborted: options.allowAborted }
-  )
-  if (release === 'aborted') return new Response(null, { status: 204 })
-  if (release === 'busy') return busyStreamResponse()
-  try {
-    return await run()
-  } finally {
-    release()
-  }
 }
 
 /**
@@ -326,10 +249,6 @@ export function busyStreamResponse(): Response {
   )
 }
 
-export function isStreamAbort(error: unknown): boolean {
-  return error instanceof Error && error.name === 'ResponseAborted'
-}
-
 /**
  * Read a Node `Readable` into a Buffer with an independent per-chunk idle
  * deadline (not reliant on Smithy's deferred socket timeout), optional byte
@@ -424,15 +343,10 @@ export async function readBoundedStream(
 
 /**
  * Wrap a paused Node `Readable` in a Web `ReadableStream` that never leaks its
- * underlying socket or file descriptor:
- * - Keeps `body` paused until the consumer actually pulls, so delayed readers
- *   do not lose initial chunks.
- * - Destroys `body` when `signal` aborts, even if the framework skips reading
- *   the response body after a pre-pipe client disconnect.
- * - Destroys `body` if no bytes move for `idleMs`, or if a trickle reader
- *   averages less than `minBytesPerSecond` after `idleMs`.
- * - Refreshes one timer per chunk instead of allocating a new timer each time.
- * - Invokes `onClose` exactly once when the underlying stream ends or aborts.
+ * underlying socket or file descriptor: `body` is destroyed when `signal`
+ * aborts, even if nobody ever reads it, when no bytes move for `idleMs`, or
+ * when the reader averages less than `minBytesPerSecond` after that. `onClose`
+ * runs exactly once.
  */
 export function toGuardedWebStream(
   body: Readable,
@@ -618,7 +532,8 @@ export async function openGuardedStreamResponse(
   release: () => void,
   options: {
     prepareTimeoutMs?: number
-    onReady?: () => void | Promise<void>
+    /** Runs once the stream is open; `signal` ends the preparation. */
+    onReady?: (signal: AbortSignal) => void | Promise<void>
   } = {}
 ): Promise<Response> {
   const prepareTimeoutMs =
@@ -670,29 +585,9 @@ export async function openGuardedStreamResponse(
     if (stream instanceof ReadStream && stream.pending)
       await once(stream, 'open', { signal: prepareSignal })
     if (failure) throw failure
-    if (options.onReady) {
-      const ready = Promise.resolve(options.onReady())
-      ready.catch(() => {})
-      await new Promise<void>((resolve, reject) => {
-        if (prepareSignal.aborted) {
-          reject(prepareSignal.reason)
-          return
-        }
-        const onPrepareAbort = () => reject(prepareSignal.reason)
-        prepareSignal.addEventListener('abort', onPrepareAbort, { once: true })
-        ready.then(
-          () => {
-            prepareSignal.removeEventListener('abort', onPrepareAbort)
-            if (prepareSignal.aborted) reject(prepareSignal.reason)
-            else resolve()
-          },
-          (err) => {
-            prepareSignal.removeEventListener('abort', onPrepareAbort)
-            reject(prepareSignal.aborted ? prepareSignal.reason : err)
-          }
-        )
-      })
-    }
+    // Invalid headers throw here, before a view or download is counted.
+    const headers = new Headers(init.headers)
+    await options.onReady?.(prepareSignal)
     if (failure) throw failure
     if (stream.destroyed || stream.closed)
       throw failure ?? new Error('Storage stream closed before serving')
@@ -706,7 +601,7 @@ export async function openGuardedStreamResponse(
       onClose: release,
     })
     stream.off('error', onError)
-    return new Response(body, init)
+    return new Response(body, { ...init, headers })
   } catch (error) {
     destroyStream()
     if (failure) throw failure

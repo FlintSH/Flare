@@ -107,7 +107,7 @@ async function abortUploadSessionStorage(metadata: UploadMetadata) {
   } catch (error) {
     // Storage that changed or already forgot the upload has nothing to free.
     loggers.files.warn('Could not abort an abandoned chunked upload', {
-      error: error instanceof Error ? error.message : String(error),
+      error,
     })
   }
 }
@@ -549,11 +549,7 @@ export async function getChunkUploadStatus(
         }
       })
     } catch (error) {
-      const code =
-        typeof error === 'object' && error !== null && 'name' in error
-          ? String((error as { name: unknown }).name)
-          : ''
-      if (code === 'NoSuchUpload') {
+      if (error instanceof Error && error.name === 'NoSuchUpload') {
         const finishedNow = await withUploadLock(id, (tx) =>
           tx.file.findFirst({
             where: { userId: user.id, path: metadata.fileKey },
@@ -564,7 +560,7 @@ export async function getChunkUploadStatus(
       }
       loggers.files.warn(
         'Could not list multipart parts from storage; falling back to session metadata',
-        { error: error instanceof Error ? error.message : String(error) }
+        { error }
       )
       storageParts = recordedParts()
     }
@@ -630,7 +626,7 @@ export async function abandonChunkUpload(user: AuthenticatedUser, id: string) {
     await storage.abortMultipartUpload(metadata.fileKey, metadata.s3UploadId)
   } catch (error) {
     loggers.files.warn('Could not abort a cancelled chunked upload', {
-      error: error instanceof Error ? error.message : String(error),
+      error,
     })
   }
 }

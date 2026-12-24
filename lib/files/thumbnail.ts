@@ -95,28 +95,22 @@ type WorkerState = {
   startupMs?: number
 }
 
-// Route bundles each load their own copy of this module; they share one cache
-// and one forked resize worker.
-const stateKey = Symbol.for('flare.files.thumbnails')
-const workerStateKey = Symbol.for('flare.files.thumbnailWorker')
-const processState = globalThis as typeof globalThis & {
-  [stateKey]?: ThumbnailState
-  [workerStateKey]?: WorkerState
-}
-const state: ThumbnailState = (processState[stateKey] ??= {
+const state: ThumbnailState = {
   cached: new Map(),
   bytes: 0,
   making: new Map(),
   running: 0,
   waiting: [],
-})
-const workerState: WorkerState = (processState[workerStateKey] ??= {
+}
+const workerState: WorkerState = {
   child: null,
   ready: null,
   pending: new Map(),
   nextId: 1,
   idle: null,
-})
+}
+/** For tests. */
+export { state as thumbnailState, workerState as thumbnailWorkerState }
 
 class WorkerUnavailableError extends Error {
   constructor(message: string) {
@@ -615,10 +609,7 @@ async function make(
   // Every browser that asked has since given up, as when cards scroll out of
   // view while their previews wait. Don't make what nobody will see.
   if (requesters.every((signal) => signal?.aborted)) return null
-  const reason = (error: unknown) => ({
-    fileId: file.id,
-    error: error instanceof Error ? error.message : String(error),
-  })
+  const reason = (error: unknown) => ({ fileId: file.id, error })
   let source: Buffer | null
   try {
     source = await load(file)

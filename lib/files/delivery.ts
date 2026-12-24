@@ -1,8 +1,7 @@
 import type { Prisma } from '@prisma/client'
-import { once } from 'node:events'
-import { ReadStream } from 'node:fs'
-import { Readable } from 'node:stream'
+import type { Readable } from 'node:stream'
 
+import { rejectOnAbort } from '@/lib/archives/stream-slice'
 import { setAuditOutcome, setAuditTarget } from '@/lib/audit'
 import { getAccessSession } from '@/lib/auth'
 import { type DirectQuery, viaDirectPool } from '@/lib/database/pg'
@@ -36,8 +35,7 @@ import {
   acquireFileStreamSlot,
   busyStreamResponse,
   fileRequester,
-  isStreamAbort,
-  toGuardedWebStream,
+  openGuardedStreamResponse,
 } from './stream-guard'
 
 const logger = loggers.files
@@ -405,138 +403,20 @@ export async function checkPageAccess(
   return { session, access }
 }
 
-type CounterWaiter = {
-  resolve: () => void
-  reject: (error: unknown) => void
-  cleanup: () => void
-}
-
-type PendingCount = {
-  views: number
-  downloads: number
-  waiters: Set<CounterWaiter>
-}
-
-type CounterEntry = {
-  inFlight: Promise<void>
-  pending?: PendingCount
-}
-
-// Route bundles share one per-file counter coalescer so a burst of concurrent
-// reads or downloads on one hot file uses at most one database row update at a
-// time across both counters. Waiters live in detachable sets so timed-out or
-// disconnected callers release their callbacks immediately.
-const counterKey = Symbol.for('flare.files.counter-batches')
-const counterState = globalThis as typeof globalThis & {
-  [counterKey]?: Map<string, CounterEntry>
-}
-const counterBatches = (counterState[counterKey] ??= new Map())
-
-function settleCounterWaiters(waiters: Set<CounterWaiter>, error?: unknown) {
-  const snapshot = [...waiters]
-  waiters.clear()
-  for (const waiter of snapshot) {
-    waiter.cleanup()
-    if (error !== undefined) waiter.reject(error)
-    else waiter.resolve()
-  }
-}
-
-function waitForCounter(
-  waiters: Set<CounterWaiter>,
-  signal?: AbortSignal,
-  onDetach?: () => void
-): Promise<void> {
-  return new Promise<void>((resolve, reject) => {
-    const onAbort = () => {
-      if (!waiters.delete(waiter)) return
-      onDetach?.()
-      reject(signal!.reason)
-    }
-    const waiter: CounterWaiter = {
-      resolve,
-      reject,
-      cleanup: () => signal?.removeEventListener('abort', onAbort),
-    }
-    waiters.add(waiter)
-    signal?.addEventListener('abort', onAbort, { once: true })
-  })
-}
-
-async function writeCount(
-  id: string,
-  views: number,
-  downloads: number
-): Promise<void> {
-  const data: Prisma.FileUpdateInput = {}
-  if (views > 0) data.views = { increment: views }
-  if (downloads > 0) data.downloads = { increment: downloads }
-  await prisma.file.update({ where: { id }, data })
-}
-
+/** Add one to a file's total, waiting on the database only until `signal`. */
 async function count(
   id: string,
   total: 'views' | 'downloads',
-  signal?: AbortSignal
+  signal: AbortSignal
 ): Promise<void> {
-  signal?.throwIfAborted()
-  const existing = counterBatches.get(id)
-  if (!existing) {
-    const entry: CounterEntry = { inFlight: Promise.resolve() }
-    const advance = () => {
-      const next = entry.pending
-      if (!next) {
-        if (counterBatches.get(id) === entry) counterBatches.delete(id)
-        return
-      }
-      entry.pending = undefined
-      if (next.views <= 0 && next.downloads <= 0) {
-        settleCounterWaiters(next.waiters)
-        advance()
-        return
-      }
-      entry.inFlight = writeCount(id, next.views, next.downloads).then(
-        () => {
-          settleCounterWaiters(next.waiters)
-          advance()
-        },
-        (error: unknown) => {
-          settleCounterWaiters(next.waiters, error)
-          advance()
-        }
-      )
-    }
-    const firstWaiters = new Set<CounterWaiter>()
-    const wait = waitForCounter(firstWaiters, signal)
-    entry.inFlight = writeCount(
-      id,
-      total === 'views' ? 1 : 0,
-      total === 'downloads' ? 1 : 0
-    ).then(
-      () => {
-        settleCounterWaiters(firstWaiters)
-        advance()
-      },
-      (error: unknown) => {
-        settleCounterWaiters(firstWaiters, error)
-        advance()
-      }
-    )
-    counterBatches.set(id, entry)
-    return await wait
-  }
-
-  let pending = existing.pending
-  if (!pending) {
-    pending = { views: 0, downloads: 0, waiters: new Set() }
-    existing.pending = pending
-  }
-  pending[total]++
-  const batch = pending
-
-  return await waitForCounter(batch.waiters, signal, () => {
-    if (existing.pending === batch) batch[total] = Math.max(0, batch[total] - 1)
-  })
+  signal.throwIfAborted()
+  await Promise.race([
+    prisma.file.update({
+      where: { id },
+      data: { [total]: { increment: 1 } },
+    }),
+    rejectOnAbort(signal),
+  ])
 }
 
 /** A share page adds a view only when its visitor may see the file. */
@@ -790,10 +670,9 @@ export async function serveFile(
       )
     return await respond(request, file, delivery, body, init, release)
   } catch (error) {
-    if (request.signal.aborted || isStreamAbort(error))
-      return new Response(null, { status: 204 })
+    if (request.signal.aborted) return new Response(null, { status: 204 })
     if (!isMissingObject(error)) throw error
-    logger.error('File serve error:', error as Error)
+    logger.error('File serve error:', error)
     return refusals.content.missing()
   }
 }
@@ -912,12 +791,10 @@ async function respondWithBytes(
 }
 
 /**
- * Answer with `body`, which this function owns until the response does: if
- * anything fails, stalls past `prepareTimeoutMs`, or closes first, the stream
- * is destroyed and `release` frees its slot. Local files open asynchronously,
- * so a missing one fails here, before a view or download is counted.
+ * Answer with `body` as a stream. Local files open asynchronously, so a missing
+ * one fails before its view or download is counted.
  */
-async function respond(
+function respond(
   request: Request,
   file: DeliveredFile,
   delivery: Delivery,
@@ -925,87 +802,8 @@ async function respond(
   init: ResponseInit,
   release: () => void
 ): Promise<Response> {
-  let failure: Error | null = body.errored
-  const prepareAbort = new AbortController()
-  const prepareTimeoutMs =
-    delivery.prepareTimeoutMs ?? FILE_STREAM_LIMITS.prepareTimeoutMs
-  const prepareTimer = setTimeout(() => {
-    prepareAbort.abort(
-      Object.assign(new Error('File response preparation timed out'), {
-        name: 'TimeoutError',
-      })
-    )
-  }, prepareTimeoutMs)
-  prepareTimer.unref?.()
-
-  const onError = (error: Error) => {
-    failure = error
-    prepareAbort.abort(error)
-  }
-  const onBodyClosedEarly = () => {
-    prepareAbort.abort(
-      failure ?? new Error('Storage stream closed before serving')
-    )
-  }
-  const cleanupPrepare = () => {
-    clearTimeout(prepareTimer)
-    body.off('close', onBodyClosedEarly)
-  }
-  const destroyBody = () => {
-    cleanupPrepare()
-    if (body.closed) {
-      body.off('error', onError)
-    } else {
-      // Keep the listener through asynchronous destruction.
-      body.once('close', () => body.off('error', onError))
-      body.destroy()
-    }
-    release()
-  }
-  // Keep errors handled and bytes paused until the open and the count finish.
-  body.on('error', onError)
-  body.once('close', onBodyClosedEarly)
-  body.pause()
-  const prepareSignal = AbortSignal.any([request.signal, prepareAbort.signal])
-  try {
-    if (request.signal.aborted) {
-      destroyBody()
-      return new Response(null, { status: 204 })
-    }
-    if (body.destroyed)
-      throw failure ?? new Error('Storage stream closed before serving')
-    if (body instanceof ReadStream && body.pending)
-      await once(body, 'open', { signal: prepareSignal })
-    if (failure) throw failure
-    // Invalid headers throw here, before a view or download is counted.
-    const checkedHeaders = new Headers(init.headers)
-    if (request.signal.aborted) {
-      destroyBody()
-      return new Response(null, { status: 204 })
-    }
-    await countDelivery(request, file, delivery, prepareSignal)
-    if (failure) throw failure
-    if (body.destroyed || body.closed)
-      throw failure ?? new Error('Storage stream closed before serving')
-    if (request.signal.aborted) {
-      destroyBody()
-      return new Response(null, { status: 204 })
-    }
-    cleanupPrepare()
-    const stream = toGuardedWebStream(body, {
-      signal: request.signal,
-      onClose: release,
-    })
-    // The guarded response body now owns errors, cancellation, and `release`.
-    body.off('error', onError)
-    return new Response(stream, { ...init, headers: checkedHeaders })
-  } catch (error) {
-    destroyBody()
-    if (failure) throw failure
-    if (prepareAbort.signal.aborted && !request.signal.aborted)
-      throw prepareAbort.signal.reason instanceof Error
-        ? prepareAbort.signal.reason
-        : new Error('File response preparation aborted')
-    throw error
-  }
+  return openGuardedStreamResponse(request, body, init, release, {
+    prepareTimeoutMs: delivery.prepareTimeoutMs,
+    onReady: (signal) => countDelivery(request, file, delivery, signal),
+  })
 }

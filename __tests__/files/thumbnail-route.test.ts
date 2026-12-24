@@ -13,6 +13,7 @@ import {
 } from 'vitest'
 
 import { auditSettled, configureAuditWriter } from '@/lib/audit'
+import { thumbnailState } from '@/lib/files/thumbnail'
 import { loggers } from '@/lib/logger'
 
 type FixtureFile = {
@@ -92,14 +93,8 @@ beforeEach(() => {
   vi.clearAllMocks()
   configureAuditWriter(async () => undefined)
   // The resized copies the module keeps for the whole process.
-  const kept = (
-    globalThis as unknown as Record<
-      symbol,
-      { cached: Map<string, unknown>; bytes: number }
-    >
-  )[Symbol.for('flare.files.thumbnails')]
-  kept.cached.clear()
-  kept.bytes = 0
+  thumbnailState.cached.clear()
+  thumbnailState.bytes = 0
   state.file = { ...photo }
   state.bytes = png
   state.session = null
