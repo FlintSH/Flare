@@ -17,7 +17,7 @@ export const EXPORT_EXPIRY_WORKER = 'data-export-expiry'
 
 /**
  * Prepares data exports one at a time in each process. Starting an export
- * wakes it at once; otherwise it looks every five seconds. Expiry runs on a
+ * wakes it at once; otherwise the check for due work does. Expiry runs on a
  * worker of its own, so a long export never holds up deleting old ZIPs.
  */
 export function startDataExportWorker() {
@@ -25,7 +25,7 @@ export function startDataExportWorker() {
   void removeAbandonedSpools()
   const exports = startIntervalWorker({
     key: EXPORT_WORKER,
-    everyMs: 5_000,
+    everyMs: 60_000,
     firstRunAfterMs: 1_000,
     logger,
     failure: 'Data exports are unavailable; retrying on the next poll.',

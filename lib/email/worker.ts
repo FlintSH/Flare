@@ -12,7 +12,7 @@ export function startMailWorker() {
   let cleanupAt = 0
   return startIntervalWorker({
     key: 'mail',
-    everyMs: 5_000,
+    everyMs: 60_000,
     logger,
     failure:
       'Email worker could not process mail; it will retry on the next poll.',
@@ -20,7 +20,8 @@ export function startMailWorker() {
       const config = await getEmailConfig()
       if (cleanupAt <= Date.now()) {
         await cleanupMail()
-        cleanupAt = Date.now() + 60_000
+        // Shorter than the interval, so no run of its own comes too early.
+        cleanupAt = Date.now() + 55_000
       }
       if (!config.enabled) {
         // Revoked messages must not spring back to life when delivery is re-enabled.

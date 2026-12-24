@@ -431,15 +431,17 @@ Background work runs inside the application. Each process starts these workers w
 | -------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------ | ------------------ |
 | [Rate-limit and login-history cleanup](#sign-in-record-cleanup)                                                | Every 60 seconds                                                               | `security-cleanup` |
 | [Audit retention](../admin/audit#retention-and-operational-limits), only with `FLARE_AUDIT_RETENTION_DAYS` set | 1 minute after start, then hourly                                              | `audit-retention`  |
-| [Account storage cleanup](#account-storage-cleanup)                                                            | Every 5 seconds                                                                | `storage-cleanup`  |
+| [Account storage cleanup](#account-storage-cleanup)                                                            | When work is due, and every 60 seconds                                         | `storage-cleanup`  |
 | [File expiry](#file-expiry-jobs)                                                                               | Every 5 seconds                                                                | `file-expiry`      |
-| [Data exports](storage#data-exports), building ZIPs                                                            | 1 second after start, then every 5 seconds; at once when someone starts one    | `data-exports`     |
+| [Data exports](storage#data-exports), building ZIPs                                                            | 1 second after start, when work is due, and every 60 seconds                   | `data-exports`     |
 | [Data export expiry](storage#data-exports)                                                                     | 5 seconds after start, then every 60 seconds                                   | `data-exports`     |
-| [Email delivery](../admin/email#limits-and-delivery-history)                                                   | Every 5 seconds                                                                | `email`            |
-| [Webhook delivery](../api/webhooks#retries-and-delivery-states)                                                | Every 5 seconds                                                                | `integrations`     |
+| [Email delivery](../admin/email#limits-and-delivery-history)                                                   | When work is due, and every 60 seconds                                         | `email`            |
+| [Webhook delivery](../api/webhooks#retries-and-delivery-states)                                                | When work is due, and every 60 seconds                                         | `integrations`     |
 | [Automatic-tag retries after OCR](../guide/tags#keep-manual-control)                                           | Every 15 seconds                                                               | `ocr`              |
 | [Search indexing](../admin/#index-existing-files): visual search, and OCR for existing files                   | 5 seconds after start, then every 15 seconds; without a pause while files wait | `visual-search`    |
 | [Transfer URL](../api/mcp#transfer-urls) and [agent sign-in](#agent-sign-in) cleanup for the MCP server        | Every 15 minutes                                                               | `mcp-transfers`    |
+
+For the four workers that run when work is due, each process asks PostgreSQL every **5 seconds**, in one query, whether storage cleanup, data exports, email or webhook deliveries are due, and starts only the workers that have some. Starting a data export starts its worker at once. Work queued by another process is found by the next query. If that query fails, the `startup` component logs `Could not check for due background work; retrying shortly.`
 
 A failed run logs one warning, such as `Email worker could not process mail; it will retry on the next poll.`, without the underlying error, which can contain credentials, query parameters or message contents. The next run tries again.
 

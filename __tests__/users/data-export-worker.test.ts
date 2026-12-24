@@ -40,7 +40,7 @@ describe('the data export worker', () => {
     try {
       await vi.advanceTimersByTimeAsync(1_000)
       expect(jobs.failNextExport).not.toHaveBeenCalled()
-      await vi.advanceTimersByTimeAsync(5_000)
+      await vi.advanceTimersByTimeAsync(60_000)
       expect(jobs.failNextExport).toHaveBeenCalledTimes(1)
     } finally {
       worker.stop()

@@ -9,7 +9,7 @@ const logger = createLogger('storage-cleanup')
 export function startStorageDeletionWorker() {
   return startIntervalWorker({
     key: 'storage-deletion',
-    everyMs: 5_000,
+    everyMs: 60_000,
     logger,
     failure: 'Storage cleanup is unavailable; retrying on the next poll.',
     run: async () => {
