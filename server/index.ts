@@ -1,5 +1,6 @@
-import type { ServerWebSocket } from 'bun'
-import { type AddressInfo, isIP } from 'node:net'
+import { once } from 'node:events'
+import { createServer } from 'node:http'
+import { isIP } from 'node:net'
 
 import { auditSettled } from '@/lib/audit'
 import { closePgPool, openDirectPool } from '@/lib/database/pg'
@@ -68,235 +69,63 @@ async function finishDeliveries(port: number) {
   )
 }
 
-const VITE_DEV_PREFIXES = [
-  '/@vite/',
-  '/@react-refresh',
-  '/@fs/',
-  '/@id/',
-  '/node_modules/',
-  '/client/',
-  '/components/',
-  '/hooks/',
-  '/lib/',
-  '/app/',
-  '/types/',
-] as const
+/** The paths Vite answers in development. Everything else is Flare's. */
+const VITE_PATHS =
+  '/(?:@vite/|@react-refresh|@fs/|@id/|node_modules/|client/|components/|hooks/|lib/|app/|types/)'
 
-interface ViteWsProxyData {
-  targetUrl: string
-  protocols: string[]
-  upstream?: WebSocket
-  pending: Array<string | Uint8Array<ArrayBuffer>>
-}
-
-function isViteAssetPath(pathname: string): boolean {
-  return VITE_DEV_PREFIXES.some((prefix) => pathname.startsWith(prefix))
-}
-
-function sanitizeWsCloseCode(code: number | undefined): number | undefined {
-  if (code === undefined) return undefined
-  return code === 1000 || (code >= 3000 && code <= 4999) ? code : undefined
-}
-
-async function proxyViteHttpRequest(
-  request: Request,
-  viteOrigin: string
-): Promise<Response> {
-  const url = new URL(request.url)
-  const target = new URL(`${url.pathname}${url.search}`, viteOrigin)
-  const headers = new Headers(request.headers)
-  headers.delete('host')
-  headers.delete('accept-encoding')
-
-  const init: RequestInit = {
-    method: request.method,
-    headers,
-    redirect: 'manual',
-    ...(request.method !== 'GET' && request.method !== 'HEAD'
-      ? { body: request.body }
-      : {}),
-  }
-
-  return fetch(target, init)
+/** Starts Vite on Flare's port, in front of the Flare server on `flarePort`. */
+async function startVite(flarePort: number) {
+  const { createServer: createViteServer } = await import('vite')
+  const front = createServer()
+  const vite = await createViteServer({
+    appType: 'custom',
+    server: {
+      // Vite's own server would end the process on SIGTERM before Flare has
+      // shut down.
+      middlewareMode: true,
+      ws: { server: front },
+      // Flare answers for its own hosts and CORS.
+      allowedHosts: true,
+      cors: false,
+      proxy: {
+        [`^(?!${VITE_PATHS})`]: {
+          target: `http://127.0.0.1:${flarePort}`,
+          xfwd: true,
+        },
+      },
+    },
+  })
+  front.on('request', vite.middlewares)
+  await once(front.listen(listenPort(), listenHost() ?? undefined), 'listening')
+  return vite
 }
 
 async function startServer() {
   const port = listenPort()
   const app = createApp()
-  const { idleSeconds } = CONNECTION_LIMITS
+  const serve = (hostname: string, port: number) =>
+    Bun.serve({
+      fetch: createRequestHandler(app.fetch),
+      port,
+      hostname,
+      idleTimeout: CONNECTION_LIMITS.idleSeconds,
+      maxRequestBodySize: MAX_REQUEST_BODY_BYTES,
+    })
 
   let server: StoppableServer
   let boundPort: number
-  let closeVite: (() => Promise<void>) | undefined
-  // The dev server keeps Vite's HMR WebSocket open for as long as a tab is,
-  // and Bun's stop waits for WebSockets too, so it closes them at once.
-  let closeActiveConnections = false
+  let vite: Awaited<ReturnType<typeof startVite>> | undefined
 
   if (process.env.NODE_ENV === 'development') {
-    const existingSigtermListeners = new Set(process.listeners('SIGTERM'))
-    const { createServer: createViteServer } = await import('vite')
-    const vite = await createViteServer({
-      server: {
-        port: 0,
-        host: '127.0.0.1',
-        strictPort: false,
-        hmr: { clientPort: port },
-      },
-      appType: 'custom',
+    const flare = serve('127.0.0.1', 0)
+    vite = await startVite(flare.port!)
+    server = flare
+    boundPort = announce('Flare dev server', {
+      hostname: listenHost() ?? undefined,
+      port,
     })
-    await vite.listen()
-
-    // Vite registers its own SIGTERM handler in non-middleware mode, which
-    // would race with Flare's graceful shutdown (closing Vite, flushing audit
-    // logs, and disconnecting DB pools). Let Flare own SIGTERM cleanup.
-    for (const listener of process.listeners('SIGTERM')) {
-      if (!existingSigtermListeners.has(listener)) {
-        process.off('SIGTERM', listener as NodeJS.SignalsListener)
-      }
-    }
-
-    const viteAddress = vite.httpServer?.address()
-    if (!viteAddress || typeof viteAddress === 'string') {
-      await vite.close()
-      throw new Error('Failed to resolve internal Vite dev server port')
-    }
-    const vitePort = (viteAddress as AddressInfo).port
-    const viteOrigin = `http://127.0.0.1:${vitePort}`
-    closeVite = () => vite.close()
-
-    const handleDevRequest = createRequestHandler((request, server) =>
-      isViteAssetPath(new URL(request.url).pathname)
-        ? proxyViteHttpRequest(request, viteOrigin)
-        : app.fetch(request, server)
-    )
-
-    const devServer = listen((hostname) =>
-      Bun.serve<ViteWsProxyData>({
-        port,
-        hostname,
-        idleTimeout: idleSeconds,
-        maxRequestBodySize: MAX_REQUEST_BODY_BYTES,
-        fetch(request, bunServer) {
-          if (request.headers.get('upgrade')?.toLowerCase() === 'websocket') {
-            const url = new URL(request.url)
-            const protocolHeader = request.headers.get('sec-websocket-protocol')
-            const protocols = protocolHeader
-              ? protocolHeader
-                  .split(',')
-                  .map((p) => p.trim())
-                  .filter(Boolean)
-              : []
-            const upgraded = bunServer.upgrade(request, {
-              data: {
-                targetUrl: `ws://127.0.0.1:${vitePort}${url.pathname}${url.search}`,
-                protocols,
-                pending: [],
-              },
-              headers: protocols[0]
-                ? { 'Sec-WebSocket-Protocol': protocols[0] }
-                : undefined,
-            })
-            if (upgraded) return undefined
-            return new Response('WebSocket upgrade failed', { status: 400 })
-          }
-
-          return handleDevRequest(request, bunServer)
-        },
-        websocket: {
-          open(ws: ServerWebSocket<ViteWsProxyData>) {
-            const upstream =
-              ws.data.protocols.length > 0
-                ? new WebSocket(ws.data.targetUrl, ws.data.protocols)
-                : new WebSocket(ws.data.targetUrl)
-            upstream.binaryType = 'arraybuffer'
-            ws.data.upstream = upstream
-
-            upstream.addEventListener('open', () => {
-              for (const queued of ws.data.pending) {
-                upstream.send(queued)
-              }
-              ws.data.pending.length = 0
-            })
-
-            upstream.addEventListener('message', (event) => {
-              if (ws.readyState !== 1) return
-              const data = event.data
-              if (typeof data === 'string') {
-                ws.send(data)
-              } else if (data instanceof ArrayBuffer) {
-                ws.send(new Uint8Array(data))
-              } else if (ArrayBuffer.isView(data)) {
-                ws.send(
-                  new Uint8Array(data.buffer, data.byteOffset, data.byteLength)
-                )
-              }
-            })
-
-            upstream.addEventListener('close', (event) => {
-              if (ws.readyState === 1) {
-                ws.close(sanitizeWsCloseCode(event.code), event.reason)
-              }
-            })
-
-            upstream.addEventListener('error', () => {
-              if (ws.readyState === 1) {
-                ws.close(1011, 'Vite HMR proxy error')
-              }
-            })
-          },
-          message(
-            ws: ServerWebSocket<ViteWsProxyData>,
-            message: string | Buffer
-          ) {
-            let payload: string | Uint8Array<ArrayBuffer>
-            if (typeof message === 'string') {
-              payload = message
-            } else {
-              const copy = new Uint8Array(message.byteLength)
-              copy.set(message)
-              payload = copy
-            }
-            const upstream = ws.data.upstream
-            if (upstream && upstream.readyState === WebSocket.OPEN) {
-              upstream.send(payload)
-            } else {
-              ws.data.pending.push(payload)
-            }
-          },
-          close(
-            ws: ServerWebSocket<ViteWsProxyData>,
-            code: number,
-            reason: string
-          ) {
-            const upstream = ws.data.upstream
-            ws.data.pending.length = 0
-            if (
-              upstream &&
-              (upstream.readyState === WebSocket.OPEN ||
-                upstream.readyState === WebSocket.CONNECTING)
-            ) {
-              upstream.close(sanitizeWsCloseCode(code), reason)
-            }
-          },
-        },
-      })
-    )
-
-    server = devServer
-    closeActiveConnections = true
-    boundPort = announce('Flare dev server', devServer)
   } else if (typeof Bun !== 'undefined') {
-    const handleRequest = createRequestHandler(app.fetch)
-    const prodServer = listen((hostname) =>
-      Bun.serve({
-        fetch: handleRequest,
-        port,
-        hostname,
-        idleTimeout: idleSeconds,
-        maxRequestBodySize: MAX_REQUEST_BODY_BYTES,
-      })
-    )
-
+    const prodServer = listen((hostname) => serve(hostname, port))
     server = prodServer
     boundPort = announce('Flare server', prodServer)
   } else {
@@ -329,17 +158,16 @@ async function startServer() {
       // Stops taking connections, closes idle ones and, as `next start`
       // did, waits for every request in flight to finish, however long its
       // upload or download takes. A second signal ends the process at once.
-      await server.stop(closeActiveConnections)
-      if (closeVite) {
-        await closeVite()
-      }
+      // Development doesn't wait for them.
+      await server.stop(vite !== undefined)
+      await vite?.close()
       await auditSettled()
       await closePgPool()
       await prisma.$disconnect()
       // The stop can end once the last bytes are handed to the kernel.
       // Exiting then would lose what is still on its way when Flare is a
       // container's PID 1. The dev server has cut its connections instead.
-      if (!closeActiveConnections) await finishDeliveries(boundPort)
+      if (!vite) await finishDeliveries(boundPort)
       process.exit(0)
     } catch (error) {
       logger.error('Error during graceful shutdown', error as Error)
