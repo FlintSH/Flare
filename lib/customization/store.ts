@@ -1,5 +1,5 @@
 import { changeConfig } from '@/lib/config'
-import { CLASSIC_PALETTE } from '@/lib/customization/legacy-appearance'
+import { CLASSIC_PALETTE } from '@/lib/customization/legacy-palette'
 import { prisma } from '@/lib/database/prisma'
 
 import type { AppearanceCommand, CustomizationState } from './schema'

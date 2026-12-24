@@ -5,10 +5,10 @@ import { hexToHsl } from './theme'
 // shapes that cannot change the surrounding CSS or HTML are accepted.
 
 export const LEGACY_THEMES = ['dark', 'light', 'system'] as const
-export type LegacyTheme = (typeof LEGACY_THEMES)[number]
+type LegacyTheme = (typeof LEGACY_THEMES)[number]
 
 /** The original saved classic palette, retained to recognize untouched installations. */
-export const ORIGINAL_CLASSIC_PALETTE = {
+const ORIGINAL_CLASSIC_PALETTE = {
   background: '222.2 84% 4.9%',
   foreground: '210 40% 98%',
   card: '222.2 84% 4.9%',
@@ -30,19 +30,6 @@ export const ORIGINAL_CLASSIC_PALETTE = {
   ring: '212.7 26.8% 83.9%',
 }
 
-/** The first higher-contrast defaults, recognized so installations that saved them move on too. */
-const LIFTED_CLASSIC_PALETTE = {
-  ...ORIGINAL_CLASSIC_PALETTE,
-  card: '221.5 52% 9.8%',
-  popover: '221.3 42.1% 14.9%',
-  secondary: '216.8 30.1% 28.6%',
-  muted: '220 33.9% 22.5%',
-  mutedForeground: '216.4 23.4% 72.4%',
-  accent: '216.8 30.1% 28.6%',
-  border: '218 29.9% 26.9%',
-  input: '216.6 26.1% 30.8%',
-}
-
 /**
  * The default dark palette: a deeper page so panels separate without getting
  * lighter, menus and dialogs one soft step above panels, and separate fills
@@ -60,23 +47,14 @@ export const CLASSIC_PALETTE = {
   border: '218 30.6% 19.2%',
 }
 
-export const SUPERSEDED_CLASSIC_PALETTES = [
-  ORIGINAL_CLASSIC_PALETTE,
-  LIFTED_CLASSIC_PALETTE,
-]
-
-/** Upgrade only a complete untouched earlier default; never rewrite custom colors. */
+/** Upgrade only the complete untouched original default; never rewrite custom colors. */
 export function defaultClassicColors(
   colors: Record<string, string>
 ): Record<string, string> {
-  const size = Object.keys(colors).length
-  const untouched = SUPERSEDED_CLASSIC_PALETTES.some((palette) => {
-    const entries = Object.entries(palette)
-    return (
-      size === entries.length &&
-      entries.every(([key, value]) => colors[key] === value)
-    )
-  })
+  const original = Object.entries(ORIGINAL_CLASSIC_PALETTE)
+  const untouched =
+    Object.keys(colors).length === original.length &&
+    original.every(([key, value]) => colors[key] === value)
   return untouched ? { ...CLASSIC_PALETTE } : colors
 }
 

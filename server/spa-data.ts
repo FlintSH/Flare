@@ -60,7 +60,6 @@ import { parseCookieHeader } from '@/lib/runtime/request-scope'
 import { publicOrigin } from '@/lib/security/public-origin'
 import {
   SETUP_PATH,
-  getSetupResumePath,
   getSetupSignInPath,
   getSetupStep,
 } from '@/lib/setup/navigation'
@@ -80,8 +79,6 @@ export interface SpaBootstrap extends SpaBootstrapPayload {
   referrer?: string
   head?: SpaDocumentHead
 }
-
-const RECOVERY_PATHS = ['/dashboard/customize', '/dashboard/settings']
 
 const INITIAL_LIBRARY_TARGET_FILES = 16
 const INITIAL_LIBRARY_MAX_BUCKETS = 2
@@ -217,7 +214,7 @@ export async function loadSpaBootstrap(
 
   // The live session decides: a token's old admin role is not sufficient.
   const recovery =
-    RECOVERY_PATHS.includes(pathname) &&
+    pathname === '/dashboard/settings' &&
     singleParam(searchParams, 'recovery') === '1' &&
     Boolean(session?.user) &&
     !session?.user?.emailAccessRequired &&
@@ -253,40 +250,6 @@ export async function loadSpaBootstrap(
       config.settings.general.credits.showFooter
     ),
     ...(head ? { head } : {}),
-  }
-
-  // Pure redirect aliases
-  if (pathname === '/setup/email') {
-    return { ...base, redirectTo: getSetupResumePath('email') }
-  }
-
-  if (pathname === '/dashboard/customize') {
-    const authRedirect = pageSessionRedirect(session)
-    if (authRedirect) return { ...base, redirectTo: authRedirect }
-    if (!hasPermission(session!.user, 'appearance.manage')) {
-      return { ...base, redirectTo: '/dashboard/profile?section=account' }
-    }
-    const recoverySuffix =
-      singleParam(searchParams, 'recovery') === '1' ? '&recovery=1' : ''
-    return {
-      ...base,
-      redirectTo: `/dashboard/settings?section=appearance${recoverySuffix}`,
-    }
-  }
-
-  if (pathname === '/dashboard/integrations') {
-    const authRedirect = pageSessionRedirect(session)
-    if (authRedirect) return { ...base, redirectTo: authRedirect }
-    return { ...base, redirectTo: '/dashboard/profile?section=integrations' }
-  }
-
-  if (pathname === '/dashboard/upload-profiles') {
-    const authRedirect = pageSessionRedirect(session)
-    if (authRedirect) return { ...base, redirectTo: authRedirect }
-    return {
-      ...base,
-      redirectTo: '/dashboard/profile?section=uploads#upload-profiles',
-    }
   }
 
   // Auth & setup routes

@@ -1,4 +1,9 @@
 import type { FilePasswordProblem } from '@/components/auth/file-password-problem'
+import {
+  pagePanelClassName,
+  publicChipClassName,
+  publicColumnClassName,
+} from '@/components/shared/public-classes'
 import { buttonVariants } from '@/components/ui/button-variants'
 
 import type { AppearanceDocument } from '@/lib/customization/schema'
@@ -6,14 +11,6 @@ import { cn } from '@/lib/utils'
 
 import { escapeAttr, escapeHtml } from './escape'
 import { icon } from './icons'
-
-export const publicColumnClassName = 'mx-auto w-full min-w-0 max-w-7xl px-4'
-
-export const publicChipClassName =
-  'inline-flex h-10 min-w-0 max-w-full items-center rounded-full border border-border/60 bg-panel px-3 shadow-sm sm:px-4'
-
-export const pagePanelClassName =
-  'rounded-2xl border border-border/60 bg-panel p-4 sm:p-6 shadow-sm'
 
 export interface PublicBackLinkTarget {
   href: string

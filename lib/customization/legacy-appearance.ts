@@ -1,34 +1,12 @@
 import { z } from 'zod'
 
 import {
-  CLASSIC_PALETTE,
   LEGACY_COLOR_MESSAGE,
   LEGACY_THEMES,
-  type LegacyTheme,
   MAX_LEGACY_COLORS,
-  ORIGINAL_CLASSIC_PALETTE,
-  SUPERSEDED_CLASSIC_PALETTES,
-  defaultClassicColors,
   isLegacyColorKey,
   legacyColorValue,
-  legacyColors,
-  legacyTheme,
 } from './legacy-palette'
-
-export {
-  CLASSIC_PALETTE,
-  LEGACY_COLOR_MESSAGE,
-  LEGACY_THEMES,
-  type LegacyTheme,
-  MAX_LEGACY_COLORS,
-  ORIGINAL_CLASSIC_PALETTE,
-  SUPERSEDED_CLASSIC_PALETTES,
-  defaultClassicColors,
-  isLegacyColorKey,
-  legacyColorValue,
-  legacyColors,
-  legacyTheme,
-}
 
 export const legacyAppearanceUpdateSchema = z.object({
   theme: z

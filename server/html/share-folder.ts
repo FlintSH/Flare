@@ -3,6 +3,10 @@ import {
   FILE_PASSWORD_TITLE,
   filePasswordProblem,
 } from '@/components/auth/file-password-problem'
+import {
+  pagePanelClassName,
+  publicColumnClassName,
+} from '@/components/shared/public-classes'
 import { buttonVariants } from '@/components/ui/button-variants'
 
 import { getConfig } from '@/lib/config'
@@ -24,8 +28,6 @@ import { escapeAttr, escapeHtml } from './escape'
 import { fileTypeIconSvg, icon } from './icons'
 import { renderNotFoundPage } from './not-found'
 import {
-  pagePanelClassName,
-  publicColumnClassName,
   renderDynamicBackground,
   renderFilePasswordForm,
   renderFooter,

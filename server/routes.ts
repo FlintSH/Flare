@@ -3,7 +3,6 @@ import type { Context, Hono, Next } from 'hono'
 import { identifyCrawler } from '@/lib/embeds/crawlers'
 import { DOCUMENT_CACHE_CONTROL } from '@/lib/http/document'
 import { isFileUrlPath, isSharePagePath } from '@/lib/middleware/constants'
-import { getSetupResumePath } from '@/lib/setup/navigation'
 
 import { escapeAttr } from './html/escape'
 import { renderNotFoundPage } from './html/not-found'
@@ -430,8 +429,6 @@ export function registerRoutes(app: Hono): void {
 
   // ── 2. Pure server redirects ──────────────────────────────────────────────
   page(app, '/', () => pageRedirect('/dashboard'))
-
-  page(app, '/setup/email', () => pageRedirect(getSetupResumePath('email')))
 
   // ── 3. SPA shell routes (/setup, /auth/*, /dashboard, /dashboard/*) ───────
   page(app, '/setup', handleSpaPage)

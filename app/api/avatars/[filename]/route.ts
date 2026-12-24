@@ -9,7 +9,6 @@ import {
   openGuardedStreamResponse,
   withFileAdmission,
 } from '@/lib/files/stream-guard'
-import { loggers } from '@/lib/logger'
 import { sanitizeFilename } from '@/lib/security/paths'
 import { getStorageProvider } from '@/lib/storage'
 import { isMissingObject } from '@/lib/storage/missing'
@@ -18,8 +17,6 @@ import {
   getStorageProviderForTarget,
 } from '@/lib/storage/target-provider'
 import { findAvatar } from '@/lib/users/avatar'
-
-const logger = loggers.files
 
 const avatarHeaders = {
   'Content-Type': 'image/jpeg',
@@ -96,10 +93,7 @@ export async function GET(
       if (error instanceof StorageTargetChangedError)
         return new Response(null, { status: 503 })
       if (isMissingObject(error)) return new Response(null, { status: 404 })
-      logger.error('Avatar serve error', error as Error, {
-        filename: (await params).filename,
-      })
-      return new Response(null, { status: 500 })
+      throw error
     }
   })
 }

@@ -4,7 +4,6 @@ import { type ImagePolicy, imageProblem, imageType } from './image'
 
 export const LOGO_TYPES = ['image/png', 'image/jpeg', 'image/webp'] as const
 export const LOGO_MAX_BYTES = 256 * 1024
-/** The logo inputs' `accept` attribute. */
 export const LOGO_ACCEPT = LOGO_TYPES.join(',')
 
 export const LOGO_POLICY: ImagePolicy = {

@@ -104,16 +104,6 @@ describe('settings permission and legacy navigation', () => {
     }
   )
 
-  it('sends a former administrator to personal appearance without recovery', async () => {
-    mocks.session.mockResolvedValue({
-      user: { id: 'operator', permissions: [], roles: [] },
-    })
-    const bootstrap = await openRoute('/dashboard/customize', { recovery: '1' })
-    expect(bootstrap.redirectTo).toBe('/dashboard/profile?section=account')
-    expect(bootstrap.recovery).toBe(false)
-    expect(mocks.config).not.toHaveBeenCalled()
-  })
-
   it('loads settings without exposing credentials', async () => {
     mocks.config.mockResolvedValue({
       settings: {
@@ -151,39 +141,20 @@ describe('settings permission and legacy navigation', () => {
   })
 
   it.each([
-    ['1', '&recovery=1'],
-    ['true', ''],
-    ['1&section=advanced', ''],
-    [undefined, ''],
+    ['administrator', '1', true],
+    ['administrator', 'true', false],
+    ['settings.read', '1', false],
   ])(
-    'preserves only the explicit admin recovery flag: %s',
-    async (recovery, suffix) => {
-      const bootstrap = await openRoute('/dashboard/customize', { recovery })
-      expect(bootstrap.redirectTo).toBe(
-        `/dashboard/settings?section=appearance${suffix}`
-      )
-      expect(bootstrap.recovery).toBe(suffix !== '')
+    'opens recovery only for someone who may change the appearance: %s, %s',
+    async (permission, recovery, expected) => {
+      mocks.session.mockResolvedValue({
+        user: { id: 'operator', permissions: [permission], roles: [] },
+      })
+      mocks.config.mockResolvedValue(shellConfig)
+      const bootstrap = await openRoute('/dashboard/settings', { recovery })
+      expect(bootstrap.recovery).toBe(expected)
     }
   )
-
-  it('preserves existing upload-profile and integration links', async () => {
-    const uploadProfiles = await openRoute('/dashboard/upload-profiles')
-    expect(uploadProfiles.redirectTo).toBe(
-      '/dashboard/profile?section=uploads#upload-profiles'
-    )
-    const integrations = await openRoute('/dashboard/integrations')
-    expect(integrations.redirectTo).toBe(
-      '/dashboard/profile?section=integrations'
-    )
-  })
-
-  it('requires sign-in before redirecting old personal configuration pages', async () => {
-    mocks.session.mockResolvedValue(null)
-    const uploadProfiles = await openRoute('/dashboard/upload-profiles')
-    expect(uploadProfiles.redirectTo).toBe('/auth/login')
-    const integrations = await openRoute('/dashboard/integrations')
-    expect(integrations.redirectTo).toBe('/auth/login')
-  })
 })
 
 describe('profile section compatibility', () => {

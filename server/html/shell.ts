@@ -4,9 +4,8 @@ import { initialThemeStyles } from '@/components/theme/initial-theme-styles'
 
 import { type FlareConfig, getConfigOrDefaults } from '@/lib/config'
 import {
-  type HeadElement,
+  customHeadHtml,
   customStylesheet,
-  headElements,
 } from '@/lib/customization/custom-code'
 import { RECOVERY_APPEARANCE } from '@/lib/customization/defaults'
 import { faviconUrl } from '@/lib/customization/favicon'
@@ -25,27 +24,6 @@ import {
   getSpaAssets,
 } from './manifest'
 
-const HTML_ATTR_NAMES: Record<string, string> = {
-  charSet: 'charset',
-  className: 'class',
-  crossOrigin: 'crossorigin',
-  fetchPriority: 'fetchpriority',
-  hrefLang: 'hreflang',
-  httpEquiv: 'http-equiv',
-  imageSizes: 'imagesizes',
-  imageSrcSet: 'imagesrcset',
-  itemID: 'itemid',
-  itemProp: 'itemprop',
-  itemRef: 'itemref',
-  itemScope: 'itemscope',
-  itemType: 'itemtype',
-  noModule: 'nomodule',
-  referrerPolicy: 'referrerpolicy',
-  tabIndex: 'tabindex',
-}
-
-const VOID_HEAD_TAGS = new Set(['base', 'link', 'meta'])
-
 interface FaviconLink {
   href: string
   type: 'image/png' | 'image/svg+xml'
@@ -62,22 +40,6 @@ export function resolveFaviconLink(config: FlareConfig): FaviconLink {
     : { href: '/icon.svg', type: 'image/svg+xml' }
 }
 
-function renderHeadElement({ tag, props, content }: HeadElement): string {
-  const attrs: string[] = []
-  for (const [key, value] of Object.entries(props)) {
-    const attrName = HTML_ATTR_NAMES[key] ?? key
-    if (value === true) {
-      attrs.push(attrName)
-    } else {
-      attrs.push(`${attrName}="${escapeAttr(value)}"`)
-    }
-  }
-  const open = attrs.length > 0 ? `<${tag} ${attrs.join(' ')}>` : `<${tag}>`
-  if (VOID_HEAD_TAGS.has(tag)) return open
-  if (tag === 'title') return `${open}${escapeHtml(content ?? '')}</title>`
-  return `${open}${content ?? ''}</${tag}>`
-}
-
 /**
  * Render the administrator's custom head elements followed by the rewritten
  * custom stylesheet. Returns an empty string in appearance recovery mode.
@@ -88,12 +50,11 @@ export function renderCustomHeadHtml(
 ): string {
   if (recovery) return ''
   const { customCSS, customHead } = config.settings.advanced
-  const headHtml = headElements(customHead).map(renderHeadElement).join('')
   const css = customStylesheet(customCSS)
   const cssHtml = css
     ? `<style id="custom-css" data-custom-css="true">${escapeStyleContent(css)}</style>`
     : ''
-  return `${headHtml}${cssHtml}`
+  return `${customHeadHtml(customHead)}${cssHtml}`
 }
 
 /**

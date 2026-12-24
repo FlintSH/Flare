@@ -129,21 +129,12 @@ describe('palette presets', () => {
 
   it.each(
     Object.entries(PALETTE_PRESETS).filter(([name]) => name !== 'midnight')
-  )('gives %s valid palettes with neutrals in its own hue', (_name, preset) => {
+  )('gives %s valid palettes with its own accents', (_name, preset) => {
     const { light, dark } = presetPalettes(preset)
     expect(paletteSchema.safeParse(light).success).toBe(true)
     expect(paletteSchema.safeParse(dark).success).toBe(true)
     expect(light.primary).toBe(preset.lightAccent)
     expect(dark.primary).toBe(preset.accent)
-    for (const key of [
-      'secondary',
-      'muted',
-      'accent',
-      'border',
-      'input',
-    ] as const)
-      expect(dark[key]).toBe(preset.line)
-    expect(dark.mutedForeground).toBe(preset.mutedForeground)
   })
 
   it.each(

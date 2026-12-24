@@ -47,8 +47,6 @@ export type FolderPickerProps = {
   exclude?: readonly string[]
   /** New folders go inside the chosen folder rather than at the top level. */
   nest?: boolean
-  /** Whether New folder is offered. The role's `folders.manage` by default. */
-  canCreate?: boolean
   disabled?: boolean
   /** Names the list for screen readers. */
   label?: string
@@ -267,7 +265,6 @@ export function FolderPicker({
   noFolder = 'Unfiled',
   exclude,
   nest = false,
-  canCreate: mayCreate,
   disabled = false,
   label = 'Folder',
   newFolderLabel = 'New folder name',
@@ -285,7 +282,7 @@ export function FolderPicker({
     noFolder,
     nest,
     value,
-    mayCreate: mayCreate ?? allows(user, 'manageFolders'),
+    mayCreate: allows(user, 'manageFolders'),
   })
   const choose = (folderId: string) => {
     setSearch('')

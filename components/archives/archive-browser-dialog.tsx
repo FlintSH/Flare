@@ -2,6 +2,7 @@
 
 import { useState } from 'react'
 
+import { formDialogClassName } from '@/components/shared/form-styles'
 import {
   Dialog,
   DialogContent,
@@ -18,7 +19,7 @@ import { usePermissions } from '@/hooks/use-permissions'
 
 import { ArchiveBrowserContent } from './archive-browser-content'
 import { ArchiveExtractForm } from './archive-extract-form'
-import { ARCHIVE_FORM_DIALOG_CLASS, type ArchiveFileRef } from './archive-utils'
+import type { ArchiveFileRef } from './archive-utils'
 
 export function ArchiveBrowserDialog({
   file,
@@ -41,9 +42,7 @@ export function ArchiveBrowserDialog({
       <DialogContent
         className={cn(
           'max-h-[calc(100dvh-2rem)] overflow-y-auto',
-          extracting
-            ? `sm:max-w-lg ${ARCHIVE_FORM_DIALOG_CLASS}`
-            : 'sm:max-w-5xl'
+          extracting ? `sm:max-w-lg ${formDialogClassName}` : 'sm:max-w-5xl'
         )}
         showCloseButton={!busy}
         onEscapeKeyDown={(event) => {

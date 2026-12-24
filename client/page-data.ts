@@ -2,7 +2,6 @@ import { syncClientSession } from '@/lib/auth/client'
 import type { Session } from '@/lib/auth/server'
 import { normalizePathname } from '@/lib/router/address'
 import type { PrepareVisitInput, RouterVisit } from '@/lib/router/context'
-import { getSetupResumePath } from '@/lib/setup/navigation'
 
 import {
   type DashboardShellData,
@@ -15,14 +14,6 @@ import {
   sessionCacheIdentity,
 } from './bootstrap'
 import { isDashboardPathname, isKnownSpaRoute } from './pages/routes'
-
-/** Old addresses the view sends on to where their page lives now. */
-export const LEGACY_REDIRECTS: Record<string, string> = {
-  '/setup/email': getSetupResumePath('email'),
-  '/dashboard/integrations': '/dashboard/profile?section=integrations',
-  '/dashboard/upload-profiles':
-    '/dashboard/profile?section=uploads#upload-profiles',
-}
 
 /** What a visit shows: its page's data, or why there is none. */
 export interface PageResult {
@@ -271,8 +262,8 @@ export function createPageData(bootstrap: SpaBootstrapPayload) {
     const search = routeDataSearch(pathname, input.location.search)
     const dataKey = `${pathname}${search}`
 
-    // Unknown addresses and old aliases are answered by the view itself.
-    if (!isKnownSpaRoute(pathname) || LEGACY_REDIRECTS[pathname]) {
+    // Unknown addresses are answered by the view itself.
+    if (!isKnownSpaRoute(pathname)) {
       return remember(
         input.id,
         known(pathname, dataKey, { data: null, error: null, at: 0 })

@@ -1,5 +1,3 @@
-'use client'
-
 import { useAppearance } from '@/components/providers/appearance-context'
 import { Icons } from '@/components/shared/icons'
 

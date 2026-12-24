@@ -1,11 +1,9 @@
 import type { ReactNode } from 'react'
 
 import { AuthCard } from '@/components/auth/auth-shell'
-import {
-  PublicHeader,
-  publicColumnClassName,
-} from '@/components/customization/share-layout'
+import { PublicHeader } from '@/components/customization/share-layout'
 import { DynamicBackground } from '@/components/layout/dynamic-background'
+import { publicColumnClassName } from '@/components/shared/public-classes'
 
 import { cn } from '@/lib/utils'
 

@@ -1,5 +1,3 @@
-'use client'
-
 import { useState } from 'react'
 
 import { ChevronDown } from 'lucide-react'
@@ -46,7 +44,6 @@ interface ColorConfig {
 interface ThemeCustomizerProps {
   onColorChange: (colors: Partial<ColorConfig>) => void
   initialColors?: Partial<ColorConfig>
-  livePreview?: boolean
 }
 
 function hslToHex(h: number, s: number, l: number): string {
@@ -127,10 +124,9 @@ function hueOf(colors: Partial<ColorConfig> | undefined) {
   return isNaN(hue) ? undefined : hue
 }
 
-function SimpleThemeCustomizer({
+export function ThemeCustomizer({
   onColorChange,
   initialColors,
-  livePreview = true,
 }: ThemeCustomizerProps) {
   const [baseHue, setBaseHue] = useState(() => hueOf(initialColors) ?? 222.2)
   // Text typed into a value field, kept apart from the saved colors so the
@@ -194,23 +190,12 @@ function SimpleThemeCustomizer({
       newColors[key as keyof ColorConfig] = `${newHue} ${s} ${l}`
     })
 
-    if (livePreview)
-      Object.entries(newColors).forEach(([key, value]) => {
-        const cssKey = key.replace(/[A-Z]/g, (m) => `-${m.toLowerCase()}`)
-        document.documentElement.style.setProperty(`--${cssKey}`, value)
-      })
-
     setDrafts({})
     setOwnChange(true)
     onColorChange(newColors)
   }
 
   const handleReset = () => {
-    if (livePreview)
-      Object.entries(DEFAULT_COLORS).forEach(([key, value]) => {
-        const cssKey = key.replace(/[A-Z]/g, (m) => `-${m.toLowerCase()}`)
-        document.documentElement.style.setProperty(`--${cssKey}`, value)
-      })
     setBaseHue(222.2)
     setColors(DEFAULT_COLORS)
     setDrafts({})
@@ -224,9 +209,6 @@ function SimpleThemeCustomizer({
     const cssValue = legacyColorValue(value)
     if (!cssValue) return
     setColors((prev) => ({ ...prev, [key]: cssValue }))
-    const cssKey = key.replace(/[A-Z]/g, (m) => `-${m.toLowerCase()}`)
-    if (livePreview)
-      document.documentElement.style.setProperty(`--${cssKey}`, cssValue)
     setOwnChange(true)
     onColorChange({ [key]: cssValue })
   }
@@ -366,19 +348,5 @@ function SimpleThemeCustomizer({
         </CollapsibleContent>
       </Collapsible>
     </div>
-  )
-}
-
-export function ThemeCustomizer({
-  onColorChange,
-  initialColors,
-  livePreview = true,
-}: ThemeCustomizerProps) {
-  return (
-    <SimpleThemeCustomizer
-      onColorChange={onColorChange}
-      initialColors={initialColors}
-      livePreview={livePreview}
-    />
   )
 }

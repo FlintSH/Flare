@@ -351,7 +351,7 @@ The customization wrapper also contains `version` (currently `1`), `revision` (i
 
 ### Palette fields and defaults
 
-The studio uses the same field names for `theme.light` and `theme.dark`. The legacy `appearance.customColors` map uses these names too, with HSL components rather than hex values. The full starting values are below. Two earlier sets of dark defaults, in both the classic and studio forms, are kept only to recognize untouched installations, which then resolve to the current values: the original (`#020817` for the page, cards and popovers, and `#1e293b` for secondary, accent and borders, `#94a3b8` secondary text) and a lighter set (`#0c1426` cards, `#162036` popovers, `#33445f` secondary and accent, `#26334d` muted, `#303f59` borders, `#3a4a63` inputs and `#a8b5c9` secondary text on the `#020817` page).
+The studio uses the same field names for `theme.light` and `theme.dark`. The legacy `appearance.customColors` map uses these names too, with HSL components rather than hex values. The full starting values are below. The original dark defaults, in both the classic and studio forms, are kept only to recognize untouched installations, which then resolve to the current values: `#020817` for the page, cards and popovers, `#1e293b` for secondary, accent and borders, and `#94a3b8` secondary text.
 
 | Field                   | Studio light | Studio dark | Legacy HSL          |
 | ----------------------- | ------------ | ----------- | ------------------- |

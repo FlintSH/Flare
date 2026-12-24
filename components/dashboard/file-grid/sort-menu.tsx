@@ -2,6 +2,7 @@ import { useRef } from 'react'
 
 import { ArrowUpDown, CalendarDays } from 'lucide-react'
 
+import { moveAlongRow } from '@/components/shared/move-along-row'
 import { Button } from '@/components/ui/button'
 import {
   DropdownMenu,
@@ -127,25 +128,7 @@ export function SortMenu({
           onValueChange={(value) => onGroupChange(value as FileGrouping)}
           className="flex gap-1 px-1 pb-1"
           // Side by side, so the side arrows move along the row too.
-          onKeyDown={(event) => {
-            const step =
-              event.key === 'ArrowRight'
-                ? 1
-                : event.key === 'ArrowLeft'
-                  ? -1
-                  : 0
-            if (!step) return
-            const choices = [
-              ...event.currentTarget.querySelectorAll<HTMLElement>(
-                '[role="menuitemradio"]'
-              ),
-            ]
-            const next =
-              choices[choices.indexOf(event.target as HTMLElement) + step]
-            if (!next) return
-            event.preventDefault()
-            next.focus()
-          }}
+          onKeyDown={moveAlongRow}
         >
           {GROUP_OPTIONS.map((option) => (
             <DropdownMenuRadioItem
