@@ -431,6 +431,16 @@ describe('search_files', () => {
       expect(mocks.listFolders).toHaveBeenCalledWith('user-1')
     })
 
+    it('prefers an ID over a folder named like it', async () => {
+      mocks.listFolders.mockResolvedValue([
+        folder('folder-other', 'folder-work'),
+        folder('folder-work', 'Work'),
+      ])
+      expect((await queried({ folder: 'folder-work' })).folder).toBe(
+        'folder-work'
+      )
+    })
+
     it.each(['none', 'None', ' NONE '])(
       'reads %j as files in no folder',
       async (value) => {

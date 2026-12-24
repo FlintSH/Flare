@@ -157,13 +157,14 @@ export function pickNamed<
   )
 }
 
-/** The folder an argument names: its full path, its ID, or its name. */
+/** The folder an argument names: its ID, its full path, or its name. */
 export function pickFolder(
   folders: readonly FolderEntry[],
   value: string
 ): FolderEntry {
   const path = value.trim().replace(/^\/+|\/+$/g, '')
   return (
+    folders.find((folder) => folder.id === path) ??
     folders.find((folder) => sameText(folder.path, path)) ??
     pickNamed('folder', 'list_folders', folders, path)
   )
@@ -329,15 +330,17 @@ export const fileIds = z
 
 /**
  * The account's upload profile an argument names. Two names may differ only
- * by letter case, so an exact one goes first.
+ * by letter case, so after the ID an exact one goes first.
  */
 export async function ownProfile(userId: string, value: string) {
+  const wanted = value.trim()
   const profiles = await prisma.uploadProfile.findMany({
     where: { userId },
     orderBy: { name: 'asc' },
   })
   return (
-    profiles.find((profile) => profile.name === value.trim()) ??
+    profiles.find((profile) => profile.id === wanted) ??
+    profiles.find((profile) => profile.name === wanted) ??
     pickNamed('upload profile', 'get_account', profiles, value)
   )
 }

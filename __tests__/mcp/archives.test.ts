@@ -672,6 +672,15 @@ describe.each([
       })
     })
 
+    it('is the one with the ID, not one named like it', async () => {
+      mocks.profiles.mockResolvedValue([
+        { id: 'p1', name: 'p2' },
+        { id: 'p2', name: 'Docs' },
+      ])
+      await call(name, { ...args, profile: 'p2' })
+      expect(input().profileId).toBe('p2')
+    })
+
     it('is none for "none"', async () => {
       await call(name, { ...args, profile: 'None' })
       expect(input().profileId).toBeNull()
