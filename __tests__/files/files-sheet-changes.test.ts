@@ -2,7 +2,6 @@
 import { createElement } from 'react'
 
 import type { FileType } from '@/types/components/file'
-import { ExpiryAction } from '@/types/events'
 import {
   act,
   cleanup,
@@ -221,7 +220,7 @@ describe('changing several files in their sheet', () => {
   it('sets a deadline on every file, and removes only the ones set', async () => {
     const expiring = {
       expiresAt: '2099-01-31T18:00:00.000Z',
-      expiryAction: ExpiryAction.DELETE,
+      expiryAction: 'DELETE' as const,
     }
     const { rerender } = open(file('a', expiring), file('b'))
     press('Change')

@@ -62,7 +62,7 @@ export type UploadOptions = {
   expiration?: Exclude<UploadProfileOptions['expiration'], undefined>
   /** Omitted: the profile's expiration. Null: no expiration. */
   expiresAt?: Date | null
-  expiryAction?: 'DELETE' | 'SET_PRIVATE'
+  expiryAction?: UploadProfileOptions['expiryAction']
   /** Omitted: the profile's tags. Empty: none. */
   tagIds?: readonly string[]
 }

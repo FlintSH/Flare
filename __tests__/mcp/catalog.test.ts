@@ -1,4 +1,3 @@
-import { ExpiryAction } from '@/types/events'
 import { readFileSync, readdirSync } from 'node:fs'
 import { join, relative, resolve } from 'node:path'
 import { beforeAll, describe, expect, it, vi } from 'vitest'
@@ -791,8 +790,8 @@ const MIRRORS: Record<ToolName, Mirror & { effects?: Record<string, Mirror> }> =
         ['DELETE', '/api/files/file-id/expiry'],
       ],
       effects: {
-        delete: { actions: [EXPIRY_EFFECTS[ExpiryAction.DELETE]] },
-        make_private: { actions: [EXPIRY_EFFECTS[ExpiryAction.SET_PRIVATE]] },
+        delete: { actions: [EXPIRY_EFFECTS.DELETE] },
+        make_private: { actions: [EXPIRY_EFFECTS.SET_PRIVATE] },
       },
     },
     set_file_sharing: {
@@ -851,10 +850,10 @@ const MIRRORS: Record<ToolName, Mirror & { effects?: Record<string, Mirror> }> =
         },
         embed: { session: [['PATCH', 'app/api/profile/embed/route.ts']] },
         default_expiry_delete: {
-          actions: [EXPIRY_EFFECTS[ExpiryAction.DELETE]],
+          actions: [EXPIRY_EFFECTS.DELETE],
         },
         default_expiry_make_private: {
-          actions: [EXPIRY_EFFECTS[ExpiryAction.SET_PRIVATE]],
+          actions: [EXPIRY_EFFECTS.SET_PRIVATE],
         },
         // The avatar is a readable copy of the file, and a public one.
         avatar_file: { actions: ['viewFiles'] },
@@ -868,9 +867,9 @@ const MIRRORS: Record<ToolName, Mirror & { effects?: Record<string, Mirror> }> =
         ['PUT', `${PROFILE_ROUTES}/default/route.ts`],
       ],
       effects: {
-        expiry_delete: { actions: [EXPIRY_EFFECTS[ExpiryAction.DELETE]] },
+        expiry_delete: { actions: [EXPIRY_EFFECTS.DELETE] },
         expiry_make_private: {
-          actions: [EXPIRY_EFFECTS[ExpiryAction.SET_PRIVATE]],
+          actions: [EXPIRY_EFFECTS.SET_PRIVATE],
         },
         // Publishing later uploads is what making a file public needs.
         visibility_public: { actions: ['shareFiles'] },
@@ -879,9 +878,9 @@ const MIRRORS: Record<ToolName, Mirror & { effects?: Record<string, Mirror> }> =
     delete_upload_profile: {
       session: [['DELETE', `${PROFILE_ROUTES}/[id]/route.ts`]],
       effects: {
-        expiry_delete: { actions: [EXPIRY_EFFECTS[ExpiryAction.DELETE]] },
+        expiry_delete: { actions: [EXPIRY_EFFECTS.DELETE] },
         expiry_make_private: {
-          actions: [EXPIRY_EFFECTS[ExpiryAction.SET_PRIVATE]],
+          actions: [EXPIRY_EFFECTS.SET_PRIVATE],
         },
         // Publishing later uploads is what making a file public needs.
         visibility_public: { actions: ['shareFiles'] },

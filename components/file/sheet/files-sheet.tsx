@@ -3,12 +3,12 @@
 import { useId, useMemo, useRef, useState } from 'react'
 
 import type { FileType } from '@/types/components/file'
+import type { ExpiryAction } from '@/types/events'
 import { useQueryClient } from '@tanstack/react-query'
 
 import { fileActionAllowed } from '@/components/dashboard/file-card/actions'
 import { ExpiryRow } from '@/components/file/sheet/expiry-row'
 import {
-  type ExpiryOutcome,
   expirySummary,
   keepForInlineEditor,
 } from '@/components/file/sheet/row-helpers'
@@ -174,7 +174,7 @@ export function FilesSheet({
       `${counted(files.length)} now ${visibility === 'PUBLIC' ? 'public' : 'private'}`
     )
 
-  const setExpiry = (at: Date | null, outcome: ExpiryOutcome) =>
+  const setExpiry = (at: Date | null, outcome: ExpiryAction) =>
     change(
       'expiry',
       // Never only has the deadlines that are set to remove.
