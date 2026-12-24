@@ -5,10 +5,12 @@
     /tmp/fonts/bin/python scripts/fonts/split-inter.py
 
 Inter-latin.woff2 holds the characters English and Western European pages
-use; Inter-other.woff2 holds every other character of the same font. Both keep
-the weight and optical-size axes, hinting and all layout features, so text is
-drawn exactly as the TTF draws it. The script writes them to app/fonts/ and
-prints the `unicode-range` of each file for app/globals.css.
+use, plus arrows and key symbols; Inter-other.woff2 holds every other character
+of the same font. Both keep the weight and optical-size axes and hinting. The
+Latin file keeps the layout features browsers apply by default and tabular
+figures, so Flare's text is drawn exactly as the TTF draws it; alternates such
+as ss01 are left out. The script writes both to app/fonts/ and prints the
+`unicode-range` of each file for app/globals.css.
 """
 from pathlib import Path
 
@@ -23,7 +25,14 @@ LATIN = (
     "U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,"
     "U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,"
     "U+FEFF,U+FFFD"
+    # Arrows and key symbols of buttons and hints. One of them in the other
+    # file makes a page such as Paste download all of it.
+    ",U+2190,U+2192,U+21B5,U+21E7,U+2303,U+2318,U+2325"
 )
+LATIN_FEATURES = [
+    "kern", "mark", "mkmk", "calt", "ccmp", "locl", "tnum", "liga", "clig",
+    "rlig", "rvrn",
+]
 
 
 def code_points(ranges: str) -> set[int]:
@@ -47,10 +56,10 @@ def unicode_range(points: list[int]) -> str:
     )
 
 
-def write(points: list[int], name: str) -> None:
+def write(points: list[int], name: str, features: list[str]) -> None:
     options = subset.Options()
     options.flavor = "woff2"
-    options.layout_features = ["*"]
+    options.layout_features = features
     options.name_IDs = ["*"]
     options.notdef_outline = True
     options.hinting = True
@@ -67,5 +76,5 @@ def write(points: list[int], name: str) -> None:
 
 covered = set(TTFont(SOURCE).getBestCmap())
 latin = code_points(LATIN)
-write(sorted(covered & latin), "Inter-latin.woff2")
-write(sorted(covered - latin), "Inter-other.woff2")
+write(sorted(covered & latin), "Inter-latin.woff2", LATIN_FEATURES)
+write(sorted(covered - latin), "Inter-other.woff2", ["*"])
