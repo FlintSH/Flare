@@ -10,7 +10,6 @@ import { pasteBelongsElsewhere } from '@/lib/uploads/clipboard'
 import { effectiveUploadRevision } from '@/lib/uploads/effective-settings'
 import { applyUploadOverrides } from '@/lib/uploads/options'
 import {
-  effectiveOptionsMatch,
   lookupResumeSession,
   rememberResumeSession,
   resumeOptionsDigest,
@@ -113,24 +112,15 @@ describe('resume store, clipboard, speed meter, and tray claim invariants (Bugs 
     vi.unstubAllGlobals()
   })
 
-  it('rejects password options against passwordless sessions, Invalid Date, and expired/corrupt entries (Bug 3C)', () => {
+  it('rejects password options, Invalid Date, and expired/corrupt entries (Bug 3C)', () => {
     expect(
-      effectiveOptionsMatch(
-        { visibility: 'PUBLIC', password: 'secret' },
-        { visibility: 'PUBLIC', hasPassword: false }
-      )
-    ).toBe(false)
+      resumeOptionsDigest({ visibility: 'PUBLIC', password: 'secret' })
+    ).toBeNull()
 
     const invalidDate = new Date(Number.NaN)
     expect(
       resumeOptionsDigest({ visibility: 'PUBLIC', expiresAt: invalidDate })
     ).toBeNull()
-    expect(
-      effectiveOptionsMatch(
-        { visibility: 'PUBLIC', expiresAt: invalidDate },
-        { visibility: 'PUBLIC', expiresAt: null, hasPassword: false }
-      )
-    ).toBe(false)
 
     const future = Date.now() + 60_000
     rememberResumeSession('acct-1', {

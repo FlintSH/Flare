@@ -8,6 +8,7 @@ import { allows } from '@/lib/permissions/actions'
 import { hasPermission } from '@/lib/permissions/catalog'
 import { validateOwnedTagIds } from '@/lib/tags/service'
 
+import type { UploadProfileOptions } from './defaults'
 import {
   accountUploadOptions,
   effectiveUploadRevision,
@@ -16,16 +17,13 @@ import { findOwnedProfile, missingUploadProfile } from './profiles'
 import {
   type ResolvedUploadOptions,
   UPLOAD_SETTING_KEYS,
-  type UploadProfileOptions,
   type UploadRequestOptions,
+  definedEntries,
   mergeUploadOptions,
   uploadProfileOptionsSchema,
   uploadRequestOptionFields,
   uploadRequestOptionsSchema,
 } from './schema'
-
-export { uploadProfileOptionsSchema } from './schema'
-export type { UploadProfileOptions, ResolvedUploadOptions } from './schema'
 
 export class UploadError extends HttpError {
   constructor(message: string, status = 400) {
@@ -83,7 +81,7 @@ export function parseUploadFields(
   return parseInput(uploadRequestOptionsSchema, values)
 }
 
-function sameOption(left: unknown, right: unknown) {
+export function sameOption(left: unknown, right: unknown) {
   if (Array.isArray(left) && Array.isArray(right)) {
     const selected = new Set(left)
     return (
@@ -167,11 +165,9 @@ async function savedFolder(
  * default), the token's own settings, and last what the request states.
  *
  * A token bound to a profile or carrying settings of its own always uploads
- * with them: a request that states one of them differently is refused, and
- * so is one that names a profile other than the one the token uploads with,
- * which is the profile it is bound to or else the account's default. The
- * folder is fixed only when those settings name one the upload can use: one
- * that still exists, for a role that may file uploads into folders.
+ * with them: a request that states one of them, or the profile, differently
+ * is refused. The folder is fixed only when those settings name one the upload
+ * can use: one that still exists, for a role that may file into folders.
  */
 export async function resolveUploadOptions(
   user: AuthenticatedUser,
@@ -224,18 +220,10 @@ export async function resolveUploadOptions(
   const profileOptions = profile
     ? uploadProfileOptionsSchema.parse(profile.options)
     : {}
-  const definedProfile = Object.fromEntries(
-    Object.entries(profileOptions).filter(([, value]) => value !== undefined)
-  ) as UploadProfileOptions
-  const definedToken = Object.fromEntries(
-    Object.entries(tokenUploadOptions(token) ?? {}).filter(
-      ([, value]) => value !== undefined
-    )
-  ) as UploadProfileOptions
   // The token's own settings go over the profile's.
   const { folderId: namedFolder, ...saved } = {
-    ...definedProfile,
-    ...definedToken,
+    ...definedEntries(profileOptions),
+    ...definedEntries(tokenUploadOptions(token) ?? {}),
   }
   const [folder, config] = await Promise.all([
     savedFolder(user, namedFolder),

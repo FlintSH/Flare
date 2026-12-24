@@ -3,7 +3,7 @@
 import { useEffect, useRef } from 'react'
 
 import { useSearchParams } from '@/lib/router/navigation'
-import type { UploaderClientId } from '@/lib/uploads/uploader-clients'
+import type { UploaderClientId } from '@/lib/uploads/uploader-clients/catalog'
 
 /**
  * `?new=<kind>` asks the page that owns <kind> to open its form, so search

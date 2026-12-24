@@ -34,11 +34,7 @@ import {
   prepareUploadDestination,
   publishPreparedUpload,
 } from '@/lib/uploads/finalize'
-import {
-  UploadError,
-  resolveUploadOptions,
-  tokenFixesUploads,
-} from '@/lib/uploads/options'
+import { resolveUploadOptions, tokenFixesUploads } from '@/lib/uploads/options'
 import { ProfileNotFoundError, findOwnedProfile } from '@/lib/uploads/profiles'
 import {
   type ResolvedUploadOptions,
@@ -463,20 +459,7 @@ async function stageOutput(
   mimeType?: string
 ) {
   operation.signal.throwIfAborted()
-  let destination
-  try {
-    destination = await prepareUploadDestination(actor.user, name, options)
-  } catch (error) {
-    if (
-      !(error instanceof UploadError) ||
-      error.message !== 'Invalid filename.'
-    )
-      throw error
-    destination = await prepareUploadDestination(actor.user, name, {
-      ...options,
-      randomizeFileUrls: true,
-    })
-  }
+  const destination = await prepareUploadDestination(actor.user, name, options)
   const type = mimeType ?? (await sniffType(diskPath, name))
   written.push(destination.filePath)
   const { size } = await storage.uploadStream(

@@ -11,7 +11,7 @@ import {
 import { hashApiToken } from '@/lib/integrations/tokens'
 import { WEBHOOK_SECRET_PURPOSE } from '@/lib/integrations/webhooks'
 import { decryptSecret } from '@/lib/security/secret-box'
-import { UPLOADER_CLIENT_IDS } from '@/lib/uploads/uploader-clients'
+import { UPLOADER_CLIENT_IDS } from '@/lib/uploads/uploader-clients/catalog'
 
 const db = vi.hoisted(() => ({
   transaction: vi.fn(),
@@ -313,15 +313,6 @@ describe('upload settings on a new token', () => {
     const error = await refusal(create({ uploadOptions }))
     expect([error.status, error.message]).toEqual([400, INVALID])
     expect(db.transaction).not.toHaveBeenCalled()
-  })
-
-  it('drops the copy format older clients still send', async () => {
-    await create({
-      uploadOptions: { copyFormat: 'markdown', expiration: 'HOUR' },
-    })
-    expect(db.tx.apiToken.create.mock.calls[0][0].data.uploadOptions).toEqual({
-      expiration: 'HOUR',
-    })
   })
 })
 

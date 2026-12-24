@@ -9,8 +9,8 @@ import {
 } from '@/components/upload/use-upload-options'
 
 import { pinnedUploadOptions } from '@/lib/uploads/choices'
+import { UPLOAD_DEFAULTS } from '@/lib/uploads/defaults'
 import type { SavedUploadSettings } from '@/lib/uploads/saved-settings'
-import { UPLOAD_DEFAULTS } from '@/lib/uploads/schema'
 
 const harness = vi.hoisted(() => ({
   folders: {

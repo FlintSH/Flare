@@ -4,11 +4,7 @@ import { requireSession } from '@/lib/http/access'
 import { readJson } from '@/lib/http/request'
 import { routes } from '@/lib/http/route'
 import { uploadProfileRoutes } from '@/lib/uploads/http'
-import {
-  deleteProfile,
-  saveProfileAndDefault,
-  updateProfile,
-} from '@/lib/uploads/profiles'
+import { deleteProfile, saveProfileAndDefault } from '@/lib/uploads/profiles'
 import { uploadProfileInputSchema } from '@/lib/uploads/schema'
 
 type Context = { params: Promise<{ id: string }> }
@@ -27,18 +23,13 @@ export const PUT = api(async (request, { params }: Context) => {
     params,
     readJson(request, updateSchema),
   ])
-  const data =
-    makeDefault === undefined
-      ? await updateProfile(user.id, id, revision, input)
-      : (
-          await saveProfileAndDefault(user.id, {
-            id,
-            revision,
-            input,
-            makeDefault,
-          })
-        ).profile
-  return Response.json({ data })
+  const { profile } = await saveProfileAndDefault(user.id, {
+    id,
+    revision,
+    input,
+    makeDefault,
+  })
+  return Response.json({ data: profile })
 })
 
 export const DELETE = api(async (request, { params }: Context) => {

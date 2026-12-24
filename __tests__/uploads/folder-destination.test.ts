@@ -7,7 +7,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { dropFolder } from '@/components/dashboard/drop-folder'
 import { UploadForm } from '@/components/upload/upload-form'
 
-import { UPLOAD_DEFAULTS } from '@/lib/uploads/schema'
+import { UPLOAD_DEFAULTS } from '@/lib/uploads/defaults'
 
 const harness = vi.hoisted(() => ({
   permissions: null as string[] | null,

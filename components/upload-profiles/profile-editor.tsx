@@ -340,6 +340,11 @@ function EditorNotes({
   )
 }
 
+async function readProfile(file: File) {
+  const { uploadRecipeSchema } = await import('@/lib/uploads/schema')
+  return uploadRecipeSchema.parse(JSON.parse(await file.text())).profile
+}
+
 /**
  * Fills a new profile from a file made by Export to file. Nothing is saved:
  * the name and the chips show what was read, to check before Save.
@@ -362,7 +367,7 @@ function ImportFromFile({
   const read = async (file: File) => {
     try {
       onRead(
-        profileFromFile(JSON.parse(await file.text()), {
+        profileFromFile(await readProfile(file), {
           // A list that hasn't loaded can't say what is missing.
           tagIds:
             tags.loading || tags.error ? null : tags.tags.map(({ id }) => id),

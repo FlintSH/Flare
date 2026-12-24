@@ -22,13 +22,8 @@ function authenticatedUploadLimit(): number {
 
 /**
  * Protects upload start routes against unauthenticated floods without capping
- * authenticated multi-file or folder uploads:
- * 1. Consumes 1 point from the IP `uploadLimiter` (30/min) before touching the
- *    database, blocking unauthenticated or invalid-credential floods early.
- * 2. Authenticates the account via `requireAccount`.
- * 3. Rewards the IP point back once authentication succeeds so valid accounts
- *    can upload 1,000+ file folders at uncapped speed.
- * 4. Optionally enforces `FLARE_UPLOAD_RATE_LIMIT` per account when configured.
+ * large uploads from an account: each request takes a point from its IP address
+ * (30 a minute) before the database is touched, and gets it back once signed in.
  */
 export async function authorizeUploadRequest(
   request: Request

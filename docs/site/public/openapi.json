@@ -465,7 +465,7 @@
         "operationId": "initializeChunkUpload",
         "summary": "Initialize a chunk upload",
         "tags": ["Files"],
-        "description": "Requires the files:upload scope. Size is positive bytes. Snapshots upload options. Unknown JSON properties are rejected except the retired copyFormat field, which is ignored. Sessions depend on application temporary storage. The token owner must currently have files.upload; role revocation applies on the next request. Without files.share, new uploads are private. Expiration requires files.delete for DELETE or files.share for SET_PRIVATE, including inherited defaults; missing action permission returns 403. Uploads applying tags/folders need tags.manage/folders.manage. Records the actual storage target in server-side session metadata; clients cannot override that provenance.",
+        "description": "Requires the files:upload scope. Size is positive bytes. Snapshots upload options. Unknown JSON properties are rejected. Sessions depend on application temporary storage. The token owner must currently have files.upload; role revocation applies on the next request. Without files.share, new uploads are private. Expiration requires files.delete for DELETE or files.share for SET_PRIVATE, including inherited defaults; missing action permission returns 403. Uploads applying tags/folders need tags.manage/folders.manage. Records the actual storage target in server-side session metadata; clients cannot override that provenance.",
         "security": [{ "BearerAuth": [] }],
         "x-flare-scope": "files:upload",
         "responses": {
@@ -1919,10 +1919,6 @@
             "type": ["string", "null"],
             "format": "date-time",
             "description": "Future ISO 8601 timestamp with timezone; null disables expiration. Overrides relative expiration. Forbidden for a token with upload settings."
-          },
-          "copyFormat": {
-            "deprecated": true,
-            "description": "Retired compatibility field. Any supplied value is discarded before validation."
           }
         },
         "additionalProperties": false,
@@ -2049,10 +2045,6 @@
             "type": "integer",
             "minimum": 1,
             "description": "Optional client-selected part size in bytes, returned by session status checks for resume."
-          },
-          "copyFormat": {
-            "deprecated": true,
-            "description": "Retired compatibility field. Any supplied value is discarded before validation."
           }
         },
         "required": ["filename", "mimeType", "size"],
@@ -2259,10 +2251,6 @@
             "minItems": 1,
             "maxItems": 10000,
             "description": "Unique part numbers. Flare sorts by PartNumber before assembling."
-          },
-          "copyFormat": {
-            "deprecated": true,
-            "description": "Retired compatibility field. Any supplied value is discarded before validation."
           }
         },
         "required": ["parts"],
@@ -2349,10 +2337,6 @@
             "minItems": 1,
             "maxItems": 10000,
             "description": "Unique part numbers. Flare sorts by PartNumber before assembling."
-          },
-          "copyFormat": {
-            "deprecated": true,
-            "description": "Retired compatibility field. Any supplied value is discarded before validation."
           }
         },
         "required": ["uploadId", "parts"],

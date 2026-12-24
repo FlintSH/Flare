@@ -15,7 +15,7 @@ vi.mock('@/lib/database/prisma', () => ({
 }))
 
 const { prepareUploadDestination } = await import('@/lib/uploads/finalize')
-const { UPLOAD_DEFAULTS } = await import('@/lib/uploads/schema')
+const { UPLOAD_DEFAULTS } = await import('@/lib/uploads/defaults')
 
 const owner = { urlId: 'owner' } as AuthenticatedUser
 const options = (randomizeFileUrls = false) => ({

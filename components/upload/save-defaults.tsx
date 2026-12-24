@@ -11,7 +11,7 @@ import {
 } from '@/lib/client/upload-settings'
 import { useRouter } from '@/lib/router/navigation'
 import type { ExpiryAction, UploadSettingsOptions } from '@/lib/uploads/choices'
-import type { UploadProfileOptions } from '@/lib/uploads/schema'
+import type { UploadProfileOptions } from '@/lib/uploads/defaults'
 
 import { useAccountRefresh } from '@/hooks/use-account-query'
 import { useToast } from '@/hooks/use-toast'

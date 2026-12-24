@@ -3,9 +3,12 @@
  * validate them, so a page that only needs defaults or preview layout doesn't
  * carry the validator.
  */
+import type { z } from 'zod'
+
 import type { AppearanceDocument } from '@/lib/customization/schema'
 import { characterCount } from '@/lib/utils/text'
 
+import type { personalEmbedSchema } from './schema'
 import { isEmbedTemplate } from './template'
 
 /**
@@ -45,16 +48,7 @@ export const DEFAULT_EMBED_CARD: EmbedCardTemplates = {
   color: '',
 }
 
-export type PersonalEmbed = {
-  mode: 'inherit' | EmbedMode
-  /** `custom` replaces the instance's card with the lines below. */
-  design: 'inherit' | 'custom'
-  siteName: string
-  author: string
-  title: string
-  description: string
-  color: string
-}
+export type PersonalEmbed = z.infer<typeof personalEmbedSchema>
 
 export const DEFAULT_PERSONAL_EMBED: PersonalEmbed = {
   mode: 'inherit',

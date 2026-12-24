@@ -277,12 +277,10 @@ export async function getMaintenanceSnapshot(
         {
           name: string
           total_bytes: bigint | number
-          row_estimate: bigint | number
         }[]
       >`
         SELECT c.relname AS name,
-               pg_total_relation_size(c.oid) AS total_bytes,
-               GREATEST(c.reltuples::bigint, 0) AS row_estimate
+               pg_total_relation_size(c.oid) AS total_bytes
         FROM pg_class c
         JOIN pg_namespace n ON n.oid = c.relnamespace
         WHERE n.nspname = 'public' AND c.relkind = 'r'
@@ -298,7 +296,6 @@ export async function getMaintenanceSnapshot(
     largestTables = tableRows.map((row) => ({
       name: row.name,
       totalBytes: Number(row.total_bytes),
-      rowEstimate: Number(row.row_estimate),
     }))
   } catch {
     /* The rest of the page works without the version and sizes. */

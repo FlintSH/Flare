@@ -157,7 +157,7 @@ curl --fail-with-body \
   "$FLARE_URL/api/files"
 ```
 
-Base defaults are public visibility, no expiration, delete on expiration, original-name URLs, no tags, no folder, and framed sharing. Account defaults supply naming and expiration settings, and the instance's published sharing configuration supplies the base share style. The profile in use overrides those defaults, a token's own [upload settings](./authentication#upload-settings-on-a-token) override the profile, and permitted request options take final precedence. The retired `copyFormat` option is ignored for compatibility, in requests and in saved profiles alike. A saved profile option Flare can't read answers `500` with `Upload could not be completed.`; earlier versions answered `400` with `Invalid upload options.` and logged nothing.
+Base defaults are public visibility, no expiration, delete on expiration, original-name URLs, no tags, no folder, and framed sharing. Account defaults supply naming and expiration settings, and the instance's published sharing configuration supplies the base share style. The profile in use overrides those defaults, a token's own [upload settings](./authentication#upload-settings-on-a-token) override the profile, and permitted request options take final precedence. The retired `copyFormat` option of 2.0.0 is left out of saved profiles; JSON requests and profile files that still state it answer `400`. A saved profile option Flare can't read answers `500` with `Upload could not be completed.`; earlier versions answered `400` with `Invalid upload options.` and logged nothing.
 
 ### Upload errors and limits
 
@@ -585,7 +585,7 @@ curl --fail-with-body \
   "$FLARE_URL/api/files/chunks"
 ```
 
-Required fields are `filename` (1–255 characters), `mimeType` (1–255 characters), and `size` (positive integer **bytes**). An optional `partSize` (positive integer bytes) records the client's chosen part size for resume inspection. The body also accepts the upload options above, including `profileId`, `folderId`, and `randomizeFileUrls`. Header/query profile/folder choices must agree with JSON choices if both are present. Unknown JSON fields are rejected, except the retired `copyFormat` compatibility field.
+Required fields are `filename` (1–255 characters), `mimeType` (1–255 characters), and `size` (positive integer **bytes**). An optional `partSize` (positive integer bytes) records the client's chosen part size for resume inspection. The body also accepts the upload options above, including `profileId`, `folderId`, and `randomizeFileUrls`. Header/query profile/folder choices must agree with JSON choices if both are present. Unknown JSON fields are rejected.
 
 `filename` names the file; it never selects a folder or storage location. Flare keeps only the part after the last `/` or `\` as the display name and removes control characters, so `photos/2026/shot.png` and `C:\Users\me\shot.png` are both stored as `shot.png`. Multipart uploads to `POST /api/files` treat the form's filename the same way. A chunked `filename` with nothing left after that, such as `folder/` or `..`, returns `400` with `Invalid filename.`; a multipart upload in the same situation is named `file`. Earlier versions stored a chunked `filename` exactly as sent, so clients that put a path there now get only its last part. Files uploaded before this change keep their saved names.
 
@@ -659,7 +659,7 @@ curl --fail-with-body \
 }
 ```
 
-Returns the session's current uploaded parts (queried from storage where supported, with server-tracked part metadata and SHA-256 digests computed while streaming local or proxied parts) plus `effectiveOptions` so a paused or restarted client can cryptographically verify both file bytes and sharing settings before skipping parts already received. If the session was already finalized, `completed` is `true`, `file` carries the upload-link object, and `parts` includes any server-recorded part hashes so clients can verify full file contents before reusing the completed result. Returns `404` when the session does not exist, has expired, belongs to another account, or was aborted on S3, and `409` if storage configuration changed.
+Returns the session's current uploaded parts (queried from storage where supported, with server-tracked part metadata and SHA-256 digests computed while streaming local or proxied parts) plus `effectiveOptions` so a paused or restarted client can cryptographically verify the file's bytes before skipping parts already received, and see the sharing settings the session keeps. If the session was already finalized, `completed` is `true`, `file` carries the upload-link object, and `parts` includes any server-recorded part hashes so clients can verify full file contents before reusing the completed result. Returns `404` when the session does not exist, has expired, belongs to another account, or was aborted on S3, and `409` if storage configuration changed.
 
 ### Optional: send parts directly to S3
 

@@ -36,10 +36,10 @@ export function useUploadToken(): UploadToken {
     void loadToken()
   }, [loadToken])
 
-  const handleLoadToken = useCallback(async () => {
+  const handleLoadToken = async () => {
     setIsLoadingToken(true)
     await loadToken()
-  }, [loadToken])
+  }
 
   const handleRefreshToken = async () => {
     const failed = 'Try again.'

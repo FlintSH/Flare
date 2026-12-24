@@ -12,17 +12,6 @@ export interface SavedResumeSession {
   readonly expiresAt: number
 }
 
-export interface ServerEffectiveOptions {
-  readonly visibility?: string
-  readonly expiration?: string
-  readonly expiresAt?: string | null
-  readonly expiryAction?: string
-  readonly profileId?: string | null
-  readonly folderId?: string | null
-  readonly tagIds?: readonly string[]
-  readonly hasPassword?: boolean
-}
-
 function toHex(bytes: Uint8Array): string {
   let out = ''
   for (const byte of bytes) out += byte.toString(16).padStart(2, '0')
@@ -78,8 +67,8 @@ export function md5Hex(input: Uint8Array): string {
         g = (7 * i) & 15
       }
       const m = view.getUint32(offset + g * 4, true)
-      const sum = (a + f + MD5_K[i]! + m) >>> 0
-      const s = MD5_SHIFTS[i]!
+      const sum = (a + f + MD5_K[i] + m) >>> 0
+      const s = MD5_SHIFTS[i]
       const rotated = ((sum << s) | (sum >>> (32 - s))) >>> 0
       a = d
       d = c
@@ -241,73 +230,19 @@ export function resumeOptionsDigest(options: UploadOptions): string | null {
   if (options.visibility === undefined) return null
   if (options.expiresAt && Number.isNaN(options.expiresAt.getTime()))
     return null
+  // Null means none and an omitted option means the saved one, so they differ.
   return JSON.stringify({
-    profileId: options.profileId ?? null,
-    folderId: options.folderId ?? null,
+    profileId: options.profileId,
+    folderId: options.folderId,
     visibility: options.visibility,
-    expiration: options.expiration ?? null,
-    expiresAt: options.expiresAt
-      ? options.expiresAt.toISOString()
-      : (options.expiresAt ?? null),
-    expiryAction: options.expiryAction ?? null,
-    tagIds: options.tagIds ? [...new Set(options.tagIds)].sort() : null,
+    expiration: options.expiration,
+    expiresAt: options.expiresAt,
+    expiryAction: options.expiryAction,
+    tagIds: options.tagIds && [...new Set(options.tagIds)].sort(),
   })
 }
 
-/**
- * Verifies the server's snapshotted effective options on a saved chunk session
- * still match the caller's requested options before reusing it across reloads.
- */
-export function effectiveOptionsMatch(
-  options: UploadOptions,
-  server: ServerEffectiveOptions | undefined
-): boolean {
-  if (!server || server.hasPassword || options.password) return false
-  if (
-    options.visibility === undefined ||
-    server.visibility !== options.visibility
-  )
-    return false
-  if (
-    options.folderId !== undefined &&
-    (server.folderId ?? null) !== (options.folderId ?? null)
-  )
-    return false
-  if (
-    options.profileId !== undefined &&
-    (server.profileId ?? null) !== (options.profileId ?? null)
-  )
-    return false
-  if (
-    options.expiration !== undefined &&
-    server.expiration !== options.expiration
-  )
-    return false
-  if (
-    options.expiryAction !== undefined &&
-    server.expiryAction !== options.expiryAction
-  )
-    return false
-  if (options.expiresAt !== undefined) {
-    if (options.expiresAt && Number.isNaN(options.expiresAt.getTime()))
-      return false
-    const wanted = options.expiresAt ? options.expiresAt.toISOString() : null
-    if ((server.expiresAt ?? null) !== wanted) return false
-  }
-  if (options.tagIds !== undefined) {
-    const wanted = [...new Set(options.tagIds)].sort()
-    const actual = [...new Set(server.tagIds ?? [])].sort()
-    if (
-      wanted.length !== actual.length ||
-      wanted.some((id, idx) => id !== actual[idx])
-    )
-      return false
-  }
-  return true
-}
-
 function readAll(accountId: string): SavedResumeSession[] {
-  if (typeof window === 'undefined') return []
   try {
     const raw = window.localStorage.getItem(`${STORAGE_PREFIX}${accountId}`)
     if (!raw) return []
@@ -334,7 +269,6 @@ function readAll(accountId: string): SavedResumeSession[] {
 }
 
 function writeAll(accountId: string, entries: SavedResumeSession[]) {
-  if (typeof window === 'undefined') return
   try {
     const bounded = entries.slice(-MAX_ENTRIES)
     if (!bounded.length) {
@@ -354,7 +288,7 @@ export function rememberResumeSession(
   accountId: string | null | undefined,
   session: SavedResumeSession
 ) {
-  if (!accountId || typeof window === 'undefined') return
+  if (!accountId) return
   const filtered = readAll(accountId).filter(
     (entry) =>
       entry.uploadId !== session.uploadId &&
@@ -402,7 +336,7 @@ export function forgetResumeSession(
 export function clearAccountResumeSessions(
   accountId: string | null | undefined
 ) {
-  if (!accountId || typeof window === 'undefined') return
+  if (!accountId) return
   try {
     window.localStorage.removeItem(`${STORAGE_PREFIX}${accountId}`)
   } catch {

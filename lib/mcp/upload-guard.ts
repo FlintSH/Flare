@@ -3,9 +3,9 @@ import type { Prisma } from '@prisma/client'
 import type { FlareConfig } from '@/lib/config'
 import { hasPermission } from '@/lib/permissions/catalog'
 import { getUserAccess } from '@/lib/permissions/server'
+import type { UploadProfileOptions } from '@/lib/uploads/defaults'
 import { accountUploadOptions } from '@/lib/uploads/effective-settings'
 import {
-  type UploadProfileOptions,
   mergeUploadOptions,
   uploadProfileOptionsSchema,
 } from '@/lib/uploads/schema'

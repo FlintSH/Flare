@@ -1,8 +1,7 @@
-import { OVER_SIZE_LIMIT, TYPE_MISMATCH } from './refusals'
+import type { UploadProfileOptions } from './defaults'
+import { OVER_QUOTA, OVER_SIZE_LIMIT, TYPE_MISMATCH } from './refusals'
 import { type UploadResponse, parseUploadResponse } from './response'
 import {
-  type ServerEffectiveOptions,
-  effectiveOptionsMatch,
   fingerprintFile,
   forgetResumeSession,
   lookupResumeSession,
@@ -10,7 +9,6 @@ import {
   resumeOptionsDigest,
   verifyResumedPart,
 } from './resume-store'
-import type { UploadProfileOptions } from './schema'
 
 export type { UploadResponse }
 
@@ -90,7 +88,7 @@ export type UploadTransferOptions = {
   /** Existing session to resume instead of starting a new one. */
   resume?: ChunkResumeState | null
   /** Called as soon as a chunk session is initialized or resumed, so pauses preserve it. */
-  onSession?: (session: ChunkResumeState, resumed: boolean) => void
+  onSession?: (session: ChunkResumeState) => void
   /** Signed-in account ID for cross-reload resume persistence; omitted skips browser storage. */
   accountId?: string | null
   /** Parallel part streams for a chunked upload (default 6). */
@@ -101,11 +99,8 @@ export type UploadTransferOptions = {
   maxRetries?: number
   /** Base backoff delay in ms for retries (default 500). */
   retryBaseMs?: number
-  /** Whether to try direct-to-S3 presigned part uploads when S3 storage is active (default true). */
-  allowDirectS3?: boolean
 }
 
-/** Bytes of the file sent so far. */
 type Progress = (uploaded: number) => void
 
 /** Why an upload stopped when someone cancelled it, rather than a failure. */
@@ -151,7 +146,7 @@ export function stopsEveryUpload(error: unknown) {
     status === 403 ||
     status === 429 ||
     status >= 500 ||
-    (status === 413 && /quota/i.test(message))
+    (status === 413 && message === OVER_QUOTA)
   )
 }
 
@@ -256,7 +251,6 @@ function abortReason(signal?: AbortSignal): Error {
 }
 
 function parseRetryAfter(request: XMLHttpRequest): number | undefined {
-  if (typeof request.getResponseHeader !== 'function') return undefined
   const raw = request.getResponseHeader('Retry-After')
   if (!raw) return undefined
   const seconds = Number(raw)
@@ -285,16 +279,12 @@ function send(
       })
     request.addEventListener('load', () => {
       settle()
-      const etag =
-        typeof request.getResponseHeader === 'function'
-          ? request.getResponseHeader('ETag')
-          : null
       resolve({
         status: request.status,
         statusText: request.statusText,
         body: readJson(request.responseText),
         retryAfterSeconds: parseRetryAfter(request),
-        etag,
+        etag: request.getResponseHeader('ETag'),
       })
     })
     request.addEventListener('error', () => {
@@ -367,7 +357,6 @@ async function withRetry<T>(
   let attempt = 0
   for (;;) {
     try {
-      // react-doctor-disable-next-line react-doctor/async-await-in-loop -- retries one operation with exponential backoff
       return await work()
     } catch (error) {
       if (attempt >= maxRetries || !shouldRetry(error)) throw error
@@ -383,7 +372,6 @@ async function withRetry<T>(
       attempt += 1
       onBackoff?.(true)
       try {
-        // react-doctor-disable-next-line react-doctor/async-await-in-loop -- waits out backoff before the next retry attempt
         await waitForBackoff(delayMs, signal)
       } finally {
         onBackoff?.(false)
@@ -496,6 +484,27 @@ async function uploadWhole(
   })
 }
 
+/** What starting and inspecting a session both answer about it. */
+function sessionLimits(
+  data: unknown
+): Omit<ChunkResumeState, 'uploadId' | 'partSize' | 'parts'> {
+  const provider = field(data, 'storageProvider')
+  const bytes = (key: string) => {
+    const value = field(data, key)
+    return typeof value === 'number' ? value : undefined
+  }
+  const expiresAt = Date.parse(String(field(data, 'expiresAt')))
+  return {
+    storageProvider:
+      provider === 's3' || provider === 'local' ? provider : undefined,
+    maxPartSize: bytes('maxPartSize'),
+    directMaxPartSize: bytes('directMaxPartSize'),
+    expiresAt: Number.isFinite(expiresAt)
+      ? expiresAt
+      : Date.now() + 24 * 60 * 60 * 1000,
+  }
+}
+
 async function startChunkedUpload(
   file: File,
   options: UploadOptions,
@@ -532,21 +541,8 @@ async function startChunkedUpload(
   if (typeof uploadId !== 'string' || !uploadId || !field(session, 'fileKey'))
     throw new Error('Couldn’t start the upload.')
 
-  const rawProvider = field(session, 'storageProvider')
-  const storageProvider =
-    rawProvider === 's3' || rawProvider === 'local' ? rawProvider : undefined
-  const maxPartSize =
-    typeof field(session, 'maxPartSize') === 'number'
-      ? (field(session, 'maxPartSize') as number)
-      : undefined
-  const directMaxPartSize =
-    typeof field(session, 'directMaxPartSize') === 'number'
-      ? (field(session, 'directMaxPartSize') as number)
-      : undefined
-  const rawExpires = field(session, 'expiresAt')
-  const expiresAt =
-    typeof rawExpires === 'string' ? Date.parse(rawExpires) : undefined
-
+  const limits = sessionLimits(session)
+  const { storageProvider, maxPartSize, directMaxPartSize } = limits
   const effectiveCeiling =
     storageProvider === 's3' && !directS3Blocked && directMaxPartSize
       ? directMaxPartSize
@@ -555,18 +551,10 @@ async function startChunkedUpload(
           proxyPartCeiling ?? Infinity
         )
 
-  const chosenPartSize = partSize ?? choosePartSize(file.size, effectiveCeiling)
-
   return {
+    ...limits,
     uploadId,
-    partSize: chosenPartSize,
-    storageProvider,
-    maxPartSize,
-    directMaxPartSize,
-    expiresAt:
-      expiresAt && Number.isFinite(expiresAt)
-        ? expiresAt
-        : Date.now() + 24 * 60 * 60 * 1000,
+    partSize: partSize ?? choosePartSize(file.size, effectiveCeiling),
     parts: new Map(),
   }
 }
@@ -579,7 +567,6 @@ async function inspectChunkSession(
   file: File,
   uploadId: string,
   expectedPartSize: number,
-  options: UploadOptions,
   signal?: AbortSignal
 ): Promise<InspectedSession | null> {
   try {
@@ -593,12 +580,7 @@ async function inspectChunkSession(
     )
     if (!succeeded(reply)) return null
     const data = field(reply.body, 'data')
-    const serverSize = field(data, 'size') ?? field(data, 'totalSize')
-    if (serverSize !== file.size) return null
-
-    const serverEffective = field(data, 'effectiveOptions') as
-      ServerEffectiveOptions | undefined
-    if (!effectiveOptionsMatch(options, serverEffective)) return null
+    if (field(data, 'size') !== file.size) return null
 
     const serverPartSize = field(data, 'partSize')
     const partSize =
@@ -648,41 +630,11 @@ async function inspectChunkSession(
     if (field(data, 'completed') === true) {
       const completedFile = field(data, 'file')
       if (!completedFile || parts.size !== totalParts) return null
-      let verifiedBytes = 0
-      for (let partNumber = 1; partNumber <= totalParts; partNumber++) {
-        const rec = parts.get(partNumber)
-        if (!rec) return null
-        verifiedBytes += rec.size
-      }
-      if (verifiedBytes !== file.size) return null
       return { kind: 'completed', file: parseUploadResponse(completedFile) }
     }
-    const rawProvider = field(data, 'storageProvider')
-    const storageProvider =
-      rawProvider === 's3' || rawProvider === 'local' ? rawProvider : undefined
-    const rawExpires = field(data, 'expiresAt')
-    const expiresAt =
-      typeof rawExpires === 'string' ? Date.parse(rawExpires) : undefined
     return {
       kind: 'resumable',
-      session: {
-        uploadId,
-        partSize,
-        storageProvider,
-        maxPartSize:
-          typeof field(data, 'maxPartSize') === 'number'
-            ? (field(data, 'maxPartSize') as number)
-            : undefined,
-        directMaxPartSize:
-          typeof field(data, 'directMaxPartSize') === 'number'
-            ? (field(data, 'directMaxPartSize') as number)
-            : undefined,
-        expiresAt:
-          expiresAt && Number.isFinite(expiresAt)
-            ? expiresAt
-            : Date.now() + 24 * 60 * 60 * 1000,
-        parts,
-      },
+      session: { ...sessionLimits(data), uploadId, partSize, parts },
     }
   } catch (error) {
     if (isUploadCancelled(error) || isUploadPaused(error)) throw error
@@ -745,10 +697,9 @@ async function uploadSinglePart(
   partNumber: number,
   chunk: Blob,
   onProgress: Progress,
-  signal: AbortSignal | undefined,
-  allowDirectS3: boolean
+  signal: AbortSignal | undefined
 ): Promise<string> {
-  if (allowDirectS3 && session.storageProvider === 's3' && !directS3Blocked) {
+  if (session.storageProvider === 's3' && !directS3Blocked) {
     const directEtag = await tryDirectS3Part(
       encodedUploadId,
       partNumber,
@@ -799,7 +750,6 @@ async function uploadInParts(
 ): Promise<UploadResponse> {
   const maxRetries = transfer.maxRetries ?? 0
   const retryBaseMs = transfer.retryBaseMs ?? 500
-  const allowDirectS3 = transfer.allowDirectS3 !== false
   const accountId = transfer.accountId ?? null
 
   const optDigest = accountId ? resumeOptionsDigest(options) : null
@@ -816,7 +766,6 @@ async function uploadInParts(
         file,
         saved.uploadId,
         saved.partSize,
-        options,
         signal
       )
       if (inspected?.kind === 'completed') {
@@ -859,7 +808,14 @@ async function uploadInParts(
   if (!session) {
     session = await startFreshSession()
   }
-  transfer.onSession?.(session, resumed)
+  transfer.onSession?.(session)
+
+  const restartFresh = async (partSize?: number) => {
+    onProgress?.(0)
+    session = await startFreshSession(partSize)
+    resumed = false
+    transfer.onSession?.(session)
+  }
 
   for (let restart = 0; restart < 2; restart++) {
     try {
@@ -868,7 +824,6 @@ async function uploadInParts(
         maxRetries,
         retryBaseMs,
         onBackoff: transfer.onBackoff,
-        allowDirectS3,
       })
       forgetResumeSession(accountId, session.uploadId)
       return result
@@ -886,11 +841,7 @@ async function uploadInParts(
       if (restart === 0 && error instanceof S3FallbackNeedsSmallerPartsError) {
         abandonUploadSession(session.uploadId, accountId)
         const proxyCap = session.maxPartSize ?? DEFAULT_PROXY_MAX_PART_BYTES
-        const nextPartSize = choosePartSize(file.size, proxyCap)
-        onProgress?.(0)
-        session = await startFreshSession(nextPartSize)
-        resumed = false
-        transfer.onSession?.(session, false)
+        await restartFresh(choosePartSize(file.size, proxyCap))
         continue
       }
       // If a reverse proxy rejected a >5 MiB part with bare 413, abandon the
@@ -905,11 +856,7 @@ async function uploadInParts(
       ) {
         abandonUploadSession(session.uploadId, accountId)
         proxyPartCeiling = MIN_PART_BYTES
-        const nextPartSize = choosePartSize(file.size, MIN_PART_BYTES)
-        onProgress?.(0)
-        session = await startFreshSession(nextPartSize)
-        resumed = false
-        transfer.onSession?.(session, false)
+        await restartFresh(choosePartSize(file.size, MIN_PART_BYTES))
         continue
       }
       // If a resumed session expired or storage changed (404/409), clear the
@@ -921,10 +868,7 @@ async function uploadInParts(
         (error.status === 404 || error.status === 409)
       ) {
         forgetResumeSession(accountId, session.uploadId)
-        onProgress?.(0)
-        session = await startFreshSession()
-        resumed = false
-        transfer.onSession?.(session, false)
+        await restartFresh()
         continue
       }
       throw error
@@ -944,13 +888,11 @@ async function sendParts(
     maxRetries,
     retryBaseMs,
     onBackoff,
-    allowDirectS3,
   }: {
     partConcurrency: number
     maxRetries: number
     retryBaseMs: number
     onBackoff?: UploadTransferOptions['onBackoff']
-    allowDirectS3: boolean
   }
 ) {
   const encodedUploadId = encodeURIComponent(session.uploadId)
@@ -975,7 +917,6 @@ async function sendParts(
 
   if (sent.size > 0) reportTotal()
 
-  // Queue only parts not yet uploaded.
   const queue: number[] = []
   for (let part = 1; part <= count; part++) {
     if (!session.parts.has(part)) queue.push(part)
@@ -993,12 +934,11 @@ async function sendParts(
 
     const worker = async () => {
       while (cursor < queue.length && !groupController.signal.aborted) {
-        const part = queue[cursor++]!
+        const part = queue[cursor++]
         const start = (part - 1) * partSize
         const end = Math.min(part * partSize, file.size)
         const chunk = file.slice(start, end)
         try {
-          // react-doctor-disable-next-line react-doctor/async-await-in-loop -- sliding-window worker pulls the next un-uploaded part as soon as this one finishes
           const etag = await withRetry(
             () =>
               uploadSinglePart(
@@ -1007,8 +947,7 @@ async function sendParts(
                 part,
                 chunk,
                 (bytes) => reportPart(part, bytes),
-                groupController.signal,
-                allowDirectS3
+                groupController.signal
               ),
             {
               maxRetries,
@@ -1020,8 +959,6 @@ async function sendParts(
           session.parts.set(part, { ETag: etag, size: chunk.size })
           reportPart(part, chunk.size)
         } catch (error) {
-          // If this part failed (or paused/cancelled), stop sibling workers
-          // immediately and keep only already-completed parts in `sent`.
           sent.delete(part)
           if (firstError === null) {
             firstError = error

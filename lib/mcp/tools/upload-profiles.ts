@@ -3,19 +3,19 @@ import * as z from 'zod'
 import { setAuditTarget } from '@/lib/audit'
 import { prisma } from '@/lib/database/prisma'
 import { HttpError } from '@/lib/http/errors'
+import {
+  PROFILE_NAME_MAX_LENGTH,
+  PROFILE_TAG_LIMIT,
+  type UploadProfileOptions,
+  type UploadProfileView,
+} from '@/lib/uploads/defaults'
 import { uploadProfileRoutes } from '@/lib/uploads/http'
 import {
   deleteProfile,
   profileView,
   saveProfileAndDefault,
 } from '@/lib/uploads/profiles'
-import {
-  PROFILE_NAME_MAX_LENGTH,
-  PROFILE_TAG_LIMIT,
-  type UploadProfileOptions,
-  type UploadProfileView,
-  uploadProfileInputSchema,
-} from '@/lib/uploads/schema'
+import { uploadProfileInputSchema } from '@/lib/uploads/schema'
 
 import type { AgentPrincipal } from '../auth'
 import { compact } from '../results'

@@ -13,13 +13,13 @@ import {
 } from '@/components/profile/tools/tool-switches'
 
 import { saveResponseAsFile } from '@/lib/client/save-file'
+import { uploaderClients } from '@/lib/uploads/uploader-clients'
 import {
   SPECTACLE_CAPTURE_MODES,
   SPECTACLE_RECORDING_MODES,
   UPLOADER_CLIENT_IDS,
   type UploaderClientId,
-  uploaderClients,
-} from '@/lib/uploads/uploader-clients'
+} from '@/lib/uploads/uploader-clients/catalog'
 
 vi.mock('@/components/shared/image', () => ({
   default: () => null,

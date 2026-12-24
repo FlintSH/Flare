@@ -17,7 +17,7 @@ import {
   type UploadProfileOptions,
   type UploadProfileView,
   uploadRecipe,
-} from '@/lib/uploads/schema'
+} from '@/lib/uploads/defaults'
 
 const profile = (
   id: string,
@@ -319,12 +319,18 @@ describe('a profile read from an exported file', () => {
 
   it('keeps everything the account has', () => {
     expect(
-      profileFromFile(file, { tagIds: ['t1', 't2', 't3'], folderIds: ['f1'] })
+      profileFromFile(file.profile, {
+        tagIds: ['t1', 't2', 't3'],
+        folderIds: ['f1'],
+      })
     ).toEqual({ name: 'Blog shots', options: file.profile.options, left: null })
   })
 
   it('leaves out tags and a folder from another account, and says so', () => {
-    const read = profileFromFile(file, { tagIds: ['t2'], folderIds: [] })
+    const read = profileFromFile(file.profile, {
+      tagIds: ['t2'],
+      folderIds: [],
+    })
     expect(read.options).toEqual({
       visibility: 'PRIVATE',
       expiration: 'WEEK',
@@ -336,7 +342,10 @@ describe('a profile read from an exported file', () => {
   })
 
   it('says nothing about tags when every tag was left out', () => {
-    const read = profileFromFile(file, { tagIds: [], folderIds: ['f1'] })
+    const read = profileFromFile(file.profile, {
+      tagIds: [],
+      folderIds: ['f1'],
+    })
     expect(read.options).toEqual({
       visibility: 'PRIVATE',
       expiration: 'WEEK',
@@ -346,21 +355,28 @@ describe('a profile read from an exported file', () => {
     // A file that itself lists no tags keeps saying so.
     const none = uploadRecipe({ name: 'Bare', options: { tagIds: [] } })
     expect(
-      profileFromFile(none, { tagIds: [], folderIds: [] }).options
+      profileFromFile(none.profile, { tagIds: [], folderIds: [] }).options
     ).toEqual({ tagIds: [] })
   })
 
   it('words one thing left out in the singular', () => {
     expect(
-      profileFromFile(file, { tagIds: ['t1', 't2'], folderIds: ['f1'] }).left
+      profileFromFile(file.profile, { tagIds: ['t1', 't2'], folderIds: ['f1'] })
+        .left
     ).toBe('Left out 1 tag, which isn’t in your account.')
     expect(
-      profileFromFile(file, { tagIds: ['t1', 't2', 't3'], folderIds: [] }).left
+      profileFromFile(file.profile, {
+        tagIds: ['t1', 't2', 't3'],
+        folderIds: [],
+      }).left
     ).toBe('Left out the folder, which isn’t in your account.')
   })
 
   it('leaves a list that has not loaded for the server to judge', () => {
-    const read = profileFromFile(file, { tagIds: null, folderIds: null })
+    const read = profileFromFile(file.profile, {
+      tagIds: null,
+      folderIds: null,
+    })
     expect(read.options).toEqual(file.profile.options)
     expect(read.left).toBeNull()
   })
@@ -368,25 +384,7 @@ describe('a profile read from an exported file', () => {
   it('keeps "no folder" as the file states it', () => {
     const none = uploadRecipe({ name: 'Loose', options: { folderId: null } })
     expect(
-      profileFromFile(none, { tagIds: [], folderIds: [] }).options
+      profileFromFile(none.profile, { tagIds: [], folderIds: [] }).options
     ).toEqual({ folderId: null })
-  })
-
-  it('refuses a file that is not an exported profile', () => {
-    expect(() =>
-      profileFromFile({ name: 'x' }, { tagIds: null, folderIds: null })
-    ).toThrow()
-    expect(() =>
-      profileFromFile(
-        { ...file, version: 2 },
-        { tagIds: null, folderIds: null }
-      )
-    ).toThrow()
-    expect(() =>
-      profileFromFile(
-        { ...file, profile: { name: '', options: {} } },
-        { tagIds: null, folderIds: null }
-      )
-    ).toThrow()
   })
 })

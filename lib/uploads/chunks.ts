@@ -43,13 +43,13 @@ import {
   applyUploadOverrides,
   requestUploadOptions,
   resolveUploadOptions,
+  sameOption,
   tokenFixesUploads,
   tokenUploadOptions,
 } from './options'
 import {
   type ResolvedUploadOptions,
   UPLOAD_SETTING_KEYS,
-  requestFields,
   uploadRequestOptionFields,
 } from './schema'
 
@@ -84,9 +84,7 @@ export async function sweepExpiredSessions(deadline = Infinity) {
     const metadata = await readUploadMetadataFile(
       safeJoin(TEMP_DIR, name)
     ).catch((error) => warn(name, error))
-    const expired =
-      metadata && Date.now() - metadata.lastActivity > CHUNK_SESSION_TTL_MS
-    if (!expired) continue
+    if (!metadata || !expired(metadata)) continue
     const id = name.slice('meta-'.length)
     try {
       const { active, freed } = await forgetExpiredSession(id)
@@ -102,6 +100,9 @@ export async function sweepExpiredSessions(deadline = Infinity) {
 
 const cleanupTimer = setInterval(sweepExpiredSessions, 3_600_000)
 cleanupTimer.unref()
+
+const expired = ({ lastActivity }: UploadMetadata) =>
+  Date.now() - lastActivity > CHUNK_SESSION_TTL_MS
 
 function metadataPath(id: string): string {
   if (!/^[a-z0-9]{1,100}$/.test(id)) throw new UploadError('Invalid upload ID.')
@@ -142,8 +143,6 @@ async function abortUploadSessionStorage(metadata: UploadMetadata) {
   }
 }
 
-const lockPostAborts = new WeakMap<Prisma.TransactionClient, UploadMetadata[]>()
-
 /**
  * Re-reads and removes an expired session under `withUploadLock(id)` so an
  * expiry sweep can never race an in-flight completion or destroy a freshly
@@ -153,21 +152,21 @@ async function forgetExpiredSession(id: string) {
   const path = metadataPath(id)
   const { active, abandoned } = await withUploadLock(id, async (tx) => {
     const fresh = await readUploadMetadataFile(path)
-    if (!fresh) return { active: null }
-    if (Date.now() - fresh.lastActivity <= CHUNK_SESSION_TTL_MS)
-      return { active: fresh }
+    if (!fresh) return { active: false }
+    if (!expired(fresh)) return { active: true }
     const finished = await tx.file.findFirst({
       where: { userId: fresh.userId, path: fresh.fileKey },
       select: { id: true },
     })
     await unlink(path).catch(() => {})
-    return { active: null, abandoned: finished ? undefined : fresh }
+    return { active: false, abandoned: finished ? undefined : fresh }
   })
   return {
     active,
     freed: !abandoned || (await abortUploadSessionStorage(abandoned)),
   }
 }
+
 export interface RecordedPart {
   etag: string
   size: number
@@ -208,27 +207,10 @@ export async function getUploadStorage(metadata: UploadMetadata) {
 }
 
 export async function getUploadMetadata(
-  id: string,
-  transaction?: Prisma.TransactionClient
+  id: string
 ): Promise<UploadMetadata | null> {
-  const path = metadataPath(id)
-  const value = await readUploadMetadataFile(path)
-  if (!value) return null
-  if (Date.now() - value.lastActivity > CHUNK_SESSION_TTL_MS) {
-    if (!transaction) return (await forgetExpiredSession(id)).active
-    const finished = await transaction.file.findFirst({
-      where: { userId: value.userId, path: value.fileKey },
-      select: { id: true },
-    })
-    await unlink(path).catch(() => {})
-    if (!finished) {
-      const deferred = lockPostAborts.get(transaction)
-      if (deferred) deferred.push(value)
-      else await abortUploadSessionStorage(value)
-    }
-    return null
-  }
-  return value
+  const metadata = await readUploadMetadataFile(metadataPath(id))
+  return metadata && !expired(metadata) ? metadata : null
 }
 
 export async function saveUploadMetadata(id: string, metadata: UploadMetadata) {
@@ -241,23 +223,11 @@ export async function saveUploadMetadata(id: string, metadata: UploadMetadata) {
   await rename(temporary, path)
 }
 
-function matchesSettingValue(left: unknown, right: unknown) {
-  if (Array.isArray(left) && Array.isArray(right)) {
-    const selected = new Set(left)
-    return (
-      selected.size === new Set(right).size &&
-      right.every((entry) => selected.has(entry))
-    )
-  }
-  return left === right
-}
-
 export async function requireUploadMetadata(
   user: AuthenticatedUser,
-  id: string,
-  transaction?: Prisma.TransactionClient
+  id: string
 ) {
-  const metadata = await getUploadMetadata(id, transaction)
+  const metadata = await getUploadMetadata(id)
   if (!metadata || metadata.userId !== user.id)
     throw new UploadError('Upload not found.', 404)
   if (
@@ -275,7 +245,7 @@ export async function requireUploadMetadata(
       for (const key of UPLOAD_SETTING_KEYS) {
         if (
           tokenOptions[key] !== undefined &&
-          !matchesSettingValue(tokenOptions[key], metadata.options?.[key])
+          !sameOption(tokenOptions[key], metadata.options?.[key])
         )
           throw new UploadError(
             'This token cannot access this upload session.',
@@ -287,7 +257,7 @@ export async function requireUploadMetadata(
   return metadata
 }
 
-const initSchema = requestFields({
+const initSchema = z.strictObject({
   ...uploadRequestOptionFields,
   filename: z.string().min(1).max(255),
   mimeType: z.string().min(1).max(255),
@@ -348,7 +318,6 @@ export async function initializeChunkUpload(
     )
   }
   const passwordHash = await hashFilePassword(options.password)
-  // react-doctor-disable-next-line react-doctor/server-sequential-independent-await -- must not open an S3 multipart upload before password hashing succeeds
   const s3UploadId = await storage.initializeMultipartUpload(
     destination.filePath,
     mimeType
@@ -397,8 +366,8 @@ export async function touchUploadSession(
   user: AuthenticatedUser,
   id: string
 ): Promise<UploadMetadata> {
-  return withUploadLock(id, async (transaction) => {
-    const metadata = await requireUploadMetadata(user, id, transaction)
+  return withUploadLock(id, async () => {
+    const metadata = await requireUploadMetadata(user, id)
     metadata.lastActivity = Date.now()
     await saveUploadMetadata(id, metadata)
     return metadata
@@ -422,7 +391,7 @@ export async function recordUploadedPart(
   let alreadyComplete = false
   try {
     await withUploadLock(id, async (transaction) => {
-      const fresh = await requireUploadMetadata(user, id, transaction)
+      const fresh = await requireUploadMetadata(user, id)
       if (
         await transaction.file.findFirst({
           where: { userId: user.id, path: fresh.fileKey },
@@ -498,62 +467,47 @@ export async function getChunkUploadStatus(
     }),
   ])
 
-  const maxPartSize =
-    storage.kind === 'local' ? LOCAL_MAX_PART_BYTES : S3_PROXY_MAX_PART_BYTES
-  const directMax =
-    storage.kind === 's3' ? { directMaxPartSize: S3_DIRECT_MAX_PART_BYTES } : {}
-  const effectiveOptions = effectiveOptionsSummary(metadata)
+  const recorded = metadata.parts ?? {}
+  const recordedParts = Object.entries(recorded)
+    .map(([part, { etag, size, sha256 }]) => ({
+      PartNumber: Number(part),
+      ETag: etag,
+      size,
+      ...(sha256 && { sha256 }),
+    }))
+    .sort((a, b) => a.PartNumber - b.PartNumber)
 
-  const recordedByPart = new Map<number, RecordedPart>()
-  for (const [num, info] of Object.entries(metadata.parts ?? {})) {
-    const partNumber = Number(num)
-    if (Number.isInteger(partNumber) && partNumber >= 1 && info?.etag) {
-      recordedByPart.set(partNumber, info)
-    }
-  }
-
-  const recordedParts = () =>
-    [...recordedByPart.entries()]
-      .map(([PartNumber, info]) => ({
-        PartNumber,
-        ETag: info.etag,
-        size: info.size,
-        ...(info.sha256 && { sha256: info.sha256 }),
-      }))
-      .sort((a, b) => a.PartNumber - b.PartNumber)
-
-  const completedStatus = (file: NonNullable<typeof committed>) => ({
+  const status = ({ lastActivity }: UploadMetadata) => ({
     uploadId: id,
     filename: metadata.filename,
     size: metadata.totalSize,
     ...(metadata.partSize !== undefined && { partSize: metadata.partSize }),
     storageProvider: storage.kind,
-    maxPartSize,
-    ...directMax,
-    expiresAt: new Date(
-      metadata.lastActivity + CHUNK_SESSION_TTL_MS
-    ).toISOString(),
+    maxPartSize:
+      storage.kind === 'local' ? LOCAL_MAX_PART_BYTES : S3_PROXY_MAX_PART_BYTES,
+    ...(storage.kind === 's3' && {
+      directMaxPartSize: S3_DIRECT_MAX_PART_BYTES,
+    }),
+    expiresAt: new Date(lastActivity + CHUNK_SESSION_TTL_MS).toISOString(),
+    effectiveOptions: effectiveOptionsSummary(metadata),
+  })
+  const completedStatus = (file: NonNullable<typeof committed>) => ({
+    ...status(metadata),
     completed: true as const,
-    parts: recordedParts(),
+    parts: recordedParts,
     file: uploadLinks(file, user),
-    effectiveOptions,
   })
 
   if (committed) return completedStatus(committed)
 
-  let storageParts: {
-    PartNumber: number
-    ETag: string
-    size: number
-    sha256?: string
-  }[]
+  let parts = recordedParts
   try {
     const listed = await storage.listUploadedParts(
       metadata.fileKey,
       metadata.s3UploadId
     )
-    storageParts = listed.map((part) => {
-      const rec = recordedByPart.get(part.PartNumber)
+    parts = listed.map((part) => {
+      const rec = recorded[part.PartNumber]
       return {
         ...part,
         ...(rec?.sha256 && rec.etag === part.ETag
@@ -575,28 +529,16 @@ export async function getChunkUploadStatus(
       'Could not list multipart parts from storage; falling back to session metadata',
       { error }
     )
-    storageParts = recordedParts()
   }
 
-  const touched = await touchUploadSession(user, id)
   return {
-    uploadId: id,
-    filename: touched.filename,
-    size: touched.totalSize,
-    ...(touched.partSize !== undefined && { partSize: touched.partSize }),
-    storageProvider: storage.kind,
-    maxPartSize,
-    ...directMax,
-    expiresAt: new Date(
-      touched.lastActivity + CHUNK_SESSION_TTL_MS
-    ).toISOString(),
+    ...status(await touchUploadSession(user, id)),
     completed: false as const,
-    parts: storageParts,
-    effectiveOptions,
+    parts,
   }
 }
 
-const completeSchema = requestFields({
+const completeSchema = z.strictObject({
   ...uploadRequestOptionFields,
   uploadId: z.string().optional(),
   parts: z
@@ -620,7 +562,7 @@ export async function abandonChunkUpload(user: AuthenticatedUser, id: string) {
   const path = metadataPath(id)
   // Under the session lock, so a completion can't publish alongside.
   await withUploadLock(id, async (transaction) => {
-    const fresh = await requireUploadMetadata(user, id, transaction)
+    const fresh = await requireUploadMetadata(user, id)
     const committed = await transaction.file.findFirst({
       where: { userId: user.id, path: fresh.fileKey },
       select: { id: true },
@@ -639,21 +581,13 @@ export async function withUploadLock<T>(
   id: string,
   action: (transaction: Prisma.TransactionClient) => Promise<T>
 ): Promise<T> {
-  const postAborts: UploadMetadata[] = []
-  try {
-    return await prisma.$transaction(
-      async (tx) => {
-        lockPostAborts.set(tx, postAborts)
-        await lockUploadSession(tx, id)
-        return action(tx)
-      },
-      { timeout: 120000, maxWait: 10000 }
-    )
-  } finally {
-    await Promise.all(
-      postAborts.map((metadata) => abortUploadSessionStorage(metadata))
-    )
-  }
+  return prisma.$transaction(
+    async (tx) => {
+      await lockUploadSession(tx, id)
+      return action(tx)
+    },
+    { timeout: 120000, maxWait: 10000 }
+  )
 }
 
 /**
@@ -733,7 +667,7 @@ async function joinAndPublish(
     if (existing) return { file: existing, created: false }
     try {
       // Refuses an upload cancelled while its parts were joined.
-      await requireUploadMetadata(user, id, transaction)
+      await requireUploadMetadata(user, id)
       if (storage.kind !== 'local') await join()
       const deadline = AbortSignal.timeout(60_000)
       const size = await storage

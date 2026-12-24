@@ -102,7 +102,6 @@ const context: ToolContext = {
   request: mcpRequest,
   origin: ORIGIN,
   moderating: null,
-  mayModerate: false,
   requireModeration: () => {},
   allows: () => true,
   recheck: async () => {},

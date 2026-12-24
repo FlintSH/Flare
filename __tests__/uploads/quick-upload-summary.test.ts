@@ -6,8 +6,8 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { QuickUploadSummary } from '@/components/dashboard/global-drop-zone'
 
 import { quickUploadOptions } from '@/lib/uploads/choices'
+import { UPLOAD_DEFAULTS } from '@/lib/uploads/defaults'
 import type { SavedUploadSettings } from '@/lib/uploads/saved-settings'
-import { UPLOAD_DEFAULTS } from '@/lib/uploads/schema'
 
 const folders = vi.hoisted(() => ({
   list: [] as { id: string; name: string }[],

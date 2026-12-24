@@ -40,7 +40,6 @@ export interface SystemCheck {
 export interface TableSizeStat {
   name: string
   totalBytes: number
-  rowEstimate: number
 }
 
 export interface DiskBreakdown {

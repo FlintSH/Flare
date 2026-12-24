@@ -8,9 +8,11 @@ const database = vi.hoisted(() => ({
   vaultTag: { count: vi.fn() },
   uploadProfile: {
     create: vi.fn(),
+    findFirst: vi.fn(),
     updateMany: vi.fn(),
     findUniqueOrThrow: vi.fn(),
   },
+  user: { findUniqueOrThrow: vi.fn() },
 }))
 vi.mock('@/lib/database/prisma', () => ({ prisma: database }))
 vi.mock('@/lib/auth', () => ({
@@ -48,6 +50,12 @@ beforeEach(() => {
     id: 'profile',
     updatedAt: new Date(revision),
   }))
+  database.uploadProfile.findFirst.mockResolvedValue({
+    updatedAt: new Date(revision),
+  })
+  database.user.findUniqueOrThrow.mockResolvedValue({
+    defaultUploadProfileId: null,
+  })
   database.uploadProfile.updateMany.mockResolvedValue({ count: 1 })
   database.uploadProfile.findUniqueOrThrow.mockResolvedValue({
     ...profile,

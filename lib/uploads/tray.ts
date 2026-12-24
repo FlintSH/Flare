@@ -59,8 +59,6 @@ export type TrayFile = {
   readonly progress: number
   /** Bytes per second while sending; null before it can be measured. */
   readonly speed: number | null
-  /** True when resuming from already-uploaded parts. */
-  readonly resumed?: boolean
   /** Why it failed, or what it waits for while held. */
   readonly reason?: string
   /** Failed for a reason trying again can't change, such as its type. */
@@ -88,13 +86,6 @@ type Entry = {
   resume: ChunkResumeState | null
 }
 
-/**
- * Finished files kept across older batches. The current active batch is never
- * truncated mid-flight, so a 1,000+ file folder drop keeps every file visible.
- */
-const DEFAULT_KEPT = 5_000
-const DEFAULT_CONCURRENCY = 6
-const DEFAULT_PROGRESS_FLUSH_MS = 80
 const MAX_TOTAL_PART_STREAMS = 8
 
 export type TrayState = {
@@ -106,12 +97,6 @@ export type TrayState = {
    * resumed, so UI surfaces can tell fresh work apart from deletions/clears.
    */
   readonly activityId: number
-  /**
-   * The failed file that stopped the line, which waits until it is retried
-   * or removed; null while the line moves or when paused by user/offline.
-   */
-  readonly pausedBy: number | null
-  /** Discriminated pause state for the queue. */
   readonly pause: PauseState
   /** Aggregate throughput in bytes/sec across all active uploads in the batch. */
   readonly speed: number | null
@@ -134,20 +119,10 @@ export type TraySender = (
   transfer?: UploadTransferOptions
 ) => Promise<UploadResponse>
 
-export type UploadTrayConfig = {
-  /** Maximum concurrent files uploading at once (default 6). */
-  concurrency?: number
-  /** Finished files retained across older batches (default 5,000). */
-  maxKept?: number
-  /** Coalescing window for byte-progress updates in ms (default 80; 0 = immediate). */
-  progressFlushMs?: number
-  /** Automatic retries per transient part/request error (default 4 when using default sender, 0 for custom mocks). */
-  maxRetries?: number
-  /** Base backoff in ms for retries (default 500). */
-  retryBaseMs?: number
-}
-
 const NO_PAUSE: PauseState = { kind: 'none' }
+
+const sentBytes = (resume: ChunkResumeState | null) =>
+  resume ? [...resume.parts.values()].reduce((sum, p) => sum + p.size, 0) : 0
 
 const percent = (size: number, uploaded: number) =>
   size > 0 ? Math.min(100, Math.round((uploaded / size) * 100)) : 100
@@ -161,16 +136,13 @@ const percent = (size: number, uploaded: number) =>
  */
 export function createUploadTray(
   send: TraySender = uploadFile,
-  config: UploadTrayConfig = {}
+  {
+    concurrency = 6,
+  }: {
+    /** Files uploading at once. */
+    concurrency?: number
+  } = {}
 ) {
-  const maxConcurrent = Math.max(1, config.concurrency ?? DEFAULT_CONCURRENCY)
-  const maxKept = Math.max(1, config.maxKept ?? DEFAULT_KEPT)
-  const progressFlushMs =
-    config.progressFlushMs ??
-    (send === uploadFile ? DEFAULT_PROGRESS_FLUSH_MS : 0)
-  const maxRetries = config.maxRetries ?? (send === uploadFile ? 4 : 0)
-  const retryBaseMs = config.retryBaseMs ?? 500
-
   let files: TrayFile[] = []
   const indexByKey = new Map<number, number>()
   let batch = 0
@@ -183,7 +155,6 @@ export function createUploadTray(
     files,
     batch,
     activityId,
-    pausedBy: null,
     pause,
     speed: null,
     batchRootFolder: null,
@@ -202,10 +173,8 @@ export function createUploadTray(
       file?.status === 'sending' && !file.retrying && file.uploaded >= file.size
     )
   }
-  const pauseIntents = new Set<number>()
   const autoPausedKeys = new Set<number>()
   const offlinePausedKeys = new Set<number>()
-  const cancelIntents = new Set<number>()
   const watchers = new Set<() => void>()
   const settledWatchers = new Set<(settled: TraySettled) => void>()
 
@@ -245,7 +214,6 @@ export function createUploadTray(
       files: [...files],
       batch,
       activityId,
-      pausedBy: pause.kind === 'error' ? pause.key : null,
       pause,
       speed: active.size > 0 ? batchSpeed : null,
       batchRootFolder,
@@ -254,16 +222,12 @@ export function createUploadTray(
   }
 
   const scheduleProgressEmit = () => {
-    if (progressFlushMs <= 0) {
-      emit()
-      return
-    }
     progressDirty = true
     if (flushTimer !== null) return
     flushTimer = setTimeout(() => {
       flushTimer = null
       if (progressDirty) emit()
-    }, progressFlushMs)
+    }, 80)
   }
 
   const mutateFile = (
@@ -273,7 +237,7 @@ export function createUploadTray(
   ) => {
     const idx = indexByKey.get(key)
     if (idx === undefined) return
-    files[idx] = { ...files[idx]!, ...next }
+    files[idx] = { ...files[idx], ...next }
     if (immediate) emit()
     else scheduleProgressEmit()
   }
@@ -290,22 +254,6 @@ export function createUploadTray(
     files = files.filter((item) => !toRemove.has(item.key))
     rebuildIndex()
     emit()
-  }
-
-  /**
-   * Trims finished files from older batches beyond `maxKept` without ever
-   * dropping files from the current batch while it is active.
-   */
-  const trim = () => {
-    const finished = files.filter(({ status }) => status === 'done')
-    if (finished.length <= maxKept) return
-    const excess = finished.length - maxKept
-    const candidates = finished.filter((item) => item.batch !== batch)
-    const removable =
-      candidates.length >= excess
-        ? candidates.slice(0, excess)
-        : finished.slice(0, excess)
-    if (removable.length) dropKeys(new Set(removable.map(({ key }) => key)))
   }
 
   const inFlightBatch = () =>
@@ -331,7 +279,6 @@ export function createUploadTray(
     runActive = false
     const uploaded = runUploaded
     runUploaded = []
-    trim()
     emit()
     if (uploaded.length) {
       for (const watch of settledWatchers) watch({ uploaded })
@@ -371,9 +318,7 @@ export function createUploadTray(
     }
 
     const measure = createSpeedMeter()
-    const initialBytes = entry.resume
-      ? [...entry.resume.parts.values()].reduce((sum, p) => sum + p.size, 0)
-      : 0
+    const initialBytes = sentBytes(entry.resume)
 
     mutateFile(
       key,
@@ -394,8 +339,7 @@ export function createUploadTray(
       resume: entry.resume,
       accountId: owner,
       partConcurrency: partConcurrencyFor(),
-      maxRetries,
-      retryBaseMs,
+      maxRetries: 4,
       onBackoff: (waiting) => {
         if (epoch !== ownerEpoch) return
         // Several part workers can be waiting at once.
@@ -403,11 +347,10 @@ export function createUploadTray(
         if (!controller.signal.aborted)
           mutateFile(key, { retrying: backoffs > 0 })
       },
-      onSession: (session, resumed) => {
+      onSession: (session) => {
         if (epoch !== ownerEpoch) return
         const currentEntry = entries.get(key)
         if (currentEntry) currentEntry.resume = session
-        if (resumed) mutateFile(key, { resumed: true }, false)
       },
     }
 
@@ -428,12 +371,7 @@ export function createUploadTray(
       scheduleProgressEmit()
     }
 
-    const promise =
-      send === uploadFile
-        ? send(file, options, onProgress, controller.signal, transferOptions)
-        : send(file, options, onProgress, controller.signal)
-
-    void promise
+    void send(file, options, onProgress, controller.signal, transferOptions)
       .then((response) => {
         if (epoch !== ownerEpoch) return
         active.delete(key)
@@ -449,7 +387,6 @@ export function createUploadTray(
             uploaded: file.size,
             progress: 100,
             speed: null,
-            resumed: undefined,
             result: {
               id: response.id,
               link: response.pageUrl || response.url,
@@ -464,24 +401,17 @@ export function createUploadTray(
       .catch((error: unknown) => {
         if (epoch !== ownerEpoch) return
         active.delete(key)
-        const wasPaused = pauseIntents.delete(key) || isUploadPaused(error)
-        const wasCancelled =
-          !wasPaused && (cancelIntents.delete(key) || isUploadCancelled(error))
-        if (wasCancelled) {
+        const stopped: unknown = controller.signal.reason ?? error
+        const preservedBytes = sentBytes(entry.resume)
+        if (isUploadCancelled(stopped)) {
           autoPausedKeys.delete(key)
           offlinePausedKeys.delete(key)
           entry.resume = null
           dropKeys(new Set([key]))
-        } else if (wasPaused) {
+        } else if (isUploadPaused(stopped)) {
           const wasErrorSibling = autoPausedKeys.delete(key)
           const offlineReconnected =
             pause.kind === 'none' && offlinePausedKeys.delete(key)
-          const preservedBytes = entry.resume
-            ? [...entry.resume.parts.values()].reduce(
-                (sum, p) => sum + p.size,
-                0
-              )
-            : 0
           mutateFile(
             key,
             {
@@ -490,7 +420,6 @@ export function createUploadTray(
               uploaded: preservedBytes,
               progress: percent(file.size, preservedBytes),
               speed: null,
-              resumed: preservedBytes > 0 ? true : undefined,
             },
             true
           )
@@ -500,12 +429,6 @@ export function createUploadTray(
           offlinePausedKeys.delete(key)
           const reason =
             error instanceof Error ? error.message : 'Upload failed'
-          const preservedBytes = entry.resume
-            ? [...entry.resume.parts.values()].reduce(
-                (sum, p) => sum + p.size,
-                0
-              )
-            : 0
           mutateFile(
             key,
             {
@@ -524,7 +447,6 @@ export function createUploadTray(
             // waiting with their uploaded parts preserved instead of failing.
             for (const [siblingKey, sibling] of active.entries()) {
               if (finishing(siblingKey)) continue
-              pauseIntents.add(siblingKey)
               autoPausedKeys.add(siblingKey)
               sibling.controller.abort(uploadPaused())
             }
@@ -540,7 +462,7 @@ export function createUploadTray(
       settleIfIdle()
       return
     }
-    while (active.size < maxConcurrent) {
+    while (active.size < concurrency) {
       // Prioritize waiting files that already have partial progress to resume.
       let candidate: TrayFile | undefined
       for (const item of files) {
@@ -568,7 +490,6 @@ export function createUploadTray(
   const pauseAllActive = () => {
     for (const [activeKey, item] of active.entries()) {
       if (finishing(activeKey)) continue
-      pauseIntents.add(activeKey)
       item.controller.abort(uploadPaused())
     }
   }
@@ -659,14 +580,10 @@ export function createUploadTray(
       if (owner !== null) {
         const previousOwner = owner
         ownerEpoch += 1
-        for (const [activeKey, item] of active.entries()) {
-          cancelIntents.add(activeKey)
+        for (const item of active.values())
           item.controller.abort(uploadCancelled())
-        }
         active.clear()
-        pauseIntents.clear()
         autoPausedKeys.clear()
-        cancelIntents.clear()
         runActive = false
         runUploaded = []
         dropKeys(new Set(files.map(({ key }) => key)), true)
@@ -693,7 +610,7 @@ export function createUploadTray(
     amend(key: number, outcome: Partial<TrayOutcome>) {
       const idx = indexByKey.get(key)
       if (idx === undefined) return
-      const item = files[idx]!
+      const item = files[idx]
       if (!item.outcome) return
       mutateFile(key, { outcome: { ...item.outcome, ...outcome } })
     },
@@ -760,7 +677,7 @@ export function createUploadTray(
         if (held.every(({ reason }) => reason === settings.held)) return
         for (const item of held) {
           const idx = indexByKey.get(item.key)!
-          files[idx] = { ...files[idx]!, reason: settings.held }
+          files[idx] = { ...files[idx], reason: settings.held }
         }
         emit()
         return
@@ -782,7 +699,7 @@ export function createUploadTray(
             ? { ...settings.outcome, folder }
             : settings.outcome
         files[idx] = {
-          ...files[idx]!,
+          ...files[idx],
           status: 'waiting',
           reason: undefined,
           outcome,
@@ -798,10 +715,9 @@ export function createUploadTray(
       offlinePausedKeys.delete(key)
       const idx = indexByKey.get(key)
       if (idx === undefined) return
-      const item = files[idx]!
+      const item = files[idx]
       if (item.status === 'sending') {
         if (finishing(key)) return
-        pauseIntents.add(key)
         active.get(key)?.controller.abort(uploadPaused())
         return
       }
@@ -815,7 +731,7 @@ export function createUploadTray(
       offlinePausedKeys.delete(key)
       const idx = indexByKey.get(key)
       if (idx === undefined) return
-      const item = files[idx]!
+      const item = files[idx]
       if (item.status !== 'paused') return
       if (pause.kind === 'user') pause = NO_PAUSE
       activityId += 1
@@ -844,7 +760,7 @@ export function createUploadTray(
       batchSpeed = null
       let changed = false
       for (let i = 0; i < files.length; i++) {
-        const item = files[i]!
+        const item = files[i]
         if (item.status === 'paused') {
           files[i] = { ...item, status: 'waiting', reason: undefined }
           changed = true
@@ -862,12 +778,8 @@ export function createUploadTray(
           changed = true
         }
       }
-      if (changed || errorKey !== null) {
-        activityId += 1
-        emit()
-      } else {
-        emit()
-      }
+      if (changed || errorKey !== null) activityId += 1
+      emit()
       pump()
     },
 
@@ -893,7 +805,7 @@ export function createUploadTray(
       aggregateMeter = createSpeedMeter()
       batchSpeed = null
       for (let i = 0; i < files.length; i++) {
-        const item = files[i]!
+        const item = files[i]
         if (item.status === 'paused' && offlinePausedKeys.delete(item.key)) {
           files[i] = { ...item, status: 'waiting', reason: undefined }
         }
@@ -908,7 +820,6 @@ export function createUploadTray(
       const runningItem = active.get(key)
       if (runningItem) {
         if (finishing(key)) return
-        cancelIntents.add(key)
         runningItem.controller.abort(uploadCancelled())
         return
       }
@@ -925,7 +836,6 @@ export function createUploadTray(
       offlinePausedKeys.clear()
       for (const [activeKey, item] of active.entries()) {
         if (finishing(activeKey)) continue
-        cancelIntents.add(activeKey)
         item.controller.abort(uploadCancelled())
       }
       const pendingKeys = new Set(
@@ -945,17 +855,9 @@ export function createUploadTray(
     retry(key: number) {
       const idx = indexByKey.get(key)
       if (idx === undefined) return
-      const item = files[idx]!
+      const item = files[idx]
       if (item.status !== 'failed') return
-      if (pause.kind === 'error' && pause.key === key) {
-        pause = NO_PAUSE
-        // Also wake any sibling files that were auto-paused by that error.
-        for (let i = 0; i < files.length; i++) {
-          if (files[i]!.status === 'paused') {
-            files[i] = { ...files[i]!, status: 'waiting', reason: undefined }
-          }
-        }
-      }
+      if (pause.kind === 'error' && pause.key === key) pause = NO_PAUSE
       if (item.batch !== batch && !inFlightBatch()) {
         batch += 1
         batchRootFolder = item.outcome?.folder ?? null
@@ -974,7 +876,6 @@ export function createUploadTray(
       pump()
     },
 
-    /** Retries every retryable failed file in the list at once. */
     retryFailed() {
       const hasRetryable = files.some(
         (item) => item.status === 'failed' && !item.final
@@ -996,7 +897,7 @@ export function createUploadTray(
         changed = true
       }
       for (let i = 0; i < files.length; i++) {
-        const item = files[i]!
+        const item = files[i]
         if (item.status === 'failed' && !item.final) {
           files[i] = {
             ...item,
@@ -1006,8 +907,6 @@ export function createUploadTray(
             final: undefined,
           }
           changed = true
-        } else if (item.status === 'paused' && changed) {
-          files[i] = { ...item, status: 'waiting', reason: undefined }
         }
       }
       if (!changed) return
@@ -1020,17 +919,10 @@ export function createUploadTray(
     remove(key: number) {
       const idx = indexByKey.get(key)
       if (idx === undefined) return
-      const item = files[idx]!
+      const item = files[idx]
       if (item.status === 'sending') return
       const wasErrorPause = pause.kind === 'error' && pause.key === key
-      if (wasErrorPause) {
-        pause = NO_PAUSE
-        for (let i = 0; i < files.length; i++) {
-          if (files[i]!.status === 'paused') {
-            files[i] = { ...files[i]!, status: 'waiting', reason: undefined }
-          }
-        }
-      }
+      if (wasErrorPause) pause = NO_PAUSE
       dropKeys(new Set([key]), true)
       if (wasErrorPause) pump()
     },
@@ -1050,14 +942,7 @@ export function createUploadTray(
           .filter(({ status }) => status === 'done' || status === 'failed')
           .map(({ key }) => key)
       )
-      if (pause.kind === 'error') {
-        pause = NO_PAUSE
-        for (let i = 0; i < files.length; i++) {
-          if (files[i]!.status === 'paused') {
-            files[i] = { ...files[i]!, status: 'waiting', reason: undefined }
-          }
-        }
-      }
+      if (pause.kind === 'error') pause = NO_PAUSE
       dropKeys(clearable, true)
       if (!files.length) {
         batchRootFolder = null

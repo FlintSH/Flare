@@ -4,15 +4,11 @@
  * resume store (`lib/uploads/resume-store.ts`), speed meter
  * (`lib/uploads/speed.ts`), and clipboard helper (`lib/uploads/clipboard.ts`).
  *
- * Directly imports and executes production `effectiveOptionsMatch`,
- * `resumeOptionsDigest`, `md5Hex`, `createSpeedMeter`, and `pasteBelongsElsewhere`.
+ * Directly imports and executes production `resumeOptionsDigest`,
+ * `md5Hex`, `createSpeedMeter`, and `pasteBelongsElsewhere`.
  */
 import { pasteBelongsElsewhere } from '../lib/uploads/clipboard'
-import {
-  effectiveOptionsMatch,
-  md5Hex,
-  resumeOptionsDigest,
-} from '../lib/uploads/resume-store'
+import { md5Hex, resumeOptionsDigest } from '../lib/uploads/resume-store'
 import { createSpeedMeter } from '../lib/uploads/speed'
 
 // --- Upload Queue state (FIXED `lib/uploads/queue.ts`) ---
@@ -192,14 +188,6 @@ export function probePureModules(
   if (runPc !== 'idle' || resumeEntries.length > 0) return
   if (probe === 'passwordMatch') {
     if (
-      effectiveOptionsMatch(
-        { visibility: 'PUBLIC', password: 'secret' },
-        { visibility: 'PUBLIC', hasPassword: false }
-      )
-    ) {
-      passwordResumeMatchBug = true
-    }
-    if (
       resumeOptionsDigest({ visibility: 'PUBLIC', password: 'secret' }) !== null
     ) {
       passwordResumeMatchBug = true
@@ -208,11 +196,7 @@ export function probePureModules(
     try {
       const bad = new Date(Number.NaN)
       const d = resumeOptionsDigest({ visibility: 'PUBLIC', expiresAt: bad })
-      const m = effectiveOptionsMatch(
-        { visibility: 'PUBLIC', expiresAt: bad },
-        { visibility: 'PUBLIC', expiresAt: null, hasPassword: false }
-      )
-      if (d !== null || m !== false) invalidDateCrashed = true
+      if (d !== null) invalidDateCrashed = true
     } catch {
       invalidDateCrashed = true
     }

@@ -212,15 +212,13 @@ export function toolContext(
   }
   // What the call has leaned on so far, for the check in the saving transaction.
   const required = new Set<string>()
-  const moderation = mayModerate(tool, principal)
   return {
     principal,
     request,
     origin: instanceOrigin(request),
     moderating,
-    mayModerate: moderation,
     requireModeration() {
-      if (!moderation)
+      if (!mayModerate(tool, principal))
         throw refusal(
           row.moderation ?? { scopes: ['admin:content'], permissions: [] },
           principal,

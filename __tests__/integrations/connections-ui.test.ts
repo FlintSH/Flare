@@ -18,7 +18,7 @@ import { shortDate } from '@/components/integrations/shared'
 import type { Snapshot, Token } from '@/components/integrations/types'
 
 import { saveBlobAsFile } from '@/lib/client/save-file'
-import { UPLOAD_DEFAULTS } from '@/lib/uploads/schema'
+import { UPLOAD_DEFAULTS } from '@/lib/uploads/defaults'
 
 const session = vi.hoisted(() => ({ permissions: [] as string[] }))
 vi.mock('@/lib/auth/client', () => ({

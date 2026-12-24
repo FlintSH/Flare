@@ -31,16 +31,16 @@ import {
 import { getUserAccess } from '@/lib/permissions/server'
 import { publicOrigin } from '@/lib/security/public-origin'
 import { encryptSecret } from '@/lib/security/secret-box'
+import type { UploadProfileOptions } from '@/lib/uploads/defaults'
 import { findOwnedProfile, withOwnedReferences } from '@/lib/uploads/profiles'
 import {
-  type UploadProfileOptions,
   savedUploadOptionsSchema,
   uploadProfileOptionsSchema,
 } from '@/lib/uploads/schema'
 import {
   UPLOADER_CLIENT_IDS,
   type UploaderClientId,
-} from '@/lib/uploads/uploader-clients'
+} from '@/lib/uploads/uploader-clients/catalog'
 import {
   type UploaderFile,
   uploaderFile,
