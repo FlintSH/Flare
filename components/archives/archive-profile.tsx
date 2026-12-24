@@ -83,7 +83,6 @@ export function ArchiveProfile({
   onManage: (from: HTMLElement) => void
 }) {
   return (
-    // react-doctor-disable-next-line react-doctor/click-events-have-key-events -- delegates clicks (including Enter activation) from the inner Manage profiles link
     <div
       onClickCapture={(event) => {
         const link =

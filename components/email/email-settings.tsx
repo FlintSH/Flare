@@ -1050,7 +1050,6 @@ function AccountFeaturesCard({
             {config.verification.graceEndsAt && (
               <p className="max-w-prose text-pretty text-sm leading-relaxed text-muted-foreground">
                 The current grace period ends{' '}
-                {/* react-doctor-disable-next-line react-doctor/no-locale-format-in-render -- the settings are fetched in the browser, so this never renders on the server */}
                 {new Date(config.verification.graceEndsAt).toLocaleString()}.
               </p>
             )}
@@ -1409,7 +1408,6 @@ function DeliveryStatus({
                   </span>
                 </div>
                 <p className="text-xs tabular-nums text-muted-foreground">
-                  {/* react-doctor-disable-next-line react-doctor/no-locale-format-in-render -- the delivery history is fetched in the browser, so this never renders on the server */}
                   {new Date(entry.createdAt).toLocaleString()} ·{' '}
                   {entry.attempts}{' '}
                   {entry.attempts === 1

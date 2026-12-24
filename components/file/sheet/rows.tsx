@@ -283,7 +283,6 @@ function PasswordControls({
       </div>
     )
   return (
-    // react-doctor-disable-next-line react-doctor/no-prevent-default -- an inline editor in a client-only sheet or dialog: it saves through the API and keeps the field on a failed save
     <form
       data-inline-editor
       // Esc anywhere in the field (its buttons too) closes it.

@@ -757,7 +757,6 @@ suite.sequential('roles against disposable PostgreSQL', () => {
     const unchanged = (
       await prisma.config.findUniqueOrThrow({ where: { key: 'flare_config' } })
     ).value
-    // react-doctor-disable-next-line react-doctor/no-json-parse-stringify-clone -- compares against the config as the Json column stores it
     expect(unchanged).toEqual(JSON.parse(JSON.stringify(initial)))
     // Saved keys are never sent to a new bucket: that needs both keys again.
     expect(
@@ -887,7 +886,6 @@ suite.sequential('roles against disposable PostgreSQL', () => {
     const before = (
       await prisma.config.findUniqueOrThrow({ where: { key: 'flare_config' } })
     ).value
-    // react-doctor-disable-next-line react-doctor/no-json-parse-stringify-clone -- compares against the config as the Json column stores it
     expect(before).toEqual(JSON.parse(JSON.stringify(initial)))
 
     // Hex from the color picker is stored in the HSL form the theme expects,

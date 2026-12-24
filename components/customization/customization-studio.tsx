@@ -304,7 +304,6 @@ export function CustomizationStudio({
   const dirty = isDirty(document, state)
 
   useEffect(() => {
-    // react-doctor-disable-next-line react-doctor/no-pass-data-to-parent, react-doctor/no-pass-live-state-to-parent, react-doctor/no-prop-callback-in-effect -- dirty derives from the draft, which async handlers update functionally; the settings page only reads it for its unsaved-changes marker
     onDirtyChange?.(!!dirty)
   }, [dirty, onDirtyChange])
 
@@ -547,7 +546,6 @@ type SectionId = (typeof sections)[number]['id']
 function publishedLabel(state: CustomizationState, hydrated: boolean) {
   if (!state.publishedAt) return ' · Original Flare appearance'
   if (!hydrated) return ' · Published'
-  // react-doctor-disable-next-line react-doctor/no-locale-format-in-render -- runs only after hydration (useHydrated), so the server never formats it
   return ` · Published ${new Date(state.publishedAt).toLocaleDateString()}`
 }
 
