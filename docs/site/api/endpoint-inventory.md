@@ -315,7 +315,7 @@ Every route that sets an account's name, address, or password applies one set of
 
 ### Browser sign-in actions
 
-`/api/auth/{nextauth}` serves Flare's own sign-in page and accepts no named token. Each `POST` needs the token from `GET /api/auth/csrf` in a form field named `csrfToken`, with the cookie that request set. Add `json=true` or the header `X-Auth-Return-Redirect: 1` to receive `{ "url": … }` instead of a redirect.
+`/api/auth/{nextauth}` serves Flare's own sign-in page and accepts no named token. Each `POST` needs the token from `GET /api/auth/csrf` in a form field named `csrfToken`, with the cookie that request set. Add `json=true` or the header `X-Auth-Return-Redirect: 1` to receive `{ "url": … }` instead of a redirect. A `POST` body over 256 KiB answers `413` with `{ "error": "Request body is too large." }`.
 
 | Action                                                                  | Method    | What it does                                                                                                                                                                                                                                 |
 | ----------------------------------------------------------------------- | --------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |

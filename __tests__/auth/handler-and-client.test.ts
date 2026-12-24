@@ -265,6 +265,61 @@ describe('auth protocol handler (/api/auth/*)', () => {
     )
   })
 
+  it.each([
+    ['session', 'application/json'],
+    ['signout', 'application/x-www-form-urlencoded'],
+    ['signin/oidc', 'application/x-www-form-urlencoded'],
+    ['callback/credentials', 'application/x-www-form-urlencoded'],
+  ])('stops reading a large body on POST /api/auth/%s', async (path, type) => {
+    const { cookieValue } = createCsrfToken(SECRET)
+    let sent = 0
+    const response = await handleAuthRequest(
+      new Request(`${APP}/api/auth/${path}`, {
+        method: 'POST',
+        headers: {
+          'content-type': type,
+          cookie: `${authCookieNames(false).csrfToken}=${cookieValue}`,
+        },
+        body: new ReadableStream({
+          pull(controller) {
+            if (sent === 64) return controller.close()
+            sent++
+            controller.enqueue(new Uint8Array(64 * 1024).fill(97))
+          },
+        }),
+        duplex: 'half',
+      } as RequestInit)
+    )
+    expect(response.status).toBe(413)
+    expect(await response.json()).toEqual({
+      error: 'Request body is too large.',
+    })
+    expect(sent).toBeLessThan(10)
+  })
+
+  it('reads a sign-in form with the largest passkey response', async () => {
+    const { csrfToken, cookieValue } = createCsrfToken(SECRET)
+    const passkeyProvider = authOptions.providers[1]
+    if (passkeyProvider.type !== 'credentials')
+      throw new Error('Expected the passkey provider')
+    const authorize = vi
+      .spyOn(passkeyProvider.options, 'authorize')
+      .mockResolvedValueOnce(null)
+    const response = '"'.repeat(64 * 1024)
+    const answer = await handleAuthRequest(
+      new Request(`${APP}/api/auth/callback/passkey`, {
+        method: 'POST',
+        headers: {
+          cookie: `${authCookieNames(false).csrfToken}=${cookieValue}`,
+        },
+        body: new URLSearchParams({ csrfToken, json: 'true', response }),
+      })
+    )
+    expect(answer.status).toBe(401)
+    expect(authorize.mock.lastCall?.[0]).toMatchObject({ response })
+    authorize.mockRestore()
+  })
+
   it('redirects /api/auth/error to /auth/login preserving query parameters', async () => {
     const response = await handleAuthRequest(
       new Request(`${APP}/api/auth/error?error=OidcNoEmail`)
