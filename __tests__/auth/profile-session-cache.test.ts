@@ -134,6 +134,7 @@ beforeEach(() => {
   )
   authenticate('alice')
   vi.stubGlobal('fetch', vi.fn())
+  vi.stubGlobal('window', { isSecureContext: false })
 })
 
 afterEach(() => {

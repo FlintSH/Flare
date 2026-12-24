@@ -1,22 +1,22 @@
+// @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import {
   ATTENTION_MS,
-  type AttentionPage,
   watchAttention,
   watchRestore,
 } from '@/components/auth/attention'
 
-/** A window and document that only know what the watch asks of them. */
+const stops: (() => void)[] = []
+
+/** What the page says of itself, and the events that go with a change. */
 function fakePage({ visible = true, focused = true } = {}) {
   const state = { visible, focused }
-  const window = new EventTarget()
-  const document = Object.defineProperties(new EventTarget(), {
-    visibilityState: { get: () => (state.visible ? 'visible' : 'hidden') },
-    hasFocus: { value: () => state.focused },
-  })
+  vi.spyOn(document, 'visibilityState', 'get').mockImplementation(() =>
+    state.visible ? 'visible' : 'hidden'
+  )
+  vi.spyOn(document, 'hasFocus').mockImplementation(() => state.focused)
   return {
-    page: { window, document } as unknown as AttentionPage,
     blur() {
       state.focused = false
       window.dispatchEvent(new Event('blur'))
@@ -41,15 +41,12 @@ function fakePage({ visible = true, focused = true } = {}) {
   }
 }
 
-/** Watches a fake page; `attended()` is what a button guarded by it would see. */
+/** Watches the page; `attended()` is what a button guarded by it would see. */
 function watch(options?: Parameters<typeof fakePage>[0], wait?: number) {
   const fake = fakePage(options)
   const reports: boolean[] = []
-  const stop = watchAttention(
-    (attended) => reports.push(attended),
-    wait,
-    fake.page
-  )
+  const stop = watchAttention((attended) => reports.push(attended), wait)
+  stops.push(stop)
   return { ...fake, reports, stop, attended: () => reports.at(-1) ?? false }
 }
 
@@ -57,6 +54,8 @@ beforeEach(() => {
   vi.useFakeTimers()
 })
 afterEach(() => {
+  for (const stop of stops.splice(0)) stop()
+  vi.restoreAllMocks()
   vi.useRealTimers()
 })
 
@@ -208,31 +207,29 @@ describe('a page brought back from the back and forward cache', () => {
     Object.assign(new Event('pageshow'), { persisted })
 
   it('is told apart from a page shown for the first time', () => {
-    const target = new EventTarget()
     const restored = vi.fn()
-    const stop = watchRestore(restored, target as unknown as Window)
+    const stop = watchRestore(restored)
     // Every page gets a pageshow once it has loaded; that one is not a return.
-    target.dispatchEvent(pageshow(false))
-    target.dispatchEvent(new Event('pageshow'))
+    window.dispatchEvent(pageshow(false))
+    window.dispatchEvent(new Event('pageshow'))
     expect(restored).not.toHaveBeenCalled()
-    target.dispatchEvent(pageshow(true))
+    window.dispatchEvent(pageshow(true))
     expect(restored).toHaveBeenCalledTimes(1)
     // Each return counts.
-    target.dispatchEvent(pageshow(true))
+    window.dispatchEvent(pageshow(true))
     expect(restored).toHaveBeenCalledTimes(2)
     stop()
-    target.dispatchEvent(pageshow(true))
+    window.dispatchEvent(pageshow(true))
     expect(restored).toHaveBeenCalledTimes(2)
   })
 
   it('also starts the wait for attention again', () => {
     const page = watch()
     const restored = vi.fn()
-    watchRestore(restored, page.page.window)
+    stops.push(watchRestore(restored))
     vi.advanceTimersByTime(ATTENTION_MS)
     expect(page.attended()).toBe(true)
-    // The fake window is an EventTarget; the watch is only shown part of it.
-    ;(page.page.window as unknown as EventTarget).dispatchEvent(pageshow(true))
+    window.dispatchEvent(pageshow(true))
     expect(restored).toHaveBeenCalledTimes(1)
     expect(page.attended()).toBe(false)
     vi.advanceTimersByTime(ATTENTION_MS - 1)

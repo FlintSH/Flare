@@ -1,7 +1,3 @@
-'use client'
-
-import { useSyncExternalStore } from 'react'
-
 import type { PublicKeyCredentialRequestOptionsJSON } from '@simplewebauthn/browser'
 
 import { signIn } from '@/lib/auth/client'
@@ -38,13 +34,6 @@ export async function signInWithPasskey(expectedUserId?: string) {
   }
 }
 
-const unchanging = () => () => {}
-
-/** Whether this browser can use a passkey; false while the server renders. */
-export function usePasskeysSupported() {
-  return useSyncExternalStore(
-    unchanging,
-    () => window.isSecureContext && !!window.PublicKeyCredential,
-    () => false
-  )
-}
+/** Whether this browser can use a passkey. */
+export const canUsePasskeys = () =>
+  window.isSecureContext && !!window.PublicKeyCredential

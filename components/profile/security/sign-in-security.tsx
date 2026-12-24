@@ -5,7 +5,7 @@ import { useEffect, useState } from 'react'
 import type { PublicKeyCredentialCreationOptionsJSON } from '@simplewebauthn/browser'
 import { Check, KeyRound, Loader2, Pencil, Plus, Trash2 } from 'lucide-react'
 
-import { usePasskeysSupported } from '@/components/auth/passkey-sign-in'
+import { canUsePasskeys } from '@/components/auth/passkey-sign-in'
 import {
   type AccountPasskey,
   type SecurityStatus,
@@ -314,7 +314,7 @@ function AccountSignInSecurity() {
     error: loadError,
     refetch,
   } = useSecurityStatus()
-  const supported = usePasskeysSupported()
+  const supported = canUsePasskeys()
   const [action, setAction] = useState<Action | null>(null)
   const [selectedPasskey, setSelectedPasskey] = useState<AccountPasskey | null>(
     null

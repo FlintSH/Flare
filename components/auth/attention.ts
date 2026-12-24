@@ -1,18 +1,7 @@
-'use client'
-
 import { useCallback, useEffect, useRef, useState } from 'react'
 
 /** How long a page must stay in front of the person before a click on it counts. */
 export const ATTENTION_MS = 500
-
-/** What the watch reads of a page: its window's events and its document's state. */
-export type AttentionPage = {
-  window: Pick<Window, 'addEventListener' | 'removeEventListener'>
-  document: Pick<
-    Document,
-    'visibilityState' | 'hasFocus' | 'addEventListener' | 'removeEventListener'
-  >
-}
 
 /**
  * Reports whether the page has the person's attention: `true` once it has
@@ -27,14 +16,13 @@ export type AttentionPage = {
  */
 export function watchAttention(
   onChange: (attended: boolean) => void,
-  wait = ATTENTION_MS,
-  page: AttentionPage = { window, document }
+  wait = ATTENTION_MS
 ): () => void {
   let timer: ReturnType<typeof setTimeout> | undefined
   let attended = false
   // Kept from the events rather than asked for each time: while a blur is
   // being handled, browsers differ on what the document says of its focus.
-  let focused = page.document.hasFocus()
+  let focused = document.hasFocus()
 
   function report(next: boolean) {
     if (next === attended) return
@@ -44,7 +32,7 @@ export function watchAttention(
   function restart() {
     clearTimeout(timer)
     report(false)
-    if (focused && page.document.visibilityState === 'visible')
+    if (focused && document.visibilityState === 'visible')
       timer = setTimeout(() => report(true), wait)
   }
   const onFocus = () => {
@@ -57,28 +45,27 @@ export function watchAttention(
   }
   // A page restored from the back and forward cache is in front again.
   const onShow = () => {
-    focused = page.document.hasFocus()
+    focused = document.hasFocus()
     restart()
   }
 
-  page.window.addEventListener('focus', onFocus)
-  page.window.addEventListener('blur', onBlur)
-  page.window.addEventListener('pageshow', onShow)
-  page.document.addEventListener('visibilitychange', restart)
+  window.addEventListener('focus', onFocus)
+  window.addEventListener('blur', onBlur)
+  window.addEventListener('pageshow', onShow)
+  document.addEventListener('visibilitychange', restart)
   restart()
   return () => {
     clearTimeout(timer)
-    page.window.removeEventListener('focus', onFocus)
-    page.window.removeEventListener('blur', onBlur)
-    page.window.removeEventListener('pageshow', onShow)
-    page.document.removeEventListener('visibilitychange', restart)
+    window.removeEventListener('focus', onFocus)
+    window.removeEventListener('blur', onBlur)
+    window.removeEventListener('pageshow', onShow)
+    document.removeEventListener('visibilitychange', restart)
   }
 }
 
 /**
  * Whether the page has had the person's attention for a moment; see
- * `watchAttention`. It is false on the server and at first render, so what
- * it guards is off in the page as it arrives.
+ * `watchAttention`. It is false at first render, so what it guards starts off.
  *
  * `attended` is for drawing and follows one render behind. `holds()` answers
  * for this instant: the event that takes the attention away is known to it
@@ -108,13 +95,10 @@ export function useAttention(wait = ATTENTION_MS) {
  * whatever it was in the middle of, such as waiting on the navigation that
  * took the person away, has to be put right by hand. Returns what stops it.
  */
-export function watchRestore(
-  onRestore: () => void,
-  target: AttentionPage['window'] = window
-): () => void {
+export function watchRestore(onRestore: () => void): () => void {
   const onShow = (event: Event) => {
     if ((event as PageTransitionEvent).persisted) onRestore()
   }
-  target.addEventListener('pageshow', onShow)
-  return () => target.removeEventListener('pageshow', onShow)
+  window.addEventListener('pageshow', onShow)
+  return () => window.removeEventListener('pageshow', onShow)
 }

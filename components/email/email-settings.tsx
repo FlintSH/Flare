@@ -1,16 +1,10 @@
-'use client'
-
 import { type ReactNode, useCallback, useEffect, useId, useState } from 'react'
 
 import { deepEqual } from 'fast-equals'
-import {
-  AlertCircle,
-  ArrowRight,
-  CheckCircle2,
-  Loader2,
-  Save,
-} from 'lucide-react'
+import { ArrowRight, CheckCircle2, Loader2, Save } from 'lucide-react'
 
+import { ErrorAlert } from '@/components/shared/error-alert'
+import { FormError } from '@/components/shared/form-error'
 import {
   colorSwatchClassName,
   numberFieldClassName,
@@ -41,6 +35,9 @@ import { Textarea } from '@/components/ui/textarea'
 import { apiRequest } from '@/lib/client/request'
 import type { EmailConfig } from '@/lib/email/schema'
 import { cn } from '@/lib/utils'
+import { countOf } from '@/lib/utils/text'
+
+import { useFormRequest } from '@/hooks/use-form-request'
 
 interface SettingsResponse {
   config: EmailConfig
@@ -172,55 +169,50 @@ function presetFor(config: EmailConfig) {
   return ''
 }
 
+/** The accounts a policy affects, or null when they couldn't be counted. */
+function countImpact(config: EmailConfig): Promise<Impact | null> {
+  return apiRequest<Impact>('/api/settings/email/impact', {
+    body: { config },
+  }).catch(() => null)
+}
+
 /**
  * How many accounts requiring verification of everyone would affect, for the
  * settings as they stand. Read again shortly after they change; a count or
  * an Apply choice made for other settings never carries over.
  */
-function usePolicyImpact(config: EmailConfig | null, clearPassword: boolean) {
+function usePolicyImpact(config: EmailConfig | null) {
   const [counted, setCounted] = useState<{
-    config: EmailConfig | null
-    clearPassword: boolean
+    config: EmailConfig
     impact: Impact | null
   } | null>(null)
-  const [applied, setApplied] = useState<{
-    config: EmailConfig | null
-    clearPassword: boolean
-    checked: boolean
-  } | null>(null)
-  const current = (entry: {
-    config: EmailConfig | null
-    clearPassword: boolean
-  }) => entry.config === config && entry.clearPassword === clearPassword
+  const [applied, setApplied] = useState<EmailConfig | null>(null)
 
   useEffect(() => {
     if (config?.verification.mode !== 'all_users') return
     let active = true
-    const timer = setTimeout(() => {
-      apiRequest<Impact>('/api/settings/email/impact', {
-        body: { config, clearPassword },
-      })
-        .then((result) => {
-          if (active) setCounted({ config, clearPassword, impact: result })
-        })
-        .catch(() => {
-          if (active) setCounted({ config, clearPassword, impact: null })
-        })
+    const timer = setTimeout(async () => {
+      const impact = await countImpact(config)
+      if (active) setCounted({ config, impact })
     }, 300)
     return () => {
       active = false
       clearTimeout(timer)
     }
-  }, [config, clearPassword])
+  }, [config])
 
   return {
     // Undefined while the current draft is being checked, null after a failed check.
-    impact: counted && current(counted) ? counted.impact : undefined,
-    setImpact: (impact: Impact | null) =>
-      setCounted({ config, clearPassword, impact }),
-    applyToExisting: applied && current(applied) ? applied.checked : false,
+    impact: counted?.config === config ? counted?.impact : undefined,
+    recount: async () => {
+      if (!config) return
+      const impact = await countImpact(config)
+      setCounted({ config, impact })
+      return impact
+    },
+    applyToExisting: config !== null && applied === config,
     setApplyToExisting: (checked: boolean) =>
-      setApplied({ config, clearPassword, checked }),
+      setApplied(checked ? config : null),
   }
 }
 
@@ -433,8 +425,8 @@ export function EmailSettings({
   const [settings, setSettings] = useState<SettingsResponse | null>(null)
   const [config, setConfig] = useState<EmailConfig | null>(null)
   const [clearPassword, setClearPassword] = useState(false)
-  const { impact, setImpact, applyToExisting, setApplyToExisting } =
-    usePolicyImpact(config, clearPassword)
+  const { impact, recount, applyToExisting, setApplyToExisting } =
+    usePolicyImpact(config)
   const [recipient, setRecipient] = useState('')
   const [busy, setBusy] = useState<string | null>(null)
   const [error, setError] = useState('')
@@ -502,7 +494,6 @@ export function EmailSettings({
       setSettings(result)
       setConfig(result.config)
       setClearPassword(false)
-      setApplyToExisting(false)
       setMessage('Email settings saved.')
       onComplete?.(result.config)
     } catch (error) {
@@ -538,16 +529,8 @@ export function EmailSettings({
   }
 
   const refreshImpact = async () => {
-    try {
-      setImpact(
-        await apiRequest('/api/settings/email/impact', {
-          body: { config, clearPassword },
-        })
-      )
-    } catch {
+    if ((await recount()) === null)
       setError('Couldn’t refresh the affected-user count.')
-      setImpact(null)
-    }
   }
 
   const enablingAll = startsRequiringVerification(config, settings.config)
@@ -564,7 +547,7 @@ export function EmailSettings({
           onClick={onSkip}
         >
           Skip for now
-          <ArrowRight aria-hidden="true" />
+          <ArrowRight />
         </Button>
       )}
       <FeaturesCard
@@ -617,14 +600,14 @@ export function EmailSettings({
           onDiscard={() => {
             setConfig(structuredClone(settings.config))
             setClearPassword(false)
-            setApplyToExisting(false)
             setError('')
             setMessage('')
           }}
           diagnostics={settings.diagnostics}
           onRefreshDiagnostics={async () => {
             const result = await apiRequest<SettingsResponse>(
-              '/api/settings/email'
+              '/api/settings/email',
+              { fallback: 'Couldn’t refresh delivery status.' }
             )
             setSettings((current) =>
               current ? { ...current, diagnostics: result.diagnostics } : result
@@ -670,11 +653,7 @@ function EditorFooter({
           Discard
         </Button>
         <Button type="submit" disabled={Boolean(busy) || !dirty || blocked}>
-          {busy === 'save' ? (
-            <Loader2 className="animate-spin" aria-hidden="true" />
-          ) : (
-            <Save aria-hidden="true" />
-          )}
+          {busy === 'save' ? <Loader2 className="animate-spin" /> : <Save />}
           {busy === 'save' ? 'Saving…' : 'Save email settings'}
         </Button>
       </SaveBar>
@@ -691,11 +670,7 @@ function EditorFooter({
 function TestFeedback({ error, message }: { error: string; message: string }) {
   return (
     <div aria-live="polite">
-      {error && (
-        <p className="text-sm text-destructive" role="alert">
-          {error}
-        </p>
-      )}
+      <FormError error={error} />
       {message && <p className="text-sm">{message}</p>}
     </div>
   )
@@ -704,15 +679,10 @@ function TestFeedback({ error, message }: { error: string; message: string }) {
 function SaveFeedback({ error, message }: { error: string; message: string }) {
   return (
     <div aria-live="polite" className="space-y-2">
-      {error && (
-        <Alert variant="destructive">
-          <AlertCircle aria-hidden="true" />
-          <AlertDescription>{error}</AlertDescription>
-        </Alert>
-      )}
+      <ErrorAlert error={error} />
       {message && (
         <Alert variant="success" role="status">
-          <CheckCircle2 aria-hidden="true" />
+          <CheckCircle2 />
           <AlertDescription>{message}</AlertDescription>
         </Alert>
       )}
@@ -749,13 +719,13 @@ function SetupFooter({
       >
         {busy === 'save' ? (
           <>
-            <Loader2 className="animate-spin" aria-hidden="true" />
+            <Loader2 className="animate-spin" />
             Saving…
           </>
         ) : (
           <>
             Save and continue
-            <ArrowRight aria-hidden="true" />
+            <ArrowRight />
           </>
         )}
       </Button>
@@ -1336,14 +1306,9 @@ function DeliveryStatus({
   diagnostics: EmailDiagnostics
   onRefresh: () => Promise<void>
 }) {
-  const [busy, setBusy] = useState(false)
-  const [message, setMessage] = useState('')
-  const [error, setError] = useState('')
-  const refresh = async (retryId?: string) => {
-    setBusy(true)
-    setError('')
-    setMessage('')
-    try {
+  const { busy, error, message, setMessage, run } = useFormRequest()
+  const refresh = (retryId?: string) =>
+    run(async () => {
       if (retryId) {
         const result = await apiRequest<{ message: string }>(
           '/api/settings/email/retry',
@@ -1352,15 +1317,7 @@ function DeliveryStatus({
         setMessage(result.message)
       }
       await onRefresh()
-    } catch (error) {
-      setError(
-        error instanceof Error
-          ? error.message
-          : 'Couldn’t refresh delivery status.'
-      )
-    }
-    setBusy(false)
-  }
+    })
   const labels = {
     disabled: 'Email disabled',
     configured: 'Configured',
@@ -1411,10 +1368,7 @@ function DeliveryStatus({
                 <p className="text-xs tabular-nums text-muted-foreground">
                   {/* react-doctor-disable-next-line react-doctor/no-locale-format-in-render -- the delivery history is fetched in the browser, so this never renders on the server */}
                   {new Date(entry.createdAt).toLocaleString()} ·{' '}
-                  {entry.attempts}{' '}
-                  {entry.attempts === 1
-                    ? 'delivery attempt'
-                    : 'delivery attempts'}
+                  {countOf(entry.attempts, 'delivery attempt')}
                 </p>
                 {entry.lastError && (
                   <p className="text-sm text-destructive [overflow-wrap:anywhere]">
@@ -1449,11 +1403,7 @@ function DeliveryStatus({
           </Button>
           <div aria-live="polite" className="min-w-0">
             {message && <p className="text-sm">{message}</p>}
-            {error && (
-              <p className="text-sm text-destructive" role="alert">
-                {error}
-              </p>
-            )}
+            <FormError error={error} />
           </div>
         </div>
       </CardContent>
