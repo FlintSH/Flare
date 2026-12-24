@@ -143,17 +143,19 @@ describe('settings permission and legacy navigation', () => {
   })
 
   it.each([
-    ['administrator', '1', true],
-    ['administrator', 'true', false],
-    ['settings.read', '1', false],
+    [['administrator'], '1', true],
+    [['settings.read', 'appearance.manage'], '1', true],
+    [['settings.read', 'appearance.manage'], 'true', false],
+    [['settings.read'], '1', false],
   ])(
-    'opens recovery only for someone who may change the appearance: %s, %s',
-    async (permission, recovery, expected) => {
+    'opens recovery only for someone who may change the appearance: %j, %s',
+    async (permissions, recovery, expected) => {
       mocks.session.mockResolvedValue({
-        user: { id: 'operator', permissions: [permission], roles: [] },
+        user: { id: 'operator', permissions, roles: [] },
       })
       mocks.config.mockResolvedValue(savedConfig)
       const bootstrap = await openRoute('/dashboard/settings', { recovery })
+      expect(bootstrap.page?.kind).toBe('settings')
       expect(bootstrap.recovery).toBe(expected)
     }
   )
