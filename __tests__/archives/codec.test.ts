@@ -13,7 +13,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Readable } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
-import { crc32, createGzip, gzipSync } from 'node:zlib'
+import { crc32, createGzip, deflateRawSync, gzipSync } from 'node:zlib'
 import * as tar from 'tar-stream'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -216,6 +216,17 @@ describe('reading and staging archive contents', () => {
       })
       expect(await readFile(entries[0].diskPath!, 'utf8')).toBe('intact')
     }
+  })
+  it('rejects a deflated ZIP file that declares no bytes but contains some', async () => {
+    const member = { name: 'a.txt', method: 8, declaredSize: 0, crc: 0 }
+    const empty = await file(zip([{ ...member, data: deflateRawSync('') }]))
+    expect((await readArchive(empty.path, empty.name)).totalBytes).toBe(0)
+    const damaged = await file(
+      zip([{ ...member, data: deflateRawSync('hidden') }])
+    )
+    await expect(readArchive(damaged.path, damaged.name)).rejects.toThrow(
+      'integrity verification failed'
+    )
   })
   it.each(['tar', 'tar.gz', 'tgz'])(
     'reads %s with subdirectories and no extraction to archive-supplied disk paths',
