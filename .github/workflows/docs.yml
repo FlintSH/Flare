@@ -139,10 +139,10 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - group: accessibility
-            filter: --grep "WCAG accessibility"
-          - group: layout and features
-            filter: --grep-invert "WCAG accessibility"
+          - group: dark pages
+            filter: --grep "in the dark theme"
+          - group: light pages and features
+            filter: --grep-invert "in the dark theme"
     env:
       DOCS_BASE: ${{ vars.DOCS_BASE || format('/{0}/', github.event.repository.name) }}
     steps:

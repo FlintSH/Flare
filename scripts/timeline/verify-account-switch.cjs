@@ -3,7 +3,7 @@
 // The final two scenarios explicitly delay delivery of unchanged real responses.
 const assert = require('node:assert/strict')
 const { randomUUID } = require('node:crypto')
-const { mkdir, writeFile } = require('node:fs/promises')
+const { mkdir } = require('node:fs/promises')
 const path = require('node:path')
 const { PrismaClient } = require('@prisma/client')
 const {
@@ -40,7 +40,6 @@ const accountA = 'timeline-demo-alex'
 const accountB = 'timeline-demo-other'
 const password = 'Timeline-demo-only-2026!'
 const screenshotDirectory = process.env.FLARE_TIMELINE_SCREENSHOTS
-const schemaEvidence = process.env.FLARE_TIMELINE_SCHEMA_EVIDENCE
 const oldMarkers = [
   'Alpine morning',
   'Pacific coast',
@@ -415,19 +414,6 @@ async function newScenario(browser) {
 async function primary(browser) {
   const { ctx, page, state } = await newScenario(browser)
   try {
-    if (schemaEvidence) {
-      const ids = 'timeline-demo-file-00000,timeline-demo-file-11999'
-      const cases = []
-      for (const query of [
-        `sortBy=largest&ids=${ids}`,
-        `sortBy=newest&groupBy=month&ids=${ids}`,
-      ])
-        cases.push({
-          query,
-          body: await api(ctx, `/api/files/timeline?${query}`),
-        })
-      await writeFile(schemaEvidence, JSON.stringify({ cases }, null, 2) + '\n')
-    }
     await openBulkDialog(page)
     const first = await nativeSecondTabLogin(ctx, page, accountB)
     await jamieReady(page, state)
