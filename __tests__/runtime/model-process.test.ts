@@ -81,12 +81,13 @@ describe('a model process', () => {
       'answer'
     )
     expect(starts).toBe(1)
+    // The second process gets no work, so a third means it stopped by itself.
     // Looks less often than the idle time, which every look starts again.
-    const startedAgain = () => {
+    const startedTwiceMore = () => {
       model.prepare()
-      expect(starts).toBe(2)
+      expect(starts).toBe(3)
     }
-    await vi.waitFor(startedAgain, { interval: 400, timeout: 5000 })
+    await vi.waitFor(startedTwiceMore, { interval: 400, timeout: 5000 })
   })
 
   it('that cannot start ahead of work is started again by the next request', async () => {
