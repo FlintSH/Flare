@@ -8,6 +8,7 @@ import { loggers } from '@/lib/logger'
 import { childScriptPath } from '@/lib/runtime/child-scripts'
 import { AnsweredError, modelProcess } from '@/lib/runtime/model-process'
 import { getStorageProvider } from '@/lib/storage'
+import { untilAborted } from '@/lib/storage/unanswered'
 
 const logger = loggers.files
 
@@ -148,6 +149,11 @@ async function resize(source: Buffer, width: number): Promise<Thumbnail> {
   // Bytes whose type can't be read are no image either.
   const type = await fileTypeFromBuffer(source).catch(() => undefined)
   if (!type || !RESIZABLE.has(type.mime)) return null
+  return resizeInWorker(source, width)
+}
+
+/** `source` is the image's bytes, or the path of a file with a checked type. */
+function resizeInWorker(source: Buffer | string, width: number) {
   return resizer.request<Thumbnail>({
     source,
     width,
@@ -156,10 +162,33 @@ async function resize(source: Buffer, width: number): Promise<Thumbnail> {
   })
 }
 
-/** Where a copy is made from: the stored bytes, unless a source is given. */
-type Source = (file: { id: string; path: string }) => Promise<Buffer | null>
+/**
+ * Where a copy is made from: the stored file, unless a source is given. A
+ * string is a path the worker opens itself.
+ */
+type Source = (file: {
+  id: string
+  path: string
+}) => Promise<Buffer | string | null>
 
+/**
+ * On local storage the worker reads the file, so its bytes never pass through
+ * the server. Rejects when storage can't give the file now.
+ */
 async function stored(file: { id: string; path: string }) {
+  const storage = await getStorageProvider()
+  const path = storage.localPath?.(file.path)
+  // The image library takes "name[options]" as options for the file "name".
+  if (!path || path.includes('[')) return storedBytes(file)
+  const deadline = AbortSignal.timeout(MAX_SECONDS * 1000)
+  const size = await storage.getFileSize(file.path, deadline)
+  if (size > MAX_SOURCE_BYTES) return null
+  const { fileTypeFromFile } = await import('file-type')
+  const type = await untilAborted(fileTypeFromFile(path), deadline)
+  return type && RESIZABLE.has(type.mime) ? path : null
+}
+
+async function storedBytes(file: { id: string; path: string }) {
   const deadline = AbortSignal.timeout(MAX_SECONDS * 1000)
   const storage = await getStorageProvider()
   return read(
@@ -179,7 +208,7 @@ async function make(
   // view while their previews wait. Don't make what nobody will see.
   if (requesters.every((signal) => signal?.aborted)) return null
   const reason = (error: unknown) => ({ fileId: file.id, error })
-  let source: Buffer | null
+  let source: Buffer | string | null
   try {
     source = await load(file)
   } catch (error) {
@@ -192,8 +221,15 @@ async function make(
   let thumbnail: Thumbnail = null
   if (source) {
     try {
-      thumbnail = await resize(source, width)
+      thumbnail =
+        typeof source === 'string'
+          ? await resizeInWorker(source, width)
+          : await resize(source, width)
     } catch (error) {
+      // To the worker a disk that fails or stalls looks like a broken image.
+      // Reading the bytes here tells them apart.
+      if (typeof source === 'string' && error instanceof AnsweredError)
+        return make(key, file, width, requesters, storedBytes)
       logger.debug('Thumbnail could not be resized', reason(error))
       // Every image the worker had when it went away lands here, not only
       // the one that may have caused it, so none of them is remembered.

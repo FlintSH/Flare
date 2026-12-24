@@ -1,7 +1,19 @@
+import { mkdtempSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { Readable } from 'node:stream'
 import { setImmediate as nextTurn } from 'node:timers/promises'
+import { crc32 } from 'node:zlib'
 import sharp from 'sharp'
-import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
+import {
+  afterAll,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from 'vitest'
 
 import {
   resizedThumbnail,
@@ -14,9 +26,18 @@ import { animation, asAnimatedPng, solid } from './thumbnail-images'
 const mocks = vi.hoisted(() => ({
   getFileStream: vi.fn(),
   cores: 8,
+  /** Set where storage is a folder on this machine. */
+  folder: '',
 }))
 vi.mock('@/lib/storage', () => ({
-  getStorageProvider: async () => ({ getFileStream: mocks.getFileStream }),
+  getStorageProvider: async () => ({
+    getFileStream: mocks.getFileStream,
+    ...(mocks.folder && {
+      localPath: (path: string) => join(mocks.folder, path),
+      getFileSize: async (path: string) =>
+        statSync(join(mocks.folder, path)).size,
+    }),
+  }),
 }))
 vi.mock('node:os', async (importOriginal) => ({
   ...(await importOriginal<typeof import('node:os')>()),
@@ -314,6 +335,90 @@ describe('a resized copy of a stored image', () => {
     ).toEqual([null, null])
     expect(mocks.getFileStream).toHaveBeenCalledOnce()
     expect(await resizedThumbnail(original, 384)).not.toBeNull()
+  })
+})
+
+describe('a copy of an image on local storage', () => {
+  let folder = ''
+  beforeAll(() => {
+    folder = mkdtempSync(join(tmpdir(), 'flare-thumbnail-'))
+  })
+  beforeEach(() => {
+    mocks.folder = folder
+    return () => {
+      mocks.folder = ''
+    }
+  })
+  afterAll(() => rmSync(folder, { recursive: true, force: true }))
+  const put = (name: string, bytes: Buffer) => {
+    writeFileSync(join(folder, name), bytes)
+    return { id: name, path: name, size: 1 }
+  }
+
+  it('is made without reading the image into the server', async () => {
+    const copy = await resizedThumbnail(put('wide.png', images.png), 384)
+    expect(await describeImage(copy)).toMatchObject({ width: 384, height: 96 })
+    expect(mocks.getFileStream).not.toHaveBeenCalled()
+  })
+
+  it('is tried again after storage could not give the file', async () => {
+    const late = { id: 'late.png', path: 'late.png', size: 1 }
+    expect(await resizedThumbnail(late, 384)).toBeNull()
+    put('late.png', images.png)
+    expect(await resizedThumbnail(late, 384)).not.toBeNull()
+  })
+
+  it('is tried again after the file could not be read to its end', async () => {
+    const original = put('cut.png', images.png.subarray(0, 200))
+    mocks.getFileStream.mockRejectedValueOnce(new Error('Input/output error'))
+    expect(await resizedThumbnail(original, 384)).toBeNull()
+    put('cut.png', images.png)
+    expect(await resizedThumbnail(original, 384)).not.toBeNull()
+  })
+
+  it('is not tried again for a broken image', async () => {
+    const original = put('broken.png', images.png.subarray(0, 200))
+    stored.set('broken.png', images.png.subarray(0, 200))
+    expect(await resizedThumbnail(original, 384)).toBeNull()
+    expect(await resizedThumbnail(original, 384)).toBeNull()
+    expect(mocks.getFileStream).toHaveBeenCalledOnce()
+  })
+
+  it.each(['gif', 'svg', 'garbage', 'animatedPng', 'animatedWebp'] as const)(
+    'answers null for %s bytes under a PNG name',
+    async (kind) => {
+      const original = put(`${kind}.png`, images[kind])
+      expect(await resizedThumbnail(original, 384)).toBeNull()
+    }
+  )
+
+  it('answers null for a file that is over 32 MiB whatever its record says', async () => {
+    const padded = Buffer.concat([images.png, Buffer.alloc(32 * MiB)])
+    const large = put('padded.png', padded)
+    expect(await resizedThumbnail(large, 384)).toBeNull()
+  })
+
+  it('finds the type of a PNG behind a large block of metadata', async () => {
+    const body = Buffer.concat([
+      Buffer.from('tEXtComment\0'),
+      Buffer.alloc(100_000, 'a'),
+    ])
+    const chunk = Buffer.alloc(body.length + 8)
+    chunk.writeUInt32BE(body.length - 4, 0)
+    body.copy(chunk, 4)
+    chunk.writeUInt32BE(crc32(body), body.length + 4)
+    const [start, rest] = [images.png.subarray(0, 33), images.png.subarray(33)]
+    const original = put('commented.png', Buffer.concat([start, chunk, rest]))
+    expect(await resizedThumbnail(original, 384)).not.toBeNull()
+  })
+
+  it('opens the named file when the name has brackets', async () => {
+    // The image library reads "photo[n=1]" as an option for "photo".
+    put('photo', await solid(1200, 300, '#ff0000').png().toBuffer())
+    stored.set('photo[n=1]', images.png)
+    const copy = await resizedThumbnail(put('photo[n=1]', images.png), 256)
+    const [red, , blue] = await sharp(copy!).raw().toBuffer()
+    expect(blue).toBeGreaterThan(red!)
   })
 })
 
