@@ -1,6 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { defaultsWritten } from '@/lib/client/profile'
 import {
   DEFAULT_NAME_TAKEN,
   DEFAULT_PROFILE_NAME,
@@ -41,7 +40,6 @@ const answer = (data: unknown, status = 200) =>
 
 describe('createUploadProfile', () => {
   it('makes a profile without touching the default', async () => {
-    const before = defaultsWritten.profile
     answer(profile('p1', 'Blog', { visibility: 'PUBLIC' }), 201)
     await expect(
       createUploadProfile({ name: 'Blog', options: { visibility: 'PUBLIC' } })
@@ -53,11 +51,9 @@ describe('createUploadProfile', () => {
         body: { name: 'Blog', options: { visibility: 'PUBLIC' } },
       },
     ])
-    expect(defaultsWritten.profile).toBe(before)
   })
 
   it('makes it the default in the same request when asked', async () => {
-    const before = defaultsWritten.profile
     answer(profile('p1', 'Blog'), 201)
     await createUploadProfile({ name: 'Blog', options: {}, makeDefault: true })
     expect(sent()[0].body).toEqual({
@@ -65,7 +61,6 @@ describe('createUploadProfile', () => {
       options: {},
       makeDefault: true,
     })
-    expect(defaultsWritten.profile).toBe(before + 1)
   })
 
   it('refuses the Default’s name without asking the server', async () => {
@@ -212,55 +207,6 @@ describe('saveDefaultUploadSettings', () => {
         },
       },
     ])
-  })
-
-  it('counts one write as it starts, whichever way it saves', async () => {
-    const cases = [
-      // Into the default profile.
-      {
-        list: { profiles: [profile('p1', 'Blog')], defaultProfileId: 'p1' },
-        answers: [profile('p1', 'Blog', options)],
-      },
-      // A new profile named Default.
-      {
-        list: { profiles: [], defaultProfileId: null },
-        answers: [profile('p2', DEFAULT_PROFILE_NAME, options)],
-      },
-      // A profile already named Default: saved and made default in one request.
-      {
-        list: {
-          profiles: [profile('p3', DEFAULT_PROFILE_NAME)],
-          defaultProfileId: null,
-        },
-        answers: [profile('p3', DEFAULT_PROFILE_NAME, options)],
-      },
-    ]
-    for (const { list, answers } of cases) {
-      answers.forEach((data) => answer(data))
-      const before = defaultsWritten.profile
-      const saving = saveDefaultUploadSettings(list, options)
-      // Counted before the server answers: an Undo reads the count here.
-      expect(defaultsWritten.profile).toBe(before + 1)
-      await saving
-      expect(defaultsWritten.profile).toBe(before + 1)
-    }
-  })
-
-  it('counts each Undo as a write too, as it starts', async () => {
-    answer(profile('p3', DEFAULT_PROFILE_NAME, options))
-    const { undo } = await saveDefaultUploadSettings(
-      {
-        profiles: [profile('p3', DEFAULT_PROFILE_NAME)],
-        defaultProfileId: null,
-      },
-      options
-    )
-    answer(profile('p3', DEFAULT_PROFILE_NAME))
-    const before = defaultsWritten.profile
-    const undoing = undo()
-    expect(defaultsWritten.profile).toBe(before + 1)
-    await undoing
-    expect(defaultsWritten.profile).toBe(before + 1)
   })
 
   it('rejects with the server’s reason when the save is refused', async () => {

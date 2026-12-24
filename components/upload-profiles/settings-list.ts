@@ -1,10 +1,8 @@
 /**
  * The list of upload settings on Profile › Uploads: the Default first, then
- * the saved profiles, and what each row and dialog says. No React, so the
- * words and the account-only path can be tested on their own.
+ * the saved profiles, and what each row and dialog says.
  */
-import type { ProfilePatch } from '@/lib/client/profile'
-import { DEFAULT_PROFILE_NAME } from '@/lib/client/upload-settings'
+import { DEFAULT_PROFILE_NAME, DEFAULT_ROW } from '@/lib/client/upload-settings'
 import {
   type EffectiveUploadSettings,
   type UploadSettingsOptions,
@@ -13,7 +11,6 @@ import {
   uploadSettingsSummary,
 } from '@/lib/uploads/choices'
 import {
-  UPLOAD_DEFAULTS,
   type UploadProfileInput,
   type UploadProfileOptions,
   type UploadProfileUse,
@@ -27,9 +24,6 @@ export type SavedSettings = {
   accountOptions: UploadProfileOptions
 }
 
-/** The key of the first row, whichever profile is the Default. */
-export const DEFAULT_ROW = 'default'
-
 export type SettingsRow = {
   /** `DEFAULT_ROW` for the first row, the profile's id for the others. */
   key: string
@@ -38,7 +32,6 @@ export type SettingsRow = {
   /** Whether uploads that choose nothing use this row. */
   isDefault: boolean
   name: string
-  /** What an upload with these settings gets. */
   settings: EffectiveUploadSettings
 }
 
@@ -129,77 +122,6 @@ export function deleteConsequences({
     )
   lines.push('Files already uploaded stay as they are.')
   return lines
-}
-
-/**
- * The account's own upload defaults, which every role with "Edit profile"
- * can change. They are all a role without upload profiles can save.
- */
-export type AccountDefaults = {
-  randomizeFileUrls: boolean
-  defaultFileExpiration: UploadProfileOptions['expiration'] | null
-  defaultFileExpirationAction: UploadProfileOptions['expiryAction'] | null
-}
-
-/** The settings the account itself holds, as the editor's chips name them. */
-export const ACCOUNT_SETTINGS = [
-  'expiration',
-  'expiryAction',
-  'randomizeFileUrls',
-] as const satisfies readonly (keyof UploadSettingsOptions)[]
-
-/**
- * What the account's settings sit over: Flare's own defaults. The saved
- * expiry action stays underneath, so choosing an expiry starts from it.
- */
-export function accountDefaultsBase(
-  account: AccountDefaults
-): EffectiveUploadSettings {
-  return {
-    ...UPLOAD_DEFAULTS,
-    expiryAction:
-      account.defaultFileExpirationAction ?? UPLOAD_DEFAULTS.expiryAction,
-  }
-}
-
-/** The account's settings as the editor holds them: only what differs. */
-export function accountDefaultsOptions(
-  account: AccountDefaults
-): UploadSettingsOptions {
-  const expiration = account.defaultFileExpiration ?? 'DISABLED'
-  return {
-    ...(expiration !== 'DISABLED' && {
-      expiration,
-      expiryAction:
-        account.defaultFileExpirationAction ?? UPLOAD_DEFAULTS.expiryAction,
-    }),
-    ...(account.randomizeFileUrls && { randomizeFileUrls: true }),
-  }
-}
-
-/**
- * The account fields to write so the account holds `options`; null when
- * nothing changes. An expiry action is only written with an expiry, so
- * choosing Never keeps the action saved before.
- */
-export function accountDefaultsPatch(
-  account: AccountDefaults,
-  options: UploadSettingsOptions
-): ProfilePatch | null {
-  const expiration = options.expiration ?? 'DISABLED'
-  const action = expiration === 'DISABLED' ? undefined : options.expiryAction
-  const random = options.randomizeFileUrls ?? false
-  const patch: ProfilePatch = {
-    ...(expiration !== (account.defaultFileExpiration ?? 'DISABLED') && {
-      defaultFileExpiration: expiration,
-    }),
-    ...(action &&
-      action !== account.defaultFileExpirationAction && {
-        defaultFileExpirationAction: action,
-      }),
-    ...(random !== account.randomizeFileUrls && { randomizeFileUrls: random }),
-  }
-  return Object.keys(patch).length ? patch : null
 }
 
 /**

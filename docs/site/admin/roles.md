@@ -119,7 +119,7 @@ Dashboard pages and Profile cards follow the same rule:
 | **Admin → Roles**                                                        | `roles.manage`                                                                                                    |
 | **Admin → Audit log**                                                    | `audit.read`                                                                                                      |
 | **Admin → Settings**                                                     | `settings.read`                                                                                                   |
-| **Profile → Uploads**                                                    | `uploadProfiles.manage`, or `files.upload` and `profile.update`                                                   |
+| **Profile → Uploads**                                                    | `uploadProfiles.manage`                                                                                           |
 | **Profile → Integrations → Connections**                                 | `tokens.manage`                                                                                                   |
 | Screenshot tools in **New connection**, and **Older setups**             | `files.upload` and `tokens.manage`                                                                                |
 | **Profile → Integrations → Webhooks**                                    | `webhooks.manage`                                                                                                 |

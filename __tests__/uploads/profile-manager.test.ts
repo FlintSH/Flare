@@ -20,6 +20,7 @@ const harness = vi.hoisted(() => ({
   search: '',
   refresh: vi.fn(),
   toast: vi.fn(),
+  dismiss: vi.fn(),
 }))
 
 vi.mock('@/lib/auth/client', () => ({
@@ -40,7 +41,7 @@ vi.mock('@/lib/router/navigation', () => ({
   useLinkStatus: () => ({ pending: false }),
 }))
 vi.mock('@/hooks/use-toast', () => ({
-  useToast: () => ({ toast: harness.toast }),
+  useToast: () => ({ toast: harness.toast, dismiss: harness.dismiss }),
 }))
 const list = <T>(items: T[]) => ({
   loading: false,
@@ -275,6 +276,26 @@ describe('the list of upload settings', () => {
     expect(screen.queryByText(/^Use inherited setting/)).toBeNull()
   })
 
+  it('takes away an earlier Undo before the Default’s editor saves', async () => {
+    serve(plainProfiles)
+    show(createElement(ProfileManager))
+    fireEvent.click(await screen.findByRole('button', { name: /^Default/ }))
+    const dialog = await screen.findByRole('dialog', { name: 'Default' })
+    fireEvent.click(within(dialog).getByRole('button', { name: /^Access: / }))
+    fireEvent.click(await screen.findByRole('radio', { name: /^Public/ }))
+    expect(harness.dismiss).not.toHaveBeenCalled()
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Save' }))
+    await waitFor(() =>
+      expect(calls('/api/upload-profiles/pd', 'PUT')).toHaveLength(1)
+    )
+    const save = fetchMock.mock.calls.findIndex(
+      ([, init]) => init?.method === 'PUT'
+    )
+    expect(harness.dismiss.mock.invocationCallOrder[0]).toBeLessThan(
+      fetchMock.mock.invocationCallOrder[save]
+    )
+  })
+
   it('asks before deleting and says its connections keep the settings', async () => {
     show(createElement(ProfileManager))
     await openMenu('Blog')
@@ -350,10 +371,23 @@ describe('Use as default', () => {
     expect(notice.description).toBeUndefined()
     expect(notice.action.props.children).toBe('Undo')
 
-    // Undo takes the copy back: the profile made for it goes.
+    // An Undo that fails can be tried again from its own notice.
+    fetchMock.mockImplementationOnce(async () => {
+      throw new TypeError('offline')
+    })
     notice.action.props.onClick()
     await waitFor(() =>
-      expect(calls('/api/upload-profiles/new', 'DELETE')).toHaveLength(1)
+      expect(harness.toast).toHaveBeenCalledWith(
+        expect.objectContaining({ title: 'Couldn’t undo' })
+      )
+    )
+    const failed = harness.toast.mock.calls.at(-1)![0]
+    expect(failed.action.props.children).toBe('Try again')
+
+    // It takes the copy back: the profile made for it goes.
+    failed.action.props.onClick()
+    await waitFor(() =>
+      expect(calls('/api/upload-profiles/new', 'DELETE')).toHaveLength(2)
     )
     await waitFor(() =>
       expect(harness.toast).toHaveBeenCalledWith({ title: 'Undone' })
@@ -568,122 +602,15 @@ describe('what the address can open', () => {
   })
 })
 
-describe('a role that can edit its profile but has no upload profiles', () => {
-  const account = {
-    randomizeFileUrls: false,
-    defaultFileExpiration: null,
-    defaultFileExpirationAction: null,
-  }
-
-  beforeEach(() => {
+describe('the Uploads section', () => {
+  it('has no settings for a role without upload profiles', () => {
     harness.permissions = MEMBER
-  })
-
-  it('has the Default alone, which holds the account’s own settings', async () => {
-    const saved = vi.fn()
-    show(createElement(ProfileManager, { account, onAccountSaved: saved }))
-    expect(
-      screen.getByRole('heading', { name: 'Default upload settings' })
-    ).toBeTruthy()
-    expect(rowNames()).toEqual(['Default | Public | Never expires | Unfiled'])
-    expect(screen.queryByRole('button', { name: 'New profile' })).toBeNull()
-    // The profile routes need the permission this role lacks.
-    expect(calls('/api/upload-profiles')).toHaveLength(0)
-
-    fireEvent.click(screen.getByText('Default').closest('button')!)
-    const dialog = await screen.findByRole('dialog', { name: 'Default' })
-    const chips = within(dialog)
-      .getAllByRole('button')
-      .map((button) => button.getAttribute('aria-label'))
-      .filter(Boolean)
-    expect(chips).toEqual([
-      'Expires: Never expires',
-      'File naming: Original names',
-    ])
-    expect(
-      within(dialog).getByText(
-        'Other settings need the “Manage upload profiles” permission.'
-      )
-    ).toBeTruthy()
-
-    fireEvent.keyDown(
-      within(dialog).getByRole('button', { name: /^File naming: / }),
-      { key: 'Enter' }
-    )
-    fireEvent.click(
-      await screen.findByRole('menuitemradio', { name: 'Random names' })
-    )
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Save' }))
-
-    await waitFor(() => expect(calls('/api/profile', 'PUT')).toHaveLength(1))
-    expect(
-      JSON.parse(String(calls('/api/profile', 'PUT')[0][1]?.body))
-    ).toEqual({
-      randomizeFileUrls: true,
-    })
-    await waitFor(() => expect(saved).toHaveBeenCalledOnce())
-    expect(harness.toast).toHaveBeenCalledWith({ title: 'Default saved' })
-    expect(calls('/api/upload-profiles')).toHaveLength(0)
-  })
-
-  it('opens its Default when the address asks for the Default', async () => {
-    harness.search = 'new=default'
-    show(createElement(ProfileManager, { account }))
-    const dialog = await screen.findByRole('dialog', { name: 'Default' })
-    expect(
-      within(dialog).getByRole('button', { name: /^Expires: / })
-    ).toBeTruthy()
-  })
-
-  it('shows an expiry the account already has', () => {
-    show(
-      createElement(ProfileManager, {
-        account: {
-          randomizeFileUrls: true,
-          defaultFileExpiration: 'DAY',
-          defaultFileExpirationAction: 'SET_PRIVATE',
-        },
-      })
-    )
-    expect(rowNames()).toEqual([
-      'Default | Public | Private after 1 day | Unfiled',
-    ])
-  })
-
-  it('is the one card of the Uploads section', () => {
-    const { container } = show(
-      createElement(UploadsSection, {
-        user: { ...account } as never,
-        onUpdate: () => {},
-      })
-    )
-    expect(container.querySelector('#upload-profiles')).toBeTruthy()
-    expect(container.querySelectorAll('[id]')).toHaveLength(1)
-  })
-})
-
-describe('a role that can change neither', () => {
-  it('has no list', () => {
-    harness.permissions = ['files.upload']
-    const { container } = show(
-      createElement(ProfileManager, {
-        account: {
-          randomizeFileUrls: false,
-          defaultFileExpiration: null,
-          defaultFileExpirationAction: null,
-        },
-      })
-    )
-    expect(container.textContent).toBe('')
-    cleanup()
-    show(
-      createElement(UploadsSection, {
-        user: {} as never,
-        onUpdate: () => {},
-      })
-    )
+    show(createElement(UploadsSection))
     expect(
       screen.getByText('Your role can’t change upload settings.')
     ).toBeTruthy()
+    expect(screen.queryByRole('button')).toBeNull()
+    // The profile routes need the permission this role lacks.
+    expect(calls('/api/upload-profiles')).toHaveLength(0)
   })
 })

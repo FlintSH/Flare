@@ -158,7 +158,7 @@ export function ProfileClient({
 
       <PreferencesPanel active={displayedSection === 'uploads'}>
         <Suspense fallback={<SectionFallback />}>
-          <UploadsSection user={user} onUpdate={handleRefresh} />
+          <UploadsSection />
         </Suspense>
       </PreferencesPanel>
 
