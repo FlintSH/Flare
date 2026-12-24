@@ -701,6 +701,7 @@ export function FolderChip({
             saved={saved}
             onClick={() => {
               onReset()
+              setSaving(false)
               setOpen(false)
             }}
           />
