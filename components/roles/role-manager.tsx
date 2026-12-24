@@ -336,7 +336,7 @@ export function RoleManager() {
       <ConfirmDialog
         open={deleting}
         onOpenChange={setDeleting}
-        title={`Delete ${selected?.name}?`}
+        title={`Delete ${selected?.name ?? ''}?`}
         description={`${
           members > 0
             ? `This removes the role from ${members.toLocaleString('en-US')} ${members === 1 ? 'member' : 'members'}. They keep permissions from Everyone and their other roles. `

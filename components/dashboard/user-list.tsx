@@ -1018,7 +1018,7 @@ function SignOutDialog({
     <ConfirmDialog
       open={Boolean(user)}
       onOpenChange={onDone}
-      title={`Sign out ${user?.name}?`}
+      title={`Sign out ${user?.name ?? ''}?`}
       description="This ends all browser sessions. They can sign in again with the same credentials. API tokens still work."
       confirmLabel="Revoke sessions"
       busy={signingOut}
