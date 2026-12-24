@@ -1,4 +1,4 @@
-import { mkdtemp, rm, stat } from 'node:fs/promises'
+import { mkdir, mkdtemp, rm, stat, utimes, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { Readable } from 'node:stream'
@@ -504,6 +504,21 @@ describe('chunked upload concurrency & cleanup invariants', () => {
     worker.stop()
   })
 
+  it('keeps all parts while a session file is damaged, since nobody knows which are its own', async () => {
+    const { chunks } = await seedSession('intact1')
+    const folder = join(tempRoot, 'uploads/.parts/local-unknown')
+    await mkdir(folder, { recursive: true })
+    await utimes(folder, 1, 1)
+    const damaged = join(tempRoot, 'tmp/uploads/meta-damaged1')
+    await writeFile(damaged, '{}')
+    await expect(chunks.sweepAbandonedParts()).rejects.toThrow('damaged')
+    await expect(stat(folder)).resolves.toBeTruthy()
+
+    await rm(damaged)
+    await chunks.sweepAbandonedParts()
+    await expect(stat(folder)).rejects.toMatchObject({ code: 'ENOENT' })
+  })
+
   it('cleans up orphan local part directories when a late part hits 409 already complete', async () => {
     const { chunks, metadata } = await seedSession('latepart1')
     mocks.committedFile = { id: 'already-done', path: metadata.fileKey }
@@ -521,7 +536,6 @@ describe('chunked upload concurrency & cleanup invariants', () => {
   it('aborts initialized multipart upload if saving metadata fails during initializeChunkUpload', async () => {
     const chunks = await import('@/lib/uploads/chunks')
     // Block `tmp/uploads` directory creation by placing a regular file at `tmp`
-    const { writeFile } = await import('node:fs/promises')
     await writeFile(join(tempRoot, 'tmp'), 'blocker')
 
     const req = new Request('https://flare.test/api/files/chunks', {

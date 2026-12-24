@@ -110,7 +110,10 @@ export async function sweepAbandonedParts() {
     if (!/^meta-[a-z0-9]+$/.test(name)) continue
     // One that can't be read ends the sweep: nobody knows which parts it has.
     const metadata = await readUploadMetadataFile(safeJoin(TEMP_DIR, name))
-    if (metadata) known.add(metadata.s3UploadId)
+    if (!metadata) continue
+    if (typeof metadata.s3UploadId !== 'string')
+      throw new Error(`The upload session ${name} is damaged`)
+    known.add(metadata.s3UploadId)
   }
   await removeAbandonedParts(known, CHUNK_SESSION_TTL_MS)
 }

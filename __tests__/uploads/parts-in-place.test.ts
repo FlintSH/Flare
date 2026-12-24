@@ -194,6 +194,19 @@ describe('parts of a local upload', () => {
     expect(await movedFrom(file)).toBe(false)
   })
 
+  it('of an upload begun before the upgrade are kept, and the rest can follow', async () => {
+    const earlier = join(root, 'tmp/local-multipart', uploadId)
+    await rm(folder, { recursive: true })
+    await mkdir(earlier, { recursive: true })
+    await writeFile(join(earlier, 'part-1'), one)
+    await writeFile(join(earlier, 'part-3'), three)
+    expect(await provider.listUploadedParts(path, uploadId)).toHaveLength(2)
+    await send(2, two)
+    await finish(1, 2, 3)
+    expect((await stored()).equals(whole)).toBe(true)
+    await expect(stat(earlier)).rejects.toMatchObject({ code: 'ENOENT' })
+  })
+
   it('can be completed after finishing without one of them', async () => {
     await send(1, one)
     await send(3, three)

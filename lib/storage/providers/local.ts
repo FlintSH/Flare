@@ -1,4 +1,4 @@
-import { createReadStream, createWriteStream } from 'fs'
+import { createReadStream, createWriteStream, existsSync } from 'fs'
 import {
   chmod,
   link,
@@ -52,6 +52,8 @@ function workingPath(path: string): string {
  * - `part-N`: part N, waiting as a file of its own
  */
 const UNFINISHED_DIR = 'uploads/.parts'
+/** Where earlier versions kept parts, every one as `part-N`. */
+const EARLIER_UNFINISHED_DIR = 'tmp/local-multipart'
 
 /**
  * Removes unfinished uploads that no session knows and nobody has written to
@@ -61,8 +63,7 @@ export async function removeAbandonedParts(
   known: ReadonlySet<string>,
   idleMs: number
 ) {
-  // The second is where earlier versions kept parts.
-  for (const root of [UNFINISHED_DIR, 'tmp/local-multipart']) {
+  for (const root of [UNFINISHED_DIR, EARLIER_UNFINISHED_DIR]) {
     for (const id of await readdir(workingPath(root)).catch(() => [])) {
       if (known.has(id)) continue
       const dir = join(workingPath(root), id)
@@ -89,7 +90,11 @@ export class LocalStorageProvider implements StorageProvider {
     if (!/^local-[A-Za-z0-9-]+$/.test(uploadId)) {
       throw new Error('Invalid upload ID')
     }
-    return join(workingPath(UNFINISHED_DIR), uploadId)
+    // An upload that was in progress during the upgrade stays where it is.
+    const earlier = join(workingPath(EARLIER_UNFINISHED_DIR), uploadId)
+    return existsSync(earlier)
+      ? earlier
+      : join(workingPath(UNFINISHED_DIR), uploadId)
   }
 
   async initializeMultipartUpload(
