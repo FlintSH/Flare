@@ -13,7 +13,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Readable } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
-import { crc32, createGzip, gzipSync } from 'node:zlib'
+import { crc32, createGzip, deflateRawSync, gzipSync } from 'node:zlib'
 import * as tar from 'tar-stream'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -194,6 +194,39 @@ describe('reading and staging archive contents', () => {
     expect((await stat(first.diskPath!)).mode & 0o777).toBe(0o600)
     expect(manifest.entries[1].diskPath).toBeUndefined()
     expect((await stat(manifest.entries[2].diskPath!)).size).toBe(0)
+  })
+  it('reads a UTF-8 ZIP name stored without the UTF-8 flag', async () => {
+    const fixture = await file(
+      zip([{ name: 'Présentation/Résumé.txt', flags: 0 }])
+    )
+    const manifest = await readArchive(fixture.path, fixture.name)
+    expect(manifest.entries[0].path).toBe('Présentation/Résumé.txt')
+  })
+  it('reads a ZIP with bytes before or after the archive', async () => {
+    const staging = join(directory, 'staging')
+    await mkdir(staging)
+    const bytes = zip([{ name: 'a.txt', data: Buffer.from('intact') }])
+    for (const padded of [
+      Buffer.concat([Buffer.alloc(100, 'M'), bytes]),
+      Buffer.concat([bytes, Buffer.alloc(10)]),
+    ]) {
+      const fixture = await file(padded)
+      const { entries } = await readArchive(fixture.path, fixture.name, {
+        directory: staging,
+      })
+      expect(await readFile(entries[0].diskPath!, 'utf8')).toBe('intact')
+    }
+  })
+  it('rejects a deflated ZIP file that declares no bytes but contains some', async () => {
+    const member = { name: 'a.txt', method: 8, declaredSize: 0, crc: 0 }
+    const empty = await file(zip([{ ...member, data: deflateRawSync('') }]))
+    expect((await readArchive(empty.path, empty.name)).totalBytes).toBe(0)
+    const damaged = await file(
+      zip([{ ...member, data: deflateRawSync('hidden') }])
+    )
+    await expect(readArchive(damaged.path, damaged.name)).rejects.toThrow(
+      'integrity verification failed'
+    )
   })
   it.each(['tar', 'tar.gz', 'tgz'])(
     'reads %s with subdirectories and no extraction to archive-supplied disk paths',
