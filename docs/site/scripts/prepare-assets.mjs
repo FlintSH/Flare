@@ -155,10 +155,8 @@ for (const name of ['timeline-scroll', 'timeline-mobile']) {
   )
 }
 for (const [directory, name] of [
-  ['audit', 'session-management'],
   ['audit', 'audit-investigation'],
   ['archives', 'archive-browse-extract'],
-  ['archives', 'archive-create'],
   ['archives', 'archive-share-browse'],
   ['archives', 'archive-large-preview'],
   ['archives', 'archive-large-tgz'],

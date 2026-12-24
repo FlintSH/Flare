@@ -33,9 +33,7 @@ Verification, recovery-address enrollment, password recovery, and confirmed emai
 
 ## Protect your sign-in
 
-**Profile → Security → Sign-in security** contains authenticator setup, recovery codes, and passkeys. [Follow the complete security guide](./security) to enable two-factor authentication, save a recovery method, and test passkey sign-in. These controls remain available without `profile.update` and require their own identity confirmation. Adding/removing sign-in methods and replacing recovery codes end existing browser sessions, so save any newly displayed recovery codes before signing in again.
-
-**Require passkey to sign in** is a separate opt-in setting, off by default. It blocks password and SSO sign-in and gives you ten dedicated emergency codes, each capable of signing in with only your account email. Save these separately from authenticator recovery codes. Registration alone does not enable the requirement. [Enable it and prepare recovery](./security#require-a-passkey-for-sign-in).
+**Profile → Security → Sign-in security** contains authenticator setup, recovery codes, and passkeys. [Follow the complete security guide](./security) to enable two-factor authentication, save a recovery method, and test passkey sign-in. These controls remain available without `profile.update` and require their own identity confirmation. [**Require passkey to sign in**](./security#require-a-passkey-for-sign-in) is a separate setting, off by default; registering a passkey does not turn it on.
 
 ## Login history and active sessions
 
@@ -80,7 +78,7 @@ If you see an unfamiliar successful sign-in, sign that session out or choose **S
 <Screenshot src="/screenshots/audit/sessions-mobile.webp" alt="Mobile Profile Security view showing the active-session list, the This browser marker, and Sign out controls" caption="The same session review and sign-out controls work on a phone." />
 </div>
 
-[Watch the session-management demonstration](/demos#review-and-revoke-browser-sessions). Existing installations require everyone to sign in again after the [session-tracking migration](/hosting/maintenance#sessions-and-audit-log-migration).
+Existing installations require everyone to sign in again after the [session-tracking migration](/hosting/maintenance#sessions-and-audit-log-migration).
 
 ## See your roles
 
@@ -88,13 +86,13 @@ If you see an unfamiliar successful sign-in, sign that session out or choose **S
 
 ## Update your name and avatar
 
-In **Profile → Account**, under **Identity**, update **Username** and choose **Save changes**, which becomes available once you edit a field. A username needs at least one character, the same rule as registration, setup, and **Users**. Earlier versions asked for two characters here, so a one-character name given during setup couldn't be saved again. The name can appear as uploader attribution on share pages when the administrator enables it.
+In **Profile → Account**, under **Identity**, update **Username** and choose **Save changes**, which becomes available once you edit a field. A username needs at least one character, the same rule as registration, setup, and **Users**. The name can appear as uploader attribution on share pages when the administrator enables it.
 
-Choose **Change avatar** and select a PNG, JPEG, GIF, or WebP image of at most 2 MB to update your photo. A larger file shows **File too large** and another format, such as SVG, HEIC, or AVIF, shows **Invalid file type**; nothing is uploaded, so resize or convert the image and try again. The server checks the same rules again and also checks that the content really is a PNG, JPEG, GIF, or WebP image, though not necessarily the one its name says: a JPEG saved as `photo.png` works. Earlier versions accepted an image of any type and size, but refused one whose content was another format than its name said. When your instance enforces [storage quotas](#check-storage-and-usage), the image must fit in your remaining space, although it isn't added to your used space. An avatar may appear wherever the instance presents your identity, so use an image you are comfortable associating with your account.
+Choose **Change avatar** and select a PNG, JPEG, GIF, or WebP image of at most 2 MB to update your photo. A larger file shows **File too large** and another format, such as SVG, HEIC, or AVIF, shows **Invalid file type**; nothing is uploaded, so resize or convert the image and try again. The server checks the same rules again and also checks that the content really is a PNG, JPEG, GIF, or WebP image, though not necessarily the one its name says: a JPEG saved as `photo.png` works. When your instance enforces [storage quotas](#check-storage-and-usage), the image must fit in your remaining space, although it isn't added to your used space. An avatar may appear wherever the instance presents your identity, so use an image you are comfortable associating with your account.
 
 Anyone with the avatar link can view your picture, even on an instance with private storage. If an older picture still links to a private bucket and won’t load, choose **Change avatar** and upload it again.
 
-If Flare refuses the image, **Couldn’t update avatar** gives its reason, for example **This would exceed your storage quota.** or **File content is not a PNG, JPEG, GIF, or WebP image.** When Flare gives no reason, it says **Try again.** Earlier versions said **Failed to upload avatar** whatever the reason.
+If Flare refuses the image, **Couldn’t update avatar** gives its reason, for example **This would exceed your storage quota.** or **File content is not a PNG, JPEG, GIF, or WebP image.** When Flare gives no reason, it says **Try again.**
 
 Wait for the avatar save to finish. Your existing photo stays in place if publication fails. If your account is deleted or its profile-edit permission is removed while the upload is running, the new image is not published; any written bytes are retained for cleanup. Sign in again or ask the instance administrator about an access error before retrying.
 
@@ -110,7 +108,7 @@ File links use your account's URL ID, as in `/{id}/filename`. A vanity URL puts 
 2. Enter the name you want and choose **Save**. **Vanity URL saved** confirms it.
 3. To stop using it, choose **Clear**. **Vanity URL removed** confirms it.
 
-The field keeps capital letters as you type them, because links use the vanity URL exactly as written; earlier versions turned everything into lowercase. Flare refuses a vanity URL that another account already uses as its vanity URL or URL ID, or that is your own URL ID, and says which.
+The field keeps capital letters as you type them, because links use the vanity URL exactly as written. Flare refuses a vanity URL that another account already uses as its vanity URL or URL ID, or that is your own URL ID, and says which.
 
 Changing or clearing it can stop older vanity links from resolving. Links under your account's URL ID keep working. The links shown after an upload use the vanity URL. **Copy link** in the library and on a file's page copies the URL ID path, which keeps working when you change or clear the vanity URL.
 
@@ -119,8 +117,6 @@ Changing or clearing it can stop older vanity links from resolving. Links under 
 Open **Profile → Security**. Under **Password**, enter your current password, choose a new password of at least eight characters and at most 72 UTF-8 bytes, and confirm it. If two-factor authentication is enabled, complete **Authenticator or recovery code** with a fresh code unless the form confirms a recent passkey or recovery-code sign-in already supplies that proof. **Update password** becomes available once you start filling in the form. Choose it, then sign in again; registered factors remain in place. The new password also cancels an email address change you haven't finished, and links Flare already emailed you, such as verification links, stop working.
 
 If you require passkeys, confirm with a passkey or dedicated passkey-recovery sign-in within five minutes before changing the password; the current password is still needed to replace it. Updating or resetting the password preserves the requirement, so the new password alone still cannot sign you in.
-
-If that recent sign-in expires while you fill in the form, **Update password** first reveals the code field and asks **Enter an authenticator or recovery code to continue.** Your entered passwords stay in the form; enter a fresh code and submit again. Flare checks the current confirmation requirements before sending the password change.
 
 <Screenshot src="/screenshots/security/proof-expired.webp" alt="Change your password form preserves concealed password entries and asks for an authenticator or recovery code after recent sign-in proof expires" caption="The real form requests a fresh code before sending the change. This regression capture uses a disposable session with its sign-in time adjusted beyond five minutes; password values are masked." />
 
@@ -160,8 +156,6 @@ When email features are disabled, edit the email field with your basic account i
 
 With a passkey requirement enabled, both the basic and confirmed email-change flows require a passkey or dedicated passkey-recovery sign-in within five minutes. The address change keeps the requirement and both recovery-code sets; use your new email address with dedicated passkey recovery codes afterward.
 
-If a recent sign-in expires while you edit the address, saving reveals the required password/code fields before changing the email. Your edits remain available; complete the requested confirmation and save again. An SSO-only account is asked to confirm with SSO again. If Flare cannot refresh the confirmation requirements, the change stays unsent until you can retry.
-
 When email features are enabled:
 
 1. Choose **Change email address** in the email controls.
@@ -171,7 +165,7 @@ When email features are enabled:
 
 Your current address remains active until the change is approved. The controls show the pending address and offer **Cancel pending change**. A policy requiring old-address approval may first require you to verify your current email.
 
-An address another account uses is unavailable, whatever its capitalization. Only capitalization is ignored: `a_b@example.com` and `axb@example.com` are different addresses. Earlier versions read `_` and `%` as wildcards here and could refuse an address because it resembled another account's.
+An address another account uses is unavailable, whatever its capitalization. Only capitalization is ignored: `a_b@example.com` and `axb@example.com` are different addresses.
 
 These behaviors depend on the administrator's [email settings](../admin/email). If the action is unavailable, use the explanation shown in the interface or contact the administrator.
 
@@ -226,12 +220,6 @@ This is a personal content export. It is not a full instance backup or a one-cli
 
 Inspect the archive and open important files before deleting their originals.
 
-### Earlier versions
-
-Before this change, **Export all data** built the ZIP while the browser downloaded it, held the whole download in the tab's memory before saving it, and stopped if you closed or reloaded the tab; very large accounts could fail to export. `user-data.json` now also gives each file's `entry`, `folder` and `tags`. `GET /api/profile/export` still streams the ZIP as before for a browser session or the account's legacy upload token (named tokens can't use it; agents use [`export_account`](./agents#export-your-account) instead). Its old `id` parameter and the `/api/profile/export/progress` stream are gone.
-
-An [AI agent you connected](./agents#export-your-account) can download the same ZIP through a one-time link. That link gives every file in your account to whoever has it, so read the guide before you ask for one.
-
 ## Integrations and connected tools
 
 **Profile → Uploads** holds your Default and your [upload profiles](./upload-profiles).
@@ -262,7 +250,7 @@ If you have [export access](#export-your-data), download and check your ZIP befo
 
 Under **Profile → Your data**, choose **Delete account**. Choose **Keep account** to cancel. **Delete account permanently** removes your account, file records, short links, integrations, and invite links from Flare, then signs you out. Accounts that joined with your invites keep their accounts. The same database transaction saves per-file deletion audit evidence and cleanup work for your stored files and uploaded avatar. If that audit insert fails, the account deletion and cleanup work roll back together; ask the operator to resolve the database problem before retrying. A background worker removes those bytes after the account deletion succeeds and retries storage failures automatically. There is no account-restore button.
 
-After deleting the account, Flare opens the local sign-in form (`/auth/login?local=1`), even if your instance normally redirects sign-in to SSO. On such an instance, earlier versions opened the usual sign-in page, where a still-active provider session could sign you straight into a new, empty account.
+After deleting the account, Flare opens the local sign-in form (`/auth/login?local=1`), even if your instance normally redirects sign-in to SSO.
 
 Storage cleanup can remain pending while the storage service is unavailable, its configuration has changed, or an operator must verify an older file's original storage location. An already-issued S3 link can still read an object until the worker removes it or the link expires. Account deletion removes its personal session/history records but does not erase retained instance audit events, operator backups, external caches, or avatars hosted by another service. Ask the operator to check [pending account cleanup](/hosting/maintenance#account-storage-cleanup) and their retention procedures if complete data removal matters for your use case.
 

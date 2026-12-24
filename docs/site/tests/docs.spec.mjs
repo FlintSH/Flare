@@ -475,10 +475,6 @@ test('archive guide, API contracts, tour, and recordings are discoverable', asyn
     .toBeGreaterThan(0)
   await page.getByRole('link', { name: 'archive API', exact: true }).click()
   await expect(page).toHaveURL(/api\/archives\.html$/)
-  await expect(page.locator('.vp-doc')).toContainText('profileRevision')
-  await expect(page.locator('.vp-doc')).toContainText(
-    'profileEffectiveRevision'
-  )
   await expect(page.locator('.vp-doc')).toContainText('/archive/share/entry')
   await page.goto('./demos.html')
   await page.getByRole('button', { name: '11. Archives', exact: true }).click()
@@ -490,7 +486,6 @@ test('archive guide, API contracts, tour, and recordings are discoverable', asyn
     'archive-browse-extract.webm',
     'archive-large-preview.webm',
     'archive-large-tgz.webm',
-    'archive-create.webm',
     'archive-share-browse.webm',
   ]) {
     const video = page.locator(`video[src$="${name}"]`)
@@ -590,7 +585,7 @@ test('sessions and audit guides, walkthroughs, and recordings are discoverable',
       target
     )
   }
-  for (const name of ['session-management.webm', 'audit-investigation.webm']) {
+  for (const name of ['audit-investigation.webm']) {
     const video = page.locator(`video[src$="${name}"]`)
     await expect(video).toHaveAttribute('preload', 'none')
     expect(await video.getAttribute('autoplay')).toBeNull()

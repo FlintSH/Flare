@@ -138,10 +138,6 @@ export default defineConfig({
         ['Webhooks', '/api/webhooks'],
         ['MCP server', '/api/mcp'],
         ['Recipes & examples', '/api/recipes'],
-        ['Roles & session contracts', '/api/roles'],
-        ['Sign-in security contracts', '/api/security'],
-        ['Sessions & audit contracts', '/api/activity'],
-        ['Invite contracts', '/api/invites'],
         ['Endpoint inventory', '/api/endpoint-inventory'],
       ]),
       group('Project', [

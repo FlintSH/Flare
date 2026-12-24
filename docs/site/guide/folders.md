@@ -9,8 +9,6 @@ Browsing folders uses `files.read`; creating and organizing them requires `folde
 
 Folders give a project or collection its own place while **All files** keeps your entire library available. Each file belongs to one folder or is unfiled. [Tags](./tags) work across folders when a file belongs to several topics.
 
-Folder and file organization changes can leave names and IDs in the [instance audit log](/admin/audit), visible to people with `audit.read` even when the folder is not shared.
-
 Everyone initially includes folder permissions; an administrator can restrict them through roles. Creating a folder does not change file links, storage paths, visibility, or passwords.
 
 <Screenshot src="/evidence/vault-folders/folder-desktop.jpg" alt="A folder containing files, a child folder, tags, and Share and Upload here controls" caption="Browse a project's direct files while keeping subfolders and sharing controls close by." />
@@ -26,7 +24,7 @@ Folder names can be up to 80 characters. Use a plain-text name without `/` or `\
 
 The folder directory starts collapsed so it does not push files down the page. **Folders** or **Subfolders** expands it; choose the same control again to close it. Your choice is remembered on this device for your account and each library scope. If browser storage is unavailable, the control still works for the current visit. A long directory scrolls inside a bounded area; at its edge, scrolling continues through the page.
 
-The current folder path, **All files**, **Unfiled**, **New folder**, and permitted sharing controls remain available with the directory closed. Existing folders, share links, and saved folder bookmarks need no migration.
+The current folder path, **All files**, **Unfiled**, **New folder**, and permitted sharing controls remain available with the directory closed.
 
 **All files** includes files from every folder. **Unfiled** includes files that do not belong to a folder. Opening a specific folder shows its direct files; open a subfolder to see the files inside that subfolder.
 
@@ -52,10 +50,10 @@ When a folder has a share link, moving a public file into it adds that file to t
 
 ## Upload into the right place
 
-- **Upload here**, beside the folder's path and in an empty folder, opens the upload page with the current folder selected. It appears only when your role has both `files.upload` and `folders.manage`, because Flare saves uploads into a folder only for roles that can manage folders. Earlier versions showed it with `files.upload` alone, and the upload then failed.
-- The folder button on **Upload** and **Paste** (**Folder**, with a dashed outline, until you choose one) puts the new file in one of your folders. **New folder** in its list creates a folder and selects it. It appears with `folders.manage`, even before you have a folder; without the permission, uploads are unfiled, even from a link that opens the upload page with a folder selected. Earlier versions called it **Save to**, offered no folder on **Paste**, showed it to roles without the permission, whose uploads then failed, and until this version hid it until you had a folder.
+- **Upload here**, beside the folder's path and in an empty folder, opens the upload page with the current folder selected. It appears only when your role has both `files.upload` and `folders.manage`, because Flare saves uploads into a folder only for roles that can manage folders.
+- The folder button on **Upload** and **Paste** (**Folder**, with a dashed outline, until you choose one) puts the new file in one of your folders. **New folder** in its list creates a folder and selects it. It appears with `folders.manage`, even before you have a folder; without the permission, uploads are unfiled, even from a link that opens the upload page with a folder selected.
 - Your [Default](./upload-profiles#account-upload-defaults), an upload profile, or a [screenshot tool's connection](./screenshot-tools#what-a-connections-settings-do) can name a folder, so files that pick nothing else go there.
-- Dropping files onto the library uploads them into the folder currently open when your role has `folders.manage`, and leaves them unfiled otherwise. Earlier versions tried the open folder, and the upload then failed. See [quick drag-and-drop](./uploading#quick-drag-and-drop).
+- Dropping files onto the library uploads them into the folder currently open when your role has `folders.manage`, and leaves them unfiled otherwise. See [quick drag-and-drop](./uploading#quick-drag-and-drop).
 - Dropping whole folders onto **Upload** or any dashboard page, or choosing **Choose folder**, creates or reuses matching nested folders automatically when your role has `folders.manage`, placing every file in its corresponding subfolder. See [upload entire folders and large batches](./uploading#upload-entire-folders-and-large-batches).
 - Dropping or [pasting files](./moving-around#paste-anywhere) elsewhere in the dashboard puts them where your Default says: its folder, or unfiled when it names none. A file pasted while a folder is open in **Files** goes into it, as a drop does.
 
@@ -79,7 +77,7 @@ If your browser blocks copying, the link is still active. Select **Folder link**
 <Screenshot src="/screenshots/sharing/create-folder-link.webp" alt="The Share folder dialog on a phone shows which files will be visible and offers Create and copy link or Cancel." caption="Review what visitors can see before creating the link." />
 </div>
 
-**Share** and **Share folder** appear only when your role has both `folders.share` and `folders.manage`, the permissions Flare checks when it creates or disables a link. Earlier versions showed them with `folders.share` alone, and creating or disabling the link then failed.
+**Share** and **Share folder** appear only when your role has both `folders.share` and `folders.manage`, the permissions Flare checks when it creates or disables a link.
 
 The shared page uses a link under `/s/folders/…`. It lists up to 48 files per page and follows changes to the collection: newly added public files appear, and files moved out or made private disappear.
 
@@ -95,11 +93,11 @@ A visitor who opens a file from the shared page sees **Back to** and the folder'
 | Subfolder and its files               | Nothing; sharing does not recursively publish subfolders.                           |
 | Tags and account details              | Not listed.                                                                         |
 
-A tile without an image preview shows the same icon for the file's kind as your [library cards](./library#read-a-file-card): video, audio, text or PDF, code, table, archive, or a plain file. Earlier versions told only video and audio apart, and showed a plain file for everything else.
+A tile without an image preview shows the same icon for the file's kind as your [library cards](./library#read-a-file-card): video, audio, text or PDF, code, table, archive, or a plain file.
 
 Under its name, each tile says what the file is, such as **JPEG image** or **Plain text**, followed by its size unless the instance hides sizes. A locked tile says **Password required** instead.
 
-An image tile shows a thumbnail that Flare resizes for the tile, as library cards do, so a folder of large photos opens without downloading every original. A video tile shows a frame from the video with a play button, made the same way as on [library cards](./library#read-a-file-card); a password-protected video keeps its lock, because its frame would show what it holds. Earlier builds showed a video icon on every video tile. Animated GIFs and SVG images are shown as they are. A thumbnail that can't load leaves the icon for the file's kind in its place. Opening the folder adds no [views](./sharing#view-counts) to its files. Earlier versions loaded each image tile from the file's raw link at full size, which was slow for photo collections and added a view to every image on each visit.
+An image tile shows a thumbnail that Flare resizes for the tile, as library cards do, so a folder of large photos opens without downloading every original. A video tile shows a frame from the video with a play button, made the same way as on [library cards](./library#read-a-file-card); a password-protected video keeps its lock, because its frame would show what it holds. Animated GIFs and SVG images are shown as they are. A thumbnail that can't load leaves the icon for the file's kind in its place. Opening the folder adds no [views](./sharing#view-counts) to its files.
 
 A short list sits in the middle of the page, like a shared file; a longer one starts under the header.
 

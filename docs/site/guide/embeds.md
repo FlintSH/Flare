@@ -29,8 +29,6 @@ What each kind of file is given:
 
 An image in another format, such as SVG, BMP, or HEIC, counts as "anything else": apps don't preview those, so its link shows the card without a picture.
 
-Earlier builds sent every preview fetcher whose name contained "bot" the file's bytes, unless the link ended in a video extension. A link to a text file, a PDF or an archive therefore showed nothing in Discord or Slack, and image links showed nothing on X or Mastodon, which only preview pages. Those links now show the card. In-app browsers and phones whose names happened to match, such as the X and LinkedIn apps, were sent the bare file instead of the share page; they now get the page.
-
 Each app draws previews its own way, and not every app shows every line. Flare is checked against what the apps document and against the requests their fetchers send, not inside each app. Apps Flare doesn't know by name read the share page itself, which carries the same card; for a video it also carries a Twitter card of the frame, which apps that read only those tags show as a large picture.
 
 ## Choose your own embed
@@ -133,5 +131,4 @@ Apps play MP4, WebM, and MOV. Other formats get the card without a player. Disco
 ::: details My video shows Flare's play-button picture instead of a frame
 Flare shows a frame from the video itself, taken about a second in, and tells apps the video's real shape, so a portrait video gets a tall player. It falls back to a generic picture and a 1920 × 1080 frame only when it has no frame to show: the server can't run ffmpeg, the video can't be decoded, or the frame wasn't ready in time. For the apps Flare knows by name, Flare waits up to six seconds for a frame it hasn't made yet. Other apps read the share page itself, which never waits: they get the frame once it has been made, which happens when the video is uploaded or first shown. Open `/api/files/{id}/thumbnail` for that video in a browser; a `404` means there is no frame, and [Video thumbnails are missing](/hosting/troubleshooting#video-thumbnails-are-missing) explains why. Apps keep a preview for a while, so paste the link again after fixing it.
 
-Earlier builds showed the generic picture for every video and told apps every video was 1920 × 1080, so a portrait video played inside a wide frame.
 :::

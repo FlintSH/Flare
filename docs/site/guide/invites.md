@@ -93,4 +93,4 @@ An invite counts toward your active limit until it is used up, expires, or is re
 | Someone says the link is unavailable        | Check the link's status. Create a new link if it ended.                                                                                                                                                                                      |
 | **Copy link** is missing for an active link | It belongs to someone else, or the server's encryption key changed. Create a new invite.                                                                                                                                                     |
 
-Administrators can [manage every invite and set member limits](/admin/users#invite-links). Developers can use the [invite API contracts](/api/invites). [Watch the recorded walkthroughs](/demos#invite-someone-with-a-role).
+Administrators can [manage every invite and set member limits](/admin/users#invite-links). [Watch the recorded walkthroughs](/demos#invite-someone-with-a-role).

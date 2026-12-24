@@ -20,16 +20,14 @@ Creation and extraction remain **owner-only library operations**: you do them si
 
 Existing files and links stay unchanged. Private output with no profile (**Private** in **Create archive**, **Private (no profile)** in **Extract archive**) is the default: new files are private, with no file password or expiration. Your account's default upload profile is not selected automatically. You can explicitly choose an owned upload profile to apply its sharing, tags, expiration, naming, and share-page settings. Review the summary before confirming: a public profile can make new outputs public. Original files' Flare passwords and visibility are not copied into the result.
 
-Archive activity can appear in the administrator's [audit log](../admin/audit), including archive filenames, opened member paths, outcomes, and the acting account when available. File passwords and entry contents are not recorded as audit metadata. Making an archive private or deleting it does not remove its existing audit history.
-
 The screenshots below show real operations with disposable demonstration files. Watch the recorded [library workflows](../demos#browse-and-extract-an-archive), [large-archive previews](../demos#preview-files-in-a-large-archive), and [shared browsing](../demos#browse-and-download-a-shared-archive), or [reproduce them locally](../contributing#archive-browser-checks-and-demos).
 
 ## Browse and preview entries
 
 1. Upload a supported archive, or find one already in **Files**.
 2. Open its menu and choose **Browse archive**. The same action is available among the card's preview actions.
-3. Open folders and use the breadcrumbs to return toward **Archive root**. **Search archive** finds files and folders anywhere in the archive by their paths. Once indexing finishes, press <kbd>Enter</kbd> in the search field to open a single match. With several matches, choose one from the list. In the entry list, the up and down arrow keys, **Home**, and **End** move between entries. Rolling builds from December 5 to 7, 2026 opened this list empty, in the library and on share pages; no tagged release was affected. Update Flare if you see an empty list for an archive that has files.
-4. Select a file to preview it. Use **Download entry** to save that member to your device under its own name, dots included: `notes..txt` stays `notes..txt`. Earlier versions dropped the `..`.
+3. Open folders and use the breadcrumbs to return toward **Archive root**. **Search archive** finds files and folders anywhere in the archive by their paths. Once indexing finishes, press <kbd>Enter</kbd> in the search field to open a single match. With several matches, choose one from the list. In the entry list, the up and down arrow keys, **Home**, and **End** move between entries.
+4. Select a file to preview it. Use **Download entry** to save that member to your device under its own name, dots included: `notes..txt` stays `notes..txt`.
 
 <Screenshot src="/screenshots/archives/browse.webp" alt="Field kit.zip in Browse archive with six files, one folder, path search and Extract all" caption="Browse folders or choose an entry before deciding whether to extract the archive." />
 
@@ -262,4 +260,4 @@ When **Files** detects an account change or replacement sign-in, it closes the p
 | **Storage stopped responding**                                       | The server's file storage didn't respond within a minute. Try again; if it keeps happening, ask the operator to check the storage service.                                                    |
 | A protected share stops loading previews                             | The owner changed the password, or the page was left open without renewing its one-hour unlock (for example, while the computer slept). Reload the share page and enter the current password. |
 
-For contributors, the [archive API](../api/archives) describes exact requests and responses. Operators can review [archive resource requirements](../hosting/storage#archive-processing).
+The [archive API](../api/archives) describes how a program reads a shared archive. Operators can review [archive resource requirements](../hosting/storage#archive-processing).

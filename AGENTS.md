@@ -33,9 +33,11 @@ Do not defer documentation to another task or release.
 2. **Implement and document together.** Update all affected handbook pages in the
    same commit as the behavior change. Include what people can do, where to find
    controls, steps, expected results, important limits, and recovery instructions.
-   Explain changes to existing installations and old integrations, not just fresh
-   setup. Remove obsolete instructions. Update the feature explorer and sidebar
-   when a capability or page is added, moved, or removed.
+   Pages describe what Flare does now, not what earlier versions did. What an
+   existing installation or integration must do about a change goes into the
+   upgrade section of `hosting/maintenance.md`. Remove obsolete instructions.
+   Update the feature explorer and sidebar when a capability or page is added,
+   moved, or removed.
 3. **Update executable contracts.** API changes require the endpoint inventory,
    relevant API guide, `public/openapi.json`, working request examples, and any
    affected request-builder controls. Webhook changes also require the event JSON
@@ -119,7 +121,7 @@ npx playwright install chromium
 npm test
 ```
 
-`check:coverage` compares every implemented API route to the endpoint inventory,
+`check:coverage` compares named-token routes to the endpoint inventory,
 named-token routes to OpenAPI operations/scopes, supported environment variables
 to the configuration reference, and the canonical webhook schema to its download.
 CI also runs `check:changes -- --base <base SHA>` to require documentation changes
