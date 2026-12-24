@@ -10,23 +10,16 @@ import { LOCAL_SIGN_IN_PATH } from '@/lib/auth/sign-in'
 import Link from '@/lib/router/link'
 import { useSearchParams } from '@/lib/router/navigation'
 
-import type { VerifyEmailPageData } from '../bootstrap'
-
-export default function AuthVerifyEmailPage({
-  data,
-}: {
-  data?: VerifyEmailPageData | null
-}) {
+export default function AuthVerifyEmailPage() {
   const searchParams = useSearchParams()
   const { data: session, status } = useSession()
-  const emailToken = searchParams.get('token') ?? data?.token ?? ''
-  const signedIn = Boolean(session?.user) || Boolean(data?.signedIn)
+  const emailToken = searchParams.get('token') ?? ''
 
-  if (!emailToken && status !== 'loading' && !signedIn) {
+  if (!emailToken && status !== 'loading' && !session?.user) {
     return (
       <AuthShell title="Confirm your email">
         <Alert variant="info" role="status">
-          <LogIn aria-hidden="true" />
+          <LogIn />
           <AlertDescription>
             Sign in to check your verification status or resend the email.
           </AlertDescription>

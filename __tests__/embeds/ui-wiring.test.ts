@@ -165,7 +165,6 @@ describe('profile', () => {
     formattedQuota: '',
     formattedUsed: '',
     usagePercentage: 0,
-    initialSection: 'embeds' as const,
     initialEmbed: DEFAULT_PERSONAL_EMBED,
     invitesInUsers: false,
     appearance: {

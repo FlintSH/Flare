@@ -7,9 +7,7 @@ import {
   type PreferenceSectionAliases,
   resolvePreferenceUrl,
 } from '@/lib/preferences/navigation'
-
-/** Event dispatched by the SPA router after programmatic navigation. */
-const ROUTER_NAVIGATE_EVENT = 'flare:navigate'
+import { ROUTER_NAVIGATE_EVENT, useRouterContext } from '@/lib/router/context'
 
 /** How long a card's address follows it while the page loads around it. */
 const SETTLE_MS = 3000
@@ -17,15 +15,24 @@ const SETTLE_MS = 3000
 const READER_MOVES = ['wheel', 'touchstart', 'keydown', 'pointerdown'] as const
 
 export function usePreferenceSection<T extends string>(
-  sections: readonly T[],
-  initialSection: T,
+  sections: readonly [T, ...T[]],
   aliases?: PreferenceSectionAliases<T>,
   anchors?: PreferenceAnchorAliases<T>
 ) {
-  const [navigation, setNavigation] = useState({
-    section: initialSection,
+  // While a link followed inside the app draws this page, the browser still
+  // has the address of the one before it, so the first section comes from the
+  // router.
+  const { pathname, search, hash } = useRouterContext()
+  const [navigation, setNavigation] = useState(() => ({
+    section: resolvePreferenceUrl(
+      new URL(pathname + search + hash, window.location.href),
+      sections,
+      sections[0],
+      aliases,
+      anchors
+    ).section,
     hash: '',
-  })
+  }))
 
   useEffect(() => {
     const ownerPathname = new URL(window.location.href).pathname
@@ -35,7 +42,7 @@ export function usePreferenceSection<T extends string>(
       const { section, url } = resolvePreferenceUrl(
         current,
         sections,
-        sections[0] ?? initialSection,
+        sections[0],
         aliases,
         anchors
       )
@@ -59,7 +66,7 @@ export function usePreferenceSection<T extends string>(
       window.removeEventListener('hashchange', sync)
       window.removeEventListener(ROUTER_NAVIGATE_EVENT, sync)
     }
-  }, [aliases, anchors, initialSection, sections])
+  }, [aliases, anchors, sections])
 
   useEffect(() => {
     if (!navigation.hash) return

@@ -9,7 +9,6 @@ import type { AppearanceDocument } from '@/lib/customization/schema'
 import type { FileGrouping, FileTimeline } from '@/lib/library/contract'
 import type { ReturnDestination } from '@/lib/mcp/clients'
 import type { InstanceFeatures } from '@/lib/navigation/places'
-import type { SETTINGS_SECTIONS } from '@/lib/preferences/navigation'
 import { isSpaPath } from '@/lib/router/context'
 import type { SetupResumeStep } from '@/lib/setup/navigation'
 import type { SavedUploadSettings } from '@/lib/uploads/saved-settings'
@@ -18,11 +17,10 @@ export const BOOTSTRAP_ELEMENT_ID = '__FLARE_BOOTSTRAP__'
 export const SPA_DATA_ENDPOINT = '/_flare/data'
 
 // A page fetched ahead of a click (a link someone reached for, or
-// `router.prefetch`) is used for 30 seconds, as Next.js was set to do
-// (`staleTimes.static: 30`): long enough to cover the click, short enough
-// that its settings are never far behind. Pages loaded by a navigation or a
-// refresh aren't kept: going to one again reads it again, as Next.js did for
-// dynamic pages. Back and Forward reuse what their visit showed instead.
+// `router.prefetch`) is used for 30 seconds: long enough to cover the click,
+// short enough that its settings are never far behind. Pages loaded by a
+// navigation or a refresh aren't kept: going to one again reads it again.
+// Back and Forward reuse what their visit showed instead.
 const CACHE_TTL_MS = 30_000
 
 export interface DashboardShellData {
@@ -52,7 +50,6 @@ export interface RegisterPageData {
   inviteRoles?: { id: string; name: string; color: string }[]
   inviterName?: string | null
   instanceName?: string
-  notice?: string
   message?: string
 }
 
@@ -63,13 +60,10 @@ export interface ForgotPasswordPageData {
 
 export interface ResetPasswordPageData {
   kind: 'reset-password'
-  token?: string
 }
 
 export interface VerifyEmailPageData {
   kind: 'verify-email'
-  token?: string
-  signedIn?: boolean
 }
 
 export interface ConnectPageData {
@@ -130,7 +124,6 @@ export interface ProfilePageData extends ProfileClientProps {
 
 export interface UsersPageData {
   kind: 'users'
-  showInvites?: boolean
 }
 
 export interface RolesPageData {
@@ -145,7 +138,6 @@ export interface AuditPageData {
 export interface SettingsPageData {
   kind: 'settings'
   initialConfig: FlareConfig
-  initialSection: (typeof SETTINGS_SECTIONS)[number]
   buildInfo: BuildInfo
   recovery: boolean
   initialEveryoneCanInvite: boolean
@@ -193,19 +185,7 @@ export interface SpaDocumentHead {
   favicon: { href: string; type: string }
 }
 
-export interface SpaDataResponse {
-  title?: string
-  appearance?: AppearanceDocument
-  legacyTheme?: string
-  recovery?: boolean
-  setupComplete?: boolean
-  session?: Session | null
-  showFooter?: boolean
-  showShareFooter?: boolean
-  dashboard?: DashboardShellData | null
-  page?: SpaPageData | null
-  redirectTo?: string
-  notFound?: boolean
+export type SpaDataResponse = Partial<SpaBootstrapPayload> & {
   head?: SpaDocumentHead
 }
 
@@ -238,8 +218,6 @@ export function sessionCacheIdentity(
 const SEARCH_SIGNIFICANT_PATHS: ReadonlySet<string> = new Set([
   '/auth/login',
   '/auth/register',
-  '/auth/reset-password',
-  '/auth/verify-email',
   '/auth/connect',
   '/setup',
   '/dashboard/upload',
@@ -294,15 +272,13 @@ export function readInitialBootstrap(): SpaBootstrapPayload {
   if (cachedInitialBootstrap) return cachedInitialBootstrap
 
   let parsed: Partial<SpaBootstrapPayload> | null = null
-  if (typeof document !== 'undefined') {
-    const element = document.getElementById(BOOTSTRAP_ELEMENT_ID)
-    const raw = element instanceof HTMLScriptElement ? element.text : undefined
-    if (raw) {
-      try {
-        parsed = JSON.parse(raw) as Partial<SpaBootstrapPayload>
-      } catch {
-        parsed = null
-      }
+  const element = document.getElementById(BOOTSTRAP_ELEMENT_ID)
+  const raw = element instanceof HTMLScriptElement ? element.text : undefined
+  if (raw) {
+    try {
+      parsed = JSON.parse(raw) as Partial<SpaBootstrapPayload>
+    } catch {
+      parsed = null
     }
   }
 
@@ -475,7 +451,6 @@ let pendingEarlyLogin: EarlyLoginState | null = null
  * shell right before React mounts, then clear the temporary window handoff.
  */
 export function captureEarlyLoginState(root: Element): void {
-  if (typeof window === 'undefined') return
   const fromWindow = window.__FLARE_EARLY_LOGIN__
   if (fromWindow) {
     delete window.__FLARE_EARLY_LOGIN__
@@ -525,7 +500,6 @@ export function prefetchRouteData(
   href: string,
   sessionIdentity?: string
 ): void {
-  if (typeof window === 'undefined') return
   try {
     const resolved = new URL(href, window.location.origin)
     if (resolved.origin !== window.location.origin) return

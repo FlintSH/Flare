@@ -50,10 +50,8 @@ const RANGES = new Set(['1', '7', '30', 'custom'])
 const LOCAL_TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2})?$/
 const MAX_LENGTH = 200
 
-type AddressValue = string | string[] | null | undefined
-
-function single(value: AddressValue) {
-  return typeof value === 'string' ? value.trim().slice(0, MAX_LENGTH) : ''
+function single(value: string | null) {
+  return value?.trim().slice(0, MAX_LENGTH) ?? ''
 }
 
 /**
@@ -61,7 +59,7 @@ function single(value: AddressValue) {
  * out, so a mistyped link shows the whole log instead of failing.
  */
 export function filtersFromAddress(
-  read: (name: string) => AddressValue
+  read: (name: string) => string | null
 ): Filters {
   const outcome = single(read('outcome'))
   const range = single(read('range'))

@@ -23,7 +23,7 @@ export default function AuthConnectPage({ data }: { data: ConnectPageData }) {
         <Button asChild className="h-11 w-full">
           <Link href="/dashboard">
             Go to your files
-            <ArrowRight aria-hidden="true" />
+            <ArrowRight />
           </Link>
         </Button>
       </AuthShell>

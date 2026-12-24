@@ -15,7 +15,6 @@ import { ProfileClient } from '@/components/profile'
 
 import { DEFAULT_APPEARANCE } from '@/lib/customization/schema'
 import { DEFAULT_PERSONAL_EMBED } from '@/lib/embeds/schema'
-import type { PROFILE_SECTIONS } from '@/lib/preferences/navigation'
 
 const mocks = vi.hoisted(() => ({
   permissions: [] as string[],
@@ -105,7 +104,6 @@ const props = {
   formattedQuota: '',
   formattedUsed: '',
   usagePercentage: 0,
-  initialSection: 'account' as (typeof PROFILE_SECTIONS)[number],
   initialEmbed: DEFAULT_PERSONAL_EMBED,
   appearance: {
     brand: DEFAULT_APPEARANCE.brand,
@@ -189,7 +187,7 @@ describe('profile sections', () => {
   })
 
   it('holds sign-in security, password, sessions and history in Security', () => {
-    open('?section=security', { initialSection: 'security' })
+    open('?section=security')
     expect(screen.getByRole('heading', { name: 'Security' })).toBeTruthy()
     expect(cards()).toEqual([
       'sign-in security',
@@ -240,7 +238,7 @@ describe('profile sections', () => {
         'files.read',
         'links.read',
       ].filter((permission) => permission !== missing)
-      open('?section=data', { initialSection: 'data' })
+      open('?section=data')
       const canExport = !missing
       expect(cards().includes('export')).toBe(canExport)
       const reminder = 'Export what you need first.'
@@ -272,8 +270,7 @@ describe('profile sections', () => {
     ['?section=account#active-sessions', 'active-sessions'],
     ['#active-sessions', 'active-sessions'],
   ])('opens Security for the old address %s', (address, anchor) => {
-    // As the server renders it: it never sees the fragment.
-    open(address, { initialSection: 'account' })
+    open(address)
     expect(screen.getByRole('heading', { name: 'Security' })).toBeTruthy()
     expect(window.location.search + window.location.hash).toBe(
       `?section=security#${anchor}`
@@ -296,7 +293,7 @@ describe('profile sections', () => {
 describe('profile invites', () => {
   it('stays for members who may invite but cannot open Users', () => {
     mocks.permissions = [...MEMBER, 'invites.create']
-    open('?section=invites', { initialSection: 'invites' })
+    open('?section=invites')
     expect(sections()).toContain('Invites')
     expect(screen.getByRole('heading', { name: 'Invites' })).toBeTruthy()
     expect(cards()).toEqual(['invites'])
@@ -310,7 +307,7 @@ describe('profile invites', () => {
   })
 
   it('is not offered without the permission to invite', () => {
-    open('?section=invites', { initialSection: 'invites' })
+    open('?section=invites')
     expect(sections()).not.toContain('Invites')
     expect(screen.getByRole('heading', { name: 'Account' })).toBeTruthy()
   })

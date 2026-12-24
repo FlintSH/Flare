@@ -422,14 +422,12 @@ async function saveFavicon(file: File | null): Promise<string | null> {
 
 export function InstanceSettings({
   initialConfig,
-  initialSection,
   buildInfo,
   recovery = false,
   initialEveryoneCanInvite = false,
   publicAddress = null,
 }: {
   initialConfig: FlareConfig
-  initialSection: (typeof SETTINGS_SECTIONS)[number]
   buildInfo: BuildInfo
   recovery?: boolean
   initialEveryoneCanInvite?: boolean
@@ -446,7 +444,6 @@ export function InstanceSettings({
   const mcpUrl = `${publicAddress ?? browserAddress}/api/mcp`
   const [activeSection, setSection] = usePreferenceSection(
     SETTINGS_SECTIONS,
-    initialSection,
     SETTINGS_SECTION_ALIASES
   )
   const [studioDirty, setStudioDirty] = useState(false)

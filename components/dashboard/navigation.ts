@@ -110,6 +110,10 @@ export const PROFILE_ITEM = {
 const PAGES = [...WORKSPACE_ITEMS, ...ADMIN_ITEMS, PROFILE_ITEM]
 export type DashboardPage = (typeof PAGES)[number]['href']
 
+export function isDashboardPage(path: string): path is DashboardPage {
+  return PAGES.some((item) => item.href === path)
+}
+
 const allowed = (user: Subject, item: NavigationItem) =>
   item.permissions.every((permission) => hasPermission(user, permission))
 

@@ -54,7 +54,6 @@ function show(
       { client: new QueryClient() },
       createElement(InstanceSettings, {
         initialConfig,
-        initialSection: section,
         buildInfo: {
           version: '3.1.0',
           channel: 'stable',

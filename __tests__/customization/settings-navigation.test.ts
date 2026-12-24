@@ -118,56 +118,42 @@ describe('settings permission and legacy navigation', () => {
     expect(mocks.config).not.toHaveBeenCalled()
   })
 
-  it.each([
-    ['appearance', 'appearance'],
-    ['advanced', 'appearance'],
-    ['about', 'general'],
-    ['access', 'access'],
-    ['https://untrusted.example', 'general'],
-    ['appearance&recovery=1', 'general'],
-    [['appearance', 'advanced'], 'general'],
-  ])(
-    'loads an authorized section without exposing email credentials: %s',
-    async (section, expected) => {
-      mocks.config.mockResolvedValue({
-        settings: {
-          appearance: { theme: 'system' },
-          customization: { published: DEFAULT_APPEARANCE },
-          email: { smtp: { password: 'private-mail-password' } },
-          general: {
-            credits: { showFooter: true },
-            mcp: { enabled: false },
-            oidc: { clientSecret: 'private-oidc-secret' },
-            storage: {
-              maxUploadSize: { value: 100, unit: 'MB', unlimited: false },
-              quotas: { enabled: false, default: { value: 1, unit: 'GB' } },
-              s3: {
-                secretAccessKey: 'private-s3-secret',
-                accessKeyId: 'private-s3-key',
-              },
+  it('loads settings without exposing credentials', async () => {
+    mocks.config.mockResolvedValue({
+      settings: {
+        appearance: { theme: 'system' },
+        customization: { published: DEFAULT_APPEARANCE },
+        email: { smtp: { password: 'private-mail-password' } },
+        general: {
+          credits: { showFooter: true },
+          mcp: { enabled: false },
+          oidc: { clientSecret: 'private-oidc-secret' },
+          storage: {
+            maxUploadSize: { value: 100, unit: 'MB', unlimited: false },
+            quotas: { enabled: false, default: { value: 1, unit: 'GB' } },
+            s3: {
+              secretAccessKey: 'private-s3-secret',
+              accessKeyId: 'private-s3-key',
             },
           },
         },
-      })
-      mocks.recovery.mockResolvedValue(false)
-      const bootstrap = await openRoute('/dashboard/settings', { section })
-      expect(bootstrap.redirectTo).toBeUndefined()
-      expect(bootstrap.page?.kind).toBe('settings')
-      if (bootstrap.page?.kind !== 'settings') {
-        throw new Error('Expected settings page payload')
-      }
-      expect(bootstrap.page.initialSection).toBe(expected)
-      expect(bootstrap.page.initialConfig.settings.email.smtp.password).toBe('')
-      expect(JSON.stringify(bootstrap.page)).not.toContain(
-        'private-mail-password'
-      )
-      expect(JSON.stringify(bootstrap.page)).not.toContain(
-        'private-oidc-secret'
-      )
-      expect(JSON.stringify(bootstrap.page)).not.toContain('private-s3-secret')
-      expect(JSON.stringify(bootstrap.page)).not.toContain('private-s3-key')
+      },
+    })
+    mocks.recovery.mockResolvedValue(false)
+    const bootstrap = await openRoute('/dashboard/settings')
+    expect(bootstrap.redirectTo).toBeUndefined()
+    expect(bootstrap.page?.kind).toBe('settings')
+    if (bootstrap.page?.kind !== 'settings') {
+      throw new Error('Expected settings page payload')
     }
-  )
+    expect(bootstrap.page.initialConfig.settings.email.smtp.password).toBe('')
+    expect(JSON.stringify(bootstrap.page)).not.toContain(
+      'private-mail-password'
+    )
+    expect(JSON.stringify(bootstrap.page)).not.toContain('private-oidc-secret')
+    expect(JSON.stringify(bootstrap.page)).not.toContain('private-s3-secret')
+    expect(JSON.stringify(bootstrap.page)).not.toContain('private-s3-key')
+  })
 
   it.each([
     ['1', '&recovery=1'],
@@ -205,33 +191,6 @@ describe('settings permission and legacy navigation', () => {
 })
 
 describe('profile section compatibility', () => {
-  it.each([
-    ['account', 'account'],
-    ['appearance', 'account'],
-    ['security', 'security'],
-    ['uploads', 'uploads'],
-    ['embeds', 'embeds'],
-    ['integrations', 'integrations'],
-    ['data', 'data'],
-    ['advanced', 'account'],
-    [['appearance', 'uploads'], 'account'],
-  ])('loads the canonical section for %s', async (section, expected) => {
-    mocks.user.mockResolvedValue({
-      id: 'operator',
-      storageUsed: 0,
-      preferences: {},
-      _count: { files: 0, shortenedUrls: 0 },
-    })
-    mocks.config.mockResolvedValue(shellConfig)
-    const bootstrap = await openRoute('/dashboard/profile', { section })
-    expect(bootstrap.redirectTo).toBeUndefined()
-    expect(bootstrap.page?.kind).toBe('profile')
-    if (bootstrap.page?.kind !== 'profile') {
-      throw new Error('Expected profile page payload')
-    }
-    expect(bootstrap.page.initialSection).toBe(expected)
-  })
-
   describe('invites', () => {
     const open = (
       permissions: string[],
@@ -296,7 +255,6 @@ describe('profile section compatibility', () => {
       if (bootstrap.page?.kind !== 'profile') {
         throw new Error('Expected profile page payload')
       }
-      expect(bootstrap.page.initialSection).toBe('invites')
       expect(bootstrap.page.invitesInUsers).toBe(false)
     })
   })

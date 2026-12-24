@@ -20,9 +20,9 @@ const harness = vi.hoisted(() => ({
 // Flush state and dependency-aware effects as separate renders, including the
 // render that mounts a newly selected panel before its animation frame runs.
 vi.mock('react', () => ({
-  useState: (initial: unknown) => {
+  useState: (initial: () => unknown) => {
     const index = harness.cursor++
-    if (!(index in harness.slots)) harness.slots[index] = initial
+    if (!(index in harness.slots)) harness.slots[index] = initial()
     return [
       harness.slots[index],
       (value: unknown) => {
@@ -50,6 +50,11 @@ vi.mock('react', () => ({
   },
 }))
 
+vi.mock('@/lib/router/context', () => ({
+  ROUTER_NAVIGATE_EVENT: 'flare:navigate',
+  useRouterContext: () => new URL(href),
+}))
+
 let href: string
 let listeners: Map<string, (event?: Event) => void>
 let frames: Map<number, () => void>
@@ -60,7 +65,6 @@ let target: {
   scrollIntoView: ReturnType<typeof vi.fn>
 } | null
 let history: {
-  state: { __NA: boolean }
   replaceState: ReturnType<typeof vi.fn>
   pushState: ReturnType<typeof vi.fn>
 }
@@ -83,24 +87,16 @@ function renderWith<T>(hook: () => T) {
   return result!
 }
 
-function render(
-  initialSection: (typeof SETTINGS_SECTIONS)[number] = 'appearance'
-) {
+function render() {
   return renderWith(() =>
-    usePreferenceSection(
-      SETTINGS_SECTIONS,
-      initialSection,
-      SETTINGS_SECTION_ALIASES
-    )
+    usePreferenceSection(SETTINGS_SECTIONS, SETTINGS_SECTION_ALIASES)
   )
 }
 
-/** The Profile page, as the server renders it for an address it can't see whole. */
 function renderProfile() {
   return renderWith(() =>
     usePreferenceSection(
       PROFILE_SECTIONS,
-      'account',
       PROFILE_SECTION_ALIASES,
       PROFILE_ANCHOR_ALIASES
     )
@@ -128,7 +124,6 @@ beforeEach(() => {
     href = new URL(value, href).href
   }
   history = {
-    state: { __NA: true },
     replaceState: vi.fn(updateUrl),
     pushState: vi.fn(updateUrl),
   }
@@ -174,7 +169,7 @@ describe('preference browser navigation', () => {
     expect(target!.scrollIntoView).toHaveBeenCalledWith({ block: 'start' })
   })
 
-  it('clears stale card anchors when selecting a section and allows Next to sync its URL', () => {
+  it('clears stale card anchors when selecting a section and lets the router see the new address', () => {
     const [, select] = render()
     select('storage')
     expect(render()[0]).toBe('storage')
@@ -183,8 +178,6 @@ describe('preference browser navigation', () => {
       '',
       '/dashboard/settings?section=storage&recovery=1'
     )
-    // Passing Next's __NA state would bypass its patched history URL sync.
-    expect(history.pushState.mock.calls[0][0]).not.toBe(history.state)
     expect(frames.size).toBe(0)
   })
 
@@ -202,7 +195,7 @@ describe('preference browser navigation', () => {
     expect(render()[0]).toBe('email')
   })
 
-  it('updates the visible section while letting a Next link manage history', () => {
+  it('updates the visible section while letting a link manage history', () => {
     const [, select] = render()
     const originalUrl = href
     history.replaceState.mockClear()

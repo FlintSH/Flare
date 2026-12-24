@@ -68,7 +68,7 @@ describe('RouterProvider external history writes', () => {
     const SECTIONS = ['general', 'appearance', 'email'] as const
     function SettingsProbe() {
       const router = useRouter()
-      const [section] = usePreferenceSection(SECTIONS, 'general')
+      const [section] = usePreferenceSection(SECTIONS)
       const [draft, setDraft] = useState('unsaved-value')
       return createElement(
         'div',
@@ -111,13 +111,43 @@ describe('RouterProvider external history writes', () => {
     expect(screen.getByTestId('draft').textContent).toBe('edited-value')
   })
 
+  it('draws the section a link from another page names, not the first one', async () => {
+    window.history.replaceState(null, '', '/dashboard')
+
+    const SECTIONS = ['general', 'appearance'] as const
+    const drawn = new Set<string>()
+    function Settings() {
+      const [section] = usePreferenceSection(SECTIONS)
+      drawn.add(section)
+      return null
+    }
+    function App() {
+      const router = useRouter()
+      if (usePathname() === '/dashboard/settings')
+        return createElement(Settings)
+      return createElement(
+        'button',
+        {
+          onClick: () => router.push('/dashboard/settings?section=appearance'),
+        },
+        'Open appearance'
+      )
+    }
+    render(createElement(RouterProvider, null, createElement(App)))
+    await act(async () => {
+      fireEvent.click(screen.getByText('Open appearance'))
+    })
+
+    expect([...drawn]).toEqual(['appearance'])
+  })
+
   it('ignores cross-pathname router.push events in usePreferenceSection so destination query stays intact', async () => {
     window.history.replaceState(null, '', '/dashboard/profile?section=account')
 
     const PROFILE_SECTIONS = ['account', 'security'] as const
     function ProfileProbe() {
       const router = useRouter()
-      const [section] = usePreferenceSection(PROFILE_SECTIONS, 'account')
+      const [section] = usePreferenceSection(PROFILE_SECTIONS)
       return createElement(
         'div',
         null,

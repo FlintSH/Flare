@@ -51,7 +51,6 @@ function show(mcp = { enabled: true, administration: true }) {
       { client: new QueryClient() },
       createElement(InstanceSettings, {
         initialConfig: config(mcp),
-        initialSection: 'access',
         buildInfo: {
           version: '3.1.0',
           channel: 'stable',
