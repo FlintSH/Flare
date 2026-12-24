@@ -269,7 +269,7 @@ async function lockPublication(
     },
   })
   if (!user || user.sessionVersion !== actor.sessionVersion)
-    throw new ArchiveError('Sign in again before creating files.', 401)
+    throw new ArchiveError('Sign in again to continue.', 401)
   // Whatever row this takes comes after the role lock and the account's row,
   // the order uploads take a credential's row in.
   await actor.authorize?.(tx)
@@ -390,7 +390,7 @@ async function confirmRead(
   if (!allows(access, 'viewFiles'))
     throw new PermissionError('You no longer have permission for this action')
   if (user.sessionVersion !== actor.sessionVersion)
-    throw new ArchiveError('Sign in again before creating files.', 401)
+    throw new ArchiveError('Sign in again to continue.', 401)
   if (
     !current ||
     current.path !== file.path ||
