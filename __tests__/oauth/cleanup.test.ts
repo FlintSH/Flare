@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { startTransferCleanupWorker } from '@/lib/mcp/worker'
 import { SWEEP_BATCH, inBatches } from '@/lib/oauth/cleanup'
@@ -38,16 +38,48 @@ describe('sweeping in batches', () => {
 })
 
 describe('the cleanup worker', () => {
-  afterEach(() => vi.useRealTimers())
+  let worker: ReturnType<typeof startTransferCleanupWorker> | undefined
+  const swept = () => db.sweep.mock.calls.map(([table]) => table)
+  beforeEach(() => {
+    vi.useFakeTimers()
+    db.sweep.mockReset().mockResolvedValue(0)
+    db.warn.mockReset()
+  })
+  afterEach(() => {
+    worker?.stop()
+    vi.useRealTimers()
+  })
+
+  it('sweeps transfer URLs and sign-in leftovers every 15 minutes, once, until it is stopped', async () => {
+    const run = [
+      'AgentTransfer',
+      'OAuthCode',
+      // Registrations nobody used in a day, then those beyond the newest 500.
+      'OAuthClient',
+      'OAuthClient',
+      'AgentToken',
+      'AgentConnection',
+    ]
+    worker = startTransferCleanupWorker()
+    expect(startTransferCleanupWorker()).toBe(worker)
+    await vi.advanceTimersByTimeAsync(15 * 60_000 - 1)
+    expect(swept()).toEqual([])
+    await vi.advanceTimersByTimeAsync(1)
+    expect(swept()).toEqual(run)
+    await vi.advanceTimersByTimeAsync(15 * 60_000)
+    expect(swept()).toEqual([...run, ...run])
+    worker.stop()
+    await vi.advanceTimersByTimeAsync(15 * 60_000)
+    expect(swept()).toEqual([...run, ...run])
+    expect(db.warn).not.toHaveBeenCalled()
+  })
 
   it('says so on its own line when the sign-in cleanup fails, without what failed, and tries again', async () => {
-    vi.useFakeTimers()
-    const swept = () => db.sweep.mock.calls.map(([table]) => table)
     db.sweep.mockImplementation(async (table) => {
       if (table === 'OAuthClient') throw new Error('Database unavailable')
       return 0
     })
-    const worker = startTransferCleanupWorker()
+    worker = startTransferCleanupWorker()
     await vi.advanceTimersByTimeAsync(15 * 60_000)
     // The transfer sweep had already run.
     expect(swept()).toEqual(['AgentTransfer', 'OAuthCode', 'OAuthClient'])
@@ -58,6 +90,5 @@ describe('the cleanup worker', () => {
     await vi.advanceTimersByTimeAsync(15 * 60_000)
     expect(swept()).toContain('AgentConnection')
     expect(db.warn).toHaveBeenCalledOnce()
-    worker.stop()
   })
 })
