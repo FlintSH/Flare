@@ -19,6 +19,8 @@ export function useLinks(id?: string) {
   const scope = useSessionScope()
   const query = useAccountQuery<{ urls?: ShortLink[] }>(NAME, path, {
     retry: false,
+    // One link is read anew each time: it may be deleted by then.
+    ...(id && { gcTime: 0 }),
   })
   const refresh = useAccountRefresh(NAME)
   return {

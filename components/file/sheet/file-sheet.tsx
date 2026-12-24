@@ -25,7 +25,6 @@ import {
   SheetFrame,
   SheetPlaceholder,
   type SheetStatus,
-  refusedFor,
 } from '@/components/file/sheet/sheet-frame'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -33,7 +32,7 @@ import { SheetDescription, SheetTitle } from '@/components/ui/sheet'
 
 import { sheetNeighbor, sheetSeed } from '@/lib/client/file-sheet'
 import { isEditable } from '@/lib/client/paste-claim'
-import { apiRequest } from '@/lib/client/request'
+import { apiRequest, refusedFor } from '@/lib/client/request'
 import { fileTypeDescription } from '@/lib/files/file-kind'
 import { renameExtension } from '@/lib/files/name'
 import { fileUrls } from '@/lib/files/urls'

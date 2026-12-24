@@ -8,14 +8,13 @@ import { Row, rowTextClassName } from '@/components/file/sheet/rows'
 import {
   SheetFrame,
   SheetPlaceholder,
-  refusedFor,
 } from '@/components/file/sheet/sheet-frame'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { SheetDescription, SheetTitle } from '@/components/ui/sheet'
 
 import { linkCarriesCredential } from '@/lib/client/give'
-import { RefusedRequest, apiRequest } from '@/lib/client/request'
+import { RefusedRequest, apiRequest, refusedFor } from '@/lib/client/request'
 import { withScheme } from '@/lib/links/compose'
 import {
   type ShortLink,

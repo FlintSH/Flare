@@ -11,7 +11,6 @@ import {
   SheetTitle,
 } from '@/components/ui/sheet'
 
-import { RefusedRequest, retryable } from '@/lib/client/request'
 import { cn } from '@/lib/utils'
 
 /** The sheet beside the page: one file's, several files' or a link's. */
@@ -48,12 +47,6 @@ export function SheetFrame({
 }
 
 export type SheetStatus = 'loading' | 'ready' | 'missing' | 'failed'
-
-/** Refused for what was asked, such as a malformed id: there is nothing to open. */
-export const refusedFor = (failure: unknown) =>
-  failure instanceof RefusedRequest &&
-  failure.status >= 400 &&
-  !retryable(failure)
 
 /** Opening, missing, or failed: what a sheet shows without its file or link. */
 export function SheetPlaceholder({

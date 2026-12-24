@@ -53,6 +53,12 @@ export function retryable(error: unknown) {
   )
 }
 
+/** Refused for what was asked, such as a malformed id: there is nothing to open. */
+export const refusedFor = (failure: unknown) =>
+  failure instanceof RefusedRequest &&
+  failure.status >= 400 &&
+  !retryable(failure)
+
 interface AnswerOptions {
   signal?: AbortSignal
   /** The message for a refusal that gives no reason. */
