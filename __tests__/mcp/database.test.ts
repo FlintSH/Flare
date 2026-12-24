@@ -4936,7 +4936,7 @@ suite.sequential('MCP against disposable PostgreSQL', () => {
         const URL_REFUSED =
           'This upload URL may no longer be used: its connection lost upload access, or the MCP server was turned off.'
         const CALL_REFUSED =
-          'This connection was disconnected, or lost upload access, while the file was being uploaded. Nothing was published.'
+          'This connection was disconnected or lost upload access, or the MCP server was turned off, while the file was being uploaded. Nothing was published.'
         /** An upload URL answering that it may no longer be used. */
         async function expectUrlRefused(answer: unknown) {
           const response = answer as Response

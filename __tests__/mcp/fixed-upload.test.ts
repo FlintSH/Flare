@@ -990,6 +990,12 @@ describe('the type of an upload whose options its caller fixed', () => {
       'application/x-zip-compressed',
     ],
     ['text named as text', Buffer.from('notes'), 'text/plain', 'text/plain'],
+    [
+      'text that begins like a bitmap',
+      Buffer.from('BMW is a car maker.'),
+      'text/plain',
+      'text/plain',
+    ],
   ])(
     'keeps the type the sender named for %s',
     async (_what, body, claimed, kept) => {
