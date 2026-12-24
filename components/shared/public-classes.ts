@@ -20,4 +20,4 @@ export const pagePanelClassName =
 
 /** The one link style on sign-in cards and public prompts. */
 export const authLinkClassName =
-  'rounded-sm font-medium text-foreground underline underline-offset-4 transition-colors hover:text-primary hover:decoration-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background'
+  'rounded-sm font-medium text-foreground underline underline-offset-4 transition-colors hover:text-primary hover:decoration-2'

@@ -1,5 +1,3 @@
-'use client'
-
 import {
   type PointerEvent,
   type RefObject,
@@ -30,10 +28,9 @@ import {
   checkerClassName,
   checkerToneFor,
 } from '@/components/file/checker-tone'
+import { copyAndSay } from '@/components/shared/copy-and-say'
 
 import { cn } from '@/lib/utils'
-
-import { useToast } from '@/hooks/use-toast'
 
 export interface LightboxImage {
   id: string
@@ -47,13 +44,12 @@ export interface LightboxImage {
 interface ImageLightboxProps {
   images: LightboxImage[]
   index: number
-  onIndexChange: (index: number) => void
+  /** Goes to the image before or after this one. */
+  onMove?: (step: -1 | 1) => void
   onClose: () => void
   fallbackFocusRef?: RefObject<HTMLElement | null>
   hasPrevious?: boolean
   hasNext?: boolean
-  onPrevious?: () => void
-  onNext?: () => void
   navigationPending?: boolean
   positionLabel?: string
   /** Offer Copy link; the library passes the viewer's `files.share` permission. */
@@ -76,21 +72,16 @@ const controlClass =
 export function ImageLightbox({
   images,
   index,
-  onIndexChange,
+  onMove,
   onClose,
   fallbackFocusRef,
-  hasPrevious: hasPreviousProp,
-  hasNext: hasNextProp,
-  onPrevious,
-  onNext,
+  hasPrevious = index > 0,
+  hasNext = index < images.length - 1,
   navigationPending = false,
   positionLabel,
   canCopyLink = false,
   copyAs,
 }: ImageLightboxProps) {
-  const { toast } = useToast()
-  const hasPrevious = hasPreviousProp ?? index > 0
-  const hasNext = hasNextProp ?? index < images.length - 1
   // What had focus when the viewer opened, read before the dialog (which
   // portals in on a later render) moves focus into itself.
   const opener = useRef<HTMLElement | null>(null)
@@ -117,16 +108,10 @@ export function ImageLightbox({
   }, [])
   const current = images[index]
   const previous = () => {
-    if (!navigationPending && hasPrevious) {
-      if (onPrevious) onPrevious()
-      else onIndexChange(index - 1)
-    }
+    if (!navigationPending && hasPrevious) onMove?.(-1)
   }
   const next = () => {
-    if (!navigationPending && hasNext) {
-      if (onNext) onNext()
-      else onIndexChange(index + 1)
-    }
+    if (!navigationPending && hasNext) onMove?.(1)
   }
 
   if (!current) return null
@@ -194,24 +179,16 @@ export function ImageLightbox({
                 className={controlClass}
                 aria-label={copyAs?.label ?? 'Copy link'}
                 title={copyAs?.label ?? 'Copy link'}
-                onClick={async () => {
-                  try {
-                    const link = new URL(
-                      current.shareUrl!,
-                      window.location.origin
-                    ).href
-                    await navigator.clipboard.writeText(
-                      copyAs ? copyAs.text(link, current) : link
-                    )
-                    toast({ title: 'Link copied' })
-                  } catch {
-                    toast({
-                      title: 'Couldn’t copy the link',
-                      description:
-                        'Open the share page and copy its address from your browser.',
-                      variant: 'destructive',
-                    })
-                  }
+                onClick={() => {
+                  const link = new URL(
+                    current.shareUrl!,
+                    window.location.origin
+                  ).href
+                  void copyAndSay(copyAs ? copyAs.text(link, current) : link, {
+                    done: 'Link copied',
+                    failed: 'Couldn’t copy the link',
+                    hint: 'Open the share page and copy its address from your browser.',
+                  })
                 }}
               >
                 <Link className="h-5 w-5" />

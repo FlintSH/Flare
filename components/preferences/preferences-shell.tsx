@@ -119,7 +119,7 @@ export function PreferencesShell<T extends string>({
                 onClick={() => selectSection(section.id)}
                 aria-current={activeSection === section.id ? 'page' : undefined}
                 className={cn(
-                  'flex items-start gap-2.5 rounded-xl border px-3 py-2.5 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background',
+                  'flex items-start gap-2.5 rounded-xl border px-3 py-2.5 text-left transition-colors',
                   activeSection === section.id
                     ? 'border-border bg-panel text-foreground shadow-sm'
                     : 'border-transparent text-muted-foreground hover:bg-muted/40 hover:text-foreground'

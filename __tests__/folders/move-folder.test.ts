@@ -12,11 +12,8 @@ import {
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { FolderDialog } from '@/components/folders/folder-dialog'
-import { movedFolderToast } from '@/components/folders/folder-words'
 
-import type { FolderView } from '@/lib/folders/schema'
-
-import { choosableFolders } from '@/hooks/use-folders'
+import type { FolderView } from '@/lib/folders/constants'
 
 const harness = vi.hoisted(() => ({
   permissions: [] as string[],
@@ -37,7 +34,7 @@ vi.mock('@/lib/auth/client', () => ({
 }))
 
 vi.mock('@/hooks/use-toast', () => ({
-  useToast: () => ({ toast: harness.toast }),
+  toast: harness.toast,
 }))
 
 const folder = (id: string, parentId: string | null = null): FolderView => ({
@@ -89,34 +86,6 @@ afterEach(async () => {
 })
 
 describe('moving a folder', () => {
-  it('offers every folder but itself and what is inside it', () => {
-    const offered = (id: string) =>
-      choosableFolders(folders, [id]).map((entry) => entry.id)
-    expect(offered('Work')).toEqual(['Travel'])
-    expect(offered('Receipts')).toEqual(['Work', 'Travel'])
-    // Its own parent stays: that row is where it is now.
-    expect(offered('2026')).toEqual(['Work', 'Receipts', 'Travel'])
-  })
-
-  it('says where the folder went, in one line', () => {
-    expect(movedFolderToast(folders, 'Receipts')).toEqual({
-      title: 'Moved to Work / Receipts',
-    })
-    expect(movedFolderToast(folders, 'Travel')).toEqual({
-      title: 'Moved to Travel',
-    })
-  })
-
-  it('names the top level', () => {
-    expect(movedFolderToast(folders, null)).toEqual({
-      title: 'Moved to the top level',
-    })
-  })
-
-  it('says no more than it knows about a folder it has not listed', () => {
-    expect(movedFolderToast(folders, 'gone')).toEqual({ title: 'Folder moved' })
-  })
-
   it('sends PATCH /api/folders/:id and toasts one line on move', async () => {
     const requests: { url: string; method?: string; body?: unknown }[] = []
     vi.stubGlobal(

@@ -235,7 +235,7 @@ export function EmbedCardFields({
                   // The text size of the inputs beside it, phones included.
                   className={cn(
                     'resize-y text-base md:text-sm',
-                    invalid && 'border-danger focus-visible:ring-danger'
+                    invalid && 'border-danger focus-visible:outline-danger'
                   )}
                 />
               ) : (

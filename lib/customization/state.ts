@@ -8,22 +8,15 @@ import {
   appearancePackSchema,
 } from './schema'
 
-export class CustomizationError extends HttpError {
-  constructor(message: string, status = 400) {
-    super(status, message)
-    this.name = 'CustomizationError'
-  }
-}
-
 export function transitionAppearance(
   current: CustomizationState,
   command: AppearanceCommand,
   now = new Date().toISOString()
 ): CustomizationState {
   if (command.revision !== current.revision) {
-    throw new CustomizationError(
-      'Appearance changed in another tab. Reload before saving your draft.',
-      409
+    throw new HttpError(
+      409,
+      'Appearance changed in another tab. Reload before saving your draft.'
     )
   }
   const next = { ...current, revision: current.revision + 1 }
@@ -58,9 +51,7 @@ export function transitionAppearance(
       }
     case 'restore':
       if (!current.previous)
-        throw new CustomizationError(
-          'There is no previous appearance to restore.'
-        )
+        throw new HttpError(400, 'There is no previous appearance to restore.')
       return {
         ...next,
         published: current.previous,

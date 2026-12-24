@@ -34,7 +34,7 @@ export function ChipRadio<Value extends string>({
           value={value}
           disabled={disabled}
           onChange={(event) => onValueChange(event.target.value as Value)}
-          className="h-10 w-full min-w-0 rounded-lg border bg-background px-2 text-sm font-medium focus-visible:ring-2 focus-visible:ring-ring sm:hidden"
+          className="h-10 w-full min-w-0 rounded-lg border bg-background px-2 text-sm font-medium sm:hidden"
         >
           {options.map((option) => (
             <option key={option.value} value={option.value}>
@@ -60,7 +60,7 @@ export function ChipRadio<Value extends string>({
             key={option.value}
             value={option.value}
             data-flare-control=""
-            className="inline-flex h-9 items-center whitespace-nowrap rounded-lg border bg-muted/30 px-3 text-sm font-medium text-muted-foreground transition-colors hover:border-primary/50 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background disabled:pointer-events-none disabled:opacity-50 data-[state=checked]:border-primary data-[state=checked]:bg-primary/5 data-[state=checked]:text-foreground sm:h-8"
+            className="inline-flex h-9 items-center whitespace-nowrap rounded-lg border bg-muted/30 px-3 text-sm font-medium text-muted-foreground transition-colors hover:border-primary/50 hover:text-foreground disabled:pointer-events-none disabled:opacity-50 data-[state=checked]:border-primary data-[state=checked]:bg-primary/5 data-[state=checked]:text-foreground sm:h-8"
           >
             {option.label}
           </RadioGroupPrimitive.Item>

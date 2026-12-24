@@ -1,3 +1,4 @@
+// @vitest-environment jsdom
 import type { FileType } from '@/types/components/file'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -6,68 +7,9 @@ import type { GalleryPage } from '@/lib/library/gallery'
 
 import { useImageGallery } from '@/hooks/use-image-gallery'
 
-const harness = vi.hoisted(() => ({
-  slots: [] as unknown[],
-  cursor: 0,
-  dirty: false,
-  effects: [] as (() => void)[],
-  fetch: vi.fn(),
-  toast: vi.fn(),
-}))
+import { hookRenderer } from '../fixtures/hook'
 
-// Match dependency-aware effects and callbacks so data refreshes and explicit
-// filter changes exercise the hook's real cleanup and request ownership.
-vi.mock('react', () => ({
-  useState: (initial: unknown) => {
-    const index = harness.cursor++
-    if (!(index in harness.slots)) harness.slots[index] = initial
-    return [
-      harness.slots[index],
-      (value: unknown) => {
-        const next =
-          typeof value === 'function' ? value(harness.slots[index]) : value
-        if (!Object.is(harness.slots[index], next)) harness.dirty = true
-        harness.slots[index] = next
-      },
-    ]
-  },
-  useRef: (initial: unknown) => {
-    const index = harness.cursor++
-    if (!(index in harness.slots)) harness.slots[index] = { current: initial }
-    return harness.slots[index]
-  },
-  useCallback: (callback: unknown, dependencies: unknown[]) => {
-    const index = harness.cursor++
-    const previous = harness.slots[index] as
-      { callback: unknown; dependencies: unknown[] } | undefined
-    if (
-      !previous ||
-      dependencies.some(
-        (value, i) => !Object.is(value, previous.dependencies[i])
-      )
-    ) {
-      harness.slots[index] = { callback, dependencies }
-      return callback
-    }
-    return previous.callback
-  },
-  useEffect: (effect: () => void | (() => void), dependencies: unknown[]) => {
-    const index = harness.cursor++
-    const previous = harness.slots[index] as
-      { dependencies: unknown[]; cleanup?: () => void } | undefined
-    if (
-      previous &&
-      dependencies.every((value, i) =>
-        Object.is(value, previous.dependencies[i])
-      )
-    )
-      return
-    harness.effects.push(() => {
-      previous?.cleanup?.()
-      harness.slots[index] = { dependencies, cleanup: effect() }
-    })
-  },
-}))
+const harness = vi.hoisted(() => ({ fetch: vi.fn(), toast: vi.fn() }))
 
 vi.mock('@/hooks/use-toast', () => ({ toast: harness.toast }))
 
@@ -110,19 +52,10 @@ type HookProps = {
 }
 const initialProps: HookProps = { filters, files, refreshKey: 0 }
 
-function render(props: HookProps = initialProps) {
-  let result!: ReturnType<typeof useImageGallery>
-  do {
-    harness.dirty = false
-    harness.cursor = 0
-    harness.effects = []
-    // Each iteration models one explicit render; React is mocked above.
-    // eslint-disable-next-line react-hooks/rules-of-hooks
-    result = useImageGallery(props.filters, props.files, props.refreshKey)
-    harness.effects.forEach((effect) => effect())
-  } while (harness.dirty)
-  return result
-}
+const hook = hookRenderer((props: HookProps) =>
+  useImageGallery(props.filters, props.files, props.refreshKey)
+)
+const render = (props = initialProps) => hook.render(props)
 
 const pageResponse = ({ files, pagination }: GalleryPage) =>
   Response.json({ data: files, pagination })
@@ -156,12 +89,14 @@ function neighborRequest(call: number) {
 }
 
 beforeEach(() => {
-  harness.slots = []
   vi.clearAllMocks()
   vi.stubGlobal('fetch', harness.fetch)
 })
 
-afterEach(() => vi.unstubAllGlobals())
+afterEach(() => {
+  hook.unmount()
+  vi.unstubAllGlobals()
+})
 
 describe('image gallery refresh lifecycle', () => {
   it('opens on the chosen image alone and finds its neighbors by its ID', async () => {

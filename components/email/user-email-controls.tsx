@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useQuery } from '@tanstack/react-query'
 
 import { FormError } from '@/components/shared/form-error'
 import { Button } from '@/components/ui/button'
@@ -6,43 +6,41 @@ import { Button } from '@/components/ui/button'
 import { apiRequest } from '@/lib/client/request'
 import type { UserEmailStatus } from '@/lib/email/eligibility'
 
+import { useAccountQuery } from '@/hooks/use-account-query'
 import { useFormRequest } from '@/hooks/use-form-request'
 
 import { fetchEmailCapabilities } from './api'
 
 export function UserEmailControls({ userId }: { userId: string }) {
-  const [status, setStatus] = useState<UserEmailStatus | null>(null)
-  const [enabled, setEnabled] = useState(false)
-  const { busy, error, setError, message, setMessage, run } = useFormRequest()
-  const refresh = useCallback(async () => {
-    const result = await apiRequest<UserEmailStatus>(
-      `/api/users/${encodeURIComponent(userId)}/email`
-    )
-    setStatus(result)
-  }, [userId])
-  useEffect(() => {
-    let active = true
-    fetchEmailCapabilities()
-      .then(async (capabilities) => {
-        if (!active || !capabilities.enabled) return
-        setEnabled(true)
-        await refresh()
-      })
-      .catch(() => {
-        if (active) setError('Couldn’t load email controls.')
-      })
-    return () => {
-      active = false
-    }
-  }, [refresh, setError])
+  const path = `/api/users/${encodeURIComponent(userId)}/email`
+  const { data: capabilities } = useQuery({
+    queryKey: ['email-capabilities'],
+    queryFn: fetchEmailCapabilities,
+    staleTime: 0,
+  })
+  const enabled = capabilities?.enabled === true
+  const {
+    data: status,
+    error: loadError,
+    refetch,
+  } = useAccountQuery<UserEmailStatus>('user-email', path, { enabled })
+  const {
+    busy,
+    error: actionError,
+    message,
+    setMessage,
+    run,
+  } = useFormRequest()
+  const error =
+    actionError || (loadError ? 'Couldn’t load email controls.' : '')
   const action = (value: 'exempt' | 'require' | 'resend') =>
     run(async () => {
-      const result = await apiRequest<{ message: string }>(
-        `/api/users/${encodeURIComponent(userId)}/email`,
-        { body: { action: value }, fallback: 'Couldn’t update email policy.' }
-      )
+      const result = await apiRequest<{ message: string }>(path, {
+        body: { action: value },
+        fallback: 'Couldn’t update email policy.',
+      })
       setMessage(result.message)
-      await refresh()
+      await refetch()
     })
   if (!enabled) return null
   return (

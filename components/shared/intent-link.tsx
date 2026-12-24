@@ -1,5 +1,3 @@
-'use client'
-
 import Link, { type LinkProps, useLinkStatus } from '@/lib/router/link'
 
 /**

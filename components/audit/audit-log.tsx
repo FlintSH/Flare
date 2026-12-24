@@ -6,8 +6,6 @@ import {
   AlertCircle,
   CheckCircle2,
   ChevronDown,
-  ChevronLeft,
-  ChevronRight,
   RefreshCw,
   Search,
   Shield,
@@ -17,6 +15,7 @@ import {
 
 import { PageHeader, pagePanelClassName } from '@/components/layout/page-header'
 import { PersonSearch } from '@/components/roles/person-search'
+import { Pager } from '@/components/shared/pager'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -711,7 +710,7 @@ function AdvancedFilters({
       >
         <summary
           data-flare-control
-          className="w-fit cursor-pointer rounded-sm text-sm font-medium text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
+          className="w-fit cursor-pointer rounded-sm text-sm font-medium text-muted-foreground transition-colors hover:text-foreground"
         >
           {canFindPeople
             ? 'Filter by target or request ID'
@@ -898,7 +897,7 @@ function PersonFilter({
               type="button"
               data-flare-control
               className={cn(
-                'flex h-9 w-full items-center justify-between gap-2 rounded-md border border-control bg-transparent px-3 py-1 text-left text-base shadow-sm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background md:text-sm',
+                'flex h-9 w-full items-center justify-between gap-2 rounded-md border border-control bg-transparent px-3 py-1 text-left text-base shadow-sm transition-colors md:text-sm',
                 id && 'pr-9'
               )}
             >
@@ -1034,30 +1033,15 @@ function ActivitySection({
         </div>
       )}
       {!error && result && result.total > 0 && (
-        <div className="flex flex-wrap items-center justify-between gap-3 px-6 py-4">
-          <p className="text-xs text-muted-foreground">
-            Page {result.page} of {result.pages}
-          </p>
-          <div className="flex gap-2">
-            <Button
-              size="sm"
-              variant="outline"
-              disabled={loading || page <= 1}
-              onClick={() => onPage(page - 1)}
-            >
-              <ChevronLeft className="h-4 w-4" />
-              Previous
-            </Button>
-            <Button
-              size="sm"
-              variant="outline"
-              disabled={loading || page >= result.pages || page >= 100000}
-              onClick={() => onPage(page + 1)}
-            >
-              Next
-              <ChevronRight className="h-4 w-4" />
-            </Button>
-          </div>
+        <div className="px-6 py-4">
+          <Pager
+            label="Activity pages"
+            page={page}
+            // The log answers for no page beyond this one.
+            pages={Math.min(result.pages, 100000)}
+            busy={loading}
+            onPage={onPage}
+          />
         </div>
       )}
     </section>

@@ -20,7 +20,10 @@ import {
 } from 'vitest'
 
 import type { BatchAction } from '@/components/dashboard/file-card/actions'
-import { LibraryDialogs } from '@/components/dashboard/file-grid/library-parts'
+import {
+  type LibraryDialog,
+  LibraryDialogs,
+} from '@/components/dashboard/file-grid/library-parts'
 import { returnToSelectionBar } from '@/components/dashboard/file-grid/selection-focus'
 import {
   CreateArchiveDialog,
@@ -57,7 +60,6 @@ vi.mock('@/lib/auth/client', () => ({
 vi.mock('@tanstack/react-query', () => ({ useQueryClient: () => ({}) }))
 vi.mock('@/hooks/use-toast', () => ({
   toast: harness.toast,
-  useToast: () => ({ toast: harness.toast }),
 }))
 vi.mock('@/lib/library/changes', () => ({ libraryChanged: async () => {} }))
 vi.mock(
@@ -91,8 +93,10 @@ const closed = vi.fn()
 /** The selection and its open dialog, held as the file grid holds them. */
 function Library({ opened }: { opened: BatchAction }) {
   const [selected, setSelected] = useState(() => [file('a'), file('b')])
-  const [files, setFiles] = useState<FileType[] | null>(selected)
-  const of = (action: BatchAction) => (action === opened ? files : null)
+  const [dialog, setDialog] = useState<LibraryDialog | null>({
+    action: opened,
+    files: selected,
+  })
   return createElement(
     'div',
     null,
@@ -102,22 +106,8 @@ function Library({ opened }: { opened: BatchAction }) {
       selected.map((entry) => `${entry.id} ${entry.visibility}`).join(', ')
     ),
     createElement(LibraryDialogs, {
-      dialogs: {
-        managingTags: false,
-        setManagingTags: () => {},
-        browsingArchive: null,
-        setBrowsingArchive: () => {},
-        taggingFiles: of('editTags'),
-        setTaggingFiles: setFiles,
-        movingFiles: of('move'),
-        setMovingFiles: setFiles,
-        creatingArchive: of('createArchive'),
-        setCreatingArchive: setFiles,
-        deletingFiles: of('delete'),
-        setDeletingFiles: setFiles,
-        editingFiles: of('access'),
-        setEditingFiles: setFiles,
-      },
+      dialog,
+      onDialogChange: setDialog,
       filters: readLibraryFilters(new URLSearchParams()),
       onTagDeleted: () => {},
       onClosed: closed,

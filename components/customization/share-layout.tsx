@@ -24,7 +24,7 @@ export function PublicHeader() {
             publicChipClassName,
             // The flame carries a little space on its left, so the chip's
             // left padding is smaller to centre it optically.
-            'max-w-[50%] shrink-0 pl-2.5 pr-3.5 transition-colors hover:bg-card focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background sm:pl-3.5 sm:pr-[1.125rem]'
+            'max-w-[50%] shrink-0 pl-2.5 pr-3.5 transition-colors hover:bg-card sm:pl-3.5 sm:pr-[1.125rem]'
           )}
         >
           <InstanceBrand />

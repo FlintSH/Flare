@@ -13,7 +13,7 @@ import { Label } from '@/components/ui/label'
 
 import { signIn } from '@/lib/auth/client'
 import { LOCAL_SIGN_IN_PATH, SIGN_IN_PATH } from '@/lib/auth/sign-in'
-import { RefusedRequest, apiRequest } from '@/lib/client/request'
+import { RefusedRequest, apiRequest, errorMessage } from '@/lib/client/request'
 import Link from '@/lib/router/link'
 import { useRouter } from '@/lib/router/navigation'
 import { ACCOUNT_PASSWORD_MIN_LENGTH } from '@/lib/users/account-rules'
@@ -42,9 +42,7 @@ async function registerAndSignIn(account: {
 function registerError(error: unknown) {
   return error instanceof RefusedRequest && error.code?.startsWith('invite_')
     ? `${error.message} Ask the person who invited you for a new link.`
-    : error instanceof Error
-      ? error.message
-      : 'Couldn’t create your account. Try again.'
+    : errorMessage(error, 'Couldn’t create your account. Try again.')
 }
 
 export function RegisterForm({

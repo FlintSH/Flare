@@ -120,7 +120,7 @@ type FormError = { message: string; field?: string }
 
 // The ready step's next-step links, on the same surface as the cards.
 const nextStepClassName =
-  'group rounded-2xl border border-border/60 bg-panel p-6 shadow-sm transition-colors hover:border-primary/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background'
+  'group rounded-2xl border border-border/60 bg-panel p-6 shadow-sm transition-colors hover:border-primary/50'
 
 const initialData: SetupData = {
   admin: { name: '', email: '', password: '' },

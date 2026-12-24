@@ -1,6 +1,4 @@
-'use client'
-
-import { type RefObject, useCallback, useEffect, useState } from 'react'
+import { type RefObject, useEffect, useState } from 'react'
 
 import {
   type MediaKeyAction,
@@ -81,7 +79,7 @@ export function useMedia(ref: RefObject<HTMLMediaElement | null>) {
     return () => listening.abort()
   }, [ref])
 
-  const toggle = useCallback(() => {
+  const toggle = () => {
     const media = ref.current
     if (!media) return
     if (media.paused || media.ended) {
@@ -89,37 +87,28 @@ export function useMedia(ref: RefObject<HTMLMediaElement | null>) {
       // leaves the element paused, which is what the controls then show.
       void media.play().catch(() => {})
     } else media.pause()
-  }, [ref])
+  }
 
-  const seekTo = useCallback(
-    (seconds: number) => {
-      const media = ref.current
-      if (!media || !Number.isFinite(media.duration)) return
-      media.currentTime = Math.min(Math.max(seconds, 0), media.duration)
-    },
-    [ref]
-  )
+  const seekTo = (seconds: number) => {
+    const media = ref.current
+    if (!media || !Number.isFinite(media.duration)) return
+    media.currentTime = Math.min(Math.max(seconds, 0), media.duration)
+  }
 
-  const seekBy = useCallback(
-    (seconds: number) => {
-      const media = ref.current
-      if (media) seekTo(media.currentTime + seconds)
-    },
-    [ref, seekTo]
-  )
+  const seekBy = (seconds: number) => {
+    const media = ref.current
+    if (media) seekTo(media.currentTime + seconds)
+  }
 
-  const setVolume = useCallback(
-    (volume: number) => {
-      const media = ref.current
-      if (!media) return
-      const next = Math.min(Math.max(volume, 0), 1)
-      media.volume = next
-      media.muted = next === 0
-    },
-    [ref]
-  )
+  const setVolume = (volume: number) => {
+    const media = ref.current
+    if (!media) return
+    const next = Math.min(Math.max(volume, 0), 1)
+    media.volume = next
+    media.muted = next === 0
+  }
 
-  const toggleMute = useCallback(() => {
+  const toggleMute = () => {
     const media = ref.current
     if (!media) return
     // Unmuting a player whose volume was dragged to zero would stay silent.
@@ -127,33 +116,30 @@ export function useMedia(ref: RefObject<HTMLMediaElement | null>) {
       media.muted = false
       if (media.volume === 0) media.volume = 0.5
     } else media.muted = true
-  }, [ref])
+  }
 
-  const cycleRate = useCallback(() => {
+  const cycleRate = () => {
     const media = ref.current
     if (media) media.playbackRate = nextPlaybackRate(media.playbackRate)
-  }, [ref])
+  }
 
   /** Performs a keyboard shortcut; full screen is the video player's own. */
-  const perform = useCallback(
-    (action: MediaKeyAction) => {
-      const media = ref.current
-      if (!media) return
-      switch (action.type) {
-        case 'toggle':
-          return toggle()
-        case 'seek':
-          return seekBy(action.by)
-        case 'seekTo':
-          return seekTo(action.fraction * (media.duration || 0))
-        case 'volume':
-          return setVolume((media.muted ? 0 : media.volume) + action.by)
-        case 'mute':
-          return toggleMute()
-      }
-    },
-    [ref, toggle, seekBy, seekTo, setVolume, toggleMute]
-  )
+  const perform = (action: MediaKeyAction) => {
+    const media = ref.current
+    if (!media) return
+    switch (action.type) {
+      case 'toggle':
+        return toggle()
+      case 'seek':
+        return seekBy(action.by)
+      case 'seekTo':
+        return seekTo(action.fraction * (media.duration || 0))
+      case 'volume':
+        return setVolume((media.muted ? 0 : media.volume) + action.by)
+      case 'mute':
+        return toggleMute()
+    }
+  }
 
   return {
     state,

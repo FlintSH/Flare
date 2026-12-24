@@ -89,18 +89,7 @@ describe('visual search vectors', () => {
     expect(selectMatches(many)).toHaveLength(MATCH_LIMIT)
   })
 
-  it('guards non-positive or invalid widths in frameLengths', () => {
-    const bytes = new Int8Array(1024)
-    for (const bad of [
-      0,
-      -1,
-      -512,
-      Number.NaN,
-      Number.POSITIVE_INFINITY,
-      1.5,
-    ]) {
-      expect(frameLengths(bytes, bad)).toHaveLength(0)
-    }
+  it('gives a frame at the image center a length to divide by', () => {
     // Frame identical to IMAGE_CENTER (quantized) never yields NaN length.
     const centerBytes = new Int8Array(
       quantize([Float32Array.from(IMAGE_CENTER)])

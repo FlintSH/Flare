@@ -79,7 +79,7 @@ export function AuthShell({
               href="/"
               className={cn(
                 publicChipClassName,
-                'pl-2.5 pr-3.5 transition-colors hover:bg-card focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background sm:pl-3.5 sm:pr-[1.125rem]'
+                'pl-2.5 pr-3.5 transition-colors hover:bg-card sm:pl-3.5 sm:pr-[1.125rem]'
               )}
             >
               <InstanceBrand />

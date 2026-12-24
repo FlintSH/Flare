@@ -107,7 +107,7 @@ Report, briefly:
 
 - what you did in the app and what happened, before and after for a fix
 - passed, failed, skipped and not run, as separate numbers. Skipped isn't passed.
-  `tests` skips 28: 25 run right after under Bun, 3 need the real OCR model
+  `tests` skips 25, which run right after under Bun
 - screenshots at both sizes when something visible changed
 - what you didn't check
 

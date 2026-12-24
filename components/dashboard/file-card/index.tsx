@@ -1,5 +1,3 @@
-'use client'
-
 import { type MouseEvent, useState } from 'react'
 
 import { FileType } from '@/types/components/file'
@@ -20,7 +18,7 @@ import {
 import { FileActionMenuItems } from '@/components/file/actions/file-action-menu'
 import { useFileActions } from '@/components/file/actions/use-file-actions'
 import { FileTypeIcon } from '@/components/file/file-type-icon'
-import { preloadFileSheet } from '@/components/file/sheet/file-sheet-code'
+import { FileSheet } from '@/components/file/sheet/file-sheet-code'
 import { VideoBadge } from '@/components/file/video-badge'
 import Image from '@/components/shared/image'
 import { Button } from '@/components/ui/button'
@@ -33,8 +31,7 @@ import {
 
 import { openFileSheet } from '@/lib/client/file-sheet'
 import { fileKind, fileTypeLabel, hasThumbnail } from '@/lib/files/file-kind'
-import { thumbnailLoader } from '@/lib/files/urls'
-import type { FolderView } from '@/lib/folders/schema'
+import type { FolderView } from '@/lib/folders/constants'
 import Link from '@/lib/router/link'
 import { cn, formatFileSize, getRelativeTime } from '@/lib/utils'
 
@@ -122,7 +119,7 @@ export function FileCard({
   })
   // The sheet a click opens, and the dialogs its menu opens, come ahead of it.
   const preload = () => {
-    preloadFileSheet()
+    FileSheet.preload()
     preloadDialogs()
   }
   return (
@@ -236,13 +233,12 @@ function CardPreview({
       <>
         <Image
           key={thumbnail}
-          loader={thumbnailLoader}
+          resized
           src={thumbnail}
           alt={file.name}
           fill
           className="object-cover opacity-0 data-[loaded=true]:opacity-100"
           sizes="(min-width: 1280px) 25vw, (min-width: 1024px) 33vw, (min-width: 640px) 50vw, 100vw"
-          loading="lazy"
           // Hide native alt text and the broken-image glyph until the image loads.
           onLoad={(event) => {
             event.currentTarget.dataset.loaded = 'true'

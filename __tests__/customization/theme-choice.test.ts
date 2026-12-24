@@ -50,7 +50,7 @@ vi.mock('@/lib/router/navigation', () => ({
   useLinkStatus: () => ({ pending: false }),
 }))
 vi.mock('@/hooks/use-toast', () => ({
-  useToast: () => ({ toast: mocks.toast }),
+  toast: mocks.toast,
 }))
 
 const PREFERENCES = '/api/customization/preferences'

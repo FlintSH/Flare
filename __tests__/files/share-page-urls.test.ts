@@ -139,7 +139,7 @@ describe('share page addresses', () => {
     const html = await open('clip.webm')
     expect(html.match(/<meta name="twitter:[^>]*>/g)).toEqual([
       '<meta name="twitter:card" content="summary_large_image">',
-      '<meta name="twitter:title" content="clip.webm (1.00 MB)">',
+      '<meta name="twitter:title" content="clip.webm (1 MB)">',
       '<meta name="twitter:description" content="Uploaded by Owner">',
       '<meta name="twitter:image" content="http://share.example/video-poster.png">',
       '<meta name="twitter:image:width" content="1920">',

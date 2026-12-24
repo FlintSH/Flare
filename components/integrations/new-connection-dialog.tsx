@@ -31,7 +31,7 @@ import {
 } from '@/lib/uploads/uploader-clients/catalog'
 import { scrollFadeRef } from '@/lib/utils/scroll-fade'
 
-import { useToast } from '@/hooks/use-toast'
+import { toast } from '@/hooks/use-toast'
 
 import { ChipRadio } from './chip-radio'
 import { sendCommand, useRefreshAfter, whileBusy } from './commands'
@@ -270,7 +270,6 @@ function NewForm({
   const { busy } = dialog
   // "Upload files" was ticked by hand, so its settings open below the tick.
   const [revealed, setRevealed] = useState(false)
-  const { toast } = useToast()
   const refresh = useRefreshAfter(env.refresh)
   useCloseGuard(dialog, { unsaved })
 

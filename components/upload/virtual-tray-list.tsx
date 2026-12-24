@@ -183,8 +183,6 @@ function RowThumb({
           src={preview}
           alt=""
           fill
-          unoptimized
-          sizes="36px"
           onError={() => setBrokenUrl(preview)}
           className="object-cover"
         />

@@ -17,7 +17,11 @@ import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 
 import type { AppearanceDocument } from '@/lib/customization/schema'
-import { showsShareFooter } from '@/lib/customization/sharing'
+import {
+  FILE_PASSWORD_DESCRIPTION,
+  FILE_PASSWORD_TITLE,
+  showsShareFooter,
+} from '@/lib/customization/sharing'
 import { cn } from '@/lib/utils'
 
 import { previewVariables } from './preview-variables'
@@ -210,12 +214,12 @@ function ProtectedSample({ radius }: { radius: number }) {
       style={{ borderRadius: `${radius}rem` }}
     >
       <Lock className="h-7 w-7 mx-auto text-muted-foreground" />
-      <p className="text-sm font-medium">Password protected file</p>
+      <p className="text-sm font-medium">{FILE_PASSWORD_TITLE}</p>
       <p className="text-xs text-muted-foreground">
-        Enter a password to access this file.
+        {FILE_PASSWORD_DESCRIPTION}
       </p>
       <div className="rounded-md border text-xs text-left p-3 text-muted-foreground">
-        Enter password
+        File password
       </div>
       <div className="bg-primary text-primary-foreground rounded-md py-2 text-xs">
         Access file

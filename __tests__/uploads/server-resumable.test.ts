@@ -19,8 +19,8 @@ import { formatFileSize } from '@/lib/utils/size'
 describe('upload size limits (MB, GB, TB, Unlimited)', () => {
   it('supports MB, GB, TB, and unlimited per-file upload limits', () => {
     expect(sizeLimitBytes({ value: 2, unit: 'TB' })).toBe(2 * 1024 ** 4)
-    expect(formatFileSize(1024 * 1024)).toBe('1.00 TB')
-    expect(formatFileSize(1024 * 1024 * 1024)).toBe('1.00 PB')
+    expect(formatFileSize(1024 * 1024)).toBe('1 TB')
+    expect(formatFileSize(1024 * 1024 * 1024)).toBe('1 PB')
 
     const unlimitedConfig = {
       ...DEFAULT_CONFIG,

@@ -54,25 +54,6 @@ describe('placesFor', () => {
     })
   })
 
-  it('sends whoever can open Users › Invites there, others to their own', () => {
-    expect(ids(placesFor(user('invites.create'), { agents: true }))).toEqual(
-      expect.arrayContaining(['my-invites'])
-    )
-    const manager = ids(
-      placesFor(user('users.read', 'invites.create', 'invites.manage'), {
-        agents: true,
-      })
-    )
-    expect(manager).toContain('invites')
-    expect(manager).not.toContain('my-invites')
-    // Managing every invite without the Users page still leaves Profile.
-    const withoutUsers = ids(
-      placesFor(user('invites.create', 'invites.manage'), { agents: true })
-    )
-    expect(withoutUsers).toContain('my-invites')
-    expect(withoutUsers).not.toContain('invites')
-  })
-
   it('splits invites between Users and Profile by the rule the Profile page uses', () => {
     const held: Permission[] = [
       'users.read',
@@ -107,10 +88,6 @@ describe('placesFor', () => {
       ['connections', 'Connections', undefined],
       ['agents', 'AI agents', 'Settings › Access'],
     ])
-  })
-
-  it('has no place for the theme, which the account menu and a row of Find switch', () => {
-    expect(ids(placesFor(everything, { agents: true }))).not.toContain('theme')
   })
 })
 
@@ -250,46 +227,6 @@ describe('matchPlaces', () => {
     expect(
       ids(matchPlaces([files, { ...tags, keywords: ['files'] }], 'files'))
     ).toEqual(['files', 'manage-tags'])
-  })
-
-  // What each word led to before Profile was rearranged, by where it leads now.
-  it.each([
-    ['username', 'account#profile-identity'],
-    ['avatar', 'account#profile-identity'],
-    ['vanity url', 'account#vanity-url'],
-    ['custom url', 'account#vanity-url'],
-    ['mfa', 'security#sign-in-security'],
-    ['passkey', 'security#sign-in-security'],
-    ['recovery codes', 'security#sign-in-security'],
-    ['security', 'security#sign-in-security'],
-    ['password', 'security#password'],
-    ['credentials', 'security#password'],
-    ['devices', 'security#active-sessions'],
-    ['sign out everywhere', 'security#active-sessions'],
-    ['logins', 'security#login-history'],
-    ['itake', 'integrations#connections'],
-    ['flameshot', 'integrations#connections'],
-    ['uploader', 'integrations#connections'],
-    ['upload token', 'integrations#connections'],
-    ['api key', 'integrations#connections'],
-    ['automation', 'integrations#connections'],
-    ['claude', 'integrations#connections'],
-    ['chatgpt', 'integrations#connections'],
-    ['callbacks', 'integrations#webhooks'],
-    ['presets', 'uploads#upload-profiles'],
-    ['default profile', 'uploads#upload-profiles'],
-    ['randomize', 'uploads#upload-profiles'],
-    ['random names', 'uploads#upload-profiles'],
-    ['default expiry', 'uploads#upload-profiles'],
-    ['expiration', 'uploads#upload-profiles'],
-    ['upload defaults', 'uploads#upload-profiles'],
-    ['discord', 'embeds'],
-    ['quota', 'data#storage'],
-    ['backup', 'data#export'],
-  ])('“%s” still leads to %s', (words, target) => {
-    expect(matchPlaces(all, words)[0]?.href).toBe(
-      `/dashboard/profile?section=${target}`
-    )
   })
 
   it('leads a member’s “invite” to their own invites', () => {

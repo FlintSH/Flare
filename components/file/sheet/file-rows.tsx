@@ -1,11 +1,9 @@
-'use client'
-
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useState } from 'react'
 
 import { FileType } from '@/types/components/file'
 
 import { ExpiryRow } from '@/components/file/sheet/expiry-row'
-import { expirySummary } from '@/components/file/sheet/row-helpers'
+import { expirySummary, saveExpiry } from '@/components/file/sheet/row-helpers'
 import { Row, rowTextClassName } from '@/components/file/sheet/rows'
 import { FolderPicker } from '@/components/folders/folder-picker'
 import { TagPicker } from '@/components/tags/tag-picker'
@@ -17,7 +15,7 @@ import {
 } from '@/components/ui/popover'
 
 import { apiRequest } from '@/lib/client/request'
-import { folderPath } from '@/lib/folders/navigation'
+import { folderPath, folderValue } from '@/lib/folders/navigation'
 import { libraryHref } from '@/lib/library/contract'
 import Link from '@/lib/router/link'
 import { cn } from '@/lib/utils'
@@ -35,11 +33,7 @@ export function FileExpiryRow({
   busy: string | null
   run: Run
 }) {
-  // One Date per value: the date dialog resets to it whenever it changes.
-  const expires = useMemo(
-    () => (file.expiresAt ? new Date(file.expiresAt) : null),
-    [file.expiresAt]
-  )
+  const expires = file.expiresAt ? new Date(file.expiresAt) : null
   const outcome = file.expiryAction ?? 'DELETE'
   return (
     <ExpiryRow
@@ -52,20 +46,7 @@ export function FileExpiryRow({
       save={(at, action) =>
         run(
           'expiry',
-          async () => {
-            await apiRequest(`/api/files/${file.id}/expiry`, {
-              ...(at
-                ? { body: { expiresAt: at.toISOString(), action } }
-                : { method: 'DELETE' }),
-              fallback: 'Try again.',
-            })
-            return at
-              ? {
-                  expiresAt: at.toISOString(),
-                  expiryAction: action as FileType['expiryAction'],
-                }
-              : { expiresAt: null }
-          },
+          () => saveExpiry(file.id, at, action),
           at ? 'Expiration set' : 'It no longer expires'
         )
       }
@@ -84,15 +65,8 @@ export function FolderRow({
   canMove: boolean
   run: Run
 }) {
-  const { folders } = useFolders()
+  const folders = useFolders()
   const [choosing, setChoosing] = useState(false)
-  const folder = folders.find(({ id }) => id === file.folderId)
-  // A folder made in the list is chosen before this row hears of it, so the
-  // toast reads its name from the folders as they are once the move saved.
-  const listed = useRef(folders)
-  useEffect(() => {
-    listed.current = folders
-  }, [folders])
   const move = (folderId: string | null) => {
     setChoosing(false)
     if (folderId === (file.folderId ?? null)) return
@@ -105,14 +79,10 @@ export function FolderRow({
         })
         return { folderId }
       },
-      () =>
-        folderId
-          ? `Moved to ${
-              listed.current.some(({ id }) => id === folderId)
-                ? folderPath(listed.current, folderId)
-                : 'the folder'
-            }`
-          : 'Moved to Unfiled'
+      // A folder made in the list just now isn't among these yet.
+      folderId
+        ? `Moved to ${folderPath(folders.folders, folderId) || 'the folder'}`
+        : 'Moved to Unfiled'
     )
   }
   return (
@@ -122,7 +92,7 @@ export function FolderRow({
           href={libraryHref({ folder: file.folderId ?? 'unfiled' })}
           className="flex-1 truncate underline-offset-4 hover:underline"
         >
-          {folder?.name ?? 'Unfiled'}
+          {folderValue(file.folderId, folders)}
         </Link>
         {canMove && (
           <Popover

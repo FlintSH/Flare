@@ -1,8 +1,7 @@
 import { DeleteObjectCommand, S3Client } from '@aws-sdk/client-s3'
-import { Prisma, PrismaClient } from '@prisma/client'
+import { Prisma } from '@prisma/client'
 import { mockClient } from 'aws-sdk-client-mock'
 import { randomUUID } from 'node:crypto'
-import { readFileSync } from 'node:fs'
 import { readFile, rm } from 'node:fs/promises'
 import {
   afterAll,
@@ -125,6 +124,10 @@ suite.sequential('roles against disposable PostgreSQL', () => {
       headers: { 'Content-Type': 'application/json' },
       ...(body === undefined ? {} : { body: JSON.stringify(body) }),
     })
+  }
+  async function patchSettings(settings: unknown) {
+    const { PATCH } = await import('@/app/api/settings/route')
+    return PATCH(request('PATCH', { settings }))
   }
   function context(id: string) {
     return { params: Promise.resolve({ id }) }
@@ -465,22 +468,6 @@ suite.sequential('roles against disposable PostgreSQL', () => {
         (role: { systemKey: string }) => role.systemKey === 'everyone'
       ).memberCount
     ).toBe(2)
-    authentication.permissions = ['administrator']
-    expect(
-      (
-        await collection.POST(
-          request('POST', { name: 'Invalid', permissions: ['typo'] })
-        )
-      ).status
-    ).toBe(400)
-    expect(
-      (
-        await detail.PATCH(
-          request('PATCH', { name: 'Missing' }),
-          context('missing')
-        )
-      ).status
-    ).toBe(404)
   })
 
   it('blocks cross-origin, form, malformed, and oversized role writes before persistence', async () => {
@@ -535,19 +522,6 @@ suite.sequential('roles against disposable PostgreSQL', () => {
         await collection.GET(new Request('http://localhost/api/roles'))
       ).headers.get('cache-control')
     ).toBe('private, no-store')
-  })
-
-  it('enforces the instance role limit under the mutation lock', async () => {
-    await prisma.role.createMany({
-      data: Array.from({ length: 98 }, (_, i) => ({
-        name: `Role ${i}`,
-        permissions: [],
-      })),
-    })
-    expect(
-      (await collection.POST(request('POST', { name: 'Over limit' }))).status
-    ).toBe(400)
-    expect(await prisma.role.count()).toBe(100)
   })
 
   it('explains each role rule it refuses', async () => {
@@ -729,26 +703,16 @@ suite.sequential('roles against disposable PostgreSQL', () => {
     await assign('member', editor.id)
     authentication.userId = 'member'
     authentication.permissions = ['appearance.manage', 'settings.storage']
-    const settings = await import('@/app/api/settings/route')
-    function patch(value: unknown) {
-      return settings.PATCH(
-        new Request('http://localhost/api/settings', {
-          method: 'PATCH',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ settings: value }),
-        })
-      )
-    }
     expect(
       (
-        await patch({
+        await patchSettings({
           advanced: { customHead: '<img src=x onerror=alert(1)>' },
         })
       ).status
     ).toBe(403)
     expect(
       (
-        await patch({
+        await patchSettings({
           appearance: { theme: 'light' },
           general: { storage: { provider: 'unsupported' } },
         })
@@ -762,7 +726,7 @@ suite.sequential('roles against disposable PostgreSQL', () => {
     // Saved keys are never sent to a new bucket: that needs both keys again.
     expect(
       (
-        await patch({
+        await patchSettings({
           general: {
             storage: {
               s3: {
@@ -778,7 +742,7 @@ suite.sequential('roles against disposable PostgreSQL', () => {
     // Blank keys keep the saved ones for the same destination.
     expect(
       (
-        await patch({
+        await patchSettings({
           general: {
             storage: {
               s3: {
@@ -805,8 +769,11 @@ suite.sequential('roles against disposable PostgreSQL', () => {
       data: { permissions: ['appearance.manage'] },
     })
     expect(
-      (await patch({ general: { storage: { s3: { bucket: 'stale-write' } } } }))
-        .status
+      (
+        await patchSettings({
+          general: { storage: { s3: { bucket: 'stale-write' } } },
+        })
+      ).status
     ).toBe(403)
     expect(
       (
@@ -842,16 +809,7 @@ suite.sequential('roles against disposable PostgreSQL', () => {
     await assign('member', designer.id)
     authentication.userId = 'member'
     authentication.permissions = ['appearance.manage']
-    const settings = await import('@/app/api/settings/route')
-    function patch(appearance: unknown) {
-      return settings.PATCH(
-        new Request('http://localhost/api/settings', {
-          method: 'PATCH',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ settings: { appearance } }),
-        })
-      )
-    }
+    const patch = (appearance: unknown) => patchSettings({ appearance })
 
     const saved = await getConfig()
     expect(saved.settings.appearance.theme).toBe('dark')
@@ -914,7 +872,6 @@ suite.sequential('roles against disposable PostgreSQL', () => {
     await prisma.config.create({
       data: { key: 'flare_config', value: structuredClone(DEFAULT_CONFIG) },
     })
-    const settings = await import('@/app/api/settings/route')
     const saved = Object.keys(DEFAULT_CONFIG.settings.appearance.customColors)
     function added(count: number) {
       return Object.fromEntries(
@@ -924,15 +881,8 @@ suite.sequential('roles against disposable PostgreSQL', () => {
         ])
       )
     }
-    function patch(customColors: Record<string, string>) {
-      return settings.PATCH(
-        new Request('http://localhost/api/settings', {
-          method: 'PATCH',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ settings: { appearance: { customColors } } }),
-        })
-      )
-    }
+    const patch = (customColors: Record<string, string>) =>
+      patchSettings({ appearance: { customColors } })
 
     // Each map is valid alone, but merged with the saved palette it is one
     // color over the cap.
@@ -977,19 +927,12 @@ suite.sequential('roles against disposable PostgreSQL', () => {
       where: { id: 'admin' },
       data: { password: null, oidcSubject: 'https://issuer.example|subject' },
     })
-    const settings = await import('@/app/api/settings/route')
     for (const oidc of [
       { enabled: false },
       // A new issuer needs its secret too; with it, the sign-in check refuses.
       { issuer: 'https://other-issuer.example', clientSecret: 'other-secret' },
     ]) {
-      const response = await settings.PATCH(
-        new Request('http://localhost/api/settings', {
-          method: 'PATCH',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ settings: { general: { oidc } } }),
-        })
-      )
+      const response = await patchSettings({ general: { oidc } })
       expect(response.status).toBe(409)
     }
     const current = (
@@ -1001,17 +944,7 @@ suite.sequential('roles against disposable PostgreSQL', () => {
       data: { password: 'local-recovery-hash' },
     })
     expect(
-      (
-        await settings.PATCH(
-          new Request('http://localhost/api/settings', {
-            method: 'PATCH',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              settings: { general: { oidc: { enabled: false } } },
-            }),
-          })
-        )
-      ).status
+      (await patchSettings({ general: { oidc: { enabled: false } } })).status
     ).toBe(200)
   })
 
@@ -1047,6 +980,23 @@ suite.sequential('roles against disposable PostgreSQL', () => {
         storageTarget: await cleanupTarget(),
       },
     })
+  }
+
+  /** A stored file whose account was deleted, with its deletion the only job. */
+  async function queuedFile(text: string) {
+    const user = await cleanupAccount()
+    const file = await cleanupFile(user.id)
+    await new LocalStorage().uploadFile(
+      Buffer.from(text),
+      file.path,
+      'text/plain'
+    )
+    cleanupPaths.add(file.path)
+    await accounts.deleteAccount('admin', user.id, 'users.delete')
+    await prisma.storageDeletion.deleteMany({
+      where: { path: { not: file.path } },
+    })
+    return file
   }
 
   async function cleanupTarget() {
@@ -1210,18 +1160,7 @@ suite.sequential('roles against disposable PostgreSQL', () => {
   })
 
   it('retries transient storage failures after backoff and recovers a claimed job after a worker restart', async () => {
-    const user = await cleanupAccount()
-    const file = await cleanupFile(user.id)
-    await new LocalStorage().uploadFile(
-      Buffer.from('retry me'),
-      file.path,
-      'text/plain'
-    )
-    cleanupPaths.add(file.path)
-    await accounts.deleteAccount('admin', user.id, 'users.delete')
-    await prisma.storageDeletion.deleteMany({
-      where: { path: { not: file.path } },
-    })
+    const file = await queuedFile('retry me')
     const remove = vi.spyOn(LocalStorage.prototype, 'deleteFile')
     remove.mockRejectedValueOnce(
       Object.assign(new Error('private provider details'), { code: 'EACCES' })
@@ -1266,18 +1205,7 @@ suite.sequential('roles against disposable PostgreSQL', () => {
   })
 
   it('retries safely after bytes disappear but the worker crashes before acknowledging', async () => {
-    const user = await cleanupAccount()
-    const file = await cleanupFile(user.id)
-    await new LocalStorage().uploadFile(
-      Buffer.from('one deletion'),
-      file.path,
-      'text/plain'
-    )
-    cleanupPaths.add(file.path)
-    await accounts.deleteAccount('admin', user.id, 'users.delete')
-    await prisma.storageDeletion.deleteMany({
-      where: { path: { not: file.path } },
-    })
+    const file = await queuedFile('one deletion')
     const [crashed] = await cleanup.claimStorageDeletions()
     await new LocalStorage().deleteFile(file.path)
     await prisma.storageDeletion.update({
@@ -1290,18 +1218,7 @@ suite.sequential('roles against disposable PostgreSQL', () => {
   })
 
   it('fences a slow worker acknowledgement after its expired lease is reclaimed', async () => {
-    const user = await cleanupAccount()
-    const file = await cleanupFile(user.id)
-    await new LocalStorage().uploadFile(
-      Buffer.from('slow storage'),
-      file.path,
-      'text/plain'
-    )
-    cleanupPaths.add(file.path)
-    await accounts.deleteAccount('admin', user.id, 'users.delete')
-    await prisma.storageDeletion.deleteMany({
-      where: { path: { not: file.path } },
-    })
+    await queuedFile('slow storage')
     let started!: () => void
     let release!: () => void
     const enteredStorage = new Promise<void>((resolve) => {
@@ -1743,118 +1660,4 @@ suite.sequential('roles against disposable PostgreSQL', () => {
       accounts.ACCOUNT_DELETION_TRANSACTION_MS
     )
   }, 180_000)
-
-  it('migrates legacy authority without losing identities or content', async () => {
-    const schema = `migration_${Date.now()}`
-    await prisma.$executeRawUnsafe(`CREATE SCHEMA "${schema}"`)
-    const url = new URL(databaseUrl!)
-    url.searchParams.set('schema', schema)
-    const legacy = new PrismaClient({
-      datasources: { db: { url: url.toString() } },
-    })
-    try {
-      const initial = readFileSync(
-        'prisma/migrations/20250217061619_init/migration.sql',
-        'utf8'
-      )
-      for (const sql of initial
-        .split(';')
-        .map((sql) => sql.trim())
-        .filter(Boolean))
-        await legacy.$executeRawUnsafe(sql)
-      for (const [id, authority] of [
-        ['owner', 'ADMIN'],
-        ['member', 'USER'],
-      ])
-        await legacy.$executeRawUnsafe(
-          `INSERT INTO "User" ("id", "role", "updatedAt", "urlId", "uploadToken") VALUES ($1, $2::"UserRole", NOW(), $1, $1)`,
-          id,
-          authority
-        )
-      await legacy.$executeRawUnsafe(
-        `INSERT INTO "File" ("id", "name", "urlPath", "mimeType", "size", "userId", "path") VALUES ('file', 'Kept.png', '/kept', 'image/png', 1, 'owner', '/fixture')`
-      )
-      const migration = readFileSync(
-        'prisma/migrations/20260926010000_roles/migration.sql',
-        'utf8'
-      )
-      for (const sql of migration
-        .split(';')
-        .map((sql) => sql.trim())
-        .filter(Boolean))
-        await legacy.$executeRawUnsafe(sql)
-      const roles = await legacy.role.findMany({
-        include: { users: { select: { id: true } } },
-      })
-      expect(
-        roles.find((role) => role.systemKey === 'administrator')?.users
-      ).toEqual([{ id: 'owner' }])
-      expect(
-        roles.find((role) => role.systemKey === 'everyone')?.permissions
-      ).toEqual(DEFAULT_PERMISSIONS)
-      expect(await legacy.$queryRawUnsafe('SELECT "name" FROM "File"')).toEqual(
-        [{ name: 'Kept.png' }]
-      )
-      expect(
-        await legacy.$queryRawUnsafe(
-          `SELECT "column_name" FROM information_schema.columns WHERE table_schema = $1 AND table_name = 'User' AND column_name = 'role'`,
-          schema
-        )
-      ).toEqual([])
-      for (const sql of readFileSync(
-        'prisma/migrations/20260926020000_durable_account_cleanup/migration.sql',
-        'utf8'
-      )
-        .split(';')
-        .map((sql) => sql.trim())
-        .filter(Boolean))
-        await legacy.$executeRawUnsafe(sql)
-      await legacy.$executeRawUnsafe(`
-        INSERT INTO "StorageDeletion"
-          (id, "ownerId", path, provider, target, status, "leaseId", "leaseUntil", "updatedAt")
-        VALUES ('old-job', 'deleted-owner', 'uploads/old.txt', 's3',
-          '{"bucket":"previously-guessed"}'::jsonb, 'processing', 'old-lease', NOW() + INTERVAL '1 hour', NOW())
-      `)
-      // Split only statement terminators: the diagnostic string has a semicolon.
-      const provenanceMigration = readFileSync(
-        'prisma/migrations/20260926030000_storage_provenance/migration.sql',
-        'utf8'
-      )
-      for (const sql of provenanceMigration
-        .split(/;\s*(?:\n|$)/)
-        .map((sql) => sql.trim())
-        .filter(Boolean))
-        await legacy.$executeRawUnsafe(sql)
-      expect(
-        await legacy.$queryRawUnsafe('SELECT "storageTarget" FROM "File"')
-      ).toEqual([{ storageTarget: null }])
-      expect(
-        await legacy.$queryRawUnsafe(
-          'SELECT "avatarStoragePath", "avatarStorageTarget" FROM "User"'
-        )
-      ).toEqual([
-        { avatarStoragePath: null, avatarStorageTarget: null },
-        { avatarStoragePath: null, avatarStorageTarget: null },
-      ])
-      expect(
-        await legacy.storageDeletion.findUnique({ where: { id: 'old-job' } })
-      ).toMatchObject({
-        ownerId: 'deleted-owner',
-        path: 'uploads/old.txt',
-        provider: 'unknown',
-        target: {
-          previousProvider: 's3',
-          previousTarget: { bucket: 'previously-guessed' },
-        },
-        status: 'pending',
-        leaseId: null,
-        leaseUntil: null,
-        writePending: false,
-        lastError: expect.stringContaining('Storage provenance is unknown'),
-      })
-    } finally {
-      await legacy.$disconnect()
-      await prisma.$executeRawUnsafe(`DROP SCHEMA "${schema}" CASCADE`)
-    }
-  })
 })

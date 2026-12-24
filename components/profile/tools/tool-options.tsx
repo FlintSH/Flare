@@ -57,7 +57,7 @@ function OptionLogo({ src }: { src: string }) {
   return (
     <div className="relative h-5 w-5 shrink-0">
       {/* The label beside it names the desktop. */}
-      <Image src={src} alt="" fill sizes="20px" className="object-contain" />
+      <Image src={src} alt="" fill className="object-contain" />
     </div>
   )
 }

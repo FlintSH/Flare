@@ -1,5 +1,3 @@
-'use client'
-
 import { useId, useRef, useState } from 'react'
 
 import { ChevronDown, LogOut, Menu, Search, Wrench } from 'lucide-react'
@@ -63,10 +61,7 @@ function NavPill({
       asChild
     >
       <IntentLink href={item.href} aria-current={isActive ? 'page' : undefined}>
-        <item.icon
-          className={cn('h-4 w-4', isActive && 'text-primary')}
-          aria-hidden="true"
-        />
+        <item.icon className={cn('h-4 w-4', isActive && 'text-primary')} />
         {item.label}
         <PendingHint />
       </IntentLink>
@@ -101,15 +96,9 @@ function AdminMenu({
               : 'data-[state=open]:bg-foreground/[0.06]'
           )}
         >
-          <Wrench
-            className={cn('h-4 w-4', inside && 'text-primary')}
-            aria-hidden="true"
-          />
+          <Wrench className={cn('h-4 w-4', inside && 'text-primary')} />
           Admin
-          <ChevronDown
-            className="!-ml-1 !size-3.5 opacity-60 transition-transform duration-200 group-data-[state=open]:rotate-180 motion-reduce:transition-none"
-            aria-hidden="true"
-          />
+          <ChevronDown className="!-ml-1 !size-3.5 opacity-60 transition-transform duration-200 group-data-[state=open]:rotate-180" />
         </Button>
       </DropdownMenuTrigger>
       <DropdownMenuContent
@@ -139,7 +128,7 @@ function AdminMenu({
                       'border-border bg-background text-primary shadow-sm'
                   )}
                 >
-                  <item.icon className="h-4 w-4" aria-hidden="true" />
+                  <item.icon className="h-4 w-4" />
                 </span>
                 <span className="flex min-w-0 flex-col">
                   <span className="font-medium text-foreground">
@@ -188,10 +177,7 @@ function SheetLinks({
           onClick={onNavigate}
           aria-current={isActive ? 'page' : undefined}
         >
-          <item.icon
-            className={cn('h-4 w-4', isActive && 'text-primary')}
-            aria-hidden="true"
-          />
+          <item.icon className={cn('h-4 w-4', isActive && 'text-primary')} />
           {item.label}
         </IntentLink>
       </Button>
@@ -225,7 +211,7 @@ export function DashboardNav() {
       <IntentLink
         href={dashboardHome(session?.user)}
         aria-label="Go to your dashboard"
-        className="flex min-w-0 max-w-[180px] shrink items-center rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background xl:max-w-[220px]"
+        className="flex min-w-0 max-w-[180px] shrink items-center rounded-md xl:max-w-[220px]"
       >
         <InstanceBrand iconClassName="h-6 w-6 text-primary" />
       </IntentLink>
@@ -268,7 +254,7 @@ export function DashboardNav() {
                       close()
                     }}
                   >
-                    <Search className="h-4 w-4" aria-hidden="true" />
+                    <Search className="h-4 w-4" />
                     Search
                   </Button>
                   <SheetLinks
@@ -316,7 +302,7 @@ export function DashboardNav() {
                     className={sheetItemClassName}
                     onClick={signOut}
                   >
-                    <LogOut className="h-4 w-4" aria-hidden="true" />
+                    <LogOut className="h-4 w-4" />
                     Sign out
                   </Button>
                 </section>

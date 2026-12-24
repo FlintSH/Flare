@@ -4,25 +4,20 @@ import { randomBytes } from 'node:crypto'
 import { recordAuditMany } from '@/lib/audit'
 import { lockUserRow } from '@/lib/database/locks'
 import { prisma } from '@/lib/database/prisma'
+import {
+  FOLDER_NAME_MAX_LENGTH,
+  type FolderView,
+} from '@/lib/folders/constants'
 import type {
   EnsureFoldersInput,
   FolderInput,
   FolderUpdate,
-  FolderView,
 } from '@/lib/folders/schema'
-import { FOLDER_NAME_MAX_LENGTH } from '@/lib/folders/schema'
 import { folderTreeIds } from '@/lib/folders/tree'
 import { HttpError } from '@/lib/http/errors'
 import { deleteAssociatedFiles } from '@/lib/library/delete-files'
 import { nameKey } from '@/lib/library/names'
 import { removeFolderFromSavedSettings } from '@/lib/uploads/saved-references'
-
-export class FolderError extends HttpError {
-  constructor(message: string, status = 400) {
-    super(status, message)
-    this.name = 'FolderError'
-  }
-}
 
 export const folderViewSelect = {
   id: true,
@@ -80,7 +75,7 @@ export async function validateOwnedFolderId(
     where: { id: folderId, userId },
     select: { id: true },
   })
-  if (!folder) throw new FolderError('Folder not found.', 404)
+  if (!folder) throw new HttpError(404, 'Folder not found.')
   return folder.id
 }
 
@@ -125,6 +120,8 @@ export function sanitizeFolderSegment(raw: string): string {
   return bounded
 }
 
+type EnsuredFolder = Pick<FolderView, 'id' | 'name' | 'parentId'>
+
 /**
  * Ensures a batch of relative folder paths exists beneath `input.parentId` in
  * a single atomic transaction, reusing any folders that already exist and
@@ -134,7 +131,7 @@ export function sanitizeFolderSegment(raw: string): string {
 export async function ensureFolderPaths(
   userId: string,
   input: EnsureFoldersInput
-): Promise<{ folders: Record<string, FolderView> }> {
+): Promise<{ folders: Record<string, EnsuredFolder> }> {
   return prisma.$transaction(
     async (tx) => {
       await lockUserRow(tx, userId)
@@ -146,53 +143,33 @@ export async function ensureFolderPaths(
 
       const existing = await tx.vaultFolder.findMany({
         where: { userId },
-        select: {
-          id: true,
-          name: true,
-          normalizedName: true,
-          parentId: true,
-          shareToken: true,
-        },
+        select: { id: true, name: true, normalizedName: true, parentId: true },
       })
-      const lookup = new Map<
-        string,
-        {
-          id: string
-          name: string
-          parentId: string | null
-          shareToken: string | null
-        }
-      >()
       const keyOf = (parentId: string | null, normalized: string) =>
         `${parentId ?? ''}\0${normalized}`
-      for (const folder of existing) {
-        lookup.set(keyOf(folder.parentId, folder.normalizedName), {
-          id: folder.id,
-          name: folder.name,
-          parentId: folder.parentId,
-          shareToken: folder.shareToken,
-        })
-      }
+      const lookup = new Map<string, EnsuredFolder>(
+        existing.map((folder) => [
+          keyOf(folder.parentId, folder.normalizedName),
+          folder,
+        ])
+      )
 
-      const resolved: Record<string, FolderView> = {}
+      const resolved: Record<string, EnsuredFolder> = {}
       for (const segments of input.paths) {
         let parentId: string | null = rootParentId
         const prefix: string[] = []
         for (const rawSegment of segments) {
           prefix.push(rawSegment)
           const name = sanitizeFolderSegment(rawSegment)
-          const normalized = nameKey(name)
-          const key = keyOf(parentId, normalized)
+          const key = keyOf(parentId, nameKey(name))
           let found = lookup.get(key)
           if (!found) {
-            // react-doctor-disable-next-line react-doctor/async-await-in-loop -- child folders depend on the created parent ID inside one transaction
-            const created = await insertFolder(
+            found = await insertFolder(
               tx,
               userId,
               { name, parentId },
-              { id: true, name: true, parentId: true, shareToken: true }
+              { id: true, name: true, parentId: true }
             )
-            found = created
             lookup.set(key, found)
           }
           parentId = found.id
@@ -200,8 +177,6 @@ export async function ensureFolderPaths(
             id: found.id,
             name: found.name,
             parentId: found.parentId,
-            shareToken: found.shareToken,
-            fileCount: 0,
           }
         }
       }
@@ -214,8 +189,8 @@ export async function ensureFolderPaths(
 
 /**
  * Refuses a move that would put a folder inside itself: into itself, or into
- * a folder below it. The caller holds the owner's row lock, so the tree it
- * walks up is the tree the move changes.
+ * a folder below it. The caller holds the owner's row lock, so the tree read
+ * here is the tree the move changes.
  */
 async function assertNotInside(
   tx: Prisma.TransactionClient,
@@ -227,16 +202,11 @@ async function assertNotInside(
     where: { userId },
     select: { id: true, parentId: true },
   })
-  const parents = new Map(folders.map((folder) => [folder.id, folder.parentId]))
-  // Bounded by the number of folders, should stored data ever hold a loop.
-  let current: string | null = parentId
-  for (let steps = 0; current && steps <= folders.length; steps++) {
-    if (current === id)
-      throw new FolderError(
-        'A folder cannot be moved into itself or one of its subfolders.'
-      )
-    current = parents.get(current) ?? null
-  }
+  if (folderTreeIds(id, folders).has(parentId))
+    throw new HttpError(
+      400,
+      'A folder cannot be moved into itself or one of its subfolders.'
+    )
 }
 
 /**
@@ -256,7 +226,7 @@ export async function updateFolder(
       where: { id, userId },
       select: { id: true, shareToken: true, parentId: true },
     })
-    if (!current) throw new FolderError('Folder not found.', 404)
+    if (!current) throw new HttpError(404, 'Folder not found.')
     const moves =
       input.parentId !== undefined && input.parentId !== current.parentId
     if (moves && input.parentId) {
@@ -298,7 +268,7 @@ export async function deleteFolder(
       where: { id, userId },
       select: { id: true, parentId: true },
     })
-    if (!folder) throw new FolderError('Folder not found.', 404)
+    if (!folder) throw new HttpError(404, 'Folder not found.')
     if (contents) {
       const folders = await tx.vaultFolder.findMany({
         where: { userId },
@@ -306,9 +276,9 @@ export async function deleteFolder(
       })
       const ids = folderTreeIds(id, folders)
       if (ids.size !== contents.subfolders + 1)
-        throw new FolderError(
-          'The subfolder count changed. Refresh and review the folder before deleting.',
-          409
+        throw new HttpError(
+          409,
+          'The subfolder count changed. Refresh and review the folder before deleting.'
         )
       const folderIds = [...ids]
       await deleteAssociatedFiles(tx, userId, { folderIds }, contents.files)
@@ -345,9 +315,9 @@ export async function deleteFolder(
         select: { id: true },
       })
       if (conflict)
-        throw new FolderError(
-          'A subfolder has the same name as a folder one level up. Rename it before deleting this folder.',
-          409
+        throw new HttpError(
+          409,
+          'A subfolder has the same name as a folder one level up. Rename it before deleting this folder.'
         )
       // A child may have the same name as this folder. Release the name before
       // reparenting it; slash-containing names cannot be created through the API.
@@ -378,18 +348,13 @@ export async function moveFilesToFolder(
   return prisma.$transaction(async (tx) => {
     await lockUserRow(tx, userId)
     await validateOwnedFolderId(userId, input.folderId, tx)
-    const ownedFiles = await tx.file.count({
-      where: { id: { in: fileIds }, userId },
-    })
-    if (ownedFiles !== fileIds.length)
-      throw new FolderError('One or more files are unavailable.', 404)
     const changed = await tx.file.updateMany({
       where: { id: { in: fileIds }, userId },
       data: { folderId: input.folderId },
     })
-    // Files can also be removed by expiry workers; roll back partial moves.
+    // Some are another account's, or gone: roll back the partial move.
     if (changed.count !== fileIds.length)
-      throw new FolderError('One or more files are unavailable.', 404)
+      throw new HttpError(404, 'One or more files are unavailable.')
     return changed.count
   })
 }

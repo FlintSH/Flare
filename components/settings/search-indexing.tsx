@@ -1,5 +1,3 @@
-'use client'
-
 import { useEffect, useRef, useState } from 'react'
 
 import { useQuery, useQueryClient } from '@tanstack/react-query'
@@ -23,16 +21,17 @@ import {
   CollapsibleTrigger,
 } from '@/components/ui/collapsible'
 
-import { apiRequest } from '@/lib/client/request'
+import { apiRequest, errorMessage } from '@/lib/client/request'
 import type { SearchIndexLive } from '@/lib/search/activity'
 import type {
   SearchIndexAccount,
   SearchIndexStatus,
 } from '@/lib/search/visual/indexer'
 
+import { toastError } from '@/hooks/toast-error'
 import { usePermissions } from '@/hooks/use-permissions'
 import { useRememberedExpansion } from '@/hooks/use-remembered-expansion'
-import { useToast } from '@/hooks/use-toast'
+import { toast } from '@/hooks/use-toast'
 
 const megabytes = (bytes: number) => `${Math.round(bytes / 1e6)} MB`
 
@@ -180,10 +179,9 @@ function Progress({
     parts.push(
       perMinute >= 1
         ? `${count(perMinute)} a minute`
-        : `one every ${Math.round(60 / perMinute)} s`
+        : `one every ${Math.round(60 / perMinute)} s`,
+      timeLeft(live.queued, perMinute)
     )
-    const remaining = timeLeft(live.queued, perMinute)
-    if (remaining) parts.push(remaining)
   } else parts.push('starting')
   // Screen readers hear the count in steps of ten, not every second.
   const heard =
@@ -371,7 +369,7 @@ function IndexAction({
   if (missing <= 0)
     return (
       <p className="flex items-center gap-2 text-sm text-muted-foreground">
-        <CircleCheck className="h-4 w-4 text-success" aria-hidden />
+        <CircleCheck className="h-4 w-4 text-success" />
         Every file is indexed.
       </p>
     )
@@ -408,7 +406,6 @@ function useSearchIndex(
   const STATUS_KEY = ['settings', 'search-index', saved.visualSearch, saved.ocr]
   const LIVE_KEY = ['settings', 'search-index', 'live']
   const queryClient = useQueryClient()
-  const { toast } = useToast()
   const [busy, setBusy] = useState(false)
   const enabled = saved.visualSearch || saved.ocr
 
@@ -463,11 +460,7 @@ function useSearchIndex(
       await queryClient.invalidateQueries({ queryKey: LIVE_KEY })
       toast({ title: actionTitle(method, answer) })
     } catch (error) {
-      toast({
-        title: 'Couldn’t change indexing',
-        description: error instanceof Error ? error.message : undefined,
-        variant: 'destructive',
-      })
+      toastError('Couldn’t change indexing', errorMessage(error))
     }
     setBusy(false)
   }
@@ -519,10 +512,7 @@ export function SearchIndexing({
           <span className="ml-auto text-right font-normal tabular-nums text-muted-foreground">
             {!expanded && indexSummary(status)}
           </span>
-          <ChevronDown
-            className="size-4 shrink-0 text-muted-foreground group-data-[state=open]:rotate-180"
-            aria-hidden
-          />
+          <ChevronDown className="size-4 shrink-0 text-muted-foreground group-data-[state=open]:rotate-180" />
         </CollapsibleTrigger>
       </h3>
       <CollapsibleContent className="space-y-4 pt-2">

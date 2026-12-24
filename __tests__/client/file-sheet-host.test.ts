@@ -63,13 +63,9 @@ describe('FileSheetHost', () => {
     expect(router.replace).not.toHaveBeenCalled()
   })
 
-  it('carries the library’s place, not Next’s markers, into the sheet’s entry', () => {
+  it('carries the library’s place into the sheet’s entry', () => {
     const place = { filterKey: 'k', index: 700 }
-    window.history.replaceState(
-      { __NA: true, flareFileLibrary: place },
-      '',
-      '/dashboard'
-    )
+    window.history.replaceState({ flareFileLibrary: place }, '', '/dashboard')
     render(createElement(FileSheetHost))
     act(() => openFileSheet('a'))
     expect(window.history.state).toEqual({ flareFileLibrary: place })

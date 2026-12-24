@@ -228,7 +228,7 @@ describe('profile section compatibility', () => {
     })
   })
 
-  it('still requires sign-in before loading an aliased section', async () => {
+  it('still requires sign-in before loading Profile', async () => {
     mocks.session.mockResolvedValue(null)
     const bootstrap = await openRoute('/dashboard/profile', {
       section: 'appearance',

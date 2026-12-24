@@ -20,7 +20,7 @@ import {
 } from '@/lib/auth/security/policy'
 import { SSO_START_FAILED } from '@/lib/auth/sign-in'
 
-import { useToast } from '@/hooks/use-toast'
+import { toastError } from '@/hooks/toast-error'
 
 import { PasskeyConfirmation } from './passkey-confirmation'
 
@@ -73,7 +73,6 @@ function RecentProof({ status }: { status: SecurityStatus }) {
 }
 
 function SsoProof({ busy }: { busy: boolean }) {
-  const { toast } = useToast()
   return (
     <div className="space-y-3 rounded-xl border bg-muted/30 p-4">
       <p className="text-sm text-muted-foreground">
@@ -85,10 +84,8 @@ function SsoProof({ busy }: { busy: boolean }) {
         disabled={busy}
         onClick={() =>
           signIn('oidc', {
-            callbackUrl: '/dashboard/profile#sign-in-security',
-          }).catch(() =>
-            toast({ title: SSO_START_FAILED, variant: 'destructive' })
-          )
+            callbackUrl: '/dashboard/profile?section=security#sign-in-security',
+          }).catch(() => toastError(SSO_START_FAILED))
         }
       >
         Confirm with SSO

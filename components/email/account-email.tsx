@@ -1,4 +1,6 @@
-import { type ReactNode, useCallback, useEffect, useState } from 'react'
+import { type ReactNode, useEffect, useState } from 'react'
+
+import { useQuery } from '@tanstack/react-query'
 
 import {
   type SecurityStatus,
@@ -10,47 +12,30 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 
-import { apiRequest } from '@/lib/client/request'
+import { apiRequest, errorMessage } from '@/lib/client/request'
 import type { AccountEmailStatus } from '@/lib/email/eligibility'
 import { useRouter } from '@/lib/router/navigation'
 
 import { useSecurityStatus } from '@/hooks/use-security-status'
 import { useSignOut } from '@/hooks/use-sign-out'
 
-type StatusRead = { status: AccountEmailStatus } | { error: string }
-
-async function readEmailStatus(): Promise<StatusRead> {
-  try {
-    return {
-      status: await apiRequest<AccountEmailStatus>('/api/auth/email/status'),
-    }
-  } catch (error) {
-    return {
-      error:
-        error instanceof Error
-          ? error.message
-          : 'Couldn’t load your email status.',
-    }
-  }
-}
-
+/** A failed read keeps the status last read and says why. */
 export function useAccountEmailStatus() {
-  const [status, setStatus] = useState<AccountEmailStatus | null>(null)
-  const [error, setError] = useState('')
-  // A failed read keeps the status last read and says why.
-  const show = useCallback((read: StatusRead) => {
-    if ('status' in read) {
-      setStatus(read.status)
-      setError('')
-    } else {
-      setError(read.error)
-    }
-  }, [])
-  const refresh = useCallback(async () => show(await readEmailStatus()), [show])
-  useEffect(() => {
-    void readEmailStatus().then(show)
-  }, [show])
-  return { status, error, refresh }
+  // Not an account query: signed out, the refusal says so.
+  const { data, error, refetch } = useQuery({
+    queryKey: ['email-status'],
+    queryFn: () =>
+      apiRequest<AccountEmailStatus>('/api/auth/email/status', {
+        fallback: 'Couldn’t load your email status.',
+      }),
+    staleTime: 0,
+    retry: false,
+  })
+  return {
+    status: data,
+    error: error?.message,
+    refresh: async () => void (await refetch()),
+  }
 }
 
 const UPDATE_FAILED = 'Couldn’t update your email.'
@@ -145,7 +130,7 @@ export function AccountEmail({
         )
       else await send(path, body)
     } catch (error) {
-      setError(error instanceof Error ? error.message : UPDATE_FAILED)
+      setError(errorMessage(error, UPDATE_FAILED))
     }
     setBusy(false)
   }

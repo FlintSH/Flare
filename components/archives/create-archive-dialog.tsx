@@ -41,7 +41,7 @@ import { FolderChip, ProfileChip } from '@/components/upload/option-chips'
 
 import { ARCHIVE_LIMITS, type ArchiveOutputFormat } from '@/lib/archives/shared'
 import { apiRequest } from '@/lib/client/request'
-import type { FolderView } from '@/lib/folders/schema'
+import type { FolderView } from '@/lib/folders/constants'
 import { UNFILED, libraryHref } from '@/lib/library/contract'
 import { allows } from '@/lib/permissions/actions'
 import Link from '@/lib/router/link'

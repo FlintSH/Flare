@@ -1,12 +1,6 @@
-'use client'
+import { useEffect, useState } from 'react'
 
-import { useCallback, useEffect, useState } from 'react'
-
-import {
-  type PreferenceAnchorAliases,
-  type PreferenceSectionAliases,
-  resolvePreferenceUrl,
-} from '@/lib/preferences/navigation'
+import { readPreferenceSection } from '@/lib/preferences/navigation'
 import { ROUTER_NAVIGATE_EVENT, useRouterContext } from '@/lib/router/context'
 
 /** How long a card's address follows it while the page loads around it. */
@@ -14,23 +8,28 @@ const SETTLE_MS = 3000
 /** What a reader does to move the page themselves. */
 const READER_MOVES = ['wheel', 'touchstart', 'keydown', 'pointerdown'] as const
 
+function sectionIn<T extends string>(
+  search: URLSearchParams,
+  sections: readonly [T, ...T[]]
+) {
+  const values = search.getAll('section')
+  return readPreferenceSection(
+    // Match the server's rejection of repeated query parameters.
+    values.length > 1 ? values : values[0],
+    sections,
+    sections[0]
+  )
+}
+
 export function usePreferenceSection<T extends string>(
-  sections: readonly [T, ...T[]],
-  aliases?: PreferenceSectionAliases<T>,
-  anchors?: PreferenceAnchorAliases<T>
+  sections: readonly [T, ...T[]]
 ) {
   // While a link followed inside the app draws this page, the browser still
   // has the address of the one before it, so the first section comes from the
   // router.
-  const { pathname, search, hash } = useRouterContext()
+  const { searchParams } = useRouterContext()
   const [navigation, setNavigation] = useState(() => ({
-    section: resolvePreferenceUrl(
-      new URL(pathname + search + hash, window.location.href),
-      sections,
-      sections[0],
-      aliases,
-      anchors
-    ).section,
+    section: sectionIn(searchParams, sections),
     hash: '',
   }))
 
@@ -39,23 +38,19 @@ export function usePreferenceSection<T extends string>(
     const sync = (event?: Event) => {
       const current = new URL(window.location.href)
       if (current.pathname !== ownerPathname) return
-      const { section, url } = resolvePreferenceUrl(
-        current,
-        sections,
-        sections[0],
-        aliases,
-        anchors
-      )
       // Native anchor links update the browser URL; also sync the router so a
       // later save/refresh keeps that anchor instead of restoring its old URL.
-      if (url.href !== window.location.href || event?.type === 'hashchange') {
+      if (event?.type === 'hashchange') {
         window.history.replaceState(
           null,
           '',
-          url.pathname + url.search + url.hash
+          current.pathname + current.search + current.hash
         )
       }
-      setNavigation({ section, hash: url.hash })
+      setNavigation({
+        section: sectionIn(current.searchParams, sections),
+        hash: current.hash,
+      })
     }
     sync()
     window.addEventListener('popstate', sync)
@@ -66,7 +61,7 @@ export function usePreferenceSection<T extends string>(
       window.removeEventListener('hashchange', sync)
       window.removeEventListener(ROUTER_NAVIGATE_EVENT, sync)
     }
-  }, [aliases, anchors, sections])
+  }, [sections])
 
   useEffect(() => {
     if (!navigation.hash) return
@@ -106,24 +101,21 @@ export function usePreferenceSection<T extends string>(
     }
   }, [navigation])
 
-  const selectSection = useCallback(
-    (
-      section: T,
-      { updateHistory = true }: { updateHistory?: boolean } = {}
-    ) => {
-      if (!sections.includes(section)) return
-      const url = new URL(window.location.href)
-      url.searchParams.set('section', section)
-      // A card anchor belongs to its section, not to the next sidebar choice.
-      url.hash = ''
-      if (updateHistory && url.href !== window.location.href) {
-        // Keep the page mounted so changing sections preserves unfinished edits.
-        window.history.pushState(null, '', url.pathname + url.search)
-      }
-      setNavigation({ section, hash: '' })
-    },
-    [sections]
-  )
+  const selectSection = (
+    section: T,
+    { updateHistory = true }: { updateHistory?: boolean } = {}
+  ) => {
+    if (!sections.includes(section)) return
+    const url = new URL(window.location.href)
+    url.searchParams.set('section', section)
+    // A card anchor belongs to its section, not to the next sidebar choice.
+    url.hash = ''
+    if (updateHistory && url.href !== window.location.href) {
+      // Keep the page mounted so changing sections preserves unfinished edits.
+      window.history.pushState(null, '', url.pathname + url.search)
+    }
+    setNavigation({ section, hash: '' })
+  }
 
   return [navigation.section, selectSection] as const
 }

@@ -10,7 +10,6 @@ const logger = loggers.ocr
 interface OCRTask {
   filePath: string
   fileId: string
-  audit?: Omit<AuditContext, 'pending'>
   /**
    * Hears how many lines were found, before they are read. Only the request
    * that queues the work hears it; ones that join it don't.
@@ -54,15 +53,15 @@ export type OCRRequestOutcome =
 
 /** A spent budget point, or how long to wait when the budget is used up. */
 export type OCRAdmission =
-  { retryAfterSeconds: number } | { refund: () => Promise<void> | void }
+  { retryAfterSeconds: number } | { refund: () => void }
 
 interface OCRRequestOptions {
   /**
    * Charges the requester. Called only when this request is about to start
-   * new recognition, never when it joins queued work, and refunded if it
-   * ends up joining work that appeared meanwhile.
+   * new recognition, never when it joins queued work, and refunded if
+   * nothing was read because the model isn't there yet.
    */
-  admit?: () => Promise<OCRAdmission>
+  admit?: () => OCRAdmission
   waitMs?: number
   /**
    * Only waits on a reading already queued or running, never starts one: a
@@ -72,21 +71,16 @@ interface OCRRequestOptions {
 }
 
 type QueuedTask = OCRTask & {
+  audit: Omit<AuditContext, 'pending'>
   onDemand: boolean
   settle: (result: OCRResult) => void
 }
 
 class OCRQueue {
   private queue: QueuedTask[] = []
-  private processing: boolean = false
-  private concurrentLimit: number = 1
-  private activeProcesses: number = 0
+  private busy = false
   // Queued or running work by file, so every caller shares one recognition.
   private inFlight = new Map<string, Promise<OCRResult>>()
-  // A file whose first request is being charged. Others for it wait and join.
-  private admissions = new Map<string, Promise<void>>()
-  private queuedRequests = 0
-  private reservedRequests = 0
   private waitingRequests = 0
   private failures = new Map<string, number>()
 
@@ -127,15 +121,15 @@ class OCRQueue {
       return { status: 'busy' }
     this.waitingRequests++
     try {
-      const found = await this.workFor(task, admit, joinOnly)
-      if (!('work' in found)) return found
+      const found = this.workFor(task, admit, joinOnly)
+      if (!(found instanceof Promise)) return found
 
       let timer: ReturnType<typeof setTimeout> | undefined
       const waited = new Promise<'pending'>((resolve) => {
         timer = setTimeout(() => resolve('pending'), waitMs)
       })
       try {
-        const outcome = await Promise.race([found.work, waited])
+        const outcome = await Promise.race([found, waited])
         return outcome === 'pending'
           ? { status: 'pending' }
           : { status: 'done', result: outcome }
@@ -149,83 +143,36 @@ class OCRQueue {
 
   /**
    * The work this request waits for: existing work for the file, or new work
-   * it was charged for. The queue place is reserved before charging, and one
-   * request per file is charged at a time, so nobody pays for work they
-   * didn't start or for a request the queue then refuses. The work is
-   * wrapped because an async function would otherwise wait for it.
+   * it was charged for. Nothing is awaited between the checks, the charge and
+   * the queueing, so nobody pays for work they didn't start or for a request
+   * the queue then refuses.
    */
-  private async workFor(
+  private workFor(
     task: OCRTask,
     admit: OCRRequestOptions['admit'],
     joinOnly?: boolean
-  ): Promise<{ work: Promise<OCRResult> } | OCRRequestOutcome> {
-    for (;;) {
-      const existing = this.inFlight.get(task.fileId)
-      if (existing) return { work: existing }
-      const admission = this.admissions.get(task.fileId)
-      if (admission) {
-        await admission
-        continue
-      }
-      const failedAt = this.failures.get(task.fileId)
-      if (failedAt !== undefined) {
-        const retryAfterMs = failedAt + OCR_FAILURE_COOLDOWN_MS - Date.now()
-        if (retryAfterMs > 0) return { status: 'failed-recently', retryAfterMs }
-        this.failures.delete(task.fileId)
-      }
-      if (joinOnly) return { status: 'ended' }
-      // A reservation can also go straight to a free recognition slot.
-      const startable = Math.max(
-        0,
-        this.concurrentLimit - this.activeProcesses - this.queue.length
-      )
-      if (
-        this.queuedRequests + this.reservedRequests >=
-        OCR_QUEUED_REQUEST_LIMIT + startable
-      )
-        return { status: 'busy' }
-
-      this.reservedRequests++
-      let release!: () => void
-      this.admissions.set(
-        task.fileId,
-        new Promise<void>((resolve) => (release = resolve))
-      )
-      try {
-        const charge = admit ? await admit() : null
-        if (charge && 'retryAfterSeconds' in charge)
-          return {
-            status: 'limited',
-            retryAfterSeconds: charge.retryAfterSeconds,
-          }
-        // Upload processing can queue the same file while this is charged.
-        const queued = this.inFlight.get(task.fileId)
-        if (queued) {
-          if (charge)
-            await Promise.resolve()
-              .then(() => charge.refund())
-              .catch(() => {})
-          return { work: queued }
-        }
-        const work = this.enqueue(task, true)
-        if (!charge) return { work }
-        // Nothing was read while the model isn't there: the request is free,
-        // refunded before it is answered.
-        return {
-          work: work.then(async (result) => {
-            if (result.waiting)
-              await Promise.resolve()
-                .then(() => charge.refund())
-                .catch(() => {})
-            return result
-          }),
-        }
-      } finally {
-        this.reservedRequests--
-        this.admissions.delete(task.fileId)
-        release()
-      }
+  ): Promise<OCRResult> | OCRRequestOutcome {
+    const existing = this.inFlight.get(task.fileId)
+    if (existing) return existing
+    const failedAt = this.failures.get(task.fileId)
+    if (failedAt !== undefined) {
+      const retryAfterMs = failedAt + OCR_FAILURE_COOLDOWN_MS - Date.now()
+      if (retryAfterMs > 0) return { status: 'failed-recently', retryAfterMs }
+      this.failures.delete(task.fileId)
     }
+    if (joinOnly) return { status: 'ended' }
+    const requested = this.queue.filter(({ onDemand }) => onDemand).length
+    if (requested >= OCR_QUEUED_REQUEST_LIMIT) return { status: 'busy' }
+
+    const charge = admit?.()
+    if (charge && 'retryAfterSeconds' in charge)
+      return { status: 'limited', ...charge }
+    const work = this.enqueue(task, true)
+    if (!charge) return work
+    return work.then((result) => {
+      if (result.waiting) charge.refund()
+      return result
+    })
   }
 
   private enqueue(task: OCRTask, onDemand: boolean): Promise<OCRResult> {
@@ -235,7 +182,6 @@ class OCRQueue {
     let settle!: (result: OCRResult) => void
     const done = new Promise<OCRResult>((resolve) => (settle = resolve))
     this.inFlight.set(task.fileId, done)
-    if (onDemand) this.queuedRequests++
 
     const context = auditContext.getStore()
     this.queue.push({
@@ -265,38 +211,22 @@ class OCRQueue {
   }
 
   private async processQueue() {
-    if (this.processing || this.activeProcesses >= this.concurrentLimit) return
-
-    this.processing = true
-
-    while (
-      this.queue.length > 0 &&
-      this.activeProcesses < this.concurrentLimit
-    ) {
+    if (this.busy) return
+    this.busy = true
+    for (;;) {
       const task = this.queue.shift()
-      if (!task) continue
-      if (task.onDemand) this.queuedRequests--
-
-      this.activeProcesses++
+      if (!task) break
 
       let result: OCRResult
       try {
-        // react-doctor-disable-next-line react-doctor/async-await-in-loop -- the queue worker runs one OCR task at a time per slot
-        result = await auditContext.run(
-          task.audit ?? { actorName: 'System' },
-          () => processImageOCRTask(task)
+        result = await auditContext.run(task.audit, () =>
+          processImageOCRTask(task)
         )
       } catch (error) {
-        logger.error(
-          `OCR processing failed for file ${task.filePath}`,
-          error as Error,
-          {
-            fileId: task.fileId,
-          }
-        )
+        logger.error(`OCR processing failed for file ${task.filePath}`, error, {
+          fileId: task.fileId,
+        })
         result = { success: false, error: 'OCR processing failed' }
-      } finally {
-        this.activeProcesses--
       }
 
       if (result.success) this.failures.delete(task.fileId)
@@ -306,29 +236,10 @@ class OCRQueue {
       task.settle(result)
     }
 
-    this.processing = false
-
-    if (this.queue.length > 0 && this.activeProcesses < this.concurrentLimit) {
-      this.processQueue()
-    }
-  }
-
-  getQueueLength(): number {
-    return this.queue.length
-  }
-
-  getActiveProcesses(): number {
-    return this.activeProcesses
+    this.busy = false
   }
 }
 
-// Route bundles and startup each load their own copy of this module; one
-// queue per process keeps reading to one image at a time and joins requests
-// for the same file across them.
-const queueKey = Symbol.for('flare.ocr.queue')
-const processState = globalThis as typeof globalThis & {
-  [queueKey]?: OCRQueue
-}
-export const ocrQueue = (processState[queueKey] ??= new OCRQueue())
+export const ocrQueue = new OCRQueue()
 
 export type { OCRTask }

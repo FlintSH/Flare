@@ -73,7 +73,6 @@ export default {
         sm: 'calc(var(--radius) - 4px)',
       },
       backgroundImage: {
-        'gradient-radial': 'radial-gradient(var(--tw-gradient-stops))',
         'radial-gradient':
           'radial-gradient(circle at center, var(--tw-gradient-stops))',
         // Moving stripes on a progress bar while work runs.

@@ -2,13 +2,11 @@ import { prisma } from '@/lib/database/prisma'
 import { requireAccount } from '@/lib/http/access'
 import { HttpError } from '@/lib/http/errors'
 import { routes } from '@/lib/http/route'
-import { loggers } from '@/lib/logger'
 import { generalLimiter, rateLimit } from '@/lib/security/rate-limit'
 import { newUploadToken } from '@/lib/users/credentials'
 
 const api = routes('/api/profile/upload-token', {
   failure: { message: 'Internal server error' },
-  logger: loggers.users,
 })
 
 export const GET = api(async (request) => {

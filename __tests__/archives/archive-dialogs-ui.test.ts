@@ -22,7 +22,7 @@ import { CreateArchiveDialog } from '@/components/archives/create-archive-dialog
 import { Dialog, DialogContent } from '@/components/ui/dialog'
 
 import type { ArchiveManifest } from '@/lib/archives/shared'
-import type { FolderView } from '@/lib/folders/schema'
+import type { FolderView } from '@/lib/folders/constants'
 
 const harness = vi.hoisted(() => ({ permissions: [] as string[] }))
 

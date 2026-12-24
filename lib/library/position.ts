@@ -3,10 +3,7 @@ import type { LibraryFilters } from './contract'
 /** The history state key holding the library's place. */
 export const HISTORY_POSITION = 'flareFileLibrary'
 
-/**
- * Canonical filters, including legacy page links, identify this history entry.
- * Browser history keeps these keys, so their JSON must not change.
- */
+/** Canonical filters, including legacy page links, identify this history entry. */
 export function libraryPositionKey(
   filters: LibraryFilters,
   scope?: string
@@ -46,7 +43,7 @@ export function readLibraryPosition(
     : fallback
 }
 
-/** Keep Next's tree and router markers intact; no URL or history entry is added. */
+/** Keeps the router's own state intact; no URL or history entry is added. */
 export function withLibraryPosition(
   state: unknown,
   key: string,

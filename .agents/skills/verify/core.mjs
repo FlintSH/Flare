@@ -399,7 +399,7 @@ async function walk(size) {
     await expect(async () => {
       await page.reload()
       await expect(
-        row.getByText(/^1 click/).filter({ visible: true })
+        row.getByText(/^1\sclick/).filter({ visible: true })
       ).toBeVisible({ timeout: 2000 })
     }).toPass({ timeout: 15_000 })
     await look(page, size, 'links')

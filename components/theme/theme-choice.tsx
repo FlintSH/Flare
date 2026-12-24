@@ -11,12 +11,12 @@ import {
 import { apiRequest } from '@/lib/client/request'
 import type { PersonalAppearance } from '@/lib/customization/schema'
 
+import { toastError } from '@/hooks/toast-error'
 import {
   accountKey,
   useAccountQuery,
   useSessionScope,
 } from '@/hooks/use-account-query'
-import { useToast } from '@/hooks/use-toast'
 
 type Mode = PersonalAppearance['themeMode']
 type Saved = { data?: PersonalAppearance }
@@ -43,7 +43,6 @@ let kept: Saved | undefined
  * the account, so it follows the person to other devices.
  */
 export function ThemeChoice() {
-  const { toast } = useToast()
   const client = useQueryClient()
   const key = accountKey(PERSONAL_APPEARANCE, useSessionScope(), PREFERENCES)
   // The answer the page itself is themed from (see AppearanceProvider).
@@ -83,11 +82,7 @@ export function ThemeChoice() {
     },
     onError: (failure) => {
       if (!last()) return
-      toast({
-        title: 'Couldn’t switch theme',
-        description: failure.message,
-        variant: 'destructive',
-      })
+      toastError('Couldn’t switch theme', failure.message)
       // The theme the account had comes back at once. It is then read again:
       // a write can be saved without its answer arriving. Not awaited, so the
       // next choice doesn't wait for the read.

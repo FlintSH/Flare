@@ -1,5 +1,3 @@
-'use client'
-
 import { useState, useSyncExternalStore } from 'react'
 
 import { Loader2, Pause, Play } from 'lucide-react'
@@ -40,10 +38,7 @@ function FolderScanToast({
     <Toast key="folder-scan" open duration={Infinity}>
       <div className="flex min-w-0 flex-1 items-center justify-between gap-3">
         <div className="flex min-w-0 items-center gap-2">
-          <Loader2
-            className="h-4 w-4 shrink-0 animate-spin text-muted-foreground"
-            aria-hidden="true"
-          />
+          <Loader2 className="h-4 w-4 shrink-0 animate-spin text-muted-foreground" />
           <ToastTitle className="truncate tabular-nums">
             Scanning folder… {found.toLocaleString('en-US')} found
           </ToastTitle>
@@ -79,9 +74,9 @@ function TrayActivityControls({ paused }: { paused: boolean }) {
         }}
       >
         {paused ? (
-          <Play className="h-3.5 w-3.5" aria-hidden="true" />
+          <Play className="h-3.5 w-3.5" />
         ) : (
-          <Pause className="h-3.5 w-3.5" aria-hidden="true" />
+          <Pause className="h-3.5 w-3.5" />
         )}
       </Button>
       <Link

@@ -21,21 +21,16 @@ import {
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 
+import { errorMessage } from '@/lib/client/request'
 import { WEBHOOK_URL_MAX_LENGTH } from '@/lib/integrations/limits'
 import { cn } from '@/lib/utils'
 import { scrollFadeRef } from '@/lib/utils/scroll-fade'
 
 import { useNewIntent } from '@/hooks/use-new-intent'
-import { useToast } from '@/hooks/use-toast'
+import { toast } from '@/hooks/use-toast'
 
 import { ActionCardHeader, AddTrigger } from './action-card-header'
-import {
-  type Refresh,
-  type Run,
-  failureReason,
-  sendCommand,
-  useRun,
-} from './commands'
+import { type Refresh, type Run, sendCommand, useRun } from './commands'
 import { ConfirmButton } from './confirm-button'
 import { FormError, NO_NAME, NameField } from './connection-fields'
 import { RowButton, RowText, rowClassName } from './row-parts'
@@ -100,7 +95,7 @@ async function attempt<T>(
   const result = await sendCommand<T>(command, SAVE_FAILED)
     .then(
       (answer) => ({ answer }),
-      (reason: unknown) => ({ failed: failureReason(reason, SAVE_FAILED) })
+      (reason: unknown) => ({ failed: errorMessage(reason, SAVE_FAILED) })
     )
     .finally(() => dialog.onBusyChange(false))
   if ('failed' in result) {
@@ -358,7 +353,6 @@ function EditWebhook({
   refresh: Refresh
   onDeleted: () => void
 }) {
-  const { toast } = useToast()
   const [fields, setFields] = useState({ name: hook.name, url: hook.url })
   const [view, setView] = useState<'form' | 'replace'>('form')
   const [error, setError] = useState('')

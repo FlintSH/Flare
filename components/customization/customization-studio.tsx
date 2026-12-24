@@ -58,7 +58,7 @@ import {
 } from '@/components/ui/select'
 import { Switch } from '@/components/ui/switch'
 
-import { apiRequest } from '@/lib/client/request'
+import { apiRequest, errorMessage } from '@/lib/client/request'
 import { saveBlobAsFile } from '@/lib/client/save-file'
 import { DEFAULT_APPEARANCE } from '@/lib/customization/defaults'
 import { LOGO_ACCEPT, logoProblem } from '@/lib/customization/logo'
@@ -81,7 +81,7 @@ import { useRouter } from '@/lib/router/navigation'
 import { cn } from '@/lib/utils'
 
 import { usePermissions } from '@/hooks/use-permissions'
-import { useToast } from '@/hooks/use-toast'
+import { toast } from '@/hooks/use-toast'
 
 import { AppearancePreview } from './appearance-preview'
 
@@ -156,26 +156,28 @@ const EMBED_CARD_FIELDS = {
   keyof AppearanceDocument['sharing']
 >
 
+const { midnight, orbit, tide, ember } = PALETTE_PRESETS
+
 const palettePresets = [
   {
     name: 'Midnight',
-    ...PALETTE_PRESETS.midnight,
-    swatches: ['#010610', '#222d40', '#f8fafc'],
+    ...midnight,
+    swatches: [midnight.background, midnight.line, midnight.accent],
   },
   {
     name: 'Orbit',
-    ...PALETTE_PRESETS.orbit,
-    swatches: ['#100d20', '#6d28d9', '#c4b5fd'],
+    ...orbit,
+    swatches: [orbit.background, orbit.lightAccent, orbit.accent],
   },
   {
     name: 'Tide',
-    ...PALETTE_PRESETS.tide,
-    swatches: ['#061c20', '#0d9488', '#99f6e4'],
+    ...tide,
+    swatches: [tide.background, tide.lightAccent, tide.accent],
   },
   {
     name: 'Ember',
-    ...PALETTE_PRESETS.ember,
-    swatches: ['#1c1210', '#ea580c', '#fed7aa'],
+    ...ember,
+    swatches: [ember.background, ember.lightAccent, ember.accent],
   },
 ]
 
@@ -273,7 +275,6 @@ export function CustomizationStudio({
   themeResetBlocked?: boolean
 }) {
   const router = useRouter()
-  const { toast } = useToast()
   // The Custom CSS and HTML editors render only for this permission.
   const customStyles = usePermissions().can(CUSTOM_STYLES_PERMISSION)
   const [state, setState] = useState(initialState)
@@ -359,11 +360,7 @@ export function CustomizationStudio({
       )
         router.refresh()
     } catch (cause) {
-      setError(
-        cause instanceof Error
-          ? cause.message
-          : 'Couldn’t apply this change. Try again.'
-      )
+      setError(errorMessage(cause, 'Couldn’t apply this change. Try again.'))
     }
     setBusy(false)
     if (reset) onThemeResetPending?.(false)
@@ -390,9 +387,7 @@ export function CustomizationStudio({
       )
       change('brand', { [variant]: url })
     } catch (cause) {
-      setError(
-        cause instanceof Error ? cause.message : 'Couldn’t upload the logo.'
-      )
+      setError(errorMessage(cause, 'Couldn’t upload the logo.'))
     }
     setLogoBusy(null)
   }
@@ -639,7 +634,7 @@ function SectionTabs({
           aria-current={section === item.id ? 'page' : undefined}
           title={item.description}
           className={cn(
-            'inline-flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md px-2 text-sm font-medium transition-colors sm:gap-2 sm:px-3 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background',
+            'inline-flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md px-2 text-sm font-medium transition-colors sm:gap-2 sm:px-3',
             section === item.id
               ? 'bg-secondary text-foreground'
               : 'text-muted-foreground hover:bg-accent hover:text-accent-foreground'

@@ -39,9 +39,7 @@ export function useFileLibraryPosition(
   const key = libraryPositionKey(filters, scope)
   const fallback = (filters.page - 1) * filters.limit
   const position = useRef(
-    typeof window === 'undefined'
-      ? fallback
-      : readLibraryPosition(window.history.state, key, fallback)
+    readLibraryPosition(window.history.state, key, fallback)
   )
   const pending = useRef<PendingPosition | null>(null)
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null)

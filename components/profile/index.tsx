@@ -31,11 +31,7 @@ import {
 import { Skeleton } from '@/components/ui/skeleton'
 
 import { allows } from '@/lib/permissions/actions'
-import {
-  PROFILE_ANCHOR_ALIASES,
-  PROFILE_SECTIONS,
-  PROFILE_SECTION_ALIASES,
-} from '@/lib/preferences/navigation'
+import { PROFILE_SECTIONS } from '@/lib/preferences/navigation'
 import { useRouter } from '@/lib/router/navigation'
 import { cn } from '@/lib/utils'
 
@@ -80,11 +76,7 @@ export function ProfileClient({
   const permissions = usePermissions()
   const { can } = permissions
   const router = useRouter()
-  const [activeSection, setSection] = usePreferenceSection(
-    PROFILE_SECTIONS,
-    PROFILE_SECTION_ALIASES,
-    PROFILE_ANCHOR_ALIASES
-  )
+  const [activeSection, setSection] = usePreferenceSection(PROFILE_SECTIONS)
   const handleRefresh = useCallback(() => router.refresh(), [router])
 
   const { visibleSections, exportAccount } = profileSections(

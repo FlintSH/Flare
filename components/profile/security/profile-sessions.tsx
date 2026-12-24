@@ -28,8 +28,10 @@ import {
   BROWSER_SESSION_DAYS,
   LOGIN_HISTORY_DAYS,
 } from '@/lib/auth/security/policy'
-import { apiRequest } from '@/lib/client/request'
+import { apiRequest, errorMessage } from '@/lib/client/request'
+import { shortDateTime } from '@/lib/utils'
 
+import { toastError } from '@/hooks/toast-error'
 import {
   ACCOUNT_DATA,
   type SessionScope,
@@ -39,7 +41,7 @@ import {
 } from '@/hooks/use-account-query'
 import { useRequestLifetime } from '@/hooks/use-request-lifetime'
 import { useSignOut } from '@/hooks/use-sign-out'
-import { useToast } from '@/hooks/use-toast'
+import { toast } from '@/hooks/use-toast'
 
 type BrowserSession = {
   id: string
@@ -104,13 +106,6 @@ function deviceName(agent: string | null) {
             : ''
   return platform ? `${browser} on ${platform}` : browser
 }
-function date(value: string) {
-  // react-doctor-disable-next-line react-doctor/no-locale-format-in-render -- sessions and history are fetched in the browser, so this never renders on the server
-  return new Date(value).toLocaleString(undefined, {
-    dateStyle: 'medium',
-    timeStyle: 'short',
-  })
-}
 
 export function ProfileSessions() {
   return (
@@ -128,7 +123,6 @@ type Sessions = ReturnType<
 type SignOutTarget = BrowserSession | 'others'
 
 function AccountSessions({ scope }: { scope: SessionScope }) {
-  const { toast } = useToast()
   const lifetime = useRequestLifetime()
   const card = useRef<HTMLDivElement>(null)
   const [signingOut, setSigningOut] = useState(false)
@@ -140,11 +134,7 @@ function AccountSessions({ scope }: { scope: SessionScope }) {
   )
   const signOutFailed = (error: unknown) => {
     if (lifetime.current.signal.aborted) return
-    toast({
-      title: 'Couldn’t sign out',
-      description: error instanceof Error ? error.message : 'Try again.',
-      variant: 'destructive',
-    })
+    toastError('Couldn’t sign out', errorMessage(error))
     void sessions.refetch()
   }
   const signOutHere = useSignOut({ onError: signOutFailed })
@@ -286,15 +276,17 @@ function SessionsCard({
               <dl className="space-y-1 text-xs tabular-nums text-muted-foreground">
                 <div>
                   <dt className="inline">Signed in: </dt>
-                  <dd className="inline">{date(session.createdAt)}</dd>
+                  <dd className="inline">{shortDateTime(session.createdAt)}</dd>
                 </div>
                 <div>
                   <dt className="inline">Last active: </dt>
-                  <dd className="inline">{date(session.lastSeenAt)}</dd>
+                  <dd className="inline">
+                    {shortDateTime(session.lastSeenAt)}
+                  </dd>
                 </div>
                 <div>
                   <dt className="inline">Expires: </dt>
-                  <dd className="inline">{date(session.expiresAt)}</dd>
+                  <dd className="inline">{shortDateTime(session.expiresAt)}</dd>
                 </div>
               </dl>
               {session.userAgent && (
@@ -450,7 +442,7 @@ function LoginHistoryCard({
             <MetaLine
               className="text-xs tabular-nums text-muted-foreground"
               items={[
-                { key: 'date', text: date(attempt.createdAt) },
+                { key: 'date', text: shortDateTime(attempt.createdAt) },
                 {
                   key: 'address',
                   text: attempt.ipAddress || 'IP unavailable',

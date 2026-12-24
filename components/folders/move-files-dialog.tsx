@@ -1,11 +1,10 @@
-'use client'
-
 import { useState } from 'react'
 
 import type { FileType } from '@/types/components/file'
 import { Link2, Loader2 } from 'lucide-react'
 
 import { FolderPicker } from '@/components/folders/folder-picker'
+import { FormError } from '@/components/shared/form-error'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import {
@@ -17,12 +16,11 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog'
 
-import { apiRequest } from '@/lib/client/request'
+import { apiRequest, errorMessage } from '@/lib/client/request'
 import { folderPath } from '@/lib/folders/navigation'
 
 import { FOLDER_REQUEST_FAILED, useFolders } from '@/hooks/use-folders'
-import { useRequestLifetime } from '@/hooks/use-request-lifetime'
-import { useToast } from '@/hooks/use-toast'
+import { toast } from '@/hooks/use-toast'
 
 export function MoveFilesDialog({
   files,
@@ -31,9 +29,7 @@ export function MoveFilesDialog({
   files: FileType[]
   onClose: () => void
 }) {
-  const lifetime = useRequestLifetime()
   const { folders, loading, error: loadError, changed } = useFolders()
-  const { toast } = useToast()
   const [destination, setDestination] = useState<string | null | undefined>(
     undefined
   )
@@ -43,12 +39,8 @@ export function MoveFilesDialog({
   const [error, setError] = useState('')
   const busy = moving || creating === 'saving'
   const selectedFolder = folders.find((folder) => folder.id === destination)
-  const destinationUnavailable =
-    !!destination && !loading && !loadError && !selectedFolder
   const move = async () => {
-    const { signal } = lifetime.current
-    if (signal.aborted) return
-    if (busy || destination === undefined || destinationUnavailable) return
+    if (busy || destination === undefined) return
     setMoving(true)
     setError('')
     try {
@@ -57,10 +49,8 @@ export function MoveFilesDialog({
           fileIds: files.map((file) => file.id),
           folderId: destination,
         },
-        signal,
         fallback: FOLDER_REQUEST_FAILED,
       })
-      if (signal.aborted) return
       void changed()
       toast(
         movedToast(
@@ -70,14 +60,9 @@ export function MoveFilesDialog({
       )
       onClose()
     } catch (failure) {
-      if (!signal.aborted)
-        setError(
-          failure instanceof Error
-            ? failure.message
-            : 'Couldn’t move these files. Try again.'
-        )
+      setError(errorMessage(failure, 'Couldn’t move these files. Try again.'))
     }
-    if (!signal.aborted) setMoving(false)
+    setMoving(false)
   }
   return (
     <Dialog
@@ -113,14 +98,14 @@ export function MoveFilesDialog({
         />
         {selectedFolder?.shareToken && (
           <Alert variant="info" role="status">
-            <Link2 aria-hidden="true" />
+            <Link2 />
             <AlertDescription>
               This folder is shared. Its link will show public files you move
               here.
             </AlertDescription>
           </Alert>
         )}
-        <MoveNotices unavailable={destinationUnavailable} error={error} />
+        <FormError error={error} />
         <DialogFooter>
           <Button variant="outline" disabled={busy} onClick={onClose}>
             Cancel
@@ -129,8 +114,7 @@ export function MoveFilesDialog({
             disabled={
               busy ||
               loading ||
-              !!loadError ||
-              destinationUnavailable ||
+              loadError ||
               destination === undefined ||
               creating !== 'idle'
             }
@@ -155,28 +139,5 @@ function MoveDescription({ files }: { files: FileType[] }) {
   if (files.length !== 1) return null
   return (
     <span className="block font-medium text-foreground">{files[0].name}</span>
-  )
-}
-
-function MoveNotices({
-  unavailable,
-  error,
-}: {
-  unavailable: boolean
-  error: string
-}) {
-  return (
-    <>
-      {unavailable && (
-        <p role="alert" className="text-sm text-destructive">
-          Folder unavailable. Choose another destination.
-        </p>
-      )}
-      {error && (
-        <p role="alert" className="text-sm text-destructive">
-          {error}
-        </p>
-      )}
-    </>
   )
 }

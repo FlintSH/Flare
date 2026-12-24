@@ -33,12 +33,6 @@ export function renderDynamicBackground(
 <div class="absolute inset-0 bg-gradient-to-bl from-transparent via-transparent to-secondary/[.06]"></div>
 <div class="absolute inset-0 bg-gradient-to-r from-transparent via-accent/[.04] to-transparent"></div>
 <div class="absolute inset-0 bg-radial-gradient from-primary/[.025] via-transparent to-background/50"></div>
-<div class="absolute inset-0 opacity-15">
-<div class="absolute top-1/4 left-1/4 w-96 h-96 bg-gradient-radial from-primary/20 to-transparent rounded-full blur-3xl dark:from-primary/10"></div>
-<div class="absolute bottom-1/3 right-1/4 w-80 h-80 bg-gradient-radial from-accent/15 to-transparent rounded-full blur-3xl"></div>
-<div class="absolute top-1/2 right-1/3 w-64 h-64 bg-gradient-radial from-secondary/20 to-transparent rounded-full blur-2xl"></div>
-</div>
-<div class="absolute inset-0 opacity-[0.012]" style="background-image:linear-gradient(hsl(var(--muted-foreground)) 1px, transparent 1px), linear-gradient(90deg, hsl(var(--muted-foreground)) 1px, transparent 1px);background-size:60px 60px"></div>
 <div class="absolute inset-0 opacity-[0.015] mix-blend-overlay" style="background-image:url(&quot;data:image/svg+xml,%3Csvg viewBox='0 0 256 256' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='noiseFilter'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='4' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23noiseFilter)'/%3E%3C/svg%3E&quot;)"></div>
 </div>`
 }
@@ -49,7 +43,7 @@ function renderInstanceBrand(appearance: AppearanceDocument): string {
   const dark = brand.logoDark || brand.logoLight
   const logoHtml = light
     ? `<img src="${escapeAttr(light)}" alt="" class="object-contain shrink-0 dark:hidden h-6 w-6"><img src="${escapeAttr(dark)}" alt="" class="object-contain shrink-0 hidden dark:block h-6 w-6">`
-    : `<img src="/icon.svg" width="24" height="24" alt="Flare Logo" class="shrink-0 h-6 w-6">`
+    : `<img src="/icon.svg" width="24" height="24" alt="" class="shrink-0 h-6 w-6">`
 
   return `<span class="inline-flex items-center gap-2.5 min-w-0" data-flare-brand="">${logoHtml}<span class="min-w-0"><span class="flare-text block truncate text-lg font-medium">${escapeHtml(brand.name)}</span></span></span>`
 }
@@ -60,7 +54,7 @@ export function renderPublicHeader(
 ): string {
   const brandLinkClass = cn(
     publicChipClassName,
-    'max-w-[50%] shrink-0 pl-2.5 pr-3.5 transition-colors hover:bg-card focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background sm:pl-3.5 sm:pr-[1.125rem]'
+    'max-w-[50%] shrink-0 pl-2.5 pr-3.5 transition-colors hover:bg-card sm:pl-3.5 sm:pr-[1.125rem]'
   )
   return `<header class="relative z-20 pt-4 sm:pt-6">
 <div class="${cn(publicColumnClassName, 'flex items-center justify-between gap-2 sm:gap-4')}">
@@ -71,7 +65,7 @@ export function renderPublicHeader(
 
 export function renderPublicBackLink(target: PublicBackLinkTarget): string {
   return `<div class="flex min-w-0">
-<a href="${escapeAttr(target.href)}" class="inline-flex min-w-0 items-center gap-1.5 rounded-md text-sm font-medium text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background">
+<a href="${escapeAttr(target.href)}" class="inline-flex min-w-0 items-center gap-1.5 rounded-md text-sm font-medium text-muted-foreground transition-colors hover:text-foreground">
 ${icon('arrowLeft', 'h-4 w-4 shrink-0')}
 <span class="truncate">Back to ${escapeHtml(target.label)}</span>
 </a>
@@ -146,7 +140,7 @@ export function renderFilePasswordForm(
 ): string {
   const invalid = problem?.kind === 'invalid'
   const inputClass =
-    'flex h-11 w-full rounded-md border border-control bg-transparent px-3 py-1 text-base shadow-sm transition-colors file:border-0 file:bg-transparent file:text-sm file:font-medium file:text-foreground placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background disabled:cursor-not-allowed disabled:opacity-50 aria-[invalid=true]:border-danger aria-[invalid=true]:focus-visible:ring-danger md:text-sm'
+    'flex h-11 w-full rounded-md border border-control bg-transparent px-3 py-1 text-base shadow-sm transition-colors file:border-0 file:bg-transparent file:text-sm file:font-medium file:text-foreground placeholder:text-muted-foreground disabled:cursor-not-allowed disabled:opacity-50 aria-[invalid=true]:border-danger aria-[invalid=true]:focus-visible:outline-danger md:text-sm'
   const submitClass = cn(
     buttonVariants({ variant: 'default', size: 'default' }),
     'mt-2 h-11 w-full'

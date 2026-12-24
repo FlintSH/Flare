@@ -82,19 +82,10 @@ export function useFileTimeline(
   }, [filters])
   const query = listQuery(filters).toString()
   const grouping = filters.groupBy
-  // Legacy page links still restore their position when browser history changes
-  // only page or limit. A fresh result remounts the virtual viewport at that
-  // anchor.
-  const resultKey = JSON.stringify([
-    scope,
-    query,
-    grouping,
-    filters.page,
-    filters.limit,
-    refreshKey,
-  ])
   // A view kept from the last visit is found again by everything but the
   // refresh count: a refresh redraws in place rather than from nothing.
+  // Legacy page links still restore their position when browser history changes
+  // only page or limit, by a fresh result.
   const memoryKey = JSON.stringify([
     scope,
     query,
@@ -102,8 +93,7 @@ export function useFileTimeline(
     filters.page,
     filters.limit,
   ])
-  // Set when each result's effect starts; cleared when it ends.
-  const currentKey = useRef<string | null>(resultKey)
+  const resultKey = JSON.stringify([memoryKey, refreshKey])
   const timeline = scope && result?.key === resultKey ? result.data : null
   const error = !!scope && errorKey === resultKey
 
@@ -116,13 +106,6 @@ export function useFileTimeline(
     const failedPages = failures.current
     const stale = stalePages.current
     const started = ++generation.current
-    currentKey.current = resultKey
-    activeRequests.forEach((request) => request.abort())
-    activeRequests.clear()
-    cachedPages.clear()
-    failedPages.clear()
-    stale.clear()
-    requiredKeys.current.clear()
     shown.current = null
     onScreen.current = null
     screenKnown.current = null
@@ -140,12 +123,7 @@ export function useFileTimeline(
         signal: controller.signal,
       })
         .then((data) => {
-          if (
-            controller.signal.aborted ||
-            generation.current !== started ||
-            currentKey.current !== resultKey
-          )
-            return
+          if (controller.signal.aborted) return
           if (kept && sameTimeline(kept.data, data)) {
             // The same counts in the same places: the kept cards stay, and
             // each page is read again as it's shown, as of this timeline, to
@@ -156,12 +134,7 @@ export function useFileTimeline(
             return
           }
           const adopt = (fresh: Map<string, FileType[]>) => {
-            if (
-              controller.signal.aborted ||
-              generation.current !== started ||
-              currentKey.current !== resultKey
-            )
-              return
+            if (controller.signal.aborted) return
             activeRequests.forEach((request) => request.abort())
             activeRequests.clear()
             cachedPages.clear()
@@ -213,14 +186,8 @@ export function useFileTimeline(
             )
         })
         .catch(() => {
-          if (
-            !controller.signal.aborted &&
-            generation.current === started &&
-            currentKey.current === resultKey &&
-            // A kept view stays on screen when it can't be checked.
-            !kept
-          )
-            setErrorKey(resultKey)
+          // A kept view stays on screen when it can't be checked.
+          if (!controller.signal.aborted && !kept) setErrorKey(resultKey)
         })
     return () => {
       if (scope && shown.current)
@@ -231,7 +198,6 @@ export function useFileTimeline(
         })
       shown.current = null
       generation.current = started + 1
-      currentKey.current = null
       controller.abort()
       activeRequests.forEach((request) => request.abort())
       activeRequests.clear()
@@ -247,12 +213,7 @@ export function useFileTimeline(
 
   const ensureRange = useCallback(
     (indices: number[]) => {
-      if (
-        !timeline ||
-        currentKey.current !== resultKey ||
-        generation.current !== result?.generation
-      )
-        return
+      if (!timeline || generation.current !== result?.generation) return
       const required = new Map(
         indices
           .filter(
@@ -294,7 +255,6 @@ export function useFileTimeline(
         )
           return
         const controller = new AbortController()
-        const started = generation.current
         pending.current.set(key, controller)
         void readPage(
           filters,
@@ -303,12 +263,7 @@ export function useFileTimeline(
           controller.signal
         )
           .then((files) => {
-            if (
-              controller.signal.aborted ||
-              generation.current !== started ||
-              currentKey.current !== resultKey
-            )
-              return
+            if (controller.signal.aborted) return
             stalePages.current.delete(key)
             pages.current.set(key, files)
             while (pages.current.size > TIMELINE_CACHE_PAGES) {
@@ -320,12 +275,7 @@ export function useFileTimeline(
             }
           })
           .catch((failure: unknown) => {
-            if (
-              controller.signal.aborted ||
-              generation.current !== started ||
-              currentKey.current !== resultKey
-            )
-              return
+            if (controller.signal.aborted) return
             // A kept page that couldn't be read again (a dropped connection)
             // stays as it was; one the library moved under goes.
             if (stalePages.current.delete(key) && pages.current.has(key)) {
@@ -337,25 +287,16 @@ export function useFileTimeline(
           .finally(() => {
             if (pending.current.get(key) === controller)
               pending.current.delete(key)
-            if (
-              !controller.signal.aborted &&
-              generation.current === started &&
-              currentKey.current === resultKey
-            )
-              setRevision((value) => value + 1)
+            if (!controller.signal.aborted) setRevision((value) => value + 1)
           })
       })
     },
-    [timeline, filters, resultKey, result?.generation]
+    [timeline, filters, result?.generation]
   )
 
   const getFile = useCallback(
     (index: number) => {
-      if (
-        !timeline ||
-        currentKey.current !== resultKey ||
-        generation.current !== result?.generation
-      )
+      if (!timeline || generation.current !== result?.generation)
         return undefined
       const bucket = bucketAt(timeline.buckets, index)
       const { key } = timelinePage(bucket, index)
@@ -363,27 +304,22 @@ export function useFileTimeline(
         (index - bucket.offset) % TIMELINE_PAGE_SIZE
       ]
     },
-    [timeline, resultKey, result?.generation]
+    [timeline, result?.generation]
   )
   const hasFailed = useCallback(
     (index: number) => {
-      if (
-        !timeline ||
-        currentKey.current !== resultKey ||
-        generation.current !== result?.generation
-      )
-        return false
+      if (!timeline || generation.current !== result?.generation) return false
       return failures.current.has(
         timelinePage(bucketAt(timeline.buckets, index), index).key
       )
     },
-    [timeline, resultKey, result?.generation]
+    [timeline, result?.generation]
   )
-  const retry = useCallback(() => {
-    if (!scope || currentKey.current !== resultKey) return
+  const retry = () => {
+    if (generation.current !== result?.generation) return
     failures.current.clear()
     setRevision((value) => value + 1)
-  }, [scope, resultKey])
+  }
 
   return {
     timeline,

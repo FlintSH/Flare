@@ -1,7 +1,7 @@
 import type { ZodError } from 'zod'
 
 import { auditRequest } from '@/lib/audit'
-import { type Logger, loggers } from '@/lib/logger'
+import { loggers } from '@/lib/logger'
 
 import { type CorsKind, applyCors } from './cors'
 import { AccessError, HttpError, InvalidInput } from './errors'
@@ -30,7 +30,6 @@ export interface RouteContract {
   invalid?: (error: ZodError) => HttpError
   /** The message of the 500 for anything else. The error itself is logged, never sent. */
   failure: { message: string }
-  logger?: Logger
   audit?: {
     /** The audit action, when it depends on the request rather than only its method. */
     action?: string | ((request: Request) => string)
@@ -110,7 +109,6 @@ export function errorResponse(
   contract: RouteContract,
   label = 'Request'
 ): Response {
-  const logger = contract.logger ?? loggers.api
   let answer =
     contract.translate?.(error) ??
     (error instanceof InvalidInput
@@ -119,10 +117,10 @@ export function errorResponse(
         ? error
         : undefined)
   if (!answer) {
-    logger.error(`${label} failed`, error)
+    loggers.api.error(`${label} failed`, error)
     answer = new HttpError(500, contract.failure.message)
   } else if (answer.status >= 500 && answer.cause !== undefined)
-    logger.error(`${label} failed`, answer.cause)
+    loggers.api.error(`${label} failed`, answer.cause)
   return Response.json(
     {
       ...(contract.envelope === 'api' && !(answer instanceof AccessError)

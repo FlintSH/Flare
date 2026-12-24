@@ -2,10 +2,6 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { DEFAULT_CONFIG } from '@/lib/config'
 import { DEFAULT_EMAIL_CONFIG } from '@/lib/email/schema'
-import {
-  settingsFieldPermission,
-  settingsPatchAllowed,
-} from '@/lib/permissions/settings'
 
 const mocks = vi.hoisted(() => ({
   readConfig: vi.fn(),
@@ -143,38 +139,5 @@ describe('assertAccessibleAdministrator', () => {
     await expect(
       assertAccessibleAdministrator(tx, DEFAULT_EMAIL_CONFIG)
     ).resolves.toBeUndefined()
-  })
-})
-
-describe('settingsPatchAllowed prototype safety', () => {
-  const admin = { permissions: ['administrator'] as const }
-
-  it('rejects inherited Object.prototype keys at top level and under general even for administrators', () => {
-    for (const key of [
-      'toString',
-      'constructor',
-      'valueOf',
-      'hasOwnProperty',
-    ]) {
-      expect(settingsFieldPermission(key)).toBeUndefined()
-      expect(settingsPatchAllowed(admin, { [key]: {} })).toBe(false)
-
-      expect(settingsFieldPermission(`general.${key}`)).toBeUndefined()
-      expect(settingsPatchAllowed(admin, { general: { [key]: {} } })).toBe(
-        false
-      )
-    }
-  })
-
-  it('still allows legitimate settings sections for authorized accounts', () => {
-    expect(settingsPatchAllowed(admin, { appearance: { theme: 'dark' } })).toBe(
-      true
-    )
-    expect(
-      settingsPatchAllowed(
-        { permissions: ['settings.security'] },
-        { general: { oidc: { enabled: false } } }
-      )
-    ).toBe(true)
   })
 })

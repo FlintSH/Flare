@@ -1,5 +1,3 @@
-'use client'
-
 import { useEffect, useState } from 'react'
 
 import { FileText, Film, ImageIcon } from 'lucide-react'
@@ -29,7 +27,7 @@ export function Throughput({ spans }: { spans: number[] }) {
             width="3"
             height={height}
             rx="1"
-            className="fill-current transition-[y,height,opacity] duration-700 motion-reduce:transition-none"
+            className="fill-current transition-[y,height,opacity] duration-700"
             opacity={value ? 0.35 + (0.65 * (index + 1)) / spans.length : 0.2}
           />
         )
@@ -46,7 +44,7 @@ function KindIcon({
   className?: string
 }) {
   const Icon = kind === 'video' ? Film : kind === 'image' ? ImageIcon : FileText
-  return <Icon className={className} aria-hidden="true" />
+  return <Icon className={className} />
 }
 
 /** The file's kind, with a line sweeping over it while it is read. */
@@ -100,7 +98,6 @@ function stageLabel(work: LiveWork) {
   return `Found ${count(work.lines ?? 0)} ${work.lines === 1 ? 'line' : 'lines'}`
 }
 
-/** Seconds since a time, updated every second. */
 function useSecondsSince(time: string) {
   const [now, setNow] = useState(() => Date.now())
   useEffect(() => {
@@ -125,7 +122,7 @@ export function NowIndexing({ work }: { work: LiveWork[] }) {
       {work.map((item) => (
         <li
           key={`${item.id}-${item.startedAt}`}
-          className="flex items-center gap-3 rounded-lg border bg-muted/30 p-2.5 duration-300 animate-in fade-in motion-reduce:animate-none"
+          className="flex items-center gap-3 rounded-lg border bg-muted/30 p-2.5 duration-300 animate-in fade-in"
         >
           <Kind file={item} size="large" scanning />
           <div className="min-w-0 flex-1 space-y-1">
@@ -188,7 +185,7 @@ export function JustFinished({ recent }: { recent: LiveResult[] }) {
         {recent.map((result) => (
           <li
             key={`${result.id}-${result.at}`}
-            className="flex items-start gap-3 px-3 py-2 duration-500 animate-in fade-in slide-in-from-top-2 motion-reduce:animate-none"
+            className="flex items-start gap-3 px-3 py-2 duration-500 animate-in fade-in slide-in-from-top-2"
           >
             <Kind file={result} size="small" />
             <div className="min-w-0 flex-1">
@@ -263,16 +260,16 @@ export function Meter({
       >
         <div
           className={cn(
-            'h-full bg-primary transition-[width] duration-700 ease-out motion-reduce:transition-none',
+            'h-full bg-primary transition-[width] duration-700 ease-out',
             running &&
               percent < 100 &&
-              'bg-stripes bg-[length:1rem_1rem] animate-stripes motion-reduce:animate-none'
+              'bg-stripes bg-[length:1rem_1rem] animate-stripes'
           )}
           style={{ width: `${percent}%` }}
         />
         {olderPercent > 0 && (
           <div
-            className="h-full bg-primary/45 transition-[width] duration-700 ease-out motion-reduce:transition-none"
+            className="h-full bg-primary/45 transition-[width] duration-700 ease-out"
             style={{ width: `${olderPercent}%` }}
           />
         )}

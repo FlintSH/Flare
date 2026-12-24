@@ -43,7 +43,7 @@ vi.mock('@/hooks/use-security-status', () => ({
   useSecurityStatus: () => ({ data: undefined, refetch: vi.fn() }),
 }))
 vi.mock('@/hooks/use-toast', () => ({
-  useToast: () => ({ toast: harness.toast }),
+  toast: harness.toast,
 }))
 
 const fetchMock = vi.fn<typeof fetch>()

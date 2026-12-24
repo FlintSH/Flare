@@ -40,6 +40,11 @@ export async function refusal(response: Response, fallback = UNEXPLAINED) {
   )
 }
 
+/** What to say about a failure: its own message, or the fallback without one. */
+export function errorMessage(error: unknown, fallback = 'Try again.') {
+  return error instanceof Error ? error.message : fallback
+}
+
 /**
  * Whether asking again can help: no answer arrived, or the server timed out,
  * was busy or failed. Any other refusal answers the same way every time.
@@ -53,6 +58,11 @@ export function retryable(error: unknown) {
   )
 }
 
+/** Refused for what was asked, such as a malformed id: there is nothing to open. */
+export const refusedFor = (failure: unknown) =>
+  failure instanceof RefusedRequest &&
+  failure.status >= 400 &&
+  !retryable(failure)
 /** Rejects a lost connection with `fallback`, not the browser's words for it. */
 function lostConnection(fallback: string) {
   return (error: unknown): never => {

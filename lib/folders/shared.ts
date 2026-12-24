@@ -12,7 +12,6 @@ export const SHARED_FOLDER_PAGE_SIZE = 48
 export async function getSharedFolder(token: string, page = 1) {
   if (!/^[A-Za-z0-9_-]{20,100}$/.test(token)) return null
   if (!Number.isSafeInteger(page) || page < 1 || page > 100000) return null
-  const currentPage = page
   const folder = await prisma.vaultFolder.findUnique({
     where: { shareToken: token },
     select: {
@@ -20,7 +19,7 @@ export async function getSharedFolder(token: string, page = 1) {
       files: {
         where: { visibility: 'PUBLIC' },
         orderBy: [{ uploadedAt: 'desc' }, { id: 'asc' }],
-        skip: (currentPage - 1) * SHARED_FOLDER_PAGE_SIZE,
+        skip: (page - 1) * SHARED_FOLDER_PAGE_SIZE,
         take: SHARED_FOLDER_PAGE_SIZE,
         select: {
           id: true,
@@ -37,7 +36,7 @@ export async function getSharedFolder(token: string, page = 1) {
   if (!folder) return null
   return {
     name: folder.name,
-    page: currentPage,
+    page,
     total: folder._count.files,
     pageCount: Math.ceil(folder._count.files / SHARED_FOLDER_PAGE_SIZE),
     files: folder.files.map((file) => {

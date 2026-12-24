@@ -1,5 +1,3 @@
-'use client'
-
 import { type KeyboardEvent, useEffect, useRef, useState } from 'react'
 
 import { ExpiryModal } from '@/components/dashboard/library-dialogs'
@@ -51,7 +49,6 @@ export function ExpiryRow({
   outcome: ExpiryOutcome
   /** Something expires, so Never has a deadline to remove. */
   pending: boolean
-  /** What the row says now. */
   summary: string
   /** An expiry change is saving. */
   saving: boolean
@@ -162,21 +159,15 @@ export function ExpiryRow({
       </Row>
       {pickingDate && (
         <ExpiryModal
-          isOpen
           onOpenChange={setPickingDate}
-          onConfirm={async (date, action) => {
-            // The dialog's answer is the whole choice: once saved, the sheet
-            // shows it and closes its editor, so Done can't save an older
-            // outcome. If it isn't saved, the dialog stays with the date.
-            const chosen = (action as ExpiryOutcome | undefined) ?? then
-            if (!(await save(date, chosen)))
+          onConfirm={async (date) => {
+            // If it isn't saved, the dialog stays with the date.
+            if (!(await save(date, then)))
               throw new Error('Couldn’t save the expiration.')
-            setPicked(chosen)
-            setPickingDate(false)
             closeExpiry()
           }}
           initialDate={expires}
-          initialAction={then as never}
+          action={then}
         />
       )}
     </>

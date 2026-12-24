@@ -22,7 +22,6 @@ import {
   forgetEndedSessions,
   forgetOldAccess,
   useAccountQuery,
-  useKeptAccountData,
 } from '@/hooks/use-account-query'
 import { useFolders } from '@/hooks/use-folders'
 import { useSecurityStatus } from '@/hooks/use-security-status'
@@ -190,34 +189,6 @@ describe('profile activity query ownership', () => {
         .getAll()
         .filter((query) => query.meta?.account)
     ).toEqual([])
-  })
-
-  it('keeps a page’s own copy of account data for its session only', () => {
-    let probe: ReturnType<typeof useKeptAccountData<string[]>> | undefined
-    function Probe() {
-      // eslint-disable-next-line react-hooks/globals -- a test probe records what the hook returned in one static render
-      probe = useKeptAccountData<string[]>('kept-probe')
-      return null
-    }
-    render(Probe)
-    expect(probe!.kept).toBeUndefined()
-    probe!.keep(['alice-link'])
-    render(Probe)
-    expect(probe!.kept).toEqual(['alice-link'])
-    const query = client
-      .getQueryCache()
-      .getAll()
-      .find(({ queryKey }) => queryKey[0] === 'kept-probe')
-    expect(query?.options.gcTime).toBe(ACCOUNT_DATA.gcTime)
-    expect(query?.meta).toEqual({ account: true })
-
-    authenticate('bob')
-    render(Probe)
-    expect(probe!.kept).toBeUndefined()
-    forgetEndedSessions(client, { userId: 'bob', sessionId: 'bob-browser' })
-    authenticate('alice')
-    render(Probe)
-    expect(probe!.kept).toBeUndefined()
   })
 
   it('hides cached activity once signed out even if stale user data remains', () => {

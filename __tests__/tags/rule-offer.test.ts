@@ -12,12 +12,7 @@ import {
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { TagManager } from '@/components/tags/tag-manager'
-import {
-  deleteTagQuestion,
-  ruleAppliedToast,
-  ruleOfferLine,
-  savesNewRule,
-} from '@/components/tags/tag-rules'
+import { ruleAppliedToast, savesNewRule } from '@/components/tags/tag-rules'
 
 import type { TagView } from '@/lib/tags/schema'
 
@@ -42,7 +37,7 @@ vi.mock('@/lib/auth/client', () => ({
 }))
 
 vi.mock('@/hooks/use-toast', () => ({
-  useToast: () => ({ toast: harness.toast }),
+  toast: harness.toast,
 }))
 
 const draft = (
@@ -135,27 +130,6 @@ describe('ruleAppliedToast', () => {
 
   it('mentions no removals for a tag that is new', () => {
     expect(ruleAppliedToast(2, true).description).toBe('2 files tagged.')
-  })
-})
-
-describe('ruleOfferLine', () => {
-  it('is one sentence that names the tag', () => {
-    const line = ruleOfferLine({ name: 'receipts' })
-    expect(line).toBe('Files you already have that match get “receipts” too.')
-    expect(line.match(/[.?!]/g)).toHaveLength(1)
-  })
-})
-
-describe('deleteTagQuestion', () => {
-  it('mentions the rule only for a tag that has one', () => {
-    expect(
-      deleteTagQuestion({ name: 'receipts', ruleSource: 'filename' })
-    ).toBe(
-      'Delete “receipts” and its rule? Files with this tag aren’t deleted.'
-    )
-    expect(deleteTagQuestion({ name: 'plain', ruleSource: null })).toBe(
-      'Delete “plain”? Files with this tag aren’t deleted.'
-    )
   })
 })
 

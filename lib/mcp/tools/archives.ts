@@ -17,12 +17,12 @@ import { setAuditTarget } from '@/lib/audit'
 import { prisma } from '@/lib/database/prisma'
 import { fileKind } from '@/lib/files/file-kind'
 import { fileUrls } from '@/lib/files/urls'
-import { FOLDER_NAME_MAX_LENGTH } from '@/lib/folders/schema'
+import { FOLDER_NAME_MAX_LENGTH } from '@/lib/folders/constants'
 import { HttpError } from '@/lib/http/errors'
+import { formatBytes } from '@/lib/utils/size'
 
 import type { AgentPrincipal } from '../auth'
 import { archiveActor } from '../publish-check'
-import { readableBytes } from '../results'
 import { ToolError, defineTool } from '../tool'
 import { EXPORT_MINUTES, createExportUrl } from '../transfer'
 import {
@@ -154,7 +154,7 @@ async function namedFolder(userId: string, value: string | undefined) {
 
 const extractArchiveTool = defineTool({
   name: 'extract_archive',
-  description: `Unpack an archive in this account's library into a new folder, as Extract all does in the app: each file inside becomes a file in the library, in folders that follow the archive's own. Takes a zip, tar, tar.gz, tgz or gz file of up to ${readableBytes(ARCHIVE_LIMITS.archiveBytes)} that unpacks to at most ${readableBytes(ARCHIVE_LIMITS.expandedBytes)}, ${readableBytes(ARCHIVE_LIMITS.fileBytes)} a file and ${ARCHIVE_LIMITS.entries.toLocaleString('en-US')} files and folders; any other is refused and nothing is created. ${OPERATION_NOTE} Returns the new folder and how many files were created. read_file lists what is inside first, and says whether it can be extracted.`,
+  description: `Unpack an archive in this account's library into a new folder, as Extract all does in the app: each file inside becomes a file in the library, in folders that follow the archive's own. Takes a zip, tar, tar.gz, tgz or gz file of up to ${formatBytes(ARCHIVE_LIMITS.archiveBytes)} that unpacks to at most ${formatBytes(ARCHIVE_LIMITS.expandedBytes)}, ${formatBytes(ARCHIVE_LIMITS.fileBytes)} a file and ${ARCHIVE_LIMITS.entries.toLocaleString('en-US')} files and folders; any other is refused and nothing is created. ${OPERATION_NOTE} Returns the new folder and how many files were created. read_file lists what is inside first, and says whether it can be extracted.`,
   input: z.strictObject({
     file: fileReference,
     folder_name: z
@@ -226,7 +226,7 @@ const extractArchiveTool = defineTool({
 
 const createArchiveTool = defineTool({
   name: 'create_archive',
-  description: `Pack up to ${ARCHIVE_LIMITS.selectedFiles} of this account's files into one new zip or tar.gz file in its library, as Create archive does in the app. A file may be up to ${readableBytes(ARCHIVE_LIMITS.fileBytes)} and all of them together ${readableBytes(ARCHIVE_LIMITS.expandedBytes)}; more is refused and nothing is created. ${OPERATION_NOTE} Returns the new file's ID and links.`,
+  description: `Pack up to ${ARCHIVE_LIMITS.selectedFiles} of this account's files into one new zip or tar.gz file in its library, as Create archive does in the app. A file may be up to ${formatBytes(ARCHIVE_LIMITS.fileBytes)} and all of them together ${formatBytes(ARCHIVE_LIMITS.expandedBytes)}; more is refused and nothing is created. ${OPERATION_NOTE} Returns the new file's ID and links.`,
   input: z.strictObject({
     files: z
       .array(z.string().min(1).max(128))

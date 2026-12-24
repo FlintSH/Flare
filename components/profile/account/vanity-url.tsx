@@ -9,16 +9,16 @@ import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 
 import { updateProfile } from '@/lib/client/profile'
+import { errorMessage } from '@/lib/client/request'
 import {
   VANITY_ID_MAX_LENGTH,
   vanityIdDraft,
 } from '@/lib/users/public-id-rules'
 
-import { useToast } from '@/hooks/use-toast'
+import { toast } from '@/hooks/use-toast'
 
 /** The name that stands in for the account's ID in its file links. */
 export function VanityUrl({ user, onUpdate }: ProfileAccountProps) {
-  const { toast } = useToast()
   const [isLoading, setIsLoading] = useState(false)
   const [vanityId, setVanityId] = useState(user.vanityId || '')
   const [error, setError] = useState<string | null>(null)
@@ -32,7 +32,7 @@ export function VanityUrl({ user, onUpdate }: ProfileAccountProps) {
       onUpdate()
       toast({ title: next ? 'Vanity URL saved' : 'Vanity URL removed' })
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : failure)
+      setError(errorMessage(cause, failure))
     }
     setIsLoading(false)
   }

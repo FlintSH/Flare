@@ -14,7 +14,6 @@ import { HttpError } from '@/lib/http/errors'
 import { readJson } from '@/lib/http/request'
 import { apiResponse } from '@/lib/http/response'
 import { routes } from '@/lib/http/route'
-import { loggers } from '@/lib/logger'
 import { hasPermission } from '@/lib/permissions/catalog'
 
 const settingsPatch = z.object({ settings: z.unknown().optional() })
@@ -24,7 +23,6 @@ const api = routes('/api/settings', {
   // A body these routes can't read is answered like settings the schema refuses.
   invalid: () => new ConfigValidationError(),
   failure: { message: 'Internal server error' },
-  logger: loggers.config,
 })
 
 export const GET = api(async (request) => {

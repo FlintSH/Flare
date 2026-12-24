@@ -1,10 +1,6 @@
 import type { Prisma } from '@prisma/client'
 
-import {
-  FILE_PASSWORD_DESCRIPTION,
-  FILE_PASSWORD_TITLE,
-  filePasswordProblem,
-} from '@/components/auth/file-password-problem'
+import { filePasswordProblem } from '@/components/auth/file-password-problem'
 import {
   type FileViewerFile,
   isCompactKind,
@@ -19,7 +15,11 @@ import { recordAudit } from '@/lib/audit'
 import { getConfig } from '@/lib/config'
 import { resolveShareStyle } from '@/lib/customization/defaults'
 import type { AppearanceDocument, ShareStyle } from '@/lib/customization/schema'
-import { showsShareFooter } from '@/lib/customization/sharing'
+import {
+  FILE_PASSWORD_DESCRIPTION,
+  FILE_PASSWORD_TITLE,
+  showsShareFooter,
+} from '@/lib/customization/sharing'
 import { embedHeadHtml } from '@/lib/embeds/document'
 import { embedFileFields, fileEmbed } from '@/lib/embeds/file-embed'
 import { requestOrigin } from '@/lib/embeds/origin'

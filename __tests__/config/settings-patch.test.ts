@@ -382,9 +382,7 @@ describe('PATCH /api/settings', () => {
   })
 
   it('answers an unexpected failure with the settings message', async () => {
-    const logged = vi
-      .spyOn(loggers.config, 'error')
-      .mockImplementation(() => {})
+    const logged = vi.spyOn(loggers.api, 'error').mockImplementation(() => {})
     mocks.apply.mockRejectedValue(new Error('connection reset'))
     const response = await patch({
       settings: { general: { storage: { provider: 'local' } } },

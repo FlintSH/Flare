@@ -65,7 +65,7 @@
 
 /*
  * Arial resized to Inter's measurements, which text uses until Inter arrives,
- * so lines don't move when it swaps in. The values are next/font's for Inter.
+ * so lines don't move when it swaps in.
  */
 @font-face {
   font-family: 'Inter Fallback';
@@ -141,6 +141,8 @@ body {
     --warning: 26 90% 35%;
     --danger: 0 74% 42%;
     --info: 224 76% 48%;
+    --checker-a: #e2e8f0;
+    --checker-b: #f8fafc;
   }
 
   .dark {
@@ -150,8 +152,6 @@ body {
       hsl(var(--card)) 96%,
       hsl(var(--card-foreground))
     );
-    --destructive-text: hsl(var(--destructive));
-    --destructive-fill: hsl(var(--destructive));
     --scrim: hsl(var(--background) / 0.7);
     --scrim-solid: hsl(var(--background));
     /* Overlays sit a step above the page: in a dark theme that's lighter. */
@@ -164,6 +164,8 @@ body {
     --warning: 43 96% 56%;
     --danger: 0 91% 71%;
     --info: 213 94% 68%;
+    --checker-a: #475569;
+    --checker-b: #64748b;
   }
 
   @supports (color: oklch(from red l c h)) {
@@ -181,17 +183,6 @@ body {
          clear red that still carries light text. */
       --destructive-fill: oklch(from hsl(var(--destructive)) max(l, 0.55) c h);
     }
-  }
-
-  :root,
-  .light {
-    --checker-a: #e2e8f0;
-    --checker-b: #f8fafc;
-  }
-
-  .dark {
-    --checker-a: #475569;
-    --checker-b: #64748b;
   }
 
   * {
@@ -223,19 +214,6 @@ body {
     }
   }
 
-  /* Focus rings draw their 2px gap in the page colour; on the lifted
-     overlay surface (dialogs, menus, popovers, bars) paint it in the
-     overlay colour instead, so the ring doesn't read as a double border. */
-  .bg-overlay :focus-visible {
-    --tw-ring-offset-color: var(--overlay) !important;
-  }
-
-  .bg-overlay input[type='checkbox']:focus-visible {
-    box-shadow:
-      0 0 0 2px var(--overlay),
-      0 0 0 4px hsl(var(--ring));
-  }
-
   /* Menu items and select options take focus as the pointer moves over
      them, so :focus-visible can't tell a mouse from a keyboard there: their
      ring shows only while the page is being used from the keyboard
@@ -250,16 +228,14 @@ body {
     box-shadow: inset 0 0 0 2px hsl(var(--ring));
   }
 
-  /* Inline links and disclosures keep a small radius for the fallback ring
+  /* Inline links and disclosures keep a small radius for the focus ring
      below, instead of a square box around the text. */
   :where(a, summary):focus-visible {
     border-radius: 0.25rem;
   }
 
-  /* Links, summaries and plain buttons without a focus style of their own
-     get the same 2px ring with a gap as the shared controls, instead of the
-     browser's outline. Components that draw their own focus state override
-     this with utilities. */
+  /* The focus ring of every control. Components that draw their own focus
+     state override it with utilities. */
   :focus-visible {
     outline: 2px solid hsl(var(--ring));
     outline-offset: 2px;
@@ -307,15 +283,6 @@ body {
   input[type='checkbox']:indeterminate::before {
     transform: scale(1);
     clip-path: inset(38% 14%);
-  }
-
-  input[type='checkbox']:focus-visible {
-    /* Transparent rather than none, so forced colours still draw it. */
-    outline: 2px solid transparent;
-    outline-offset: 2px;
-    box-shadow:
-      0 0 0 2px hsl(var(--background)),
-      0 0 0 4px hsl(var(--ring));
   }
 
   /* Native disclosures use the app's chevron instead of the browser's
@@ -367,21 +334,6 @@ body {
       background-color: CanvasText;
     }
   }
-}
-
-::-webkit-scrollbar {
-  width: 14px;
-}
-
-::-webkit-scrollbar-track {
-  background-color: transparent;
-}
-
-::-webkit-scrollbar-thumb {
-  background-color: hsl(var(--muted-foreground));
-  border: 4px solid transparent;
-  background-clip: padding-box;
-  border-radius: 9999px;
 }
 
 * {

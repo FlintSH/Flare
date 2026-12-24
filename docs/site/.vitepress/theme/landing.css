@@ -616,13 +616,3 @@ html:not(.dark) .product-demo-still.is-dark {
     padding: 0 16px 24px;
   }
 }
-
-@media (prefers-reduced-motion: reduce) {
-  .product-docs,
-  .product-feature,
-  .product-install,
-  .product-demo-toggle,
-  .product-section header a {
-    transition: none;
-  }
-}

@@ -16,22 +16,14 @@ import { type Action, allows } from '@/lib/permissions/actions'
 import type { PermissionSubject } from '@/lib/permissions/catalog'
 import type { LinkFormat } from '@/lib/uploads/link-formats'
 
-/** What a file menu's item can depend on. */
-export interface FileMenuState {
-  hasPassword: boolean
-  busy: boolean
-  /** What Copy gives: the format chosen under “Copy as”. */
-  format: LinkFormat
-}
-
 export interface FileActionDescriptor {
   icon: LucideIcon
   /** The permission-table action it needs; none when seeing the file is enough. */
   needs?: Action
   /** Offered with any one of these: it holds a control for each. */
   anyOf?: readonly Action[]
-  /** The file menu's item. */
-  menu?: string | ((state: FileMenuState) => string)
+  /** The file menu's item. Copy's is in `COPY_ITEMS`. */
+  menu?: string
   /** The selection bar's button. */
   batch?: string
   /** The button's words where there is less room: the bar on a phone. */
@@ -48,47 +40,14 @@ export const COPY_ITEMS: Record<LinkFormat, string> = {
 /** Every action the library offers on files, with what each needs. */
 export const FILE_ACTIONS = {
   browseArchive: { icon: Archive, needs: 'viewFiles', menu: 'Browse archive' },
-  copyLink: {
-    icon: LinkIcon,
-    needs: 'shareFiles',
-    menu: ({ format }) => COPY_ITEMS[format],
-  },
-  download: {
-    icon: Download,
-    menu: 'Download file',
-  },
-  editTags: {
-    icon: Tag,
-    needs: 'tagFiles',
-    menu: 'Edit tags',
-    batch: 'Edit tags',
-  },
-  move: {
-    icon: FolderInput,
-    needs: 'moveFiles',
-    menu: 'Move to folder',
-    batch: 'Move',
-  },
-  visibility: {
-    icon: Eye,
-    needs: 'shareFiles',
-    menu: 'Change visibility',
-  },
-  password: {
-    icon: KeyRound,
-    needs: 'shareFiles',
-    menu: ({ hasPassword }) =>
-      hasPassword ? 'Manage password' : 'Add password',
-  },
-  expiration: {
-    icon: Timer,
-    needs: 'manageExpiration',
-    menu: 'Manage expiration',
-  },
-  ocr: {
-    icon: ScanText,
-    menu: ({ busy }) => (busy ? 'Extracting text…' : 'Extract text (OCR)'),
-  },
+  copyLink: { icon: LinkIcon, needs: 'shareFiles' },
+  download: { icon: Download, menu: 'Download file' },
+  editTags: { icon: Tag, needs: 'tagFiles', batch: 'Edit tags' },
+  move: { icon: FolderInput, needs: 'moveFiles', batch: 'Move' },
+  visibility: { icon: Eye, needs: 'shareFiles' },
+  password: { icon: KeyRound, needs: 'shareFiles' },
+  expiration: { icon: Timer, needs: 'manageExpiration' },
+  ocr: { icon: ScanText },
   delete: {
     icon: Trash2,
     needs: 'deleteFiles',

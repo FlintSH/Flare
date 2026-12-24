@@ -12,11 +12,13 @@ import { Input } from '@/components/ui/input'
 import { Popover, PopoverAnchor, PopoverContent } from '@/components/ui/popover'
 import { useListProfile } from '@/components/upload-profiles/profile-picker'
 
+import { errorMessage } from '@/lib/client/request'
 import {
   DEFAULT_PROFILE_NAME,
   type SavedProfiles,
   createUploadProfile,
 } from '@/lib/client/upload-settings'
+import { folderValue } from '@/lib/folders/navigation'
 import {
   type EffectiveUploadSettings,
   expiryLabel,
@@ -29,7 +31,7 @@ import {
   PROFILE_TAG_LIMIT,
 } from '@/lib/uploads/defaults'
 
-import { useToast } from '@/hooks/use-toast'
+import { toast } from '@/hooks/use-toast'
 
 import {
   AccessChip,
@@ -172,7 +174,7 @@ export function UploadOptionsBar({
               picked={effective.picked.folder}
               invalid={folders.missing}
               disabled={disabled}
-              saved={folderName(saved.folderId) ?? 'Unfiled'}
+              saved={folderValue(saved.folderId, folders)}
               // The saved folder chosen again is no choice at all.
               onChange={(folderId) =>
                 set({
@@ -244,7 +246,6 @@ function leftOut({ effective, passwordSet }: UploadOptionsState) {
  */
 function useProfileSaving(state: UploadOptionsState, defaults: SaveDefaults) {
   const { choices, setChoices, effective, profiles } = state
-  const { toast } = useToast()
   const listProfile = useListProfile()
   const data = profiles.data
   // What saving holds: the profile in effect with each pick over it.
@@ -451,11 +452,7 @@ function ProfileNameForm({
     try {
       await onSave(wanted)
     } catch (failure) {
-      setError(
-        failure instanceof Error
-          ? failure.message
-          : 'Couldn’t save your changes. Try again.'
-      )
+      setError(errorMessage(failure, 'Couldn’t save your changes. Try again.'))
       setBusy(false)
     }
   }

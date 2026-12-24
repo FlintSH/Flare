@@ -14,11 +14,13 @@ import { Label } from '@/components/ui/label'
 
 import { RECOVERY_CODE_INPUT_LENGTH } from '@/lib/auth/security/policy'
 import { updateProfile } from '@/lib/client/profile'
+import { errorMessage } from '@/lib/client/request'
 import { ACCOUNT_PASSWORD_MIN_LENGTH } from '@/lib/users/account-rules'
 
+import { toastError } from '@/hooks/toast-error'
 import { useSecurityStatus } from '@/hooks/use-security-status'
 import { useSignOut } from '@/hooks/use-sign-out'
-import { useToast } from '@/hooks/use-toast'
+import { toast } from '@/hooks/use-toast'
 
 import { checkIdentityProof } from './identity-proof'
 import { PasskeyConfirmation } from './passkey-confirmation'
@@ -29,7 +31,6 @@ export function ProfileSecurity({ onUpdate }: ProfileSecurityProps) {
   // Update password waits until the form has something in it, like every
   // save on these tabs.
   const [hasInput, setHasInput] = useState(false)
-  const { toast } = useToast()
   const { data: security, refetch: refreshSecurity } = useSecurityStatus()
   const recentProof = security && hasRecentSecurityProof(security)
 
@@ -40,11 +41,7 @@ export function ProfileSecurity({ onUpdate }: ProfileSecurityProps) {
 
   const changeFailed = (error: unknown, mutationStarted: boolean) => {
     if (mutationStarted) void refreshSecurity()
-    toast({
-      title: 'Couldn’t update password',
-      description: error instanceof Error ? error.message : 'Try again.',
-      variant: 'destructive',
-    })
+    toastError('Couldn’t update password', errorMessage(error))
   }
   const signOut = useSignOut({
     onError: () =>
@@ -96,10 +93,7 @@ export function ProfileSecurity({ onUpdate }: ProfileSecurityProps) {
   const handlePasswordChange = async (e: React.FormEvent) => {
     e.preventDefault()
     if (newPasswordRef.current?.value !== confirmPasswordRef.current?.value) {
-      toast({
-        title: 'New passwords don’t match',
-        variant: 'destructive',
-      })
+      toastError('New passwords don’t match')
       return
     }
 

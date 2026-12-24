@@ -1,5 +1,3 @@
-'use client'
-
 import { Fragment } from 'react'
 
 import {
@@ -12,23 +10,19 @@ import {
   DropdownMenuSeparator,
 } from '@/components/ui/dropdown-menu'
 
-import Link from '@/lib/router/link'
-
 import type { FileActionHandler } from './use-file-actions'
 
 /** A file's quick actions as menu items, in the card menu's groups. */
 export function FileActionMenuItems({
   offered,
   label,
-  groups = CARD_MENU,
 }: {
   offered: (id: FileActionId) => FileActionHandler | undefined
   label: (id: FileActionId) => string
-  groups?: readonly (readonly FileActionId[])[]
 }) {
-  const shown = groups
-    .map((group) => group.filter((id) => offered(id)))
-    .filter((group) => group.length)
+  const shown = CARD_MENU.map((group) =>
+    group.filter((id) => offered(id))
+  ).filter((group) => group.length)
   return shown.map((group, index) => (
     <Fragment key={group.join()}>
       {index > 0 && <DropdownMenuSeparator />}
@@ -54,14 +48,12 @@ export function FileActionMenuItems({
                 : undefined
             }
           >
-            {!handler.href ? (
-              content
-            ) : handler.download ? (
+            {handler.href ? (
               <a href={handler.href} download={handler.download}>
                 {content}
               </a>
             ) : (
-              <Link href={handler.href}>{content}</Link>
+              content
             )}
           </DropdownMenuItem>
         )

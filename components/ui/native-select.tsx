@@ -11,20 +11,21 @@ const CHEVRON =
  * A native <select>, styled like Input. Use it where the browser's own list
  * is wanted (long option lists, forms that submit natively).
  */
-const NativeSelect = React.forwardRef<
-  HTMLSelectElement,
-  React.ComponentProps<'select'>
->(({ className, style, ...props }, ref) => (
-  <select
-    ref={ref}
-    style={{ backgroundImage: CHEVRON, ...style }}
-    className={cn(
-      'flex h-9 w-full appearance-none rounded-md border border-control bg-transparent bg-[length:1rem] bg-[position:right_0.6rem_center] bg-no-repeat py-1 pl-3 pr-9 text-base shadow-sm md:text-sm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background disabled:cursor-not-allowed disabled:opacity-50 [&>option]:bg-popover [&>option]:text-popover-foreground',
-      className
-    )}
-    {...props}
-  />
-))
-NativeSelect.displayName = 'NativeSelect'
+function NativeSelect({
+  className,
+  style,
+  ...props
+}: React.ComponentProps<'select'>) {
+  return (
+    <select
+      style={{ backgroundImage: CHEVRON, ...style }}
+      className={cn(
+        'flex h-9 w-full appearance-none rounded-md border border-control bg-transparent bg-[length:1rem] bg-[position:right_0.6rem_center] bg-no-repeat py-1 pl-3 pr-9 text-base shadow-sm md:text-sm transition-colors disabled:cursor-not-allowed disabled:opacity-50 [&>option]:bg-popover [&>option]:text-popover-foreground',
+        className
+      )}
+      {...props}
+    />
+  )
+}
 
 export { NativeSelect }

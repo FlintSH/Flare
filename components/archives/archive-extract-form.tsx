@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useState } from 'react'
 
 import {
   ArrowLeft,
@@ -114,11 +114,7 @@ export function ArchiveExtractForm({
 
   // Clear the dialog's busy lock if this form unmounts while extracting or
   // while a new destination folder is saving.
-  const reportBusy = useRef(onBusyChange)
-  useEffect(() => {
-    reportBusy.current = onBusyChange
-  })
-  useEffect(() => () => reportBusy.current(false), [])
+  useEffect(() => () => onBusyChange(false), [onBusyChange])
 
   async function extract(event: React.FormEvent) {
     event.preventDefault()

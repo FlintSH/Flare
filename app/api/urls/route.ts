@@ -5,12 +5,10 @@ import { apiResponse } from '@/lib/http/response'
 import { routes } from '@/lib/http/route'
 import { shortLinkInputSchema } from '@/lib/links/schema'
 import { createShortLink, listOwnShortLinks } from '@/lib/links/service'
-import { loggers } from '@/lib/logger'
 
 const api = routes('/api/urls', {
   envelope: 'api',
   failure: { message: 'Internal server error' },
-  logger: loggers.api,
 })
 
 export const POST = api(async (request) => {

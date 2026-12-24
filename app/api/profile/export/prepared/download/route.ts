@@ -13,7 +13,6 @@ import {
 import { parseByteRange } from '@/lib/http/byte-range'
 import { HttpError } from '@/lib/http/errors'
 import { routes } from '@/lib/http/route'
-import { loggers } from '@/lib/logger'
 import { isMissingObject } from '@/lib/storage/missing'
 import {
   StorageTargetChangedError,
@@ -29,7 +28,6 @@ export const dynamic = 'force-dynamic'
 
 const api = routes('/api/profile/export/prepared/download', {
   failure: { message: 'The export could not be downloaded.' },
-  logger: loggers.users,
   headers: { 'Cache-Control': 'private, no-store' },
 })
 

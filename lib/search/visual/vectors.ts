@@ -66,7 +66,6 @@ export function prepareQuery(query: Float32Array): VisualQuery {
  * read, not for every search.
  */
 export function frameLengths(vectors: Int8Array, width: number): Float32Array {
-  if (!Number.isSafeInteger(width) || width <= 0) return new Float32Array(0)
   const count = Math.floor(vectors.length / width)
   const lengths = new Float32Array(count)
   for (let frame = 0; frame < count; frame++) {
@@ -79,9 +78,7 @@ export function frameLengths(vectors: Int8Array, width: number): Float32Array {
       toCenter += value * IMAGE_CENTER[index]
     }
     lengths[frame] =
-      Math.sqrt(
-        Math.max(0, squared - 2 * toCenter + IMAGE_CENTER_LENGTH_SQUARED)
-      ) || 1
+      Math.sqrt(squared - 2 * toCenter + IMAGE_CENTER_LENGTH_SQUARED) || 1
   }
   return lengths
 }
@@ -126,7 +123,6 @@ export const MATCH_FLOOR = 0.25
  * better match means the weaker ones are mostly chance.
  */
 export const MATCH_BAND = 0.1
-/** Matches kept for one search at most. */
 export const MATCH_LIMIT = 200
 
 export interface Scored {

@@ -1,5 +1,3 @@
-'use client'
-
 import { ChevronLeft, ChevronRight } from 'lucide-react'
 
 import { getPaginationRange } from '@/components/dashboard/user-list-utils'

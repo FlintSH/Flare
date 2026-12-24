@@ -1,4 +1,4 @@
-import { apiRequest } from '@/lib/client/request'
+import { apiRequest, errorMessage } from '@/lib/client/request'
 import { type RoleSummary, hasPermission } from '@/lib/permissions/catalog'
 import {
   type Access,
@@ -39,7 +39,7 @@ export function withPermissions(
 
 /**
  * Saves the draft as a new role, or over the role `id` names, and answers
- * with the saved role's id when the server gave one.
+ * with the saved role's id.
  */
 export async function saveRole(
   id: string | null,
@@ -54,7 +54,7 @@ export async function saveRole(
         permissions: draft.permissions,
       }
     : draft
-  const result = await apiRequest<{ id?: string; role?: { id: string } }>(
+  const result = await apiRequest<{ id: string }>(
     id ? `/api/roles/${id}` : '/api/roles',
     {
       method: id ? 'PATCH' : 'POST',
@@ -62,7 +62,7 @@ export async function saveRole(
       fallback: 'Couldn’t save this role.',
     }
   )
-  return id || result.role?.id || result.id
+  return id ?? result.id
 }
 
 /**
@@ -121,8 +121,6 @@ export function membershipRefusal(
   return null
 }
 
-const MEMBERSHIP_FAILED = 'Try again.'
-
 /**
  * Adds or removes one role on the account inside the server's role lock, so
  * concurrent changes by another administrator are preserved. Answers null once
@@ -140,10 +138,10 @@ export async function saveMembership(
         id: person.id,
         ...(member ? { addRoleIds: [roleId] } : { removeRoleIds: [roleId] }),
       },
-      fallback: MEMBERSHIP_FAILED,
+      fallback: 'Try again.',
     })
     return null
   } catch (error) {
-    return error instanceof Error ? error.message : MEMBERSHIP_FAILED
+    return errorMessage(error)
   }
 }

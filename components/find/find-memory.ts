@@ -19,25 +19,20 @@ type LastFind = {
   user: string | undefined
 }
 let lastFind: LastFind | null = null
-/** Remembers the search a result is opened from. */
 export function rememberFind(find: LastFind) {
   lastFind = find
 }
 /** How long it's remembered: long enough to look at the next match. */
 const RESUME_MS = 5 * 60_000
 
-/** The search to open with again, once, if it's this account's and recent. */
-export function takeLastFind(user: string | undefined) {
-  const last = lastFind
-  lastFind = null
-  return last && last.user === user && Date.now() - last.at < RESUME_MS
-    ? last
-    : null
-}
-/** Reads it without taking it (React may run an initializer twice). */
+/** The search to open with again, if it's this account's and recent. */
 export function peekLastFind(user: string | undefined) {
   const last = lastFind
   return last && last.user === user && Date.now() - last.at < RESUME_MS
     ? last
     : null
+}
+
+export const forgetLastFind = () => {
+  lastFind = null
 }

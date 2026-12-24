@@ -1,5 +1,3 @@
-'use client'
-
 import { useEffect, useRef, useState } from 'react'
 
 import { isChunkLoadError, reloadPage } from '@/client/chunk-recovery'
@@ -24,7 +22,6 @@ import {
   retargetOpener,
   returnToOpener,
 } from '@/lib/client/file-sheet'
-import { HISTORY_POSITION } from '@/lib/library/position'
 import {
   usePathname,
   useRouter,
@@ -35,22 +32,11 @@ const LinkSheet = onDemand(() =>
   import('@/components/links/link-sheet').then((module) => module.LinkSheet)
 )
 
-// The sheet's address is written straight to the history (state of our own,
-// which the App Router takes in): opening, stepping and closing a sheet then
-// cost no round trip to the server for the page under it.
-// The library's place under it is carried along (not Next's own markers, so
-// the App Router still takes the change in), so Back to this entry later
-// finds the library where it was.
-const pushAddress = (href: string) => {
-  const place = (window.history.state as Record<string, unknown> | null)?.[
-    HISTORY_POSITION
-  ]
-  window.history.pushState(
-    place ? { [HISTORY_POSITION]: place } : null,
-    '',
-    href
-  )
-}
+// The sheet's address is written straight to the history, which keeps the page
+// under it as it is. The state carries the library's place along, so Back to
+// this entry later finds the library where it was.
+const pushAddress = (href: string) =>
+  window.history.pushState(window.history.state, '', href)
 const replaceAddress = (href: string) =>
   window.history.replaceState(null, '', href)
 
@@ -70,6 +56,10 @@ export function FileSheetHost() {
   useEffect(
     () =>
       onOpenSheet(({ kind, id }) => {
+        const href = (kind === 'file' ? fileSheetHref : linkSheetHref)(
+          window.location,
+          id
+        )
         // Still the card or row that was chosen, before the sheet takes focus.
         // From a sheet already open (a hand-off on top of it), this one
         // takes its place rather than stacking under Back.
@@ -77,19 +67,11 @@ export function FileSheetHost() {
         if (params.get(FILE_SHEET_PARAM) || params.get(LINK_SHEET_PARAM)) {
           // Closing it returns focus to this one's card, as stepping does.
           retargetOpener(id)
-          return replaceAddress(
-            kind === 'file'
-              ? fileSheetHref(window.location, id)
-              : linkSheetHref(window.location, id)
-          )
+          return replaceAddress(href)
         }
         rememberOpener(id)
         pushed.current = true
-        pushAddress(
-          kind === 'file'
-            ? fileSheetHref(window.location, id)
-            : linkSheetHref(window.location, id)
-        )
+        pushAddress(href)
       }),
     []
   )

@@ -35,8 +35,8 @@ const render = (overrides: Partial<FileType> = {}) =>
     React.createElement(FileCard, { file: { ...file, ...overrides } })
   )
 
-const thumbnail = (html: string) =>
-  /<img[^>]* src="([^"]+)"/.exec(html)?.[1].replaceAll('&amp;', '&')
+/** The first of the sizes a card's picture offers. */
+const thumbnail = (html: string) => /<img[^>]* srcSet="([^ ]+)/.exec(html)?.[1]
 
 describe('library file card addresses', () => {
   // Download is in the card's menu, which file-card-actions checks.
@@ -56,9 +56,6 @@ describe('library file card addresses', () => {
     expect(html).not.toContain('href="/Ab3dE/notes.h"')
   })
 
-  // Next's optimizer fetches without the viewer's session, so it could only
-  // resize what anyone may read. Flare's own thumbnail route resizes for
-  // whoever may see the file.
   it("asks Flare for a resized thumbnail whatever the file's access", () => {
     for (const overrides of [
       {},

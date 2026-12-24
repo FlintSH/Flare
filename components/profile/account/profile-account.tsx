@@ -22,13 +22,14 @@ import { signIn, useSession } from '@/lib/auth/client'
 import { RECOVERY_CODE_INPUT_LENGTH } from '@/lib/auth/security/policy'
 import { SSO_START_FAILED } from '@/lib/auth/sign-in'
 import { updateProfile } from '@/lib/client/profile'
-import { apiRequest } from '@/lib/client/request'
+import { apiRequest, errorMessage } from '@/lib/client/request'
 import { AVATAR_ACCEPT, avatarProblem } from '@/lib/storage/avatar-policy'
 import { ACCOUNT_NAME_MIN_LENGTH } from '@/lib/users/account-rules'
 
+import { toastError } from '@/hooks/toast-error'
 import { useSecurityStatus } from '@/hooks/use-security-status'
 import { useSignOut } from '@/hooks/use-sign-out'
-import { useToast } from '@/hooks/use-toast'
+import { toast } from '@/hooks/use-toast'
 
 import { checkIdentityProof } from '../security/identity-proof'
 import { PasskeyConfirmation } from '../security/passkey-confirmation'
@@ -45,8 +46,8 @@ async function uploadAvatar(file: File) {
 
 export function ProfileAccount({ user, onUpdate }: ProfileAccountProps) {
   const { update: updateSession } = useSession()
-  const [isLoading, setIsLoading] = useState(false)
-  const { toast } = useToast()
+  const [busy, setBusy] = useState<'avatar' | 'profile' | 'passkey'>()
+  const isLoading = !!busy
   const { status: emailStatus, refresh: refreshEmail } = useAccountEmailStatus()
   const { data: security, refetch: refreshSecurity } = useSecurityStatus()
   const recentProof = !!security && hasRecentSecurityProof(security)
@@ -71,15 +72,11 @@ export function ProfileAccount({ user, onUpdate }: ProfileAccountProps) {
     if (!e.target.files?.length) return
     const problem = avatarProblem(e.target.files[0])
     if (problem) {
-      toast({
-        title: problem.title,
-        description: problem.message,
-        variant: 'destructive',
-      })
+      toastError(problem.title, problem.message)
       e.target.value = ''
       return
     }
-    setIsLoading(true)
+    setBusy('avatar')
     try {
       await uploadAvatar(e.target.files[0])
 
@@ -91,14 +88,9 @@ export function ProfileAccount({ user, onUpdate }: ProfileAccountProps) {
         title: 'Avatar updated',
       })
     } catch (error) {
-      console.error('Avatar upload error:', error)
-      toast({
-        title: 'Couldn’t update avatar',
-        description: error instanceof Error ? error.message : 'Try again.',
-        variant: 'destructive',
-      })
+      toastError('Couldn’t update avatar', errorMessage(error))
     }
-    setIsLoading(false)
+    setBusy(undefined)
     if (fileInputRef.current) {
       fileInputRef.current.value = ''
     }
@@ -106,11 +98,7 @@ export function ProfileAccount({ user, onUpdate }: ProfileAccountProps) {
 
   const saveFailed = (error: unknown, mutationStarted: boolean) => {
     if (mutationStarted) void refreshSecurity()
-    toast({
-      title: 'Couldn’t save profile',
-      description: error instanceof Error ? error.message : 'Try again.',
-      variant: 'destructive',
-    })
+    toastError('Couldn’t save profile', errorMessage(error))
   }
   const signOut = useSignOut({
     onError: () =>
@@ -164,8 +152,6 @@ export function ProfileAccount({ user, onUpdate }: ProfileAccountProps) {
     savedName.current = saved.name ?? ''
     setNameChanged(false)
     setEmailChanged(false)
-    if (emailPasswordRef.current) emailPasswordRef.current.value = ''
-    if (emailSecurityCodeRef.current) emailSecurityCodeRef.current.value = ''
 
     toast({
       title: 'Profile saved',
@@ -174,7 +160,7 @@ export function ProfileAccount({ user, onUpdate }: ProfileAccountProps) {
 
   const handleProfileUpdate = async (e: React.FormEvent) => {
     e.preventDefault()
-    setIsLoading(true)
+    setBusy('profile')
     setProofNotice(null)
     const stage = { mutationStarted: false }
     try {
@@ -182,7 +168,7 @@ export function ProfileAccount({ user, onUpdate }: ProfileAccountProps) {
     } catch (error) {
       saveFailed(error, stage.mutationStarted)
     }
-    setIsLoading(false)
+    setBusy(undefined)
   }
 
   return (
@@ -191,6 +177,7 @@ export function ProfileAccount({ user, onUpdate }: ProfileAccountProps) {
         <AvatarPicker
           user={user}
           isLoading={isLoading}
+          uploading={busy === 'avatar'}
           fileInputRef={fileInputRef}
           onPick={triggerAvatarUpload}
           onChange={handleAvatarUpload}
@@ -250,7 +237,9 @@ export function ProfileAccount({ user, onUpdate }: ProfileAccountProps) {
                   isLoading={isLoading}
                   emailPasswordRef={emailPasswordRef}
                   emailSecurityCodeRef={emailSecurityCodeRef}
-                  onBusyChange={setIsLoading}
+                  onBusyChange={(confirming) =>
+                    setBusy(confirming ? 'passkey' : undefined)
+                  }
                   onPasskeyConfirmed={async () => {
                     const result = await refreshSecurity()
                     if (result.error) throw result.error
@@ -266,7 +255,7 @@ export function ProfileAccount({ user, onUpdate }: ProfileAccountProps) {
                 className="w-full sm:w-auto"
                 disabled={isLoading || (!nameChanged && !emailChanged)}
               >
-                {isLoading ? 'Saving…' : 'Save changes'}
+                {busy === 'profile' ? 'Saving…' : 'Save changes'}
               </Button>
             </div>
           </form>
@@ -289,12 +278,14 @@ export function ProfileAccount({ user, onUpdate }: ProfileAccountProps) {
 function AvatarPicker({
   user,
   isLoading,
+  uploading,
   fileInputRef,
   onPick,
   onChange,
 }: {
   user: ProfileAccountProps['user']
   isLoading: boolean
+  uploading: boolean
   fileInputRef: RefObject<HTMLInputElement | null>
   onPick: () => void
   onChange: (event: React.ChangeEvent<HTMLInputElement>) => void
@@ -316,7 +307,7 @@ function AvatarPicker({
         disabled={isLoading}
         className="mt-4 w-full"
       >
-        {isLoading ? 'Uploading…' : 'Change avatar'}
+        {uploading ? 'Uploading…' : 'Change avatar'}
       </Button>
       <Input
         ref={fileInputRef}
@@ -347,7 +338,6 @@ function EmailChangeProof({
   onBusyChange: (busy: boolean) => void
   onPasskeyConfirmed: () => Promise<void>
 }) {
-  const { toast } = useToast()
   return (
     <>
       {!recentProof && !security?.passkeyRequired && security?.hasPassword && (
@@ -402,8 +392,7 @@ function EmailChangeProof({
               disabled={isLoading}
               onClick={() =>
                 signIn('oidc', { callbackUrl: '/dashboard/profile' }).catch(
-                  () =>
-                    toast({ title: SSO_START_FAILED, variant: 'destructive' })
+                  () => toastError(SSO_START_FAILED)
                 )
               }
             >

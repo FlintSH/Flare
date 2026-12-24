@@ -17,8 +17,7 @@ type UploadTipsShown = {
   tools: boolean
 }
 
-const linkClassName =
-  'block rounded-sm px-2 py-2 text-sm hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring'
+const linkClassName = 'block rounded-sm px-2 py-2 text-sm hover:bg-muted'
 
 export function UploadTips({
   shown,
