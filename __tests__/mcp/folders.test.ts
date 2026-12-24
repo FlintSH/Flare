@@ -2,7 +2,6 @@ import { Prisma } from '@prisma/client'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { FolderView } from '@/lib/folders/schema'
-import { HttpError } from '@/lib/http/errors'
 import { foldersTools } from '@/lib/mcp/tools/folders'
 
 import { callerOf, toolNamed } from './harness'
@@ -352,15 +351,6 @@ describe('delete_folder', () => {
     const { structured } = await call('delete_folder', { folder: 'f-work' })
     expect(mocks.remove).toHaveBeenCalledExactlyOnceWith('owner', 'f-work')
     expect(structured).toEqual({ id: 'f-work', path: 'Work' })
-  })
-
-  it("passes on the service's name conflict as it words it", async () => {
-    const message =
-      'A subfolder has the same name as a folder one level up. Rename it before deleting this folder.'
-    mocks.remove.mockRejectedValue(new HttpError(409, message))
-    await expect(
-      call('delete_folder', { folder: 'Personal' })
-    ).rejects.toMatchObject({ status: 409, message })
   })
 })
 

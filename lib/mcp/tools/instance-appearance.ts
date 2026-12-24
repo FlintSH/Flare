@@ -23,7 +23,7 @@ import { sentence } from './shared'
  * The appearance studio through MCP: a partial change to its draft, merged
  * on the server onto the draft (or the published document when there is no
  * draft) and validated by the studio's own schema; or one of its commands.
- * Logos and appearance packs stay in the browser (design 3.16 item 3): no
+ * Logos and appearance packs stay in the browser: no
  * argument names a logo, and no command may change one, published or in the
  * draft.
  *

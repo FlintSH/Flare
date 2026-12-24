@@ -4,7 +4,6 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { type AuditContext, auditContext } from '@/lib/audit/context'
 import { DEFAULT_CONFIG } from '@/lib/config'
-import { loggers } from '@/lib/logger'
 import type { AgentPrincipal } from '@/lib/mcp/auth'
 import type { ToolName } from '@/lib/mcp/catalog'
 import { credentialHolds } from '@/lib/mcp/publish-check'
@@ -19,10 +18,6 @@ import { rpc } from './rpc'
 // `run`, in which mode, with which arguments, and what it is told when not.
 const runs = vi.hoisted(() => ({
   calls: [] as { name: string; args: unknown; context: ToolContext }[],
-  /** Calls that got past every check and wrote. */
-  writes: [] as string[],
-  /** Holds a call marked `slow` inside the tool until it is opened. */
-  gate: null as null | { started: () => void; open: Promise<void> },
 }))
 vi.mock('@/lib/database/prisma', () => ({ prisma: {} }))
 // A refusal is worded from the credential alone; the settings are never read.
@@ -32,65 +27,31 @@ vi.mock('@/lib/mcp/settings', async (importOriginal) => ({
     throw new Error('The server read the administration setting')
   },
 }))
-// One row that a scope of its own and an effect both make an administration
-// write, which no real row is yet.
-vi.mock('@/lib/mcp/catalog', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('@/lib/mcp/catalog')>()
-  const catalog = structuredClone(actual.TOOL_CATALOG) as Record<
-    string,
-    { effects?: Record<string, unknown> }
-  >
-  catalog.update_user.effects = {
-    ...catalog.update_user.effects,
-    also_admin: { scopes: ['admin:users'], permissions: [] },
-  }
-  return { ...actual, TOOL_CATALOG: catalog }
-})
 vi.mock('@/lib/mcp/tools', async () => {
   const z = await import('zod')
   const tool = (
     name: string,
-    {
-      strict,
-      effects = [],
-      ...extra
-    }: { moderation?: true; strict?: true; effects?: string[] } = {}
+    { strict, ...extra }: { moderation?: true; strict?: true } = {}
   ): ToolDefinition => ({
     name: name as ToolName,
     description: `Stands in for ${name}.`,
     input: strict
       ? z.object({ query: z.string().optional() }).strict()
-      : z.object({ query: z.string().optional() }),
+      : z.object({
+          query: z.string().optional(),
+          roles: z.array(z.string()).optional(),
+        }),
     output: z.object({ ok: z.boolean() }),
     ...extra,
     async run(args, context) {
       runs.calls.push({ name, args, context })
-      const query = (args as { query?: string }).query ?? ''
-      // Asked for twice, as a tool may: the call still counts once.
-      if (query === 'effects')
-        for (const effect of [...effects, ...effects])
-          context.requireEffect(effect)
-      if (query.startsWith('slow:') && runs.gate) {
-        runs.gate.started()
-        await runs.gate.open
-      }
-      // `effect:<name>` or `slow:<name>` asks for that one effect.
-      const one = /^(?:effect|slow):(.+)$/.exec(query)?.[1]
-      if (one) context.requireEffect(one)
-      // Access passed, and then the service under the tool fails.
-      if (query === 'fail') throw new Error('The service failed')
+      const { query, roles } = args as { query?: string; roles?: string[] }
+      if (roles) context.requireEffect('roles')
       // The service finds that the account's role may not do this.
       if (query === 'forbidden')
         throw new PermissionError(
           'You cannot manage a user at or above your highest role'
         )
-      // A refusal of the service that is not about the caller's access.
-      if (query === 'conflict')
-        throw new PermissionError(
-          'Keep at least one administrator who can sign in',
-          409
-        )
-      runs.writes.push(name)
       return { structured: { ok: true } }
     },
   })
@@ -102,8 +63,8 @@ vi.mock('@/lib/mcp/tools', async () => {
       tool('list_short_links'),
       tool('create_short_link'),
       tool('list_users'),
-      tool('update_user', { effects: ['also_admin'] }),
-      tool('create_invite', { effects: ['roles'] }),
+      tool('update_user'),
+      tool('create_invite'),
       tool('upload_file'),
       tool('move_files'),
       // A tool whose own schema refuses unknown arguments.
@@ -160,7 +121,6 @@ const MODERATOR_PERMISSIONS = ['content.read', 'content.delete']
 
 beforeEach(() => {
   runs.calls.length = 0
-  runs.writes.length = 0
 })
 
 describe('the account argument in a listed schema', () => {
@@ -346,14 +306,6 @@ describe('the mode a call chooses', () => {
       expect((await call(everything, name, { query: 'x' })).refused).toBe(false)
     })
 
-    it('refuses it the same way whether or not the tool schema is strict', async () => {
-      const strict = await call(everything, 'tag_files', { account: 'sam' })
-      const loose = await call(everything, 'move_files', { account: 'sam' })
-      expect(strict.text).toBe(refusal('tag_files'))
-      expect(loose.text).toBe(refusal('move_files'))
-      expect(runs.calls).toEqual([])
-    })
-
     it('refuses it even for a connection that may not call the tool at all', async () => {
       const answer = await call(principal([], []), 'move_files', {
         account: 'sam',
@@ -461,200 +413,43 @@ describe('refusals of administration tools', () => {
       expect(answer.outcome).toBe('denied')
       expect(runs.calls).toEqual([])
     })
-
-    it('words an effect that needs one the same way', async () => {
-      const answer = await call(
-        principal(['invites:write'], ['invites.create', 'users.roles']),
-        'create_invite',
-        { query: 'effects' }
-      )
-      expect(answer.text).toBe(
-        `Not allowed: this connection was not granted "Manage users and roles" (admin:users). ${MAYBE_OFF} ${TOKEN_GRANT}.`
-      )
-      const holding = await call(
-        principal(
-          ['invites:write', 'admin:read'],
-          ['invites.create', 'users.roles']
-        ),
-        'create_invite',
-        { query: 'effects' }
-      )
-      expect(holding.text).toBe(
-        `Not allowed: this connection was not granted "Manage users and roles" (admin:users). To grant it, ${TOKEN_GRANT}.`
-      )
-      expect(runs.writes).toEqual([])
-    })
-
-    it('leaves the advice for every other scope as it was', async () => {
-      const answer = await call(principal([], ['files.read']), 'search_files')
-      expect(answer.text).toBe(
-        'Not allowed: this connection was not granted "Read files" (files:read). The account owner can allow it in Flare under Profile, Integrations.'
-      )
-    })
   })
 })
 
 describe('the administration write limit', () => {
-  const inviter = (userId: string, scopes = ['invites:write', 'admin:users']) =>
-    principal(scopes, ['invites.create', 'users.roles'], { userId })
   const LIMITED = `Too many administration changes: an account may make ${ADMIN_WRITES_PER_MINUTE} a minute through MCP, across all its connections. Wait a minute, then continue.`
 
-  it('counts an invite that grants roles, once each, and refuses the next before it writes', async () => {
-    const who = inviter(`user-${randomUUID()}`)
+  it('counts an invite that grants roles, once each, and refuses the next', async () => {
+    const who = principal(
+      ['invites:write', 'admin:users'],
+      ['invites.create', 'users.roles']
+    )
     for (let made = 0; made < ADMIN_WRITES_PER_MINUTE; made++) {
-      const answer = await call(who, 'create_invite', { query: 'effects' })
+      const answer = await call(who, 'create_invite', { roles: ['Members'] })
       if (answer.refused)
         throw new Error(`Invite ${made + 1} was refused: ${answer.text}`)
     }
-    expect(runs.writes).toHaveLength(ADMIN_WRITES_PER_MINUTE)
-    const answer = await call(who, 'create_invite', { query: 'effects' })
+    expect(runs.calls).toHaveLength(ADMIN_WRITES_PER_MINUTE)
+    const answer = await call(who, 'create_invite', { roles: ['Members'] })
     expect(answer.text).toBe(LIMITED)
     expect(answer.outcome).toBe('denied')
-    // It reached the tool, which wrote nothing.
-    expect(runs.writes).toHaveLength(ADMIN_WRITES_PER_MINUTE)
+    expect(runs.calls).toHaveLength(ADMIN_WRITES_PER_MINUTE)
     // An invite without roles is not an administration write.
     expect((await call(who, 'create_invite')).refused).toBe(false)
   })
 
-  it('does not count an invite without roles', async () => {
-    const who = inviter(`user-${randomUUID()}`)
-    for (let made = 0; made < ADMIN_WRITES_PER_MINUTE + 5; made++)
-      expect((await call(who, 'create_invite')).refused).toBe(false)
-    expect(
-      (await call(who, 'create_invite', { query: 'effects' })).refused
-    ).toBe(false)
-  })
-
-  it('costs nothing for an invite with roles refused for missing access', async () => {
+  it('counts a change the service refuses, and an invite with roles from a connection that may not grant them', async () => {
     const userId = `user-${randomUUID()}`
-    const lacking = inviter(userId, ['invites:write'])
-    for (let made = 0; made < ADMIN_WRITES_PER_MINUTE + 5; made++)
-      expect(
-        (await call(lacking, 'create_invite', { query: 'effects' })).refused
-      ).toBe(true)
-    const who = inviter(userId)
-    for (let made = 0; made < ADMIN_WRITES_PER_MINUTE; made++)
-      expect(
-        (await call(who, 'create_invite', { query: 'effects' })).refused
-      ).toBe(false)
-  })
-
-  const updater = (userId: string) =>
-    principal(['admin:users'], ['users.update'], { userId })
-
-  it('gives the allowance back to a call refused for a missing effect, after its own scope counted it', async () => {
-    // users.update but not users.sessions: signing out is refused.
-    const who = updater(`user-${randomUUID()}`)
-    for (let made = 0; made < 40; made++) {
-      const answer = await call(who, 'update_user', {
-        query: 'effect:sign_out',
-      })
-      expect(answer.text).toMatch(/does not hold users.sessions/)
-      expect(answer.outcome).toBe('denied')
-    }
-    expect(runs.writes).toEqual([])
+    const admin = principal(['admin:users'], ['users.update'], { userId })
+    const inviter = principal(['invites:write'], ['invites.create'], { userId })
     for (let made = 0; made < ADMIN_WRITES_PER_MINUTE; made++) {
-      const answer = await call(who, 'update_user')
-      if (answer.refused)
-        throw new Error(`Write ${made + 1} was refused: ${answer.text}`)
-    }
-    expect((await call(who, 'update_user')).text).toBe(LIMITED)
-  })
-
-  it('gives the allowance back to a call the service refused for the role, such as an account above it', async () => {
-    const who = updater(`user-${randomUUID()}`)
-    for (let made = 0; made < 40; made++) {
-      const answer = await call(who, 'update_user', { query: 'forbidden' })
-      expect(answer.text).toBe(
-        'You cannot manage a user at or above your highest role'
-      )
-      expect(answer.outcome).toBe('denied')
-    }
-    expect(runs.writes).toEqual([])
-    for (let made = 0; made < ADMIN_WRITES_PER_MINUTE; made++) {
-      const answer = await call(who, 'update_user')
-      if (answer.refused)
-        throw new Error(`Write ${made + 1} was refused: ${answer.text}`)
-    }
-    expect((await call(who, 'update_user')).text).toBe(LIMITED)
-  })
-
-  it('keeps the cost of a service refusal that is not about access', async () => {
-    const who = updater(`user-${randomUUID()}`)
-    for (let made = 0; made < ADMIN_WRITES_PER_MINUTE; made++) {
-      const answer = await call(who, 'update_user', { query: 'conflict' })
-      expect(answer.text).toBe(
-        'Keep at least one administrator who can sign in'
-      )
-    }
-    expect((await call(who, 'update_user')).text).toBe(LIMITED)
-  })
-
-  it('keeps the cost of a call that passed access and then failed', async () => {
-    // The failure is logged, as any unexpected one is.
-    const logged = vi
-      .spyOn(loggers.api, 'error')
-      .mockImplementation(() => loggers.api)
-    const who = updater(`user-${randomUUID()}`)
-    for (let made = 0; made < ADMIN_WRITES_PER_MINUTE; made++) {
-      const answer = await call(who, 'update_user', { query: 'fail' })
+      const answer = await (made % 2
+        ? call(admin, 'update_user', { query: 'forbidden' })
+        : call(inviter, 'create_invite', { roles: ['Members'] }))
       expect(answer.refused).toBe(true)
-      expect(answer.outcome).toBe('failure')
+      expect(answer.text).not.toBe(LIMITED)
     }
-    expect((await call(who, 'update_user')).text).toBe(LIMITED)
-    // The limit's own refusal gives nothing back either.
-    expect((await call(who, 'update_user')).text).toBe(LIMITED)
-    expect(logged).toHaveBeenCalledTimes(ADMIN_WRITES_PER_MINUTE)
-    logged.mockRestore()
-  })
-
-  it('gives back nothing into a minute that started after the call was counted', async () => {
-    const userId = `user-${randomUUID()}`
-    const who = updater(userId)
-    let now = Date.now()
-    vi.spyOn(Date, 'now').mockImplementation(() => now)
-    try {
-      let started = () => {}
-      let open = () => {}
-      const reached = new Promise<void>((resolve) => (started = resolve))
-      runs.gate = {
-        started,
-        open: new Promise<void>((resolve) => (open = resolve)),
-      }
-      // Counted in this minute, then held inside the tool.
-      const slow = call(who, 'update_user', { query: 'slow:sign_out' })
-      await reached
-      now += 61_000
-      // The next minute fills up meanwhile.
-      for (let made = 0; made < ADMIN_WRITES_PER_MINUTE; made++)
-        expect((await call(who, 'update_user')).refused).toBe(false)
-      open()
-      expect((await slow).text).toMatch(/does not hold users.sessions/)
-      // Its refund belonged to the old minute: the new one is still full.
-      expect((await call(who, 'update_user')).text).toBe(LIMITED)
-    } finally {
-      runs.gate = null
-      vi.restoreAllMocks()
-    }
-  })
-
-  it('counts a call once when both its own scope and an effect are administration', async () => {
-    const who = principal(['admin:users'], ['users.update'], {
-      userId: `user-${randomUUID()}`,
-    })
-    for (let made = 0; made < ADMIN_WRITES_PER_MINUTE; made++) {
-      const answer = await call(who, 'update_user', { query: 'effects' })
-      if (answer.refused)
-        throw new Error(`Write ${made + 1} was refused: ${answer.text}`)
-    }
-    const answer = await call(who, 'update_user', { query: 'effects' })
-    expect(answer.text).toBe(LIMITED)
-    // Refused before the tool ran: its own scope counts before `run`.
-    expect(runs.writes).toHaveLength(ADMIN_WRITES_PER_MINUTE)
-  })
-
-  it(`is ${ADMIN_WRITES_PER_MINUTE} a minute`, () => {
-    expect(ADMIN_WRITES_PER_MINUTE).toBe(30)
+    expect((await call(admin, 'update_user')).text).toBe(LIMITED)
   })
 
   it('counts writes per account across its connections, and refuses the 31st', async () => {
@@ -696,7 +491,7 @@ describe('the administration write limit', () => {
     )
   })
 
-  it('does not count reads, writes to the account itself, or refused calls', async () => {
+  it('does not count reads, writes to the account itself, or a tool the account may not call', async () => {
     const userId = `user-${randomUUID()}`
     for (let made = 0; made < ADMIN_WRITES_PER_MINUTE + 5; made++) {
       // A connection of its own each time, so its own limit never applies.

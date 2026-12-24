@@ -37,7 +37,7 @@ import { sentence } from './shared'
  * get_instance_settings, search_audit_log and update_instance_settings
  * here; the email tools and the appearance studio beside this file.
  *
- * Neither MCP setting can be changed through MCP (design 3.16 item 5): no
+ * Neither MCP setting can be changed through MCP: no
  * tool here may accept, merge or pass on anything under `general.mcp`, and
  * `update_instance_settings` takes only the fields its catalog row names.
  * Turning administration off strips the `admin:*` scopes in the settings

@@ -6,7 +6,7 @@ import { EVERYONE_ROLE } from '@/lib/permissions/policy'
 /**
  * The permissions that hold the keys to the instance: who administers it,
  * how people get in (registration, OIDC, the MCP switches), and where
- * account mail goes. No MCP call grants one to anybody (design 3.16 item 2).
+ * account mail goes. No MCP call grants one to anybody.
  * They are a closed set: an account manages only accounts whose permissions
  * it holds, and grants only permissions it holds, so nobody without them
  * reaches someone who has them.

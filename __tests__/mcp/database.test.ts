@@ -719,7 +719,6 @@ suite.sequential('MCP against disposable PostgreSQL', () => {
     it('refuse another download link once a credential has the most it may have waiting, and still make upload URLs', async () => {
       const principal = await principalOf()
       const cap = transfer.MAX_OUTSTANDING_TRANSFERS
-      // The number the design gives a credential.
       expect(cap).toBe(20)
       for (let made = 0; made < cap; made++)
         await transfer.createDownloadUrl(principal, ORIGIN, `file-${made}`)

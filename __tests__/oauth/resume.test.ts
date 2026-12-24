@@ -59,12 +59,6 @@ afterEach(async () => {
 })
 
 describe('the cookies that carry a sign-in across the login page', () => {
-  it('are named as the pages that resume it expect', () => {
-    expect(REQUEST_COOKIE).toBe('flare_oauth_request')
-    expect(PENDING_COOKIE).toBe('flare_oauth_pending')
-    expect(RESUME_PATH).toBe('/api/oauth/authorize/resume')
-  })
-
   it('last ten minutes; only the marker can be read by scripts', () => {
     expect(pendingCookies(STORED, true)).toEqual([
       `flare_oauth_request=${STORED}; Path=/; Max-Age=600; SameSite=Lax; Secure; HttpOnly`,

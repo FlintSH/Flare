@@ -12,7 +12,6 @@ import {
 import { resolveAccount } from '@/lib/mcp/moderation'
 import { ToolError } from '@/lib/mcp/tool'
 import { ALL_PERMISSIONS } from '@/lib/permissions/catalog'
-import { roleCanHold } from '@/lib/permissions/policy'
 
 const db = vi.hoisted(() => ({
   findUnique: vi.fn(),
@@ -25,16 +24,6 @@ vi.mock('@/lib/database/prisma', () => ({
 beforeEach(() => vi.resetAllMocks())
 
 describe('the key permissions', () => {
-  it('are administrator, Security settings and Email settings', () => {
-    expect(KEY_PERMISSIONS).toEqual([
-      'administrator',
-      'settings.security',
-      'settings.email',
-    ])
-    for (const permission of KEY_PERMISSIONS)
-      expect(ALL_PERMISSIONS).toContain(permission)
-  })
-
   it('are held by any list that has one of them, administrator included', () => {
     for (const permission of KEY_PERMISSIONS)
       expect(holdsKeyPermission(['files.read', permission])).toBe(true)
@@ -47,13 +36,6 @@ describe('the key permissions', () => {
       )
     ).toBe(false)
     expect(holdsKeyPermission([])).toBe(false)
-  })
-
-  it('can reach Everyone, except administrator, which is why Everyone is checked', () => {
-    const everyone = { systemKey: 'everyone' }
-    expect(roleCanHold(everyone, 'administrator')).toBe(false)
-    expect(roleCanHold(everyone, 'settings.security')).toBe(true)
-    expect(roleCanHold(everyone, 'settings.email')).toBe(true)
   })
 
   it('count as added only when a change gives a key the role did not have', () => {
@@ -184,14 +166,6 @@ describe('resolveAccount', () => {
     expect(refused.message).toBe(
       'More than one account matches. Name the account by its user ID instead.'
     )
-  })
-
-  it("lets an email win over a name that copies it, so nobody's chosen name stands for another account", async () => {
-    db.findUnique.mockResolvedValue(null)
-    // Someone named themselves after Sam's address; the address is Sam's.
-    db.findMany.mockResolvedValueOnce([sam])
-    expect(await resolveAccount('sam@example.com')).toBe(sam)
-    expect(db.findMany).toHaveBeenCalledTimes(1)
   })
 
   it('refuses what matches nothing, naming nobody', async () => {

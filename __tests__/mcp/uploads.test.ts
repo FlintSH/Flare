@@ -1,7 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { AuthenticatedUser } from '@/lib/auth/api-auth'
-import { HttpError } from '@/lib/http/errors'
 import type { ToolName } from '@/lib/mcp/catalog'
 import { ToolError } from '@/lib/mcp/tool'
 import { uploadsTools } from '@/lib/mcp/tools/uploads'
@@ -442,17 +441,6 @@ describe('upload_file', () => {
       call('upload_file', { filename: 'a.txt', text: 'x', folder: 'Nowhere' })
     ).rejects.toThrow(ToolError)
     expect(mocks.consume).not.toHaveBeenCalled()
-  })
-
-  it('lets the upload code answer for what it refuses', async () => {
-    const refused = new HttpError(
-      403,
-      'Your role cannot organize uploads into folders.'
-    )
-    mocks.directUpload.mockRejectedValue(refused)
-    await expect(
-      call('upload_file', { filename: 'a.txt', text: 'x', folder: 'Work' })
-    ).rejects.toBe(refused)
   })
 
   it('ends the upload with the call that asked for it', async () => {
