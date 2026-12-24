@@ -15,8 +15,8 @@ import { resolveWebhookTarget, signWebhook } from './security'
 
 export const WEBHOOK_SECRET_PURPOSE = 'integrations.webhook.v1'
 export const WEBHOOK_MAX_ATTEMPTS = 5
-const WEBHOOK_MAX_PENDING = 1000
-const WEBHOOK_MAX_PENDING_PER_USER = 5000
+export const WEBHOOK_MAX_PENDING = 1000
+export const WEBHOOK_MAX_PENDING_PER_USER = 5000
 /** Starts the event ID of every test delivery. */
 export const TEST_EVENT_PREFIX = 'test:'
 const CONCURRENCY = 4

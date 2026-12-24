@@ -1,3 +1,4 @@
+import { MAX_UPLOAD_PARTS, PROXY_MAX_PART_BYTES } from './defaults'
 import { OVER_SIZE_LIMIT, TYPE_MISMATCH } from './refusals'
 import { type UploadResponse, parseUploadResponse } from './response'
 import {
@@ -16,8 +17,6 @@ export type { UploadResponse }
 
 export const WHOLE_FILE_MAX_BYTES = 10 * 1024 * 1024
 export const MIN_PART_BYTES = 5 * 1024 * 1024
-export const MAX_UPLOAD_PARTS = 10_000
-const DEFAULT_PROXY_MAX_PART_BYTES = 64 * 1024 * 1024
 const DEFAULT_PART_CONCURRENCY = 6
 const MULTIPART_LIMIT_ERROR =
   'This file is too large for the current upload part limit.'
@@ -189,7 +188,7 @@ function isTransientError(error: unknown): boolean {
  */
 export function choosePartSize(
   fileSize: number,
-  maxPartBytes = DEFAULT_PROXY_MAX_PART_BYTES
+  maxPartBytes = PROXY_MAX_PART_BYTES
 ): number {
   const MiB = 1024 * 1024
   let target: number
@@ -554,7 +553,7 @@ async function startChunkedUpload(
     storageProvider === 's3' && !directS3Blocked && directMaxPartSize
       ? directMaxPartSize
       : Math.min(
-          maxPartSize ?? DEFAULT_PROXY_MAX_PART_BYTES,
+          maxPartSize ?? PROXY_MAX_PART_BYTES,
           proxyPartCeiling ?? Infinity
         )
 
@@ -766,7 +765,7 @@ async function uploadSinglePart(
 
   // If falling back from direct S3 to Flare's proxy route, verify this session's
   // part size fits within the proxy route cap before sending doomed >64 MiB parts.
-  const proxyCap = session.maxPartSize ?? DEFAULT_PROXY_MAX_PART_BYTES
+  const proxyCap = session.maxPartSize ?? PROXY_MAX_PART_BYTES
   if (session.storageProvider === 's3' && session.partSize > proxyCap) {
     throw new S3FallbackNeedsSmallerPartsError()
   }
@@ -888,7 +887,7 @@ async function uploadInParts(
       // exceeds the Flare S3 proxy cap (64 MiB), restart with proxy-sized parts.
       if (restart === 0 && error instanceof S3FallbackNeedsSmallerPartsError) {
         abandonUploadSession(session.uploadId, accountId)
-        const proxyCap = session.maxPartSize ?? DEFAULT_PROXY_MAX_PART_BYTES
+        const proxyCap = session.maxPartSize ?? PROXY_MAX_PART_BYTES
         const nextPartSize = choosePartSize(file.size, proxyCap)
         onProgress?.(0)
         session = await startFreshSession(nextPartSize)

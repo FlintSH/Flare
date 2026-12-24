@@ -28,6 +28,7 @@ import {
 import type { StorageTarget } from '@/lib/storage/targets'
 
 import { assertFits, uploadCapacity } from './capacity'
+import { MAX_UPLOAD_PARTS, PROXY_MAX_PART_BYTES } from './defaults'
 import { uploadDisplayName } from './display-name'
 import {
   enqueueUploadProcessing,
@@ -53,12 +54,8 @@ import {
 const TEMP_DIR = join(process.cwd(), 'tmp', 'uploads')
 /** Keep paused or interrupted chunk sessions resumable for 24 hours of inactivity. */
 export const CHUNK_SESSION_TTL_MS = 24 * 60 * 60 * 1000
-/** Maximum number of parts supported by multipart upload and completion routes. */
-export const MAX_MULTIPART_PARTS = 10_000
 /** Local part uploads stream directly to disk, so parts up to 1 GiB use negligible RAM. */
 export const LOCAL_MAX_PART_BYTES = 1024 * 1024 * 1024
-/** Proxied S3 part uploads buffer one part before calling S3. */
-export const S3_PROXY_MAX_PART_BYTES = 64 * 1024 * 1024
 /** Browser direct-to-S3 presigned PUT part ceiling (10,000 parts easily covers 5 TiB). */
 export const S3_DIRECT_MAX_PART_BYTES = 1024 * 1024 * 1024
 
@@ -315,16 +312,13 @@ export async function initializeChunkUpload(
   ])
   const largestPartCap =
     storage.kind === 'local' ? LOCAL_MAX_PART_BYTES : S3_DIRECT_MAX_PART_BYTES
-  if (size > largestPartCap * MAX_MULTIPART_PARTS) {
+  if (size > largestPartCap * MAX_UPLOAD_PARTS) {
     throw new UploadError(
       'This file exceeds the maximum supported multipart upload size.',
       413
     )
   }
-  if (
-    partSize !== undefined &&
-    Math.ceil(size / partSize) > MAX_MULTIPART_PARTS
-  ) {
+  if (partSize !== undefined && Math.ceil(size / partSize) > MAX_UPLOAD_PARTS) {
     throw new UploadError(
       'Part size is too small for this file size (maximum 10,000 parts).'
     )
@@ -370,7 +364,7 @@ export async function initializeChunkUpload(
     fileKey: destination.filePath,
     storageProvider: storage.kind,
     maxPartSize:
-      storage.kind === 'local' ? LOCAL_MAX_PART_BYTES : S3_PROXY_MAX_PART_BYTES,
+      storage.kind === 'local' ? LOCAL_MAX_PART_BYTES : PROXY_MAX_PART_BYTES,
     ...(storage.kind === 's3' && {
       directMaxPartSize: S3_DIRECT_MAX_PART_BYTES,
     }),
@@ -485,7 +479,7 @@ export async function getChunkUploadStatus(
   ])
 
   const maxPartSize =
-    storage.kind === 'local' ? LOCAL_MAX_PART_BYTES : S3_PROXY_MAX_PART_BYTES
+    storage.kind === 'local' ? LOCAL_MAX_PART_BYTES : PROXY_MAX_PART_BYTES
   const directMax =
     storage.kind === 's3' ? { directMaxPartSize: S3_DIRECT_MAX_PART_BYTES } : {}
   const effectiveOptions = effectiveOptionsSummary(metadata)
@@ -597,11 +591,11 @@ const completeSchema = requestFields({
     .array(
       z.strictObject({
         ETag: z.string().min(1).max(512),
-        PartNumber: z.number().int().min(1).max(10000),
+        PartNumber: z.number().int().min(1).max(MAX_UPLOAD_PARTS),
       })
     )
     .min(1)
-    .max(10000),
+    .max(MAX_UPLOAD_PARTS),
 })
 
 /**

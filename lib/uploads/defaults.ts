@@ -16,6 +16,10 @@ export type UploadExpiration = (typeof EXPIRATION_VALUES)[number]
 export const PROFILE_NAME_MAX_LENGTH = 80
 /** The most tags a profile, or one upload, can select. */
 export const PROFILE_TAG_LIMIT = 20
+/** The most parts S3, and so Flare, takes for one upload. */
+export const MAX_UPLOAD_PARTS = 10_000
+/** Proxied S3 part uploads buffer one part before calling S3. */
+export const PROXY_MAX_PART_BYTES = 64 * 1024 * 1024
 /** The largest recipe file the importer reads, and the largest create request. */
 export const RECIPE_MAX_BYTES = 64 * 1024
 

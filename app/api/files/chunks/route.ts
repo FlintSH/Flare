@@ -11,6 +11,7 @@ import {
   requireUploadMetadata,
   touchUploadSession,
 } from '@/lib/uploads/chunks'
+import { MAX_UPLOAD_PARTS } from '@/lib/uploads/defaults'
 import { uploadRoutes } from '@/lib/uploads/http'
 import { UploadError } from '@/lib/uploads/options'
 import { authorizeUploadRequest } from '@/lib/uploads/rate-limit'
@@ -39,7 +40,7 @@ export const GET = api(async (request) => {
   const query = new URL(request.url).searchParams
   const id = query.get('uploadId')
   const part = Number(query.get('partNumber'))
-  if (!id || !Number.isInteger(part) || part < 1 || part > 10000)
+  if (!id || !Number.isInteger(part) || part < 1 || part > MAX_UPLOAD_PARTS)
     throw new UploadError('Upload ID and valid part number are required.')
   const metadata = await requireUploadMetadata(user, id)
   const storage = await getUploadStorage(metadata)

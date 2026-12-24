@@ -206,9 +206,7 @@ export function resumeOptionsDigest(options: UploadOptions): string | null {
     folderId: options.folderId ?? null,
     visibility: options.visibility,
     expiration: options.expiration ?? null,
-    expiresAt: options.expiresAt
-      ? options.expiresAt.toISOString()
-      : (options.expiresAt ?? null),
+    expiresAt: options.expiresAt?.toISOString() ?? null,
     expiryAction: options.expiryAction ?? null,
     tagIds: options.tagIds ? [...new Set(options.tagIds)].sort() : null,
   })
