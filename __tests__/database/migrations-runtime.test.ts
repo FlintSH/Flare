@@ -200,6 +200,10 @@ suite('database migrations', () => {
       await expect(
         runScript(client, 'BEGIN; CREATE TABLE a (id int); COMMIT;')
       ).rejects.toMatchObject({ meta: { code: '0A000' } })
+      // Alone it would stay open and undo what came after it.
+      await expect(runScript(client, 'BEGIN;')).rejects.toMatchObject({
+        meta: { code: '0A000' },
+      })
       expect(await tables(client)).toEqual([])
     })
 
@@ -208,13 +212,26 @@ suite('database migrations', () => {
       await runScript(client, '-- nothing to do\n')
     })
 
+    it('takes any text a script may hold', async () => {
+      const client = await open(await emptyDatabase('quotes'))
+      const text = "it's \\ E'\\' $$ $flare_do$ $flare_script$"
+      await runScript(
+        client,
+        `CREATE TABLE a (t text); INSERT INTO a VALUES ($t$${text}$t$);`
+      )
+      expect(await client.$queryRawUnsafe('SELECT t FROM a')).toEqual([
+        { t: text },
+      ])
+    })
+
     it('runs a statement that can only run outside a transaction', async () => {
       const client = await open(await emptyDatabase('concurrently'))
       await runScript(client, FIRST.script!)
       await runScript(client, 'CREATE INDEX CONCURRENTLY by_id ON a (id);')
+      await runScript(client, 'DO $$ BEGIN DELETE FROM a; COMMIT; END $$;')
       await expect(
         runScript(client, 'CREATE INDEX CONCURRENTLY i ON a (id); SELECT 1;')
-      ).rejects.toMatchObject({ meta: { code: '25001' } })
+      ).rejects.toMatchObject({ meta: { code: '42601' } })
     })
   })
 

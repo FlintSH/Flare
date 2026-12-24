@@ -80,23 +80,28 @@ export async function withMigrationLock<T>(
   }
 }
 
+/** A string for PostgreSQL, whatever is in the text. */
+const quote = (text: string) => `E'${text.replace(/['\\]/g, '$&$&')}'`
+
 /**
- * Runs a script so that all of it counts or none does. A single statement goes
- * as it is, because some, such as `CREATE INDEX CONCURRENTLY`, can't run inside
- * another. PostgreSQL refuses several in one of Prisma's raw calls as a syntax
- * error (42601), so those go inside one `DO`, which can't hold a `COMMIT`.
+ * Runs a script so that all of it counts or none does. It goes inside one `DO`,
+ * because PostgreSQL refuses several statements in one of Prisma's raw calls,
+ * and `DO` takes no `BEGIN` or `COMMIT` from the script. A statement that can't
+ * run inside another (25001), such as `CREATE INDEX CONCURRENTLY`, or that
+ * commits by itself (2D000), goes as it is and has to be alone.
  */
 export async function runScript(
   client: PrismaClient,
   script: string
 ): Promise<void> {
   try {
-    await client.$executeRawUnsafe(script)
-  } catch (error) {
-    if (asDatabaseError(error).code !== '42601') throw error
     await client.$executeRawUnsafe(
-      `DO $flare_do$ BEGIN EXECUTE $flare_script$${script}$flare_script$; END $flare_do$`
+      `DO ${quote(`BEGIN EXECUTE ${quote(script)}; END`)}`
     )
+  } catch (error) {
+    const { code } = asDatabaseError(error)
+    if (code !== '25001' && code !== '2D000') throw error
+    await client.$executeRawUnsafe(script)
   }
 }
 
