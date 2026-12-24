@@ -34,8 +34,8 @@ const GROUPS = [
  * The checkboxes for a token's scopes, limited to what the account's role
  * can use. While the MCP server is off this is the plain list of REST scopes.
  * While it is on, either Agent access is a checkbox that reveals the scopes
- * only agents use (`agent="optional"`, the token form), or the token is for
- * an agent and all of them show (`agent="always"`); with those scopes in view
+ * only agents use (`agent="optional"`, the token form), or an agent
+ * signs in and all of them show (`agent="always"`); with those scopes in view
  * the list is long enough to group under Files, Short links, Account and,
  * while administration through MCP is on, Administration.
  *
@@ -262,13 +262,11 @@ const everything = () => true
 /** The presets and Custom, with the checkboxes Custom opens. */
 export function AgentScopes({
   picker,
-  credential,
   locked,
   disabled,
   narrow = false,
 }: {
   picker: ReturnType<typeof useAgentScopes>
-  credential: ScopeCredential
   /** Scopes shown that cannot be ticked; see `SIGN_IN_ONLY_REASON`. */
   locked?: readonly string[]
   disabled?: boolean
@@ -332,7 +330,7 @@ export function AgentScopes({
             // Like the role, whether administration is on is already in
             // `only`: its scopes are there only while it is.
             administration
-            credential={credential}
+            credential="connection"
             agent="always"
             only={offered}
             locked={locked}

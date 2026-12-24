@@ -569,22 +569,8 @@ describe('the agents guide (docs/site/guide/agents.md)', () => {
     expect(missing).toEqual([])
   })
 
-  it('shows, for every client that can take a token, exactly what Use a token instead shows', () => {
-    const missing: string[] = []
-    for (const client of AGENT_CLIENTS) {
-      if (client.method !== 'token') continue
-      const text = section(client.label) ?? ''
-      for (const snippet of client.setup(EXAMPLE_URL, EXAMPLE_TOKEN).snippets)
-        if (!text.includes(snippet.code))
-          missing.push(
-            `${client.label}, with a token, ${snippet.title}:\n${snippet.code}`
-          )
-    }
-    expect(missing).toEqual([])
-  })
-
   it('says of every client that only signs in that it needs a public HTTPS address', () => {
-    const waiting = AGENT_CLIENTS.filter(({ method }) => method === 'sign-in')
+    const waiting = AGENT_CLIENTS.filter((client) => 'vendor' in client)
     expect(waiting.length).toBeGreaterThan(0)
     for (const client of waiting)
       expect(section(client.label), client.label).toContain(
@@ -595,20 +581,12 @@ describe('the agents guide (docs/site/guide/agents.md)', () => {
   })
 
   it('names every one-click install button and prints none of the links', () => {
-    for (const client of AGENT_CLIENTS) {
-      const links = [
-        ...client.signIn(EXAMPLE_URL).links,
-        // The link of a token setup carries the token.
-        ...(client.method === 'token'
-          ? client.setup(EXAMPLE_URL, EXAMPLE_TOKEN).links
-          : []),
-      ]
-      for (const link of links) {
+    for (const client of AGENT_CLIENTS)
+      for (const link of client.signIn(EXAMPLE_URL).links) {
         expect(guide).not.toContain(link.href)
         // The button is named, so readers know what to look for.
         expect(guide).toContain(link.label)
       }
-    }
   })
 
   it('states the waits and limits of sign-in as the code holds them', () => {
