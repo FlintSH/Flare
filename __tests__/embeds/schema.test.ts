@@ -1,6 +1,5 @@
 import { describe, expect, it } from 'vitest'
 
-import { configSchema } from '@/lib/config'
 import {
   DEFAULT_APPEARANCE,
   appearanceDocumentSchema,
@@ -71,31 +70,6 @@ describe('instance embed settings', () => {
         },
       }).sharing
     ).toMatchObject({ titleTemplate: long, descriptionTemplate: long })
-  })
-
-  it('reads settings saved before embeds without changing other sections', () => {
-    const config = configSchema.parse({
-      version: '1.0.0',
-      settings: {
-        customization: {
-          published: { ...DEFAULT_APPEARANCE, sharing: legacySharing },
-        },
-        general: {
-          setup: {},
-          registrations: { enabled: true, disabledMessage: '' },
-          storage: {
-            s3: { endpoint: '' },
-            quotas: { enabled: false, default: { value: 10, unit: 'GB' } },
-            maxUploadSize: { value: 100, unit: 'MB' },
-          },
-          credits: { showFooter: true },
-          ocr: {},
-        },
-        appearance: { favicon: null },
-        advanced: { customCSS: '', customHead: '' },
-      },
-    })
-    expect(config.settings.customization.published).toEqual(DEFAULT_APPEARANCE)
   })
 
   it('lets a line saved since then stay empty, which leaves it off the card', () => {

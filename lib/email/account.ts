@@ -87,6 +87,31 @@ export async function sendAccountToken(
   )
 }
 
+/** Tells the account about a change that is made even when the day's mail is used up. */
+async function sendNotice(
+  tx: Prisma.TransactionClient,
+  user: User,
+  kind: 'password_changed' | 'email_changed',
+  recipient: string,
+  config: EmailConfig
+) {
+  const message = renderAccountEmail(config, {
+    kind,
+    recipient,
+    username: user.name || undefined,
+    oldEmail: recipient,
+  })
+  try {
+    await enqueueMail(
+      tx,
+      { userId: user.id, purpose: kind, recipient, ...message },
+      config
+    )
+  } catch (error) {
+    if (!(error instanceof MailLimitError)) throw error
+  }
+}
+
 export async function requestPasswordReset(email: string, config: EmailConfig) {
   if (!(await isPasswordRecoveryAvailable(config))) return
   // Case-insensitive collisions are ambiguous; never merge or choose one legacy account.
@@ -133,25 +158,7 @@ export async function resetPassword(
         rotateUploadToken: config.recovery.rotateUploadToken,
       }),
     })
-    const message = renderAccountEmail(config, {
-      kind: 'password_changed',
-      recipient: record.email,
-      username: user.name || undefined,
-    })
-    try {
-      await enqueueMail(
-        tx,
-        {
-          userId: user.id,
-          purpose: 'password_changed',
-          recipient: record.email,
-          ...message,
-        },
-        config
-      )
-    } catch (error) {
-      if (!(error instanceof MailLimitError)) throw error
-    }
+    await sendNotice(tx, user, 'password_changed', record.email, config)
   })
 }
 
@@ -203,27 +210,10 @@ export async function confirmEmailToken(token: string, config: EmailConfig) {
     }
     if (record.email !== user.pendingEmail)
       throw new EmailHttpError('This email link is invalid or expired.')
-    if (config.changes.requireOldEmail && !user.pendingEmailOldConfirmed) {
-      const approval = user.email
-        ? await tx.emailToken.findFirst({
-            where: {
-              userId: user.id,
-              purpose: 'change_approval',
-              email: user.email,
-              createdAt: { gte: record.createdAt },
-              consumedAt: null,
-              expiresAt: { gt: new Date() },
-            },
-          })
-        : null
-      if (!approval)
-        throw new EmailHttpError(
-          'This email change requires approval from your current address. Start the email change again to request an approval link.'
-        )
+    if (config.changes.requireOldEmail && !user.pendingEmailOldConfirmed)
       throw new EmailHttpError(
-        'Approve the change using the link sent to your current address first.'
+        'Approve the change with the link sent to your current address first. Start the email change again if you have no working link.'
       )
-    }
     if (
       !(await claimEmail(tx, record.email, {
         accountId: user.id,
@@ -238,28 +228,8 @@ export async function confirmEmailToken(token: string, config: EmailConfig) {
         email: { address: record.email, verified: true },
       }),
     })
-    if (oldEmail && hasVerifiedEmail(user, config)) {
-      const message = renderAccountEmail(config, {
-        kind: 'email_changed',
-        recipient: oldEmail,
-        username: user.name || undefined,
-        oldEmail,
-      })
-      try {
-        await enqueueMail(
-          tx,
-          {
-            userId: user.id,
-            purpose: 'email_changed',
-            recipient: oldEmail,
-            ...message,
-          },
-          config
-        )
-      } catch (error) {
-        if (!(error instanceof MailLimitError)) throw error
-      }
-    }
+    if (oldEmail && hasVerifiedEmail(user, config))
+      await sendNotice(tx, user, 'email_changed', oldEmail, config)
     return 'Your email address was changed. Sign in with your new address.'
   })
 }

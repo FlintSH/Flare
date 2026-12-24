@@ -31,8 +31,6 @@ import {
 import { OAuthError } from './http'
 import { isMcpResource, sameResource, signInScopes } from './urls'
 
-type Transaction = Prisma.TransactionClient
-
 /** What the token endpoint answers a grant with (RFC 6749 section 5.1). */
 export type TokenResponse = {
   access_token: string
@@ -89,7 +87,7 @@ const newSecret = (prefix: string) =>
 
 /** Creates a token pair on a connection and answers it. Only digests are stored. */
 async function issuePair(
-  tx: Transaction,
+  tx: Prisma.TransactionClient,
   connection: { id: string; scopes: string[] },
   ceiling: Ceiling,
   parentId: string | null,

@@ -25,7 +25,7 @@ function leafEntries(value: Settings, prefix = ''): [string, unknown][] {
     const path = prefix ? `${prefix}.${key}` : key
     return entry !== null && typeof entry === 'object'
       ? leafEntries(entry as Settings, path)
-      : [[path, entry] as [string, unknown]]
+      : [[path, entry]]
   })
 }
 

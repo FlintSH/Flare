@@ -41,6 +41,9 @@ suite('customization contracts against disposable PostgreSQL', () => {
   let auth: typeof import('@/lib/auth/api-auth')
   let webhooks: typeof import('@/lib/integrations/webhooks')
   let storage: import('@/lib/storage').LocalStorageProvider
+  const updateConfig = (
+    update: Parameters<typeof config.applyConfigUpdate>[1]
+  ) => prisma.$transaction((tx) => config.applyConfigUpdate(tx, update))
   const prefix = `uploads/customization-test-${randomUUID()}`
   const routeRoots = new Set<string>()
   const chunkSessions: { id: string; providerId: string }[] = []
@@ -188,7 +191,7 @@ suite('customization contracts against disposable PostgreSQL', () => {
   })
 
   it('resets the studio theme and classic colors together, keeping other settings', async () => {
-    await config.updateConfig({
+    await updateConfig({
       settings: {
         appearance: { theme: 'light', customColors: { primary: '#ff0000' } },
         advanced: { customCSS: 'body { color: red }' },
@@ -224,7 +227,7 @@ suite('customization contracts against disposable PostgreSQL', () => {
   })
 
   it('keeps profile defaults owned by the user and resolves instance share defaults', async () => {
-    await config.updateConfig({
+    await updateConfig({
       settings: {
         customization: {
           published: {
@@ -383,7 +386,7 @@ suite('customization contracts against disposable PostgreSQL', () => {
       enabled: true,
       default: { value: 1, unit: 'MB' },
     }
-    await config.updateConfig({ settings: { general } })
+    await updateConfig({ settings: { general } })
     const first = await prepared('a'.repeat(700_000))
     const second = await prepared('b'.repeat(700_000))
     const attempts = await Promise.allSettled([
@@ -856,7 +859,7 @@ suite('customization contracts against disposable PostgreSQL', () => {
           users: { connect: { id: 'owner-one' } },
         },
       })
-      await config.updateConfig({
+      await updateConfig({
         settings: { general: { mcp: { enabled: true, administration: true } } },
       })
       const agent = await command({
@@ -1842,7 +1845,7 @@ suite('customization contracts against disposable PostgreSQL', () => {
       enabled: true,
       default: { value: 1, unit: 'MB' },
     }
-    await config.updateConfig({ settings: { general } })
+    await updateConfig({ settings: { general } })
     const routes = await import('@/app/api/files/route')
     const upload = (character: string) => {
       const form = new FormData()

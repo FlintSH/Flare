@@ -6,8 +6,6 @@ import { pastGrant, revokeConnection } from '@/lib/oauth/connections'
 
 import { ADMIN_SCOPES } from './bearer-routes'
 
-type Tx = Prisma.TransactionClient
-
 /**
  * Why the scopes are taken away: administration was turned off, or it was
  * turned on while some row still held one, which nothing should have let
@@ -38,7 +36,7 @@ export type StripReason = 'administration-off' | 'administration-on'
  * its 30 days is ended rather than stripped (see below).
  */
 export async function stripAdminScopes(
-  tx: Tx,
+  tx: Prisma.TransactionClient,
   reason: StripReason
 ): Promise<void> {
   const scopes: string[] = [...ADMIN_SCOPES]

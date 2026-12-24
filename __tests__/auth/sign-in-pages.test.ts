@@ -55,7 +55,6 @@ const email: EmailCapabilities = {
   enabled: true,
   recoveryEnabled: true,
   verificationMode: 'new_users',
-  changesEnabled: false,
 }
 const recoveryLink = 'Forgot your password?'
 const agentNotice = 'Sign in to connect an agent to this account.'

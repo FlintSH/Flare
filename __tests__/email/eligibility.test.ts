@@ -7,7 +7,6 @@ import {
   userEmailStatus,
 } from '@/lib/email/eligibility'
 import { emailLinkAvailable, isEmailLinkPurpose } from '@/lib/email/links'
-import { satisfiesEmailPolicy } from '@/lib/email/policy'
 import { DEFAULT_EMAIL_CONFIG, type EmailConfig } from '@/lib/email/schema'
 
 const sso = { enabled: false, enforceSso: false }
@@ -63,7 +62,6 @@ describe('email capabilities', () => {
       enabled: false,
       recoveryEnabled: false,
       verificationMode: 'off',
-      changesEnabled: false,
     })
   })
 
@@ -84,7 +82,7 @@ describe('email capabilities', () => {
 })
 
 describe('account email status', () => {
-  it('keeps every earlier field and its value', () => {
+  it('answers every field', () => {
     const status = accountEmailStatus(
       { ...unverified, emailVerificationSource: 'pending_local' },
       config(),
@@ -101,7 +99,6 @@ describe('account email status', () => {
       canChangeEmail: true,
       canEnroll: true,
       canResend: true,
-      hasPassword: true,
       requiresPassword: true,
       requiresOldEmail: false,
       resendSeconds: 60,
@@ -165,13 +162,12 @@ describe('account email status', () => {
     })
   })
 
-  it('carries the password state in both password fields', () => {
+  it('asks for a password only from an account that has one', () => {
     const status = accountEmailStatus(
       { ...verified, password: null },
       config(),
       sso
     )
-    expect(status.hasPassword).toBe(false)
     expect(status.requiresPassword).toBe(false)
   })
 })
@@ -217,15 +213,5 @@ describe('email links', () => {
     expect(isEmailLinkPurpose('change_approval')).toBe(true)
     for (const purpose of ['password_changed', 'test', 'toString'])
       expect(isEmailLinkPurpose(purpose)).toBe(false)
-  })
-})
-
-describe('the all-user impact preview', () => {
-  it('counts an account as affected unless it is exempt or verified', () => {
-    expect(satisfiesEmailPolicy(unverified, config())).toBe(false)
-    expect(
-      satisfiesEmailPolicy({ ...unverified, emailExempt: true }, config())
-    ).toBe(true)
-    expect(satisfiesEmailPolicy(verified, config())).toBe(true)
   })
 })

@@ -2,20 +2,14 @@ import { getConfig } from '@/lib/config'
 import { appearanceCommandSchema } from '@/lib/customization/schema'
 import { saveAppearance } from '@/lib/customization/store'
 import { requireSession } from '@/lib/http/access'
-import { HttpError } from '@/lib/http/errors'
+import { everyIssue } from '@/lib/http/errors'
 import { readJson } from '@/lib/http/request'
 import { routes } from '@/lib/http/route'
 import { ADMIN_PERMISSIONS } from '@/lib/permissions/admin-actions'
 import { hasPermission } from '@/lib/permissions/catalog'
 
 const api = routes('/api/customization', {
-  invalid: (error) =>
-    new HttpError(
-      400,
-      error.issues
-        .map((issue) => `${issue.path.join('.')}: ${issue.message}`)
-        .join('; ')
-    ),
+  invalid: everyIssue,
   failure: { message: 'Internal server error' },
 })
 

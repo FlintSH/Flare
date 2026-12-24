@@ -1,8 +1,7 @@
 import { type JWTPayload, createRemoteJWKSet, errors, jwtVerify } from 'jose'
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto'
 
-import type { FlareConfig } from '@/lib/config'
-import { oidcIssuer } from '@/lib/config/oidc'
+import { type OidcSettings, oidcIssuer } from '@/lib/config/oidc'
 
 import {
   type CookieSerializeOptions,
@@ -13,8 +12,6 @@ import {
   serializeCookie,
 } from './jwt'
 import type { OidcProfile } from './oidc-resolve-user'
-
-type OidcSettings = FlareConfig['settings']['general']['oidc']
 
 export interface OidcDiscoveryDocument {
   issuer: string

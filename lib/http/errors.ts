@@ -48,6 +48,16 @@ export class InvalidInput extends HttpError {
   }
 }
 
+/** A 400 that names every refused field, as the settings routes word `invalid`. */
+export function everyIssue({ issues }: ZodError) {
+  return new HttpError(
+    400,
+    issues
+      .map((issue) => `${issue.path.join('.')}: ${issue.message}`)
+      .join('; ')
+  )
+}
+
 /**
  * A rejection handler for a call whose failure means a service Flare needs
  * is down: it answers 503 with `message` and logs what failed.

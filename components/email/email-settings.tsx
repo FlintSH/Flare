@@ -59,7 +59,6 @@ interface EmailDiagnostics {
     status: string
     attempts: number
     createdAt: string
-    sentAt: string | null
     lastError: string | null
   }[]
 }
