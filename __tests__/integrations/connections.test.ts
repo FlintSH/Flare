@@ -128,17 +128,19 @@ function locks() {
   const advisory = db.tx.$executeRaw.mock.calls.flatMap(
     ([statement], index) => {
       const sql = (statement as string[]).join('?')
-      if (!sql.includes('pg_advisory_xact_lock')) return []
-      const name = sql.includes('721150092')
-        ? 'settings'
-        : sql.includes('712347202')
-          ? 'roles'
-          : sql.includes('712347213')
-            ? 'webhooks'
-            : sql
-      return [
-        [db.tx.$executeRaw.mock.invocationCallOrder[index], name] as const,
-      ]
+      const names: Record<string, string> = {
+        '721150092': 'settings',
+        '712347202': 'roles',
+        '712347213': 'webhooks',
+      }
+      // One statement can take several, from left to right.
+      return [...sql.matchAll(/pg_advisory_xact_lock\w*\((\d*)/g)].map(
+        ([, key]) =>
+          [
+            db.tx.$executeRaw.mock.invocationCallOrder[index],
+            names[key] ?? sql,
+          ] as const
+      )
     }
   )
   const rows = db.tx.$queryRaw.mock.calls.flatMap(([statement], index) =>

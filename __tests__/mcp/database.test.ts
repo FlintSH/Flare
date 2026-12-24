@@ -61,7 +61,7 @@ suite.sequential('MCP against disposable PostgreSQL', () => {
   let storageModule: typeof import('@/lib/storage')
   let targetProvider: typeof import('@/lib/storage/target-provider')
   let codec: typeof import('@/lib/archives/codec')
-  let webhooks: typeof import('@/lib/integrations/webhooks')
+  let tags: typeof import('@/lib/tags/service')
   let transferRoute: typeof import('@/app/api/mcp/transfer/[ticket]/route')
   const events: Prisma.AuditEventCreateManyInput[] = []
 
@@ -85,7 +85,7 @@ suite.sequential('MCP against disposable PostgreSQL', () => {
     storageModule = await import('@/lib/storage')
     targetProvider = await import('@/lib/storage/target-provider')
     codec = await import('@/lib/archives/codec')
-    webhooks = await import('@/lib/integrations/webhooks')
+    tags = await import('@/lib/tags/service')
     transferRoute = await import('@/app/api/mcp/transfer/[ticket]/route')
     audit.configureAuditWriter(async (event) => {
       events.push(event)
@@ -4251,8 +4251,8 @@ suite.sequential('MCP against disposable PostgreSQL', () => {
         function pausePublication() {
           const hold = door()
           const reached = door()
-          const real = webhooks.enqueueFileReady
-          vi.spyOn(webhooks, 'enqueueFileReady').mockImplementation(
+          const real = tags.applyProfileTags
+          vi.spyOn(tags, 'applyProfileTags').mockImplementation(
             async (...parameters: Parameters<typeof real>) => {
               await real(...parameters)
               reached.open()

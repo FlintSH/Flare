@@ -69,13 +69,18 @@ function setMcpConfig({ enabled = true, administration = true } = {}) {
 function lockOrder(): string[] {
   const advisory = db.tx.$executeRaw.mock.calls.flatMap(([statement], i) => {
     const sql = (statement as string[]).join('?')
-    if (!sql.includes('pg_advisory_xact_lock')) return []
-    const label = sql.includes('pg_advisory_xact_lock_shared(721150092)')
-      ? 'settings-shared'
-      : sql.includes('pg_advisory_xact_lock_shared(712347202)')
-        ? 'roles-shared'
-        : sql
-    return [[db.tx.$executeRaw.mock.invocationCallOrder[i], label] as const]
+    const labels: Record<string, string> = {
+      'pg_advisory_xact_lock_shared(721150092)': 'settings-shared',
+      'pg_advisory_xact_lock_shared(712347202)': 'roles-shared',
+    }
+    // One statement can take several, from left to right.
+    return [...sql.matchAll(/pg_advisory_xact_lock\w*\([^)]*\)/g)].map(
+      ([lock]) =>
+        [
+          db.tx.$executeRaw.mock.invocationCallOrder[i],
+          labels[lock] ?? sql,
+        ] as const
+    )
   })
   const rows = db.tx.$queryRaw.mock.calls.flatMap(([statement], i) =>
     (statement as string[]).join('?').includes('FROM "User"')
@@ -248,7 +253,7 @@ describe('integration command role demotion race protection', () => {
     // The order of lib/database/locks.ts.
     expect(lockOrder()).toEqual(['settings-shared', 'roles-shared', 'user-row'])
     // Both shared locks happen before config and role queries.
-    const roleLockCall = db.tx.$executeRaw.mock.invocationCallOrder[1]
+    const roleLockCall = db.tx.$executeRaw.mock.invocationCallOrder[0]
     expect(roleLockCall).toBeLessThan(
       db.tx.config.findUnique.mock.invocationCallOrder[0]
     )

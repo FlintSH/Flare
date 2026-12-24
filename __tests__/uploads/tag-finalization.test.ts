@@ -16,12 +16,9 @@ const mocks = vi.hoisted(() => ({
   tx: {
     $executeRaw: vi.fn(),
     $queryRaw: vi.fn(),
-    config: { findUnique: vi.fn() },
-    role: { findUnique: vi.fn() },
-    user: { findUnique: vi.fn(), update: vi.fn() },
-    file: { findUnique: vi.fn(), create: vi.fn() },
+    user: { update: vi.fn() },
+    file: { create: vi.fn() },
     vaultFolder: { findFirst: vi.fn() },
-    apiToken: { findUnique: vi.fn() },
     uploadProfile: { findFirst: vi.fn() },
   },
 }))
@@ -34,16 +31,7 @@ vi.mock('@/lib/tags/service', () => ({
   validateOwnedTagIds: vi.fn(),
 }))
 vi.mock('@/lib/config', () => ({
-  readConfig: async () => ({
-    settings: {
-      general: {
-        storage: {
-          maxUploadSize: { value: 10, unit: 'MB' },
-          quotas: mocks.quotas,
-        },
-      },
-    },
-  }),
+  configSchema: { parse: (value: unknown) => value },
 }))
 vi.mock('@/lib/security/file-validation', () => ({
   validateFileType: async () => ({ valid: true }),
@@ -63,13 +51,32 @@ const user: AuthenticatedUser = {
   randomizeFileUrls: true,
   credential: 'session',
 }
-const everyone = {
-  id: 'everyone',
-  name: 'Everyone',
-  position: 0,
-  systemKey: 'everyone',
-  permissions: [...DEFAULT_PERMISSIONS],
-}
+/** The row `publishState` reads under the account's lock. */
+const state = (changes: Record<string, unknown> = {}) => ({
+  config: {
+    settings: {
+      general: {
+        storage: {
+          maxUploadSize: { value: 10, unit: 'MB' },
+          quotas: mocks.quotas,
+        },
+      },
+    },
+  },
+  urlId: user.urlId,
+  storageUsed: 0,
+  granted: [...DEFAULT_PERMISSIONS],
+  tokenId: null,
+  tokenProfileId: null,
+  tokenExpiresAt: null,
+  tokenRevokedAt: null,
+  urlTaken: false,
+  filenameRules: true,
+  webhooks: true,
+  ...changes,
+})
+const reads = (changes: Record<string, unknown>) =>
+  mocks.tx.$queryRaw.mockResolvedValue([state(changes)])
 const file = {
   id: 'file-one',
   userId: 'alice',
@@ -95,10 +102,7 @@ const input = () => ({
 beforeEach(() => {
   vi.resetAllMocks()
   mocks.quotas.enabled = false
-  mocks.tx.config.findUnique.mockResolvedValue(null)
-  mocks.tx.user.findUnique.mockResolvedValue(user)
-  mocks.tx.role.findUnique.mockResolvedValue(everyone)
-  mocks.tx.file.findUnique.mockResolvedValue(null)
+  reads({})
   mocks.tx.file.create.mockResolvedValue(file)
   mocks.transaction.mockImplementation((callback) => callback(mocks.tx))
 })
@@ -184,6 +188,14 @@ describe('tags at the shared upload commit boundary', () => {
     )
   })
 
+  it('leaves tag rules and webhooks alone for an account without any', async () => {
+    reads({ filenameRules: false, webhooks: false })
+    await finalizeUpload(input())
+    expect(mocks.tx.file.create).toHaveBeenCalledOnce()
+    expect(mocks.applyAutomaticTags).not.toHaveBeenCalled()
+    expect(mocks.enqueueFileReady).not.toHaveBeenCalled()
+  })
+
   it('waits up to ten seconds for a connection to publish a file that is already stored', async () => {
     await finalizeUpload(input())
     expect(mocks.transaction).toHaveBeenCalledExactlyOnceWith(
@@ -214,23 +226,20 @@ describe('tags at the shared upload commit boundary', () => {
     expect(mocks.enqueueFileReady).not.toHaveBeenCalled()
   })
 
-  it('rejects revoked upload permissions after the settings and access locks, despite stale caller authority', async () => {
-    mocks.tx.role.findUnique.mockResolvedValue({
-      ...everyone,
-      permissions: ['files.read'],
-    })
+  it('rejects revoked upload permissions read after every lock, despite stale caller authority', async () => {
+    reads({ granted: ['files.read'] })
     await expect(finalizeUpload(input())).rejects.toMatchObject({ status: 403 })
-    expect(mocks.tx.$executeRaw.mock.invocationCallOrder[1]).toBeLessThan(
-      mocks.tx.role.findUnique.mock.invocationCallOrder[0]
+    const [locked, read] = mocks.tx.$queryRaw.mock.invocationCallOrder
+    expect(mocks.tx.$executeRaw.mock.invocationCallOrder[0]).toBeLessThan(
+      locked
     )
+    // A statement of its own: one that waited would answer from before the wait.
+    expect(read).toBeGreaterThan(locked)
     expect(mocks.tx.file.create).not.toHaveBeenCalled()
   })
 
   it('requires paste, folder, and tag grants independently at commit time', async () => {
-    mocks.tx.role.findUnique.mockResolvedValue({
-      ...everyone,
-      permissions: ['files.upload'],
-    })
+    reads({ granted: ['files.upload'] })
     for (const upload of [
       { ...input(), isPaste: true },
       {
@@ -246,10 +255,7 @@ describe('tags at the shared upload commit boundary', () => {
   })
 
   it('forces new files private when the current role cannot share', async () => {
-    mocks.tx.role.findUnique.mockResolvedValue({
-      ...everyone,
-      permissions: ['files.upload'],
-    })
+    reads({ granted: ['files.upload'] })
     await finalizeUpload({
       ...input(),
       options: mergeUploadOptions({}, {}, { visibility: 'PUBLIC' }),
@@ -265,12 +271,7 @@ describe('tags at the shared upload commit boundary', () => {
 describe('token-bound profiles at the upload commit', () => {
   it('refuses a token whose profile was removed, with its own answer and before writing', async () => {
     const token = { id: 'token', scopes: ['files:upload'], profileId: 'bound' }
-    mocks.tx.apiToken.findUnique.mockResolvedValue({
-      ...token,
-      userId: 'alice',
-      revokedAt: null,
-      expiresAt: null,
-    })
+    reads({ tokenId: 'token', tokenProfileId: 'bound' })
     mocks.tx.uploadProfile.findFirst.mockResolvedValue(null)
     const upload = { ...input(), user: { ...user, apiToken: token } }
     upload.options.profileId = 'bound'
@@ -295,10 +296,7 @@ describe('limits at the upload commit', () => {
       message: 'A file exceeds the upload size limit.',
     })
     mocks.quotas.enabled = true
-    mocks.tx.user.findUnique.mockResolvedValue({
-      ...user,
-      storageUsed: 10 * 1024 - 0.5,
-    })
+    reads({ storageUsed: 10 * 1024 - 0.5 })
     const over = input()
     over.size = 1024 ** 2 / 2 + 1
     await expect(finalizeUpload(over)).rejects.toMatchObject({

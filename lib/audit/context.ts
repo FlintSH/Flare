@@ -13,6 +13,8 @@ export interface AuditContext {
   targetId?: string
   targetName?: string
   pending?: AuditInput[]
+  /** What committed transactions changed, to be recorded with the request itself. */
+  committed?: AuditInput[]
   transactionClient?: unknown
   prismaAuditDisabled?: boolean
   outcome?: AuditOutcome

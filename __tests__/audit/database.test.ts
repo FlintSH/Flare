@@ -177,6 +177,30 @@ suite.sequential('audit against disposable PostgreSQL', () => {
     })
   })
 
+  it('records what a transaction changed in one write with its request', async () => {
+    const { auditRequest } = await import('@/lib/audit')
+    const batches = vi.spyOn(base.auditEvent, 'createMany')
+    await auditRequest(
+      new Request('http://localhost/api/files', { method: 'POST' }),
+      { route: '/api/files', joinChanges: true },
+      async () => {
+        await prisma.$transaction((tx) =>
+          tx.role.create({ data: { name: 'Reviewer', permissions: [] } })
+        )
+        expect(await base.auditEvent.count()).toBe(0)
+        return new Response()
+      }
+    )
+    expect(batches).toHaveBeenCalledOnce()
+    batches.mockRestore()
+    const events = await base.auditEvent.findMany({ orderBy: { id: 'asc' } })
+    expect(events.map(({ action }) => action)).toEqual([
+      'role.create',
+      'http.post',
+    ])
+    expect(new Set(events.map(({ requestId }) => requestId)).size).toBe(1)
+  })
+
   it('drops successful mutations that rolled back and retains explicit mutation failures', async () => {
     await expect(
       prisma.$transaction(async (tx) => {

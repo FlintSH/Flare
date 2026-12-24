@@ -7,6 +7,7 @@ export const uploadRoutes: RouteContract = {
   invalid: (error) =>
     new HttpError(400, filePasswordIssue(error) ?? 'Invalid upload options.'),
   failure: { message: 'Upload could not be completed.' },
+  audit: { joinChanges: true },
 }
 
 export const uploadProfileRoutes: RouteContract = {

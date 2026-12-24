@@ -280,6 +280,8 @@ export async function auditRequest(
     action?: string
     category?: string
     skipSuccess?: boolean
+    /** Record what the request's transactions change in one write with the request. */
+    joinChanges?: boolean
     /**
      * Whether the request only reads, when its method doesn't say: a POST
      * that carries a read, such as an MCP tool call.
@@ -292,8 +294,14 @@ export async function auditRequest(
   const started = Date.now()
   const action = options.action ?? `http.${method.toLowerCase()}`
   const category = options.category ?? 'requests'
+  const changes = options.joinChanges ? ([] as AuditInput[]) : undefined
   return auditContext.run(
-    { requestId: randomUUID(), method, route: options.route },
+    {
+      requestId: randomUUID(),
+      method,
+      route: options.route,
+      committed: changes,
+    },
     () =>
       withRequestScope(async () => {
         try {
@@ -331,7 +339,7 @@ export async function auditRequest(
             deferred.events.length < AUDIT_QUEUE_LIMIT
           )
             recordAuditLater(event)
-          else await recordAudit(event)
+          else await recordAuditMany([...(changes?.splice(0) ?? []), event])
           return response
         } catch (error) {
           await recordAudit({
@@ -345,6 +353,11 @@ export async function auditRequest(
             },
           })
           throw error
+        } finally {
+          // Later work of this request records its own changes.
+          const context = auditContext.getStore()
+          if (context) context.committed = undefined
+          await recordAuditMany(changes ?? [])
         }
       })
   )

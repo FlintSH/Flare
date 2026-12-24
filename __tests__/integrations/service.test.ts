@@ -753,15 +753,15 @@ describe('agents that signed in', () => {
         const sql = db.tx.$executeRaw.mock.calls.map(([statement]) =>
           (statement as string[]).join('?')
         )
-        expect(sql[0]).toContain('pg_advisory_xact_lock_shared(721150092)')
-        expect(sql[1]).toContain('pg_advisory_xact_lock_shared(712347202)')
+        const locks =
+          'pg_advisory_xact_lock_shared(721150092), pg_advisory_xact_lock_shared(712347202)'
+        expect(sql[0]).toContain(locks)
         db.tx.$executeRaw.mockClear()
         await update(['files:read'], administrator)
         const plainSql = db.tx.$executeRaw.mock.calls.map(([statement]) =>
           (statement as string[]).join('?')
         )
-        expect(plainSql[0]).toContain('pg_advisory_xact_lock_shared(721150092)')
-        expect(plainSql[1]).toContain('pg_advisory_xact_lock_shared(712347202)')
+        expect(plainSql[0]).toContain(locks)
       })
 
       it('keeps one the connection was granted at sign-in, and can take one away', async () => {
