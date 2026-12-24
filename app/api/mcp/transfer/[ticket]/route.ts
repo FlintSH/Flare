@@ -23,7 +23,7 @@ import {
   credentialHolds,
   moderatorArchiveAccess,
 } from '@/lib/mcp/publish-check'
-import { mcpEnabled, mcpNotFound } from '@/lib/mcp/settings'
+import { mcpNotFound } from '@/lib/mcp/settings'
 import { ToolError } from '@/lib/mcp/tool'
 import {
   type TransferKind,
@@ -36,6 +36,7 @@ import {
   releaseUpload,
   uploadOf,
 } from '@/lib/mcp/transfer'
+import { whileOn } from '@/lib/oauth/http'
 import { uploadLimiter } from '@/lib/security/rate-limit'
 import { directUpload } from '@/lib/uploads/direct'
 import { uploadRoutes } from '@/lib/uploads/http'
@@ -100,14 +101,6 @@ async function holder(
 /** The account whose file a download link may send: the owner's own, or the moderated one. */
 const fileOwner = (transfer: Transfer, mode: TransferMode) =>
   mode.as === 'owner' ? transfer.userId : mode.accountId
-
-/** While the server is off nothing is here and nothing is recorded, as at the endpoint. */
-function whileOn(
-  handler: (request: Request, context: Context) => Promise<Response>
-) {
-  return async (request: Request, context: Context) =>
-    (await mcpEnabled()) ? handler(request, context) : notFound()
-}
 
 const deliveredFields = {
   id: true,
@@ -287,7 +280,7 @@ const downloads = {
 const isDownload = (kind: string): kind is keyof typeof downloads =>
   Object.hasOwn(downloads, kind)
 
-export const GET = whileOn(async (request, { params }) => {
+export const GET = whileOn(async (request: Request, { params }: Context) => {
   const sought: Sought = await findTransfer(
     (await params).ticket,
     Object.keys(downloads) as TransferKind[]

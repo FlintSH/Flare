@@ -12,9 +12,6 @@ import {
   whileOn,
 } from '@/lib/oauth/http'
 
-export const runtime = 'nodejs'
-export const dynamic = 'force-dynamic'
-
 const api = routes('/api/oauth/register', {
   ...clientRoutes,
   audit: { action: 'oauth.register', category: AUDIT_CATEGORY },

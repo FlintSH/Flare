@@ -3,10 +3,7 @@ import { ZodError } from 'zod'
 
 import { setAuditOutcome } from '@/lib/audit'
 import { HttpError } from '@/lib/http/errors'
-import {
-  API_SCOPE_CATALOG,
-  isAdminScope,
-} from '@/lib/integrations/bearer-routes'
+import { isAdminScope, scopeLabel } from '@/lib/integrations/bearer-routes'
 import { loggers } from '@/lib/logger'
 import { PermissionError } from '@/lib/permissions/server'
 import { getBuildInfo } from '@/lib/releases'
@@ -111,9 +108,6 @@ export function instanceOrigin(request: Request): string {
     ''
   )
 }
-
-const scopeLabel = (scope: string) =>
-  API_SCOPE_CATALOG.find((entry) => entry.scope === scope)?.label ?? scope
 
 /**
  * How a credential is given an administration scope it lacks. Edit

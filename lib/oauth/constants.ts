@@ -5,7 +5,6 @@
 export const ACCESS_TOKEN_PREFIX = 'fla_'
 /** A refresh token, used once and then replaced. */
 export const REFRESH_TOKEN_PREFIX = 'flf_'
-/** A registered client's `client_id`. */
 export const CLIENT_ID_PREFIX = 'flc_'
 
 export const CODE_SECONDS = 60

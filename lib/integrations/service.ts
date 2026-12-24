@@ -49,11 +49,11 @@ import {
 
 import {
   API_SCOPES,
-  API_SCOPE_CATALOG,
   type ApiScope,
   MCP_SCOPE,
   holdsAdminScope,
   isAdminScope,
+  scopeLabels,
   scopeWorksOverApi,
 } from './bearer-routes'
 import { CONNECTION_NAME_MAX_LENGTH, WEBHOOK_URL_MAX_LENGTH } from './limits'
@@ -425,14 +425,6 @@ export async function runIntegrationCommand(account: Account, body: unknown) {
     }
   })
 }
-
-const scopeLabels = (scopes: readonly ApiScope[]) =>
-  scopes
-    .map(
-      (scope) =>
-        `"${API_SCOPE_CATALOG.find((entry) => entry.scope === scope)?.label ?? scope}"`
-    )
-    .join(', ')
 
 /**
  * Reads the account's current role permissions inside the transaction under

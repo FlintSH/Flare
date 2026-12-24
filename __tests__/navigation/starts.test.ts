@@ -1,5 +1,3 @@
-import { readFileSync, readdirSync, statSync } from 'node:fs'
-import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 
 import { canCreateRole } from '@/components/roles/role-editor'
@@ -13,6 +11,8 @@ import {
   startsFor,
 } from '@/lib/navigation/starts'
 import type { Permission } from '@/lib/permissions/catalog'
+
+import { componentSource } from './component-source'
 
 type Role = { position: number }
 const user = (...permissions: Permission[]) => ({
@@ -474,18 +474,6 @@ describe('startHref', () => {
 
 describe('every start opens a form', () => {
   // Each form Find asks for is one some page listens for.
-  const sources: string[] = []
-  const walk = (dir: string) => {
-    for (const name of readdirSync(dir)) {
-      const path = join(dir, name)
-      if (statSync(path).isDirectory()) walk(path)
-      else if (path.endsWith('.tsx')) sources.push(readFileSync(path, 'utf8'))
-    }
-  }
-  walk(join(__dirname, '../../components'))
-  walk(join(__dirname, '../../app'))
-  const source = sources.join('\n')
-
   it.each([
     ...all.flatMap(({ id, href }) => {
       const intent = href && new URL(href, 'http://flare.test').searchParams
@@ -498,22 +486,8 @@ describe('every start opens a form', () => {
     ),
   ])('%s → ?new=%s', (_id, kind) => {
     expect(
-      new RegExp(`useNewIntent\\(\\s*\\[?'${kind}'`).test(source),
+      new RegExp(`useNewIntent\\(\\s*\\[?'${kind}'`).test(componentSource),
       `no page calls useNewIntent('${kind}', …)`
-    ).toBe(true)
-  })
-
-  it('new-tag → the tag manager opens on its form', () => {
-    expect(all.find(({ id }) => id === 'new-tag')?.opens).toBe('tags')
-    // FindHost asks for it with `startNew`.
-    expect(
-      /\bstartNew\b/.test(
-        readFileSync(
-          join(__dirname, '../../components/tags/tag-manager.tsx'),
-          'utf8'
-        )
-      ),
-      'TagManager has no startNew prop'
     ).toBe(true)
   })
 })

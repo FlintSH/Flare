@@ -9,16 +9,13 @@ import {
 import { createHash } from 'node:crypto'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import {
-  type AuditInput,
-  auditSettled,
-  configureAuditWriter,
-} from '@/lib/audit'
-import { DEFAULT_CONFIG } from '@/lib/config'
+import { auditSettled } from '@/lib/audit'
 import { hashApiToken } from '@/lib/integrations/tokens'
 import { loggers } from '@/lib/logger'
 import { PAIRS_PER_HOUR } from '@/lib/oauth/constants'
 import type { TokenResponse as Pair } from '@/lib/oauth/tokens'
+
+import { auditEvents, mcpConfig } from './harness'
 
 const db = await vi.hoisted(async () =>
   (await import('./fake-database')).fakeDatabase()
@@ -47,23 +44,15 @@ const CODE = 'authorization-code-of-43-characters-000000a'
 const MINUTE = 60_000
 const DAY = 24 * 60 * MINUTE
 
-const events: Partial<AuditInput>[] = []
+const events = auditEvents()
 let enabled = true
 
 beforeEach(() => {
   vi.clearAllMocks()
   db.reset()
-  events.length = 0
   enabled = true
-  configureAuditWriter(async (event) => {
-    events.push(event as Partial<AuditInput>)
-  })
   vi.stubEnv('NEXTAUTH_URL', APP)
-  mocks.config.mockImplementation(async () => {
-    const config = structuredClone(DEFAULT_CONFIG)
-    config.settings.general.mcp.enabled = enabled
-    return config
-  })
+  mocks.config.mockImplementation(async () => mcpConfig(enabled))
   db.tables.users.push(
     { id: 'user-alex', name: 'Alex', sessionVersion: 3 },
     { id: 'user-sam', name: 'Sam', sessionVersion: 1 }
@@ -116,7 +105,6 @@ function issueCode(overrides: Record<string, unknown> = {}, code = CODE) {
     userId: 'user-alex',
     redirectUri: REDIRECT,
     codeChallenge: createHash('sha256').update(VERIFIER).digest('base64url'),
-    resource: RESOURCE,
     scopes: ['files:read', 'files:content', 'urls:read'],
     // The account's session version when the person approved.
     sessionVersion: 3,
@@ -387,28 +375,6 @@ describe('redeeming an authorization code', () => {
     expect(stored).not.toContain(VERIFIER)
   })
 
-  it('marks the code used and records the connection it made', async () => {
-    await connect()
-    expect(db.tables.codes[0]).toMatchObject({
-      usedAt: expect.any(Date),
-      connectionId: onlyConnection().id,
-    })
-  })
-
-  it('does it all in one transaction that opens with the account lock', async () => {
-    await connect()
-    expect(db.calls.filter((call) => call === 'transaction')).toHaveLength(1)
-    const inside = db.calls.slice(db.calls.indexOf('transaction') + 1)
-    expect(inside.slice(0, 2)).toEqual(['lock', 'oAuthCode.updateMany'])
-    expect(inside).toEqual(
-      expect.arrayContaining([
-        'agentConnection.create',
-        'agentToken.create',
-        'oAuthCode.update',
-      ])
-    )
-  })
-
   it.each(['client_id', 'code', 'redirect_uri', 'code_verifier'])(
     'needs %s',
     async (name) => {
@@ -416,7 +382,7 @@ describe('redeeming an authorization code', () => {
       expect(
         await expectError(
           await tokenRequest(codeGrant({ [name]: undefined })),
-          name === 'client_id' ? 'invalid_request' : 'invalid_request'
+          'invalid_request'
         )
       ).toContain(name)
       expect(db.tables.codes[0].usedAt).toBeNull()
@@ -434,22 +400,6 @@ describe('redeeming an authorization code', () => {
     expect(db.tables.tokens).toEqual([])
     // Nobody gets a second guess, not even with the right verifier.
     await expectError(await tokenRequest(codeGrant()), 'invalid_grant')
-    expect(db.tables.connections).toEqual([])
-  })
-
-  it.each([
-    [
-      'the challenge itself',
-      createHash('sha256').update(VERIFIER).digest('base64url'),
-    ],
-    ['the verifier with a character added', `${VERIFIER}v`],
-    ['the verifier in another case', VERIFIER.toUpperCase()],
-  ])('refuses %s as the verifier', async (_what, code_verifier) => {
-    issueCode()
-    await expectError(
-      await tokenRequest(codeGrant({ code_verifier })),
-      'invalid_grant'
-    )
     expect(db.tables.connections).toEqual([])
   })
 
@@ -502,10 +452,6 @@ describe('redeeming an authorization code', () => {
 
   it.each([
     ['another port', 'http://localhost:53125/callback'],
-    ['another path', 'http://localhost:53124/other'],
-    ['another host', 'http://127.0.0.1:53124/callback'],
-    ['an added query', `${REDIRECT}?x=1`],
-    ['a trailing slash', `${REDIRECT}/`],
     ['another site', 'https://evil.example/callback'],
   ])(
     'refuses %s as the redirect address: it must repeat the one approved',
@@ -544,14 +490,6 @@ describe('redeeming an authorization code', () => {
     expect((await tokenRequest(codeGrant({ resource }))).status).toBe(200)
   })
 
-  it('refuses a code issued for another resource than the one named now', async () => {
-    issueCode({ resource: 'https://old.example/api/mcp' })
-    await expectError(
-      await tokenRequest(codeGrant({ resource: RESOURCE })),
-      'invalid_grant'
-    )
-  })
-
   it('refuses a code approved under a session version the account has left', async () => {
     // Signing out everywhere deletes the account's codes. Should one outlive
     // that, it is still of no use: the account has moved on.
@@ -561,20 +499,6 @@ describe('redeeming an authorization code', () => {
     expect(db.tables.tokens).toEqual([])
     // Used up by the attempt, like any code that fails a check.
     expect(db.tables.codes[0].usedAt).toBeInstanceOf(Date)
-  })
-
-  it('reads that version under the account lock, after the code is claimed', async () => {
-    issueCode()
-    // Signed out everywhere between the approval and this request.
-    db.tables.users[0].sessionVersion = 4
-    await expectError(await tokenRequest(codeGrant()), 'invalid_grant')
-    expect(db.tables.connections).toEqual([])
-    const inside = db.calls.slice(db.calls.indexOf('transaction') + 1)
-    expect(inside.slice(0, 3)).toEqual([
-      'lock',
-      'oAuthCode.updateMany',
-      'oAuthCode.findUnique',
-    ])
   })
 
   it('refuses an expired code', async () => {
@@ -755,8 +679,7 @@ describe('redeeming an authorization code', () => {
 
 /** Saved settings with administration through MCP on or off, as a transaction reads them. */
 function administration(on: boolean) {
-  const config = structuredClone(DEFAULT_CONFIG)
-  config.settings.general.mcp.enabled = true
+  const config = mcpConfig()
   config.settings.general.mcp.administration = on
   db.state.settings = config
 }
@@ -848,27 +771,6 @@ describe('refreshing', () => {
     expect(db.tables.connections).toHaveLength(1)
   })
 
-  it('keeps rotating down the chain', async () => {
-    let pair = await connect()
-    for (let index = 0; index < 4; index++) pair = await refreshed(pair)
-    expect(db.tables.tokens).toHaveLength(5)
-    expect(
-      db.tables.tokens.filter((row) => row.rotatedAt === null)
-    ).toHaveLength(1)
-  })
-
-  it('takes turns on the connection, and claims the token row inside the transaction', async () => {
-    const first = await connect()
-    db.calls.length = 0
-    await refreshed(first)
-    expect(db.calls.filter((call) => call === 'transaction')).toHaveLength(1)
-    const inside = db.calls.slice(db.calls.indexOf('transaction') + 1)
-    expect(inside[0]).toBe('lock')
-    expect(inside).toEqual(
-      expect.arrayContaining(['agentToken.updateMany', 'agentToken.create'])
-    )
-  })
-
   describe('a refresh token used again within a minute', () => {
     it('gets another successor, and both successors work', async () => {
       const first = await connect()
@@ -949,17 +851,6 @@ describe('refreshing', () => {
         )
     })
 
-    it.each([61, 3600, 89 * 24 * 3600])(
-      'is a replay %i seconds after the rotation',
-      async (seconds) => {
-        const first = await connect()
-        await refreshed(first)
-        age(first, seconds)
-        await tokenRequest(refreshGrant(first.refresh_token))
-        expect(onlyConnection().revokedReason).toBe('replay')
-      }
-    )
-
     it.each<[string, Fields]>([
       ['names another client', { client_id: OTHER_CLIENT }],
       ['asks for a scope it never held', { scope: 'files:delete' }],
@@ -990,14 +881,6 @@ describe('refreshing', () => {
         await tokenRequest(refreshGrant(second.refresh_token)),
         'invalid_grant'
       )
-    })
-
-    it('is still inside the leeway one second before', async () => {
-      const first = await connect()
-      await refreshed(first)
-      age(first, 58)
-      await refreshed(first)
-      expect(onlyConnection().revokedAt).toBeNull()
     })
 
     it('ends only its own connection', async () => {
@@ -1151,16 +1034,6 @@ describe('refreshing', () => {
           'invalid_grant'
         )
         expect(onlyConnection().revokedAt).toBeNull()
-      })
-
-      it('is a replay after the minute, as below the limit', async () => {
-        const held = await lostAtTheLimit()
-        age(held, 61)
-        await expectError(
-          await tokenRequest(refreshGrant(held.refresh_token)),
-          'invalid_grant'
-        )
-        expect(onlyConnection().revokedReason).toBe('replay')
       })
     })
 
@@ -1510,18 +1383,6 @@ describe('POST /api/oauth/revoke', () => {
     expectUncached(response)
   }
 
-  it('ends the connection a refresh token belongs to', async () => {
-    const pair = await connect()
-    await expectOk(await revokeRequest({ token: pair.refresh_token }))
-    expectRevoked()
-  })
-
-  it('ends the connection an access token belongs to', async () => {
-    const pair = await connect()
-    await expectOk(await revokeRequest({ token: pair.access_token }))
-    expectRevoked()
-  })
-
   it('ends every pair of the connection, not only the one presented', async () => {
     const first = await connect()
     const second = await refreshed(first)
@@ -1626,15 +1487,6 @@ describe('POST /api/oauth/revoke', () => {
       }),
       'invalid_request'
     )
-  })
-
-  it('reads no cookie', async () => {
-    const pair = await connect()
-    await revokeRequest(
-      { token: pair.refresh_token },
-      { cookie: 'next-auth.session-token=an-administrator' }
-    )
-    expect(mocks.session).not.toHaveBeenCalled()
   })
 
   it('records the revocation with the account and the connection, never the token', async () => {

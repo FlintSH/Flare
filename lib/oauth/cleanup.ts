@@ -11,14 +11,9 @@ const MAX_BATCHES = 50
 
 /**
  * Runs one sweep statement until a batch comes back short, and counts what
- * it removed.
- *
- * A sweep goes through a whole table, in an order no other transaction
- * shares. So every sweep statement takes only rows nobody else holds
- * (`FOR UPDATE SKIP LOCKED`, in id order) and never waits for one. A row it
- * passes over is found by the next run. Something that never waits cannot
- * be half of a deadlock, whatever order the other half takes its rows in:
- * signing an account out everywhere, deleting it, ending one connection.
+ * it removed. Every sweep statement takes only rows nobody holds
+ * (`FOR UPDATE SKIP LOCKED`) and leaves the rest to the next run, so it is
+ * never half of a deadlock (see the lock order in `connections.ts`).
  */
 export async function inBatches(
   remove: () => Promise<number>
@@ -33,41 +28,24 @@ export async function inBatches(
 }
 
 /**
- * Removes what agent sign-in leaves behind; the periodic maintenance runs it.
+ * Removes what agent sign-in leaves behind: expired codes and token pairs,
+ * registrations nobody approved within a day or beyond the newest 500, and
+ * connections that ended, lost their last pair or outlived an administration
+ * grant. Registering needs no account, so that table is bounded here; an
+ * approved registration is kept, because its client may sign in again with the
+ * `client_id` it remembers.
  *
- * - Authorization codes past their minute, used or not.
- * - Registrations nobody approved within a day, and beyond 500 of those the
- *   oldest: registering needs no account, so the table is bounded here. A
- *   registration someone approved is kept, because its client may sign in
- *   again with the `client_id` it remembers.
- * - Token pairs whose refresh token expired: 90 days after they were issued,
- *   which for the newest pair of a connection means 90 days unused.
- * - Connections that ended, connections left without a pair, and
- *   connections holding an administration scope 30 days after they were
- *   authorized, which no entry point accepts any more.
+ * The cascades never wait either. Whatever changes a pair holds its
+ * connection's row first, and approving a registration holds its row while
+ * the first code is written, so both are passed over here.
  *
- * Two of these reach further rows through the database's cascades, and do
- * not wait there either, because there is nothing to reach:
- *
- * - A connection takes its pairs with it. One that ended has none: ending a
- *   connection deletes its pairs in the same transaction. An administration
- *   connection past its 30 days can still have some, and they go with it.
- *   Whatever adds or changes a pair (a refresh, an ending) holds the
- *   connection's row first, and a connection whose row is held is passed
- *   over here.
- * - A registration takes its codes and connections with it, and one nobody
- *   approved has neither: approving sets `usedAt` in the transaction that
- *   writes the first code, and holds the registration's row while it does.
- *
- * Times are compared as UTC without a zone, which is how Prisma keeps them.
- * A time given to a raw statement arrives with a zone, and compared as it is
- * the answer would follow the database session's time zone.
+ * Times are compared as UTC without a zone, which is how Prisma keeps them;
+ * otherwise the answer would follow the database session's time zone.
  */
 export async function cleanUpSignIn(now = new Date()) {
   const unusedSince = new Date(
     now.getTime() - UNUSED_CLIENT_HOURS * 60 * 60_000
   )
-  // react-doctor-disable-next-line react-doctor/async-parallel -- sweeps run one after another to keep cleanup to one statement at a time
   const codes = await inBatches(
     () => prisma.$executeRaw`
       WITH gone AS MATERIALIZED (
@@ -81,7 +59,6 @@ export async function cleanUpSignIn(now = new Date()) {
   )
   // A registration approved while this runs has its row held, or is seen as
   // approved once the row is taken: either way it stays.
-  // react-doctor-disable-next-line react-doctor/server-sequential-independent-await -- sweeps run one after another to keep cleanup to one statement at a time
   const stale = await inBatches(
     () => prisma.$executeRaw`
       WITH gone AS MATERIALIZED (
@@ -111,7 +88,6 @@ export async function cleanUpSignIn(now = new Date()) {
       WHERE "OAuthClient"."id" = gone."id" AND "OAuthClient"."usedAt" IS NULL
     `
   )
-  // react-doctor-disable-next-line react-doctor/server-sequential-independent-await -- sweeps run one after another to keep cleanup to one statement at a time
   const pairs = await inBatches(
     () => prisma.$executeRaw`
       WITH gone AS MATERIALIZED (

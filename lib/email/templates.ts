@@ -1,3 +1,5 @@
+import { escapeHtml } from '@/lib/security/html'
+
 import type { EmailTokenPurpose } from './links'
 import type { EmailConfig } from './schema'
 
@@ -18,20 +20,6 @@ export interface AccountEmailInput {
   username?: string
   oldEmail?: string
   newEmail?: string
-}
-
-function escapeHtml(value: string): string {
-  return value.replace(
-    /[&<>"']/g,
-    (character) =>
-      ({
-        '&': '&amp;',
-        '<': '&lt;',
-        '>': '&gt;',
-        '"': '&quot;',
-        "'": '&#39;',
-      })[character]!
-  )
 }
 
 function safeUrl(value: string): string {

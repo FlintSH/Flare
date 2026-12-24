@@ -14,7 +14,11 @@ import {
   hasPermission,
 } from './catalog'
 
-function routeNeeds(method: string, path: string): readonly Permission[] {
+/** The role permissions the bearer route table grants an account route. */
+export function routeNeeds(
+  method: string,
+  path: string
+): readonly Permission[] {
   const permissions = requestPermissions(method, path)
   if (!permissions) throw new Error(`${method} ${path} is not an account route`)
   return permissions

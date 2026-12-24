@@ -12,6 +12,7 @@ import { randomBytes } from 'node:crypto'
 import type { Session } from '@/lib/auth/server'
 import { lockSettingsShared } from '@/lib/database/locks'
 import { prisma } from '@/lib/database/prisma'
+import { parseCookieHeader } from '@/lib/runtime/request-scope'
 
 import { securityHash, webauthnUserId } from './crypto'
 import { hasFallbackSignIn } from './fallback'
@@ -55,13 +56,7 @@ export function passkeyChallengeCookie(binding: string) {
 /** The binding a request's `Cookie` header carries, or '' without one. */
 export function readPasskeyChallengeCookie(cookies: string | undefined) {
   const { name } = challengeCookie()
-  return (
-    cookies
-      ?.split(';')
-      .map((value) => value.trim())
-      .find((value) => value.startsWith(`${name}=`))
-      ?.slice(name.length + 1) || ''
-  )
+  return parseCookieHeader(cookies ?? null).get(name) ?? ''
 }
 
 export async function registrationOptions(

@@ -3011,7 +3011,6 @@ suite.sequential('MCP against disposable PostgreSQL', () => {
           clientId,
           userId: 'mcp-alex',
           redirectUri: REDIRECT,
-          resource: RESOURCE,
           scopes: READ,
           usedAt: null,
           connectionId: null,
@@ -4727,7 +4726,6 @@ suite.sequential('MCP against disposable PostgreSQL', () => {
                   userId: 'mcp-alex',
                   redirectUri: REDIRECT,
                   codeChallenge: 'c'.repeat(43),
-                  resource: RESOURCE,
                   scopes: ['files:read'],
                   sessionVersion,
                   expiresAt: new Date(Date.now() + MINUTE),
@@ -7456,7 +7454,6 @@ suite.sequential('MCP against disposable PostgreSQL', () => {
                 userId: 'mcp-alex',
                 redirectUri: REDIRECT,
                 codeChallenge: 'c'.repeat(43),
-                resource: RESOURCE,
                 scopes: ['files:read'],
                 sessionVersion: 1,
                 expiresAt:

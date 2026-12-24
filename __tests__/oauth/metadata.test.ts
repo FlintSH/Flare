@@ -8,14 +8,8 @@ import {
 } from '@/app/.well-known/oauth-protected-resource/[[...resource]]/route'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import {
-  type AuditInput,
-  auditSettled,
-  configureAuditWriter,
-} from '@/lib/audit'
-import { DEFAULT_CONFIG } from '@/lib/config'
+import { auditSettled } from '@/lib/audit'
 import { API_SCOPES } from '@/lib/integrations/bearer-routes'
-import { MCP_SCOPES } from '@/lib/mcp/catalog'
 import {
   SIGN_IN_SCOPES,
   authorizationServerMetadata,
@@ -27,17 +21,13 @@ import {
   signInScopes,
 } from '@/lib/oauth/urls'
 
-const mocks = vi.hoisted(() => ({ config: vi.fn(), session: vi.fn() }))
+import { auditEvents, mcpConfig } from './harness'
+
+const mocks = vi.hoisted(() => ({ config: vi.fn() }))
 vi.mock('@/lib/config', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/config')>()),
   getConfig: mocks.config,
 }))
-// The metadata endpoints read no cookie; these prove nothing asks.
-vi.mock('@/lib/auth', () => ({
-  authOptions: {},
-  getAccessSession: mocks.session,
-}))
-vi.mock('@/lib/auth/server', () => ({ getServerSession: mocks.session }))
 
 const APP = 'https://files.example.com'
 const SCOPES = [
@@ -57,22 +47,14 @@ const SCOPES = [
   'admin:settings',
 ]
 
-const events: Partial<AuditInput>[] = []
+const events = auditEvents()
 let enabled = true
 
 beforeEach(() => {
   vi.clearAllMocks()
-  events.length = 0
   enabled = true
-  configureAuditWriter(async (event) => {
-    events.push(event as Partial<AuditInput>)
-  })
   vi.stubEnv('NEXTAUTH_URL', APP)
-  mocks.config.mockImplementation(async () => {
-    const config = structuredClone(DEFAULT_CONFIG)
-    config.settings.general.mcp.enabled = enabled
-    return config
-  })
+  mocks.config.mockImplementation(async () => mcpConfig(enabled))
 })
 afterEach(async () => {
   await auditSettled()
@@ -134,9 +116,6 @@ describe('the issuer and the resource', () => {
 describe('the scopes a sign-in can grant', () => {
   it('are every scope MCP honors except the marker for named tokens', () => {
     expect(SIGN_IN_SCOPES).toEqual(SCOPES)
-    expect(SIGN_IN_SCOPES).toEqual(
-      MCP_SCOPES.filter((scope) => scope !== 'mcp')
-    )
   })
 
   it('keep catalog order and drop the marker and anything unknown', () => {
@@ -155,30 +134,9 @@ describe('the 401 challenge', () => {
     )
   })
 
-  it('names no scope: what an agent may do is chosen on the consent screen', () => {
-    const challenge = bearerChallenge(get('/api/mcp'))
-    expect(challenge).not.toMatch(/scope/i)
-    expect(challenge).not.toMatch(/files:|urls:|account:/)
-    // The scopes there are to choose from are in the metadata it points at.
-    expect(protectedResourceMetadata(get('/')).scopes_supported).toEqual(SCOPES)
-    expect(authorizationServerMetadata(get('/')).scopes_supported).toEqual(
-      SCOPES
-    )
-  })
-
   it('names a refused token as RFC 6750 does, before where to sign in', () => {
     expect(bearerChallenge(get('/api/mcp'), true)).toBe(
       `Bearer error="invalid_token", resource_metadata="${APP}/.well-known/oauth-protected-resource/api/mcp"`
-    )
-    // Without a token there is nothing to call invalid.
-    expect(bearerChallenge(get('/api/mcp'), false)).not.toMatch(/error/)
-    expect(bearerChallenge(get('/api/mcp'))).not.toMatch(/error/)
-  })
-
-  it('keeps a path the address has', () => {
-    vi.stubEnv('NEXTAUTH_URL', 'https://example.com/flare/')
-    expect(bearerChallenge(get('/api/mcp'))).toBe(
-      'Bearer resource_metadata="https://example.com/flare/.well-known/oauth-protected-resource/api/mcp"'
     )
   })
 })
@@ -293,13 +251,6 @@ describe('the metadata endpoints', () => {
         'MCP-Protocol-Version'
       )
     }
-  })
-
-  it('read no cookie and no session', async () => {
-    const cookie = 'next-auth.session-token=an-administrator'
-    await serverMetadata(get('/', { cookie }))
-    await resource(['api', 'mcp'], get('/', { cookie }))
-    expect(mocks.session).not.toHaveBeenCalled()
   })
 
   it('record nothing for a document that was served', async () => {

@@ -489,7 +489,6 @@ model OAuthCode {
   // The redirect address as the client sent it, which redeeming must repeat.
   redirectUri    String
   codeChallenge  String
-  resource       String
   scopes         String[]
   // The account's session version when the person approved. A code is good
   // only while the account is still on it: signing out everywhere moves on.
