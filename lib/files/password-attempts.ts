@@ -33,8 +33,8 @@ const MAX_REQUESTER_BUCKETS = 10_000
 
 type Bucket = {
   resetAt: number
-  /** Wrong passwords, and those still being compared. */
-  failures: Set<string>
+  /** Counted passwords, each with how many checks of it still run. */
+  failures: Map<string, number>
 }
 type State = {
   key: Buffer
@@ -117,7 +117,7 @@ function ensureBucket(scope: Scope, now: number) {
     if (!makeRoom(scope.table, now)) return undefined
     bucket = {
       resetAt: now + FILE_PASSWORD_ATTEMPTS.windowMs,
-      failures: new Set(),
+      failures: new Map(),
     }
     scope.table.set(scope.key, bucket)
   }
@@ -207,15 +207,21 @@ export function admitFilePasswordAttempt(
   }
   if (resetAt) return { admitted: false, ...retryAfter(resetAt, now) }
 
+  const counted: Bucket['failures'][] = []
   for (const scope of limits) {
-    const bucket = ensureBucket(scope, now)
-    if (!bucket)
+    const failures = ensureBucket(scope, now)?.failures
+    if (!failures)
       return { admitted: false, ...retryAfter(fileTableRoomAt(now), now) }
-    bucket.failures.add(attempt)
+    failures.set(attempt, (failures.get(attempt) ?? 0) + 1)
+    counted.push(failures)
   }
   return {
     admitted: true,
     settle(correct) {
+      for (const failures of counted) {
+        const running = failures.get(attempt)
+        if (running) failures.set(attempt, running - 1)
+      }
       if (!correct) return
       state.files.get(fileId)?.failures.delete(attempt)
       clearFilePasswordFailures(fileId, requester)
@@ -223,12 +229,21 @@ export function admitFilePasswordAttempt(
   }
 }
 
-/** A correct password clears that client's own failures, not the file's. */
+/**
+ * A correct password clears that client's own failures, not the file's. Checks
+ * that still run stay counted.
+ */
 export function clearFilePasswordFailures(
   fileId: string,
   requester: string | null
 ) {
-  if (requester) state.requesters.delete(requesterKey(fileId, requester))
+  if (!requester) return
+  const key = requesterKey(fileId, requester)
+  const failures = state.requesters.get(key)?.failures
+  if (!failures) return
+  for (const [attempt, running] of failures)
+    if (!running) failures.delete(attempt)
+  if (!failures.size) state.requesters.delete(key)
 }
 
 // The stored hash is part of the key, so changing or removing the file's

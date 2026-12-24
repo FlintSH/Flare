@@ -5,6 +5,7 @@ import { type FileAccessInfo, checkFileAccess } from '@/lib/files/access'
 import {
   FILE_PASSWORD_ATTEMPTS,
   admitFilePasswordAttempt,
+  clearFilePasswordFailures,
   filePasswordBlock,
 } from '@/lib/files/password-attempts'
 
@@ -290,6 +291,44 @@ describe('file password attempt limits', () => {
         visitor()
       )
     ).toMatchObject({ allowed: true, canModerate: true })
+  })
+
+  it('preserves in-flight pending attempts when another check succeeds and clears failures', () => {
+    const fileId = `password-limit-${++sequence}`
+    const requester = '203.0.113.88'
+    const now = Date.now()
+    // Fill perRequester - 1 wrong attempts.
+    for (let i = 1; i < FILE_PASSWORD_ATTEMPTS.perRequester; i++) {
+      const a = admitFilePasswordAttempt(fileId, requester, `w-${i}`, now)
+      expect(a.admitted).toBe(true)
+      if (a.admitted) a.settle(false)
+    }
+    // Start an in-flight attempt, then clear failures (e.g. concurrent correct password).
+    const inflight = admitFilePasswordAttempt(
+      fileId,
+      requester,
+      'inflight-guess',
+      now
+    )
+    expect(inflight.admitted).toBe(true)
+    clearFilePasswordFailures(fileId, requester)
+    // Now start perRequester - 1 MORE distinct guesses while `inflight` is still pending:
+    // together with `inflight` they reach perRequester, so one more distinct guess MUST be blocked.
+    const extra: Array<{ settle(correct: boolean): void }> = []
+    for (let i = 1; i < FILE_PASSWORD_ATTEMPTS.perRequester; i++) {
+      const a = admitFilePasswordAttempt(fileId, requester, `c-${i}`, now)
+      expect(a.admitted).toBe(true)
+      if (a.admitted) extra.push(a)
+    }
+    const overflow = admitFilePasswordAttempt(
+      fileId,
+      requester,
+      'overflow-guess',
+      now
+    )
+    expect(overflow.admitted).toBe(false)
+    if (inflight.admitted) inflight.settle(false)
+    for (const a of extra) a.settle(false)
   })
 
   it('leaves the count of a new window alone when a guess from the last one fails', () => {
