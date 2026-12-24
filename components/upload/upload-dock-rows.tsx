@@ -171,8 +171,6 @@ function DockRowThumb({
           src={preview}
           alt=""
           fill
-          unoptimized
-          sizes="28px"
           onError={() => setBrokenUrl(preview)}
           className="object-cover"
         />
