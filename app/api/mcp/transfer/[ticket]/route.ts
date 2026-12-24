@@ -218,6 +218,8 @@ async function sendEntry(request: Request, transfer: Transfer) {
 async function sendExport(request: Request, transfer: Transfer) {
   const principal = await holder(transfer, 'export_account')
   if (!principal) return refused()
+  // Flare 3.2 let a URL be used once and kept the used one for up to a day.
+  if (transfer.claimedAt) return notFound()
   setAuditTarget({
     type: 'user',
     id: principal.user.id,

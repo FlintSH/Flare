@@ -1288,6 +1288,12 @@ describe('downloading the account export through a transfer URL', () => {
     expect(mocks.exportData).toHaveBeenCalledTimes(2)
   })
 
+  it('finds nothing under a URL that an earlier release already used up', async () => {
+    const { secret } = transfer('export', { claimedAt: new Date() })
+    await expectNotFound(await download(secret))
+    expect(mocks.exportData).not.toHaveBeenCalled()
+  })
+
   it('answers and records an export that fails before it starts as a failure', async () => {
     const { secret } = transfer('export')
     mocks.exportData.mockRejectedValueOnce(new Error('storage unavailable'))
