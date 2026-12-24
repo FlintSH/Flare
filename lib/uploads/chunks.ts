@@ -120,6 +120,8 @@ async function abortUploadSessionStorage(metadata: UploadMetadata) {
     await storage.abortMultipartUpload(metadata.fileKey, metadata.s3UploadId)
     return true
   } catch (error) {
+    // Finished or already aborted, so storage holds no parts.
+    if (error instanceof Error && error.name === 'NoSuchUpload') return true
     loggers.files.warn('Could not abort an abandoned chunked upload', {
       error: error instanceof Error ? error.message : String(error),
     })

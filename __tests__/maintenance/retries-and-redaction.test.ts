@@ -26,7 +26,7 @@ const mockState = await vi.hoisted(async () => {
     emailTokens: [] as Array<{ id: string; email: string }>,
     webhookDeliveries: [] as Failed[],
     lockedSession: null as string | null,
-    unabortableUpload: null as string | null,
+    abortError: null as Error | null,
     abortedUploads: [] as string[],
     multipartUploads: [] as Array<{
       path: string
@@ -74,8 +74,7 @@ vi.mock('@/lib/storage', async () => {
       truncated: false,
     })),
     abortMultipartUpload: vi.fn(async (_path: string, uploadId: string) => {
-      if (uploadId === mockState.unabortableUpload)
-        throw new Error('Simulated storage failure')
+      if (mockState.abortError) throw mockState.abortError
       mockState.abortedUploads.push(uploadId)
     }),
   }
@@ -187,7 +186,7 @@ describe('maintenance retry and cleanup safety', () => {
     mockState.emailTokens = []
     mockState.webhookDeliveries = []
     mockState.lockedSession = null
-    mockState.unabortableUpload = null
+    mockState.abortError = null
     mockState.abortedUploads = []
     mockState.multipartUploads = []
     await rm('tmp', { recursive: true, force: true })
@@ -318,12 +317,21 @@ describe('maintenance retry and cleanup safety', () => {
   })
 
   it('reports an expired session whose parts could not be freed', async () => {
-    mockState.unabortableUpload = 'upload-stuck'
+    mockState.abortError = new Error('Simulated storage failure')
     await expiredSession('stuck')
 
     const result = await runMaintenanceAction({ action: 'clean_temp_uploads' })
 
     expect(result).toMatchObject({ ok: false, affected: 0, failed: 1 })
+  })
+
+  it('counts an expired session as cleaned when storage no longer has its upload', async () => {
+    mockState.abortError = Object.assign(new Error(), { name: 'NoSuchUpload' })
+    await expiredSession('finished')
+
+    const result = await runMaintenanceAction({ action: 'clean_temp_uploads' })
+
+    expect(result).toMatchObject({ ok: true, affected: 1, failed: 0 })
   })
 
   it('leaves every incomplete upload alone while a session file cannot be read', async () => {
