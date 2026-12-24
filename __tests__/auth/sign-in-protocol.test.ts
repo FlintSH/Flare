@@ -8,8 +8,15 @@ import {
   normalizeRecoveryCode,
 } from '@/lib/auth/security/crypto'
 import { readPasskeyChallengeCookie } from '@/lib/auth/security/passkeys'
+import { isLocalSignIn } from '@/lib/auth/sign-in'
 
 afterEach(() => vi.unstubAllEnvs())
+
+it('opens the local form while SSO is enforced only for ?local=1', () => {
+  expect(isLocalSignIn({ local: '1' })).toBe(true)
+  for (const local of [undefined, '', 'true'])
+    expect(isLocalSignIn({ local })).toBe(false)
+})
 
 describe('code formats', () => {
   it('recognizes each kind of recovery code as it is generated and typed', () => {
