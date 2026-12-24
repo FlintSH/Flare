@@ -76,8 +76,8 @@ function totals<Total extends string>(table: string, columns: Total[]) {
    * The transaction tells a write that surely failed from one whose commit
    * went unanswered. A PostgreSQL that is stopping says so instead of
    * committing, and a transaction Prisma no longer finds was rolled back. One
-   * that expired may still have been saved, if its time ran out during the
-   * commit.
+   * that expired may have been saved, if its time ran out during the commit.
+   * It gets a minute, since a slow database can reach Prisma's 5 seconds.
    */
   function saveWithPrisma(rows: string) {
     let skipped: { id: string }[] | undefined
@@ -85,7 +85,7 @@ function totals<Total extends string>(table: string, columns: Total[]) {
       .$transaction(
         async (tx) =>
           (skipped = await tx.$queryRawUnsafe<{ id: string }[]>(text, rows)),
-        { maxWait: 10_000 }
+        { maxWait: 10_000, timeout: 60_000 }
       )
       .catch((error) => {
         const rolledBack = /due to administrator command|Transaction not found/

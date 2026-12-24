@@ -10,8 +10,13 @@ const mocks = vi.hoisted(() => ({
 }))
 vi.mock('@/lib/database/prisma', () => ({
   prisma: {
-    async $transaction(run: (tx: object) => Promise<unknown>) {
+    async $transaction(
+      run: (tx: object) => Promise<unknown>,
+      { timeout = 5_000 }
+    ) {
+      const end = Date.now() + timeout
       const result = await run({ $queryRawUnsafe: mocks.query })
+      if (Date.now() > end) throw new Error('expired transaction')
       await mocks.commit()
       return result
     },
@@ -169,6 +174,18 @@ describe('grouped counts', () => {
         .filter(({ id }) => id === 'a')
     ).toHaveLength(1)
     expect(mocks.warn).toHaveBeenCalledOnce()
+  })
+
+  it('saves a write that takes ten seconds, once', async () => {
+    const finish = holdNextWrite()
+    const visit = counts.countFile('a', 'views')
+    await vi.advanceTimersByTimeAsync(10_000)
+    finish()
+    await visit
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(mocks.commit).toHaveBeenCalledOnce()
+    expect(mocks.warn).not.toHaveBeenCalled()
+    expect(writes()).toEqual([[{ id: 'a', views: 1, downloads: 0 }]])
   })
 
   it('stops waiting for a slow write after a second', async () => {
