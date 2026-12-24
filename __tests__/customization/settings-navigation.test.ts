@@ -120,12 +120,10 @@ describe('settings permission and legacy navigation', () => {
 
   it.each([
     ['appearance', 'appearance'],
-    ['advanced', 'appearance'],
-    ['about', 'general'],
     ['access', 'access'],
     ['https://untrusted.example', 'general'],
     ['appearance&recovery=1', 'general'],
-    [['appearance', 'advanced'], 'general'],
+    [['appearance', 'access'], 'general'],
   ])(
     'loads an authorized section without exposing email credentials: %s',
     async (section, expected) => {
@@ -301,7 +299,7 @@ describe('profile section compatibility', () => {
     })
   })
 
-  it('still requires sign-in before loading an aliased section', async () => {
+  it('still requires sign-in before loading Profile', async () => {
     mocks.session.mockResolvedValue(null)
     const bootstrap = await openRoute('/dashboard/profile', {
       section: 'appearance',

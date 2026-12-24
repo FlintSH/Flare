@@ -53,9 +53,7 @@ import { allows } from '@/lib/permissions/actions'
 import { type Permission, hasPermission } from '@/lib/permissions/catalog'
 import {
   PROFILE_SECTIONS,
-  PROFILE_SECTION_ALIASES,
   SETTINGS_SECTIONS,
-  SETTINGS_SECTION_ALIASES,
   readPreferenceSection,
 } from '@/lib/preferences/navigation'
 import { getBuildInfo } from '@/lib/releases'
@@ -683,8 +681,7 @@ export async function loadSpaBootstrap(
           initialSection: readPreferenceSection(
             singleParam(searchParams, 'section'),
             SETTINGS_SECTIONS,
-            'general',
-            SETTINGS_SECTION_ALIASES
+            'general'
           ),
           buildInfo: getBuildInfo(),
           recovery,
@@ -698,8 +695,7 @@ export async function loadSpaBootstrap(
         const initialSection = readPreferenceSection(
           singleParam(searchParams, 'section'),
           PROFILE_SECTIONS,
-          'account',
-          PROFILE_SECTION_ALIASES
+          'account'
         )
         const invitesInUsers =
           canOpen(activeUser, '/dashboard/users') && canSeeInvites(activeUser)
