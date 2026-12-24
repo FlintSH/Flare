@@ -12,8 +12,6 @@ import {
 import type { FileType } from '@/types/components/file'
 import {
   type Range,
-  type VirtualItem,
-  type Virtualizer,
   defaultRangeExtractor,
   observeWindowOffset,
   useWindowVirtualizer,
@@ -32,7 +30,6 @@ import {
 } from '@/lib/library/timeline-layout'
 
 import type { useFileTimeline } from '@/hooks/use-file-timeline'
-import { useHydrated } from '@/hooks/use-hydrated'
 
 import { DateRail } from './date-rail'
 import { FileCardSkeleton } from './file-card-skeleton'
@@ -41,6 +38,7 @@ type Library = ReturnType<typeof useFileTimeline>
 
 interface VirtualFilesProps {
   library: Library
+  timeline: NonNullable<Library['timeline']>
   initialIndex: number
   chronological: boolean
   renderFile: (file: FileType) => ReactNode
@@ -149,174 +147,9 @@ type ContinuitySizes = {
 
 type Dimensions = { width: number; columns: number; top: number }
 
-/**
- * Recenter before either end of a large native-scroll window. The date rail
- * always addresses the full account; wheel/touch scrolling continues naturally.
- */
-function useRecenterWindow({
-  rows,
-  firstRow,
-  lastVisibleRowIndex,
-  windowStart,
-  rowCount,
-  viewportTop,
-  dimensions,
-  pendingSeekRef,
-  pendingScrollDeltaRef,
-  seekDestinationRef,
-  continuitySizesRef,
-  setWindowStart,
-}: {
-  rows: VirtualItem[]
-  firstRow: VirtualItem | undefined
-  lastVisibleRowIndex: number | undefined
-  windowStart: number
-  rowCount: number
-  viewportTop: number
-  dimensions: Dimensions
-  pendingSeekRef: RefObject<number | null>
-  pendingScrollDeltaRef: RefObject<number | null>
-  seekDestinationRef: RefObject<number | null>
-  continuitySizesRef: RefObject<ContinuitySizes | null>
-  setWindowStart: (start: number) => void
-}) {
-  'use no memo'
-  const firstRowIndex = firstRow?.index
-  useEffect(() => {
-    if (
-      firstRowIndex === undefined ||
-      pendingSeekRef.current !== null ||
-      rowCount <= TIMELINE_WINDOW_ROWS
-    )
-      return
-    const globalRow = firstRowIndex + windowStart
-    // A new segment renders once with the previous scroll offset. Wait until
-    // the browser observes the requested destination before recentering again.
-    if (seekDestinationRef.current !== null) {
-      if (
-        globalRow <= seekDestinationRef.current &&
-        (lastVisibleRowIndex ?? firstRowIndex) + windowStart >=
-          seekDestinationRef.current
-      ) {
-        seekDestinationRef.current = null
-      }
-      return
-    }
-    if (
-      (firstRowIndex < 20 && windowStart > 0) ||
-      (firstRowIndex > TIMELINE_WINDOW_ROWS - 20 &&
-        windowStart + TIMELINE_WINDOW_ROWS < rowCount)
-    ) {
-      // Keep just the mounted rows' measured sizes across the cache reset.
-      // Falling back to estimates for these overlapping rows would otherwise
-      // shift the pixel anchor while their replacement DOM is measured again.
-      continuitySizesRef.current = {
-        width: dimensions.width,
-        columns: dimensions.columns,
-        rows: new Map(rows.map((row) => [row.index + windowStart, row.size])),
-      }
-      pendingSeekRef.current = globalRow
-      pendingScrollDeltaRef.current = viewportTop - firstRow!.start
-      seekDestinationRef.current = globalRow
-      // react-doctor-disable-next-line react-doctor/no-pass-live-state-to-parent -- recentering follows the scroll position the virtualizer observed after the rows rendered
-      setWindowStart(timelineWindowStart(globalRow, rowCount))
-    }
-  }, [
-    firstRowIndex,
-    lastVisibleRowIndex,
-    windowStart,
-    rowCount,
-    viewportTop,
-    firstRow,
-    rows,
-    dimensions.width,
-    dimensions.columns,
-    pendingSeekRef,
-    pendingScrollDeltaRef,
-    seekDestinationRef,
-    continuitySizesRef,
-    setWindowStart,
-  ])
-}
-
-/**
- * Opens at the remembered file, and keeps the file at the top in view when
- * the grid changes width or column count.
- */
-function useRestorePosition({
-  initialIndex,
-  positionRef,
-  dimensions,
-  layout,
-  total,
-  seek,
-  virtualizer,
-  windowStart,
-  pendingSeekRef,
-  pendingScrollDeltaRef,
-  seekDestinationRef,
-  setWindowStart,
-}: {
-  initialIndex: number
-  positionRef: RefObject<number>
-  dimensions: Dimensions
-  layout: ReturnType<typeof timelineLayout>
-  total: number
-  seek: (row: number) => void
-  virtualizer: Virtualizer<Window, Element>
-  windowStart: number
-  pendingSeekRef: RefObject<number | null>
-  pendingScrollDeltaRef: RefObject<number | null>
-  seekDestinationRef: RefObject<number | null>
-  setWindowStart: (start: number) => void
-}) {
-  'use no memo'
-  const initialized = useRef(false)
-  const restoreIndex = useRef(initialIndex)
-  const previousSize = useRef({ width: 0, columns: 1 })
-  useLayoutEffect(() => {
-    if (!dimensions.width) return
-    if (!initialized.current) {
-      initialized.current = true
-      previousSize.current = dimensions
-      if (restoreIndex.current > 0)
-        seek(layout.rowAt(Math.min(total - 1, restoreIndex.current)))
-      else if (window.scrollY > dimensions.top)
-        window.scrollTo({ top: 0, behavior: 'instant' })
-    } else if (
-      previousSize.current.columns !== dimensions.columns ||
-      previousSize.current.width !== dimensions.width
-    ) {
-      previousSize.current = dimensions
-      const target = layout.rowAt(Math.min(total - 1, positionRef.current))
-      pendingSeekRef.current = target
-      pendingScrollDeltaRef.current = null
-      seekDestinationRef.current = target
-      const start = timelineWindowStart(target, layout.rowCount)
-      if (start !== windowStart) setWindowStart(start)
-      else {
-        pendingSeekRef.current = null
-        virtualizer.scrollToIndex(target - start, { align: 'start' })
-      }
-    }
-  }, [
-    dimensions,
-    initialIndex,
-    layout,
-    total,
-    seek,
-    virtualizer,
-    windowStart,
-    positionRef,
-    pendingSeekRef,
-    pendingScrollDeltaRef,
-    seekDestinationRef,
-    setWindowStart,
-  ])
-}
-
 export function VirtualFiles({
   library,
+  timeline,
   initialIndex,
   chronological,
   renderFile,
@@ -328,7 +161,7 @@ export function VirtualFiles({
   'use no memo'
   // TanStack exposes a mutable instance. Compiler memoization would freeze its
   // measured sizes/ranges even when its internal scroll subscription rerenders.
-  const { timeline, getFile, hasFailed, ensureRange, revision, retry } = library
+  const { getFile, hasFailed, ensureRange, revision, retry } = library
   const container = useRef<HTMLDivElement>(null)
   const dimensions = useContentDimensions(container)
   const [focusedRow, setFocusedRow] = useState<number | null>(null)
@@ -338,14 +171,13 @@ export function VirtualFiles({
   const continuitySizes = useRef<ContinuitySizes | null>(null)
   const seekDestination = useRef<number | null>(null)
   const position = useRef(initialIndex)
+  const initialized = useRef(false)
+  const restoreIndex = useRef(initialIndex)
+  const previousSize = useRef({ width: 0, columns: 1 })
   const { observeScroll, scrollTo, synchronizeScroll } = useWindowScrollSync()
   const layout = useMemo(
     () =>
-      timelineLayout(
-        timeline!,
-        dimensions.columns,
-        timeline!.groupBy !== 'none'
-      ),
+      timelineLayout(timeline, dimensions.columns, timeline.groupBy !== 'none'),
     [timeline, dimensions.columns]
   )
   const windowStart = Math.min(
@@ -462,20 +294,36 @@ export function VirtualFiles({
     }
   }, [windowStart, virtualizer])
 
-  useRestorePosition({
-    initialIndex,
-    positionRef: position,
-    dimensions,
-    layout,
-    total: timeline!.total,
-    seek,
-    virtualizer,
-    windowStart,
-    pendingSeekRef: pendingSeek,
-    pendingScrollDeltaRef: pendingScrollDelta,
-    seekDestinationRef: seekDestination,
-    setWindowStart,
-  })
+  // Opens at the remembered file, and keeps the file at the top in view when
+  // the grid changes width or column count.
+  useLayoutEffect(() => {
+    if (!dimensions.width) return
+    if (!initialized.current) {
+      initialized.current = true
+      previousSize.current = dimensions
+      if (restoreIndex.current > 0)
+        seek(layout.rowAt(Math.min(timeline.total - 1, restoreIndex.current)))
+      else if (window.scrollY > dimensions.top)
+        window.scrollTo({ top: 0, behavior: 'instant' })
+    } else if (
+      previousSize.current.columns !== dimensions.columns ||
+      previousSize.current.width !== dimensions.width
+    ) {
+      previousSize.current = dimensions
+      const target = layout.rowAt(
+        Math.min(timeline.total - 1, position.current)
+      )
+      pendingSeek.current = target
+      pendingScrollDelta.current = null
+      seekDestination.current = target
+      const start = timelineWindowStart(target, layout.rowCount)
+      if (start !== windowStart) setWindowStart(start)
+      else {
+        pendingSeek.current = null
+        virtualizer.scrollToIndex(target - start, { align: 'start' })
+      }
+    }
+  }, [dimensions, layout, timeline.total, seek, virtualizer, windowStart])
 
   const rows = virtualizer.getVirtualItems()
   const indices = rows.flatMap(
@@ -509,25 +357,63 @@ export function VirtualFiles({
   useEffect(() => {
     position.current = firstIndex
   }, [firstIndex])
-  useRecenterWindow({
-    rows,
-    firstRow,
+  // Recenter before either end of a large native-scroll window. The date rail
+  // always addresses the full account; wheel/touch scrolling continues naturally.
+  const firstRowIndex = firstRow?.index
+  useEffect(() => {
+    if (
+      firstRowIndex === undefined ||
+      pendingSeek.current !== null ||
+      layout.rowCount <= TIMELINE_WINDOW_ROWS
+    )
+      return
+    const globalRow = firstRowIndex + windowStart
+    // A new segment renders once with the previous scroll offset. Wait until
+    // the browser observes the requested destination before recentering again.
+    if (seekDestination.current !== null) {
+      if (
+        globalRow <= seekDestination.current &&
+        (lastVisibleRowIndex ?? firstRowIndex) + windowStart >=
+          seekDestination.current
+      ) {
+        seekDestination.current = null
+      }
+      return
+    }
+    if (
+      (firstRowIndex < 20 && windowStart > 0) ||
+      (firstRowIndex > TIMELINE_WINDOW_ROWS - 20 &&
+        windowStart + TIMELINE_WINDOW_ROWS < layout.rowCount)
+    ) {
+      // Keep just the mounted rows' measured sizes across the cache reset.
+      // Falling back to estimates for these overlapping rows would otherwise
+      // shift the pixel anchor while their replacement DOM is measured again.
+      continuitySizes.current = {
+        width: dimensions.width,
+        columns: dimensions.columns,
+        rows: new Map(rows.map((row) => [row.index + windowStart, row.size])),
+      }
+      pendingSeek.current = globalRow
+      pendingScrollDelta.current = viewportTop - firstRow.start
+      seekDestination.current = globalRow
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- follows the scroll position the virtualizer observed after the rows rendered
+      setWindowStart(timelineWindowStart(globalRow, layout.rowCount))
+    }
+  }, [
+    firstRowIndex,
     lastVisibleRowIndex,
     windowStart,
-    rowCount: layout.rowCount,
+    layout.rowCount,
     viewportTop,
-    dimensions,
-    pendingSeekRef: pendingSeek,
-    pendingScrollDeltaRef: pendingScrollDelta,
-    seekDestinationRef: seekDestination,
-    continuitySizesRef: continuitySizes,
-    setWindowStart,
-  })
+    firstRow,
+    rows,
+    dimensions.width,
+    dimensions.columns,
+  ])
   const visibleKey = visibleRows
     .flatMap((row) => layout.row(row.index + windowStart).indices)
     .join(',')
   useEffect(() => {
-    // react-doctor-disable-next-line react-doctor/no-pass-data-to-parent, react-doctor/no-pass-live-state-to-parent, react-doctor/no-prop-callback-in-effect -- which files are on screen is known only after the virtualizer measures the scroll position
     onVisibleFiles(
       visibleKey
         .split(',')
@@ -541,8 +427,8 @@ export function VirtualFiles({
 
   const failed = indices.some(hasFailed)
   const loading = indices.some((index) => !getFile(index) && !hasFailed(index))
-  const bucket = bucketAt(timeline!.buckets, firstIndex)
-  const label = bucketLabel(bucket, timeline!.groupBy, timeline!.timezone)
+  const bucket = bucketAt(timeline.buckets, firstIndex)
+  const label = bucketLabel(bucket, timeline.groupBy, timeline.timezone)
 
   return (
     <>
@@ -550,21 +436,21 @@ export function VirtualFiles({
         failed={failed}
         loading={loading}
         position={firstIndex + 1}
-        total={timeline!.total}
+        total={timeline.total}
       />
       {chronological && layout.rowCount > 3 && (
         <DateRail
           onBrowse={onBrowseByDate}
           label={label}
           firstLabel={bucketLabel(
-            timeline!.buckets[0],
+            timeline.buckets[0],
             'year',
-            timeline!.timezone
+            timeline.timezone
           )}
           lastLabel={bucketLabel(
-            timeline!.buckets[timeline!.buckets.length - 1],
+            timeline.buckets[timeline.buckets.length - 1],
             'year',
-            timeline!.timezone
+            timeline.timezone
           )}
           row={(firstRow?.index ?? 0) + windowStart}
           rowCount={layout.rowCount}
@@ -572,7 +458,8 @@ export function VirtualFiles({
           onSeek={seek}
         />
       )}
-      {/* react-doctor-disable-next-line react-doctor/prefer-tag-over-role -- virtualized row wrappers and date headings sit between the list and its items, which a ul can't hold */}
+      {/* Row wrappers and date headings sit between the list and its items,
+          which a ul can't hold. */}
       <div
         ref={container}
         role="list"
@@ -596,7 +483,7 @@ export function VirtualFiles({
             windowStart={windowStart}
             layout={layout}
             columns={dimensions.columns}
-            timeline={timeline!}
+            timeline={timeline}
             getFile={getFile}
             renderFile={renderFile}
           />
@@ -689,7 +576,6 @@ function LibraryRow({
           {indices.map((fileIndex) => {
             const file = getFile(fileIndex)
             return (
-              // react-doctor-disable-next-line react-doctor/prefer-tag-over-role -- the list's items are nested in virtualized row wrappers, so an li would have no ul parent
               <div
                 key={file?.id ?? fileIndex}
                 role="listitem"
@@ -714,9 +600,6 @@ function LoadFailure({
   onRetry: () => void
   onRefresh: () => void
 }) {
-  // The notice is portaled into the page body, which the server doesn't have.
-  const hydrated = useHydrated()
-  if (!hydrated) return null
   return createPortal(
     <div
       role="alert"

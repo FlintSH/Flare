@@ -30,7 +30,6 @@ export const NARROW_HINTS: Record<NarrowKind, string> = {
   date: 'Upload date',
 }
 
-/** A change to the library's filters. */
 export type Narrowing = Partial<LibraryFilters>
 
 /** One active filter. `without` takes only it away. */
@@ -55,7 +54,6 @@ export interface FilterSuggestion {
 }
 
 export interface NarrowingContext {
-  /** The account's tags. */
   tags: readonly { id: string; name: string }[]
   /** Whether those are still being fetched. */
   tagsLoading?: boolean
@@ -158,7 +156,6 @@ export const DATE_PRESETS = [
 ] as const
 export type DatePreset = (typeof DATE_PRESETS)[number]
 
-/** The dates a preset means right now. */
 export function presetRange(preset: DatePreset, now: Date): Narrowing {
   return { dateFrom: preset.from(now).toISOString(), dateTo: null }
 }
@@ -466,7 +463,6 @@ export const NO_FILTERS: Narrowing = {
   dateTo: null,
 }
 
-/** The filters with every token and the search taken out. */
 export const NOTHING_NARROWED: Narrowing = { search: '', ...NO_FILTERS }
 
 /** The longest search an empty library quotes back in full. */
@@ -485,71 +481,26 @@ export function searchPrompt(folder: string | null, name?: string): string {
 
 /**
  * What an empty library says when words or filters left nothing in it, and
- * the one change that brings files back. Words that are a filter's whole
- * name (`today`, with no file called that) become the filter, where the
- * filter has files. Otherwise the filters go before the words where that
- * finds a file, a folder's search widens to every file, and words that match
- * nothing in the whole library are what goes.
+ * what its button takes out: all of them, so files come back in one press.
+ * The folder stays.
  */
 export function nothingMatches(
   filters: LibraryFilters,
   /** How many filters are in effect, as the field's tokens count them. */
-  filterCount: number,
-  /** The filter the words name in full, if they name one. */
-  named?: Pick<FilterSuggestion, 'label' | 'apply'>,
-  /**
-   * How many files each way out would show, where that was counted: the
-   * words in the whole library, the words in this folder with its filters
-   * off, and this view with the filter the words name in their place.
-   * Uncounted, the nearest change is the one offered.
-   */
-  elsewhere: { library?: number; folder?: number; named?: number } = {}
-): { title: string; action: string; changes: Narrowing } {
+  filterCount: number
+): { title: string; action: string } {
   const words = filters.search.trim()
-  const quoted = `“${words.length > QUOTED ? `${words.slice(0, QUOTED)}…` : words}”`
   const these = filterCount === 1 ? 'this filter' : 'these filters'
   const clear = filterCount === 1 ? 'Clear filter' : 'Clear filters'
-  const found = ((): { title: string; action: string; changes: Narrowing } => {
-    if (words && elsewhere.library === 0)
-      return {
-        title: `No files match ${quoted}`,
-        action: 'Clear search',
-        changes: { search: '' },
-      }
-    // The filters go first, unless the folder has no match without them
-    // either: then only every file has one.
-    if (words && filterCount && !(filters.folder && elsewhere.folder === 0))
-      return {
-        title: `No files match ${quoted} with ${these}`,
-        action: clear,
-        changes: NO_FILTERS,
-      }
-    if (words && filters.folder)
-      return {
-        title:
-          filters.folder === UNFILED
-            ? `No unfiled files match ${quoted}`
-            : `Nothing in this folder matches ${quoted}`,
-        action: 'Search all files',
-        changes: { ...NO_FILTERS, folder: null },
-      }
-    if (words)
-      return {
-        title: `No files match ${quoted}`,
-        action: 'Clear search',
-        changes: { search: '' },
-      }
-    return {
-      title: `No files match ${these}`,
-      action: clear,
-      changes: NO_FILTERS,
-    }
-  })()
-  return words && named && elsewhere.named !== 0
-    ? {
-        title: found.title,
-        action: `Filter by ${named.label}`,
-        changes: { ...named.apply, search: '' },
-      }
-    : found
+  if (!words) return { title: `No files match ${these}`, action: clear }
+  const quoted = `“${words.length > QUOTED ? `${words.slice(0, QUOTED)}…` : words}”`
+  const found =
+    filters.folder === UNFILED
+      ? `No unfiled files match ${quoted}`
+      : filters.folder
+        ? `Nothing in this folder matches ${quoted}`
+        : `No files match ${quoted}`
+  return filterCount
+    ? { title: `${found} with ${these}`, action: 'Clear search and filters' }
+    : { title: found, action: 'Clear search' }
 }

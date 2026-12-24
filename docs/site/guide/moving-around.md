@@ -68,7 +68,7 @@ The grid below is the list of matching files, so the list that opens under the f
 
 <Screenshot src="/screenshots/library-search/suggestions.webp" alt="The library's search field with png typed: the grid already shows files with png in their names, and the list under the field offers one row under Filters, PNG, a file type" caption="Typing a filter's name offers the filter. The words stay a search until you choose it." />
 
-No row is chosen until you press <kbd>↓</kbd>, so <kbd>Enter</kbd> keeps your words as the library's search and puts the list away. That holds for a filter's name too: `png` finds files with "png" in their name until you choose the **PNG** row with <kbd>↓</kbd> and <kbd>Enter</kbd>. When the words find no file and are a filter's whole name, such as `today`, the empty library's button is the filter: **Filter by Today**.
+No row is chosen until you press <kbd>↓</kbd>, so <kbd>Enter</kbd> keeps your words as the library's search and puts the list away. That holds for a filter's name too: `png` finds files with "png" in their name until you choose the **PNG** row with <kbd>↓</kbd> and <kbd>Enter</kbd>.
 
 While the list is open, <kbd>Esc</kbd> puts it away and keeps your words. Pressed again, it undoes the words you typed since you entered the field, and once more leaves the field. When you enter a web address, the library keeps the search it had, and shows it again once you leave the field. Links to Files with `?search=` still work.
 

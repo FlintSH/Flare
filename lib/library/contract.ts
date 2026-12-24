@@ -90,10 +90,10 @@ export function isDateOrder(sort: FileSort): boolean {
 }
 
 export const GROUP_OPTIONS = [
-  { value: 'none', label: 'No grouping' },
-  { value: 'week', label: 'By week' },
-  { value: 'month', label: 'By month' },
-  { value: 'year', label: 'By year' },
+  { value: 'none', label: 'None' },
+  { value: 'week', label: 'Week' },
+  { value: 'month', label: 'Month' },
+  { value: 'year', label: 'Year' },
 ] as const
 export type FileGrouping = (typeof GROUP_OPTIONS)[number]['value']
 

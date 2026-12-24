@@ -1,8 +1,8 @@
 import {
   useCallback,
   useEffect,
+  useEffectEvent,
   useLayoutEffect,
-  useMemo,
   useRef,
   useState,
 } from 'react'
@@ -11,32 +11,28 @@ import type { DashboardInitialLibrary } from '@/client/bootstrap'
 import type { FileType } from '@/types/components/file'
 import { useQueryClient } from '@tanstack/react-query'
 
-import {
-  type ArchiveFileRef,
-  isArchiveCandidate,
-} from '@/components/archives/archive-utils'
+import { isArchiveCandidate } from '@/components/archives/archive-utils'
 import { FileCard } from '@/components/dashboard/file-card'
 import type { BatchAction } from '@/components/dashboard/file-card/actions'
+import { FilterPanel } from '@/components/dashboard/file-grid/filter-panel'
 import {
+  BATCH_DIALOGS,
   EmptyLibrary,
   LibraryActions,
+  type LibraryDialog,
   LibraryDialogs,
   LibraryError,
   LibraryLightbox,
   LibraryLoading,
-  LibraryToolbar,
   SelectionBar,
 } from '@/components/dashboard/file-grid/library-parts'
+import { SearchField } from '@/components/dashboard/file-grid/search-field'
 import { returnToSelectionBar } from '@/components/dashboard/file-grid/selection-focus'
+import { SortMenu } from '@/components/dashboard/file-grid/sort-menu'
 import { VirtualFiles } from '@/components/dashboard/file-grid/virtual-files'
 import {
   ArchiveBrowserDialog,
-  CreateArchiveDialog,
-  DeleteFilesDialog,
-  FileTagsDialog,
-  FilesSheet,
   ImageLightbox,
-  MoveFilesDialog,
   TagManager,
 } from '@/components/dashboard/library-dialogs'
 import { useFindHost } from '@/components/find/find-host'
@@ -60,14 +56,12 @@ import {
   librarySort,
 } from '@/lib/library/contract'
 import {
-  type FilterToken,
-  type Narrowing,
+  NOTHING_NARROWED,
   filterTokens,
   isNarrowed,
   knownFileTypes,
   nothingMatches,
   searchPrompt,
-  suggestFilters,
 } from '@/lib/library/narrowing'
 import { rememberServerTimeline } from '@/lib/library/timeline-memory'
 import { allows } from '@/lib/permissions/actions'
@@ -78,9 +72,7 @@ import { useFileLibraryPosition } from '@/hooks/use-file-library-position'
 import { useFileTimeline } from '@/hooks/use-file-timeline'
 import { useFolders } from '@/hooks/use-folders'
 import { useFreshFileSelection } from '@/hooks/use-fresh-file-selection'
-import { useHydrated } from '@/hooks/use-hydrated'
 import { useImageGallery } from '@/hooks/use-image-gallery'
-import { useMatchCount } from '@/hooks/use-match-count'
 import { useNewIntent } from '@/hooks/use-new-intent'
 import { usePermissions } from '@/hooks/use-permissions'
 import {
@@ -96,7 +88,7 @@ export function FileGrid({
   initialLibrary,
 }: {
   initialLibrary?: DashboardInitialLibrary
-} = {}) {
+}) {
   // Replacing an account or browser session discards every retained card,
   // selection, dialog, gallery and pending action together before rendering.
   return (
@@ -137,13 +129,6 @@ function useVisibleFiles(
   recordPosition: (index: number) => void
 ) {
   const [files, setFiles] = useState<FileType[]>(NO_FILES)
-  // Cleared once for each new timeline without files, as the grid that
-  // reported them is gone.
-  const [filesTimeline, setFilesTimeline] = useState(timeline)
-  if (filesTimeline !== timeline) {
-    setFilesTimeline(timeline)
-    if (!timeline?.total && files.length) setFiles(NO_FILES)
-  }
   const onVisibleFiles = useCallback(
     (visible: FileType[], firstIndex: number) => {
       if (visible.length) recordPosition(firstIndex)
@@ -156,10 +141,10 @@ function useVisibleFiles(
     },
     [recordPosition]
   )
-  return [files, onVisibleFiles] as const
+  return [timeline?.total ? files : NO_FILES, onVisibleFiles] as const
 }
 
-/** The selected files, which new filters clear. */
+/** New filters clear the selection. */
 function useSelectedFiles(filters: LibraryFilters) {
   const [selectedFiles, setSelectedFiles] = useState<FileType[]>([])
   const [selectionFilters, setSelectionFilters] = useState(filters)
@@ -190,35 +175,22 @@ function useOpenSelection(
   lifetime: ReturnType<typeof useRequestLifetime>,
   selection: ReturnType<typeof useFreshFileSelection>,
   setSelectedFiles: (files: FileType[]) => void,
-  dialogs: ReturnType<typeof useLibraryDialogs>
+  setDialog: (dialog: LibraryDialog) => void
 ) {
   return async (action: BatchAction) => {
     const { signal } = lifetime.current
     if (signal.aborted) return
     try {
-      const fresh = await selection.refresh()
-      if (!fresh || signal.aborted) return
-      setSelectedFiles(fresh)
+      const files = await selection.refresh()
+      if (!files || signal.aborted) return
+      setSelectedFiles(files)
       // The dialog's code may still be on its way. It opens only if these
       // are still the selected files: choosing Done, other files or another
       // filter in the meantime withdraws the request.
-      const stillSelected = () => !signal.aborted && selection.isCurrent()
-      if (action === 'editTags')
-        FileTagsDialog.show(() => dialogs.setTaggingFiles(fresh), stillSelected)
-      if (action === 'move')
-        MoveFilesDialog.show(() => dialogs.setMovingFiles(fresh), stillSelected)
-      if (action === 'createArchive')
-        CreateArchiveDialog.show(
-          () => dialogs.setCreatingArchive(fresh),
-          stillSelected
-        )
-      if (action === 'delete')
-        DeleteFilesDialog.show(
-          () => dialogs.setDeletingFiles(fresh),
-          stillSelected
-        )
-      if (action === 'access')
-        FilesSheet.show(() => dialogs.setEditingFiles(fresh), stillSelected)
+      BATCH_DIALOGS[action].show(
+        () => setDialog({ action, files }),
+        () => !signal.aborted && selection.isCurrent()
+      )
     } catch (error) {
       if (signal.aborted) return
       toast({
@@ -227,88 +199,6 @@ function useOpenSelection(
         variant: 'destructive',
       })
     }
-  }
-}
-
-/**
- * What an empty library offers. Words that left a folder or a filter with
- * nothing are counted without them, so the way out leads to files: in the
- * whole library, and in a folder with filters on, in the folder alone.
- */
-function useWayOut(
-  filters: LibraryFilters,
-  narrowing: Parameters<typeof suggestFilters>[2],
-  tokens: readonly FilterToken[],
-  nothing: boolean
-) {
-  // Words find files by what they say. When they find none and are a
-  // filter's whole name (`today`), the empty library offers the filter.
-  const named = suggestFilters(
-    filters.search,
-    filters,
-    narrowing,
-    new Date(),
-    1
-  )[0]
-  const words = filters.search.trim()
-  const lost =
-    nothing && Boolean(words) && (tokens.length > 0 || Boolean(filters.folder))
-  const inLibrary = useMatchCount(words, null, lost)
-  const inFolder = useMatchCount(
-    words,
-    { folder: filters.folder },
-    lost && tokens.length > 0 && Boolean(filters.folder)
-  )
-  // A filter the words name is a way out too, where it has files: it's
-  // counted in this view, in the words' place.
-  const naming = nothing && Boolean(words) && Boolean(named?.exact)
-  const asFilter = useMatchCount(
-    '',
-    naming && named ? { ...filters, ...named.apply } : null,
-    naming
-  )
-  const counting = inLibrary.counting || inFolder.counting || asFilter.counting
-  const empty = nothingMatches(
-    filters,
-    tokens.length,
-    named?.exact ? named : undefined,
-    {
-      library: inLibrary.total,
-      folder: inFolder.total,
-      named: asFilter.total,
-    }
-  )
-  return { counting, empty }
-}
-
-/** Which of the library's dialogs are open, and on what. */
-function useLibraryDialogs() {
-  const [managingTags, setManagingTags] = useState(false)
-  const [taggingFiles, setTaggingFiles] = useState<FileType[] | null>(null)
-  const [movingFiles, setMovingFiles] = useState<FileType[] | null>(null)
-  const [browsingArchive, setBrowsingArchive] = useState<ArchiveFileRef | null>(
-    null
-  )
-  const [creatingArchive, setCreatingArchive] = useState<FileType[] | null>(
-    null
-  )
-  const [deletingFiles, setDeletingFiles] = useState<FileType[] | null>(null)
-  const [editingFiles, setEditingFiles] = useState<FileType[] | null>(null)
-  return {
-    managingTags,
-    setManagingTags,
-    taggingFiles,
-    setTaggingFiles,
-    movingFiles,
-    setMovingFiles,
-    browsingArchive,
-    setBrowsingArchive,
-    creatingArchive,
-    setCreatingArchive,
-    deletingFiles,
-    setDeletingFiles,
-    editingFiles,
-    setEditingFiles,
   }
 }
 
@@ -324,22 +214,14 @@ function useLibrarySheet(
   useEffect(() => () => setSheetFiles([]), [])
   // A file's sheet opens its picture here, in the viewer that steps through
   // the library's images.
-  // Only one the library has loaded; another (from Find, or moved out of
-  // this folder) opens on its own.
-  const loaded = useRef<readonly FileType[]>(files)
-  useEffect(() => {
-    loaded.current = files
-  }, [files])
-  useEffect(
-    () =>
-      onViewImage<FileType>((image) => {
-        if (!loaded.current.some(({ id }) => id === image.id)) return false
-        ImageLightbox.show(() => open(image), sameLibrary())
-        return true
-      }),
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [open]
-  )
+  const view = useEffectEvent((image: FileType) => {
+    // Only one the library has loaded; another (from Find, or moved out of
+    // this folder) opens on its own.
+    if (!files.some(({ id }) => id === image.id)) return false
+    ImageLightbox.show(() => open(image), sameLibrary())
+    return true
+  })
+  useEffect(() => onViewImage<FileType>((image) => view(image)), [])
 }
 
 /** Which of the library's states shows under its header. */
@@ -393,7 +275,6 @@ function FileLibrary({
     })
   }, [scope, initialLibrary])
 
-  const hydrated = useHydrated()
   const lifetime = useRequestLifetime()
   const client = useQueryClient()
   const { user, can } = usePermissions()
@@ -411,7 +292,7 @@ function FileLibrary({
     () => onLibraryChange(() => setRefreshKey((value) => value + 1)),
     []
   )
-  const refreshFiles = useCallback(() => void libraryChanged(client), [client])
+  const refreshFiles = () => void libraryChanged(client)
   const fileTypes = useAccountQuery<{ types?: unknown }>(
     LIBRARY_LISTS.fileTypes,
     '/api/files/types',
@@ -425,7 +306,8 @@ function FileLibrary({
     (open: (() => void) | null) => setBrowseByDate(() => open),
     []
   )
-  const dialogs = useLibraryDialogs()
+  const [dialog, setDialog] = useState<LibraryDialog | null>(null)
+  const [filtering, setFiltering] = useState(false)
   const [selecting, setSelecting] = useState(false)
   const { tags, loading: tagsLoading } = useTags()
   const {
@@ -465,7 +347,7 @@ function FileLibrary({
     lifetime,
     selection,
     setSelectedFiles,
-    dialogs
+    setDialog
   )
   const { timeline, isLoading, error } = library
   const [files, onVisibleFiles] = useVisibleFiles(timeline, recordPosition)
@@ -481,30 +363,10 @@ function FileLibrary({
   useLibrarySheet(files, open, sameLibrary)
   const openFolder = folders.find((folder) => folder.id === filters.folder)
   // The tags and types a filter can name.
-  const knownTypes = useMemo(
-    () => knownFileTypes(fileTypes, filters.types),
-    [fileTypes, filters.types]
-  )
-  const narrowing = useMemo(
-    () => ({ tags, tagsLoading, fileTypes: knownTypes }),
-    [tags, tagsLoading, knownTypes]
-  )
+  const knownTypes = knownFileTypes(fileTypes, filters.types)
+  const narrowing = { tags, tagsLoading, fileTypes: knownTypes }
   // Every filter in effect, as the search field shows it.
-  const tokens = useMemo(
-    () =>
-      // Dates are named in the reader's time zone, which the server lacks.
-      filterTokens(filters, narrowing, hydrated ? new Date() : null),
-    [filters, narrowing, hydrated]
-  )
-  const { counting, empty } = useWayOut(
-    filters,
-    narrowing,
-    tokens,
-    timeline?.total === 0
-  )
-  // While the field's list is open, the ways out are its rows: the empty
-  // library's button, often one of them, waits for the list to be put away.
-  const [listOpen, setListOpen] = useState(false)
+  const tokens = filterTokens(filters, narrowing, new Date())
   /** A control that went with its change hands the keys to the search field. */
   const focusSearch = () =>
     (window.matchMedia('(pointer: coarse)').matches
@@ -513,8 +375,8 @@ function FileLibrary({
       : searchInput.current
     )?.focus({ preventScroll: true })
   const view = libraryView({
-    loading: isLoading || counting,
-    failed: Boolean(error),
+    loading: isLoading,
+    failed: error,
     viewing: Boolean(gallery),
     total: timeline?.total,
   })
@@ -533,26 +395,40 @@ function FileLibrary({
           // One field holds everything that narrows the library: the words,
           // and each filter as a token. The order follows it.
           toolbar={
-            <LibraryToolbar
-              searchBox={searchBox}
-              searchInput={searchInput}
-              filters={filters}
-              tokens={tokens}
-              fileTypes={knownTypes}
-              placeholder={searchPrompt(filters.folder, openFolder?.name)}
-              onSearch={setSearch}
-              onNarrow={narrow}
-              onListed={setListOpen}
-              onManageTags={() =>
-                TagManager.show(
-                  () => dialogs.setManagingTags(true),
-                  sameLibrary()
-                )
-              }
-              onSortChange={setSortBy}
-              onGroupChange={setGroupBy}
-              onBrowseByDate={browseByDate}
-            />
+            <div className="flex items-start gap-2">
+              <SearchField
+                boxRef={searchBox}
+                inputRef={searchInput}
+                filters={filters}
+                tokens={tokens}
+                onSearch={setSearch}
+                onNarrow={narrow}
+                placeholder={searchPrompt(filters.folder, openFolder?.name)}
+              >
+                <FilterPanel
+                  open={filtering}
+                  onOpenChange={setFiltering}
+                  anchor={searchBox}
+                  filters={filters}
+                  fileTypes={knownTypes}
+                  tokens={tokens}
+                  onNarrow={narrow}
+                  onManageTags={() =>
+                    TagManager.show(
+                      () => setDialog({ action: 'manageTags' }),
+                      sameLibrary()
+                    )
+                  }
+                />
+              </SearchField>
+              <SortMenu
+                sortBy={filters.sortBy}
+                onSortChange={setSortBy}
+                groupBy={filters.groupBy}
+                onGroupChange={setGroupBy}
+                onBrowseByDate={browseByDate}
+              />
+            </div>
           }
           actions={
             <LibraryActions
@@ -560,7 +436,7 @@ function FileLibrary({
               selecting={selecting}
               hasFiles={files.length > 0}
               loading={isLoading}
-              failed={Boolean(error)}
+              failed={error}
               total={timeline?.total}
               onToggleSelecting={() => {
                 setSelecting(!selecting)
@@ -605,18 +481,18 @@ function FileLibrary({
           narrowed={isNarrowed(filters)}
           tags={tags}
           user={user}
-          empty={empty}
-          listOpen={listOpen}
-          onWayOut={(changes: Narrowing) => {
-            narrow(changes)
+          empty={nothingMatches(filters, tokens.length)}
+          onClear={() => {
+            narrow(NOTHING_NARROWED)
             focusSearch()
           }}
           onAllFiles={() => setFolder(null)}
         />
       )}
-      {view === 'files' && (
+      {view === 'files' && timeline && (
         <VirtualFiles
           library={library}
+          timeline={timeline}
           selectionBarRef={selectionBar}
           onBrowseByDate={onBrowseByDate}
           initialIndex={anchorIndex.current}
@@ -637,7 +513,8 @@ function FileLibrary({
                 isArchiveCandidate(file.name, file.mimeType)
                   ? () =>
                       ArchiveBrowserDialog.show(
-                        () => dialogs.setBrowsingArchive(file),
+                        () =>
+                          setDialog({ action: 'browseArchive', archive: file }),
                         sameLibrary()
                       )
                   : undefined
@@ -660,7 +537,8 @@ function FileLibrary({
         />
       )}
       <LibraryDialogs
-        dialogs={dialogs}
+        dialog={dialog}
+        onDialogChange={setDialog}
         filters={filters}
         onTagDeleted={(id) => {
           if (filters.tag === id) setTag(null)
