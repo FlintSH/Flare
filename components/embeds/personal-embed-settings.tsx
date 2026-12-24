@@ -1,5 +1,3 @@
-'use client'
-
 import { useId, useState } from 'react'
 
 import { InfoIcon, SlidersHorizontal } from 'lucide-react'
@@ -23,11 +21,11 @@ import { isEmbedTemplate } from '@/lib/embeds/template'
 
 import { useToast } from '@/hooks/use-toast'
 
-import { EmbedCardFields, EmbedModePicker } from './embed-fields'
+import { EmbedCardFields, OptionTiles } from './embed-fields'
 import {
   EMBED_MODE_CHOICES,
   EMBED_MODE_OPTIONS,
-  type EmbedModeOption,
+  type OptionTile,
 } from './embed-mode-choices'
 import { EmbedPreview } from './embed-preview'
 
@@ -71,7 +69,7 @@ export function PersonalEmbedSettings({
     return (
       <div className="space-y-6">
         <Alert variant="info" role="status">
-          <InfoIcon aria-hidden="true" />
+          <InfoIcon />
           <AlertDescription>
             This instance uses one embed for every account.
           </AlertDescription>
@@ -80,7 +78,7 @@ export function PersonalEmbedSettings({
       </div>
     )
 
-  const modeOptions: EmbedModeOption<PersonalEmbed['mode']>[] = [
+  const modeOptions: OptionTile<PersonalEmbed['mode']>[] = [
     {
       value: 'inherit',
       title: 'Instance default',
@@ -145,7 +143,7 @@ export function PersonalEmbedSettings({
         )}
         <Card>
           <CardContent className="space-y-6 p-4 sm:p-6">
-            <EmbedModePicker
+            <OptionTiles
               label="Embed mode"
               options={modeOptions}
               value={draft.mode}

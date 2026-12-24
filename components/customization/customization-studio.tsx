@@ -11,7 +11,6 @@ import {
 
 import {
   AlertCircle,
-  Check,
   Download,
   Globe2,
   ImagePlus,
@@ -26,10 +25,7 @@ import {
   Upload,
 } from 'lucide-react'
 
-import {
-  EmbedCardFields,
-  EmbedModePicker,
-} from '@/components/embeds/embed-fields'
+import { EmbedCardFields, OptionTiles } from '@/components/embeds/embed-fields'
 import { EMBED_MODE_OPTIONS } from '@/components/embeds/embed-mode-choices'
 import { EmbedPreview } from '@/components/embeds/embed-preview'
 import { colorSwatchClassName } from '@/components/shared/form-styles'
@@ -131,16 +127,23 @@ const styleOptions = [
     value: 'minimal',
     title: 'Minimal',
     description: 'The file on the page, without a card.',
+    glyph: <span className="h-6 w-7 rounded-sm bg-primary/20" />,
   },
   {
     value: 'framed',
     title: 'Framed',
     description: 'The file in a card, the uploader in the header.',
+    glyph: (
+      <span className="h-6 w-7 rounded-md border-4 border-primary/30 bg-primary/20" />
+    ),
   },
   {
     value: 'delivery',
     title: 'Delivery',
     description: 'A wide card that opens with “A file for you”.',
+    glyph: (
+      <span className="h-6 w-7 rounded-md border-4 border-t-[9px] border-primary/30 bg-primary/20" />
+    ),
   },
 ] as const
 
@@ -1209,43 +1212,12 @@ function SharingSection({
         </CardDescription>
       </CardHeader>
       <CardContent className="space-y-5">
-        <div className="space-y-3">
-          {styleOptions.map((style) => (
-            <button
-              key={style.value}
-              type="button"
-              aria-pressed={document.sharing.defaultStyle === style.value}
-              className={cn(
-                'w-full flex gap-4 items-center text-left rounded-xl border p-4 transition-colors',
-                document.sharing.defaultStyle === style.value
-                  ? 'border-primary bg-primary/5'
-                  : 'hover:border-primary/50'
-              )}
-              onClick={() => change('sharing', { defaultStyle: style.value })}
-            >
-              <div className="flex h-12 w-12 items-center justify-center rounded-lg border bg-muted/30">
-                <div
-                  className={cn(
-                    'w-7 h-6 bg-primary/20',
-                    style.value === 'minimal'
-                      ? 'rounded-sm'
-                      : 'border-4 border-primary/30 rounded-md',
-                    style.value === 'delivery' && 'border-t-[9px]'
-                  )}
-                />
-              </div>
-              <span className="flex-1">
-                <span className="font-medium text-sm block">{style.title}</span>
-                <span className="text-xs text-muted-foreground mt-1 block">
-                  {style.description}
-                </span>
-              </span>
-              {document.sharing.defaultStyle === style.value && (
-                <Check className="h-4 w-4" />
-              )}
-            </button>
-          ))}
-        </div>
+        <OptionTiles
+          label="Share style"
+          options={styleOptions}
+          value={document.sharing.defaultStyle}
+          onChange={(defaultStyle) => change('sharing', { defaultStyle })}
+        />
         <div>
           <SettingRow
             label="Show uploader"
@@ -1360,7 +1332,7 @@ function EmbedsSection({
         </CardDescription>
       </CardHeader>
       <CardContent className="space-y-5">
-        <EmbedModePicker
+        <OptionTiles
           label="Embed mode"
           options={EMBED_MODE_OPTIONS}
           value={document.sharing.embedMode}
