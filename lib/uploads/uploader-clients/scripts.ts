@@ -3,8 +3,8 @@ import {
   SPECTACLE_CAPTURE_MODES,
   SPECTACLE_RECORDING_MODES,
   type UploaderOptions,
-  uploaderClients,
-} from '.'
+  uploaderClientCatalog,
+} from './catalog'
 
 interface ScriptTarget {
   uploadUrl: URL
@@ -155,7 +155,7 @@ if [ ! -f "$1" ]; then
   exit 1
 fi
 
-${dependencyCheck(uploaderClients.bash.dependencies({}))}
+${dependencyCheck(uploaderClientCatalog.bash.dependencies({}))}
 
 # Environment setup
 ${credentials(target)}
@@ -202,30 +202,14 @@ const uploadScreenshot = upload({
   notice: 'Screenshot',
 })
 
-export function flameshotScript(
-  target: ScriptTarget,
-  options: UploaderOptions<'flameshot'>
-) {
-  return `#!/bin/bash
-
-# Flare Upload Script for Flameshot
-# This script captures a screenshot using Flameshot and uploads it to Flare.
-
-# ===========================================
-# Installation & Usage Instructions
-# ===========================================
+const header = (title: string, about: string, key: string) =>
+  `# Flare Upload Script for ${title}
+# ${about}
 #
 # 1. Make the script executable:
 #    chmod +x /path/to/this/script.sh
 #
-# 2. Recommended: Add a keyboard shortcut
-#    For most desktop environments:
-#    - Go to Keyboard Settings/Shortcuts
-#    - Add a new custom shortcut
-#    - Set the command to: /path/to/this/script.sh
-#    - Assign a key combination (e.g., Ctrl+Shift+S)
-#
-# For specific desktop environments:
+# 2. Recommended: Add a keyboard shortcut that runs it (e.g., Ctrl+Shift+${key})
 #
 # GNOME:
 #   Settings -> Keyboard -> View and Customize Shortcuts
@@ -238,14 +222,21 @@ export function flameshotScript(
 #
 # i3/Sway:
 #   Add to your config (~/.config/i3/config or ~/.config/sway/config):
-#   bindsym $mod+Shift+s exec /path/to/this/script.sh
-#
-# ===========================================
+#   bindsym $mod+Shift+${key.toLowerCase()} exec /path/to/this/script.sh`
 
-# Enable debug output
-# set -x
+export function flameshotScript(
+  target: ScriptTarget,
+  options: UploaderOptions<'flameshot'>
+) {
+  return `#!/bin/bash
 
-${dependencyCheck(uploaderClients.flameshot.dependencies(options))}
+${header(
+  'Flameshot',
+  'This script captures a screenshot using Flameshot and uploads it to Flare.',
+  'S'
+)}
+
+${dependencyCheck(uploaderClientCatalog.flameshot.dependencies(options))}
 
 ${lines(
   '# Environment setup',
@@ -285,42 +276,16 @@ function spectacleScreenshotScript(
   target: ScriptTarget,
   options: UploaderOptions<'spectacle'>
 ) {
-  const { captureMode, delay = 0, includePointer, useWayland } = options
+  const { captureMode, includePointer, useWayland } = options
   return `#!/bin/bash
 
-# Flare Upload Script for Spectacle Screenshots
-# This script captures a screenshot using KDE's Spectacle and uploads it to Flare.
+${header(
+  'Spectacle Screenshots',
+  "This script captures a screenshot using KDE's Spectacle and uploads it to Flare.",
+  'S'
+)}
 
-# ===========================================
-# Installation & Usage Instructions
-# ===========================================
-#
-# 1. Make the script executable:
-#    chmod +x /path/to/this/script.sh
-#
-# 2. Recommended: Add a keyboard shortcut
-#    For KDE:
-#    - System Settings -> Shortcuts -> Custom Shortcuts
-#    - Edit -> New -> Global Shortcut -> Command/URL
-#    - Set the command to: /path/to/this/script.sh
-#    - Assign a key combination (e.g., Ctrl+Shift+S)
-#
-# For other desktop environments:
-#
-# GNOME:
-#   Settings -> Keyboard -> View and Customize Shortcuts
-#   -> Custom Shortcuts -> + -> Add the script
-#
-# i3/Sway:
-#   Add to your config (~/.config/i3/config or ~/.config/sway/config):
-#   bindsym $mod+Shift+s exec /path/to/this/script.sh
-#
-# ===========================================
-
-# Enable debug output
-# set -x
-
-${dependencyCheck(uploaderClients.spectacle.dependencies(options))}
+${dependencyCheck(uploaderClientCatalog.spectacle.dependencies(options))}
 
 ${credentials(target)}
 
@@ -329,7 +294,6 @@ ${createTempFile('/tmp/spectacle-XXXXXX.png')}
 ${lines(
   '# Capture screenshot with Spectacle',
   `SPECTACLE_ARGS="${SPECTACLE_CAPTURE_MODES[captureMode].flag} -b -n -o $TEMP_FILE"`,
-  delay > 0 && `SPECTACLE_ARGS="$SPECTACLE_ARGS -d ${delay}"`,
   includePointer && 'SPECTACLE_ARGS="$SPECTACLE_ARGS -p"'
 )}
 
@@ -356,22 +320,11 @@ function spectacleRecordingScript(
   const { includePointer, recordingMode, useWayland } = options
   return `#!/bin/bash
 
-# Flare Upload Script for Spectacle Screen Recording
-# This script records the screen using KDE's Spectacle CLI and uploads it to Flare.
-
-# ===========================================
-# Installation & Usage Instructions
-# ===========================================
-#
-# 1. Make the script executable:
-#    chmod +x /path/to/this/script.sh
-#
-# 2. Recommended: Add a keyboard shortcut
-#    For KDE:
-#    - System Settings -> Shortcuts -> Custom Shortcuts
-#    - Edit -> New -> Global Shortcut -> Command/URL
-#    - Set the command to: /path/to/this/script.sh
-#    - Assign a key combination (e.g., Ctrl+Shift+R)
+${header(
+  'Spectacle Screen Recording',
+  "This script records the screen using KDE's Spectacle CLI and uploads it to Flare.",
+  'R'
+)}
 #
 # USAGE:
 #   ./script.sh              - Start recording and auto-upload when done
@@ -382,10 +335,8 @@ function spectacleRecordingScript(
 # - Requires Spectacle with CLI recording support (-R option)
 # - Press Ctrl+C to stop recording
 # - Recording will be automatically uploaded after stopping
-#
-# ===========================================
 
-${dependencyCheck(uploaderClients.spectacle.dependencies(options))}
+${dependencyCheck(uploaderClientCatalog.spectacle.dependencies(options))}
 
 ${credentials(target)}
 

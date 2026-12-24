@@ -7,13 +7,6 @@ import {
   fitsPasswordHash,
 } from './account-rules'
 
-export {
-  ACCOUNT_NAME_MIN_LENGTH,
-  ACCOUNT_PASSWORD_MIN_LENGTH,
-  PASSWORD_MAX_BYTES,
-  fitsPasswordHash,
-}
-
 export const accountNameSchema = z
   .string()
   .min(ACCOUNT_NAME_MIN_LENGTH, 'Username is required')

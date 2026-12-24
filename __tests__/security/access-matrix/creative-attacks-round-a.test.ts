@@ -399,7 +399,6 @@ describeMatrix(
         uploadedAt: new Date('2026-01-01T00:00:00Z'),
       })
       expect(entry).toBe('files/2026-01-01/secret.txt')
-      expect(entry).not.toContain('..')
     })
 
     it('immediately revokes stale access after file password change, folder unshare, session invalidation, and file deletion', async () => {

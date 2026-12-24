@@ -13,11 +13,7 @@ import type { StorageProvider } from '@/lib/storage'
 import { isMissingObject } from '@/lib/storage/missing'
 import { getStorageProviderForTarget } from '@/lib/storage/target-provider'
 import { parseStorageTarget, sameStorageTarget } from '@/lib/storage/targets'
-import {
-  countUntilSettled,
-  ensureLocalCallsAnswered,
-  untilAborted,
-} from '@/lib/storage/unanswered'
+import { untilAborted } from '@/lib/storage/unanswered'
 import { mbToBytes } from '@/lib/utils/size'
 
 import type { ExportStage } from './export-shared'
@@ -387,22 +383,11 @@ async function openFile(
 ): Promise<Readable> {
   if (storage.kind === 's3')
     return storage.getFileStream(path, undefined, signal)
-  // A local call an earlier run gave up on means the volume isn't
-  // answering: another would only tie up another thread, so the run fails
-  // and is tried again later.
-  await ensureLocalCallsAnswered(signal)
   const localPath = await untilAborted(localFilePath(path, signal), signal)
   if (!localPath)
     throw Object.assign(new Error('File not found'), { code: 'ENOENT' })
   signal.throwIfAborted()
   const stream = createReadStream(localPath, { signal })
-  // A read the volume never answers keeps its thread until the stream
-  // closes, even once the run has stopped.
-  const onAbort = () => {
-    if (!stream.closed) countUntilSettled(once(stream, 'close'))
-  }
-  signal.addEventListener('abort', onAbort, { once: true })
-  stream.once('close', () => signal.removeEventListener('abort', onAbort))
   // Report a missing or unreadable file now, while it can still be skipped.
   if (stream instanceof ReadStream && stream.pending) {
     try {

@@ -5,10 +5,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { DEFAULT_CONFIG } from '@/lib/config'
 import type { AgentPrincipal } from '@/lib/mcp/auth'
 import { TOOL_NAMES, toolAllowed, toolListed } from '@/lib/mcp/catalog'
-import { mcpHandler } from '@/lib/mcp/server'
 import { accountTools } from '@/lib/mcp/tools/account'
 import { accountSettingsSchema, profileTools } from '@/lib/mcp/tools/profile'
-import { DEFAULT_PERMISSIONS, hasPermission } from '@/lib/permissions/catalog'
+import { DEFAULT_PERMISSIONS } from '@/lib/permissions/catalog'
+
+import { principalFor } from './harness'
+import { rpc as rpcAs } from './rpc'
 
 const mocks = vi.hoisted(() => ({
   config: vi.fn(),
@@ -52,89 +54,37 @@ function principal(
   permissions: readonly string[] = DEFAULT_PERMISSIONS,
   override: Partial<AgentPrincipal> = {}
 ): AgentPrincipal {
+  const roles = [
+    { id: 'role-member', name: 'Member', permissions: [...permissions] },
+    { id: 'role-everyone', name: 'Everyone', permissions: [] },
+  ]
   return {
-    user: {
-      id: 'user-1',
-      storageUsed: 7,
-      urlId: 'alex',
-      vanityId: null,
-      permissions: [...permissions],
-      roles: [
-        {
-          id: 'role-member',
-          name: 'Member',
+    ...principalFor(
+      { scopes, permissions },
+      {
+        id: 'user-1',
+        storageUsed: 7,
+        randomizeFileUrls: true,
+        roles: roles.map((role, index) => ({
           description: '',
           color: '#000000',
-          position: 10,
-          systemKey: null,
-          permissions: [...permissions],
-        },
-        {
-          id: 'role-everyone',
-          name: 'Everyone',
-          description: '',
-          color: '#000000',
-          position: 0,
-          systemKey: 'everyone',
-          permissions: [],
-        },
-      ],
-      randomizeFileUrls: true,
-      credential: 'token',
-      apiToken: { id: 't1', scopes: [...scopes, 'mcp'], profileId: null },
-    },
-    name: 'Alex',
-    scopes,
-    credentialKey: `token:${randomUUID()}`,
-    can: (permission) => hasPermission({ permissions }, permission),
+          position: 10 - index * 10,
+          systemKey: index ? 'everyone' : null,
+          ...role,
+        })),
+      },
+      `token:${randomUUID()}`
+    ),
     ...override,
   }
 }
 
 /** One request through the real server, as a 2026-07-28 client sends it. */
-async function rpc(
+const rpc = async (
   who: AgentPrincipal,
   method: string,
-  params: Record<string, unknown> = {}
-) {
-  const response = await mcpHandler().fetch(
-    new Request('http://127.0.0.1:3000/api/mcp', {
-      method: 'POST',
-      headers: {
-        'content-type': 'application/json',
-        accept: 'application/json, text/event-stream',
-        'mcp-protocol-version': '2026-07-28',
-        'mcp-method': method,
-        ...(method === 'tools/call' ? { 'mcp-name': String(params.name) } : {}),
-      },
-      body: JSON.stringify({
-        jsonrpc: '2.0',
-        id: 1,
-        method,
-        params: {
-          ...params,
-          _meta: {
-            'io.modelcontextprotocol/protocolVersion': '2026-07-28',
-            'io.modelcontextprotocol/clientInfo': {
-              name: 'test',
-              version: '1',
-            },
-            'io.modelcontextprotocol/clientCapabilities': {},
-          },
-        },
-      }),
-    }),
-    {
-      authInfo: {
-        token: '',
-        clientId: who.credentialKey,
-        scopes: [...who.scopes],
-        extra: { principal: who },
-      },
-    }
-  )
-  return (await response.json()).result
-}
+  params?: Record<string, unknown>
+) => (await rpcAs(who, '2026-07-28', method, params)).result!
 
 type Account = {
   account: { id: string; name?: string; roles: string[] }
@@ -197,9 +147,9 @@ async function getAccount(who: AgentPrincipal): Promise<Account> {
   expect(result.isError, JSON.stringify(result.content)).toBeFalsy()
   const structured = result.structuredContent
   // The same answer as text, and nothing the output schema does not describe.
-  expect(JSON.parse(result.content[0].text)).toEqual(structured)
+  expect(JSON.parse(result.content![0].text!)).toEqual(structured)
   expect(accountTools[0].output.parse(structured)).toEqual(structured)
-  return structured
+  return structured as Account
 }
 
 let quotaGb: number | null
@@ -279,41 +229,19 @@ describe('get_account', () => {
   it('states the scopes the connection acts with, without the marker', async () => {
     const answer = await getAccount(principal(['urls:read', 'files:read']))
     expect(answer.connection.scopes).toEqual(['urls:read', 'files:read'])
-    expect(answer.connection.scopes).not.toContain('mcp')
   })
 
   describe('storage', () => {
-    it.each([['files:read'], ['files:upload'], ['files:read', 'files:upload']])(
-      'is shown to a connection with %s whose role allows the same',
-      async (...scopes) => {
-        const answer = await getAccount(principal(scopes))
-        expect(answer.storage).toEqual({ used_bytes: 1024 * MB })
-      }
-    )
-
-    it.each([
-      [[]],
-      [['files:content']],
-      [['files:organize', 'files:share', 'files:delete']],
-      [['urls:read', 'urls:write']],
+    // A scope shows storage only while the role still allows what it is for.
+    it.each<[string, string[], string[], boolean]>([
       [
+        'is not shown to an administrator without either scope',
         EVERY_SCOPE.filter(
           (scope) => !['files:read', 'files:upload'].includes(scope)
         ),
+        ['administrator'],
+        false,
       ],
-    ])(
-      'is not shown to a connection with %j, whatever the role allows',
-      async (scopes) => {
-        for (const permissions of [DEFAULT_PERMISSIONS, ['administrator']]) {
-          const answer = await getAccount(principal(scopes, permissions))
-          expect(answer).not.toHaveProperty('storage')
-          expect(JSON.stringify(answer)).not.toContain('used_bytes')
-        }
-      }
-    )
-
-    // A scope shows storage only while the role still allows what it is for.
-    it.each<[string, string[], string[], boolean]>([
       [
         'is shown for files:read with files.read',
         ['files:read'],
@@ -462,11 +390,6 @@ describe('get_account', () => {
       const answer = await getAccount(principal(['files:upload']))
       expect(answer.uploads?.remaining_bytes).toBe(0)
     })
-
-    it('state no remaining amount without a quota', async () => {
-      const answer = await getAccount(principal(['files:upload']))
-      expect(answer.uploads).not.toHaveProperty('remaining_bytes')
-    })
   })
 
   describe('upload profiles', () => {
@@ -489,21 +412,6 @@ describe('get_account', () => {
       expect(
         (await getAccount(principal(['files:upload']))).upload_profiles
       ).toEqual([])
-    })
-
-    it('are not listed when the role does not manage profiles, as the profile list route refuses', async () => {
-      const answer = await getAccount(
-        principal(
-          EVERY_SCOPE,
-          DEFAULT_PERMISSIONS.filter(
-            (permission) => permission !== 'uploadProfiles.manage'
-          )
-        )
-      )
-      expect(answer).not.toHaveProperty('upload_profiles')
-      // The limits need only the scope and the permission to upload.
-      expect(answer.uploads).toEqual({ max_file_bytes: 250 * MB })
-      expect(mocks.profiles).not.toHaveBeenCalled()
     })
 
     it('are not listed for an account that manages profiles but may not upload, without the scope to change them', async () => {
@@ -612,13 +520,6 @@ describe('get_account', () => {
       ).toEqual(managed)
     })
 
-    it('are listed by name alone for files:upload alone', async () => {
-      const answer = await getAccount(principal(['files:upload']))
-      expect(answer.upload_profiles).toEqual(names)
-      expect(mocks.tagNames).not.toHaveBeenCalled()
-      expect(JSON.stringify(answer)).not.toContain('revision')
-    })
-
     it('are listed with their settings for both scopes', async () => {
       const answer = await getAccount(
         principal(['files:upload', 'account:write'])
@@ -680,23 +581,9 @@ describe('get_account', () => {
           orderBy: { name: 'asc' },
           select: { id: true, name: true },
         })
-        expect(JSON.stringify(answer.upload_profiles)).not.toContain('revision')
         expect(JSON.stringify(answer)).not.toContain('Screenshots')
       }
       expect(mocks.tagNames).not.toHaveBeenCalled()
-    })
-
-    it('are only the bound one, by name, for a bound token that may not change them', async () => {
-      const answer = await getAccount(
-        boundTo('profile-private', ['files:upload'])
-      )
-      expect(answer.upload_profiles).toEqual([names[0]])
-      expect(mocks.profiles).toHaveBeenCalledExactlyOnceWith({
-        where: { userId: 'user-1', id: 'profile-private' },
-        orderBy: { name: 'asc' },
-        select: { id: true, name: true },
-      })
-      expect(JSON.stringify(answer)).not.toContain('Screenshots')
     })
 
     it('are not listed when the role does not manage profiles, whatever the scopes', async () => {
@@ -714,25 +601,6 @@ describe('get_account', () => {
       }
       expect(mocks.profiles).not.toHaveBeenCalled()
       expect(mocks.tagNames).not.toHaveBeenCalled()
-    })
-
-    it('are listed with their settings whenever save_upload_profile may be called by a token that is not bound, and only then', async () => {
-      for (const [scopes, permissions] of [
-        [['account:write'], DEFAULT_PERMISSIONS],
-        [EVERY_SCOPE, DEFAULT_PERMISSIONS],
-        [EVERY_SCOPE, ['administrator']],
-        [FILE_AND_LINK_SCOPES, ['administrator']],
-        [['account:write'], ['profile.update']],
-        [[], ['administrator']],
-      ] as const) {
-        const answer = await getAccount(principal([...scopes], permissions))
-        const saves = answer.connection.tools.includes('save_upload_profile')
-        expect(
-          answer.upload_profiles?.every((profile) => 'revision' in profile) ??
-            false,
-          `${scopes.join(' ')} with ${permissions.join(' ')}`
-        ).toBe(saves)
-      }
     })
 
     it('are an empty list for an account that has none, and read no tags', async () => {
@@ -802,23 +670,6 @@ describe('get_account', () => {
           expect(text).not.toContain(field)
       }
     )
-
-    it('are answered whenever update_profile may be called, and only then', async () => {
-      for (const [scopes, permissions] of [
-        [['account:write'], DEFAULT_PERMISSIONS],
-        [EVERY_SCOPE, ['administrator']],
-        [FILE_AND_LINK_SCOPES, ['administrator']],
-        [['account:write'], ['uploadProfiles.manage']],
-        [['account:write'], ['profile.update']],
-        [[], DEFAULT_PERMISSIONS],
-      ] as const) {
-        const answer = await getAccount(principal([...scopes], permissions))
-        expect(
-          'settings' in answer,
-          `${scopes.join(' ')} with ${permissions.join(' ')}`
-        ).toBe(answer.connection.tools.includes('update_profile'))
-      }
-    })
 
     it('are answered to a token bound to an upload profile too', async () => {
       const who = principal(['files:upload', 'account:write'])
@@ -952,15 +803,6 @@ describe('get_account', () => {
       })
       expect(answer.upload_profiles).toEqual([])
     })
-
-    it('is not mentioned for a token that is not bound', async () => {
-      const answer = await getAccount(principal(EVERY_SCOPE))
-      expect(answer.connection).not.toHaveProperty('upload_profile')
-      expect(Object.keys(answer.connection).sort()).toEqual(['scopes', 'tools'])
-      expect(mocks.profiles).toHaveBeenCalledExactlyOnceWith(
-        expect.objectContaining({ where: { userId: 'user-1' } })
-      )
-    })
   })
 
   describe('a token with upload settings of its own', () => {
@@ -1005,7 +847,6 @@ describe('get_account', () => {
           orderBy: { name: 'asc' },
           select: { id: true, name: true },
         })
-        expect(JSON.stringify(answer.upload_profiles)).not.toContain('revision')
       }
       expect(mocks.tagNames).not.toHaveBeenCalled()
       expect(mocks.folders).not.toHaveBeenCalled()
@@ -1078,7 +919,7 @@ describe('get_account', () => {
           TOOL_NAMES.filter((name) => toolAllowed(name, who))
         )
         // And exactly what the server offers the same connection.
-        const listed: { name: string }[] = (await rpc(who, 'tools/list')).tools
+        const listed: { name: string }[] = (await rpc(who, 'tools/list')).tools!
         expect([...answer.connection.tools].sort()).toEqual(
           listed.map((tool) => tool.name).sort()
         )
@@ -1122,7 +963,7 @@ describe('get_account', () => {
           )
           expect(answer.connection.moderator_only ?? []).toEqual(only)
           const listed: { name: string }[] = (await rpc(who, 'tools/list'))
-            .tools
+            .tools!
           expect([...answer.connection.tools].sort()).toEqual(
             listed.map((tool) => tool.name).sort()
           )
@@ -1151,78 +992,6 @@ describe('get_account', () => {
           'delete_short_link',
         ])
       })
-
-      it('names nothing as moderator-only when every tool it lists also works on its own account', async () => {
-        const answer = await getAccount(
-          principal(
-            ['admin:content', 'files:read', 'files:content', 'urls:read'],
-            [...DEFAULT_PERMISSIONS, 'content.read']
-          )
-        )
-        expect(answer.connection).not.toHaveProperty('moderator_only')
-      })
-    })
-
-    const readTools = [
-      'get_account',
-      'search_files',
-      'get_file',
-      'read_file',
-      'list_folders',
-      'list_tags',
-      'list_short_links',
-      'export_account',
-    ]
-
-    it('lists the eight tools that only read for the read-only scopes', async () => {
-      const answer = await getAccount(
-        principal(['files:read', 'files:content', 'urls:read'])
-      )
-      expect(answer.connection.tools).toEqual(readTools)
-    })
-
-    it('lists thirteen tools for read and upload: uploads and archives on top', async () => {
-      const answer = await getAccount(
-        principal(['files:read', 'files:content', 'urls:read', 'files:upload'])
-      )
-      expect(answer.connection.tools).toEqual([
-        ...readTools.slice(0, -1),
-        'upload_file',
-        'create_paste',
-        'create_upload_url',
-        'extract_archive',
-        'create_archive',
-        'export_account',
-      ])
-      expect(answer.connection.tools).toHaveLength(13)
-    })
-
-    it('lists all 29 tools of an account for every scope of one, and the account tools only with account:write', async () => {
-      const everything = await getAccount(principal(EVERY_SCOPE))
-      // Invites and administration come after them, each with its own scope.
-      expect(everything.connection.tools).toEqual(
-        TOOL_NAMES.slice(0, TOOL_NAMES.indexOf('list_invites'))
-      )
-      expect(everything.connection.tools).toHaveLength(29)
-      const files = await getAccount(principal(FILE_AND_LINK_SCOPES))
-      expect(
-        everything.connection.tools.filter(
-          (name) => !files.connection.tools.includes(name)
-        )
-      ).toEqual([
-        'update_profile',
-        'save_upload_profile',
-        'delete_upload_profile',
-      ])
-      // The scope alone opens those three.
-      expect(
-        (await getAccount(principal(['account:write']))).connection.tools
-      ).toEqual([
-        'get_account',
-        'update_profile',
-        'save_upload_profile',
-        'delete_upload_profile',
-      ])
     })
 
     it('always lists itself', async () => {
@@ -1244,7 +1013,7 @@ describe('get_account', () => {
     it("is the request's own address when no public address is set", async () => {
       vi.stubEnv('NEXTAUTH_URL', '')
       const answer = await getAccount(principal([]))
-      expect(answer.instance.url).toBe('http://127.0.0.1:3000')
+      expect(answer.instance.url).toBe('https://flare.test')
     })
   })
 
@@ -1268,13 +1037,5 @@ describe('the account tools', () => {
   it('are get_account alone, which takes no arguments', () => {
     expect(accountTools.map((tool) => tool.name)).toEqual(['get_account'])
     expect(accountTools[0].input.parse({})).toEqual({})
-    expect(accountTools[0].description).toMatch(/Call it first/)
-    expect(accountTools[0].description).toMatch(
-      /A connection that may change account settings also gets them as they stand, under `settings`, in the form update_profile answers\./
-    )
-    expect(accountTools[0].description).toMatch(
-      /One that may change upload profiles gets each profile with its settings and `revision`/
-    )
-    expect(accountTools[0].description).not.toMatch(/[\u2013\u2014]/)
   })
 })

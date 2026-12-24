@@ -303,6 +303,14 @@ export function hasPermission(
   )
 }
 
+/** What a settings page may name: accounts, and the files in them. */
+export function namesVisibleTo(user: PermissionSubject) {
+  return {
+    accounts: hasPermission(user, 'users.read'),
+    files: hasPermission(user, 'content.read'),
+  }
+}
+
 /** Unknown stored permission keys fail closed; administrator includes future catalog additions. */
 export function resolvePermissions(
   roles: readonly Pick<RoleSummary, 'permissions'>[]

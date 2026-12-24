@@ -39,7 +39,7 @@ export async function lockRoleChangesShared(tx: Tx) {
   await tx.$executeRaw`SELECT pg_advisory_xact_lock_shared(712347202)`
 }
 
-/** One account's row: its quota, files, folders, tags, profiles and credentials. */
+/** One account's row: its quota, files, folders, tags, profiles, credentials and webhooks. */
 export async function lockUserRow(tx: RowTx, userId: string) {
   await tx.$queryRaw`SELECT "id" FROM "User" WHERE "id" = ${userId} FOR UPDATE`
 }
@@ -62,11 +62,6 @@ export async function lockEmailAddress(tx: Tx, email: string) {
 /** One short-link ending in every letter case, while a link claims it. */
 export async function lockShortCode(tx: Tx, code: string) {
   await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(lower(${code}), 71042))`
-}
-
-/** One account's API token and webhook management changes. */
-export async function lockIntegrationChanges(tx: Tx, userId: string) {
-  await tx.$executeRaw`SELECT pg_advisory_xact_lock(712347212, hashtext(${userId}))`
 }
 
 /** One account's webhook endpoints and their queued deliveries. */
@@ -102,7 +97,7 @@ export async function tryLockAuditRetention(tx: RowTx): Promise<boolean> {
   return Boolean(row?.locked)
 }
 
-/** Serializes brief maintenance lease, scan-snapshot, and history writes across processes. */
+/** Serializes brief maintenance scan-snapshot writes across processes. */
 export async function lockMaintenance(tx: Tx) {
   await tx.$executeRaw`SELECT pg_advisory_xact_lock(712347215)`
 }

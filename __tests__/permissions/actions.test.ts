@@ -1,4 +1,3 @@
-import { ExpiryAction } from '@/types/events'
 import { describe, expect, it } from 'vitest'
 
 import {
@@ -14,7 +13,6 @@ import {
   actionPermissions,
   allows,
 } from '@/lib/permissions/actions'
-import { UPLOADER_DOWNLOAD_PERMISSION } from '@/lib/uploads/uploader-clients'
 
 const role = (...permissions: string[]) => ({ permissions })
 
@@ -55,7 +53,7 @@ describe('action permissions', () => {
     ])
     expect(actionPermissions('uploaderTools')).toEqual([
       ...upload,
-      UPLOADER_DOWNLOAD_PERMISSION,
+      'tokens.manage',
     ])
     expect(allows(role('pastes.create'), 'createPaste')).toBe(false)
     expect(allows(role('tokens.manage'), 'uploaderTools')).toBe(false)
@@ -65,11 +63,10 @@ describe('action permissions', () => {
   })
 
   it('makes scheduling an expiration need what it does when it runs', () => {
-    expect(
-      Object.values(ExpiryAction).map((action) =>
-        actionPermissions(EXPIRY_EFFECTS[action])
-      )
-    ).toEqual([['files.delete'], ['files.share']])
+    expect([
+      actionPermissions(EXPIRY_EFFECTS.DELETE),
+      actionPermissions(EXPIRY_EFFECTS.SET_PRIVATE),
+    ]).toEqual([['files.delete'], ['files.share']])
   })
 
   it('lists what archive work needs in the order the archive routes check it', () => {

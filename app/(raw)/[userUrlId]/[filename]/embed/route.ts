@@ -29,14 +29,14 @@ const headers = {
   Vary: 'User-Agent',
 }
 
-// The page is tags and one link. Nothing in it may load or run, even if a
-// value ever got past the escaping.
 /**
  * How long a preview may wait for a video's first frame. Apps give a page
  * several seconds; past this the preview shows the generic poster instead.
  */
 const FRAME_WAIT_MS = 6000
 
+// The page is tags and one link. Nothing in it may load or run, even if a
+// value ever got past the escaping.
 const pageHeaders = {
   ...headers,
   'Content-Type': 'text/html; charset=utf-8',

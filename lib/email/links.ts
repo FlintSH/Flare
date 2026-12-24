@@ -5,15 +5,14 @@ import type { EmailConfig } from './schema'
 interface EmailLink {
   page: string
   /** How long the link works, in milliseconds. */
-  lifetime: (config: EmailConfig) => number
+  lifetime: number
   /** Whether the feature the link belongs to is on, besides email itself. */
   available: (config: EmailConfig) => boolean
 }
 
 const VERIFY_PAGE = '/auth/verify-email'
 
-const verificationLifetime = (config: EmailConfig) =>
-  config.verification.tokenHours * 3_600_000
+const DAY_MS = 86_400_000
 
 const changesEnabled = (config: EmailConfig) => config.changes.enabled
 
@@ -21,22 +20,22 @@ const changesEnabled = (config: EmailConfig) => config.changes.enabled
 export const EMAIL_LINKS = {
   verify: {
     page: VERIFY_PAGE,
-    lifetime: verificationLifetime,
+    lifetime: DAY_MS,
     available: () => true,
   },
   change: {
     page: VERIFY_PAGE,
-    lifetime: verificationLifetime,
+    lifetime: DAY_MS,
     available: changesEnabled,
   },
   change_approval: {
     page: VERIFY_PAGE,
-    lifetime: verificationLifetime,
+    lifetime: DAY_MS,
     available: changesEnabled,
   },
   reset: {
     page: '/auth/reset-password',
-    lifetime: (config) => config.recovery.tokenMinutes * 60_000,
+    lifetime: 30 * 60_000,
     available: (config) => config.recovery.enabled,
   },
 } satisfies Record<string, EmailLink>

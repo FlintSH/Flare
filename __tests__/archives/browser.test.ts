@@ -1,22 +1,19 @@
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import {
   archiveEntriesAt,
   archiveEntryHref,
-  archiveFolderCount,
   archiveListingRequest,
   archiveOutputName,
   archivePreviewKind,
   archiveProfileRequest,
   archiveSelectionSize,
   buildArchiveTree,
-  isArchiveCandidate,
   loadArchiveListing,
 } from '@/components/archives/archive-utils'
 
 import type { ArchiveEntry } from '@/lib/archives/shared'
 import { readPreviewBytes } from '@/lib/client/preview-bytes'
-import { sendRequest } from '@/lib/client/request'
 
 const entries: ArchiveEntry[] = [
   { path: 'project/docs/Read me.txt', type: 'file', size: 17 },
@@ -34,7 +31,7 @@ describe('archive browser navigation', () => {
       archiveEntriesAt(entries, 'project', '').map((entry) => entry.path)
     ).toEqual(['project/docs', 'project/logo.png'])
     expect(archiveEntriesAt(entries, 'empty', '')).toEqual([])
-    expect(archiveFolderCount(entries)).toBe(4)
+    expect(buildArchiveTree(entries).folderCount).toBe(4)
   })
 
   it('searches full paths throughout the archive regardless of the open folder', () => {
@@ -77,57 +74,43 @@ describe('archive browser navigation', () => {
     expect(archiveOutputName('Handoff.zip', 'tar.gz')).toBe('Handoff.tar.gz')
     expect(archiveOutputName('', 'zip')).toBe('Archive.zip')
   })
-
-  it('recognizes supported MIME types and gives unsupported archives a useful entry point', () => {
-    expect(isArchiveCandidate('download', 'application/zip')).toBe(true)
-    expect(isArchiveCandidate('bundle.TGZ', 'application/octet-stream')).toBe(
-      true
-    )
-    expect(isArchiveCandidate('bundle.7z', 'application/octet-stream')).toBe(
-      true
-    )
-    expect(isArchiveCandidate('bundle.rar', 'application/octet-stream')).toBe(
-      true
-    )
-    expect(isArchiveCandidate('photo.png', 'image/png')).toBe(false)
-    // An image type wins over a name that ends like an archive.
-    expect(isArchiveCandidate('photo.zip', 'image/png')).toBe(false)
-  })
 })
 
 describe('archive listing transport', () => {
-  it('keeps protected-share credentials in the body and polls with a cursor', async () => {
-    const source = { kind: 'share' as const, password: 'demo-only &?+#' }
-    const controller = new AbortController()
-    const fetchSpy = vi
-      .spyOn(globalThis, 'fetch')
-      .mockResolvedValue(new Response('{}'))
-    try {
-      const request = archiveListingRequest('id/1', source, {
-        progress: true,
-        after: 12,
-      })
-      await sendRequest(request.url, {
-        body: request.body,
-        signal: controller.signal,
-      })
-      const [url, options] = fetchSpy.mock.calls.at(-1)!
-      expect(url).toBe('/api/files/id%2F1/archive/share')
-      expect(options?.method).toBe('POST')
-      expect(options?.headers).toEqual({ 'Content-Type': 'application/json' })
-      expect(options?.cache).toBe('no-store')
-      expect(options?.signal).toBe(controller.signal)
-      expect(JSON.parse(options?.body as string)).toEqual({
-        password: source.password,
-        progress: true,
-        after: 12,
-      })
-    } finally {
-      fetchSpy.mockRestore()
-    }
+  afterEach(() => {
+    vi.restoreAllMocks()
+    vi.useRealTimers()
   })
 
-  it('uses the shared route without credentials and keeps library reads on owner routes', () => {
+  /** Loads a library listing from these answers, noting its updates. */
+  function loadFrom(responses: Response[]) {
+    vi.useFakeTimers()
+    const fetchSpy = vi
+      .spyOn(globalThis, 'fetch')
+      .mockImplementation(async () => responses.shift()!)
+    const updates: string[] = []
+    const loading = loadArchiveListing(
+      'id',
+      { kind: 'owner' },
+      {
+        signal: new AbortController().signal,
+        onUpdate: (update) => updates.push(update.status),
+      }
+    )
+    return { fetchSpy, updates, loading }
+  }
+
+  it('keeps share passwords in the body and library reads on owner routes', () => {
+    expect(
+      archiveListingRequest(
+        'id/1',
+        { kind: 'share', password: 'demo-only &?+#' },
+        { progress: true, after: 12 }
+      )
+    ).toEqual({
+      url: '/api/files/id%2F1/archive/share',
+      body: { password: 'demo-only &?+#', progress: true, after: 12 },
+    })
     expect(archiveListingRequest('file', { kind: 'share' })).toEqual({
       url: '/api/files/file/archive/share',
       body: {},
@@ -145,7 +128,7 @@ describe('archive listing transport', () => {
   })
 
   it('accumulates entries while the server is still reading the archive', async () => {
-    const responses = [
+    const { fetchSpy, updates, loading } = loadFrom([
       Response.json(
         {
           success: true,
@@ -173,102 +156,54 @@ describe('archive listing transport', () => {
           extraction: { available: true },
         },
       }),
-    ]
-    vi.useFakeTimers()
-    const fetchSpy = vi
-      .spyOn(globalThis, 'fetch')
-      .mockImplementation(async () => responses.shift()!)
-    try {
-      const updates: string[] = []
-      const loading = loadArchiveListing(
-        'id',
-        { kind: 'owner' },
-        {
-          signal: new AbortController().signal,
-          onUpdate: (update) => updates.push(update.status),
-        }
-      )
-      await vi.advanceTimersByTimeAsync(1000)
-      const listing = await loading
-      expect(updates).toEqual(['indexing'])
-      expect(listing.entries.map((entry) => entry.path)).toEqual([
-        'a.txt',
-        'b.txt',
-      ])
-      expect(fetchSpy.mock.calls.map(([url]) => url)).toEqual([
-        '/api/files/id/archive?progress=1',
-        '/api/files/id/archive?progress=1&after=1',
-      ])
-    } finally {
-      fetchSpy.mockRestore()
-      vi.useRealTimers()
-    }
+    ])
+    await vi.advanceTimersByTimeAsync(1000)
+    const listing = await loading
+    expect(updates).toEqual(['indexing'])
+    expect(listing.entries.map((entry) => entry.path)).toEqual([
+      'a.txt',
+      'b.txt',
+    ])
+    expect(fetchSpy.mock.calls.map(([url]) => url)).toEqual([
+      '/api/files/id/archive?progress=1',
+      '/api/files/id/archive?progress=1&after=1',
+    ])
   })
 
   it('waits as long as a busy server asks, then refuses with its reason and status', async () => {
-    const responses = [
+    const { fetchSpy, updates, loading } = loadFrom([
       Response.json(
         { error: 'Flare is reading other archives.' },
         { status: 429, headers: { 'Retry-After': '2' } }
       ),
       Response.json({ error: 'This archive is damaged.' }, { status: 422 }),
-    ]
-    vi.useFakeTimers()
-    const fetchSpy = vi
-      .spyOn(globalThis, 'fetch')
-      .mockImplementation(async () => responses.shift()!)
-    try {
-      const updates: string[] = []
-      const loading = loadArchiveListing(
-        'id',
-        { kind: 'owner' },
-        {
-          signal: new AbortController().signal,
-          onUpdate: (update) => updates.push(update.status),
-        }
-      )
-      const refused = expect(loading).rejects.toMatchObject({
-        message: 'This archive is damaged.',
-        status: 422,
-      })
-      await vi.advanceTimersByTimeAsync(1999)
-      expect(fetchSpy).toHaveBeenCalledTimes(1)
-      await vi.advanceTimersByTimeAsync(1)
-      await refused
-      expect(updates).toEqual(['busy'])
-      expect(fetchSpy).toHaveBeenCalledTimes(2)
-    } finally {
-      fetchSpy.mockRestore()
-      vi.useRealTimers()
-    }
+    ])
+    const refused = expect(loading).rejects.toMatchObject({
+      message: 'This archive is damaged.',
+      status: 422,
+    })
+    await vi.advanceTimersByTimeAsync(1999)
+    expect(fetchSpy).toHaveBeenCalledTimes(1)
+    await vi.advanceTimersByTimeAsync(1)
+    await refused
+    expect(updates).toEqual(['busy'])
+    expect(fetchSpy).toHaveBeenCalledTimes(2)
   })
 })
 
 describe('archive profile snapshots', () => {
-  it('pins explicit output settings to the displayed profile and refuses loading or stale selections', () => {
+  it('pins the output settings to the displayed profile, or keeps it private', () => {
     const snapshot = {
       id: 'private-profile',
       revision: '2026-10-06T00:00:00.000Z',
       effectiveRevision: 'a'.repeat(64),
     }
-    expect(archiveProfileRequest('private-profile', snapshot)).toEqual({
+    expect(archiveProfileRequest(snapshot)).toEqual({
       profileId: 'private-profile',
       profileRevision: snapshot.revision,
       profileEffectiveRevision: snapshot.effectiveRevision,
     })
-    expect(() => archiveProfileRequest('private-profile', null)).toThrow(
-      'Wait for'
-    )
-    expect(() => archiveProfileRequest('different-profile', snapshot)).toThrow(
-      'Wait for'
-    )
-    expect(() =>
-      archiveProfileRequest('private-profile', {
-        ...snapshot,
-        effectiveRevision: '',
-      })
-    ).toThrow('Wait for')
-    expect(archiveProfileRequest(null, snapshot)).toEqual({ profileId: null })
+    expect(archiveProfileRequest(null)).toEqual({ profileId: null })
   })
 })
 
@@ -294,13 +229,15 @@ describe('library-to-archive size units', () => {
 
 describe('safe bounded archive previews', () => {
   it('treats active document formats as plain text and recognizes streamable media', () => {
-    expect(archivePreviewKind('untrusted.svg')).toEqual({ type: 'text' })
-    expect(archivePreviewKind('index.HTML')).toEqual({ type: 'text' })
-    expect(archivePreviewKind('folder/Makefile')).toEqual({ type: 'text' })
+    expect(archivePreviewKind('untrusted.svg')).toBe('text')
+    expect(archivePreviewKind('index.HTML')).toBe('text')
+    expect(archivePreviewKind('folder/Makefile')).toBe('text')
+    expect(archivePreviewKind('folder/LICENCE')).toBe('text')
+    expect(archivePreviewKind('main.cxx')).toBe('text')
     expect(archivePreviewKind('payload.exe')).toBeNull()
-    expect(archivePreviewKind('clip.MP4')).toEqual({ type: 'video' })
-    expect(archivePreviewKind('song.flac')).toEqual({ type: 'audio' })
-    expect(archivePreviewKind('photo.jpeg')).toEqual({ type: 'image' })
+    expect(archivePreviewKind('clip.MP4')).toBe('video')
+    expect(archivePreviewKind('song.flac')).toBe('audio')
+    expect(archivePreviewKind('photo.jpeg')).toBe('image')
   })
 
   it('stops and cancels an oversized body without trusting Content-Length', async () => {

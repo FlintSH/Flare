@@ -1,12 +1,9 @@
 import {
-  AbortMultipartUploadCommand,
   CompleteMultipartUploadCommand,
-  CopyObjectCommand,
   CreateMultipartUploadCommand,
   DeleteObjectCommand,
   GetObjectCommand,
   HeadObjectCommand,
-  ListObjectsV2Command,
   PutObjectCommand,
   S3Client,
   UploadPartCommand,
@@ -53,7 +50,7 @@ async function toBuffer(
 /**
  * A faithful, in-memory S3 backend wired through aws-sdk-client-mock. It
  * implements the subset of S3 semantics the storage provider relies on
- * (objects, ranged reads, multipart uploads, listing, copy) backed by a Map,
+ * (objects, ranged reads, multipart uploads) backed by a Map,
  * so the S3StorageProvider can run the exact same contract suite as the local
  * provider without any network access.
  */
@@ -144,31 +141,7 @@ export function createInMemoryS3() {
     return { ...META, Key: upload.key, ETag: `"${upload.key}-${body.length}"` }
   })
 
-  mock.on(AbortMultipartUploadCommand).callsFake(async (input) => {
-    uploads.delete(input.UploadId)
-    return { ...META }
-  })
-
-  mock.on(ListObjectsV2Command).callsFake(async (input) => {
-    const prefix = input.Prefix ?? ''
-    const contents = [...store.keys()]
-      .filter((key) => key.startsWith(prefix))
-      .map((key) => ({ Key: key, Size: store.get(key)!.body.length }))
-    return { ...META, Contents: contents, IsTruncated: false }
-  })
-
-  mock.on(CopyObjectCommand).callsFake(async (input) => {
-    // CopySource is "<bucket>/<key>"; strip the leading bucket segment.
-    const source = decodeURIComponent(input.CopySource ?? '')
-    const sourceKey = source.substring(source.indexOf('/') + 1)
-    const object = store.get(sourceKey)
-    if (!object) throw new NotFoundError()
-    store.set(input.Key, { body: object.body, contentType: object.contentType })
-    return { ...META, CopyObjectResult: {} }
-  })
-
   return {
-    mock,
     // Clears stored data but keeps the command handlers in place.
     clear: () => {
       store.clear()

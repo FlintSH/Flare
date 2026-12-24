@@ -13,7 +13,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { InviteManager } from '@/components/invites/invite-manager'
 
-import type { InvitePolicyView } from '@/lib/invites/policy'
+import type { InvitePolicyView } from '@/lib/invites/rules'
 
 vi.mock('@/lib/auth/client', () => ({
   useSession: () => ({

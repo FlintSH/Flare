@@ -1,5 +1,3 @@
-'use client'
-
 import { useEffect } from 'react'
 
 import { PENDING_COOKIE, RESUME_PATH } from '@/lib/oauth/constants'
@@ -9,9 +7,8 @@ let resumed = false
 
 /**
  * Takes a browser that has just signed in back to the agent that was waiting
- * for it. A password sign-in ends in a client-side move to the dashboard, a
- * data request the proxy does not redirect, so the signed-in shell looks for
- * the waiting cookie itself. It draws nothing.
+ * for it. Every sign-in ends on a page in the signed-in shell, which looks for
+ * the waiting cookie. It draws nothing.
  */
 export function ResumeAgentSignIn() {
   useEffect(() => {

@@ -7,6 +7,7 @@ const mocks = vi.hoisted(() => ({
   transaction: vi.fn(),
   tx: {
     $executeRaw: vi.fn(),
+    $queryRaw: vi.fn(),
     webhook: { delete: vi.fn(), findFirst: vi.fn() },
   },
 }))
@@ -45,7 +46,7 @@ describe('integrations route', () => {
   it('lists only what the account manages, uncached', async () => {
     const response = await GET(new Request('http://localhost/api/integrations'))
     expect(response.status).toBe(200)
-    expect(response.headers.get('cache-control')).toBe('no-store')
+    expect(response.headers.get('cache-control')).toBe('private, no-store')
     expect(await response.json()).toEqual({
       tokens: [],
       webhooks: [{ id: 'row' }],
@@ -58,7 +59,7 @@ describe('integrations route', () => {
     mocks.tx.webhook.findFirst.mockResolvedValueOnce({ id: 'hook' })
     const deleted = await post({ action: 'delete-webhook', id: 'hook' })
     expect(deleted.status).toBe(200)
-    expect(deleted.headers.get('cache-control')).toBe('no-store')
+    expect(deleted.headers.get('cache-control')).toBe('private, no-store')
     expect(await deleted.json()).toEqual({ ok: true })
 
     mocks.tx.webhook.findFirst.mockResolvedValueOnce(null)
@@ -75,7 +76,7 @@ describe('integrations route', () => {
     expect(await invalid.json()).toEqual({
       error: 'Check the integration settings and try again.',
     })
-    const forbidden = await post({ action: 'revoke-token', id: 'token' })
+    const forbidden = await post({ action: 'delete-token', id: 'token' })
     expect(forbidden.status).toBe(403)
     expect(await forbidden.json()).toEqual({
       error: 'You do not have permission to perform this action.',

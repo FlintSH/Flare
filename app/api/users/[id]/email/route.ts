@@ -31,7 +31,7 @@ export const POST = api(async (request, { params }: Context) => {
     params,
     readJson(request, z.object({ action: z.enum(USER_EMAIL_ACTIONS) })),
   ])
-  return userEmailAction(actor.id, id, action, (config, recipient) =>
-    limitEmailRequest(request, config, recipient)
+  return userEmailAction(actor.id, id, action, (recipient) =>
+    limitEmailRequest(request, recipient)
   )
 })

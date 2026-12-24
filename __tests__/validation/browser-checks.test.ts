@@ -8,11 +8,6 @@ import {
 import { personalEmbedSchema } from '@/lib/embeds/schema'
 import { shortLinkInputSchema } from '@/lib/links/schema'
 import { validateShortLinkInput } from '@/lib/links/url'
-import {
-  PROFILE_NAME_MAX_LENGTH,
-  parseUploadRecipe,
-} from '@/lib/uploads/defaults'
-import { uploadRecipeSchema } from '@/lib/uploads/schema'
 
 // The browser checks stand in for these Zod schemas so pages don't bundle the
 // validator. Zod 4 measures strings in code points, so an emoji, which is two
@@ -61,47 +56,6 @@ describe('personal embed check in the browser', () => {
           `${line}: ${value.length} units`
         ).toBe(personalEmbedSchema.safeParse(embed).success)
       }
-    }
-  })
-})
-
-describe('upload profile file check in the browser', () => {
-  const recipe = (name: string, options: Record<string, unknown> = {}) => ({
-    format: 'flare-upload-profile',
-    version: 1,
-    profile: { name, options },
-  })
-
-  const accepted = (content: unknown) => {
-    try {
-      return parseUploadRecipe(content)
-    } catch {
-      return null
-    }
-  }
-
-  it('imports a profile named with 41 emoji, as the server does', () => {
-    const content = recipe(EMOJI.repeat(41))
-    expect(uploadRecipeSchema.safeParse(content).success).toBe(true)
-    expect(accepted(content)?.profile.name).toBe(EMOJI.repeat(41))
-  })
-
-  it('agrees with uploadRecipeSchema on names, tag ids and folder ids', () => {
-    const cases = [
-      ...samplesAround(PROFILE_NAME_MAX_LENGTH).map((name) => recipe(name)),
-      ...samplesAround(PROFILE_NAME_MAX_LENGTH).map((name) =>
-        recipe(`  ${name}  `)
-      ),
-      ...samplesAround(100).map((id) => recipe('Tags', { tagIds: [id] })),
-      ...samplesAround(128).map((id) => recipe('Folder', { folderId: id })),
-    ]
-    for (const content of cases) {
-      const server = uploadRecipeSchema.safeParse(content)
-      const browser = accepted(content)
-      expect(browser !== null, JSON.stringify(content).slice(0, 80)).toBe(
-        server.success
-      )
-      if (server.success) expect(browser).toEqual(server.data)
     }
   })
 })

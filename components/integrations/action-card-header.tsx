@@ -1,5 +1,3 @@
-'use client'
-
 import type { ReactNode, Ref } from 'react'
 
 import { Plus } from 'lucide-react'
@@ -12,8 +10,6 @@ import {
 } from '@/components/ui/card'
 import { DialogTrigger } from '@/components/ui/dialog'
 
-import { cardHeaderRow } from './shared'
-
 /** A card's title and description, with its actions at the top right. */
 export function ActionCardHeader({
   title,
@@ -22,11 +18,10 @@ export function ActionCardHeader({
 }: {
   title: string
   description: ReactNode
-  /** The card's actions. */
-  children: ReactNode
+  children?: ReactNode
 }) {
   return (
-    <CardHeader className={cardHeaderRow}>
+    <CardHeader className="flex flex-col gap-3 space-y-0 sm:flex-row sm:items-start sm:justify-between">
       <div className="min-w-0 space-y-1.5">
         <h3 className={cardTitleClassName}>{title}</h3>
         <CardDescription>{description}</CardDescription>
@@ -43,7 +38,6 @@ export function AddTrigger({
   children,
 }: {
   disabled?: boolean
-  /** The button, for a card that sends focus back to it. */
   buttonRef?: Ref<HTMLButtonElement>
   children: ReactNode
 }) {

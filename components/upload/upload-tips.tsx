@@ -36,7 +36,7 @@ export function UploadTips({
           size="sm"
           className="mt-2 text-xs text-muted-foreground"
         >
-          <CircleHelp className="h-3.5 w-3.5" aria-hidden="true" />
+          <CircleHelp className="h-3.5 w-3.5" />
           Upload tips
         </Button>
       </PopoverTrigger>
@@ -63,11 +63,9 @@ export function UploadTips({
           variant="ghost"
           size="sm"
           className="w-full justify-start px-2 text-xs text-muted-foreground"
-          aria-label="Hide these tips"
-          title="Hide these tips"
           onClick={onHide}
         >
-          Hide these tips <X className="h-3.5 w-3.5" aria-hidden="true" />
+          Hide these tips <X className="h-3.5 w-3.5" />
         </Button>
       </PopoverContent>
     </Popover>

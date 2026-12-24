@@ -9,7 +9,6 @@ import {
   acquireFileStreamSlot,
   busyStreamResponse,
   fileRequester,
-  isStreamAbort,
   readBoundedStream,
   toGuardedWebStream,
 } from '@/lib/files/stream-guard'
@@ -17,7 +16,6 @@ import { loggers } from '@/lib/logger'
 import { getStorageProvider } from '@/lib/storage'
 import { queueStorageDeletion } from '@/lib/storage/deletion'
 import { isMissingObject } from '@/lib/storage/missing'
-import { captureStorageTarget } from '@/lib/storage/targets'
 
 import {
   FAVICON_MAX_BYTES,
@@ -83,7 +81,7 @@ async function objectsOf(
  */
 async function replaceSavedFavicon(next: string | null) {
   const storage = await getStorageProvider()
-  const target = captureStorageTarget(storage)
+  const target = storage.target
   const expected = (await getConfig()).settings.appearance.favicon
   const expectedObjects = await objectsOf(storage, expected)
   await prisma.$transaction(async (tx) => {
@@ -186,8 +184,7 @@ async function readIcon(
     if (!bytes) return null
     return { kind: 'buffer', bytes }
   } catch (error) {
-    if (request.signal.aborted || isStreamAbort(error))
-      return { kind: 'aborted' }
+    if (request.signal.aborted) return { kind: 'aborted' }
     if (isMissingObject(error)) return null
     throw error
   }

@@ -7,7 +7,7 @@ description: Manage your identity and sign-in details, verify or change email, c
 
 If registration fails, correct the problem shown and choose **Create account** again. If you see **Account created**, choose **Sign in** and enter the email and password you just used. You don’t need to register again. After automatic sign-in, the form stays disabled until your files or the email verification page opens.
 
-Your [roles](/admin/roles) determine which profile actions are available. Editing identity/avatar or default upload settings uses `profile.update`, downloading account data requires `profile.export`, `files.read`, and `links.read` together, managing tokens uses `tokens.manage`, and managing webhooks uses `webhooks.manage`. Personal appearance uses `appearance.personal`, and choosing how your links preview under **Profile → Embeds** uses `files.share`. Missing controls can reflect your permissions; contact the person managing roles for your instance.
+Your [roles](/admin/roles) determine which profile actions are available. Editing identity/avatar uses `profile.update`, default upload settings and upload profiles use `uploadProfiles.manage`, downloading account data requires `profile.export`, `files.read`, and `links.read` together, managing tokens uses `tokens.manage`, and managing webhooks uses `webhooks.manage`. Personal appearance uses `appearance.personal`, and choosing how your links preview under **Profile → Embeds** uses `files.share`. Missing controls can reflect your permissions; contact the person managing roles for your instance.
 
 Select your avatar at the right of the dashboard bar and choose **Profile** to manage settings that belong to you. The same menu switches your [theme](./appearance#choose-your-workspace-theme) and signs you out. **Settings**, in the **Admin** menu, is the administrators' separate area for instance-wide behavior.
 
@@ -80,7 +80,7 @@ If you see an unfamiliar successful sign-in, sign that session out or choose **S
 <Screenshot src="/screenshots/audit/sessions-mobile.webp" alt="Mobile Profile Security view showing the active-session list, the This browser marker, and Sign out controls" caption="The same session review and sign-out controls work on a phone." />
 </div>
 
-[Watch the session-management demonstration](/demos#review-and-revoke-browser-sessions). Existing installations require everyone to sign in again after the [session-tracking migration](/hosting/maintenance#sessions-and-audit-log-migration).
+[Watch the session-management demonstration](/demos#review-and-revoke-browser-sessions).
 
 ## See your roles
 
@@ -230,7 +230,7 @@ Inspect the archive and open important files before deleting their originals.
 
 Before this change, **Export all data** built the ZIP while the browser downloaded it, held the whole download in the tab's memory before saving it, and stopped if you closed or reloaded the tab; very large accounts could fail to export. `user-data.json` now also gives each file's `entry`, `folder` and `tags`. `GET /api/profile/export` still streams the ZIP as before for a browser session or the account's legacy upload token (named tokens can't use it; agents use [`export_account`](./agents#export-your-account) instead). Its old `id` parameter and the `/api/profile/export/progress` stream are gone.
 
-An [AI agent you connected](./agents#export-your-account) can download the same ZIP through a one-time link. That link gives every file in your account to whoever has it, so read the guide before you ask for one.
+An [AI agent you connected](./agents#export-your-account) can download the same ZIP through a temporary link. That link gives every file in your account to whoever has it, so read the guide before you ask for one.
 
 ## Integrations and connected tools
 

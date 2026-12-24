@@ -5,7 +5,6 @@ import {
   acquireFileStreamSlot,
   busyStreamResponse,
   fileRequester,
-  isStreamAbort,
   openGuardedStreamResponse,
   withFileAdmission,
 } from '@/lib/files/stream-guard'
@@ -91,12 +90,11 @@ export async function GET(
         release
       )
     } catch (error) {
-      if (request.signal.aborted || isStreamAbort(error))
-        return new Response(null, { status: 204 })
+      if (request.signal.aborted) return new Response(null, { status: 204 })
       if (error instanceof StorageTargetChangedError)
         return new Response(null, { status: 503 })
       if (isMissingObject(error)) return new Response(null, { status: 404 })
-      logger.error('Avatar serve error', error as Error, {
+      logger.error('Avatar serve error', error, {
         filename: (await params).filename,
       })
       return new Response(null, { status: 500 })

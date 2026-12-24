@@ -19,7 +19,7 @@ import {
   savesNewRule,
 } from '@/components/tags/tag-rules'
 
-import type { TagView } from '@/lib/tags/schema'
+import type { TagView } from '@/lib/tags/constants'
 
 import { savedUses, usedByLine } from '@/hooks/use-saved-uses'
 
@@ -142,7 +142,6 @@ describe('ruleOfferLine', () => {
   it('is one sentence that names the tag', () => {
     const line = ruleOfferLine({ name: 'receipts' })
     expect(line).toBe('Files you already have that match get “receipts” too.')
-    expect(line.match(/[.?!]/g)).toHaveLength(1)
   })
 })
 
@@ -180,17 +179,11 @@ describe('in-use line (savedUses / usedByLine)', () => {
       {
         name: 'ShareX',
         uploadOptions: { tagIds: ['t-used'], folderId: 'f-inbox' },
-        revokedAt: null,
-      },
-      {
-        name: 'Old CLI',
-        uploadOptions: { tagIds: ['t-used'], folderId: 'f-inbox' },
-        revokedAt: '2026-01-01T00:00:00.000Z',
       },
     ],
   }
 
-  it('lists the Default first, then other profiles and active connections, skipping revoked tokens', () => {
+  it('lists the Default first, then other profiles and connections', () => {
     expect(savedUses(lists, { tagId: 't-used' })).toEqual([
       'the Default',
       'Blog',
@@ -300,7 +293,6 @@ describe('TagManager UI', () => {
                 {
                   name: 'ShareX',
                   uploadOptions: { tagIds: ['t-ruled'] },
-                  revokedAt: null,
                 },
               ],
             },

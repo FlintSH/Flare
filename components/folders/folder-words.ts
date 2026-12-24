@@ -1,5 +1,5 @@
+import type { FolderView } from '@/lib/folders/constants'
 import { folderPath } from '@/lib/folders/navigation'
-import type { FolderView } from '@/lib/folders/schema'
 
 /** The toast after a folder moved: where it is now, in one line. */
 export function movedFolderToast(

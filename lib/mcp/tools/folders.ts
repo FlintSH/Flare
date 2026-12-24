@@ -2,18 +2,17 @@ import * as z from 'zod'
 
 import { setAuditTarget } from '@/lib/audit'
 import { sharedFolderUrl } from '@/lib/files/urls'
-import { folderRoutes } from '@/lib/folders/http'
 import {
   FOLDER_NAME_MAX_LENGTH,
   type FolderView,
-  folderInputSchema,
-  folderUpdateSchema,
-} from '@/lib/folders/schema'
+} from '@/lib/folders/constants'
+import { folderRoutes } from '@/lib/folders/http'
+import { folderInputSchema, folderUpdateSchema } from '@/lib/folders/schema'
 import { createFolder, deleteFolder, updateFolder } from '@/lib/folders/service'
 
 import { compact, decodeCursor, pageOf } from '../results'
 import { ToolError, defineTool } from '../tool'
-import { NONE, accountFolders, folderPathMap, pickFolder } from './shared'
+import { accountFolders, folderPathMap, isNone, pickFolder } from './shared'
 
 const PAGE_SIZE = 200
 
@@ -112,7 +111,7 @@ const saveFolder = defineTool({
       parentId && paths.has(parentId) ? `${paths.get(parentId)}/${name}` : name
 
     const parent =
-      args.parent === undefined || args.parent.trim().toLowerCase() === NONE
+      args.parent === undefined || isNone(args.parent)
         ? null
         : pickFolder(folders, args.parent)
 

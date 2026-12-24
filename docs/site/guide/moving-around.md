@@ -168,9 +168,7 @@ On **Upload** and **Paste**, the **Profile** chip's menu saves what the chips sh
 - **Save as default** saves them as your [Default](./upload-profiles#account-upload-defaults), which uploads, pastes, drops, pastes on other pages and connections without settings of their own use. It appears when that would change the Default.
 - **Manage profiles** opens your profiles over the page, so the chips keep what you chose.
 
-Without `uploadProfiles.manage`, the **Expires** menu ends with **Save as default** instead, which saves the expiry you picked (needs `profile.update`).
-
-Each save of the Default shows a notice with **Undo**, which puts back what was there before. After a later change to the Default in that tab (from the chips or **Profile**), an earlier notice's **Undo** does nothing and says **Nothing undone**, so it can't overwrite the newer choice. If **Undo** fails, its notice offers **Try again**, unless the server refused the old value (for example, a profile deleted since). See [the order of settings](./upload-profiles#understand-the-order-of-settings) for how the Default, profiles and one-off choices combine.
+Each save of the Default shows a notice with **Undo**, which puts back what was there before. If **Undo** fails, its notice says why and offers **Try again**. See [the order of settings](./upload-profiles#understand-the-order-of-settings) for how the Default, profiles and one-off choices combine.
 
 The folder, tags and profile chips appear whenever your role can use them, even before you have a folder, tag or profile. Their lists make the first one: **New folder** creates a folder and selects it, typing a new tag's name offers **Create “…”**, and **Save as profile…** saves your first profile.
 

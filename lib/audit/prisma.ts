@@ -357,22 +357,17 @@ export function withPrismaAudit(base: PrismaClient): PrismaClient {
               })
               throw error
             }
-            if (
-              result &&
-              typeof result === 'object' &&
-              'count' in result &&
-              result.count === 0
-            )
-              return result
+            const affected =
+              result && typeof result === 'object' && 'count' in result
+                ? result.count
+                : undefined
+            if (affected === 0) return result
             if (Array.isArray(result) && !result.length) return result
             // Count-only array-transaction results cannot be enriched on another
             // connection without escaping that transaction. Record an aggregate
             // rather than claim attempted inputs were actually written.
             const records = returned
-            const count =
-              result && typeof result === 'object' && 'count' in result
-                ? result.count
-                : records.length
+            const count = affected ?? records.length
             const previousByIdentity = new Map(
               before.map((row) => [identity(row), row])
             )

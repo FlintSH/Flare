@@ -15,7 +15,7 @@ function isApiPath(pathname: string) {
 
 /**
  * Creates Flare's Hono application with request-context middleware, security
- * headers, static assets, all 128 Web-Standard route handlers, SPA shell
+ * headers, static assets, all 123 Web-Standard route handlers, SPA shell
  * routes, and Zero-JS public share pages.
  */
 export function createApp(): Hono {

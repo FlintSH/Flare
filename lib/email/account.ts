@@ -56,7 +56,7 @@ export async function sendAccountToken(
   if (!config.enabled || !email)
     throw new EmailHttpError('Email is unavailable.')
   const link = EMAIL_LINKS[purpose]
-  const expiresAt = new Date(Date.now() + link.lifetime(config))
+  const expiresAt = new Date(Date.now() + link.lifetime)
   const { token, record } = await issueEmailToken(tx, {
     userId: user.id,
     email,

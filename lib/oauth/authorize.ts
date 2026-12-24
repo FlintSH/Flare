@@ -6,17 +6,15 @@ import { setAuditTarget } from '@/lib/audit'
 import { lockSettings, lockUserRow } from '@/lib/database/locks'
 import { prisma } from '@/lib/database/prisma'
 import { AccessError, HttpError } from '@/lib/http/errors'
-import {
-  API_SCOPE_CATALOG,
-  isAdminScope,
-} from '@/lib/integrations/bearer-routes'
+import { isAdminScope, scopeLabels } from '@/lib/integrations/bearer-routes'
 import { hashApiToken } from '@/lib/integrations/tokens'
-import { scopeAvailable } from '@/lib/mcp/catalog'
+import { scopesBeyondRole } from '@/lib/mcp/catalog'
 import { administrationOn } from '@/lib/mcp/settings'
 import {
   type PermissionSubject,
   hasPermission,
 } from '@/lib/permissions/catalog'
+import { escapeHtml } from '@/lib/security/html'
 import { newLinkToken } from '@/lib/security/link-token'
 
 import { findClient, onOwnOrigin, redirectMatches } from './clients'
@@ -27,7 +25,7 @@ import {
   MAX_STATE_LENGTH,
   PENDING_SECONDS,
 } from './constants'
-import { SIGN_IN_SCOPES, isMcpResource, issuer, mcpResource } from './urls'
+import { SIGN_IN_SCOPES, isMcpResource, issuer } from './urls'
 
 /** A sign-in request that passed every check, ready to show the person. */
 export type AuthorizeRequest = {
@@ -35,7 +33,6 @@ export type AuthorizeRequest = {
   redirectUri: string
   codeChallenge: string
   state: string | null
-  resource: string
   /** The most the person may grant: what the client asked for, or everything. */
   scopeCeiling: string[]
 }
@@ -133,7 +130,6 @@ export async function validateAuthorize(
     codeChallenge,
     // As the client sent it, to be handed back unchanged.
     state: typeof state === 'string' ? state : null,
-    resource: mcpResource(request),
     scopeCeiling: asked.length ? asked : [...SIGN_IN_SCOPES],
   }
 }
@@ -149,7 +145,6 @@ const consentRequest = z.object({
   redirectUri: z.string(),
   codeChallenge: z.string(),
   state: z.string().nullable(),
-  resource: z.string(),
   scopeCeiling: z.array(z.string()),
   userId: z.string(),
   exp: z.number(),
@@ -193,7 +188,6 @@ export function signConsentRequest(
       redirectUri: request.redirectUri,
       codeChallenge: request.codeChallenge,
       state: request.state,
-      resource: request.resource,
       scopeCeiling: request.scopeCeiling,
       userId,
       exp: Math.floor(now / 1000) + PENDING_SECONDS,
@@ -233,27 +227,12 @@ export const consentDecision = z.object({
   scopes: z.array(z.string().max(64)).max(64).default([]),
 })
 
-const scopeLabels = (scopes: readonly string[]) =>
-  scopes
-    .map(
-      (scope) =>
-        `"${API_SCOPE_CATALOG.find((entry) => entry.scope === scope)?.label ?? scope}"`
-    )
-    .join(', ')
-
 const refused = (message: string) => new HttpError(400, message)
 
 /**
  * The client's redirect address with the answer's parameters added, and the
- * issuer with them (RFC 9207).
- *
- * This is the only place Flare builds an address of a client to send a
- * browser to, and it is called in exactly two cases, both from the consent
- * decision of a signed-in person: with a code when they approved, and with
- * `access_denied` when they cancelled. Nothing before the consent screen
- * redirects to a client, whatever is wrong with its request: anyone can
- * register a client, and a link to Flare must not be a way to land people on
- * an address a stranger registered.
+ * issuer with them (RFC 9207). Only the consent decision of a signed-in person
+ * may send a browser to it (see `AuthorizeRefusal`).
  *
  * The address is used byte for byte as the client sent it, with the answer
  * appended to its query. Parsing and writing it again would change it:
@@ -281,22 +260,16 @@ function clientRedirect(
 }
 
 /**
- * The person's answer on the consent screen. Denying sends the client back
- * with `access_denied`. Approving needs the permission that creating a token
- * needs, scopes within what the client asked for and what the account's role
- * can use, and room for another connection; it then creates the code the
- * client redeems, bound to everything the request named, and answers where
- * to send the browser. The code is stored as a digest and never logged.
- * An `admin:*` scope is granted only while administration through MCP is
- * on, and this is one of the two places it can be: the other is creating a
- * named token. Editing a connection later never adds one.
+ * The person's answer on the consent screen, answered with where to send the
+ * browser. The code is stored as a digest and never logged. An `admin:*` scope
+ * is granted only here and when a named token is created; editing a connection
+ * later never adds one.
  *
  * `user.sessionVersion` is the version of the session that sent the answer.
  * The code is created under the account's row lock, and only while the
  * account is still on that version: signing out everywhere takes the same
- * lock, deletes the account's codes and moves the version on, so an answer
- * sent before it and written after it creates nothing. The code records the
- * version, and redeeming it checks once more.
+ * lock and moves the version on, so an answer sent before it and written after
+ * it creates nothing.
  */
 export async function decideConsent(
   user: { id: string; sessionVersion: number } & PermissionSubject,
@@ -348,15 +321,7 @@ export async function decideConsent(
     )
   const administration = admin.length > 0 && (await administrationOn())
   if (admin.length && !administration) throw administrationOff()
-  const unavailable = scopes.filter(
-    (scope) =>
-      !scopeAvailable(
-        scope,
-        (permission) => hasPermission(user, permission),
-        true,
-        administration
-      )
-  )
+  const unavailable = scopesBeyondRole(user, scopes, administration)
   if (unavailable.length)
     throw refused(
       `Your role does not allow ${scopeLabels(unavailable)}. Remove ${unavailable.length === 1 ? 'it' : 'them'} and try again.`
@@ -406,7 +371,6 @@ export async function decideConsent(
         userId: user.id,
         redirectUri: consent.redirectUri,
         codeChallenge: consent.codeChallenge,
-        resource: consent.resource,
         scopes,
         sessionVersion: account.sessionVersion,
         expiresAt: new Date(now.getTime() + CODE_SECONDS * 1000),
@@ -416,22 +380,12 @@ export async function decideConsent(
   return { redirect: clientRedirect(request, consent, { code }) }
 }
 
-const escapeHtml = (text: string) =>
-  text.replace(
-    /[&<>"']/g,
-    (character) =>
-      ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[
-        character
-      ]!
-  )
-
 /**
  * The page a person sees when a sign-in cannot even be sent back to the app
  * that started it. It is static: no script, nothing loaded, never framed,
  * and it links nowhere.
  */
 export function errorPage(message: string): Response {
-  const title = 'This sign-in cannot continue'
   return new Response(
     `<!doctype html>
 <html lang="en">
@@ -439,7 +393,7 @@ export function errorPage(message: string): Response {
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex">
-<title>${escapeHtml(title)} · Flare</title>
+<title>This sign-in cannot continue · Flare</title>
 <style>
 body{margin:0;min-height:100vh;display:grid;place-items:center;font:16px/1.5 system-ui,sans-serif;background:#f8fafc;color:#0f172a}
 main{max-width:28rem;padding:2rem}
@@ -450,7 +404,7 @@ p{margin:0;color:#475569}
 </head>
 <body>
 <main>
-<h1>${escapeHtml(title)}</h1>
+<h1>This sign-in cannot continue</h1>
 <p>${escapeHtml(message)}</p>
 </main>
 </body>

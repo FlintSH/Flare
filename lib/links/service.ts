@@ -10,7 +10,7 @@ import type {
   AccountShortLink,
   AccountShortLinkPage,
   ShortLink,
-} from '@/lib/links/schema'
+} from '@/lib/links/url'
 
 class ShortLinkError extends HttpError {
   constructor(message: string, status: number) {
@@ -182,10 +182,13 @@ export async function deleteOwnShortLink(userId: string, id: string) {
   }
 }
 
-/** One page of an account's links for moderators, newest first: 10 unless asked, at most 100. */
+/**
+ * One page of an account's links, newest first: 10 unless asked, at most 100.
+ * An `offset` starts anywhere, in place of a page number.
+ */
 export async function listAccountShortLinks(
   userId: string,
-  query: { page: number; limit: number; search: string }
+  query: { page?: number; offset?: number; limit: number; search: string }
 ): Promise<AccountShortLinkPage> {
   const where: Prisma.ShortenedUrlWhereInput = {
     userId,
@@ -199,14 +202,15 @@ export async function listAccountShortLinks(
       : {}),
   }
   const total = await prisma.shortenedUrl.count({ where })
-  const { page, pages, limit, skip } = pageWindow(total, query, {
-    defaultLimit: 10,
-    maxLimit: 100,
-  })
+  const { page, pages, limit, skip } = pageWindow(
+    total,
+    { page: 1, ...query },
+    { defaultLimit: 10, maxLimit: 100 }
+  )
   const links = await prisma.shortenedUrl.findMany({
     where,
     orderBy: { createdAt: 'desc' },
-    skip,
+    skip: query.offset ?? skip,
     take: limit,
     select: { ...shortLinkSelect, userId: false },
   })
@@ -216,10 +220,7 @@ export async function listAccountShortLinks(
   }
 }
 
-/**
- * One link of an account, by its id or else by its code, for moderators who
- * name a link the way its owner would; null when the account has none such.
- */
+/** One link of an account, by its id or else by its code; null when the account has none such. */
 export async function findAccountShortLink(
   userId: string,
   { id, shortCode }: { id: string; shortCode: string }
@@ -234,7 +235,7 @@ export async function findAccountShortLink(
   return link && linkView(link)
 }
 
-/** Moderators delete by account and id together; any other link is missing. */
+/** Deletes by account and id together; any other link is missing. */
 export async function deleteAccountShortLink(userId: string, id: string) {
   const { count } = await prisma.shortenedUrl.deleteMany({
     where: { id, userId },

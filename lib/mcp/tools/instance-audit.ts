@@ -10,8 +10,8 @@ import { unavailable } from '@/lib/http/errors'
 import { compact } from '../results'
 import { ToolError, defineTool } from '../tool'
 
-export const AUDIT_PAGE = 50
-export const AUDIT_PAGE_MAX = 100
+const AUDIT_PAGE = 50
+const AUDIT_PAGE_MAX = 100
 
 const auditEventSchema = z.object({
   id: z.string(),
@@ -61,10 +61,7 @@ function auditEventRow(event: AuditEvent): z.infer<typeof auditEventSchema> {
     method: event.method ?? undefined,
     route: event.route ?? undefined,
     status: event.status ?? undefined,
-    details:
-      details && typeof details === 'object' && Object.keys(details).length
-        ? details
-        : undefined,
+    details: details && Object.keys(details).length ? details : undefined,
   })
 }
 

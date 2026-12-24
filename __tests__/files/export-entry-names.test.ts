@@ -31,6 +31,12 @@ describe('data export entry names', () => {
     ])
   })
 
+  it('keeps the last part of a name saved as a path', () => {
+    expect(
+      nameAll(['C:\\Users\\me\\shot.png', 'photos/2026/notes.txt'])
+    ).toEqual(['files/2026-10-01/shot.png', 'files/2026-10-01/notes.txt'])
+  })
+
   it('skips numbers that a literal file name already uses', () => {
     expect(
       nameAll(['report.pdf', 'report (2).pdf', 'report.pdf', 'report.pdf'])

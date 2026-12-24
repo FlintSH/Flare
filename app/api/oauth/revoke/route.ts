@@ -10,9 +10,6 @@ import {
 } from '@/lib/oauth/http'
 import { revokeByToken } from '@/lib/oauth/tokens'
 
-export const runtime = 'nodejs'
-export const dynamic = 'force-dynamic'
-
 const api = routes('/api/oauth/revoke', {
   ...clientRoutes,
   audit: { action: 'oauth.revoke', category: AUDIT_CATEGORY },

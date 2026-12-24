@@ -6,6 +6,7 @@ import {
   createShortLink,
   deleteAccountShortLink,
   deleteOwnShortLink,
+  findAccountShortLink,
   followShortLink,
   listAccountShortLinks,
   listOwnShortLinks,
@@ -279,6 +280,25 @@ describe('moderating an account', () => {
     expect(links.findMany).toHaveBeenCalledWith(
       expect.objectContaining({ skip: 200, take: 100 })
     )
+  })
+
+  it('starts at an offset in place of a page', async () => {
+    links.count.mockResolvedValue(250)
+    links.findMany.mockResolvedValue([])
+    await listAccountShortLinks('member', { offset: 7, limit: 20, search: '' })
+    expect(links.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({ skip: 7, take: 20 })
+    )
+  })
+
+  it('finds a link by its ID or its code only among the account’s own', async () => {
+    links.findFirst.mockResolvedValue(null)
+    const named = { id: 'cm_link', shortCode: 'aB3_dE' }
+    expect(await findAccountShortLink('member', named)).toBeNull()
+    expect(links.findFirst.mock.calls.map(([query]) => query.where)).toEqual([
+      { id: 'cm_link', userId: 'member' },
+      { shortCode: 'aB3_dE', userId: 'member' },
+    ])
   })
 
   it('answers an account without links with page 1 of 0', async () => {

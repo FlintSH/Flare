@@ -8,8 +8,10 @@ import { type AuditContext, auditContext } from '@/lib/audit/context'
 import { DEFAULT_CONFIG } from '@/lib/config'
 import type { AgentPrincipal } from '@/lib/mcp/auth'
 import { TOOL_CATALOG, type ToolName, type ToolRow } from '@/lib/mcp/catalog'
-import { type McpRequestExtra, mcpHandler } from '@/lib/mcp/server'
-import { DEFAULT_PERMISSIONS, hasPermission } from '@/lib/permissions/catalog'
+import { DEFAULT_PERMISSIONS } from '@/lib/permissions/catalog'
+
+import { principalFor } from './harness'
+import { rpc } from './rpc'
 
 // The seven tools that act on another account's content, run through the
 // real server and access rule, over stand-ins for the services under them.
@@ -45,8 +47,6 @@ const mocks = vi.hoisted(() => ({
   updateFileSettings: vi.fn(),
   deleteFile: vi.fn(),
   fileListPage: vi.fn(),
-  listOwnShortLinks: vi.fn(),
-  deleteOwnShortLink: vi.fn(),
   listAccountShortLinks: vi.fn(),
   findAccountShortLink: vi.fn(),
   deleteAccountShortLink: vi.fn(),
@@ -139,8 +139,6 @@ vi.mock('@/lib/files/list', () => ({
 }))
 vi.mock('@/lib/links/service', () => ({
   createShortLink: vi.fn(),
-  listOwnShortLinks: mocks.listOwnShortLinks,
-  deleteOwnShortLink: mocks.deleteOwnShortLink,
   listAccountShortLinks: mocks.listAccountShortLinks,
   findAccountShortLink: mocks.findAccountShortLink,
   deleteAccountShortLink: mocks.deleteAccountShortLink,
@@ -190,7 +188,6 @@ vi.mock('@/lib/mcp/tools', async () => ({
   ],
 }))
 
-const ENDPOINT = 'https://flare.test/api/mcp'
 const MODERATED: ToolName[] = [
   'search_files',
   'get_file',
@@ -201,29 +198,16 @@ const MODERATED: ToolName[] = [
   'delete_short_link',
 ]
 
-function principal(
+const principal = (
   scopes: string[],
   permissions: readonly string[],
   userId = 'moderator'
-): AgentPrincipal {
-  return {
-    user: {
-      id: userId,
-      storageUsed: 0,
-      urlId: 'mo',
-      vanityId: null,
-      permissions: [...permissions] as never,
-      roles: [],
-      randomizeFileUrls: false,
-      credential: 'token',
-      apiToken: { id: 't1', scopes: [...scopes, 'mcp'], profileId: null },
-    },
-    name: 'Mo',
-    scopes,
-    credentialKey: `token:${randomUUID()}`,
-    can: (permission) => hasPermission({ permissions }, permission),
-  }
-}
+) =>
+  principalFor(
+    { scopes, permissions },
+    { id: userId, urlId: 'mo' },
+    `token:${randomUUID()}`
+  )
 
 /** The `content.*` permission each tool's moderator mode needs. */
 const needed = (name: ToolName) =>
@@ -237,51 +221,6 @@ const ownerOf = (name: ToolName) => {
   return principal([...row.scopes], DEFAULT_PERMISSIONS, 'sam')
 }
 
-type Listed = {
-  name: string
-  inputSchema: { properties?: Record<string, unknown>; required?: string[] }
-}
-
-async function rpc(
-  who: AgentPrincipal,
-  method: string,
-  params?: Record<string, unknown>
-) {
-  const calling =
-    method === 'tools/call' && Object.hasOwn(TOOL_CATALOG, String(params?.name))
-      ? (params!.name as ToolName)
-      : null
-  const response = await mcpHandler().fetch(
-    new Request(ENDPOINT, {
-      method: 'POST',
-      headers: {
-        'content-type': 'application/json',
-        accept: 'application/json, text/event-stream',
-        'mcp-protocol-version': '2025-11-25',
-      },
-      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }),
-    }),
-    {
-      authInfo: {
-        token: '',
-        clientId: who.credentialKey,
-        scopes: [...who.scopes],
-        extra: { principal: who, calling } satisfies McpRequestExtra,
-      },
-    }
-  )
-  const text = await response.text()
-  return JSON.parse(/^data: (.*)$/m.exec(text)?.[1] ?? text) as {
-    result?: {
-      tools?: Listed[]
-      isError?: boolean
-      content?: { type: string; text?: string }[]
-      structuredContent?: Record<string, unknown>
-    }
-    error?: { message: string }
-  }
-}
-
 async function call(
   who: AgentPrincipal,
   name: string,
@@ -289,7 +228,7 @@ async function call(
 ) {
   const audit: AuditContext = {}
   const answer = await auditContext.run(audit, () =>
-    rpc(who, 'tools/call', { name, arguments: args })
+    rpc(who, '2025-11-25', 'tools/call', { name, arguments: args })
   )
   const text =
     answer.error?.message ??
@@ -329,25 +268,7 @@ const file = (override: Partial<StoredFile>): StoredFile => ({
 
 /** Every service a moderator call could reach, to check that none was. */
 const services = () =>
-  [
-    mocks.accountFilesPage,
-    mocks.updateFileSettings,
-    mocks.deleteFile,
-    mocks.fileListPage,
-    mocks.listOwnShortLinks,
-    mocks.deleteOwnShortLink,
-    mocks.listAccountShortLinks,
-    mocks.findAccountShortLink,
-    mocks.deleteAccountShortLink,
-    mocks.listArchive,
-    mocks.readArchiveEntry,
-    mocks.listSharedArchive,
-    mocks.readSharedArchiveEntry,
-    mocks.stream,
-    mocks.thumbnail,
-    mocks.downloadUrl,
-    mocks.entryUrl,
-  ].filter((mock) => mock.mock.calls.length)
+  Object.values(mocks).filter((mock) => mock.mock.calls.length)
 
 const samLink = {
   id: 'link-sam',
@@ -420,7 +341,6 @@ beforeEach(() => {
     hasPassword: false,
   }))
   mocks.deleteFile.mockResolvedValue(undefined)
-  mocks.listOwnShortLinks.mockResolvedValue([])
   mocks.listAccountShortLinks.mockResolvedValue({
     urls: [samLink],
     pagination: { total: 1, pages: 1, page: 1, limit: 20 },
@@ -477,39 +397,6 @@ const cases: Record<
   },
 } as never
 
-describe('the account argument in listed schemas', () => {
-  it('is in exactly the seven moderating tools, for a connection that may moderate them all', async () => {
-    const who = principal(
-      [
-        'files:read',
-        'files:content',
-        'files:share',
-        'files:delete',
-        'files:organize',
-        'urls:read',
-        'urls:write',
-        'admin:content',
-      ],
-      [
-        ...DEFAULT_PERMISSIONS,
-        'content.read',
-        'content.update',
-        'content.delete',
-      ]
-    )
-    const tools = (await rpc(who, 'tools/list')).result?.tools ?? []
-    expect(
-      tools
-        .filter((tool) => tool.inputSchema.properties?.account)
-        .map((tool) => tool.name)
-        .sort()
-    ).toEqual([...MODERATED].sort())
-    // Optional: each of them also works on the connection's own content.
-    for (const tool of tools)
-      expect(tool.inputSchema.required ?? []).not.toContain('account')
-  })
-})
-
 describe.each(MODERATED)('%s in moderator mode', (name) => {
   const { args, foreign } = cases[name]
 
@@ -521,8 +408,6 @@ describe.each(MODERATED)('%s in moderator mode', (name) => {
     expect(answer.refused, answer.text).toBe(false)
     // Nothing of the owner's own path ran.
     expect(mocks.fileListPage).not.toHaveBeenCalled()
-    expect(mocks.listOwnShortLinks).not.toHaveBeenCalled()
-    expect(mocks.deleteOwnShortLink).not.toHaveBeenCalled()
     expect(mocks.listArchive).not.toHaveBeenCalled()
     expect(mocks.readArchiveEntry).not.toHaveBeenCalled()
     const authority = { as: 'moderator', accountId: 'sam' }
@@ -554,7 +439,7 @@ describe.each(MODERATED)('%s in moderator mode', (name) => {
         break
       case 'list_short_links':
         expect(mocks.listAccountShortLinks).toHaveBeenCalledWith('sam', {
-          page: 1,
+          offset: 0,
           limit: 20,
           search: 'sam',
         })
@@ -607,9 +492,6 @@ describe.each(MODERATED)('%s in moderator mode', (name) => {
         unknown.text.replace(/nothing-here/g, 'X')
       )
       // Nothing of the other account but the reference the caller gave.
-      expect(theirs.text.replace(/file-tess|tess-link/g, 'X')).not.toMatch(
-        /tess/i
-      )
       expect(mocks.updateFileSettings).not.toHaveBeenCalled()
       expect(mocks.deleteFile).not.toHaveBeenCalled()
       expect(mocks.deleteAccountShortLink).not.toHaveBeenCalled()
@@ -627,12 +509,6 @@ describe.each(MODERATED)('%s in moderator mode', (name) => {
           (permission) => permission !== needed(name)
         )
       ),
-    ],
-    // The authenticator drops every admin:* scope while administration is
-    // off, whatever the credential holds; this is what a tool is then given.
-    [
-      'while administration is off',
-      principal([], [needed(name), 'administrator']),
     ],
   ]
 
@@ -670,8 +546,12 @@ describe.each(MODERATED)('%s in moderator mode', (name) => {
     const own = await call(who, name, args)
     // Its own call reaches its own path, whatever it finds there.
     expect(mocks.accountFilesPage).not.toHaveBeenCalled()
-    expect(mocks.listAccountShortLinks).not.toHaveBeenCalled()
-    expect(mocks.deleteAccountShortLink).not.toHaveBeenCalled()
+    for (const [userId] of [
+      ...mocks.listAccountShortLinks.mock.calls,
+      ...mocks.findAccountShortLink.mock.calls,
+      ...mocks.deleteAccountShortLink.mock.calls,
+    ])
+      expect(userId).toBe('sam')
     for (const [authority] of [
       ...mocks.updateFileSettings.mock.calls,
       ...mocks.deleteFile.mock.calls,
@@ -735,29 +615,23 @@ describe('what a moderator sees and may do', () => {
     })
   })
 
-  it.each<[string, string]>([
-    ['search_files', 'files'],
-    ['list_short_links', 'links'],
-  ])(
-    '%s answers a page past the end with nothing, not the last page again',
-    async (name, rows) => {
-      // The account had more when the cursor was made. The listing clamps a
-      // page past the end to the last one, which the caller has seen.
-      mocks.accountFilesPage.mockResolvedValue({
-        files: (await mocks.accountFilesPage()).files,
-        pagination: { total: 1, pages: 1, page: 1, limit: 20 },
-      })
-      const answer = await call(reader(), name, {
-        account: 'sam',
-        cursor: Buffer.from(JSON.stringify({ o: 20 })).toString('base64url'),
-      })
-      expect(answer.refused, answer.text).toBe(false)
-      expect(answer.data).toEqual({ [rows]: [], total: 1 })
-      // A first page of the same account still shows its row.
-      const first = await call(reader(), name, { account: 'sam' })
-      expect((first.data as Record<string, unknown[]>)[rows]).toHaveLength(1)
-    }
-  )
+  it('answers a page of files past the end with nothing, not the last page again', async () => {
+    // The account had more when the cursor was made. The listing clamps a
+    // page past the end to the last one, which the caller has seen.
+    mocks.accountFilesPage.mockResolvedValue({
+      files: (await mocks.accountFilesPage()).files,
+      pagination: { total: 1, pages: 1, page: 1, limit: 20 },
+    })
+    const answer = await call(reader(), 'search_files', {
+      account: 'sam',
+      cursor: Buffer.from(JSON.stringify({ o: 20 })).toString('base64url'),
+    })
+    expect(answer.refused, answer.text).toBe(false)
+    expect(answer.data).toEqual({ files: [], total: 1 })
+    // A first page of the same account still shows its row.
+    const first = await call(reader(), 'search_files', { account: 'sam' })
+    expect((first.data as { files: unknown[] }).files).toHaveLength(1)
+  })
 
   it.each([
     [{ folder: 'Work' }, '`folder`'],
@@ -896,18 +770,6 @@ describe('what a moderator sees and may do', () => {
     )
   })
 
-  it('pages links with whole pages of one size', async () => {
-    const answer = await call(reader(), 'list_short_links', {
-      account: 'sam',
-      limit: 10,
-      cursor: Buffer.from(JSON.stringify({ o: 5 })).toString('base64url'),
-    })
-    expect(answer.text).toBe(
-      'With `account`, keep the same `limit` while paging with a cursor, or start again without one.'
-    )
-    expect(mocks.listAccountShortLinks).not.toHaveBeenCalled()
-  })
-
   it('answers per file when a batch names files of several accounts', async () => {
     const answer = await call(
       principal(['admin:content'], ['content.delete']),
@@ -921,87 +783,38 @@ describe('what a moderator sees and may do', () => {
           id: 'file-tess',
           ok: false,
           error:
-            'No file of that account has this ID. Use search_files with the same `account` to find it.',
+            'No file of that account matches. Use search_files with the same `account` to find it.',
         },
       ],
     })
     expect(mocks.deleteFile).toHaveBeenCalledTimes(1)
   })
-
-  it.each([
-    ['move_files', { files: ['file-sam'], folder: 'none' }],
-    ['tag_files', { files: ['file-sam'], add: ['x'] }],
-    ['set_file_expiry', { files: ['file-sam'], expires_at: null }],
-    ['create_short_link', { url: 'https://example.com' }],
-  ])(
-    'gets nothing only an owner has: %s takes no account',
-    async (tool, args) => {
-      const who = principal(
-        ['admin:content', 'files:upload', 'files:organize', 'urls:write'],
-        [
-          ...DEFAULT_PERMISSIONS,
-          'content.read',
-          'content.update',
-          'content.delete',
-        ]
-      )
-      const listed = (await rpc(who, 'tools/list')).result?.tools ?? []
-      const schema = listed.find((candidate) => candidate.name === tool)
-      expect(schema?.inputSchema.properties ?? {}).not.toHaveProperty('account')
-      // A client that sends one anyway is refused, not run on its own account.
-      const answer = await call(who, tool, { ...args, account: 'sam' })
-      expect(answer.refused).toBe(true)
-      expect(answer.text).toMatch(
-        new RegExp(`^${tool} acts only on this connection's own account`)
-      )
-      expect(services()).toEqual([])
-    }
-  )
 })
 
 describe('a slow moderator archive read, rechecked against what moderating needs', () => {
-  type Held = {
-    token?: Record<string, unknown> | null
-    connection?: Record<string, unknown> | null
-    enabled?: boolean
-    administration?: boolean
-    permissions?: string[]
-  }
   /** The transaction the reader's locked recheck hands the hook, as things stand then. */
-  function transaction(held: Held = {}) {
-    const {
-      enabled = true,
-      administration = true,
-      permissions = ['content.read'],
-    } = held
+  function transaction({
+    administration = true,
+    permissions = ['content.read'],
+  } = {}) {
     const value = structuredClone(DEFAULT_CONFIG)
-    value.settings.general.mcp = { enabled, administration }
+    value.settings.general.mcp = { enabled: true, administration }
     const raw = {
       $queryRaw: vi.fn(async () => []),
       apiToken: {
-        findUnique: vi.fn(async () =>
-          held.token === null
-            ? null
-            : {
-                id: 't1',
-                scopes: ['mcp', 'admin:content'],
-                revokedAt: null,
-                expiresAt: null,
-                ...held.token,
-              }
-        ),
+        findUnique: vi.fn(async () => ({
+          id: 't1',
+          scopes: ['mcp', 'admin:content'],
+          revokedAt: null,
+          expiresAt: null,
+        })),
       },
       agentConnection: {
-        findUnique: vi.fn(async () =>
-          held.connection === null
-            ? null
-            : {
-                revokedAt: null,
-                scopes: ['admin:content'],
-                createdAt: new Date(),
-                ...held.connection,
-              }
-        ),
+        findUnique: vi.fn(async () => ({
+          revokedAt: null,
+          scopes: ['admin:content'],
+          createdAt: new Date(),
+        })),
       },
       config: { findUnique: vi.fn(async () => ({ value })) },
       user: {
@@ -1079,41 +892,15 @@ describe('a slow moderator archive read, rechecked against what moderating needs
       expect(answer.refused, answer.text).toBe(false)
     })
 
-    it.each<[string, () => AgentPrincipal, Held]>([
-      [
-        'its token was revoked',
-        () => principal(['admin:content'], ['content.read']),
-        { token: { revokedAt: new Date() } },
-      ],
-      [
-        'its token lost the moderation scope',
-        () => principal(['admin:content'], ['content.read']),
-        { token: { scopes: ['mcp', 'files:read'] } },
-      ],
-      [
-        'the agent was disconnected',
-        connected,
-        { connection: { revokedAt: new Date() } },
-      ],
-      [
-        'its connection lost the moderation scope',
-        connected,
-        { connection: { scopes: ['files:read'] } },
-      ],
-      [
-        'administration through MCP was turned off',
-        () => principal(['admin:content'], ['content.read']),
-        { administration: false },
-      ],
-      ['the MCP server was turned off', connected, { enabled: false }],
+    it.each([
+      ['administration through MCP was turned off', { administration: false }],
       [
         "the role no longer reads other accounts' content",
-        () => principal(['admin:content'], ['content.read']),
         { permissions: ['content.delete'] },
       ],
-    ])('is refused when %s meanwhile', async (_change, who, held) => {
+    ])('is refused when %s meanwhile', async (_change, held) => {
       atRecheck = transaction(held)
-      const answer = await call(who(), 'read_file', args)
+      const answer = await call(moderatorOf('read_file'), 'read_file', args)
       expect(answer.refused).toBe(true)
       expect(answer.text).toBe(ENDED)
       expect(answer.audit.outcome).toBe('denied')

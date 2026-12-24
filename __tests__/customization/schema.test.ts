@@ -15,7 +15,7 @@ import {
 } from '@/lib/customization/state'
 import { themeStyles } from '@/lib/customization/theme'
 import { renderEmbedCard } from '@/lib/embeds/card'
-import { instanceEmbedCard } from '@/lib/embeds/schema'
+import { instanceEmbedCard } from '@/lib/embeds/defaults'
 
 describe('appearance migration and portable packs', () => {
   it('preserves legacy appearance while adding disabled studio defaults', () => {

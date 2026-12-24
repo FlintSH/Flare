@@ -1,14 +1,14 @@
 import * as z from 'zod'
 
 import { setAuditTarget } from '@/lib/audit'
-import { tagRoutes } from '@/lib/tags/http'
-import { createTag, deleteTag, listTags, updateTag } from '@/lib/tags/manage'
 import {
   TAG_NAME_MAX_LENGTH,
   TAG_RULE_MAX_LENGTH,
   type TagView,
-  tagInputSchema,
-} from '@/lib/tags/schema'
+} from '@/lib/tags/constants'
+import { tagRoutes } from '@/lib/tags/http'
+import { createTag, deleteTag, listTags, updateTag } from '@/lib/tags/manage'
+import { tagInputSchema } from '@/lib/tags/schema'
 import { applyTagToExistingFiles } from '@/lib/tags/service'
 
 import { compact, decodeCursor, pageOf } from '../results'

@@ -1,23 +1,16 @@
-import { z } from 'zod'
-
-import { prisma } from '@/lib/database/prisma'
-import { requireSession } from '@/lib/http/access'
 import { HttpError } from '@/lib/http/errors'
-import { parseInput, readJson } from '@/lib/http/request'
 import { publicOrigin } from '@/lib/security/public-origin'
-import { generatorProfile } from '@/lib/uploads/profiles'
 
+import { uploaderClients } from '.'
 import {
   SHARE_LINK_PATH,
-  UPLOADER_DOWNLOAD_PERMISSION,
   type UploaderClientId,
   type UploaderOptions,
-  uploaderClients,
-} from '.'
+} from './catalog'
 import { bashScript, flameshotScript, spectacleScript } from './scripts'
 
 interface UploaderTarget {
-  /** The public `/api/files` URL, selecting the profile when there is one. */
+  /** The public `/api/files` URL. */
   uploadUrl: URL
   token: string
   /** What iTake names this uploader after. */
@@ -105,9 +98,8 @@ export function uploaderToolOptions<Id extends UploaderClientId>(
 }
 
 /**
- * A tool's file for one credential. A named token made for the tool carries
- * its upload settings itself, so its file selects no profile: pass
- * `profileId` only for the account's upload token, which has none.
+ * A tool's file for one named token. The token carries its upload settings
+ * itself, so the file selects no profile.
  */
 export function uploaderFile<Id extends UploaderClientId>(
   id: Id,
@@ -117,63 +109,19 @@ export function uploaderFile<Id extends UploaderClientId>(
     token: string
     label: string
     accountName: string | null
-    profileId?: string
   }
 ): UploaderFile {
   const client = uploaderClients[id]
-  const uploadUrl = publicUploadUrl()
-  if (credential.profileId)
-    uploadUrl.searchParams.set('profileId', credential.profileId)
   return {
     filename: `${filenameStem(credential.accountName)}-${client.fileName(options)}`,
     contentType: client.contentType,
     content: renderers[id](
-      { uploadUrl, token: credential.token, label: credential.label },
+      {
+        uploadUrl: publicUploadUrl(),
+        token: credential.token,
+        label: credential.label,
+      },
       options
     ),
   }
-}
-
-/**
- * POST bodies may also name the profile, as earlier dashboards did; it wins
- * over the query.
- */
-const postedProfile = z.object({ profileId: z.string().max(100).optional() })
-
-/**
- * The download routes under `/api/profile`, which hand out the account's
- * upload token. Every client file is a credential: saved as a file and never
- * cached.
- */
-export async function uploaderClientResponse<Id extends UploaderClientId>(
-  id: Id,
-  request: Request
-): Promise<Response> {
-  const { user } = await requireSession(request, UPLOADER_DOWNLOAD_PERMISSION)
-  const client = uploaderClients[id]
-  const body = client.method === 'POST' ? await readJson(request) : {}
-  const { profileId } = parseInput(postedProfile, body)
-  const options = parseInput(client.options, body)
-  const account = await prisma.user.findUnique({
-    where: { id: user.id },
-    select: { uploadToken: true, name: true },
-  })
-  if (!account) throw new HttpError(404, 'User not found')
-  const profile = await generatorProfile(
-    user.id,
-    profileId ?? new URL(request.url).searchParams.get('profileId')
-  )
-  const file = uploaderFile(id, options, {
-    token: account.uploadToken,
-    label: profile?.name ?? 'Account defaults',
-    accountName: account.name,
-    profileId: profile?.id,
-  })
-  return new Response(file.content, {
-    headers: {
-      'Content-Type': file.contentType,
-      'Content-Disposition': `attachment; filename="${file.filename}"`,
-      'Cache-Control': 'private, no-store',
-    },
-  })
 }

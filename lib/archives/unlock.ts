@@ -1,6 +1,7 @@
 import { createHmac, hkdfSync, randomBytes, timingSafeEqual } from 'node:crypto'
 
 import { ARCHIVE_UNLOCK_SECONDS } from '@/lib/archives/shared'
+import { parseCookieHeader } from '@/lib/runtime/request-scope'
 import { publicOrigin } from '@/lib/security/public-origin'
 
 /**
@@ -12,10 +13,8 @@ import { publicOrigin } from '@/lib/security/public-origin'
  */
 export const ARCHIVE_UNLOCK_COOKIE = 'flare_archive_unlock'
 
-const keyState = Symbol.for('flare.archive.unlock-key')
-const processState = globalThis as typeof globalThis & {
-  [key: symbol]: unknown
-}
+// Without a stable secret, unlocks still work within this process.
+const processKey = randomBytes(32)
 
 function unlockKey(): Buffer {
   const secret = process.env.NEXTAUTH_SECRET
@@ -23,8 +22,7 @@ function unlockKey(): Buffer {
     return Buffer.from(
       hkdfSync('sha256', secret, 'flare-archive-unlock-v1', 'cookie', 32)
     )
-  // Without a stable secret, unlocks still work within this process.
-  return (processState[keyState] ??= randomBytes(32)) as Buffer
+  return processKey
 }
 
 /**
@@ -62,13 +60,8 @@ export function createArchiveUnlock(
 }
 
 export function readArchiveUnlock(request: Request) {
-  const header = request.headers.get('cookie')
-  if (!header) return null
-  for (const part of header.split(';')) {
-    const [name, ...value] = part.trim().split('=')
-    if (name === ARCHIVE_UNLOCK_COOKIE) return value.join('=')
-  }
-  return null
+  const cookies = parseCookieHeader(request.headers.get('cookie'))
+  return cookies.get(ARCHIVE_UNLOCK_COOKIE) ?? null
 }
 
 export function verifyArchiveUnlock(

@@ -8,7 +8,6 @@ import type {
 import type { Refresh } from './commands'
 import type { AgentConnection } from './connected-agents'
 
-/** A named token: an API token, or a screenshot tool's connection. */
 export type Token = {
   id: string
   name: string
@@ -20,7 +19,6 @@ export type Token = {
   /** The screenshot tool it was made for; null for a plain API token. */
   tool: string | null
   expiresAt: string | null
-  revokedAt: string | null
   lastUsedAt: string | null
   createdAt: string
 }
@@ -60,12 +58,9 @@ export type ToolDownload = {
   content: string
 }
 
-/** What the Connections card's rows and dialogs need to know about the account. */
 export type ConnectionsEnv = {
   can: (permission: Permission) => boolean
-  /** Whether the MCP server is on. */
   mcpOn: boolean
-  /** Whether administration through MCP is on. */
   administration: boolean
   /** Where agents connect, while the server is on. */
   agentUrl: string | null
@@ -75,6 +70,5 @@ export type ConnectionsEnv = {
   profiles: Snapshot['profiles']
   /** What uploads start from, for a role that cannot list upload profiles. */
   uploadBase?: EffectiveUploadSettings
-  /** Reads the lists again after a change. */
   refresh: Refresh
 }

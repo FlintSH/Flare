@@ -17,7 +17,7 @@ const SEARCH_TRANSACTION_OPTIONS = { maxWait: 10_000, timeout: 60_000 }
  * switch to a generic single-threaded index scan after five prepared calls on
  * skewed multi-user libraries.
  */
-function withSearchPlan<T>(
+export function withSearchPlan<T>(
   hasSearch: boolean,
   run: (db: Prisma.TransactionClient | typeof prisma) => Promise<T>
 ): Promise<T> {

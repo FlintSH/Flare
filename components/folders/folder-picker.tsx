@@ -52,11 +52,6 @@ export type FolderPickerProps = {
   disabled?: boolean
   /** Names the list for screen readers. */
   label?: string
-  /**
-   * Names the field a new folder is typed in, for screen readers. For a form
-   * with a field of its own called “New folder name”.
-   */
-  newFolderLabel?: string
   /** Draws the list in its own frame, as it sits in a dialog. */
   framed?: boolean
   /**
@@ -65,8 +60,6 @@ export type FolderPickerProps = {
    */
   onCreating?: (state: 'idle' | 'naming' | 'saving') => void
   className?: string
-  /** For the scrolling list, such as another maximum height. */
-  listClassName?: string
 }
 
 type Creating = 'idle' | 'naming' | 'saving'
@@ -225,12 +218,7 @@ function useNewFolder({
     try {
       folder = await createFolder(wanted, parent, signal)
     } catch (failure) {
-      if (!signal.aborted)
-        setError(
-          failure instanceof Error
-            ? failure.message
-            : 'Couldn’t create this folder. Try again.'
-        )
+      if (!signal.aborted) setError((failure as Error).message)
     }
     if (signal.aborted) return
     setBusy(false)
@@ -270,11 +258,9 @@ export function FolderPicker({
   canCreate: mayCreate,
   disabled = false,
   label = 'Folder',
-  newFolderLabel = 'New folder name',
   framed = false,
   onCreating,
   className,
-  listClassName,
 }: FolderPickerProps) {
   const { user } = usePermissions()
   const list = useFolders()
@@ -347,7 +333,6 @@ export function FolderPicker({
       <div className={cn(framed && 'rounded-xl border p-1')}>
         <FolderList
           label={label}
-          className={listClassName}
           state={view.state}
           chosen={value}
           busy={creating.busy}
@@ -362,12 +347,7 @@ export function FolderPicker({
         </FolderList>
         {/* The list scrolls above; this stays in view under it. */}
         {view.canCreate && (
-          <NewFolder
-            creating={creating}
-            label={newFolderLabel}
-            view={view}
-            disabled={disabled}
-          />
+          <NewFolder creating={creating} view={view} disabled={disabled} />
         )}
       </div>
       {creating.error && (
@@ -397,7 +377,6 @@ function showChosenRow(list: HTMLElement) {
 /** The scrolling list: its rows once the folders are known, or why not. */
 function FolderList({
   label,
-  className,
   state,
   chosen,
   busy,
@@ -405,7 +384,6 @@ function FolderList({
   children,
 }: {
   label: string
-  className?: string
   state: 'loading' | 'failed' | 'ready'
   /** The chosen folder, whose row the list keeps in view. */
   chosen: string | null | undefined
@@ -429,7 +407,7 @@ function FolderList({
       role="group"
       aria-label={label}
       aria-busy={state === 'loading' || busy}
-      className={cn(folderListClassName, 'max-h-[16.5rem]', className)}
+      className={cn(folderListClassName, 'max-h-[16.5rem]')}
     >
       {state === 'loading' && (
         <p className="p-3 text-sm text-muted-foreground">Loading folders…</p>
@@ -494,13 +472,10 @@ const underListClassName =
  */
 function NewFolder({
   creating,
-  label,
   view,
   disabled,
 }: {
   creating: ReturnType<typeof useNewFolder>
-  /** Names the name field for screen readers. */
-  label: string
   view: ReturnType<typeof pickerView>
   disabled: boolean
 }) {
@@ -510,7 +485,6 @@ function NewFolder({
     <div className={cn(view.divided && 'mt-1 border-t border-border/60 pt-1')}>
       {creating.naming ? (
         <NewFolderRow
-          label={label}
           name={creating.name}
           onNameChange={creating.setName}
           inside={inside}
@@ -572,7 +546,6 @@ function NewFolderButton({
 
 /** New folder, being named in the list: Enter makes it. */
 function NewFolderRow({
-  label,
   name,
   onNameChange,
   inside,
@@ -581,7 +554,6 @@ function NewFolderRow({
   onSubmit,
   onCancel,
 }: {
-  label: string
   name: string
   onNameChange: (name: string) => void
   /** The path of the folder it goes inside, when not the top level. */
@@ -597,7 +569,7 @@ function NewFolderRow({
       <div className="flex items-center gap-1.5">
         <Input
           autoFocus
-          aria-label={label}
+          aria-label="New folder name"
           placeholder="Folder name"
           enterKeyHint="done"
           value={name}

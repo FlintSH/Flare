@@ -1,5 +1,3 @@
-'use client'
-
 import {
   Ban,
   Copy,
@@ -42,7 +40,6 @@ import {
 } from './batch-summary'
 import { LinkFormatMenu } from './link-format'
 
-/** What the batch can do: open its folder, pause/resume, retry failed, copy, clear. */
 export function BatchActions({
   summary,
   tray,
@@ -89,7 +86,7 @@ export function BatchActions({
       {batchFolder && done.length > 0 && (
         <Button asChild variant="ghost" className="px-3">
           <Link href={libraryHref({ folder: batchFolder.id })}>
-            <Folder className="h-4 w-4" aria-hidden="true" />
+            <Folder className="h-4 w-4" />
             Open {batchFolder.name}
           </Link>
         </Button>
@@ -101,7 +98,7 @@ export function BatchActions({
           className="px-3"
           onClick={() => tray.pauseAll()}
         >
-          <Pause className="h-4 w-4" aria-hidden="true" />
+          <Pause className="h-4 w-4" />
           Pause
         </Button>
       )}
@@ -112,7 +109,7 @@ export function BatchActions({
           className="px-3"
           onClick={() => tray.resumeAll()}
         >
-          <Play className="h-4 w-4" aria-hidden="true" />
+          <Play className="h-4 w-4" />
           Resume
         </Button>
       )}
@@ -125,7 +122,7 @@ export function BatchActions({
             className="px-3"
             onClick={() => tray.retryFailed()}
           >
-            <RotateCw className="h-4 w-4" aria-hidden="true" />
+            <RotateCw className="h-4 w-4" />
             {retryableFailedCount === 1
               ? 'Retry failed'
               : `Retry ${retryableFailedCount.toLocaleString('en-US')} failed`}
@@ -137,7 +134,7 @@ export function BatchActions({
           disabled={'held' in settings}
           onClick={onReleaseHeld}
         >
-          <Upload className="h-4 w-4" aria-hidden="true" />
+          <Upload className="h-4 w-4" />
           Upload {filesLabel(held.length)}
         </Button>
       ) : (
@@ -147,7 +144,7 @@ export function BatchActions({
               className="flex-1 rounded-r-none px-3 focus-visible:z-10 sm:flex-none"
               onClick={onCopy}
             >
-              <Copy className="h-4 w-4" aria-hidden="true" />
+              <Copy className="h-4 w-4" />
               {copyLabelFor(done.length, newest.length)}
               <kbd className="opacity-80 ml-0.5 hidden font-sans text-xs font-normal [@media(pointer:fine)]:sm:inline">
                 {copyKey}
@@ -232,7 +229,7 @@ export function BatchToolbar({
                 aria-pressed={selected}
                 onClick={() => onFilter(pill.id)}
                 className={cn(
-                  'inline-flex h-7 items-center gap-1.5 rounded-full border px-2.5 text-xs font-medium tabular-nums outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring motion-reduce:transition-none',
+                  'inline-flex h-7 items-center gap-1.5 rounded-full border px-2.5 text-xs font-medium tabular-nums outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring',
                   selected
                     ? 'border-primary/40 bg-primary/10 text-foreground'
                     : 'border-border/60 bg-transparent text-muted-foreground hover:bg-muted/40 hover:text-foreground',
@@ -267,7 +264,7 @@ export function BatchToolbar({
                 : 'text-muted-foreground hover:text-foreground'
             )}
           >
-            <LayoutGrid className="h-3.5 w-3.5" aria-hidden="true" />
+            <LayoutGrid className="h-3.5 w-3.5" />
           </button>
           <button
             type="button"
@@ -282,7 +279,7 @@ export function BatchToolbar({
                 : 'text-muted-foreground hover:text-foreground'
             )}
           >
-            <List className="h-3.5 w-3.5" aria-hidden="true" />
+            <List className="h-3.5 w-3.5" />
           </button>
         </div>
       )}
@@ -326,19 +323,19 @@ function BatchMenu({
           )}
           aria-label="More for this list"
         >
-          <MoreHorizontal className="h-4 w-4" aria-hidden="true" />
+          <MoreHorizontal className="h-4 w-4" />
         </Button>
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end" className="w-56">
         {sharing && (
           <DropdownMenuItem onSelect={onShare}>
-            <Share2 className="h-4 w-4" aria-hidden="true" />
+            <Share2 className="h-4 w-4" />
             Share…
           </DropdownMenuItem>
         )}
         {privatising && (
           <DropdownMenuItem onSelect={onMakePrivate}>
-            <EyeOff className="h-4 w-4" aria-hidden="true" />
+            <EyeOff className="h-4 w-4" />
             {publicDone.length === 1
               ? 'Make private'
               : `Make ${publicDone.length.toLocaleString('en-US')} private`}
@@ -351,14 +348,14 @@ function BatchMenu({
               onSelect={onCancelPending}
               className="text-destructive focus:text-destructive"
             >
-              <Ban className="h-4 w-4" aria-hidden="true" />
+              <Ban className="h-4 w-4" />
               Cancel remaining
             </DropdownMenuItem>
           </>
         )}
         {finished && (
           <DropdownMenuItem className="sm:hidden" onSelect={onClear}>
-            <ListX className="h-4 w-4" aria-hidden="true" />
+            <ListX className="h-4 w-4" />
             Clear list
           </DropdownMenuItem>
         )}

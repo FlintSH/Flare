@@ -6,7 +6,8 @@ import { deleteAssociatedFiles } from '@/lib/library/delete-files'
 import { nameKey } from '@/lib/library/names'
 import { removeTagFromSavedSettings } from '@/lib/uploads/saved-references'
 
-import type { RuleSource, TagInput, TagView } from './schema'
+import type { RuleSource, TagView } from './constants'
+import type { TagInput } from './schema'
 import { TagError } from './service'
 
 // An account's tags themselves. Kept apart from service.ts because deleting a

@@ -8,13 +8,13 @@ import {
   recoveryRequestHeaders,
 } from '@/lib/customization/recovery-request'
 import { identifyCrawler } from '@/lib/embeds/crawlers'
-import { FRAMING_HEADERS, refusesFraming } from '@/lib/middleware/agent-sign-in'
 import { checkAuthentication } from '@/lib/middleware/auth-checker'
 import {
   PUBLIC_PATHS,
   isFileUrlPath,
   isSharePagePath,
 } from '@/lib/middleware/constants'
+import { CONSENT_PATH } from '@/lib/oauth/constants'
 import { withRequestContext } from '@/lib/runtime/request-scope'
 import { isSetupPath } from '@/lib/setup/navigation'
 
@@ -52,8 +52,8 @@ const DEV_BYPASS_PREFIXES = [
 ] as const
 
 /**
- * Whether page-level middleware (auth redirects, crawler `/embed` dispatch,
- * agent sign-in resume) should run for `pathname`.
+ * Whether page-level middleware (auth redirects, crawler `/embed` dispatch)
+ * should run for `pathname`.
  *
  * `/api/*` handlers own their own session and bearer-token checks and must
  * return JSON 401/403 rather than HTML login redirects, while keeping full
@@ -206,10 +206,7 @@ function setHeaderSafe(
   }
 }
 
-/**
- * Applies Flare's global and path-scoped security headers (matching the
- * previous `next.config.ts` `headers()` configuration and `refusesFraming`).
- */
+/** Applies Flare's global and path-scoped security headers. */
 export function applySecurityHeaders(
   pathname: string,
   response: Response
@@ -223,10 +220,11 @@ export function applySecurityHeaders(
     headersToSet.push(['Cache-Control', 'no-store'])
   }
 
-  if (refusesFraming(pathname)) {
-    for (const [name, value] of Object.entries(FRAMING_HEADERS)) {
-      headersToSet.push([name, value])
-    }
+  // The consent screen is never shown inside another page, Flare's own
+  // included: a frame could cover it and borrow the click that approves.
+  if (pathname === CONSENT_PATH) {
+    headersToSet.push(['X-Frame-Options', 'DENY'])
+    headersToSet.push(['Content-Security-Policy', "frame-ancestors 'none'"])
   }
 
   if (

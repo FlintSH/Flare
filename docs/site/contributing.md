@@ -447,15 +447,13 @@ bun x vitest run __tests__/archives/database.test.ts
 
 The suite accepts only local PostgreSQL databases named exactly `flare_archive_test_local` or `flare_archive_test_ci`, with the public schema. Without `FLARE_ARCHIVE_DATABASE_URL` it is skipped. It tests atomic publication and rollback, source ownership, quota, upload profiles and stale revisions, storage provenance, and safe filenames against real PostgreSQL, an in-memory storage provider, and real temporary-file codec operations. Shared archive tests also check current visibility/password access, revalidation after reading an archive, separate listing and entry rate budgets, and shared reads joining one listing. The streamed-preview tests cover byte ranges, inline media detection, damaged members, the extraction explanation, `202` progress polling with a cursor, owner role, session, and source changes during progress polls, a progress poll answered while a role change holds its lock, and unlock cookies. The browser demos separately exercise the actual local storage provider. These checks complement the codec and provider tests; they do not establish real S3 compatibility.
 
-Shared-request admission has separate handler and body-guard regression suites:
+The limits on a shared request's body and rate have a suite of their own, which needs no PostgreSQL:
 
 ```sh
-bun x vitest run \
-  __tests__/archives/handler-availability.test.ts \
-  __tests__/archives/shared-body.test.ts
+bun x vitest run __tests__/archives/shared-body.test.ts
 ```
 
-They exercise the route handlers and body guards with streamed request bodies and controlled session/database/archive-service responses, without requiring PostgreSQL. They check that unfinished or rejected shared requests cannot occupy archive-processing slots needed by owner operations, alongside the body deadline, pending-read limit, cancellation, and capacity reuse. These request-admission checks complement the real storage/browser evidence above. Admission ordering changes errors and resource allocation without changing rendered controls or successful workflow steps, so the existing screenshots and recordings remain representative.
+It checks the five-second body deadline, cancellation, the size and type limits, and the separate listing and entry budgets.
 
 ## Security browser checks and demos
 
@@ -648,9 +646,8 @@ bun x vitest run __tests__/mcp/handbook.test.ts
 It reads those pages and compares them to:
 
 - `TOOL_CATALOG` in `lib/mcp/catalog.ts`: each tool's title, annotations, scopes, role permissions, and the arguments that need more.
-- `API_COVERAGE` in `lib/mcp/coverage.ts`: every API route and method with its tools or its reason.
 - `API_SCOPE_CATALOG` in `lib/integrations/bearer-routes.ts`: each scope's name and where it works.
-- `lib/mcp/clients.ts`: every client of **Connect an agent** has its own section in the guide, holding each snippet of its sign-in steps and of its token steps, rendered with `https://files.example.com/api/mcp` and `flr_YOUR_TOKEN`, and the presets.
+- `lib/mcp/clients.ts`: every client of **Connect an agent** has its own section in the guide, holding each snippet of its sign-in steps, rendered with `https://files.example.com/api/mcp`, and the presets.
 - `lib/oauth/urls.ts`: every field of the two sign-in metadata documents with the value Flare answers for `https://files.example.com`, and both forms of the `401` challenge.
 - `lib/oauth/constants.ts`: the lifetimes and limits of sign-in, in the reference's table and in the sentences of the guide that state them, and the prefixes of access tokens, refresh tokens, and client IDs.
 
@@ -669,11 +666,10 @@ Without `FLARE_MCP_DATABASE_URL` the suite is skipped; CI supplies it. Besides t
 The screenshots under `docs/images/agents/` and the recording `.github/assets/agents/connect-agent.webm` come from a production build on a disposable instance, signed in as a demonstration account. They follow the conventions of the invite captures: dark scheme, a 1440×1000 window, 390×844 for the phone, dialogs and the sign-in cards photographed as elements, and the recording at 1440×1000. To refresh them:
 
 - **Sign real clients in.** The consent and permission screenshots use **Local demo**, a disposable OAuth client that registers a loopback callback, starts authorization with PKCE and exchanges the code after approval. Use **Read only** for the permission editor and disconnect afterward. The recording and other connected client examples use Claude Code and the Codex CLI. Each client adds the server at `http://localhost:PORT/api/mcp` with its own scratch configuration directory (`CLAUDE_CONFIG_DIR`, `CODEX_HOME`) and prints the address it wants opened, the capture browser opens that address as the demonstration account and chooses **Allow**, and the client's own listener receives the answer. Do not put a connection in a picture by registering a client under another product's name.
-- **Capture the server link first.** Open **Profile → Integrations → New connection → AI agent** for `connect-dialog.webp` and `connect-dialog-mobile.webp`. Verify that **Copy link** copies exactly the displayed MCP address. Choose **Manual setup** for the client and token screenshots.
-- **Give one instance a public HTTPS address.** **Manual setup** shows the steps for Claude and ChatGPT only when the instance's address is a public HTTPS one. Start the same build a second time with `NEXTAUTH_URL=https://files.example.com` behind a local TLS proxy, and let only the capture browser resolve that name to this computer (Chromium's `--host-resolver-rules`, with certificate errors ignored for the self-signed certificate). The Claude web setup and `profile-agents-card.webp` come from that instance. Use the local address for the Claude Code setup and token dialogs. Both `connect-unavailable.webp` and `settings-mcp-server.webp` also use a local address, because they show what a local address gets. No hosted client connected to either.
+- **Capture the server link first.** Open **Profile → Integrations → New connection → AI agent** for `connect-dialog.webp` and `connect-dialog-mobile.webp`. Verify that **Copy link** copies exactly the displayed MCP address. Choose **Manual setup** for the client screenshots.
+- **Give one instance a public HTTPS address.** **Manual setup** shows the steps for Claude and ChatGPT only when the instance's address is a public HTTPS one. Start the same build a second time with `NEXTAUTH_URL=https://files.example.com` behind a local TLS proxy, and let only the capture browser resolve that name to this computer (Chromium's `--host-resolver-rules`, with certificate errors ignored for the self-signed certificate). The Claude web setup and `profile-agents-card.webp` come from that instance. Both `connect-unavailable.webp` and `settings-mcp-server.webp` use a local address, because they show what a local address gets. No hosted client connected to either.
 - **Wait for Allow.** The consent screen turns **Allow** on half a second after the page is in front. Photograph it after that.
-- **Hide the token before it is painted.** **Use a token instead** shows the new token once, inside the commands. Hide the entire token with an opaque mask before taking the screenshot. Another option uses capture-only CSS: a script installed before the app's own marks every `flr_` token on the page as a [CSS custom highlight](https://developer.mozilla.org/docs/Web/CSS/::highlight) and draws it transparent with a blur, without changing the app's markup. Signing in puts no token on screen, so the recording needs none of this.
-- **Leave nothing that works.** Delete the token `connect-steps.webp` created, sign the clients out or disconnect them when the pictures are done, and never photograph a token that still works. The recording disconnects its agent on screen.
+- **Leave nothing that works.** Sign the clients out or disconnect them when the pictures are done, and never photograph a token that still works. The recording disconnects its agent on screen.
 - **Mind the limits.** An account may sign in 20 times in 15 minutes, and one address may register 10 clients an hour for each redirect host. Keep the session cookies between browser contexts, and let each client register once.
 - **Make the audit events first.** `audit-mcp.webp` shows the `mcp` category after two demonstration tokens worked on the files: reads, an upload, a move, tagging, a sharing change, and one deletion the read-only token was refused.
 - **Review each image** for stale labels, clipped text, and anything private, and every frame of the recording, then update the transcript in [Demos](/demos#connect-an-agent) if the recorded steps change. `settings-mcp-server.webp` is the whole card, with the note under the **Server URL** that only an address that is not a public HTTPS one shows.
@@ -775,7 +771,7 @@ python3 -m venv /tmp/fonts && /tmp/fonts/bin/pip install fonttools brotli
 /tmp/fonts/bin/python scripts/fonts/split-inter.py
 ```
 
-The split keeps every character, both variable axes, hinting and all layout features, so text is drawn as the TTF draws it; compare a screenshot of the sign-in page before and after to confirm. The TTF files stay in the repository: the handbook uses them, and [custom CSS](/hosting/maintenance#faster-library-uploads-and-previews) may load them by address.
+The split keeps every character, both variable axes, hinting and all layout features, so text is drawn as the TTF draws it; compare a screenshot of the sign-in page before and after to confirm. The TTF files stay in the repository: the handbook uses them, and custom CSS may load them by address.
 
 ## Automatic coverage checks
 

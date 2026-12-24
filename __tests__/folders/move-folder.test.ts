@@ -14,7 +14,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { FolderDialog } from '@/components/folders/folder-dialog'
 import { movedFolderToast } from '@/components/folders/folder-words'
 
-import type { FolderView } from '@/lib/folders/schema'
+import type { FolderView } from '@/lib/folders/constants'
 
 import { choosableFolders } from '@/hooks/use-folders'
 

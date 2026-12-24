@@ -10,6 +10,7 @@ import {
   Meter,
   NowIndexing,
   Throughput,
+  accountLabel,
 } from '@/components/settings/indexing-live'
 import {
   count,
@@ -72,10 +73,6 @@ function ModelLine({
   return null
 }
 
-function accountName(account: { name: string | null; email: string | null }) {
-  return account.name || account.email || 'Unnamed account'
-}
-
 /** Which accounts' files are waiting or failed. */
 function Accounts({
   accounts,
@@ -95,7 +92,7 @@ function Accounts({
             className="flex items-baseline justify-between gap-4 px-3 py-2"
           >
             <span className="min-w-0 truncate">
-              {accountName(account)}
+              {accountLabel(account)}
               {account.name && account.email && (
                 <span className="text-muted-foreground"> {account.email}</span>
               )}
@@ -139,7 +136,7 @@ function Failures({ status }: { status: SearchIndexStatus }) {
               </span>
               {failure.account && (
                 <span className="min-w-0 shrink truncate text-muted-foreground">
-                  {accountName(failure.account)}
+                  {accountLabel(failure.account)}
                 </span>
               )}
             </div>
@@ -456,7 +453,6 @@ function useSearchIndex(
     try {
       const answer = await apiRequest<{
         queued?: number
-        cleared?: number
         status: SearchIndexStatus
       }>('/api/settings/search-index', { method })
       queryClient.setQueryData(STATUS_KEY, answer.status)

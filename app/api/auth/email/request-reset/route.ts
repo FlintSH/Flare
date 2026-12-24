@@ -21,7 +21,7 @@ export const POST = api(async (request) => {
     const message =
       'If this address is eligible for recovery, a password reset email will arrive shortly.'
     if (!emailLinkAvailable(config, 'reset')) return { message }
-    await limitEmailRequest(request, config, email)
+    await limitEmailRequest(request, email)
     // Delivery/admission failures must not reveal whether this address has an account.
     try {
       await requestPasswordReset(email, config)

@@ -82,7 +82,6 @@ const ToastClose = React.forwardRef<
       'absolute right-3 top-3.5 z-10 rounded-md p-1 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
       className
     )}
-    toast-close=""
     aria-label="Dismiss notification"
     {...props}
   >

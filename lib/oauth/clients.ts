@@ -25,19 +25,13 @@ export const RESPONSE_TYPES = ['code'] as const
 const LOOPBACK_HOSTS = ['localhost', '127.0.0.1', '[::1]']
 
 /**
- * Schemes no client may return to, in one place.
+ * Schemes no client may return to. They belong to the browser or the
+ * operating system, and several act on what the address says: run a script on
+ * Flare's own page, open a file, install an app, start a call. Flare sends the
+ * browser to the address on Cancel as well as on Allow.
  *
- * A private scheme belongs to an app: `cursor://`, `vscode://`, `zed://`.
- * These belong to the browser or the operating system instead, and several
- * have handlers that act on what the address says: run a script, open a
- * file or a network share, install an app, start a search, a call or a
- * message. Flare is the page the person trusts at that moment, and it sends
- * the browser to the address when they choose Cancel as well as when they
- * choose Allow, so a client must not be able to make that address one of
- * these. `javascript:` would run on Flare's own page.
- *
- * It is a list of what is refused, because an app's scheme can be any word:
- * Cursor's has no dot in it.
+ * It lists what is refused because an app's own scheme can be any word, such
+ * as `cursor`.
  */
 const REFUSED_SCHEMES = [
   // Handled by the browser itself.
@@ -314,7 +308,7 @@ async function limitRegistration(request: Request, redirectUri: string) {
     },
   ]
   for (const { key, limit } of limits) {
-    // react-doctor-disable-next-line react-doctor/async-await-in-loop -- stops at the first exhausted limit without charging the next one
+    // One at a time: an exhausted limit does not charge the next one.
     const { allowed, resetsIn } = await consumeLimit(
       'AuthRateLimit',
       key,

@@ -1,4 +1,4 @@
-import { ExpiryAction } from '@/types/events'
+import type { ExpiryAction } from '@/types/events'
 import type { Event, Prisma } from '@prisma/client'
 
 import { recordAudit } from '@/lib/audit'
@@ -35,7 +35,7 @@ const PRUNE_BATCH = 10_000
 export type FileExpiry = { expiresAt: Date; action: ExpiryAction }
 
 export function isExpiryAction(value: unknown): value is ExpiryAction {
-  return Object.values<unknown>(ExpiryAction).includes(value)
+  return value === 'DELETE' || value === 'SET_PRIVATE'
 }
 
 /** The expiry a request asks for, or null without a time. */
@@ -118,7 +118,6 @@ async function clearSchedules(tx: Prisma.TransactionClient, fileId: string) {
   })
   // A poller still owns claimed jobs. Completing them lets one waiting for the
   // owner's lock observe the cancellation without a missing-row race.
-  // react-doctor-disable-next-line react-doctor/server-sequential-independent-await -- both writes run on one transaction client, which runs one query at a time
   const processing = await tx.event.updateMany({
     where: { ...where, status: 'PROCESSING' },
     data: { status: 'COMPLETED', processedAt: new Date() },
@@ -156,7 +155,7 @@ export async function scheduleFileExpiration(
   fileId: string,
   request: unknown
 ): Promise<Date> {
-  const { expiresAt, action = ExpiryAction.DELETE } = (request ?? {}) as {
+  const { expiresAt, action = 'DELETE' } = (request ?? {}) as {
     expiresAt?: unknown
     action?: unknown
   }
@@ -203,7 +202,6 @@ export async function cancelFileExpiration(
   return prisma.$transaction(async (tx) => {
     await lockUserRow(tx, userId)
     const file = await ownedFile(tx, userId, fileId)
-    // react-doctor-disable-next-line react-doctor/server-sequential-independent-await -- ownership is checked before the schedules are cleared
     const count = await clearSchedules(tx, fileId)
     const options = jsonObject(file.uploadOptions)
     await tx.file.updateMany({
@@ -259,7 +257,7 @@ export async function getFilesExpirationInfo(
         row.scheduledAt && {
           expiresAt: row.scheduledAt,
           // Every job records its action; deletion is the scheduling default.
-          action: isExpiryAction(action) ? action : ExpiryAction.DELETE,
+          action: isExpiryAction(action) ? action : 'DELETE',
         }
       )
   }
@@ -278,8 +276,7 @@ export async function applyFileExpiration(
     throw new Error('Invalid file expiration.')
   // Lazy provider initialization reads config; resolve before consuming the
   // transaction connection so a cold worker also supports a one-connection pool.
-  const storage =
-    action === ExpiryAction.DELETE ? await getStorageProvider() : null
+  const storage = action === 'DELETE' ? await getStorageProvider() : null
   await prisma.$transaction(
     async (tx) => {
       // Serializes deliveries with each other, quota changes and cancellation.
@@ -289,7 +286,7 @@ export async function applyFileExpiration(
       const file = await tx.file.findUnique({ where: { id: fileId } })
       const options = jsonObject(file?.uploadOptions ?? null)
       if (file?.userId === userId && stillScheduled(options, current)) {
-        if (action === ExpiryAction.DELETE) {
+        if (action === 'DELETE') {
           try {
             await storage!.deleteFile(file.path)
           } catch (error) {
@@ -300,7 +297,7 @@ export async function applyFileExpiration(
             where: { id: file.userId },
             data: { storageUsed: { decrement: file.size } },
           })
-        } else if (action === ExpiryAction.SET_PRIVATE) {
+        } else if (action === 'SET_PRIVATE') {
           await tx.file.update({
             where: { id: file.id },
             data: {
@@ -415,21 +412,19 @@ export async function processDueExpirations(): Promise<void> {
   for (const job of due) {
     const claimedAt = await claim(job)
     if (!claimedAt) continue
-    let failure: Record<string, unknown> | null = null
     try {
       await applyFileExpiration(job)
     } catch (error) {
-      failure = await recordFailure(job, claimedAt, error)
+      await recordAudit({
+        action: 'event.failed',
+        category: 'system',
+        outcome: 'failure',
+        actorName: 'System',
+        targetType: 'Event',
+        targetId: job.id,
+        details: await recordFailure(job, claimedAt, error),
+      })
     }
-    await recordAudit({
-      action: failure ? 'event.failed' : 'event.completed',
-      category: 'system',
-      outcome: failure ? 'failure' : 'success',
-      actorName: 'System',
-      targetType: 'Event',
-      targetId: job.id,
-      details: failure ?? { eventType: job.type },
-    })
   }
 }
 

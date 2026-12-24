@@ -27,6 +27,7 @@ import {
   PopoverContent,
   PopoverTrigger,
 } from '@/components/ui/popover'
+import { FolderChip } from '@/components/upload/option-chips'
 
 import { useFolders } from '@/hooks/use-folders'
 
@@ -381,4 +382,29 @@ describe('FolderPicker', () => {
     expect(row('Receipts')).toBeTruthy()
     expect(screen.getByRole('dialog', { name: 'New profile' })).toBeTruthy()
   })
+})
+
+it('opens the folder chip again after a reset while a new folder is saved', async () => {
+  show(
+    createElement(FolderChip, {
+      folderId: 'travel',
+      value: 'Travel',
+      picked: true,
+      saved: 'Work',
+      onChange: vi.fn(),
+      onReset: vi.fn(),
+    })
+  )
+  const chip = screen.getByRole('button', { name: /^Folder/ })
+  fireEvent.click(chip)
+  await ready()
+  fireEvent.click(screen.getByRole('button', { name: 'New folder' }))
+  type(naming()!, 'Invoices')
+  vi.mocked(fetch).mockReturnValueOnce(new Promise(() => {}))
+  fireEvent.click(screen.getByRole('button', { name: 'Create' }))
+  fireEvent.click(screen.getByRole('button', { name: /Use saved setting/ }))
+  expect(naming()).toBeNull()
+
+  fireEvent.click(chip)
+  expect(await screen.findByRole('button', { name: 'New folder' })).toBeTruthy()
 })

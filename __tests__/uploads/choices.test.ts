@@ -15,12 +15,11 @@ import {
   savableSettings,
   settingsBase,
   settingsSetHere,
-  tagsInWords,
   uploadOptionsFor,
   uploadSettingsParts,
   uploadSettingsSummary,
 } from '@/lib/uploads/choices'
-import { UPLOAD_DEFAULTS } from '@/lib/uploads/schema'
+import { UPLOAD_DEFAULTS } from '@/lib/uploads/defaults'
 
 const saved = {
   ...UPLOAD_DEFAULTS,
@@ -536,7 +535,6 @@ describe('uploadSettingsSummary', () => {
     expect(tags('b', 'a')).toBe('blog, wip')
     expect(tags('a', 'b', 'c')).toBe('blog, travel and 1 more')
     expect(tags('a', 'b', 'c', 'd')).toBe('blog, receipts and 2 more')
-    expect(tagsInWords(['blog', 'wip', 'x', 'y'])).toBe('blog, wip and 2 more')
     expect(
       uploadSettingsSummary(
         { ...UPLOAD_DEFAULTS, tagIds: ['a', 'b'] },

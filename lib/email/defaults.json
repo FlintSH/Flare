@@ -7,8 +7,7 @@
     "authentication": true,
     "username": "",
     "password": "",
-    "ca": "",
-    "timeoutSeconds": 15
+    "ca": ""
   },
   "fromName": "Flare",
   "fromAddress": "",
@@ -16,7 +15,6 @@
   "publicUrl": "",
   "recovery": {
     "enabled": false,
-    "tokenMinutes": 30,
     "rotateUploadToken": false
   },
   "verification": {
@@ -26,21 +24,11 @@
     "graceDays": 7,
     "graceEndsAt": null,
     "adminCreated": "inherit",
-    "trustOidc": false,
-    "tokenHours": 24
+    "trustOidc": false
   },
   "changes": { "enabled": true, "requireOldEmail": false },
   "limits": {
-    "resendSeconds": 60,
-    "addressPerHour": 5,
-    "ipPerHour": 20,
     "dailyLimit": 500
-  },
-  "delivery": {
-    "maxAttempts": 3,
-    "retrySeconds": 60,
-    "concurrency": 2,
-    "retentionDays": 14
   },
   "branding": {
     "instanceName": "Flare",

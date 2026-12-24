@@ -4,7 +4,7 @@ import {
   folderSegmentsOf,
   uniqueFolderPaths,
 } from './drop-entries'
-import { ensureDroppedFolders } from './folder-sync'
+import { type ResolvedFolderRef, ensureDroppedFolders } from './folder-sync'
 import type { TrayItemInput, TrayOutcome, UploadTray } from './tray'
 
 export type IngestSettings =
@@ -18,6 +18,38 @@ export interface IngestResult {
   readonly refused: number
   readonly folderError: string | null
   readonly createdFolders: boolean
+}
+
+/**
+ * Creates or reuses the folders dropped items came in. When it can't, says
+ * why, and the files upload flat.
+ */
+async function droppedFolders(
+  items: readonly { readonly relativePath?: string | null }[],
+  canCreateFolders: boolean,
+  baseFolderId: string | null
+) {
+  const paths = canCreateFolders ? uniqueFolderPaths(items) : []
+  let folders = new Map<string, ResolvedFolderRef>()
+  let folderError: string | null = null
+  try {
+    folders = await ensureDroppedFolders(baseFolderId, paths)
+  } catch (error) {
+    folderError =
+      error instanceof Error
+        ? error.message
+        : 'Could not create the dropped folders. Uploading files flat instead.'
+  }
+  // If every folder item belongs to one top-level dropped directory, expose it
+  // so the batch header offers "Open <folder>" once files finish.
+  const tops = new Set(paths.map(([top]) => top))
+  const [top] = tops
+  return {
+    folderOf: (relativePath: string | null | undefined) =>
+      folders.get(folderSegmentsOf(relativePath).join('/')),
+    rootFolder: (tops.size === 1 && top && folders.get(top)) || null,
+    result: { folderError, createdFolders: folders.size > 0 },
+  }
 }
 
 /**
@@ -40,58 +72,17 @@ export async function ingestUploadItems({
   canCreateFolders: boolean
   baseFolderId: string | null
 }): Promise<IngestResult> {
-  if (!items.length) {
-    return { refused: 0, folderError: null, createdFolders: false }
-  }
-
   if ('held' in settings) {
-    const tooLarge = tray.addItems(items, maxSize, settings)
-    return {
-      refused: tooLarge.length,
-      folderError: null,
-      createdFolders: false,
-    }
+    const refused = tray.addItems(items, maxSize, settings).length
+    return { refused, folderError: null, createdFolders: false }
   }
-
-  const paths = canCreateFolders ? uniqueFolderPaths(items) : []
-  if (!paths.length) {
-    const tooLarge = tray.addItems(items, maxSize, settings)
-    return {
-      refused: tooLarge.length,
-      folderError: null,
-      createdFolders: false,
-    }
-  }
-
-  let folderMap: Map<string, { id: string; name: string }>
-  try {
-    folderMap = await ensureDroppedFolders(baseFolderId, paths)
-  } catch (error) {
-    const message =
-      error instanceof Error
-        ? error.message
-        : 'Could not create the dropped folders. Uploading files flat instead.'
-    const tooLarge = tray.addItems(items, maxSize, settings)
-    return {
-      refused: tooLarge.length,
-      folderError: message,
-      createdFolders: false,
-    }
-  }
-
-  // If every folder item belongs to one top-level dropped directory, expose it
-  // so the batch header offers "Open <folder>" once files finish.
-  const topSegments = new Set<string>()
-  for (const path of paths) {
-    if (path[0]) topSegments.add(path[0])
-  }
-  const singleTop = topSegments.size === 1 ? [...topSegments][0]! : null
-  const rootFolder = singleTop ? (folderMap.get(singleTop) ?? null) : null
-
+  const { folderOf, rootFolder, result } = await droppedFolders(
+    items,
+    canCreateFolders,
+    baseFolderId
+  )
   const mapped: TrayItemInput[] = items.map((item) => {
-    const segments = folderSegmentsOf(item.relativePath)
-    if (!segments.length) return item
-    const folder = folderMap.get(segments.join('/'))
+    const folder = folderOf(item.relativePath)
     if (!folder) return item
     return {
       ...item,
@@ -99,16 +90,11 @@ export async function ingestUploadItems({
       outcome: settings.outcome ? { ...settings.outcome, folder } : undefined,
     }
   })
-
-  const tooLarge = tray.addItems(mapped, maxSize, {
+  const refused = tray.addItems(mapped, maxSize, {
     ...settings,
     rootFolder,
-  })
-  return {
-    refused: tooLarge.length,
-    folderError: null,
-    createdFolders: folderMap.size > 0,
-  }
+  }).length
+  return { refused, ...result }
 }
 
 /**
@@ -125,54 +111,22 @@ export async function releaseHeldUploadItems({
   settings: IngestSettings
   canCreateFolders: boolean
   baseFolderId: string | null
-}): Promise<{
-  readonly folderError: string | null
-  readonly createdFolders: boolean
-}> {
+}): Promise<Omit<IngestResult, 'refused'>> {
   if ('held' in settings) {
     tray.release(settings)
     return { folderError: null, createdFolders: false }
   }
-
   const held = tray.getState().files.filter((file) => file.status === 'held')
-  if (!held.length) return { folderError: null, createdFolders: false }
-
-  const paths = canCreateFolders ? uniqueFolderPaths(held) : []
-  if (!paths.length) {
-    tray.release(settings)
-    return { folderError: null, createdFolders: false }
+  const { folderOf, rootFolder, result } = await droppedFolders(
+    held,
+    canCreateFolders,
+    baseFolderId
+  )
+  const folderByKey = new Map<number, ResolvedFolderRef>()
+  for (const { key, relativePath } of held) {
+    const folder = folderOf(relativePath)
+    if (folder) folderByKey.set(key, folder)
   }
-
-  let folderMap: Map<string, { id: string; name: string }>
-  try {
-    folderMap = await ensureDroppedFolders(baseFolderId, paths)
-  } catch (error) {
-    const message =
-      error instanceof Error
-        ? error.message
-        : 'Could not create the dropped folders. Uploading files flat instead.'
-    tray.release(settings)
-    return { folderError: message, createdFolders: false }
-  }
-
-  const topSegments = new Set<string>()
-  for (const path of paths) {
-    if (path[0]) topSegments.add(path[0])
-  }
-  const singleTop = topSegments.size === 1 ? [...topSegments][0]! : null
-  const rootFolder = singleTop ? (folderMap.get(singleTop) ?? null) : null
-
-  const folderByKey = new Map<
-    number,
-    { readonly id: string; readonly name: string }
-  >()
-  for (const item of held) {
-    const segments = folderSegmentsOf(item.relativePath)
-    if (!segments.length) continue
-    const folder = folderMap.get(segments.join('/'))
-    if (folder) folderByKey.set(item.key, folder)
-  }
-
   tray.release(settings, { folderByKey, rootFolder })
-  return { folderError: null, createdFolders: folderMap.size > 0 }
+  return result
 }

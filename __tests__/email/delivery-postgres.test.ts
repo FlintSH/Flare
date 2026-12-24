@@ -96,16 +96,11 @@ describe.skipIf(!databaseUrl)(
         await prisma.$transaction((tx) => enqueueMail(tx, message, config))
       }
       const results = await Promise.all(
-        Array.from({ length: 12 }, () =>
-          claimMail({
-            ...config,
-            delivery: { ...config.delivery, concurrency: 8 },
-          })
-        )
+        Array.from({ length: 12 }, () => claimMail())
       )
       const claims = results.flat()
-      expect(claims).toHaveLength(8)
-      expect(new Set(claims.map((mail) => mail.id)).size).toBe(8)
+      expect(claims).toHaveLength(2)
+      expect(new Set(claims.map((mail) => mail.id)).size).toBe(2)
       expect(
         claims.every(
           (mail) => mail.status === 'processing' && mail.attempts === 1
@@ -117,18 +112,14 @@ describe.skipIf(!databaseUrl)(
       for (let index = 0; index < 6; index++) {
         await prisma.$transaction((tx) => enqueueMail(tx, message, config))
       }
-      const results = await Promise.all([
-        claimMail(config),
-        claimMail(config),
-        claimMail(config),
-      ])
-      expect(results.flat()).toHaveLength(config.delivery.concurrency)
+      const results = await Promise.all([claimMail(), claimMail(), claimMail()])
+      expect(results.flat()).toHaveLength(2)
       expect(
         await prisma.mailOutbox.count({ where: { status: 'processing' } })
-      ).toBe(config.delivery.concurrency)
+      ).toBe(2)
       expect(
         await prisma.mailOutbox.count({ where: { status: 'pending' } })
-      ).toBe(6 - config.delivery.concurrency)
+      ).toBe(4)
     })
 
     it('enforces the instance cap across concurrent transactions', async () => {
@@ -161,14 +152,14 @@ describe.skipIf(!databaseUrl)(
       const original = await prisma.$transaction((tx) =>
         enqueueMail(tx, message, config)
       )
-      const [firstClaim] = await claimMail(config)
-      expect(await claimMail(config)).toHaveLength(0)
+      const [firstClaim] = await claimMail()
+      expect(await claimMail()).toHaveLength(0)
       await prisma.mailOutbox.update({
         where: { id: original.id },
         data: { leaseUntil: new Date(Date.now() - 1_000) },
       })
       await prisma.$disconnect()
-      const [recovered] = await claimMail(config)
+      const [recovered] = await claimMail()
       expect(recovered.id).toBe(original.id)
       expect(recovered.attempts).toBe(2)
       expect(recovered.leaseId).not.toBe(firstClaim.leaseId)
@@ -205,8 +196,8 @@ describe.skipIf(!databaseUrl)(
           leaseUntil: new Date(Date.now() - 1_000),
         },
       })
-      expect(await claimMail(config)).toHaveLength(0)
-      await cleanupMail(config)
+      expect(await claimMail()).toHaveLength(0)
+      await cleanupMail()
       expect(
         await prisma.mailOutbox.findUnique({ where: { id: exhausted.id } })
       ).toMatchObject({ status: 'failed', leaseId: null, leaseUntil: null })
@@ -225,7 +216,7 @@ describe.skipIf(!databaseUrl)(
           where: { recipient: 'draft-test@example.com' },
         })
       ).toMatchObject({ status: 'failed', attempts: 1, maxAttempts: 1 })
-      expect(await claimMail(config)).toHaveLength(0)
+      expect(await claimMail()).toHaveLength(0)
     })
   }
 )

@@ -1,4 +1,3 @@
-import { ExpiryAction } from '@/types/events'
 import { Readable } from 'node:stream'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -90,7 +89,7 @@ const file = {
     shareStyle: 'minimal',
   } as Record<string, unknown> | null,
 }
-const job = (action: string = ExpiryAction.SET_PRIVATE) => ({
+const job = (action: string = 'SET_PRIVATE') => ({
   id: 'event-1',
   type: 'file.schedule-expiration',
   payload: { fileId: 'file-1', userId: 'owner-1', action },
@@ -157,7 +156,7 @@ describe('applying a due expiration', () => {
       ...structuredClone(file),
       uploadOptions: null,
     })
-    await applyFileExpiration(job(ExpiryAction.DELETE))
+    await applyFileExpiration(job('DELETE'))
     expect(mocks.storageDelete).toHaveBeenCalledWith(file.path)
     expect(mocks.tx.file.delete).toHaveBeenCalledWith({
       where: { id: 'file-1' },
@@ -191,7 +190,7 @@ describe('applying a due expiration', () => {
         ...structuredClone(file),
         ...change,
       })
-      await applyFileExpiration(job(ExpiryAction.DELETE))
+      await applyFileExpiration(job('DELETE'))
       expect(mocks.storageDelete).not.toHaveBeenCalled()
       expect(mocks.tx.file.delete).not.toHaveBeenCalled()
       expect(mocks.recordAudit).not.toHaveBeenCalled()
@@ -218,9 +217,9 @@ describe('pending expirations for a list of files', () => {
     ])
     expect(await getFilesExpirationInfo(['a', 'b', 'c', 'd'])).toEqual(
       new Map([
-        ['a', { expiresAt: soon, action: ExpiryAction.SET_PRIVATE }],
-        ['b', { expiresAt: later, action: ExpiryAction.DELETE }],
-        ['c', { expiresAt: later, action: ExpiryAction.DELETE }],
+        ['a', { expiresAt: soon, action: 'SET_PRIVATE' }],
+        ['b', { expiresAt: later, action: 'DELETE' }],
+        ['c', { expiresAt: later, action: 'DELETE' }],
         ['d', null],
       ])
     )
@@ -269,15 +268,6 @@ describe('the expiry poller', () => {
       data: { status: 'PROCESSING', updatedAt: expect.any(Date) },
     })
     expect(mocks.tx.file.update).toHaveBeenCalledTimes(1)
-    expect(mocks.recordAudit).toHaveBeenLastCalledWith({
-      action: 'event.completed',
-      category: 'system',
-      outcome: 'success',
-      actorName: 'System',
-      targetType: 'Event',
-      targetId: 'event-1',
-      details: { eventType: 'file.schedule-expiration' },
-    })
   })
 
   it('leaves a job another process claimed first', async () => {

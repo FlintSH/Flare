@@ -1,5 +1,3 @@
-'use client'
-
 import { destructiveActionClassName } from '@/components/shared/form-styles'
 import {
   AlertDialog,
@@ -14,11 +12,7 @@ import {
 } from '@/components/ui/alert-dialog'
 import { Button } from '@/components/ui/button'
 
-/**
- * A dialog's destructive button (Delete, Disconnect), which asks before it
- * acts. The button is the question's trigger, so focus returns to it when
- * the question is dismissed.
- */
+/** A dialog's destructive button (Delete, Disconnect), which asks before it acts. */
 export function ConfirmButton({
   label,
   title,
@@ -29,7 +23,6 @@ export function ConfirmButton({
   /** The button's word, and the word that confirms. */
   label: string
   title: string
-  /** What stops working. */
   description: string
   disabled?: boolean
   onConfirm: () => void

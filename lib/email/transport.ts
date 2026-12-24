@@ -4,6 +4,8 @@ import type SMTPTransport from 'nodemailer/lib/smtp-transport'
 import type { EmailConfig } from './schema'
 import type { RenderedEmail } from './templates'
 
+const SMTP_TIMEOUT_MS = 15_000
+
 export interface OutgoingEmail extends RenderedEmail {
   recipient: string
   messageId?: string
@@ -66,7 +68,6 @@ export function isPermanentMailError(error: unknown): boolean {
 
 export function createSmtpTransport(config: EmailConfig): MailTransport {
   const { smtp } = config
-  const timeout = smtp.timeoutSeconds * 1000
   const options: SMTPTransport.Options = {
     host: smtp.host,
     port: smtp.port,
@@ -81,10 +82,10 @@ export function createSmtpTransport(config: EmailConfig): MailTransport {
       minVersion: 'TLSv1.2',
       ...(smtp.ca ? { ca: smtp.ca } : {}),
     },
-    connectionTimeout: timeout,
-    greetingTimeout: timeout,
-    socketTimeout: timeout,
-    dnsTimeout: timeout,
+    connectionTimeout: SMTP_TIMEOUT_MS,
+    greetingTimeout: SMTP_TIMEOUT_MS,
+    socketTimeout: SMTP_TIMEOUT_MS,
+    dnsTimeout: SMTP_TIMEOUT_MS,
     logger: false,
     debug: false,
     disableFileAccess: true,
@@ -144,12 +145,4 @@ export async function sendMail(
   } finally {
     transport.close()
   }
-}
-
-export async function sendTestEmail(
-  config: EmailConfig,
-  recipient: string
-): Promise<void> {
-  const { deliverTestEmail } = await import('./outbox')
-  await deliverTestEmail(config, recipient)
 }

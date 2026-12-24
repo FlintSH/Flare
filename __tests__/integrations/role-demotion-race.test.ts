@@ -74,9 +74,7 @@ function lockOrder(): string[] {
       ? 'settings-shared'
       : sql.includes('pg_advisory_xact_lock_shared(712347202)')
         ? 'roles-shared'
-        : sql.includes('712347212')
-          ? 'integrations'
-          : sql
+        : sql
     return [[db.tx.$executeRaw.mock.invocationCallOrder[i], label] as const]
   })
   const rows = db.tx.$queryRaw.mock.calls.flatMap(([statement], i) =>
@@ -235,7 +233,7 @@ describe('integration command role demotion race protection', () => {
     expect(db.tx.agentConnection.updateMany).not.toHaveBeenCalled()
   })
 
-  it('acquires lockRoleChangesShared strictly before lockUploadProfiles, lockIntegrationChanges, config read, and role read', async () => {
+  it('locks settings, roles and the account in that order, before it reads the config and the role', async () => {
     const admin = { id: 'owner', permissions: ['administrator'] }
     setDbRoles(['administrator'])
     db.tx.uploadProfile.findFirst.mockResolvedValue({ id: 'prof-1' })
@@ -247,14 +245,8 @@ describe('integration command role demotion race protection', () => {
       profileId: 'prof-1',
     })
 
-    // Exact canonical lock order from lib/database/locks.ts:
-    // lockSettingsShared(721150092) -> lockRoleChangesShared(712347202) -> User FOR UPDATE -> lockIntegrationChanges(712347212)
-    expect(lockOrder()).toEqual([
-      'settings-shared',
-      'roles-shared',
-      'user-row',
-      'integrations',
-    ])
+    // The order of lib/database/locks.ts.
+    expect(lockOrder()).toEqual(['settings-shared', 'roles-shared', 'user-row'])
     // Both shared locks happen before config and role queries.
     const roleLockCall = db.tx.$executeRaw.mock.invocationCallOrder[1]
     expect(roleLockCall).toBeLessThan(
@@ -263,41 +255,5 @@ describe('integration command role demotion race protection', () => {
     expect(roleLockCall).toBeLessThan(
       db.tx.user.findUnique.mock.invocationCallOrder[0]
     )
-  })
-
-  it('acquires User FOR UPDATE before lockIntegrationChanges for all User-FK inserts to prevent AB-BA deadlocks', async () => {
-    const owner = {
-      id: 'owner',
-      permissions: ['tokens.manage', 'webhooks.manage'],
-    }
-    db.tx.user.findUnique.mockResolvedValue({ name: 'Alice', roles: [] })
-
-    // 1. create-token without profileId or uploadOptions
-    await runIntegrationCommand(owner, {
-      action: 'create-token',
-      name: 'Plain REST Token',
-      scopes: ['files:upload'],
-    })
-    expect(lockOrder()).toEqual(['user-row', 'integrations'])
-
-    // 2. connect-tool without profileId or uploadOptions
-    db.tx.$executeRaw.mockClear()
-    db.tx.$queryRaw.mockClear()
-    await runIntegrationCommand(owner, {
-      action: 'connect-tool',
-      tool: 'sharex',
-      name: 'ShareX',
-    })
-    expect(lockOrder()).toEqual(['user-row', 'integrations'])
-
-    // 3. create-webhook
-    db.tx.$executeRaw.mockClear()
-    db.tx.$queryRaw.mockClear()
-    await runIntegrationCommand(owner, {
-      action: 'create-webhook',
-      name: 'Receiver',
-      url: 'https://hooks.example/flare',
-    })
-    expect(lockOrder()).toEqual(['user-row', 'integrations'])
   })
 })

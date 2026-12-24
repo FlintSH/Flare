@@ -1,4 +1,7 @@
-import { PUBLIC_ID_PATTERN, isReservedPublicId } from '@/lib/users/public-id'
+import {
+  PUBLIC_ID_PATTERN,
+  isReservedPublicId,
+} from '@/lib/users/public-id-rules'
 
 /** The routes under a share link: `/{urlId}/{name}/{route}`. */
 const FILE_ROUTES = ['raw', 'direct', 'media', 'embed'] as const

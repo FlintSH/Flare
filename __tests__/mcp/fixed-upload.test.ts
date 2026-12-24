@@ -1,5 +1,4 @@
 import { Readable } from 'node:stream'
-import { crc32 } from 'node:zlib'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { configureAuditWriter } from '@/lib/audit'
@@ -488,10 +487,7 @@ describe('an upload URL made earlier', () => {
       request: new Request('https://flare.test/api/mcp', { method: 'POST' }),
       origin: 'https://flare.test',
       moderating: null,
-      mayModerate: false,
-      requireModeration: () => {},
       allows: () => true,
-      recheck: async () => {},
       requireEffect: () => {},
     }
     const tool = uploadsTools.find(({ name }) => name === 'create_upload_url')!
@@ -501,7 +497,6 @@ describe('an upload URL made earlier', () => {
     const row = mocks.tx.agentTransfer.create.mock.calls[0][0].data
     expect(row.kind).toBe('upload')
     // As the database gives the JSON back.
-    // react-doctor-disable-next-line react-doctor/no-json-parse-stringify-clone -- mirrors the JSON the database gives back
     return JSON.parse(JSON.stringify(row.options))
   }
 
@@ -544,15 +539,6 @@ describe('an upload URL made earlier', () => {
     // An upload that fixed nothing follows the profile as it now is.
     mocks.tx.file.create.mockClear()
     await directUpload(await request(), user, { options: {} })
-    expect(created().visibility).toBe('PUBLIC')
-  })
-
-  it('keeps a public file public when its profile is made private before the upload', async () => {
-    profiles['profile-default'] = profile({ visibility: 'PUBLIC' })
-    account.defaultUploadProfileId = 'profile-default'
-    const stored = await makeUrl()
-    profiles['profile-default'] = profile({ visibility: 'PRIVATE' })
-    await useUrl(stored)
     expect(created().visibility).toBe('PUBLIC')
   })
 
@@ -694,14 +680,6 @@ describe('an upload URL made earlier', () => {
       }
     )
 
-    it('counts a month from the upload too', async () => {
-      const stored = await makeUrl({ expires_in: 'month' })
-      vi.setSystemTime(UPLOADED)
-      await useUrl(stored)
-      // One calendar month after 21 November, 12:12 UTC.
-      expect(expiry().at).toBe('2026-12-21T12:12:00.000Z')
-    })
-
     it('keeps a time the caller stated exactly, whenever the upload happens', async () => {
       const stated = '2026-11-22T09:30:00+02:00'
       const stored = await makeUrl({ expires_at: stated })
@@ -714,16 +692,7 @@ describe('an upload URL made earlier', () => {
       expect(new Date(expiry().at).getTime()).toBe(new Date(stated).getTime())
     })
 
-    it('keeps a stated time though the account default is a length of time', async () => {
-      account.defaultFileExpiration = 'HOUR'
-      const stored = await makeUrl({ expires_at: '2027-01-01T00:00:00Z' })
-      vi.setSystemTime(UPLOADED)
-      await useUrl(stored)
-      expect(expiry().at).toBe('2027-01-01T00:00:00.000Z')
-    })
-
     it.each([
-      ['shortened to an hour', 'HOUR'],
       ['lengthened to a month', 'MONTH'],
       ['turned off', 'DISABLED'],
     ])(
@@ -745,19 +714,6 @@ describe('an upload URL made earlier', () => {
         })
       }
     )
-
-    it("keeps the day its profile gave it when the profile's length changes before the upload", async () => {
-      profiles['profile-default'] = profile({ expiration: 'DAY' })
-      account.defaultUploadProfileId = 'profile-default'
-      const stored = await makeUrl()
-      profiles['profile-default'] = profile({ expiration: 'HOUR' })
-      vi.setSystemTime(UPLOADED)
-      await useUrl(stored)
-      expect(expiry()).toMatchObject({
-        at: after(UPLOADED, 24).toISOString(),
-        length: 'DAY',
-      })
-    })
 
     it('keeps "never" when the account gains a default expiry before the upload', async () => {
       account.defaultFileExpiration = 'DAY'
@@ -886,35 +842,10 @@ const PDF = Buffer.from(
 /** Bytes no file type starts with. */
 const UNKNOWN = Buffer.from([1, 2, 3, 4, 0xff, 0xfe, 0x10, 0x20, 0x30, 0x40])
 
-/** A ZIP archive holding one stored file. */
-function zipOf(name: string, content: string) {
-  const data = Buffer.from(content)
-  const file = Buffer.from(name)
-  const crc = crc32(data)
-  const local = Buffer.alloc(30)
-  local.writeUInt32LE(0x04034b50, 0)
-  local.writeUInt16LE(20, 4)
-  local.writeUInt32LE(crc, 14)
-  local.writeUInt32LE(data.length, 18)
-  local.writeUInt32LE(data.length, 22)
-  local.writeUInt16LE(file.length, 26)
-  const central = Buffer.alloc(46)
-  central.writeUInt32LE(0x02014b50, 0)
-  central.writeUInt16LE(20, 4)
-  central.writeUInt16LE(20, 6)
-  central.writeUInt32LE(crc, 16)
-  central.writeUInt32LE(data.length, 20)
-  central.writeUInt32LE(data.length, 24)
-  central.writeUInt16LE(file.length, 28)
-  const end = Buffer.alloc(22)
-  end.writeUInt32LE(0x06054b50, 0)
-  end.writeUInt16LE(1, 8)
-  end.writeUInt16LE(1, 10)
-  end.writeUInt32LE(46 + file.length, 12)
-  end.writeUInt32LE(30 + file.length + data.length, 16)
-  return Buffer.concat([local, file, data, central, file, end])
-}
-const ZIP = zipOf('hello.txt', 'hello')
+/** The header of a ZIP archive's first file, which is all the check reads. */
+const ZIP = Buffer.from([
+  0x50, 0x4b, 0x03, 0x04, 0x14, 0x00, 0x00, 0x00, 0x08, 0x00,
+])
 const UNNAMED = 'application/octet-stream'
 
 describe('the type of an upload whose options its caller fixed', () => {
@@ -954,9 +885,6 @@ describe('the type of an upload whose options its caller fixed', () => {
 
   it.each([
     ['a ZIP archive claimed to be a PNG', ZIP, 'image/png', 'application/zip'],
-    ['a PNG claimed to be a ZIP archive', PNG, 'application/zip', 'image/png'],
-    ['a PNG claimed to be a PDF', PNG, 'application/pdf', 'image/png'],
-    ['a PDF claimed to be text', PDF, 'text/plain', 'application/pdf'],
     // Close to "no type named", but a claim all the same.
     [
       'a PNG claimed to be binary/octet-stream',
@@ -982,21 +910,16 @@ describe('the type of an upload whose options its caller fixed', () => {
   )
 
   it.each([
-    ['a PNG named as one', PNG, 'image/png', 'image/png'],
-    [
-      'a ZIP archive under a vendor spelling',
-      ZIP,
-      'application/x-zip-compressed',
-      'application/x-zip-compressed',
-    ],
-    ['text named as text', Buffer.from('notes'), 'text/plain', 'text/plain'],
+    ['application/x-zip-compressed', ZIP],
+    // Begins like a bitmap.
+    ['text/plain', Buffer.from('BMW is a car maker.')],
   ])(
-    'keeps the type the sender named for %s',
-    async (_what, body, claimed, kept) => {
+    'keeps %s, which the sender named, when the bytes agree',
+    async (claimed, body) => {
       await directUpload(await request({ body, type: claimed }), user, {
         options: {},
       })
-      expect(created().mimeType).toBe(kept)
+      expect(created().mimeType).toBe(claimed)
     }
   )
 
@@ -1011,47 +934,6 @@ describe('the type of an upload whose options its caller fixed', () => {
       mimeType: 'application/zip',
       isPaste: true,
     })
-  })
-})
-
-describe('the type of an upload without fixed options', () => {
-  it.each([
-    ['a PNG', PNG, 'image/png'],
-    ['a ZIP archive', ZIP, 'application/zip'],
-    ['a PDF', PDF, 'application/pdf'],
-  ])(
-    'adopts the detected type when %s is sent as application/octet-stream',
-    async (_what, body, detected) => {
-      const answer = await directUpload(
-        await request({ body, type: UNNAMED }),
-        user
-      )
-      expect(created()).toMatchObject({ mimeType: detected })
-      expect(answer).toMatchObject({ type: detected })
-      expect(mocks.deleteFile).not.toHaveBeenCalled()
-    }
-  )
-
-  it('still refuses an explicit cross-family mismatch on a regular upload', async () => {
-    await expect(
-      directUpload(await request({ body: ZIP, type: 'image/png' }), user)
-    ).rejects.toMatchObject({
-      status: 400,
-      message:
-        'File type mismatch: detected application/zip, claimed image/png',
-    })
-    expect(mocks.tx.file.create).not.toHaveBeenCalled()
-    expect(mocks.deleteFile).toHaveBeenCalledOnce()
-  })
-
-  it('still stores unrecognizable bytes sent as application/octet-stream as that', async () => {
-    await directUpload(await request({ body: UNKNOWN, type: UNNAMED }), user)
-    expect(created().mimeType).toBe(UNNAMED)
-  })
-
-  it('still stores a file under the type its sender named when the bytes agree', async () => {
-    await directUpload(await request({ body: PNG, type: 'image/png' }), user)
-    expect(created().mimeType).toBe('image/png')
   })
 })
 

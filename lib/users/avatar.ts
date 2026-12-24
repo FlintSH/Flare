@@ -14,10 +14,8 @@ import { sanitizeFilename } from '@/lib/security/paths'
 import { getStorageProvider } from '@/lib/storage'
 import { AVATAR_MAX_BYTES } from '@/lib/storage/avatar-policy'
 import { queueStorageDeletion } from '@/lib/storage/deletion'
-import { captureStorageTarget, parseStorageTarget } from '@/lib/storage/targets'
+import { parseStorageTarget } from '@/lib/storage/targets'
 import { assertFits, uploadCapacity } from '@/lib/uploads/capacity'
-
-import type { SaveCheck } from './preferences'
 
 const logger = loggers.users
 
@@ -111,18 +109,13 @@ async function authorizeAvatarWrite(
  * Journal the write before touching storage. A pending writer is never eligible
  * for deletion: if this process crashes, an operator must stop writers before
  * releasing its retained intent for cleanup.
- *
- * A `check` runs in the transaction that makes the image the avatar, with
- * the role lock and the account row held, and throws to refuse it: the bytes
- * are stored by then, and are queued for deletion like any failed write.
  */
 export async function uploadAvatar(
   userId: string,
-  image: Buffer,
-  check?: SaveCheck
+  image: Buffer
 ): Promise<string> {
   const storage = await getStorageProvider()
-  const target = captureStorageTarget(storage)
+  const target = storage.target
   const filename = sanitizeFilename(`${userId}-${randomUUID()}.jpg`)
   const path = avatarPath(filename)
   const intent = await prisma.$transaction(async (tx) => {
@@ -144,7 +137,6 @@ export async function uploadAvatar(
     const url = avatarAddress(filename)
     await prisma.$transaction(async (tx) => {
       const user = await authorizeAvatarWrite(tx, userId, image.length)
-      await check?.(tx)
       const writing = await tx.storageDeletion.findUnique({
         where: { id: intent.id },
       })
@@ -183,13 +175,8 @@ export async function uploadAvatar(
 }
 
 /** Drops an account's avatar and queues its bytes, in a transaction that has checked who asks. */
-async function clearAvatar(
-  tx: Prisma.TransactionClient,
-  userId: string,
-  check?: SaveCheck
-) {
+async function clearAvatar(tx: Prisma.TransactionClient, userId: string) {
   await lockUserRow(tx, userId)
-  await check?.(tx)
   const user = await tx.user.findUnique({ where: { id: userId } })
   if (!user) throw new PermissionError('User not found', 404)
   await queueAvatarDeletion(tx, user)
@@ -210,16 +197,13 @@ export async function removeAvatar(actorId: string, userId: string) {
   )
 }
 
-/**
- * An account clears its own avatar, which needs what uploading one needs. A
- * `check` can refuse it with the role lock and the account row held.
- */
-export async function removeOwnAvatar(userId: string, check?: SaveCheck) {
+/** An account clears its own avatar, which needs what uploading one needs. */
+export async function removeOwnAvatar(userId: string) {
   await mutateAccount(
     userId,
     userId,
     'profile.update',
-    (tx) => clearAvatar(tx, userId, check),
+    (tx) => clearAvatar(tx, userId),
     true
   )
 }

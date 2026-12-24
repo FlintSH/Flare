@@ -59,7 +59,6 @@ interface EmailDiagnostics {
     status: string
     attempts: number
     createdAt: string
-    sentAt: string | null
     lastError: string | null
   }[]
 }
@@ -1123,22 +1122,6 @@ function AdvancedSettings({ kit }: { kit: FormKit }) {
         <section className="space-y-4">
           <h3 className="font-medium">Security and account policy</h3>
           <div className="grid gap-4 sm:grid-cols-2">
-            <Field
-              kit={kit}
-              path="recovery.tokenMinutes"
-              label="Reset link lifetime (minutes)"
-              type="number"
-              min={5}
-              max={120}
-            />
-            <Field
-              kit={kit}
-              path="verification.tokenHours"
-              label="Verification link lifetime (hours)"
-              type="number"
-              min={1}
-              max={168}
-            />
             <Choice
               kit={kit}
               path="verification.adminCreated"
@@ -1164,32 +1147,8 @@ function AdvancedSettings({ kit }: { kit: FormKit }) {
           />
         </section>
         <section className="space-y-4">
-          <h3 className="font-medium">Sending limits</h3>
+          <h3 className="font-medium">Delivery</h3>
           <div className="grid gap-4 sm:grid-cols-2">
-            <Field
-              kit={kit}
-              path="limits.resendSeconds"
-              label="Resend cooldown (seconds)"
-              type="number"
-              min={30}
-              max={3600}
-            />
-            <Field
-              kit={kit}
-              path="limits.addressPerHour"
-              label="Messages per address per hour"
-              type="number"
-              min={1}
-              max={100}
-            />
-            <Field
-              kit={kit}
-              path="limits.ipPerHour"
-              label="Requests per IP per hour"
-              type="number"
-              min={1}
-              max={1000}
-            />
             <Field
               kit={kit}
               path="limits.dailyLimit"
@@ -1197,51 +1156,6 @@ function AdvancedSettings({ kit }: { kit: FormKit }) {
               type="number"
               min={1}
               max={100000}
-            />
-          </div>
-        </section>
-        <section className="space-y-4">
-          <h3 className="font-medium">Delivery</h3>
-          <div className="grid gap-4 sm:grid-cols-2">
-            <Field
-              kit={kit}
-              path="delivery.maxAttempts"
-              label="Maximum delivery attempts"
-              type="number"
-              min={1}
-              max={10}
-            />
-            <Field
-              kit={kit}
-              path="delivery.retrySeconds"
-              label="Initial retry delay (seconds)"
-              type="number"
-              min={10}
-              max={3600}
-            />
-            <Field
-              kit={kit}
-              path="delivery.concurrency"
-              label="Concurrent deliveries"
-              type="number"
-              min={1}
-              max={10}
-            />
-            <Field
-              kit={kit}
-              path="delivery.retentionDays"
-              label="Delivery history retention (days)"
-              type="number"
-              min={1}
-              max={90}
-            />
-            <Field
-              kit={kit}
-              path="smtp.timeoutSeconds"
-              label="SMTP timeout (seconds)"
-              type="number"
-              min={3}
-              max={120}
             />
           </div>
           <div className="space-y-2">

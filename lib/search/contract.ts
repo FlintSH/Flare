@@ -4,7 +4,7 @@
  */
 import type { FileType } from '@/types/components/file'
 
-import type { ShortLink } from '@/lib/links/schema'
+import type { ShortLink } from '@/lib/links/url'
 
 /** Results per group. */
 export const FIND_LIMIT = 5

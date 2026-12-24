@@ -9,7 +9,7 @@ Browsing your library requires `files.read`. File edits, sharing changes, and de
 
 **Files** is your home for uploaded files and pastes. Each card brings together a preview, filename, size, activity, and file actions. The library opens with all your files, newest first; organizing into folders or tags is optional. The folder directory starts collapsed until you choose to keep it open on this device so your files stay close to search. Choose **Folders** and its count to browse it; **All files** and **Unfiled** stay available without expanding it. On phones, expand the directory to find **New folder** when folders already exist; the labeled **New folder** button stays beside navigation when the directory is empty. Inside a folder, the directory is named **Subfolders** and its path stays visible. Long folder directories scroll within their own region.
 
-Upgrading from 2.0? Check the [2.1 compatibility notes](/hosting/maintenance#upgrading-from-2-0-to-2-1) for plain copied links and URL-ID changes before updating saved links or custom clients. The dependency refresh keeps the filtering and viewer controls described here.
+Upgrading from 2.0? Check the [2.1 compatibility notes](https://flintsh.github.io/Flare/versions/v2.1.0/hosting/maintenance.html#upgrading-from-2-0-to-2-1) for plain copied links and URL-ID changes before updating saved links or custom clients. The dependency refresh keeps the filtering and viewer controls described here.
 
 <Screenshot src="/screenshots/timeline/library-desktop.webp" alt="The Files page: one header row with the Your files title, a search field with a Filter button at its end, the Newest first sort menu, Select, a count of 39 files and refresh, then All files, Unfiled and Folders, above a grid of file cards with a slim date rail at the right edge" caption="One continuous library includes every matching file. Its search field holds the filters too." />
 
@@ -168,7 +168,7 @@ Choose a card, its name, or its expiry badge to open the file's [sheet](./moving
 
 The card's **⋯** menu keeps the quick things:
 
-- **Browse archive:** browse supported archives of any size, preview images, video, audio, and text inside them, download an entry, or extract into a new folder. See [archives](./archives). Flare offers it for ZIP, TAR, TAR.GZ, GZIP, RAR, and 7z files, recognized by their type or name. An image, video, audio, or PDF file named like an archive, such as `photo.zip`, opens as that file; earlier builds offered **Browse archive** for it.
+- **Browse archive:** browse supported archives of any size, preview images, video, audio, and text inside them, download an entry, or extract into a new folder. See [archives](./archives). Flare offers it for ZIP, TAR, TAR.GZ, and GZIP files, recognized by their type or name. An image, video, audio, or PDF file named like an archive, such as `photo.zip`, opens as that file; earlier builds offered **Browse archive** for it.
 - **Copy link**, **Copy direct link** or **Copy Markdown:** copy its address in the format you last chose beside **Copy** on **Upload** or in a file's sheet; the item is named for that format. The link starts with the address you opened Flare at and uses your account's URL ID, not your [vanity URL](./account#choose-a-vanity-url). Links shown after an upload start with the instance's public URL instead, and use your vanity URL when you have one.
 - **Download file:** save a copy to your device.
 - **Delete file:** permanently remove the file after confirmation.

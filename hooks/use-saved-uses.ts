@@ -25,7 +25,6 @@ export type SavedSettingsLists = {
     | readonly {
         name: string
         uploadOptions: Saved | null
-        revokedAt: string | null
       }[]
     | null
 }
@@ -35,8 +34,7 @@ const byName = (a: string, b: string) => a.localeCompare(b)
 /**
  * The names of what saves `what` in its upload settings, which deleting it
  * rewrites: the Default first, then the other profiles, then the
- * connections with settings of their own. A revoked connection uploads
- * nothing, so it is not named.
+ * connections with settings of their own.
  */
 export function savedUses(lists: SavedSettingsLists, what: SavedReference) {
   const names = (saved: Saved | null) =>
@@ -56,9 +54,7 @@ export function savedUses(lists: SavedSettingsLists, what: SavedReference) {
       .map(({ name }) => name)
       .sort(byName),
     ...(lists.connections ?? [])
-      .filter(
-        ({ revokedAt, uploadOptions }) => !revokedAt && names(uploadOptions)
-      )
+      .filter(({ uploadOptions }) => names(uploadOptions))
       .map(({ name }) => name)
       .sort(byName),
   ]

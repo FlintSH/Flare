@@ -50,11 +50,6 @@ interface VideoPlayerProps {
 }
 
 /**
- * Flare's video player: the browser decodes and streams the file, and Flare
- * draws the controls, so they look the same in every browser and theme. The
- * controls sit over the picture and step aside while it plays.
- */
-/**
  * Full screen and picture-in-picture: whether the browser offers them, whether
  * the player is in them, and the buttons' actions.
  */

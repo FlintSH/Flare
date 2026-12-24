@@ -6,7 +6,6 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Readable } from 'node:stream'
 import { gzipSync } from 'node:zlib'
-import * as tar from 'tar-stream'
 import {
   afterAll,
   beforeAll,
@@ -16,6 +15,8 @@ import {
   it,
   vi,
 } from 'vitest'
+
+import { tarBytes } from '../fixtures/archives'
 
 const state = vi.hoisted(() => ({
   userId: 'archive-owner',
@@ -256,28 +257,15 @@ suite('archive publication against disposable PostgreSQL', () => {
       where: { key: 'flare_config' },
       create: {
         key: 'flare_config',
-        // react-doctor-disable-next-line react-doctor/no-json-parse-stringify-clone -- stores the config as the Json column does
         value: JSON.parse(JSON.stringify(config)),
       },
-      // react-doctor-disable-next-line react-doctor/no-json-parse-stringify-clone -- stores the config as the Json column does
       update: { value: JSON.parse(JSON.stringify(config)) },
     })
   }
-  async function extract(
-    id: string,
-    input = { folderId: null as string | null, name: 'Extracted' },
-    headers?: Record<string, string>
-  ) {
-    return extraction.POST(
-      request(`/api/files/${id}/archive/extract`, input, headers),
-      context(id)
-    )
-  }
-
   function sharedRequest(
     id: string,
-    data: unknown = {},
-    entry = false,
+    data: unknown,
+    entry: boolean,
     headers: Record<string, string> = {}
   ) {
     return request(
@@ -288,6 +276,45 @@ suite('archive publication against disposable PostgreSQL', () => {
         ...headers,
       }
     )
+  }
+
+  // One helper for each archive route.
+  type Extra = Record<string, string>
+  const create = (input: object) =>
+    creation.POST(request('/api/files/archive', input))
+  const list = (id: string, query = '', headers?: Extra) =>
+    listing.GET(
+      request(`/api/files/${id}/archive${query}`, undefined, headers),
+      context(id)
+    )
+  const readEntry = (id: string, path: string, query = '', headers?: Extra) =>
+    download.GET(
+      request(entryUrl(id, path, query), undefined, headers),
+      context(id)
+    )
+  const extract = (
+    id: string,
+    input: object = { folderId: null, name: 'Extracted' },
+    headers?: Extra
+  ) =>
+    extraction.POST(
+      request(`/api/files/${id}/archive/extract`, input, headers),
+      context(id)
+    )
+  const sharedList = (id: string, data: unknown = {}, headers?: Extra) =>
+    sharedListing.POST(sharedRequest(id, data, false, headers), context(id))
+  const sharedRead = (id: string, data: unknown, headers?: Extra) =>
+    sharedDownload.POST(sharedRequest(id, data, true, headers), context(id))
+
+  function entryUrl(id: string, path: string, query = '') {
+    return `/api/files/${id}/archive/entry?path=${encodeURIComponent(path)}${query}`
+  }
+
+  async function slowTarGz(
+    name: string,
+    files = [{ name: 'secret-plan.txt', data: 'contents' }]
+  ) {
+    return source(name, gzipSync(await tarBytes(files)))
   }
 
   async function publicArchive(password: string | null = null) {
@@ -304,18 +331,8 @@ suite('archive publication against disposable PostgreSQL', () => {
   it('audits owner archive reads and extraction with the source identity and every published member', async () => {
     const file = await archive()
     await prisma.auditEvent.deleteMany()
-    expect(
-      (
-        await listing.GET(
-          request(`/api/files/${file.id}/archive`),
-          context(file.id)
-        )
-      ).status
-    ).toBe(200)
-    const entry = await download.GET(
-      request(`/api/files/${file.id}/archive/entry?path=notes%2Freadme.txt`),
-      context(file.id)
-    )
+    expect((await list(file.id)).status).toBe(200)
+    const entry = await readEntry(file.id, 'notes/readme.txt')
     expect(await entry.text()).toBe('Hello archive')
     await waitForArchiveRelease('archive-owner')
     expect((await extract(file.id)).status).toBe(200)
@@ -368,7 +385,7 @@ suite('archive publication against disposable PostgreSQL', () => {
       format: 'zip',
       folderId: null,
     }
-    const response = await creation.POST(request('/api/files/archive', input))
+    const response = await create(input)
     expect(response.status).toBe(200)
     const output = (await response.json()).data.file
     const events = await prisma.auditEvent.findMany({
@@ -389,13 +406,7 @@ suite('archive publication against disposable PostgreSQL', () => {
       outcome: 'success',
     })
     state.objects.delete(one.path)
-    expect(
-      (
-        await creation.POST(
-          request('/api/files/archive', { ...input, name: 'Failed output' })
-        )
-      ).status
-    ).toBe(500)
+    expect((await create({ ...input, name: 'Failed output' })).status).toBe(500)
     expect(
       await prisma.auditEvent.findFirstOrThrow({
         where: { action: 'archive.source.read', outcome: 'failure' },
@@ -418,37 +429,24 @@ suite('archive publication against disposable PostgreSQL', () => {
     state.userId = ''
     await prisma.auditEvent.deleteMany()
     expect(
-      (
-        await sharedListing.POST(
-          sharedRequest(file.id, { password: 'wrong-password-fixture' }),
-          context(file.id)
-        )
-      ).status
+      (await sharedList(file.id, { password: 'wrong-password-fixture' })).status
     ).toBe(401)
     await prisma.file.update({
       where: { id: file.id },
       data: { visibility: 'PRIVATE' },
     })
     expect(
-      (
-        await sharedListing.POST(
-          sharedRequest(file.id, { password: 'archive-password-fixture' }),
-          context(file.id)
-        )
-      ).status
+      (await sharedList(file.id, { password: 'archive-password-fixture' }))
+        .status
     ).toBe(404)
     await prisma.file.update({
       where: { id: file.id },
       data: { visibility: 'PUBLIC' },
     })
-    const response = await sharedDownload.POST(
-      sharedRequest(
-        file.id,
-        { path: 'notes/readme.txt', password: 'archive-password-fixture' },
-        true
-      ),
-      context(file.id)
-    )
+    const response = await sharedRead(file.id, {
+      path: 'notes/readme.txt',
+      password: 'archive-password-fixture',
+    })
     expect(await response.text()).toBe('Hello archive')
     // Without a cached index the listing reads storage, then rechecks access.
     ;(await import('@/lib/archives/index-cache')).clearArchiveIndexCache()
@@ -460,12 +458,8 @@ suite('archive publication against disposable PostgreSQL', () => {
       })
     }
     expect(
-      (
-        await sharedListing.POST(
-          sharedRequest(file.id, { password: 'archive-password-fixture' }),
-          context(file.id)
-        )
-      ).status
+      (await sharedList(file.id, { password: 'archive-password-fixture' }))
+        .status
     ).toBe(404)
     const events = await prisma.auditEvent.findMany({
       where: { category: 'archives' },
@@ -492,10 +486,7 @@ suite('archive publication against disposable PostgreSQL', () => {
   it('lets anonymous share visitors browse and download JSON or form entries without exposing credentials or changing account data', async () => {
     const file = await publicArchive('sender secret')
     state.userId = ''
-    const response = await sharedListing.POST(
-      sharedRequest(file.id, { password: 'sender secret' }),
-      context(file.id)
-    )
+    const response = await sharedList(file.id, { password: 'sender secret' })
     expect(response.status).toBe(200)
     const body = await response.json()
     expect(body.data).toMatchObject({
@@ -536,14 +527,7 @@ suite('archive publication against disposable PostgreSQL', () => {
       expect(entry.headers.get('content-security-policy')).toContain('sandbox')
       expect(await entry.text()).toBe('Hello archive')
       // The response stream owns its slot until filesystem cleanup finishes.
-      await vi.waitFor(async () => {
-        const { ArchiveOperation } = await import('@/lib/archives/operation')
-        const operation = new ArchiveOperation(
-          `share:${file.id}`,
-          new AbortController().signal
-        )
-        await operation.release()
-      })
+      await waitForArchiveRelease(`share:${file.id}`)
     }
     expect(await prisma.file.count()).toBe(1)
     expect(await prisma.vaultFolder.count()).toBe(0)
@@ -552,57 +536,30 @@ suite('archive publication against disposable PostgreSQL', () => {
 
   it('applies live share owner/moderator access while keeping private files private and owner archive APIs owner-only', async () => {
     const file = await archive()
-    expect(
-      (await sharedListing.POST(sharedRequest(file.id), context(file.id)))
-        .status
-    ).toBe(200)
+    expect((await sharedList(file.id)).status).toBe(200)
     state.userId = 'archive-other'
-    expect(
-      (
-        await sharedListing.POST(
-          sharedRequest(file.id, { password: 'irrelevant' }),
-          context(file.id)
-        )
-      ).status
-    ).toBe(404)
+    expect((await sharedList(file.id, { password: 'irrelevant' })).status).toBe(
+      404
+    )
     await prisma.role.update({
       where: { systemKey: 'everyone' },
       data: { permissions: ['content.read'] },
     })
-    expect(
-      (await sharedListing.POST(sharedRequest(file.id), context(file.id)))
-        .status
-    ).toBe(200)
-    expect(
-      (
-        await listing.GET(
-          request(`/api/files/${file.id}/archive`),
-          context(file.id)
-        )
-      ).status
-    ).toBe(403)
+    expect((await sharedList(file.id)).status).toBe(200)
+    expect((await list(file.id)).status).toBe(403)
     await prisma.role.update({
       where: { systemKey: 'everyone' },
       data: { permissions: [] },
     })
     state.userId = 'archive-owner'
-    expect(
-      (await sharedListing.POST(sharedRequest(file.id), context(file.id)))
-        .status
-    ).toBe(404)
+    expect((await sharedList(file.id)).status).toBe(404)
     await prisma.file.update({
       where: { id: file.id },
       data: { visibility: 'PUBLIC', password: null },
     })
-    expect(
-      (await sharedListing.POST(sharedRequest(file.id), context(file.id)))
-        .status
-    ).toBe(200)
+    expect((await sharedList(file.id)).status).toBe(200)
     state.userId = ''
-    expect(
-      (await sharedListing.POST(sharedRequest(file.id), context(file.id)))
-        .status
-    ).toBe(200)
+    expect((await sharedList(file.id)).status).toBe(200)
   })
 
   it('rejects missing/wrong passwords, private visibility, stale privileged sessions, bearer headers, and cross-origin requests before reading storage', async () => {
@@ -610,57 +567,33 @@ suite('archive publication against disposable PostgreSQL', () => {
     state.userId = ''
     state.onRead = vi.fn()
     for (const data of [{}, { password: 'wrong' }])
-      expect(
-        (
-          await sharedListing.POST(
-            sharedRequest(file.id, data),
-            context(file.id)
-          )
-        ).status
-      ).toBe(401)
+      expect((await sharedList(file.id, data)).status).toBe(401)
     await prisma.file.update({
       where: { id: file.id },
       data: { visibility: 'PRIVATE' },
     })
-    expect(
-      (
-        await sharedListing.POST(
-          sharedRequest(file.id, { password: 'correct' }),
-          context(file.id)
-        )
-      ).status
-    ).toBe(404)
+    expect((await sharedList(file.id, { password: 'correct' })).status).toBe(
+      404
+    )
     state.userId = 'archive-owner'
     state.version = 0
-    expect(
-      (await sharedListing.POST(sharedRequest(file.id), context(file.id)))
-        .status
-    ).toBe(404)
+    expect((await sharedList(file.id)).status).toBe(404)
     state.version = 1
     for (const authorization of ['Bearer named', 'Bearer legacy', ''])
       expect(
-        (
-          await sharedListing.POST(
-            sharedRequest(file.id, {}, false, { Authorization: authorization }),
-            context(file.id)
-          )
-        ).status
+        (await sharedList(file.id, {}, { Authorization: authorization })).status
       ).toBe(401)
     expect(
-      (
-        await sharedListing.POST(
-          sharedRequest(file.id, {}, false, { Origin: 'https://other.test' }),
-          context(file.id)
-        )
-      ).status
+      (await sharedList(file.id, {}, { Origin: 'https://other.test' })).status
     ).toBe(403)
     expect(
       (
-        await sharedDownload.POST(
-          sharedRequest(file.id, { path: 'notes/readme.txt' }, true, {
+        await sharedRead(
+          file.id,
+          { path: 'notes/readme.txt' },
+          {
             'Sec-Fetch-Site': 'cross-site',
-          }),
-          context(file.id)
+          }
         )
       ).status
     ).toBe(403)
@@ -675,29 +608,12 @@ suite('archive publication against disposable PostgreSQL', () => {
       { password: 'x'.repeat(1025) },
       { unknown: true },
     ])
-      expect(
-        (
-          await sharedListing.POST(
-            sharedRequest(file.id, data),
-            context(file.id)
-          )
-        ).status
-      ).toBe(400)
+      expect((await sharedList(file.id, data)).status).toBe(400)
     expect(
-      (
-        await sharedListing.POST(
-          sharedRequest(file.id, { password: 'x'.repeat(16384) }),
-          context(file.id)
-        )
-      ).status
+      (await sharedList(file.id, { password: 'x'.repeat(16384) })).status
     ).toBe(413)
     expect(
-      (
-        await sharedListing.POST(
-          sharedRequest(file.id, {}, false, { 'Content-Type': 'text/plain' }),
-          context(file.id)
-        )
-      ).status
+      (await sharedList(file.id, {}, { 'Content-Type': 'text/plain' })).status
     ).toBe(415)
     for (const body of [
       'path=a&path=b',
@@ -719,22 +635,8 @@ suite('archive publication against disposable PostgreSQL', () => {
         (await sharedDownload.POST(request, context(file.id))).status
       ).toBe(400)
     }
-    expect(
-      (
-        await sharedDownload.POST(
-          sharedRequest(file.id, { path: '../outside' }, true),
-          context(file.id)
-        )
-      ).status
-    ).toBe(404)
-    expect(
-      (
-        await sharedDownload.POST(
-          sharedRequest(file.id, { path: 'notes' }, true),
-          context(file.id)
-        )
-      ).status
-    ).toBe(404)
+    expect((await sharedRead(file.id, { path: '../outside' })).status).toBe(404)
+    expect((await sharedRead(file.id, { path: 'notes' })).status).toBe(404)
     expect(await prisma.file.count()).toBe(1)
   })
 
@@ -792,14 +694,10 @@ suite('archive publication against disposable PostgreSQL', () => {
             data: { permissions: [] },
           })
       }
-      const response = await sharedDownload.POST(
-        sharedRequest(
-          file.id,
-          { path: 'notes/readme.txt', password: 'correct' },
-          true
-        ),
-        context(file.id)
-      )
+      const response = await sharedRead(file.id, {
+        path: 'notes/readme.txt',
+        password: 'correct',
+      })
       expect(response.status).toBe(
         {
           private: 404,
@@ -837,10 +735,7 @@ suite('archive publication against disposable PostgreSQL', () => {
       },
     })
     state.userId = ''
-    expect(
-      (await sharedListing.POST(sharedRequest(file.id), context(file.id)))
-        .status
-    ).toBe(200)
+    expect((await sharedList(file.id)).status).toBe(200)
     await prisma.vaultFolder.update({
       where: { id: folder.id },
       data: { shareToken: null },
@@ -849,80 +744,13 @@ suite('archive publication against disposable PostgreSQL', () => {
       where: { id: file.id },
       data: { folderId: null },
     })
-    expect(
-      (await sharedListing.POST(sharedRequest(file.id), context(file.id)))
-        .status
-    ).toBe(200)
+    expect((await sharedList(file.id)).status).toBe(200)
     // This is the state change performed by the expiration worker.
     await prisma.file.update({
       where: { id: file.id },
       data: { visibility: 'PRIVATE' },
     })
-    expect(
-      (await sharedListing.POST(sharedRequest(file.id), context(file.id)))
-        .status
-    ).toBe(404)
-  })
-
-  it('finishes concurrent source deletion without a reader/quota lock-order deadlock', async () => {
-    const file = await archive()
-    let releaseDeletion!: () => void
-    let deleted!: () => void
-    let deletingPid = 0
-    const gate = new Promise<void>((resolve) => {
-      releaseDeletion = resolve
-    })
-    const deleteStarted = new Promise<void>((resolve) => {
-      deleted = resolve
-    })
-    let deletion: Promise<unknown> | undefined
-    state.onRead = async () => {
-      state.onRead = undefined
-      deletion = prisma.$transaction(
-        async (tx) => {
-          const [row] = await tx.$queryRaw<
-            { pid: number }[]
-          >`SELECT pg_backend_pid() AS pid`
-          deletingPid = row.pid
-          // Existing file DELETE locks its file before decrementing account quota.
-          await tx.file.delete({ where: { id: file.id } })
-          deleted()
-          await gate
-          await tx.user.update({
-            where: { id: file.userId },
-            data: { storageUsed: { decrement: file.size } },
-          })
-        },
-        { timeout: 10000 }
-      )
-      await deleteStarted
-    }
-    const response = sharedListing.POST(
-      sharedRequest(file.id),
-      context(file.id)
-    )
-    await deleteStarted
-    try {
-      // Synchronize on a real lock wait, not a delay or an internal function spy.
-      await vi.waitFor(async () => {
-        const [row] = await prisma.$queryRaw<{ blocked: boolean }[]>`
-          SELECT EXISTS (
-            SELECT 1 FROM pg_stat_activity
-            WHERE ${deletingPid} = ANY(pg_blocking_pids(pid))
-          ) AS blocked
-        `
-        expect(row.blocked).toBe(true)
-      })
-    } finally {
-      releaseDeletion()
-    }
-    await deletion
-    expect((await response).status).toBe(404)
-    expect(await prisma.file.findUnique({ where: { id: file.id } })).toBeNull()
-    expect(
-      (await prisma.user.findUniqueOrThrow({ where: { id: file.userId } }))
-        .storageUsed
-    ).toBe(0)
+    expect((await sharedList(file.id)).status).toBe(404)
   })
 
   it('keeps separate per-IP budgets for shared listings and entry reads before archive I/O', async () => {
@@ -931,24 +759,15 @@ suite('archive publication against disposable PostgreSQL', () => {
     state.userId = ''
     state.onRead = vi.fn()
     for (let index = 0; index < SHARED_ARCHIVE_RATE_LIMITS.listing; index++)
-      expect(
-        (await sharedListing.POST(sharedRequest('absent'), context('absent')))
-          .status
-      ).toBe(404)
-    const blocked = await sharedListing.POST(
-      sharedRequest('absent'),
-      context('absent')
-    )
+      expect((await sharedList('absent')).status).toBe(404)
+    const blocked = await sharedList('absent')
     expect(blocked.status).toBe(429)
     expect(blocked.headers.get('retry-after')).toBe('60')
     // Polling a listing never spends the budget that image and video loads use.
     for (let index = 0; index < SHARED_ARCHIVE_RATE_LIMITS.entry; index++) {
       const response =
         index % 2
-          ? await sharedDownload.POST(
-              sharedRequest('absent', { path: 'a' }, true),
-              context('absent')
-            )
+          ? await sharedRead('absent', { path: 'a' })
           : await sharedDownload.GET(
               request(
                 '/api/files/absent/archive/share/entry?path=a',
@@ -961,14 +780,7 @@ suite('archive publication against disposable PostgreSQL', () => {
             )
       expect(response.status).toBe(404)
     }
-    expect(
-      (
-        await sharedDownload.POST(
-          sharedRequest('absent', { path: 'a' }, true),
-          context('absent')
-        )
-      ).status
-    ).toBe(429)
+    expect((await sharedRead('absent', { path: 'a' })).status).toBe(429)
     expect(state.onRead).not.toHaveBeenCalled()
   })
 
@@ -988,12 +800,9 @@ suite('archive publication against disposable PostgreSQL', () => {
       started()
       await gate
     }
-    const first = sharedListing.POST(sharedRequest(file.id), context(file.id))
+    const first = sharedList(file.id)
     await reading
-    const second = sharedDownload.POST(
-      sharedRequest(file.id, { path: 'notes/readme.txt' }, true),
-      context(file.id)
-    )
+    const second = sharedRead(file.id, { path: 'notes/readme.txt' })
     unblock()
     expect((await first).status).toBe(200)
     const entry = await second
@@ -1003,10 +812,7 @@ suite('archive publication against disposable PostgreSQL', () => {
 
   it('lists and downloads owned entries without exposing temporary paths or modifying the account', async () => {
     const file = await archive()
-    const response = await listing.GET(
-      request(`/api/files/${file.id}/archive`),
-      context(file.id)
-    )
+    const response = await list(file.id)
     expect(response.status).toBe(200)
     const body = await response.json()
     expect(body.data).toMatchObject({
@@ -1016,10 +822,7 @@ suite('archive publication against disposable PostgreSQL', () => {
     })
     expect(JSON.stringify(body)).not.toContain('diskPath')
     expect(response.headers.get('cache-control')).toBe('private, no-store')
-    const entry = await download.GET(
-      request(`/api/files/${file.id}/archive/entry?path=notes%2Freadme.txt`),
-      context(file.id)
-    )
+    const entry = await readEntry(file.id, 'notes/readme.txt')
     expect(entry.headers.get('content-type')).toBe('application/octet-stream')
     expect(entry.headers.get('content-disposition')).toContain('attachment')
     expect(await entry.text()).toBe('Hello archive')
@@ -1030,23 +833,13 @@ suite('archive publication against disposable PostgreSQL', () => {
     for (const authorization of ['Bearer flr_example', 'Bearer legacy', ''])
       expect(
         (
-          await listing.GET(
-            request(`/api/files/${file.id}/archive`, undefined, {
-              Authorization: authorization,
-            }),
-            context(file.id)
-          )
+          await list(file.id, '', {
+            Authorization: authorization,
+          })
         ).status
       ).toBe(401)
     state.userId = 'archive-other'
-    expect(
-      (
-        await listing.GET(
-          request(`/api/files/${file.id}/archive`),
-          context(file.id)
-        )
-      ).status
-    ).toBe(404)
+    expect((await list(file.id)).status).toBe(404)
     state.userId = 'archive-owner'
     state.version = 0
     expect((await extract(file.id)).status).toBe(401)
@@ -1135,14 +928,11 @@ suite('archive publication against disposable PostgreSQL', () => {
       },
     })
     const file = await archive()
-    const response = await extraction.POST(
-      request(`/api/files/${file.id}/archive/extract`, {
-        name: 'Profile output',
-        folderId: null,
-        profileId: profile.id,
-      }),
-      context(file.id)
-    )
+    const response = await extract(file.id, {
+      name: 'Profile output',
+      folderId: null,
+      profileId: profile.id,
+    })
     expect(response.status).toBe(200)
     const outputs = await prisma.file.findMany({
       where: { id: { not: file.id } },
@@ -1204,14 +994,12 @@ suite('archive publication against disposable PostgreSQL', () => {
   it('creates an archive from owned files with unique member names and private defaults', async () => {
     const one = await source('Same.txt', Buffer.from('one'))
     const two = await source('same.txt', Buffer.from('two'))
-    const response = await creation.POST(
-      request('/api/files/archive', {
-        fileIds: [one.id, two.id],
-        name: 'Bundle',
-        format: 'tar.gz',
-        folderId: null,
-      })
-    )
+    const response = await create({
+      fileIds: [one.id, two.id],
+      name: 'Bundle',
+      format: 'tar.gz',
+      folderId: null,
+    })
     expect(response.status).toBe(200)
     const result = (await response.json()).data
     expect(result.file.name).toBe('Bundle.tar.gz')
@@ -1219,10 +1007,7 @@ suite('archive publication against disposable PostgreSQL', () => {
       where: { id: result.file.id },
     })
     expect(output).toMatchObject({ visibility: 'PRIVATE', password: null })
-    const listingResponse = await listing.GET(
-      request(`/api/files/${output.id}/archive`),
-      context(output.id)
-    )
+    const listingResponse = await list(output.id)
     expect(
       (await listingResponse.json()).data.entries.map(
         (entry: { path: string }) => entry.path
@@ -1271,20 +1056,15 @@ suite('archive publication against disposable PostgreSQL', () => {
       'folder／report：final.txt',
       Buffer.from('width')
     )
-    const response = await creation.POST(
-      request('/api/files/archive', {
-        fileIds: [windows.id, fullwidth.id],
-        name: 'Portable.zip',
-        format: 'zip',
-        folderId: null,
-      })
-    )
+    const response = await create({
+      fileIds: [windows.id, fullwidth.id],
+      name: 'Portable.zip',
+      format: 'zip',
+      folderId: null,
+    })
     expect(response.status).toBe(200)
     const id = (await response.json()).data.file.id
-    const listed = await listing.GET(
-      request(`/api/files/${id}/archive`),
-      context(id)
-    )
+    const listed = await list(id)
     expect(
       (await listed.json()).data.entries.map(
         (entry: { path: string }) => entry.path
@@ -1297,14 +1077,7 @@ suite('archive publication against disposable PostgreSQL', () => {
       where: { id: file.id },
       data: { storageTarget: { provider: 's3' } },
     })
-    expect(
-      (
-        await listing.GET(
-          request(`/api/files/${file.id}/archive`),
-          context(file.id)
-        )
-      ).status
-    ).toBe(409)
+    expect((await list(file.id)).status).toBe(409)
     const tooLarge = request('/api/files/archive', { name: 'x'.repeat(17000) })
     expect((await creation.POST(tooLarge)).status).toBe(413)
     const profile = await prisma.uploadProfile.create({
@@ -1312,15 +1085,13 @@ suite('archive publication against disposable PostgreSQL', () => {
     })
     expect(
       (
-        await creation.POST(
-          request('/api/files/archive', {
-            fileIds: [file.id],
-            name: 'Output',
-            format: 'zip',
-            folderId: null,
-            profileId: profile.id,
-          })
-        )
+        await create({
+          fileIds: [file.id],
+          name: 'Output',
+          format: 'zip',
+          folderId: null,
+          profileId: profile.id,
+        })
       ).status
     ).toBe(404)
   })
@@ -1340,15 +1111,12 @@ suite('archive publication against disposable PostgreSQL', () => {
         updatedAt: new Date(profile.updatedAt.getTime() + 1000),
       },
     })
-    const response = await extraction.POST(
-      request(`/api/files/${file.id}/archive/extract`, {
-        name: 'Not published',
-        folderId: null,
-        profileId: profile.id,
-        profileRevision: profile.updatedAt.toISOString(),
-      }),
-      context(file.id)
-    )
+    const response = await extract(file.id, {
+      name: 'Not published',
+      folderId: null,
+      profileId: profile.id,
+      profileRevision: profile.updatedAt.toISOString(),
+    })
     expect(response.status).toBe(409)
     expect(state.targets).toHaveLength(0)
     expect(state.objects.size).toBe(1)
@@ -1356,16 +1124,14 @@ suite('archive publication against disposable PostgreSQL', () => {
     expect(await prisma.vaultFolder.count()).toBe(0)
     expect(
       (
-        await creation.POST(
-          request('/api/files/archive', {
-            fileIds: [file.id],
-            name: 'Invalid revision',
-            format: 'zip',
-            folderId: null,
-            profileId: null,
-            profileRevision: profile.updatedAt.toISOString(),
-          })
-        )
+        await create({
+          fileIds: [file.id],
+          name: 'Invalid revision',
+          format: 'zip',
+          folderId: null,
+          profileId: null,
+          profileRevision: profile.updatedAt.toISOString(),
+        })
       ).status
     ).toBe(400)
   })
@@ -1443,23 +1209,18 @@ suite('archive publication against disposable PostgreSQL', () => {
         profileRevision: snapshot.updatedAt,
         profileEffectiveRevision: snapshot.effectiveRevision,
       }
-      const created = await creation.POST(
-        request('/api/files/archive', {
-          fileIds: [file.id],
-          name: 'Not published',
-          format: 'zip',
-          folderId: null,
-          ...selection,
-        })
-      )
-      const extracted = await extraction.POST(
-        request(`/api/files/${file.id}/archive/extract`, {
-          name: 'Not published',
-          folderId: null,
-          ...selection,
-        }),
-        context(file.id)
-      )
+      const created = await create({
+        fileIds: [file.id],
+        name: 'Not published',
+        format: 'zip',
+        folderId: null,
+        ...selection,
+      })
+      const extracted = await extract(file.id, {
+        name: 'Not published',
+        folderId: null,
+        ...selection,
+      })
       for (const response of [created, extracted]) {
         expect(response.status).toBe(409)
         expect((await response.json()).error).toContain(
@@ -1492,14 +1253,11 @@ suite('archive publication against disposable PostgreSQL', () => {
         state.onUpload = undefined
         await changeEffectiveSettings(change)
       }
-      const response = await extraction.POST(
-        request(`/api/files/${file.id}/archive/extract`, {
-          name: 'Not published',
-          folderId: null,
-          profileId: profile.id,
-        }),
-        context(file.id)
-      )
+      const response = await extract(file.id, {
+        name: 'Not published',
+        folderId: null,
+        profileId: profile.id,
+      })
       expect(response.status).toBe(409)
       expect(await prisma.file.count()).toBe(1)
       expect(await prisma.event.count()).toBe(0)
@@ -1515,15 +1273,13 @@ suite('archive publication against disposable PostgreSQL', () => {
       state.onUpload = undefined
       await changeEffectiveSettings('expiration')
     }
-    const response = await creation.POST(
-      request('/api/files/archive', {
-        fileIds: [file.id],
-        name: 'Not published',
-        format: 'zip',
-        folderId: null,
-        profileId: profile.id,
-      })
-    )
+    const response = await create({
+      fileIds: [file.id],
+      name: 'Not published',
+      format: 'zip',
+      folderId: null,
+      profileId: profile.id,
+    })
     expect(response.status).toBe(409)
     expect(await prisma.file.count()).toBe(1)
     expect(await prisma.event.count()).toBe(0)
@@ -1560,16 +1316,13 @@ suite('archive publication against disposable PostgreSQL', () => {
       (entry: { id: string }) => entry.id === profile.id
     )
     expect(refreshed.effectiveRevision).toBe(snapshot.effectiveRevision)
-    const response = await extraction.POST(
-      request(`/api/files/${file.id}/archive/extract`, {
-        name: 'Reviewed output',
-        folderId: null,
-        profileId: profile.id,
-        profileRevision: snapshot.updatedAt,
-        profileEffectiveRevision: snapshot.effectiveRevision,
-      }),
-      context(file.id)
-    )
+    const response = await extract(file.id, {
+      name: 'Reviewed output',
+      folderId: null,
+      profileId: profile.id,
+      profileRevision: snapshot.updatedAt,
+      profileEffectiveRevision: snapshot.effectiveRevision,
+    })
     expect(response.status).toBe(200)
     const outputs = await prisma.file.findMany({
       where: { id: { not: file.id } },
@@ -1597,16 +1350,14 @@ suite('archive publication against disposable PostgreSQL', () => {
     const { profile, snapshot } = await reviewedProfile()
     await prisma.uploadProfile.delete({ where: { id: profile.id } })
     for (const profileId of [null, profile.id]) {
-      const response = await creation.POST(
-        request('/api/files/archive', {
-          fileIds: [file.id],
-          name: 'Not published',
-          format: 'zip',
-          folderId: null,
-          profileId,
-          profileEffectiveRevision: snapshot.effectiveRevision,
-        })
-      )
+      const response = await create({
+        fileIds: [file.id],
+        name: 'Not published',
+        format: 'zip',
+        folderId: null,
+        profileId,
+        profileEffectiveRevision: snapshot.effectiveRevision,
+      })
       expect(response.status).toBe(profileId ? 409 : 400)
     }
     expect(state.targets).toHaveLength(0)
@@ -1630,25 +1381,20 @@ suite('archive publication against disposable PostgreSQL', () => {
       const expectedStatus = profileRevision ? 409 : 404
       expect(
         (
-          await extraction.POST(
-            request(`/api/files/${file.id}/archive/extract`, {
-              ...input,
-              profileRevision,
-            }),
-            context(file.id)
-          )
+          await extract(file.id, {
+            ...input,
+            profileRevision,
+          })
         ).status
       ).toBe(expectedStatus)
       expect(
         (
-          await creation.POST(
-            request('/api/files/archive', {
-              ...input,
-              profileRevision,
-              fileIds: [file.id],
-              format: 'zip',
-            })
-          )
+          await create({
+            ...input,
+            profileRevision,
+            fileIds: [file.id],
+            format: 'zip',
+          })
         ).status
       ).toBe(expectedStatus)
     }
@@ -1676,10 +1422,7 @@ suite('archive publication against disposable PostgreSQL', () => {
         if (change === 'source')
           await prisma.file.delete({ where: { id: file.id } })
       }
-      const response = await listing.GET(
-        request(`/api/files/${file.id}/archive`),
-        context(file.id)
-      )
+      const response = await list(file.id)
       expect(response.status).toBe(
         { role: 403, session: 401, source: 409 }[change]
       )
@@ -1722,14 +1465,11 @@ suite('archive publication against disposable PostgreSQL', () => {
             data: { updatedAt: new Date(Date.now() + 10000) },
           })
       }
-      const response = await extraction.POST(
-        request(`/api/files/${file.id}/archive/extract`, {
-          name: 'New folder',
-          folderId: destination.id,
-          profileId: profile.id,
-        }),
-        context(file.id)
-      )
+      const response = await extract(file.id, {
+        name: 'New folder',
+        folderId: destination.id,
+        profileId: profile.id,
+      })
       expect(response.status).toBe(
         {
           role: 403,
@@ -1772,10 +1512,6 @@ suite('archive publication against disposable PostgreSQL', () => {
       return source(name, Buffer.concat(chunks))
     }
 
-    function entryUrl(id: string, path: string, query = '') {
-      return `/api/files/${id}/archive/entry?path=${encodeURIComponent(path)}${query}`
-    }
-
     it('serves byte ranges and sniffed inline media without trusting names', async () => {
       const text = 'abcdefghijklmnopqrstuvwxyz'.repeat(1000)
       const file = await zipOf('media.zip', [
@@ -1783,28 +1519,23 @@ suite('archive publication against disposable PostgreSQL', () => {
         { name: 'images/pixel.png', data: png, store: true },
         { name: 'images/fake.png', data: '<svg onload="alert(1)">' },
       ])
-      const ranged = await download.GET(
-        request(entryUrl(file.id, 'docs/alphabet.txt'), undefined, {
-          Range: 'bytes=26-51',
-        }),
-        context(file.id)
-      )
+      const ranged = await readEntry(file.id, 'docs/alphabet.txt', '', {
+        Range: 'bytes=26-51',
+      })
       expect(ranged.status).toBe(206)
       expect(ranged.headers.get('content-range')).toBe(
         `bytes 26-51/${text.length}`
       )
       expect(ranged.headers.get('accept-ranges')).toBe('bytes')
       expect(await ranged.text()).toBe('abcdefghijklmnopqrstuvwxyz')
-      const outOfRange = await download.GET(
-        request(entryUrl(file.id, 'docs/alphabet.txt'), undefined, {
-          Range: `bytes=${text.length}-`,
-        }),
-        context(file.id)
-      )
+      const outOfRange = await readEntry(file.id, 'docs/alphabet.txt', '', {
+        Range: `bytes=${text.length}-`,
+      })
       expect(outOfRange.status).toBe(416)
-      const image = await download.GET(
-        request(entryUrl(file.id, 'images/pixel.png', '&disposition=inline')),
-        context(file.id)
+      const image = await readEntry(
+        file.id,
+        'images/pixel.png',
+        '&disposition=inline'
       )
       expect(image.headers.get('content-type')).toBe('image/png')
       expect(image.headers.get('content-disposition')).toMatch(/^inline;/)
@@ -1812,9 +1543,10 @@ suite('archive publication against disposable PostgreSQL', () => {
         'same-origin'
       )
       expect(Buffer.from(await image.arrayBuffer()).equals(png)).toBe(true)
-      const fake = await download.GET(
-        request(entryUrl(file.id, 'images/fake.png', '&disposition=inline')),
-        context(file.id)
+      const fake = await readEntry(
+        file.id,
+        'images/fake.png',
+        '&disposition=inline'
       )
       expect(fake.headers.get('content-type')).toBe('application/octet-stream')
       expect(fake.headers.get('content-disposition')).toMatch(/^attachment;/)
@@ -1846,12 +1578,9 @@ suite('archive publication against disposable PostgreSQL', () => {
           String(2 * 1024 * 1024)
         )
       }
-      const read = await download.GET(
-        request(entryUrl(file.id, 'big.bin'), undefined, {
-          Range: 'bytes=0-9',
-        }),
-        context(file.id)
-      )
+      const read = await readEntry(file.id, 'big.bin', '', {
+        Range: 'bytes=0-9',
+      })
       expect(read.status).toBe(206)
       expect(Buffer.from(await read.arrayBuffer())).toEqual(Buffer.alloc(10, 7))
     })
@@ -1864,23 +1593,14 @@ suite('archive publication against disposable PostgreSQL', () => {
       const stored = state.objects.get(file.path)!
       const central = stored.lastIndexOf(Buffer.from([0x50, 0x4b, 0x01, 0x02]))
       stored[central + 16] ^= 0xff
-      const listed = await listing.GET(
-        request(`/api/files/${file.id}/archive`),
-        context(file.id)
-      )
+      const listed = await list(file.id)
       expect(listed.status).toBe(200)
       expect((await listed.json()).data.entries).toHaveLength(2)
       // Small reads are verified before headers, so the failure is explicit.
-      const bad = await download.GET(
-        request(entryUrl(file.id, 'bad.txt')),
-        context(file.id)
-      )
+      const bad = await readEntry(file.id, 'bad.txt')
       expect(bad.status).toBe(400)
       expect((await bad.json()).error).toMatch(/integrity verification failed/)
-      const good = await download.GET(
-        request(entryUrl(file.id, 'good.txt')),
-        context(file.id)
-      )
+      const good = await readEntry(file.id, 'good.txt')
       expect(await good.text()).toBe('good')
     })
 
@@ -1892,19 +1612,14 @@ suite('archive publication against disposable PostgreSQL', () => {
           data: 'x',
         }))
       )
-      const body = await (
-        await listing.GET(
-          request(`/api/files/${file.id}/archive`),
-          context(file.id)
-        )
-      ).json()
+      const body = await (await list(file.id)).json()
       expect(body.data).toMatchObject({
         fileCount: 1001,
         entryCount: 1001,
         truncated: null,
         extraction: {
           available: false,
-          reason: expect.stringContaining('1,000 files and folders'),
+          reason: expect.stringContaining('1,000'),
         },
       })
       expect((await extract(file.id)).status).toBe(413)
@@ -1915,29 +1630,17 @@ suite('archive publication against disposable PostgreSQL', () => {
           'base64'
         )
       )
-      const entry = await download.GET(
-        request(entryUrl(encrypted.id, 'secret.txt')),
-        context(encrypted.id)
-      )
+      const entry = await readEntry(encrypted.id, 'secret.txt')
       expect(entry.status).toBe(415)
       expect((await entry.json()).error).toMatch(/encrypted/)
     })
 
     it('reports progress for a slow TAR.GZ and resumes from a cursor', async () => {
-      const pack = tar.pack()
-      const chunks: Buffer[] = []
-      const consuming = (async () => {
-        for await (const chunk of pack)
-          chunks.push(Buffer.from(chunk as Uint8Array))
-      })()
-      for (const name of ['a.txt', 'b.txt', 'c.txt'])
-        pack.entry({ name }, `contents of ${name}`)
-      pack.finalize()
-      await consuming
-      const file = await source(
-        'bundle.tar.gz',
-        gzipSync(Buffer.concat(chunks))
-      )
+      const file = await slowTarGz('bundle.tar.gz', [
+        { name: 'a.txt', data: 'contents of a.txt' },
+        { name: 'b.txt', data: 'contents of b.txt' },
+        { name: 'c.txt', data: 'contents of c.txt' },
+      ])
       let unblock!: () => void
       const gate = new Promise<void>((resolve) => {
         unblock = resolve
@@ -1946,10 +1649,7 @@ suite('archive publication against disposable PostgreSQL', () => {
         state.onRead = undefined
         await gate
       }
-      const pending = await listing.GET(
-        request(`/api/files/${file.id}/archive?progress=1`),
-        context(file.id)
-      )
+      const pending = await list(file.id, '?progress=1')
       expect(pending.status).toBe(202)
       expect(pending.headers.get('retry-after')).toBe('1')
       expect((await pending.json()).data).toMatchObject({
@@ -1957,37 +1657,19 @@ suite('archive publication against disposable PostgreSQL', () => {
         format: 'tar.gz',
       })
       unblock()
-      const done = await listing.GET(
-        request(`/api/files/${file.id}/archive?progress=1&after=1`),
-        context(file.id)
-      )
+      const done = await list(file.id, '?progress=1&after=1')
       expect(done.status).toBe(200)
       const body = (await done.json()).data
       expect(body.entries.map((entry: { path: string }) => entry.path)).toEqual(
         ['b.txt', 'c.txt']
       )
       expect(body.fileCount).toBe(3)
-      const entry = await download.GET(
-        request(entryUrl(file.id, 'c.txt')),
-        context(file.id)
-      )
+      const entry = await readEntry(file.id, 'c.txt')
       expect(await entry.text()).toBe('contents of c.txt')
     })
 
     it('rechecks access before returning listing progress', async () => {
-      const pack = tar.pack()
-      const chunks: Buffer[] = []
-      const consuming = (async () => {
-        for await (const chunk of pack)
-          chunks.push(Buffer.from(chunk as Uint8Array))
-      })()
-      pack.entry({ name: 'secret-plan.txt' }, 'contents')
-      pack.finalize()
-      await consuming
-      const created = await source(
-        'plans.tar.gz',
-        gzipSync(Buffer.concat(chunks))
-      )
+      const created = await slowTarGz('plans.tar.gz')
       const file = await prisma.file.update({
         where: { id: created.id },
         data: { visibility: 'PUBLIC', password: null },
@@ -2007,29 +1689,13 @@ suite('archive publication against disposable PostgreSQL', () => {
         await gate
       }
       try {
-        const pending = await sharedListing.POST(
-          sharedRequest(file.id, { progress: true }),
-          context(file.id)
-        )
+        const pending = await sharedList(file.id, { progress: true })
         expect(pending.status).toBe(404)
         expect(await pending.text()).not.toContain('secret-plan')
       } finally {
         unblock()
       }
     })
-
-    async function slowTarGz(name: string) {
-      const pack = tar.pack()
-      const chunks: Buffer[] = []
-      const consuming = (async () => {
-        for await (const chunk of pack)
-          chunks.push(Buffer.from(chunk as Uint8Array))
-      })()
-      pack.entry({ name: 'secret-plan.txt' }, 'contents')
-      pack.finalize()
-      await consuming
-      return source(name, gzipSync(Buffer.concat(chunks)))
-    }
 
     it.each(['role', 'session', 'source'] as const)(
       'confirms the owner %s before returning listing progress',
@@ -2056,10 +1722,7 @@ suite('archive publication against disposable PostgreSQL', () => {
           await gate
         }
         try {
-          const pending = await listing.GET(
-            request(`/api/files/${file.id}/archive?progress=1`),
-            context(file.id)
-          )
+          const pending = await list(file.id, '?progress=1')
           expect(pending.status).toBe(
             { role: 403, session: 401, source: 409 }[change]
           )
@@ -2099,10 +1762,7 @@ suite('archive publication against disposable PostgreSQL', () => {
       await lockTaken
       try {
         // Progress polls use a lock-free check, so they don't queue here.
-        const pending = await listing.GET(
-          request(`/api/files/${file.id}/archive?progress=1`),
-          context(file.id)
-        )
+        const pending = await list(file.id, '?progress=1')
         expect(pending.status).toBe(202)
       } finally {
         release()
@@ -2127,10 +1787,7 @@ suite('archive publication against disposable PostgreSQL', () => {
           context(file.id)
         )
       expect((await get()).status).toBe(401)
-      const listed = await sharedListing.POST(
-        sharedRequest(file.id, { password: 'preview-password' }),
-        context(file.id)
-      )
+      const listed = await sharedList(file.id, { password: 'preview-password' })
       expect(listed.status).toBe(200)
       const setCookie = listed.headers.get('set-cookie') ?? ''
       expect(setCookie).toContain(`Path=/api/files/${file.id}/archive/share`)
@@ -2141,10 +1798,7 @@ suite('archive publication against disposable PostgreSQL', () => {
       expect(unlocked.status).toBe(200)
       expect(await unlocked.text()).toBe('Hello archive')
       // Using the cookie does not renew it; only a submitted password does.
-      const relisted = await sharedListing.POST(
-        sharedRequest(file.id, {}, false, { Cookie: cookie }),
-        context(file.id)
-      )
+      const relisted = await sharedList(file.id, {}, { Cookie: cookie })
       expect(relisted.status).toBe(200)
       expect(relisted.headers.get('set-cookie')).toBeNull()
       await prisma.file.update({

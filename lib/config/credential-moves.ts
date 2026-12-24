@@ -23,8 +23,6 @@ const DESTINATION_FIELDS = [
   'forcePathStyle',
 ] as const
 
-export type StorageDestinationField = (typeof DESTINATION_FIELDS)[number]
-
 /** What a storage patch does to where files go. */
 export function storageChange(saved: Storage, patch: StoragePatch) {
   const provider = patch.provider ?? saved.provider

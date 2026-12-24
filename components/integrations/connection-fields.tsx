@@ -1,32 +1,36 @@
-'use client'
-
 import { type Ref, useId } from 'react'
 
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
+import { NativeSelect } from '@/components/ui/native-select'
 import { UploadSettingsEditor } from '@/components/upload/upload-settings-editor'
 import { useUploadAbilities } from '@/components/upload/use-upload-options'
 
 import { DEFAULT_PROFILE_NAME } from '@/lib/client/upload-settings'
+import { holdsAdminScope } from '@/lib/integrations/bearer-routes'
 import { CONNECTION_NAME_MAX_LENGTH } from '@/lib/integrations/limits'
 import type { EffectiveUploadSettings } from '@/lib/uploads/choices'
 
-import { type ConnectionSettings, boundProfile } from './connection-model'
-import { TokenLifetime } from './token-lifetime'
+import {
+  type ConnectionSettings,
+  boundProfile,
+  expiryChoices,
+} from './connection-model'
+import {
+  ADMIN_EXPIRY_REASON,
+  ADMIN_LIFETIME_REASON,
+  allowedLifetime,
+  shortDate,
+} from './shared'
 import type { Snapshot, Token } from './types'
 
 /** Brings what a choice just added, or a refusal, into view. */
 const reveal = (element: HTMLElement | null) =>
   element?.scrollIntoView({ block: 'nearest' })
 
-/** What a form says when it is sent without a name. */
 export const NO_NAME = 'Enter a name.'
 
-/**
- * Why a command was refused: one line under the fields, beside the button
- * that sent it, like the app's other form dialogs.
- */
 export function FormError({ error }: { error: string }) {
   if (!error) return null
   return (
@@ -73,13 +77,9 @@ export function NameField({
 }
 
 /**
- * What the connection's uploads get: the Upload page's chips, starting from
- * a profile.
- *
- * A role that cannot list upload profiles cannot read what a profile sets,
- * so a connection that starts from one shows that profile's name in place
- * of the chips, with the one thing such a role can do about it: go back to
- * the Default.
+ * What the connection's uploads get, as the Upload page's chips. A role that
+ * cannot list upload profiles cannot read what one sets, so a connection that
+ * starts from a profile shows its name instead, with a way back to the Default.
  */
 export function UploadSettingsField({
   value,
@@ -93,7 +93,6 @@ export function UploadSettingsField({
   onChange: (value: ConnectionSettings) => void
   /** What the settings start from, for a role that cannot list profiles. */
   base?: EffectiveUploadSettings
-  /** The profiles that exist, by name. */
   profiles: Snapshot['profiles']
   disabled?: boolean
   /** The field appears because of a choice above it; bring it into view. */
@@ -145,6 +144,11 @@ export function UploadSettingsField({
   )
 }
 
+/**
+ * When a token expires. A new one picks a lifetime from now. One being edited
+ * (`token`) starts on the expiry it has, sent as `KEEP_EXPIRY`. What the
+ * server would refuse for an administration scope cannot be picked.
+ */
 export function ExpiryField({
   value,
   onChange,
@@ -155,24 +159,51 @@ export function ExpiryField({
   value: string
   onChange: (value: string) => void
   scopes: readonly string[]
-  /** The token being edited; left out for a new one. */
   token?: Pick<Token, 'expiresAt' | 'scopes'>
   disabled?: boolean
 }) {
   const id = useId()
+  const choices = expiryChoices({ token, scopes, formatDate: shortDate })
+  const admin = holdsAdminScope(scopes)
+  const reason = token
+    ? holdsAdminScope(token.scopes) && token.expiresAt
+      ? ADMIN_EXPIRY_REASON
+      : null
+    : admin
+      ? ADMIN_LIFETIME_REASON
+      : null
   return (
     <div className="space-y-2">
       {/* Says what expires: the upload settings above have an expiry of
           their own, the files'. */}
       <Label htmlFor={id}>Token expires</Label>
-      <TokenLifetime
+      <NativeSelect
         id={id}
-        value={value}
-        onChange={onChange}
-        scopes={scopes}
-        token={token}
+        // A full-height target on touch screens, like the fields around it.
+        data-flare-control=""
+        value={token ? value : allowedLifetime(value, admin)}
+        onChange={(event) => onChange(event.target.value)}
         disabled={disabled}
-      />
+        aria-describedby={reason ? `${id}-limit` : undefined}
+      >
+        {choices.map((choice) => (
+          <option
+            key={choice.value}
+            value={choice.value}
+            disabled={choice.disabled}
+          >
+            {choice.label}
+          </option>
+        ))}
+      </NativeSelect>
+      {reason && (
+        <p
+          id={`${id}-limit`}
+          className="text-pretty text-xs text-muted-foreground"
+        >
+          {reason}
+        </p>
+      )}
     </div>
   )
 }

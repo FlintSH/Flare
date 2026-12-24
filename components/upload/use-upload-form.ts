@@ -82,18 +82,6 @@ export function uploadSettings(
   }
 }
 
-/** Whether a component is still mounted, for work that finishes later. */
-export function useMounted() {
-  const mounted = useRef(true)
-  useEffect(() => {
-    mounted.current = true
-    return () => {
-      mounted.current = false
-    }
-  }, [])
-  return mounted
-}
-
 /** Files or folders dropped anywhere on the page; whether some are being dragged now. */
 export function useDropAnywhere(onSnapshot: (snapshot: DropSnapshot) => void) {
   const [dragging, setDragging] = useState(false)
@@ -176,16 +164,14 @@ export function useTabTitleProgress(
 export function useTrayActions(tray: UploadTray, format: LinkFormat) {
   const { toast } = useToast()
   const router = useRouter()
-  const mounted = useMounted()
   const [copied, setCopied] = useState<ReadonlySet<number>>(new Set())
 
   const flash = (keys: readonly number[]) => {
     setCopied(new Set(keys))
     setTimeout(() => {
-      if (mounted.current)
-        setCopied((current) =>
-          keys.every((key) => current.has(key)) ? new Set() : current
-        )
+      setCopied((current) =>
+        keys.every((key) => current.has(key)) ? new Set() : current
+      )
     }, 2000)
   }
 
@@ -276,7 +262,7 @@ export function useTrayActions(tray: UploadTray, format: LinkFormat) {
 
 /**
  * Copying with nothing selected (Ctrl/⌘+C, or Edit › Copy) copies the newest
- * batch's links. Returns what it last said, for screen readers.
+ * batch's links.
  */
 export function useCopyShortcut(
   tray: UploadTray,
@@ -290,7 +276,6 @@ export function useCopyShortcut(
     formatRef.current = format
     flashRef.current = flash
   })
-  const [announcement, setAnnouncement] = useState('')
   useEffect(() => {
     const copying = (event: ClipboardEvent) => {
       if (!event.clipboardData || copyBelongsElsewhere(event)) return
@@ -305,15 +290,14 @@ export function useCopyShortcut(
         textFor(ready, formatRef.current)
       )
       if (ready.length <= 50) flashRef.current(ready.map((row) => row.key))
-      const said =
-        ready.length === 1
-          ? 'Link copied'
-          : `${linksLabel(ready.length)} copied`
-      setAnnouncement(said)
-      toast({ title: said })
+      toast({
+        title:
+          ready.length === 1
+            ? 'Link copied'
+            : `${linksLabel(ready.length)} copied`,
+      })
     }
     document.addEventListener('copy', copying)
     return () => document.removeEventListener('copy', copying)
   }, [tray, toast])
-  return announcement
 }

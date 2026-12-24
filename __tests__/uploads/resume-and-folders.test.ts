@@ -1,10 +1,10 @@
 import { POST as ensureFoldersRoute } from '@/app/api/folders/ensure/route'
+import { createHash } from 'node:crypto'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { ingestUploadItems, releaseHeldUploadItems } from '@/lib/uploads/ingest'
 import {
   clearAccountResumeSessions,
-  effectiveOptionsMatch,
   fingerprintFile,
   forgetResumeSession,
   lookupResumeSession,
@@ -97,6 +97,8 @@ describe('resume store', () => {
       partSize: 8 * 1024 * 1024,
     })
     expect(lookupResumeSession('user-2', fpA, digest!)).toBeNull()
+    const shared = resumeOptionsDigest({ visibility: 'PUBLIC', folderId: 'f1' })
+    expect(lookupResumeSession('user-1', fpA, shared!)).toBeNull()
 
     forgetResumeSession('user-1', 'up-123')
     expect(lookupResumeSession('user-1', fpA, digest!)).toBeNull()
@@ -112,10 +114,24 @@ describe('resume store', () => {
     expect(lookupResumeSession('user-1', fpA, digest!)).toBeNull()
   })
 
-  it('verifies resumed parts cryptographically and rejects mismatched effective options', async () => {
+  it('tells an explicit Unfiled from a folder left to the profile', () => {
+    const digest = (options: { folderId?: null; profileId?: null }) =>
+      resumeOptionsDigest({ visibility: 'PUBLIC', ...options })
+    expect(digest({ folderId: null })).not.toBe(digest({}))
+    expect(digest({ profileId: null })).not.toBe(digest({}))
+  })
+
+  it('hashes the RFC 1321 test values', () => {
+    const md5 = (text: string) => md5Hex(new TextEncoder().encode(text))
+    expect(md5('')).toBe('d41d8cd98f00b204e9800998ecf8427e')
+    expect(md5('abc')).toBe('900150983cd24fb0d6963f7d28e17f72')
+    expect(md5('1234567890'.repeat(8))).toBe('57edf4a22be3c955ac49da2e2107b67a')
+  })
+
+  it('verifies resumed parts cryptographically', async () => {
     const payload = new Uint8Array([10, 20, 30, 40, 50, 60, 70, 80])
     const modified = new Uint8Array([10, 20, 30, 99, 50, 60, 70, 80])
-    const sha = (await sha256Hex(payload))!
+    const sha = await sha256Hex(payload)
     const md5 = md5Hex(payload)
 
     expect(
@@ -157,26 +173,24 @@ describe('resume store', () => {
         sha256: sha,
       })
     ).toBe(true)
-
-    expect(
-      effectiveOptionsMatch(
-        { visibility: 'PRIVATE', folderId: 'f1' },
-        { visibility: 'PUBLIC', folderId: 'f1', hasPassword: false }
-      )
-    ).toBe(false)
-    expect(
-      effectiveOptionsMatch(
-        { visibility: 'PRIVATE', folderId: 'f1' },
-        { visibility: 'PRIVATE', folderId: 'f1', hasPassword: false }
-      )
-    ).toBe(true)
-    expect(
-      effectiveOptionsMatch(
-        { visibility: 'PUBLIC' },
-        { visibility: 'PUBLIC', hasPassword: true }
-      )
-    ).toBe(false)
   })
+})
+
+describe('SHA-256 on plain HTTP', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals()
+  })
+
+  it.each([0, 3, 55, 56, 64, 1_100_003])(
+    'matches the server’s for %i bytes',
+    async (length) => {
+      const bytes = Uint8Array.from({ length }, (_, i) => (i * 167) >>> 3)
+      const expected = createHash('sha256').update(bytes).digest('hex')
+      expect(await sha256Hex(bytes)).toBe(expected)
+      vi.stubGlobal('crypto', {})
+      expect(await sha256Hex(bytes)).toBe(expected)
+    }
+  )
 })
 
 describe('POST /api/folders/ensure route', () => {

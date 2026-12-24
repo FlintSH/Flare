@@ -1,19 +1,7 @@
-'use client'
-
 import { type FormEvent, type ReactNode, useState } from 'react'
 
-import {
-  formDialogBodyClassName,
-  formDialogFooterClassName,
-} from '@/components/shared/form-styles'
 import { Button } from '@/components/ui/button'
-import {
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-  DialogTrigger,
-} from '@/components/ui/dialog'
+import { DialogTrigger } from '@/components/ui/dialog'
 
 import { isAdminScope } from '@/lib/integrations/bearer-routes'
 import {
@@ -21,16 +9,14 @@ import {
   returnDestination,
   shownClientName,
 } from '@/lib/mcp/clients'
-import { cn } from '@/lib/utils'
-import { scrollFadeRef } from '@/lib/utils/scroll-fade'
 
 import { usePermissions } from '@/hooks/use-permissions'
 import { useToast } from '@/hooks/use-toast'
 
-import { sendCommand, whileBusy } from './commands'
+import { runInDialog, sendCommand } from './commands'
 import { ConfirmButton } from './confirm-button'
-import { FormError } from './connection-fields'
 import { permissionSummary } from './connection-model'
+import { DialogStep } from './dialog-step'
 import { RowButton, RowText, rowClassName } from './row-parts'
 import { offeredScopes } from './scope-catalog'
 import { AgentScopes, useAgentScopes } from './scope-picker'
@@ -61,12 +47,7 @@ const connectionEnds = (connection: AgentConnection): string | null =>
     ? adminConnectionEnd(connection.createdAt, 'list')
     : null
 
-/**
- * An agent that signed in to this account, as a row of the Connections list:
- * where it runs, what it may do and when it was last used. The row opens its
- * permissions, where it can also be disconnected. Agents that use a token are
- * token rows instead.
- */
+/** An agent that signed in. Agents that use a token are token rows instead. */
 export function AgentRow({
   connection,
   administration,
@@ -75,12 +56,9 @@ export function AgentRow({
   onDisconnected,
 }: {
   connection: AgentConnection
-  /** Whether administration through MCP is on. */
   administration: boolean
   disabled?: boolean
-  /** The connection changed or went; the list should load again. */
   onChanged: () => void
-  /** The connection is gone, and its row with it. */
   onDisconnected: () => void
 }) {
   const { can } = usePermissions()
@@ -132,12 +110,6 @@ export function AgentRow({
   )
 }
 
-/**
- * One agent's permissions, opened from its row. `children` holds the
- * `DialogTrigger`, so focus returns to the row when the dialog closes. Once
- * the agent is disconnected the row is gone, and `onDisconnected` takes the
- * focus instead.
- */
 function EditPermissionsDialog({
   connection,
   administration,
@@ -154,8 +126,6 @@ function EditPermissionsDialog({
   const [open, setOpen] = useState(false)
   return (
     <SecretDialog open={open} onOpenChange={setOpen} trigger={children}>
-      {/* Mounted with the dialog, so every opening starts from what the
-          agent holds now. */}
       {(dialog) => (
         <EditPermissions
           connection={connection}
@@ -199,75 +169,40 @@ function EditPermissions({
   const [error, setError] = useState('')
   useCloseGuard(dialog, { unsaved: picker.picked })
 
-  /** Runs one command, showing a refusal above the dialog's buttons. */
-  async function attempt(
-    command: Record<string, unknown>,
-    fallback: string,
-    done: () => void
-  ) {
-    setError('')
-    setError(
-      await whileBusy(
-        dialog,
-        async () => {
-          await sendCommand(command, fallback)
-          done()
-        },
-        fallback
-      )
-    )
-  }
-
   function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
-    void attempt(
-      { action: 'update-agent', id: connection.id, scopes: picker.scopes },
-      SAVE_FAILED,
-      () => {
-        toast({ title: 'Permissions saved' })
-        dialog.close()
-        onChanged()
-      }
-    )
+    void runInDialog(dialog, setError, async () => {
+      await sendCommand(
+        { action: 'update-agent', id: connection.id, scopes: picker.scopes },
+        SAVE_FAILED
+      )
+      toast({ title: 'Permissions saved' })
+      dialog.close()
+      onChanged()
+    })
   }
 
   function disconnect() {
-    void attempt(
-      { action: 'disconnect-agent', id: connection.id },
-      DISCONNECT_FAILED,
-      () => {
-        toast({ title: 'Agent disconnected' })
-        dialog.closeTo(onDisconnected)
-        onChanged()
-      }
-    )
+    void runInDialog(dialog, setError, async () => {
+      await sendCommand(
+        { action: 'disconnect-agent', id: connection.id },
+        DISCONNECT_FAILED
+      )
+      toast({ title: 'Agent disconnected' })
+      dialog.closeTo(onDisconnected)
+      onChanged()
+    })
   }
 
   return (
-    <>
-      <DialogHeader className="shrink-0">
-        <DialogTitle>Edit permissions</DialogTitle>
-        <DialogDescription className="break-words">
-          What {name} may do with your account.
-        </DialogDescription>
-      </DialogHeader>
-      <form onSubmit={save} className="flex min-h-0 flex-1 flex-col">
-        <div ref={scrollFadeRef} className={formDialogBodyClassName}>
-          <AgentScopes
-            picker={picker}
-            credential="connection"
-            locked={locked}
-            disabled={busy}
-          />
-          <p className="text-pretty text-xs text-muted-foreground">
-            Removed permissions take effect on the next call. New ones appear
-            when the client reloads its tools.
-          </p>
-          <FormError error={error} />
-        </div>
-        <DialogFooter
-          className={cn(formDialogFooterClassName, 'sm:justify-between')}
-        >
+    <DialogStep
+      title="Edit permissions"
+      description={`What ${name} may do with your account.`}
+      onSubmit={save}
+      error={error}
+      footerClassName="sm:justify-between"
+      footer={
+        <>
           <ConfirmButton
             label="Disconnect"
             title={`Disconnect ${name}?`}
@@ -289,8 +224,14 @@ function EditPermissions({
               {busy ? 'Saving…' : 'Save'}
             </Button>
           </div>
-        </DialogFooter>
-      </form>
-    </>
+        </>
+      }
+    >
+      <AgentScopes picker={picker} locked={locked} disabled={busy} />
+      <p className="text-pretty text-xs text-muted-foreground">
+        Removed permissions take effect on the next call. New ones appear when
+        the client reloads its tools.
+      </p>
+    </DialogStep>
   )
 }

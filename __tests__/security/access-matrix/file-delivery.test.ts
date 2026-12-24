@@ -1,4 +1,3 @@
-import { ExpiryAction } from '@/types/events'
 import bcrypt from 'bcryptjs'
 import { mkdir, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
@@ -534,7 +533,7 @@ suite.sequential('Access matrix: file delivery and archives', () => {
           fileId: files.pubText.id,
           userId: world.users.owner.id,
           fileName: files.pubText.name,
-          action: ExpiryAction.SET_PRIVATE,
+          action: 'SET_PRIVATE',
         },
       },
     })
@@ -574,7 +573,7 @@ suite.sequential('Access matrix: file delivery and archives', () => {
           fileId: files.pubText.id,
           userId: world.users.owner.id,
           fileName: files.pubText.name,
-          action: ExpiryAction.DELETE,
+          action: 'DELETE',
         },
       },
     })

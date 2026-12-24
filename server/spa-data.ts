@@ -35,7 +35,7 @@ import { readPersonalEmbed } from '@/lib/embeds/schema'
 import { fileListPage } from '@/lib/files/list'
 import { fileTimeline } from '@/lib/files/timeline'
 import { API_SCOPES, MCP_SCOPE } from '@/lib/integrations/bearer-routes'
-import { INVITE_LINK_MESSAGES } from '@/lib/invites/policy'
+import { INVITE_LINK_MESSAGES } from '@/lib/invites/rules'
 import { everyoneCanInvite, inspectInvite } from '@/lib/invites/service'
 import {
   folderDestination,
@@ -722,9 +722,6 @@ export async function loadSpaBootstrap(
             image: true,
             storageUsed: true,
             preferences: true,
-            randomizeFileUrls: true,
-            defaultFileExpirationAction: true,
-            defaultFileExpiration: true,
             urlId: true,
             vanityId: true,
             _count: {
@@ -756,13 +753,10 @@ export async function loadSpaBootstrap(
             storageUsed: user.storageUsed,
             roles: activeUser.roles,
             permissions: activeUser.permissions,
-            randomizeFileUrls: user.randomizeFileUrls,
             urlId: user.urlId,
             vanityId: user.vanityId,
             fileCount: user._count.files,
             shortUrlCount: user._count.shortenedUrls,
-            defaultFileExpiration: user.defaultFileExpiration,
-            defaultFileExpirationAction: user.defaultFileExpirationAction,
           },
           quotasEnabled,
           formattedQuota,

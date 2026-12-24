@@ -5,14 +5,8 @@ import {
 } from '@/server/middleware'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import {
-  type AuditInput,
-  auditSettled,
-  configureAuditWriter,
-} from '@/lib/audit'
+import { auditSettled } from '@/lib/audit'
 import { encodeJwt } from '@/lib/auth/jwt'
-import { DEFAULT_CONFIG } from '@/lib/config'
-import { resumesAgentSignIn } from '@/lib/middleware/agent-sign-in'
 import {
   PENDING_COOKIE,
   REQUEST_COOKIE,
@@ -25,6 +19,8 @@ import {
   pendingQuery,
   storedQuery,
 } from '@/lib/oauth/cookies'
+
+import { auditEvents, mcpConfig } from './harness'
 
 const mocks = vi.hoisted(() => ({ config: vi.fn(), session: vi.fn() }))
 vi.mock('@/lib/config', async (importOriginal) => ({
@@ -42,24 +38,16 @@ const SECRET = 'a-session-secret-for-tests-of-at-least-32-characters'
 const STORED =
   'response_type=code&client_id=flc_abc&redirect_uri=http%3A%2F%2Flocalhost%3A8787%2Fcallback&code_challenge=xyz&code_challenge_method=S256&state=s1'
 
-const events: Partial<AuditInput>[] = []
+const events = auditEvents()
 let enabled = true
 let sessionCookie = ''
 
 beforeEach(async () => {
   vi.clearAllMocks()
-  events.length = 0
   enabled = true
-  configureAuditWriter(async (event) => {
-    events.push(event as Partial<AuditInput>)
-  })
   vi.stubEnv('NEXTAUTH_URL', APP)
   vi.stubEnv('NEXTAUTH_SECRET', SECRET)
-  mocks.config.mockImplementation(async () => {
-    const config = structuredClone(DEFAULT_CONFIG)
-    config.settings.general.mcp.enabled = enabled
-    return config
-  })
+  mocks.config.mockImplementation(async () => mcpConfig(enabled))
   sessionCookie = `next-auth.session-token=${await encodeJwt({
     token: { id: 'user-alex', sessionVersion: 1 },
     secret: SECRET,
@@ -71,12 +59,6 @@ afterEach(async () => {
 })
 
 describe('the cookies that carry a sign-in across the login page', () => {
-  it('are named as the pages that resume it expect', () => {
-    expect(REQUEST_COOKIE).toBe('flare_oauth_request')
-    expect(PENDING_COOKIE).toBe('flare_oauth_pending')
-    expect(RESUME_PATH).toBe('/api/oauth/authorize/resume')
-  })
-
   it('last ten minutes; only the marker can be read by scripts', () => {
     expect(pendingCookies(STORED, true)).toEqual([
       `flare_oauth_request=${STORED}; Path=/; Max-Age=600; SameSite=Lax; Secure; HttpOnly`,
@@ -296,16 +278,9 @@ describe('GET /api/oauth/authorize/resume', () => {
   })
 })
 
-describe('the proxy', () => {
-  const NAVIGATION = {
-    accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
-    'sec-fetch-dest': 'document',
-    'sec-fetch-mode': 'navigate',
-    'sec-fetch-site': 'same-origin',
-    'user-agent': 'Mozilla/5.0 Firefox/131.0',
-  }
+describe('the page middleware', () => {
   const waiting = `${REQUEST_COOKIE}=${STORED}; ${PENDING_COOKIE}=1`
-  async function proxy(request: Request): Promise<Response> {
+  async function visit(request: Request): Promise<Response> {
     const decision = await evaluatePageMiddleware(request)
     const pathname = new URL(request.url).pathname
     if (decision.kind === 'response') {
@@ -320,173 +295,23 @@ describe('the proxy', () => {
     )
   }
 
-  function page(
-    path: string,
-    {
-      cookies = [sessionCookie, waiting],
-      headers = NAVIGATION as Record<string, string>,
-      method = 'GET',
-    }: {
-      cookies?: string[]
-      headers?: Record<string, string>
-      method?: string
-    } = {}
-  ) {
-    return new Request(new URL(path, APP), {
-      method,
-      headers: { ...headers, cookie: cookies.join('; ') },
-    })
-  }
-  const resumed = (response: Response) =>
-    response.headers.get('location') === RESUME_PATH
+  const page = (path: string, cookies: string[]) =>
+    new Request(new URL(path, APP), { headers: { cookie: cookies.join('; ') } })
   const passed = (response: Response) =>
     response.headers.get('x-middleware-next') === '1'
 
-  it('sends a signed-in page navigation to resume when a sign-in waits', async () => {
-    for (const path of [
-      '/dashboard',
-      '/dashboard/settings',
-      '/',
-      '/admin/users',
-    ]) {
-      const response = await proxy(page(path))
-      expect(response.status, path).toBe(307)
-      expect(resumed(response), path).toBe(true)
-    }
-  })
-
-  it('does nothing of the kind without the cookie', async () => {
-    for (const cookies of [
-      [sessionCookie],
-      // The marker alone holds no request.
-      [sessionCookie, `${PENDING_COOKIE}=1`],
-      [sessionCookie, `${REQUEST_COOKIE}=`],
-    ]) {
-      const response = await proxy(page('/dashboard', { cookies }))
-      expect(passed(response)).toBe(true)
-      expect(response.headers.has('location')).toBe(false)
-    }
-  })
-
   it('sends a signed-out visitor to the login page, cookie or not', async () => {
     for (const cookies of [[waiting], []]) {
-      const response = await proxy(page('/dashboard', { cookies }))
+      const response = await visit(page('/dashboard', cookies))
       expect(response.headers.get('location')).toBe('/auth/login')
     }
   })
 
   it('treats a session cookie it cannot read as signed out', async () => {
-    const response = await proxy(
-      page('/dashboard', {
-        cookies: ['next-auth.session-token=not-a-token', waiting],
-      })
+    const response = await visit(
+      page('/dashboard', ['next-auth.session-token=not-a-token', waiting])
     )
     expect(response.headers.get('location')).toBe('/auth/login')
-  })
-
-  it.each<[string, Record<string, string>]>([
-    ['a router prefetch', { ...NAVIGATION, 'next-router-prefetch': '1' }],
-    ['an RSC request', { ...NAVIGATION, rsc: '1' }],
-    [
-      'a request with a router state tree',
-      { ...NAVIGATION, 'next-router-state-tree': '%5B%22%22%5D' },
-    ],
-    ['a browser prefetch', { ...NAVIGATION, 'sec-purpose': 'prefetch' }],
-    [
-      'a browser prerender',
-      { ...NAVIGATION, 'sec-purpose': 'prefetch;prerender' },
-    ],
-    ['a legacy prefetch', { ...NAVIGATION, purpose: 'prefetch' }],
-    ['a Firefox prefetch', { ...NAVIGATION, 'x-moz': 'prefetch' }],
-    [
-      'a data request',
-      { accept: '*/*', 'sec-fetch-dest': 'empty', 'sec-fetch-mode': 'cors' },
-    ],
-    [
-      'a data request that asks for HTML',
-      {
-        accept: 'text/html',
-        'sec-fetch-dest': 'empty',
-        'sec-fetch-mode': 'cors',
-      },
-    ],
-    ['a page loaded in a frame', { ...NAVIGATION, 'sec-fetch-dest': 'iframe' }],
-    ['an image', { accept: 'image/*', 'sec-fetch-dest': 'image' }],
-    ['a script', { accept: '*/*', 'sec-fetch-dest': 'script' }],
-    [
-      'a fetch of a document address',
-      { ...NAVIGATION, 'sec-fetch-mode': 'cors' },
-    ],
-    ['a client that says nothing and asks for anything', { accept: '*/*' }],
-    ['a client that sends no Accept header', {}],
-    ['a client that asks for JSON', { accept: 'application/json' }],
-  ])('does not resume on %s', async (_what, headers) => {
-    const response = await proxy(page('/dashboard', { headers }))
-    expect(resumed(response)).toBe(false)
-    expect(passed(response)).toBe(true)
-  })
-
-  it('resumes for a browser that sends no Sec-Fetch headers but asks for a page', async () => {
-    const response = await proxy(
-      page('/dashboard', { headers: { accept: NAVIGATION.accept } })
-    )
-    expect(resumed(response)).toBe(true)
-  })
-
-  it('does not resume on anything but GET', async () => {
-    for (const method of ['POST', 'HEAD', 'PUT', 'DELETE'])
-      expect(resumed(await proxy(page('/dashboard', { method })))).toBe(false)
-  })
-
-  it.each([
-    '/auth/login',
-    '/auth/login?local=1',
-    '/auth/register',
-    '/auth/verify-email',
-    '/auth/forgot-password',
-    '/auth/reset-password',
-    '/auth/connect',
-    '/auth/connect?request=blob',
-  ])('does not resume on the auth page %s', async (path) => {
-    const response = await proxy(page(path))
-    expect(resumed(response)).toBe(false)
-    expect(passed(response)).toBe(true)
-  })
-
-  it('does not resume on pages that need no session', async () => {
-    for (const path of [
-      '/abc12/report.pdf',
-      '/abc12/report.pdf/raw',
-      '/u/abc123',
-      '/s/folders/token',
-      '/setup',
-      '/.well-known/oauth-authorization-server',
-    ]) {
-      const response = await proxy(page(path))
-      expect(resumed(response), path).toBe(false)
-    }
-  })
-
-  it('judges API paths the same way, though the matcher never sends it one', () => {
-    expect(resumesAgentSignIn(page('/api/oauth/authorize/resume'))).toBe(false)
-    expect(resumesAgentSignIn(page('/api/files'))).toBe(false)
-    expect(resumesAgentSignIn(page('/dashboard'))).toBe(true)
-  })
-
-  it('resumes once: the request the endpoint answers no longer carries the cookie', async () => {
-    const first = await proxy(page('/dashboard'))
-    expect(resumed(first)).toBe(true)
-    const cleared = await resume(
-      new Request(`${APP}${RESUME_PATH}`, { headers: { cookie: waiting } })
-    )
-    expect(
-      cleared.headers
-        .getSetCookie()
-        .every((cookie) => cookie.includes('Max-Age=0'))
-    ).toBe(true)
-    // The browser drops both; the next navigation is an ordinary one.
-    const next = await proxy(page('/dashboard', { cookies: [sessionCookie] }))
-    expect(passed(next)).toBe(true)
   })
 
   describe('the metadata documents', () => {
@@ -495,7 +320,7 @@ describe('the proxy', () => {
       '/.well-known/oauth-protected-resource/api/mcp',
       '/.well-known/oauth-authorization-server',
     ])('lets a signed-out client read %s', async (path) => {
-      const response = await proxy(
+      const response = await visit(
         new Request(new URL(path, APP), {
           headers: { accept: 'application/json' },
         })
@@ -509,7 +334,7 @@ describe('the proxy', () => {
         '/.well-knownx',
         '/dashboard/.well-known/oauth-authorization-server',
       ]) {
-        const response = await proxy(new Request(new URL(path, APP)))
+        const response = await visit(new Request(new URL(path, APP)))
         expect(response.headers.get('location'), path).toBe('/auth/login')
       }
     })
@@ -517,15 +342,13 @@ describe('the proxy', () => {
 
   describe('the consent screen', () => {
     it('needs a session', async () => {
-      const response = await proxy(
-        page('/auth/connect?request=blob', { cookies: [] })
-      )
+      const response = await visit(page('/auth/connect?request=blob', []))
       expect(response.headers.get('location')).toBe('/auth/login')
     })
 
     it('is never shown in a frame', async () => {
-      const response = await proxy(
-        page('/auth/connect?request=blob', { cookies: [sessionCookie] })
+      const response = await visit(
+        page('/auth/connect?request=blob', [sessionCookie])
       )
       expect(passed(response)).toBe(true)
       expect(response.headers.get('x-frame-options')).toBe('DENY')
@@ -536,7 +359,7 @@ describe('the proxy', () => {
 
     it('leaves the framing of other pages as it was', async () => {
       for (const path of ['/dashboard', '/auth/connect/more', '/auth/login']) {
-        const response = await proxy(page(path, { cookies: [sessionCookie] }))
+        const response = await visit(page(path, [sessionCookie]))
         expect(response.headers.get('x-frame-options'), path).toBe('SAMEORIGIN')
         expect(response.headers.has('content-security-policy'), path).toBe(
           false

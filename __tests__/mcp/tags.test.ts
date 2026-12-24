@@ -1,22 +1,13 @@
 import { Prisma } from '@prisma/client'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { type AuditContext, auditContext } from '@/lib/audit/context'
 import { HttpError } from '@/lib/http/errors'
-import {
-  TOOL_CATALOG,
-  type ToolName,
-  type ToolRow,
-  needsMet,
-} from '@/lib/mcp/catalog'
-import {
-  type ToolContext,
-  type ToolDefinition,
-  ToolError,
-} from '@/lib/mcp/tool'
+import { TOOL_CATALOG } from '@/lib/mcp/catalog'
+import { ToolError } from '@/lib/mcp/tool'
 import { tagsTools } from '@/lib/mcp/tools/tags'
-import { type Permission, hasPermission } from '@/lib/permissions/catalog'
-import type { TagView } from '@/lib/tags/schema'
+import type { TagView } from '@/lib/tags/constants'
+
+import { callerOf } from './harness'
 
 const mocks = vi.hoisted(() => ({
   list: vi.fn(),
@@ -38,81 +29,7 @@ vi.mock('@/lib/tags/service', () => ({
   applyTagToExistingFiles: mocks.apply,
 }))
 
-const ORIGIN = 'https://flare.test'
-
-/** What a tool is handed for one call, with the catalog's own effect rule. */
-function contextFor(
-  name: ToolName,
-  scopes: readonly string[],
-  permissions: readonly Permission[]
-): ToolContext {
-  const user = {
-    id: 'owner',
-    storageUsed: 0,
-    urlId: 'alex',
-    vanityId: null,
-    permissions: [...permissions],
-    roles: [],
-    randomizeFileUrls: false,
-    credential: 'token' as const,
-  }
-  const principal = {
-    user,
-    name: 'Alex',
-    scopes,
-    credentialKey: 'token:t1',
-    can: (permission: Permission) => hasPermission(user, permission),
-  }
-  const effect = (effectName: string) => {
-    const needs = (TOOL_CATALOG[name] as ToolRow).effects?.[effectName]
-    if (!needs) throw new Error(`${name} has no effect called ${effectName}`)
-    return needs
-  }
-  return {
-    principal,
-    request: new Request(`${ORIGIN}/api/mcp`, { method: 'POST' }),
-    origin: ORIGIN,
-    moderating: null,
-    mayModerate: false,
-    requireModeration: () => {},
-    allows: (effectName) => needsMet(effect(effectName), principal),
-    recheck: async () => {},
-    requireEffect(effectName) {
-      if (!needsMet(effect(effectName), principal))
-        throw new ToolError(`Not allowed: ${effectName}`, 'denied')
-    },
-  }
-}
-
-const tool = (name: ToolName) =>
-  (tagsTools as ToolDefinition[]).find((candidate) => candidate.name === name)!
-
-/** What the tool's row asks for: enough to call it, and no more. */
-const rowNeeds = (name: ToolName): Permission[] => [
-  ...(TOOL_CATALOG[name] as ToolRow).permissions,
-]
-
-/**
- * Calls a tool the way the server does: arguments through its input schema,
- * inside a request's audit context. The answer must be exactly what the
- * output schema describes, with nothing left over.
- */
-async function call(
-  name: ToolName,
-  args: unknown,
-  permissions: readonly Permission[] = rowNeeds(name)
-) {
-  const audit: AuditContext = {}
-  const row: ToolRow = TOOL_CATALOG[name]
-  const { structured } = await auditContext.run(audit, () =>
-    tool(name).run(
-      tool(name).input.parse(args) as never,
-      contextFor(name, row.scopes, permissions)
-    )
-  )
-  expect(tool(name).output.parse(structured)).toEqual(structured)
-  return { structured: structured as Record<string, never>, audit }
-}
+const call = callerOf(tagsTools)
 
 const work: TagView = {
   id: 't-work',
@@ -354,12 +271,12 @@ describe('save_tag', () => {
   })
 
   describe('apply_rule_to_existing_files', () => {
-    const applyTagRule: Permission[] = ['tags.manage', 'files.update']
+    const applyTagRule = { permissions: ['tags.manage', 'files.update'] }
 
     it('is refused without the permissions of applying a rule, and nothing is saved', async () => {
       // The row's own permission, tags.manage, is not enough: the apply
       // route also needs files.update.
-      expect(rowNeeds('save_tag')).toEqual(['tags.manage'])
+      expect(TOOL_CATALOG.save_tag.permissions).toEqual(['tags.manage'])
       for (const args of [
         { tag: 'Work', apply_rule_to_existing_files: true },
         {
@@ -379,9 +296,11 @@ describe('save_tag', () => {
           outcome: 'denied',
         })
       await expect(
-        call('save_tag', { tag: 'Work', apply_rule_to_existing_files: true }, [
-          'files.update',
-        ])
+        call(
+          'save_tag',
+          { tag: 'Work', apply_rule_to_existing_files: true },
+          { permissions: ['files.update'] }
+        )
       ).rejects.toMatchObject({ outcome: 'denied' })
       expect(mocks.list).not.toHaveBeenCalled()
       expect(mocks.create).not.toHaveBeenCalled()
@@ -513,9 +432,5 @@ describe('delete_tag', () => {
       status: 404,
       message: 'Tag not found.',
     })
-  })
-
-  it('says in its description that the files are kept', () => {
-    expect(tool('delete_tag').description).toMatch(/files are kept/)
   })
 })

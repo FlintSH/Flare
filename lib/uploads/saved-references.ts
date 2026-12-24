@@ -35,7 +35,6 @@ async function forgetEverywhere(tx: Tx, userId: string, forget: Forget) {
     const saved = savedSettings(options)
     const next = saved && forget(saved)
     if (!next) continue
-    // react-doctor-disable-next-line react-doctor/async-await-in-loop -- updates run inside the transaction, which runs one query at a time
     await tx.uploadProfile.update({ where: { id }, data: { options: next } })
   }
   const tokens = await tx.apiToken.findMany({
@@ -46,7 +45,6 @@ async function forgetEverywhere(tx: Tx, userId: string, forget: Forget) {
     const saved = savedSettings(uploadOptions)
     const next = saved && forget(saved)
     if (!next) continue
-    // react-doctor-disable-next-line react-doctor/async-await-in-loop -- updates run inside the transaction, which runs one query at a time
     await tx.apiToken.update({ where: { id }, data: { uploadOptions: next } })
   }
 }

@@ -15,7 +15,7 @@ import {
 
 import type { ByteSource } from './byte-source'
 import { ArchiveError } from './errors'
-import { concatStreams, sliceStream } from './stream-slice'
+import { sliceStream } from './stream-slice'
 
 const WINDOW = 32 * 1024
 const INPUT_CHUNK = 64 * 1024
@@ -89,22 +89,27 @@ export class GzipSeekIndex {
   }
 
   /**
-   * The closest point to resume decoding at `start`; null means the start of
-   * the file. A block point can't reach past the first member, so a later
-   * `start` resumes from a member start instead.
+   * The closest point to read `[start, end)` from; null means the start of
+   * the file. A block point can't reach past the first member, so a range
+   * that does resumes from a member start instead.
    */
-  resumeFor(start: number): GzipCheckpoint | null {
+  resumeFor(start: number, end: number): GzipCheckpoint | null {
     let point = this.checkpoints.length ? this.before(start) : null
     if (point && point.output > start) point = null
     const second = this.secondMember
-    if (second && start >= second.output && !point?.member) return second
+    if (second && end > second.output && !point?.member)
+      return start >= second.output ? second : null
     return point
   }
 }
 
-/** Decoded bytes discarded to reach `start`. */
-export function gzipDiscard(seek: GzipSeekIndex | null, start: number) {
-  return start - (seek?.resumeFor(start)?.output ?? 0)
+/** Decoded bytes discarded to read `[start, end)`. */
+export function gzipDiscard(
+  seek: GzipSeekIndex | null,
+  start: number,
+  end: number
+) {
+  return start - (seek?.resumeFor(start, end)?.output ?? 0)
 }
 
 function damagedStream() {
@@ -134,9 +139,7 @@ export async function* inflateIndexed(
   let carry: Buffer = Buffer.alloc(0)
   try {
     for await (const received of input) {
-      carry = carry.length
-        ? Buffer.concat([carry, received as Buffer])
-        : (received as Buffer)
+      carry = carry.length ? Buffer.concat([carry, received]) : received
       while (carry.length) {
         if (betweenMembers) {
           if (carry.length < 2) break
@@ -224,7 +227,7 @@ export async function openGzipRange(
   end: number
 ): Promise<Readable> {
   if (end <= start) return Readable.from([], { objectMode: false })
-  const point = seek?.resumeFor(start) ?? null
+  const point = seek?.resumeFor(start, end) ?? null
   if (!point || point.member) {
     // Node's gunzip continues across concatenated members in order.
     return sliceStream(
@@ -234,23 +237,10 @@ export async function openGzipRange(
       end - start
     )
   }
-  const second = seek?.secondMember
-  const fromBlock = async (until: number) =>
-    sliceStream(
-      await source.stream(point.input, second?.input ?? source.size),
-      createInflateRaw(point.window ? { dictionary: point.window } : undefined),
-      start - point.output,
-      until - start
-    )
-  if (!second || end <= second.output) return fromBlock(end)
-  return concatStreams([
-    () => fromBlock(second.output),
-    async () =>
-      sliceStream(
-        await source.stream(second.input, source.size),
-        createGunzip(),
-        0,
-        end - second.output
-      ),
-  ])
+  return sliceStream(
+    await source.stream(point.input, seek?.secondMember?.input ?? source.size),
+    createInflateRaw(point.window ? { dictionary: point.window } : undefined),
+    start - point.output,
+    end - start
+  )
 }

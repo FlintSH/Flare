@@ -1,7 +1,4 @@
-'use client'
-
 import {
-  useCallback,
   useEffect,
   useMemo,
   useRef,
@@ -36,43 +33,43 @@ import { usePathname } from '@/lib/router/navigation'
 import {
   type FolderScanActivity,
   folderScanActivity,
-  setUploadDockMounted,
 } from '@/lib/uploads/activity'
 import { type LinkFormat, formatLink } from '@/lib/uploads/link-formats'
-import type { PauseState, TrayFile, UploadTray } from '@/lib/uploads/tray'
+import type { PauseState, TrayFile } from '@/lib/uploads/tray'
 import { cn } from '@/lib/utils'
 
 import { usePermissions } from '@/hooks/use-permissions'
 import { useToast } from '@/hooks/use-toast'
 import { useUploadTray } from '@/hooks/use-upload-tray'
 
-import { type BatchSummary, linksLabel, queueIsPaused } from './batch-summary'
 import {
-  type CancelConfirmTarget,
+  type BatchSummary,
+  batchSummary,
+  copyLabelFor,
+  queueIsPaused,
+} from './batch-summary'
+import {
   type DockFilter,
   type DockHeading,
   canCopyCollapsed,
-  canDismissWithoutConfirm,
-  cancelConfirmTarget,
   dockHeading,
   dockProgressDetail,
   dockRows,
-  dockSummary,
-  isConfirmStillActive,
   isDockVisible,
 } from './dock-state'
 import { useLinkFormat } from './link-format'
-import { type DockRowCallbacks, UploadDockList } from './upload-dock-rows'
+import { UploadDockList } from './upload-dock-rows'
+import { ProgressRail, type UploadRowProps } from './upload-row'
 
 const UPLOAD_PATH = '/dashboard/upload'
 
+const NARROW = '(max-width: 639px)'
+
 function useIsNarrowViewport() {
-  const [narrow, setNarrow] = useState(false)
+  const [narrow, setNarrow] = useState(() => window.matchMedia(NARROW).matches)
   useEffect(() => {
-    if (typeof window === 'undefined' || !window.matchMedia) return
-    const query = window.matchMedia('(max-width: 639px)')
+    const query = window.matchMedia(NARROW)
     const sync = () => setNarrow(query.matches)
-    sync()
     query.addEventListener('change', sync)
     return () => query.removeEventListener('change', sync)
   }, [])
@@ -95,9 +92,6 @@ function useDockOffset(
       root.style.setProperty('--upload-dock-offset', `${height + 16}px`)
     }
     update()
-    if (typeof ResizeObserver === 'undefined') {
-      return () => root.style.removeProperty('--upload-dock-offset')
-    }
     const observer = new ResizeObserver(update)
     observer.observe(el)
     return () => {
@@ -126,39 +120,36 @@ function useDockClipboard(
     }
   }, [])
 
-  const copyFile = useCallback(
-    async (file: TrayFile) => {
-      if (!file.result) return
-      const text = formatLink(format, {
-        link: file.result.link,
-        name: file.result.name,
-        type: file.type,
-      })
-      if (await copyText(text)) {
-        setCopiedKeys((prev) => new Set(prev).add(file.key))
-        const existing = copyTimers.current.get(file.key)
-        if (existing) clearTimeout(existing)
-        const timer = setTimeout(() => {
-          copyTimers.current.delete(file.key)
-          setCopiedKeys((prev) => {
-            const next = new Set(prev)
-            next.delete(file.key)
-            return next
-          })
-        }, 1600)
-        copyTimers.current.set(file.key, timer)
-      } else {
-        toast({
-          variant: 'destructive',
-          title: 'Couldn’t copy the link',
-          description: 'Open the file to copy its address.',
+  const copyFile = async (file: TrayFile) => {
+    if (!file.result) return
+    const text = formatLink(format, {
+      link: file.result.link,
+      name: file.result.name,
+      type: file.type,
+    })
+    if (await copyText(text)) {
+      setCopiedKeys((prev) => new Set(prev).add(file.key))
+      const existing = copyTimers.current.get(file.key)
+      if (existing) clearTimeout(existing)
+      const timer = setTimeout(() => {
+        copyTimers.current.delete(file.key)
+        setCopiedKeys((prev) => {
+          const next = new Set(prev)
+          next.delete(file.key)
+          return next
         })
-      }
-    },
-    [format, toast]
-  )
+      }, 1600)
+      copyTimers.current.set(file.key, timer)
+    } else {
+      toast({
+        variant: 'destructive',
+        title: 'Couldn’t copy the link',
+        description: 'Open the file to copy its address.',
+      })
+    }
+  }
 
-  const copyAll = useCallback(async () => {
+  const copyAll = async () => {
     if (!done.length) return
     const text = done
       .map((item) =>
@@ -188,7 +179,7 @@ function useDockClipboard(
         description: 'Open Upload or Files to copy addresses.',
       })
     }
-  }, [done, format, toast])
+  }
 
   return { copiedKeys, copiedBatch: copiedRows === done, copyFile, copyAll }
 }
@@ -219,8 +210,9 @@ export function UploadDock() {
     folderScanActivity.get
   )
 
+  // Kept between renders: Copied shows while the batch is still the one copied.
   const summary = useMemo(
-    () => dockSummary(trayFiles, batch, batchRootFolder),
+    () => batchSummary(trayFiles, batch, batchRootFolder),
     [trayFiles, batch, batchRootFolder]
   )
   const onUploadPage = pathname === UPLOAD_PATH
@@ -231,8 +223,11 @@ export function UploadDock() {
     mode: DockFilter
     activity: number
   }>({ mode: 'all', activity: 0 })
-  const [confirmTarget, setConfirmTarget] =
-    useState<CancelConfirmTarget | null>(null)
+  // The uploads and folder scan the open cancel question is about.
+  const [confirming, setConfirming] = useState<{
+    activityId: number
+    cancelScan: (() => void) | null
+  } | null>(null)
 
   const narrow = useIsNarrowViewport()
   const dockRef = useRef<HTMLElement>(null)
@@ -252,29 +247,19 @@ export function UploadDock() {
   const collapsed = userCollapsed ?? narrow
   const filter: DockFilter =
     filterState.activity === activityId ? filterState.mode : 'all'
-  const currentConfirmTarget = cancelConfirmTarget(summary, activityId, scan)
-  const showingConfirm = isConfirmStillActive(
-    confirmTarget,
-    currentConfirmTarget
-  )
-
-  useEffect(() => {
-    setUploadDockMounted(!onUploadPage)
-    return () => setUploadDockMounted(false)
-  }, [onUploadPage])
+  const cancelScan = scan?.cancel ?? null
+  const unfinished = scan !== null || summary.hasPending
+  const showingConfirm =
+    unfinished &&
+    confirming?.activityId === activityId &&
+    confirming.cancelScan === cancelScan
 
   useDockOffset(dockRef, visible)
 
   const canViewFiles = allows(user, 'viewFiles')
-  const heading = useMemo(
-    () => dockHeading(summary, pause, scan),
-    [summary, pause, scan]
-  )
-  const progress = useMemo(
-    () => dockProgressDetail(summary, speed),
-    [summary, speed]
-  )
-  const rows = useMemo(() => dockRows(summary, filter), [summary, filter])
+  const heading = dockHeading(summary, pause, scan)
+  const progress = dockProgressDetail(summary, speed)
+  const rows = dockRows(summary, filter)
 
   if (!visible) return null
 
@@ -289,13 +274,13 @@ export function UploadDock() {
   }
 
   const handleClose = () => {
-    if (canDismissWithoutConfirm(summary, scan)) {
-      setConfirmTarget(null)
+    if (!unfinished) {
+      setConfirming(null)
       resetDismiss()
       return
     }
     setUserCollapsed(false)
-    setConfirmTarget(currentConfirmTarget)
+    setConfirming({ activityId, cancelScan })
   }
 
   const handleConfirmCancel = () => {
@@ -303,7 +288,7 @@ export function UploadDock() {
     const hadPending = summary.hasPending
     scan?.cancel()
     if (hadPending) tray.cancelPending()
-    setConfirmTarget(null)
+    setConfirming(null)
     if (
       !summary.finishingCount &&
       summary.done.length === 0 &&
@@ -313,17 +298,18 @@ export function UploadDock() {
     }
   }
 
-  const callbacks: DockRowCallbacks = {
+  const rowProps = (file: TrayFile): UploadRowProps => ({
+    file,
+    liveFile: tray.fileFor(file.key),
     format,
-    copiedKeys,
-    canViewFiles,
-    onCopyFile: (file) => void copyFile(file),
-    onPause: (key) => tray.pause(key),
-    onResume: (key) => tray.resume(key),
-    onCancel: (key) => tray.cancel(key),
-    onRetry: (key) => tray.retry(key),
-    onRemove: (key) => tray.remove(key),
-  }
+    copied: copiedKeys.has(file.key),
+    onCopy: () => void copyFile(file),
+    onPause: () => tray.pause(file.key),
+    onResume: () => tray.resume(file.key),
+    onCancel: () => tray.cancel(file.key),
+    onRetry: () => tray.retry(file.key),
+    onRemove: () => tray.remove(file.key),
+  })
 
   return (
     <section
@@ -352,7 +338,7 @@ export function UploadDock() {
         <DockCancelConfirm
           scanning={Boolean(scan)}
           hasPending={summary.hasPending}
-          onKeep={() => setConfirmTarget(null)}
+          onKeep={() => setConfirming(null)}
           onCancelAll={handleConfirmCancel}
         />
       )}
@@ -366,8 +352,7 @@ export function UploadDock() {
           showProgressBar={showProgressBar}
           filter={filter}
           rows={rows}
-          tray={tray}
-          callbacks={callbacks}
+          rowProps={rowProps}
           canViewFiles={canViewFiles}
           copiedBatch={copiedBatch}
           onFilterChange={(mode) =>
@@ -395,8 +380,7 @@ function DockBody({
   showProgressBar,
   filter,
   rows,
-  tray,
-  callbacks,
+  rowProps,
   canViewFiles,
   copiedBatch,
   onFilterChange,
@@ -411,8 +395,7 @@ function DockBody({
   showProgressBar: boolean
   filter: DockFilter
   rows: readonly TrayFile[]
-  tray: UploadTray
-  callbacks: DockRowCallbacks
+  rowProps: (file: TrayFile) => UploadRowProps
   canViewFiles: boolean
   copiedBatch: boolean
   onFilterChange: (mode: DockFilter) => void
@@ -461,7 +444,11 @@ function DockBody({
 
       {!scan && (
         <div className="border-t border-border/50">
-          <UploadDockList files={rows} tray={tray} callbacks={callbacks} />
+          <UploadDockList
+            files={rows}
+            canViewFiles={canViewFiles}
+            rowProps={rowProps}
+          />
         </div>
       )}
 
@@ -479,56 +466,29 @@ function DockBody({
   )
 }
 
-function DockStatusGlyph({ icon }: { icon: DockHeading['icon'] }) {
-  switch (icon) {
+function DockStatusGlyph({ state }: { state: DockHeading['state'] }) {
+  switch (state) {
     case 'scan':
     case 'uploading':
-      return (
-        <Loader2
-          className="h-4 w-4 shrink-0 animate-spin text-primary"
-          aria-hidden="true"
-        />
-      )
+      return <Loader2 className="h-4 w-4 shrink-0 animate-spin text-primary" />
     case 'paused':
-      return (
-        <Pause
-          className="h-4 w-4 shrink-0 text-muted-foreground"
-          aria-hidden="true"
-        />
-      )
+      return <Pause className="h-4 w-4 shrink-0 text-muted-foreground" />
     case 'offline':
-      return (
-        <WifiOff
-          className="h-4 w-4 shrink-0 text-muted-foreground"
-          aria-hidden="true"
-        />
-      )
+      return <WifiOff className="h-4 w-4 shrink-0 text-muted-foreground" />
     case 'failed':
-      return (
-        <AlertTriangle
-          className="h-4 w-4 shrink-0 text-destructive"
-          aria-hidden="true"
-        />
-      )
+      return <AlertTriangle className="h-4 w-4 shrink-0 text-destructive" />
     case 'done':
-      return (
-        <CheckCircle2
-          className="h-4 w-4 shrink-0 text-success"
-          aria-hidden="true"
-        />
-      )
+      return <CheckCircle2 className="h-4 w-4 shrink-0 text-success" />
   }
 }
 
 function DockDisclosure({
   heading,
   collapsed,
-  completeCount,
   onToggle,
 }: {
   heading: DockHeading
   collapsed: boolean
-  completeCount: number
   onToggle: () => void
 }) {
   return (
@@ -539,27 +499,19 @@ function DockDisclosure({
       aria-label={collapsed ? 'Expand uploads' : 'Minimize uploads'}
       className="flex min-w-0 flex-1 items-center gap-2 max-sm:min-h-11 text-left outline-none focus-visible:ring-2 focus-visible:ring-ring rounded-md"
     >
-      <DockStatusGlyph icon={heading.icon} />
+      <DockStatusGlyph state={heading.state} />
       <span className="min-w-0 flex-1 text-sm font-semibold tracking-tight tabular-nums text-balance">
-        {completeCount
-          ? `${completeCount.toLocaleString('en-US')} uploaded`
-          : heading.title}
+        {heading.title}
       </span>
-      {!completeCount && heading.detail && (
+      {heading.detail && (
         <span className="shrink-0 text-xs tabular-nums text-muted-foreground">
           {heading.detail}
         </span>
       )}
       {collapsed ? (
-        <ChevronUp
-          className="size-4 shrink-0 text-muted-foreground"
-          aria-hidden="true"
-        />
+        <ChevronUp className="size-4 shrink-0 text-muted-foreground" />
       ) : (
-        <ChevronDown
-          className="size-4 shrink-0 text-muted-foreground"
-          aria-hidden="true"
-        />
+        <ChevronDown className="size-4 shrink-0 text-muted-foreground" />
       )}
     </button>
   )
@@ -603,9 +555,17 @@ function DockHeader({
   return (
     <div className="relative flex items-center justify-between gap-2 bg-muted/40 px-3 py-1 sm:py-2.5">
       <DockDisclosure
-        heading={heading}
+        // Short, so it fits beside the button on the narrowest phones.
+        heading={
+          quickCopy
+            ? {
+                ...heading,
+                title: `${summary.done.length.toLocaleString('en-US')} uploaded`,
+                detail: null,
+              }
+            : heading
+        }
         collapsed={collapsed}
-        completeCount={quickCopy ? summary.done.length : 0}
         onToggle={onToggleCollapse}
       />
 
@@ -635,7 +595,7 @@ function DockHeader({
             title="Pause all"
             onClick={onPauseAll}
           >
-            <Pause className="h-3.5 w-3.5" aria-hidden="true" />
+            <Pause className="h-3.5 w-3.5" />
           </Button>
         )}
         {showResume && (
@@ -648,7 +608,7 @@ function DockHeader({
             title="Resume all"
             onClick={onResumeAll}
           >
-            <Play className="h-3.5 w-3.5" aria-hidden="true" />
+            <Play className="h-3.5 w-3.5" />
           </Button>
         )}
         <Button
@@ -660,19 +620,12 @@ function DockHeader({
           title="Close"
           onClick={onClose}
         >
-          <X className="h-4 w-4" aria-hidden="true" />
+          <X className="h-4 w-4" />
         </Button>
       </div>
 
       {showCollapsedRail && (
-        <span
-          aria-hidden="true"
-          className={cn(
-            'pointer-events-none absolute bottom-0 left-0 h-0.5 transition-[width] duration-200 ease-out motion-reduce:transition-none',
-            queuePaused ? 'bg-muted-foreground/50' : 'bg-primary'
-          )}
-          style={{ width: `${percent}%` }}
-        />
+        <ProgressRail percent={percent} paused={queuePaused} />
       )}
     </div>
   )
@@ -788,11 +741,6 @@ function DockFooter({
     )
   }
 
-  const copyLabel =
-    summary.done.length === 1
-      ? 'Copy link'
-      : `Copy ${linksLabel(summary.done.length)}`
-
   return (
     <div className="flex items-center justify-between gap-2 border-t border-border/50 bg-muted/20 px-3 py-2">
       <div className="min-w-0">
@@ -801,7 +749,7 @@ function DockFooter({
             href={libraryHref({ folder: summary.batchFolder.id })}
             className="inline-flex max-w-[175px] items-center gap-1.5 rounded px-1.5 py-1 text-xs font-medium text-muted-foreground transition-colors hover:bg-muted/50 hover:text-foreground"
           >
-            <Folder className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+            <Folder className="h-3.5 w-3.5 shrink-0" />
             <span className="truncate">Open {summary.batchFolder.name}</span>
           </Link>
         ) : (
@@ -825,7 +773,7 @@ function DockFooter({
               className="h-7 px-2 text-xs"
               onClick={onRetryFailed}
             >
-              <RotateCw className="h-3 w-3" aria-hidden="true" />
+              <RotateCw className="h-3 w-3" />
               Retry
             </Button>
           )}
@@ -838,13 +786,13 @@ function DockFooter({
           >
             {copiedBatch ? (
               <>
-                <Check className="h-3 w-3" aria-hidden="true" />
+                <Check className="h-3 w-3" />
                 Copied
               </>
             ) : (
               <>
-                <Copy className="h-3 w-3" aria-hidden="true" />
-                {copyLabel}
+                <Copy className="h-3 w-3" />
+                {copyLabelFor(summary.done.length, summary.done.length)}
               </>
             )}
           </Button>

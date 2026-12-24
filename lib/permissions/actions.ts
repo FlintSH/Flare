@@ -4,10 +4,9 @@
  * account route needs what the bearer route table grants that route. No server
  * imports.
  */
-import { ExpiryAction } from '@/types/events'
+import type { ExpiryAction } from '@/types/events'
 
 import { requestPermissions } from '@/lib/integrations/bearer-routes'
-import { UPLOADER_DOWNLOAD_PERMISSION } from '@/lib/uploads/uploader-clients/catalog'
 
 import {
   type Permission,
@@ -15,7 +14,11 @@ import {
   hasPermission,
 } from './catalog'
 
-function routeNeeds(method: string, path: string): readonly Permission[] {
+/** The role permissions the bearer route table grants an account route. */
+export function routeNeeds(
+  method: string,
+  path: string
+): readonly Permission[] {
   const permissions = requestPermissions(method, path)
   if (!permissions) throw new Error(`${method} ${path} is not an account route`)
   return permissions
@@ -55,15 +58,15 @@ export const ACTION_PERMISSIONS = {
   /** Download the account's files and links in one archive. */
   exportAccount: routeNeeds('GET', '/api/profile/export'),
   /** Connect a screenshot tool, whose file carries its own token, and upload with it. */
-  uploaderTools: [...uploadFiles, UPLOADER_DOWNLOAD_PERMISSION],
+  uploaderTools: [...uploadFiles, 'tokens.manage'],
 } as const satisfies Record<string, readonly Permission[]>
 
 export type Action = keyof typeof ACTION_PERMISSIONS
 
 /** Scheduling an expiration also needs what it does when it runs. */
 export const EXPIRY_EFFECTS = {
-  [ExpiryAction.DELETE]: 'deleteFiles',
-  [ExpiryAction.SET_PRIVATE]: 'shareFiles',
+  DELETE: 'deleteFiles',
+  SET_PRIVATE: 'shareFiles',
 } as const satisfies Record<ExpiryAction, Action>
 
 /** The permissions the actions need together, in the order servers check them. */

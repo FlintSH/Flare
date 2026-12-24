@@ -78,7 +78,6 @@ describe('OIDC configuration migration', () => {
     })
 
     expect(parsed.settings.general.oidc).toEqual(currentOidc)
-    expect(parsed.settings.general.oidc).not.toHaveProperty('allowLinking')
   })
 })
 
@@ -107,7 +106,6 @@ describe('getOidcErrorMessage', () => {
 
     expect(message).toContain('local sign-in')
     expect(message).toContain('previously linked SSO identity')
-    expect(message).not.toContain('linking is disabled')
   })
 
   it('falls back to a generic message for an unrecognized code', () => {

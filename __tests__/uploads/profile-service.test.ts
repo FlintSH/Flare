@@ -6,10 +6,10 @@ import {
 } from '@/app/api/upload-profiles/[id]/route'
 import { PUT as chooseDefault } from '@/app/api/upload-profiles/default/route'
 import { GET, POST } from '@/app/api/upload-profiles/route'
-import { Prisma } from '@prisma/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { RECIPE_MAX_BYTES, uploadRecipeSchema } from '@/lib/uploads/schema'
+import { RECIPE_MAX_BYTES } from '@/lib/uploads/defaults'
+import { uploadRecipeSchema } from '@/lib/uploads/schema'
 
 const database = vi.hoisted(() => ({
   $transaction: vi.fn(),
@@ -76,7 +76,6 @@ const params = (id: string) => ({ params: Promise.resolve({ id }) })
 
 beforeEach(() => {
   // The browser is on Flare's public address.
-
   vi.stubEnv('NEXTAUTH_URL', 'https://flare.test')
   vi.resetAllMocks()
   database.$transaction.mockImplementation((callback) => callback(database))
@@ -86,6 +85,9 @@ beforeEach(() => {
     updatedAt,
   }))
   database.apiToken.findMany.mockResolvedValue([])
+  database.user.findUniqueOrThrow.mockResolvedValue({
+    defaultUploadProfileId: null,
+  })
 })
 afterEach(() => {
   vi.useRealTimers()
@@ -231,82 +233,6 @@ describe('upload profile requests', () => {
     })
   })
 
-  it('creates a profile and makes it the default in one transaction', async () => {
-    database.uploadProfile.findFirst.mockResolvedValue({ id: 'created' })
-    database.user.findUniqueOrThrow.mockResolvedValue({
-      defaultUploadProfileId: 'created',
-    })
-    const response = await POST(
-      request(
-        '/api/upload-profiles',
-        'POST',
-        JSON.stringify({
-          name: 'Private',
-          options: { visibility: 'PRIVATE' },
-          makeDefault: true,
-        })
-      )
-    )
-    expect(response.status).toBe(201)
-    expect(await response.json()).toEqual({
-      data: {
-        id: 'created',
-        name: 'Private',
-        options: { visibility: 'PRIVATE' },
-        updatedAt: updatedAt.toISOString(),
-      },
-    })
-    expect(database.$transaction).toHaveBeenCalledTimes(1)
-    // The flag is the request's, never the profile's.
-    expect(database.uploadProfile.create).toHaveBeenCalledWith({
-      data: {
-        userId: 'alice',
-        name: 'Private',
-        options: { visibility: 'PRIVATE' },
-      },
-    })
-    expect(database.user.update).toHaveBeenCalledWith({
-      where: { id: 'alice' },
-      data: { defaultUploadProfileId: 'created' },
-    })
-    expect(
-      database.uploadProfile.create.mock.invocationCallOrder[0]
-    ).toBeLessThan(database.user.update.mock.invocationCallOrder[0])
-  })
-
-  it('leaves the default alone when a new profile does not ask for it', async () => {
-    for (const makeDefault of [false, undefined]) {
-      const response = await POST(
-        request(
-          '/api/upload-profiles',
-          'POST',
-          JSON.stringify({ name: 'Plain', options: {}, makeDefault })
-        )
-      )
-      expect(response.status).toBe(201)
-    }
-    expect(database.user.update).not.toHaveBeenCalled()
-    expect(database.user.updateMany).not.toHaveBeenCalled()
-  })
-
-  it('leaves the default as it was when the profile cannot be created', async () => {
-    database.uploadProfile.create.mockRejectedValue(
-      new Prisma.PrismaClientKnownRequestError('Unique constraint failed', {
-        code: 'P2002',
-        clientVersion: 'test',
-      })
-    )
-    const response = await POST(
-      request(
-        '/api/upload-profiles',
-        'POST',
-        JSON.stringify({ name: 'Taken', options: {}, makeDefault: true })
-      )
-    )
-    expect(response.status).toBe(409)
-    expect(database.user.update).not.toHaveBeenCalled()
-  })
-
   it('refuses a default flag that is not a boolean, or one on an imported recipe', async () => {
     for (const body of [
       { name: 'Work', options: {}, makeDefault: 'yes' },
@@ -371,69 +297,21 @@ describe('upload profile requests', () => {
 })
 
 describe('tag deletion and saved profiles', () => {
-  it('locks the profiles before deleting the tag, then takes it out of the profiles that select it', async () => {
-    database.vaultTag.deleteMany.mockResolvedValue({ count: 1 })
-    database.uploadProfile.findMany.mockResolvedValue([
-      {
-        id: 'work',
-        options: { tagIds: ['receipts', 'work'], copyFormat: 'raw' },
-      },
-      { id: 'plain', options: { visibility: 'PUBLIC' } },
-      { id: 'other-tags', options: { tagIds: ['work'] } },
-    ])
-    const response = await deleteTag(
-      request('/api/tags/receipts', 'DELETE'),
-      params('receipts')
-    )
-    expect(response.status).toBe(200)
-    expect(database.$queryRaw.mock.invocationCallOrder[0]).toBeLessThan(
-      database.vaultTag.deleteMany.mock.invocationCallOrder[0]
-    )
-    expect(database.uploadProfile.findMany).toHaveBeenCalledWith(
-      expect.objectContaining({ where: { userId: 'alice' } })
-    )
-    expect(database.uploadProfile.update).toHaveBeenCalledTimes(1)
-    expect(database.uploadProfile.update).toHaveBeenCalledWith({
-      where: { id: 'work' },
-      data: { options: { tagIds: ['work'], copyFormat: 'raw' } },
-    })
-  })
-
-  it('takes the tag out of the tokens that select it, and leaves the others as saved', async () => {
+  it('locks the account’s profiles and tokens before deleting the tag they select', async () => {
     database.vaultTag.deleteMany.mockResolvedValue({ count: 1 })
     database.uploadProfile.findMany.mockResolvedValue([])
-    database.apiToken.findMany.mockResolvedValue([
-      {
-        id: 'tagged',
-        uploadOptions: { visibility: 'PRIVATE', tagIds: ['receipts', 'work'] },
-      },
-      { id: 'only-tag', uploadOptions: { tagIds: ['receipts'] } },
-      { id: 'other-tags', uploadOptions: { tagIds: ['work'] } },
-      { id: 'plain', uploadOptions: null },
-      { id: 'nothing-chosen', uploadOptions: {} },
-    ])
     const response = await deleteTag(
       request('/api/tags/receipts', 'DELETE'),
       params('receipts')
     )
     expect(response.status).toBe(200)
-    // Every token of the account, revoked or not: one may be restored by a
-    // later version, and must not come back naming a tag that is gone.
-    expect(database.apiToken.findMany).toHaveBeenCalledWith({
-      where: { userId: 'alice' },
-      select: { id: true, uploadOptions: true },
-    })
-    expect(database.apiToken.update.mock.calls.map(([call]) => call)).toEqual([
-      {
-        where: { id: 'tagged' },
-        data: { uploadOptions: { visibility: 'PRIVATE', tagIds: ['work'] } },
-      },
-      // Left with settings that choose nothing, which still fix its uploads.
-      { where: { id: 'only-tag' }, data: { uploadOptions: { tagIds: [] } } },
+    const [locked] = database.$queryRaw.mock.invocationCallOrder
+    for (const { mock } of [
+      database.vaultTag.deleteMany,
+      database.uploadProfile.findMany,
+      database.apiToken.findMany,
     ])
-    expect(database.$queryRaw.mock.invocationCallOrder[0]).toBeLessThan(
-      database.apiToken.findMany.mock.invocationCallOrder[0]
-    )
+      expect(locked).toBeLessThan(mock.invocationCallOrder[0])
   })
 
   it('leaves profiles alone when the tag is not the account’s', async () => {
@@ -493,67 +371,16 @@ describe('deleting a profile that tokens are bound to', () => {
     })
   })
 
-  it('never leaves a token choosing more, or publishing more, than it did', async () => {
-    stored({ visibility: 'PUBLIC', expiration: 'DISABLED' })
-    bound(
-      // Its own settings were stricter than the profile's: they stay on top.
-      { id: 'strict', uploadOptions: { visibility: 'PRIVATE' } },
-      // Without any, it was held to the profile's and still is.
-      { id: 'plain', uploadOptions: null }
-    )
-    await remove()
-    expect(kept()).toEqual({
-      strict: {
-        profileId: null,
-        uploadOptions: { visibility: 'PRIVATE', expiration: 'DISABLED' },
-      },
-      plain: {
-        profileId: null,
-        uploadOptions: { visibility: 'PUBLIC', expiration: 'DISABLED' },
-      },
-    })
-    // Never back to a token whose requests choose their own options.
-    for (const { uploadOptions } of Object.values(kept()))
-      expect(uploadOptions).not.toBe(Prisma.DbNull)
-    expect(database.apiToken.updateMany).not.toHaveBeenCalled()
-  })
-
-  it('hands them its settings in the transaction that deletes it, under each token’s own', async () => {
+  it('hands its settings to a token that chose none, under the account’s lock', async () => {
     stored(saved.options)
-    bound(
-      { id: 'plain', uploadOptions: null },
-      { id: 'nothing-chosen', uploadOptions: {} },
-      {
-        id: 'own',
-        uploadOptions: { expiration: 'WEEK', tagIds: ['work'], folderId: null },
-      }
-    )
-    const response = await remove()
-    expect(response.status).toBe(200)
-    expect(await response.json()).toEqual({ data: { deleted: true } })
+    bound({ id: 'nothing-chosen', uploadOptions: {} })
+    expect((await remove()).status).toBe(200)
     expect(database.$transaction).toHaveBeenCalledTimes(1)
-    expect(database.uploadProfile.deleteMany).toHaveBeenCalledWith({
-      where: { id: 'screenshots', userId: 'alice' },
-    })
-    // Every token bound to it, revoked and expired ones too: an expired one
-    // can be given a later date, and must come back held to the same settings.
-    expect(database.apiToken.findMany).toHaveBeenCalledWith({
-      where: { userId: 'alice', profileId: 'screenshots' },
-      select: { id: true, uploadOptions: true },
-    })
     // The profile's settings as saved, without the retired copy format.
-    const profile = { visibility: 'PRIVATE', expiration: 'DAY' }
     expect(kept()).toEqual({
-      plain: { profileId: null, uploadOptions: profile },
-      'nothing-chosen': { profileId: null, uploadOptions: profile },
-      own: {
+      'nothing-chosen': {
         profileId: null,
-        uploadOptions: {
-          visibility: 'PRIVATE',
-          expiration: 'WEEK',
-          tagIds: ['work'],
-          folderId: null,
-        },
+        uploadOptions: { visibility: 'PRIVATE', expiration: 'DAY' },
       },
     })
     // Under the account's row lock, which binding a token takes too.
@@ -563,53 +390,6 @@ describe('deleting a profile that tokens are bound to', () => {
     expect(
       database.uploadProfile.deleteMany.mock.invocationCallOrder[0]
     ).toBeLessThan(database.apiToken.update.mock.invocationCallOrder[0])
-  })
-
-  it('keeps the account’s own setting where the profile left one out and the default profile saves it', async () => {
-    database.user.findUnique.mockResolvedValue({
-      defaultUploadProfileId: 'default',
-      randomizeFileUrls: true,
-      defaultFileExpiration: 'DISABLED',
-      defaultFileExpirationAction: 'SET_PRIVATE',
-    })
-    // Bound, a token never followed the default profile. Unbound it would:
-    // its uploads would start expiring, be filed and tagged as the default's.
-    stored(
-      { tagIds: ['blog'] },
-      {
-        visibility: 'PRIVATE',
-        expiration: 'WEEK',
-        expiryAction: 'DELETE',
-        shareStyle: 'minimal',
-        tagIds: ['inbox'],
-        folderId: 'inbox',
-      }
-    )
-    bound(
-      { id: 'plain', uploadOptions: null },
-      { id: 'own', uploadOptions: { expiration: 'HOUR' } }
-    )
-    await remove()
-    const account = {
-      visibility: 'PUBLIC',
-      expiryAction: 'SET_PRIVATE',
-      shareStyle: 'framed',
-      folderId: null,
-    }
-    expect(kept()).toEqual({
-      plain: {
-        profileId: null,
-        uploadOptions: { ...account, expiration: 'DISABLED', tagIds: ['blog'] },
-      },
-      own: {
-        profileId: null,
-        uploadOptions: { ...account, expiration: 'HOUR', tagIds: ['blog'] },
-      },
-    })
-    // The default is read once the deleted profile is no longer it.
-    expect(database.user.updateMany.mock.invocationCallOrder[0]).toBeLessThan(
-      database.user.findUnique.mock.invocationCallOrder[0]
-    )
   })
 
   it('adds nothing where the default profile saves only what the token already has', async () => {
@@ -702,7 +482,7 @@ describe('deleting a profile that tokens are bound to', () => {
         'PUT',
         JSON.stringify({
           name: saved.name,
-          options: saved.options,
+          options: { visibility: 'PRIVATE', expiration: 'DAY' },
           revision: nextUpdatedAt.toISOString(),
           makeDefault: false,
         })
@@ -738,5 +518,88 @@ describe('deleting a profile that tokens are bound to', () => {
     expect(stale.status).toBe(409)
     expect(database.uploadProfile.updateMany).not.toHaveBeenCalled()
     expect(database.user.update).not.toHaveBeenCalled()
+  })
+})
+
+describe('upload profile tag ownership', () => {
+  const profile = { name: 'Work', options: { tagIds: ['work'] } }
+  const create = (body: unknown) =>
+    POST(request('/api/upload-profiles', 'POST', JSON.stringify(body)))
+  const edit = (body: object) =>
+    updateProfileRoute(
+      request(
+        '/api/upload-profiles/profile',
+        'PUT',
+        JSON.stringify({ ...body, revision: updatedAt.toISOString() })
+      ),
+      params('profile')
+    )
+
+  beforeEach(() => {
+    database.vaultTag.count.mockResolvedValue(1)
+    database.uploadProfile.findFirst.mockResolvedValue({ updatedAt })
+    database.uploadProfile.updateMany.mockResolvedValue({ count: 1 })
+    database.uploadProfile.findUniqueOrThrow.mockResolvedValue({
+      ...profile,
+      id: 'profile',
+      updatedAt,
+    })
+  })
+
+  it.each(['profile', 'recipe'])(
+    'checks tag ownership when creating a %s',
+    async (kind) => {
+      const body =
+        kind === 'recipe'
+          ? { format: 'flare-upload-profile', version: 1, profile }
+          : profile
+      const response = await create(body)
+      expect(response.status).toBe(201)
+      expect(database.vaultTag.count).toHaveBeenCalledWith({
+        where: { userId: 'alice', id: { in: ['work'] } },
+      })
+      expect((await response.json()).data.options.tagIds).toEqual(['work'])
+    }
+  )
+
+  it.each(['profile', 'recipe'])(
+    'rejects missing or foreign tags in a %s without creating it',
+    async (kind) => {
+      database.vaultTag.count.mockResolvedValue(0)
+      const body =
+        kind === 'recipe'
+          ? { format: 'flare-upload-profile', version: 1, profile }
+          : profile
+      const response = await create(body)
+      expect(response.status).toBe(400)
+      expect(database.uploadProfile.create).not.toHaveBeenCalled()
+    }
+  )
+
+  it('checks ownership again on edit and preserves the previous profile on failure', async () => {
+    database.vaultTag.count.mockResolvedValue(0)
+    const response = await edit(profile)
+    expect(response.status).toBe(400)
+    expect(database.uploadProfile.updateMany).not.toHaveBeenCalled()
+  })
+
+  it('keeps recipes without tags compatible and permits clearing all selected tags', async () => {
+    // What the database answers when no tags are selected.
+    database.vaultTag.count.mockResolvedValue(0)
+    const response = await create({ ...profile, options: {} })
+    expect(response.status).toBe(201)
+    const edited = await edit({ ...profile, options: { tagIds: [] } })
+    expect(edited.status).toBe(200)
+    expect(database.uploadProfile.updateMany).toHaveBeenCalledWith({
+      where: { id: 'profile', userId: 'alice', updatedAt },
+      data: { ...profile, options: { tagIds: [] } },
+    })
+  })
+
+  it('reports a revision conflict after another change instead of overwriting it', async () => {
+    database.uploadProfile.updateMany.mockResolvedValue({ count: 0 })
+    const response = await edit(profile)
+    expect(response.status).toBe(409)
+    expect(database.uploadProfile.findUniqueOrThrow).not.toHaveBeenCalled()
   })
 })

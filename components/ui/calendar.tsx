@@ -22,11 +22,7 @@ function Calendar({
   return (
     <DayPicker
       showOutsideDays={showOutsideDays}
-      className={cn(
-        'flare-calendar p-3',
-        props.showWeekNumber && 'flare-calendar-weeknumbers',
-        className
-      )}
+      className={cn('flare-calendar p-3', className)}
       classNames={{
         months: 'flare-calendar-months flex flex-col gap-4 sm:flex-row',
         month: 'space-y-4',
@@ -55,7 +51,6 @@ function Calendar({
           buttonVariants({ variant: 'ghost' }),
           'flare-calendar-day h-8 w-8 p-0 font-normal tabular-nums aria-selected:opacity-100'
         ),
-        weeknumber: 'flare-calendar-day h-8 w-8 text-xs text-muted-foreground',
         day_range_start: 'day-range-start',
         day_range_end: 'day-range-end',
         day_selected:

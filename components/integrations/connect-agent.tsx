@@ -1,6 +1,4 @@
-'use client'
-
-import { type FormEvent, type ReactNode, useId, useState } from 'react'
+import { type ReactNode, useId, useState } from 'react'
 
 import { ChevronDown, ExternalLink, Info } from 'lucide-react'
 
@@ -21,12 +19,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog'
-import { Input } from '@/components/ui/input'
-import { Label } from '@/components/ui/label'
 
-import { apiRequest } from '@/lib/client/request'
-import { MCP_SCOPE, holdsAdminScope } from '@/lib/integrations/bearer-routes'
-import { CONNECTION_NAME_MAX_LENGTH } from '@/lib/integrations/limits'
 import {
   AGENT_CLIENTS,
   type AgentClient,
@@ -34,145 +27,48 @@ import {
   type AgentLink,
   type AgentSetup,
   type AgentSnippet,
-  type TokenClient,
   agentClient,
   outOfReach,
 } from '@/lib/mcp/clients'
 import { cn } from '@/lib/utils'
 import { scrollFadeRef } from '@/lib/utils/scroll-fade'
 
-import { usePermissions } from '@/hooks/use-permissions'
-
 import { ChipRadio } from './chip-radio'
-import { whileBusy } from './commands'
-import { FormError, NO_NAME } from './connection-fields'
 import { CopyButton } from './copy-button'
-import { offeredScopes } from './scope-catalog'
-import { AgentScopes, useAgentScopes } from './scope-picker'
 import { type DialogState, useCloseGuard } from './secret-dialog'
-import { DEFAULT_TOKEN_LIFETIME, allowedLifetime, tokenExpiry } from './shared'
-import { TokenLifetime } from './token-lifetime'
-
-const CREATE_FAILED = 'Couldn’t create the token. Try again.'
-
-/** A token named "Other" would say nothing in the token list. */
-const tokenName = (client: { id: string; label: string }) =>
-  client.id === 'other' ? 'Agent' : client.label
-
-/** Creates a token with Agent access; returns the token, shown only once. */
-async function createAgentToken({
-  name,
-  scopes,
-  lifetime,
-}: {
-  name: string
-  scopes: readonly string[]
-  lifetime: string
-}) {
-  const result = await apiRequest<{ secret?: string }>('/api/integrations', {
-    body: {
-      action: 'create-token',
-      name,
-      scopes: [MCP_SCOPE, ...scopes],
-      expiresAt: tokenExpiry(
-        Number(allowedLifetime(lifetime, holdsAdminScope(scopes)))
-      ),
-    },
-    fallback: CREATE_FAILED,
-    whole: true,
-  })
-  if (!result.secret) throw new Error(CREATE_FAILED)
-  return result.secret
-}
-
-const TOKEN_CLIENTS: readonly AgentClient[] = AGENT_CLIENTS.filter(
-  (client) => client.method === 'token'
-)
 
 /** Copying the endpoint grants no access. Clients can also be set up by hand. */
 export function ConnectAgent({
   url,
-  administration,
   dialog,
   unsaved,
-  onCreated,
   lead,
 }: {
-  /** The MCP endpoint clients connect to. */
   url: string
-  /** Whether administration through MCP is on. */
-  administration: boolean
   dialog: DialogState
   /** The dialog's other forms hold something that closing would lose. */
   unsaved: boolean
-  /** A token now exists and is on screen; the list should load again. */
-  onCreated: () => void
   /** What the dialog shows above the steps: its choice of what to connect. */
   lead?: ReactNode
 }) {
   const id = useId()
-  const { busy, close: onClose } = dialog
-  const { can } = usePermissions()
   const [manual, setManual] = useState(false)
   const [clientId, setClientId] = useState<AgentClientId>(AGENT_CLIENTS[0].id)
   const client = agentClient(clientId)
-  // Only a client that takes a token is ever asked for one.
-  const [withToken, setWithToken] = useState(false)
-  const picker = useAgentScopes(
-    offeredScopes(can, true, administration).map(({ scope }) => scope)
-  )
-  // Null follows the client's name until the person types their own.
-  const [typedName, setTypedName] = useState<string | null>(null)
-  const name = typedName ?? tokenName(client)
-  const [lifetime, setLifetime] = useState<string>(DEFAULT_TOKEN_LIFETIME)
-  const [error, setError] = useState('')
-  const [created, setCreated] = useState<{
-    client: TokenClient
-    token: string
-  } | null>(null)
-  // The steps to follow hold nothing to lose; a token being set up does.
-  const touched =
-    picker.picked ||
-    (typedName !== null && typedName.trim() !== tokenName(client)) ||
-    lifetime !== DEFAULT_TOKEN_LIFETIME
-  useCloseGuard(dialog, { unsaved: unsaved || (withToken && touched) })
-
-  async function create(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault()
-    if (!withToken || client.method !== 'token') return
-    if (!name.trim()) return setError(NO_NAME)
-    setError('')
-    setError(
-      await whileBusy(
-        dialog,
-        async () => {
-          const token = await createAgentToken({
-            name,
-            scopes: picker.scopes,
-            lifetime,
-          })
-          setCreated({ client, token })
-          onCreated()
-        },
-        CREATE_FAILED
-      )
-    )
-  }
-
-  if (created)
-    return <CreatedSteps created={created} url={url} onClose={onClose} />
+  useCloseGuard(dialog, { unsaved })
 
   if (!manual)
     return <ServerLink url={url} lead={lead} onManual={() => setManual(true)} />
 
   return (
     <>
-      <ConnectionHeader withToken={withToken} />
-      <form
-        onSubmit={create}
-        noValidate
-        className="flex min-h-0 flex-1 flex-col"
-      >
+      <DialogHeader className="shrink-0">
+        <DialogTitle>New connection</DialogTitle>
+        <DialogDescription className="max-sm:[@media(max-height:640px)]:sr-only">
+          Add this server to your client, then sign in from your browser.
+        </DialogDescription>
+      </DialogHeader>
+      <div className="flex min-h-0 flex-1 flex-col">
         <div ref={scrollFadeRef} className={formDialogBodyClassName}>
           <div
             className={
@@ -190,72 +86,30 @@ export function ConnectAgent({
                 Client
               </p>
               <ChipRadio
-                compact
                 labelledBy={`${id}-client`}
                 value={clientId}
-                onValueChange={(value) => {
-                  setClientId(value as AgentClientId)
-                  setError('')
-                }}
-                options={(withToken ? TOKEN_CLIENTS : AGENT_CLIENTS).map(
-                  (candidate) => ({
-                    value: candidate.id,
-                    label: candidate.label,
-                  })
-                )}
-                disabled={busy}
+                onValueChange={(value) => setClientId(value as AgentClientId)}
+                options={AGENT_CLIENTS.map((candidate) => ({
+                  value: candidate.id,
+                  label: candidate.label,
+                }))}
               />
             </div>
           </div>
-          {withToken ? (
-            <>
-              <AgentScopes picker={picker} credential="token" disabled={busy} />
-              <div className="grid gap-4 sm:grid-cols-2">
-                <div className="space-y-2">
-                  <Label htmlFor={`${id}-name`}>Name</Label>
-                  <Input
-                    id={`${id}-name`}
-                    value={name}
-                    onChange={(event) => setTypedName(event.target.value)}
-                    required
-                    maxLength={CONNECTION_NAME_MAX_LENGTH}
-                    disabled={busy}
-                  />
-                </div>
-                <div className="space-y-2">
-                  <Label htmlFor={`${id}-lifetime`}>Token expires</Label>
-                  <TokenLifetime
-                    id={`${id}-lifetime`}
-                    value={lifetime}
-                    onChange={setLifetime}
-                    scopes={picker.scopes}
-                    disabled={busy}
-                  />
-                </div>
-              </div>
-            </>
-          ) : (
-            <ClientSteps key={client.id} client={client} url={url} />
-          )}
-          <FormError error={error} />
+          <ClientSteps key={client.id} client={client} url={url} />
         </div>
-        {withToken ? (
-          <TokenFooter
-            busy={busy}
-            canCreate={!!name.trim() && !picker.incomplete}
-            onBack={() => {
-              setWithToken(false)
-              setError('')
-            }}
-          />
-        ) : (
-          <SignInFooter
-            tokenOffered={client.method === 'token'}
-            onUseToken={() => setWithToken(true)}
-            onBack={() => setManual(false)}
-          />
-        )}
-      </form>
+        <DialogFooter
+          className={cn(formDialogFooterClassName, 'sm:justify-between')}
+        >
+          <Button
+            type="button"
+            variant="outline"
+            onClick={() => setManual(false)}
+          >
+            Back
+          </Button>
+        </DialogFooter>
+      </div>
     </>
   )
 }
@@ -265,7 +119,7 @@ function ClientSteps({ client, url }: { client: AgentClient; url: string }) {
   if (blocked)
     return (
       <Alert variant="info" role="status">
-        <Info aria-hidden="true" />
+        <Info />
         <AlertDescription>{blocked}</AlertDescription>
       </Alert>
     )
@@ -312,91 +166,6 @@ function ServerLink({
   )
 }
 
-/** The steps for a client, with the token just created filled in. */
-function CreatedSteps({
-  created,
-  url,
-  onClose,
-}: {
-  created: { client: TokenClient; token: string }
-  url: string
-  onClose: () => void
-}) {
-  return (
-    <>
-      <DialogHeader className="shrink-0">
-        <DialogTitle>
-          {created.client.id === 'other'
-            ? 'Connect your client'
-            : `Connect ${created.client.label}`}
-        </DialogTitle>
-        <DialogDescription>
-          Copy the token before closing. You won’t see it again.
-        </DialogDescription>
-      </DialogHeader>
-      <div className="flex min-h-0 flex-1 flex-col">
-        <div ref={scrollFadeRef} className={formDialogBodyClassName}>
-          <SetupSteps
-            setup={created.client.setup(url, created.token)}
-            token={created.token}
-          />
-        </div>
-        <DialogFooter className={formDialogFooterClassName}>
-          <Button onClick={onClose}>Close</Button>
-        </DialogFooter>
-      </div>
-    </>
-  )
-}
-
-function TokenFooter({
-  busy,
-  canCreate,
-  onBack,
-}: {
-  busy: boolean
-  canCreate: boolean
-  onBack: () => void
-}) {
-  return (
-    <DialogFooter
-      className={cn(formDialogFooterClassName, 'sm:justify-between')}
-    >
-      <Button type="button" variant="outline" disabled={busy} onClick={onBack}>
-        Back
-      </Button>
-      <Button type="submit" disabled={busy || !canCreate}>
-        {busy ? 'Creating…' : 'Create token'}
-      </Button>
-    </DialogFooter>
-  )
-}
-
-function SignInFooter({
-  tokenOffered,
-  onUseToken,
-  onBack,
-}: {
-  tokenOffered: boolean
-  onUseToken: () => void
-  onBack: () => void
-}) {
-  return (
-    <DialogFooter
-      className={cn(formDialogFooterClassName, 'sm:justify-between')}
-    >
-      <Button type="button" variant="outline" onClick={onBack}>
-        Back
-      </Button>
-      {tokenOffered && (
-        <Button type="button" variant="ghost" onClick={onUseToken}>
-          Use a token instead
-        </Button>
-      )}
-    </DialogFooter>
-  )
-}
-
 /**
  * A step's sentence, with the code it marks in backticks set as code and
  * kept on one line, so a flag is not split at its hyphens.
@@ -438,7 +207,7 @@ export function Snippet({
   /** Show where it goes; a step's own sentence already says. */
   titled?: boolean
 }) {
-  const file = snippet.language === 'json' || snippet.language === 'toml'
+  const file = snippet.language === 'json'
   return (
     <div className="space-y-1.5">
       {titled && (
@@ -492,43 +261,28 @@ export function Snippet({
   )
 }
 
-/**
- * A one-click install. A link that holds a token is never shown and has a
- * note saying where the token goes; one that holds nothing secret can also
- * be copied, to open on the computer the client runs on.
- */
+/** A one-click install, or its link to open on the computer the client runs on. */
 function InstallLink({ link }: { link: AgentLink }) {
   return (
-    <div className="space-y-1.5">
-      <div className="flex flex-wrap gap-2">
-        <Button asChild>
-          <a href={link.href} rel="noreferrer">
-            <ExternalLink aria-hidden="true" />
-            {link.label}
-          </a>
-        </Button>
-        {!link.note && (
-          <CopyButton value={link.href} name="install link" label="Copy link" />
-        )}
-      </div>
-      {link.note && (
-        <p className="text-pretty text-xs text-muted-foreground">{link.note}</p>
-      )}
+    <div className="flex flex-wrap gap-2">
+      <Button asChild>
+        <a href={link.href} rel="noreferrer">
+          <ExternalLink />
+          {link.label}
+        </a>
+      </Button>
+      <CopyButton value={link.href} name="install link" label="Copy link" />
     </div>
   )
 }
 
-/**
- * A client's steps, then the other ways to do the same. With `token`, the
- * token on its own is one of those ways.
- */
-function SetupSteps({ setup, token }: { setup: AgentSetup; token?: string }) {
+/** A client's steps, then the other ways to do the same. */
+function SetupSteps({ setup }: { setup: AgentSetup }) {
   const { steps, snippets, links } = setup
   // What no step uses is another way to do the same.
   const others = snippets.filter(
     (candidate) => !steps.some((step) => step.snippet === candidate.id)
   )
-  const numbered = steps.length > 1
   return (
     <>
       <ol className="space-y-4">
@@ -537,18 +291,16 @@ function SetupSteps({ setup, token }: { setup: AgentSetup; token?: string }) {
           const link = links.find(({ id }) => id === step.link)
           return (
             <li key={step.text} className="flex gap-3">
-              {numbered && (
-                <span
-                  aria-hidden="true"
-                  className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full border bg-muted/30 text-xs font-medium text-muted-foreground"
-                >
-                  {index + 1}
-                </span>
-              )}
+              <span
+                aria-hidden="true"
+                className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full border bg-muted/30 text-xs font-medium text-muted-foreground"
+              >
+                {index + 1}
+              </span>
               <div
                 className={cn(
                   'min-w-0 flex-1 space-y-2',
-                  numbered && snippet && 'max-sm:[&>div]:-ml-9'
+                  snippet && 'max-sm:[&>div]:-ml-9'
                 )}
               >
                 <p className="text-pretty text-sm leading-6">
@@ -560,9 +312,7 @@ function SetupSteps({ setup, token }: { setup: AgentSetup; token?: string }) {
                     name={
                       snippet.language !== 'shell'
                         ? snippet.title
-                        : numbered
-                          ? `the command for step ${index + 1}`
-                          : 'the command'
+                        : `the command for step ${index + 1}`
                     }
                   />
                 )}
@@ -572,14 +322,11 @@ function SetupSteps({ setup, token }: { setup: AgentSetup; token?: string }) {
           )
         })}
       </ol>
-      {(others.length > 0 || token) && (
+      {others.length > 0 && (
         <Collapsible className="rounded-xl border bg-muted/30">
           <CollapsibleTrigger className="group flex w-full items-center justify-between gap-3 rounded-xl p-4 text-left text-sm font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background">
             Other ways to set it up
-            <ChevronDown
-              className="h-4 w-4 shrink-0 transition-transform group-data-[state=open]:rotate-180"
-              aria-hidden="true"
-            />
+            <ChevronDown className="h-4 w-4 shrink-0 transition-transform group-data-[state=open]:rotate-180" />
           </CollapsibleTrigger>
           <CollapsibleContent className="space-y-4 px-4 pb-4">
             {others.map((other) => (
@@ -590,38 +337,9 @@ function SetupSteps({ setup, token }: { setup: AgentSetup; token?: string }) {
                 titled
               />
             ))}
-            {token && (
-              <Snippet
-                snippet={{
-                  id: 'token',
-                  title: 'The token on its own',
-                  language: 'text',
-                  code: token,
-                }}
-                name="the token"
-                titled
-              />
-            )}
           </CollapsibleContent>
         </Collapsible>
       )}
     </>
-  )
-}
-
-function ConnectionHeader({ withToken }: { withToken: boolean }) {
-  return (
-    <DialogHeader className="shrink-0">
-      <DialogTitle>New connection</DialogTitle>
-      <DialogDescription
-        className={
-          withToken ? undefined : 'max-sm:[@media(max-height:640px)]:sr-only'
-        }
-      >
-        {withToken
-          ? 'Create a token, then follow the steps for your client.'
-          : 'Add this server to your client, then sign in from your browser.'}
-      </DialogDescription>
-    </DialogHeader>
   )
 }

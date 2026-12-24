@@ -516,7 +516,7 @@ export function App({
   // The page itself is read again by the refresh visit (see page-data.ts).
   const handleRefresh = useCallback(() => {
     invalidateRouteDataCache()
-    void getSession().catch(() => null)
+    void getSession()
   }, [])
 
   const handlePrefetch = useCallback(

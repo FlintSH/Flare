@@ -19,7 +19,7 @@ const mocks = vi.hoisted(() => ({
     config: { findUnique: vi.fn() },
     role: { findUnique: vi.fn() },
     user: { findUnique: vi.fn(), update: vi.fn() },
-    file: { findFirst: vi.fn(), findUnique: vi.fn(), create: vi.fn() },
+    file: { findUnique: vi.fn(), create: vi.fn() },
     vaultFolder: { findFirst: vi.fn() },
     apiToken: { findUnique: vi.fn() },
     uploadProfile: { findFirst: vi.fn() },
@@ -64,6 +64,13 @@ const user: AuthenticatedUser = {
   randomizeFileUrls: true,
   credential: 'session',
 }
+const everyone = {
+  id: 'everyone',
+  name: 'Everyone',
+  position: 0,
+  systemKey: 'everyone',
+  permissions: [...DEFAULT_PERMISSIONS],
+}
 const file = {
   id: 'file-one',
   userId: 'alice',
@@ -91,14 +98,7 @@ beforeEach(() => {
   mocks.quotas.enabled = false
   mocks.tx.config.findUnique.mockResolvedValue(null)
   mocks.tx.user.findUnique.mockResolvedValue(user)
-  mocks.tx.role.findUnique.mockResolvedValue({
-    id: 'everyone',
-    name: 'Everyone',
-    position: 0,
-    systemKey: 'everyone',
-    permissions: [...DEFAULT_PERMISSIONS],
-  })
-  mocks.tx.file.findFirst.mockResolvedValue(null)
+  mocks.tx.role.findUnique.mockResolvedValue(everyone)
   mocks.tx.file.findUnique.mockResolvedValue(null)
   mocks.tx.file.create.mockResolvedValue(file)
   mocks.transaction.mockImplementation((callback) => callback(mocks.tx))
@@ -215,18 +215,9 @@ describe('tags at the shared upload commit boundary', () => {
     expect(mocks.enqueueFileReady).not.toHaveBeenCalled()
   })
 
-  it('does not reapply tags when a completed upload is retried', async () => {
-    mocks.tx.file.findFirst.mockResolvedValue(file)
-    await expect(finalizeUpload(input())).resolves.toEqual(file)
-    expect(mocks.applyProfileTags).not.toHaveBeenCalled()
-    expect(mocks.applyAutomaticTags).not.toHaveBeenCalled()
-  })
   it('rejects revoked upload permissions after the settings and access locks, despite stale caller authority', async () => {
     mocks.tx.role.findUnique.mockResolvedValue({
-      id: 'everyone',
-      name: 'Everyone',
-      position: 0,
-      systemKey: 'everyone',
+      ...everyone,
       permissions: ['files.read'],
     })
     await expect(finalizeUpload(input())).rejects.toMatchObject({ status: 403 })
@@ -238,10 +229,7 @@ describe('tags at the shared upload commit boundary', () => {
 
   it('requires paste, folder, and tag grants independently at commit time', async () => {
     mocks.tx.role.findUnique.mockResolvedValue({
-      id: 'everyone',
-      name: 'Everyone',
-      position: 0,
-      systemKey: 'everyone',
+      ...everyone,
       permissions: ['files.upload'],
     })
     for (const upload of [
@@ -260,10 +248,7 @@ describe('tags at the shared upload commit boundary', () => {
 
   it('forces new files private when the current role cannot share', async () => {
     mocks.tx.role.findUnique.mockResolvedValue({
-      id: 'everyone',
-      name: 'Everyone',
-      position: 0,
-      systemKey: 'everyone',
+      ...everyone,
       permissions: ['files.upload'],
     })
     await finalizeUpload({

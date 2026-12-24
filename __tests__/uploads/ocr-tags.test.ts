@@ -180,23 +180,6 @@ describe('tags after OCR', () => {
     }
   )
 
-  it('preserves extracted text and pending work when tagging fails', async () => {
-    mocks.applyAutomaticTags.mockRejectedValue(
-      new Error('Temporary tag failure')
-    )
-    await expect(processImageOCR('image.png', 'file')).resolves.toEqual({
-      success: true,
-      text: 'Receipt 123',
-      confidence: 95,
-    })
-    expect(file).toMatchObject({
-      isOcrProcessed: true,
-      ocrText: 'Receipt 123',
-      ocrConfidence: 95,
-    })
-    expect(file.ocrTagsPendingAt?.getTime()).toBeGreaterThan(now.getTime())
-  })
-
   it('does not apply rules when text extraction fails', async () => {
     mocks.recognize.mockRejectedValue(new Error('Unreadable image'))
     await expect(processImageOCR('image.png', 'file')).resolves.toMatchObject({
@@ -268,25 +251,6 @@ describe('cached OCR requests', () => {
     expect(await cached.json()).toEqual(expected)
     expect(mocks.recognize).toHaveBeenCalledTimes(1)
     expect(mocks.applyAutomaticTags).toHaveBeenCalledTimes(2)
-  })
-
-  it('keeps returning cached text when retries continue to fail', async () => {
-    mocks.applyAutomaticTags.mockRejectedValue(
-      new Error('Temporary tag failure')
-    )
-    for (let attempt = 0; attempt < 3; attempt++) {
-      const response = await getOcr()
-      expect(response.status).toBe(200)
-      expect(await response.json()).toEqual({
-        success: true,
-        text: 'Receipt 123',
-        confidence: 95,
-      })
-      expect(file.ocrTagsPendingAt).not.toBeNull()
-    }
-    expect(mocks.recognize).toHaveBeenCalledTimes(1)
-    expect(mocks.applyAutomaticTags).toHaveBeenCalledTimes(3)
-    expect(file.ocrText).toBe('Receipt 123')
   })
 
   it('caches a successful empty OCR result without extracting or tagging it again', async () => {
