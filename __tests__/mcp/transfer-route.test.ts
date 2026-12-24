@@ -824,6 +824,7 @@ describe('downloading through a transfer URL', () => {
       ),
       'content-length': '10',
       'content-type': 'text/plain',
+      etag: expect.any(String),
       'referrer-policy': 'no-referrer',
       'x-content-type-options': 'nosniff',
     })
