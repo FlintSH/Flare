@@ -26,6 +26,7 @@ import {
   TOTP_PLACEHOLDER,
 } from '@/lib/auth/security/policy'
 import {
+  SSO_START_FAILED,
   SignInError,
   TOO_MANY_SIGN_IN_ATTEMPTS,
   getOidcErrorMessage,
@@ -197,7 +198,7 @@ export function LoginForm({
     try {
       await signIn('oidc', { callbackUrl: '/dashboard' })
     } catch {
-      setError('Couldn’t start sign-in. Try again.')
+      setError(SSO_START_FAILED)
       setLoading(null)
     }
   }

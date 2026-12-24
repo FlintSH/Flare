@@ -1,6 +1,6 @@
 'use client'
 
-import { useState } from 'react'
+import { type ReactNode, useState } from 'react'
 
 import { Loader2, Trash2 } from 'lucide-react'
 
@@ -17,21 +17,30 @@ import {
 } from '@/components/ui/alert-dialog'
 import { Button } from '@/components/ui/button'
 
+import { LOCAL_SIGN_IN_PATH } from '@/lib/auth/sign-in'
 import { apiRequest } from '@/lib/client/request'
 
 import { useSignOut } from '@/hooks/use-sign-out'
 
 export function ProfileDeleteAccount({ canExport }: { canExport: boolean }) {
   const [busy, setBusy] = useState(false)
-  const [error, setError] = useState('')
+  const [error, setError] = useState<ReactNode>('')
   const [open, setOpen] = useState(false)
-  const failed = (cause: unknown) =>
-    setError(
-      cause instanceof Error
-        ? cause.message
-        : 'Couldn’t delete your account. Try again.'
-    )
-  const signOut = useSignOut({ onError: failed })
+  const signOut = useSignOut({
+    onError: () =>
+      setError(
+        // Not a reload: SSO auto-login could provision the account again.
+        <>
+          Your account was deleted, but Flare couldn’t sign you out.{' '}
+          <a
+            href={LOCAL_SIGN_IN_PATH}
+            className="whitespace-nowrap underline underline-offset-4"
+          >
+            Go to sign-in
+          </a>
+        </>
+      ),
+  })
 
   async function removeAccount() {
     setBusy(true)
@@ -43,7 +52,11 @@ export function ProfileDeleteAccount({ canExport }: { canExport: boolean }) {
       })
       await signOut()
     } catch (cause) {
-      failed(cause)
+      setError(
+        cause instanceof Error
+          ? cause.message
+          : 'Couldn’t delete your account. Try again.'
+      )
     }
     setBusy(false)
   }

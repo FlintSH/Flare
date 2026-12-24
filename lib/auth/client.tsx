@@ -12,6 +12,7 @@ import {
 } from 'react'
 
 import type { Session } from './server'
+import { SSO_START_FAILED } from './sign-in'
 
 export type SessionStatus = 'loading' | 'authenticated' | 'unauthenticated'
 
@@ -122,10 +123,9 @@ async function fetchSessionFromServer(
       credentials: 'same-origin',
       headers: { accept: 'application/json' },
     })
-    if (!response.ok) {
-      notifyLocalListeners(null)
-      return null
-    }
+    // Signed out is a 200 without a user. An error, such as a proxy's 503
+    // during a restart, says nothing about the session.
+    if (!response.ok) return null
     const session = parseSessionPayload(await response.json())
     notifyLocalListeners(session)
     if (options.broadcast) {
@@ -192,7 +192,8 @@ function extractUrlError(rawUrl: string | undefined): string | null {
 
 /**
  * Initiates sign-in for credentials, passkey, passkey-recovery, or OIDC
- * providers, matching `next-auth/react`'s `signIn` contract.
+ * providers. A refused sign-in comes back as `error`; throws when the server
+ * didn't answer the sign-in, such as a proxy's 502 during a restart.
  */
 export async function signIn(
   provider?: string,
@@ -253,7 +254,8 @@ export async function signIn(
   const error = isCredentials ? extractUrlError(data.url) : null
 
   if (!isCredentials) {
-    if (redirect && data.url && typeof window !== 'undefined') {
+    if (!data.url) throw new Error(SSO_START_FAILED)
+    if (redirect && typeof window !== 'undefined') {
       window.location.assign(data.url)
       return undefined
     }
@@ -265,7 +267,9 @@ export async function signIn(
     }
   }
 
-  if (response.ok && !error) {
+  if (!error) {
+    if (!response.ok || !data.url)
+      throw new Error('Couldn’t sign in. Try again.')
     await fetchSessionFromServer({ broadcast: true })
   }
 

@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect } from 'react'
+import { useEffect, useState } from 'react'
 
 import { AlertCircle } from 'lucide-react'
 
@@ -10,7 +10,11 @@ import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 
 import { signIn } from '@/lib/auth/client'
-import { LOCAL_SIGN_IN_PATH, getOidcErrorMessage } from '@/lib/auth/sign-in'
+import {
+  LOCAL_SIGN_IN_PATH,
+  SSO_START_FAILED,
+  getOidcErrorMessage,
+} from '@/lib/auth/sign-in'
 import Link from '@/lib/router/link'
 
 interface OidcAutoRedirectProps {
@@ -18,14 +22,21 @@ interface OidcAutoRedirectProps {
   errorCode?: string
 }
 
-function redirectToOidc() {
-  signIn('oidc', { callbackUrl: '/dashboard' })
-}
-
 export function OidcAutoRedirect({
   buttonText,
   errorCode,
 }: Readonly<OidcAutoRedirectProps>) {
+  const [startFailed, setStartFailed] = useState(false)
+  const error = startFailed
+    ? SSO_START_FAILED
+    : errorCode && getOidcErrorMessage(errorCode)
+
+  function redirectToOidc() {
+    signIn('oidc', { callbackUrl: '/dashboard' }).catch(() =>
+      setStartFailed(true)
+    )
+  }
+
   useEffect(() => {
     if (!errorCode) {
       redirectToOidc()
@@ -38,12 +49,10 @@ export function OidcAutoRedirect({
   return (
     <div>
       <div className="space-y-6">
-        {errorCode ? (
+        {error ? (
           <Alert variant="destructive">
             <AlertCircle aria-hidden="true" />
-            <AlertDescription>
-              {getOidcErrorMessage(errorCode)}
-            </AlertDescription>
+            <AlertDescription>{error}</AlertDescription>
           </Alert>
         ) : (
           <p
@@ -54,7 +63,7 @@ export function OidcAutoRedirect({
           </p>
         )}
         <Button type="button" className="h-11 w-full" onClick={redirectToOidc}>
-          {errorCode ? (
+          {error ? (
             buttonText
           ) : (
             <>

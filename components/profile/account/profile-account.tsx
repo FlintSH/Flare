@@ -20,6 +20,7 @@ import { Label } from '@/components/ui/label'
 
 import { signIn, useSession } from '@/lib/auth/client'
 import { RECOVERY_CODE_INPUT_LENGTH } from '@/lib/auth/security/policy'
+import { SSO_START_FAILED } from '@/lib/auth/sign-in'
 import { updateProfile } from '@/lib/client/profile'
 import { apiRequest } from '@/lib/client/request'
 import { AVATAR_ACCEPT, avatarProblem } from '@/lib/storage/avatar-policy'
@@ -111,7 +112,14 @@ export function ProfileAccount({ user, onUpdate }: ProfileAccountProps) {
       variant: 'destructive',
     })
   }
-  const signOut = useSignOut({ onError: (error) => saveFailed(error, true) })
+  const signOut = useSignOut({
+    onError: () =>
+      toast({
+        title: 'Email updated',
+        description:
+          'Flare couldn’t sign you out. Reload the page to sign in again.',
+      }),
+  })
 
   /** Saves the form; `stage` records once the change has reached the server. */
   async function saveProfile(stage: { mutationStarted: boolean }) {
@@ -340,6 +348,7 @@ function EmailChangeProof({
   onBusyChange: (busy: boolean) => void
   onPasskeyConfirmed: () => Promise<void>
 }) {
+  const { toast } = useToast()
   return (
     <>
       {!recentProof && !security?.passkeyRequired && security?.hasPassword && (
@@ -393,7 +402,10 @@ function EmailChangeProof({
               variant="outline"
               disabled={isLoading}
               onClick={() =>
-                signIn('oidc', { callbackUrl: '/dashboard/profile' })
+                signIn('oidc', { callbackUrl: '/dashboard/profile' }).catch(
+                  () =>
+                    toast({ title: SSO_START_FAILED, variant: 'destructive' })
+                )
               }
             >
               Confirm with SSO

@@ -16,6 +16,8 @@ export type SignInError = (typeof SignInError)[keyof typeof SignInError]
 
 export const TOO_MANY_SIGN_IN_ATTEMPTS = `Too many sign-in attempts. Wait ${SECURITY_LIMIT_MINUTES} minutes before trying again.`
 
+export const SSO_START_FAILED = 'Couldn’t start sign-in. Try again.'
+
 export const SIGN_IN_PATH = '/auth/login'
 /** The local sign-in form, which stays reachable when sign-in otherwise goes straight to SSO. */
 export const LOCAL_SIGN_IN_PATH = `${SIGN_IN_PATH}?local=1`

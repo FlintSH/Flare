@@ -35,9 +35,9 @@ import {
   completeOidcCallback,
   startOidcAuthorization,
 } from './oidc'
-import type { SessionUser } from './server'
+import { type SessionUser, sessionEnded } from './server'
 import { BROWSER_SESSION_SECONDS } from './sessions'
-import { SIGN_IN_PATH } from './sign-in'
+import { SIGN_IN_PATH, SignInError } from './sign-in'
 
 export interface AuthHandlerOptions {
   secret?: string
@@ -318,7 +318,9 @@ async function handleSession(
       cookies.keys()
     )
     return jsonResponse(session, { setCookies })
-  } catch {
+  } catch (error) {
+    // Keep the cookie when the database failed: the session may still be good.
+    if (!sessionEnded(error)) throw error
     const cleared = clearChunkedCookieHeaders(
       names.sessionToken,
       sessionCookieOptions(secure),
@@ -367,10 +369,11 @@ async function handleCredentialsCallback(
       headers: headerRecordFromRequest(request),
     })
   } catch (error) {
-    const code =
-      error instanceof Error && error.message
-        ? error.message
-        : 'CredentialsSignin'
+    const code = Object.values(SignInError).find(
+      (known) => error instanceof Error && error.message === known
+    )
+    // Not an answer to the sign-in, such as a database failure.
+    if (!code) throw error
     return redirectOrJson(errorRedirect(code), returnJson, {
       statusForJson: 401,
     })

@@ -238,11 +238,19 @@ export async function loadSpaBootstrap(
       : normalizedSearch
   )
 
+  // While the database can't say who is signed in, the sign-in pages still
+  // render. Any other page fails instead of sending a signed-in person there.
+  const needsSession =
+    !pathname.startsWith('/auth/') || pathname === '/auth/connect'
+
   const [config, headerRecovery, setupComplete, session] = await Promise.all([
     getConfigOrDefaults(),
     isAppearanceRecovery(),
     pageSetupStatus(),
-    getRequestSession(request).catch(() => undefined),
+    getRequestSession(request).catch((error: unknown) => {
+      if (needsSession) throw error
+      return undefined
+    }),
   ])
 
   const queryRecovery =

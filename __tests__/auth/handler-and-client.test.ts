@@ -417,6 +417,65 @@ describe('auth protocol handler (/api/auth/*)', () => {
     })
   })
 
+  describe('while the database fails', () => {
+    const failure = new Error("Can't reach database server at `db:5432`")
+
+    async function sessionRequest() {
+      const token = await encodeJwt({
+        token: { id: 'u-1', sessionVersion: 2, sessionId: 'sess-1' },
+        secret: SECRET,
+      })
+      return new Request(`${APP}/api/auth/session`, {
+        headers: { cookie: `next-auth.session-token=${token}` },
+      })
+    }
+
+    it('fails a session check, and signs out only a session that ended', async () => {
+      db.browserSession.findFirst.mockRejectedValue(failure)
+      await expect(handleAuthRequest(await sessionRequest())).rejects.toBe(
+        failure
+      )
+      await expect(getServerSession(await sessionRequest())).rejects.toBe(
+        failure
+      )
+
+      db.browserSession.findFirst.mockResolvedValue(null)
+      const ended = await handleAuthRequest(await sessionRequest())
+      expect(await ended.json()).toEqual({})
+      expect(ended.headers.getSetCookie()[0]).toContain('Max-Age=0')
+      expect(await getServerSession(await sessionRequest())).toBeNull()
+    })
+
+    it.each([
+      ['credentials', { email: 'alex@example.test', password: 'right' }],
+      ['passkey', { challengeId: 'c-1', response: '{"id":"key"}' }],
+      [
+        'passkey-recovery',
+        { email: 'alex@example.test', code: 'FPK-AAAAA-AAAAA' },
+      ],
+    ])(
+      'fails a %s sign-in without calling it refused',
+      async (provider, input) => {
+        db.$queryRaw.mockRejectedValue(failure)
+        db.$transaction.mockRejectedValue(failure)
+        const { csrfToken, cookieValue } = createCsrfToken(SECRET)
+        await expect(
+          handleAuthRequest(
+            new Request(`${APP}/api/auth/callback/${provider}`, {
+              method: 'POST',
+              headers: {
+                'content-type': 'application/x-www-form-urlencoded',
+                cookie: `${authCookieNames(false).csrfToken}=${cookieValue}`,
+              },
+              body: new URLSearchParams({ csrfToken, ...input }).toString(),
+            })
+          )
+        ).rejects.toBe(failure)
+        expect(mocks.recordAudit).not.toHaveBeenCalled()
+      }
+    )
+  })
+
   it('reads and memoizes session in getServerSession via RequestContext ALS', async () => {
     const validJwe = await encodeJwt({
       token: {

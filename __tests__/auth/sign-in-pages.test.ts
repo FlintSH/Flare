@@ -11,6 +11,7 @@ import type { EmailCapabilities } from '@/lib/email/eligibility'
 
 const mocks = vi.hoisted(() => ({
   capabilities: vi.fn(),
+  session: vi.fn(),
   findFirst: vi.fn(),
   cookies: new Map<string, string>(),
 }))
@@ -26,7 +27,7 @@ vi.mock('@/lib/config', async (importOriginal) => {
   }
 })
 vi.mock('@/lib/auth/server', () => ({
-  getRequestSession: async () => null,
+  getRequestSession: mocks.session,
 }))
 vi.mock('@/lib/customization/recovery', () => ({
   isAppearanceRecovery: async () => false,
@@ -101,6 +102,7 @@ beforeEach(() => {
   mocks.cookies.clear()
   vi.stubGlobal('fetch', fetch)
   mocks.capabilities.mockResolvedValue(email)
+  mocks.session.mockResolvedValue(null)
   mocks.findFirst.mockResolvedValue({ id: 'admin' })
 })
 
@@ -144,6 +146,16 @@ describe('sign-in pages', () => {
     mocks.findFirst.mockRejectedValue(new Error("Can't reach database"))
     expect(await login()).toContain('>Sign in</h1>')
     expect(await register()).toContain('Create an account')
+  })
+
+  it('still show, but no other page sends people there, when the session cannot be read', async () => {
+    const failure = new Error("Can't reach database")
+    mocks.session.mockRejectedValue(failure)
+    expect(await login()).toContain('>Sign in</h1>')
+    for (const path of ['/dashboard', '/auth/connect', '/setup'])
+      await expect(loadSpaBootstrap(requestFor(path), path, '')).rejects.toBe(
+        failure
+      )
   })
 
   it("say that an agent's sign-in is waiting, only while one is", async () => {
