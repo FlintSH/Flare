@@ -174,10 +174,15 @@ test('every recording loads when asked and never plays by itself', async ({
     const label = await video.getAttribute('aria-label')
     await expect(video, label).toHaveAttribute('preload', 'none')
     expect(await video.getAttribute('autoplay'), label).toBeNull()
-    await video.evaluate((element) => element.load())
+    await video.evaluate((element) => element.play())
     await expect
-      .poll(() => video.evaluate((element) => element.duration), label)
-      .toBeGreaterThan(1)
+      .poll(() => video.evaluate((element) => element.currentTime), label)
+      .toBeGreaterThan(0)
+    await video.evaluate((element) => element.pause())
+    expect(
+      await video.evaluate((element) => element.duration),
+      label
+    ).toBeGreaterThan(1)
   }
 })
 
