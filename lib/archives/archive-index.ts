@@ -21,7 +21,6 @@ export interface IndexedEntry extends Omit<ArchiveEntry, 'diskPath'> {
   offset: number
   /** ZIP only. */
   method?: number
-  flags?: number
   crc32?: number
   compressedSize?: number
   /** ZIP data offset, resolved from the local header on first read. */

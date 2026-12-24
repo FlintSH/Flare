@@ -456,7 +456,6 @@ function useSearchIndex(
     try {
       const answer = await apiRequest<{
         queued?: number
-        cleared?: number
         status: SearchIndexStatus
       }>('/api/settings/search-index', { method })
       queryClient.setQueryData(STATUS_KEY, answer.status)

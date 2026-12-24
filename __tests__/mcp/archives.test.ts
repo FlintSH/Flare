@@ -116,7 +116,6 @@ function context(
       overrides.request ?? new Request(`${ORIGIN}/api/mcp`, { method: 'POST' }),
     origin: overrides.origin ?? ORIGIN,
     moderating: null,
-    mayModerate: false,
     requireModeration: () => {},
     allows: () => true,
     recheck: async () => {},

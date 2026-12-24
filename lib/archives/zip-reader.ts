@@ -269,7 +269,6 @@ export async function indexZip(
       ...(issue ? { issue } : {}),
       offset: localOffset,
       method,
-      flags,
       crc32: checksum,
       compressedSize,
     })

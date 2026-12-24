@@ -417,7 +417,6 @@ export async function runStorageIntegrityScan(options: {
       ? {
           previousScannedAt: previousScan.scannedAt,
           orphanCountDelta: orphansTotalCount - previousScan.orphansTotalCount,
-          orphanBytesDelta: orphansTotalBytes - previousScan.orphansTotalBytes,
         }
       : null
 

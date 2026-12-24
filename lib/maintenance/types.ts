@@ -41,7 +41,6 @@ export interface SystemCheck {
 export interface TableSizeStat {
   name: string
   totalBytes: number
-  rowEstimate: number
 }
 
 export interface DiskBreakdown {
@@ -213,7 +212,6 @@ export interface UnrecognizedS3Prefix {
 export interface ScanDelta {
   previousScannedAt: string
   orphanCountDelta: number
-  orphanBytesDelta: number
 }
 
 export interface StorageScanReport {
