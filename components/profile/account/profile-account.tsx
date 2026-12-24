@@ -157,8 +157,6 @@ export function ProfileAccount({ user, onUpdate }: ProfileAccountProps) {
     savedName.current = saved.name ?? ''
     setNameChanged(false)
     setEmailChanged(false)
-    if (emailPasswordRef.current) emailPasswordRef.current.value = ''
-    if (emailSecurityCodeRef.current) emailSecurityCodeRef.current.value = ''
 
     toast({
       title: 'Profile saved',

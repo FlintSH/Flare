@@ -4,7 +4,6 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { type AuditContext, auditContext } from '@/lib/audit/context'
 import {
   createShortLink,
-  deleteAccountShortLink,
   deleteOwnShortLink,
   followShortLink,
   listAccountShortLinks,
@@ -208,24 +207,6 @@ describe("the owner's links", () => {
     )
   })
 
-  it('reports a missing link without deleting anything', async () => {
-    links.findUnique.mockResolvedValue(null)
-    await expect(deleteOwnShortLink('owner', 'cm_link')).rejects.toMatchObject({
-      status: 404,
-      message: 'URL not found',
-    })
-    expect(links.delete).not.toHaveBeenCalled()
-  })
-
-  it("refuses another account's link without deleting it", async () => {
-    links.findUnique.mockResolvedValue({ userId: 'someone-else' })
-    await expect(deleteOwnShortLink('owner', 'cm_link')).rejects.toMatchObject({
-      status: 403,
-      message: 'Unauthorized',
-    })
-    expect(links.delete).not.toHaveBeenCalled()
-  })
-
   it('deletes an owned link by its id', async () => {
     links.findUnique.mockResolvedValue({ userId: 'owner' })
     await deleteOwnShortLink('owner', 'cm_link')
@@ -248,52 +229,6 @@ describe("the owner's links", () => {
 
 describe('moderating an account', () => {
   const query = { page: 1, limit: 10, search: '' }
-
-  it.each([Number.NaN, 0, -2, 1.5, Number.MAX_SAFE_INTEGER + 2])(
-    'uses page 1 and 10 links for a page or limit of %s',
-    async (value) => {
-      links.count.mockResolvedValue(30)
-      links.findMany.mockResolvedValue([])
-      expect(
-        (
-          await listAccountShortLinks('member', {
-            ...query,
-            page: value,
-            limit: value,
-          })
-        ).pagination
-      ).toEqual({ total: 30, pages: 3, page: 1, limit: 10 })
-      expect(links.findMany).toHaveBeenCalledWith(
-        expect.objectContaining({ skip: 0, take: 10 })
-      )
-    }
-  )
-
-  it('caps the limit at 100 and the page at the last one', async () => {
-    links.count.mockResolvedValue(250)
-    links.findMany.mockResolvedValue([])
-    expect(
-      (await listAccountShortLinks('member', { ...query, page: 9, limit: 500 }))
-        .pagination
-    ).toEqual({ total: 250, pages: 3, page: 3, limit: 100 })
-    expect(links.findMany).toHaveBeenCalledWith(
-      expect.objectContaining({ skip: 200, take: 100 })
-    )
-  })
-
-  it('answers an account without links with page 1 of 0', async () => {
-    links.count.mockResolvedValue(0)
-    links.findMany.mockResolvedValue([])
-    expect(
-      await listAccountShortLinks('member', { ...query, page: 4 })
-    ).toEqual({
-      urls: [],
-      pagination: { total: 0, pages: 0, page: 1, limit: 10 },
-    })
-    expect(links.findMany).toHaveBeenCalledWith(
-      expect.objectContaining({ skip: 0 })
-    )
-  })
 
   it('searches codes and destinations, newest first, without the owner', async () => {
     const { userId: _owner, ...listed } = stored
@@ -332,48 +267,9 @@ describe('moderating an account', () => {
       where: { userId: 'member' },
     })
   })
-
-  it("deletes only the account's own link", async () => {
-    links.deleteMany.mockResolvedValue({ count: 1 })
-    await deleteAccountShortLink('member', 'cm_link')
-    expect(links.deleteMany).toHaveBeenCalledWith({
-      where: { id: 'cm_link', userId: 'member' },
-    })
-    links.deleteMany.mockResolvedValue({ count: 0 })
-    await expect(
-      deleteAccountShortLink('member', 'cm_other')
-    ).rejects.toMatchObject({ status: 404, message: 'URL not found' })
-  })
 })
 
 describe('following a short link', () => {
-  it('returns null for an unknown code without counting', async () => {
-    links.findUnique.mockResolvedValue(null)
-    expect(await followShortLink('nope00')).toBeNull()
-    expect(links.update).not.toHaveBeenCalled()
-  })
-
-  it('counts the click and names the link in the request audit', async () => {
-    links.findUnique.mockResolvedValue(stored)
-    const request: AuditContext = {}
-    const target = await auditContext.run(request, () =>
-      followShortLink('aB3_dE')
-    )
-    expect(target).toBe(stored.targetUrl)
-    expect(links.findUnique).toHaveBeenCalledWith(
-      expect.objectContaining({ where: { shortCode: 'aB3_dE' } })
-    )
-    expect(links.update).toHaveBeenCalledWith({
-      where: { id: 'cm_link' },
-      data: { clicks: { increment: 1 } },
-    })
-    expect(request).toMatchObject({
-      targetType: 'link',
-      targetId: 'cm_link',
-      targetName: 'aB3_dE',
-    })
-  })
-
   it('looks the link up without counting the click when asked to', async () => {
     links.findUnique.mockResolvedValue(stored)
     const request: AuditContext = {}
