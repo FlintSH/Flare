@@ -490,6 +490,23 @@ describe('file delivery and admission resilience', () => {
     expect(mocks.count).not.toHaveBeenCalled()
   })
 
+  it('counts no download for a visitor who left before the redirect', async () => {
+    const visitor = new AbortController()
+    mocks.getDownloadUrl.mockImplementationOnce(async () => {
+      visitor.abort()
+      return 'https://r2.test/signed-download'
+    })
+    const response = await serveFile(
+      new Request('https://flare.test/api/files/hot-file/download', {
+        signal: visitor.signal,
+      }),
+      fixture,
+      { count: 'downloads', signedRedirect: true }
+    )
+    expect(response.status).toBe(204)
+    expect(mocks.count).not.toHaveBeenCalled()
+  })
+
   it('answers 503 with Retry-After on raw and /api/files when a requester saturates its stream slots without calling HeadObject or GetObject', async () => {
     const ip = '198.51.100.77'
     const held: (() => void)[] = []

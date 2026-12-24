@@ -20,12 +20,11 @@ import {
   FILE_PASSWORD_TITLE,
   showsShareFooter,
 } from '@/lib/customization/sharing'
-import { countFile } from '@/lib/database/counts'
 import { embedHeadHtml } from '@/lib/embeds/document'
 import { embedFileFields, fileEmbed } from '@/lib/embeds/file-embed'
 import { requestOrigin } from '@/lib/embeds/origin'
 import { ownerEmbed } from '@/lib/embeds/owner'
-import { checkPageAccess, findFile } from '@/lib/files/delivery'
+import { checkPageAccess, countView, findFile } from '@/lib/files/delivery'
 import {
   expiresSoon,
   expiryNotice,
@@ -688,7 +687,7 @@ export async function renderFileSharePage(
   }
 
   // Only a visitor who may see the file adds a view; refusals never count.
-  await countFile(file.id, 'views')
+  await countView(file.id)
 
   const compact = isCompactKind(type.kind)
   const viewerFile = buildShareViewerFile(file, appearance)

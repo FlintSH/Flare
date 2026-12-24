@@ -404,6 +404,21 @@ export async function checkPageAccess(
   return { session, access }
 }
 
+/** Counts nothing for a visitor who left or a file that took too long. */
+async function count(
+  id: string,
+  total: 'views' | 'downloads',
+  signal: AbortSignal
+) {
+  signal.throwIfAborted()
+  await countFile(id, total)
+}
+
+/** A share page adds a view only when its visitor may see the file. */
+export function countView(id: string) {
+  return countFile(id, 'views')
+}
+
 export type Delivery = {
   /** Show the bytes or save them. Thumbnails send no disposition. */
   disposition?: 'inline' | 'attachment'
@@ -488,7 +503,7 @@ export async function serveFile(
       const url = await storage.getDownloadUrl(file.path, name, file.mimeType)
       if (url) {
         if (delivery.count === 'downloads' && request.method !== 'HEAD')
-          await countFile(file.id, 'downloads')
+          await count(file.id, 'downloads', boundedSignal())
         return new Response(null, {
           status: 302,
           headers: { Location: url, ...cacheControl },
@@ -640,12 +655,13 @@ export async function serveFile(
 async function countDelivery(
   request: Request,
   file: DeliveredFile,
-  delivery: Delivery
+  delivery: Delivery,
+  signal: AbortSignal
 ) {
   if (delivery.count === 'views' && request.method === 'GET')
-    await countFile(file.id, 'views')
+    await count(file.id, 'views', signal)
   else if (delivery.count === 'downloads' && request.method !== 'HEAD')
-    await countFile(file.id, 'downloads')
+    await count(file.id, 'downloads', signal)
 }
 
 /**
@@ -669,7 +685,7 @@ async function respondWithFile(
     // fails before its view or download is counted, and one deleted while it
     // was counted answers 404 rather than Bun's error.
     await local.check(signal)
-    await countDelivery(request, file, delivery)
+    await countDelivery(request, file, delivery, signal)
     await local.check(signal)
     if (request.signal.aborted) return new Response(null, { status: 204 })
     return new Response(local.body, { ...init, headers })
@@ -724,7 +740,7 @@ async function respondWithBytes(
         release
       )
     }
-    await countDelivery(request, file, delivery)
+    await countDelivery(request, file, delivery, signal)
     if (request.signal.aborted) return new Response(null, { status: 204 })
     const response = new Response(bytes, { ...init, headers })
     room.holdUntilSent()
@@ -753,6 +769,6 @@ function respond(
 ): Promise<Response> {
   return openGuardedStreamResponse(request, body, init, release, {
     prepareTimeoutMs: delivery.prepareTimeoutMs,
-    onReady: () => countDelivery(request, file, delivery),
+    onReady: (signal) => countDelivery(request, file, delivery, signal),
   })
 }
