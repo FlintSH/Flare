@@ -688,7 +688,6 @@ describe('POST /api/oauth/register', () => {
       response_types: ['code'],
       token_endpoint_auth_method: 'none',
     })
-    expect(body).not.toHaveProperty('client_secret')
     expect(mocks.create).toHaveBeenCalledWith({
       data: {
         id: body.client_id,

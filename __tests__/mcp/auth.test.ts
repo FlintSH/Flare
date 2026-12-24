@@ -211,7 +211,6 @@ describe('authenticateAgent', () => {
   it('leaves the marker out of the scopes the connection acts with', async () => {
     const principal = await authenticateAgent(request('Bearer flr_AgentToken'))
     expect(principal!.scopes).toEqual(['files:read', 'files:content'])
-    expect(principal!.scopes).not.toContain('mcp')
   })
 
   it('keeps the token bound to its upload profile', async () => {
