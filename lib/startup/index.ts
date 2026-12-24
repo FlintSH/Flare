@@ -1,3 +1,4 @@
+import { auditContext } from '@/lib/audit/context'
 import { CORS_ENV, corsWarnings } from '@/lib/http/cors'
 import { loggers } from '@/lib/logger'
 
@@ -78,6 +79,17 @@ export async function runStartupTasks() {
       'data exports',
       async () =>
         (await import('@/lib/users/export-worker')).startDataExportWorker(),
+    ],
+    [
+      'file passwords',
+      async () => {
+        const { hashFilePasswords } = await import('./file-passwords')
+        const { prisma } = await import('@/lib/database/prisma')
+        // Not awaited: it reads the whole file table and may hash for a while.
+        void auditContext
+          .run({ prismaAuditDisabled: true }, () => hashFilePasswords(prisma))
+          .catch((error) => logger.error('File password check failed', error))
+      },
     ],
   ]
 

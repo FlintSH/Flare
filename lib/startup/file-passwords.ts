@@ -1,14 +1,18 @@
 import type { PrismaClient } from '@prisma/client'
 
+import { loggers } from '@/lib/logger'
 import { hashPassword, isPasswordHash } from '@/lib/security/password-hash'
+
+const logger = loggers.startup
 
 /**
  * Hashes file passwords still stored as plain text, as the first releases
- * did. It runs on every start and skips the ones that are hashed.
+ * did. It runs on every start, while the server already answers, and skips the
+ * ones that are hashed. Until its turn, a file can't be opened with its
+ * password: Flare checks one only against a hash.
  */
 export async function hashFilePasswords(
-  client: PrismaClient,
-  signal?: AbortSignal
+  client: Pick<PrismaClient, 'file'>
 ): Promise<void> {
   const files = await client.file.findMany({
     where: { password: { not: null } },
@@ -18,7 +22,6 @@ export async function hashFilePasswords(
   let hashed = 0
   let failed = 0
   for (const { id, name, password } of files) {
-    signal?.throwIfAborted()
     if (!password || isPasswordHash(password)) continue
     try {
       // Each hash takes a core and 19 MB on purpose, so one at a time.
@@ -30,15 +33,14 @@ export async function hashFilePasswords(
       })
       hashed++
     } catch (error) {
-      console.error(`Error processing file ${name}:`, (error as Error).message)
+      logger.error('Could not hash a file password', error, { file: name })
       failed++
     }
   }
 
-  if (hashed > 0) console.log(`Hashed ${hashed} file passwords`)
-  // Flare checks file passwords only against password hashes, so a file left
-  // unhashed can't be opened with its password until a later start hashes
-  // it. One unreadable row shouldn't keep the instance from starting.
-  if (failed > 0)
-    console.error(`Could not hash ${failed} of ${files.length} file passwords`)
+  if (hashed + failed > 0)
+    logger.info('Hashed file passwords from the first releases', {
+      hashed,
+      failed,
+    })
 }

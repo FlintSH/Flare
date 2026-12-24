@@ -1,7 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { auditContext } from '@/lib/audit/context'
+
 const mocks = vi.hoisted(() => ({
   process: vi.fn(),
+  hashFilePasswords: vi.fn(),
   started: [] as string[],
   failing: undefined as string | undefined,
   startup: { info: vi.fn(), warn: vi.fn(), error: vi.fn() },
@@ -14,6 +17,10 @@ vi.mock('@/lib/logger', () => ({
   createLogger: () => ({ warn: vi.fn() }),
   loggers: { startup: mocks.startup },
 }))
+vi.mock('@/lib/startup/file-passwords', () => ({
+  hashFilePasswords: mocks.hashFilePasswords,
+}))
+vi.mock('@/lib/database/prisma', () => ({ prisma: {} }))
 // The file expiry worker stays real, to show startup never waits for a poll.
 for (const [path, name] of [
   ['@/lib/audit/retention', 'startAuditRetentionWorker'],
@@ -52,6 +59,7 @@ beforeEach(() => {
   vi.resetAllMocks()
   mocks.started.length = 0
   mocks.failing = undefined
+  mocks.hashFilePasswords.mockResolvedValue(undefined)
 })
 afterEach(async () => {
   // Starting a running worker returns it, so this stops the one startup started.
@@ -72,6 +80,28 @@ describe('startup tasks', () => {
     expect(mocks.startup.info).toHaveBeenCalledWith(
       'Startup tasks completed successfully',
       { duration: expect.any(Number) }
+    )
+  })
+
+  it('hashes old file passwords in the background, outside the audit log', async () => {
+    const scan = Promise.withResolvers<void>()
+    let audited: boolean | undefined
+    mocks.hashFilePasswords.mockImplementation(() => {
+      audited = !auditContext.getStore()?.prismaAuditDisabled
+      return scan.promise
+    })
+    const { runStartupTasks } = await import('@/lib/startup')
+    await runStartupTasks()
+    expect(audited).toBe(false)
+    expect(mocks.startup.info).toHaveBeenCalledOnce()
+
+    const lost = new Error('Database unavailable')
+    scan.reject(lost)
+    await vi.waitFor(() =>
+      expect(mocks.startup.error).toHaveBeenCalledExactlyOnceWith(
+        'File password check failed',
+        lost
+      )
     )
   })
 
