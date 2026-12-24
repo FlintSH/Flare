@@ -69,15 +69,14 @@ services:
     volumes:
       - uploads:/app/uploads
     depends_on:
-      db:
-        condition: service_healthy
+      - db
 
 volumes:
   postgres_data:
   uploads:
 ```
 
-Compose waits for the database health check before starting Flare. Flare's entrypoint then connects to the database, trying 60 times at 2-second intervals, applies the migrations, and starts the server. Several containers can start at once: one migrates, and the others wait up to 10 seconds for it. If a step fails, the container exits and its log ends with that step's error. Moving from 3.2.0 or earlier keeps your uploads, environment variables, and browser sessions; read [Upgrading from 3.2.0 to 3.2.1](./maintenance#upgrading-from-3-2-0-to-3-2-1) first, because going back needs your backup. [Docker documents the dependency behavior](https://docs.docker.com/compose/how-tos/startup-order/).
+Compose starts both containers at once. Flare waits up to two minutes for PostgreSQL, notices within about 0.1 seconds that it accepts connections, applies the migrations, and starts the server. A Compose file from an older guide, with `condition: service_healthy` under `depends_on`, keeps working; it starts Flare about 10 seconds later, after the database's first health check. Several containers can start at once: one migrates, and the others wait up to 10 seconds for it. If a step fails, the container exits and its log ends with that step's error. Moving from 3.2.0 or earlier keeps your uploads, environment variables, and browser sessions; read [Upgrading from 3.2.0 to 3.2.1](./maintenance#upgrading-from-3-2-0-to-3-2-1) first, because going back needs your backup. [Docker documents the dependency behavior](https://docs.docker.com/compose/how-tos/startup-order/).
 
 ## 3. Start Flare
 

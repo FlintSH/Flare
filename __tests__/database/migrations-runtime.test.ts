@@ -1,5 +1,6 @@
 import type { PrismaClient } from '@prisma/client'
 import { type ChildProcess, spawn } from 'node:child_process'
+import { type AddressInfo, createServer } from 'node:net'
 import path from 'node:path'
 import {
   afterAll,
@@ -560,6 +561,45 @@ suite('database migrations', () => {
       expect(wrong.text).toMatch(/P1012[^]*Failed to initialize database\s*$/)
     })
 
+    it('notices a database that starts to listen, and spares one that refuses', async () => {
+      // Takes a login and hangs up, like a proxy whose database is away. A look
+      // whether the port is open sends nothing.
+      const logins: number[] = []
+      const server = createServer((socket) => {
+        socket.on('error', () => {})
+        socket.once('data', () => {
+          logins.push(Date.now())
+          socket.destroy()
+        })
+      })
+      const listen = (port: number) =>
+        new Promise<void>((resolve) =>
+          server.listen(port, '127.0.0.1', resolve)
+        )
+      await listen(0)
+      const { port } = server.address() as AddressInfo
+      await new Promise((resolve) => server.close(resolve))
+
+      const program = run(`postgresql://flare@127.0.0.1:${port}/flare`, PREPARE)
+      try {
+        await vi.waitFor(
+          () => expect(program.output.text).toContain('Trying again'),
+          { timeout: 30_000 }
+        )
+        const start = Date.now()
+        await listen(port)
+        await new Promise((resolve) => setTimeout(resolve, 5000))
+        expect(logins[0] - start).toBeLessThan(1500)
+        // Pauses of 0.1, 0.2, 0.4, 0.8, 1.6 and 2 seconds.
+        expect(logins.length).toBeGreaterThan(2)
+        expect(logins.length).toBeLessThan(8)
+      } finally {
+        program.child.kill('SIGTERM')
+        server.close()
+      }
+      expect(await program.ended).toBe(143)
+    })
+
     it.each([
       ['SIGTERM', 143],
       ['SIGINT', 130],
@@ -570,7 +610,7 @@ suite('database migrations', () => {
         url.port = '1'
         const program = run(url.href, PREPARE)
         await vi.waitFor(
-          () => expect(program.output.text).toContain('Retrying'),
+          () => expect(program.output.text).toContain('Trying again'),
           { timeout: 30_000 }
         )
         program.child.kill(signal)
