@@ -70,7 +70,8 @@ ENV NODE_ENV=production
 # Flare's CI checks types in a job of its own and sets this to 1, so its image
 # builds don't check them a second time. Leave it unset anywhere else.
 ARG FLARE_SKIP_BUILD_TYPECHECK=
-RUN FLARE_SKIP_BUILD_TYPECHECK=$FLARE_SKIP_BUILD_TYPECHECK bun run build
+# The folder is for the image's Bun, which has the server compiled into it.
+RUN FLARE_SKIP_BUILD_TYPECHECK=$FLARE_SKIP_BUILD_TYPECHECK bun run build /layer/bun
 
 # Flare's own files. public/ rarely changes and gets its own layer. server.js,
 # the Prisma command and the two scripts, which now prepare the whole database,
@@ -90,11 +91,6 @@ RUN mkdir -p /layer/public/app /layer/app/app/scripts \
     chown -hR 1001:1001 /layer/*/app && \
     find /layer -exec touch -hd @1767225600 {} +
 
-FROM base AS bun
-COPY docker/bun.sh docker/bun.ts /build/
-RUN /build/bun.sh /layer/bun && \
-    find /layer -exec touch -hd @1767225600 {} +
-
 FROM debian:trixie-slim AS ffmpeg
 COPY docker/ffmpeg.sh /build/
 RUN /build/ffmpeg.sh /layer/ffmpeg && \
@@ -112,7 +108,7 @@ RUN apt-get update && \
     apt-get upgrade -y && \
     apt-get install -y --no-install-recommends busybox ca-certificates libdav1d7
 COPY --from=packages /layer/prisma/ /layer/onnxruntime/ /layer/sharp/ /
-COPY --from=bun /layer/bun/ /
+COPY --from=builder /layer/bun/ /
 COPY --from=ffmpeg /layer/ffmpeg/ /
 COPY --from=curl /layer/curl/ /
 COPY docker/bin/ /build/bin/
@@ -126,13 +122,13 @@ FROM scratch
 # The layers that change least for their size come first: Docker 28 and earlier
 # also download everything above a changed one again.
 COPY --from=packages /layer/prisma/ /
-COPY --from=bun /layer/bun/ /
 COPY --from=packages /layer/onnxruntime/ /
 COPY --from=packages /layer/sharp/ /
 COPY --from=ffmpeg /layer/ffmpeg/ /
 COPY --from=curl /layer/curl/ /
 COPY --from=system /layer/system/ /
 COPY --from=builder /layer/public/ /
+COPY --from=builder /layer/bun/ /
 COPY --from=builder /layer/app/ /
 
 # In front of the copies, this would create /app with the time of the build.

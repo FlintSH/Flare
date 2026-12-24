@@ -6,6 +6,7 @@
 //   { id, ffmpeg: path }     what the image's ffmpeg says about a video
 //   { id, model: path }      what the image's onnxruntime says about a model
 //   { id, process: name, origin }  whether Flare runs a process by that name
+//   { id, bytecode: true }   how much of the server Bun has as bytecode
 //
 // and prints a line for every message and webhook Flare sends to the ports it
 // names in its first line.
@@ -90,6 +91,27 @@ function running(name, origin) {
   })
 }
 
+/**
+ * How many files the server and an empty program start from bytecode, and how
+ * many Bun has to parse. The server stops by itself: its port is taken.
+ */
+function bytecode() {
+  const [server, nothing] = [[`${APP}/dist/server/index.mjs`], ['-e', '0']].map(
+    (args) => {
+      const { error, stdout, stderr } = spawnSync('bun', args, {
+        env: { ...process.env, BUN_JSC_verboseDiskCache: '1' },
+        encoding: 'utf8',
+        timeout: 20_000,
+      })
+      if (error) throw error
+      const count = (word) =>
+        `${stdout}${stderr}`.split(`[Disk Cache] Cache ${word}`).length - 1
+      return { cached: count('hit'), parsed: count('miss') }
+    }
+  )
+  return { server, nothing }
+}
+
 /** Takes any mail and prints it. */
 const mail = createServer((socket) => {
   let waiting = ''
@@ -151,7 +173,9 @@ requests.on('line', async (line) => {
         ? ffmpeg(request.ffmpeg)
         : request.model
           ? await model(request.model)
-          : running(request.process, request.origin)
+          : request.bytecode
+            ? bytecode()
+            : running(request.process, request.origin)
     say({ id: request.id, answer })
   } catch (error) {
     say({ id: request.id, error: error?.message ?? String(error) })
