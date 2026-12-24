@@ -462,6 +462,12 @@ describe('portable profile and upload policy contracts', () => {
     expect(() =>
       uploadRecipeSchema.parse({ ...recipe, script: 'alert(1)' })
     ).toThrow()
+    expect(() =>
+      uploadRecipeSchema.parse({
+        ...recipe,
+        profile: { ...recipe.profile, token: 'secret' },
+      })
+    ).toThrow()
   })
 })
 

@@ -137,7 +137,7 @@ A saved profile can hold a setting this version of Flare doesn't have, such as t
 
 In a profile's row menu, **Export to file** downloads `flare-upload-profile.json` with the profile's name and settings. It holds no password, token or account details.
 
-To use it, choose **New profile**, then **Import from file**, and pick the file. The editor fills in the name and chips from it, and nothing is saved until you choose **Save**. Tags and a folder that aren't in your account are left out, and the editor says so, for example **Left out 2 tags and the folder, which aren’t in your account.** A file that isn't an exported profile, or is larger than 64 KiB (65,536 bytes), shows **Choose an exported profile JSON file up to 64 KiB.**
+To use it, choose **New profile**, then **Import from file**, and pick the file. The editor fills in the name and chips from it, and nothing is saved until you choose **Save**. Tags and a folder that aren't in your account are left out, and the editor says so, for example **Left out 2 tags and the folder, which aren’t in your account.** A file that isn't an exported profile, or is larger than 64 KiB (65,536 bytes), shows **Choose an exported profile JSON file up to 64 KiB.** So does a file exported by 2.0.0 that still has `copyFormat`; take that setting out and import it again.
 
 ```json
 {
