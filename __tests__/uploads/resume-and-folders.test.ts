@@ -96,6 +96,8 @@ describe('resume store', () => {
       partSize: 8 * 1024 * 1024,
     })
     expect(lookupResumeSession('user-2', fpA, digest!)).toBeNull()
+    const shared = resumeOptionsDigest({ visibility: 'PUBLIC', folderId: 'f1' })
+    expect(lookupResumeSession('user-1', fpA, shared!)).toBeNull()
 
     forgetResumeSession('user-1', 'up-123')
     expect(lookupResumeSession('user-1', fpA, digest!)).toBeNull()
