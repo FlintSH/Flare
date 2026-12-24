@@ -146,7 +146,7 @@ Over the REST API, named tokens do not authorize the following operations, whate
 
 This remains true when the token's owner is an administrator. See [all route boundaries](./endpoint-inventory) if you are investigating a request used by the dashboard.
 
-An agent connected through the MCP server can organize, share, and delete its owner's files, look inside, extract, and create archives, change its owner's account settings and upload profiles, and manage invites, with the MCP scopes above. With an administration scope, where the instance allows it, it can also manage users and roles, moderate other accounts' content, and change some instance settings. It still cannot do the first two items in this list, set or change anyone's email address or password, grant a [key permission](/admin/roles#key-permissions), or change custom code, logos, the SMTP connection, or sign-in settings; the [MCP coverage table](./mcp#what-mcp-covers-of-the-http-api) has the whole boundary.
+An agent connected through the MCP server can organize, share, and delete its owner's files, look inside, extract, and create archives, change its owner's account settings and upload profiles, and manage invites, with the MCP scopes above. With an administration scope, where the instance allows it, it can also manage users and roles, moderate other accounts' content, and change some instance settings. It still cannot do the first two items in this list, set or change anyone's email address or password, grant a [key permission](/admin/roles#key-permissions), or change custom code, logos, the SMTP connection, or sign-in settings; the [MCP reference](./mcp#what-stays-in-the-browser) has the whole boundary.
 
 ### Tokens for agents
 

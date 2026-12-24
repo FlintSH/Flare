@@ -1,9 +1,8 @@
 /**
  * The handbook's MCP pages state what the code decides: which tools exist,
- * what each needs, where each scope works, how each client is set up, how an
- * agent signs in, and what MCP covers of the HTTP API. These tests read the
- * pages and compare them to the tables the server itself reads, so the
- * handbook cannot drift.
+ * what each needs, where each scope works, how each client is set up, and how
+ * an agent signs in. These tests read the pages and compare them to the tables
+ * the server itself reads, so the handbook cannot drift.
  *
  * A failure lists every row that is missing or wrong, written as the page
  * should have it, ready to paste.
@@ -22,11 +21,6 @@ import {
   toolAllowed,
 } from '@/lib/mcp/catalog'
 import { AGENT_CLIENTS, AGENT_PRESETS } from '@/lib/mcp/clients'
-import {
-  API_COVERAGE,
-  type Coverage,
-  UNEXPOSED_REASONS,
-} from '@/lib/mcp/coverage'
 import { UPLOAD_HOLD_HOURS } from '@/lib/mcp/transfer'
 import {
   ACCESS_TOKEN_PREFIX,
@@ -74,34 +68,17 @@ const EXAMPLE_SIGN_IN_SECRETS = [
   `${CLIENT_ID_PREFIX}YOUR_CLIENT_ID`,
 ]
 
-/** How the coverage table names each reason; the page explains each once. */
-const REASON_LABELS = {
-  credentials: 'Never: credentials',
-  'sign-in': 'Never: sign-in',
-  'full-control': 'Never: full control',
-  'mail-delivery': 'Never: mail delivery',
-  logos: 'Never: logos and favicon',
-  browser: "Not applicable: Flare's own pages",
-  mcp: 'The MCP server itself',
-  maintenance: 'Never: maintenance',
-} as const
-
 const code = (value: string) => '`' + value + '`'
 const codes = (values: readonly string[], none: string) =>
   values.length ? values.map(code).join(', ') : none
 const markdownRow = (cells: readonly string[]) => `| ${cells.join(' | ')} |`
 
 /**
- * The body rows of a section's tables: from the heading with this text to the
- * next heading of the same level or above. Without `all`, only the first
- * table, which is the one the heading introduces. Cells are trimmed, so the
- * padding a formatter adds does not matter.
+ * The body rows of a section's first table, the one the heading with this text
+ * introduces. Cells are trimmed, so the padding a formatter adds does not
+ * matter.
  */
-function tableRows(
-  markdown: string,
-  heading: string,
-  { all = false } = {}
-): string[][] {
+function tableRows(markdown: string, heading: string): string[][] {
   const lines = markdown.split('\n')
   const start = lines.findIndex(
     (line) => /^#{2,4} /.test(line) && line.replace(/^#+ /, '') === heading
@@ -114,8 +91,7 @@ function tableRows(
     const next = /^(#{1,6}) /.exec(line)
     if (next && next[1].length <= level) break
     if (!line.startsWith('|')) {
-      if (inTable && !all) break
-      inTable = false
+      if (inTable) break
       continue
     }
     const cells = line
@@ -311,70 +287,6 @@ describe('the MCP reference (docs/site/api/mcp.md)', () => {
     }
     expect(rows).toHaveLength(AGENT_PRESETS.length)
     expect(problems).toEqual([])
-  })
-
-  describe('the coverage table', () => {
-    // Every table in the section; the first explains the markers, so only
-    // rows that name a route count.
-    const rows = tableRows(reference, 'What MCP covers of the HTTP API', {
-      all: true,
-    }).filter(([route]) => route.startsWith('`/api/'))
-
-    /**
-     * What the third cell of a route's row says. Null for a preflight: those
-     * carry no data, and the page says so once for all of them.
-     */
-    function covered(coverage: Coverage): string | null {
-      if ('tools' in coverage) return codes(coverage.tools, '')
-      if (coverage.reason === 'preflight') return null
-      return REASON_LABELS[coverage.reason]
-    }
-
-    it('gives every reason a route has no tool, in the words the code uses', () => {
-      for (const [reason, sentence] of Object.entries(UNEXPOSED_REASONS)) {
-        expect(reference, reason).toContain(sentence)
-        if (reason in REASON_LABELS)
-          expect(reference, reason).toContain(
-            REASON_LABELS[reason as keyof typeof REASON_LABELS]
-          )
-      }
-    })
-
-    it('has a row for every route and method, with its tools or its reason', () => {
-      const problems: string[] = []
-      for (const [path, methods] of Object.entries(API_COVERAGE))
-        for (const [method, coverage] of Object.entries(methods)) {
-          const expected = covered(coverage)
-          if (expected === null) continue
-          const row = rows.find(
-            (cells) =>
-              cells[0] === code(path) &&
-              cells[1].split(',').some((entry) => entry.trim() === method)
-          )
-          const matches =
-            row &&
-            ('tools' in coverage
-              ? sameSet(named(row[2]), coverage.tools)
-              : row[2] === expected) &&
-            (row[3] ?? '') === (coverage.note ?? '')
-          if (!matches)
-            problems.push(
-              markdownRow([code(path), method, expected, coverage.note ?? ''])
-            )
-        }
-      expect(problems).toEqual([])
-    })
-
-    it('lists no route or method the API does not have', () => {
-      const extra: string[] = []
-      for (const [route, methods] of rows)
-        for (const method of methods.split(',').map((entry) => entry.trim())) {
-          const path = named(route)[0]
-          if (!API_COVERAGE[path]?.[method as 'GET'])
-            extra.push(`${method} ${path}`)
-        }
-      expect(extra).toEqual([])
-    })
   })
 })
 

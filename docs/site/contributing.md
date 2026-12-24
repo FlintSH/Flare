@@ -648,7 +648,6 @@ bun x vitest run __tests__/mcp/handbook.test.ts
 It reads those pages and compares them to:
 
 - `TOOL_CATALOG` in `lib/mcp/catalog.ts`: each tool's title, annotations, scopes, role permissions, and the arguments that need more.
-- `API_COVERAGE` in `lib/mcp/coverage.ts`: every API route and method with its tools or its reason.
 - `API_SCOPE_CATALOG` in `lib/integrations/bearer-routes.ts`: each scope's name and where it works.
 - `lib/mcp/clients.ts`: every client of **Connect an agent** has its own section in the guide, holding each snippet of its sign-in steps and of its token steps, rendered with `https://files.example.com/api/mcp` and `flr_YOUR_TOKEN`, and the presets.
 - `lib/oauth/urls.ts`: every field of the two sign-in metadata documents with the value Flare answers for `https://files.example.com`, and both forms of the `401` challenge.
