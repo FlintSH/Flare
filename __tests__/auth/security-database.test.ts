@@ -691,7 +691,7 @@ suite('account security against disposable PostgreSQL', () => {
       clientSecret: 'public-test-secret',
     }
     await prisma.config.create({
-      data: { key: 'flare_config', value: JSON.parse(JSON.stringify(config)) },
+      data: { key: 'flare_config', value: config },
     })
     await expect(
       required.setPasskeyRequired(session(2, 'passkey-recovery'), false)
@@ -699,7 +699,7 @@ suite('account security against disposable PostgreSQL', () => {
     config.settings.general.oidc.issuer = 'https://idp.example'
     await prisma.config.update({
       where: { key: 'flare_config' },
-      data: { value: JSON.parse(JSON.stringify(config)) },
+      data: { value: config },
     })
     await required.setPasskeyRequired(session(2, 'passkey-recovery'), false)
     expect((await owner()).passkeyRequired).toBe(false)
@@ -717,7 +717,7 @@ suite('account security against disposable PostgreSQL', () => {
     config.settings.general.oidc.enabled = false
     await prisma.config.update({
       where: { key: 'flare_config' },
-      data: { value: JSON.parse(JSON.stringify(config)) },
+      data: { value: config },
     })
     await expect(
       passkeys.changePasskey(session(3, 'passkey'), 'primary-passkey', {})
