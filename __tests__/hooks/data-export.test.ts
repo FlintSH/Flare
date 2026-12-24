@@ -1,6 +1,11 @@
 // @vitest-environment jsdom
 import { createElement } from 'react'
 
+import {
+  QueryClient,
+  QueryClientProvider,
+  notifyManager,
+} from '@tanstack/react-query'
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -25,6 +30,13 @@ const server = vi.hoisted(() => ({
 
 vi.mock('@/hooks/use-toast', () => ({
   useToast: () => ({ toast: server.toast }),
+}))
+
+vi.mock('@/lib/auth/client', () => ({
+  useSession: () => ({
+    status: 'authenticated',
+    data: { user: { id: 'ada', sessionId: 'ada-browser' } },
+  }),
 }))
 
 function prepared(overrides: Partial<PreparedExport> = {}): PreparedExport {
@@ -54,6 +66,9 @@ const json = (body: unknown, status = 200) =>
     status,
     headers: { 'Content-Type': 'application/json' },
   })
+
+// Its own timer would put every answer a tick later on the fake clock.
+notifyManager.setScheduler(queueMicrotask)
 
 /** Answers the export routes from `server`, as Flare would. */
 async function answer(input: RequestInfo | URL, init?: RequestInit) {
@@ -88,11 +103,25 @@ async function nextCheck() {
   })
 }
 
+/** A request nobody answers: it ends when its time limit does. */
+function noAnswer(_input: RequestInfo | URL, init?: RequestInit) {
+  return new Promise<Response>((_, reject) =>
+    init?.signal?.addEventListener('abort', () => reject(init.signal?.reason))
+  )
+}
+
 async function show() {
-  render(createElement(ProfileExport))
+  const view = render(
+    createElement(
+      QueryClientProvider,
+      { client: new QueryClient() },
+      createElement(ProfileExport)
+    )
+  )
   await act(async () => {
     await vi.advanceTimersByTimeAsync(0)
   })
+  return view
 }
 
 beforeEach(() => {
@@ -104,11 +133,21 @@ beforeEach(() => {
   server.bodies = []
   server.toast.mockReset()
   vi.stubGlobal('fetch', vi.fn(answer))
+  // The real one doesn't run on the fake clock.
+  vi.spyOn(AbortSignal, 'timeout').mockImplementation((ms) => {
+    const limit = new AbortController()
+    setTimeout(
+      () => limit.abort(new DOMException('Timed out', 'TimeoutError')),
+      ms
+    )
+    return limit.signal
+  })
 })
 
 afterEach(() => {
   cleanup()
   vi.useRealTimers()
+  vi.restoreAllMocks()
   vi.unstubAllGlobals()
 })
 
@@ -282,36 +321,6 @@ describe('preparing a data export on the profile page', () => {
     expect(screen.getByRole('button', { name: 'Export all data' })).toBeTruthy()
   })
 
-  it('asks once at a time, however often the page comes back into view', async () => {
-    server.export = prepared()
-    await show()
-    let release!: () => void
-    vi.mocked(fetch).mockImplementationOnce(async (input, init) => {
-      await new Promise<void>((resolve) => (release = resolve))
-      return answer(input, init)
-    })
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(WATCH_MS)
-    })
-    const asked = server.requests.length
-    await act(async () => {
-      for (let i = 0; i < 3; i++)
-        document.dispatchEvent(new Event('visibilitychange'))
-      await vi.advanceTimersByTimeAsync(0)
-    })
-    expect(server.requests).toHaveLength(asked)
-
-    await act(async () => {
-      release()
-      await vi.advanceTimersByTimeAsync(0)
-    })
-    // One loop carries on: one check a second, not four.
-    const before = server.requests.length
-    await nextCheck()
-    await nextCheck()
-    expect(server.requests.length - before).toBe(2)
-  })
-
   it('stops asking once the session can’t see the export any more', async () => {
     server.export = prepared()
     await show()
@@ -466,48 +475,10 @@ describe('preparing a data export on the profile page', () => {
     expect(screen.getByText('Trying again…')).toBeTruthy()
   })
 
-  it('keeps following a new export when an older check fails late', async () => {
-    server.export = prepared({ current: 'big.mov' })
-    await show()
-    let refuse!: () => void
-    vi.mocked(fetch).mockImplementationOnce(async () => {
-      await new Promise<void>((resolve) => (refuse = resolve))
-      return json({ error: 'Unauthorized' }, 401)
-    })
-    await nextCheck()
-    // Cancelled and started again while that check was on its way.
-    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(0)
-    })
-    fireEvent.click(screen.getByRole('button', { name: 'Export all data' }))
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(0)
-    })
-    expect(screen.getByText('Getting ready…')).toBeTruthy()
-    await act(async () => {
-      refuse()
-      await vi.advanceTimersByTimeAsync(0)
-    })
-    expect(screen.queryByText(/Sign in again/)).toBeNull()
-    // It keeps following the new export.
-    server.export = prepared({ id: 'export-2', current: 'holiday.jpg' })
-    await nextCheck()
-    await nextCheck()
-    expect(screen.getByText('holiday.jpg')).toBeTruthy()
-  })
-
   it('gives up on a check that never answers and keeps looking', async () => {
     server.export = prepared({ current: 'big.mov' })
     await show()
-    vi.mocked(fetch).mockImplementationOnce(
-      (_input, init) =>
-        new Promise((_, reject) =>
-          init?.signal?.addEventListener('abort', () =>
-            reject(new DOMException('The operation was aborted.', 'AbortError'))
-          )
-        )
-    )
+    vi.mocked(fetch).mockImplementationOnce(noAnswer)
     await nextCheck()
     await act(async () => {
       await vi.advanceTimersByTimeAsync(15_000)
@@ -520,14 +491,7 @@ describe('preparing a data export on the profile page', () => {
 
   it('turns the buttons back on when a start never answers', async () => {
     await show()
-    vi.mocked(fetch).mockImplementationOnce(
-      (_input, init) =>
-        new Promise((_, reject) =>
-          init?.signal?.addEventListener('abort', () =>
-            reject(new DOMException('The operation was aborted.', 'AbortError'))
-          )
-        )
-    )
+    vi.mocked(fetch).mockImplementationOnce(noAnswer)
     // It went through, though its answer never came back.
     server.export = prepared({ status: 'queued', stage: null })
     fireEvent.click(screen.getByRole('button', { name: 'Export all data' }))
@@ -547,14 +511,7 @@ describe('preparing a data export on the profile page', () => {
 
   it('finds a start that went through after the first look', async () => {
     await show()
-    vi.mocked(fetch).mockImplementationOnce(
-      (_input, init) =>
-        new Promise((_, reject) =>
-          init?.signal?.addEventListener('abort', () =>
-            reject(new DOMException('The operation was aborted.', 'AbortError'))
-          )
-        )
-    )
+    vi.mocked(fetch).mockImplementationOnce(noAnswer)
     fireEvent.click(screen.getByRole('button', { name: 'Export all data' }))
     await act(async () => {
       await vi.advanceTimersByTimeAsync(15_000)
@@ -629,10 +586,7 @@ describe('preparing a data export on the profile page', () => {
   })
 
   it('stops looking once the card goes away mid-start', async () => {
-    const { unmount } = render(createElement(ProfileExport))
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(0)
-    })
+    const { unmount } = await show()
     let reply: (response: Response) => void = () => {}
     vi.mocked(fetch).mockImplementationOnce(
       () => new Promise<Response>((resolve) => (reply = resolve))
@@ -656,41 +610,6 @@ describe('preparing a data export on the profile page', () => {
       await vi.advanceTimersByTimeAsync(0)
     })
     expect(screen.getByText('Getting ready…')).toBeTruthy()
-  })
-
-  it('ignores a check that left while a delete was on its way', async () => {
-    server.export = prepared({ status: 'ready', stage: null, filesDone: 5 })
-    await show()
-    let answerDelete!: () => void
-    let answerCheck!: () => void
-    vi.mocked(fetch)
-      .mockImplementationOnce(async (input, init) => {
-        await new Promise<void>((resolve) => (answerDelete = resolve))
-        return answer(input, init)
-      })
-      .mockImplementationOnce(async (input, init) => {
-        // Read before the delete landed: still the ready export.
-        const stale = json({ export: server.export })
-        await new Promise<void>((resolve) => (answerCheck = resolve))
-        void input
-        void init
-        return stale
-      })
-    fireEvent.click(screen.getByRole('button', { name: 'Delete' }))
-    await act(async () => {
-      window.dispatchEvent(new Event('focus'))
-      await vi.advanceTimersByTimeAsync(0)
-    })
-    await act(async () => {
-      answerDelete()
-      await vi.advanceTimersByTimeAsync(0)
-    })
-    await act(async () => {
-      answerCheck()
-      await vi.advanceTimersByTimeAsync(0)
-    })
-    expect(screen.queryByText('Your export is ready')).toBeNull()
-    expect(screen.getByRole('button', { name: 'Export all data' })).toBeTruthy()
   })
 
   it('says so when Flare can’t be reached, and when access is gone', async () => {

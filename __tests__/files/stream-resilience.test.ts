@@ -1024,20 +1024,18 @@ describe('file delivery, admission, and upload disconnect resilience', () => {
     expect(Date.now() - t1).toBeLessThan(2000)
     expect(onClose).toHaveBeenCalledTimes(1)
 
-    // 4. openGuardedStreamResponse bounds async onReady() under prepareTimeoutMs.
-    const slowReadyStream = Readable.from([Buffer.from('hi')])
+    // 4. openGuardedStreamResponse bounds a hung open() under prepareTimeoutMs.
     const release = vi.fn()
     const t2 = Date.now()
     await expect(
       openGuardedStreamResponse(
         new Request('https://flare.test/api/avatars/a.jpg'),
-        slowReadyStream,
+        createReadStream('/dev/null', {
+          fs: { open() {}, read() {}, close() {} } as never,
+        }),
         { headers: {} },
         release,
-        {
-          prepareTimeoutMs: 40,
-          onReady: () => new Promise<void>(() => {}),
-        }
+        { prepareTimeoutMs: 40 }
       )
     ).rejects.toMatchObject({ name: 'TimeoutError' })
     expect(Date.now() - t2).toBeLessThan(2000)

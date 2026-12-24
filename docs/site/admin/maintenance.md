@@ -60,7 +60,7 @@ The **Background queues & workers** ledger shows **Waiting**, **Failed**, and **
 
 Workers check their queues by themselves. Administrators can **Retry failed** jobs on eligible queues:
 
-- **Storage cleanup**: Retries only previously failed (`attempts > 0` with an error) jobs whose recorded target is reachable; never advances intentional never-attempted delays (such as data-export late-write cleanup).
+- **Storage cleanup**: Retries only previously failed (`attempts > 0` with an error) jobs whose recorded target is reachable; never advances intentional never-attempted delays (such as the ZIP of a cancelled export a worker may still be writing).
 - **File expiration**: Resets failed expiration events to `PENDING` while preserving their original `scheduledAt` timestamp so the expiry worker still applies them.
 - **Email outbox**: Retries failed non-test outbox entries when outgoing email and the link feature are enabled and any associated email token still exists, matches the recipient/account/purpose, and has not expired or been consumed.
 - **Webhook deliveries**: Retries recent (last 7 days), past-cooldown failed deliveries for enabled webhooks across accounts, excluding permanent 3xx and 4xx rejections (except `408` and `429`) and honoring each account and webhook's pending queue capacity under the webhook queue lock (preserving event IDs so receivers can deduplicate).

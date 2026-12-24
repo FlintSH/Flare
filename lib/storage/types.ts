@@ -158,9 +158,7 @@ export interface StorageProvider {
     filename?: string,
     contentType?: string,
     /** How long a signed URL works, in seconds; six hours when not given. */
-    expiresIn?: number,
-    /** When `expiresIn` counts from; now when not given. */
-    signedAt?: Date
+    expiresIn?: number
   ): Promise<string | null>
   /** Close idle pooled connections after this provider is replaced. */
   retire?(): void
