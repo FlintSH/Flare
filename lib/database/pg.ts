@@ -257,7 +257,7 @@ class DirectPool {
     const client = this.pick()
     client.running++
     try {
-      return Array.from(await client.sql.unsafe(text, values)) as R[]
+      return Array.from(await client.sql.unsafe(text, values))
     } finally {
       client.running--
     }
@@ -289,16 +289,7 @@ interface PoolState {
   pausedUntil: number
 }
 
-// Route handlers are bundled with their own copies of this module; the
-// process keeps one pool.
-const stateKey = Symbol.for('flare.database.pg')
-const processState = globalThis as typeof globalThis & {
-  [stateKey]?: PoolState
-}
-
-function poolState(): PoolState {
-  return (processState[stateKey] ??= { status: 'idle', pausedUntil: 0 })
-}
+const state: PoolState = { status: 'idle', pausedUntil: 0 }
 
 function getBunSqlConstructor(): BunSqlConstructor | null {
   const bunGlobal = (globalThis as { Bun?: { SQL?: BunSqlConstructor } }).Bun
@@ -366,7 +357,7 @@ async function openPool(plan: DirectPoolPlan): Promise<DirectPool> {
 }
 
 /** Connects in the background; requests use Prisma meanwhile. */
-async function connect(state: PoolState): Promise<void> {
+async function connect(): Promise<void> {
   state.status = 'connecting'
   const setup = planDirectPool(
     process.env.DATABASE_URL ?? '',
@@ -410,10 +401,9 @@ function readyPool(): DirectPool | null {
   if (process.env.NODE_ENV === 'test' || process.env.VITEST === 'true')
     return null
   if (!getBunSqlConstructor() || !process.env.DATABASE_URL?.trim()) return null
-  const state = poolState()
   const now = Date.now()
   if (state.status === 'ready' && now >= state.pausedUntil) return state.pool!
-  if (state.status === 'idle' && now >= state.pausedUntil) void connect(state)
+  if (state.status === 'idle' && now >= state.pausedUntil) void connect()
   return null
 }
 
@@ -427,14 +417,11 @@ export function openDirectPool(): void {
 
 /**
  * Runs a hot query through the direct `Bun.SQL` pool when it is connected,
- * and through Prisma otherwise. A query that fails there runs again through
- * Prisma, so the pool never answers worse than Prisma alone. Off in test runs
- * (and outside Bun) so mocked Prisma unit tests stay authoritative.
+ * and through Prisma otherwise or when it fails there. Off in test runs, so
+ * mocked Prisma unit tests stay authoritative.
  *
- * An ordinary query error rolls its statement back, so `fallback` can redo a
- * write. A lost connection can come after the write committed: a write passes
- * `afterLostConnection` to run instead, such as the same lookup without the
- * write.
+ * A lost connection can come after a write committed: a write passes
+ * `afterLostConnection`, which must not write again.
  */
 export async function viaDirectPool<T>(
   fast: (query: DirectQuery) => Promise<T>,
@@ -453,7 +440,7 @@ export async function viaDirectPool<T>(
         error: describe(error),
       })
     } else {
-      poolState().pausedUntil = Date.now() + PAUSE_MS
+      state.pausedUntil = Date.now() + PAUSE_MS
       logger.warn(
         `Direct PostgreSQL pool failed: ${describe(error)}. File delivery and short links use Prisma's pool for 30 seconds.`
       )
@@ -467,7 +454,6 @@ export async function viaDirectPool<T>(
  * Cleanly closes the shared `Bun.SQL` connection pool during process shutdown.
  */
 export async function closePgPool(): Promise<void> {
-  const state = poolState()
   const pool = state.pool
   state.status = 'off'
   state.pool = undefined

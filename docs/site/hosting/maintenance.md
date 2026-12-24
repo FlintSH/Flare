@@ -614,7 +614,7 @@ Once the selected repairs are verified, restart the app with `docker compose sta
 
 Each scheduled [file expiration](/guide/uploading#set-an-expiration) is a row in the `Event` table. Every application process checks for due rows every **5 seconds** and claims up to 10 at a time with a conditional database update, so two processes never apply the same expiration. A claim that hasn't finished after **5 minutes**, for example because its process stopped, is claimed again, and failure recording checks the active claim timestamp so a stalled worker whose lease expired cannot overwrite a replacement worker's claim. A failed attempt is retried **1, 5 and 30 minutes** later. If the last retry fails too, the row is marked `FAILED` and the file keeps its state until its owner schedules the expiration again. Completed and failed rows are deleted **30 days** after they finish. Pending rows survive restarts, so restoring a backup restores them too.
 
-Upgrading needs no migration or new setting. Rows that earlier versions wrote, including the older `file.expired` type, are applied normally. The `EventHandler` table is no longer read or written, so startup no longer records `event_handler.upsert` audit events; leave the table in place. Inspect expiry jobs with read-only SQL:
+Rows that earlier versions wrote, including the older `file.expired` type, are applied normally. Startup no longer records `event_handler.upsert` audit events, and migration `20261224010000_drop_event_handlers`, added after 3.2.2, drops the unused `EventHandler` table. Inspect expiry jobs with read-only SQL:
 
 ```sh
 docker compose exec -T db psql -U flare -d flare -c \

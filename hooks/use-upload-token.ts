@@ -1,14 +1,12 @@
 import { useCallback, useEffect, useState } from 'react'
 
-import { UploadToken } from '@/types/components/profile'
-
 import { RefusedRequest, apiRequest } from '@/lib/client/request'
 
 import { useToast } from './use-toast'
 
 const TOKEN_PATH = '/api/profile/upload-token'
 
-export function useUploadToken(): UploadToken {
+export function useUploadToken() {
   const [uploadToken, setUploadToken] = useState<string | null>(null)
   const [isLoadingToken, setIsLoadingToken] = useState(true)
   const [showToken, setShowToken] = useState(false)

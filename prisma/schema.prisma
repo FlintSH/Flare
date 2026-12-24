@@ -699,19 +699,6 @@ model Event {
   @@index([priority, scheduledAt])
 }
 
-model EventHandler {
-  id        String   @id @default(cuid())
-  eventType String
-  handler   String
-  enabled   Boolean  @default(true)
-  createdAt DateTime @default(now())
-  updatedAt DateTime @updatedAt
-
-  @@unique([eventType, handler])
-  @@index([eventType])
-  @@index([enabled])
-}
-
 // Historical snapshots deliberately have no foreign keys: deleting an account or
 // its content must not erase the record of who performed an action.
 model AuditEvent {

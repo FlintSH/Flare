@@ -119,7 +119,6 @@ export function quoteName(name: string): string {
  */
 const MAINTENANCE_DATABASES = ['postgres', 'template1', 'defaultdb']
 
-/** Creates the database `DATABASE_URL` names. */
 export async function createDatabase(databaseUrl: string): Promise<void> {
   const { url, database } = readUrl(databaseUrl)
   url.searchParams.delete('schema')
