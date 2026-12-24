@@ -1,7 +1,8 @@
-import type { Prisma, PrismaClient } from '@prisma/client'
+import type { Prisma } from '@prisma/client'
 import bcrypt from 'bcryptjs'
 import { randomUUID } from 'node:crypto'
 
+import type { AuditedClient } from '@/lib/audit/prisma'
 import { hashApiToken } from '@/lib/integrations/tokens'
 import {
   ALL_PERMISSIONS,
@@ -76,7 +77,7 @@ async function demoPasswordHash() {
 }
 
 export async function resetMatrixDatabase(
-  prisma: PrismaClient,
+  prisma: AuditedClient,
   options: {
     everyonePermissions?: readonly Permission[]
     mcpEnabled?: boolean
@@ -258,7 +259,7 @@ export async function resetMatrixDatabase(
 }
 
 export async function createNamedToken(
-  prisma: PrismaClient,
+  prisma: AuditedClient,
   userId: string,
   secret: string,
   scopes: string[],
@@ -283,7 +284,7 @@ export async function createNamedToken(
 }
 
 export async function createAgentAccessToken(
-  prisma: PrismaClient,
+  prisma: AuditedClient,
   userId: string,
   accessSecret: string,
   scopes: string[],

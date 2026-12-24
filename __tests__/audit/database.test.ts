@@ -14,7 +14,7 @@ import {
 import { auditSettled } from '@/lib/audit'
 import { auditContext } from '@/lib/audit/context'
 import { auditPage } from '@/lib/audit/page'
-import { withPrismaAudit } from '@/lib/audit/prisma'
+import { type AuditedClient, withPrismaAudit } from '@/lib/audit/prisma'
 import { auditQuerySchema } from '@/lib/audit/query'
 import { pruneAuditEvents } from '@/lib/audit/retention'
 
@@ -47,7 +47,7 @@ vi.setConfig({ testTimeout: 30_000 })
 
 suite.sequential('audit against disposable PostgreSQL', () => {
   let base: PrismaClient
-  let prisma: PrismaClient
+  let prisma: AuditedClient
   beforeAll(() => {
     const url = new URL(databaseUrl!)
     if (
@@ -256,7 +256,11 @@ suite.sequential('audit against disposable PostgreSQL', () => {
         after: { visibility: 'PRIVATE' },
       },
     })
-    await prisma.file.deleteMany({ where: { userId: 'audit-actor' } })
+    await prisma.file.deleteMany({
+      where: {
+        id: { in: Array.from({ length: 1005 }, (_, i) => `file-${i}`) },
+      },
+    })
     expect(
       auditBatches.mock.calls.map(([args]) => (args!.data as unknown[]).length)
     ).toEqual([500, 500, 5])
@@ -754,7 +758,9 @@ suite.sequential('audit against disposable PostgreSQL', () => {
       new Error('snapshot unavailable')
     )
     expect(
-      await prisma.file.deleteMany({ where: { visibility: 'PUBLIC' } })
+      await prisma.file.deleteMany({
+        where: { id: { in: ['lookup-failed-first', 'lookup-failed-second'] } },
+      })
     ).toEqual({ count: 2 })
     expect(await base.file.count()).toBe(0)
     const events = await base.auditEvent.findMany({
@@ -768,30 +774,35 @@ suite.sequential('audit against disposable PostgreSQL', () => {
     })
   })
 
-  it('gives only the count of a bulk deletion that removed other rows than were read before it', async () => {
-    await fixtureFile('known')
-    const findMany = base.file.findMany.bind(base.file)
-    vi.spyOn(base.file, 'findMany').mockImplementationOnce((async (
-      args?: Prisma.FileFindManyArgs
-    ) => {
-      const read = await findMany(args)
-      await fixtureFile('new-arrival')
-      return read
-    }) as unknown as typeof base.file.findMany)
-    expect(
-      await prisma.file.deleteMany({ where: { visibility: 'PUBLIC' } })
-    ).toEqual({ count: 2 })
-    expect(
-      await base.auditEvent.findMany({
+  it('names the rows of a bulk deletion only when every listed id is gone', async () => {
+    const events = async () => {
+      const recorded = await base.auditEvent.findMany({
         where: { action: 'file.deleteMany' },
         select: { targetId: true, details: true },
       })
-    ).toEqual([
+      await base.auditEvent.deleteMany()
+      return recorded
+    }
+    const onlyCount = (count: number) => [
       {
         targetId: null,
-        details: expect.objectContaining({ count: 2, before: {} }),
+        details: expect.objectContaining({ count, before: {} }),
       },
-    ])
+    ]
+    await fixtureFile('one')
+    await prisma.file.deleteMany({
+      where: { id: 'one', userId: 'audit-actor' },
+    })
+    expect(await events()).toMatchObject([{ targetId: 'one' }])
+
+    await fixtureFile('two')
+    await prisma.file.deleteMany({ where: { id: { in: ['two', 'missing'] } } })
+    expect(await events()).toEqual(onlyCount(1))
+
+    // The same number of rows can match a condition before and after a change.
+    await fixtureFile('three')
+    await prisma.file.deleteMany({ where: { visibility: 'PUBLIC' } })
+    expect(await events()).toEqual(onlyCount(1))
   })
 
   it('records exactly the new rows from standalone bulk creation and preserves RETURNING projections', async () => {

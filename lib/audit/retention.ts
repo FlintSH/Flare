@@ -37,8 +37,8 @@ export function auditRetentionSetting(
 /**
  * Deletes audit events older than `days`, one short statement at a time, so a
  * large backlog never holds one long transaction. Processes that run together
- * skip each other's rows. A run that deletes anything records one event saying
- * so, also when it fails part way.
+ * skip each other's rows. A run that deletes anything records one event about
+ * its own work, also when it fails part way.
  */
 export async function pruneAuditEvents(days: number) {
   const cutoff = new Date(Date.now() - days * 86_400_000)

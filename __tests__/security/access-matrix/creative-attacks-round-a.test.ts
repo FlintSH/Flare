@@ -1,4 +1,4 @@
-import type { Prisma, PrismaClient } from '@prisma/client'
+import type { Prisma } from '@prisma/client'
 import archiver from 'archiver'
 import { createHash, randomBytes } from 'node:crypto'
 import { mkdir, rm, writeFile } from 'node:fs/promises'
@@ -14,6 +14,7 @@ import {
   vi,
 } from 'vitest'
 
+import type { AuditedClient } from '@/lib/audit/prisma'
 import { exportEntryNamer } from '@/lib/files/export-entry-names'
 import { ALL_PERMISSIONS, DEFAULT_PERMISSIONS } from '@/lib/permissions/catalog'
 
@@ -83,7 +84,7 @@ async function buildJpegWithExifCanary(canary: string): Promise<Buffer> {
 describeMatrix(
   'creative attacks round A: races, traversal, stale access, cache/CORS, EXIF',
   () => {
-    let prisma: PrismaClient
+    let prisma: AuditedClient
     let world: MatrixWorld
     const tempPaths: string[] = []
 

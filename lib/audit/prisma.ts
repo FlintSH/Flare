@@ -102,12 +102,27 @@ function callerProjection(value: unknown, input: Row, required: Row): unknown {
   return output
 }
 
+/** The ids a bulk deletion lists. Without them its count cannot say which rows went. */
+function listedIds(where: unknown): unknown[] | undefined {
+  const id = (where as Row | undefined)?.id
+  if (typeof id === 'string') return [id]
+  const list = (id as Row | undefined)?.in
+  return Array.isArray(list) ? list : undefined
+}
+
+/** The client with audited writes. A transaction takes a callback, not an array. */
+export type AuditedClient = Omit<PrismaClient, '$transaction'> & {
+  $transaction<R>(
+    run: (tx: Prisma.TransactionClient) => Promise<R>,
+    options?: Parameters<PrismaClient['$transaction']>[1]
+  ): Promise<R>
+}
+
 /**
  * Records writes to the models in `auditedModels`. Audit events themselves
- * are written through `base`, so this extension never sees them. A transaction
- * takes a callback: Prisma's array form is not supported.
+ * are written through `base`, so this extension never sees them.
  */
-export function withPrismaAudit(base: PrismaClient): PrismaClient {
+export function withPrismaAudit(base: PrismaClient): AuditedClient {
   configureAuditWriter(
     (data) => base.auditEvent.create({ data }),
     (data) => base.auditEvent.createMany({ data })
@@ -159,8 +174,13 @@ export function withPrismaAudit(base: PrismaClient): PrismaClient {
             const keys = definition.keys ?? ['id']
             const identity = (row: Row) =>
               keys.map((key) => String(row[key])).join(':')
+            const ids =
+              operation === 'deleteMany' ? listedIds(input.where) : undefined
             let before: Row[] = []
-            if (!operation.startsWith('create')) {
+            if (
+              !operation.startsWith('create') &&
+              (operation !== 'deleteMany' || ids)
+            ) {
               try {
                 if (operation.includes('Many'))
                   before = await delegate.findMany({
@@ -206,9 +226,10 @@ export function withPrismaAudit(base: PrismaClient): PrismaClient {
               } else if (operation === 'deleteMany') {
                 const { count } = (await query(args)) as { count: number }
                 result = { count }
-                // A different number means another writer changed the rows in
-                // between: then one event gives only the count.
-                if (count === before.length) returned = before
+                // Every listed row was read and is gone. Otherwise one event
+                // gives only the count.
+                if (count === ids?.length && count === before.length)
+                  returned = before
               } else {
                 const rows = await query(
                   withAuditSelection(input, select) as typeof args
@@ -283,15 +304,15 @@ export function withPrismaAudit(base: PrismaClient): PrismaClient {
               }
               Object.assign(details, definition.details?.(row, old, operation))
               const name = definition.name ? definition.name(row) : row.name
+              const target =
+                row[keys[0]] ?? (input.where as Row | undefined)?.id
               events.push({
                 action: `${definition.target}.${operation}`,
                 category: definition.category,
                 outcome: definition.failed?.(data) ? 'failure' : 'success',
                 targetType: definition.target,
                 targetId:
-                  String(
-                    row[keys[0]] ?? (input.where as Row | undefined)?.id ?? ''
-                  ) || undefined,
+                  typeof target === 'string' && target ? target : undefined,
                 targetName: typeof name === 'string' ? name : undefined,
                 details,
               })
