@@ -87,8 +87,8 @@ const OWNER_FIELDS = new Set(['name', 'image', 'preferences'])
 
 /** The owner a share page or an embed shows, as one JSON object. */
 function ownerColumn(value: unknown): string | null {
-  const { select } = value as { select?: Record<string, unknown> }
-  const fields = Object.keys(select ?? {})
+  const { select = {} } = value as { select?: Record<string, unknown> }
+  const fields = Object.keys(select).filter((field) => select[field])
   if (!fields.length || !fields.every((field) => OWNER_FIELDS.has(field)))
     return null
   const pairs = fields.map((field) => `'${field}', o."${field}"`).join(', ')

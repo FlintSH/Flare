@@ -93,7 +93,7 @@ try {
       ...select,
       uploadedAt: true,
       uploadOptions: true,
-      user: { select: { name: true, image: true, preferences: true } },
+      user: { select: { name: true, image: false, preferences: true } },
     } as const
     await prisma.user.update({
       where: { id: tag },
