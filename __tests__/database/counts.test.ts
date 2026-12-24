@@ -135,6 +135,7 @@ describe('grouped counts', () => {
   it.each([
     ['query', 'Server has closed the connection.'],
     ['commit', 'terminating connection due to administrator command'],
+    ['commit', 'Transaction API error: Transaction not found.'],
   ] as const)(
     'keeps the counts when the %s fails with "%s"',
     async (step, message) => {
@@ -150,10 +151,11 @@ describe('grouped counts', () => {
     }
   )
 
-  it('counts nothing twice when the answer to the commit is lost', async () => {
-    mocks.commit.mockRejectedValueOnce(
-      Object.assign(new Error('closed'), { code: 'P1017' })
-    )
+  it.each([
+    ['P1017', 'Server has closed the connection.'],
+    ['P2028', 'A commit cannot be executed on an expired transaction.'],
+  ])('counts nothing twice when a commit fails with %s', async (code, text) => {
+    mocks.commit.mockRejectedValueOnce(Object.assign(new Error(text), { code }))
     // The locked row was not in that write, so it is still to be saved.
     mocks.query.mockResolvedValueOnce([{ id: 'locked' }])
     await Promise.all([

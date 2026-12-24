@@ -66,8 +66,8 @@ function totals<Total extends string>(table: string, columns: Total[]) {
   }
 
   /**
-   * The connection broke before PostgreSQL said whether it saved a write.
-   * That write isn't tried again, so nothing is counted twice.
+   * PostgreSQL never said whether it saved a write. That write isn't tried
+   * again, so nothing is counted twice.
    */
   const mayHaveLost = () =>
     loggers.db.warn(`May have lost some ${columns.join(' and ')}`)
@@ -75,7 +75,9 @@ function totals<Total extends string>(table: string, columns: Total[]) {
   /**
    * The transaction tells a write that surely failed from one whose commit
    * went unanswered. A PostgreSQL that is stopping says so instead of
-   * committing.
+   * committing, and a transaction Prisma no longer finds was rolled back. One
+   * that expired may still have been saved, if its time ran out during the
+   * commit.
    */
   function saveWithPrisma(rows: string) {
     let skipped: { id: string }[] | undefined
@@ -86,8 +88,8 @@ function totals<Total extends string>(table: string, columns: Total[]) {
         { maxWait: 10_000 }
       )
       .catch((error) => {
-        if (!skipped || /due to administrator command/.test(error.message))
-          throw error
+        const rolledBack = /due to administrator command|Transaction not found/
+        if (!skipped || rolledBack.test(error.message)) throw error
         mayHaveLost()
         return skipped
       })
