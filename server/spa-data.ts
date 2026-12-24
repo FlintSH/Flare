@@ -288,7 +288,6 @@ export async function loadSpaBootstrap(
     appearance,
     legacyTheme: config.settings.appearance.theme,
     recovery,
-    setupComplete,
     session,
     showFooter: config.settings.general.credits.showFooter,
     showShareFooter: showsShareFooter(
@@ -350,12 +349,18 @@ export async function loadSpaBootstrap(
       return { ...base, redirectTo: '/dashboard' }
     }
     const email = await getEmailConfig()
+    const { draft, published } = config.settings.customization
+    let resumeStep = getSetupStep(step)
+    // The appearance step only knows its own starting looks. Saving it would
+    // replace a theme or draft made in Settings.
+    if (resumeStep === 'appearance' && (draft || published.theme.enabled))
+      resumeStep = 'email'
     return {
       ...base,
       page: {
         kind: 'setup',
         documentationUrl,
-        resumeStep: getSetupStep(step),
+        resumeStep,
         initialEmailEnabled: email.enabled,
         initialEmailRecoveryEnabled: email.enabled && email.recovery.enabled,
       },

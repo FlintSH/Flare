@@ -70,7 +70,6 @@ function Runtime({ runtime }: { runtime: RuntimeInfo }) {
       'Heap',
       `${formatBytes(runtime.heapUsedBytes)} used of ${formatBytes(runtime.heapTotalBytes)} allocated`,
     ],
-    ['Heap warning threshold', formatBytes(runtime.heapWarningBytes)],
     ['Public origin', runtime.publicOrigin ?? 'Not set'],
     [
       'Audit retention',

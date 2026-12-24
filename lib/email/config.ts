@@ -2,6 +2,7 @@ import { Prisma } from '@prisma/client'
 import { readFileSync } from 'node:fs'
 
 import {
+  deepFreeze,
   getConfig,
   readSavedConfigRow,
   readSavedConfigValue,
@@ -161,14 +162,6 @@ const EMAIL_SCALAR_ENV_NAMES = [
   'FLARE_EMAIL_ENCRYPTION_KEY',
   'NEXTAUTH_SECRET',
 ]
-
-function deepFreeze<T>(value: T): T {
-  if (value && typeof value === 'object' && !Object.isFrozen(value)) {
-    Object.freeze(value)
-    for (const child of Object.values(value)) deepFreeze(child)
-  }
-  return value
-}
 
 function captureEmailEnv(
   env: Environment = process.env

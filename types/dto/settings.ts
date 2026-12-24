@@ -18,7 +18,3 @@ export interface PublicSettings {
     }
   }
 }
-
-export interface SettingsUpdateResponse {
-  message: string
-}

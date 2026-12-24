@@ -7957,43 +7957,6 @@ suite.sequential('MCP against disposable PostgreSQL', () => {
         )
       })
 
-      it('takes them through the legacy whole-document settings write too', async () => {
-        const { pair, connectionId } = await credentials()
-        const settingsRoute = await import('@/app/api/settings/route')
-        // An administrator who can sign in, as the route checks at the end.
-        await prisma.role.create({
-          data: {
-            id: 'role-admin',
-            name: 'Administrator',
-            position: 100,
-            permissions: ['administrator'],
-            users: { connect: { id: 'mcp-sam' } },
-          },
-        })
-        await prisma.user.update({
-          where: { id: 'mcp-sam' },
-          data: { email: 'sam@example.com', password: 'hash' },
-        })
-        session.read.mockResolvedValueOnce({
-          user: { id: 'mcp-sam', permissions: ['administrator'] },
-        } as never)
-        const document = await config.readConfig(prisma)
-        document.settings.general.mcp.administration = false
-        const response = await settingsRoute.POST(
-          new Request(`${ORIGIN}/api/settings`, {
-            method: 'POST',
-            headers: { 'content-type': 'application/json', origin: ORIGIN },
-            body: JSON.stringify(document),
-          })
-        )
-        expect(response.status).toBe(200)
-        expect(await scopesNow(connectionId, pair)).toEqual({
-          token: ['mcp', 'files:read'],
-          connection: ['files:read'],
-          pair: ['files:read'],
-        })
-      })
-
       it('leaves every credential alone while it stays on, or for a save of something else', async () => {
         const { pair, connectionId } = await credentials()
         const before = await scopesNow(connectionId, pair)

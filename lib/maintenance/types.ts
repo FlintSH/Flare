@@ -147,7 +147,6 @@ export interface RuntimeInfo {
   rssBytes: number
   heapUsedBytes: number
   heapTotalBytes: number
-  heapWarningBytes: number
   publicOrigin: string | null
   auditRetentionDays: number | null
   auditRetentionError: string | null

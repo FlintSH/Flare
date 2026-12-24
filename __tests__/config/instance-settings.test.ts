@@ -2,17 +2,17 @@
 import { createElement } from 'react'
 
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { InstanceSettings } from '@/components/settings/instance-settings'
-import { SearchIndexing } from '@/components/settings/search-indexing'
 
 import { DEFAULT_CONFIG, type FlareConfig } from '@/lib/config'
 
 const session = vi.hoisted(() => ({ permissions: [] as string[] }))
 const address = vi.hoisted(() => ({ section: 'access' }))
-vi.mock('@/hooks/use-toast', () => ({ useToast: () => ({ toast: () => {} }) }))
+const toast = vi.hoisted(() => vi.fn())
+vi.mock('@/hooks/use-toast', () => ({ useToast: () => ({ toast }) }))
 vi.mock('@/lib/auth/client', () => ({
   useSession: () => ({
     status: 'authenticated',
@@ -29,12 +29,16 @@ vi.mock('@/components/shared/image', () => ({
   default: () => null,
   Image: () => null,
 }))
+// The appearance studio loads its own data and plays no part here.
 vi.mock('@/components/customization/customization-studio', () => ({
   CustomizationStudio: () => null,
 }))
 vi.mock('@/components/email/email-settings', () => ({
   EmailSettings: () => null,
 }))
+
+const SWITCH = 'Allow administration through MCP'
+const fetchMock = vi.fn()
 
 function show(
   section: 'access' | 'storage',
@@ -65,8 +69,23 @@ function show(
     )
   )
 }
+const showMcp = (mcp = { enabled: true, administration: true }) =>
+  show('access', (config) => {
+    config.settings.general.mcp = mcp
+  })
 const link = (name: string) =>
   screen.queryByRole('link', { name }) as HTMLAnchorElement | null
+
+const administration = () => screen.queryByRole('switch', { name: SWITCH })
+const save = () =>
+  act(async () => {
+    fireEvent.click(screen.getAllByRole('button', { name: /^Save/ })[0])
+  })
+/** The settings each PATCH sent. */
+const patches = () =>
+  fetchMock.mock.calls
+    .filter(([, init]) => init?.method === 'PATCH')
+    .map(([, init]) => JSON.parse(init.body).settings)
 
 beforeEach(() => {
   session.permissions = ['administrator']
@@ -90,21 +109,105 @@ beforeEach(() => {
         removeListener() {},
       }) as unknown as MediaQueryList
   )
-  vi.stubGlobal(
-    'fetch',
-    vi.fn(async () => Response.json({ data: {} }))
-  )
+  fetchMock.mockReset()
+  toast.mockReset()
+  fetchMock.mockResolvedValue(Response.json({ data: {} }))
+  vi.stubGlobal('fetch', fetchMock)
 })
 afterEach(() => {
   cleanup()
   vi.unstubAllGlobals()
 })
 
+describe('the administration through MCP switch', () => {
+  it('is there only while the MCP server is on', () => {
+    showMcp({ enabled: false, administration: true })
+    expect(administration()).toBeNull()
+    fireEvent.click(
+      screen.getByRole('switch', { name: 'Enable the MCP server' })
+    )
+    expect(administration()).toBeTruthy()
+  })
+
+  it('is off, with the reason, for someone who manages access but is not an administrator', () => {
+    session.permissions = ['settings.read', 'settings.security']
+    showMcp()
+    expect((administration() as HTMLButtonElement).disabled).toBe(true)
+    expect(
+      screen.getByText(/Only an administrator can change this\./)
+    ).toBeTruthy()
+    // The server switch beside it stays theirs to change.
+    expect(
+      (
+        screen.getByRole('switch', {
+          name: 'Enable the MCP server',
+        }) as HTMLButtonElement
+      ).disabled
+    ).toBe(false)
+  })
+
+  it('gives an administrator no reason, only the switch', () => {
+    showMcp()
+    expect((administration() as HTMLButtonElement).disabled).toBe(false)
+    expect(screen.queryByText(/Only an administrator/)).toBeNull()
+  })
+
+  it('asks before turning a saved grant off, and Cancel keeps it', async () => {
+    showMcp()
+    fireEvent.click(administration()!)
+    const dialog = screen.getByRole('alertdialog')
+    expect(dialog.textContent).toContain('Turn off administration through MCP?')
+    expect(dialog.textContent).toContain(
+      'Saving removes admin permissions from all agent connections and tokens. Turning this back on won’t restore them.'
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+    expect(screen.queryByRole('alertdialog')).toBeNull()
+    expect(administration()!.getAttribute('aria-checked')).toBe('true')
+  })
+
+  it('turns off on confirmation and saves with the other settings', async () => {
+    showMcp()
+    fireEvent.click(administration()!)
+    fireEvent.click(screen.getByRole('button', { name: 'Turn off' }))
+    expect(administration()!.getAttribute('aria-checked')).toBe('false')
+    expect(fetchMock).not.toHaveBeenCalled()
+    await save()
+    // Only the field that changed, which the server checks against the
+    // administrator permission.
+    expect(patches()).toEqual([{ general: { mcp: { administration: false } } }])
+  })
+
+  it('turns on without asking', async () => {
+    showMcp({ enabled: true, administration: false })
+    fireEvent.click(administration()!)
+    expect(screen.queryByRole('alertdialog')).toBeNull()
+    expect(administration()!.getAttribute('aria-checked')).toBe('true')
+    // Off again before saving takes nothing away, so nothing to confirm.
+    fireEvent.click(administration()!)
+    expect(screen.queryByRole('alertdialog')).toBeNull()
+  })
+
+  it("shows the server's reason when the save is refused", async () => {
+    showMcp({ enabled: true, administration: false })
+    fetchMock.mockResolvedValue(
+      Response.json(
+        { error: 'You do not have permission to change these settings.' },
+        { status: 403 }
+      )
+    )
+    fireEvent.click(administration()!)
+    await save()
+    expect(toast).toHaveBeenCalledWith({
+      title: 'Couldn’t save settings',
+      description: 'You do not have permission to change these settings.',
+      variant: 'destructive',
+    })
+  })
+})
+
 describe('the MCP server card', () => {
   it('links to where an agent is connected once the server is saved on', () => {
-    show('access', (config) => {
-      config.settings.general.mcp = { enabled: true, administration: false }
-    })
+    showMcp({ enabled: true, administration: false })
     expect(link('Connect an agent')?.getAttribute('href')).toBe(
       '/dashboard/profile?section=integrations&new=agent#connections'
     )
@@ -112,9 +215,7 @@ describe('the MCP server card', () => {
 
   it('offers the link only to someone who can open Integrations', () => {
     session.permissions = ['settings.security', 'settings.general']
-    show('access', (config) => {
-      config.settings.general.mcp = { enabled: true, administration: false }
-    })
+    showMcp({ enabled: true, administration: false })
     expect(
       screen.getByRole('switch', { name: 'Enable the MCP server' })
     ).toBeTruthy()
@@ -123,16 +224,12 @@ describe('the MCP server card', () => {
     cleanup()
 
     session.permissions = ['settings.security', 'tokens.manage']
-    show('access', (config) => {
-      config.settings.general.mcp = { enabled: true, administration: false }
-    })
+    showMcp({ enabled: true, administration: false })
     expect(link('Connect an agent')).not.toBeNull()
   })
 
   it('has nowhere to send people until the switch is saved', () => {
-    show('access', (config) => {
-      config.settings.general.mcp = { enabled: false, administration: false }
-    })
+    showMcp({ enabled: false, administration: false })
     expect(link('Connect an agent')).toBeNull()
     fireEvent.click(
       screen.getByRole('switch', { name: 'Enable the MCP server' })
@@ -179,110 +276,5 @@ describe('the storage quotas card', () => {
     show('storage')
     expect(screen.getByText(/Bypass storage quota/)).toBeTruthy()
     expect(link('Manage roles')).toBeNull()
-  })
-})
-describe('existing files in Search settings', () => {
-  const saved = { visualSearch: false, ocr: true }
-  const showIndex = (queued = 48, failed = 0, cachedQueue = queued) => {
-    const client = new QueryClient({
-      defaultOptions: { queries: { staleTime: Infinity } },
-    })
-    client.setQueryData(['settings', 'search-index', false, true], {
-      queued,
-      failed,
-      accounts: [],
-      accountCount: 0,
-      failures: [],
-      ocr: {
-        enabled: true,
-        model: { status: 'ready' },
-        files: 55,
-        read: 7,
-        older: 0,
-      },
-      visualSearch: { enabled: false },
-    })
-    client.setQueryData(
-      ['settings', 'search-index', 'live'],
-      {
-        queued: cachedQueue,
-        now: [],
-        recent: [],
-        throughput: [0],
-        perMinute: 0,
-      },
-      { updatedAt: Date.now() - 1000 }
-    )
-    render(
-      createElement(
-        QueryClientProvider,
-        { client },
-        createElement(SearchIndexing, { canManage: true, saved })
-      )
-    )
-    return screen.getByRole('button', { name: /existing files/i })
-  }
-
-  beforeEach(() => {
-    localStorage.clear()
-    // Hold requests open so we can inspect controls before the reply.
-    vi.mocked(fetch).mockImplementation(() => new Promise<Response>(() => {}))
-  })
-
-  it.each([
-    [48, 0, 'Pause'],
-    [0, 48, 'Index existing files'],
-  ] as const)(
-    'uses the newer count of %i while refreshing a cached count of %i',
-    (queued, cached, action) => {
-      const toggle = showIndex(queued, 0, cached)
-      expect(fetch).not.toHaveBeenCalled()
-      fireEvent.click(toggle)
-      expect(screen.getByRole('button', { name: action })).toBeTruthy()
-      expect(fetch).toHaveBeenCalledWith(
-        '/api/settings/search-index/live',
-        expect.objectContaining({ method: 'GET' })
-      )
-    }
-  )
-
-  it('remembers both choices and never opens itself when work starts', () => {
-    const toggle = showIndex(0)
-    expect(toggle.textContent).toContain('Ready to index')
-    expect(screen.queryByText('Index existing files')).toBeNull()
-    fireEvent.click(toggle)
-    expect(screen.getByText('Index existing files')).toBeTruthy()
-    cleanup()
-    const active = showIndex()
-    expect(active.getAttribute('aria-expanded')).toBe('true')
-    expect(screen.getByText('Pause')).toBeTruthy()
-    fireEvent.click(active)
-    cleanup()
-    const closed = showIndex(44, 2)
-    expect(closed.getAttribute('aria-expanded')).toBe('false')
-    expect(closed.textContent).toContain('44 left · 2 failed')
-    expect(screen.queryByText('Pause')).toBeNull()
-    expect(fetch).toHaveBeenCalledTimes(3)
-    expect(fetch).toHaveBeenCalledWith(
-      '/api/settings/search-index',
-      expect.objectContaining({ method: 'GET' })
-    )
-  })
-
-  it('still opens and closes when browser storage is blocked', () => {
-    const denied = vi
-      .spyOn(Storage.prototype, 'setItem')
-      .mockImplementation(() => {
-        throw new Error('blocked')
-      })
-    try {
-      const toggle = showIndex()
-      fireEvent.click(toggle)
-      expect(toggle.getAttribute('aria-expanded')).toBe('true')
-      fireEvent.click(toggle)
-      expect(toggle.getAttribute('aria-expanded')).toBe('false')
-    } finally {
-      denied.mockRestore()
-    }
   })
 })

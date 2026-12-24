@@ -525,7 +525,6 @@ suite('database migrations', () => {
       expect(await history(client)).toEqual(
         all.map(({ name }) => `${name} finished`)
       )
-      expect(await client.config.count()).toBe(1)
 
       // The next start hashes a password from the first releases.
       const user = await client.user.create({
@@ -554,7 +553,6 @@ suite('database migrations', () => {
         where: { id },
         data: { password: 'legacy secret' },
       })
-      await client.config.deleteMany()
       const [status, passwords, config, other] = await Promise.all([
         result(run(url, PREPARE, 'prisma', 'migrate', 'status')),
         result(run(url, 'scripts/hash-file-passwords.js')),
@@ -578,7 +576,7 @@ suite('database migrations', () => {
       const filled = await result(run(url.href, PREPARE))
       expect(filled.status).toBe(1)
       expect(filled.text).toMatch(/P3005[^]*Failed to run migrations\s*$/)
-      expect(filled.text).not.toContain('Running config migrations')
+      expect(filled.text).not.toContain('Running password migrations')
 
       const wrong = await result(run('mysql://localhost/flare', PREPARE))
       expect(wrong.status).toBe(1)

@@ -118,7 +118,6 @@ vi.mock('@/lib/maintenance/health', () => ({
           rssBytes: 1000,
           heapUsedBytes: 500,
           heapTotalBytes: 800,
-          heapWarningBytes: 1024 ** 3,
           publicOrigin: 'https://private.internal.local',
           auditRetentionDays: 90,
           auditRetentionError: null,

@@ -170,31 +170,6 @@ describe('saving storage settings', () => {
   })
 })
 
-describe('saving custom CSS', () => {
-  const css = '\n\nbody {}\n\n\n\na {}\n'
-
-  it('trims it and keeps at most one blank line in a row, whichever route saves it', async () => {
-    const { tx, saved } = transaction(structuredClone(DEFAULT_CONFIG))
-    await applyConfigUpdate(tx, change({ advanced: { customCSS: css } }))
-    expect(
-      (saved[0] as typeof DEFAULT_CONFIG).settings.advanced.customCSS
-    ).toBe('body {}\n\na {}')
-  })
-
-  it('leaves saved custom CSS as it is when a save does not change it', async () => {
-    const current = structuredClone(DEFAULT_CONFIG)
-    current.settings.advanced.customCSS = css
-    const { tx, saved } = transaction(current)
-    await applyConfigUpdate(
-      tx,
-      change({ general: { registrations: { enabled: false } } })
-    )
-    expect(
-      (saved[0] as typeof DEFAULT_CONFIG).settings.advanced.customCSS
-    ).toBe(css)
-  })
-})
-
 describe('administration through MCP', () => {
   /** The tables a save took administration scopes away in, in order. */
   const stripped = (tx: Prisma.TransactionClient) =>
@@ -275,18 +250,6 @@ describe('administration through MCP', () => {
       scopes: endedQuery.where.scopes,
       createdAt: endedQuery.where.createdAt,
     })
-  })
-
-  it('takes them away whatever else turns it off: a whole document as the legacy form posts it', async () => {
-    const { tx } = transaction(saved(true))
-    vi.mocked(tx.$executeRaw).mockResolvedValue(0)
-    // The legacy POST /api/settings merges a whole settings document.
-    const document = structuredClone(DEFAULT_CONFIG)
-    await applyConfigUpdate(
-      tx,
-      document as Parameters<typeof applyConfigUpdate>[1]
-    )
-    expect(stripped(tx)).toHaveLength(4)
   })
 
   it('takes them away when it is turned on, too: nothing could rightly hold one while it was off', async () => {

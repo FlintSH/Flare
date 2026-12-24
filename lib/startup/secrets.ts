@@ -5,7 +5,7 @@ const PUBLISHED_SECRETS = new Set(['your-secret-key-here'])
 /**
  * Startup warnings for a weak NEXTAUTH_SECRET. These never stop startup:
  * refusing to boot would lock an upgraded instance out until its operator
- * reads the logs. NextAuth reports a missing secret itself.
+ * reads the logs.
  */
 export function sessionSecretWarnings(secret: string | undefined): string[] {
   if (!secret) return []

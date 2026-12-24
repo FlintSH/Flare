@@ -16,13 +16,10 @@ import * as filesTypesRoute from '@/app/api/files/types/route'
 import * as healthRoute from '@/app/api/health/route'
 import type { Context, Hono, Next } from 'hono'
 
-import { getRequestSession } from '@/lib/auth/server'
-import { SIGN_IN_PATH } from '@/lib/auth/sign-in'
 import { DOCUMENT_CACHE_CONTROL } from '@/lib/http/document'
 import { headResponse } from '@/lib/http/head'
 import { isFileUrlPath, isSharePagePath } from '@/lib/middleware/constants'
-import { SETUP_PATH, getSetupResumePath } from '@/lib/setup/navigation'
-import { isSetupComplete } from '@/lib/setup/status'
+import { getSetupResumePath } from '@/lib/setup/navigation'
 
 import { escapeAttr } from './html/escape'
 import { renderNotFoundPage } from './html/not-found'
@@ -1051,16 +1048,7 @@ export function registerRoutes(app: Hono): void {
   }))
 
   // ── 6. Pure server redirects ──────────────────────────────────────────────
-  page(app, '/', async (c) => {
-    if (!(await isSetupComplete())) {
-      return pageRedirect(SETUP_PATH)
-    }
-    const session = await getRequestSession(c.req.raw)
-    if (!session?.user) {
-      return pageRedirect(SIGN_IN_PATH)
-    }
-    return pageRedirect('/dashboard')
-  })
+  page(app, '/', () => pageRedirect('/dashboard'))
 
   page(app, '/setup/email', () => pageRedirect(getSetupResumePath('email')))
 

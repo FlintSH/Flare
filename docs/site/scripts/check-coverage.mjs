@@ -22,8 +22,7 @@ const inventory = await read('docs/site/api/endpoint-inventory.md')
 const config = await read('docs/site/hosting/configuration.md')
 const spec = JSON.parse(await read('docs/site/public/openapi.json'))
 // A data: URL module cannot resolve imports, so the app modules loaded this way,
-// the bearer route table, the permission catalog and the email overrides,
-// import nothing but types.
+// the bearer route table and the permission catalog, import nothing but types.
 const importTypeScript = async (path) =>
   import(
     `data:text/javascript;base64,${Buffer.from(stripTypeScriptTypes(await read(path))).toString('base64')}`
@@ -32,7 +31,6 @@ const { requestPermissions, requiredApiScope } = await importTypeScript(
   'lib/integrations/bearer-routes.ts'
 )
 const { ALL_PERMISSIONS } = await importTypeScript('lib/permissions/catalog.ts')
-const { emailOverrides } = await importTypeScript('lib/email/environment.ts')
 const rolesGuide = await read('docs/site/admin/roles.md')
 for (const permission of ALL_PERMISSIONS)
   if (!rolesGuide.includes('`' + permission + '`'))
@@ -105,10 +103,6 @@ const sourceFiles = (
   .flat()
   .filter((file) => /\.(ts|tsx|js|mjs|sh)$/.test(file))
 const envNames = new Set(['DATABASE_URL', 'NEXTAUTH_URL', 'NEXTAUTH_SECRET'])
-for (const { name } of emailOverrides(
-  JSON.parse(await read('lib/email/defaults.json'))
-))
-  envNames.add(name)
 for (const file of sourceFiles) {
   const source = await readFile(file, 'utf8')
   for (const [, name] of source.matchAll(/process\.env\.([A-Z_0-9]+)/g)) {

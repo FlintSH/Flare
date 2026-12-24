@@ -1,7 +1,4 @@
-'use client'
-
 import {
-  type CSSProperties,
   type FormEvent,
   type RefObject,
   useEffect,
@@ -54,7 +51,7 @@ import { RadioGroup } from '@/components/ui/radio-group'
 import { Switch } from '@/components/ui/switch'
 
 import { signIn } from '@/lib/auth/client'
-import { refusal } from '@/lib/client/request'
+import { apiRequest } from '@/lib/client/request'
 import Link from '@/lib/router/link'
 import { useRouter } from '@/lib/router/navigation'
 import {
@@ -65,16 +62,10 @@ import {
   getSetupSignInPath,
   isSetupResumeStep,
 } from '@/lib/setup/navigation'
-import {
-  type SetupData,
-  setupAdminSchema,
-  setupSchema,
-} from '@/lib/setup/schema'
+import { type SetupData, setupAdminSchema } from '@/lib/setup/schema'
 import { storageSettingsSchema } from '@/lib/storage/settings'
 import { ACCOUNT_PASSWORD_MIN_LENGTH } from '@/lib/users/account-rules'
 import { cn } from '@/lib/utils'
-
-import { useMarkSetupComplete } from '@/hooks/use-setup-status'
 
 import { SetupAppearance } from './setup-appearance'
 
@@ -127,13 +118,6 @@ const steps = SETUP_STEPS.map((id) => ({ id, ...stepDetails[id] }))
 
 type FormError = { message: string; field?: string }
 
-// Phones show the steps in one row. A long label ("Appearance") gets a wider
-// column, so the current step's outline fits around it without crowding its
-// neighbours.
-const stepColumns = steps
-  .map((item) => (item.label.length > 8 ? 'minmax(0,1.3fr)' : 'minmax(0,1fr)'))
-  .join(' ')
-
 // The ready step's next-step links, on the same surface as the cards.
 const nextStepClassName =
   'group rounded-2xl border border-border/60 bg-panel p-6 shadow-sm transition-colors hover:border-primary/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background'
@@ -158,7 +142,6 @@ type StepCheck =
   | { ok: true; patch: Partial<SetupData> }
   | { ok: false; message: string; field: string }
 
-/** Validates the account or storage step before moving on. */
 function checkStep(step: 'account' | 'storage', data: SetupData): StepCheck {
   if (step === 'account') {
     const result = setupAdminSchema.safeParse(data.admin)
@@ -180,23 +163,19 @@ function checkStep(step: 'account' | 'storage', data: SetupData): StepCheck {
   }
 }
 
-type CreateOutcome = 'signed-in' | 'created'
-
 /**
- * Creates the instance and signs in to it. Rejects only when the account
- * wasn't created; `onCreated` runs as soon as it exists.
+ * Creates the instance and signs in to it, and answers whether the sign-in
+ * worked. Rejects only when the account wasn't created; `onCreated` runs as
+ * soon as it exists.
  */
 async function createInstance(
   data: SetupData,
   onCreated: () => void
-): Promise<CreateOutcome> {
-  const response = await fetch('/api/setup', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(data),
+): Promise<boolean> {
+  await apiRequest('/api/setup', {
+    body: data,
+    fallback: 'Couldn’t create your instance. Try again.',
   })
-  if (!response.ok)
-    throw await refusal(response, 'Couldn’t create your instance. Try again.')
   onCreated()
   try {
     const session = await signIn('credentials', {
@@ -204,9 +183,9 @@ async function createInstance(
       password: data.admin.password,
       redirect: false,
     })
-    return session?.ok && !session.error ? 'signed-in' : 'created'
+    return Boolean(session?.ok && !session.error)
   } catch {
-    return 'created'
+    return false
   }
 }
 
@@ -223,7 +202,6 @@ export function SetupWizard({
   initialEmailRecoveryEnabled?: boolean
 }) {
   const router = useRouter()
-  const markSetupComplete = useMarkSetupComplete()
   const [step, setStep] = useState<SetupStep>(resumeStep ?? 'account')
   const [data, setData] = useState<SetupData>(initialData)
   const [customize, setCustomize] = useState(false)
@@ -236,7 +214,6 @@ export function SetupWizard({
     initialEmailRecoveryEnabled
   )
   const heading = useRef<HTMLHeadingElement>(null)
-  const submitting = useRef(false)
   const index = steps.findIndex((item) => item.id === step)
 
   useEffect(() => {
@@ -260,7 +237,7 @@ export function SetupWizard({
 
   function submit(event: FormEvent) {
     event.preventDefault()
-    if (submitting.current || created) return
+    if (busy || created) return
     setError(null)
     if (step === 'account' || step === 'storage') {
       const checked = checkStep(step, data)
@@ -272,16 +249,9 @@ export function SetupWizard({
       go(step === 'account' ? 'storage' : 'access')
       return
     }
-    const result = setupSchema.safeParse(data)
-    if (!result.success) {
-      showValidation(result.error.issues[0].message)
-      return
-    }
-    submitting.current = true
     setBusy(true)
-    void createInstance(result.data, () => {
+    createInstance(data, () => {
       setCreated(true)
-      markSetupComplete()
       setData((previous) => ({
         ...previous,
         admin: { ...previous.admin, password: '' },
@@ -292,24 +262,13 @@ export function SetupWizard({
       }))
     })
       .then(
-        (outcome) => {
-          // An account that exists but couldn't sign in continues after
-          // signing in again.
-          if (outcome === 'created') setNeedsSignIn(true)
+        (signedIn) => {
+          setNeedsSignIn(!signedIn)
           go(customize ? 'appearance' : 'ready')
         },
-        (cause: unknown) => {
-          showValidation(
-            cause instanceof Error
-              ? cause.message
-              : 'Couldn’t save setup. Try again.'
-          )
-        }
+        (cause: Error) => setError({ message: cause.message })
       )
-      .finally(() => {
-        setBusy(false)
-        submitting.current = false
-      })
+      .finally(() => setBusy(false))
   }
 
   const updateAdmin = (key: keyof SetupData['admin'], value: string) =>
@@ -377,7 +336,6 @@ export function SetupWizard({
                 {step === 'account' && (
                   <AccountStep
                     admin={data.admin}
-                    busy={busy}
                     errorField={error?.field}
                     onChange={updateAdmin}
                   />
@@ -386,7 +344,6 @@ export function SetupWizard({
                 {step === 'storage' && (
                   <StorageStep
                     storage={data.storage}
-                    busy={busy}
                     errorField={error?.field}
                     onProviderChange={(provider) =>
                       setData((previous) => ({
@@ -419,7 +376,7 @@ export function SetupWizard({
 
                 {error && (
                   <Alert variant="destructive">
-                    <AlertCircle aria-hidden="true" />
+                    <AlertCircle />
                     <AlertDescription>{error.message}</AlertDescription>
                   </Alert>
                 )}
@@ -433,9 +390,6 @@ export function SetupWizard({
             )}
           </main>
         </div>
-        <footer className="mt-6 border-t pt-6 text-center text-xs text-muted-foreground">
-          Flare
-        </footer>
       </div>
     </div>
   )
@@ -450,15 +404,13 @@ function SetupHeader({ documentationUrl }: { documentationUrl: string }) {
         </span>
         <span className="flare-text text-2xl tracking-tight">Flare</span>
       </div>
-      <div className="flex items-center gap-4">
-        <Button variant="outline" asChild>
-          <a href={documentationUrl} target="_blank" rel="noopener noreferrer">
-            <BookOpen aria-hidden="true" />
-            Setup guide
-            <span className="sr-only"> (opens in a new tab)</span>
-          </a>
-        </Button>
-      </div>
+      <Button variant="outline" asChild>
+        <a href={documentationUrl} target="_blank" rel="noopener noreferrer">
+          <BookOpen />
+          Setup guide
+          <span className="sr-only"> (opens in a new tab)</span>
+        </a>
+      </Button>
     </header>
   )
 }
@@ -478,10 +430,8 @@ function StepRail({
     <aside>
       <div className="lg:sticky lg:top-8">
         <nav aria-label="Setup progress">
-          <ol
-            className="grid grid-cols-[var(--setup-steps)] gap-1 lg:grid-cols-1 lg:gap-2"
-            style={{ '--setup-steps': stepColumns } as CSSProperties}
-          >
+          {/* On phones the longest label, Appearance, gets a wider column. */}
+          <ol className="grid grid-cols-[repeat(3,minmax(0,1fr))_minmax(0,1.3fr)_repeat(2,minmax(0,1fr))] gap-1 lg:grid-cols-1 lg:gap-2">
             {steps.map((item, position) => {
               const done = position < index && !item.optional
               const active = position === index
@@ -559,7 +509,7 @@ function SignInCard({ step }: { step: SetupStep }) {
         <Button asChild>
           <Link href={getSetupSignInPath(step)}>
             Sign in to continue
-            <ArrowRight aria-hidden="true" />
+            <ArrowRight />
           </Link>
         </Button>
       </CardContent>
@@ -576,31 +526,29 @@ function ReadyStep({
 }) {
   return (
     <div className="space-y-5">
-      <div className="space-y-5">
-        {emailEnabled && (
-          <Alert variant="info" role="status">
-            <MailCheck aria-hidden="true" />
-            <AlertDescription>
-              Email is configured.{' '}
-              <Link
-                href="/auth/verify-email"
-                className="font-medium underline underline-offset-4"
-              >
-                Verify your email address
-              </Link>{' '}
-              {emailRecoveryEnabled
-                ? 'to enable password recovery.'
-                : 'to confirm it belongs to you.'}
-            </AlertDescription>
-          </Alert>
-        )}
-        <Button asChild className="h-11 w-full sm:w-auto">
-          <Link href="/dashboard">
-            Go to your files
-            <ArrowRight aria-hidden="true" />
-          </Link>
-        </Button>
-      </div>
+      {emailEnabled && (
+        <Alert variant="info" role="status">
+          <MailCheck />
+          <AlertDescription>
+            Email is configured.{' '}
+            <Link
+              href="/auth/verify-email"
+              className="font-medium underline underline-offset-4"
+            >
+              Verify your email address
+            </Link>{' '}
+            {emailRecoveryEnabled
+              ? 'to enable password recovery.'
+              : 'to confirm it belongs to you.'}
+          </AlertDescription>
+        </Alert>
+      )}
+      <Button asChild className="h-11 w-full sm:w-auto">
+        <Link href="/dashboard">
+          Go to your files
+          <ArrowRight />
+        </Link>
+      </Button>
       <div className="grid gap-3 sm:grid-cols-2">
         <Link href="/dashboard/upload" className={nextStepClassName}>
           <Folder className="mb-4 h-5 w-5 text-muted-foreground" />
@@ -701,8 +649,7 @@ function SetupField({
   )
 }
 
-/** Renders a step's text fields with its busy and error state. */
-function fieldRenderer(busy: boolean, errorField: string | undefined) {
+function fieldRenderer(errorField: string | undefined, disabled = false) {
   return function field(
     path: string,
     label: string,
@@ -716,7 +663,7 @@ function fieldRenderer(busy: boolean, errorField: string | undefined) {
         label={label}
         value={value}
         onChange={onChange}
-        disabled={busy}
+        disabled={disabled}
         invalid={errorField === path}
         options={options}
       />
@@ -726,16 +673,14 @@ function fieldRenderer(busy: boolean, errorField: string | undefined) {
 
 function AccountStep({
   admin,
-  busy,
   errorField,
   onChange,
 }: {
   admin: SetupData['admin']
-  busy: boolean
   errorField?: string
   onChange: (key: keyof SetupData['admin'], value: string) => void
 }) {
-  const field = fieldRenderer(busy, errorField)
+  const field = fieldRenderer(errorField)
   return (
     <Card>
       <CardContent className="space-y-5 pt-4 sm:pt-6">
@@ -779,13 +724,11 @@ function AccountStep({
 
 function StorageStep({
   storage,
-  busy,
   errorField,
   onProviderChange,
   onS3Change,
 }: {
   storage: SetupData['storage']
-  busy: boolean
   errorField?: string
   onProviderChange: (provider: 'local' | 's3') => void
   onS3Change: (
@@ -793,7 +736,7 @@ function StorageStep({
     value: string | boolean
   ) => void
 }) {
-  const field = fieldRenderer(busy, errorField)
+  const field = fieldRenderer(errorField)
   return (
     <>
       <Card>
@@ -805,7 +748,6 @@ function StorageStep({
           <RadioGroup
             value={storage.provider}
             onValueChange={(value) => onProviderChange(value as 'local' | 's3')}
-            disabled={busy}
             aria-labelledby="setup-storage-title"
             className="gap-3 sm:grid-cols-2"
           >
@@ -815,7 +757,7 @@ function StorageStep({
               selected={storage.provider === 'local'}
               visual={
                 <SetupOptionIcon>
-                  <HardDrive aria-hidden="true" />
+                  <HardDrive />
                 </SetupOptionIcon>
               }
               title="Local storage"
@@ -827,7 +769,7 @@ function StorageStep({
               selected={storage.provider === 's3'}
               visual={
                 <SetupOptionIcon>
-                  <Cloud aria-hidden="true" />
+                  <Cloud />
                 </SetupOptionIcon>
               }
               title="S3-compatible storage"
@@ -836,7 +778,7 @@ function StorageStep({
           </RadioGroup>
           {storage.provider === 'local' && (
             <Alert variant="info" role="status">
-              <InfoIcon aria-hidden="true" />
+              <InfoIcon />
               <AlertDescription>
                 Keep your uploads directory on a persistent volume and include
                 it in your backups.
@@ -935,7 +877,7 @@ function AccessStep({
     registrations: Partial<SetupData['registrations']>
   ) => void
 }) {
-  const field = fieldRenderer(busy, errorField)
+  const field = fieldRenderer(errorField, busy)
   return (
     <>
       <Card>
@@ -958,7 +900,7 @@ function AccessStep({
               selected={data.registrations.enabled}
               visual={
                 <SetupOptionIcon>
-                  <Users aria-hidden="true" />
+                  <Users />
                 </SetupOptionIcon>
               }
               title="Open registration"
@@ -970,7 +912,7 @@ function AccessStep({
               selected={!data.registrations.enabled}
               visual={
                 <SetupOptionIcon>
-                  <ShieldCheck aria-hidden="true" />
+                  <ShieldCheck />
                 </SetupOptionIcon>
               }
               title="Private instance"
@@ -1058,7 +1000,7 @@ function WizardActions({
           onClick={onBack}
           className={setupSecondaryActionClassName}
         >
-          <ArrowLeft aria-hidden="true" />
+          <ArrowLeft />
           Back
         </Button>
       ) : (
@@ -1077,7 +1019,7 @@ function WizardActions({
         ) : (
           <>
             {step === 'access' ? 'Create my instance' : 'Continue'}
-            <ArrowRight aria-hidden="true" />
+            <ArrowRight />
           </>
         )}
       </Button>

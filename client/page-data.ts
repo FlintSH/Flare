@@ -162,7 +162,6 @@ function initialResult(
       appearance: bootstrap.appearance,
       legacyTheme: bootstrap.legacyTheme,
       recovery: bootstrap.recovery,
-      setupComplete: bootstrap.setupComplete,
       session: bootstrap.session,
       showFooter: bootstrap.showFooter,
       showShareFooter: bootstrap.showShareFooter,

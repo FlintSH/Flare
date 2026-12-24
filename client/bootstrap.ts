@@ -177,7 +177,6 @@ export interface SpaBootstrapPayload {
   appearance: AppearanceDocument
   legacyTheme: string
   recovery: boolean
-  setupComplete?: boolean
   session?: Session | null
   showFooter?: boolean
   showShareFooter?: boolean
@@ -198,7 +197,6 @@ export interface SpaDataResponse {
   appearance?: AppearanceDocument
   legacyTheme?: string
   recovery?: boolean
-  setupComplete?: boolean
   session?: Session | null
   showFooter?: boolean
   showShareFooter?: boolean

@@ -60,7 +60,6 @@ const probes = vi.hoisted(() => ({
 /** What the server says: who is signed in, and how its pages read. */
 const server = vi.hoisted(() => ({
   session: null as unknown,
-  setupComplete: true,
   version: 1,
   delay: 40,
   calls: [] as string[],
@@ -73,7 +72,6 @@ vi.mock('@/client/pages/routes', async (importOriginal) => {
   const { default: Link } = await import('@/lib/router/link')
   const { IntentLink } = await import('@/components/shared/intent-link')
   const { useFreshDefaults } = await import('@/hooks/use-fresh-defaults')
-  const { useMarkSetupComplete } = await import('@/hooks/use-setup-status')
   const { syncClientSession } = await import('@/lib/auth/client')
   const { useQueryClient } = await import('@tanstack/react-query')
   const h = React.createElement
@@ -84,7 +82,6 @@ vi.mock('@/client/pages/routes', async (importOriginal) => {
       const router = useRouter()
       const [draft, setDraft] = React.useState('initial')
       const defaults = useFreshDefaults()
-      const markSetupComplete = useMarkSetupComplete()
       const queryClient = useQueryClient()
       React.useEffect(() => {
         probes.client = queryClient
@@ -120,11 +117,8 @@ vi.mock('@/client/pages/routes', async (importOriginal) => {
           'button',
           {
             type: 'button',
-            // What setup does once the instance exists: note it, sign in.
-            onClick: () => {
-              markSetupComplete()
-              syncClientSession(fixtures.admin as never)
-            },
+            // What setup does once the instance exists.
+            onClick: () => syncClientSession(fixtures.admin as never),
           },
           'finish setup'
         ),
@@ -187,7 +181,6 @@ function answer(path: string) {
       path === '/auth/forgot-password'
         ? 'Reset your password · Flare'
         : 'Flare',
-    setupComplete: server.setupComplete,
     session,
     showFooter: true,
     showShareFooter: true,
@@ -208,7 +201,6 @@ let clock = 0
 
 beforeEach(() => {
   server.session = fixtures.admin
-  server.setupComplete = true
   server.version = 1
   server.delay = 40
   server.calls = []
@@ -234,9 +226,6 @@ beforeEach(() => {
         headers: { 'content-type': 'application/json' },
       })
     if (url.pathname === '/api/auth/session') return json(server.session)
-    if (url.pathname === '/api/setup/check') {
-      return json({ completed: server.setupComplete })
-    }
     if (url.pathname === '/_flare/data') {
       const path = url.searchParams.get('path') ?? ''
       server.calls.push(`${path}${url.searchParams.get('search') ?? ''}`)
@@ -586,11 +575,9 @@ describe('sessions', () => {
 
   async function finishSetup() {
     server.session = null
-    server.setupComplete = false
     await renderAt('/setup')
     await click('edit')
     // The instance now exists and its first account signs in.
-    server.setupComplete = true
     server.session = fixtures.admin
     await click('finish setup')
     await loaded()
@@ -601,9 +588,6 @@ describe('sessions', () => {
     expect(shows('setup')).toBe(true)
     expect(probes.unmounts.setup ?? 0).toBe(0)
     expect(text('draft')).toBe('edited')
-    expect(probes.client!.getQueryData(['setup-status'])).toEqual({
-      completed: true,
-    })
   })
 
   it('open the files page after setup instead of setup again', async () => {

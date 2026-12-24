@@ -1,5 +1,3 @@
-import { cache } from 'react'
-
 import type { Prisma } from '@prisma/client'
 
 import { prisma } from '@/lib/database/prisma'
@@ -16,9 +14,9 @@ export async function isSetupComplete(
 }
 
 /**
- * `isSetupComplete` for the page being rendered, read once per request.
+ * `isSetupComplete` for the page being rendered.
  * Undefined while the database can't be read: unknown, not "not set up".
  */
-export const pageSetupStatus = cache((): Promise<boolean | undefined> =>
-  isSetupComplete().catch(() => undefined)
-)
+export function pageSetupStatus(): Promise<boolean | undefined> {
+  return isSetupComplete().catch(() => undefined)
+}

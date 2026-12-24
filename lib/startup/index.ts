@@ -1,7 +1,6 @@
 import { CORS_ENV, corsWarnings } from '@/lib/http/cors'
 import { loggers } from '@/lib/logger'
 
-import { startMemoryMonitor } from './memory-monitor'
 import { sessionSecretWarnings } from './secrets'
 
 const logger = loggers.startup
@@ -24,7 +23,6 @@ function warnAboutCorsOrigins() {
  */
 export async function runStartupTasks() {
   const startTime = Date.now()
-  logger.info('Running startup tasks...')
 
   const tasks: [name: string, start: () => unknown][] = [
     ['session secret check', warnAboutSessionSecret],
@@ -82,8 +80,6 @@ export async function runStartupTasks() {
         (await import('@/lib/users/export-worker')).startDataExportWorker(),
     ],
   ]
-  if (process.env.NODE_ENV === 'production')
-    tasks.push(['memory monitor', startMemoryMonitor])
 
   let failed = false
   for (const [task, start] of tasks) {

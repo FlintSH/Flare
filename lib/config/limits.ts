@@ -14,7 +14,7 @@ export function maxUploadBytes(config: FlareConfig) {
   return limit.unlimited ? Infinity : sizeLimitBytes(limit)
 }
 
-/** Serializable form of {@link maxUploadBytes} for RSC/client props: null means unlimited. */
+/** {@link maxUploadBytes} as JSON can carry it: null means unlimited. */
 export function maxUploadLimitBytes(config: FlareConfig): number | null {
   const bytes = maxUploadBytes(config)
   return Number.isFinite(bytes) ? bytes : null
