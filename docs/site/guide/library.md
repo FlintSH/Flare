@@ -96,7 +96,7 @@ You can type a filter instead of opening the panel. Type a filter's name, such a
 <Screenshot src="/screenshots/library-search/filter-panel-phone.webp" alt="The Filter panel on a phone: the field shows Search and a Filter button counting 2, and the panel under it has Images with a dashed outline and PNG chosen beneath it, Public chosen, the tags, and Clear filters at the bottom" caption="On a phone the field and Sort share one row. Several filters show as a count on the Filter button, and the panel opens under the field." />
 </div>
 
-On a phone, one filter shows in the field as its token until you type. With words in the field, more than one filter, or a token too long to show whole (a date range that crosses a new year, a long tag name), the tokens give up their room and the Filter button shows how many filters are on. Tap it to open the panel, where the chosen filters are marked. On a short screen the panel scrolls, and its lower edge fades while there is more below.
+On a phone, one filter shows in the field as its token until you type. A long name is cut short. With words in the field, or more than one filter, the tokens give up their room and the Filter button shows how many filters are on. Tap it to open the panel, where the chosen filters are marked. On a short screen the panel scrolls, and its lower edge fades while there is more below.
 
 To take filters out:
 
@@ -107,7 +107,7 @@ The **×** at the end of the field is there once you've typed words. It clears t
 
 All of these keep the folder you are browsing and the order. A date token names the dates in your browser’s time zone. To leave the folder too, choose **All files** in the folder browser.
 
-When nothing matches, the empty library says what found nothing and has one button, the change that brings files back: **Clear filters** when filters are on (**Clear filter** for one; your words and the folder stay), **Search all files** when you searched inside a folder, or **Clear search**. Flare counts your words before it chooses, so the button doesn't lead to a second empty result: in a folder with filters on it is **Search all files** when the folder has no match even without the filters, and when your words match nothing in your whole library it is **Clear search**. While the list under the field is open, its rows are the ways out (**Search all files**, or the filter your words name), and the empty library's button waits until the list closes. When your words are a filter's whole name, such as `today`, and no file is called that, the button makes them the filter instead: **Filter by Today**. That is offered only where the filter has files to show; otherwise the button is one of the others. A tag that no file has yet says so and, if you can tag files, how to give it some. Inside a folder, a tag with files elsewhere is a filter that found nothing there.
+When nothing matches, the empty library says so and has one button: **Clear search**, **Clear filter** or **Clear filters**, or **Clear search and filters** when both are on. It takes all of them out and keeps the folder. To take out only one filter, or keep your words, use the tokens and the **×** in the field. A tag that no file has yet says so and, if you can tag files, how to give it some. Inside a folder, a tag with files elsewhere is a filter that found nothing there.
 
 ### Combine them
 

@@ -2,7 +2,7 @@ import type { FileGrouping, FileTimeline, FileTimelineBucket } from './contract'
 
 export const TIMELINE_PAGE_SIZE = 48
 export const TIMELINE_CACHE_PAGES = 12
-// Stay below browser scroll-height limits, including single-column phone layouts.
+// Stay below browser scroll-height limits.
 export const TIMELINE_WINDOW_ROWS = 8000
 export function timelineWindowStart(row: number, totalRows: number) {
   return Math.max(

@@ -37,11 +37,11 @@ import {
   withType,
 } from '@/lib/library/narrowing'
 import { cn } from '@/lib/utils'
+import { scrollFadeRef } from '@/lib/utils/scroll-fade'
 
 import { usePermissions } from '@/hooks/use-permissions'
 import { useTags } from '@/hooks/use-tags'
 
-/** How many tags show before "Show all". */
 const TAGS_SHOWN = 10
 
 function Choice({
@@ -73,7 +73,7 @@ function Choice({
       title={title}
       onClick={onClick}
       className={cn(
-        'inline-flex max-w-full items-center gap-1.5 rounded-lg border transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring motion-reduce:transition-none',
+        'inline-flex max-w-full items-center gap-1.5 rounded-lg border transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
         small ? 'h-7 px-2 text-xs' : 'h-8 px-2.5 text-sm',
         // The tint is what's in the results; the outline is what was chosen.
         pressed === true
@@ -275,7 +275,7 @@ function TagSection({
             onClick={onManageTags}
             className={quietButtonClassName}
           >
-            <Settings2 className="h-3 w-3" aria-hidden="true" />
+            <Settings2 className="h-3 w-3" />
             {tags.length ? 'Manage tags' : 'Create a tag'}
           </button>
         </PermissionGate>
@@ -403,7 +403,7 @@ function DateSection({
             : Calendar.show(() => onCalendarChange(true))
         }
         className={cn(
-          'inline-flex h-8 max-w-full items-center gap-1.5 rounded-lg border px-2.5 text-sm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring motion-reduce:transition-none',
+          'inline-flex h-8 max-w-full items-center gap-1.5 rounded-lg border px-2.5 text-sm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
           picked
             ? 'border-primary bg-primary/10 font-medium text-foreground'
             : 'border-border/70 text-muted-foreground hover:bg-accent hover:text-foreground'
@@ -411,9 +411,8 @@ function DateSection({
       >
         <span className="truncate">{picked ?? 'Choose dates'}</span>
         <ChevronDown
-          aria-hidden="true"
           className={cn(
-            'h-3 w-3 shrink-0 transition-transform motion-reduce:transition-none',
+            'h-3 w-3 shrink-0 transition-transform',
             calendar && 'rotate-180'
           )}
         />
@@ -478,23 +477,6 @@ export function FilterPanel({
   const [allTags, setAllTags] = useState(false)
   const count = tokens.length
   const active = count > 0
-  // Whether the panel has more below what shows: on a short screen its edge
-  // fades there, and stops fading at the end.
-  const [more, setMore] = useState(false)
-  const scroller = useCallback((area: HTMLDivElement | null) => {
-    if (!area || typeof ResizeObserver === 'undefined') return
-    const measure = () =>
-      setMore(area.scrollHeight - area.scrollTop - area.clientHeight > 1)
-    const sizes = new ResizeObserver(measure)
-    // Its own height, and the height of what it holds.
-    sizes.observe(area)
-    if (area.firstElementChild) sizes.observe(area.firstElementChild)
-    area.addEventListener('scroll', measure, { passive: true })
-    return () => {
-      sizes.disconnect()
-      area.removeEventListener('scroll', measure)
-    }
-  }, [])
   /** Opens or closes the panel, which starts short every time. */
   const show = (next: boolean) => {
     setCalendar(false)
@@ -503,7 +485,7 @@ export function FilterPanel({
 
   return (
     <Popover open={open} onOpenChange={show}>
-      <PopoverAnchor virtualRef={anchor as RefObject<HTMLElement>} />
+      <PopoverAnchor virtualRef={anchor} />
       <PopoverTrigger asChild>
         <button
           type="button"
@@ -513,10 +495,7 @@ export function FilterPanel({
             active && 'text-foreground'
           )}
         >
-          <ListFilter
-            className={cn('h-4 w-4', active && 'text-primary')}
-            aria-hidden="true"
-          />
+          <ListFilter className={cn('h-4 w-4', active && 'text-primary')} />
           {/* Where a phone's field has no room for the tokens (the field
               says so), the count stands in for them. */}
           {active && (
@@ -535,58 +514,53 @@ export function FilterPanel({
         sideOffset={8}
         className="flex max-h-[var(--radix-popover-content-available-height)] w-[max(var(--radix-popover-trigger-width),min(23rem,calc(100vw-2rem)))] flex-col p-0"
       >
-        {/* What's cut off at the bottom fades out: there is more to scroll.
-            What the keys reach, or the calendar opens, stops above the fade. */}
         <div
-          ref={scroller}
-          data-more={more ? '' : undefined}
-          className="min-h-0 flex-1 scroll-pb-10 overflow-y-auto overscroll-contain data-[more]:[mask-image:linear-gradient(to_bottom,#000_calc(100%_-_2.5rem),transparent)]"
+          ref={scrollFadeRef}
+          className="scroll-fade scroll-fade-tall min-h-0 flex-1 overflow-y-auto overscroll-contain"
         >
-          <div>
-            <div className="space-y-4 p-4">
-              <TypeSection
-                filters={filters}
-                fileTypes={fileTypes}
-                onNarrow={onNarrow}
-              />
-              <VisibilitySection filters={filters} onNarrow={onNarrow} />
-              <TagSection
-                filters={filters}
-                onNarrow={onNarrow}
-                onManageTags={() => {
-                  show(false)
-                  onManageTags()
-                }}
-                allTags={allTags}
-                onShowAll={() => setAllTags(true)}
-              />
-              <DateSection
-                filters={filters}
-                tokens={tokens}
-                onNarrow={onNarrow}
-                calendar={calendar}
-                onCalendarChange={setCalendar}
-              />
-            </div>
-            {/* At the end of the panel, not pinned under it: a pinned bar
-                reads as the panel's end while there is more to scroll to. */}
-            {active && (
-              <div className="border-t border-border/70 p-2">
-                <button
-                  type="button"
-                  data-flare-control=""
-                  onClick={() => {
-                    onNarrow(NO_FILTERS)
-                    // The button goes with the filters; the keys stay here.
-                    panel.current?.focus()
-                  }}
-                  className="inline-flex h-8 w-full items-center justify-center rounded-lg text-sm text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                >
-                  Clear filters
-                </button>
-              </div>
-            )}
+          <div className="space-y-4 p-4">
+            <TypeSection
+              filters={filters}
+              fileTypes={fileTypes}
+              onNarrow={onNarrow}
+            />
+            <VisibilitySection filters={filters} onNarrow={onNarrow} />
+            <TagSection
+              filters={filters}
+              onNarrow={onNarrow}
+              onManageTags={() => {
+                show(false)
+                onManageTags()
+              }}
+              allTags={allTags}
+              onShowAll={() => setAllTags(true)}
+            />
+            <DateSection
+              filters={filters}
+              tokens={tokens}
+              onNarrow={onNarrow}
+              calendar={calendar}
+              onCalendarChange={setCalendar}
+            />
           </div>
+          {/* At the end of the panel, not pinned under it: a pinned bar
+              reads as the panel's end while there is more to scroll to. */}
+          {active && (
+            <div className="border-t border-border/70 p-2">
+              <button
+                type="button"
+                data-flare-control=""
+                onClick={() => {
+                  onNarrow(NO_FILTERS)
+                  // The button goes with the filters; the keys stay here.
+                  panel.current?.focus()
+                }}
+                className="inline-flex h-8 w-full items-center justify-center rounded-lg text-sm text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              >
+                Clear filters
+              </button>
+            </div>
+          )}
         </div>
       </PopoverContent>
     </Popover>

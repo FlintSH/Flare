@@ -1,5 +1,3 @@
-'use client'
-
 import { type MouseEvent, useState } from 'react'
 
 import { FileType } from '@/types/components/file'

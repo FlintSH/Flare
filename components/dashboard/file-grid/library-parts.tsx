@@ -1,5 +1,4 @@
 import {
-  type ComponentProps,
   type Dispatch,
   type RefObject,
   type SetStateAction,
@@ -31,9 +30,6 @@ import {
   fileActionAllowed,
 } from '@/components/dashboard/file-card/actions'
 import { FileCardSkeleton } from '@/components/dashboard/file-grid/file-card-skeleton'
-import { FilterPanel } from '@/components/dashboard/file-grid/filter-panel'
-import { SearchField } from '@/components/dashboard/file-grid/search-field'
-import { SortMenu } from '@/components/dashboard/file-grid/sort-menu'
 import {
   ArchiveBrowserDialog,
   CreateArchiveDialog,
@@ -56,7 +52,6 @@ import {
   folderDestination,
   uploadHref,
 } from '@/lib/library/contract'
-import type { FilterToken, Narrowing } from '@/lib/library/narrowing'
 import { allows } from '@/lib/permissions/actions'
 import type { PermissionSubject } from '@/lib/permissions/catalog'
 import Link from '@/lib/router/link'
@@ -67,13 +62,13 @@ import type { useImageGallery } from '@/hooks/use-image-gallery'
 type User = PermissionSubject | null | undefined
 
 /** What each selection action opens. */
-const BATCH_DIALOGS: Record<BatchAction, { preload: () => void }> = {
+export const BATCH_DIALOGS = {
   editTags: FileTagsDialog,
   move: MoveFilesDialog,
   createArchive: CreateArchiveDialog,
   access: FilesSheet,
   delete: DeleteFilesDialog,
-}
+} satisfies Record<BatchAction, unknown>
 
 // A file's folder is changed in its sheet (Folder, Move), not from a menu.
 function emptyFolderHint(user: User) {
@@ -151,7 +146,6 @@ export function LibraryActions({
   )
 }
 
-/** The bar of actions for the selected files, which stays in view. */
 export function SelectionBar({
   barRef,
   user,
@@ -338,7 +332,6 @@ export function LibraryError({ onRetry }: { onRetry: () => void }) {
   )
 }
 
-/** Only a tag filter is on: a tag with no files anywhere. */
 function onlyTag(filters: LibraryFilters) {
   // In a folder, the tag may have files elsewhere, and that is a filter that
   // found nothing here.
@@ -395,8 +388,7 @@ export function EmptyLibrary({
   tags,
   user,
   empty,
-  listOpen,
-  onWayOut,
+  onClear,
   onAllFiles,
 }: {
   filters: LibraryFilters
@@ -404,10 +396,9 @@ export function EmptyLibrary({
   narrowed: boolean
   tags: readonly { id: string; name: string }[]
   user: User
-  empty: { title: string; action: string; changes: Narrowing }
-  /** The search field's list is open. */
-  listOpen: boolean
-  onWayOut: (changes: Narrowing) => void
+  empty: { title: string; action: string }
+  /** Takes out the search and the filters. */
+  onClear: () => void
   onAllFiles: () => void
 }) {
   const activeTagName =
@@ -437,9 +428,8 @@ export function EmptyLibrary({
         filters={filters}
         narrowed={narrowed}
         user={user}
-        empty={empty}
-        listOpen={listOpen}
-        onWayOut={onWayOut}
+        clearLabel={empty.action}
+        onClear={onClear}
         onAllFiles={onAllFiles}
       />
     </div>
@@ -450,27 +440,21 @@ function EmptyLibraryAction({
   filters,
   narrowed,
   user,
-  empty,
-  listOpen,
-  onWayOut,
+  clearLabel,
+  onClear,
   onAllFiles,
 }: {
   filters: LibraryFilters
   narrowed: boolean
   user: User
-  empty: { action: string; changes: Narrowing }
-  listOpen: boolean
-  onWayOut: (changes: Narrowing) => void
+  clearLabel: string
+  onClear: () => void
   onAllFiles: () => void
 }) {
   if (narrowed)
     return (
-      <Button
-        variant="outline"
-        className={listOpen ? 'invisible' : undefined}
-        onClick={() => onWayOut(empty.changes)}
-      >
-        {empty.action}
+      <Button variant="outline" onClick={onClear}>
+        {clearLabel}
       </Button>
     )
   if (filters.folder === UNFILED)
@@ -562,23 +546,11 @@ export function LibraryLightbox({
   )
 }
 
-interface LibraryDialogState {
-  managingTags: boolean
-  setManagingTags: (open: boolean) => void
-  taggingFiles: FileType[] | null
-  setTaggingFiles: (files: FileType[] | null) => void
-  movingFiles: FileType[] | null
-  setMovingFiles: (files: FileType[] | null) => void
-  browsingArchive: ArchiveFileRef | null
-  setBrowsingArchive: (file: ArchiveFileRef | null) => void
-  creatingArchive: FileType[] | null
-  setCreatingArchive: (files: FileType[] | null) => void
-  deletingFiles: FileType[] | null
-  setDeletingFiles: (files: FileType[] | null) => void
-  /** The files whose sheet is open: the selection, changed together. */
-  editingFiles: FileType[] | null
-  setEditingFiles: (files: FileType[] | null) => void
-}
+/** The library's open dialog, and what it is open on. */
+export type LibraryDialog =
+  | { action: BatchAction; files: FileType[] }
+  | { action: 'browseArchive'; archive: ArchiveFileRef }
+  | { action: 'manageTags' }
 
 /**
  * The library's dialogs: tags, moving, archives, deleting, the files' sheet.
@@ -586,14 +558,16 @@ interface LibraryDialogState {
  * clears it, and files that are deleted or gone leave it.
  */
 export function LibraryDialogs({
-  dialogs,
+  dialog,
+  onDialogChange,
   filters,
   onTagDeleted,
   onClosed,
   onSelectedFilesChange,
   sameLibrary,
 }: {
-  dialogs: LibraryDialogState
+  dialog: LibraryDialog | null
+  onDialogChange: (dialog: LibraryDialog | null) => void
   filters: LibraryFilters
   onTagDeleted: (id: string) => void
   /** A selection action's dialog closed, finished or not. */
@@ -602,156 +576,77 @@ export function LibraryDialogs({
   /** Whether the library a click was made in is still on the page. */
   sameLibrary: () => () => boolean
 }) {
+  const close = (action: BatchAction) => () => {
+    onDialogChange(null)
+    onClosed(action)
+  }
   return (
     <>
       <TagManager
-        open={dialogs.managingTags}
-        onOpenChange={dialogs.setManagingTags}
+        open={dialog?.action === 'manageTags'}
+        onOpenChange={() => onDialogChange(null)}
         onDeleted={onTagDeleted}
       />
-      {dialogs.movingFiles && (
-        <MoveFilesDialog
-          files={dialogs.movingFiles}
-          onClose={() => {
-            dialogs.setMovingFiles(null)
-            onClosed('move')
-          }}
-        />
-      )}
-      {dialogs.browsingArchive && (
+      {dialog?.action === 'browseArchive' && (
         <ArchiveBrowserDialog
-          key={dialogs.browsingArchive.id}
-          file={dialogs.browsingArchive}
-          onClose={() => dialogs.setBrowsingArchive(null)}
+          key={dialog.archive.id}
+          file={dialog.archive}
+          onClose={() => onDialogChange(null)}
         />
       )}
-      {dialogs.creatingArchive && (
+      {dialog?.action === 'move' && (
+        <MoveFilesDialog files={dialog.files} onClose={close('move')} />
+      )}
+      {dialog?.action === 'createArchive' && (
         <CreateArchiveDialog
-          files={dialogs.creatingArchive}
+          files={dialog.files}
           initialFolderId={folderDestination(filters.folder)}
-          onClose={() => {
-            dialogs.setCreatingArchive(null)
-            onClosed('createArchive')
-          }}
+          onClose={close('createArchive')}
           onOpenArchive={(archive) =>
             ArchiveBrowserDialog.show(
-              () => dialogs.setBrowsingArchive(archive),
+              () => onDialogChange({ action: 'browseArchive', archive }),
               sameLibrary()
             )
           }
         />
       )}
-      {dialogs.deletingFiles && (
+      {dialog?.action === 'delete' && (
         <DeleteFilesDialog
-          files={dialogs.deletingFiles}
+          files={dialog.files}
           // Deleted files leave the selection; the rest stay in it.
-          onRemaining={(remaining) => {
-            dialogs.setDeletingFiles(remaining)
-            onSelectedFilesChange(remaining)
+          onRemaining={(files) => {
+            onDialogChange({ action: 'delete', files })
+            onSelectedFilesChange(files)
           }}
-          onClose={() => {
-            dialogs.setDeletingFiles(null)
-            onClosed('delete')
-          }}
+          onClose={close('delete')}
         />
       )}
-      {dialogs.taggingFiles && (
+      {dialog?.action === 'editTags' && (
         <FileTagsDialog
-          files={dialogs.taggingFiles}
-          onClose={() => {
-            dialogs.setTaggingFiles(null)
-            onClosed('editTags')
-          }}
-          onChanged={(updated) => {
-            dialogs.setTaggingFiles(updated)
+          files={dialog.files}
+          onClose={close('editTags')}
+          onChanged={(files) => {
+            onDialogChange({ action: 'editTags', files })
             onSelectedFilesChange((current) =>
               current.map(
-                (file) => updated.find((entry) => entry.id === file.id) || file
+                (file) => files.find((entry) => entry.id === file.id) || file
               )
             )
           }}
         />
       )}
-      {dialogs.editingFiles && (
+      {dialog?.action === 'access' && (
         <FilesSheet
-          files={dialogs.editingFiles}
-          onClose={() => {
-            dialogs.setEditingFiles(null)
-            onClosed('access')
-          }}
+          files={dialog.files}
+          onClose={close('access')}
           // The sheet holds the whole selection: what it changed, and
           // without the files that turned out to be gone.
-          onChanged={(updated) => {
-            dialogs.setEditingFiles(updated)
-            onSelectedFilesChange(updated)
+          onChanged={(files) => {
+            onDialogChange({ action: 'access', files })
+            onSelectedFilesChange(files)
           }}
         />
       )}
     </>
-  )
-}
-
-/** The search field with its Filter panel, and the Sort menu. */
-export function LibraryToolbar({
-  searchBox,
-  searchInput,
-  filters,
-  tokens,
-  fileTypes,
-  placeholder,
-  onSearch,
-  onNarrow,
-  onListed,
-  onManageTags,
-  onSortChange,
-  onGroupChange,
-  onBrowseByDate,
-}: {
-  searchBox: RefObject<HTMLDivElement | null>
-  searchInput: RefObject<HTMLInputElement | null>
-  filters: LibraryFilters
-  tokens: readonly FilterToken[]
-  fileTypes: readonly string[]
-  placeholder: string
-  onSearch: (words: string) => void
-  onNarrow: ComponentProps<typeof FilterPanel>['onNarrow']
-  onListed: (listed: boolean) => void
-  onManageTags: () => void
-  onSortChange: ComponentProps<typeof SortMenu>['onSortChange']
-  onGroupChange: ComponentProps<typeof SortMenu>['onGroupChange']
-  onBrowseByDate: ComponentProps<typeof SortMenu>['onBrowseByDate']
-}) {
-  const [filtering, setFiltering] = useState(false)
-  return (
-    <div className="flex items-start gap-2">
-      <SearchField
-        boxRef={searchBox}
-        inputRef={searchInput}
-        filters={filters}
-        tokens={tokens}
-        onSearch={onSearch}
-        onNarrow={onNarrow}
-        onListed={onListed}
-        placeholder={placeholder}
-      >
-        <FilterPanel
-          open={filtering}
-          onOpenChange={setFiltering}
-          anchor={searchBox}
-          filters={filters}
-          fileTypes={fileTypes}
-          tokens={tokens}
-          onNarrow={onNarrow}
-          onManageTags={onManageTags}
-        />
-      </SearchField>
-      <SortMenu
-        sortBy={filters.sortBy}
-        onSortChange={onSortChange}
-        groupBy={filters.groupBy}
-        onGroupChange={onGroupChange}
-        onBrowseByDate={onBrowseByDate}
-      />
-    </div>
   )
 }

@@ -66,19 +66,18 @@ const view = (query = '') => readLibraryFilters(new URLSearchParams(query))
 function Library({
   start = view(),
   onSearch,
-  onListed,
   types = fileTypes,
-  placeholder,
+  placeholder = 'Search your files',
 }: {
   start?: LibraryFilters
   placeholder?: string
   onSearch?: (words: string) => void
-  onListed?: (listed: boolean) => void
   types?: string[]
 }) {
   const [filters, setFilters] = useState(start)
   const [filtering, setFiltering] = useState(false)
   const box = useRef<HTMLDivElement>(null)
+  const input = useRef<HTMLInputElement>(null)
   const narrow = (changes: Narrowing) =>
     setFilters((current) => ({ ...current, ...changes }))
   const context = { tags, fileTypes: types }
@@ -89,6 +88,7 @@ function Library({
     // eslint-disable-next-line react-hooks/refs -- createElement hands the ref object through as a prop, as JSX would; nothing reads .current here
     createElement(SearchField, {
       boxRef: box,
+      inputRef: input,
       filters,
       tokens,
       onSearch: (words: string) => {
@@ -96,7 +96,6 @@ function Library({
         narrow({ search: words })
       },
       onNarrow: narrow,
-      onListed,
       placeholder,
       // eslint-disable-next-line react-hooks/refs -- createElement hands the ref object through as a prop, as JSX would; nothing reads .current here
       children: createElement(FilterPanel, {
@@ -212,30 +211,30 @@ describe('the library’s search field', () => {
   })
 
   it('says while its list is showing, and when it is put away', async () => {
-    const onListed = vi.fn()
-    render(createElement(Library, { onListed, start: view('folder=f1') }))
+    render(createElement(Library, { start: view('folder=f1') }))
+    const listed = () => field().getAttribute('aria-expanded')
     fireEvent.focus(field())
     type('canyon')
     await act(async () => {
       await vi.dynamicImportSettled()
     })
     // Words alone show nothing: the list has to have something to offer.
-    expect(onListed.mock.calls.at(-1)).toEqual([false])
+    expect(listed()).toBe('false')
     act(() => list.props?.onState({ expanded: true }))
-    expect(onListed.mock.calls.at(-1)).toEqual([true])
+    expect(listed()).toBe('true')
     act(() => list.props?.onState({ expanded: false }))
-    expect(onListed.mock.calls.at(-1)).toEqual([false])
+    expect(listed()).toBe('false')
     act(() => list.props?.onState({ expanded: true }))
     // Esc puts the list away and keeps the words.
     fireEvent.keyDown(field(), { key: 'Escape' })
-    expect(onListed.mock.calls.at(-1)).toEqual([false])
+    expect(listed()).toBe('false')
     expect(field().value).toBe('canyon')
     // New words bring it back; leaving the field puts it away.
     type('canyons')
     act(() => list.props?.onState({ expanded: true }))
-    expect(onListed.mock.calls.at(-1)).toEqual([true])
+    expect(listed()).toBe('true')
     fireEvent.blur(field())
-    expect(onListed.mock.calls.at(-1)).toEqual([false])
+    expect(listed()).toBe('false')
   })
 
   it('keeps the keys when a row that went nowhere puts the list away', async () => {

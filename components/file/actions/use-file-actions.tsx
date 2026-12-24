@@ -1,11 +1,10 @@
-'use client'
-
 import { type ReactNode, useState } from 'react'
 
 import { FileType } from '@/types/components/file'
 import { Loader2 } from 'lucide-react'
 
 import {
+  COPY_ITEMS,
   FILE_ACTIONS,
   type FileActionDescriptor,
   type FileActionId,
@@ -149,16 +148,10 @@ export function useFileActions(
     if (browseArchive) ArchiveBrowserDialog.preload()
   }
 
-  const menuLabel = (id: FileActionId) => {
-    const { menu }: FileActionDescriptor = FILE_ACTIONS[id]
-    return typeof menu === 'function'
-      ? menu({
-          hasPassword: file.hasPassword,
-          busy: ocr.loading,
-          format: linkFormat,
-        })
-      : (menu ?? '')
-  }
+  const menuLabel = (id: FileActionId) =>
+    id === 'copyLink'
+      ? COPY_ITEMS[linkFormat]
+      : ((FILE_ACTIONS[id] as FileActionDescriptor).menu ?? '')
 
   const dialogs: ReactNode = (
     <>
