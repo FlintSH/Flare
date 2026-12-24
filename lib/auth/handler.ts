@@ -1,5 +1,7 @@
 import { getConfig } from '@/lib/config'
 import { isOidcProviderConfigured } from '@/lib/config/oidc'
+import { HttpError } from '@/lib/http/errors'
+import { readBody } from '@/lib/http/request'
 import { createLogger } from '@/lib/logger'
 import {
   getRequestContext,
@@ -105,36 +107,30 @@ function parseActionSegments(
   return rest.split('/').filter(Boolean)
 }
 
+/** A passkey response may hold 64 KiB of JSON, up to three times that in a form. */
+const AUTH_BODY_LIMIT = 256 * 1024
+
 async function readBodyParams(
   request: Request
 ): Promise<Record<string, string>> {
   const contentType = request.headers.get('content-type')?.toLowerCase() ?? ''
-  if (contentType.includes('application/json')) {
-    try {
-      const parsed = (await request.json()) as Record<string, unknown>
-      const out: Record<string, string> = {}
-      if (parsed && typeof parsed === 'object') {
-        for (const [key, value] of Object.entries(parsed)) {
-          if (typeof value === 'string') out[key] = value
-          else if (typeof value === 'number' || typeof value === 'boolean')
-            out[key] = String(value)
-        }
-      }
-      return out
-    } catch {
-      return {}
-    }
-  }
   try {
-    const text = await request.text()
-    if (!text) return {}
-    const params = new URLSearchParams(text)
+    const text = (await readBody(request, AUTH_BODY_LIMIT)).toString('utf8')
+    if (!contentType.includes('application/json')) {
+      return Object.fromEntries(new URLSearchParams(text))
+    }
+    const parsed = JSON.parse(text) as Record<string, unknown>
     const out: Record<string, string> = {}
-    for (const [key, value] of params.entries()) {
-      out[key] = value
+    if (parsed && typeof parsed === 'object') {
+      for (const [key, value] of Object.entries(parsed)) {
+        if (typeof value === 'string') out[key] = value
+        else if (typeof value === 'number' || typeof value === 'boolean')
+          out[key] = String(value)
+      }
     }
     return out
-  } catch {
+  } catch (error) {
+    if (error instanceof HttpError) throw error
     return {}
   }
 }
@@ -724,10 +720,11 @@ export async function handleAuthRequest(
   options: AuthHandlerOptions = {}
 ): Promise<Response> {
   const segments = parseActionSegments(request, actionSegments)
-  if (getRequestContext()) {
-    return dispatchAuthRequest(request, segments, options)
-  }
-  return withRequestContext(request, () =>
-    dispatchAuthRequest(request, segments, options)
-  )
+  const answer = () =>
+    dispatchAuthRequest(request, segments, options).catch((error: unknown) => {
+      if (error instanceof HttpError && error.status === 413)
+        return jsonResponse({ error: error.message }, { status: 413 })
+      throw error
+    })
+  return getRequestContext() ? answer() : withRequestContext(request, answer)
 }
