@@ -86,6 +86,14 @@ export async function processImageOCRTask({
     })
     return { success: true, text, confidence }
   } catch (error) {
+    // Deleted while it was read: nothing is wrong, and nothing is left to
+    // record or to try again. A lookup that fails doesn't hide the error.
+    const kept = await prisma.file
+      .findUnique({ where: { id: fileId }, select: { id: true } })
+      .catch(() => true)
+    if (!kept)
+      return { success: false, error: 'The file was deleted', unreadable: true }
+
     await recordAudit({
       ...target,
       action: 'ocr.failed',
