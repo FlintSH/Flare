@@ -20,6 +20,7 @@ const harness = vi.hoisted(() => ({
   search: '',
   refresh: vi.fn(),
   toast: vi.fn(),
+  dismiss: vi.fn(),
 }))
 
 vi.mock('@/lib/auth/client', () => ({
@@ -40,7 +41,7 @@ vi.mock('@/lib/router/navigation', () => ({
   useLinkStatus: () => ({ pending: false }),
 }))
 vi.mock('@/hooks/use-toast', () => ({
-  useToast: () => ({ toast: harness.toast }),
+  useToast: () => ({ toast: harness.toast, dismiss: harness.dismiss }),
 }))
 const list = <T>(items: T[]) => ({
   loading: false,
@@ -279,6 +280,26 @@ describe('the list of upload settings', () => {
     fireEvent.click(within(dialog).getByRole('button', { name: /^Access: / }))
     await screen.findByRole('radio', { name: /^Public/ })
     expect(screen.queryByText(/^Use inherited setting/)).toBeNull()
+  })
+
+  it('takes away an earlier Undo before the Default’s editor saves', async () => {
+    serve(plainProfiles)
+    show(createElement(ProfileManager))
+    fireEvent.click(await screen.findByRole('button', { name: /^Default/ }))
+    const dialog = await screen.findByRole('dialog', { name: 'Default' })
+    fireEvent.click(within(dialog).getByRole('button', { name: /^Access: / }))
+    fireEvent.click(await screen.findByRole('radio', { name: /^Public/ }))
+    expect(harness.dismiss).not.toHaveBeenCalled()
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Save' }))
+    await waitFor(() =>
+      expect(calls('/api/upload-profiles/pd', 'PUT')).toHaveLength(1)
+    )
+    const save = fetchMock.mock.calls.findIndex(
+      ([, init]) => init?.method === 'PUT'
+    )
+    expect(harness.dismiss.mock.invocationCallOrder[0]).toBeLessThan(
+      fetchMock.mock.invocationCallOrder[save]
+    )
   })
 
   it('asks before deleting and says its connections keep the settings', async () => {

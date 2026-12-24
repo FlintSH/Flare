@@ -133,7 +133,7 @@ const takesDefaultName = (target: EditorTarget, draft: EditorDraft) =>
  */
 export function ProfileManager() {
   const { data, error } = useUploadProfiles()
-  const { toast } = useToast()
+  const { toast, dismiss } = useToast()
   const refreshProfiles = useAccountRefresh(UPLOAD_PROFILES)
   const { settle, saveDefault } = useSaveDefaults()
   const summary = useSettingsSummary(data?.canShare)
@@ -191,6 +191,8 @@ export function ProfileManager() {
         )
         toast({ title: `${saved.name} saved` })
       } else {
+        // An Undo still offered for an earlier save could delete this one.
+        dismiss()
         await saveDefaultUploadSettings(
           // The profile as the editor opened it, so a change made elsewhere
           // since then is refused instead of written over.
