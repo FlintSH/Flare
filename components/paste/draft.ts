@@ -28,17 +28,14 @@ const warn = (event: BeforeUnloadEvent) => event.preventDefault()
 
 /** Asks before the tab goes away exactly while a draft holds text. */
 function guard() {
-  if (typeof window === 'undefined') return
   if (kept?.draft.content.trim()) window.addEventListener('beforeunload', warn)
   else window.removeEventListener('beforeunload', warn)
 }
 
-/** The draft of the signed-in account, or an empty one. */
 export function readDraft(owner: string): PasteDraft {
   return kept?.owner === owner ? kept.draft : EMPTY
 }
 
-/** Keeps the draft. */
 export function writeDraft(owner: string, draft: PasteDraft) {
   kept = draft.content || draft.name ? { owner, draft } : null
   guard()
