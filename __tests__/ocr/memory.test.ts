@@ -13,15 +13,13 @@ vi.mock('node:fs', () => ({
 
 const MB = 1024 ** 2
 
-function limitWith(memory: number, hostSwap?: number, swapMax?: string) {
-  vi.spyOn(process, 'constrainedMemory').mockReturnValue(memory * MB)
-  if (hostSwap !== undefined)
-    files.set(
-      '/proc/meminfo',
-      `MemTotal:       8000000 kB\nSwapTotal:      ${hostSwap * 1024} kB\n`
-    )
-  if (swapMax !== undefined)
-    files.set('/sys/fs/cgroup/memory.swap.max', `${swapMax}\n`)
+/** 512 MB of memory on a machine with 2 GB of swap. */
+function limitWith(cgroup: string, swapMax: Record<string, string> = {}) {
+  vi.spyOn(process, 'constrainedMemory').mockReturnValue(512 * MB)
+  files.set('/proc/meminfo', 'MemTotal: 8000000 kB\nSwapTotal: 2097152 kB\n')
+  files.set('/proc/self/cgroup', cgroup)
+  for (const [folder, limit] of Object.entries(swapMax))
+    files.set(`/sys/fs/cgroup${folder}/memory.swap.max`, `${limit}\n`)
   return memoryLimit() / MB
 }
 
@@ -31,19 +29,25 @@ afterEach(() => {
 })
 
 describe('the memory OCR has to fit in', () => {
-  it('is what there is, with the swap a machine has', () => {
-    expect(limitWith(480, 0)).toBe(480)
-    expect(limitWith(480, 1024)).toBe(1504)
+  it('counts the swap a container may use', () => {
+    expect(limitWith('0::/\n', { '': '0' })).toBe(512)
+    expect(limitWith('0::/\n', { '': String(512 * MB) })).toBe(1024)
+    expect(limitWith('0::/\n', { '': 'max' })).toBe(2560)
   })
 
-  it('counts only the swap a container may use', () => {
-    expect(limitWith(512, 2048, '0')).toBe(512)
-    expect(limitWith(512, 2048, String(512 * MB))).toBe(1024)
-    expect(limitWith(512, 0, String(512 * MB))).toBe(512)
-    expect(limitWith(512, 2048, 'max')).toBe(2560)
+  it('follows a service to its own limit and those around it', () => {
+    const service = '0::/system.slice/flare.service\n'
+    const own = '/system.slice/flare.service'
+    expect(limitWith(service, { [own]: '0', '/system.slice': 'max' })).toBe(512)
+    expect(limitWith(service, { [own]: 'max', '/system.slice': '0' })).toBe(512)
+    expect(limitWith(service, { [own]: 'max', '/system.slice': 'max' })).toBe(
+      2560
+    )
   })
 
-  it('never seems short where nothing says how much swap there is', () => {
-    expect(limitWith(512)).toBe(Infinity)
+  it('counts no swap where nothing says how much may be used', () => {
+    expect(limitWith('9:memory:/docker/1\n0::/docker/1\n')).toBe(512)
+    files.delete('/proc/self/cgroup')
+    expect(memoryLimit() / MB).toBe(512)
   })
 })

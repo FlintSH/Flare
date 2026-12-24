@@ -1,12 +1,32 @@
 import { readFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
 
-/** The number a system file gives; Infinity when it gives none. */
-function number(path, pattern) {
+/** What the first group of `pattern` matches in a system file, if anything. */
+function read(path, pattern) {
   try {
-    return Number(pattern.exec(readFileSync(path, 'utf8'))?.[1] ?? Infinity)
+    return pattern.exec(readFileSync(path, 'utf8'))?.[1]
   } catch {
-    return Infinity
+    return undefined
   }
+}
+
+/**
+ * The swap this process may use: the machine's, or less when its cgroup or
+ * one around it has a limit. None where nothing says, as with cgroup v1:
+ * finding a little less text beats finding none.
+ */
+function usableSwap() {
+  const limits = []
+  let folder = read('/proc/self/cgroup', /^0::(\/.*)$/m)
+  while (folder) {
+    const path = join('/sys/fs/cgroup', folder, 'memory.swap.max')
+    const limit = read(path, /^(max|\d+)/)
+    if (limit) limits.push(limit === 'max' ? Infinity : Number(limit))
+    folder = folder === '/' ? undefined : dirname(folder)
+  }
+  if (!limits.length) return 0
+  const machine = Number(read('/proc/meminfo', /^SwapTotal:\s+(\d+)/m) ?? 0)
+  return Math.min(machine * 1024, ...limits)
 }
 
 /**
@@ -14,9 +34,5 @@ function number(path, pattern) {
  * limit or the machine's memory, and the swap either may use.
  */
 export function memoryLimit() {
-  const swap = Math.min(
-    number('/proc/meminfo', /^SwapTotal:\s+(\d+)/m) * 1024,
-    number('/sys/fs/cgroup/memory.swap.max', /^(\d+)/)
-  )
-  return process.constrainedMemory() + swap
+  return process.constrainedMemory() + usableSwap()
 }
