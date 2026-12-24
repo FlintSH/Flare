@@ -164,12 +164,8 @@ const oidcErrorParams = {
   OidcError
 >
 
-function reports(error: unknown, ...codes: SignInError[]) {
-  return error instanceof Error && (codes as string[]).includes(error.message)
-}
-
-function passkeyAttemptId(response?: string) {
-  if (!response || response.length > 65536) return undefined
+function passkeyAttemptId(response: string) {
+  if (response.length > 65536) return undefined
   try {
     const id = JSON.parse(response).id
     return typeof id === 'string' && id.length <= 2048 ? id : undefined
@@ -201,13 +197,11 @@ async function trackLoginAttempt<T>(
       )
     return result
   } catch (error) {
-    // Asking for the second step is not a failed sign-in. Do not amplify rate-limited traffic into unlimited history writes.
+    // Asking for the second step and a database failure are not failed sign-ins.
+    // Do not amplify rate-limited traffic into unlimited history writes.
     if (
-      !reports(
-        error,
-        SignInError.TwoFactorRequired,
-        SignInError.TooManyAttempts
-      )
+      error instanceof Error &&
+      error.message === SignInError.PasskeyRequired
     ) {
       await recordFailedLogin(
         method,
@@ -338,15 +332,8 @@ export const authOptions: AuthOptions = {
               }
               return authenticated
             } catch (error) {
-              if (
-                reports(
-                  error,
-                  SignInError.TwoFactorRequired,
-                  SignInError.PasskeyRequired
-                )
-              )
-                throw error
-              if (error instanceof SecurityError && error.status === 429)
+              if (!(error instanceof SecurityError)) throw error
+              if (error.status === 429)
                 throw new Error(SignInError.TooManyAttempts)
               return null
             }
@@ -367,14 +354,15 @@ export const authOptions: AuthOptions = {
           !credentials?.challengeId ||
           !credentials.response ||
           credentials.challengeId.length > 100 ||
-          credentials.response.length > 65536 ||
           (credentials.expectedUserId?.length || 0) > 128
         )
           return null
+        const passkeyId = passkeyAttemptId(credentials.response)
+        if (!passkeyId) return null
         return trackLoginAttempt(
           'passkey',
           req.headers,
-          { passkeyId: passkeyAttemptId(credentials?.response) },
+          { passkeyId },
           async () => {
             try {
               const ip = clientIp(headerRecord(req.headers)) ?? 'unknown'
@@ -394,7 +382,8 @@ export const authOptions: AuthOptions = {
                 sessionVersion: user.sessionVersion,
               }
             } catch (error) {
-              if (error instanceof SecurityError && error.status === 429)
+              if (!(error instanceof SecurityError)) throw error
+              if (error.status === 429)
                 throw new Error(SignInError.TooManyAttempts)
               return null
             }
@@ -442,7 +431,8 @@ export const authOptions: AuthOptions = {
                 sessionVersion: user.sessionVersion,
               }
             } catch (error) {
-              if (error instanceof SecurityError && error.status === 429)
+              if (!(error instanceof SecurityError)) throw error
+              if (error.status === 429)
                 throw new Error(SignInError.TooManyAttempts)
               return null
             }

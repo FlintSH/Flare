@@ -25,13 +25,12 @@ export function ProfileDeleteAccount({ canExport }: { canExport: boolean }) {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [open, setOpen] = useState(false)
-  const failed = (cause: unknown) =>
-    setError(
-      cause instanceof Error
-        ? cause.message
-        : 'Couldn’t delete your account. Try again.'
-    )
-  const signOut = useSignOut({ onError: failed })
+  const signOut = useSignOut({
+    onError: () =>
+      setError(
+        'Your account was deleted, but Flare couldn’t sign you out. Reload the page.'
+      ),
+  })
 
   async function removeAccount() {
     setBusy(true)
@@ -43,7 +42,11 @@ export function ProfileDeleteAccount({ canExport }: { canExport: boolean }) {
       })
       await signOut()
     } catch (cause) {
-      failed(cause)
+      setError(
+        cause instanceof Error
+          ? cause.message
+          : 'Couldn’t delete your account. Try again.'
+      )
     }
     setBusy(false)
   }

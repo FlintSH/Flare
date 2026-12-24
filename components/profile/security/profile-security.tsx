@@ -46,7 +46,14 @@ export function ProfileSecurity({ onUpdate }: ProfileSecurityProps) {
       variant: 'destructive',
     })
   }
-  const signOut = useSignOut({ onError: (error) => changeFailed(error, true) })
+  const signOut = useSignOut({
+    onError: () =>
+      toast({
+        title: 'Password updated',
+        description:
+          'Flare couldn’t sign you out. Reload the page to sign in again.',
+      }),
+  })
 
   /** Changes the password; `stage` records once the change has reached the server. */
   async function changePassword(stage: { mutationStarted: boolean }) {

@@ -18,6 +18,9 @@ import {
   TOTP_DIGITS,
   TOTP_PLACEHOLDER,
 } from '@/lib/auth/security/policy'
+import { SSO_START_FAILED } from '@/lib/auth/sign-in'
+
+import { useToast } from '@/hooks/use-toast'
 
 import { PasskeyConfirmation } from './passkey-confirmation'
 
@@ -70,6 +73,7 @@ function RecentProof({ status }: { status: SecurityStatus }) {
 }
 
 function SsoProof({ busy }: { busy: boolean }) {
+  const { toast } = useToast()
   return (
     <div className="space-y-3 rounded-xl border bg-muted/30 p-4">
       <p className="text-sm text-muted-foreground">
@@ -82,7 +86,9 @@ function SsoProof({ busy }: { busy: boolean }) {
         onClick={() =>
           signIn('oidc', {
             callbackUrl: '/dashboard/profile#sign-in-security',
-          })
+          }).catch(() =>
+            toast({ title: SSO_START_FAILED, variant: 'destructive' })
+          )
         }
       >
         Confirm with SSO

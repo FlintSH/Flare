@@ -4,6 +4,7 @@ import { getRequestContext, oncePerRequest } from '@/lib/runtime/request-scope'
 
 import { sessionAccount } from './account'
 import { type AuthJWT, getToken } from './jwt'
+import { SecurityError } from './security/shared'
 import { findBrowserSession, validateBrowserSession } from './sessions'
 
 export interface SessionUser {
@@ -30,7 +31,8 @@ export interface Session {
 /**
  * Validates an existing session JWT against the live account row and browser
  * session record, refreshing account profile/standing fields and recording the
- * audit actor. Throws when the session has been invalidated.
+ * audit actor. Throws a 401 `SecurityError` when the session has been
+ * invalidated; any other error leaves open whether it still counts.
  */
 export async function validateExistingToken(token: AuthJWT): Promise<AuthJWT> {
   // The account and the browser session are independent reads, so one
@@ -41,18 +43,21 @@ export async function validateExistingToken(token: AuthJWT): Promise<AuthJWT> {
   ])
 
   if (!freshUser) {
-    throw new Error('Session invalidated: User not found')
+    throw new SecurityError('Session invalidated: User not found', 401)
   }
 
   if (token.sessionVersion !== freshUser.sessionVersion) {
-    throw new Error('Session invalidated: Version mismatch')
+    throw new SecurityError('Session invalidated: Version mismatch', 401)
   }
 
   if (
     freshUser.passkeyRequired &&
     !['passkey', 'passkey-recovery'].includes(token.authMethod || '')
   ) {
-    throw new Error('Session invalidated: Passkey sign-in required')
+    throw new SecurityError(
+      'Session invalidated: Passkey sign-in required',
+      401
+    )
   }
 
   const activeSession = await validateBrowserSession(
@@ -73,6 +78,11 @@ export async function validateExistingToken(token: AuthJWT): Promise<AuthJWT> {
   token.emailAccessRequired = freshUser.emailAccessRequired
 
   return token
+}
+
+/** Whether `validateExistingToken` found the session over, rather than failing to check it. */
+export function sessionEnded(error: unknown) {
+  return error instanceof SecurityError && error.status === 401
 }
 
 /** Projects a validated JWT and its live account roles/permissions into a `Session`. */
@@ -104,8 +114,9 @@ async function resolveSessionForRequest(
   try {
     const refreshed = await validateExistingToken({ ...token })
     return await buildSessionFromToken(refreshed)
-  } catch {
-    return null
+  } catch (error) {
+    if (sessionEnded(error)) return null
+    throw error
   }
 }
 

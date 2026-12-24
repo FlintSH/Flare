@@ -161,7 +161,7 @@ describe('deleting your account', () => {
     fetchMock.mockResolvedValueOnce(new Response(null, { status: 204 }))
     vi.mocked(signOut).mockRejectedValueOnce(new TypeError('Failed to fetch'))
     await deleteAccount()
-    expect(shownError()).toBe('Failed to fetch')
+    expect(shownError()).toMatch(/^Your account was deleted, but/)
     expect(harness.toast).not.toHaveBeenCalled()
   })
 })
