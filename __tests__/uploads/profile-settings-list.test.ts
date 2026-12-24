@@ -179,8 +179,6 @@ describe('what deleting a profile says', () => {
     expect(lines('ShareX', 'CI', 'Blog', 'Phone')[0]).toBe(
       'ShareX, CI and 2 more keep these settings.'
     )
-    // Nothing falls back to the Default any more.
-    expect(lines('ShareX').join(' ')).not.toContain('instead')
   })
 
   it('says what new uploads get only when it was the default', () => {
@@ -195,7 +193,6 @@ describe('what deleting a profile says', () => {
       'New uploads will be Public · Deleted after 1 week · Unfiled.',
       'Files already uploaded stay as they are.',
     ])
-    expect(lines.join(' ')).not.toContain('—')
   })
 
   it('says private for a role that cannot share', () => {

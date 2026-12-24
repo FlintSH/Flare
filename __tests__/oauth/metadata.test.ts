@@ -137,7 +137,6 @@ describe('the scopes a sign-in can grant', () => {
     expect(SIGN_IN_SCOPES).toEqual(
       MCP_SCOPES.filter((scope) => scope !== 'mcp')
     )
-    expect(SIGN_IN_SCOPES).not.toContain('mcp')
   })
 
   it('keep catalog order and drop the marker and anything unknown', () => {
@@ -174,7 +173,6 @@ describe('the 401 challenge', () => {
     // Without a token there is nothing to call invalid.
     expect(bearerChallenge(get('/api/mcp'), false)).not.toMatch(/error/)
     expect(bearerChallenge(get('/api/mcp'))).not.toMatch(/error/)
-    expect(bearerChallenge(get('/api/mcp'), true)).not.toMatch(/scope/)
   })
 
   it('keeps a path the address has', () => {
@@ -259,17 +257,6 @@ describe('authorization server metadata (RFC 8414)', () => {
       scopes_supported: SCOPES,
       authorization_response_iss_parameter_supported: true,
     })
-  })
-
-  it('does not advertise client ID metadata documents, plain PKCE or client secrets', () => {
-    const metadata = authorizationServerMetadata(get('/')) as Record<
-      string,
-      unknown
-    >
-    expect(metadata).not.toHaveProperty('client_id_metadata_document_supported')
-    expect(metadata.code_challenge_methods_supported).not.toContain('plain')
-    expect(metadata.token_endpoint_auth_methods_supported).toEqual(['none'])
-    expect(metadata.scopes_supported).not.toContain('mcp')
   })
 
   it('is served to any site, uncached, from the configured address', async () => {

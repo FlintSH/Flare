@@ -425,7 +425,6 @@ describeMatrix('access matrix: export, search, tags, and folders', () => {
       query
     )
     expect(otherScored.map((s) => s.fileId)).toEqual([otherFile.id])
-    expect(otherScored.map((s) => s.fileId)).not.toContain(ownerFile.id)
 
     // /api/search rejects anonymous, named token, legacy token, and cross-origin
     expect(

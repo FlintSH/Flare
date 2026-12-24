@@ -205,7 +205,6 @@ describe('the tool list and the catalog', () => {
       'send_test_email',
       'update_instance_appearance',
     ])
-    expect(TOOL_NAMES).toHaveLength(46)
   })
 
   it('lets exactly the tools whose rows have moderation needs take an account', () => {

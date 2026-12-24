@@ -152,7 +152,6 @@ describe('reaching a recorded S3 target', () => {
     save({ provider: 's3', s3 })
     const restored = await getStorageProvider()
     expect(restored).toBe(historical)
-    expect(restored).not.toBe(initial)
   })
 
   it('invalidates the active S3 cache when a historical S3 lookup retires it under changed credentials', async () => {

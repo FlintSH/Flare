@@ -44,7 +44,6 @@ describe('next-auth v4.24.15 JWE & HKDF compatibility', () => {
       )
     )
     expect(emptySalt).toEqual(expectedEmpty)
-    expect(emptySalt.byteLength).toBe(32)
 
     const withSalt = deriveNextAuthKey(COMPAT_SECRET, 'next-auth.state')
     const expectedSalted = new Uint8Array(
@@ -57,7 +56,6 @@ describe('next-auth v4.24.15 JWE & HKDF compatibility', () => {
       )
     )
     expect(withSalt).toEqual(expectedSalted)
-    expect(withSalt).not.toEqual(emptySalt)
   })
 
   it('decrypts a real session JWE issued by next-auth@4.24.15', async () => {

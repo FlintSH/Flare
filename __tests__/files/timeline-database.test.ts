@@ -287,7 +287,6 @@ suite('file timeline against disposable PostgreSQL', () => {
       page.data.map((row: { id: string }) => row.id)
     )
     expect(ids).toEqual(rows.map((row) => row.id).sort())
-    expect(new Set(ids).size).toBe(109)
     expect((await getTimeline({ sortBy: 'oldest' })).buckets[0].count).toBe(1)
   })
 

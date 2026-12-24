@@ -1089,6 +1089,25 @@ describe('refreshing', () => {
       expect(retryAfter).toBeLessThanOrEqual(60)
     })
 
+    it('waits for the thirtieth newest pair when repeated answers went past the limit', async () => {
+      const older = 4
+      let held = await connect()
+      for (let index = 1; index < older; index++) held = await refreshed(held)
+      for (const row of db.tables.tokens)
+        row.createdAt = new Date(Date.now() - 40 * MINUTE)
+      for (let index = older + 1; index < PAIRS_PER_HOUR; index++)
+        held = await refreshed(held)
+      // The client asks for the last pair five times, as after lost answers.
+      let newest = held
+      for (let index = 0; index < 5; index++) newest = await refreshed(held)
+      expect(db.tables.tokens).toHaveLength(PAIRS_PER_HOUR + 4)
+      // The four older pairs leave the hour in 20 minutes, which is not enough.
+      expect(await overLimit(newest)).toBeGreaterThan(3590)
+      for (const row of db.tables.tokens.slice(0, older + 1))
+        row.createdAt = new Date(Date.now() - 61 * MINUTE)
+      await refreshed(newest)
+    })
+
     it('takes the same refresh token once there is room', async () => {
       const newest = await atTheLimit()
       await overLimit(newest)

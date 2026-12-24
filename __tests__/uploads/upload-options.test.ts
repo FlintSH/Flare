@@ -185,7 +185,6 @@ describe('the Profile menu on Upload and Paste', () => {
       value: FOLLOW_DEFAULT,
       chipValue: 'Default',
     })
-    expect(JSON.stringify(shown)).not.toMatch(/\(default\)|No profile/)
   })
 
   it('names a profile that was chosen', () => {

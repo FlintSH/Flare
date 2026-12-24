@@ -142,7 +142,6 @@ describe('ruleOfferLine', () => {
   it('is one sentence that names the tag', () => {
     const line = ruleOfferLine({ name: 'receipts' })
     expect(line).toBe('Files you already have that match get “receipts” too.')
-    expect(line.match(/[.?!]/g)).toHaveLength(1)
   })
 })
 

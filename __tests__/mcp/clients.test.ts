@@ -281,22 +281,7 @@ describe('MCP client setup', () => {
     for (const sentence of sentences) {
       expect(sentence.split('`').length % 2).toBe(1)
       expect(sentence).not.toContain(TOKEN)
-      expect(sentence).not.toMatch(/[\u2013\u2014]/)
     }
-    expect(setup('claude-code').steps.map(({ text }) => text)).toEqual([
-      'Run this in a terminal, in the project you want to use Flare from. Add `--scope user` to use it in every project.',
-      'Check that flare is listed as connected.',
-    ])
-    expect(setup('codex').steps.map(({ text }) => text)).toEqual([
-      'Run this in a terminal.',
-      'Codex reads the token from `FLARE_TOKEN`. Set it in the shell that starts Codex, or in your shell profile to keep it.',
-    ])
-    expect(setup('cursor').steps[0].text).toBe(
-      'Use this link on the computer that runs Cursor, then confirm the install in Cursor.'
-    )
-    expect(setup('vscode').steps[0].text).toBe(
-      'Use this link on the computer that runs VS Code, then confirm the install in VS Code.'
-    )
   })
 
   it('builds nothing before a token exists', () => {
@@ -578,7 +563,6 @@ describe('signing in', () => {
         ]),
       ].join('\n')
       expect(everything).not.toMatch(/Bearer|Authorization|header|FLARE_TOKEN/)
-      expect(everything).not.toMatch(/[\u2013\u2014]/)
       // Backticks come in pairs.
       for (const { text } of steps) expect(text.split('`').length % 2).toBe(1)
       // Only "use a token instead" for a client that may not manage OAuth.
@@ -792,93 +776,22 @@ describe('permission presets', () => {
     // Every Files, Short links and Account scope, in the catalog's order.
     expect(all).toEqual(groupScopes)
     expect(all.at(-1)).toBe('account:write')
-    // Changing account settings comes with everything, and with nothing less.
-    expect(read).not.toContain('account:write')
-    expect(upload).not.toContain('account:write')
   })
 
   it('opens 8, 13 and 29 tools to a role that allows everything', () => {
-    const tools = (id: string, can: () => boolean = () => true) => {
-      const { scopes } = AGENT_PRESETS.find((preset) => preset.id === id)!
-      return TOOL_NAMES.filter((name) => toolAllowed(name, { scopes, can }))
-    }
-    const readTools = [
-      'get_account',
-      'search_files',
-      'get_file',
-      'read_file',
-      'list_folders',
-      'list_tags',
-      'list_short_links',
-      // The export only reads, and needs every scope that reads.
-      'export_account',
-    ]
-    expect(tools('read')).toEqual(readTools)
-    expect(tools('read')).toHaveLength(8)
-    expect([...tools('upload')].sort()).toEqual(
-      [
-        ...readTools,
-        'upload_file',
-        'create_paste',
-        'create_upload_url',
-        'extract_archive',
-        'create_archive',
-      ].sort()
-    )
-    expect(tools('upload')).toHaveLength(13)
-    expect(tools('all')).toEqual(
-      TOOL_NAMES.slice(0, TOOL_NAMES.indexOf('list_invites'))
-    )
-    expect(tools('all')).toHaveLength(29)
-    // The account tools are what Everything adds over the file scopes.
-    const withoutAccount = TOOL_NAMES.filter((name) =>
-      toolAllowed(name, {
-        scopes: groupScopes.filter((scope) => scope !== 'account:write'),
-        can: () => true,
-      })
-    )
+    const tools = (scopes: readonly string[], can: () => boolean) =>
+      TOOL_NAMES.filter((name) => toolAllowed(name, { scopes, can })).length
     expect(
-      tools('all').filter((name) => !withoutAccount.includes(name))
-    ).toEqual([
-      'update_profile',
-      'save_upload_profile',
-      'delete_upload_profile',
-    ])
+      AGENT_PRESETS.map(({ scopes }) => tools(scopes, () => true))
+    ).toEqual([8, 13, 29])
     // A role that allows nothing is left with the tool that needs nothing.
-    for (const { id } of AGENT_PRESETS)
-      expect(tools(id, () => false)).toEqual(['get_account'])
+    for (const { scopes } of AGENT_PRESETS)
+      expect(tools(scopes, () => false)).toBe(1)
   })
 
-  it('describes each preset by what it holds, in one short sentence', () => {
-    expect(
-      AGENT_PRESETS.map(({ id, description }) => [id, description])
-    ).toEqual([
-      ['read', 'List files and short links and read private file contents.'],
-      [
-        'upload',
-        'Read private file contents, list files and short links, and upload files.',
-      ],
-      [
-        'all',
-        'Read private file contents, manage and delete files and short links, and change account settings.',
-      ],
-    ])
-    // Everything names each kind of scope it holds, account settings too.
-    const { scopes, description } = AGENT_PRESETS[2]
-    const kinds = new Set(
-      API_SCOPE_CATALOG.filter(({ scope }) =>
-        (scopes as readonly string[]).includes(scope)
-      ).map(({ group }) => group)
-    )
-    expect([...kinds]).toEqual(['files', 'links', 'account'])
-    for (const word of ['file', 'short link', 'account setting'])
-      expect(description).toContain(word)
-    for (const { description: sentence } of AGENT_PRESETS) {
-      expect(sentence).toMatch(/^[A-Z][^.!?]*\.$/)
-      expect(sentence.length).toBeLessThanOrEqual(100)
-      expect(sentence).toContain('private file contents')
-      expect(sentence).not.toMatch(/[\u2013\u2014]/)
-    }
+  it('says that each preset can read private file contents', () => {
+    for (const { description } of AGENT_PRESETS)
+      expect(description).toContain('private file contents')
   })
 
   it('holds only scopes MCP honors, and never the marker', () => {

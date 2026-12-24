@@ -78,7 +78,6 @@ describe('OIDC configuration migration', () => {
     })
 
     expect(parsed.settings.general.oidc).toEqual(currentOidc)
-    expect(parsed.settings.general.oidc).not.toHaveProperty('allowLinking')
   })
 })
 
