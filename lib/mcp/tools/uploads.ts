@@ -16,10 +16,11 @@ import {
   type UploadRequestOptions,
 } from '@/lib/uploads/schema'
 import { isoDateTimeWithOffset } from '@/lib/utils/iso-datetime'
+import { formatBytes } from '@/lib/utils/size'
 
 import type { AgentPrincipal } from '../auth'
 import { TOOL_CATALOG, type ToolName } from '../catalog'
-import { compact, readableBytes } from '../results'
+import { compact } from '../results'
 import { type ToolContext, ToolError, defineTool } from '../tool'
 import { UPLOAD_MINUTES, createUploadUrl } from '../transfer'
 import {
@@ -184,7 +185,7 @@ async function inlineType(bytes: Uint8Array, isText: boolean): Promise<string> {
 
 const tooLarge = (field: string, bytes: number, limit: number) =>
   new ToolError(
-    `\`${field}\` is ${bytes} bytes; this tool takes up to ${limit} (${readableBytes(limit)}). For anything larger, call create_upload_url and run the curl command it returns.`
+    `\`${field}\` is ${bytes} bytes; this tool takes up to ${limit} (${formatBytes(limit)}). For anything larger, call create_upload_url and run the curl command it returns.`
   )
 
 function utf8(field: string, text: string): Buffer {
@@ -299,7 +300,7 @@ async function publishInline(
 
 const uploadFile = defineTool({
   name: 'upload_file',
-  description: `Upload a small file whose contents are in this conversation: \`text\` up to ${readableBytes(MAX_TEXT_BYTES)}, or \`base64\` up to ${readableBytes(MAX_BASE64_BYTES)} for binary data. Returns the new file's ID and links. ${DEFAULTS_NOTE} For a file on disk, or anything larger, call create_upload_url instead, so the bytes do not pass through this conversation.`,
+  description: `Upload a small file whose contents are in this conversation: \`text\` up to ${formatBytes(MAX_TEXT_BYTES)}, or \`base64\` up to ${formatBytes(MAX_BASE64_BYTES)} for binary data. Returns the new file's ID and links. ${DEFAULTS_NOTE} For a file on disk, or anything larger, call create_upload_url instead, so the bytes do not pass through this conversation.`,
   input: z.object({
     filename,
     text: z.string().optional().describe('The contents as UTF-8 text'),
@@ -342,7 +343,7 @@ const uploadFile = defineTool({
 
 const createPaste = defineTool({
   name: 'create_paste',
-  description: `Share text or code as a paste, up to ${readableBytes(MAX_TEXT_BYTES)}. The extension of \`filename\` picks the syntax highlighting, such as snippet.py. Returns the paste's ID and links. ${DEFAULTS_NOTE}`,
+  description: `Share text or code as a paste, up to ${formatBytes(MAX_TEXT_BYTES)}. The extension of \`filename\` picks the syntax highlighting, such as snippet.py. Returns the paste's ID and links. ${DEFAULTS_NOTE}`,
   input: z.object({
     content: z.string().min(1).describe('The text or code to share'),
     filename: filename.optional().describe('Default paste.txt'),

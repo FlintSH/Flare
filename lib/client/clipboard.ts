@@ -7,8 +7,8 @@
  * arrives.
  */
 export function copyWhenReady(text: Promise<string>): Promise<boolean> {
-  const clipboard =
-    typeof navigator === 'undefined' ? null : navigator.clipboard
+  // Missing on plain HTTP, except on localhost.
+  const { clipboard } = navigator
   if (!clipboard)
     return text.then(
       () => false,
@@ -45,8 +45,7 @@ function writeText(text: Promise<string>) {
 
 /** Copies text now, from a click or key press. Answers whether it worked. */
 export function copyText(text: string): Promise<boolean> {
-  if (typeof navigator === 'undefined' || !navigator.clipboard)
-    return Promise.resolve(false)
+  if (!navigator.clipboard) return Promise.resolve(false)
   return navigator.clipboard.writeText(text).then(
     () => true,
     () => false

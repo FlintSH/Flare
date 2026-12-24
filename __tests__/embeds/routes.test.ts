@@ -144,7 +144,7 @@ describe('what a link-preview fetcher is sent', () => {
       'text/html; charset=utf-8'
     )
     const html = await response.text()
-    expect(html).toContain('<title>photo.png (2.00 MB)</title>')
+    expect(html).toContain('<title>photo.png (2 MB)</title>')
     expect(html).toContain(
       '<meta property="og:image" content="https://flare.example/owner/photo.png/raw">'
     )
@@ -391,7 +391,7 @@ describe('oEmbed', () => {
     expect(await response.json()).toEqual({
       version: '1.0',
       type: 'link',
-      title: 'photo.png (2.00 MB)',
+      title: 'photo.png (2 MB)',
       author_name: 'Mira',
       provider_name: 'Flare',
       provider_url: 'https://flare.example',

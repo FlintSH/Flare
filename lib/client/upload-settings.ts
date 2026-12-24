@@ -34,15 +34,11 @@ const postProfile = (input: NewProfile) =>
     fallback: SAVE_FAILED,
   })
 
-/**
- * Whether a name is the Default's. Only the Default goes by it, so no other
- * profile can be given it from here and be taken for the first row.
- */
+/** Only the Default goes by its name, so no other profile is given it here. */
 export function isDefaultName(name: string) {
   return name.trim().toLowerCase() === DEFAULT_PROFILE_NAME.toLowerCase()
 }
 
-/** Said when a profile is named like the Default. */
 export const DEFAULT_NAME_TAKEN = 'The Default already has that name.'
 
 /**
@@ -96,13 +92,9 @@ type SavedDefault = {
 
 /**
  * Saves `options` as the Default: into the account's default profile, or,
- * when it has none, into a profile named "Default" that becomes the default
- * (made now, unless one of that name is already there). Answers the profile
- * and `undo`, which puts back what was saved before.
- *
- * Counted as one write to the default, as it starts: read
- * `defaultsWritten.profile` right after calling, before the answer, to tell
- * later whether another write started since.
+ * when it has none, into a profile named "Default" that becomes the default.
+ * Counted as it starts: read `defaultsWritten.profile` right after calling to
+ * tell later whether another write started since.
  */
 export function saveDefaultUploadSettings(
   saved: SavedProfiles,

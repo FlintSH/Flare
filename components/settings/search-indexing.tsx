@@ -180,10 +180,9 @@ function Progress({
     parts.push(
       perMinute >= 1
         ? `${count(perMinute)} a minute`
-        : `one every ${Math.round(60 / perMinute)} s`
+        : `one every ${Math.round(60 / perMinute)} s`,
+      timeLeft(live.queued, perMinute)
     )
-    const remaining = timeLeft(live.queued, perMinute)
-    if (remaining) parts.push(remaining)
   } else parts.push('starting')
   // Screen readers hear the count in steps of ten, not every second.
   const heard =

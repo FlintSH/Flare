@@ -68,7 +68,7 @@ Select a line, then choose a placeholder under the fields to insert it at the cu
 | Placeholder        | Becomes                                           |
 | ------------------ | ------------------------------------------------- |
 | `{{filename}}`     | The file's name                                   |
-| `{{size}}`         | Its size, such as `1.80 MB`                       |
+| `{{size}}`         | Its size, such as `1.8 MB`                        |
 | `{{type}}`         | Its type, such as `PNG`, `MP4`, or `Plain text`   |
 | `{{uploader}}`     | The owner's display name                          |
 | `{{date}}`         | The upload date in UTC, such as `Nov 12, 2026`    |
