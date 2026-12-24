@@ -29,8 +29,8 @@ import {
   expiry,
   expiryAction,
   fixedUploads,
-  profileProof,
   requireNamedAction,
+  uploadProof,
   wordFor,
 } from './profile'
 import {
@@ -149,23 +149,6 @@ export function uploadProfileRow(
     tags: tags.length ? tags : undefined,
     folder: options.folderId ? folderPaths.get(options.folderId) : undefined,
   })
-}
-
-/** Whether two sets of options save the same choices, tag order aside. */
-function sameOptions(a: UploadProfileOptions, b: UploadProfileOptions) {
-  const choices = (options: UploadProfileOptions) =>
-    JSON.stringify(
-      Object.entries({
-        ...options,
-        // No tags and an empty list of tags are one choice.
-        tagIds: options.tagIds?.length ? [...options.tagIds].sort() : undefined,
-        // As are no folder and a folder saved as none.
-        folderId: options.folderId ?? undefined,
-      })
-        .filter(([, value]) => value !== undefined)
-        .sort(([left], [right]) => left.localeCompare(right))
-    )
-  return choices(a) === choices(b)
 }
 
 /** A database error worded as the profile routes word it. */
@@ -308,13 +291,13 @@ const saveUploadProfileTool = defineTool({
         )
     }
     const saved = current && profileView(current)
+    const changed =
+      !saved ||
+      args.name !== undefined ||
+      SETTING_ARGUMENTS.some((argument) => args[argument] !== undefined)
     if (saved) {
       setAuditTarget({ type: 'upload_profile', id: saved.id, name: saved.name })
-      const asks =
-        args.name !== undefined ||
-        args.make_default !== undefined ||
-        SETTING_ARGUMENTS.some((argument) => args[argument] !== undefined)
-      if (!asks)
+      if (!changed && args.make_default === undefined)
         throw new ToolError(
           'Nothing to change. Give a new `name`, a setting to change, or `make_default`.'
         )
@@ -369,10 +352,6 @@ const saveUploadProfileTool = defineTool({
       { name: args.name ?? saved?.name, options },
       { name: 'name' }
     )
-    const changed =
-      !saved ||
-      input.name !== saved.name ||
-      !sameOptions(input.options, saved.options)
 
     // The profile and the default are saved together, with the account
     // locked, and judged together by what they do to every upload, so a
@@ -391,7 +370,7 @@ const saveUploadProfileTool = defineTool({
           input: changed ? input : undefined,
           makeDefault: args.make_default,
         },
-        await profileProof(context, (state) => ({
+        await uploadProof(context, PROFILE_EFFECTS, (state) => ({
           ...state,
           // A profile that does not exist yet has no ID to go by.
           profiles: !saved
@@ -480,7 +459,7 @@ const deleteUploadProfileTool = defineTool({
     const deleted = await deleteProfile(
       userId,
       profile.id,
-      await profileProof(context, (state) => {
+      await uploadProof(context, PROFILE_EFFECTS, (state) => {
         wasDefault = state.defaultProfileId === profile.id
         return {
           ...state,

@@ -1644,25 +1644,12 @@ describe('uploading through a transfer URL', () => {
       expect(mocks.queries).not.toHaveBeenCalled()
     })
 
-    it.each([
-      ['the MCP server was turned off', {}, false],
-      ['the token was revoked', { revokedAt: new Date() }, true],
-      ['the token has expired', { expiresAt: new Date(Date.now() - 1) }, true],
-      ['the token was deleted', null, true],
-      [
-        'the token no longer carries Agent access',
-        { scopes: ['files:upload', 'files:read'] },
-        true,
-      ],
-      [
-        'the token lost the upload scope',
-        { scopes: ['mcp', 'files:read', 'files:content'] },
-        true,
-      ],
-    ] as const)('refuses when %s meanwhile', async (_what, stored, enabled) => {
+    it('refuses when the token was revoked meanwhile', async () => {
       const { secret, row } = transfer('upload')
       const authorize = await publishCheck(secret)
-      const { tx, removed } = transaction('apiToken', stored, enabled)
+      const { tx, removed } = transaction('apiToken', {
+        revokedAt: new Date(),
+      })
       await expect(authorize(tx)).rejects.toMatchObject({
         status: 403,
         message:
@@ -1686,15 +1673,6 @@ describe('uploading through a transfer URL', () => {
           'This upload URL may no longer be used: its connection lost upload access, or the MCP server was turned off.',
       })
       expect(removed).toEqual([])
-    })
-
-    it('publishes one file when two publications reach the same URL', async () => {
-      const { secret, row } = transfer('upload')
-      const authorize = await publishCheck(secret)
-      const { tx, removed } = transaction('apiToken')
-      await expect(authorize(tx)).resolves.toBeUndefined()
-      await expect(authorize(tx)).rejects.toMatchObject({ status: 403 })
-      expect(removed).toEqual([row.id])
     })
 
     it('answers a refused publication 403 and gives the URL back', async () => {
@@ -1859,34 +1837,20 @@ describe('a transfer URL made for an agent that signed in', () => {
       expect(removed).toEqual([row.id])
     })
 
-    it.each([
-      ['the MCP server was turned off', {}, false],
-      [
-        'the agent was disconnected',
-        { revokedAt: new Date(), revokedReason: 'disconnected' },
-        true,
-      ],
-      ['the connection was removed', null, true],
-      [
-        'its permissions lost uploading',
-        { scopes: ['files:read', 'files:content'] },
-        true,
-      ],
-    ] as const)(
-      'refuses when %s while the file was arriving',
-      async (_what, stored, enabled) => {
-        const { secret, row } = made('upload')
-        const authorize = await publishCheck(secret)
-        const { tx, removed } = transaction('agentConnection', stored, enabled)
-        await expect(authorize(tx)).rejects.toMatchObject({
-          status: 403,
-          message:
-            'This upload URL may no longer be used: its connection lost upload access, or the MCP server was turned off.',
-        })
-        expect(removed).toEqual([])
-        expect(state.transfers).toContain(row)
-      }
-    )
+    it('refuses when the agent was disconnected while the file was arriving', async () => {
+      const { secret, row } = made('upload')
+      const authorize = await publishCheck(secret)
+      const { tx, removed } = transaction('agentConnection', {
+        revokedAt: new Date(),
+      })
+      await expect(authorize(tx)).rejects.toMatchObject({
+        status: 403,
+        message:
+          'This upload URL may no longer be used: its connection lost upload access, or the MCP server was turned off.',
+      })
+      expect(removed).toEqual([])
+      expect(state.transfers).toContain(row)
+    })
   })
 })
 

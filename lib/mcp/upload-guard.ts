@@ -295,10 +295,6 @@ export type UploadEffects = Record<'DELETE' | 'SET_PRIVATE', string> & {
  * the tool's effect for every way of uploading that would start deleting,
  * hiding or publishing files, also for uploads that bring an expiry or an
  * action of their own and take the other half from what is saved.
- *
- * The effects are judged by the call's access as it began. The tool runs the
- * call's `recheck` after this in the same transaction, which asks for the
- * effects required here as the credential and the role are now.
  */
 export function uploadCheck(
   {

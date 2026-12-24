@@ -1,23 +1,15 @@
 import type { UserResponse } from '@/types/dto/user'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { type AuditContext, auditContext } from '@/lib/audit/context'
 import { EmailRateLimitError } from '@/lib/email/rate-limit'
 import { DEFAULT_EMAIL_CONFIG } from '@/lib/email/schema'
-import {
-  TOOL_CATALOG,
-  type ToolName,
-  type ToolRow,
-  needsMet,
-} from '@/lib/mcp/catalog'
-import {
-  type ToolContext,
-  type ToolDefinition,
-  ToolError,
-} from '@/lib/mcp/tool'
+import type { ToolName } from '@/lib/mcp/catalog'
+import { type ToolDefinition, ToolError } from '@/lib/mcp/tool'
 import { usersTools } from '@/lib/mcp/tools/users'
-import { type Permission, hasPermission } from '@/lib/permissions/catalog'
+import type { Permission } from '@/lib/permissions/catalog'
 import { PermissionError } from '@/lib/permissions/server'
+
+import { callerOf, toolNamed } from './harness'
 
 type FakeRole = {
   id: string
@@ -153,7 +145,6 @@ vi.mock('@/lib/auth/security/service', () => ({
   revokeSecuritySessions: mocks.revokeSessions,
 }))
 
-const ORIGIN = 'https://flare.test'
 const ACTOR = 'actor'
 
 const EVERYONE: FakeRole = {
@@ -200,71 +191,14 @@ const EVERY_PERMISSION: Permission[] = [
 const without = (...missing: Permission[]) =>
   EVERY_PERMISSION.filter((permission) => !missing.includes(permission))
 
-function contextFor(
-  name: ToolName,
-  scopes: readonly string[],
-  permissions: readonly Permission[]
-): ToolContext {
-  const user = {
-    id: ACTOR,
-    storageUsed: 0,
-    urlId: 'alex',
-    vanityId: null,
-    permissions: [...permissions],
-    roles: [],
-    randomizeFileUrls: false,
-    credential: 'token' as const,
-  }
-  const principal = {
-    user,
-    name: 'Alex',
-    scopes,
-    credentialKey: 'token:t1',
-    can: (permission: Permission) => hasPermission(user, permission),
-  }
-  const effect = (effectName: string) => {
-    const needs = (TOOL_CATALOG[name] as ToolRow).effects?.[effectName]
-    if (!needs) throw new Error(`${name} has no effect called ${effectName}`)
-    return needs
-  }
-  return {
-    principal,
-    request: new Request(`${ORIGIN}/api/mcp`, { method: 'POST' }),
-    origin: ORIGIN,
-    moderating: null,
-    mayModerate: false,
-    requireModeration: () => {},
-    allows: (effectName) => needsMet(effect(effectName), principal),
-    recheck: async () => {},
-    requireEffect(effectName) {
-      if (!needsMet(effect(effectName), principal))
-        throw new ToolError(`Not allowed: ${effectName}`, 'denied')
-    },
-  }
-}
-
-async function call(
+const callAs = callerOf(usersTools, { id: ACTOR })
+const call = (
   name: ToolName,
   args: unknown,
   permissions: readonly Permission[] = EVERY_PERMISSION
-) {
-  const tool = (usersTools as ToolDefinition[]).find(
-    (candidate) => candidate.name === name
-  )!
-  const audit: AuditContext = {}
-  const row: ToolRow = TOOL_CATALOG[name]
-  const { structured } = await auditContext.run(audit, () =>
-    tool.run(
-      tool.input.parse(args) as never,
-      contextFor(name, row.scopes, permissions)
-    )
-  )
-  expect(tool.output.parse(structured)).toEqual(structured)
-  return { structured: structured as Record<string, never>, audit }
-}
+) => callAs(name, args, { permissions })
 
-const input = (name: ToolName) =>
-  (usersTools as ToolDefinition[]).find((tool) => tool.name === name)!.input
+const input = (name: ToolName) => toolNamed(usersTools, name).input
 
 const response = (
   user: FakeUser,

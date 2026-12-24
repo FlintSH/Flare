@@ -6,7 +6,6 @@ import { ARCHIVE_BROWSE_LIMITS } from '@/lib/archives/shared'
 import { lockUserRow } from '@/lib/database/locks'
 import { prisma } from '@/lib/database/prisma'
 import { hashApiToken } from '@/lib/integrations/tokens'
-import { SWEEP_BATCH, inBatches } from '@/lib/oauth/cleanup'
 import { isLinkToken, newLinkToken } from '@/lib/security/link-token'
 import type { UploadRequestOptions } from '@/lib/uploads/schema'
 
@@ -301,22 +300,18 @@ export function uploadOf(transfer: TransferRow): UploadTransfer {
 
 /**
  * Removes expired transfer URLs; the periodic maintenance runs it. Like
- * every sweep it takes only rows nobody else holds and leaves the rest to
- * its next run (see `inBatches`), and it compares times as UTC without a
- * zone, as Prisma keeps them.
+ * `cleanUpSignIn` it never waits for a row somebody holds.
  */
 export async function deleteExpiredTransfers(now = new Date()) {
-  return inBatches(
-    () => prisma.$executeRaw`
-      WITH gone AS MATERIALIZED (
-        SELECT "id" FROM "AgentTransfer"
-        WHERE "expiresAt" <= (${now}::timestamptz AT TIME ZONE 'UTC')
-        ORDER BY "id" LIMIT ${SWEEP_BATCH} FOR UPDATE SKIP LOCKED
-      )
-      DELETE FROM "AgentTransfer" USING gone
-      WHERE "AgentTransfer"."id" = gone."id"
-    `
-  )
+  return prisma.$executeRaw`
+    WITH gone AS MATERIALIZED (
+      SELECT "id" FROM "AgentTransfer"
+      WHERE "expiresAt" <= (${now}::timestamptz AT TIME ZONE 'UTC')
+      ORDER BY "id" FOR UPDATE SKIP LOCKED
+    )
+    DELETE FROM "AgentTransfer" USING gone
+    WHERE "AgentTransfer"."id" = gone."id"
+  `
 }
 
 /**

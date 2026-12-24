@@ -490,7 +490,6 @@ describe('an upload URL made earlier', () => {
       mayModerate: false,
       requireModeration: () => {},
       allows: () => true,
-      recheck: async () => {},
       requireEffect: () => {},
     }
     const tool = uploadsTools.find(({ name }) => name === 'create_upload_url')!

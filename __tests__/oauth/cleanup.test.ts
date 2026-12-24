@@ -1,81 +1,124 @@
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { startTransferCleanupWorker } from '@/lib/mcp/worker'
-import { SWEEP_BATCH, inBatches } from '@/lib/oauth/cleanup'
+import { cleanUpSignIn } from '@/lib/oauth/cleanup'
 
-const db = vi.hoisted(() => ({ sweep: vi.fn(), warn: vi.fn() }))
-vi.mock('@/lib/database/prisma', () => ({
-  prisma: {
-    /** Called with the table a statement deletes from. */
-    $executeRaw: async (strings: TemplateStringsArray) =>
-      db.sweep(/DELETE FROM "(\w+)"/.exec(strings.join('?'))?.[1]),
-    $transaction: async () => db.sweep('AgentConnection'),
-  },
+const db = vi.hoisted(() => ({
+  calls: [] as string[],
+  failing: null as string | null,
+  /** What each statement removes. */
+  removes: {} as Record<string, number>,
+  /** The connections nobody holds. */
+  free: [] as string[],
+  warn: vi.fn(),
 }))
+vi.mock('@/lib/database/prisma', () => {
+  const run = (name: string) => {
+    db.calls.push(name)
+    if (db.failing === name) throw new Error('Database unavailable')
+  }
+  const tx = {
+    $queryRaw: async () => {
+      run('take connections')
+      return db.free.map((id) => ({ id }))
+    },
+    agentConnection: {
+      deleteMany: async (query: { where: { id: { in: string[] } } }) => {
+        run('delete connections')
+        return { count: query.where.id.in.length }
+      },
+    },
+  }
+  return {
+    prisma: {
+      $executeRaw: async (strings: TemplateStringsArray) => {
+        const [, table] = /DELETE FROM "(\w+)"/.exec(strings.join('?'))!
+        run(table)
+        return db.removes[table] ?? 0
+      },
+      $transaction: async (work: (client: typeof tx) => Promise<unknown>) =>
+        work(tx),
+    },
+  }
+})
 vi.mock('@/lib/logger', () => ({ createLogger: () => ({ warn: db.warn }) }))
 
-describe('sweeping in batches', () => {
-  it('stops at the first batch that is not full', async () => {
-    const remove = vi
-      .fn<() => Promise<number>>()
-      .mockResolvedValueOnce(SWEEP_BATCH)
-      .mockResolvedValueOnce(SWEEP_BATCH - 1)
-    expect(await inBatches(remove)).toBe(2 * SWEEP_BATCH - 1)
-    expect(remove).toHaveBeenCalledTimes(2)
-  })
+const NOW = new Date('2026-11-21T12:00:00.000Z')
 
-  it('runs once when there is nothing to remove', async () => {
-    const remove = vi.fn(async () => 0)
-    expect(await inBatches(remove)).toBe(0)
-    expect(remove).toHaveBeenCalledOnce()
-  })
+beforeEach(() => {
+  vi.useFakeTimers()
+  vi.setSystemTime(NOW)
+  vi.clearAllMocks()
+  db.calls.length = 0
+  db.failing = null
+  db.removes = {}
+  db.free = []
+})
+afterEach(() => vi.useRealTimers())
 
-  it('ends after fifty batches even if every one comes back full', async () => {
-    const remove = vi.fn(async () => SWEEP_BATCH)
-    expect(await inBatches(remove)).toBe(50 * SWEEP_BATCH)
-    expect(remove).toHaveBeenCalledTimes(50)
+it('counts what each part of the sign-in cleanup removed', async () => {
+  db.removes = { OAuthCode: 3, OAuthClient: 6, AgentToken: 5 }
+  db.free = ['c1']
+  expect(await cleanUpSignIn(NOW)).toEqual({
+    codes: 3,
+    clients: 6,
+    pairs: 5,
+    connections: 1,
   })
 })
 
 describe('the cleanup worker', () => {
-  afterEach(() => vi.useRealTimers())
+  let worker: ReturnType<typeof startTransferCleanupWorker> | undefined
+  afterEach(() => {
+    worker?.stop()
+    worker = undefined
+  })
+  const ONE_RUN = [
+    'AgentTransfer',
+    'OAuthCode',
+    'OAuthClient',
+    'AgentToken',
+    'take connections',
+  ]
 
-  it('runs every 15 minutes, once even when started twice, until it is stopped', async () => {
-    vi.useFakeTimers()
-    db.sweep.mockResolvedValue(0)
-    const worker = startTransferCleanupWorker()
+  it('sweeps transfer URLs and then sign-in leftovers, every 15 minutes', async () => {
+    worker = startTransferCleanupWorker()
+    // Started twice, it is still one worker.
     expect(startTransferCleanupWorker()).toBe(worker)
     await vi.advanceTimersByTimeAsync(15 * 60_000 - 1)
-    expect(db.sweep).not.toHaveBeenCalled()
+    expect(db.calls).toEqual([])
     await vi.advanceTimersByTimeAsync(1)
-    const once = db.sweep.mock.calls.length
-    expect(once).toBeGreaterThan(0)
+    expect(db.calls).toEqual(ONE_RUN)
     await vi.advanceTimersByTimeAsync(15 * 60_000)
-    expect(db.sweep).toHaveBeenCalledTimes(2 * once)
+    expect(db.calls).toEqual([...ONE_RUN, ...ONE_RUN])
+    expect(db.warn).not.toHaveBeenCalled()
     worker.stop()
     await vi.advanceTimersByTimeAsync(15 * 60_000)
-    expect(db.sweep).toHaveBeenCalledTimes(2 * once)
-    db.sweep.mockReset()
+    expect(db.calls).toEqual([...ONE_RUN, ...ONE_RUN])
   })
 
   it('says so on its own line when the sign-in cleanup fails, without what failed, and tries again', async () => {
-    vi.useFakeTimers()
-    const swept = () => db.sweep.mock.calls.map(([table]) => table)
-    db.sweep.mockImplementation(async (table) => {
-      if (table === 'OAuthClient') throw new Error('Database unavailable')
-      return 0
-    })
-    const worker = startTransferCleanupWorker()
+    db.failing = 'OAuthClient'
+    worker = startTransferCleanupWorker()
     await vi.advanceTimersByTimeAsync(15 * 60_000)
     // The transfer sweep had already run.
-    expect(swept()).toEqual(['AgentTransfer', 'OAuthCode', 'OAuthClient'])
+    expect(db.calls).toEqual(['AgentTransfer', 'OAuthCode', 'OAuthClient'])
     expect(db.warn.mock.calls).toEqual([
       ['Agent sign-in cleanup unavailable; retrying on the next run.'],
     ])
-    db.sweep.mockReset().mockResolvedValue(0)
+    db.failing = null
+    db.calls.length = 0
     await vi.advanceTimersByTimeAsync(15 * 60_000)
-    expect(swept()).toContain('AgentConnection')
-    expect(db.warn).toHaveBeenCalledOnce()
-    worker.stop()
+    expect(db.calls).toEqual(ONE_RUN)
+    expect(db.warn).toHaveBeenCalledTimes(1)
+  })
+
+  it('keeps its own message for a failed transfer sweep', async () => {
+    db.failing = 'AgentTransfer'
+    worker = startTransferCleanupWorker()
+    await vi.advanceTimersByTimeAsync(15 * 60_000)
+    expect(db.warn.mock.calls).toEqual([
+      ['Transfer URL cleanup unavailable; retrying on the next run.'],
+    ])
   })
 })

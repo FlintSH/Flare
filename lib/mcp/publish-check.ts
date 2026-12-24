@@ -7,16 +7,14 @@ import { prisma } from '@/lib/database/prisma'
 import { MCP_SCOPE, holdsAdminScope } from '@/lib/integrations/bearer-routes'
 import { tokenUsable } from '@/lib/integrations/tokens'
 import { connectionHolds } from '@/lib/oauth/connections'
-import { type Permission, hasPermission } from '@/lib/permissions/catalog'
+import { hasPermission } from '@/lib/permissions/catalog'
 import { getUserAccess } from '@/lib/permissions/server'
 
 import type { AgentPrincipal } from './auth'
 import {
   TOOL_CATALOG,
   type ToolName,
-  type ToolNeeds,
   type ToolRow,
-  missingNeeds,
   moderationAllowed,
 } from './catalog'
 import { ToolError } from './tool'
@@ -72,47 +70,6 @@ async function holdToken(tx: Transaction, principal: AgentPrincipal) {
 
 const ENDED =
   'This connection was disconnected, lost the access this call needs, or the MCP server was turned off while the call was running.'
-
-/**
- * Refuses a save whose call lost its access since it began. `needs` is what
- * the tool and every effect the call required ask for. Read through `tx`,
- * as things are now, the credential must be live and hold every scope among
- * them with the server on (and administration on, for an `admin:*` scope),
- * and the account's role every permission.
- *
- * The caller holds the role lock and the account's row, in that order, so
- * the role cannot change before the commit, and the credential's row is
- * taken here and held as long. Disconnecting the agent, removing a
- * permission from it or changing the role therefore either committed before
- * this read, and refuses the save, or waits for it. The refusal says why;
- * the tool adds what was and was not saved.
- */
-export async function stillAllowed(
-  tx: Transaction,
-  principal: AgentPrincipal,
-  needs: readonly ToolNeeds[]
-): Promise<void> {
-  await holdToken(tx, principal)
-  const scopes = [...new Set(needs.flatMap((need) => need.scopes))]
-  if (!(await credentialHolds(tx, principal, scopes)))
-    throw new ToolError(ENDED, 'denied')
-  const access = await getUserAccess(principal.user.id, tx)
-  const now = {
-    scopes: principal.scopes,
-    can: (permission: Permission) => hasPermission(access, permission),
-  }
-  const missing = needs.map((need) => missingNeeds(need, now))
-  const lost = [...new Set(missing.flatMap(({ permissions }) => permissions))]
-  // Where one of several permissions is enough, and none is left.
-  const none = missing.find(({ anyPermission }) => anyPermission)?.anyPermission
-  if (lost.length || none)
-    throw new ToolError(
-      `The account's role stopped holding ${
-        lost.length ? lost.join(', ') : `any of ${none!.join(', ')}`
-      } while the call was running. An administrator can change that under Roles.`,
-      'denied'
-    )
-}
 
 /**
  * The account an agent acts as, as the archive services take it: the

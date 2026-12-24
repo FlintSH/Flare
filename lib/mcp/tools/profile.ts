@@ -1,4 +1,3 @@
-import type { Prisma } from '@prisma/client'
 import * as z from 'zod'
 
 import { setAuditTarget } from '@/lib/audit'
@@ -202,29 +201,16 @@ function embedRow(embed: PersonalEmbed): z.infer<typeof embedOutput> {
   })
 }
 
-/** The image a call chose as the avatar, read, and the last check on it. */
-type AvatarSource = {
-  bytes: Buffer
-  /**
-   * Run in the transaction that publishes the avatar, before the call's own
-   * `recheck`: the file as it is now. Its row is held to the commit, so the
-   * owner hiding it either committed before this read or waits for it.
-   */
-  stillShareable(tx: Prisma.TransactionClient): Promise<void>
-}
-
 /**
  * The bytes of the account's own image that is to become its avatar. The
  * recorded type and size are checked before anything is read, and no more is
  * read than an avatar may hold. An avatar is served to everyone, so a file
- * that is not is only copied for a connection that may change sharing. That
- * is asked as the call starts and again when the avatar is published,
- * because reading the file takes time in which its owner can hide it.
+ * that is not is only copied for a connection that may change sharing.
  */
 async function avatarImage(
   { principal, request, requireEffect }: ToolContext,
   reference: string
-): Promise<AvatarSource> {
+): Promise<Buffer> {
   const file = await ownFile(principal, reference, {
     id: true,
     userId: true,
@@ -250,46 +236,22 @@ async function avatarImage(
     `"${file.name}" is stored as ${file.mimeType}, but its contents are not such an image. ${AVATAR_RULE}`
   )
   if (!recorded) throw notAnImage
-  /** Requires what copying a hidden file needs; a file anyone can open needs nothing. */
-  const requireShareable = (
-    now: { visibility: string; password: string | null },
-    suffix = ''
-  ) => {
-    const hidden =
-      now.visibility !== 'PUBLIC'
-        ? 'private'
-        : now.password
-          ? 'protected by a password'
-          : null
-    if (!hidden) return
+  const hidden =
+    file.visibility !== 'PUBLIC'
+      ? 'private'
+      : file.password
+        ? 'protected by a password'
+        : null
+  if (hidden)
     try {
       requireEffect('avatar_private_file')
     } catch (error) {
       if (!(error instanceof ToolError)) throw error
       throw new ToolError(
-        `"${file.name}" is ${hidden}, and an avatar is visible to anyone, so making it the avatar needs Change sharing. An image that is public and has no password does not. ${error.message}${suffix}`,
+        `"${file.name}" is ${hidden}, and an avatar is visible to anyone, so making it the avatar needs Change sharing. An image that is public and has no password does not. ${error.message}`,
         'denied'
       )
     }
-  }
-  requireShareable(file)
-  const stillShareable = async (tx: Prisma.TransactionClient) => {
-    // A row somebody is changing or deleting is passed over, never waited
-    // for: this transaction holds the account's row, which a deletion asks
-    // for after the file's.
-    const [now] = await tx.$queryRaw<
-      { visibility: string; password: string | null }[]
-    >`
-      SELECT "visibility"::text AS "visibility", "password" FROM "File"
-      WHERE "id" = ${file.id} AND "userId" = ${file.userId}
-      FOR SHARE SKIP LOCKED
-    `
-    if (!now)
-      throw new ToolError(
-        `"${file.name}" was deleted or is being changed right now, so it was not made the avatar. Call again if it should still be.`
-      )
-    requireShareable(now, ' It was hidden while the call was running.')
-  }
   const storage = await getStorageProvider()
   // One byte past the limit shows a file larger than its recorded size.
   const stream = await storage.getFileStream(
@@ -306,7 +268,7 @@ async function avatarImage(
   // The recorded type is what the uploader said; the bytes decide.
   const type = imageType(bytes)
   if (!type || !types.includes(type)) throw notAnImage
-  return { bytes, stillShareable }
+  return bytes
 }
 
 /** One of the services a call's changes go to, with the arguments it saves. */
@@ -468,31 +430,6 @@ export async function uploadProof(
   return uploadCheck(context, effects, await getConfig(), change)
 }
 
-/**
- * What a service that saves upload profiles runs before it writes: the
- * `uploadProof` of the change, which can require an effect, and then the
- * call's last check, which asks for all of them as things are now.
- */
-export async function profileProof(
-  context: ToolContext,
-  change: (state: UploadState) => UploadState
-): Promise<ProfileCheck> {
-  const proof = await uploadProof(context, PROFILE_EFFECTS, change)
-  return async (tx) => {
-    await proof(tx)
-    try {
-      await context.recheck(tx)
-    } catch (error) {
-      if (!(error instanceof ToolError)) throw error
-      // One transaction saves all of a profile call, so that is all of it.
-      throw new ToolError(
-        `${error.message} Nothing was changed.`,
-        error.outcome
-      )
-    }
-  }
-}
-
 /** What decides how uploads behave, which a token bound to a profile may not set. */
 const UPLOAD_DEFAULT_ARGUMENTS = [
   'randomize_file_urls',
@@ -552,7 +489,7 @@ const updateProfileTool = defineTool({
   }),
   output: accountSettingsSchema,
   async run(args, context) {
-    const { principal, origin, requireEffect, recheck } = context
+    const { principal, origin, requireEffect } = context
     const userId = principal.user.id
     const given = (Object.keys(args) as (keyof typeof args)[]).filter(
       (key) => args[key] !== undefined
@@ -654,51 +591,38 @@ const updateProfileTool = defineTool({
       ].includes(key)
     )
     const steps: Step[] = []
-    // Every service is handed the call's last check, which it runs in its
-    // own transaction before it writes: the call may have waited, and its
-    // access is judged again where the change takes effect. A check that
-    // can require a further effect goes first, so the last check covers it.
-    //
     // First what is most likely to be refused late: a vanity ID is only
     // known to be free once it is claimed.
     if (settingsGiven.length)
       steps.push({
         saves: settingsGiven,
         apply: () =>
-          updateProfileSettings(account, settings, async (_account, tx) => {
-            await check?.(tx)
-            await recheck(tx)
-          }),
+          updateProfileSettings(
+            account,
+            settings,
+            check && ((_account, tx) => check(tx))
+          ),
       })
     if (avatar !== undefined)
       steps.push({
         saves: ['avatar_file'],
         apply: () =>
           avatar === null
-            ? removeOwnAvatar(userId, recheck)
-            : uploadAvatar(userId, avatar.bytes, async (tx) => {
-                await avatar.stillShareable(tx)
-                await recheck(tx)
-              }),
+            ? removeOwnAvatar(userId)
+            : uploadAvatar(userId, avatar),
       })
     if (args.theme_mode !== undefined)
       steps.push({
         saves: ['theme_mode'],
         apply: () =>
-          savePersonalAppearance(
-            userId,
-            { themeMode: args.theme_mode! },
-            recheck
-          ),
+          savePersonalAppearance(userId, { themeMode: args.theme_mode! }),
       })
     if (embed)
       steps.push({
         saves: ['embed'],
         apply: () =>
-          savePersonalEmbed(
-            userId,
-            (current) => checkedEmbed({ ...current, ...embed }),
-            recheck
+          savePersonalEmbed(userId, (current) =>
+            checkedEmbed({ ...current, ...embed })
           ),
       })
     await applyInOrder(steps)

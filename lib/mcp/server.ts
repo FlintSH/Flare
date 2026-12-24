@@ -21,7 +21,6 @@ import {
   needsMet,
 } from './catalog'
 import { ACCOUNT_ARGUMENT, withAccountArgument } from './moderation'
-import { stillAllowed } from './publish-check'
 import {
   type ContentBlock,
   type ToolContext,
@@ -204,8 +203,6 @@ export function toolContext(
     if (!needs) throw new Error(`${tool.name} has no effect called ${name}`)
     return needs
   }
-  // What the call has leaned on so far, for the check in the saving transaction.
-  const required = new Set<string>()
   const moderation = mayModerate(tool, principal)
   return {
     principal,
@@ -225,19 +222,9 @@ export function toolContext(
     requireEffect(name) {
       const needs = effect(name)
       if (!needsMet(needs, principal)) throw refusal(needs, principal)
-      required.add(name)
       // An effect that needs an administration scope makes the call an
       // administration write; the tool writes only after this returns.
       if (needsAdminScope(needs)) call.countAdminWrite()
-    },
-    recheck(tx) {
-      // A call for another account stands on the moderation needs alone.
-      if (moderating !== null) {
-        if (!row.moderation)
-          throw new Error(`${tool.name} has no moderator mode`)
-        return stillAllowed(tx, principal, [row.moderation])
-      }
-      return stillAllowed(tx, principal, [row, ...[...required].map(effect)])
     },
   }
 }
