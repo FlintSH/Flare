@@ -117,8 +117,6 @@ export async function directUpload(
       ...(fixed && {
         passwordHash: fixed.passwordHash,
         authorize: fixed.authorize,
-        // These callers hand people a curl command, which names no type.
-        adoptDetectedType: true,
       }),
     })
     return uploadLinks(file, user)

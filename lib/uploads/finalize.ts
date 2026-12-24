@@ -78,17 +78,9 @@ type UploadInput = {
    * account, role and token have been read again. Throw to refuse the upload.
    */
   authorize?: (tx: Prisma.TransactionClient) => Promise<void>
-  /**
-   * Store the type the bytes are when the sender named none
-   * (`application/octet-stream` or empty). Enabled by default so browsers and
-   * CLI tools can upload formats without a registered OS MIME type (`.mkv`,
-   * `.7z`, `.heic`, `.psd`, `.wasm`, etc.) while explicit cross-family claims
-   * are still rejected.
-   */
-  adoptDetectedType?: boolean
 }
 
-/** What a sender that names no type sends. */
+/** What browsers and curl send for formats they have no type for (`.mkv`, `.7z`). */
 const UNNAMED_TYPE = 'application/octet-stream'
 
 /**
@@ -130,10 +122,7 @@ export async function prepareUpload(
     mimeType.split(';', 1)[0]?.trim().toLowerCase() || UNNAMED_TYPE
   const type = await validateFileType(sample, normalizedClaim)
   const adoptUnnamed =
-    !type.valid &&
-    input.adoptDetectedType !== false &&
-    normalizedClaim === UNNAMED_TYPE &&
-    type.detectedType
+    !type.valid && normalizedClaim === UNNAMED_TYPE && type.detectedType
   if (!type.valid && !adoptUnnamed)
     throw new UploadError(
       `${TYPE_MISMATCH}: detected ${type.detectedType}, claimed ${mimeType}`
