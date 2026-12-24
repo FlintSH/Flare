@@ -1,5 +1,5 @@
 import type { ServerWebSocket } from 'bun'
-import { type AddressInfo, isIP } from 'node:net'
+import { isIP } from 'node:net'
 
 import { auditSettled } from '@/lib/audit'
 import { closePgPool, openDirectPool } from '@/lib/database/pg'
@@ -14,14 +14,14 @@ import { runStartupTasks } from '@/lib/startup'
 
 import { createApp } from './app'
 import { CONNECTION_LIMITS, createRequestHandler, listen } from './connections'
-import { STALL_MS, untilDelivered } from './delivery'
+import { untilDelivered } from './delivery'
 import { type StoppableServer, startNodeFallbackServer } from './node-fallback'
 
 const logger = loggers.startup
 
 const MAX_REQUEST_BODY_BYTES = Number.MAX_SAFE_INTEGER
 
-// As under Next.js, a stray error is logged and Flare keeps serving.
+// A stray error is logged and Flare keeps serving.
 process.on('uncaughtException', (error) => {
   logger.error('Uncaught exception', error)
 })
@@ -44,28 +44,6 @@ function announce(
     `${label} listening on http://${isIP(host) === 6 ? `[${host}]` : host}:${port}`
   )
   return port
-}
-
-const connectionCount = (count: number) =>
-  `${count} ${count === 1 ? 'connection' : 'connections'}`
-
-/**
- * Waits until the clients on `port` have what Flare sent them; see
- * `untilDelivered`.
- */
-async function finishDeliveries(port: number) {
-  const { verdict, connections } = await untilDelivered(port, {
-    onWaiting: (open) =>
-      logger.info(`Waiting for ${connectionCount(open.length)} to finish`),
-  })
-  if (verdict !== 'stalled') return
-  const unacknowledged = connections.reduce(
-    (total, connection) => total + connection.unacknowledged,
-    0
-  )
-  logger.warn(
-    `Stopped waiting after ${STALL_MS / 1000} seconds without progress: ${connectionCount(connections.length)} still open, ${(unacknowledged / 1048576).toFixed(1)} MiB unacknowledged`
-  )
 }
 
 const VITE_DEV_PREFIXES = [
@@ -151,7 +129,7 @@ async function startServer() {
     // logs, and disconnecting DB pools). Let Flare own SIGTERM cleanup.
     for (const listener of process.listeners('SIGTERM')) {
       if (!existingSigtermListeners.has(listener)) {
-        process.off('SIGTERM', listener as NodeJS.SignalsListener)
+        process.off('SIGTERM', listener)
       }
     }
 
@@ -160,7 +138,7 @@ async function startServer() {
       await vite.close()
       throw new Error('Failed to resolve internal Vite dev server port')
     }
-    const vitePort = (viteAddress as AddressInfo).port
+    const vitePort = viteAddress.port
     const viteOrigin = `http://127.0.0.1:${vitePort}`
     closeVite = () => vite.close()
 
@@ -312,7 +290,7 @@ async function startServer() {
   }
 
   void runStartupTasks().catch((error) => {
-    logger.error('Startup tasks failed', error as Error)
+    logger.error('Startup tasks failed', error)
   })
   openDirectPool()
 
@@ -326,9 +304,9 @@ async function startServer() {
     logger.info(`Received ${signal}, shutting down cleanly...`)
 
     try {
-      // Stops taking connections, closes idle ones and, as `next start`
-      // did, waits for every request in flight to finish, however long its
-      // upload or download takes. A second signal ends the process at once.
+      // Stops taking connections, closes idle ones and waits for every
+      // request in flight to finish, however long its upload or download
+      // takes. A second signal ends the process at once.
       await server.stop(closeActiveConnections)
       if (closeVite) {
         await closeVite()
@@ -339,10 +317,10 @@ async function startServer() {
       // The stop can end once the last bytes are handed to the kernel.
       // Exiting then would lose what is still on its way when Flare is a
       // container's PID 1. The dev server has cut its connections instead.
-      if (!closeActiveConnections) await finishDeliveries(boundPort)
+      if (!closeActiveConnections) await untilDelivered(boundPort)
       process.exit(0)
     } catch (error) {
-      logger.error('Error during graceful shutdown', error as Error)
+      logger.error('Error during graceful shutdown', error)
       process.exit(1)
     }
   }
@@ -352,6 +330,6 @@ async function startServer() {
 }
 
 void startServer().catch((error) => {
-  logger.error('Failed to start Flare server', error as Error)
+  logger.error('Failed to start Flare server', error)
   process.exit(1)
 })
