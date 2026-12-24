@@ -16,6 +16,7 @@ import { fileKind } from '@/lib/files/file-kind'
 import { urlSafeFilename } from '@/lib/files/filename'
 import { hashFilePassword } from '@/lib/files/password-hash'
 import { readBoundedStream } from '@/lib/files/stream-guard'
+import { expectThumbnail } from '@/lib/files/thumbnail'
 import { videoPoster } from '@/lib/files/video-poster'
 import { validateOwnedFolderId } from '@/lib/folders/service'
 import { tokenUsable } from '@/lib/integrations/tokens'
@@ -126,6 +127,8 @@ export async function prepareUpload(
       `${TYPE_MISMATCH}: detected ${type.detectedType}, claimed ${mimeType}`
     )
   const resolvedMimeType = adoptUnnamed || type.preferredType || mimeType
+  // Whoever uploads in the browser sees it in the library next.
+  if (input.user.credential === 'session') expectThumbnail(resolvedMimeType)
   const passwordHash =
     input.passwordHash !== undefined
       ? input.passwordHash
