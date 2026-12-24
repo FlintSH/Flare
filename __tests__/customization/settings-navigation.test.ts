@@ -36,6 +36,7 @@ vi.mock('@/lib/auth/server', () => ({ getServerSession: mocks.session }))
 vi.mock('@/lib/database/prisma', () => ({
   prisma: {
     user: { findUnique: mocks.user },
+    $queryRaw: async () => [],
     role: { findUnique: async () => ({ permissions: [] }) },
   },
 }))

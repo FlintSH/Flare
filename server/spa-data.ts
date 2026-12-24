@@ -206,24 +206,30 @@ const FIRST_LIST_MAX = 100
  * route's permissions. The page asks for whatever is missing here.
  */
 async function firstAnswers(pathname: string, user: Session['user']) {
-  const short = (list: unknown[]) =>
-    list.length > FIRST_LIST_MAX ? undefined : list
+  const [account] = await prisma.$queryRaw<
+    { preferences: unknown; longTags: boolean; longFolders: boolean }[]
+  >`
+    SELECT preferences,
+      EXISTS (SELECT 1 FROM "VaultTag" WHERE "userId" = ${user.id}
+        OFFSET ${FIRST_LIST_MAX}::int) AS "longTags",
+      EXISTS (SELECT 1 FROM "VaultFolder" WHERE "userId" = ${user.id}
+        OFFSET ${FIRST_LIST_MAX}::int) AS "longFolders"
+    FROM "User" WHERE id = ${user.id}
+  `.catch(() => [])
+  if (!account) return undefined
+
   const reads: Record<string, () => Promise<unknown>> = {
-    '/api/customization/preferences': async () => {
-      const account = await prisma.user.findUnique({
-        where: { id: user.id },
-        select: { preferences: true },
-      })
-      return { data: readPersonalAppearance(account?.preferences) }
-    },
+    '/api/customization/preferences': async () => ({
+      data: readPersonalAppearance(account.preferences),
+    }),
   }
   if (
     pathname === '/dashboard' ||
     pathname === '/dashboard/upload' ||
     pathname === '/dashboard/paste'
   ) {
-    reads['/api/tags'] = async () => short(await listTags(user.id))
-    reads['/api/folders'] = async () => short(await listFolders(user.id))
+    if (!account.longTags) reads['/api/tags'] = () => listTags(user.id)
+    if (!account.longFolders) reads['/api/folders'] = () => listFolders(user.id)
   }
   if (pathname === '/dashboard')
     reads['/api/files/types'] = async () => ({

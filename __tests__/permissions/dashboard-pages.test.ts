@@ -17,6 +17,7 @@ const mocks = vi.hoisted(() => ({
   session: vi.fn(),
   savedUploadSettings: vi.fn(),
   findUserSummary: vi.fn(),
+  account: vi.fn(async () => [{ preferences: null, longTags: false }]),
   tags: vi.fn(),
   fileTimeline: vi.fn(),
 }))
@@ -38,7 +39,7 @@ vi.mock('@/lib/users/admin', () => ({
   findUserSummary: mocks.findUserSummary,
 }))
 vi.mock('@/lib/database/prisma', () => ({
-  prisma: { user: { findUnique: async () => ({ preferences: null }) } },
+  prisma: { $queryRaw: mocks.account },
 }))
 vi.mock('@/components/theme/initial-theme-styles', () => ({
   initialThemeStyles: () => '',
@@ -137,6 +138,7 @@ describe('answers sent with a dashboard page', () => {
     ).answers
 
   beforeEach(() => {
+    mocks.account.mockReset()
     mocks.tags.mockReset()
     mocks.tags.mockResolvedValue([{ id: 'tag' }])
     mocks.fileTimeline.mockReset()
@@ -166,14 +168,18 @@ describe('answers sent with a dashboard page', () => {
     })
   })
 
-  it('leave out a list that is long or can’t be read', async () => {
+  it('leave out a list that can’t be read, and don’t read a long one', async () => {
     signedIn('files.read')
-    mocks.tags.mockResolvedValue(Array.from({ length: 101 }, () => ({})))
+    mocks.account.mockResolvedValueOnce([{ preferences: null, longTags: true }])
     const long = await answers('/dashboard')
     expect(long?.['/api/tags']).toBeUndefined()
     expect(long?.['/api/folders']).toEqual([])
+    expect(mocks.tags).not.toHaveBeenCalled()
+
     mocks.tags.mockRejectedValue(new Error('gone'))
     expect((await answers('/dashboard'))?.['/api/tags']).toBeUndefined()
+    mocks.account.mockRejectedValue(new Error('gone'))
+    expect(await answers('/dashboard')).toBeUndefined()
   })
 
   it('stay out of a navigation and a redirect', async () => {
