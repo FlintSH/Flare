@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { runMaintenanceAction } from '@/lib/maintenance/actions'
 import { runStorageIntegrityScan } from '@/lib/maintenance/scanner'
+import { readStoredScan } from '@/lib/maintenance/store'
 
 const state = vi.hoisted(() => ({
   configStore: new Map<string, unknown>(),
@@ -593,6 +594,42 @@ describe('maintenance storage scan and safety guards', () => {
     expect(legacyScan.unknownTargetFileCount).toBe(1)
     expect(legacyScan.missingTotalCount).toBe(0)
     expect(legacyScan.suspectedUnmount).toBe(false)
+  })
+
+  it('lists the largest orphans and keeps folder counts for the ones it does not list', async () => {
+    const old = new Date(Date.now() - 48 * 60 * 60 * 1000)
+    state.listedObjects = Array.from({ length: 2100 }, (_, i) => ({
+      path: `uploads/${i % 2 ? 'odd' : 'even'}/22222222-2222-2222-2222-222222222222/${i}.bin`,
+      size: i + 1,
+      modifiedAt: old,
+    }))
+
+    const scan = await runStorageIntegrityScan({ actorName: 'Admin' })
+    expect(scan.orphans).toHaveLength(2000)
+    expect(scan.orphans[0]?.size).toBe(2100)
+    expect(scan.orphansCapped).toBe(true)
+
+    const largest = scan.orphans[0]!
+    state.objectInfoMap.set(largest.path, { size: 2100, modifiedAt: old })
+    await runMaintenanceAction(
+      {
+        action: 'delete_orphans',
+        scanId: scan.scanId,
+        candidateIds: [largest.id],
+        confirmCount: 1,
+        typedConfirm: '1',
+      },
+      'Admin',
+      { canRun: true, accounts: true, files: true }
+    )
+
+    const stored = await readStoredScan()
+    expect(stored?.orphansTotalCount).toBe(2099)
+    // Sizes 1 to 2100: odd folder holds the even sizes, minus the deleted 2100.
+    expect(stored?.orphanPrefixes).toEqual([
+      { prefix: 'even/', count: 1050, bytes: 1_102_500 },
+      { prefix: 'odd/', count: 1049, bytes: 1_101_450 },
+    ])
   })
 
   it('redacts sensitive labels, prefixes, and paths in formatScanForViewer without content.read', async () => {

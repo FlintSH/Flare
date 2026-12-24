@@ -313,15 +313,18 @@ async function runDeleteOrphans(
         const remaining = current.orphans.filter(
           (item) => !deletedIds.has(item.id)
         )
-        const removedBytes = current.orphans
-          .filter((item) => deletedIds.has(item.id))
-          .reduce((sum, item) => sum + item.size, 0)
-        const prefixMap = new Map<string, { count: number; bytes: number }>()
-        for (const item of remaining) {
-          const entry = prefixMap.get(item.prefix) ?? { count: 0, bytes: 0 }
-          entry.count++
-          entry.bytes += item.size
-          prefixMap.set(item.prefix, entry)
+        // The scan lists only the largest orphans but counts all of them.
+        const prefixes = new Map(
+          current.orphanPrefixes.map((entry) => [entry.prefix, { ...entry }])
+        )
+        let removedBytes = 0
+        for (const item of current.orphans) {
+          if (!deletedIds.has(item.id)) continue
+          removedBytes += item.size
+          const entry = prefixes.get(item.prefix)
+          if (!entry) continue
+          entry.count--
+          entry.bytes -= item.size
         }
         return {
           ...current,
@@ -334,8 +337,8 @@ async function runDeleteOrphans(
             0,
             current.orphansTotalBytes - removedBytes
           ),
-          orphanPrefixes: [...prefixMap.entries()]
-            .map(([prefix, stats]) => ({ prefix, ...stats }))
+          orphanPrefixes: [...prefixes.values()]
+            .filter((entry) => entry.count > 0)
             .sort((a, b) => b.bytes - a.bytes),
         }
       })

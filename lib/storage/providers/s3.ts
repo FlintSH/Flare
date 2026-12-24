@@ -954,7 +954,20 @@ export class S3StorageProvider implements StorageProvider {
         Math.min(remainingMs, 15_000),
         'S3 ListObjectsV2 timed out',
         signal
-      )
+      ).catch((error: unknown) => {
+        // Nothing listed yet means storage is not answering, not a partial list.
+        if (
+          !continuationToken ||
+          signal?.aborted ||
+          (error as Error).name !== 'TimeoutError'
+        )
+          throw error
+        return null
+      })
+      if (!response) {
+        truncated = true
+        break
+      }
       for (const item of response.Contents ?? []) {
         const key = item.Key
         if (!key || key.endsWith('/')) continue
@@ -1106,6 +1119,9 @@ export class S3StorageProvider implements StorageProvider {
           ? (error as { $metadata: { httpStatusCode: number } }).$metadata
               .httpStatusCode
           : undefined
+      if (code === 'TimeoutError' && !signal?.aborted) {
+        return { supported: true, uploads, truncated: true }
+      }
       if (
         code === 'NotImplemented' ||
         code === 'MethodNotAllowed' ||

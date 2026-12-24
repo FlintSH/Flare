@@ -311,6 +311,49 @@ describe('S3StorageProvider maintenance listing', () => {
     ])
   })
 
+  it('keeps what it listed when S3 stops answering before the deadline', async () => {
+    const old = new Date(Date.now() - 72 * 60 * 60 * 1000)
+    const noAnswer = new Promise(() => {})
+    s3Mock.on(ListObjectsV2Command).callsFake(async (input) =>
+      input.ContinuationToken
+        ? noAnswer
+        : {
+            IsTruncated: true,
+            NextContinuationToken: 'page-2',
+            Contents: [{ Key: 'avatars/a.jpg', Size: 100, LastModified: old }],
+          }
+    )
+    s3Mock.on(ListMultipartUploadsCommand).callsFake(async (input) =>
+      input.KeyMarker
+        ? noAnswer
+        : {
+            IsTruncated: true,
+            NextKeyMarker: 'page-2',
+            Uploads: [
+              { Key: 'avatars/b.jpg', UploadId: 'up-1', Initiated: old },
+            ],
+          }
+    )
+
+    const provider = makeProvider()
+    const listed = await provider.listObjects({ deadlineMs: 100 })
+    expect(listed.truncated).toBe(true)
+    expect(listed.objects.map((o) => o.path)).toEqual(['uploads/avatars/a.jpg'])
+
+    const multipart = await provider.listIncompleteMultipartUploads({
+      deadlineMs: 100,
+    })
+    expect(multipart.supported).toBe(true)
+    expect(multipart.truncated).toBe(true)
+    expect(multipart.uploads.map((u) => u.uploadId)).toEqual(['up-1'])
+
+    // Nothing listed at all is a failure, not an empty bucket.
+    s3Mock.on(ListObjectsV2Command).callsFake(() => noAnswer)
+    await expect(provider.listObjects({ deadlineMs: 100 })).rejects.toThrow(
+      'timed out'
+    )
+  })
+
   it('returns null from getObjectInfo on missing S3 key', async () => {
     s3Mock.on(HeadObjectCommand).rejects(
       Object.assign(new Error('Not found'), {
