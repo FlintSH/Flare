@@ -29,17 +29,11 @@ export const STORAGE_DELETION_DEADLINE_MS = 90_000
 
 // Deletes sent that storage hasn't answered yet, by target and path. A retry
 // never piles another request onto a delete still outstanding.
-const pendingKey = Symbol.for('flare.storage.pending-deletions')
+const pending = new Set<string>()
 // Local deletes running per process. A local delete can't be cancelled, so a
 // volume that stops answering keeps each one's file system thread: one at a
 // time, which is plenty for deletes that take moments.
-const localKey = Symbol.for('flare.storage.local-deletions')
-const processState = globalThis as typeof globalThis & {
-  [pendingKey]?: Set<string>
-  [localKey]?: { running: number; waiting: (() => void)[] }
-}
-const pending = (processState[pendingKey] ??= new Set())
-const local = (processState[localKey] ??= { running: 0, waiting: [] })
+const local = { running: 0, waiting: [] as (() => void)[] }
 export const STORAGE_DELETION_LOCAL_AT_ONCE = 1
 /**
  * How long a local delete waits for a slot. Healthy deletes take moments; a
@@ -129,7 +123,6 @@ async function deleteWithDeadline(
       release()
     }
   })()
-  work.catch(() => {})
   let deadline: NodeJS.Timeout | undefined
   try {
     await Promise.race([

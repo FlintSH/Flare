@@ -20,11 +20,7 @@ import { parseInput, readJson } from '@/lib/http/request'
 import { loggers } from '@/lib/logger'
 import { safeJoin, validatePathSegment } from '@/lib/security/paths'
 import { getStorageProvider } from '@/lib/storage'
-import {
-  captureStorageTarget,
-  parseStorageTarget,
-  sameStorageTarget,
-} from '@/lib/storage/targets'
+import { parseStorageTarget, sameStorageTarget } from '@/lib/storage/targets'
 import type { StorageTarget } from '@/lib/storage/targets'
 
 import { assertFits, uploadCapacity } from './capacity'
@@ -165,7 +161,7 @@ export interface UploadMetadata {
 export async function getUploadStorage(metadata: UploadMetadata) {
   const target = parseStorageTarget(metadata.storageTarget)
   const storage = await getStorageProvider()
-  if (!target || !sameStorageTarget(target, captureStorageTarget(storage)))
+  if (!target || !sameStorageTarget(target, storage.target))
     throw new UploadError(
       'Storage changed during this upload. Please start a new upload.',
       409
@@ -357,7 +353,7 @@ export async function initializeChunkUpload(
       s3UploadId,
       options: { ...options, password: null },
       storageFingerprint,
-      storageTarget: captureStorageTarget(storage),
+      storageTarget: storage.target,
     })
   } catch (error) {
     await storage
@@ -549,11 +545,7 @@ export async function getChunkUploadStatus(
         }
       })
     } catch (error) {
-      const code =
-        typeof error === 'object' && error !== null && 'name' in error
-          ? String((error as { name: unknown }).name)
-          : ''
-      if (code === 'NoSuchUpload') {
+      if ((error as Error).name === 'NoSuchUpload') {
         const finishedNow = await withUploadLock(id, (tx) =>
           tx.file.findFirst({
             where: { userId: user.id, path: metadata.fileKey },
@@ -722,10 +714,8 @@ export async function completeChunkUpload(
       } catch (innerError) {
         // Still inside `withUploadLock(id)`, and the transaction will roll back:
         // remove the assembled object before releasing the lock.
-        if (assembled) {
-          await storage.deleteFile(metadata.fileKey).catch(() => {})
-          cleaned = true
-        }
+        await storage.deleteFile(metadata.fileKey).catch(() => {})
+        cleaned = true
         throw innerError
       }
     })

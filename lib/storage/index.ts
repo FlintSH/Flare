@@ -24,15 +24,6 @@ export class StorageSettingsError extends Error {
   }
 }
 
-/**
- * Whether `error` is a {@link StorageSettingsError}. Checked by name: the
- * provider cache is shared across route bundles, each with its own copy of
- * the class, so `instanceof` misses an error another bundle cached.
- */
-export function isStorageSettingsError(error: unknown): boolean {
-  return error instanceof Error && error.name === 'StorageSettingsError'
-}
-
 /** Settings it can't use throw; no other backend stands in. */
 export function createStorageProvider(storage: SavedStorage): StorageProvider {
   const settings = storageSettingsSchema.safeParse(storage)
@@ -48,14 +39,9 @@ type ProviderSlot = { settings: string } & (
   { provider: StorageProvider } | { error: unknown }
 )
 
-// Route bundles each load their own copy of this module; the process keeps
-// one active provider slot and one shared S3 client slot across switches.
-const slotKey = Symbol.for('flare.storage.provider')
-const s3SlotKey = Symbol.for('flare.storage.s3-provider')
-const processState = globalThis as typeof globalThis & {
-  [slotKey]?: ProviderSlot
-  [s3SlotKey]?: { settings: string; provider: StorageProvider }
-}
+// One active provider and one shared S3 client, kept across switches.
+let activeSlot: ProviderSlot | undefined
+let s3Slot: { settings: string; provider: StorageProvider } | undefined
 
 /**
  * Reuse one pooled S3 provider per exact saved S3 configuration across both
@@ -64,23 +50,20 @@ const processState = globalThis as typeof globalThis & {
  */
 export function savedS3Provider(storage: SavedStorage): StorageProvider {
   const settings = JSON.stringify(storage.s3)
-  let slot = processState[s3SlotKey]
-  if (slot?.settings !== settings) {
-    const previous = slot?.provider
+  if (s3Slot?.settings !== settings) {
+    const previous = s3Slot?.provider
     const provider = createStorageProvider({ ...storage, provider: 's3' })
-    slot = { settings, provider }
-    processState[s3SlotKey] = slot
-    const active = processState[slotKey]
+    s3Slot = { settings, provider }
     if (
       previous &&
-      active &&
-      'provider' in active &&
-      active.provider === previous
+      activeSlot &&
+      'provider' in activeSlot &&
+      activeSlot.provider === previous
     )
-      processState[slotKey] = undefined
+      activeSlot = undefined
     previous?.retire?.()
   }
-  return slot.provider
+  return s3Slot.provider
 }
 
 /**
@@ -90,7 +73,7 @@ export function savedS3Provider(storage: SavedStorage): StorageProvider {
  */
 export function savedStorageProvider(storage: SavedStorage): StorageProvider {
   const settings = JSON.stringify([storage.provider, storage.s3])
-  let slot = processState[slotKey]
+  let slot = activeSlot
   if (slot?.settings !== settings) {
     const previous = slot && 'provider' in slot ? slot.provider : undefined
     try {
@@ -107,15 +90,14 @@ export function savedStorageProvider(storage: SavedStorage): StorageProvider {
         }),
       })
       if (previous && previous !== provider) {
-        if (processState[s3SlotKey]?.provider === previous)
-          processState[s3SlotKey] = undefined
+        if (s3Slot?.provider === previous) s3Slot = undefined
         previous.retire?.()
       }
     } catch (error) {
       logger.error('Storage is unavailable until its settings are fixed', error)
       slot = { settings, error }
     }
-    processState[slotKey] = slot
+    activeSlot = slot
   }
   if ('error' in slot) throw slot.error
   return slot.provider

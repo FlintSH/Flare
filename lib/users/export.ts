@@ -18,7 +18,6 @@ function raceSignal<T>(work: Promise<T>, signal: AbortSignal): Promise<T> {
     work.catch(() => {})
     return Promise.reject(signal.reason)
   }
-  work.catch(() => {})
   let onAbort = () => {}
   return Promise.race([
     work,

@@ -45,7 +45,6 @@ export function startStorageDeletionWorker() {
 
 function withDeadline<T>(work: Promise<T>, ms: number): Promise<T> {
   let timer: NodeJS.Timeout | undefined
-  work.catch(() => {})
   return Promise.race([
     work,
     new Promise<never>((_, reject) => {

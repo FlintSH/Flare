@@ -7,13 +7,14 @@ import type { RouteContract } from '@/lib/http/route'
 import { assertEmailEncryptionKey } from '@/lib/security/secret-box'
 
 import { getSavedEmailConfig, resolveEmailConfig } from './config'
+import { deliverTestEmail } from './outbox'
 import { hasVerifiedEmail, satisfiesEmailPolicy } from './policy'
 import {
   type EmailConfig,
   emailConfigSchema,
   validateEnabledEmail,
 } from './schema'
-import { describeMailError, sendTestEmail, verifySmtp } from './transport'
+import { describeMailError, verifySmtp } from './transport'
 
 export const emailSettingsRoutes: RouteContract = {
   invalid: (error) =>
@@ -123,7 +124,7 @@ export async function testEmailSettings(
     if (test.action === 'connection') await verifySmtp(config)
     else if (!test.recipient)
       throw new HttpError(400, 'A test recipient is required')
-    else await sendTestEmail(config, test.recipient)
+    else await deliverTestEmail(config, test.recipient)
   } catch (error) {
     // Flare's own refusals, such as a full daily mail cap, answer as they
     // are; provider errors are described without their details.

@@ -24,9 +24,9 @@ vi.mock('@/lib/email/config', async (importOriginal) => ({
   saveEmailConfig: mocks.save,
   prepareEmailConfig: async (candidate: unknown) => ({ candidate }),
 }))
-vi.mock('@/lib/email/transport', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('@/lib/email/transport')>()),
-  sendTestEmail: mocks.send,
+vi.mock('@/lib/email/outbox', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/email/outbox')>()),
+  deliverTestEmail: mocks.send,
 }))
 vi.mock('@/lib/database/prisma', () => ({
   prisma: {

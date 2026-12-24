@@ -6,11 +6,7 @@ import { recordAudit } from '@/lib/audit'
 import { getConfig } from '@/lib/config'
 import { prisma } from '@/lib/database/prisma'
 import { getStorageProvider } from '@/lib/storage'
-import {
-  captureStorageTarget,
-  parseStorageTarget,
-  sameStorageTarget,
-} from '@/lib/storage/targets'
+import { parseStorageTarget, sameStorageTarget } from '@/lib/storage/targets'
 import { CHUNK_SESSION_TTL_MS } from '@/lib/uploads/chunks'
 
 import { formatStorageTargetSummary } from './health'
@@ -93,7 +89,7 @@ export async function runStorageIntegrityScan(options: {
       select: { uploadedAt: true },
     }),
   ])
-  const target = captureStorageTarget(storage)
+  const target = storage.target
   const refs = await collectProtectedReferences(target)
   const targetSummary = formatStorageTargetSummary(
     storage.kind,
@@ -206,12 +202,7 @@ export async function runStorageIntegrityScan(options: {
   }
 
   if (storage.kind === 'local') {
-    let mpDirs: string[] = []
-    try {
-      mpDirs = await readdir(LOCAL_MULTIPART_DIR)
-    } catch {
-      mpDirs = []
-    }
+    const mpDirs = await readdir(LOCAL_MULTIPART_DIR).catch(() => [])
     for (const dirName of mpDirs) {
       if (!/^local-[A-Za-z0-9-]+$/.test(dirName)) continue
       if (trackedLocalUploadIds.has(dirName)) continue

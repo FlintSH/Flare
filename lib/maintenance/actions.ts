@@ -24,11 +24,7 @@ import { safeJoin, validateStoragePath } from '@/lib/security/paths'
 import { getStorageProvider } from '@/lib/storage'
 import { isMissingObject } from '@/lib/storage/missing'
 import { getStorageProviderForTarget } from '@/lib/storage/target-provider'
-import {
-  captureStorageTarget,
-  parseStorageTarget,
-  sameStorageTarget,
-} from '@/lib/storage/targets'
+import { parseStorageTarget, sameStorageTarget } from '@/lib/storage/targets'
 import {
   CHUNK_SESSION_TTL_MS,
   type UploadMetadata,
@@ -194,7 +190,7 @@ async function runDeleteOrphans(
     }
 
     const storage = await getStorageProvider()
-    const activeTarget = captureStorageTarget(storage)
+    const activeTarget = storage.target
     if (!sameStorageTarget(scan.target, activeTarget)) {
       throw new HttpError(
         409,
@@ -398,7 +394,7 @@ async function runCleanTempUploads(actorName: string) {
         }),
         readChunkSessionInventory(),
       ])
-    const activeTarget = captureStorageTarget(storage)
+    const activeTarget = storage.target
     const knownUrlIds = new Set(
       users.map((u) => u.urlId).filter((id): id is string => Boolean(id))
     )
@@ -541,12 +537,7 @@ async function runCleanTempUploads(actorName: string) {
 
     // 2. Clean orphaned local multipart directories (> 24h & unreferenced).
     if (storage.kind === 'local' && !sessionReadFailed) {
-      let dirs: string[] = []
-      try {
-        dirs = await readdir(LOCAL_MULTIPART_DIR)
-      } catch {
-        dirs = []
-      }
+      const dirs = await readdir(LOCAL_MULTIPART_DIR).catch(() => [])
       for (const name of dirs) {
         if (Date.now() >= deadline) {
           skipped++
@@ -776,7 +767,7 @@ async function runRemoveMissingFiles(
       )
     }
     const activeStorage = await getStorageProvider()
-    const activeTarget = captureStorageTarget(activeStorage)
+    const activeTarget = activeStorage.target
     if (!sameStorageTarget(scan.target, activeTarget)) {
       throw new HttpError(
         409,

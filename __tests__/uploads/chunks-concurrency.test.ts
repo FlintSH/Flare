@@ -94,6 +94,7 @@ vi.mock('@/lib/config', () => {
 vi.mock('@/lib/storage', () => ({
   getStorageProvider: async () => ({
     kind: mocks.storageKind,
+    target: { provider: 'local' },
     initializeMultipartUpload: mocks.initializeMultipartUpload,
     completeMultipartUpload: mocks.completeMultipartUpload,
     abortMultipartUpload: mocks.abortMultipartUpload,
@@ -101,15 +102,6 @@ vi.mock('@/lib/storage', () => ({
     getFileSize: mocks.getFileSize,
     listUploadedParts: mocks.listUploadedParts,
   }),
-}))
-
-vi.mock('@/lib/storage/targets', () => ({
-  captureStorageTarget: (storage: { kind: string }) => ({
-    provider: storage.kind,
-  }),
-  parseStorageTarget: (target: unknown) => target ?? null,
-  sameStorageTarget: (a: { provider?: string }, b: { provider?: string }) =>
-    a?.provider === b?.provider,
 }))
 
 vi.mock('@/lib/uploads/finalize', () => ({

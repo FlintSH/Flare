@@ -10,8 +10,10 @@ import {
   ListPartsCommand,
   PutObjectCommand,
   S3Client,
+  type S3ServiceException,
   UploadPartCommand,
 } from '@aws-sdk/client-s3'
+import { Upload } from '@aws-sdk/lib-storage'
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner'
 import { Agent as HttpAgent, type IncomingMessage } from 'node:http'
 import { Agent as HttpsAgent } from 'node:https'
@@ -62,7 +64,7 @@ export const uploadQueueSize = (partSize: number) =>
  * clients so streaming reads, metadata probes, and writes/deletes cannot
  * starve each other or share adaptive retry budgets.
  */
-export const S3_CLIENT_LIMITS = {
+const S3_CLIENT_LIMITS = {
   readMaxSockets: 512,
   readMaxFreeSockets: 128,
   metaMaxSockets: 128,
@@ -91,10 +93,7 @@ type S3ClientLimits = {
 }
 
 function isAbortError(error: unknown): boolean {
-  return (
-    error instanceof Error &&
-    (error.name === 'AbortError' || error.name === 'ResponseAborted')
-  )
+  return error instanceof Error && error.name === 'AbortError'
 }
 
 const handlerLogger = {
@@ -213,7 +212,6 @@ async function sendWithDeadline<T>(
       throw error
     }
   )
-  sdkPromise.catch(() => {})
 
   try {
     return await Promise.race([sdkPromise, raceAbort])
@@ -411,15 +409,8 @@ export class S3StorageProvider implements StorageProvider {
       },
     })
 
-    // Sources can fail or be cancelled while the SDK is loading.
-    let sourceError: Error | undefined
     counter.on('error', () => {})
-    stream.on('error', (error) => {
-      sourceError = error as Error
-      counter.destroy(sourceError)
-    })
-    const { Upload } = await import('@aws-sdk/lib-storage')
-    if (sourceError) throw sourceError
+    stream.on('error', (error) => counter.destroy(error))
     if (signal?.aborted) {
       stream.destroy()
       counter.destroy()
@@ -464,7 +455,7 @@ export class S3StorageProvider implements StorageProvider {
               this.deleteFile(path).catch((error: unknown) =>
                 logger.error(
                   'Could not delete a data export ZIP that landed after it was cancelled',
-                  error as Error,
+                  error,
                   { key }
                 )
               ),
@@ -474,7 +465,6 @@ export class S3StorageProvider implements StorageProvider {
         }, this.cancelGraceMs)
       }
     })
-    gaveUp.catch(() => {})
     signal?.addEventListener('abort', abort, { once: true })
     signal?.addEventListener('abort', startGrace, { once: true })
     try {
@@ -557,7 +547,6 @@ export class S3StorageProvider implements StorageProvider {
     )
     for (const { Key, UploadId } of Uploads)
       if (Key === key && UploadId)
-        // react-doctor-disable-next-line react-doctor/async-await-in-loop -- there is at most one upload per export key; each abort shares the cleanup deadline
         await send((abortSignal) =>
           this.client.send(
             new AbortMultipartUploadCommand({
@@ -610,7 +599,7 @@ export class S3StorageProvider implements StorageProvider {
 
     stream.on('error', (error) => {
       if (signal?.aborted || isAbortError(error)) return
-      logger.error(`S3 stream error for ${key}`, error as Error, { key })
+      logger.error(`S3 stream error for ${key}`, error, { key })
     })
 
     // Close the response body at once if the caller gave up as headers landed.
@@ -701,8 +690,6 @@ export class S3StorageProvider implements StorageProvider {
           if (this.pendingSizes.get(key) === created)
             this.pendingSizes.delete(key)
         })
-      // Avoid an unhandled rejection if every caller aborts before S3 settles.
-      created.promise.catch(() => {})
       this.pendingSizes.set(key, created)
       entry = created
     }
@@ -848,7 +835,6 @@ export class S3StorageProvider implements StorageProvider {
     let marker: string | undefined
 
     for (;;) {
-      // react-doctor-disable-next-line react-doctor/async-await-in-loop -- S3 paginates ListParts sequentially via NextPartNumberMarker
       const response = await this.client.send(
         new ListPartsCommand({
           Bucket: this.bucket,
@@ -940,7 +926,6 @@ export class S3StorageProvider implements StorageProvider {
         truncated = true
         break
       }
-      // react-doctor-disable-next-line react-doctor/async-await-in-loop -- S3 ListObjectsV2 paginates sequentially via ContinuationToken
       const response = await sendWithDeadline(
         (abortSignal) =>
           this.client.send(
@@ -1032,7 +1017,6 @@ export class S3StorageProvider implements StorageProvider {
           truncated = true
           break
         }
-        // react-doctor-disable-next-line react-doctor/async-await-in-loop -- S3 paginates ListMultipartUploads sequentially
         const response = await sendWithDeadline(
           (abortSignal) =>
             this.client.send(
@@ -1089,28 +1073,13 @@ export class S3StorageProvider implements StorageProvider {
       }
       return { supported: true, uploads, truncated }
     } catch (error) {
-      const code =
-        typeof error === 'object' && error !== null
-          ? String(
-              (error as { name?: unknown; Code?: unknown }).name ??
-                (error as { Code?: unknown }).Code ??
-                ''
-            )
-          : ''
-      const httpStatus =
-        typeof error === 'object' &&
-        error !== null &&
-        '$metadata' in error &&
-        typeof (error as { $metadata?: { httpStatusCode?: number } }).$metadata
-          ?.httpStatusCode === 'number'
-          ? (error as { $metadata: { httpStatusCode: number } }).$metadata
-              .httpStatusCode
-          : undefined
+      const { name, $metadata } = error as S3ServiceException
+      const status = $metadata?.httpStatusCode
       if (
-        code === 'NotImplemented' ||
-        code === 'MethodNotAllowed' ||
-        httpStatus === 405 ||
-        httpStatus === 501
+        name === 'NotImplemented' ||
+        name === 'MethodNotAllowed' ||
+        status === 405 ||
+        status === 501
       ) {
         return { supported: false, uploads: [], truncated: false }
       }

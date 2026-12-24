@@ -44,16 +44,7 @@ describe('a storage deletion that never answers', () => {
     vi.useFakeTimers()
     vi.clearAllMocks()
     // Each test starts with storage that has nothing outstanding.
-    const state = globalThis as unknown as Record<symbol, unknown>
-    ;(
-      state[Symbol.for('flare.storage.pending-deletions')] as
-        Set<string> | undefined
-    )?.clear()
-    state[Symbol.for('flare.storage.local-deletions')] &&
-      Object.assign(
-        state[Symbol.for('flare.storage.local-deletions')] as object,
-        { running: 0, waiting: [] }
-      )
+    vi.resetModules()
   })
   afterEach(() => vi.useRealTimers())
 

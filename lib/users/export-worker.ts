@@ -1,6 +1,6 @@
 import { createLogger } from '@/lib/logger'
 import { startIntervalWorker } from '@/lib/runtime/interval-worker'
-import { getStorageProvider, isStorageSettingsError } from '@/lib/storage'
+import { StorageSettingsError, getStorageProvider } from '@/lib/storage'
 
 import { removeAbandonedSpools } from './export-archive'
 import {
@@ -42,7 +42,7 @@ export function startDataExportWorker() {
       ).catch(async (error) => {
         // Only settings that can't be used cost a try; a database blip
         // reading them is retried on the next poll at no cost.
-        if (isStorageSettingsError(error))
+        if (error instanceof StorageSettingsError)
           await withDeadline(failNextExport(), WRITE_DEADLINE_MS).catch(
             () => {}
           )

@@ -22,8 +22,8 @@ import {
 } from '@/lib/search/visual/model'
 import { publicOrigin } from '@/lib/security/public-origin'
 import { sessionSecretWarnings } from '@/lib/startup/secrets'
-import { getStorageProvider, isStorageSettingsError } from '@/lib/storage'
-import { captureStorageTarget, sameStorageTarget } from '@/lib/storage/targets'
+import { StorageSettingsError, getStorageProvider } from '@/lib/storage'
+import { type StorageTarget, sameStorageTarget } from '@/lib/storage/targets'
 import { mbToBytes } from '@/lib/utils/size'
 
 import {
@@ -305,15 +305,15 @@ export async function getMaintenanceSnapshot(
     storageSettings.s3
   )
 
-  let activeTarget: ReturnType<typeof captureStorageTarget> | null = null
+  let activeTarget: StorageTarget | null = null
   let storageConfigError: string | null = null
   try {
-    const provider = await getStorageProvider()
-    activeTarget = captureStorageTarget(provider)
+    activeTarget = (await getStorageProvider()).target
   } catch (error) {
-    storageConfigError = isStorageSettingsError(error)
-      ? (error as Error).message
-      : 'Storage provider could not be initialized.'
+    storageConfigError =
+      error instanceof StorageSettingsError
+        ? error.message
+        : 'Storage provider could not be initialized.'
   }
 
   // Database health + largest tables.

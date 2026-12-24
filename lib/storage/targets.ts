@@ -65,13 +65,3 @@ export function sameStorageTarget(
     left.forcePathStyle === right.forcePathStyle
   )
 }
-
-export function captureStorageTarget(storage: {
-  kind: 'local' | 's3'
-  target: unknown
-}): StorageTarget {
-  const target = parseStorageTarget(storage.target)
-  if (!target || target.provider !== storage.kind)
-    throw new Error('Storage provider did not supply its actual target')
-  return target
-}

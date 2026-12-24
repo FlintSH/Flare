@@ -1,18 +1,14 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { StorageSettingsError } from '@/lib/storage'
+
 const jobs = vi.hoisted(() => ({
   claimExport: vi.fn(async () => null),
   failNextExport: vi.fn(async () => {}),
   runExport: vi.fn(async () => {}),
   expireExports: vi.fn(async () => 0),
 }))
-const storage = vi.hoisted(() => {
-  // Another bundle's copy of the class: not the one the worker imports.
-  class StorageSettingsError extends Error {
-    name = 'StorageSettingsError'
-  }
-  return { getStorageProvider: vi.fn(), StorageSettingsError }
-})
+const storage = vi.hoisted(() => ({ getStorageProvider: vi.fn() }))
 
 vi.mock('@/lib/users/export-jobs', async (original) => ({
   ...(await original<typeof import('@/lib/users/export-jobs')>()),
@@ -58,7 +54,7 @@ describe('the data export worker', () => {
     storage.getStorageProvider
       .mockRejectedValueOnce(new Error('Connection reset'))
       .mockRejectedValueOnce(
-        new storage.StorageSettingsError('Bucket name is required')
+        new StorageSettingsError('Bucket name is required')
       )
       .mockResolvedValue({ target: { provider: 'local' } })
     const worker = startDataExportWorker()

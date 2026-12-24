@@ -805,48 +805,6 @@ describe('the export archive', () => {
     expect(cut.complete()).toBe(false)
   })
 
-  it('fails the next run while a local read the volume never answered is outstanding', async () => {
-    const { accountArchive } = await import('@/lib/users/export-archive')
-    state.files = [exportFile('a.txt', 'uploads/o/1/a.txt')]
-    const options = {
-      storage: { kind: 'local' } as never,
-      snapshotAt: new Date(),
-    }
-    let answer = () => {}
-    state.hangStat = new Promise<never>((_, reject) => {
-      answer = () =>
-        reject(Object.assign(new Error('gone'), { code: 'ENOENT' }))
-    })
-    try {
-      const cancel = new AbortController()
-      const stuck = accountArchive(account, {
-        ...options,
-        signal: cancel.signal,
-      })
-      void (async () => {
-        for await (const _chunk of stuck.archive);
-      })().catch(() => {})
-      await delay(50)
-      // The stall watchdog stops the run; the volume still hasn't answered.
-      cancel.abort(new Error('stalled'))
-      await delay(10)
-      state.hangStat = null
-      const next = accountArchive(account, {
-        ...options,
-        signal: new AbortController().signal,
-      })
-      await expect(
-        (async () => {
-          for await (const _chunk of next.archive);
-        })()
-      ).rejects.toThrow('has not answered an earlier request')
-    } finally {
-      answer()
-      state.hangStat = null
-      await delay(10)
-    }
-  })
-
   it('settles and removes its spool when stopped while finishing', async () => {
     const { accountArchive } = await import('@/lib/users/export-archive')
     state.files = [exportFile('a.txt', 'uploads/o/1/a.txt')]

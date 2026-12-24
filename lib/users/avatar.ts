@@ -14,7 +14,7 @@ import { sanitizeFilename } from '@/lib/security/paths'
 import { getStorageProvider } from '@/lib/storage'
 import { AVATAR_MAX_BYTES } from '@/lib/storage/avatar-policy'
 import { queueStorageDeletion } from '@/lib/storage/deletion'
-import { captureStorageTarget, parseStorageTarget } from '@/lib/storage/targets'
+import { parseStorageTarget } from '@/lib/storage/targets'
 import { assertFits, uploadCapacity } from '@/lib/uploads/capacity'
 
 import type { SaveCheck } from './preferences'
@@ -122,7 +122,7 @@ export async function uploadAvatar(
   check?: SaveCheck
 ): Promise<string> {
   const storage = await getStorageProvider()
-  const target = captureStorageTarget(storage)
+  const target = storage.target
   const filename = sanitizeFilename(`${userId}-${randomUUID()}.jpg`)
   const path = avatarPath(filename)
   const intent = await prisma.$transaction(async (tx) => {

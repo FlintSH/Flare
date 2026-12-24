@@ -177,7 +177,7 @@ vi.mock('@/lib/storage', () => ({
       mockState.abortedS3Uploads.push(uploadId)
     }),
   })),
-  isStorageSettingsError: () => false,
+  StorageSettingsError: class extends Error {},
 }))
 
 vi.mock('@/lib/maintenance/health', async (importOriginal) => {

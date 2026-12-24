@@ -379,7 +379,6 @@ const delay = (ms: number) =>
 
 /** `work`, or a failure once it has taken `ms`, so a hung query frees the worker. */
 export function withDeadline<T>(work: Promise<T>, ms: number): Promise<T> {
-  work.catch(() => {})
   let timer: ReturnType<typeof setTimeout> | undefined
   return Promise.race([
     work,
@@ -520,7 +519,6 @@ export async function runExport(
       work.catch(() => {})
       return Promise.reject(stop.signal.reason)
     }
-    work.catch(() => {})
     let onAbort = () => {}
     return Promise.race([
       work,
