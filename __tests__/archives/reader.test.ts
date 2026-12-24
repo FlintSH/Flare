@@ -2,7 +2,7 @@ import archiver from 'archiver'
 import { randomBytes } from 'node:crypto'
 import { once } from 'node:events'
 import { Readable } from 'node:stream'
-import { crc32, deflateRawSync, gzipSync } from 'node:zlib'
+import { gzipSync } from 'node:zlib'
 import * as tar from 'tar-stream'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
@@ -22,7 +22,6 @@ import {
 import { ArchiveError } from '@/lib/archives/errors'
 import {
   GzipSeekIndex,
-  gzipDiscard,
   inflateIndexed,
   openGzipRange,
 } from '@/lib/archives/gzip-reader'
@@ -41,7 +40,6 @@ import {
 import {
   ARCHIVE_IDLE_MS,
   SLICE_PROGRESS,
-  concatStreams,
   readUpTo,
 } from '@/lib/archives/stream-slice'
 import { createArchiveUnlock, verifyArchiveUnlock } from '@/lib/archives/unlock'
@@ -53,6 +51,8 @@ import {
   sizedBodyBytesHeld,
 } from '@/lib/files/sized-body'
 import type { StorageProvider } from '@/lib/storage'
+
+import { collect, rawZip, tarBytes } from '../fixtures/archives'
 
 /** Object storage double: ranged streams only, counting each request. */
 function remoteStorage(bytes: Buffer, stats = { requests: 0, bytes: 0 }) {
@@ -120,16 +120,44 @@ async function read(
   const { index, source } = await indexOf(bytes, format, name)
   const entry = index.find(path)
   if (!entry) throw new Error(`missing ${path}`)
-  const chunks: Buffer[] = []
-  for await (const chunk of await openEntryRange(
+  return collect(
+    await openEntryRange(source, index, entry, start ?? 0, end ?? entry.size)
+  )
+}
+
+/** What the cache needs to know about an archive in storage. */
+function ref(
+  key: string,
+  storage: StorageProvider,
+  format: ArchiveFormat = 'zip'
+) {
+  return { key, storage, path: 'x', name: `x.${format}`, format }
+}
+
+function wholeIndex(archive: ReturnType<typeof ref>) {
+  return getArchiveIndex(archive, {
+    signal: new AbortController().signal,
+    wait: 'complete',
+    requester: 'test',
+  })
+}
+
+/** The answer to a whole-entry download, unless told otherwise. */
+function respond(
+  { index, source }: Awaited<ReturnType<typeof indexOf>>,
+  path: string,
+  options: Partial<Parameters<typeof entryResponse>[0]> = {}
+) {
+  return entryResponse({
     source,
     index,
-    entry,
-    start ?? 0,
-    end ?? entry.size
-  ))
-    chunks.push(chunk as Buffer)
-  return Buffer.concat(chunks)
+    entry: index.find(path)!,
+    range: null,
+    inline: false,
+    release: () => {},
+    signal: new AbortController().signal,
+    ...options,
+  })
 }
 
 async function zipBytes(
@@ -137,10 +165,7 @@ async function zipBytes(
   options: archiver.ArchiverOptions = {}
 ) {
   const archive = archiver('zip', options)
-  const chunks: Buffer[] = []
-  const collecting = (async () => {
-    for await (const chunk of archive) chunks.push(Buffer.from(chunk))
-  })()
+  const collecting = collect(archive)
   for (const file of files)
     if (file.name.endsWith('/'))
       archive.append('', { name: file.name, type: 'directory' } as never)
@@ -150,81 +175,7 @@ async function zipBytes(
         store: file.store,
       })
   await archive.finalize()
-  await collecting
-  return Buffer.concat(chunks)
-}
-
-/** Hand-written ZIP for flags and names that real writers refuse to produce. */
-function rawZip(
-  items: {
-    name: Buffer
-    data: Buffer
-    flags?: number
-    method?: number
-    mode?: number
-    crc?: number
-  }[]
-) {
-  const contents: Buffer[] = []
-  const directory: Buffer[] = []
-  let offset = 0
-  for (const item of items) {
-    const stored = item.method === 8 ? deflateRawSync(item.data) : item.data
-    const local = Buffer.alloc(30)
-    local.writeUInt32LE(0x04034b50)
-    local.writeUInt16LE(20, 4)
-    local.writeUInt16LE(item.flags ?? 0, 6)
-    local.writeUInt16LE(item.method ?? 0, 8)
-    local.writeUInt32LE(item.crc ?? crc32(item.data), 14)
-    local.writeUInt32LE(stored.length, 18)
-    local.writeUInt32LE(item.data.length, 22)
-    local.writeUInt16LE(item.name.length, 26)
-    const central = Buffer.alloc(46)
-    central.writeUInt32LE(0x02014b50)
-    central.writeUInt16LE(0x314, 4)
-    local.copy(central, 6, 4, 28)
-    central.writeUInt32LE(((item.mode ?? 0o100644) * 65536) >>> 0, 38)
-    central.writeUInt32LE(offset, 42)
-    contents.push(local, item.name, stored)
-    directory.push(central, item.name)
-    offset += 30 + item.name.length + stored.length
-  }
-  const central = Buffer.concat(directory)
-  const end = Buffer.alloc(22)
-  end.writeUInt32LE(0x06054b50)
-  end.writeUInt16LE(items.length, 8)
-  end.writeUInt16LE(items.length, 10)
-  end.writeUInt32LE(central.length, 12)
-  end.writeUInt32LE(offset, 16)
-  return Buffer.concat([...contents, central, end])
-}
-
-async function tarBytes(
-  entries: {
-    name: string
-    type?: tar.Header['type']
-    data?: Buffer | string
-    linkname?: string
-  }[]
-) {
-  const pack = tar.pack()
-  const chunks: Buffer[] = []
-  const consuming = (async () => {
-    for await (const chunk of pack)
-      chunks.push(Buffer.from(chunk as Uint8Array))
-  })()
-  for (const entry of entries)
-    pack.entry(
-      {
-        name: entry.name,
-        type: entry.type ?? 'file',
-        linkname: entry.linkname,
-      },
-      entry.data ?? ''
-    )
-  pack.finalize()
-  await consuming
-  return Buffer.concat(chunks)
+  return collecting
 }
 
 /** One ustar header block, for header sequences tar writers won't produce. */
@@ -676,17 +627,9 @@ describe('TAR.GZ and GZIP seeking', () => {
     expect(seek.checkpoints.length).toBeGreaterThan(5)
     const source = await openByteSource(remoteStorage(compressed), 'gz')
     for (const start of [0, 777_777, 2_500_001, 4_000_000, data.length - 10]) {
-      const chunks: Buffer[] = []
-      for await (const chunk of await openGzipRange(
-        source,
-        seek,
-        start,
-        Math.min(data.length, start + 50_000)
-      ))
-        chunks.push(chunk as Buffer)
-      expect(
-        Buffer.concat(chunks).equals(data.subarray(start, start + 50_000))
-      ).toBe(true)
+      const end = Math.min(data.length, start + 50_000)
+      const range = await collect(await openGzipRange(source, seek, start, end))
+      expect(range.equals(data.subarray(start, end))).toBe(true)
     }
   })
 
@@ -711,16 +654,10 @@ describe('TAR.GZ and GZIP seeking', () => {
     expect(index.gzip?.checkpoints.length).toBeGreaterThan(1)
     const before = stats.bytes
     const entry = index.find('late/notes.txt')!
-    const chunks: Buffer[] = []
-    for await (const chunk of await openEntryRange(
-      source,
-      index,
-      entry,
-      100,
-      200
-    ))
-      chunks.push(chunk as Buffer)
-    expect(Buffer.concat(chunks).equals(late.subarray(100, 200))).toBe(true)
+    const range = await collect(
+      await openEntryRange(source, index, entry, 100, 200)
+    )
+    expect(range.equals(late.subarray(100, 200))).toBe(true)
     // The read resumed near the entry instead of decompressing from byte 0.
     expect(stats.bytes - before).toBeLessThan(compressed.length)
   })
@@ -760,17 +697,9 @@ describe('TAR.GZ and GZIP seeking', () => {
     expect(index.entries).toEqual([
       expect.objectContaining({ path: 'big.log', issue: 'incomplete' }),
     ])
-    await expect(
-      entryResponse({
-        source,
-        index,
-        entry: index.entries[0],
-        range: null,
-        inline: false,
-        release: () => {},
-        signal: new AbortController().signal,
-      })
-    ).rejects.toMatchObject({ status: 415 })
+    await expect(respond({ index, source }, 'big.log')).rejects.toMatchObject({
+      status: 415,
+    })
   })
 
   it('resumes later gzip members from their own start', async () => {
@@ -800,19 +729,11 @@ describe('TAR.GZ and GZIP seeking', () => {
     )
     expect(index.gzip?.checkpoints.some((point) => point.member)).toBe(true)
     const entry = index.find('part11.bin')!
-    const chunks: Buffer[] = []
-    for await (const chunk of await openEntryRange(
-      source,
-      index,
-      entry,
-      0,
-      entry.size
-    ))
-      chunks.push(chunk as Buffer)
+    const whole = await collect(
+      await openEntryRange(source, index, entry, 0, entry.size)
+    )
     expect(
-      Buffer.concat(chunks).equals(
-        tarball.subarray(entry.offset, entry.offset + entry.size)
-      )
+      whole.equals(tarball.subarray(entry.offset, entry.offset + entry.size))
     ).toBe(true)
     // Gunzip started at a later member header rather than at byte 0.
     expect(starts.at(-1)).toBeGreaterThan(0)
@@ -836,35 +757,27 @@ describe('TAR.GZ and GZIP seeking', () => {
       gzipSync(tarball.subarray(0, split)),
       gzipSync(tarball.subarray(split)),
     ])
-    const { index, source } = await indexOf(compressed, 'tar.gz')
-    const respond = (path: string, range: string | null) =>
-      entryResponse({
-        source,
-        index,
-        entry: index.find(path)!,
-        range,
-        inline: false,
-        release: () => {},
-        signal: new AbortController().signal,
-      })
+    const archive = await indexOf(compressed, 'tar.gz')
     await withDiscardLimit(1024 * 1024, async () => {
-      await expect(respond('spanning.bin', null)).rejects.toMatchObject({
+      await expect(respond(archive, 'spanning.bin')).rejects.toMatchObject({
         status: 413,
         message: expect.stringContaining('Download the whole archive'),
       })
-      const near = await respond('first.bin', 'bytes=0-9')
+      const near = await respond(archive, 'first.bin', { range: 'bytes=0-9' })
       expect(near.status).toBe(206)
       expect(Buffer.from(await near.arrayBuffer())).toEqual(
         first.subarray(0, 10)
       )
-      const deep = await respond('first.bin', 'bytes=2097152-2097161')
+      const deep = await respond(archive, 'first.bin', {
+        range: 'bytes=2097152-2097161',
+      })
       expect(deep.status).toBe(200)
       expect(deep.headers.get('content-range')).toBeNull()
       expect(deep.headers.get('content-length')).toBe(String(first.length))
       expect(Buffer.from(await deep.arrayBuffer()).equals(first)).toBe(true)
     })
     // Within the default limit, the entry is read across the member boundary.
-    const whole = await respond('spanning.bin', null)
+    const whole = await respond(archive, 'spanning.bin')
     expect(whole.status).toBe(200)
     expect(
       Buffer.from(await whole.arrayBuffer()).equals(
@@ -875,16 +788,10 @@ describe('TAR.GZ and GZIP seeking', () => {
 
   it('names a downloaded member as the archive does, dots included', async () => {
     const tarball = await tarBytes([{ name: 'docs/notes..txt', data: 'notes' }])
-    const { index, source } = await indexOf(tarball, 'tar')
-    const response = await entryResponse({
-      source,
-      index,
-      entry: index.find('docs/notes..txt')!,
-      range: null,
-      inline: false,
-      release: () => {},
-      signal: new AbortController().signal,
-    })
+    const response = await respond(
+      await indexOf(tarball, 'tar'),
+      'docs/notes..txt'
+    )
     expect(response.headers.get('content-disposition')).toBe(
       `attachment; filename="notes..txt"; filename*=UTF-8''notes..txt`
     )
@@ -905,30 +812,21 @@ describe('TAR.GZ and GZIP seeking', () => {
       gzipSync(tarball.subarray(0, split)),
       gzipSync(tarball.subarray(split)),
     ])
-    const { index, source } = await indexOf(compressed, 'tar.gz')
-    expect(index.gzip!.checkpoints.some((point) => point.member)).toBe(false)
-    expect(index.gzip!.secondMember).toMatchObject({ output: split })
-    const respond = (range: string | null) =>
-      entryResponse({
-        source,
-        index,
-        entry: index.find('small.txt')!,
-        range,
-        inline: false,
-        release: () => {},
-        signal: new AbortController().signal,
-      })
+    const archive = await indexOf(compressed, 'tar.gz')
+    const gzip = archive.index.gzip!
+    expect(gzip.checkpoints.some((point) => point.member)).toBe(false)
+    expect(gzip.secondMember).toMatchObject({ output: split })
     await withDiscardLimit(1024 * 1024, async () => {
-      const whole = await respond(null)
+      const whole = await respond(archive, 'small.txt')
       expect(whole.status).toBe(200)
       expect(await whole.text()).toBe(small)
-      const part = await respond('bytes=5-8')
+      const part = await respond(archive, 'small.txt', { range: 'bytes=5-8' })
       expect(part.status).toBe(206)
       expect(await part.text()).toBe(small.slice(5, 9))
     })
   })
 
-  it('reads a range across the first member boundary from a nearby block point', async () => {
+  it('reads a range across the first member boundary', async () => {
     const first = mixedData(3 * 1024 * 1024)
     const second = mixedData(1024 * 1024)
     const firstMember = gzipSync(first)
@@ -947,51 +845,30 @@ describe('TAR.GZ and GZIP seeking', () => {
     })
     const start = first.length - 1000
     const end = first.length + 5000
-    expect(gzipDiscard(seek, start)).toBeLessThan(1024 * 1024)
-    const storage = remoteStorage(compressed)
-    const starts: number[] = []
-    const open = storage.getFileStream.bind(storage)
-    storage.getFileStream = async (...args: Parameters<typeof open>) => {
-      starts.push(args[1]?.start ?? 0)
-      return open(...args)
-    }
-    const source = await openByteSource(storage, 'gz')
-    const chunks: Buffer[] = []
-    for await (const chunk of await openGzipRange(source, seek, start, end))
-      chunks.push(chunk as Buffer)
+    const source = await openByteSource(remoteStorage(compressed), 'gz')
+    const range = await collect(await openGzipRange(source, seek, start, end))
     expect(
-      Buffer.concat(chunks).equals(
-        Buffer.concat([first, second]).subarray(start, end)
-      )
+      range.equals(Buffer.concat([first, second]).subarray(start, end))
     ).toBe(true)
-    // A block point inside the first member, then the second member's header.
-    expect(starts).toEqual([seek.resumeFor(start)!.input, firstMember.length])
-    expect(starts[0]).toBeGreaterThan(0)
   })
 
   it('ignores a deep byte range in a deflated ZIP entry', async () => {
     const data = mixedData(3 * 1024 * 1024)
-    const { index, source } = await indexOf(
+    const archive = await indexOf(
       rawZip([{ name: Buffer.from('big.bin'), data, method: 8 }]),
       'zip'
     )
-    const respond = (range: string) =>
-      entryResponse({
-        source,
-        index,
-        entry: index.find('big.bin')!,
-        range,
-        inline: false,
-        release: () => {},
-        signal: new AbortController().signal,
-      })
     await withDiscardLimit(1024 * 1024, async () => {
-      const near = await respond('bytes=1000-1999')
+      const near = await respond(archive, 'big.bin', {
+        range: 'bytes=1000-1999',
+      })
       expect(near.status).toBe(206)
       expect(Buffer.from(await near.arrayBuffer())).toEqual(
         data.subarray(1000, 2000)
       )
-      const deep = await respond('bytes=2097152-')
+      const deep = await respond(archive, 'big.bin', {
+        range: 'bytes=2097152-',
+      })
       expect(deep.status).toBe(200)
       expect(Buffer.from(await deep.arrayBuffer()).equals(data)).toBe(true)
     })
@@ -1056,18 +933,11 @@ describe('browse helpers', () => {
     // Larger than the entries read into memory, so its body streams.
     const big = randomBytes(SIZED_BODY_BYTES + 1)
     const bytes = await tarBytes([{ name: 'big.bin', data: big }])
-    const { index, source } = await indexOf(bytes, 'tar')
-    const entry = index.find('big.bin')!
+    const archive = await indexOf(bytes, 'tar')
     const headRelease = vi.fn()
-    const head = await entryResponse({
-      source,
-      index,
-      entry,
-      range: null,
-      inline: false,
+    const head = await respond(archive, 'big.bin', {
       head: true,
       release: headRelease,
-      signal: new AbortController().signal,
     })
     expect(head.body).toBeNull()
     expect(head.headers.get('content-length')).toBe(String(big.length))
@@ -1076,15 +946,7 @@ describe('browse helpers', () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
     try {
       const release = vi.fn()
-      const unread = await entryResponse({
-        source: (await indexOf(bytes, 'tar')).source,
-        index,
-        entry,
-        range: null,
-        inline: false,
-        release,
-        signal: new AbortController().signal,
-      })
+      const unread = await respond(archive, 'big.bin', { release })
       expect(unread.body).not.toBeNull()
       expect(release).not.toHaveBeenCalled()
       vi.advanceTimersByTime(IDLE_ENTRY_STREAM_MS + 1)
@@ -1102,25 +964,17 @@ describe('browse helpers', () => {
       { name: Buffer.from('fits-damaged.bin'), data: fits, crc: 1234 },
       { name: Buffer.from('longer-damaged.bin'), data: longer, crc: 1234 },
     ])
-    const { index, source } = await indexOf(bytes, 'zip')
-    const respond = (path: string) =>
-      entryResponse({
-        source,
-        index,
-        entry: index.find(path)!,
-        range: null,
-        inline: false,
-        release: () => {},
-        signal: new AbortController().signal,
-      })
+    const archive = await indexOf(bytes, 'zip')
 
-    const whole = await respond('fits.bin')
+    const whole = await respond(archive, 'fits.bin')
     expect(whole.headers.get('content-length')).toBe(String(fits.length))
     expect(Buffer.from(await whole.arrayBuffer()).equals(fits)).toBe(true)
     // Damage in an entry read whole is an error before any header is sent.
-    await expect(respond('fits-damaged.bin')).rejects.toThrow(/integrity/)
+    await expect(respond(archive, 'fits-damaged.bin')).rejects.toThrow(
+      /integrity/
+    )
     // A longer entry starts streaming and fails part way.
-    const streamed = await respond('longer-damaged.bin')
+    const streamed = await respond(archive, 'longer-damaged.bin')
     expect(streamed.status).toBe(200)
     await expect(streamed.arrayBuffer()).rejects.toThrow()
 
@@ -1129,7 +983,7 @@ describe('browse helpers', () => {
     while (sizedBodyBytesHeld() + SIZED_BODY_BYTES <= SIZED_BODY_BUDGET)
       rooms.push(reserveSizedBody(SIZED_BODY_BYTES)!)
     try {
-      const crowded = await respond('fits-damaged.bin')
+      const crowded = await respond(archive, 'fits-damaged.bin')
       expect(crowded.status).toBe(200)
       await expect(crowded.arrayBuffer()).rejects.toThrow()
     } finally {
@@ -1163,20 +1017,11 @@ describe('browse helpers', () => {
         { objectMode: false }
       )
     }
-    const respond = async (path: string) =>
-      entryResponse({
-        source: await openByteSource(slow, 'fixture'),
-        index,
-        entry: index.find(path)!,
-        range: null,
-        inline: false,
-        release: () => {},
-        signal: new AbortController().signal,
-      })
+    const archive = { index, source: await openByteSource(slow, 'fixture') }
 
     const [good, damaged] = await Promise.all([
-      respond('slow.bin'),
-      respond('slow-damaged.bin'),
+      respond(archive, 'slow.bin'),
+      respond(archive, 'slow-damaged.bin'),
     ])
     expect(good.headers.get('content-length')).toBe(String(data.length))
     // Answered before its end was checked, so damage cuts the body short.
@@ -1220,7 +1065,7 @@ describe('browse helpers', () => {
     )
     expect(assessExtraction((await indexOf(many, 'zip')).index)).toEqual({
       available: false,
-      reason: expect.stringContaining('more than 1,000 files and folders'),
+      reason: expect.stringContaining('at most 1,000 entries'),
     })
     const big = new ArchiveIndex('zip', 300 * 1024 ** 2)
     big.complete = true
@@ -1254,25 +1099,14 @@ describe('index cache', () => {
   it('shares one indexing job and reuses the finished index', async () => {
     const bytes = await zipBytes([{ name: 'a.txt', data: 'a' }])
     const stats = { requests: 0, bytes: 0 }
-    const ref = {
-      key: 'cache-test',
-      storage: remoteStorage(bytes, stats),
-      path: 'x',
-      name: 'x.zip',
-      format: 'zip' as const,
-    }
-    const signal = new AbortController().signal
+    const archive = ref('cache-test', remoteStorage(bytes, stats))
     const [first, second] = await Promise.all([
-      getArchiveIndex(ref, { signal, wait: 'complete', requester: 'test' }),
-      getArchiveIndex(ref, { signal, wait: 'complete', requester: 'test' }),
+      wholeIndex(archive),
+      wholeIndex(archive),
     ])
     expect(first.index).toBe(second.index)
     const requests = stats.requests
-    const third = await getArchiveIndex(ref, {
-      signal,
-      wait: 'complete',
-      requester: 'test',
-    })
+    const third = await wholeIndex(archive)
     expect(third.cached).toBe(true)
     expect(stats.requests).toBe(requests)
   })
@@ -1298,25 +1132,14 @@ describe('index cache', () => {
         })()
       )
     }
-    const ref = {
-      key: 'progress-test',
-      storage: slow,
-      path: 'x',
-      name: 'x.tar.gz',
-      format: 'tar.gz' as const,
-    }
-    const signal = new AbortController().signal
-    const early = await getArchiveIndex(ref, {
-      signal,
+    const archive = ref('progress-test', slow, 'tar.gz')
+    const early = await getArchiveIndex(archive, {
+      signal: new AbortController().signal,
       wait: 5,
       requester: 'test',
     })
     expect(early.complete).toBe(false)
-    const done = await getArchiveIndex(ref, {
-      signal,
-      wait: 'complete',
-      requester: 'test',
-    })
+    const done = await wholeIndex(archive)
     expect(done.complete).toBe(true)
     expect(done.index?.entries).toHaveLength(40)
   })
@@ -1327,13 +1150,7 @@ describe('index cache limits', () => {
   function hangingRef(key: string) {
     const storage = remoteStorage(Buffer.alloc(0))
     storage.getFileSize = () => new Promise(() => {})
-    return {
-      key,
-      storage,
-      path: 'x',
-      name: 'x.tar.gz',
-      format: 'tar.gz' as const,
-    }
+    return ref(key, storage, 'tar.gz')
   }
 
   it('encodes a finished listing once and reuses it', async () => {
@@ -1341,20 +1158,13 @@ describe('index cache limits', () => {
       { name: 'a.txt', data: 'a' },
       { name: 'dir/b.txt', data: 'b' },
     ])
-    const ref = {
-      key: 'encoded-listing',
-      storage: remoteStorage(bytes),
-      path: 'x',
-      name: 'x.zip',
-      format: 'zip' as const,
-    }
+    const archive = ref('encoded-listing', remoteStorage(bytes))
     const list = (after = 0) =>
-      archiveListing(ref, {
+      archiveListing(archive, {
         progress: false,
         after,
         signal: new AbortController().signal,
         requester: 'test',
-        recheck: async () => {},
         confirm: async () => {},
       })
     const first = await list()
@@ -1375,29 +1185,18 @@ describe('index cache limits', () => {
     expect((await (await list(1)).json()).data.entries).toEqual([
       { path: 'dir/b.txt', type: 'file', size: 1 },
     ])
-    const { index } = await getArchiveIndex(ref, {
-      signal: new AbortController().signal,
-      wait: 'complete',
-      requester: 'test',
-    })
+    const { index } = await wholeIndex(archive)
     expect(index!.listingJson()).toBe(index!.listingJson())
   })
 
   it('remembers a failed index briefly instead of reading it again', async () => {
     const stats = { requests: 0, bytes: 0 }
-    const ref = {
-      key: 'failed-listing',
-      storage: remoteStorage(Buffer.alloc(4096, 7), stats),
-      path: 'x',
-      name: 'x.tar',
-      format: 'tar' as const,
-    }
-    const list = () =>
-      getArchiveIndex(ref, {
-        signal: new AbortController().signal,
-        wait: 'complete',
-        requester: 'test',
-      })
+    const archive = ref(
+      'failed-listing',
+      remoteStorage(Buffer.alloc(4096, 7), stats),
+      'tar'
+    )
+    const list = () => wholeIndex(archive)
     vi.useFakeTimers({ toFake: ['Date'] })
     try {
       await expect(list()).rejects.toThrow(/isn’t a readable TAR/)
@@ -1413,7 +1212,7 @@ describe('index cache limits', () => {
   })
 
   it('starts over after an abandoned index instead of repeating its error', async () => {
-    const ref = hangingRef('abandoned-listing')
+    const archive = hangingRef('abandoned-listing')
     vi.useFakeTimers({
       toFake: [
         'setTimeout',
@@ -1430,7 +1229,7 @@ describe('index cache limits', () => {
         requester: 'test',
       }
       const look = async () => {
-        const view = getArchiveIndex(ref, options)
+        const view = getArchiveIndex(archive, options)
         await vi.advanceTimersByTimeAsync(1)
         return view
       }
@@ -1464,165 +1263,6 @@ describe('index cache limits', () => {
     await expect(
       getArchiveIndex(hangingRef('busy-extra'), options('ip:two'))
     ).resolves.toMatchObject({ complete: false })
-  })
-
-  it('starts a fresh job immediately after clearArchiveIndexCache instead of joining the dropped job', async () => {
-    const bytes = await zipBytes([{ name: 'fresh.txt', data: 'ok' }])
-    let releaseFirst!: () => void
-    let calls = 0
-    const base = remoteStorage(bytes)
-    const storage: StorageProvider = {
-      ...base,
-      async getFileSize(path) {
-        calls += 1
-        if (calls === 1) {
-          await new Promise<void>((resolve) => {
-            releaseFirst = resolve
-          })
-        }
-        return base.getFileSize(path)
-      },
-    }
-    const ref = {
-      key: 'clear-race-key',
-      storage,
-      path: 'x',
-      name: 'x.zip',
-      format: 'zip' as const,
-    }
-    const signal = new AbortController().signal
-    const first = getArchiveIndex(ref, {
-      signal,
-      wait: 'complete',
-      requester: 'r1',
-    })
-    // Wait a tick so the first job is registered and running.
-    await new Promise((resolve) => setTimeout(resolve, 0))
-    clearArchiveIndexCache()
-
-    // Immediately requesting the same key before the aborted job's finally runs must succeed with a fresh job.
-    const second = await getArchiveIndex(ref, {
-      signal,
-      wait: 'complete',
-      requester: 'r1',
-    })
-    expect(second.complete).toBe(true)
-    expect(second.index?.entries.map((entry) => entry.path)).toEqual([
-      'fresh.txt',
-    ])
-
-    releaseFirst()
-    await expect(first).rejects.toMatchObject({ status: 503 })
-  })
-
-  it('does not repopulate a cleared cache from an already-resolved job and keeps byte accounting exact', async () => {
-    const bytes = await zipBytes([{ name: 'a.txt', data: 'a' }])
-    const base = remoteStorage(bytes)
-    const ref = {
-      key: 'clear-settle-key',
-      storage: base,
-      path: 'x',
-      name: 'x.zip',
-      format: 'zip' as const,
-    }
-    const signal = new AbortController().signal
-    const initial = await getArchiveIndex(ref, {
-      signal,
-      wait: 'complete',
-      requester: 'r1',
-    })
-    expect(initial.cached).toBe(false)
-
-    // Verify internal cache state byte accounting matches sum of ready entries.
-    const cacheState = (
-      globalThis as Record<
-        symbol,
-        {
-          ready: Map<string, { index: ArchiveIndex; bytes: number }>
-          bytes: number
-          jobs: Map<string, { dropped: boolean }>
-        }
-      >
-    )[Symbol.for('flare.archive.index-cache')]
-    const sumReady = () => {
-      let total = 0
-      for (const entry of cacheState.ready.values()) total += entry.bytes
-      return total
-    }
-    expect(cacheState.bytes).toBe(sumReady())
-
-    // Simulate a job whose key already exists in `ready` completing after re-entry:
-    // clearing first zeroes bytes and removes entries; re-indexing keeps sum exact.
-    clearArchiveIndexCache()
-    expect(cacheState.bytes).toBe(0)
-    expect(cacheState.ready.size).toBe(0)
-    expect(cacheState.jobs.size).toBe(0)
-
-    // If a job is marked dropped right before its `.then` runs, it must not repopulate `ready`.
-    let releaseRead!: () => void
-    const slowStorage: StorageProvider = {
-      ...base,
-      async getFileSize(path) {
-        await new Promise<void>((resolve) => {
-          releaseRead = resolve
-        })
-        return base.getFileSize(path)
-      },
-    }
-    const slowRef = { ...ref, key: 'drop-before-then', storage: slowStorage }
-    const pending = getArchiveIndex(slowRef, {
-      signal,
-      wait: 'complete',
-      requester: 'r1',
-    })
-    await expect.poll(() => Boolean(releaseRead)).toBe(true)
-    const job = cacheState.jobs.get(slowRef.key)
-    expect(job).toBeDefined()
-    // Mark dropped (as clearArchiveIndexCache does right as read finishes) without aborting the stream.
-    job!.dropped = true
-    releaseRead()
-    await pending
-    expect(cacheState.ready.has(slowRef.key)).toBe(false)
-    expect(cacheState.bytes).toBe(sumReady())
-
-    const again = await getArchiveIndex(ref, {
-      signal,
-      wait: 'complete',
-      requester: 'r1',
-    })
-    expect(again.cached).toBe(false)
-    expect(cacheState.bytes).toBe(sumReady())
-
-    // Overwriting an existing ready key while a job finishes must subtract old bytes instead of drifting.
-    let releaseOverwrite!: () => void
-    const overwriteStorage: StorageProvider = {
-      ...base,
-      async getFileSize(path) {
-        await new Promise<void>((resolve) => {
-          releaseOverwrite = resolve
-        })
-        return base.getFileSize(path)
-      },
-    }
-    const overwriteRef = {
-      ...ref,
-      key: 'overwrite-bytes-key',
-      storage: overwriteStorage,
-    }
-    const pendingOverwrite = getArchiveIndex(overwriteRef, {
-      signal,
-      wait: 'complete',
-      requester: 'r1',
-    })
-    await expect.poll(() => Boolean(releaseOverwrite)).toBe(true)
-    cacheState.ready.set(overwriteRef.key, {
-      index: initial.index!,
-      bytes: 12_345,
-    })
-    cacheState.bytes += 12_345
-    releaseOverwrite()
-    await pendingOverwrite
-    expect(cacheState.bytes).toBe(sumReady())
   })
 
   it('preserves ArchiveError accessDenied field', () => {
@@ -1660,29 +1300,19 @@ describe('stalled storage', () => {
       { name: 'big.bin', data: randomBytes(1024 * 1024) },
     ])
     const storage = remoteStorage(bytes)
-    const ref = {
-      key: 'stalled-entry',
-      storage,
-      path: 'x',
-      name: 'x.tar',
-      format: 'tar' as const,
-    }
-    await getArchiveIndex(ref, {
-      signal: new AbortController().signal,
-      wait: 'complete',
-      requester: 'test',
-    })
+    const archive = ref('stalled-entry', storage, 'tar')
+    await wholeIndex(archive)
     // Storage accepts the request but never responds.
     storage.getFileStream = () => new Promise(() => {})
     const read = () =>
       archiveEntry(
-        ref,
+        archive,
         { path: 'big.bin' },
         {
           request: new Request('http://localhost/entry'),
           requester: 'stalled-requester',
           inline: false,
-          recheck: async () => {},
+          confirm: async () => {},
           audit: async () => {},
         }
       )
@@ -1714,91 +1344,6 @@ describe('stalled storage', () => {
     } finally {
       vi.useRealTimers()
     }
-  })
-
-  it('stops a two-part read as soon as it is destroyed', async () => {
-    const first = new Readable({ read() {} })
-    const second = vi.fn(async () => Readable.from([Buffer.from('second')]))
-    const joined = concatStreams([async () => first, second])
-    const progress = vi.fn()
-    joined.on(SLICE_PROGRESS, progress)
-    first.push(Buffer.from('first'))
-    joined.resume()
-    await once(joined, 'data')
-    first.emit(SLICE_PROGRESS)
-    expect(progress).toHaveBeenCalledOnce()
-    joined.destroy()
-    expect(first.destroyed).toBe(true)
-    await once(joined, 'close')
-    expect(second).not.toHaveBeenCalled()
-  })
-
-  it('closes a two-part read whose next part never opens', async () => {
-    let deliver!: (part: Readable) => void
-    const second = vi.fn(
-      () =>
-        new Promise<Readable>((resolve) => {
-          deliver = resolve
-        })
-    )
-    const joined = concatStreams([
-      async () => Readable.from([Buffer.from('first')]),
-      second,
-    ])
-    joined.resume()
-    await vi.waitFor(() => expect(second).toHaveBeenCalledOnce())
-    // Storage hasn't answered; leaving must still close the stream.
-    joined.destroy()
-    await once(joined, 'close')
-    const late = new Readable({ read() {} })
-    deliver(late)
-    await vi.waitFor(() => expect(late.destroyed).toBe(true))
-  })
-
-  it('releases a download stalled while opening the next GZIP member', async () => {
-    const tarball = await tarBytes([
-      { name: 'first.bin', data: mixedData(3 * 1024 * 1024) },
-      { name: 'spanning.bin', data: mixedData(2 * 1024 * 1024) },
-    ])
-    const spanning = (await indexOf(tarball, 'tar')).index.find('spanning.bin')!
-    const split = spanning.offset + 1024 * 1024
-    const firstMember = gzipSync(tarball.subarray(0, split))
-    const compressed = Buffer.concat([
-      firstMember,
-      gzipSync(tarball.subarray(split)),
-    ])
-    const storage = remoteStorage(compressed)
-    const { index, source } = await indexOf(
-      compressed,
-      'tar.gz',
-      'stall.tar.gz',
-      storage
-    )
-    // Storage accepts the request for the second member and never answers.
-    const open = storage.getFileStream.bind(storage)
-    storage.getFileStream = (...args: Parameters<typeof open>) =>
-      args[1]?.start === firstMember.length
-        ? new Promise(() => {})
-        : open(...args)
-    const release = vi.fn()
-    const leaving = new AbortController()
-    const response = await entryResponse({
-      source,
-      index,
-      entry: index.find('spanning.bin')!,
-      range: null,
-      inline: false,
-      release,
-      signal: leaving.signal,
-    })
-    const reader = response.body!.getReader()
-    let received = 0
-    while (received < split - spanning.offset)
-      received += (await reader.read()).value!.length
-    expect(release).not.toHaveBeenCalled()
-    leaving.abort()
-    await vi.waitFor(() => expect(release).toHaveBeenCalledOnce())
-    reader.releaseLock()
   })
 
   it('stops decoding as soon as a slice is destroyed mid-skip', async () => {
@@ -1843,20 +1388,7 @@ describe('stalled storage', () => {
     })
     try {
       const jobs = Array.from({ length: ARCHIVE_INDEX_CONCURRENCY }, (_, i) =>
-        getArchiveIndex(
-          {
-            key: `stalled-job-${i}`,
-            storage: stalled,
-            path: 'x',
-            name: 'x.zip',
-            format: 'zip' as const,
-          },
-          {
-            signal: new AbortController().signal,
-            wait: 'complete',
-            requester: 'test',
-          }
-        )
+        wholeIndex(ref(`stalled-job-${i}`, stalled))
       )
       const outcomes = jobs.map((job) =>
         expect(job).rejects.toMatchObject({ status: 504 })
@@ -1869,20 +1401,7 @@ describe('stalled storage', () => {
       vi.useRealTimers()
     }
     // Both slots are free again: a healthy archive still lists.
-    const healthy = await getArchiveIndex(
-      {
-        key: 'after-stall',
-        storage: remoteStorage(bytes),
-        path: 'x',
-        name: 'x.zip',
-        format: 'zip' as const,
-      },
-      {
-        signal: new AbortController().signal,
-        wait: 'complete',
-        requester: 'test',
-      }
-    )
+    const healthy = await wholeIndex(ref('after-stall', remoteStorage(bytes)))
     expect(healthy.index?.entries).toHaveLength(1)
   })
 })

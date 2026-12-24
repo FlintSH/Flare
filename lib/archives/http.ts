@@ -24,12 +24,26 @@ export type ArchiveActor = {
   sessionVersion: number
   /**
    * A caller's own last check, for one that is not a browser session. It runs
-   * wherever access is read again under the account's locks: in the
-   * transaction that publishes results, and when a slow read is rechecked.
-   * Throw to refuse.
+   * wherever access is read again: in the transaction that publishes results,
+   * and when a slow read is rechecked. Throw to refuse.
    */
   authorize?: (tx: Prisma.TransactionClient) => Promise<void>
 }
+
+const profileFields = {
+  profileId: z.string().min(1).max(100).nullable().optional(),
+  profileRevision: isoDateTimeWithOffset.optional(),
+  profileEffectiveRevision: z
+    .string()
+    .regex(/^[a-f0-9]{64}$/)
+    .optional(),
+}
+const revisionNamesProfile = [
+  (input: z.infer<z.ZodObject<typeof profileFields>>) =>
+    (!input.profileRevision && !input.profileEffectiveRevision) ||
+    !!input.profileId,
+  'Choose a profile when supplying its revision.',
+] as const
 
 export const createArchiveSchema = z
   .strictObject({
@@ -53,36 +67,16 @@ export const createArchiveSchema = z
       ),
     format: z.enum(['zip', 'tar.gz']),
     folderId: folderIdSchema.nullable(),
-    profileId: z.string().min(1).max(100).nullable().optional(),
-    profileRevision: isoDateTimeWithOffset.optional(),
-    profileEffectiveRevision: z
-      .string()
-      .regex(/^[a-f0-9]{64}$/)
-      .optional(),
+    ...profileFields,
   })
-  .refine(
-    (input) =>
-      (!input.profileRevision && !input.profileEffectiveRevision) ||
-      !!input.profileId,
-    'Choose a profile when supplying its revision.'
-  )
+  .refine(...revisionNamesProfile)
 export const extractArchiveSchema = z
   .strictObject({
     folderId: folderIdSchema.nullable(),
     name: folderNameSchema,
-    profileId: z.string().min(1).max(100).nullable().optional(),
-    profileRevision: isoDateTimeWithOffset.optional(),
-    profileEffectiveRevision: z
-      .string()
-      .regex(/^[a-f0-9]{64}$/)
-      .optional(),
+    ...profileFields,
   })
-  .refine(
-    (input) =>
-      (!input.profileRevision && !input.profileEffectiveRevision) ||
-      !!input.profileId,
-    'Choose a profile when supplying its revision.'
-  )
+  .refine(...revisionNamesProfile)
 
 /**
  * Read `entry` (a listing position) or `path` from entry request parameters.
@@ -170,11 +164,7 @@ export const archiveRoutes: RouteContract = {
           ),
         },
       })
-    if (
-      ['AbortError', 'ResponseAborted'].includes(
-        (error as { name?: string })?.name ?? ''
-      )
-    )
+    if ((error as { name?: string })?.name === 'AbortError')
       // The browser left: a closed preview or a seek that replaced a request.
       return new HttpError(408, 'Archive request was cancelled.')
     if (error instanceof StorageTargetChangedError)

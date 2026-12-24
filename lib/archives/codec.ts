@@ -98,10 +98,10 @@ export class ManifestBuilder {
       (type === 'directory' && size !== 0)
     )
       throw new ArchiveError('The archive contains an invalid entry size.')
-    if (size > ARCHIVE_LIMITS.fileBytes)
-      throw new ArchiveError('An archive member exceeds 256 MiB.', 413)
     const path = validateArchivePath(raw, type === 'directory')
     if (!path) return null
+    if (size > ARCHIVE_LIMITS.fileBytes)
+      throw new ArchiveError(`“${path}” is larger than 256 MiB.`, 413)
     const parts = path.split('/')
     const sourceParts = raw
       .replace(/^(\.\/)+/, '')
@@ -366,10 +366,6 @@ export async function createArchive(
   signal?: AbortSignal
 ): Promise<void> {
   signal?.throwIfAborted()
-  if (!entries.length || entries.length > ARCHIVE_LIMITS.selectedFiles)
-    throw new ArchiveError(
-      `Select between 1 and ${ARCHIVE_LIMITS.selectedFiles} files.`
-    )
   const builder = new ManifestBuilder()
   for (const item of entries) builder.add(item.path, 'file', item.size)
   // The archiver looks at each source before adding it, four at a time
@@ -399,7 +395,6 @@ export async function createArchive(
   try {
     for (let index = 0; index < entries.length; index++) {
       const item = entries[index]
-      // react-doctor-disable-next-line react-doctor/async-await-in-loop -- each source is checked right before it joins the ordered archive stream
       if ((await stat(item.localPath)).size !== item.size)
         throw new ArchiveError(
           'A source file changed while the archive was being created.',

@@ -11,7 +11,7 @@ import { lockRoleChanges, lockUserRow } from '@/lib/database/locks'
 import { prisma } from '@/lib/database/prisma'
 import { getEmailConfig } from '@/lib/email/config'
 import { requiresEmailVerification } from '@/lib/email/policy'
-import { folderNameSchema } from '@/lib/folders/schema'
+import { fileKind, isTextKind } from '@/lib/files/file-kind'
 import { insertFolder, validateOwnedFolderId } from '@/lib/folders/service'
 import { loggers } from '@/lib/logger'
 import { actionPermissions, allows } from '@/lib/permissions/actions'
@@ -50,6 +50,7 @@ import {
 import type { IndexedEntry } from './archive-index'
 import {
   archiveEntry,
+  archiveFormat,
   archiveListing,
   archiveSourceRef,
   sourceStorage,
@@ -63,16 +64,8 @@ import type {
 } from './http'
 import type { ArchiveEntrySelector } from './index-cache'
 import type { ArchiveOperation } from './operation'
-import {
-  ARCHIVE_LIMITS,
-  type ArchiveManifest,
-  detectArchiveFormat,
-} from './shared'
-import {
-  type SharedArchiveAccess,
-  confirmSharedArchive,
-  recheckSharedArchive,
-} from './sharing'
+import { ARCHIVE_LIMITS, type ArchiveManifest } from './shared'
+import { type SharedArchiveAccess, confirmSharedArchive } from './sharing'
 
 const sourceSelect = {
   id: true,
@@ -135,34 +128,21 @@ async function stageArchiveSource(
 async function inspect(
   actor: ArchiveActor,
   id: string,
-  operation: ArchiveOperation,
-  extract: boolean
+  operation: ArchiveOperation
 ) {
   const [file] = await ownedFiles(actor, [id])
   setAuditTarget({ type: 'file', id: file.id, name: file.name })
-  return { file, manifest: await inspectSource(file, operation, extract) }
-}
-
-async function inspectSource(
-  file: SourceFile,
-  operation: ArchiveOperation,
-  extract: boolean
-) {
-  const format = detectArchiveFormat(file.name, file.mimeType)
-  if (!format)
-    throw new ArchiveError('This archive format is not supported.', 415)
+  const { name } = archiveFormat(file)
   const source = await stageArchiveSource(
     file,
     operation,
     ARCHIVE_LIMITS.archiveBytes
   )
-  const codecName = detectArchiveFormat(file.name)
-    ? file.name
-    : `${file.name}.${format === 'gzip' ? 'gz' : format}`
-  return readArchive(source.diskPath, codecName, {
+  const manifest = await readArchive(source.diskPath, name, {
     signal: operation.signal,
-    ...(extract ? { directory: operation.directory } : {}),
+    directory: operation.directory,
   })
+  return { file, manifest }
 }
 
 type ListingOptions = {
@@ -195,7 +175,6 @@ export async function listArchive(
   return archiveListing(await archiveSourceRef(file), {
     ...options,
     requester: `user:${actor.user.id}`,
-    recheck: () => recheckRead(actor, file, options.signal),
     confirm: () => confirmRead(actor, file, options.signal),
   })
 }
@@ -213,7 +192,7 @@ export async function readArchiveEntry(
     request,
     requester: `user:${actor.user.id}`,
     inline,
-    recheck: () => recheckRead(actor, file, request.signal),
+    confirm: () => confirmRead(actor, file, request.signal),
     audit: memberReadAudit(file),
   })
 }
@@ -224,7 +203,6 @@ export async function listSharedArchive(
 ) {
   return archiveListing(await archiveSourceRef(access.file), {
     ...options,
-    recheck: () => recheckSharedArchive(access, options.signal),
     confirm: () => confirmSharedArchive(access, options.signal),
   })
 }
@@ -239,9 +217,33 @@ export async function readSharedArchiveEntry(
     request,
     requester: options.requester,
     inline: options.inline,
-    recheck: () => recheckSharedArchive(access, request.signal),
+    confirm: () => confirmSharedArchive(access, request.signal),
     audit: memberReadAudit(access.file),
   })
+}
+
+const profileChanged = () =>
+  new ArchiveError(
+    'The selected upload profile changed or was removed. Refresh and try again.',
+    409
+  )
+const settingsChanged = () =>
+  new ArchiveError(
+    'The selected profile’s effective settings changed. Review the refreshed settings and try again.',
+    409
+  )
+const sourceChanged = () =>
+  new ArchiveError(
+    'A source file changed or was removed. Refresh and try again.',
+    409
+  )
+
+/** Both rows name the same stored bytes. */
+function sameObject(a: SourceFile, b: SourceFile) {
+  return (
+    a.path === b.path &&
+    JSON.stringify(a.storageTarget) === JSON.stringify(b.storageTarget)
+  )
 }
 
 async function lockPublication(
@@ -274,19 +276,14 @@ async function lockPublication(
   // the order uploads take a credential's row in.
   await actor.authorize?.(tx)
   if (options.profileId) {
-    const changed = () =>
-      new ArchiveError(
-        'The selected upload profile changed or was removed. Refresh and try again.',
-        409
-      )
     const profile = await findOwnedProfile(
       tx,
       actor.user.id,
       options.profileId,
-      changed
+      profileChanged
     )
     if (profile.updatedAt.toISOString() !== options.profileRevision)
-      throw changed()
+      throw profileChanged()
     const config = await readConfig(tx)
     const revision = effectiveUploadRevision(
       actor.user.id,
@@ -295,11 +292,7 @@ async function lockPublication(
       uploadProfileOptionsSchema.parse(profile.options),
       hasPermission(access, 'files.share')
     )
-    if (revision !== options.profileEffectiveRevision)
-      throw new ArchiveError(
-        'The selected profile’s effective settings changed. Review the refreshed settings and try again.',
-        409
-      )
+    if (revision !== options.profileEffectiveRevision) throw settingsChanged()
   }
   const current = await tx.file.findMany({
     where: {
@@ -313,21 +306,14 @@ async function lockPublication(
     sources.some(
       (file) =>
         !current.some(
-          (fresh) =>
-            fresh.id === file.id &&
-            fresh.path === file.path &&
-            JSON.stringify(fresh.storageTarget) ===
-              JSON.stringify(file.storageTarget)
+          (fresh) => fresh.id === file.id && sameObject(fresh, file)
         )
     )
   )
-    throw new ArchiveError(
-      'A source file changed or was removed. Refresh and try again.',
-      409
-    )
+    throw sourceChanged()
 }
 
-function privateOptions(folderId: string | null = null) {
+function privateOptions(folderId: string | null) {
   return mergeUploadOptions(
     {},
     {},
@@ -344,32 +330,6 @@ function privateOptions(folderId: string | null = null) {
 }
 
 /** Confirm owner access again when serving a read took noticeable time. */
-async function recheckRead(
-  actor: ArchiveActor,
-  file: SourceFile,
-  signal: AbortSignal
-) {
-  signal.throwIfAborted()
-  await prisma.$transaction(
-    async (tx) => {
-      await lockPublication(
-        tx,
-        actor,
-        [file],
-        actionPermissions('viewFiles'),
-        privateOptions()
-      )
-      signal.throwIfAborted()
-    },
-    { timeout: 10_000, maxWait: 10_000 }
-  )
-}
-
-/**
- * The rules {@link recheckRead} enforces, read without locks, for listing
- * progress polls. They arrive every second while an archive is read and
- * shouldn't queue behind role changes or uploads that lock the account.
- */
 async function confirmRead(
   actor: ArchiveActor,
   file: SourceFile,
@@ -391,15 +351,12 @@ async function confirmRead(
     throw new PermissionError('You no longer have permission for this action')
   if (user.sessionVersion !== actor.sessionVersion)
     throw new ArchiveError('Sign in again before creating files.', 401)
-  if (
-    !current ||
-    current.path !== file.path ||
-    JSON.stringify(current.storageTarget) !== JSON.stringify(file.storageTarget)
-  )
-    throw new ArchiveError(
-      'A source file changed or was removed. Refresh and try again.',
-      409
-    )
+  if (!current || !sameObject(current, file)) throw sourceChanged()
+  if (actor.authorize)
+    await prisma.$transaction(actor.authorize, {
+      timeout: 10_000,
+      maxWait: 10_000,
+    })
   signal.throwIfAborted()
 }
 
@@ -449,30 +406,34 @@ async function archiveOptions(
       (input.profileRevision || input.profileEffectiveRevision) &&
       error instanceof ProfileNotFoundError
     )
-      throw new ArchiveError(
-        'The selected upload profile changed or was removed. Refresh and try again.',
-        409
-      )
+      throw profileChanged()
     throw error
   }
   if (
     input.profileRevision &&
     options.profileRevision !== new Date(input.profileRevision).toISOString()
   )
-    throw new ArchiveError(
-      'The selected upload profile changed or was removed. Refresh and try again.',
-      409
-    )
+    throw profileChanged()
   if (
     input.profileEffectiveRevision &&
     options.profileEffectiveRevision !== input.profileEffectiveRevision
   )
-    throw new ArchiveError(
-      'The selected profile’s effective settings changed. Review the refreshed settings and try again.',
-      409
-    )
+    throw settingsChanged()
   return options
 }
+
+const TEXT_TYPES = new Map([
+  ['.md', 'text/markdown'],
+  ['.markdown', 'text/markdown'],
+  ['.csv', 'text/csv'],
+  ['.json', 'application/json'],
+  ['.xml', 'application/xml'],
+  ['.html', 'text/html'],
+  ['.htm', 'text/html'],
+  ['.css', 'text/css'],
+  ['.js', 'text/javascript'],
+  ['.mjs', 'text/javascript'],
+])
 
 async function sniffType(diskPath: string, name = '') {
   const file = await open(diskPath, 'r')
@@ -481,36 +442,11 @@ async function sniffType(diskPath: string, name = '') {
     const { bytesRead } = await file.read(buffer, 0, buffer.length, 0)
     const detected = await fileTypeFromBuffer(buffer.subarray(0, bytesRead))
     if (detected) return detected.mime
-    const textTypes: Record<string, string> = {
-      '.txt': 'text/plain',
-      '.md': 'text/markdown',
-      '.markdown': 'text/markdown',
-      '.csv': 'text/csv',
-      '.json': 'application/json',
-      '.xml': 'application/xml',
-      '.html': 'text/html',
-      '.htm': 'text/html',
-      '.css': 'text/css',
-      '.js': 'text/javascript',
-      '.mjs': 'text/javascript',
-      '.ts': 'text/plain',
-      '.tsx': 'text/plain',
-      '.jsx': 'text/plain',
-      '.py': 'text/plain',
-      '.sh': 'text/plain',
-      '.yml': 'text/plain',
-      '.yaml': 'text/plain',
-      '.toml': 'text/plain',
-      '.ini': 'text/plain',
-      '.log': 'text/plain',
-      '.sql': 'text/plain',
-      '.c': 'text/plain',
-      '.cpp': 'text/plain',
-      '.h': 'text/plain',
-      '.rs': 'text/plain',
-      '.go': 'text/plain',
-    }
-    return textTypes[extname(name).toLowerCase()] ?? 'application/octet-stream'
+    const type = TEXT_TYPES.get(extname(name).toLowerCase())
+    if (type) return type
+    return isTextKind(fileKind({ name, mimeType: '' }).kind)
+      ? 'text/plain'
+      : 'application/octet-stream'
   } finally {
     await file.close()
   }
@@ -586,7 +522,6 @@ async function cleanupWritten(
         )
         for (const path of paths)
           if (!committed.has(path))
-            // react-doctor-disable-next-line react-doctor/async-await-in-loop -- deletions are queued inside the transaction, which runs one query at a time
             await queueStorageDeletion(
               tx,
               actor.user.id,
@@ -599,7 +534,7 @@ async function cleanupWritten(
   } catch (error) {
     loggers.files.error(
       'Could not queue uncommitted archive objects for cleanup',
-      error as Error,
+      error,
       { paths }
     )
   }
@@ -612,19 +547,8 @@ function plannedDirectories(manifest: ArchiveManifest) {
     const count = entry.type === 'directory' ? parts.length : parts.length - 1
     for (let index = 0; index < count; index++) {
       const path = parts.slice(0, index + 1).join('/')
-      const name = folderNameSchema.safeParse(parts[index])
-      if (!name.success)
-        throw new ArchiveError(
-          name.error.issues[0]?.message || 'Invalid archive request.',
-          400
-        )
-      if (name.data !== parts[index])
-        throw new ArchiveError(
-          'Archive folder names cannot be represented without changing their paths.',
-          400
-        )
       directories.set(path, {
-        name: name.data,
+        name: parts[index],
         parentPath: parts.slice(0, index).join('/'),
       })
     }
@@ -645,8 +569,7 @@ export async function extractArchive(
   await validateOwnedFolderId(actor.user.id, input.folderId)
   const options = await archiveOptions(actor, input)
   const parentId = options.folderId ?? null
-  // react-doctor-disable-next-line react-doctor/server-sequential-independent-await -- inspecting stages the archive on disk, so it starts only once the options are accepted
-  const { file: source, manifest } = await inspect(actor, id, operation, true)
+  const { file: source, manifest } = await inspect(actor, id, operation)
   const directories = plannedDirectories(manifest)
   await preflightCapacity(
     actor,
@@ -664,7 +587,6 @@ export async function extractArchive(
           throw new ArchiveError('Archive entry was not staged.', 500)
         prepared.set(
           entry.path,
-          // react-doctor-disable-next-line react-doctor/async-await-in-loop -- entries are staged one at a time to bound disk and storage use
           await stageOutput(
             actor,
             storage,
@@ -697,7 +619,6 @@ export async function extractArchive(
         const folderIds = new Map([['', wrapper.id]])
         for (const [path, directory] of directories) {
           operation.signal.throwIfAborted()
-          // react-doctor-disable-next-line react-doctor/async-await-in-loop -- each folder needs its parent created first, inside the transaction
           const folder = await insertFolder(
             tx,
             actor.user.id,
@@ -713,7 +634,6 @@ export async function extractArchive(
         for (const [path, upload] of prepared) {
           operation.signal.throwIfAborted()
           const parentPath = path.split('/').slice(0, -1).join('/')
-          // react-doctor-disable-next-line react-doctor/async-await-in-loop -- files publish in order inside the transaction
           const file = await publishPreparedUpload({
             ...upload,
             options: {
@@ -789,7 +709,8 @@ export async function createAccountArchive(
   await validateOwnedFolderId(actor.user.id, input.folderId)
   const options = await archiveOptions(actor, input)
   const folderId = options.folderId ?? null
-  // react-doctor-disable-next-line react-doctor/server-sequential-independent-await -- sources are read only once the folder and profile are accepted, keeping refusals in order
+  // Sources are read only once the folder and profile are accepted, keeping
+  // refusals in order.
   const sources = await ownedFiles(actor, input.fileIds)
   const names = memberNames(sources)
   const entries = []

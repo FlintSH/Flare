@@ -69,20 +69,14 @@ interface CacheState {
   failed: Map<string, { error: unknown; until: number }>
 }
 
-const stateKey = Symbol.for('flare.archive.index-cache')
-const processState = globalThis as typeof globalThis & {
-  [key: symbol]: unknown
-}
-const state = (processState[stateKey] ??= {
+const state: CacheState = {
   ready: new Map(),
   bytes: 0,
   jobs: new Map(),
   running: 0,
   queue: [],
   failed: new Map(),
-}) as CacheState
-// State from before a development reload may predate newer fields.
-state.failed ??= new Map()
+}
 
 export function clearArchiveIndexCache() {
   const jobs = [...state.jobs.values()]

@@ -91,10 +91,7 @@ type S3ClientLimits = {
 }
 
 function isAbortError(error: unknown): boolean {
-  return (
-    error instanceof Error &&
-    (error.name === 'AbortError' || error.name === 'ResponseAborted')
-  )
+  return error instanceof Error && error.name === 'AbortError'
 }
 
 const handlerLogger = {

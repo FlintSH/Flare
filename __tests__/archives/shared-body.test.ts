@@ -1,15 +1,15 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { POST as sharedEntry } from '@/app/api/files/[id]/archive/share/entry/route'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { archiveRoutes } from '@/lib/archives/http'
-import { ArchiveOperation } from '@/lib/archives/operation'
 import {
-  SHARED_ARCHIVE_BODY_TIMEOUT_MS,
-  SHARED_ARCHIVE_PENDING_BODIES,
   SHARED_ARCHIVE_RATE_LIMITS,
   sharedArchiveBody,
   sharedArchiveGuard,
 } from '@/lib/archives/sharing'
+import { configureAuditWriter } from '@/lib/audit'
 import { routes } from '@/lib/http/route'
+import { loggers } from '@/lib/logger'
 
 const archiveRoute = (action: () => Promise<unknown>) =>
   routes('/api/files/[id]/archive/share', archiveRoutes)(action)(
@@ -64,71 +64,46 @@ function unfinished(form = false) {
   return { request, controller, cancelled, reading }
 }
 
-describe('independently bounded shared archive request bodies', () => {
-  beforeEach(() => {
-    vi.useFakeTimers()
-  })
+describe('shared archive request bodies', () => {
   afterEach(() => {
-    vi.useRealTimers()
+    vi.restoreAllMocks()
+    vi.unstubAllEnvs()
   })
 
   it.each([false, true])(
     'cancels an unfinished body at five seconds (form=%s)',
     async (form) => {
+      const deadline = new AbortController()
+      const timeout = vi
+        .spyOn(AbortSignal, 'timeout')
+        .mockReturnValue(deadline.signal)
       const input = unfinished(form)
       const outcome = sharedArchiveBody(input.request, form).catch(
         (error) => error
       )
       await input.reading
-      await vi.advanceTimersByTimeAsync(SHARED_ARCHIVE_BODY_TIMEOUT_MS - 1)
+      expect(timeout).toHaveBeenCalledWith(5000)
       expect(input.cancelled).not.toHaveBeenCalled()
-      await vi.advanceTimersByTimeAsync(1)
+      deadline.abort()
       expect(await outcome).toMatchObject({
         status: 408,
         message:
           'Shared archive request body exceeded the five-second time limit.',
       })
       expect(input.cancelled).toHaveBeenCalledOnce()
-      expect(vi.getTimerCount()).toBe(0)
     }
   )
 
-  it('bounds pending body readers separately while leaving both archive slots available and reuses a cancelled slot', async () => {
-    const bodies = Array.from({ length: SHARED_ARCHIVE_PENDING_BODIES }, () =>
-      unfinished()
-    )
-    const pending = bodies.map((input) =>
-      sharedArchiveBody(input.request).catch((error) => error)
-    )
-    try {
-      await Promise.all(bodies.map((input) => input.reading))
-      const refused = await archiveRoute(() => sharedArchiveBody(json()))
-      expect(refused.status).toBe(429)
-      expect(refused.headers.get('retry-after')).toBe('5')
-      const workers = [
-        new ArchiveOperation(
-          'owner-capacity-one',
-          new AbortController().signal
-        ),
-        new ArchiveOperation(
-          'owner-capacity-two',
-          new AbortController().signal
-        ),
-      ]
-      await Promise.all(workers.map((worker) => worker.release()))
-      bodies[0].controller.abort()
-      expect(await pending[0]).toMatchObject({ status: 408 })
-      expect(await sharedArchiveBody(json('{"password":"body-only"}'))).toEqual(
-        { password: 'body-only' }
-      )
-    } finally {
-      for (const body of bodies) body.controller.abort()
-      await Promise.all(pending)
-    }
-    expect(bodies.every((body) => body.cancelled.mock.calls.length === 1)).toBe(
-      true
-    )
-    expect(vi.getTimerCount()).toBe(0)
+  it('cancels an unfinished body when the visitor leaves', async () => {
+    const input = unfinished()
+    const outcome = sharedArchiveBody(input.request).catch((error) => error)
+    await input.reading
+    input.controller.abort()
+    expect(await outcome).toMatchObject({
+      status: 408,
+      message: 'Archive request was cancelled.',
+    })
+    expect(input.cancelled).toHaveBeenCalledOnce()
   })
 
   it.each([
@@ -136,14 +111,11 @@ describe('independently bounded shared archive request bodies', () => {
     { body: '{', type: 'application/json', status: 400 },
     { body: 'x'.repeat(16385), type: 'application/json', status: 413 },
   ])(
-    'releases pending capacity after each rejected body ($status)',
+    'refuses a body it cannot use ($status)',
     async ({ body, type, status }) => {
-      for (let index = 0; index <= SHARED_ARCHIVE_PENDING_BODIES; index++)
-        expect(
-          (await archiveRoute(() => sharedArchiveBody(json(body, type)))).status
-        ).toBe(status)
-      expect(await sharedArchiveBody(json())).toEqual({})
-      expect(vi.getTimerCount()).toBe(0)
+      expect(
+        (await archiveRoute(() => sharedArchiveBody(json(body, type)))).status
+      ).toBe(status)
     }
   )
 
@@ -168,7 +140,45 @@ describe('independently bounded shared archive request bodies', () => {
       status: 413,
     })
     expect(cancelled).toHaveBeenCalledOnce()
-    expect(vi.getTimerCount()).toBe(0)
+  })
+
+  it('reports a request the browser cancelled as 408, not a server failure', async () => {
+    const error = vi.spyOn(loggers.files, 'error')
+    const response = await archiveRoute(async () => {
+      throw new DOMException('The operation was aborted.', 'AbortError')
+    })
+    expect(response.status).toBe(408)
+    expect(error).not.toHaveBeenCalled()
+  })
+
+  it('records malformed entry requests without copying bodies or query strings into the log', async () => {
+    vi.stubEnv('NEXTAUTH_URL', 'http://localhost')
+    const events: unknown[] = []
+    configureAuditWriter(async (event) => {
+      events.push(event)
+    })
+    const response = await sharedEntry(
+      new Request(
+        'http://localhost/api/files/archive-file/archive/share/entry?private-query=secret',
+        {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Origin: 'http://localhost',
+          },
+          body: '{"password":"secret-body',
+        }
+      ),
+      { params: Promise.resolve({ id: 'archive-file' }) }
+    )
+    expect(response.status).toBe(400)
+    expect(events[0]).toMatchObject({
+      action: 'archive.entry.read',
+      outcome: 'failure',
+      targetId: 'archive-file',
+      route: '/api/files/[id]/archive/share/entry',
+    })
+    expect(JSON.stringify(events)).not.toMatch(/secret-body|private-query/)
   })
 })
 
