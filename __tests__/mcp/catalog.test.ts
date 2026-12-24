@@ -7,6 +7,7 @@ import {
   type ApiScope,
   MCP_SCOPE,
   isAdminScope,
+  requiredApiScope,
   scopeUsable,
   scopeWorksOverApi,
 } from '@/lib/integrations/bearer-routes'
@@ -241,6 +242,27 @@ describe('session-only routes', () => {
         expect(permissions).toEqual([permission])
     }
   )
+})
+
+/** Permissions come from the route table by reference; scopes are written twice. */
+describe('routes named tokens may call', () => {
+  it.each<[method: string, path: string, tools: ToolName[]]>([
+    ['GET', '/api/files', ['search_files', 'get_file']],
+    [
+      'POST',
+      '/api/files',
+      ['upload_file', 'create_paste', 'create_upload_url'],
+    ],
+    ['GET', '/api/urls', ['list_short_links']],
+    ['POST', '/api/urls', ['create_short_link']],
+    ['PATCH', '/api/urls/example', ['update_short_link']],
+    ['DELETE', '/api/urls/example', ['delete_short_link']],
+  ])('%s %s needs the scope its MCP tools need', (method, path, tools) => {
+    for (const name of tools)
+      expect(TOOL_CATALOG[name].scopes).toEqual([
+        requiredApiScope(method, path),
+      ])
+  })
 })
 
 describe('annotations', () => {
