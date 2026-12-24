@@ -186,7 +186,7 @@ On S3 storage, an authorized response can provide a temporary signed storage URL
 
 Link previews never contain a signed storage URL. Earlier builds wrote one into a video's preview, where apps kept it: the video in a message stopped playing once the URL expired, six hours after the link was pasted. On S3 storage, previews now name the video's `/media` address, which signs a new URL each time the video is played; on local storage they name its `/raw` address as before. A preview an app made before upgrading keeps the old URL; paste the link again to replace it.
 
-A download sent from a signed S3 URL is saved under the file's name, encoded the same way as a download Flare sends itself. Earlier builds passed the name to S3 unencoded, so a name containing a double quote arrived cut short, and names with characters outside ASCII weren't encoded for the browser.
+A download is saved under the file's own name, dots included: `notes..txt` stays `notes..txt`, where earlier builds saved `notestxt`. A download sent from a signed S3 URL gets the same name. Earlier builds passed the name to S3 unencoded, so a name containing a double quote arrived cut short, and names with characters outside ASCII weren't encoded for the browser.
 
 Dashboard copy buttons and generated screenshot tools copy the normal share-page URL. For automation that needs a different response URL, see the [API guide](../api/index).
 

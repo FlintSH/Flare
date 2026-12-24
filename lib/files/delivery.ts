@@ -12,7 +12,6 @@ import { readJson } from '@/lib/http/request'
 import { loggers } from '@/lib/logger'
 import { getRequestHeaders } from '@/lib/runtime/request-scope'
 import { clientIp } from '@/lib/security/client-ip'
-import { sanitizeDisplayName } from '@/lib/security/paths'
 import { getStorageProvider } from '@/lib/storage'
 import { isMissingObject } from '@/lib/storage/missing'
 
@@ -624,9 +623,7 @@ export async function serveFile(
     ...(delivery.sandbox ? { 'Content-Security-Policy': 'sandbox' } : {}),
     'X-Content-Type-Options': 'nosniff',
   }
-  // The header keeps a `..` in a name, as archive members need, but stored
-  // files have always been sent without one.
-  const name = sanitizeDisplayName(file.name)
+  const { name } = file
   const prepareTimeoutMs =
     delivery.prepareTimeoutMs ?? FILE_STREAM_LIMITS.prepareTimeoutMs
   const boundedSignal = () =>

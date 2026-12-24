@@ -226,7 +226,7 @@ describe('mountLazy', () => {
   it('preserves RequestContext across async lazy module loading', async () => {
     const app = new Hono()
     app.use('*', async (c, next) => {
-      await withRequestContext(c.req.raw, () => next())
+      await withRequestContext(c.req.raw, undefined, () => next())
     })
 
     mountLazy(

@@ -727,7 +727,7 @@ export async function handleAuthRequest(
   if (getRequestContext()) {
     return dispatchAuthRequest(request, segments, options)
   }
-  return withRequestContext(request, () =>
+  return withRequestContext(request, undefined, () =>
     dispatchAuthRequest(request, segments, options)
   )
 }

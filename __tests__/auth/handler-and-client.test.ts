@@ -379,7 +379,7 @@ describe('auth protocol handler (/api/auth/*)', () => {
       headers: { cookie: `next-auth.session-token=${validJwe}` },
     })
 
-    const [first, second] = await withRequestContext(req, () =>
+    const [first, second] = await withRequestContext(req, undefined, () =>
       Promise.all([getServerSession(), getServerSession()])
     )
     expect(first).toBe(second)
