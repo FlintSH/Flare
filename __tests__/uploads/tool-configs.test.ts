@@ -57,7 +57,7 @@ vi.mock('@/lib/email/policy', () => ({
   requiresEmailVerification: () => false,
 }))
 vi.mock('@/lib/logger', () => ({
-  loggers: { users: { error: vi.fn() }, files: { error: vi.fn() } },
+  loggers: { api: { error: vi.fn() } },
 }))
 
 const owner = {

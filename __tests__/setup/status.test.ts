@@ -115,7 +115,7 @@ describe('GET /api/setup/check', () => {
   })
 
   it('answers 503 rather than "not set up" while the database is unreachable', async () => {
-    const log = vi.spyOn(loggers.startup, 'error').mockImplementation(() => {})
+    const log = vi.spyOn(loggers.api, 'error').mockImplementation(() => {})
     mocks.findFirst.mockRejectedValue(outage)
     const response = await check()
     expect(response.status).toBe(503)

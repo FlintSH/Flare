@@ -5,7 +5,6 @@ import { HttpError } from '@/lib/http/errors'
 import { readJson } from '@/lib/http/request'
 import { apiResponse, paginatedResponse } from '@/lib/http/response'
 import { routes } from '@/lib/http/route'
-import { loggers } from '@/lib/logger'
 import { ADMIN_PERMISSIONS } from '@/lib/permissions/admin-actions'
 import {
   createUser,
@@ -18,7 +17,6 @@ import {
 const api = routes('/api/users', {
   envelope: 'api',
   failure: { message: 'Internal server error' },
-  logger: loggers.users,
 })
 
 export const GET = api(async (request) => {

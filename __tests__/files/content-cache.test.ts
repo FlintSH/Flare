@@ -30,7 +30,9 @@ vi.mock('@/lib/storage', () => ({
     getDownloadUrl: mocks.downloadUrl,
   }),
 }))
-vi.mock('@/lib/logger', () => ({ loggers: { files: { error: vi.fn() } } }))
+vi.mock('@/lib/logger', () => ({
+  loggers: { api: { error: vi.fn() }, files: { error: vi.fn() } },
+}))
 
 const content = Buffer.from('cache header fixture bytes')
 const password = 'disposable-file-password'

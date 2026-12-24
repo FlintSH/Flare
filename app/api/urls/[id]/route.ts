@@ -5,14 +5,12 @@ import { apiResponse } from '@/lib/http/response'
 import { routes } from '@/lib/http/route'
 import { shortLinkUpdateSchema } from '@/lib/links/schema'
 import { deleteOwnShortLink, updateOwnShortLink } from '@/lib/links/service'
-import { loggers } from '@/lib/logger'
 
 type Context = { params: Promise<{ id: string }> }
 
 const api = routes('/api/urls/[id]', {
   envelope: 'api',
   failure: { message: 'Internal server error' },
-  logger: loggers.api,
 })
 
 /** A new destination; the code and its clicks stay. */

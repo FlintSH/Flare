@@ -10,7 +10,6 @@ type Context = { params: Promise<{ path: string[] }> }
 
 const api = routes('/api/files/[...path]', {
   failure: { message: 'Internal server error' },
-  logger,
   cors: 'file',
 })
 

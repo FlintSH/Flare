@@ -2,7 +2,6 @@ import { markAuditOverload } from '@/lib/audit'
 import { authorizeFile } from '@/lib/files/delivery'
 import { preflight } from '@/lib/http/cors'
 import { routes } from '@/lib/http/route'
-import { loggers } from '@/lib/logger'
 import { ocrQueue } from '@/lib/ocr'
 import { takeOcrRequest } from '@/lib/ocr/limits'
 import { textReadable } from '@/lib/ocr/readable'
@@ -81,7 +80,6 @@ function waitText(seconds: number) {
 const api = routes('/api/files/[id]/ocr', {
   envelope: 'api',
   failure: { message: 'Failed to fetch OCR text' },
-  logger: loggers.files,
   cors: 'file',
 })
 

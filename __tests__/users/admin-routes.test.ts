@@ -85,7 +85,7 @@ vi.mock('@/lib/email/tokens', () => ({ invalidateEmailTokens: vi.fn() }))
 vi.mock('@/lib/security/database-limit', () => ({
   consumeLimit: mocks.consumeLimit,
 }))
-vi.mock('@/lib/logger', () => ({ loggers: { users: { error: vi.fn() } } }))
+vi.mock('@/lib/logger', () => ({ loggers: { api: { error: vi.fn() } } }))
 vi.mock('@/lib/storage', () => ({ getStorageProvider: vi.fn() }))
 vi.mock('@/lib/users/create-account', () => ({
   createAccount: mocks.createAccount,

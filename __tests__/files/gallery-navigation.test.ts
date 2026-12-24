@@ -19,7 +19,7 @@ vi.mock('@/lib/search/visual/search', () => ({
 vi.mock('@/lib/database/prisma', () => ({
   prisma: { file: mocks.file, $transaction: mocks.transaction },
 }))
-vi.mock('@/lib/logger', () => ({ loggers: { files: { error: vi.fn() } } }))
+vi.mock('@/lib/logger', () => ({ loggers: { api: { error: vi.fn() } } }))
 vi.mock('@/lib/config', () => ({ getConfig: vi.fn() }))
 vi.mock('@/lib/files/expiry', () => ({
   getFilesExpirationInfo: async (ids: string[]) =>

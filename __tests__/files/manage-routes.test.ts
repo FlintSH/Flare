@@ -156,7 +156,7 @@ describe("the owner's file routes", () => {
     expect(deleted.status).toBe(200)
     expect(await deleted.json()).toEqual({ success: true })
 
-    vi.spyOn(loggers.files, 'error').mockImplementation(() => {})
+    vi.spyOn(loggers.api, 'error').mockImplementation(() => {})
     mocks.tx.file.delete.mockRejectedValue(new Error('database unavailable'))
     const failed = await deleteOwn(
       request('/api/files/file-one', 'DELETE'),
@@ -251,7 +251,7 @@ describe('the moderation file routes', () => {
   })
 
   it('keeps its unexpected-failure body', async () => {
-    vi.spyOn(loggers.files, 'error').mockImplementation(() => {})
+    vi.spyOn(loggers.api, 'error').mockImplementation(() => {})
     files.update.mockRejectedValue(new Error('database unavailable'))
     const response = await patch({ visibility: 'PUBLIC' })
     expect(response.status).toBe(500)
@@ -334,7 +334,7 @@ describe('the moderation file list', () => {
   })
 
   it('keeps its unexpected-failure body and logs the cause', async () => {
-    const logged = vi.spyOn(loggers.files, 'error').mockImplementation(() => {})
+    const logged = vi.spyOn(loggers.api, 'error').mockImplementation(() => {})
     files.count.mockRejectedValue(new Error('database unavailable'))
     const response = await list('')
     expect(response.status).toBe(500)

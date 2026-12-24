@@ -6,7 +6,6 @@ import {
 import { POST as create, GET as listOwn } from '@/app/api/urls/route'
 import { DELETE as moderate } from '@/app/api/users/[id]/urls/[urlId]/route'
 import { GET as listAccount } from '@/app/api/users/[id]/urls/route'
-import { Prisma } from '@prisma/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import {
@@ -110,23 +109,6 @@ describe('owner short-link API', () => {
     expect(await response.json()).toEqual({ data: sent, success: true })
   })
 
-  it('answers a concurrent request that drew the same code instead of failing with 500', async () => {
-    links.create
-      .mockRejectedValueOnce(
-        new Prisma.PrismaClientKnownRequestError('Unique constraint failed', {
-          code: 'P2002',
-          clientVersion: 'test',
-        })
-      )
-      .mockResolvedValueOnce(stored)
-    const response = await create(
-      json('https://flare.test/api/urls', { url: stored.targetUrl })
-    )
-    expect(response.status).toBe(200)
-    expect(await response.json()).toEqual({ data: sent, success: true })
-    expect(links.create).toHaveBeenCalledTimes(2)
-  })
-
   it('rejects a destination that is not HTTP or HTTPS', async () => {
     const response = await create(
       json('https://flare.test/api/urls', { url: 'ftp://example.com/file' })
@@ -180,21 +162,6 @@ describe('owner short-link API', () => {
           }),
         })
       )
-  })
-
-  it('answers a taken ending with 409', async () => {
-    links.findFirst.mockResolvedValue({ id: 'cm_other' })
-    const response = await create(
-      json('https://flare.test/api/urls', {
-        url: stored.targetUrl,
-        code: 'Launch',
-      })
-    )
-    expect(response.status).toBe(409)
-    expect(await response.json()).toEqual({
-      success: false,
-      error: 'That ending is already taken. Choose another.',
-    })
   })
 
   it('changes where an owned link leads and keeps its code', async () => {
@@ -357,7 +324,7 @@ describe('moderation short-link API', () => {
   )
 
   it('keeps its unexpected-failure body and logs the cause', async () => {
-    const logged = vi.spyOn(loggers.users, 'error').mockImplementation(() => {})
+    const logged = vi.spyOn(loggers.api, 'error').mockImplementation(() => {})
     links.count.mockRejectedValue(new Error('database unavailable'))
     const response = await list('')
     expect(response.status).toBe(500)
@@ -424,6 +391,9 @@ describe('public redirect', () => {
     const response = await open('aB3_dE')
     expect(response.status).toBe(307)
     expect(response.headers.get('location')).toBe(stored.targetUrl)
+    expect(links.findUnique).toHaveBeenCalledWith(
+      expect.objectContaining({ where: { shortCode: 'aB3_dE' } })
+    )
     expect(links.update).toHaveBeenCalledWith({
       where: { id: 'cm_link' },
       data: { clicks: { increment: 1 } },

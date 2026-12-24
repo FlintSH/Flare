@@ -7,7 +7,6 @@ import { requireSession } from '@/lib/http/access'
 import { HttpError } from '@/lib/http/errors'
 import { readJson } from '@/lib/http/request'
 import { routes } from '@/lib/http/route'
-import { loggers } from '@/lib/logger'
 
 const schema = z.strictObject({
   name: z
@@ -25,7 +24,6 @@ const schema = z.strictObject({
 
 const api = routes('/api/files/[id]/name', {
   failure: { message: 'Failed to rename file' },
-  logger: loggers.files,
 })
 
 export const PATCH = api(

@@ -29,7 +29,9 @@ vi.mock('@/lib/database/prisma', () => {
 vi.mock('@/lib/storage', () => ({
   getStorageProvider: async () => ({ deleteFile: state.remove }),
 }))
-vi.mock('@/lib/logger', () => ({ loggers: { files: { error: vi.fn() } } }))
+vi.mock('@/lib/logger', () => ({
+  loggers: { api: { error: vi.fn() }, files: { error: vi.fn() } },
+}))
 vi.mock('@/lib/http/access', async () => {
   const { AccessError } = await import('@/lib/http/errors')
   return {

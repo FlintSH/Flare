@@ -55,7 +55,7 @@ vi.mock('@/lib/email/account', () => ({
 vi.mock('@/lib/email/tokens', () => ({
   invalidateEmailTokens: mocks.invalidateEmailTokens,
 }))
-vi.mock('@/lib/logger', () => ({ loggers: { users: { error: vi.fn() } } }))
+vi.mock('@/lib/logger', () => ({ loggers: { api: { error: vi.fn() } } }))
 vi.mock('@/lib/storage', () => ({ getStorageProvider: vi.fn() }))
 vi.mock('@/lib/users/create-account', () => ({
   createAccount: mocks.createAccount,

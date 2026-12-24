@@ -387,7 +387,7 @@ function LinkComposer({
   const exact = useMemo(
     () =>
       address
-        ? links.find((link) => sameDestination(link.targetUrl, address, 'copy'))
+        ? links.find((link) => sameDestination(link.targetUrl, address))
         : undefined,
     [links, address]
   )
@@ -396,7 +396,7 @@ function LinkComposer({
       exact ??
       (tracking
         ? links.find((link) =>
-            sameDestination(link.targetUrl, tracking.cleaned, 'copy')
+            sameDestination(link.targetUrl, tracking.cleaned)
           )
         : undefined),
     [exact, links, tracking]

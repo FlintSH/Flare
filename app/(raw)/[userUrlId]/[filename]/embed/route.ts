@@ -11,7 +11,6 @@ import { findFile } from '@/lib/files/delivery'
 import { fileKind } from '@/lib/files/file-kind'
 import { videoPosterWithin } from '@/lib/files/video-poster'
 import { routes } from '@/lib/http/route'
-import { loggers } from '@/lib/logger'
 import { clientIp } from '@/lib/security/client-ip'
 import { getStorageProvider } from '@/lib/storage'
 
@@ -19,7 +18,6 @@ type Context = { params: Promise<{ userUrlId: string; filename: string }> }
 
 const api = routes('/[userUrlId]/[filename]/embed', {
   failure: { message: 'Internal server error' },
-  logger: loggers.files,
 })
 
 // The answer depends on who asks and on settings that change, and an app

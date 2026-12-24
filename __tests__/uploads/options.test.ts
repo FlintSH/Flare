@@ -135,7 +135,7 @@ describe('portable profile and upload policy contracts', () => {
   })
 
   it('answers saved profile options it cannot read with a logged 500', async () => {
-    const logged = vi.spyOn(loggers.files, 'error').mockImplementation(() => {})
+    const logged = vi.spyOn(loggers.api, 'error').mockImplementation(() => {})
     database.uploadProfile.findFirst.mockResolvedValue({
       id: 'profile-one',
       options: { visibility: 'HIDDEN', copyFormat: 'markdown' },
@@ -979,7 +979,7 @@ describe('a token with upload settings of its own', () => {
     const failure = await resolveUploadOptions(
       token({ visibility: 'HIDDEN' })
     ).catch((error) => error)
-    const logged = vi.spyOn(loggers.files, 'error').mockImplementation(() => {})
+    const logged = vi.spyOn(loggers.api, 'error').mockImplementation(() => {})
     const response = errorResponse(failure, uploadRoutes, 'POST /api/files')
     expect(response.status).toBe(500)
     expect(logged).toHaveBeenCalled()

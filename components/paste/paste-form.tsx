@@ -96,7 +96,7 @@ const LANGUAGE_CHOICES = [...LANGUAGES].sort((a, b) =>
 )
 
 type Created = {
-  /** The paste's file, for its sheet; missing from servers that don't send it. */
+  /** The paste's file, for its sheet. */
   id?: string
   name: string
   url: string
