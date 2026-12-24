@@ -1,5 +1,3 @@
-import { FileTypesResponse } from '@/types/dto/file'
-
 import { accountFileTypes } from '@/lib/files/list'
 import { requireAccount } from '@/lib/http/access'
 import { preflight } from '@/lib/http/cors'
@@ -18,7 +16,7 @@ export const GET = api(async (request) => {
 
   const types = await accountFileTypes(user.id)
 
-  return apiResponse<FileTypesResponse>({ types })
+  return apiResponse({ types })
 })
 
 export const OPTIONS = preflight('token')

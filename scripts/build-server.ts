@@ -9,14 +9,8 @@ const brotliCompressAsync = promisify(brotliCompress)
 
 const SERVER_DIR = path.join('dist', 'server')
 
-const COMPRESSIBLE_EXTENSIONS = new Set([
-  '.js',
-  '.mjs',
-  '.css',
-  '.svg',
-  '.json',
-  '.webmanifest',
-])
+// The server looks for the compressed copies of these; see `server/static.ts`.
+const COMPRESSIBLE_EXTENSIONS = new Set(['.css', '.js'])
 const MIN_COMPRESS_BYTES = 1024
 
 async function precompressClientAssets(assetsDir: string): Promise<number> {

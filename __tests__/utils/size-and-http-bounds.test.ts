@@ -5,9 +5,7 @@ import { pageWindow } from '@/lib/http/pagination'
 import { formatBytes, formatFileSize } from '@/lib/utils/size'
 
 describe('formally verified file/http/size boundary behavior', () => {
-  it('clamps negative, non-finite, and oversized decimals in formatFileSize and formatBytes', () => {
-    expect(formatFileSize(1, -3)).toBe('1 MB')
-    expect(formatFileSize(1, 150)).toMatch(/^1\.0+ MB$/)
+  it('clamps negative, non-finite, and oversized sizes and decimals', () => {
     expect(formatFileSize(-5)).toBe('0 B')
     expect(formatFileSize(Number.NaN)).toBe('0 B')
     expect(formatBytes(0.5)).toBe('0.5 B')

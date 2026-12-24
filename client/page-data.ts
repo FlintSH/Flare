@@ -1,5 +1,6 @@
 import { syncClientSession } from '@/lib/auth/client'
 import type { Session } from '@/lib/auth/server'
+import { normalizePathname } from '@/lib/router/address'
 import type { PrepareVisitInput, RouterVisit } from '@/lib/router/context'
 import { getSetupResumePath } from '@/lib/setup/navigation'
 
@@ -13,11 +14,7 @@ import {
   routeDataSearch,
   sessionCacheIdentity,
 } from './bootstrap'
-import {
-  isDashboardPathname,
-  isKnownSpaRoute,
-  normalizePathname,
-} from './pages/routes'
+import { isDashboardPathname, isKnownSpaRoute } from './pages/routes'
 
 /** Old addresses the view sends on to where their page lives now. */
 export const LEGACY_REDIRECTS: Record<string, string> = {

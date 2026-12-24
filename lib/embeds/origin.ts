@@ -19,9 +19,8 @@ export function requestOrigin(headers: Headers): string {
   )
     return configured.href.replace(/\/+$/, '')
   const scheme = process.env.NODE_ENV === 'production' ? 'https' : 'http'
-  try {
-    return new URL(`${scheme}://${host ?? 'localhost:3000'}`).origin
-  } catch {
-    return 'http://localhost:3000'
-  }
+  return (
+    URL.parse(`${scheme}://${host ?? 'localhost:3000'}`)?.origin ??
+    'http://localhost:3000'
+  )
 }

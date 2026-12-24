@@ -28,9 +28,6 @@ vi.mock('@/lib/config', () => ({
   getConfig: async () => baseConfig,
   getConfigOrDefaults: async () => baseConfig,
 }))
-vi.mock('@/lib/customization/recovery', () => ({
-  isAppearanceRecovery: async () => false,
-}))
 vi.mock('@/lib/setup/status', () => ({
   isSetupComplete: async () => true,
   pageSetupStatus: async () => true,

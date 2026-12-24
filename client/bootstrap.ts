@@ -10,6 +10,7 @@ import type { FileGrouping, FileTimeline } from '@/lib/library/contract'
 import type { ReturnDestination } from '@/lib/mcp/clients'
 import type { InstanceFeatures } from '@/lib/navigation/places'
 import type { SETTINGS_SECTIONS } from '@/lib/preferences/navigation'
+import { normalizePathname, normalizeSearch } from '@/lib/router/address'
 import { isSpaPath } from '@/lib/router/context'
 import type { SetupResumeStep } from '@/lib/setup/navigation'
 import type { SavedUploadSettings } from '@/lib/uploads/saved-settings'
@@ -193,19 +194,7 @@ export interface SpaDocumentHead {
   favicon: { href: string; type: string }
 }
 
-export interface SpaDataResponse {
-  title?: string
-  appearance?: AppearanceDocument
-  legacyTheme?: string
-  recovery?: boolean
-  setupComplete?: boolean
-  session?: Session | null
-  showFooter?: boolean
-  showShareFooter?: boolean
-  dashboard?: DashboardShellData | null
-  page?: SpaPageData | null
-  redirectTo?: string
-  notFound?: boolean
+export type SpaDataResponse = Partial<SpaBootstrapPayload> & {
   head?: SpaDocumentHead
 }
 
@@ -246,11 +235,6 @@ const SEARCH_SIGNIFICANT_PATHS: ReadonlySet<string> = new Set([
   '/dashboard/audit',
 ])
 
-export function normalizeSearch(search: string): string {
-  if (!search || search === '?') return ''
-  return search.startsWith('?') ? search : `?${search}`
-}
-
 /**
  * Returns the search string that affects server-loaded page data for
  * `pathname`. Client-owned query params (such as Settings/Profile `?section=`
@@ -258,12 +242,9 @@ export function normalizeSearch(search: string): string {
  * writes stay reactive in `useSearchParams()` without unloading mounted forms.
  */
 export function routeDataSearch(pathname: string, search: string): string {
-  const normalizedPath =
-    pathname.length > 1 && pathname.endsWith('/')
-      ? pathname.slice(0, -1)
-      : pathname
   const normalized = normalizeSearch(search)
-  if (SEARCH_SIGNIFICANT_PATHS.has(normalizedPath)) return normalized
+  if (SEARCH_SIGNIFICANT_PATHS.has(normalizePathname(pathname)))
+    return normalized
   if (!normalized) return ''
   const recovery = new URLSearchParams(normalized).get('recovery')
   return recovery ? `?recovery=${encodeURIComponent(recovery)}` : ''

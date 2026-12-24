@@ -1,4 +1,4 @@
-import { PublicSettings, SettingsUpdateResponse } from '@/types/dto/settings'
+import { PublicSettings } from '@/types/dto/settings'
 import { z } from 'zod'
 
 import {
@@ -107,9 +107,5 @@ export const POST = api(async (request) => {
     await assertAccessibleAdministrator(tx)
   })
 
-  const responseData: SettingsUpdateResponse = {
-    message: 'Settings updated successfully',
-  }
-
-  return apiResponse<SettingsUpdateResponse>(responseData)
+  return apiResponse({ message: 'Settings updated successfully' })
 })

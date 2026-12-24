@@ -44,10 +44,13 @@ export function assertBrowserWrite(request: Request) {
 export async function readBody(
   request: Request,
   limit: number,
-  signal?: AbortSignal
+  {
+    signal,
+    tooLarge = 'Request body is too large.',
+  }: { signal?: AbortSignal; tooLarge?: string } = {}
 ): Promise<Buffer> {
   if (Number(request.headers.get('content-length')) > limit)
-    throw new HttpError(413, 'Request body is too large.')
+    throw new HttpError(413, tooLarge)
   const reader = request.body?.getReader()
   if (!reader) return Buffer.alloc(0)
   const abort = () => void reader.cancel().catch(() => {})
@@ -62,7 +65,7 @@ export async function readBody(
       size += value.byteLength
       if (size > limit) {
         void reader.cancel().catch(() => {})
-        throw new HttpError(413, 'Request body is too large.')
+        throw new HttpError(413, tooLarge)
       }
       chunks.push(value)
     }
@@ -112,7 +115,7 @@ export async function readJson(
     ? options
     : ((schemaOrOptions as BodyOptions | undefined) ?? {})
   if (browserWrites.has(request)) assertMediaType(request, 'application/json')
-  const text = (await readBody(request, limit, signal)).toString('utf8')
+  const text = (await readBody(request, limit, { signal })).toString('utf8')
   let value: unknown
   try {
     value = JSON.parse(text)
@@ -126,24 +129,16 @@ export async function readJson(
 export const FORM_FRAMING_BYTES = 64 * 1024
 
 /**
- * The form in the body, refusing to buffer more than `limit` bytes; a larger
- * body answers 413 with `tooLarge`, and one that isn't the form its content
- * type names is invalid input.
+ * The form in the body, refusing to buffer more than `limit` bytes. A body
+ * that isn't the form its content type names is invalid input.
  */
 export async function readForm(
   request: Request,
-  {
-    limit,
-    tooLarge = 'Request body is too large.',
-  }: { limit: number; tooLarge?: string }
+  { limit }: { limit: number }
 ): Promise<FormData> {
   if (browserWrites.has(request))
     assertMediaType(request, 'multipart/form-data')
-  const body = await readBody(request, limit).catch((error: unknown) => {
-    throw error instanceof HttpError && error.status === 413
-      ? new HttpError(413, tooLarge)
-      : error
-  })
+  const body = await readBody(request, limit)
   try {
     return await new Response(new Uint8Array(body), {
       headers: { 'Content-Type': request.headers.get('content-type') ?? '' },

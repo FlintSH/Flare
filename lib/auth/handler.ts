@@ -60,15 +60,9 @@ function logSsoFailure(
 }
 
 function resolveBaseUrl(request: Request): string {
-  const configured = process.env.NEXTAUTH_URL
-  if (configured) {
-    try {
-      return new URL(configured).origin
-    } catch {
-      // Fall back to the request origin if NEXTAUTH_URL is malformed.
-    }
-  }
-  return new URL(request.url).origin
+  // Falls back to the request origin if NEXTAUTH_URL is malformed.
+  const configured = URL.parse(process.env.NEXTAUTH_URL ?? '')
+  return (configured ?? new URL(request.url)).origin
 }
 
 function resolveCallbackUrl(
@@ -81,15 +75,8 @@ function resolveCallbackUrl(
   if (trimmed.startsWith('/') && !trimmed.startsWith('//')) {
     return `${baseUrl.replace(/\/$/, '')}${trimmed}`
   }
-  try {
-    const parsed = new URL(trimmed)
-    if (parsed.origin === new URL(baseUrl).origin) {
-      return parsed.toString()
-    }
-  } catch {
-    // Reject malformed URLs.
-  }
-  return baseUrl
+  const parsed = URL.parse(trimmed)
+  return parsed?.origin === new URL(baseUrl).origin ? parsed.href : baseUrl
 }
 
 function parseActionSegments(

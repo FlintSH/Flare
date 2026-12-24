@@ -28,9 +28,6 @@ vi.mock('@/lib/config', async (importOriginal) => {
 vi.mock('@/lib/auth/server', () => ({
   getRequestSession: async () => null,
 }))
-vi.mock('@/lib/customization/recovery', () => ({
-  isAppearanceRecovery: async () => false,
-}))
 vi.mock('@/lib/email/config', () => ({
   getEmailCapabilities: mocks.capabilities,
 }))

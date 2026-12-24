@@ -18,8 +18,8 @@ import type { Context, Hono, Next } from 'hono'
 
 import { getRequestSession } from '@/lib/auth/server'
 import { SIGN_IN_PATH } from '@/lib/auth/sign-in'
+import { identifyCrawler } from '@/lib/embeds/crawlers'
 import { DOCUMENT_CACHE_CONTROL } from '@/lib/http/document'
-import { headResponse } from '@/lib/http/head'
 import { isFileUrlPath, isSharePagePath } from '@/lib/middleware/constants'
 import { SETUP_PATH, getSetupResumePath } from '@/lib/setup/navigation'
 import { isSetupComplete } from '@/lib/setup/status'
@@ -89,7 +89,7 @@ function isHttpMethod(method: string): method is HttpMethod {
 
 /**
  * The `Allow` value for a route module: its methods, HEAD with GET, and
- * OPTIONS, which every route answers. Sorted, as Next.js listed them.
+ * OPTIONS, which every route answers.
  */
 function allowedMethodsFor<P extends Record<string, unknown>>(
   mod: RouteModule<P>
@@ -159,7 +159,7 @@ async function dispatchRouteModule<P extends Record<string, unknown>>(
       return direct(c.req.raw, routeCtx)
     }
     if (method === 'HEAD' && typeof mod.GET === 'function') {
-      return headResponse(await mod.GET(c.req.raw, routeCtx))
+      return mod.GET(c.req.raw, routeCtx)
     }
   }
 
@@ -241,10 +241,7 @@ function page(
   })
 }
 
-/**
- * A page that sends the visitor elsewhere: a `307` that no cache keeps,
- * as Next.js answered `redirect()` from a page.
- */
+/** A page that sends the visitor elsewhere: a `307` that no cache keeps. */
 function pageRedirect(location: string): Response {
   return new Response(null, {
     status: 307,
@@ -289,12 +286,7 @@ async function handleSpaPage(c: Context): Promise<Response> {
   })
 }
 
-/**
- * Registers all 128 Web-Standard route modules (16 hot-path eager routes and
- * 112 code-split lazy routes), internal SPA bootstrap routes, pure server
- * redirects, SPA shell routes, Zero-JS public share pages, and 404 fallback
- * onto `app` in strict precedence order.
- */
+/** Registers every route. The first match wins, so the order matters. */
 export function registerRoutes(app: Hono): void {
   const faviconRoute = lazyRoute(() => import('@/app/api/favicon/route'))
   const oauthProtectedResourceRoute = lazyRoute(
@@ -1070,7 +1062,7 @@ export function registerRoutes(app: Hono): void {
   page(app, '/dashboard', handleSpaPage)
   page(app, '/dashboard/*', handleSpaPage)
 
-  // ── 8. Zero-JS shared folder routes (/s/folders/*) ────────────────────────
+  // ── 8. Shared folder routes (/s/folders/*) ────────────────────────────────
   page(app, '/s/folders/:token', (c) =>
     renderSharedFolderPage(c.req.raw, { token: param(c, 'token') })
   )
@@ -1116,11 +1108,16 @@ export function registerRoutes(app: Hono): void {
     fileParams
   )
 
-  // Zero-JS public file share page
+  // Public file share page, or its preview for a link-preview crawler
   page(
     app,
     '/:userUrlId/:filename',
-    (c) => renderFileSharePage(c.req.raw, fileParams(c)),
+    (c) => {
+      const params = fileParams(c)
+      return identifyCrawler(c.req.header('user-agent'))
+        ? rawEmbedRoute.GET(c.req.raw, { params: Promise.resolve(params) })
+        : renderFileSharePage(c.req.raw, params)
+    },
     isSharePagePath
   )
 

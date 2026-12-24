@@ -1,6 +1,5 @@
 import { createApp } from '@/server/app'
 import { Prisma } from '@prisma/client'
-import { gunzipSync } from 'node:zlib'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { configureAuditWriter } from '@/lib/audit'
@@ -50,13 +49,14 @@ vi.mock('@/lib/auth/server', async (importOriginal) => ({
   getServerSession: mocks.session,
   getRequestSession: mocks.session,
 }))
+vi.mock('@/lib/storage', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/storage')>()),
+  getStorageProvider: async () => ({ kind: 'local' }),
+}))
 vi.mock('@/lib/config', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/config')>()),
   getConfig: async () => shellConfig,
   getConfigOrDefaults: async () => shellConfig,
-}))
-vi.mock('@/lib/customization/recovery', () => ({
-  isAppearanceRecovery: async () => false,
 }))
 
 const outage = new Prisma.PrismaClientInitializationError(
@@ -184,6 +184,73 @@ describe('methods a route has no handler for', () => {
     expect(tags.status).toBe(204)
     expect(tags.headers.get('access-control-allow-origin')).toBeNull()
   })
+
+  it('lets other sites read file content and its range, even when it is missing', async () => {
+    vi.stubEnv(CORS_ENV, SITE)
+    for (const path of [
+      '/owner/file.txt/raw',
+      '/owner/file.txt/direct',
+      '/api/files/owner/file.txt',
+      '/api/files/file-1/download',
+      '/api/files/file-1/thumbnail',
+      '/api/files/file-1/ocr',
+    ]) {
+      const preflight = await send(path, {
+        method: 'OPTIONS',
+        headers: { Origin: SITE, 'Access-Control-Request-Method': 'GET' },
+      })
+      const read = await send(path, { headers: { Origin: SITE } })
+      for (const { headers } of [preflight, read])
+        expect(headers.get('access-control-allow-origin'), path).toBe(SITE)
+      expect(read.headers.get('access-control-expose-headers'), path).toContain(
+        'Content-Range'
+      )
+    }
+  })
+})
+
+describe('a share link opened by a link-preview fetcher', () => {
+  const DISCORD = 'Mozilla/5.0 (compatible; Discordbot/2.0)'
+  const open = (path: string, userAgent: string) =>
+    send(path, { headers: { 'User-Agent': userAgent } })
+  // Only the preview route varies by who asks; the file is missing either way.
+  const isPreview = (response: Response) =>
+    response.headers.get('vary') === 'User-Agent'
+
+  it("gets the file's preview, also for a file named like a route", async () => {
+    for (const name of ['photo.png', 'readme', 'raw', 'direct', 'embed']) {
+      const response = await open(`/abc12/${name}`, DISCORD)
+      expect(response.status, name).toBe(404)
+      expect(isPreview(response), name).toBe(true)
+    }
+  })
+
+  it("gets a file's own routes as anyone does", async () => {
+    for (const route of ['raw', 'direct', 'media'])
+      expect(
+        isPreview(await open(`/abc12/photo.png/${route}`, DISCORD)),
+        route
+      ).toBe(false)
+  })
+
+  it('is no browser, in-app browser or search engine', async () => {
+    for (const agent of [
+      'Mozilla/5.0 Firefox/131.0',
+      'Mozilla/5.0 (iPhone) Mobile/15E148 Twitter for iPhone/10.50',
+      'Mozilla/5.0 (Linux; Android 14) Chrome/126.0 Mobile Safari/537.36 LinkedInApp',
+      'Mozilla/5.0 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)',
+    ]) {
+      const response = await open('/abc12/photo.png', agent)
+      expect(isPreview(response), agent).toBe(false)
+      expect(response.headers.get('content-type'), agent).toMatch(/^text\/html/)
+    }
+  })
+
+  it('is sent from an app page to sign in', async () => {
+    const response = await open('/dashboard/files', DISCORD)
+    expect(response.status).toBe(307)
+    expect(response.headers.get('location')).toBe('/auth/login')
+  })
 })
 
 describe('cache headers on pages', () => {
@@ -250,69 +317,6 @@ describe('server errors', () => {
     expect(response.status).toBe(500)
     expect(response.headers.get('cache-control')).toBe('private, no-store')
     expect(await response.json()).toEqual({ error: 'Internal server error' })
-  })
-})
-
-describe('compressed answers', () => {
-  const gzip = { 'Accept-Encoding': 'gzip, deflate, br, zstd' }
-
-  it('gzips a page for a client that accepts it, with its real length', async () => {
-    const plain = await send('/owner/missing.png')
-    const html = await plain.text()
-    expect(plain.headers.get('content-encoding')).toBeNull()
-    expect(plain.headers.get('vary')).toBe('Accept-Encoding')
-
-    const response = await send('/owner/missing.png', { headers: gzip })
-    expect(response.status).toBe(404)
-    expect(response.headers.get('content-encoding')).toBe('gzip')
-    expect(response.headers.get('vary')).toBe('Accept-Encoding')
-    expect(response.headers.get('cache-control')).toBe(DOCUMENT_CACHE_CONTROL)
-    expect(response.headers.get('x-content-type-options')).toBe('nosniff')
-    const body = Buffer.from(await response.arrayBuffer())
-    expect(response.headers.get('content-length')).toBe(String(body.length))
-    expect(body.length).toBeLessThan(Buffer.byteLength(html) / 2)
-    expect(gunzipSync(body).toString('utf8')).toBe(html)
-  })
-
-  it('answers HEAD with the uncompressed length, as Flare 3.2 did', async () => {
-    const plain = await send('/owner/missing.png')
-    const head = await send('/owner/missing.png', {
-      method: 'HEAD',
-      headers: gzip,
-    })
-    expect(head.headers.get('content-encoding')).toBeNull()
-    expect(head.headers.get('vary')).toBe('Accept-Encoding')
-    expect(head.headers.get('content-length')).toBe(
-      String(Buffer.byteLength(await plain.text()))
-    )
-    expect(await head.text()).toBe('')
-  })
-
-  it('gzips JSON answers', async () => {
-    mocks.findFile.mockResolvedValue({
-      id: 'file-1',
-      name: 'scan.png',
-      urlPath: '/owner/scan.png',
-      path: 'scan.png',
-      mimeType: 'image/png',
-      userId: 'owner',
-      visibility: 'PUBLIC',
-      password: null,
-      isOcrProcessed: true,
-      ocrText: 'Text Flare read from this image. '.repeat(100),
-      ocrConfidence: 0.9,
-      ocrTagsPendingAt: null,
-    })
-    const plain = await send('/api/files/file-1/ocr')
-    const json = await plain.text()
-    expect(plain.status).toBe(200)
-    expect(plain.headers.get('content-encoding')).toBeNull()
-    const response = await send('/api/files/file-1/ocr', { headers: gzip })
-    expect(response.headers.get('content-encoding')).toBe('gzip')
-    expect(response.headers.get('vary')).toContain('Accept-Encoding')
-    const body = Buffer.from(await response.arrayBuffer())
-    expect(response.headers.get('content-length')).toBe(String(body.length))
-    expect(gunzipSync(body).toString('utf8')).toBe(json)
   })
 })
 

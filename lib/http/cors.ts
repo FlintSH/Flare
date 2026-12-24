@@ -4,12 +4,8 @@ import { listenOrigin } from './listen-address'
 
 /**
  * Cross-origin access for web apps on other sites, which FLARE_CORS_ORIGINS
- * turns on. Two kinds of route take part:
- *
- * - `token`: the API routes a named token may call. A page elsewhere can call
- *   them with a token it holds in an Authorization header.
- * - `file`: file content (`/raw`, `/direct`, `/api/files/{path}`, download,
- *   thumbnail and OCR), read as an anonymous visitor.
+ * turns on: to the API routes a named token may call, to file content, read as
+ * an anonymous visitor, and to the MCP endpoint.
  *
  * Responses never carry Access-Control-Allow-Credentials. A browser may still
  * send Flare's session cookie with a `credentials: 'include'` request, but it
@@ -63,13 +59,9 @@ const FILE_METHODS = ['GET', 'HEAD'] as const
 
 /** One origin as a browser sends it, or null when the entry isn't one. */
 function parseOrigin(entry: string): string | null {
-  let url: URL
-  try {
-    url = new URL(entry)
-  } catch {
-    return null
-  }
+  const url = URL.parse(entry)
   if (
+    !url ||
     !['http:', 'https:'].includes(url.protocol) ||
     url.username ||
     url.password ||
@@ -176,15 +168,7 @@ function crossOrigin(
 
 /** Caches must keep answers for different origins apart when the answer depends on it. */
 function varyOnOrigin(headers: Headers, policy: CorsPolicy) {
-  if (policy.any) return
-  const vary = headers.get('vary')
-  if (!vary) headers.set('Vary', 'Origin')
-  else if (
-    !vary
-      .split(',')
-      .some((name) => ['origin', '*'].includes(name.trim().toLowerCase()))
-  )
-    headers.set('Vary', `${vary}, Origin`)
+  if (!policy.any) headers.append('Vary', 'Origin')
 }
 
 /** Adds CORS headers to the answer of an actual (not preflight) request. */
@@ -196,17 +180,13 @@ export function applyCors(
   if (request.method === 'OPTIONS') return response
   const access = crossOrigin(request, kind, request.method)
   if (!access) return response
-  try {
-    varyOnOrigin(response.headers, access.policy)
-    if (!access.origin) return response
-    response.headers.set('Access-Control-Allow-Origin', access.origin)
-    response.headers.set(
-      'Access-Control-Expose-Headers',
-      EXPOSED_HEADERS[kind].join(', ')
-    )
-  } catch {
-    // A response with immutable headers is answered as it is.
-  }
+  varyOnOrigin(response.headers, access.policy)
+  if (!access.origin) return response
+  response.headers.set('Access-Control-Allow-Origin', access.origin)
+  response.headers.set(
+    'Access-Control-Expose-Headers',
+    EXPOSED_HEADERS[kind].join(', ')
+  )
   return response
 }
 

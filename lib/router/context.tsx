@@ -15,6 +15,7 @@ import {
   useTransition,
 } from 'react'
 
+import { normalizePathname } from './address'
 import { RouteAnnouncer } from './announcer'
 
 export interface NavigateOptions {
@@ -135,13 +136,6 @@ function withVisitId(state: unknown, id: string): unknown {
   return { ...state, [VISIT_KEY]: id }
 }
 
-/** Like Next.js, a link to `/dashboard/upload/` opens `/dashboard/upload`. */
-function withoutTrailingSlash(pathname: string): string {
-  return pathname.length > 1 && pathname.endsWith('/')
-    ? pathname.slice(0, -1)
-    : pathname
-}
-
 function parseLocation(url: string): RouterLocation {
   const origin =
     typeof window !== 'undefined' && window.location?.origin
@@ -179,7 +173,7 @@ function sameLocation(a: RouterLocation, b: RouterLocation): boolean {
 }
 
 function samePage(a: RouterLocation, b: RouterLocation): boolean {
-  return withoutTrailingSlash(a.pathname) === withoutTrailingSlash(b.pathname)
+  return normalizePathname(a.pathname) === normalizePathname(b.pathname)
 }
 
 export function resolveSpaUrl(href: string): URL | null {
@@ -632,7 +626,7 @@ export function RouterProvider({
       }
 
       const location: RouterLocation = {
-        pathname: withoutTrailingSlash(resolved.pathname),
+        pathname: normalizePathname(resolved.pathname),
         search: resolved.search,
         hash: resolved.hash,
       }

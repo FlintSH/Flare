@@ -27,13 +27,9 @@ export function mcpResource(request: Request): string {
  * anything with a query, a fragment or credentials, or that is not a URL.
  */
 function comparable(resource: string): string | null {
-  let url: URL
-  try {
-    url = new URL(resource)
-  } catch {
+  const url = URL.parse(resource)
+  if (!url || url.search || url.hash || url.username || url.password)
     return null
-  }
-  if (url.search || url.hash || url.username || url.password) return null
   return `${url.origin}${url.pathname.replace(/\/+$/, '')}`
 }
 

@@ -10,9 +10,9 @@ import {
 
 import { AppearanceProvider } from '@/components/customization/appearance-provider'
 import {
-  type DashboardPage,
   PROFILE_ITEM,
   canOpen,
+  isDashboardPage,
 } from '@/components/dashboard/navigation'
 import { AuthProvider } from '@/components/providers/auth-provider'
 import { InputModality } from '@/components/providers/input-modality'
@@ -26,6 +26,7 @@ import { getSession, useSession } from '@/lib/auth/client'
 import { SIGN_IN_PATH } from '@/lib/auth/sign-in'
 import type { AppearanceDocument } from '@/lib/customization/schema'
 import { showsShareFooter } from '@/lib/customization/sharing'
+import { normalizePathname } from '@/lib/router/address'
 import {
   RouterProvider,
   resolveSpaUrl,
@@ -76,22 +77,9 @@ import {
   SetupPage,
   isDashboardPathname,
   isKnownSpaRoute,
-  normalizePathname,
   preloadRouteChunk,
   resolveDocumentTitle,
 } from './pages/routes'
-
-const DASHBOARD_PAGES: ReadonlySet<string> = new Set<DashboardPage>([
-  '/dashboard',
-  '/dashboard/upload',
-  '/dashboard/paste',
-  '/dashboard/urls',
-  '/dashboard/profile',
-  '/dashboard/users',
-  '/dashboard/roles',
-  '/dashboard/audit',
-  '/dashboard/settings',
-])
 
 function DashboardRouteFallback() {
   return (
@@ -330,8 +318,8 @@ function SpaRouterView({
       return
     }
     if (
-      DASHBOARD_PAGES.has(normalizedPath) &&
-      !canOpen(session.user, normalizedPath as DashboardPage)
+      isDashboardPage(normalizedPath) &&
+      !canOpen(session.user, normalizedPath)
     ) {
       router.replace(PROFILE_ITEM.href)
     }

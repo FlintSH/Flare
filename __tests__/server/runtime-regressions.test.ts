@@ -277,6 +277,33 @@ describe('serveStaticFile precompressed variants', () => {
     expect(await rawRes?.text()).toBe('console.log("hello world")')
   })
 
+  it('never reads outside its folder', async () => {
+    tempDir = await mkdtemp(path.join(os.tmpdir(), 'flare-static-'))
+    const assetsDir = path.join(tempDir, 'assets')
+    await mkdir(assetsDir)
+    await writeFile(path.join(tempDir, 'secret.txt'), 'secret')
+    for (const name of [
+      '../secret.txt',
+      '..%2fsecret.txt',
+      '%2e%2e/secret.txt',
+      'a/..%2f..%2fsecret.txt',
+      '..%5csecret.txt',
+      '%2fsecret.txt',
+      'secret.txt%00',
+      '%E0%A4%A',
+      '',
+    ])
+      expect(
+        await serveStaticFile(
+          new Request('http://localhost/assets/x'),
+          assetsDir,
+          name,
+          'no-store'
+        ),
+        name
+      ).toBeNull()
+  })
+
   it('unpacks a script the build kept only compressed for a client that takes neither form', async () => {
     tempDir = await mkdtemp(path.join(os.tmpdir(), 'flare-static-'))
     const script = 'console.log("hello world")'

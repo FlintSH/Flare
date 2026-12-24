@@ -74,12 +74,8 @@ export async function sharedFolderBackLink(
   referer: string | null
 ): Promise<{ href: string; label: string } | null> {
   if (!referer || !file.folderId || file.visibility !== 'PUBLIC') return null
-  let from: URL
-  try {
-    from = new URL(referer)
-  } catch {
-    return null
-  }
+  const from = URL.parse(referer)
+  if (!from) return null
   const match =
     /^\/s\/folders\/([A-Za-z0-9_-]{20,100})(\/files\/[^/]+)?\/?$/.exec(
       from.pathname
