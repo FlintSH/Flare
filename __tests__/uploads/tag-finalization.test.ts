@@ -213,6 +213,36 @@ describe('tags at the shared upload commit boundary', () => {
     await second
   })
 
+  it('lets only the next upload go ahead of one the database never answers', async () => {
+    const limits: AbortController[] = []
+    const timeout = vi.spyOn(AbortSignal, 'timeout').mockImplementation(() => {
+      const limit = new AbortController()
+      limits.push(limit)
+      return limit.signal
+    })
+    const releases: (() => void)[] = []
+    mocks.transaction.mockImplementation(async (callback) => {
+      await new Promise<void>((resolve) => releases.push(resolve))
+      return callback(mocks.tx)
+    })
+    const uploads = [1, 2, 3].map(() => finalizeUpload(input()))
+    await vi.waitFor(() => expect(limits).toHaveLength(1))
+    expect(timeout).toHaveBeenCalledWith(130_000)
+    limits[0].abort()
+    await vi.waitFor(() => expect(releases).toHaveLength(2))
+    // The third one's time hasn't started: it waits for the second.
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    expect(limits).toHaveLength(2)
+    expect(releases).toHaveLength(2)
+    releases[1]()
+    await uploads[1]
+    await vi.waitFor(() => expect(releases).toHaveLength(3))
+    releases[0]()
+    releases[2]()
+    await Promise.all(uploads)
+    timeout.mockRestore()
+  })
+
   it('uses the existing chunk assembly transaction without opening another transaction', async () => {
     await finalizeUpload({ ...input(), transaction: mocks.tx as never })
     expect(mocks.transaction).not.toHaveBeenCalled()

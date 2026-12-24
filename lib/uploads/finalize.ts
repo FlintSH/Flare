@@ -144,7 +144,7 @@ const PUBLISH_WAIT_MS = 10_000
 /** How long it may take. Unpacking an archive can hold the account's row that long. */
 const PUBLISH_LIMIT_MS = 120_000
 
-/** The last upload in line to publish, by account. */
+/** When the last upload in line has had its turn to publish, by account. */
 const publishing = new Map<string, Promise<unknown>>()
 
 /**
@@ -154,14 +154,22 @@ const publishing = new Map<string, Promise<unknown>>()
  */
 async function inTurn<T>(userId: string, publish: () => Promise<T>) {
   const before = publishing.get(userId) ?? Promise.resolve()
-  const mine = untilAborted(before, AbortSignal.timeout(PUBLISH_LIMIT_MS))
+  const mine = before.then(publish)
+  // Every publication ends within this time, unless the database never answers.
+  // Then only the next in line goes ahead.
+  const turn = before
+    .then(() =>
+      untilAborted(
+        mine,
+        AbortSignal.timeout(PUBLISH_WAIT_MS + PUBLISH_LIMIT_MS)
+      )
+    )
     .catch(() => {})
-    .then(publish)
-  publishing.set(userId, mine)
+  publishing.set(userId, turn)
   try {
     return await mine
   } finally {
-    if (publishing.get(userId) === mine) publishing.delete(userId)
+    if (publishing.get(userId) === turn) publishing.delete(userId)
   }
 }
 
