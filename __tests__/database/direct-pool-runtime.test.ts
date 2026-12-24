@@ -87,7 +87,11 @@ async function run(
   return { result: JSON.parse(line.slice('RESULT '.length)), logs }
 }
 
-const file = { name: 'hello.txt' }
+const file = {
+  name: 'hello.txt',
+  // Read as an object, not as text: access rules read the expiry in it.
+  uploadOptions: { expiresAt: '2026-01-01T10:00:00.000Z' },
+}
 
 suite('direct PostgreSQL pool under Bun', () => {
   it('connects with sslmode=prefer to a server without TLS, and redirects with an encoded Location', async () => {

@@ -34,6 +34,7 @@ export const embedFileFields = {
   userId: true,
   views: true,
   uploadedAt: true,
+  uploadOptions: true,
   user: { select: { name: true, preferences: true } },
 } satisfies Prisma.FileSelect
 

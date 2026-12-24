@@ -224,6 +224,7 @@ export async function renderSharedFolderFilePage(
       userId: true,
       visibility: true,
       password: true,
+      uploadOptions: true,
       urlPath: true,
       folder: { select: { name: true } },
     }

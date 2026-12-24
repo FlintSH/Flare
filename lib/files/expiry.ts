@@ -12,7 +12,7 @@ import { getStorageProvider } from '@/lib/storage'
 import { isMissingObject } from '@/lib/storage/missing'
 import { isoDateTimeWithOffset } from '@/lib/utils/iso-datetime'
 
-import { recordedExpiry } from './expiry-notice'
+import { expiryPassed, recordedExpiry } from './expiry-notice'
 
 const logger = createLogger('file-expiry')
 
@@ -186,6 +186,8 @@ export async function scheduleFileExpiration(
         uploadOptions: {
           ...jsonObject(file.uploadOptions),
           ...storedExpiry(expiry),
+          // The new expiry has yet to be applied.
+          lastAppliedExpiryEvent: undefined,
         },
       },
     })
@@ -225,6 +227,38 @@ export async function cancelFileExpiration(
         },
       })
     return count > 0
+  })
+}
+
+/**
+ * Forget an expiry that failed for good, so that its file can be made public
+ * again. One that is late but still pending stays and is applied.
+ */
+export async function clearFailedExpiration(
+  userId: string,
+  fileId: string
+): Promise<void> {
+  await prisma.$transaction(async (tx) => {
+    await lockUserRow(tx, userId)
+    const file = await ownedFile(tx, userId, fileId)
+    if (!expiryPassed(file.uploadOptions)) return
+    const pending = await tx.event.count({
+      where: {
+        type: { in: JOB_TYPES },
+        payload: jobFor(fileId),
+        status: { in: [...ACTIVE] },
+      },
+    })
+    if (pending) return
+    await tx.file.update({
+      where: { id: fileId },
+      data: {
+        uploadOptions: {
+          ...jsonObject(file.uploadOptions),
+          ...storedExpiry(null),
+        },
+      },
+    })
   })
 }
 
@@ -382,12 +416,26 @@ async function recordFailure(job: Event, claimedAt: Date, error: unknown) {
   }
   try {
     // A job cancelled or reclaimed by another worker stays untouched.
-    await prisma.event.updateMany({
+    const { count } = await prisma.event.updateMany({
       where: { id: job.id, status: 'PROCESSING', updatedAt: claimedAt },
       data: retry
         ? { ...failure, status: 'PENDING', retryCount: { increment: 1 } }
         : { ...failure, status: 'FAILED' },
     })
+    // Nobody else could open the file since its time, and now that lasts, so
+    // its owner sees it as private.
+    const { fileId } = jsonObject(job.payload)
+    if (count && !retry && typeof fileId === 'string' && job.scheduledAt)
+      await prisma.file.updateMany({
+        where: {
+          id: fileId,
+          uploadOptions: {
+            path: ['expiresAt'],
+            equals: job.scheduledAt.toISOString(),
+          },
+        },
+        data: { visibility: 'PRIVATE' },
+      })
   } catch {
     logger.warn('File expiration failed; its claim will be retried.', {
       eventId: job.id,

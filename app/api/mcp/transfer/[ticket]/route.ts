@@ -94,6 +94,7 @@ const deliveredFields = {
   password: true,
   path: true,
   mimeType: true,
+  uploadOptions: true,
 } satisfies Prisma.FileSelect
 
 /** One of the account's files, whole or in ranges, for as long as its link lasts. */

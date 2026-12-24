@@ -81,7 +81,7 @@ The 1 hour to 1 month choices count from when each file arrives, so a file uploa
 
 <Screenshot src="/screenshots/workspace/upload-expiration.png" alt="Expiration menu open on the Upload page, with Never, After 1 hour to After 1 month and Pick a date, and Delete it or Make it private below" caption="Choose when the files expire and what happens to them then." />
 
-The server checks for due expirations every 5 seconds, so access changes a few seconds after the time you chose, not at that exact second. If an expiration can't be applied, for example while storage is unreachable, Flare tries again 1, 5 and 30 minutes later. If the last attempt also fails, the file stays as it is and **Files** stops showing its expiration; set it again from **Expires → Change** in the file's [sheet](./moving-around#a-sheet-for-every-file-and-link), where you can also change or remove an existing schedule.
+At the time you chose, the file becomes private: its links stop opening for everyone else and a shared folder stops listing it. The server checks for due expirations every 5 seconds and then deletes the file, if you chose that. If an expiration can't be applied, for example while storage is unreachable, Flare tries again 1, 5 and 30 minutes later, and the file stays closed meanwhile. If the last attempt also fails, the file stays in your library as a private file and **Files** stops showing its expiration. Delete it yourself, or set the expiration again from **Expires → Change** in the file's [sheet](./moving-around#a-sheet-for-every-file-and-link), where you can also change or remove an existing schedule. Choosing **Public** there shares the file again without an expiration.
 
 ## Quick drag-and-drop
 

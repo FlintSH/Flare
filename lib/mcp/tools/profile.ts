@@ -16,6 +16,7 @@ import {
 import { personalEmbedsAllowed, savePersonalEmbed } from '@/lib/embeds/personal'
 import { personalEmbedSchema, readPersonalEmbed } from '@/lib/embeds/schema'
 import { EMBED_PLACEHOLDERS } from '@/lib/embeds/template'
+import { expiryPassed } from '@/lib/files/expiry-notice'
 import { readBoundedStream } from '@/lib/files/stream-guard'
 import { HttpError } from '@/lib/http/errors'
 import { loggers } from '@/lib/logger'
@@ -206,6 +207,7 @@ async function avatarImage(
     path: true,
     visibility: true,
     password: true,
+    uploadOptions: true,
   })
   const { types, maxBytes } = AVATAR_POLICY
   if (!(types as readonly string[]).includes(file.mimeType))
@@ -223,7 +225,7 @@ async function avatarImage(
   )
   if (!recorded) throw notAnImage
   const hidden =
-    file.visibility !== 'PUBLIC'
+    file.visibility !== 'PUBLIC' || expiryPassed(file.uploadOptions)
       ? 'private'
       : file.password
         ? 'protected by a password'

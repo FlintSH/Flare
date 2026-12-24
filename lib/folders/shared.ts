@@ -1,4 +1,7 @@
+import type { Prisma } from '@prisma/client'
+
 import { prisma } from '@/lib/database/prisma'
+import { expiryPassed } from '@/lib/files/expiry-notice'
 import { fileKind, hasThumbnail } from '@/lib/files/file-kind'
 import {
   fileUrls,
@@ -8,16 +11,42 @@ import {
 
 export const SHARED_FOLDER_PAGE_SIZE = 48
 
+/**
+ * The public files of a shared folder whose expiry has passed unapplied. The
+ * database picks candidates by the recorded text, a day early because older
+ * records carry an offset, and the instant decides.
+ */
+async function expiredFileIds(token: string) {
+  const files = await prisma.file.findMany({
+    where: {
+      folder: { shareToken: token },
+      visibility: 'PUBLIC',
+      uploadOptions: {
+        path: ['expiresAt'],
+        lte: new Date(Date.now() + 86_400_000).toISOString(),
+      },
+    },
+    select: { id: true, uploadOptions: true },
+  })
+  return files
+    .filter((file) => expiryPassed(file.uploadOptions))
+    .map((file) => file.id)
+}
+
 /** Public reads deliberately omit owner details, tags, private files and subfolders. */
 export async function getSharedFolder(token: string, page = 1) {
   if (!/^[A-Za-z0-9_-]{20,100}$/.test(token)) return null
   if (!Number.isSafeInteger(page) || page < 1 || page > 100000) return null
+  const listed = {
+    visibility: 'PUBLIC',
+    id: { notIn: await expiredFileIds(token) },
+  } satisfies Prisma.FileWhereInput
   const folder = await prisma.vaultFolder.findUnique({
     where: { shareToken: token },
     select: {
       name: true,
       files: {
-        where: { visibility: 'PUBLIC' },
+        where: listed,
         orderBy: [{ uploadedAt: 'desc' }, { id: 'asc' }],
         skip: (page - 1) * SHARED_FOLDER_PAGE_SIZE,
         take: SHARED_FOLDER_PAGE_SIZE,
@@ -30,7 +59,7 @@ export async function getSharedFolder(token: string, page = 1) {
           password: true,
         },
       },
-      _count: { select: { files: { where: { visibility: 'PUBLIC' } } } },
+      _count: { select: { files: { where: listed } } },
     },
   })
   if (!folder) return null

@@ -53,6 +53,7 @@ vi.mock('@/lib/database/prisma', () => ({
     $transaction: mocks.transaction,
     $queryRaw: mocks.findPending,
     event: { findMany: mocks.findDue, updateMany: mocks.updateEvents },
+    file: { updateMany: mocks.tx.file.updateMany },
   },
 }))
 vi.mock('@/lib/storage', () => ({

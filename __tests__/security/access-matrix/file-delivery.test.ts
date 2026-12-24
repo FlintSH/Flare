@@ -435,6 +435,68 @@ suite.sequential('Access matrix: file delivery and archives', () => {
     expect(await status('GET', `/${uid}/public.txt/raw`)).toBe(404)
   })
 
+  it('closes a file to everyone else at its recorded expiry, before any job applies it', async () => {
+    const uid = world.users.owner.urlId
+    const { renderFileSharePage } = await import('@/server/html/share-file')
+    const page = async () =>
+      (
+        await renderFileSharePage(
+          new Request(`${MATRIX_ORIGIN}/${uid}/public.txt`),
+          { userUrlId: uid, filename: 'public.txt' }
+        )
+      ).status
+    const archive = `/api/files/${files.pubZip.id}/archive/share`
+    const paths = [
+      `/${uid}/public.txt/raw`,
+      `/${uid}/public.txt/media`,
+      `/${uid}/public.txt/embed`,
+      `/api/files/${uid}/public.txt`,
+      `/api/files/${files.pubText.id}/download`,
+      `/api/files/${files.pubSvg.id}/thumbnail`,
+      `/${uid}/rand-lock.txt/raw?password=${encodeURIComponent(FILE_PASSWORD)}`,
+    ]
+    const answers = async () => [
+      ...(await Promise.all(paths.map((path) => status('GET', path)))),
+      await status('POST', archive, { json: {} }),
+      await page(),
+    ]
+    const record = (uploadOptions: Record<string, string>) =>
+      prisma.file.updateMany({ data: { uploadOptions } })
+    const expired = { expiresAt: new Date(Date.now() - 1000).toISOString() }
+    const open = [200, 302, 200, 200, 200, 200, 200, 200, 200]
+
+    await record({ expiresAt: new Date(Date.now() + 60_000).toISOString() })
+    expect(await answers()).toEqual(open)
+
+    await record(expired)
+    for (const actor of [
+      null,
+      sessionFor(world.users.other, DEFAULT_PERMISSIONS),
+    ]) {
+      sessionMock.current = actor
+      expect(await answers()).toEqual(open.map(() => 404))
+      expect(await status('GET', `/${uid}/public.txt/direct`)).toBe(404)
+      expect(await status('GET', `/api/files/${files.pubSvg.id}/ocr`)).toBe(404)
+    }
+
+    // Its owner still opens it, and no cache keeps the answer for others.
+    sessionMock.current = sessionFor(world.users.owner, ['files.read'])
+    expect(await page()).toBe(200)
+    for (const path of [
+      `/api/files/${uid}/public.txt`,
+      `/api/files/${files.pubSvg.id}/thumbnail`,
+    ]) {
+      const answer = await send('GET', path)
+      expect(answer.status).toBe(200)
+      expect(answer.headers.get('cache-control')).toBe('private, no-store')
+    }
+
+    // Applied, then made public again: the old time no longer counts.
+    await record({ ...expired, lastAppliedExpiryEvent: 'event-1' })
+    sessionMock.current = null
+    expect(await status('GET', `/${uid}/public.txt/raw`)).toBe(200)
+  })
+
   it('enforces owner-only archive workspace and shared-archive boundaries', async () => {
     // Shared archive routes reject Authorization header and cross-origin requests
     expect(

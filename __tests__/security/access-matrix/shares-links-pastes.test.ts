@@ -224,6 +224,78 @@ suite.sequential(
       ).toBeNull()
     })
 
+    it('leaves files past their recorded expiry out of shared folders and oEmbed', async () => {
+      const shareToken = 'sharedFolderToken1234567890abcd'
+      const { renderSharedFolderFilePage } =
+        await import('@/server/html/share-folder')
+      const uid = world.users.owner.urlId
+      const folder = await prisma.vaultFolder.create({
+        data: {
+          name: 'Drops',
+          normalizedName: 'drops',
+          userId: world.users.owner.id,
+          shareToken,
+        },
+      })
+      const at = (hours: number) => new Date(Date.now() + hours * 3_600_000)
+      // `+05:00` and no seconds, as earlier versions stored a request's form.
+      const local = (hours: number) =>
+        `${at(hours + 5)
+          .toISOString()
+          .slice(0, 16)}+05:00`
+      const options: Record<string, object | undefined> = {
+        'no-options.txt': undefined,
+        'never.txt': { expiresAt: null },
+        'later.txt': { expiresAt: at(1).toISOString() },
+        'later-offset.txt': { expiresAt: local(1) },
+        'public-again.txt': {
+          expiresAt: at(-1).toISOString(),
+          lastAppliedExpiryEvent: 'event-1',
+        },
+        'expired.txt': { expiresAt: at(-1).toISOString() },
+        'expired-offset.txt': { expiresAt: local(-1) },
+      }
+      const ids: Record<string, string> = {}
+      for (const [name, uploadOptions] of Object.entries(options))
+        ids[name] = (
+          await prisma.file.create({
+            data: {
+              name,
+              urlPath: `/${uid}/${name}`,
+              mimeType: 'text/plain',
+              size: 0.001,
+              path: `uploads/${matrixOwnerUrlId()}/${name}`,
+              userId: world.users.owner.id,
+              folderId: folder.id,
+              uploadOptions,
+            },
+          })
+        ).id
+
+      const view = await sharedFolderMod.getSharedFolder(shareToken)
+      expect(view!.files.map((file) => file.name).sort()).toEqual([
+        'later-offset.txt',
+        'later.txt',
+        'never.txt',
+        'no-options.txt',
+        'public-again.txt',
+      ])
+      expect(view!.total).toBe(5)
+
+      const link = `/api/oembed?url=${encodeURIComponent(`${MATRIX_ORIGIN}/${uid}/`)}`
+      const tile = async (name: string) =>
+        (
+          await renderSharedFolderFilePage(
+            new Request(`${MATRIX_ORIGIN}/s/folders/${shareToken}/files/`),
+            { token: shareToken, fileId: ids[name] }
+          )
+        ).status
+      expect(await status('GET', `${link}later.txt`)).toBe(200)
+      expect(await tile('later.txt')).toBe(307)
+      expect(await status('GET', `${link}expired.txt`)).toBe(404)
+      expect(await tile('expired.txt')).toBe(404)
+    })
+
     it('enforces short-link ownership, token scopes, scheme validation, and public redirect', async () => {
       // Anonymous rejected on /api/urls
       expect(await status('GET', '/api/urls')).toBe(401)

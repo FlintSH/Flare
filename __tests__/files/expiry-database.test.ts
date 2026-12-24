@@ -242,11 +242,83 @@ suite('file expiry against disposable PostgreSQL', () => {
         .map((event) => (event.details as { retry: boolean }).retry)
         .sort()
     ).toEqual([false, true, true, true])
-    expect(
-      (await prisma.file.findUniqueOrThrow({ where: { id: row.id } }))
-        .visibility
-    ).toBe('PUBLIC')
     expect(await expiry.getFilesExpirationInfo([row.id])).toEqual(new Map())
+  })
+
+  it('leaves a file whose expiry failed private until its owner shares it again', async () => {
+    const { updateFileSettings } = await import('@/lib/files/manage')
+    const { expiryPassed } = await import('@/lib/files/expiry-notice')
+    const share = (id: string) =>
+      updateFileSettings({ as: 'owner', userId: owner }, id, {
+        visibility: 'PUBLIC',
+      })
+    const deadline = new Date('2030-01-01T10:00:00.000Z')
+    const row = await file({
+      expiresAt: deadline.toISOString(),
+      shareStyle: 'minimal',
+    })
+    const pending = await job(row.id, deadline, 'ARCHIVE', { retryCount: 2 })
+    at(deadline.getTime() + 1000)
+
+    // One attempt is left: sharing the file doesn't call off its expiry.
+    await expiry.processDueExpirations()
+    expect(expiryPassed((await share(row.id)).uploadOptions)).toBe(true)
+
+    at(deadline.getTime() + 31 * minute)
+    await expiry.processDueExpirations()
+    expect(
+      await prisma.event.findUniqueOrThrow({ where: { id: pending.id } })
+    ).toMatchObject({ status: 'FAILED' })
+    expect(
+      await prisma.file.findUniqueOrThrow({ where: { id: row.id } })
+    ).toMatchObject({ visibility: 'PRIVATE' })
+
+    const shared = await share(row.id)
+    expect(shared.visibility).toBe('PUBLIC')
+    expect(shared.uploadOptions).toEqual({
+      expiresAt: null,
+      shareStyle: 'minimal',
+    })
+  })
+
+  it('does not touch a file whose expiry was replaced while its last attempt failed', async () => {
+    const deadline = new Date('2030-01-01T10:00:00.000Z')
+    const row = await file({ expiresAt: '2030-01-02T10:00:00.000Z' })
+    const { id } = await job(row.id, deadline, 'DELETE', {
+      retryCount: 3,
+      payload: { fileId: row.id },
+    })
+    at(deadline.getTime() + 1000)
+    await expiry.processDueExpirations()
+    expect(
+      await prisma.event.findUniqueOrThrow({ where: { id } })
+    ).toMatchObject({ status: 'FAILED' })
+    expect(
+      await prisma.file.findUniqueOrThrow({ where: { id: row.id } })
+    ).toMatchObject({ visibility: 'PUBLIC' })
+  })
+
+  it('counts a new expiry of a file that expired before', async () => {
+    const { expiryPassed } = await import('@/lib/files/expiry-notice')
+    const deadline = new Date(Date.now() + 60 * minute)
+    const row = await file({
+      expiresAt: '2026-01-01T10:00:00.000Z',
+      lastAppliedExpiryEvent: 'event-1',
+    })
+    await expiry.scheduleFileExpiration(
+      { id: owner, permissions: ['files.share'] },
+      row.id,
+      { expiresAt: deadline.toISOString(), action: 'SET_PRIVATE' }
+    )
+    const { uploadOptions } = await prisma.file.findUniqueOrThrow({
+      where: { id: row.id },
+    })
+    expect(uploadOptions).toEqual({
+      expiresAt: deadline.toISOString(),
+      expiryAction: 'SET_PRIVATE',
+    })
+    at(deadline)
+    expect(expiryPassed(uploadOptions)).toBe(true)
   })
 
   it('lists the earliest pending expiry of every file on a page in one read', async () => {

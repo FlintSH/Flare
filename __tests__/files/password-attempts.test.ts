@@ -33,6 +33,7 @@ function protectedFile(hash = passwordHash): FileAccessInfo {
     visibility: 'PUBLIC',
     userId: 'owner',
     password: hash,
+    uploadOptions: null,
   }
 }
 
