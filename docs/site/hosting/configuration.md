@@ -59,7 +59,7 @@ Flare needs PostgreSQL 13 or later. Each Flare process keeps two connection pool
 - **Prisma's pool** serves pages, the API, writes, administration, and background workers. It holds up to `connection_limit` connections, or twice the machine's physical CPU count plus one when the URL doesn't set it (9 on a machine with four physical CPUs). For example, `postgresql://flare:password@db:5432/flare?schema=public&connection_limit=5` caps it at 5.
 - **The direct pool** uses Bun's built-in `Bun.SQL` client for the busiest requests: file delivery (raw, direct, media, and download links, `/api/files/…`, thumbnails, OCR text, and the MCP server's file lookups and transfers) and short-link redirects. It opens one connection at startup and adds another only while all of its connections are busy, up to 4, or `connection_limit` when that is lower, or exactly [`FLARE_PG_POOL_MAX`](#core-environment-variables) when set. A connection left idle for 30 seconds closes.
 
-View, download, and click totals and the audit events of successful reads are saved on up to 2 connections of their own (1 when the direct pool may open only 1), so a write that waits never holds up a file. One process therefore uses at most `connection_limit` plus 6 connections, or `connection_limit` plus `FLARE_PG_POOL_MAX` plus 2. Leave that much room for every running process, replicas included, within PostgreSQL's `max_connections`, beside backups, migrations, and other clients.
+View, download, and click totals and the audit events of successful reads are saved on up to 2 connections of their own (1 when the direct pool may open only 1), so a write that waits never holds up a file. They are saved in groups: a connection that breaks can lose the totals it was saving, and none counts twice. One process therefore uses at most `connection_limit` plus 6 connections, or `connection_limit` plus `FLARE_PG_POOL_MAX` plus 2. Leave that much room for every running process, replicas included, within PostgreSQL's `max_connections`, beside backups, migrations, and other clients.
 
 The direct pool reads `DATABASE_URL` the way Prisma does:
 
@@ -79,8 +79,6 @@ The direct pool reads `DATABASE_URL` the way Prisma does:
 A few options can't be matched: `sslidentity` (a client certificate), `channel_binding=require`, `socket_timeout`, a `host` that isn't a socket directory, a relative `sslcert` with `sslaccept=strict`, and any option not listed above. With any of them the direct pool stays off, Prisma's pool serves those requests too, and Flare logs one warning at startup, such as `Direct PostgreSQL pool is off: it does not read the DATABASE_URL parameter target_session_attrs.`
 
 The direct pool doesn't fail a request on its own. Prisma's pool answers until the direct pool's first connection succeeds, and runs again any query that fails on the direct pool. When the failure is the connection's, for example after a database restart, the direct pool rests for 30 seconds. A short-link redirect caught by such a failure still redirects, but without counting the click again, because the direct pool may have saved it before the connection broke. At most that one click goes uncounted; none counts twice. [Direct PostgreSQL pool warnings](./troubleshooting#direct-postgresql-pool-warnings) explains each log message.
-
-Totals are saved in groups, so the same goes for every view, download, and click that was being saved when the connection broke.
 
 ### Features without a switch
 
