@@ -83,12 +83,25 @@ const FILE_SCALAR_COLUMNS: Record<string, string> = {
   folderId: 'f."vaultFolderId" AS "folderId"',
 }
 
+const OWNER_FIELDS = new Set(['name', 'image', 'preferences'])
+
+/** The owner a share page or an embed shows, as one JSON object. */
+function ownerColumn(value: unknown): string | null {
+  const { select } = value as { select?: Record<string, unknown> }
+  const fields = Object.keys(select ?? {})
+  if (!fields.length || !fields.every((field) => OWNER_FIELDS.has(field)))
+    return null
+  const pairs = fields.map((field) => `'${field}', o."${field}"`).join(', ')
+  return `(SELECT json_build_object(${pairs}) FROM "User" o WHERE o."id" = f."userId") AS "user"`
+}
+
 function buildScalarSelectSql(select: Prisma.FileSelect): string | null {
   const columns: string[] = []
   for (const [key, value] of Object.entries(select)) {
     if (!value) continue
-    if (value !== true) return null
-    const column = FILE_SCALAR_COLUMNS[key]
+    if (value !== true && key !== 'user') return null
+    const column =
+      key === 'user' ? ownerColumn(value) : FILE_SCALAR_COLUMNS[key]
     if (!column) return null
     columns.push(column)
   }

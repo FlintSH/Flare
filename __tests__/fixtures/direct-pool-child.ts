@@ -4,6 +4,7 @@
 import { GET as follow } from '@/app/(shorturl)/u/[shortCode]/route'
 
 import { auditSettled } from '@/lib/audit'
+import { getConfig } from '@/lib/config'
 import { closePgPool, viaDirectPool } from '@/lib/database/pg'
 import { prisma } from '@/lib/database/prisma'
 import { findFile } from '@/lib/files/delivery'
@@ -85,6 +86,56 @@ try {
     { userUrlId: tag, filename: 'hello.txt' },
     select
   )
+
+  if (scenario === 'reads') {
+    // A share page's file with its owner, read both ways.
+    const shared = {
+      ...select,
+      uploadedAt: true,
+      uploadOptions: true,
+      user: { select: { name: true, image: true, preferences: true } },
+    } as const
+    await prisma.user.update({
+      where: { id: tag },
+      data: {
+        name: `O'Neil "é" 😀`,
+        vanityId: `${tag}v`,
+        preferences: {
+          embed: { title: '\u2028 \\ "q"' },
+          n: [1.5, null, true],
+        },
+      },
+    })
+    const owned = { userUrlId: `${tag}v`, filename: 'hello.txt' }
+    result.shared = await findFile(owned, shared)
+    result.sharedWithPrisma = await prisma.file.findUnique({
+      where: { id: `${tag}f` },
+      select: shared,
+    })
+
+    // Settings saved by another process show in the next read.
+    const setting = async (value: unknown) => {
+      await prisma.$executeRaw`
+        UPDATE "Config" SET "value" = jsonb_set("value", '{settings,general,credits,showFooter}', ${JSON.stringify(value)}::jsonb)`
+      return (await getConfig()).settings.general.credits.showFooter
+    }
+    await getConfig()
+    result.settings = [await setting(false), await setting(true)]
+    // Settings the schema refuses are not the pool's failure.
+    result.unreadable = await setting('no').catch(() => 'refused')
+    await prisma.config.deleteMany()
+
+    result.onPool = await viaDirectPool(
+      async (query) =>
+        (
+          await query<{ statement: string }>(
+            'SELECT statement FROM pg_prepared_statements',
+            []
+          )
+        ).map((row) => row.statement),
+      async () => []
+    )
+  }
 
   if (scenario === 'fallback') {
     // An ordinary query error: Prisma answers, the pool stays in use.

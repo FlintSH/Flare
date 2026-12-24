@@ -69,7 +69,7 @@ Generate a value with `openssl rand -hex 32`, set it, and recreate the container
 
 ## Logs mention the direct PostgreSQL pool {#direct-postgresql-pool-warnings}
 
-File delivery and short-link redirects read PostgreSQL through a direct pool beside Prisma's; see [database connections](./configuration#database-connections). Its warnings don't mean requests failed: whenever the direct pool can't answer, Prisma's pool does. The text after the colon gives the reason, with PostgreSQL's error code in parentheses when there is one.
+File delivery, share pages, settings, and short-link redirects read PostgreSQL through a direct pool beside Prisma's; see [database connections](./configuration#database-connections). Its warnings don't mean requests failed: whenever the direct pool can't answer, Prisma's pool does. The text after the colon gives the reason, with PostgreSQL's error code in parentheses when there is one.
 
 - **`Direct PostgreSQL pool is off: …`** appears once at startup. `DATABASE_URL` uses an option the direct pool can't apply the way Prisma does, or the first connection failed in a way that waiting won't fix, such as a rejected password or certificate. Every request uses Prisma's pool until the next restart. If you don't need the named option, remove it and restart Flare; otherwise nothing needs to change.
 - **`Direct PostgreSQL pool could not connect: …`** means the server refused the connection, had no free connection slots (`53300`), was starting or stopping, or didn't have Flare's tables yet. Flare tries again with the first file or short-link request after 30 seconds. If the line keeps coming back, check that `max_connections` leaves room for both pools in every process.

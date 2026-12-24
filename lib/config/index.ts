@@ -12,6 +12,7 @@ import {
 } from '@/lib/customization/legacy-palette'
 import { customizationSchema } from '@/lib/customization/schema'
 import { lockSettings } from '@/lib/database/locks'
+import { viaDirectPool } from '@/lib/database/pg'
 import { prisma } from '@/lib/database/prisma'
 import { emailConfigSchema } from '@/lib/email/schema'
 import { HttpError } from '@/lib/http/errors'
@@ -295,9 +296,16 @@ export function deepFreeze<T>(value: T): T {
 }
 
 async function queryRevision(): Promise<ConfigRevision | undefined> {
-  const [revision] = await prisma.$queryRaw<ConfigRevision[]>`
-    SELECT "id", xmin::text AS "xmin" FROM "Config" WHERE "key" = ${CONFIG_KEY}
-  `
+  const [revision] = await viaDirectPool(
+    (query) =>
+      query<ConfigRevision>(
+        'SELECT "id", xmin::text AS "xmin" FROM "Config" WHERE "key" = $1',
+        [CONFIG_KEY]
+      ),
+    () => prisma.$queryRaw<ConfigRevision[]>`
+      SELECT "id", xmin::text AS "xmin" FROM "Config" WHERE "key" = ${CONFIG_KEY}
+    `
+  )
   return revision
 }
 

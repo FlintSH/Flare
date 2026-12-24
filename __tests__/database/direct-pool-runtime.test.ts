@@ -148,6 +148,26 @@ suite('direct PostgreSQL pool under Bun', () => {
     ])
   })
 
+  it("reads a share page's file with its owner, and the settings, as Prisma does", async () => {
+    const { result } = await run(
+      'reads',
+      { connection_limit: '2' },
+      { TZ: 'America/New_York' }
+    )
+    expect(result.error).toBeUndefined()
+    expect(result.shared).toMatchObject({ user: { name: `O'Neil "é" 😀` } })
+    expect(result.shared).toEqual(result.sharedWithPrisma)
+    expect(result.settings).toEqual([false, true])
+    expect(result.unreadable).toBe('refused')
+    // They ran on the pool, which stays in use.
+    expect(result.onPool).toEqual(
+      expect.arrayContaining([
+        expect.stringMatching(/json_build_object[^]*FROM "User" u/),
+        expect.stringMatching(/xmin[^]*FROM "Config"/),
+      ])
+    )
+  })
+
   it('answers through Prisma when a query on the pool fails, and pauses the pool after a lost connection', async () => {
     const { result, logs } = await run('fallback', { connection_limit: '2' })
     expect(result.error).toBeUndefined()
