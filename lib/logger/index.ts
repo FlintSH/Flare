@@ -34,24 +34,15 @@ const transport = isDevelopment
       write: (msg: string) => {
         try {
           const obj = JSON.parse(msg)
-          const timestamp = new Date(obj.time)
-            .toISOString()
-            .replace('T', ' ')
-            .slice(0, -5)
-          const level = (
-            obj.level === 30
-              ? 'INFO'
-              : obj.level === 40
-                ? 'WARN'
-                : obj.level === 50
-                  ? 'ERROR'
-                  : obj.level === 20
-                    ? 'DEBUG'
-                    : 'TRACE'
-          ).padEnd(5)
-          const name = obj.name ? `[${obj.name}]`.padEnd(12) : ''
-          const message = obj.msg || ''
-          console.log(`${timestamp} ${level} ${name} ${message}`)
+          const { time, level, name, msg: message, error, ...context } = obj
+          for (const key of ['pid', 'host', 'node']) delete context[key]
+          const timestamp = time.replace('T', ' ').slice(0, -5)
+          const label = name ? `[${name}]`.padEnd(12) : ''
+          let line = `${timestamp} ${level.padEnd(5)} ${label} ${message || ''}`
+          if (Object.keys(context).length > 0)
+            line += ` ${JSON.stringify(context)}`
+          if (error) line += `\n${error.stack || error.message || error}`
+          console.log(line)
         } catch {
           console.log(msg)
         }
