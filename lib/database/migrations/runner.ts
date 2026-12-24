@@ -4,7 +4,6 @@ import { setTimeout as sleep } from 'node:timers/promises'
 import { DatabaseError, asDatabaseError } from './connection'
 import {
   type Migration,
-  type Queryable,
   createHistory,
   createSchemaIfMissing,
   failedRows,
@@ -17,12 +16,6 @@ import {
   recordStart,
   tableNames,
 } from './history'
-import {
-  type Statement,
-  endsTransaction,
-  splitStatements,
-  startsTransaction,
-} from './statements'
 
 // The runner does what `prisma migrate deploy` 6.19 does for Flare's
 // migrations, on Prisma's own history table and under Prisma's own lock, so the
@@ -87,95 +80,29 @@ export async function withMigrationLock<T>(
   }
 }
 
-/** A statement PostgreSQL refused, with where it stands in its script. */
-export class ScriptError extends DatabaseError {
-  override name = 'ScriptError'
-
-  constructor(
-    cause: DatabaseError,
-    readonly statement: Statement
-  ) {
-    const { code, message } = cause
-    super(code, /^[A-Z]+: /.test(message) ? message : `ERROR: ${message}`)
-  }
-}
-
-const NO_LIMIT = 2 ** 31 - 1
+/** A string for PostgreSQL, whatever is in the text. */
+const quote = (text: string) => `E'${text.replace(/['\\]/g, '$&$&')}'`
 
 /**
- * Runs a script the way PostgreSQL runs one it receives whole, which Prisma's
- * raw calls can't send: a single statement as it is, several in one
- * transaction, so all of them count or none does. A script that ends that
- * transaction itself goes on in a new one.
- *
- * With `?pgbouncer=true` Prisma puts a single statement in a transaction too,
- * where PostgreSQL refuses `CREATE INDEX CONCURRENTLY` and a few others.
+ * Runs a script so that all of it counts or none does. It goes inside one `DO`,
+ * because PostgreSQL refuses several statements in one of Prisma's raw calls,
+ * and `DO` takes no `BEGIN` or `COMMIT` from the script. A statement that can't
+ * run inside another (25001), such as `CREATE INDEX CONCURRENTLY`, or that
+ * commits by itself (2D000), goes as it is and has to be alone.
  */
 export async function runScript(
   client: PrismaClient,
   script: string
 ): Promise<void> {
-  const statements = splitStatements(script)
-  const run = async (db: Queryable, statement: Statement) => {
-    try {
-      await db.$executeRawUnsafe(statement.text)
-    } catch (error) {
-      throw new ScriptError(asDatabaseError(error), statement)
-    }
+  try {
+    await client.$executeRawUnsafe(
+      `DO ${quote(`BEGIN EXECUTE ${quote(script)}; END`)}`
+    )
+  } catch (error) {
+    const { code } = asDatabaseError(error)
+    if (code !== '25001' && code !== '2D000') throw error
+    await client.$executeRawUnsafe(script)
   }
-
-  if (statements.length === 0) return
-  if (statements.length === 1 && !startsTransaction(statements[0]))
-    return run(client, statements[0])
-
-  await client.$transaction(
-    async (tx) => {
-      let opened: Statement | null = null
-      for (const [index, statement] of statements.entries()) {
-        await run(tx, statement)
-        if (startsTransaction(statement)) opened = statement
-        if (!endsTransaction(statement)) continue
-        opened = null
-        if (index < statements.length - 1) await tx.$executeRawUnsafe('BEGIN')
-      }
-      if (opened)
-        throw new ScriptError(
-          new DatabaseError(
-            undefined,
-            'The script starts a transaction here and never commits it, so nothing it did was kept.'
-          ),
-          opened
-        )
-      // Checks what is otherwise left for the commit, whose errors reach us
-      // without PostgreSQL's own code and message.
-      await tx
-        .$executeRawUnsafe('SET CONSTRAINTS ALL IMMEDIATE')
-        .catch((error: unknown) => {
-          throw asDatabaseError(error)
-        })
-    },
-    { maxWait: NO_LIMIT, timeout: NO_LIMIT }
-  )
-}
-
-const EXCERPT_LINES = 12
-
-/** The start of a statement with its line numbers, for an error message. */
-function excerpt({ text, line }: Statement): string {
-  const lines = text.split(/\r?\n/)
-  const shown = lines
-    .slice(0, EXCERPT_LINES)
-    .map((content, index) => `${String(line + index).padStart(3)} ${content}`)
-  if (lines.length > EXCERPT_LINES) shown.push('    ...')
-  return shown.join('\n')
-}
-
-/** What PostgreSQL said, then the statement it said it about. */
-export function describeScriptError({
-  message,
-  statement,
-}: ScriptError): string {
-  return `${message}\n\nStatement, from line ${statement.line}:\n${excerpt(statement)}`
 }
 
 async function applyMigration(
@@ -202,7 +129,7 @@ Migration name: ${name}
 Database error code: ${failure.code ?? 'none'}
 
 Database error:
-${failure instanceof ScriptError ? describeScriptError(failure) : failure.message}`
+${failure.message}`
     )
     // If the connection is gone, what the migration ran into matters more
     // than that the row couldn't be updated.

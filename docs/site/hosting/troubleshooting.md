@@ -23,7 +23,7 @@ Changing `POSTGRES_PASSWORD` in Compose does not change a password inside an alr
 
 If migrations failed, preserve the logs and take a database backup before corrective work. Do not substitute `prisma db push`, remove migrations, or reset the database to bypass an error.
 
-The log names the migration, the statement that failed, and PostgreSQL's error. PostgreSQL undid that migration as a whole and keeps the ones before it. Each start now stops with `P3009` until you say what became of the migration. Fix the cause first, then mark it as undone and start Flare, which applies it again:
+The log names the migration and PostgreSQL's error. The database container's log has PostgreSQL's full message, for example with the name of a constraint. PostgreSQL undid that migration as a whole and keeps the ones before it. Each start now stops with `P3009` until you say what became of the migration. Fix the cause first, then mark it as undone and start Flare, which applies it again:
 
 ```sh
 docker compose run --rm flare bun x prisma migrate resolve --rolled-back NAME
@@ -32,7 +32,7 @@ docker compose up -d
 
 If you made the migration's changes by hand instead, use `--applied NAME`.
 
-A container that was killed during a migration, by `docker kill`, the end of the stop timeout, or a lack of memory, shows only `P3009` at its next start. A migration of several statements was undone, so use `--rolled-back`. PostgreSQL may have finished one that is a single statement, such as `CREATE INDEX`: look whether its change is there, and use `--applied` if it is.
+A container that was killed during a migration, by `docker kill`, the end of the stop timeout, or a lack of memory, shows only `P3009` at its next start. PostgreSQL may have finished that migration or undone it as a whole: look whether its changes are there, and use `--applied` if they are and `--rolled-back` if not.
 
 `P1002` means that another container or command has been migrating the same database for more than 10 seconds. The container stops, and its restart policy tries again.
 

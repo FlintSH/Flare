@@ -1,11 +1,6 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
-import {
-  printError,
-  runPrismaCommand,
-} from '@/lib/database/migrations/commands'
-import { DatabaseError } from '@/lib/database/migrations/connection'
-import { ScriptError } from '@/lib/database/migrations/runner'
+import { runPrismaCommand } from '@/lib/database/migrations/commands'
 
 const URL_WITH_PASSWORD = 'postgresql://flare:hunter2@db:5432/flare'
 
@@ -46,22 +41,4 @@ it.each([
   expect(printed).toEqual([expect.stringContaining(problem)])
   expect(printed[0]).toContain('bun x prisma migrate resolve --applied NAME')
   expect(printed[0]).not.toContain('hunter2')
-})
-
-it('says on which line a script failed, not what it says there', () => {
-  printError(
-    new ScriptError(new DatabaseError('42704', 'role "a" does not exist'), {
-      text: `ALTER ROLE a PASSWORD 'hunter2'`,
-      line: 3,
-      words: ['alter', 'role', 'a'],
-    })
-  )
-  expect(printed).toEqual([
-    `Error: 42704
-
-ERROR: role "a" does not exist
-
-The statement starts on line 3 of the script.
-`,
-  ])
 })

@@ -180,57 +180,58 @@ suite('database migrations', () => {
   })
 
   describe('scripts', () => {
-    it('gives every migration what PostgreSQL makes of the whole file', async () => {
-      const split = await open(await emptyDatabase('split'))
-      const whole = await open(await emptyDatabase('whole'))
-      for (const { script } of all) {
-        await runScript(split, script!)
-        // EXECUTE takes the file in one piece and PostgreSQL splits it.
-        await whole.$executeRawUnsafe(
-          `DO $whole$ BEGIN EXECUTE $file$${script}$file$; END $whole$`
-        )
-      }
-      const catalog = await readCatalog(queryWith(split))
-      expect(catalog.length).toBeGreaterThan(500)
-      expect(catalog).toEqual(await readCatalog(queryWith(whole)))
-    })
-
     it('keeps nothing of a script that fails, not even at its commit', async () => {
       const client = await open(await emptyDatabase('atomic'))
       await expect(
         runScript(client, 'CREATE TABLE a (id int);\nSELECT 1/0;')
-      ).rejects.toMatchObject({ code: '22012', statement: { line: 2 } })
+      ).rejects.toMatchObject({ meta: { code: '22012' } })
       await expect(
         runScript(
           client,
           `CREATE TABLE a (id int UNIQUE DEFERRABLE INITIALLY DEFERRED);
            INSERT INTO a VALUES (1), (1);`
         )
-      ).rejects.toMatchObject({ code: '23505' })
+      ).rejects.toMatchObject({ meta: { code: '23505' } })
       expect(await tables(client)).toEqual([])
     })
 
-    it('keeps what a script committed itself', async () => {
+    it('refuses a script with a transaction of its own', async () => {
       const client = await open(await emptyDatabase('commit'))
       await expect(
-        runScript(
-          client,
-          `CREATE TABLE a (id int); COMMIT;
-           CREATE TABLE b (id int); ROLLBACK;
-           BEGIN; CREATE TABLE c (id int); COMMIT;
-           CREATE TABLE d (id int); SELECT 1/0;`
-        )
-      ).rejects.toMatchObject({ code: '22012' })
-      expect(await tables(client)).toEqual(['a', 'c'])
+        runScript(client, 'BEGIN; CREATE TABLE a (id int); COMMIT;')
+      ).rejects.toMatchObject({ meta: { code: '0A000' } })
+      // Alone it would stay open and undo what came after it.
+      await expect(runScript(client, 'BEGIN;')).rejects.toMatchObject({
+        meta: { code: '0A000' },
+      })
+      expect(await tables(client)).toEqual([])
+    })
+
+    it('takes a script without statements', async () => {
+      const client = await open(await emptyDatabase('comment'))
+      await runScript(client, '-- nothing to do\n')
+    })
+
+    it('takes any text a script may hold', async () => {
+      const client = await open(await emptyDatabase('quotes'))
+      const text = "it's \\ E'\\' $$ $flare_do$ $flare_script$"
+      await runScript(
+        client,
+        `CREATE TABLE a (t text); INSERT INTO a VALUES ($t$${text}$t$);`
+      )
+      expect(await client.$queryRawUnsafe('SELECT t FROM a')).toEqual([
+        { t: text },
+      ])
     })
 
     it('runs a statement that can only run outside a transaction', async () => {
       const client = await open(await emptyDatabase('concurrently'))
       await runScript(client, FIRST.script!)
       await runScript(client, 'CREATE INDEX CONCURRENTLY by_id ON a (id);')
+      await runScript(client, 'DO $$ BEGIN DELETE FROM a; COMMIT; END $$;')
       await expect(
         runScript(client, 'CREATE INDEX CONCURRENTLY i ON a (id); SELECT 1;')
-      ).rejects.toMatchObject({ code: '25001' })
+      ).rejects.toMatchObject({ meta: { code: '42601' } })
     })
   })
 
@@ -278,7 +279,7 @@ suite('database migrations', () => {
       await expect(apply(client, migrations)).rejects.toMatchObject({
         code: 'P3018',
         message: expect.stringMatching(
-          /Migration name: 2_broken\n\nDatabase error code: 23505\n[^]*from line 2:\n {2}2 INSERT INTO a/
+          /Migration name: 2_broken\n\nDatabase error code: 23505\n[^]*Key \(id\)=\(1\)/
         ),
       })
       expect(await tables(client)).toEqual(['a'])
@@ -437,7 +438,7 @@ suite('database migrations', () => {
     // Every statement now runs in a transaction, which not all of them can.
     await expect(
       runScript(client, 'CREATE INDEX CONCURRENTLY i ON pg_class (oid);')
-    ).rejects.toMatchObject({ code: '25001' })
+    ).rejects.toMatchObject({ meta: { code: '25001' } })
     expect(await apply(client, all)).toEqual(all.map(({ name }) => name))
   })
 
@@ -491,9 +492,9 @@ suite('database migrations', () => {
     const other = await open(theirs)
     expect(await apply(other, all)).toEqual([])
     expect(await history(client)).toEqual(await history(other))
-    expect(await readCatalog(queryWith(client))).toEqual(
-      await readCatalog(queryWith(other))
-    )
+    const catalog = await readCatalog(queryWith(client))
+    expect(catalog.length).toBeGreaterThan(500)
+    expect(catalog).toEqual(await readCatalog(queryWith(other)))
 
     const [status, diff] = await Promise.all([
       result(run(ours.href, PRISMA_CLI, 'migrate', 'status')),
