@@ -204,18 +204,13 @@ describe('the selection, when one of its dialogs closes', () => {
     expect(closed.mock.calls).toEqual([['access']])
   })
 
-  it('loses the files that were deleted, and keeps those that weren’t', async () => {
+  it('loses a file that was already gone, too', async () => {
     missing = ['b']
     render(createElement(Library, { opened: 'delete' }))
     press('Delete 2 files')
-    const failure = await screen.findByRole('alert')
-    expect(failure.textContent).toBe(
-      'Deleted 1 of 2. Couldn’t delete this file: File not found'
-    )
-    expect(selected()).toBe('b PUBLIC')
-    // The dialog stays on the file that is left, to try again.
-    expect(screen.getByRole('heading').textContent).toBe('Delete this file?')
-    expect(closed).not.toHaveBeenCalled()
+    await waitFor(() => expect(closed.mock.calls).toEqual([['delete']]))
+    expect(selected()).toBe('')
+    expect(screen.queryByRole('dialog')).toBeNull()
   })
 
   it('keeps every file when the server refuses, with its reason', async () => {

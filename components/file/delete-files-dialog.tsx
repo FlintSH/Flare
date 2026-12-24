@@ -49,39 +49,26 @@ export function DeleteFilesDialog({
     if (busy || signal.aborted) return
     setBusy(true)
     setFailure('')
-    let failed = files
-    let reason = 'File not found'
     try {
-      const { deleted } = await apiRequest<{ deleted: string[] }>(
-        '/api/files/delete',
-        {
-          body: { fileIds: files.map((file) => file.id) },
-          signal,
-          fallback: TRY_AGAIN,
-        }
-      )
-      // Deleted all at once; the server leaves out those it doesn't have.
-      failed = files.filter((file) => !deleted.includes(file.id))
-      void libraryChanged(client)
+      await apiRequest('/api/files/delete', {
+        body: { fileIds: files.map((file) => file.id) },
+        signal,
+        fallback: TRY_AGAIN,
+      })
     } catch (error) {
       if (signal.aborted) return
-      reason = failureReason(error)
-    }
-    setBusy(false)
-    onRemaining(failed)
-    if (!failed.length) {
-      toast({ title: count === 1 ? 'File deleted' : `${count} files deleted` })
-      onClose()
+      setBusy(false)
+      setFailure(
+        `${count === 1 ? 'Couldn’t delete this file' : `Couldn’t delete ${count} files`}: ${failureReason(error)}`
+      )
       return
     }
-    const deleted = count - failed.length
-    setFailure(
-      `${deleted ? `Deleted ${deleted} of ${count}. ` : ''}${
-        failed.length === 1
-          ? 'Couldn’t delete this file'
-          : `Couldn’t delete ${failed.length} files`
-      }: ${reason}`
-    )
+    // Deleted all at once. One the server no longer had is gone all the same.
+    setBusy(false)
+    onRemaining([])
+    void libraryChanged(client)
+    toast({ title: count === 1 ? 'File deleted' : `${count} files deleted` })
+    onClose()
   }
 
   return (

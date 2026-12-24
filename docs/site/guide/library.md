@@ -220,7 +220,7 @@ Select the files, then choose **Delete** in the selection bar. The confirmation 
 
 Flare deletes the files together, in one step: the button says **Deleting…**, and the dialog stays open until it finishes. Storage use drops for all of them at once, and their stored copies are removed as for a single file, described above. When every file is gone you see **3 files deleted** and the selection clears.
 
-If Flare can't complete the step, no file is deleted: the dialog stays open and says why, and all files stay selected. A file that is already gone, for example deleted in another tab, doesn't stop the rest. The dialog then lists only the files it couldn't find (**Deleted 2 of 3. Couldn’t delete this file: File not found**) and keeps those selected. Choose **Try again** to retry, or **Keep file** to leave them.
+If Flare can't complete the step, no file is deleted: the dialog stays open and says why, and all files stay selected. Choose **Try again** to retry, or **Keep files** to leave them. A file that was already gone, for example deleted in another tab, counts as deleted.
 
 ## Read text in images with OCR
 
