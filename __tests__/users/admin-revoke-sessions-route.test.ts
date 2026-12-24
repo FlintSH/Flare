@@ -21,7 +21,7 @@ vi.mock('@/lib/permissions/account-mutations', () => ({
   mutateAccount: mocks.mutateAccount,
 }))
 vi.mock('@/lib/logger', () => ({
-  loggers: { users: { error: vi.fn() } },
+  loggers: { api: { error: vi.fn() } },
 }))
 
 const { DELETE } = await import('@/app/api/users/[id]/sessions/route')

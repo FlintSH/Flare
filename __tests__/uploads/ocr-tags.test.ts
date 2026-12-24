@@ -58,7 +58,7 @@ vi.mock('@/lib/tags/service', () => ({
 vi.mock('@/lib/logger', () => ({
   loggers: {
     ocr: { info: vi.fn(), error: vi.fn(), warn: vi.fn(), debug: vi.fn() },
-    files: { error: vi.fn() },
+    api: { error: vi.fn() },
   },
 }))
 vi.mock('@/lib/ocr/model', () => ({

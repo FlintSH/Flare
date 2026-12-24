@@ -2,7 +2,6 @@ import { z } from 'zod'
 
 import { readJson } from '@/lib/http/request'
 import { routes } from '@/lib/http/route'
-import { loggers } from '@/lib/logger'
 import { requireExportOwner } from '@/lib/users/export-access'
 import {
   discardExport,
@@ -14,7 +13,6 @@ export const dynamic = 'force-dynamic'
 
 const api = routes('/api/profile/export/prepared', {
   failure: { message: 'Internal server error' },
-  logger: loggers.users,
 })
 
 /** The account's export: being prepared, ready, failed, or null for none. */

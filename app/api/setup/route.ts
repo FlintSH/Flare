@@ -4,7 +4,6 @@ import { prisma } from '@/lib/database/prisma'
 import { HttpError } from '@/lib/http/errors'
 import { parseInput, readJson } from '@/lib/http/request'
 import { routes } from '@/lib/http/route'
-import { loggers } from '@/lib/logger'
 import { rateLimit, setupLimiter } from '@/lib/security/rate-limit'
 import { setupSchema } from '@/lib/setup/schema'
 import { isSetupComplete } from '@/lib/setup/status'
@@ -19,7 +18,6 @@ const api = routes('/api/setup', {
     })
   },
   failure: { message: 'Failed to complete setup' },
-  logger: loggers.startup,
 })
 
 export const POST = api(async (request) => {

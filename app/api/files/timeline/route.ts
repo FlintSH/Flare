@@ -3,12 +3,10 @@ import { requireAccount } from '@/lib/http/access'
 import { preflight } from '@/lib/http/cors'
 import { apiResponse } from '@/lib/http/response'
 import { routes } from '@/lib/http/route'
-import { loggers } from '@/lib/logger'
 
 const api = routes('/api/files/timeline', {
   envelope: 'api',
   failure: { message: 'Failed to fetch file timeline' },
-  logger: loggers.files,
 })
 
 export const GET = api(async (request) => {

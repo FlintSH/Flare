@@ -89,9 +89,7 @@ describe('POST /api/settings', () => {
   })
 
   it('answers saved settings it cannot read with a logged 500', async () => {
-    const logged = vi
-      .spyOn(loggers.config, 'error')
-      .mockImplementation(() => {})
+    const logged = vi.spyOn(loggers.api, 'error').mockImplementation(() => {})
     mocks.apply.mockRejectedValue(
       new ZodError([
         { code: 'custom', message: 'Bad port', path: ['settings'], input: 0 },

@@ -1,13 +1,11 @@
 import { unavailable } from '@/lib/http/errors'
 import { routes } from '@/lib/http/route'
-import { loggers } from '@/lib/logger'
 import { isSetupComplete } from '@/lib/setup/status'
 
 const message = 'Setup status is temporarily unavailable'
 
 const api = routes('/api/setup/check', {
   failure: { message },
-  logger: loggers.startup,
 })
 
 export const GET = api(async () => ({

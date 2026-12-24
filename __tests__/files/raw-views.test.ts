@@ -35,7 +35,9 @@ vi.mock('@/lib/storage', () => ({
     getFileStream: mocks.stream,
   }),
 }))
-vi.mock('@/lib/logger', () => ({ loggers: { files: { error: vi.fn() } } }))
+vi.mock('@/lib/logger', () => ({
+  loggers: { api: { error: vi.fn() }, files: { error: vi.fn() } },
+}))
 
 const content = Buffer.from('raw view fixture')
 const password = 'disposable-file-password'

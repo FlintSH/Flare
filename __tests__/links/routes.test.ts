@@ -324,7 +324,7 @@ describe('moderation short-link API', () => {
   )
 
   it('keeps its unexpected-failure body and logs the cause', async () => {
-    const logged = vi.spyOn(loggers.users, 'error').mockImplementation(() => {})
+    const logged = vi.spyOn(loggers.api, 'error').mockImplementation(() => {})
     links.count.mockRejectedValue(new Error('database unavailable'))
     const response = await list('')
     expect(response.status).toBe(500)

@@ -59,7 +59,10 @@ vi.mock('@/lib/storage/target-provider', () => ({
   StorageTargetChangedError: class extends Error {},
 }))
 vi.mock('@/lib/logger', () => ({
-  loggers: { files: { error: vi.fn(), warn: vi.fn() } },
+  loggers: {
+    api: { error: vi.fn() },
+    files: { error: vi.fn(), warn: vi.fn() },
+  },
 }))
 
 const events: Record<string, unknown>[] = []
@@ -105,7 +108,7 @@ describe('archive route audit integration', () => {
       throw cancelled
     })
     expect(response.status).toBe(408)
-    expect(loggers.files.error).not.toHaveBeenCalled()
+    expect(loggers.api.error).not.toHaveBeenCalled()
   })
 
   it('propagates a final masked denial from transaction context to the request outcome', async () => {

@@ -53,7 +53,7 @@ vi.mock('@/lib/storage', () => ({
 }))
 vi.mock('@/lib/logger', () => ({
   loggers: {
-    users: { error: vi.fn() },
+    api: { error: vi.fn() },
     storage: {
       getChildLogger: () => ({ error: vi.fn(), warn: vi.fn() }),
     },

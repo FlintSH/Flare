@@ -30,7 +30,7 @@ vi.mock('@/lib/email/config', () => ({
   getEmailConfig: mocks.emailConfig,
   getEmailConfigForUpdate: vi.fn(),
 }))
-vi.mock('@/lib/logger', () => ({ loggers: { files: { error: mocks.error } } }))
+vi.mock('@/lib/logger', () => ({ loggers: { api: { error: mocks.error } } }))
 
 const events: Prisma.AuditEventCreateManyInput[] = []
 const legacySecret = 'fixture-legacy-upload-secret'

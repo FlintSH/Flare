@@ -20,7 +20,7 @@ vi.mock('@/lib/database/prisma', () => ({
     $transaction: mocks.transaction,
   },
 }))
-vi.mock('@/lib/logger', () => ({ loggers: { files: { error: vi.fn() } } }))
+vi.mock('@/lib/logger', () => ({ loggers: { api: { error: vi.fn() } } }))
 vi.mock('@/lib/config', () => ({ getConfig: vi.fn() }))
 vi.mock('@/lib/files/expiry', () => ({
   getFilesExpirationInfo: async () => new Map(),

@@ -7,14 +7,12 @@ import { requireAccount } from '@/lib/http/access'
 import { readJson } from '@/lib/http/request'
 import { apiResponse } from '@/lib/http/response'
 import { routes } from '@/lib/http/route'
-import { loggers } from '@/lib/logger'
 
 type Context = { params: Promise<{ id: string }> }
 
 const api = routes('/api/files/[id]/expiry', {
   envelope: 'api',
   failure: { message: 'Failed to get file expiry' },
-  logger: loggers.files,
 })
 
 export const GET = api(async (request, { params }: Context) => {

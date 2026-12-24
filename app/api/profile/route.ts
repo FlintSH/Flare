@@ -9,7 +9,6 @@ import { HttpError } from '@/lib/http/errors'
 import { readJson } from '@/lib/http/request'
 import { apiResponse } from '@/lib/http/response'
 import { routes } from '@/lib/http/route'
-import { loggers } from '@/lib/logger'
 import { verifyPassword } from '@/lib/security/password-hash'
 import { hashAccountPassword } from '@/lib/users/credentials'
 import { deleteAccount } from '@/lib/users/delete-account'
@@ -18,7 +17,6 @@ import { accountToEdit, saveProfile } from '@/lib/users/profile'
 const api = routes('/api/profile', {
   envelope: 'api',
   failure: { message: 'Internal server error' },
-  logger: loggers.users,
 })
 
 export const PUT = api(async (request) => {
