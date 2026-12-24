@@ -237,7 +237,7 @@ RUN apt-get update && \
     rm -rf /var/lib/apt/lists/*
 ```
 
-That adds about 30 MB to download and 90 MB on disk before your own packages. Flare's `ffmpeg` and `curl` stay as they are until you install Debian's. `update-ca-certificates`, for a certificate authority of your own, comes with the `ca-certificates` package. For Bun's own commands, such as `bun add`, copy the whole Bun back with `COPY --from=oven/bun:1.5.0-slim /usr/local/bin/bun /usr/local/bin/bun`.
+That adds about 30 MB to download and 90 MB on disk before your own packages. Flare's `ffmpeg` and `curl` stay as they are until you install Debian's. `update-ca-certificates`, for a certificate authority of your own, comes with the `ca-certificates` package. For Bun's own commands, such as `bun add`, copy the whole Bun next to Flare's with `COPY --from=oven/bun:1.5.0-slim /usr/local/bin/bun /opt/bun` and run `/opt/bun add`. Leave `/usr/local/bin/bun` as it is: Flare's server is part of that file.
 
 ### Use the repository's Compose file
 
