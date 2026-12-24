@@ -180,6 +180,54 @@ export async function readDropSnapshot(
   return { items, unreadable, hadFolders }
 }
 
+/**
+ * Reads drops side by side, so a second folder never costs the files of the
+ * first. `show` gets how many files the scans still running have found, once
+ * one takes long enough to mention, and null when none is left.
+ */
+export function createDropScans(
+  show: (scan: { found: number } | null) => void
+) {
+  let controller = new AbortController()
+  const running = new Map<DropSnapshot, number>()
+  const update = () =>
+    show(
+      running.size
+        ? { found: [...running.values()].reduce((sum, count) => sum + count) }
+        : null
+    )
+  return {
+    /** What was dropped, or null when it was cancelled. */
+    async read(snapshot: DropSnapshot): Promise<ReadDropResult | null> {
+      const { signal } = controller
+      const count = (found: number) => {
+        if (signal.aborted) return
+        running.set(snapshot, found)
+        update()
+      }
+      const reveal = setTimeout(() => count(0), 150)
+      try {
+        const result = await readDropSnapshot(snapshot, {
+          signal,
+          onProgress: (found) => {
+            if (running.has(snapshot)) count(found)
+          },
+        })
+        return signal.aborted ? null : result
+      } finally {
+        clearTimeout(reveal)
+        if (running.delete(snapshot)) update()
+      }
+    },
+    cancel() {
+      controller.abort()
+      controller = new AbortController()
+      running.clear()
+      update()
+    },
+  }
+}
+
 /** Normalizes a FileList or File[] (including `<input webkitdirectory>`). */
 export function itemsFromFileList(
   files: FileList | readonly File[]

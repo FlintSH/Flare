@@ -29,7 +29,7 @@ The combined speed is measured over the last few seconds, appears shortly after 
 
 ## Upload entire folders and large batches
 
-Drop a folder (or nested folders) onto **Upload** or any dashboard page, or choose **Choose folder** (**Add folder** once files are listed). Flare scans directories recursively while showing **Scanning folder… N found** with a **Cancel scan** control, so large trees with 1,000 or more files stay responsive. Any unreadable entries are skipped and reported beneath the list while the rest upload normally.
+Drop a folder (or nested folders) onto **Upload** or any dashboard page, or choose **Choose folder** (**Add folder** once files are listed). Flare scans directories recursively while showing **Scanning folder… N found** with a **Cancel scan** control, so large trees with 1,000 or more files stay responsive. You can drop another folder before the scan ends: the count covers both, and **Cancel scan** stops both. Any unreadable entries are skipped and reported beneath the list while the rest upload normally.
 
 When your role has `folders.manage`, Flare creates or reuses the matching nested [folders](./folders) in one batch request (inside whatever destination folder is selected in the options bar, or at the top level when unfiled) and places each file in its matching subfolder. When all dropped files belong to one top-level folder, **Open \<folder\>** appears above the batch once files finish. If your role lacks `folders.manage`, or if folder creation fails, Flare still uploads the files flat into your library rather than discarding the drop.
 
