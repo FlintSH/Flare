@@ -1,6 +1,4 @@
-'use client'
-
-import { type RefObject, useCallback, useEffect, useRef, useState } from 'react'
+import { type RefObject, useEffect, useRef, useState } from 'react'
 
 import {
   AlertCircle,
@@ -42,7 +40,7 @@ import { useRouter } from '@/lib/router/navigation'
 import { cn } from '@/lib/utils'
 
 import { useNewIntent } from '@/hooks/use-new-intent'
-import { type ListedRole as Role, readRoles } from '@/hooks/use-roles'
+import { type ListedRole as Role, useRoles } from '@/hooks/use-roles'
 import { useToast } from '@/hooks/use-toast'
 
 import {
@@ -95,14 +93,20 @@ export function RoleManager() {
   const actor = session?.user
   const router = useRouter()
   const { toast } = useToast()
-  const [roles, setRoles] = useState<Role[]>([])
+  const list = useRoles({ retry: false })
+  const loading = !list.isFetchedAfterMount
+  // Saving sends the whole role, so a list kept from an earlier page would
+  // undo what somebody changed since: only one read here counts.
+  const [openedAt] = useState(Date.now)
+  const roles =
+    list.data && list.dataUpdatedAt >= openedAt ? list.data.roles : []
   const [selectedId, setSelectedId] = useState<string | null>(null)
   const [draft, setDraft] = useState<Draft | null>(null)
   const [savedDraft, setSavedDraft] = useState('')
   // A new number clears the permission search and closes its groups.
   const [editorKey, setEditorKey] = useState(0)
   const [error, setError] = useState('')
-  const [loading, setLoading] = useState(true)
+  const problem = error || (!draft && list.error?.message)
   const [busy, setBusy] = useState(false)
   const [deleting, setDeleting] = useState(false)
   const [pendingSelection, setPendingSelection] = useState<Role | 'new' | null>(
@@ -129,37 +133,19 @@ export function RoleManager() {
       ? rolePositionProblem(actor, draft.position)
       : null
 
-  const select = useCallback((role: Role | 'new') => {
+  function select(role: Role | 'new') {
     const next = draftFor(role)
     setSelectedId(role === 'new' ? null : role.id)
     setDraft(next)
     setSavedDraft(JSON.stringify(next))
     setError('')
     setEditorKey((key) => key + 1)
-  }, [])
-  async function load() {
-    const { roles } = await readRoles()
-    setRoles(roles)
-    return roles
   }
-  useEffect(() => {
-    let cancelled = false
-    readRoles()
-      .then(({ roles: loaded }) => {
-        if (cancelled) return
-        setRoles(loaded)
-        if (loaded[0]) select(loaded[0])
-      })
-      .catch((error) => {
-        if (!cancelled) setError(error.message)
-      })
-      .finally(() => {
-        if (!cancelled) setLoading(false)
-      })
-    return () => {
-      cancelled = true
-    }
-  }, [select])
+  if (!draft && roles[0]) select(roles[0])
+  async function load() {
+    const { data } = await list.refetch({ throwOnError: true })
+    return data?.roles ?? []
+  }
 
   function open(role: Role | 'new') {
     select(role)
@@ -191,9 +177,7 @@ export function RoleManager() {
     try {
       const savedId = await saveRole(selectedId, isEveryone, draft)
       const loaded = await load()
-      const saved =
-        loaded.find((role) => role.id === savedId) ||
-        loaded.find((role) => role.name === draft.name)
+      const saved = loaded.find((role) => role.id === savedId)
       if (saved) select(saved)
       await update()
       router.refresh()
@@ -270,10 +254,10 @@ export function RoleManager() {
             onSelect={requestSelection}
           />
           <div className="min-w-0 space-y-5">
-            {error && (
+            {problem && (
               <Alert variant="destructive">
-                <AlertCircle aria-hidden="true" />
-                <AlertDescription>{error}</AlertDescription>
+                <AlertCircle />
+                <AlertDescription>{problem}</AlertDescription>
               </Alert>
             )}
             {draft && (
@@ -305,12 +289,8 @@ export function RoleManager() {
                     role={selected}
                     // The member counts beside each role.
                     onChanged={() =>
-                      void load().catch((error: unknown) =>
-                        setError(
-                          error instanceof Error
-                            ? error.message
-                            : 'Couldn’t load roles.'
-                        )
+                      void load().catch((error: Error) =>
+                        setError(error.message)
                       )
                     }
                   />
@@ -430,10 +410,7 @@ function RoleList({
                   : `${role.memberCount} ${role.memberCount === 1 ? 'member' : 'members'}`}
               </span>
             </span>
-            <ChevronRight
-              className="h-4 w-4 text-muted-foreground"
-              aria-hidden="true"
-            />
+            <ChevronRight className="h-4 w-4 text-muted-foreground" />
           </button>
         ))}
       </nav>
@@ -450,7 +427,7 @@ function RoleGuidance({ className }: { className: string }) {
         'border-t border-border/60 px-3.5 pt-6 text-xs leading-relaxed text-muted-foreground'
       )}
     >
-      <ShieldCheck className="mb-3 h-5 w-5" aria-hidden="true" />
+      <ShieldCheck className="mb-3 h-5 w-5" />
       <p>
         Permissions add up. A permission stays active if Everyone or another
         role grants it.
@@ -494,14 +471,14 @@ function RoleDetails({
         {/* Other roles list their members below. */}
         {isEveryone && (
           <span className="inline-flex items-center gap-1.5 text-xs text-muted-foreground">
-            <Users className="h-4 w-4" aria-hidden="true" />
+            <Users className="h-4 w-4" />
             Applies to every account
           </span>
         )}
       </div>
       {!editable && (
         <Alert variant="info" role="status" className="mb-5">
-          <Lock aria-hidden="true" />
+          <Lock />
           <AlertDescription>
             {selected?.permissions.includes('administrator')
               ? 'Only an administrator can edit this role.'
@@ -559,7 +536,7 @@ function RoleSaveBar({
           disabled={busy}
           onClick={onDelete}
         >
-          <Trash2 aria-hidden="true" />
+          <Trash2 />
           Delete
         </Button>
       )}
@@ -567,11 +544,7 @@ function RoleSaveBar({
         type="submit"
         disabled={busy || !editable || !dirty || !!positionProblem}
       >
-        {busy ? (
-          <Loader2 className="animate-spin" aria-hidden="true" />
-        ) : (
-          <Save aria-hidden="true" />
-        )}
+        {busy ? <Loader2 className="animate-spin" /> : <Save />}
         {selected ? 'Save role' : 'Create role'}
       </Button>
     </SaveBar>

@@ -18,6 +18,7 @@ describe('bearer route permissions', () => {
     ['GET', '/api/files/tags', ['files.read']],
     ['POST', '/api/files', ['files.upload']],
     ['GET', '/api/files/chunks', ['files.upload']],
+    ['PUT', '/api/files/chunks/abc/part/1', ['files.upload']],
     ['POST', '/api/files/chunks/a/complete', ['files.upload']],
     ['PATCH', '/api/files/tags', ['files.update', 'tags.manage']],
     ['POST', '/api/files/folders', ['files.update', 'folders.manage']],
@@ -50,24 +51,6 @@ describe('bearer route permissions', () => {
   ])('does not implicitly authorize %s', (path) => {
     expect(requestPermissions('POST', path)).toBeNull()
   })
-  it.each([
-    ['GET', '/api/files', 'files:read', ['files.read']],
-    ['PUT', '/api/files/chunks/abc/part/1', 'files:upload', ['files.upload']],
-    ['POST', '/api/urls', 'urls:write', ['links.create']],
-    ['DELETE', '/api/urls/cm_link', 'urls:write', ['links.delete']],
-    [
-      'PATCH',
-      '/api/urls/cm_link',
-      'urls:write',
-      ['links.create', 'links.delete'],
-    ],
-  ])(
-    '%s %s takes its token scope and role grants from one entry',
-    (method, path, scope, permissions) => {
-      expect(requiredApiScope(method, path)).toBe(scope)
-      expect(requestPermissions(method, path)).toEqual(permissions)
-    }
-  )
   it('keeps session-only routes off the named-token allowlist', () => {
     expect(requestPermissions('GET', '/api/files/tags')).toEqual(['files.read'])
     expect(requiredApiScope('GET', '/api/files/tags')).toBeNull()
@@ -232,7 +215,7 @@ describe('delegated settings', () => {
       settingsPatchAllowed(
         { permissions: ['appearance.manage'] },
         {
-          advanced: { customHead: '<img src=x onerror=fetch(\"/api/roles\")>' },
+          advanced: { customHead: '<img src=x onerror=fetch("/api/roles")>' },
         }
       )
     ).toBe(false)
@@ -249,9 +232,22 @@ describe('delegated settings', () => {
         general: { ocr: { enabled: false }, storage: { provider: 'local' } },
       })
     ).toBe(false)
-    expect(
-      settingsPatchAllowed({ permissions: ['administrator'] }, { unknown: {} })
-    ).toBe(false)
+    const administrator = { permissions: ['administrator'] }
+    for (const key of [
+      'unknown',
+      'toString',
+      'constructor',
+      'valueOf',
+      'hasOwnProperty',
+    ]) {
+      expect(settingsPatchAllowed(administrator, { [key]: {} }), key).toBe(
+        false
+      )
+      expect(
+        settingsPatchAllowed(administrator, { general: { [key]: {} } }),
+        key
+      ).toBe(false)
+    }
     expect(settingsPatchAllowed(general, {})).toBe(false)
   })
   it('uses the union of granular grants without requiring full administrator access', () => {

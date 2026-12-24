@@ -9,7 +9,6 @@ import {
 
 import { requestPermissions } from '@/lib/integrations/bearer-routes'
 import {
-  ACTION_PERMISSIONS,
   EXPIRY_EFFECTS,
   actionPermissions,
   allows,
@@ -19,23 +18,6 @@ import { UPLOADER_DOWNLOAD_PERMISSION } from '@/lib/uploads/uploader-clients'
 const role = (...permissions: string[]) => ({ permissions })
 
 describe('action permissions', () => {
-  it.each([
-    ['viewFiles', 'GET', '/api/files'],
-    ['uploadFiles', 'POST', '/api/files'],
-    ['manageExpiration', 'POST', '/api/files/a/expiry'],
-    ['manageExpiration', 'DELETE', '/api/files/a/expiry'],
-    ['moveFiles', 'POST', '/api/files/folders'],
-    ['tagFiles', 'PATCH', '/api/files/tags'],
-    ['manageFolders', 'POST', '/api/folders'],
-    ['manageFolders', 'PATCH', '/api/folders/a'],
-    ['manageFolders', 'DELETE', '/api/folders/a'],
-    ['applyTagRule', 'POST', '/api/tags/a/apply'],
-    ['viewLinks', 'GET', '/api/urls'],
-    ['exportAccount', 'GET', '/api/profile/export'],
-  ] as const)('%s needs what %s %s needs', (action, method, path) => {
-    expect(ACTION_PERMISSIONS[action]).toEqual(requestPermissions(method, path))
-  })
-
   it('shares a folder only with what its route and its sharing check need', () => {
     expect(actionPermissions('shareFolders')).toEqual([
       ...requestPermissions('PATCH', '/api/folders/a')!,

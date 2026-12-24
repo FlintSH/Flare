@@ -132,6 +132,28 @@ describe('roles page', () => {
     await waitFor(() => expect(writes).toEqual(['POST /api/roles']))
   })
 
+  it.each([
+    ['edits the role as it is now', true],
+    ['shows only why the roles could not be read', false],
+  ])('with a list kept from another page, %s', async (_outcome, answers) => {
+    if (!answers)
+      vi.mocked(fetch).mockResolvedValue(
+        Response.json({ error: 'Roles are away.' }, { status: 500 })
+      )
+    const client = new QueryClient()
+    client.setQueryData(
+      ['roles', 'alex', 'alex-browser', '/api/roles'],
+      { roles: [role('editors', 'Old name', 2)] },
+      { updatedAt: Date.now() - 1000 }
+    )
+    render(
+      createElement(QueryClientProvider, { client }, createElement(RoleManager))
+    )
+    if (answers) expect(await screen.findByDisplayValue('Editors')).toBeTruthy()
+    else expect(await screen.findByText('Roles are away.')).toBeTruthy()
+    expect(screen.queryByText('Old name')).toBeNull()
+  })
+
   it('does not save the role when Enter is pressed in the permission search', async () => {
     await show()
     fireEvent.click(button('New role'))
