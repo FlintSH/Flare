@@ -12,6 +12,7 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import ort from 'onnxruntime-node'
 
+import { memoryLimit } from './memory.mjs'
 import {
   arrangeLines,
   boxesFromMap,
@@ -27,8 +28,16 @@ import {
 const directory = process.argv[2]
 /** Lines read with less confidence than this are left out as noise. */
 const MIN_SCORE = 0.5
+/**
+ * With less than 700 MB for everything, reading an image as below would need
+ * more than is left, and the system would end this process. It then takes
+ * less at a time, which finds a little less text.
+ */
+const SMALL = memoryLimit() < 700 * 1024 ** 2
+/** Pixels the detector looks at then: its memory grows with the area. */
+const SMALL_DETECTION = 1280 * 960
 /** Lines the recognizer reads at once. */
-const BATCH = 8
+const BATCH = SMALL ? 2 : 8
 // One thread for each model: reading never takes more than a core from the
 // requests the server is answering. Without the memory arena, what one large
 // image needs goes back to the system once it is read; with it, the process
@@ -58,6 +67,8 @@ function session(name) {
 }
 
 async function read(id, image, detection) {
+  if (SMALL) detection = await shrink(detection)
+  release()
   const detector = await session('detection.onnx')
   const recognizer = await session('recognition.onnx')
   characters ??= parseCharacters(
@@ -102,6 +113,7 @@ async function read(id, image, detection) {
       ...cropLine(pixels, image.width, image.height, line.quad),
     }))
     const batch = recognitionBatch(group)
+    release()
     const answer = await recognizer.run({
       [recognizer.inputNames[0]]: new ort.Tensor(
         'float32',
@@ -118,6 +130,8 @@ async function read(id, image, detection) {
     })
   }
 
+  release()
+
   // Confidence as Tesseract gave it, 0 to 100: the mean over characters.
   const characterCount = pieces.reduce(
     (sum, piece) => sum + piece.text.length,
@@ -130,6 +144,29 @@ async function read(id, image, detection) {
     : 0
   const text = arrangeLines(pieces)
   return { text, confidence, lines: text ? text.split('\n').length : 0 }
+}
+
+/** Frees finished buffers now rather than some images later. */
+function release() {
+  // Node, which the tests run on, has no Bun.
+  if (SMALL) globalThis.Bun?.gc(true)
+}
+
+/** The detector's image, scaled down to `SMALL_DETECTION`. */
+async function shrink(detection) {
+  const { data, width, height } = detection
+  const scale = Math.sqrt(SMALL_DETECTION / (width * height))
+  if (scale >= 1) return detection
+  const { default: sharp } = await import('sharp')
+  const round = (value) => Math.max(32, Math.round((value * scale) / 32) * 32)
+  const size = { width: round(width), height: round(height) }
+  return {
+    data: await sharp(data, { raw: { width, height, channels: 3 } })
+      .resize(size.width, size.height, { fit: 'fill' })
+      .raw()
+      .toBuffer(),
+    ...size,
+  }
 }
 
 // One image at a time, in the order asked, whoever asks: two at once would
