@@ -268,8 +268,8 @@ function ScanRows({
         {report.tempArtifactsTotalCount > 0 && <Artifacts report={report} />}
         {report.s3MultipartTruncated && (
           <p className="text-xs text-muted-foreground">
-            More incomplete S3 uploads remain beyond the scan cap; run cleanup
-            and scan again to continue.
+            Not all incomplete S3 uploads were listed; run cleanup and scan
+            again to continue.
           </p>
         )}
       </Finding>

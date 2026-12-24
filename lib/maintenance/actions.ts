@@ -659,7 +659,7 @@ async function runCleanTempUploads(actorName: string) {
       if (mp.supported) {
         if (mp.truncated) {
           skipReasonSet.add(
-            'More incomplete S3 multipart uploads remain; run cleanup again to continue'
+            'Not all incomplete S3 multipart uploads were listed; run cleanup again to continue'
           )
         }
         for (const upload of mp.uploads) {
