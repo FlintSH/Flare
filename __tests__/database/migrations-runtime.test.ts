@@ -447,6 +447,34 @@ suite('database migrations', () => {
     ).rejects.toMatchObject({ code: 'P1002' })
   })
 
+  it('goes on without the text index where pg_trgm is out of reach', async () => {
+    const client = await open(await emptyDatabase('text_index'))
+    const script = all.find(({ name }) =>
+      name.endsWith('_text_search_index')
+    )!.script!
+    const indexes = async () =>
+      (
+        await client.$queryRaw<{ name: string }[]>`
+          SELECT indexname::text AS name FROM pg_indexes
+          WHERE tablename = 'File' ORDER BY 1`
+      ).map(({ name }) => name)
+    for (const statement of [
+      'CREATE TABLE "File" (name text, "ocrText" text)',
+      'CREATE SCHEMA other',
+      'CREATE EXTENSION pg_trgm SCHEMA other',
+    ])
+      await client.$executeRawUnsafe(statement)
+    await runScript(client, script)
+    expect(await indexes()).toEqual([])
+
+    await client.$executeRawUnsafe('DROP EXTENSION pg_trgm')
+    await runScript(client, script)
+    expect(await indexes()).toEqual([
+      'File_name_trgm_idx',
+      'File_ocrText_trgm_idx',
+    ])
+  })
+
   it('says why it could not create the database', async () => {
     const url = await missingDatabase('not_allowed')
     const role = `${NAME}_role`

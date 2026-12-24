@@ -81,7 +81,14 @@ export function fileListFilters(
   }
 
   const search = params.get('search') || ''
-  if (search)
+  if (search) {
+    const pattern = `%${search}%`
+    // The text index holds lowercase text in groups of three letters or digits.
+    // PostgreSQL may read all of it for a search without three in a row, which
+    // takes longer than reading the account's files.
+    const matches = /[\p{L}\p{N}]{3}/u.test(search)
+      ? Prisma.sql`lower(f.name) LIKE lower(${pattern}) OR lower(f."ocrText") LIKE lower(${pattern})`
+      : Prisma.sql`f.name ILIKE ${pattern} OR f."ocrText" ILIKE ${pattern}`
     add(
       {
         OR: [
@@ -91,9 +98,10 @@ export function fileListFilters(
         ],
       },
       visualIds.length
-        ? Prisma.sql`(f.name ILIKE ${`%${search}%`} OR f."ocrText" ILIKE ${`%${search}%`} OR f.id IN (${Prisma.join(visualIds)}))`
-        : Prisma.sql`(f.name ILIKE ${`%${search}%`} OR f."ocrText" ILIKE ${`%${search}%`})`
+        ? Prisma.sql`(${matches} OR f.id IN (${Prisma.join(visualIds)}))`
+        : Prisma.sql`(${matches})`
     )
+  }
 
   const types = params.get('types')?.split(',') || []
   if (types.length)

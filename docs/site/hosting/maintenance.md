@@ -114,7 +114,7 @@ Test sign-in, upload, download, and any integrations you depend on after the upd
 
 ### Upgrading from 3.2.2
 
-Use the normal upgrade steps above. Startup applies three small migrations: one deletes revoked API tokens, which already opened nothing, and gives a token whose upload profile is gone private upload settings of its own; one drops a column of `OAuthCode` that always held this instance's own MCP address; one drops the unused `EventHandler` table. Then work through the items that apply to your installation.
+Use the normal upgrade steps above. Startup applies four small migrations: one deletes revoked API tokens, which already opened nothing, and gives a token whose upload profile is gone private upload settings of its own; one drops a column of `OAuthCode` that always held this instance's own MCP address; one drops the unused `EventHandler` table; one adds the [text search index](#text-search-index). Then work through the items that apply to your installation.
 
 - **Agents.** Agents that are connected stay connected. If you go back to an older image without restoring the backup from before the upgrade, they keep working, but no new one can sign in.
 - **You set `FLARE_EMAIL_*` variables.** The SMTP timeout, link lifetimes, hourly limits and delivery timing are [fixed](/admin/email#limits-and-delivery-history) now, and their variables and saved values are ignored. Every other email variable works as before; see [email environment variables](./configuration#email-environment-variables).
@@ -291,6 +291,22 @@ An older image may not understand a newer database schema. Do not assume changin
 ### PostgreSQL upgrades
 
 Upgrade PostgreSQL separately from Flare. Keeping `postgres:16-alpine` within PostgreSQL 16 is different from changing the database major version. A new major image cannot simply reuse an old major's data directory. Use a planned logical dump/restore or the PostgreSQL-supported upgrade procedure, and test with an isolated restored instance first. Keep database storage private and monitor its own health and disk use.
+
+### Text search index
+
+Two indexes on lowercase file names and the text read in images let PostgreSQL find a word without reading every file. **Files** uses them when a search has three letters or digits in a row. They need PostgreSQL's own `pg_trgm` extension, which the `postgres` images include.
+
+Startup adds them while the `File` table is smaller than 128 MB, about 160,000 files. On a larger table, or when the server doesn't have or allow `pg_trgm`, startup goes on without them: searches find the same files, only slower. Add them yourself while Flare runs:
+
+```sh
+docker compose exec db psql -U flare -d flare \
+  -c 'CREATE EXTENSION IF NOT EXISTS pg_trgm' \
+  -c 'CREATE INDEX CONCURRENTLY IF NOT EXISTS "File_name_trgm_idx" ON "File" USING gin (lower("name") gin_trgm_ops)' \
+  -c 'CREATE INDEX CONCURRENTLY IF NOT EXISTS "File_ocrText_trgm_idx" ON "File" USING gin (lower("ocrText") gin_trgm_ops)' \
+  -c 'ANALYZE "File"'
+```
+
+With 200,000 files this takes about 20 seconds and 90 MB of disk space, and uploads go on meanwhile. If it is interrupted, remove both with `DROP INDEX IF EXISTS "File_name_trgm_idx", "File_ocrText_trgm_idx"` before you try again. A backup of a database with the indexes needs `pg_trgm` on the server you restore it to.
 
 ## Secrets and key rotation
 
