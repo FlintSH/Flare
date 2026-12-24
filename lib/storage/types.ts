@@ -76,15 +76,6 @@ export interface RandomAccessFile {
   close(): Promise<void>
 }
 
-/** What storage needs to know to put a part straight into its place in the file. */
-export interface PartLayout {
-  /** The part's own size, as its request declares it. */
-  length: number
-  /** The distance between two parts, when the client named one. */
-  partSize?: number
-  totalSize: number
-}
-
 export interface StorageProvider {
   // Discriminates the backend without resorting to `instanceof` checks.
   readonly kind: 'local' | 's3'
@@ -199,6 +190,15 @@ export interface StorageProvider {
   ): Promise<ListIncompleteMultipartResult>
   /** Removes now-empty parent directories inside `uploads/` after local deletion. */
   pruneEmptyDirectories?(path: string): Promise<void>
+}
+
+/** What storage needs to know to put a part straight into its place in the file. */
+export interface PartLayout {
+  /** The part's own size, as its request declares it. */
+  length: number
+  /** The distance between two parts, when the client named one. */
+  partSize?: number
+  totalSize: number
 }
 
 export interface S3Config {
