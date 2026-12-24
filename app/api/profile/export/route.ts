@@ -1,3 +1,4 @@
+import { withFileAdmission } from '@/lib/files/stream-guard'
 import { requireAccount } from '@/lib/http/access'
 import { routes } from '@/lib/http/route'
 import { loggers } from '@/lib/logger'
@@ -17,16 +18,18 @@ const exportHeaders = (filename: string) => ({
   'Cache-Control': 'no-store, no-cache, must-revalidate, proxy-revalidate',
 })
 
-export const GET = api(async (request) => {
-  const { id: userId } = await requireAccount(request)
-  if (request.method === 'HEAD')
-    return new Response(null, {
-      headers: exportHeaders(exportFilename(new Date())),
+export const GET = api((request) =>
+  withFileAdmission(request, async () => {
+    const { id: userId } = await requireAccount(request)
+    if (request.method === 'HEAD')
+      return new Response(null, {
+        headers: exportHeaders(exportFilename(new Date())),
+      })
+    const { filename, body } = await exportAccountData(userId, {
+      signal: request.signal,
     })
-  const { filename, body } = await exportAccountData(userId, {
-    signal: request.signal,
+    return new Response(body, {
+      headers: exportHeaders(filename),
+    })
   })
-  return new Response(body, {
-    headers: exportHeaders(filename),
-  })
-})
+)

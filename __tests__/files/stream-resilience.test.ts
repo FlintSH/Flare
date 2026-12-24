@@ -17,11 +17,13 @@ import { serveFile } from '@/lib/files/delivery'
 import {
   FILE_STREAM_LIMITS,
   acquireFileStreamSlot,
+  admitFileRequest,
   busyStreamResponse,
   normalizeRequesterIp,
   openGuardedStreamResponse,
   readBoundedStream,
   toGuardedWebStream,
+  withFileAdmission,
 } from '@/lib/files/stream-guard'
 import { parseSingleFileUpload } from '@/lib/files/streaming-upload'
 import {
@@ -415,7 +417,50 @@ describe('requester normalization, concurrency gate, and overload auditing', () 
   })
 })
 
-describe('file delivery and upload disconnect resilience', () => {
+describe('file delivery, admission, and upload disconnect resilience', () => {
+  it('sheds excess requests before database or storage lookups when Stage A admission is saturated', async () => {
+    const ip = '198.51.100.88'
+    const held: (() => void)[] = []
+    try {
+      for (let i = 0; i < FILE_STREAM_LIMITS.perIpInFlight; i++) {
+        const release = admitFileRequest(
+          new Request('https://flare.test/flint/demo.png/raw', {
+            headers: { 'x-real-ip': ip },
+          })
+        )
+        expect(typeof release).toBe('function')
+        held.push(release as () => void)
+      }
+
+      const raw = await rawGET(
+        new Request('https://flare.test/flint/demo.png/raw', {
+          headers: { 'x-real-ip': ip },
+        }),
+        {
+          params: Promise.resolve({ userUrlId: 'flint', filename: 'demo.png' }),
+        }
+      )
+      expect(raw.status).toBe(503)
+      expect(raw.headers.get('retry-after')).toBe('1')
+
+      const dl = await downloadGET(
+        new Request('https://flare.test/api/files/hot-file/download', {
+          headers: { 'x-real-ip': ip },
+        }),
+        { params: Promise.resolve({ id: 'hot-file' }) }
+      )
+      expect(dl.status).toBe(503)
+
+      // Zero DB or storage work ran for the shed requests.
+      expect(mocks.findFile).not.toHaveBeenCalled()
+      expect(mocks.getFileSize).not.toHaveBeenCalled()
+      expect(mocks.getFileStream).not.toHaveBeenCalled()
+      expect(mocks.update).not.toHaveBeenCalled()
+    } finally {
+      for (const release of held) release()
+    }
+  })
+
   it('answers HEAD on raw, content, thumbnail, and avatar routes without calling getFileStream and preserves Content-Length', async () => {
     const raw = await rawGET(
       new Request('https://flare.test/flint/demo.png/raw', { method: 'HEAD' }),
@@ -470,7 +515,13 @@ describe('file delivery and upload disconnect resilience', () => {
       openedStream = new Readable({ read() {} })
       return openedStream
     })
-    mocks.update.mockImplementation(() => new Promise(() => {}))
+    let releaseDb!: () => void
+    mocks.update.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          releaseDb = () => resolve({})
+        })
+    )
 
     // DB update hangs longer than prepareTimeoutMs (50ms): serveFile must reject,
     // destroy the stream, and release its stream slot without waiting on DB.
@@ -495,12 +546,14 @@ describe('file delivery and upload disconnect resilience', () => {
       fixture,
       { count: 'views', prepareTimeoutMs: 10_000 }
     )
-    await vi.waitFor(() => expect(mocks.update).toHaveBeenCalledTimes(2))
+    await vi.waitFor(() => expect(secondStream).toBeDefined())
     secondStream!.destroy()
     await expect(pending).rejects.toThrow(/closed before serving/i)
+    releaseDb()
   })
 
-  it('counts no download for a range the file does not have', async () => {
+  it('coalesces concurrent view and download updates for one file into combined row updates and skips rejected downloads', async () => {
+    // 416 unsatisfiable range download must not count a download.
     const badRange = await downloadGET(
       new Request('https://flare.test/api/files/hot-file/download', {
         headers: { range: 'bytes=9999-10000' },
@@ -509,6 +562,58 @@ describe('file delivery and upload disconnect resilience', () => {
     )
     expect(badRange.status).toBe(416)
     expect(mocks.update).not.toHaveBeenCalled()
+
+    // Concurrent views + downloads on the same file share one per-file batch.
+    let finishFirst!: () => void
+    const updates: Array<{ views?: number; downloads?: number }> = []
+    mocks.update.mockImplementation(async ({ data }) => {
+      updates.push({
+        views: data.views?.increment,
+        downloads: data.downloads?.increment,
+      })
+      if (updates.length === 1) {
+        await new Promise<void>((resolve) => {
+          finishFirst = resolve
+        })
+      }
+      return {}
+    })
+
+    const mixed = [
+      ...Array.from({ length: 15 }, () =>
+        rawGET(new Request('https://flare.test/flint/demo.png/raw'), {
+          params: Promise.resolve({
+            userUrlId: 'flint',
+            filename: 'demo.png',
+          }),
+        })
+      ),
+      ...Array.from({ length: 10 }, () =>
+        downloadGET(
+          new Request('https://flare.test/api/files/hot-file/download'),
+          { params: Promise.resolve({ id: 'hot-file' }) }
+        )
+      ),
+    ]
+
+    await vi.waitFor(() => expect(mocks.update).toHaveBeenCalledTimes(1))
+    await new Promise((resolve) => setTimeout(resolve, 25))
+    finishFirst()
+
+    const responses = await Promise.all(mixed)
+    for (const response of responses) {
+      expect(response.status).toBe(200)
+      expect(await response.text()).toBe(sampleBytes.toString())
+    }
+
+    const totalViews = updates.reduce((sum, u) => sum + (u.views ?? 0), 0)
+    const totalDownloads = updates.reduce(
+      (sum, u) => sum + (u.downloads ?? 0),
+      0
+    )
+    expect(totalViews).toBe(15)
+    expect(totalDownloads).toBe(10)
+    expect(updates.length).toBeLessThanOrEqual(4)
   })
 
   it('destroys active direct-upload streams and signals storage when the client disconnects mid-upload', async () => {
@@ -826,6 +931,7 @@ describe('file delivery and upload disconnect resilience', () => {
   })
 
   it('bounds readBoundedStream and toGuardedWebStream even when local fs open()/read() callbacks never return', async () => {
+    const ip = '198.51.100.99'
     const hungOpen = createReadStream('/dev/null', {
       fs: {
         open() {
@@ -842,12 +948,36 @@ describe('file delivery and upload disconnect resilience', () => {
         : never,
     })
 
-    // 1. An idle timeout rejects promptly.
+    // 1. Idle timeout inside withFileAdmission rejects promptly and frees admission.
     const t0 = Date.now()
     await expect(
-      readBoundedStream(hungOpen, { idleMs: 40 })
+      withFileAdmission(
+        new Request('https://flare.test/api/favicon', {
+          headers: { 'x-real-ip': ip },
+        }),
+        async () => {
+          await readBoundedStream(hungOpen, { idleMs: 40 })
+          return new Response('ok')
+        }
+      )
     ).rejects.toMatchObject({ name: 'TimeoutError' })
     expect(Date.now() - t0).toBeLessThan(2000)
+
+    // Admission slot was freed (all perIpInFlight slots remain available).
+    const admitted: (() => void)[] = []
+    try {
+      for (let i = 0; i < FILE_STREAM_LIMITS.perIpInFlight; i++) {
+        const rel = admitFileRequest(
+          new Request('https://flare.test/api/favicon', {
+            headers: { 'x-real-ip': ip },
+          })
+        )
+        expect(typeof rel).toBe('function')
+        admitted.push(rel as () => void)
+      }
+    } finally {
+      for (const rel of admitted) rel()
+    }
 
     // 2. Caller abort also rejects readBoundedStream promptly on hung open().
     const hungAbort = createReadStream('/dev/null', {
