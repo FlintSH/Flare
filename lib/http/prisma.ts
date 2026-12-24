@@ -11,3 +11,19 @@ export function prismaAnswers(answers: Partial<Record<KnownCode, HttpError>>) {
       ? answers[error.code as KnownCode]
       : undefined
 }
+
+/**
+ * The answer to a failure nobody expected: 503 while no connection to
+ * PostgreSQL can be made, and 500 otherwise. A connection lost during a query
+ * stays a 500, because clients repeat a 503 and that query may have stored
+ * something.
+ */
+export function failureAnswer(error: unknown) {
+  const away =
+    error instanceof Prisma.PrismaClientInitializationError ||
+    (error instanceof Prisma.PrismaClientKnownRequestError &&
+      error.code === 'P1001')
+  return away
+    ? { status: 503, headers: { 'Retry-After': '5' } }
+    : { status: 500, headers: undefined }
+}

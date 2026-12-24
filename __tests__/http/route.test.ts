@@ -1,3 +1,4 @@
+import { Prisma } from '@prisma/client'
 import { describe, expect, it, vi } from 'vitest'
 import { z } from 'zod'
 
@@ -58,6 +59,28 @@ describe('the route kernel', () => {
       'POST /api/example failed',
       expect.any(TypeError)
     )
+  })
+
+  it('answers 503 while the database is away, not when a query lost its connection', async () => {
+    vi.spyOn(loggers.api, 'error').mockImplementation(() => {})
+    const known = (code: string) =>
+      new Prisma.PrismaClientKnownRequestError(code, {
+        code,
+        clientVersion: '6',
+      })
+    for (const [error, status, retryAfter] of [
+      [new Prisma.PrismaClientInitializationError('refused', '6'), 503, '5'],
+      [known('P1001'), 503, '5'],
+      // The query may have stored something, and clients repeat a 503.
+      [known('P1017'), 500, null],
+    ] as const) {
+      const response = await answer(async () => {
+        throw error
+      })
+      expect(response.status).toBe(status)
+      expect(response.headers.get('Retry-After')).toBe(retryAfter)
+      expect(await response.json()).toEqual({ error: 'Family failure.' })
+    }
   })
 
   it('sends HttpErrors as they are, logging only what caused a 5xx', async () => {
