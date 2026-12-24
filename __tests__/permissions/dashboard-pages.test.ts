@@ -9,12 +9,16 @@ import {
   dashboardNavigation,
 } from '@/components/dashboard/navigation'
 
+import { ACTION_PERMISSIONS } from '@/lib/permissions/actions'
+
 import { shellConfig } from '../helpers/shell-config'
 
 const mocks = vi.hoisted(() => ({
   session: vi.fn(),
   savedUploadSettings: vi.fn(),
   findUserSummary: vi.fn(),
+  tags: vi.fn(),
+  fileTimeline: vi.fn(),
 }))
 
 vi.mock('@/lib/auth/server', () => ({ getServerSession: mocks.session }))
@@ -33,6 +37,18 @@ vi.mock('@/lib/uploads/saved-settings', () => ({
 vi.mock('@/lib/users/admin', () => ({
   findUserSummary: mocks.findUserSummary,
 }))
+vi.mock('@/lib/database/prisma', () => ({
+  prisma: { user: { findUnique: async () => ({ preferences: null }) } },
+}))
+vi.mock('@/components/theme/initial-theme-styles', () => ({
+  initialThemeStyles: () => '',
+}))
+vi.mock('@/lib/tags/manage', () => ({ listTags: mocks.tags }))
+vi.mock('@/lib/folders/service', () => ({ listFolders: async () => [] }))
+vi.mock('@/lib/files/list', () => ({
+  accountFileTypes: async () => ['image/png'],
+}))
+vi.mock('@/lib/files/timeline', () => ({ fileTimeline: mocks.fileTimeline }))
 
 const signedIn = (...permissions: string[]) =>
   mocks.session.mockResolvedValue({
@@ -107,6 +123,92 @@ describe('dashboard page access', () => {
     expect(canSeeInvites({ permissions: ['users.read'] })).toBe(false)
     expect(canSeeInvites({ permissions: ['invites.create'] })).toBe(true)
     expect(canSeeInvites({ permissions: ['invites.manage'] })).toBe(true)
+  })
+})
+
+describe('answers sent with a dashboard page', () => {
+  const answers = async (href: DashboardPage, address: string = href) =>
+    (
+      await loadSpaBootstrap(
+        new Request(`http://localhost${address}`),
+        href,
+        ''
+      )
+    ).answers
+
+  beforeEach(() => {
+    mocks.tags.mockReset()
+    mocks.tags.mockResolvedValue([{ id: 'tag' }])
+    mocks.fileTimeline.mockReset()
+    mocks.fileTimeline.mockRejectedValue(new Error('not needed here'))
+  })
+
+  it('are what the page asks for, as far as the account may', async () => {
+    signedIn('files.read')
+    const everyones = {
+      '/api/customization/preferences': { data: { themeMode: 'inherit' } },
+    }
+    const lists = { '/api/tags': [{ id: 'tag' }], '/api/folders': [] }
+    expect(await answers('/dashboard')).toEqual({
+      ...everyones,
+      ...lists,
+      '/api/files/types': { types: ['image/png'] },
+    })
+    signedIn(...ACTION_PERMISSIONS.viewLinks)
+    expect(await answers('/dashboard/urls')).toEqual(everyones)
+
+    signedIn('files.upload')
+    expect(await answers('/dashboard/upload')).toEqual(everyones)
+    signedIn('files.upload', 'files.read')
+    expect(await answers('/dashboard/upload')).toEqual({
+      ...everyones,
+      ...lists,
+    })
+  })
+
+  it('leave out a list that is long or can’t be read', async () => {
+    signedIn('files.read')
+    mocks.tags.mockResolvedValue(Array.from({ length: 101 }, () => ({})))
+    const long = await answers('/dashboard')
+    expect(long?.['/api/tags']).toBeUndefined()
+    expect(long?.['/api/folders']).toEqual([])
+    mocks.tags.mockRejectedValue(new Error('gone'))
+    expect((await answers('/dashboard'))?.['/api/tags']).toBeUndefined()
+  })
+
+  it('stay out of a navigation and a redirect', async () => {
+    signedIn('files.read')
+    expect(
+      await answers('/dashboard', '/_flare/data?path=/dashboard')
+    ).toBeUndefined()
+    signedIn()
+    expect(await answers('/dashboard')).toBeUndefined()
+    expect(mocks.tags).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    ['flare-timezone=Asia/Kolkata', ['Asia/Kolkata', 'UTC']],
+    ['', ['UTC', 'UTC']],
+  ])('group the library in the zone of %j first', async (cookie, zones) => {
+    mocks.session.mockResolvedValue({
+      user: {
+        id: 'member',
+        sessionId: 'browser',
+        permissions: ['files.read'],
+        roles: [],
+      },
+    })
+    const asked: (string | null)[] = []
+    mocks.fileTimeline.mockImplementation(async (_, params) => {
+      asked.push(params.get('timezone'))
+      throw new Error('unknown zone')
+    })
+    await loadSpaBootstrap(
+      new Request('http://localhost/dashboard', { headers: { cookie } }),
+      '/dashboard',
+      ''
+    )
+    expect(asked).toEqual(zones)
   })
 })
 

@@ -242,6 +242,9 @@ export interface FileTimelineBucket {
   offset: number
 }
 
+/** Tells the server which zone to group the files in that it sends with the page. */
+export const TIMEZONE_COOKIE = 'flare-timezone'
+
 export interface FileTimeline {
   total: number
   /** Files uploaded after this instant are left out of every window. */

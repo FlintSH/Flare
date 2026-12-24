@@ -1,6 +1,6 @@
 import type { FileType } from '@/types/components/file'
 
-import type { FileTimeline } from '@/lib/library/contract'
+import { type FileTimeline, TIMEZONE_COOKIE } from '@/lib/library/contract'
 
 /** A library view left recently: its timeline and the pages it had loaded. */
 export interface RememberedTimeline {
@@ -8,6 +8,8 @@ export interface RememberedTimeline {
   data: FileTimeline
   pages: Map<string, FileType[]>
   at: number
+  /** Read with the page itself rather than on an earlier visit here. */
+  fromPage?: boolean
 }
 
 /** How many views are kept, and for how long, after the library unmounts. */
@@ -33,7 +35,8 @@ export function rememberTimeline(
 
 /**
  * Keeps the view the server sent with the page, so its cards draw on the
- * first frame. The server groups it in UTC. Without headings it shows the
+ * first frame. The server groups it in the zone it was last told of, or in
+ * UTC, and hears of this one here. Without headings it shows the
  * same files in the same order in any zone, and the library's own read
  * swaps in unseen. With week, month or year headings another zone would
  * show wrong ones until that read regrouped them, so there it isn't kept
@@ -44,10 +47,11 @@ export function rememberServerTimeline(
   view: Omit<RememberedTimeline, 'at'>,
   timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone
 ): boolean {
-  if (view.data.groupBy !== 'none' && view.data.timezone !== timeZone) {
-    return false
+  if (view.data.timezone !== timeZone) {
+    document.cookie = `${TIMEZONE_COOKIE}=${timeZone}; Path=/dashboard; Max-Age=31536000; SameSite=Lax`
+    if (view.data.groupBy !== 'none') return false
   }
-  rememberTimeline(key, view)
+  rememberTimeline(key, { ...view, fromPage: true })
   return true
 }
 

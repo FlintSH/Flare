@@ -2,23 +2,34 @@ import { lazy } from 'react'
 
 import { normalizePathname } from '@/lib/router/address'
 
-const loadDashboardShell = () => import('./dashboard-shell')
-const loadDashboardFiles = () => import('./dashboard-files')
-const loadDashboardUpload = () => import('./dashboard-upload')
-const loadDashboardPaste = () => import('./dashboard-paste')
-const loadDashboardUrls = () => import('./dashboard-urls')
-const loadDashboardProfile = () => import('./dashboard-profile')
-const loadDashboardUsers = () => import('./dashboard-users')
-const loadDashboardRoles = () => import('./dashboard-roles')
-const loadDashboardAudit = () => import('./dashboard-audit')
-const loadDashboardSettings = () => import('./dashboard-settings')
-const loadAuthLogin = () => import('./auth-login')
-const loadAuthRegister = () => import('./auth-register')
-const loadAuthForgotPassword = () => import('./auth-forgot-password')
-const loadAuthResetPassword = () => import('./auth-reset-password')
-const loadAuthVerifyEmail = () => import('./auth-verify-email')
-const loadAuthConnect = () => import('./auth-connect')
-const loadSetup = () => import('./setup')
+// Even for loaded code import() answers a task later, and React draws a
+// skeleton in that time. A promise that is kept answers at once.
+function once<T>(load: () => Promise<T>): () => Promise<T> {
+  let loading: Promise<T> | undefined
+  return () =>
+    (loading ??= load().catch((error) => {
+      loading = undefined
+      throw error
+    }))
+}
+
+const loadDashboardShell = once(() => import('./dashboard-shell'))
+const loadDashboardFiles = once(() => import('./dashboard-files'))
+const loadDashboardUpload = once(() => import('./dashboard-upload'))
+const loadDashboardPaste = once(() => import('./dashboard-paste'))
+const loadDashboardUrls = once(() => import('./dashboard-urls'))
+const loadDashboardProfile = once(() => import('./dashboard-profile'))
+const loadDashboardUsers = once(() => import('./dashboard-users'))
+const loadDashboardRoles = once(() => import('./dashboard-roles'))
+const loadDashboardAudit = once(() => import('./dashboard-audit'))
+const loadDashboardSettings = once(() => import('./dashboard-settings'))
+const loadAuthLogin = once(() => import('./auth-login'))
+const loadAuthRegister = once(() => import('./auth-register'))
+const loadAuthForgotPassword = once(() => import('./auth-forgot-password'))
+const loadAuthResetPassword = once(() => import('./auth-reset-password'))
+const loadAuthVerifyEmail = once(() => import('./auth-verify-email'))
+const loadAuthConnect = once(() => import('./auth-connect'))
+const loadSetup = once(() => import('./setup'))
 
 export const DashboardShell = lazy(loadDashboardShell)
 export const DashboardFilesPage = lazy(loadDashboardFiles)

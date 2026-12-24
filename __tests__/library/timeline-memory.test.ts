@@ -1,3 +1,4 @@
+// @vitest-environment jsdom
 import { afterEach, describe, expect, it } from 'vitest'
 
 import type { FileTimeline } from '@/lib/library/contract'
@@ -33,6 +34,13 @@ describe('rememberServerTimeline', () => {
   it('keeps the server’s first view for a browser in UTC', () => {
     expect(rememberServerTimeline('key', view, 'UTC')).toBe(true)
     expect(recallTimeline('key')?.data).toBe(utcTimeline)
+    expect(document.cookie).toBe('')
+  })
+
+  it('tells the server the zone it should have grouped in', () => {
+    history.replaceState(null, '', '/dashboard')
+    rememberServerTimeline('key', view, 'America/Los_Angeles')
+    expect(document.cookie).toBe('flare-timezone=America/Los_Angeles')
   })
 
   it('leaves another zone to group the library itself', () => {
