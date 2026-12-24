@@ -300,6 +300,17 @@ describe('changing several files in their sheet', () => {
       },
     ])
   })
+
+  it('keeps the seconds of a date that is saved unchanged', async () => {
+    const expiresAt = '2099-01-31T18:00:42.123Z'
+    open(file('a', { expiresAt, expiryAction: ExpiryAction.DELETE }))
+    press('Change')
+    press('Date…')
+    await screen.findByLabelText('Date and time')
+    press('Set expiration')
+    await waitFor(() => expect(onChanged).toHaveBeenCalled())
+    expect(asked[0].body).toEqual({ expiresAt, action: 'DELETE' })
+  })
 })
 
 describe('closing the sheet for several files', () => {

@@ -32,11 +32,14 @@ export function ExpiryModal({
   action: `${ExpiryAction}`
 }) {
   const [opened] = useState(() => new Date())
-  const [value, setValue] = useState(initialDate ? fieldValue(initialDate) : '')
+  const initialValue = initialDate ? fieldValue(initialDate) : ''
+  const [value, setValue] = useState(initialValue)
   const [refused, setRefused] = useState(false)
   const [isLoading, setIsLoading] = useState(false)
+  // The field drops seconds, so an unchanged date stays the one passed in.
   // Invalid while the field is empty or half typed: no comparison holds then.
-  const expiresAt = new Date(value)
+  const expiresAt =
+    initialDate && value === initialValue ? initialDate : new Date(value)
 
   const handleConfirm = async () => {
     if (!(expiresAt > new Date())) return setRefused(true)
