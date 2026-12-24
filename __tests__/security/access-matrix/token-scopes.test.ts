@@ -1,4 +1,3 @@
-import type { PrismaClient } from '@prisma/client'
 import { readFileSync } from 'node:fs'
 import { rm } from 'node:fs/promises'
 import { join } from 'node:path'
@@ -12,6 +11,7 @@ import {
   vi,
 } from 'vitest'
 
+import type { AuditedClient } from '@/lib/audit/prisma'
 import { requiredApiScope } from '@/lib/integrations/bearer-routes'
 import { ALL_PERMISSIONS, DEFAULT_PERMISSIONS } from '@/lib/permissions/catalog'
 
@@ -42,7 +42,7 @@ vi.mock('@/lib/auth/server', async (importOriginal) => {
 describeMatrix(
   'access matrix: named token scopes and credential boundaries',
   () => {
-    let prisma: PrismaClient
+    let prisma: AuditedClient
     let world: MatrixWorld
 
     let filesRoute: typeof import('@/app/api/files/route')

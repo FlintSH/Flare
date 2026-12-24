@@ -1,4 +1,3 @@
-import type { PrismaClient } from '@prisma/client'
 import { mkdir, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import {
@@ -11,6 +10,7 @@ import {
   vi,
 } from 'vitest'
 
+import type { AuditedClient } from '@/lib/audit/prisma'
 import { DEFAULT_PERMISSIONS } from '@/lib/permissions/catalog'
 import { VISUAL_MODEL } from '@/lib/search/visual/model'
 
@@ -38,7 +38,7 @@ vi.mock('@/lib/auth/server', async (importOriginal) => {
 })
 
 describeMatrix('access matrix: export, search, tags, and folders', () => {
-  let prisma: PrismaClient
+  let prisma: AuditedClient
   let world: MatrixWorld
   const tempPaths: string[] = []
 

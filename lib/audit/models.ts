@@ -2,7 +2,6 @@ import type { Prisma } from '@prisma/client'
 
 type Row = Record<string, unknown>
 
-/** How writes to one model become audit events. */
 export interface AuditedModel {
   category: string
   /** The events' `targetType`, and the start of their action, such as `file.update`. */

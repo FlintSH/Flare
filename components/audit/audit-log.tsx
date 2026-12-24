@@ -1,7 +1,6 @@
-'use client'
+import { Fragment, useRef, useState } from 'react'
 
-import { Fragment, useEffect, useRef, useState } from 'react'
-
+import { useQuery } from '@tanstack/react-query'
 import {
   Activity,
   AlertCircle,
@@ -43,7 +42,12 @@ import { hasPermission } from '@/lib/permissions/catalog'
 import { useSearchParams } from '@/lib/router/navigation'
 import { cn } from '@/lib/utils'
 
-import { SessionScoped } from '@/hooks/use-account-query'
+import {
+  ACCOUNT_DATA,
+  type SessionScope,
+  SessionScoped,
+  accountKey,
+} from '@/hooks/use-account-query'
 import { usePermissions } from '@/hooks/use-permissions'
 
 import {
@@ -210,7 +214,7 @@ function OutcomeIcon({ outcome }: { outcome: AuditOutcome }) {
       : outcome === 'failure'
         ? XCircle
         : CheckCircle2
-  return <Icon className="h-4 w-4" aria-hidden="true" />
+  return <Icon className="h-4 w-4" />
 }
 
 function OutcomeCell({
@@ -236,10 +240,7 @@ function OutcomeCell({
           {OUTCOME_LABELS[outcome]}
         </Badge>
       )}
-      <ChevronDown
-        className="h-4 w-4 shrink-0 text-muted-foreground transition-transform group-open:rotate-180 motion-reduce:transition-none"
-        aria-hidden="true"
-      />
+      <ChevronDown className="h-4 w-4 shrink-0 text-muted-foreground transition-transform group-open:rotate-180" />
     </div>
   )
 }
@@ -444,16 +445,19 @@ export function AuditLog({
   const { data: session } = useSession()
   return (
     <SessionScoped>
-      {() =>
+      {(scope) =>
         hasPermission(session?.user, 'audit.read') ? (
-          <AccountAuditLog initialPerson={initialPerson} />
+          <AccountAuditLog scope={scope} initialPerson={initialPerson} />
         ) : null
       }
     </SessionScoped>
   )
 }
 
-function AccountAuditLog({ initialPerson }: Parameters<typeof AuditLog>[0]) {
+function AccountAuditLog({
+  scope,
+  initialPerson,
+}: Parameters<typeof AuditLog>[0] & { scope: SessionScope }) {
   // The applied filters live in the address, so a filtered log can be linked
   // to, as "View activity" on the Users page does.
   const params = useSearchParams()
@@ -462,8 +466,6 @@ function AccountAuditLog({ initialPerson }: Parameters<typeof AuditLog>[0]) {
   const [draft, setDraft] = useState<Filters>(asked)
   const [active, setActive] = useState<Filters>(asked)
   const [page, setPage] = useState(1)
-  const [refresh, setRefresh] = useState(0)
-  const [result, setResult] = useState<AuditPage | null>(null)
   // Names of the people picked in the form, by account ID.
   const [picked, setPicked] = useState<Record<string, string>>({})
   // An address with other filters, as a link here has, starts the log from
@@ -478,35 +480,29 @@ function AccountAuditLog({ initialPerson }: Parameters<typeof AuditLog>[0]) {
       setPage(1)
     }
   }
-  // The request the shown result and error answer; a different one is still
-  // loading.
-  const [settled, setSettled] = useState<{
-    active: Filters
-    page: number
-    refresh: number
-    error: string | null
-  } | null>(null)
-  const loading =
-    settled?.active !== active ||
-    settled.page !== page ||
-    settled.refresh !== refresh
-  const error = loading ? null : settled.error
-
-  useEffect(() => {
-    const controller = new AbortController()
-    void loadAudit(active, page, controller.signal).then((outcome) => {
-      if (controller.signal.aborted) return
-      if (outcome.ok) setResult(outcome.page)
-      else if (outcome.refused) setResult(null)
-      setSettled({
-        active,
-        page,
-        refresh,
-        error: outcome.ok ? null : outcome.message,
-      })
-    })
-    return () => controller.abort()
-  }, [active, page, refresh])
+  const audit = useQuery({
+    ...ACCOUNT_DATA,
+    queryKey: accountKey(
+      'audit',
+      scope,
+      filtersToAddress(active).toString(),
+      page
+    ),
+    queryFn: ({ signal }) =>
+      apiRequest<AuditPage>(`/api/audit?${auditQuery(active, page)}`, {
+        signal,
+        fallback: 'Couldn’t load audit events.',
+      }),
+    retry: false,
+    placeholderData: (previous) => previous,
+  })
+  const loading = audit.fetchStatus !== 'idle'
+  const error = loading ? null : (audit.error?.message ?? null)
+  const refused =
+    audit.error instanceof RefusedRequest &&
+    [401, 403].includes(audit.error.status)
+  const result = (!refused && audit.data) || null
+  const reload = () => void audit.refetch()
 
   /** The name to show for an account ID: the one picked, or the log's own. */
   const personName = (id: string) =>
@@ -533,7 +529,6 @@ function AccountAuditLog({ initialPerson }: Parameters<typeof AuditLog>[0]) {
   function apply(field: 'actorId' | 'targetId' | 'requestId', value: string) {
     applyFilters({ ...active, [field]: value })
   }
-  const reload = () => setRefresh((value) => value + 1)
 
   return (
     <div className="container space-y-7">
@@ -542,10 +537,7 @@ function AccountAuditLog({ initialPerson }: Parameters<typeof AuditLog>[0]) {
         description="Includes private filenames and past account names. History starts when logging was installed and survives file and account deletion."
         actions={
           <Button variant="outline" onClick={reload} disabled={loading}>
-            <RefreshCw
-              className={cn('h-4 w-4', loading && 'animate-spin')}
-              aria-hidden="true"
-            />
+            <RefreshCw className={cn('h-4 w-4', loading && 'animate-spin')} />
             Refresh
           </Button>
         }
@@ -576,34 +568,6 @@ function AccountAuditLog({ initialPerson }: Parameters<typeof AuditLog>[0]) {
       />
     </div>
   )
-}
-
-type AuditOutcomeResult =
-  | { ok: true; page: AuditPage }
-  | { ok: false; refused: boolean; message: string }
-
-/** One page of events. It never rejects; a refusal says whether to drop the shown page. */
-async function loadAudit(
-  active: Filters,
-  page: number,
-  signal: AbortSignal
-): Promise<AuditOutcomeResult> {
-  try {
-    const query = auditQuery(active, page)
-    const events = await apiRequest<AuditPage>(`/api/audit?${query}`, {
-      signal,
-      fallback: 'Couldn’t load audit events.',
-    })
-    return { ok: true, page: events }
-  } catch (cause) {
-    return {
-      ok: false,
-      refused:
-        cause instanceof RefusedRequest && [401, 403].includes(cause.status),
-      message:
-        cause instanceof Error ? cause.message : 'Couldn’t load audit events.',
-    }
-  }
 }
 
 function matchesPreset(
@@ -839,10 +803,7 @@ function FilterForm({
             Search activity
           </Label>
           <div className="relative">
-            <Search
-              className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground"
-              aria-hidden="true"
-            />
+            <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
             <Input
               id="audit-search"
               className="pl-9"
@@ -863,10 +824,7 @@ function FilterForm({
           onClick={() => setExpanded(!expanded)}
         >
           {activeCount ? `Filters (${activeCount} active)` : 'Filters'}
-          <ChevronDown
-            aria-hidden
-            className={cn('h-4 w-4', expanded && 'rotate-180')}
-          />
+          <ChevronDown className={cn('h-4 w-4', expanded && 'rotate-180')} />
         </Button>
       </div>
       <div id="audit-advanced" hidden={!expanded}>
@@ -946,12 +904,7 @@ function PersonFilter({
             >
               <span className="truncate">{id ? (name ?? id) : 'Anyone'}</span>
               {/* As the selects beside it; a chosen person has Clear here. */}
-              {!id && (
-                <ChevronDown
-                  className="h-4 w-4 shrink-0 opacity-50"
-                  aria-hidden="true"
-                />
-              )}
+              {!id && <ChevronDown className="h-4 w-4 shrink-0 opacity-50" />}
             </button>
           </PopoverTrigger>
           <PopoverContent align="start" className="w-80 p-0">
@@ -980,7 +933,7 @@ function PersonFilter({
             onClick={() => onChange(null)}
             className="absolute right-1 top-1/2 inline-flex h-7 w-7 -translate-y-1/2 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
           >
-            <X className="h-4 w-4" aria-hidden="true" />
+            <X className="h-4 w-4" />
           </button>
         )}
       </div>
@@ -997,7 +950,7 @@ function AuditError({
 }) {
   return (
     <Alert variant="destructive">
-      <AlertCircle aria-hidden="true" />
+      <AlertCircle />
       <AlertDescription className="flex flex-wrap items-center justify-between gap-3">
         <span>{error}</span>
         <Button variant="outline" size="sm" onClick={onRetry}>
@@ -1067,10 +1020,7 @@ function ActivitySection({
         ))}
       {!loading && !error && result?.events.length === 0 && (
         <div className="px-5 py-14 text-center">
-          <Activity
-            className="mx-auto mb-3 h-8 w-8 text-muted-foreground"
-            aria-hidden="true"
-          />
+          <Activity className="mx-auto mb-3 h-8 w-8 text-muted-foreground" />
           <p className="font-semibold">
             {activeCriteria.length
               ? 'No activity matches these filters'
@@ -1095,7 +1045,7 @@ function ActivitySection({
               disabled={loading || page <= 1}
               onClick={() => onPage(page - 1)}
             >
-              <ChevronLeft className="h-4 w-4" aria-hidden="true" />
+              <ChevronLeft className="h-4 w-4" />
               Previous
             </Button>
             <Button
@@ -1105,7 +1055,7 @@ function ActivitySection({
               onClick={() => onPage(page + 1)}
             >
               Next
-              <ChevronRight className="h-4 w-4" aria-hidden="true" />
+              <ChevronRight className="h-4 w-4" />
             </Button>
           </div>
         </div>

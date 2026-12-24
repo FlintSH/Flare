@@ -589,7 +589,7 @@ DATABASE_URL="$FLARE_AUDIT_DATABASE_URL" bun x prisma migrate deploy
 bun x vitest run __tests__/audit
 ```
 
-Without `FLARE_AUDIT_DATABASE_URL`, database cases are skipped while core/API tests still run. The PostgreSQL cases verify commit/rollback handling, transaction connection use, safe settings and role snapshots, bulk filename retention beyond 1,000 files, tag metadata, email-failure outcomes, and avoiding recursive logging. Retention cases cover the cutoff, oldest-first batches, the per-run batch limit, the `audit.retention.applied` summary, and two clients pruning at once under the advisory lock. Leave at least two connections available so one transaction can hold the lock while the other attempts to prune. These checks complement the rendered browser flows and the session-security tests.
+Without `FLARE_AUDIT_DATABASE_URL`, database cases are skipped while core/API tests still run. The PostgreSQL cases verify commit/rollback handling, transaction connection use, safe settings and role snapshots, bulk filename retention beyond 1,000 files, tag metadata, email-failure outcomes, and avoiding recursive logging. Retention cases cover the cutoff, a backlog of more than one batch, the `audit.retention.applied` summary, and two runs pruning at once. These checks complement the rendered browser flows and the session-security tests.
 
 ## Invite browser checks and demos
 

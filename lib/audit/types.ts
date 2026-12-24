@@ -21,7 +21,6 @@ export interface AuditInput {
   details?: AuditDetails
 }
 
-/** An audit event as `GET /api/audit` sends it. */
 export type AuditEventView = Omit<
   AuditEvent,
   'createdAt' | 'outcome' | 'details'

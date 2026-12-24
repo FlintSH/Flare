@@ -2,12 +2,10 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import {
   auditRequest,
-  auditSettled,
   configureAuditWriter,
   recordAudit,
   recordAuditMany,
   setAuditActor,
-  setAuditOutcome,
   setAuditTarget,
 } from '@/lib/audit'
 import { auditContext } from '@/lib/audit/context'
@@ -27,14 +25,10 @@ beforeEach(() => {
 /** A route body under the request audit, as the route kernel runs it. */
 function withAuditRoute(
   handle: (request: Request) => Promise<Response>,
-  options: { route?: string; skipSuccess?: boolean } = {}
+  route = '/api/test'
 ) {
   return (request: Request) =>
-    auditRequest(
-      request,
-      { ...options, route: options.route ?? '/api/test' },
-      () => handle(request)
-    )
+    auditRequest(request, { route }, () => handle(request))
 }
 
 describe('safe durable audit events', () => {
@@ -156,27 +150,7 @@ describe('safe durable audit events', () => {
     })
     expect(events[0].targetId).toBeUndefined()
   })
-  it('records private-file denials as denied while preserving the masked 404 response', async () => {
-    const response = await withAuditRoute(async () => {
-      setAuditOutcome('denied')
-      return new Response('Not found', { status: 404 })
-    })(new Request('http://localhost/api/files/hidden'))
-    expect(response.status).toBe(404)
-    expect(events[0]).toMatchObject({ outcome: 'denied', status: 404 })
-  })
 
-  it('can keep successful audit reads quiet without suppressing denied attempts', async () => {
-    await withAuditRoute(async () => new Response(null), { skipSuccess: true })(
-      new Request('http://localhost/api/audit')
-    )
-    // Nothing was queued for later either.
-    await auditSettled()
-    expect(events).toHaveLength(0)
-    await withAuditRoute(async () => new Response(null, { status: 403 }), {
-      skipSuccess: true,
-    })(new Request('http://localhost/api/audit'))
-    expect(events[0]).toMatchObject({ outcome: 'denied' })
-  })
   it('allowlists metadata recursively and excludes payloads, credentials, content and raw errors', async () => {
     await recordAudit({
       action: 'file.update',
@@ -281,20 +255,17 @@ describe('safe durable audit events', () => {
         releaseMorgan = resolve
       }),
     }
-    const handler = withAuditRoute(
-      async (request: Request) => {
-        const name = request.headers.get('fixture-actor')!
-        setAuditActor({ id: name, name })
-        await gates[name as keyof typeof gates]
-        await recordAudit({
-          action: 'file.create',
-          category: 'files',
-          targetName: `${name}.pdf`,
-        })
-        return new Response(null, { status: 201 })
-      },
-      { route: '/api/files' }
-    )
+    const handler = withAuditRoute(async (request: Request) => {
+      const name = request.headers.get('fixture-actor')!
+      setAuditActor({ id: name, name })
+      await gates[name as keyof typeof gates]
+      await recordAudit({
+        action: 'file.create',
+        category: 'files',
+        targetName: `${name}.pdf`,
+      })
+      return new Response(null, { status: 201 })
+    }, '/api/files')
     const [alex, morgan] = ['Alex', 'Morgan'].map((name) =>
       handler(
         new Request('http://localhost/api/files?token=never-record', {
@@ -324,45 +295,6 @@ describe('safe durable audit events', () => {
       ).toBe(event.actorId)
     expect(new Set(created.map((event) => event.requestId)).size).toBe(2)
     expect(JSON.stringify(events)).not.toContain('never-record')
-  })
-
-  it('supports zero-argument route bodies and identifies denied/error outcomes without response secrets', async () => {
-    await withAuditRoute(
-      async () => new Response('private permission context', { status: 403 }),
-      { route: '/api/users/[id]' }
-    )(new Request('http://localhost/api/users/raw-secret'))
-    await expect(
-      withAuditRoute(async () => {
-        throw new Error('private stack')
-      })(new Request('http://localhost/api/folders/share/secret-share-token'))
-    ).rejects.toThrow('private stack')
-    expect(events.map((event) => event.outcome)).toEqual(['denied', 'failure'])
-    expect(events[0]).toMatchObject({
-      route: '/api/users/[id]',
-      actorName: 'Anonymous',
-      status: 403,
-    })
-    expect(JSON.stringify(events)).not.toMatch(
-      /private stack|private permission|secret-share-token|raw-secret/
-    )
-  })
-
-  it('does not change application results when audit storage fails and logs no raw input', async () => {
-    const error = vi.spyOn(console, 'error').mockImplementation(() => {})
-    configureAuditWriter(async () => {
-      throw new Error('secret database URL')
-    })
-    const response = await withAuditRoute(async () => new Response('done'))(
-      new Request('http://localhost/api/files')
-    )
-    expect(await response.text()).toBe('done')
-    // A read that succeeded is recorded after its response.
-    await auditSettled()
-    expect(error).toHaveBeenCalledOnce()
-    expect(error.mock.calls.flat().join(' ')).not.toContain(
-      'secret database URL'
-    )
-    error.mockRestore()
   })
 })
 

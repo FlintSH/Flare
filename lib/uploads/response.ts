@@ -51,13 +51,5 @@ export function parseUploadResponse(value: unknown): UploadResponse {
     throw new Error(INVALID_RESPONSE_MESSAGE)
   }
 
-  return {
-    ...(id !== undefined && { id }),
-    url,
-    name,
-    size,
-    type,
-    ...(pageUrl !== undefined && { pageUrl }),
-    ...(copyText !== undefined && { copyText }),
-  }
+  return { id, url, name, size, type, pageUrl, copyText }
 }

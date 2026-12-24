@@ -1,4 +1,4 @@
-import type { Prisma, PrismaClient } from '@prisma/client'
+import type { Prisma } from '@prisma/client'
 import {
   afterAll,
   beforeAll,
@@ -9,6 +9,7 @@ import {
   vi,
 } from 'vitest'
 
+import type { AuditedClient } from '@/lib/audit/prisma'
 import {
   ALL_PERMISSIONS,
   DEFAULT_PERMISSIONS,
@@ -42,7 +43,7 @@ vi.mock('@/lib/auth/server', async (importOriginal) => {
 describeMatrix(
   'access matrix: account, auth, invite, admin, and public routes',
   () => {
-    let prisma: PrismaClient
+    let prisma: AuditedClient
     let world: MatrixWorld
 
     const ownerToken = 'flr_matrix_acct_owner_token_0123456789'

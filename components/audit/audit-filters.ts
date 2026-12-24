@@ -103,12 +103,10 @@ export function filtersToAddress(filters: Filters): URLSearchParams {
   return query
 }
 
-/** The audit log showing what one person did. */
 export function activityHref(userId: string) {
   return `${AUDIT_PATH}?${filtersToAddress({ ...emptyFilters, actorId: userId })}`
 }
 
-/** The audit API query for the applied filters. */
 export function auditQuery(active: Filters, page: number, now = Date.now()) {
   const query = new URLSearchParams({ page: String(page), limit: '50' })
   for (const field of TEXT_FILTERS)

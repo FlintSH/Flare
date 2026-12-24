@@ -72,11 +72,6 @@ function withAuditSelection(input: Row, required: Row): Row {
             )
     }
     if (Object.keys(include).length) output.include = include
-    if (input.omit) {
-      output.omit = { ...(input.omit as Row) }
-      for (const [key, selection] of Object.entries(required))
-        if (selection === true) (output.omit as Row)[key] = false
-    }
   }
   return output
 }
@@ -103,86 +98,31 @@ function callerProjection(value: unknown, input: Row, required: Row): unknown {
   if (!input.select) {
     for (const [key, selection] of Object.entries(required))
       if (selection !== true && !requested[key]) delete output[key]
-    for (const [key, omitted] of Object.entries((input.omit ?? {}) as Row))
-      if (omitted) delete output[key]
   }
   return output
 }
 
-/** PostgreSQL has no Prisma deleteManyAndReturn: lock and recheck only these identities. */
-async function deleteWithSnapshots(
-  client: Prisma.TransactionClient,
-  model: string,
-  keys: readonly string[],
-  input: Row,
-  select: Row,
-  candidates: Row[]
-): Promise<Row[]> {
-  const delegate = (client as unknown as Record<string, Delegate>)[
-    model[0].toLowerCase() + model.slice(1)
-  ]
-  const sorted = [...candidates].sort((left, right) => {
-    for (const key of keys) {
-      const order = Buffer.compare(
-        Buffer.from(String(left[key])),
-        Buffer.from(String(right[key]))
-      )
-      if (order) return order
-    }
-    return 0
-  })
-  // Identifiers come only from the supported model map, never from user input.
-  // react-doctor-disable-next-line react-doctor/raw-sql-injection-risk -- table and column names come from the fixed audited model map
-  const table = Prisma.raw(`"${model}"`)
-  const columns = keys.map((key) => Prisma.raw(`"${key}"`))
-  const identities = (rows: Row[]) =>
-    rows.map((row) => Object.fromEntries(keys.map((key) => [key, row[key]])))
-  const rows: Row[] = []
-  for (let offset = 0; offset < sorted.length; offset += 500) {
-    const chunk = sorted.slice(offset, offset + 500)
-    const predicates = chunk.map(
-      (row) =>
-        Prisma.sql`(${Prisma.join(
-          keys.map((key, index) => Prisma.sql`${columns[index]} = ${row[key]}`),
-          ' AND '
-        )})`
-    )
-    await client.$queryRaw(
-      Prisma.sql`SELECT ${Prisma.join(columns)} FROM ${table} WHERE ${Prisma.join(predicates, ' OR ')} ORDER BY ${Prisma.join(columns.map((column) => Prisma.sql`${column} COLLATE "C"`))} FOR UPDATE`
-    )
-    rows.push(
-      ...(await delegate.findMany({
-        where: { AND: [input.where ?? {}, { OR: identities(chunk) }] },
-        select,
-      }))
-    )
-  }
-  const removed =
-    typeof input.limit === 'number' ? rows.slice(0, input.limit) : rows
-  if (!removed.length) return []
-  // Keep one DELETE statement: self-referencing NO ACTION foreign keys can
-  // require selected parents and children to disappear together. Array
-  // parameters also avoid PostgreSQL's bound-parameter limit for large batches.
-  const values = keys.map((key) => removed.map((row) => String(row[key])))
-  const predicate =
-    keys.length === 1
-      ? Prisma.sql`${columns[0]} = ANY(${values[0]}::text[])`
-      : Prisma.sql`(${Prisma.join(columns)}) IN (SELECT * FROM unnest(${values[0]}::text[], ${values[1]}::text[]))`
-  const count = await client.$executeRaw(
-    Prisma.sql`DELETE FROM ${table} WHERE ${predicate}`
-  )
-  if (count !== removed.length)
-    throw new Error(
-      'Bulk deletion affected an unexpected number of locked rows'
-    )
-  return removed
+/** The ids a bulk deletion lists. Without them its count cannot say which rows went. */
+function listedIds(where: unknown): unknown[] | undefined {
+  const id = (where as Row | undefined)?.id
+  if (typeof id === 'string') return [id]
+  const list = (id as Row | undefined)?.in
+  return Array.isArray(list) ? list : undefined
+}
+
+/** The client with audited writes. A transaction takes a callback, not an array. */
+export type AuditedClient = Omit<PrismaClient, '$transaction'> & {
+  $transaction<R>(
+    run: (tx: Prisma.TransactionClient) => Promise<R>,
+    options?: Parameters<PrismaClient['$transaction']>[1]
+  ): Promise<R>
 }
 
 /**
  * Records writes to the models in `auditedModels`. Audit events themselves
  * are written through `base`, so this extension never sees them.
  */
-export function withPrismaAudit(base: PrismaClient): PrismaClient {
+export function withPrismaAudit(base: PrismaClient): AuditedClient {
   configureAuditWriter(
     (data) => base.auditEvent.create({ data }),
     (data) => base.auditEvent.createMany({ data })
@@ -223,12 +163,6 @@ export function withPrismaAudit(base: PrismaClient): PrismaClient {
             const delegate = (snapshotClient as Record<string, Delegate>)[
               model[0].toLowerCase() + model.slice(1)
             ]
-            // Batch transactions do not expose their bound client to extensions.
-            // Avoid taking a second connection while they hold one; production
-            // mutations use callback transactions for complete snapshots.
-            const canSnapshot =
-              !auditContext.getStore()?.pending ||
-              Boolean(auditContext.getStore()?.transactionClient)
             const select: Row = {
               ...Object.fromEntries(
                 definition.fields.map((field) => [field, true])
@@ -240,9 +174,13 @@ export function withPrismaAudit(base: PrismaClient): PrismaClient {
             const keys = definition.keys ?? ['id']
             const identity = (row: Row) =>
               keys.map((key) => String(row[key])).join(':')
+            const ids =
+              operation === 'deleteMany' ? listedIds(input.where) : undefined
             let before: Row[] = []
-            let beforeLookupFailed = false
-            if (!operation.startsWith('create') && canSnapshot) {
+            if (
+              !operation.startsWith('create') &&
+              (operation !== 'deleteMany' || ids)
+            ) {
               try {
                 if (operation.includes('Many'))
                   before = await delegate.findMany({
@@ -257,7 +195,6 @@ export function withPrismaAudit(base: PrismaClient): PrismaClient {
                   if (row) before = [row]
                 }
               } catch {
-                beforeLookupFailed = true
                 // Snapshot lookup must not change application behavior.
               }
             }
@@ -273,69 +210,32 @@ export function withPrismaAudit(base: PrismaClient): PrismaClient {
             // PostgreSQL RETURNING identifies exactly the rows this bulk write changed,
             // including skipDuplicates and predicates that no longer match afterwards.
             const returningOperation =
-              canSnapshot && operation === 'createMany'
+              operation === 'createMany'
                 ? 'createManyAndReturn'
-                : canSnapshot && operation === 'updateMany'
+                : operation === 'updateMany'
                   ? 'updateManyAndReturn'
                   : null
-            const returnsRows = ![
-              'createMany',
-              'updateMany',
-              'deleteMany',
-            ].includes(operation)
             try {
-              if (
-                operation === 'deleteMany' &&
-                canSnapshot &&
-                !beforeLookupFailed &&
-                Object.keys(input).every(
-                  (key) => key === 'where' || key === 'limit'
-                ) &&
-                (input.limit === undefined ||
-                  (typeof input.limit === 'number' &&
-                    Number.isInteger(input.limit) &&
-                    input.limit >= 0))
-              ) {
-                const remove = async (tx: Prisma.TransactionClient) =>
-                  auditContext.run(
-                    { ...auditContext.getStore(), prismaAuditDisabled: true },
-                    async () =>
-                      await deleteWithSnapshots(
-                        tx,
-                        model,
-                        keys,
-                        input,
-                        select,
-                        before
-                      )
-                  )
-                const transaction = auditContext.getStore()?.transactionClient
-                before = transaction
-                  ? await remove(transaction as Prisma.TransactionClient)
-                  : await base.$transaction(remove)
-                returned = before
-                result = { count: returned.length }
-              } else if (returningOperation) {
+              if (returningOperation) {
                 returned = await auditContext.run(
                   { ...auditContext.getStore(), prismaAuditDisabled: true },
                   async () =>
                     await delegate[returningOperation]({ ...input, select })
                 )
                 result = { count: returned.length }
+              } else if (operation === 'deleteMany') {
+                const { count } = (await query(args)) as { count: number }
+                result = { count }
+                // Every listed row was read and is gone. Otherwise one event
+                // gives only the count.
+                if (count === ids?.length && count === before.length)
+                  returned = before
               } else {
-                const mutationResult = await query(
-                  (returnsRows
-                    ? withAuditSelection(input, select)
-                    : args) as typeof args
+                const rows = await query(
+                  withAuditSelection(input, select) as typeof args
                 )
-                if (returnsRows) {
-                  returned = (
-                    Array.isArray(mutationResult)
-                      ? mutationResult
-                      : [mutationResult]
-                  ) as Row[]
-                  result = callerProjection(mutationResult, input, select)
-                } else result = mutationResult
+                returned = (Array.isArray(rows) ? rows : [rows]) as Row[]
+                result = callerProjection(rows, input, select)
               }
             } catch (error) {
               await recordAudit({
@@ -365,39 +265,20 @@ export function withPrismaAudit(base: PrismaClient): PrismaClient {
             )
               return result
             if (Array.isArray(result) && !result.length) return result
-            // Count-only array-transaction results cannot be enriched on another
-            // connection without escaping that transaction. Record an aggregate
-            // rather than claim attempted inputs were actually written.
-            const records = returned
             const count =
               result && typeof result === 'object' && 'count' in result
                 ? result.count
-                : records.length
+                : returned.length
             const previousByIdentity = new Map(
               before.map((row) => [identity(row), row])
             )
             const events: AuditInput[] = []
-            for (const row of records.length ? records : [{}]) {
+            for (const row of returned.length ? returned : [{}]) {
               const old = operation.startsWith('delete')
                 ? row
                 : operation.startsWith('create')
                   ? undefined
                   : previousByIdentity.get(identity(row))
-              const current = { ...row }
-              const requestedRoles = (
-                (input.select ?? input.include) as Row | undefined
-              )?.roles
-              if (
-                definition.roles &&
-                requestedRoles &&
-                typeof requestedRoles === 'object' &&
-                ['where', 'cursor', 'skip', 'take', 'distinct'].some(
-                  (key) => key in requestedRoles
-                )
-              ) {
-                // A caller-filtered relation is not a complete assignment snapshot.
-                delete current.roles
-              }
               const details: Row = {
                 operation,
                 changedFields,
@@ -408,7 +289,7 @@ export function withPrismaAudit(base: PrismaClient): PrismaClient {
                   : {}),
               }
               if (!operation.startsWith('delete')) {
-                details.after = snapshot(current, definition.fields)
+                details.after = snapshot(row, definition.fields)
                 if (
                   definition.roles &&
                   data.roles &&
@@ -421,24 +302,17 @@ export function withPrismaAudit(base: PrismaClient): PrismaClient {
                     details.roleIds = assigned.map((role) => (role as Row).id)
                 }
               }
-              Object.assign(
-                details,
-                definition.details?.(current, old, operation)
-              )
-              const name = definition.name
-                ? definition.name(current)
-                : current.name
+              Object.assign(details, definition.details?.(row, old, operation))
+              const name = definition.name ? definition.name(row) : row.name
+              const target =
+                row[keys[0]] ?? (input.where as Row | undefined)?.id
               events.push({
                 action: `${definition.target}.${operation}`,
                 category: definition.category,
                 outcome: definition.failed?.(data) ? 'failure' : 'success',
                 targetType: definition.target,
                 targetId:
-                  String(
-                    current[keys[0]] ??
-                      (input.where as Row | undefined)?.id ??
-                      ''
-                  ) || undefined,
+                  typeof target === 'string' && target ? target : undefined,
                 targetName: typeof name === 'string' ? name : undefined,
                 details,
               })
@@ -457,24 +331,24 @@ export function withPrismaAudit(base: PrismaClient): PrismaClient {
     get(target, property, receiver) {
       if (property !== '$transaction')
         return Reflect.get(target, property, receiver)
-      return async (operation: unknown, options?: unknown) => {
+      return async (
+        run: (tx: unknown) => Promise<unknown>,
+        options?: unknown
+      ) => {
         const pending: AuditInput[] = []
         const context = { ...auditContext.getStore(), pending }
         const transact = target.$transaction.bind(target) as (
-          operation: unknown,
+          run: (tx: unknown) => Promise<unknown>,
           options?: unknown
         ) => Promise<unknown>
         let result: unknown
         try {
           result = await auditContext.run(context, () =>
             transact(
-              typeof operation === 'function'
-                ? (tx: unknown) =>
-                    auditContext.run(
-                      { ...context, transactionClient: tx },
-                      () => operation(tx)
-                    )
-                : operation,
+              (tx) =>
+                auditContext.run({ ...context, transactionClient: tx }, () =>
+                  run(tx)
+                ),
               options
             )
           )

@@ -250,6 +250,14 @@ describe('the moderation file routes', () => {
     })
   })
 
+  it('refuses a deletion without permission before it looks for the file', async () => {
+    signIn('moderator', 'content.update')
+    const response = await remove()
+    expect(response.status).toBe(403)
+    expect(files.findUnique).not.toHaveBeenCalled()
+    expect(mocks.tx.file.delete).not.toHaveBeenCalled()
+  })
+
   it('keeps its unexpected-failure body', async () => {
     vi.spyOn(loggers.files, 'error').mockImplementation(() => {})
     files.update.mockRejectedValue(new Error('database unavailable'))
