@@ -157,26 +157,28 @@ const EMBED_CARD_FIELDS = {
   keyof AppearanceDocument['sharing']
 >
 
+const { midnight, orbit, tide, ember } = PALETTE_PRESETS
+
 const palettePresets = [
   {
     name: 'Midnight',
-    ...PALETTE_PRESETS.midnight,
-    swatches: ['#010610', '#222d40', '#f8fafc'],
+    ...midnight,
+    swatches: [midnight.background, midnight.line, midnight.accent],
   },
   {
     name: 'Orbit',
-    ...PALETTE_PRESETS.orbit,
-    swatches: ['#100d20', '#6d28d9', '#c4b5fd'],
+    ...orbit,
+    swatches: [orbit.background, orbit.lightAccent, orbit.accent],
   },
   {
     name: 'Tide',
-    ...PALETTE_PRESETS.tide,
-    swatches: ['#061c20', '#0d9488', '#99f6e4'],
+    ...tide,
+    swatches: [tide.background, tide.lightAccent, tide.accent],
   },
   {
     name: 'Ember',
-    ...PALETTE_PRESETS.ember,
-    swatches: ['#1c1210', '#ea580c', '#fed7aa'],
+    ...ember,
+    swatches: [ember.background, ember.lightAccent, ember.accent],
   },
 ]
 

@@ -410,6 +410,16 @@ const TYPE_LABELS = new Map(
       'Excel spreadsheet',
     'application/vnd.openxmlformats-officedocument.presentationml.presentation':
       'PowerPoint presentation',
+    'application/msword': 'Word document',
+    'application/vnd.ms-excel': 'Excel spreadsheet',
+    'application/vnd.ms-powerpoint': 'PowerPoint presentation',
+    'application/vnd.oasis.opendocument.text': 'OpenDocument text',
+    'application/vnd.oasis.opendocument.spreadsheet':
+      'OpenDocument spreadsheet',
+    'application/vnd.oasis.opendocument.presentation':
+      'OpenDocument presentation',
+    'application/rtf': 'Rich text document',
+    'application/epub+zip': 'EPUB book',
     'application/octet-stream': 'Other file',
     'text/plain': 'Plain text',
     'image/svg+xml': 'SVG',
@@ -497,21 +507,6 @@ const MEDIA_FORMATS = new Map(
   })
 )
 
-const DOCUMENT_TYPES = new Map(
-  Object.entries({
-    'application/msword': 'Word document',
-    'application/vnd.ms-excel': 'Excel spreadsheet',
-    'application/vnd.ms-powerpoint': 'PowerPoint presentation',
-    'application/vnd.oasis.opendocument.text': 'OpenDocument text',
-    'application/vnd.oasis.opendocument.spreadsheet':
-      'OpenDocument spreadsheet',
-    'application/vnd.oasis.opendocument.presentation':
-      'OpenDocument presentation',
-    'application/rtf': 'Rich text document',
-    'application/epub+zip': 'EPUB book',
-  })
-)
-
 /**
  * An extension short and plain enough to name a format, in capitals. One made
  * only of digits, as on a rotated `app.log.1` or a `backup.001`, names nothing.
@@ -568,8 +563,7 @@ export function fileTypeDescription(file: FileTypeInput): string {
     case 'unsupported-archive':
       return `${/rar/i.test(`${extensionOf(name)}${file.mimeType}`) ? 'RAR' : '7z'} archive`
     default: {
-      const known =
-        DOCUMENT_TYPES.get(file.mimeType) ?? TYPE_LABELS.get(file.mimeType)
+      const known = TYPE_LABELS.get(file.mimeType)
       if (known && known !== 'Other file') return known
       const format = formatFromName(name)
       return format ? `${format} file` : 'File'

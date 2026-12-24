@@ -11,6 +11,7 @@ function Progress({
 }: React.ComponentProps<typeof ProgressPrimitive.Root>) {
   return (
     <ProgressPrimitive.Root
+      value={value}
       className={cn(
         'relative h-2 w-full overflow-hidden rounded-full bg-primary/20',
         className

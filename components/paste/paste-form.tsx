@@ -691,7 +691,7 @@ function CreateButton({
       {submitting && <Loader2 className="h-4 w-4 animate-spin" />}
       {submitting ? 'Creating…' : 'Create paste'}
       {!submitting && (
-        <kbd className="opacity-80 ml-1 hidden rounded border border-current/30 px-1 font-sans text-xs [@media(pointer:fine)]:sm:inline">
+        <kbd className="opacity-80 ml-1 hidden rounded border border-current px-1 font-sans text-xs [@media(pointer:fine)]:sm:inline">
           {mac ? '⌘' : 'Ctrl'} ↵
         </kbd>
       )}

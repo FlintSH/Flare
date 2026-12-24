@@ -1,12 +1,12 @@
-import {
-  FILE_PASSWORD_DESCRIPTION,
-  FILE_PASSWORD_TITLE,
-  filePasswordProblem,
-} from '@/components/auth/file-password-problem'
+import { filePasswordProblem } from '@/components/auth/file-password-problem'
 import { buttonVariants } from '@/components/ui/button-variants'
 
 import { getConfig } from '@/lib/config'
-import { showsShareFooter } from '@/lib/customization/sharing'
+import {
+  FILE_PASSWORD_DESCRIPTION,
+  FILE_PASSWORD_TITLE,
+  showsShareFooter,
+} from '@/lib/customization/sharing'
 import { checkPageAccess, findFile } from '@/lib/files/delivery'
 import { fileTypeDescription } from '@/lib/files/file-kind'
 import {

@@ -45,7 +45,8 @@ async function uploadAvatar(file: File) {
 
 export function ProfileAccount({ user, onUpdate }: ProfileAccountProps) {
   const { update: updateSession } = useSession()
-  const [isLoading, setIsLoading] = useState(false)
+  const [busy, setBusy] = useState<'avatar' | 'profile' | 'passkey'>()
+  const isLoading = !!busy
   const { status: emailStatus, refresh: refreshEmail } = useAccountEmailStatus()
   const { data: security, refetch: refreshSecurity } = useSecurityStatus()
   const recentProof = !!security && hasRecentSecurityProof(security)
@@ -74,7 +75,7 @@ export function ProfileAccount({ user, onUpdate }: ProfileAccountProps) {
       e.target.value = ''
       return
     }
-    setIsLoading(true)
+    setBusy('avatar')
     try {
       await uploadAvatar(e.target.files[0])
 
@@ -88,7 +89,7 @@ export function ProfileAccount({ user, onUpdate }: ProfileAccountProps) {
     } catch (error) {
       toastError('Couldn’t update avatar', errorMessage(error))
     }
-    setIsLoading(false)
+    setBusy(undefined)
     if (fileInputRef.current) {
       fileInputRef.current.value = ''
     }
@@ -152,7 +153,7 @@ export function ProfileAccount({ user, onUpdate }: ProfileAccountProps) {
 
   const handleProfileUpdate = async (e: React.FormEvent) => {
     e.preventDefault()
-    setIsLoading(true)
+    setBusy('profile')
     setProofNotice(null)
     const stage = { mutationStarted: false }
     try {
@@ -160,7 +161,7 @@ export function ProfileAccount({ user, onUpdate }: ProfileAccountProps) {
     } catch (error) {
       saveFailed(error, stage.mutationStarted)
     }
-    setIsLoading(false)
+    setBusy(undefined)
   }
 
   return (
@@ -169,6 +170,7 @@ export function ProfileAccount({ user, onUpdate }: ProfileAccountProps) {
         <AvatarPicker
           user={user}
           isLoading={isLoading}
+          uploading={busy === 'avatar'}
           fileInputRef={fileInputRef}
           onPick={triggerAvatarUpload}
           onChange={handleAvatarUpload}
@@ -228,7 +230,9 @@ export function ProfileAccount({ user, onUpdate }: ProfileAccountProps) {
                   isLoading={isLoading}
                   emailPasswordRef={emailPasswordRef}
                   emailSecurityCodeRef={emailSecurityCodeRef}
-                  onBusyChange={setIsLoading}
+                  onBusyChange={(confirming) =>
+                    setBusy(confirming ? 'passkey' : undefined)
+                  }
                   onPasskeyConfirmed={async () => {
                     const result = await refreshSecurity()
                     if (result.error) throw result.error
@@ -244,7 +248,7 @@ export function ProfileAccount({ user, onUpdate }: ProfileAccountProps) {
                 className="w-full sm:w-auto"
                 disabled={isLoading || (!nameChanged && !emailChanged)}
               >
-                {isLoading ? 'Saving…' : 'Save changes'}
+                {busy === 'profile' ? 'Saving…' : 'Save changes'}
               </Button>
             </div>
           </form>
@@ -267,12 +271,14 @@ export function ProfileAccount({ user, onUpdate }: ProfileAccountProps) {
 function AvatarPicker({
   user,
   isLoading,
+  uploading,
   fileInputRef,
   onPick,
   onChange,
 }: {
   user: ProfileAccountProps['user']
   isLoading: boolean
+  uploading: boolean
   fileInputRef: RefObject<HTMLInputElement | null>
   onPick: () => void
   onChange: (event: React.ChangeEvent<HTMLInputElement>) => void
@@ -294,7 +300,7 @@ function AvatarPicker({
         disabled={isLoading}
         className="mt-4 w-full"
       >
-        {isLoading ? 'Uploading…' : 'Change avatar'}
+        {uploading ? 'Uploading…' : 'Change avatar'}
       </Button>
       <Input
         ref={fileInputRef}

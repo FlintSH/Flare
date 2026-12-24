@@ -176,6 +176,17 @@ describe('SMTP transport', () => {
 })
 
 describe('account email templates', () => {
+  it('asks the current address to approve a change under its own subject', () => {
+    const subject = (kind: 'change' | 'change_approval') =>
+      renderAccountEmail(DEFAULT_EMAIL_CONFIG, {
+        kind,
+        recipient: 'user@example.com',
+        url: 'https://flare.test/auth/change-email?token=token',
+      }).subject
+    expect(subject('change')).toBe('Confirm your new email address')
+    expect(subject('change_approval')).toBe('Approve your email address change')
+  })
+
   it('escapes configurable text and rejects active link protocols', () => {
     const config = structuredClone(DEFAULT_EMAIL_CONFIG)
     config.branding.instanceName = '<script>alert(1)</script>'

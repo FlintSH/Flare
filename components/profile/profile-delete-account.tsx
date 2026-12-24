@@ -4,6 +4,7 @@ import { useState } from 'react'
 
 import { Loader2, Trash2 } from 'lucide-react'
 
+import { destructiveActionClassName } from '@/components/shared/form-styles'
 import {
   AlertDialog,
   AlertDialogAction,
@@ -73,7 +74,7 @@ export function ProfileDeleteAccount({ canExport }: { canExport: boolean }) {
               event.preventDefault()
               void removeAccount()
             }}
-            className="bg-destructive-fill text-destructive-foreground hover:brightness-110"
+            className={destructiveActionClassName}
           >
             {busy && <Loader2 className="h-4 w-4 animate-spin" />}
             {busy ? 'Deleting account…' : 'Delete account permanently'}
