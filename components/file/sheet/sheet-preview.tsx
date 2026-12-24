@@ -100,7 +100,7 @@ export function SheetPreview({
               <Button
                 variant="secondary"
                 size="sm"
-                className="absolute bottom-2 right-2 h-8 shadow-sm"
+                className="absolute bottom-2 right-2 h-8 shadow-sm focus-visible:shadow-focus-gap"
                 disabled={actions.ocrBusy}
                 onClick={actions.offered('ocr')?.run}
               >

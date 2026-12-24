@@ -72,6 +72,11 @@ export default {
         md: 'calc(var(--radius) - 2px)',
         sm: 'calc(var(--radius) - 4px)',
       },
+      boxShadow: {
+        // Under the focus ring of a control that lies on a picture: the ring
+        // stands out from the page color, not from whatever the picture shows.
+        'focus-gap': '0 0 0 2px hsl(var(--background))',
+      },
       backgroundImage: {
         'radial-gradient':
           'radial-gradient(circle at center, var(--tw-gradient-stops))',
