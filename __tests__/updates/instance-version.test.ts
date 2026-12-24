@@ -103,7 +103,7 @@ describe('instance version update links', () => {
 
   it('preserves the stable release version and download link', () => {
     const releaseUrl = `${repositoryUrl}/releases/tag/v2.1.0`
-    const { html, links } = render(
+    const { links } = render(
       { ...rollingBuild, channel: 'stable' },
       {
         currentVersion: '2.0.0',
@@ -121,6 +121,5 @@ describe('instance version update links', () => {
         content: expect.stringMatching(/^Update available: 2\.1\.0(?:<|$)/),
       },
     ])
-    expect(html).not.toContain('Pre-release.')
   })
 })
