@@ -6,12 +6,9 @@ import { setAuditTarget } from '@/lib/audit'
 import { lockSettings, lockUserRow } from '@/lib/database/locks'
 import { prisma } from '@/lib/database/prisma'
 import { AccessError, HttpError } from '@/lib/http/errors'
-import {
-  API_SCOPE_CATALOG,
-  isAdminScope,
-} from '@/lib/integrations/bearer-routes'
+import { isAdminScope, scopeLabels } from '@/lib/integrations/bearer-routes'
 import { hashApiToken } from '@/lib/integrations/tokens'
-import { scopeAvailable } from '@/lib/mcp/catalog'
+import { scopesBeyondRole } from '@/lib/mcp/catalog'
 import { administrationOn } from '@/lib/mcp/settings'
 import {
   type PermissionSubject,
@@ -233,14 +230,6 @@ export const consentDecision = z.object({
   scopes: z.array(z.string().max(64)).max(64).default([]),
 })
 
-const scopeLabels = (scopes: readonly string[]) =>
-  scopes
-    .map(
-      (scope) =>
-        `"${API_SCOPE_CATALOG.find((entry) => entry.scope === scope)?.label ?? scope}"`
-    )
-    .join(', ')
-
 const refused = (message: string) => new HttpError(400, message)
 
 /**
@@ -348,15 +337,7 @@ export async function decideConsent(
     )
   const administration = admin.length > 0 && (await administrationOn())
   if (admin.length && !administration) throw administrationOff()
-  const unavailable = scopes.filter(
-    (scope) =>
-      !scopeAvailable(
-        scope,
-        (permission) => hasPermission(user, permission),
-        true,
-        administration
-      )
-  )
+  const unavailable = scopesBeyondRole(user, scopes, administration)
   if (unavailable.length)
     throw refused(
       `Your role does not allow ${scopeLabels(unavailable)}. Remove ${unavailable.length === 1 ? 'it' : 'them'} and try again.`

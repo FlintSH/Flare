@@ -125,8 +125,6 @@ To delete one, choose **More for …** and **Delete**. **Delete …?** says what
 
 Those connections go on uploading exactly as before: the profile's settings are copied onto each one as its own, and the connection still refuses requests that ask for other settings. Open a connection under **Profile → Integrations** to change them. Your plain **Default** row has no **Delete**.
 
-A connection still bound to a profile that no longer exists shows **Its upload profile was deleted, so uploads fail.** in **Profile → Integrations**. Choose **Use the Default** in its row, or open it and save new settings.
-
 If you delete a folder or tag a profile uses, the profile keeps its other settings: a missing folder means unfiled, and the tag is taken out of the profile.
 
 If another session changes a profile while you edit it, Flare refuses to write over the newer version. Reload the list and make your change again.

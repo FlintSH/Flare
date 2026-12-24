@@ -4484,10 +4484,10 @@ suite.sequential('MCP against disposable PostgreSQL', () => {
           act: () => editAccount({ name: 'Alex the Second' }, 'self'),
         },
         {
-          name: 'revoking a named API token',
+          name: 'deleting a named API token',
           act: () =>
             integrations.runIntegrationCommand(administrator('mcp-alex'), {
-              action: 'revoke-token',
+              action: 'delete-token',
               id: 'token-other',
             }),
         },
@@ -5275,11 +5275,13 @@ suite.sequential('MCP against disposable PostgreSQL', () => {
         })
 
         describe('a named token', () => {
-          const revokeToken = () =>
+          const deleteToken = () =>
             integrations.runIntegrationCommand(alex(), {
-              action: 'revoke-token',
+              action: 'delete-token',
               id: 'token-agent',
             })
+          const tokenRow = () =>
+            prisma.apiToken.findUnique({ where: { id: 'token-agent' } })
           beforeEach(async () => {
             await prisma.apiToken.update({
               where: { id: 'token-agent' },
@@ -5291,7 +5293,7 @@ suite.sequential('MCP against disposable PostgreSQL', () => {
             ['upload_file', () => () => inlineUpload(TOKEN), true],
             ['an upload URL', async () => (await uploadUrl(TOKEN)).send, false],
           ] as const)(
-            'makes revoking it wait until the file is published, through %s',
+            'makes deleting it wait until the file is published, through %s',
             async (_what, prepare, inline) => {
               const send: () => Promise<unknown> = await prepare()
               useStorage()
@@ -5300,29 +5302,17 @@ suite.sequential('MCP against disposable PostgreSQL', () => {
               const uploading = track('upload', send())
               await publication.reached
               expect(await files()).toEqual([])
-              const revoking = track('revocation', revokeToken())
-              // Behind the token's row, which the publication holds.
+              const deleting = track('deletion', deleteToken())
+              // Behind the account's row, which the publication holds.
               await untilWaiting()
-              expect(
-                (
-                  await prisma.apiToken.findUniqueOrThrow({
-                    where: { id: 'token-agent' },
-                  })
-                ).revokedAt
-              ).toBeNull()
+              expect(await tokenRow()).not.toBeNull()
               publication.release()
               const answer = await uploading
-              await revoking
-              expect(order).toEqual(['upload', 'revocation'])
+              await deleting
+              expect(order).toEqual(['upload', 'deletion'])
               if (!inline) expect((answer as Response).status).toBe(200)
               expect(await files()).toHaveLength(1)
-              expect(
-                (
-                  await prisma.apiToken.findUniqueOrThrow({
-                    where: { id: 'token-agent' },
-                  })
-                ).revokedAt
-              ).toBeInstanceOf(Date)
+              expect(await tokenRow()).toBeNull()
             }
           )
 
@@ -5330,14 +5320,14 @@ suite.sequential('MCP against disposable PostgreSQL', () => {
             ['upload_file', () => () => inlineUpload(TOKEN), true],
             ['an upload URL', async () => (await uploadUrl(TOKEN)).send, false],
           ] as const)(
-            'publishes nothing after it was revoked, though the upload had started, through %s',
+            'publishes nothing after it was deleted, though the upload had started, through %s',
             async (_what, prepare, inline) => {
               const send: () => Promise<unknown> = await prepare()
               const arriving = door()
               const storage = useStorage(arriving.opened)
               const uploading = quiet(send())
               await storage.started
-              await revokeToken()
+              await deleteToken()
               arriving.open()
               // The upload reads the token again itself, and says so.
               const refused = 'Upload token has expired or been revoked.'
@@ -5774,15 +5764,13 @@ suite.sequential('MCP against disposable PostgreSQL', () => {
             })
 
             describe('by a named token', () => {
-              const revokeToken = () =>
+              const deleteToken = () =>
                 integrations.runIntegrationCommand(alex(), {
-                  action: 'revoke-token',
+                  action: 'delete-token',
                   id: 'token-agent',
                 })
               const tokenRow = () =>
-                prisma.apiToken.findUniqueOrThrow({
-                  where: { id: 'token-agent' },
-                })
+                prisma.apiToken.findUnique({ where: { id: 'token-agent' } })
               /** As an edit of the token's scopes would leave it. */
               const narrow = (scopes: string[]) =>
                 prisma.apiToken.update({
@@ -5798,7 +5786,7 @@ suite.sequential('MCP against disposable PostgreSQL', () => {
                 ])
               })
               const changes: Array<[string, () => Promise<unknown>]> = [
-                ['revoking it', revokeToken],
+                ['deleting it', deleteToken],
                 [
                   'taking files:upload away from it',
                   () => narrow(['mcp', 'files:read', 'files:content']),

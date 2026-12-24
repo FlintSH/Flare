@@ -148,19 +148,8 @@ describeMatrix(
       )
       expect(ssrfRes.status).toBe(400)
 
-      // Other user cannot revoke/delete/rotate owner's token
+      // Other user cannot delete owner's token
       currentSession = sessionFor(world.users.other, DEFAULT_PERMISSIONS)
-      expect(
-        (
-          await integrations.POST(
-            jsonPost(
-              '/api/integrations',
-              { action: 'revoke-token', id: tokId },
-              { origin: MATRIX_ORIGIN }
-            )
-          )
-        ).status
-      ).toBe(400)
       expect(
         (
           await integrations.POST(

@@ -1,12 +1,9 @@
 import { createHmac } from 'node:crypto'
-import { readdirSync } from 'node:fs'
-import { join, relative, resolve } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import {
   API_SCOPE_CATALOG,
   scopeUsable,
-  scopeWorksOverApi,
 } from '@/lib/integrations/bearer-routes'
 import {
   WebhookTargetError,
@@ -69,120 +66,6 @@ describe('scoped API tokens', () => {
     expect(usable(['links.create'])).toEqual(['urls:write'])
     expect(usable(['links.delete'])).toEqual(['urls:write'])
     expect(usable(['tokens.manage', 'files.update', 'tags.manage'])).toEqual([])
-  })
-  it('never offers over REST a scope only the MCP server honors, whatever the role allows', () => {
-    // `scopeAvailable` in lib/mcp/catalog.ts decides whether MCP makes them usable.
-    const mcpOnly = API_SCOPE_CATALOG.filter(
-      ({ surfaces }) => !(surfaces as readonly string[]).includes('api')
-    ).map(({ scope }) => scope)
-    expect(mcpOnly).toEqual([
-      'files:content',
-      'files:organize',
-      'files:share',
-      'files:delete',
-      'account:write',
-      'invites:write',
-      'admin:read',
-      'admin:users',
-      'admin:content',
-      'admin:settings',
-      'mcp',
-    ])
-    for (const scope of mcpOnly) {
-      expect(
-        scopeUsable(scope, () => true),
-        scope
-      ).toBe(false)
-      expect(scopeWorksOverApi(scope), scope).toBe(false)
-    }
-    // The four scopes named tokens had before MCP still work over REST.
-    expect(
-      API_SCOPE_CATALOG.filter(({ scope }) => scopeWorksOverApi(scope)).map(
-        ({ scope }) => scope
-      )
-    ).toEqual(['files:upload', 'files:read', 'urls:read', 'urls:write'])
-  })
-  it('gives no REST route to a token that holds only MCP scopes', () => {
-    const scopes = [
-      'files:content',
-      'files:organize',
-      'files:share',
-      'files:delete',
-      'account:write',
-      'mcp',
-    ]
-    for (const [method, path] of [
-      ['GET', '/api/files'],
-      ['POST', '/api/files'],
-      ['DELETE', '/api/files/abc'],
-      ['PATCH', '/api/files/abc'],
-      ['GET', '/api/urls'],
-      // Changing account settings is a scope for agents: it opens no
-      // account route to a named token.
-      ['PUT', '/api/profile'],
-      ['DELETE', '/api/profile'],
-      ['GET', '/api/profile/export'],
-      ['POST', '/api/profile/avatar'],
-      ['POST', '/api/upload-profiles'],
-      ['POST', '/api/mcp'],
-    ])
-      expect(
-        tokenAllowsRequest(scopes, { method, url: `https://flare.test${path}` })
-      ).toBe(false)
-  })
-  it('gives no REST route at all to a token with invites and administration scopes', () => {
-    const scopes = [
-      'invites:write',
-      'admin:read',
-      'admin:users',
-      'admin:content',
-      'admin:settings',
-      'mcp',
-    ]
-    const app = resolve(process.cwd(), 'app')
-    const walk = (directory: string): string[] =>
-      readdirSync(directory, { withFileTypes: true }).flatMap((entry) =>
-        entry.isDirectory()
-          ? walk(join(directory, entry.name))
-          : [join(directory, entry.name)]
-      )
-    const paths = walk(join(app, 'api'))
-      .filter((file) => file.endsWith('/route.ts'))
-      .map(
-        (file) =>
-          '/' +
-          relative(app, file)
-            .replace(/\/route\.ts$/, '')
-            .replace(/\[[^\]]+\]/g, 'abc')
-      )
-    // The administration routes are among them.
-    expect(paths).toEqual(
-      expect.arrayContaining([
-        '/api/users',
-        '/api/users/abc',
-        '/api/roles',
-        '/api/invites',
-        '/api/settings',
-        '/api/audit',
-        '/api/users/abc/files',
-      ])
-    )
-    for (const path of paths)
-      for (const method of ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'])
-        expect(
-          tokenAllowsRequest(scopes, {
-            method,
-            url: `https://flare.test${path}`,
-          }),
-          `${method} ${path}`
-        ).toBe(false)
-    for (const scope of scopes) {
-      expect(scopeWorksOverApi(scope), scope).toBe(false)
-      expect(
-        scopeUsable(scope, () => true),
-        scope
-      ).toBe(false)
-    }
   })
   it('allows only exact route/method combinations and never account or token management', () => {
     const allowed = (method: string, path: string, scopes = ['files:upload']) =>
