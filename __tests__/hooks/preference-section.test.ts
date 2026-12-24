@@ -1,11 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import {
-  PROFILE_ANCHOR_ALIASES,
   PROFILE_SECTIONS,
-  PROFILE_SECTION_ALIASES,
   SETTINGS_SECTIONS,
-  SETTINGS_SECTION_ALIASES,
 } from '@/lib/preferences/navigation'
 
 import { usePreferenceSection } from '@/hooks/use-preference-section'
@@ -87,24 +84,12 @@ function render(
   initialSection: (typeof SETTINGS_SECTIONS)[number] = 'appearance'
 ) {
   return renderWith(() =>
-    usePreferenceSection(
-      SETTINGS_SECTIONS,
-      initialSection,
-      SETTINGS_SECTION_ALIASES
-    )
+    usePreferenceSection(SETTINGS_SECTIONS, initialSection)
   )
 }
 
-/** The Profile page, as the server renders it for an address it can't see whole. */
 function renderProfile() {
-  return renderWith(() =>
-    usePreferenceSection(
-      PROFILE_SECTIONS,
-      'account',
-      PROFILE_SECTION_ALIASES,
-      PROFILE_ANCHOR_ALIASES
-    )
-  )
+  return renderWith(() => usePreferenceSection(PROFILE_SECTIONS, 'security'))
 }
 
 function flushFrames() {
@@ -115,7 +100,8 @@ function flushFrames() {
 
 beforeEach(() => {
   harness.slots = []
-  href = 'https://flare.example/dashboard/settings?section=advanced&recovery=1'
+  href =
+    'https://flare.example/dashboard/settings?section=appearance&recovery=1#advanced-styles'
   listeners = new Map()
   frames = new Map()
   nextFrame = 0
@@ -158,14 +144,10 @@ afterEach(() => {
 })
 
 describe('preference browser navigation', () => {
-  it('replaces a legacy entry and reveals only its target disclosure after rendering', () => {
+  it('reveals only the disclosure around its target after rendering', () => {
     const unrelatedDisclosure = new Details()
     expect(render()[0]).toBe('appearance')
-    expect(history.replaceState).toHaveBeenCalledWith(
-      null,
-      '',
-      '/dashboard/settings?section=appearance&recovery=1#advanced-styles'
-    )
+    expect(history.replaceState).not.toHaveBeenCalled()
     expect(history.pushState).not.toHaveBeenCalled()
     expect(target!.scrollIntoView).not.toHaveBeenCalled()
     flushFrames()
@@ -188,18 +170,19 @@ describe('preference browser navigation', () => {
     expect(frames.size).toBe(0)
   })
 
-  it('restores aliased sections and default sections with back and forward', () => {
+  it('restores sections and the default section with back and forward', () => {
     render()
-    href = 'https://flare.example/dashboard/settings?section=about'
-    listeners.get('popstate')!()
-    expect(render()[0]).toBe('general')
-    expect(href).toContain('?section=general#instance-information')
     href = 'https://flare.example/dashboard/settings'
     listeners.get('popstate')!()
     expect(render()[0]).toBe('general')
     href = 'https://flare.example/dashboard/settings?section=email'
     listeners.get('popstate')!()
     expect(render()[0]).toBe('email')
+    // The server refuses a repeated section as well.
+    href =
+      'https://flare.example/dashboard/settings?section=email&section=email'
+    listeners.get('popstate')!()
+    expect(render()[0]).toBe('general')
   })
 
   it('updates the visible section while letting a Next link manage history', () => {
@@ -246,25 +229,6 @@ describe('preference browser navigation', () => {
     expect(frames.size).toBe(0)
   })
 
-  it('follows a card that moved to another section, and reveals it there', () => {
-    href = 'https://flare.example/dashboard/profile?section=account#password'
-    expect(renderProfile()[0]).toBe('security')
-    expect(history.replaceState).toHaveBeenCalledWith(
-      null,
-      '',
-      '/dashboard/profile?section=security#password'
-    )
-    expect(history.pushState).not.toHaveBeenCalled()
-    flushFrames()
-    expect(target!.scrollIntoView).toHaveBeenCalledOnce()
-
-    // Back to an entry that still has the old address.
-    href = 'https://flare.example/dashboard/profile?section=appearance'
-    listeners.get('popstate')!()
-    expect(renderProfile()[0]).toBe('account')
-    expect(href).toBe('https://flare.example/dashboard/profile?section=account')
-  })
-
   it('puts a revealed card back while the page loads, until the reader moves it', () => {
     vi.useFakeTimers()
     const observers: {
@@ -290,9 +254,8 @@ describe('preference browser navigation', () => {
     vi.stubGlobal('document', { body, getElementById: vi.fn(() => target) })
 
     href =
-      'https://flare.example/dashboard/profile?section=account#login-history'
+      'https://flare.example/dashboard/profile?section=security#login-history'
     renderProfile()
-    // One for the address as it arrived, one for where its card is now.
     const settling = observers.at(-1)!
     expect(settling.observe).toHaveBeenCalledWith(body)
     flushFrames()

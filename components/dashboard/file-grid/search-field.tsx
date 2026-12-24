@@ -10,14 +10,13 @@ import {
 
 import { Search, X } from 'lucide-react'
 
-import { useFindHost } from '@/components/find/find-host'
 import type {
   SuggestionControls,
   SuggestionState,
 } from '@/components/find/library-suggestions'
 import { onDemand } from '@/components/shared/on-demand'
 
-import { asLink, linkCarriesCredential, searchHold } from '@/lib/client/give'
+import { pasteIsWhole, searchHold } from '@/lib/client/give'
 import type { LibraryFilters } from '@/lib/library/contract'
 import type { FilterToken, Narrowing } from '@/lib/library/narrowing'
 import { cn } from '@/lib/utils'
@@ -34,11 +33,6 @@ const APPLY_MS = 250
 const tokenClassName =
   'group inline-flex h-7 min-w-0 max-w-full items-center gap-1 rounded-md border border-border/70 bg-muted pl-2 pr-1.5 text-xs font-medium transition-colors hover:border-border hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring'
 
-/**
- * Whether a paste goes to the field whole: more than one line, a secret or
- * a link carrying a credential. A pasted secret (or credential link)
- * replaces what's there, so it's judged, and held back, on its own.
- */
 function fieldCrowded(
   tokens: readonly FilterToken[],
   text: string,
@@ -48,14 +42,6 @@ function fieldCrowded(
   return (
     tokens.length > 0 && (several || Boolean(text) || cut === tokens[0].label)
   )
-}
-
-function pasteIsWhole(pasted: string) {
-  const alone = searchHold(pasted).reason
-  const credentialLink =
-    alone === 'link' &&
-    Boolean(linkCarriesCredential(asLink(pasted.trim()) ?? ''))
-  return /\n/.test(pasted.trim()) || alone === 'secret' || credentialLink
 }
 
 /**
@@ -344,7 +330,6 @@ export function SearchField({
   /** The input, for focus that comes back to the field. */
   inputRef?: RefObject<HTMLInputElement | null>
 }) {
-  const { features, manageTags } = useFindHost()
   const {
     text,
     listable,
@@ -476,8 +461,7 @@ export function SearchField({
               }
               if (event.key === 'Enter') {
                 event.preventDefault()
-                if (showList && (event.metaKey || event.ctrlKey))
-                  return controls.current?.copy()
+                if (showList && (event.metaKey || event.ctrlKey)) return
                 // The row the keys are on runs; otherwise the words are the
                 // search, and the list is put away.
                 if (showList && controls.current?.run()) return
@@ -538,8 +522,6 @@ export function SearchField({
           listId={listId}
           controlsRef={controls}
           onState={setList}
-          features={features}
-          onManageTags={manageTags}
           close={(restoreFocus) => {
             setSuggesting(false)
             // A row that went somewhere took the keys with it. One that

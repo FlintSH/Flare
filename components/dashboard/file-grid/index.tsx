@@ -39,7 +39,7 @@ import {
   MoveFilesDialog,
   TagManager,
 } from '@/components/dashboard/library-dialogs'
-import { useFindHost } from '@/components/find/find-host'
+import { useManageTags } from '@/components/find/find-host'
 import { FolderBrowser } from '@/components/folders/folder-browser'
 import { PageHeader, pagePanelClassName } from '@/components/layout/page-header'
 
@@ -398,7 +398,7 @@ function FileLibrary({
   const client = useQueryClient()
   const { user, can } = usePermissions()
   // Search and links elsewhere can ask for a new tag: `?new=tag`.
-  const { manageTags } = useFindHost()
+  const manageTags = useManageTags()
   useNewIntent('tag', () => manageTags('new'), can('tags.manage'))
   const libraryHeading = useRef<HTMLHeadingElement>(null)
   const selectionBar = useRef<HTMLDivElement>(null)

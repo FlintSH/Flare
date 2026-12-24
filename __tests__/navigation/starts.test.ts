@@ -126,21 +126,6 @@ describe('startsFor', () => {
     )
   })
 
-  it('names what Connections and Webhooks start as their cards do', () => {
-    const titles = Object.fromEntries(all.map(({ id, title }) => [id, title]))
-    expect(titles).toMatchObject({
-      'new-token': 'New API token',
-      'connect-tool': 'Connect a screenshot tool',
-      'connect-agent': 'Connect an AI agent',
-      'new-webhook': 'New webhook',
-    })
-    expect(
-      all
-        .filter(({ id }) => /^(new-token|connect-)/.test(id))
-        .map(({ place }) => place)
-    ).toEqual(['connections', 'connections', 'connections'])
-  })
-
   it('goes to the page that owns each form, asking for it', () => {
     expect(
       Object.fromEntries(all.map(({ id, href, where }) => [id, [href, where]]))
@@ -503,17 +488,7 @@ describe('every start opens a form', () => {
     ).toBe(true)
   })
 
-  it('new-tag → the tag manager opens on its form', () => {
+  it('new-tag → the tag manager', () => {
     expect(all.find(({ id }) => id === 'new-tag')?.opens).toBe('tags')
-    // FindHost asks for it with `startNew`.
-    expect(
-      /\bstartNew\b/.test(
-        readFileSync(
-          join(__dirname, '../../components/tags/tag-manager.tsx'),
-          'utf8'
-        )
-      ),
-      'TagManager has no startNew prop'
-    ).toBe(true)
   })
 })

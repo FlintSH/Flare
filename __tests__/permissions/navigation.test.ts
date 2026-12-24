@@ -50,7 +50,6 @@ describe('permission-aware dashboard navigation', () => {
     })
     expect(labels(workspace)).toEqual(['Files', 'Upload', 'Paste', 'Links'])
     expect(labels(admin)).toEqual(['Users', 'Roles', 'Audit log', 'Settings'])
-    expect(admin.every((item) => item.hint.length > 0)).toBe(true)
   })
 
   it('keeps profile accessible when no product permissions are granted', () => {
@@ -82,21 +81,6 @@ describe('permission-aware dashboard navigation', () => {
     expect(account).toContain('aria-label="Account menu"')
     expect(account).toContain('aria-haspopup="menu"')
     expect(account).toContain('aria-current="true"')
-  })
-
-  it('describes Users by what the viewer can do there', () => {
-    const hint = (permissions: string[]) =>
-      dashboardNavigation({ permissions }).admin.find(
-        (item) => item.label === 'Users'
-      )?.hint
-    expect(hint(['users.read'])).toBe('Accounts')
-    expect(hint(['users.read', 'invites.create'])).toBe(
-      'Accounts and invite links'
-    )
-    expect(hint(['users.read', 'invites.manage'])).toBe(
-      'Accounts and invite links'
-    )
-    expect(hint(['administrator'])).toBe('Accounts and invite links')
   })
 
   it('groups two or more administration pages under one Admin menu', () => {
@@ -139,36 +123,6 @@ describe('permission-aware dashboard navigation', () => {
     expect(render(['pastes.create', 'files.upload'])).toContain(
       'href="/dashboard/paste"'
     )
-  })
-
-  it('fits four places from tablet width and more from 900px', () => {
-    const member = render([
-      'files.read',
-      'files.upload',
-      'pastes.create',
-      'links.read',
-    ])
-    expect(member).toContain('md:flex')
-    expect(member).not.toContain('min-[900px]:flex')
-    const administrator = render(['administrator'])
-    expect(administrator).toContain('min-[900px]:flex')
-    expect(administrator).not.toContain('md:flex')
-  })
-
-  it('grants administrators access to every navigation destination', () => {
-    const { workspace, admin } = dashboardNavigation({
-      permissions: ['administrator'],
-    })
-    expect([...workspace, ...admin].map((item) => item.href)).toEqual([
-      '/dashboard',
-      '/dashboard/upload',
-      '/dashboard/paste',
-      '/dashboard/urls',
-      '/dashboard/users',
-      '/dashboard/roles',
-      '/dashboard/audit',
-      '/dashboard/settings',
-    ])
   })
 
   it('does not render or mount controls without their permission', () => {

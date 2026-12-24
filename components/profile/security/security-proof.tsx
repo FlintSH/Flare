@@ -81,7 +81,7 @@ function SsoProof({ busy }: { busy: boolean }) {
         disabled={busy}
         onClick={() =>
           signIn('oidc', {
-            callbackUrl: '/dashboard/profile#sign-in-security',
+            callbackUrl: '/dashboard/profile?section=security#sign-in-security',
           })
         }
       >

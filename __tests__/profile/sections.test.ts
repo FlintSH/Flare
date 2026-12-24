@@ -266,31 +266,12 @@ describe('profile sections', () => {
     expect(cards()).toEqual(['sign-in security', 'sessions and history'])
   })
 
-  it.each([
-    ['?section=account#password', 'password'],
-    ['?section=account#sign-in-security', 'sign-in-security'],
-    ['?section=account#active-sessions', 'active-sessions'],
-    ['#active-sessions', 'active-sessions'],
-  ])('opens Security for the old address %s', (address, anchor) => {
-    // As the server renders it: it never sees the fragment.
-    open(address, { initialSection: 'account' })
+  it('opens the card an address names', () => {
+    open('?section=security#sign-in-security', { initialSection: 'security' })
     expect(screen.getByRole('heading', { name: 'Security' })).toBeTruthy()
-    expect(window.location.search + window.location.hash).toBe(
-      `?section=security#${anchor}`
-    )
-    expect(document.getElementById(anchor)?.closest('[hidden]')).toBeNull()
+    const card = document.getElementById('sign-in-security')!
+    expect(card.closest('[hidden]')).toBeNull()
   })
-
-  it.each(['?section=appearance', '?section=account#workspace-appearance'])(
-    'opens Account for the old appearance address %s',
-    (address) => {
-      open(address)
-      expect(screen.getByRole('heading', { name: 'Account' })).toBeTruthy()
-      expect(window.location.search + window.location.hash).toBe(
-        '?section=account'
-      )
-    }
-  )
 })
 
 describe('profile invites', () => {

@@ -100,10 +100,7 @@ import type { CustomizationState } from '@/lib/customization/schema'
 import { getDocumentationUrl } from '@/lib/documentation'
 import { reachableFromCloud } from '@/lib/mcp/clients'
 import { CUSTOM_STYLES_PERMISSION } from '@/lib/permissions/settings'
-import {
-  SETTINGS_SECTIONS,
-  SETTINGS_SECTION_ALIASES,
-} from '@/lib/preferences/navigation'
+import { SETTINGS_SECTIONS } from '@/lib/preferences/navigation'
 import Link from '@/lib/router/link'
 import { useRouter } from '@/lib/router/navigation'
 import { EXPORT_LIFETIME_CHOICES } from '@/lib/users/export-shared'
@@ -446,8 +443,7 @@ export function InstanceSettings({
   const mcpUrl = `${publicAddress ?? browserAddress}/api/mcp`
   const [activeSection, setSection] = usePreferenceSection(
     SETTINGS_SECTIONS,
-    initialSection,
-    SETTINGS_SECTION_ALIASES
+    initialSection
   )
   const [studioDirty, setStudioDirty] = useState(false)
   // A save finishing after a reset would put the old classic colors back in

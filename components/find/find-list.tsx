@@ -51,7 +51,7 @@ export function FindList({
     >
       {find.reason === 'secret' && (
         <p className="mb-1 flex items-center gap-2 rounded-lg bg-warning/10 px-3 py-2 text-xs text-warning">
-          <ShieldAlert className="h-4 w-4 shrink-0" aria-hidden="true" />
+          <ShieldAlert className="h-4 w-4 shrink-0" />
           Possible secret. Nothing was searched.
         </p>
       )}
@@ -62,7 +62,7 @@ export function FindList({
       )}
       {find.linkNoted && (
         <p className="mb-1 flex items-center gap-2 rounded-lg bg-warning/10 px-3 py-2 text-xs text-warning">
-          <ShieldAlert className="h-4 w-4 shrink-0" aria-hidden="true" />
+          <ShieldAlert className="h-4 w-4 shrink-0" />
           This link contains {find.linkNoted}. Nothing was searched.
         </p>
       )}

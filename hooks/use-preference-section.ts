@@ -1,12 +1,6 @@
-'use client'
-
 import { useCallback, useEffect, useState } from 'react'
 
-import {
-  type PreferenceAnchorAliases,
-  type PreferenceSectionAliases,
-  resolvePreferenceUrl,
-} from '@/lib/preferences/navigation'
+import { readPreferenceSection } from '@/lib/preferences/navigation'
 
 /** Event dispatched by the SPA router after programmatic navigation. */
 const ROUTER_NAVIGATE_EVENT = 'flare:navigate'
@@ -18,9 +12,7 @@ const READER_MOVES = ['wheel', 'touchstart', 'keydown', 'pointerdown'] as const
 
 export function usePreferenceSection<T extends string>(
   sections: readonly T[],
-  initialSection: T,
-  aliases?: PreferenceSectionAliases<T>,
-  anchors?: PreferenceAnchorAliases<T>
+  initialSection: T
 ) {
   const [navigation, setNavigation] = useState({
     section: initialSection,
@@ -32,23 +24,23 @@ export function usePreferenceSection<T extends string>(
     const sync = (event?: Event) => {
       const current = new URL(window.location.href)
       if (current.pathname !== ownerPathname) return
-      const { section, url } = resolvePreferenceUrl(
-        current,
+      const values = current.searchParams.getAll('section')
+      const section = readPreferenceSection(
+        // Match the server's rejection of repeated query parameters.
+        values.length > 1 ? values : values[0],
         sections,
-        sections[0] ?? initialSection,
-        aliases,
-        anchors
+        sections[0] ?? initialSection
       )
       // Native anchor links update the browser URL; also sync the router so a
       // later save/refresh keeps that anchor instead of restoring its old URL.
-      if (url.href !== window.location.href || event?.type === 'hashchange') {
+      if (event?.type === 'hashchange') {
         window.history.replaceState(
           null,
           '',
-          url.pathname + url.search + url.hash
+          current.pathname + current.search + current.hash
         )
       }
-      setNavigation({ section, hash: url.hash })
+      setNavigation({ section, hash: current.hash })
     }
     sync()
     window.addEventListener('popstate', sync)
@@ -59,7 +51,7 @@ export function usePreferenceSection<T extends string>(
       window.removeEventListener('hashchange', sync)
       window.removeEventListener(ROUTER_NAVIGATE_EVENT, sync)
     }
-  }, [aliases, anchors, initialSection, sections])
+  }, [initialSection, sections])
 
   useEffect(() => {
     if (!navigation.hash) return
