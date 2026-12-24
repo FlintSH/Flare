@@ -207,7 +207,6 @@ A push to a pull request starts every workflow at once, so the slowest job decid
 | **Docker Test**            | Docker Build Test, one per platform | Builds from scratch with Docker's own builder and keeps no cache; ffmpeg and curl compile beside the app, and the test database starts while the image builds                                 |
 | **Documentation**          | check, browser (two groups)         | Runs the browser tests in two jobs beside the source checks, with one worker per core, and installs the browser while the site builds                                                         |
 | **Documentation Releases** | releases                            | Builds one release per core, and is skipped when a pull request cannot change the release site                                                                                                |
-| **PR Preview Image**       | image                               | Starts beside the preview tooling tests instead of after them, skips the repeated type check, and compresses its one-day artifact quickly rather than tightly                                 |
 
 Keep these properties when you change a workflow:
 
