@@ -1,8 +1,9 @@
-import { mkdtemp, rm, stat } from 'node:fs/promises'
+import { randomUUID } from 'node:crypto'
+import { mkdir, mkdtemp, readdir, rm, stat } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Readable } from 'node:stream'
-import { describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 
 import { LocalStorageProvider } from '@/lib/storage/providers/local'
 
@@ -56,4 +57,67 @@ describe('local data export ZIPs', () => {
       }
     }
   )
+})
+
+describe('the folder of a deleted upload', () => {
+  const originalCwd = process.cwd()
+  const provider = new LocalStorageProvider()
+  let dir: string
+
+  beforeEach(async () => {
+    dir = await mkdtemp(join(tmpdir(), 'flare-local-folders-'))
+    process.chdir(dir)
+  })
+  afterEach(async () => {
+    process.chdir(originalCwd)
+    await rm(dir, { recursive: true, force: true })
+  })
+
+  const upload = async (path: string) => {
+    await provider.uploadFile(Buffer.from('bytes'), path, 'text/plain')
+    return path
+  }
+
+  it('goes with its file, and the account’s folder stays', async () => {
+    await provider.deleteFile(await upload(`uploads/u1/${randomUUID()}/a.txt`))
+    expect(await readdir('uploads/u1')).toEqual([])
+  })
+
+  it('stays while it holds anything else', async () => {
+    const folder = `uploads/u1/${randomUUID()}`
+    const path = await upload(`${folder}/a.txt`)
+    await upload(`${folder}/a.txt.${randomUUID()}.tmp`)
+    await mkdir(`${folder}/empty`)
+    await provider.deleteFile(path)
+    expect(await readdir(folder)).toHaveLength(2)
+  })
+
+  it.each([
+    'uploads/a.txt',
+    'uploads/u1/a.txt',
+    'uploads/avatars/a.jpg',
+    'uploads/favicons/1.png',
+    'uploads/.exports/a.zip',
+    'uploads/.flare-health/probe.txt',
+  ])('stays when other files share it: %s', async (path) => {
+    await provider.deleteFile(await upload(path))
+    expect(await readdir(join(path, '..'))).toEqual([])
+  })
+
+  it('never gets in the way of the account’s other uploads', async () => {
+    let failed = 0
+    await Promise.all(
+      Array.from({ length: 16 }, async () => {
+        for (let i = 0; i < 40; i++) {
+          const path = `uploads/u1/${randomUUID()}/a.txt`
+          await upload(path).then(
+            () => provider.deleteFile(path),
+            () => failed++
+          )
+        }
+      })
+    )
+    expect(failed).toBe(0)
+    expect(await readdir('uploads/u1')).toEqual([])
+  })
 })

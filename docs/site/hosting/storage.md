@@ -12,7 +12,7 @@ Session records, login history, and [audit events](/admin/audit) are stored in P
 
 ## Local storage
 
-Local storage writes beneath the application's `uploads` directory: **`/app/uploads` in the official container**. Mount a persistent volume there. The app runs as UID/GID `1001`; its entrypoint prepares upload-directory ownership on startup.
+Local storage writes beneath the application's `uploads` directory: **`/app/uploads` in the official container**. Mount a persistent volume there. The app runs as UID/GID `1001`; its entrypoint prepares upload-directory ownership on startup. Every upload has a folder of its own, `uploads/<account>/<id>`, which is deleted with its file. Folders that earlier versions left empty do no harm. To remove them, stop Flare and run `find /path/to/uploads -mindepth 2 -maxdepth 2 -type d -empty -delete`.
 
 Use local storage when one server has enough disk and you want the fewest moving parts. File previews and downloads stream through the Flare app, so server disk speed and network bandwidth influence transfers. The app supports range reads for media seeking.
 
