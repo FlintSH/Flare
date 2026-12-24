@@ -411,6 +411,8 @@ Once the selected repairs are verified, restart the app with `docker compose sta
 
 Each scheduled [file expiration](/guide/uploading#set-an-expiration) is a row in the `Event` table. Every application process checks for due rows every **5 seconds** and claims up to 10 at a time with a conditional database update, so two processes never apply the same expiration. A claim that hasn't finished after **5 minutes**, for example because its process stopped, is claimed again, and failure recording checks the active claim timestamp so a stalled worker whose lease expired cannot overwrite a replacement worker's claim. A failed attempt is retried **1, 5 and 30 minutes** later. If the last retry fails too, the row is marked `FAILED` and the file keeps its state until its owner schedules the expiration again. Completed and failed rows are deleted **30 days** after they finish. Pending rows survive restarts, so restoring a backup restores them too.
 
+When ten or more files are due, a process goes on with the next ten at once, as long as at least one of the last ten was applied.
+
 Inspect expiry jobs with read-only SQL:
 
 ```sh

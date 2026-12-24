@@ -265,6 +265,28 @@ describe('the expiry poller', () => {
   )
 })
 
+describe('whether more files may be due', () => {
+  it.each([
+    ['a full batch was applied', 10, 0, true],
+    ['one job of a full batch was applied', 10, 9, true],
+    ['every job of a full batch failed', 10, 10, false],
+    ['the batch was not full', 9, 0, false],
+    ['nothing was due', 0, 0, false],
+  ])('when %s', async (_case, jobs, failures, more) => {
+    mocks.findDue.mockResolvedValue(Array.from({ length: jobs }, () => job()))
+    mocks.updateEvents.mockResolvedValue({ count: 1 })
+    for (let index = 0; index < failures; index++)
+      mocks.transaction.mockRejectedValueOnce(new Error('Storage failure'))
+    expect(await processDueExpirations()).toBe(more)
+  })
+
+  it('leaves the rest to another process that claimed every job', async () => {
+    mocks.findDue.mockResolvedValue(Array.from({ length: 10 }, () => job()))
+    mocks.updateEvents.mockResolvedValue({ count: 0 })
+    expect(await processDueExpirations()).toBe(false)
+  })
+})
+
 describe('upload-time expiration', () => {
   const user: AuthenticatedUser = {
     id: 'owner-1',

@@ -13,8 +13,8 @@ export function startFileExpiryWorker() {
     everyMs: 5_000,
     logger,
     failure: 'File expiry is unavailable; retrying on the next poll.',
-    run: async () => {
-      await processDueExpirations()
+    run: async (worker) => {
+      if (await processDueExpirations()) worker.runAgainIn(0)
       if (pruneAt <= Date.now())
         pruneAt = (await pruneFinishedExpirations())
           ? 0
