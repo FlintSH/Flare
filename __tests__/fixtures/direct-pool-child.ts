@@ -29,6 +29,8 @@ async function untilPool(limitMs: number): Promise<number | null> {
 }
 
 async function open(shortCode: string) {
+  // A click opens a connection for writes, which `lazy` doesn't count.
+  if (scenario === 'lazy') return
   const started = Date.now()
   const response = await follow(
     new Request(`http://localhost/u/${shortCode}`),
@@ -74,15 +76,13 @@ await prisma.shortenedUrl.create({
 
 try {
   const select = { id: true, name: true } as const
-  // A click opens a connection for writes, which `lazy` doesn't count.
-  const redirects = scenario !== 'lazy'
   // The first requests go through Prisma while the pool connects.
-  if (redirects) result.firstRedirect = await open(tag)
+  result.firstRedirect = await open(tag)
   result.firstFile = await findFile({ id: `${tag}f` }, select)
   result.readyAfterMs = await untilPool(
     scenario === 'unsupported' ? 1500 : 8000
   )
-  if (redirects) result.redirect = await open(tag)
+  result.redirect = await open(tag)
   result.file = await findFile(
     { userUrlId: tag, filename: 'hello.txt' },
     select
