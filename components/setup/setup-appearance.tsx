@@ -25,7 +25,7 @@ import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { RadioGroup } from '@/components/ui/radio-group'
 
-import { apiRequest } from '@/lib/client/request'
+import { RefusedRequest, apiRequest } from '@/lib/client/request'
 import { DARK_PALETTE } from '@/lib/customization/defaults'
 import {
   type AppearanceDocument,
@@ -70,31 +70,20 @@ async function publishAppearance(
   revision: CustomizationState['revision'],
   document: AppearanceDocument
 ): Promise<SaveResult> {
-  let conflict = false
   try {
-    const response = await fetch('/api/customization', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ action: 'publish', revision, document }),
+    const data = await apiRequest<unknown>('/api/customization', {
+      body: { action: 'publish', revision, document },
+      fallback: 'Couldn’t save appearance settings. Try again.',
     })
-    const body = await response.json()
-    if (response.status === 409) {
-      conflict = true
-      throw new Error(
-        'Appearance changed in another tab. Reload and review your choices before saving.'
-      )
-    }
-    if (!response.ok)
-      throw new Error(
-        body.error || 'Couldn’t save appearance settings. Try again.'
-      )
-    return { ok: true, settings: customizationSchema.parse(body.data) }
+    return { ok: true, settings: customizationSchema.parse(data) }
   } catch (cause) {
+    const conflict = cause instanceof RefusedRequest && cause.status === 409
     return {
       ok: false,
       conflict,
-      message:
-        cause instanceof Error
+      message: conflict
+        ? 'Appearance changed in another tab. Reload and review your choices before saving.'
+        : cause instanceof Error
           ? cause.message
           : 'Couldn’t save appearance settings. Try again.',
     }

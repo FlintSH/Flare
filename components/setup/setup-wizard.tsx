@@ -54,7 +54,7 @@ import { RadioGroup } from '@/components/ui/radio-group'
 import { Switch } from '@/components/ui/switch'
 
 import { signIn } from '@/lib/auth/client'
-import { refusal } from '@/lib/client/request'
+import { refusal, sendRequest } from '@/lib/client/request'
 import Link from '@/lib/router/link'
 import { useRouter } from '@/lib/router/navigation'
 import {
@@ -190,13 +190,9 @@ async function createInstance(
   data: SetupData,
   onCreated: () => void
 ): Promise<CreateOutcome> {
-  const response = await fetch('/api/setup', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(data),
-  })
-  if (!response.ok)
-    throw await refusal(response, 'Couldn’t create your instance. Try again.')
+  const fallback = 'Couldn’t create your instance. Try again.'
+  const response = await sendRequest('/api/setup', { body: data, fallback })
+  if (!response.ok) throw await refusal(response, fallback)
   onCreated()
   try {
     const session = await signIn('credentials', {

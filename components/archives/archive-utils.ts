@@ -244,7 +244,10 @@ export function archivePreviewKind(
 }
 
 export function archiveErrorMessage(error: unknown) {
-  return error instanceof Error ? error.message : ARCHIVE_REQUEST_FAILED
+  // A TypeError is a lost connection, in the browser's words.
+  return error instanceof Error && !(error instanceof TypeError)
+    ? error.message
+    : ARCHIVE_REQUEST_FAILED
 }
 
 function sleep(ms: number, signal?: AbortSignal) {

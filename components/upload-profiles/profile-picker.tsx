@@ -14,7 +14,6 @@ import {
   SelectValue,
 } from '@/components/ui/select'
 
-import { RefusedRequest } from '@/lib/client/request'
 import Link from '@/lib/router/link'
 import {
   UPLOAD_DEFAULTS,
@@ -49,14 +48,12 @@ export function useUploadProfiles(refreshKey = 0) {
     '/api/upload-profiles',
     { key: [refreshKey], retry: false, enabled }
   )
-  const failure = enabled ? profiles.error : null
   return {
     data: enabled ? (profiles.data ?? null) : null,
-    error: !failure
-      ? ''
-      : failure instanceof RefusedRequest
+    error:
+      enabled && profiles.error
         ? 'Couldn’t load upload profiles. Try again.'
-        : failure.message,
+        : '',
   }
 }
 

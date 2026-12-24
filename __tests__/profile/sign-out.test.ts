@@ -161,7 +161,9 @@ describe('deleting your account', () => {
     fetchMock.mockResolvedValueOnce(new Response(null, { status: 204 }))
     vi.mocked(signOut).mockRejectedValueOnce(new TypeError('Failed to fetch'))
     await deleteAccount()
-    expect(shownError()).toBe('Failed to fetch')
+    expect(shownError()).toBe(
+      'Your account is deleted, but Flare couldn’t sign you out. Reload the page.'
+    )
     expect(harness.toast).not.toHaveBeenCalled()
   })
 })

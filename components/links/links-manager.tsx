@@ -71,17 +71,15 @@ const readable = (url: string) => url.replace(/^https:\/\//i, '')
 const problem = (failure: unknown, fallback: string) =>
   failure instanceof Error ? failure.message : fallback
 
+const LOAD_FAILED = 'Couldn’t load your links.'
+
 async function fetchLinks(signal?: AbortSignal) {
   const data = await apiRequest<{ urls?: ShortLink[] }>('/api/urls', {
     signal,
+    fallback: LOAD_FAILED,
   })
   return data.urls ?? []
 }
-
-const loadProblem = (failure: unknown) =>
-  failure instanceof RefusedRequest || !(failure instanceof Error)
-    ? 'Couldn’t load your links.'
-    : failure.message
 
 /**
  * The Links page: shorten a link, optionally under an ending of your own,
@@ -136,7 +134,7 @@ function AccountLinks() {
             // The list on screen, the new row included, stays right; only a
             // list that never loaded needs the error and Try again.
             if (quiet && loaded.current) return
-            setLoadError(loadProblem(failure))
+            setLoadError(problem(failure, LOAD_FAILED))
           }
         )
         .finally(() => {

@@ -77,7 +77,11 @@ export function usePreviewText(
       (error: unknown) =>
         settle({
           status: 'failed',
-          message: error instanceof Error ? error.message : failed(),
+          // A TypeError is a lost connection, in the browser's words.
+          message:
+            error instanceof Error && !(error instanceof TypeError)
+              ? error.message
+              : failed(),
         })
     )
     return () => controller.abort()
