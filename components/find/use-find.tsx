@@ -39,6 +39,7 @@ import { type FindResults } from '@/lib/search/contract'
 import type { TagView } from '@/lib/tags/schema'
 
 import { useAccountQuery, useAccountRefresh } from '@/hooks/use-account-query'
+import { useDebounced } from '@/hooks/use-debounced'
 import { useMatchCount } from '@/hooks/use-match-count'
 import { usePermissions } from '@/hooks/use-permissions'
 import { useToast } from '@/hooks/use-toast'
@@ -567,11 +568,7 @@ function useKeptOut(
   filters: LibraryFilters | undefined
 ) {
   // The words once typing pauses: what the counts are asked for.
-  const [settled, setSettled] = useState('')
-  useEffect(() => {
-    const timer = setTimeout(() => setSettled(trimmed), DEBOUNCE_MS)
-    return () => clearTimeout(timer)
-  }, [trimmed])
+  const settled = useDebounced(trimmed, DEBOUNCE_MS)
   const counted =
     !!filters &&
     (!reason || reason === 'short') &&
