@@ -33,7 +33,8 @@ interface Run {
 async function run(
   scenario: string,
   params: Record<string, string>,
-  extraEnv: Record<string, string> = {}
+  extraEnv: Record<string, string> = {},
+  fixture = 'direct-pool-child'
 ): Promise<Run> {
   const url = new URL(databaseUrl!)
   url.searchParams.set('schema', 'public')
@@ -52,11 +53,11 @@ async function run(
     ...extraEnv,
   })
 
-  const child = spawn(
-    'bun',
-    ['__tests__/fixtures/direct-pool-child.ts', scenario],
-    { cwd: repo, env, stdio: ['ignore', 'pipe', 'pipe'] }
-  )
+  const child = spawn('bun', [`__tests__/fixtures/${fixture}.ts`, scenario], {
+    cwd: repo,
+    env,
+    stdio: ['ignore', 'pipe', 'pipe'],
+  })
   children.add(child)
   let stdout = ''
   let stderr = ''
@@ -91,24 +92,31 @@ const file = { name: 'hello.txt' }
 
 suite('direct PostgreSQL pool under Bun', () => {
   it('saves counts and read events in groups, past a locked row, and leaves reads free', async () => {
-    const { result } = await run('counts', { connection_limit: '4' })
+    const { result } = await run(
+      'counts',
+      { connection_limit: '4' },
+      {},
+      'counts-child'
+    )
     expect(result.error).toBeUndefined()
+    // A redirect reads on the pool's first connection. Its click opens one
+    // for writes, which its audit event uses too.
+    expect(result.status).toBe(307)
+    expect(result.connectionsBefore).toEqual({ probe: 1, link: 0, write: 0 })
+    expect(result.connectionsAfterClick).toEqual({
+      probe: 0,
+      link: 1,
+      write: 1,
+    })
     expect(result.whileLockedMs as number).toBeLessThan(5000)
-    // Two redirects ran before.
-    expect(result.whileLocked).toEqual({
-      locked: [0, 0],
-      free: [30, 10],
-      clicks: 42,
-    })
-    expect(result.totals).toEqual({
-      locked: [40, 0],
-      free: [30, 10],
-      clicks: 42,
-    })
+    // A total at the end of its column stays there and stops no other.
+    const others = { free: [30, 10], full: [2_147_483_647, 0], clicks: 41 }
+    expect(result.whileLocked).toEqual({ locked: [0, 0], ...others })
+    expect(result.totals).toEqual({ locked: [40, 0], ...others })
     expect(result.readBesideWritesMs as number).toBeLessThan(700)
     expect(result.writeConnections).toBe(2)
     expect(result.commitSetting).toEqual([{ v: 'on' }])
-    expect(result.events).toBe(42)
+    expect(result.events).toBe(41)
     expect(result.event).toMatchObject({
       action: 'http.get',
       category: 'requests',

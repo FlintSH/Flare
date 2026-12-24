@@ -74,13 +74,15 @@ await prisma.shortenedUrl.create({
 
 try {
   const select = { id: true, name: true } as const
+  // A click opens a connection for writes, which `lazy` doesn't count.
+  const redirects = scenario !== 'lazy'
   // The first requests go through Prisma while the pool connects.
-  result.firstRedirect = await open(tag)
+  if (redirects) result.firstRedirect = await open(tag)
   result.firstFile = await findFile({ id: `${tag}f` }, select)
   result.readyAfterMs = await untilPool(
     scenario === 'unsupported' ? 1500 : 8000
   )
-  result.redirect = await open(tag)
+  if (redirects) result.redirect = await open(tag)
   result.file = await findFile(
     { userUrlId: tag, filename: 'hello.txt' },
     select
