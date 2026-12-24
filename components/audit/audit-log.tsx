@@ -7,8 +7,6 @@ import {
   AlertCircle,
   CheckCircle2,
   ChevronDown,
-  ChevronLeft,
-  ChevronRight,
   RefreshCw,
   Search,
   Shield,
@@ -18,6 +16,7 @@ import {
 
 import { PageHeader, pagePanelClassName } from '@/components/layout/page-header'
 import { PersonSearch } from '@/components/roles/person-search'
+import { Pager } from '@/components/shared/pager'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -1084,30 +1083,15 @@ function ActivitySection({
         </div>
       )}
       {!error && result && result.total > 0 && (
-        <div className="flex flex-wrap items-center justify-between gap-3 px-6 py-4">
-          <p className="text-xs text-muted-foreground">
-            Page {result.page} of {result.pages}
-          </p>
-          <div className="flex gap-2">
-            <Button
-              size="sm"
-              variant="outline"
-              disabled={loading || page <= 1}
-              onClick={() => onPage(page - 1)}
-            >
-              <ChevronLeft className="h-4 w-4" aria-hidden="true" />
-              Previous
-            </Button>
-            <Button
-              size="sm"
-              variant="outline"
-              disabled={loading || page >= result.pages || page >= 100000}
-              onClick={() => onPage(page + 1)}
-            >
-              Next
-              <ChevronRight className="h-4 w-4" aria-hidden="true" />
-            </Button>
-          </div>
+        <div className="px-6 py-4">
+          <Pager
+            label="Activity pages"
+            page={page}
+            // The log answers for no page beyond this one.
+            pages={Math.min(result.pages, 100000)}
+            busy={loading}
+            onPage={onPage}
+          />
         </div>
       )}
     </section>
