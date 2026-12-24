@@ -593,7 +593,7 @@ function NewFolderRow({
 }) {
   return (
     // Escape leaves the naming: the picker's frame sees to it.
-    <div className="space-y-1.5 p-1" data-naming-folder="">
+    <div className="space-y-1.5 p-1">
       <div className="flex items-center gap-1.5">
         <Input
           autoFocus

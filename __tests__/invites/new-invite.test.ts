@@ -82,7 +82,7 @@ async function show(address: string) {
       createElement(InviteManager, { context: 'profile' })
     )
   )
-  await screen.findByTestId('invite-limits')
+  await screen.findByText(/active invites?/)
 }
 const dialog = () => screen.queryByRole('dialog', { name: 'New invite' })
 

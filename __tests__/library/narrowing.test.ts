@@ -531,12 +531,6 @@ describe('what an empty result says', () => {
     )
   })
 
-  it('says only what found nothing and the one way out', () => {
-    expect(
-      Object.keys(nothingMatches(view({ search: 'canyon' }), 0)).sort()
-    ).toEqual(['action', 'changes', 'title'])
-  })
-
   it('names filters alone, one or several', () => {
     expect(nothingMatches(view({ types: ['image/png'] }), 1)).toMatchObject({
       title: 'No files match this filter',

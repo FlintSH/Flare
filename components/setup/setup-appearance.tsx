@@ -364,7 +364,6 @@ function AppearancePreview({
         <span>Dark appearance</span>
       </div>
       <div
-        data-setup-appearance-preview
         style={previewStyle(document)}
         className="overflow-hidden rounded-xl border bg-background text-foreground shadow-lg"
       >
