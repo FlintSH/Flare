@@ -114,18 +114,17 @@ describe('addresses with a null byte', () => {
         [
           '/owner/a%00.txt',
           '/owner/%00',
-          '/owner/a%00.txt/raw',
-          '/owner/a%00.txt/direct',
-          '/owner/a%00.txt/media',
-          '/owner/a%00.txt/embed',
-          '/u/a%00',
-          '/s/folders/a%00',
-          '/s/folders/token/files/a%00',
+          '/s/folders/abcdefghijklmnopqrstuvwx/files/a%00',
         ],
       ],
       [
         'application/json',
         [
+          '/owner/a%00.txt/raw',
+          '/owner/a%00.txt/direct',
+          '/owner/a%00.txt/media',
+          '/owner/a%00.txt/embed',
+          '/u/a%00',
           '/api/files/owner/a%00.txt',
           '/api/files/a%00/download',
           '/api/files/a%00/thumbnail',
@@ -221,6 +220,7 @@ describe('methods a route has no handler for', () => {
     vi.stubEnv(CORS_ENV, SITE)
     for (const path of [
       '/owner/file.txt/raw',
+      '/owner/a%00.txt/raw',
       '/owner/file.txt/direct',
       '/api/files/owner/file.txt',
       '/api/files/file-1/download',

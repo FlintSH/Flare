@@ -7,7 +7,6 @@ import { withRequestContext } from '@/lib/runtime/request-scope'
 import { isSetupPath } from '@/lib/setup/navigation'
 
 import { responseSentCheck } from './connections'
-import { renderNotFoundPage } from './html/not-found'
 import { serveStaticAsset } from './static'
 
 const GLOBAL_SECURITY_HEADERS: ReadonlyArray<readonly [string, string]> = [
@@ -116,19 +115,6 @@ export function createServerMiddleware(): MiddlewareHandler {
     const redirect = await evaluatePageMiddleware(rawRequest)
     if (redirect) {
       c.res = applySecurityHeaders(pathname, redirect)
-      return
-    }
-
-    // PostgreSQL can't store a null byte, so no name or ID has one. Looking
-    // one up would fail instead of finding nothing.
-    if (pathname.includes('%00')) {
-      const missing = pathname.startsWith('/api/')
-        ? Response.json(
-            { error: 'Not found' },
-            { status: 404, headers: { 'Cache-Control': 'private, no-store' } }
-          )
-        : await renderNotFoundPage()
-      c.res = applySecurityHeaders(pathname, missing)
       return
     }
 
