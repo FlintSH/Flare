@@ -1,3 +1,4 @@
+import { viaDirectPool } from '@/lib/database/pg'
 import { prisma } from '@/lib/database/prisma'
 
 import { VISUAL_MODEL } from './model'
@@ -8,21 +9,26 @@ import {
   prepareQuery,
 } from './vectors'
 
-/**
- * One account's vectors, kept in memory so a search reads them once. Each
- * search reads the rows written since shortly before the newest one seen.
- * Deleted files are dropped when the whole set is read again: after
- * `RELOAD_MS`, or sooner when a search finds one (`forgetAccount`).
- */
-type AccountVectors = {
-  ids: string[]
+/** The files one query read, their vectors back to back. */
+type Page = {
+  /** Null for a file read again since, or found deleted. */
+  ids: (string | null)[]
   frames: Uint8Array
-  /** Where each file's vectors start in `vectors`, in vectors. */
-  starts: Uint32Array
   vectors: Int8Array
   /** Each frame's `frameLengths`, in the order of `vectors`. */
   lengths: Float32Array
-  newest: Date
+}
+
+/**
+ * One account's vectors, kept in memory so a search reads them once. Each
+ * search reads the rows written since shortly before the newest one seen.
+ * Deleted files are left out once a search finds one (`forgetFiles`), and
+ * dropped when the whole set is read again after `RELOAD_MS`.
+ */
+type AccountVectors = {
+  /** Replaced, not changed: a search may be going through them. */
+  pages: Page[]
+  newest: number
   /** Rows written within `OVERLAP_MS` of `newest`, by file, as read. */
   recent: Map<string, number>
   loadedAt: number
@@ -33,6 +39,10 @@ type AccountVectors = {
 const CACHE_BYTES = 128 * 1024 ** 2
 /** The whole set is read again after this, dropping deleted files. */
 const RELOAD_MS = 10 * 60 * 1000
+/** Files read in one query; other requests are answered between two. */
+const PAGE_FILES = 4096
+/** Vectors scored before other requests are answered. */
+const YIELD_FRAMES = 16_384
 /**
  * Rows are read again from this long before the newest one seen: a row's
  * time is set just before it is written, so with several workers an earlier
@@ -43,147 +53,153 @@ const OVERLAP_MS = 5 * 60 * 1000
 type StoreState = {
   /** Least recently used first. */
   accounts: Map<string, AccountVectors>
-  bytes: number
   loading: Map<string, Promise<AccountVectors>>
 }
 
 const state: StoreState = {
   accounts: new Map(),
-  bytes: 0,
   loading: new Map(),
 }
 
-type Row = {
-  fileId: string
-  vectors: Uint8Array
-  frames: number
-  createdAt: Date
-}
+type ReadPage = Omit<Page, 'ids'> & { ids: string[]; times: number[] }
 
-function build(rows: Row[], base?: AccountVectors): AccountVectors {
+/** A page of the account's rows, oldest first. Null when there are none. */
+async function readPage(
+  userId: string,
+  where: string,
+  values: unknown[]
+): Promise<ReadPage | null> {
   const width = VISUAL_MODEL.dimensions
-  // Rows read again replace the copy already held.
-  const replaced = new Set(rows.map(({ fileId }) => fileId))
-  const kept: {
-    id: string
-    frames: number
-    vectors: Int8Array
-    lengths: Float32Array
-  }[] = []
-  if (base)
-    base.ids.forEach((id, index) => {
-      if (replaced.has(id)) return
-      const first = base.starts[index]
-      const frames = base.frames[index]
-      kept.push({
-        id,
-        frames,
-        vectors: base.vectors.subarray(first * width, (first + frames) * width),
-        lengths: base.lengths.subarray(first, first + frames),
-      })
-    })
-  for (const row of rows)
-    if (row.frames > 0 && row.vectors.length === row.frames * width) {
-      const vectors = new Int8Array(
-        row.vectors.buffer,
-        row.vectors.byteOffset,
-        row.vectors.length
-      )
-      kept.push({
-        id: row.fileId,
-        frames: row.frames,
-        vectors,
-        lengths: frameLengths(vectors, width),
-      })
-    }
-  const total = kept.reduce((sum, entry) => sum + entry.frames, 0)
-  const vectors = new Int8Array(total * width)
-  const lengths = new Float32Array(total)
-  const starts = new Uint32Array(kept.length)
-  const frames = new Uint8Array(kept.length)
-  let at = 0
-  kept.forEach((entry, index) => {
-    starts[index] = at
-    frames[index] = entry.frames
-    vectors.set(entry.vectors, at * width)
-    lengths.set(entry.lengths, at)
-    at += entry.frames
-  })
-  const newest = rows.reduce(
-    (latest, row) => (row.createdAt > latest ? row.createdAt : latest),
-    base?.newest ?? new Date(0)
+  // A row whose bytes don't fit its frames counts as one without any.
+  const text = `
+    SELECT string_agg("fileId", ',' ORDER BY "createdAt", "fileId") AS ids,
+      string_agg((extract(epoch FROM "createdAt") * 1000)::int8::text, ','
+        ORDER BY "createdAt", "fileId") AS times,
+      string_agg(CASE WHEN fits THEN frames ELSE 0 END::text, ','
+        ORDER BY "createdAt", "fileId") AS frames,
+      string_agg(CASE WHEN fits THEN vectors ELSE '' END, ''
+        ORDER BY "createdAt", "fileId") AS vectors
+    FROM (
+      SELECT "fileId", "createdAt", frames, vectors,
+        length(vectors) = frames * ${width} AS fits
+      FROM "FileVisualIndex"
+      WHERE "userId" = $1 AND model = $2 AND ${where}
+      ORDER BY "createdAt", "fileId" LIMIT ${PAGE_FILES}
+    ) page`
+  type Row = Record<'ids' | 'times' | 'frames', string> & {
+    vectors: Uint8Array
+  }
+  const parameters = [userId, VISUAL_MODEL.id, ...values]
+  const [row] = await viaDirectPool<Row[]>(
+    (query) => query<Row>(text, parameters),
+    () => prisma.$queryRawUnsafe<Row[]>(text, ...parameters)
   )
-  const recent = new Map<string, number>()
-  const since = newest.getTime() - OVERLAP_MS
-  for (const [id, at] of base?.recent ?? []) if (at >= since) recent.set(id, at)
-  for (const row of rows)
-    if (row.createdAt.getTime() >= since)
-      recent.set(row.fileId, row.createdAt.getTime())
+  if (!row?.ids) return null
+  const { buffer, byteOffset, length } = row.vectors
+  const vectors = new Int8Array(buffer, byteOffset, length)
   return {
-    ids: kept.map(({ id }) => id),
-    frames,
-    starts,
+    ids: row.ids.split(','),
+    times: row.times.split(',').map(Number),
+    frames: Uint8Array.from(row.frames.split(','), Number),
     vectors,
-    lengths,
-    newest,
-    recent,
-    loadedAt: base?.loadedAt ?? Date.now(),
-    bytes: vectors.length + lengths.byteLength + kept.length * 64,
+    lengths: frameLengths(vectors, width),
   }
 }
 
-function read(userId: string): Promise<Row[]> {
-  return prisma.fileVisualIndex.findMany({
-    where: { userId, model: VISUAL_MODEL.id },
-    select: { fileId: true, vectors: true, frames: true, createdAt: true },
+/** The pages without these files. */
+function without(pages: Page[], files: Set<string | null>): Page[] {
+  return pages.map((page) =>
+    page.ids.some((id) => files.has(id))
+      ? { ...page, ids: page.ids.map((id) => (files.has(id) ? null : id)) }
+      : page
+  )
+}
+
+/** Adds a page; its files replace the copies already held. */
+function add(entry: AccountVectors, { times, ...page }: ReadPage) {
+  const last = times[times.length - 1]
+  // Only files written since loading began can be held already.
+  const held =
+    last < entry.loadedAt - OVERLAP_MS
+      ? entry.pages
+      : without(entry.pages, new Set(page.ids))
+  entry.pages = [...held, page]
+  entry.bytes +=
+    page.vectors.length + page.lengths.byteLength + page.ids.length * 64
+  entry.newest = Math.max(entry.newest, last)
+  const since = entry.newest - OVERLAP_MS
+  for (const [id, at] of entry.recent) if (at < since) entry.recent.delete(id)
+  page.ids.forEach((id, index) => {
+    if (times[index] >= since) entry.recent.set(id, times[index])
   })
 }
 
+async function readAll(userId: string): Promise<AccountVectors> {
+  const entry: AccountVectors = {
+    pages: [],
+    newest: 0,
+    recent: new Map(),
+    loadedAt: Date.now(),
+    bytes: 0,
+  }
+  let after: [time: number, id: string] = [0, '']
+  for (;;) {
+    const page = await readPage(
+      userId,
+      `("createdAt", "fileId") > (to_timestamp($3::float8 / 1000) AT TIME ZONE 'UTC', $4)`,
+      after
+    )
+    if (!page) return entry
+    add(entry, page)
+    if (page.ids.length < PAGE_FILES) return entry
+    after = [page.times.at(-1)!, page.ids.at(-1)!]
+  }
+}
+
 /**
- * Rows written since shortly before the newest held one that aren't held
- * already. Their times are read first, so the vectors of rows held already
- * aren't read again.
+ * Adds the rows written since shortly before the newest held one that aren't
+ * held already. Their times are read first, so the vectors of rows held
+ * already aren't read again.
  */
-async function readChanged(
-  userId: string,
-  held: AccountVectors
-): Promise<Row[]> {
+async function readChanged(userId: string, held: AccountVectors) {
   const stamps = await prisma.fileVisualIndex.findMany({
     where: {
       userId,
       model: VISUAL_MODEL.id,
-      createdAt: { gt: new Date(held.newest.getTime() - OVERLAP_MS) },
+      createdAt: { gt: new Date(held.newest - OVERLAP_MS) },
     },
     select: { fileId: true, createdAt: true },
   })
   const changed = stamps
     .filter((row) => held.recent.get(row.fileId) !== row.createdAt.getTime())
     .map(({ fileId }) => fileId)
-  if (!changed.length) return []
-  return prisma.fileVisualIndex.findMany({
-    where: { userId, model: VISUAL_MODEL.id, fileId: { in: changed } },
-    select: { fileId: true, vectors: true, frames: true, createdAt: true },
-  })
+  for (let at = 0; at < changed.length; at += PAGE_FILES) {
+    const page = await readPage(
+      userId,
+      `"fileId" = ANY(string_to_array($3, ','))`,
+      [changed.slice(at, at + PAGE_FILES).join()]
+    )
+    if (page) add(held, page)
+  }
 }
 
-/** Forgets an account's vectors, so the next search reads the set again. */
-export function forgetAccount(userId: string) {
+/** Leaves files a search found deleted out of later ones. */
+export function forgetFiles(userId: string, files: Set<string>) {
   const held = state.accounts.get(userId)
-  if (!held) return
-  state.accounts.delete(userId)
-  state.bytes -= held.bytes
+  if (held) held.pages = without(held.pages, files)
 }
 
 function keep(userId: string, entry: AccountVectors) {
-  forgetAccount(userId)
+  state.accounts.delete(userId)
   // An account larger than the whole cache is read for each search instead.
   if (entry.bytes > CACHE_BYTES) return
   state.accounts.set(userId, entry)
-  state.bytes += entry.bytes
+  let bytes = 0
+  for (const kept of state.accounts.values()) bytes += kept.bytes
   for (const [oldest, kept] of state.accounts) {
-    if (state.bytes <= CACHE_BYTES || oldest === userId) break
+    if (bytes <= CACHE_BYTES || oldest === userId) break
     state.accounts.delete(oldest)
-    state.bytes -= kept.bytes
+    bytes -= kept.bytes
   }
 }
 
@@ -194,18 +210,8 @@ async function accountVectors(userId: string): Promise<AccountVectors> {
   const fresh =
     held && Date.now() - held.loadedAt < RELOAD_MS ? held : undefined
   const load = (async () => {
-    if (!fresh) {
-      const entry = build(await read(userId))
-      keep(userId, entry)
-      return entry
-    }
-    const rows = await readChanged(userId, fresh)
-    if (!rows.length) {
-      // Most recently used, without copying anything.
-      keep(userId, fresh)
-      return fresh
-    }
-    const entry = build(rows, fresh)
+    if (fresh) await readChanged(userId, fresh)
+    const entry = fresh ?? (await readAll(userId))
     keep(userId, entry)
     return entry
   })().finally(() => state.loading.delete(userId))
@@ -218,26 +224,36 @@ export async function scoreAccount(
   userId: string,
   query: Float32Array
 ): Promise<Scored[]> {
-  const entry = await accountVectors(userId)
+  const { pages } = await accountVectors(userId)
   const prepared = prepareQuery(query)
-  const width = VISUAL_MODEL.dimensions
-  return entry.ids.map((fileId, index) => {
-    const first = entry.starts[index]
-    const frames = entry.frames[index]
-    return {
-      fileId,
-      score: bestSimilarity(
-        prepared,
-        entry.vectors.subarray(first * width, (first + frames) * width),
-        entry.lengths.subarray(first, first + frames),
-        frames
-      ),
+  const scored: Scored[] = []
+  let sinceYield = 0
+  for (const { ids, frames, vectors, lengths } of pages) {
+    let first = 0
+    for (let index = 0; index < ids.length; index++) {
+      const fileId = ids[index]
+      if (fileId !== null && frames[index] > 0)
+        scored.push({
+          fileId,
+          score: bestSimilarity(
+            prepared,
+            vectors,
+            lengths,
+            frames[index],
+            first
+          ),
+        })
+      first += frames[index]
     }
-  })
+    sinceYield += first
+    if (sinceYield < YIELD_FRAMES) continue
+    sinceYield = 0
+    await new Promise((resolve) => setImmediate(resolve))
+  }
+  return scored
 }
 
 /** Forgets every account's vectors, as when indexing starts over. */
 export function forgetVectors() {
   state.accounts.clear()
-  state.bytes = 0
 }

@@ -9,7 +9,11 @@ import {
   vi,
 } from 'vitest'
 
-import { IMAGE_CENTER, TEXT_CENTER } from '@/lib/search/visual/vectors'
+import {
+  IMAGE_CENTER,
+  TEXT_CENTER,
+  quantize,
+} from '@/lib/search/visual/vectors'
 
 import { testDatabaseUrl } from '../helpers/database'
 
@@ -1086,6 +1090,65 @@ suite('visual search indexing against disposable PostgreSQL', () => {
       where: { id: { in: ['photo-new', 'photo-old'] } },
     })
     expect(await ids('blue lighthouse')).toEqual(['clip'])
+    // They are left out of what is held from then on.
+    expect(
+      (await store.scoreAccount(owner, query)).map(({ fileId }) => fileId)
+    ).toEqual(['clip'])
+  })
+
+  /** Files indexed at the same moment, more than one query reads. */
+  async function largeLibrary(files: number) {
+    await prisma.$executeRaw`
+      INSERT INTO "File" (id, name, "urlPath", path, "mimeType", size, "userId")
+      SELECT 'many-' || n, 'x', '/many/' || n, 'x', 'image/png', 1, ${owner}
+      FROM generate_series(1, ${files}) n`
+    await prisma.$executeRaw`
+      INSERT INTO "FileVisualIndex"
+        ("fileId", "userId", model, vectors, frames, "createdAt")
+      SELECT 'many-' || n, ${owner}, ${MODELS.visualModel}, ${quantize([vector(1)])},
+        1, '2026-01-01'
+      FROM generate_series(1, ${files}) n`
+  }
+  const times = (scores: { fileId: string }[], id: string) =>
+    scores.filter(({ fileId }) => fileId === id).length
+
+  it('reads a library larger than one query, skipping a damaged row', async () => {
+    await largeLibrary(9_000)
+    await prisma.fileVisualIndex.update({
+      where: { fileId: 'many-1' },
+      data: { frames: 2 },
+    })
+    const scores = await store.scoreAccount(owner, vector(1))
+    expect(new Set(scores.map(({ fileId }) => fileId)).size).toBe(8_999)
+    expect(scores).toHaveLength(8_999)
+    expect(times(scores, 'many-1')).toBe(0)
+    const worst = Math.min(...scores.map(({ score }) => score))
+    expect(worst).toBeCloseTo(like(vector(1), vector(1)), 2)
+  })
+
+  it('lists a file once when it is indexed again while the library is read', async () => {
+    await largeLibrary(9_000)
+    const again = () =>
+      prisma.fileVisualIndex.update({
+        where: { fileId: 'many-1' },
+        data: {
+          vectors: new Uint8Array(quantize([vector(2)])),
+          createdAt: new Date(),
+        },
+      })
+    // With one connection, the write waits its turn between two reads.
+    const [scores] = await Promise.all([
+      store.scoreAccount(owner, vector(2)),
+      again(),
+    ])
+    expect(scores).toHaveLength(9_000)
+    expect(times(scores, 'many-1')).toBe(1)
+    const next = await store.scoreAccount(owner, vector(2))
+    expect(next).toHaveLength(9_000)
+    expect(next.find(({ fileId }) => fileId === 'many-1')?.score).toBeCloseTo(
+      like(vector(2), vector(2)),
+      2
+    )
   })
 
   it('reads a row written late with an earlier time', async () => {
