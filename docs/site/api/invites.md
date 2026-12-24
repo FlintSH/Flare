@@ -128,7 +128,7 @@ The existing rate limit, email-verification policy, and validation rules apply. 
 
 ## Run requests against a disposable instance
 
-Use the developer console of a signed-in administrator on a **disposable local Flare instance**. The browser sends its own cookies to the same origin; never copy them into a shell, URL, or the documentation playground.
+Use the developer console of a signed-in administrator on a **disposable local Flare instance**. The browser sends its own cookies to the same origin; never copy them into a shell or URL.
 
 ```js
 async function inviteRequest(path, method = 'GET', body) {

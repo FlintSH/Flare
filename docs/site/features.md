@@ -7,7 +7,61 @@ description: Explore everything Flare can do, with practical guides for each cap
 
 Everything Flare does. Pick one to see how it works.
 
-<FeatureExplorer />
+## Share
+
+- [File uploads](./guide/uploading): Drop, choose or paste files and whole folders from any page, follow and pause/resume parallel transfers in the corner upload panel or full Upload view, and copy links or open folders as they finish. Large files upload in adaptive chunks and folders recreate their subfolders automatically.
+- [Paste anywhere](./guide/moving-around): Paste a file or text across the dashboard to upload it or open a draft in Paste. Shorten web addresses in Links.
+- [File and link sheets](./guide/moving-around): Click any file or short link for one place with its preview, link and every setting you can change: access, password, expiry, folder, tags, QR code.
+- [Rich previews](./guide/sharing): Images, video, audio, PDFs, CSV and TSV tables, plain text, and syntax-highlighted code, each under the file’s name, type, size, and actions.
+- [Sharing controls](./guide/sharing): Public or private access, password protection, expiring links, and view/download counts.
+- [Embeds & link previews](./guide/embeds): Show an image or video on its own where a link is pasted, with a frame from the video in its real shape, or a card you write with placeholders, an author line, and an accent color.
+- [Pastes & code](./guide/pastes): Write or paste text in an editor that highlights it like the share page, then share it as a file with the same options as an upload.
+- [Short links](./guide/short-links): Create a short URL on your domain with an ending of your choice, change where it leads later, and follow its click count.
+- [Screenshot tools](./guide/screenshot-tools): Connect ShareX, iTake, Flameshot, Spectacle or a Bash script. Each download is its own connection, with its own token and upload settings, that you can delete without touching the others.
+
+## Organize
+
+- [Search everything](./guide/moving-around): Ctrl+K or ⌘K on any page opens one search for your files, links, folders, pages and settings, by the words you’d use, such as “sharex” or “2fa”, and starts things such as a new folder, a tool connection or an invite.
+- [Folders & subfolders](./guide/folders): Give files a home, create a folder right where you pick one, move files or whole folders, and share direct public contents in a folder gallery. Keep the contents or delete the entire folder tree.
+- [Tags & automatic rules](./guide/tags): Create a tag where you pick one, edit tags across a retained selection, filter by a tag, and tag files automatically by filename or extracted image text, including files you already have. Delete a tag alone or with all files carrying it.
+- [Rename a file](./guide/library#rename-a-file): Change the name on the share page and in downloads while keeping existing links working.
+- [Search & filters](./guide/library): Find files by name, OCR text, or what they show. Type, access, tag and upload date filters sit in the same search field as tokens, from one Filter panel or by typing them.
+- [Continuous file timeline](./guide/library): Scroll through every matching file and use a quiet date rail to jump into your upload history.
+- [Bulk actions](./guide/library#work-with-several-files): Select up to 100 files, even across a long scroll, and move, tag, change access and expiration, archive or delete them together.
+- [Image gallery](./guide/library): Browse images by month, see a frame from every video, open the lightbox, and navigate with keyboard arrows or touch.
+- [Archives](./guide/archives): Browse ZIP, TAR, and TAR.GZ archives of any size, preview images, video, audio, and text inside them, or extract and create ZIP/TAR.GZ files in your own library.
+- [Visual search](./admin/#visual-search): Find images and videos by describing them, with a model that runs on your server. Optional.
+- [OCR](./admin/#background-image-ocr): Read the text in images, on your server, for searching and automatic tagging. Older images can be read again from Settings.
+
+## Personalize
+
+- [Upload profiles](./guide/upload-profiles): Set a Default for every upload and keep named profiles with access, expiration, folder, tags, file naming, and share page style. Save them straight from the Upload page.
+- [Appearance studio](./admin/appearance): Preview and publish your identity, light/dark palettes, typography, and shared-page layout.
+- [Portable profiles & packs](./admin/appearance): Export upload profiles and appearance designs to files. An imported profile leaves out tags and folders the new account doesn’t have.
+- [Your account](./guide/account): Manage your name, avatar, email address, vanity URL, password, and data export. Switch your theme from the avatar menu.
+- [Two-factor authentication](./guide/security): Protect password sign-in with authenticator codes (2FA) and keep one-time recovery codes for a lost device.
+- [Passkeys](./guide/security): Sign in with your device or security key; optionally require a passkey and save separate emergency recovery codes.
+- [Login history & active sessions](./guide/account): Review recent sign-ins and their device details, then sign out one browser or every browser except the one you are using.
+
+## Automate
+
+- [Scoped API tokens](./api/authentication): Give each integration its own revocable permissions, expiration, and optional upload settings.
+- [Upload & listing API](./api/files): Use multipart or chunked uploads, list files, and create or manage short links, from servers or, once the instance allows their origin, from web apps in the browser.
+- [Signed webhooks](./api/webhooks): React to file.ready events with HMAC signatures, retries, test events, and delivery history.
+- [AI agents (MCP)](./guide/agents): Connect Claude Code, Codex, Cursor, Claude, ChatGPT, and other MCP clients to your account by signing in through your browser. They find, read, upload, and organize files, look inside, extract, or create an archive, change account settings, and manage invites within the actions you allow. Where an administrator allows it, they can help administer the instance too.
+
+## Host & administer
+
+- [Instance audit log](./admin/audit): Investigate file activity, background processing, access failures, role changes, and settings with searchable audit events.
+- [Maintenance & instance health](./admin/maintenance): Inspect PostgreSQL, storage, tools, and background queues, scan for orphaned or missing objects with safety guards, recalculate drifted quotas, prune expired records, and export redacted diagnostics.
+- [Guided setup](./admin/setup): Create an administrator, choose storage and registration policy, then optionally personalize and configure email.
+- [Local or S3 storage](./hosting/storage): Use persistent disk or an S3-compatible bucket, with a PostgreSQL database for metadata.
+- [Roles & permissions](./admin/roles): Combine permission groups, delegate moderation or design, and protect administrator access with role hierarchy.
+- [Invite links](./guide/invites): Let people join a private instance with a link. Set uses, expiry, and roles; see who joined; let members invite within limits.
+- [Access & moderation](./admin/users): Manage users, roles, shared storage quotas, registration, and uploaded content.
+- [Account email](./admin/email): Optional SMTP delivery, password recovery, address verification, and confirmed email changes.
+- [OpenID Connect](./admin/sso): Connect an identity provider, control provisioning, and retain a local administrator recovery route.
+- [Backups and upgrades](./hosting/maintenance): Back up the database and files, preserve secrets, upgrade carefully, and diagnose failures.
 
 ## Not sure where to start? {#choose-your-starting-point}
 

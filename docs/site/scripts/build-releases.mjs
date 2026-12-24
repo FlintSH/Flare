@@ -99,6 +99,8 @@ async function copy(source, target) {
 }
 
 async function overlayChrome(target, legacy) {
+  const stylesheet = resolve(target, '.vitepress/theme/style.css')
+  const original = legacy ? '' : await readFile(stylesheet, 'utf8')
   for (const name of [
     'BuildStamp.vue',
     'VersionHistory.vue',
@@ -119,6 +121,17 @@ async function overlayChrome(target, legacy) {
       resolve(target, '.vitepress/theme', name)
     )
   }
+  // Archived pages use parts the shared stylesheet no longer covers, such as an
+  // older homepage. Add the release's own rules for classes missing from it.
+  const classes = (css) => css.match(/\.[a-z][\w-]*/gi) || []
+  const shared = await readFile(stylesheet, 'utf8')
+  const known = new Set(classes(shared))
+  const own = original
+    .replace(/\/\*[\s\S]*?\*\//g, '')
+    .replace(/([^{}]+)\{[^{}]*\}/g, (rule, selector) =>
+      classes(selector).some((name) => !known.has(name)) ? rule : ''
+    )
+  await writeFile(stylesheet, shared + own)
   await copy(resolve(site, 'versions.md'), resolve(target, 'versions.md'))
   for (const screenshot of [
     'handbook/docs-versions.webp',

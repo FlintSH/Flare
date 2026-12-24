@@ -532,7 +532,7 @@ Folder deletion requires both counts to remove the entire tree. Include `deleteS
 
 **`GET /api/files/tags?fileIds=FILE_ID,OTHER_FILE_ID`** · Account browser session or legacy account upload credential · Permission: **`files.read`**
 
-This dashboard route supplies fresh tag membership when opening **Edit tags**, including selected files outside the visible library window. It does **not** accept named `flr_…` tokens and is excluded from the named-token request builder and OpenAPI `paths`. Existing integrations using the named-token file listing can continue reading each file's `tags` there.
+This dashboard route supplies fresh tag membership when opening **Edit tags**, including selected files outside the visible library window. It does **not** accept named `flr_…` tokens and is excluded from the OpenAPI `paths`. Existing integrations using the named-token file listing can continue reading each file's `tags` there.
 
 Send one `fileIds` parameter containing 1–100 comma-separated, nonempty IDs, each at most 128 characters after trimming. Duplicate IDs are returned once in their first-requested order; the 100-entry limit applies before deduplication. Every file must still belong to the authenticated account. Only active tag assignments are returned, sorted by normalized tag name, then ID. The read does not modify files, tag rules, or manual exclusions, and emits no webhook event.
 

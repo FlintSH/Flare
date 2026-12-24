@@ -121,7 +121,7 @@ test('mobile readers can open the sidebar and navigate', async ({ page }) => {
 test('search and screenshot dialogs keep keyboard focus and readable controls', async ({
   page,
 }) => {
-  await page.goto('./demos.html')
+  await page.goto('./guide/uploading.html')
   await page
     .getByRole('button', { name: /Search/ })
     .first()
@@ -142,7 +142,7 @@ test('search and screenshot dialogs keep keyboard focus and readable controls', 
   )
   await page.keyboard.press('Escape')
   await expect(page.locator('.VPLocalSearchBox')).not.toBeVisible()
-  const screenshot = page.locator('.demo-tour .screenshot-button')
+  const screenshot = page.locator('.screenshot-button').first()
   await screenshot.click()
   const dialog = page.getByRole('dialog')
   await expect(dialog).toBeVisible()

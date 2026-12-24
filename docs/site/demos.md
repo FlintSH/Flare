@@ -1,6 +1,6 @@
 ---
 title: Demos
-description: Walk through real Flare screens, watch recorded workflows, and experiment with upload settings.
+description: Watch recorded Flare workflows, each with a written transcript.
 ---
 
 <script setup>
@@ -8,10 +8,6 @@ import { withBase } from 'vitepress'
 </script>
 
 # Demos
-
-## Screen tour {#explore-the-workspace}
-
-<DemoTour />
 
 ## Recordings {#watch-real-workflows}
 
@@ -273,7 +269,7 @@ Today the button in step 2 is **New invite**, and the dialog's button in step 4 
 6. Open **Admin → Users**, edit the demonstration account **Taylor Reed**, select **Content reviewer**, and choose **Save changes**.
 7. Return to **Roles**, select **Content reviewer**, and confirm it shows **1 member** and the selected moderation permissions.
 
-Today the button in step 1 is **New role**, and a role that is not saved yet is saved with **Create role**. This recording makes real role and account changes in an isolated instance. Everyone remains the shared baseline; the new role adds review/edit capabilities without granting deletion of other users' content or settings administration. [Read the role guide](./admin/roles) for hierarchy and permission details. The separate [roles lab](#roles-and-permissions-lab) below is a local simulation.
+Today the button in step 1 is **New role**, and a role that is not saved yet is saved with **Create role**. This recording makes real role and account changes in an isolated instance. Everyone remains the shared baseline; the new role adds review/edit capabilities without granting deletion of other users' content or settings administration. [Read the role guide](./admin/roles) for hierarchy and permission details.
 
 </details>
 
@@ -396,21 +392,3 @@ The audit guide also includes a [separate real-server archive investigation capt
 This recording shows an earlier **Profile → Integrations** layout. Today agents are listed with your tools and tokens under **Connections**, and you start with **New connection → AI agent**. Choose **Copy link** to give your agent the server address or **Manual setup** to follow the client steps shown here. **Disconnect** now asks you to confirm. Presets on the consent screen now say when the agent can read private file contents. This recording is a real sign-in of Codex CLI 0.174.0 on a disposable instance: the registration, the consent, the tokens, the edit, and the disconnect all happened as shown. The terminal that ran Codex is not in the picture, and no token appears at any point, because signing in puts none on screen. [Follow the agents guide](./guide/agents).
 
 </details>
-
-## Roles and permissions lab
-
-Removing a permission from one role does not deny a grant from another, and a named token needs both its scope and its owner's current permission. [Follow the real role workflow](./admin/roles#create-and-assign-a-role).
-
-<RoleLab />
-
-## Upload options lab
-
-See which setting wins: Flare's starting values, your Default or another saved profile, or what one upload chooses, and what changes when a token or tool connection is set to a profile. [The order of settings](./guide/upload-profiles#understand-the-order-of-settings) has the full rules, including a connection's own settings.
-
-<UploadLab />
-
-## Build an API request
-
-Generate curl, JavaScript, or Python examples with your instance address. The builder never asks for a token.
-
-<ApiPlayground />
