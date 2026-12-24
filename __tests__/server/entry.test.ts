@@ -47,7 +47,8 @@ async function canListenOn(address: string) {
 
 async function startFlare(
   env: Record<string, string> = {},
-  preload?: string
+  preload?: string,
+  cwd?: string
 ): Promise<Flare> {
   const port = await freePort()
   // Uploads and temporary files go to a folder of the test's own, and
@@ -59,7 +60,7 @@ async function startFlare(
     'bun',
     [...(preload ? ['--preload', preload] : []), ENTRY],
     {
-      cwd: directory,
+      cwd: cwd ?? directory,
       env: {
         PATH: process.env.PATH,
         HOME: process.env.HOME,
@@ -439,4 +440,37 @@ suite('Flare server entry with FLARE_LISTEN_HOST', () => {
     expect(flare.output()).toMatch(/Unhandled promise rejection/)
     expect((await send(flare.port, { path: '/api/health' })).status).toBe(200)
   })
+})
+
+suite('Flare server entry in development', () => {
+  let flare: Flare | undefined
+
+  afterAll(() => stopFlare(flare))
+
+  it('serves pages, modules and hot reload on one port, then exits on SIGTERM', async () => {
+    // Vite reads its settings and modules from the repository.
+    flare = await startFlare(
+      { NODE_ENV: 'development' },
+      undefined,
+      process.cwd()
+    )
+    const { port } = flare
+    const page = await send(port, { path: '/setup' })
+    expect(page.status).toBe(200)
+    expect(page.body).toContain('/client/main.tsx')
+
+    const script = await send(port, { path: '/client/main.tsx' })
+    expect(script.status).toBe(200)
+    expect(script.headers['content-type']).toContain('javascript')
+
+    const hotReload = new WebSocket(`ws://127.0.0.1:${port}/`, 'vite-hmr')
+    const greeting = await new Promise((resolve, reject) => {
+      hotReload.onmessage = (event) => resolve(event.data)
+      hotReload.onerror = reject
+    })
+    expect(greeting).toBe('{"type":"connected"}')
+
+    flare.child.kill('SIGTERM')
+    expect(await flare.exited, flare.output()).toBe(0)
+  }, 60_000)
 })
