@@ -148,7 +148,8 @@ export function useFind({
   const [busy, setBusy] = useState(false)
   const places = features ? placesFor(user, features) : []
   const starts = features ? startsFor(user, places, features) : []
-  const { reason, secret } = searchHold(query)
+  // The compiler doesn't memoize this one: a long paste is scanned once here.
+  const { reason, secret } = useMemo(() => searchHold(query), [query])
   const carried =
     reason === 'link' ? linkCarriesCredential(asLink(trimmed) ?? '') : null
 
