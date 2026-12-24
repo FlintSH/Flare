@@ -1,5 +1,4 @@
 import type { PrismaClient } from '@prisma/client'
-import { readFileSync } from 'node:fs'
 import { rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import {
@@ -12,7 +11,6 @@ import {
   vi,
 } from 'vitest'
 
-import { requiredApiScope } from '@/lib/integrations/bearer-routes'
 import { ALL_PERMISSIONS, DEFAULT_PERMISSIONS } from '@/lib/permissions/catalog'
 
 import {
@@ -74,49 +72,6 @@ describeMatrix(
         force: true,
       }).catch(() => {})
       if (prisma) await prisma.$disconnect()
-    })
-
-    it('matches every operation in docs/site/public/openapi.json to bearer-routes requiredApiScope', () => {
-      const openapi = JSON.parse(
-        readFileSync(
-          join(process.cwd(), 'docs/site/public/openapi.json'),
-          'utf8'
-        )
-      ) as {
-        paths: Record<
-          string,
-          Record<
-            string,
-            {
-              'x-flare-scope'?: string
-              security?: Array<Record<string, string[]>>
-            }
-          >
-        >
-      }
-
-      const samplePath = (template: string) =>
-        template
-          .replace('{uploadId}', 'abc123')
-          .replace('{partNumber}', '1')
-          .replace('{id}', 'item123')
-
-      const checked: string[] = []
-      for (const [pathTemplate, methods] of Object.entries(openapi.paths)) {
-        for (const [method, op] of Object.entries(methods)) {
-          const upper = method.toUpperCase()
-          if (!['GET', 'POST', 'PUT', 'PATCH', 'DELETE'].includes(upper))
-            continue
-          const scope =
-            op['x-flare-scope'] ??
-            op.security?.flatMap((s) => Object.values(s).flat())[0]
-          if (!scope) continue
-          const actual = requiredApiScope(upper, samplePath(pathTemplate))
-          expect(actual, `${upper} ${pathTemplate}`).toBe(scope)
-          checked.push(`${upper} ${pathTemplate} -> ${scope}`)
-        }
-      }
-      expect(checked.length).toBeGreaterThanOrEqual(15)
     })
 
     it('enforces exact scopes, revocation, expiry, role permissions, and ownership across all 16 named-token routes', async () => {

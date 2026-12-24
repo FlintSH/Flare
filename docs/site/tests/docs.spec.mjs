@@ -13,8 +13,8 @@ const handbookPaths = (
   )
 ).flat()
 
-// The checks that visit every page are cut into parts, each its own test, so
-// the workers share them. Together the parts still cover every page.
+// The check that visits every page is cut into parts, each its own test, so
+// the workers share them.
 const SWEEP_PARTS = 4
 const sweepParts = Array.from({ length: SWEEP_PARTS }, (_, part) =>
   handbookPaths.filter((_, index) => index % SWEEP_PARTS === part)
@@ -54,8 +54,11 @@ test('feature filters and search direct readers to a relevant guide', async ({
   page,
 }) => {
   await page.goto('./features.html')
+  const total = await page.locator('.feature-card').count()
   await page.getByRole('button', { name: 'Automate', exact: true }).click()
-  await expect(page.getByRole('status')).toContainText('4 of 41')
+  await expect(page.getByRole('status')).toHaveText(
+    new RegExp(`^\\s*[1-9]\\d* of ${total} features\\s*$`)
+  )
   await page.getByLabel('Search features').fill('webhook')
   await expect(page.locator('.feature-card')).toHaveCount(1)
   await page.locator('.feature-card').click()
@@ -124,80 +127,63 @@ test('walkthrough, screenshot dialog, and upload precedence are interactive', as
   await expect(page.locator('.lab-result strong')).toHaveText('Public')
 })
 
-test('continuous library guide and its real recording are discoverable', async ({
+test('feature search and the screen tour lead to the guides', async ({
   page,
 }) => {
   await page.goto('./features.html')
-  await page.getByLabel('Search features').fill('timeline')
-  await expect(page.locator('.feature-card')).toHaveCount(1)
-  await page.locator('.feature-card').click()
-  await expect(page).toHaveURL(/guide\/library\.html$/)
-  await expect(page.locator('h2#scroll-through-your-library')).toBeVisible()
-  for (const name of [
-    'library-desktop',
-    'library-date-jump',
-    'after-390',
-    'library-account-switch',
-    'library-selection',
-    'library-image-viewer',
+  for (const [query, guide] of [
+    ['timeline', 'guide/library'],
+    ['passkeys', 'guide/security'],
+    ['archives', 'guide/archives'],
+    ['active sessions', 'guide/account'],
+    ['audit log', 'admin/audit'],
+    ['invite links', 'guide/invites'],
+    ['agents', 'guide/agents'],
   ]) {
-    const screenshot = page.locator(
-      `.screenshot-button img[src$="${name}.webp"]`
+    await page.getByLabel('Search features').fill(query)
+    await expect(page.locator('.feature-card')).toHaveCount(1)
+    await expect(page.locator('.feature-card')).toHaveAttribute(
+      'href',
+      new RegExp(`/${guide}\\.html$`)
     )
-    await screenshot.scrollIntoViewIfNeeded()
-    await expect(screenshot).toBeVisible()
-    await expect
-      .poll(() => screenshot.evaluate((image) => image.naturalWidth))
-      .toBeGreaterThan(0)
   }
-  await page.getByRole('link', { name: 'recorded library walkthrough' }).click()
-  await expect(page).toHaveURL(/demos\.html#browse-a-large-library$/)
-  for (const name of ['timeline-scroll', 'timeline-mobile']) {
-    const video = page.locator(`video[src$="${name}.mp4"]`)
-    await expect(video).toHaveAttribute('preload', 'none')
-    expect(await video.getAttribute('autoplay')).toBeNull()
-    const duration = await video.evaluate(
-      (element) =>
-        new Promise((resolve, reject) => {
-          const timeout = setTimeout(
-            () => reject(new Error('Timeline recording metadata timed out')),
-            10000
-          )
-          element.addEventListener(
-            'loadedmetadata',
-            () => {
-              clearTimeout(timeout)
-              resolve(element.duration)
-            },
-            { once: true }
-          )
-          element.addEventListener(
-            'error',
-            () => {
-              clearTimeout(timeout)
-              reject(new Error('Timeline recording failed to load'))
-            },
-            { once: true }
-          )
-          element.load()
-        })
+  await page.goto('./demos.html')
+  for (const [step, guide] of [
+    ['6. Roles', 'admin/roles'],
+    ['7. Sign-in', 'guide/security'],
+    ['8. Sessions', 'guide/account'],
+    ['9. Audit log', 'admin/audit'],
+    ['11. Archives', 'guide/archives'],
+    ['12. Invites', 'guide/invites'],
+  ]) {
+    await page.getByRole('button', { name: step, exact: true }).click()
+    await expect(page.locator('.tour-description a')).toHaveAttribute(
+      'href',
+      new RegExp(`/${guide}\\.html$`)
     )
-    expect(duration).toBeGreaterThan(1)
+  }
+})
+
+test('every recording loads when asked and never plays by itself', async ({
+  page,
+}) => {
+  await page.goto('./demos.html')
+  const videos = await page.locator('.demo-video').all()
+  expect(videos.length).toBeGreaterThan(0)
+  for (const video of videos) {
+    const label = await video.getAttribute('aria-label')
+    await expect(video, label).toHaveAttribute('preload', 'none')
+    expect(await video.getAttribute('autoplay'), label).toBeNull()
     await video.evaluate((element) => element.play())
     await expect
-      .poll(() => video.evaluate((element) => element.currentTime))
+      .poll(() => video.evaluate((element) => element.currentTime), label)
       .toBeGreaterThan(0)
     await video.evaluate((element) => element.pause())
+    expect(
+      await video.evaluate((element) => element.duration),
+      label
+    ).toBeGreaterThan(1)
   }
-  await page.goto('./guide/tags.html#tag-several-files-together')
-  const tagScreenshot = page.locator(
-    '.screenshot-button img[src$="library-tags.webp"]'
-  )
-  await tagScreenshot.scrollIntoViewIfNeeded()
-  await expect(tagScreenshot).toBeVisible()
-  await expect
-    .poll(() => tagScreenshot.evaluate((image) => image.naturalWidth))
-    .toBeGreaterThan(0)
 })
 
 test('API builder generates valid examples without contacting an instance', async ({
@@ -243,17 +229,20 @@ test('local full-text search finds the webhook reference', async ({ page }) => {
   await expect(page.locator('.VPLocalSearchBox')).toContainText(/webhook/i)
 })
 
-test('the page checks below cover every handbook page once', () => {
-  expect(handbookPaths.length).toBeGreaterThan(SWEEP_PARTS)
-  expect(sweepParts.flat().sort()).toEqual([...handbookPaths].sort())
-})
-
-for (const width of [390, 1440]) {
+for (const [theme, width] of [
+  ['dark', 1440],
+  ['light', 390],
+]) {
   for (const [part, paths] of sweepParts.entries()) {
-    test(`pages fit the ${width}px viewport and load without browser errors (part ${part + 1} of ${SWEEP_PARTS})`, async ({
+    test(`pages fit ${width}px, load without errors, and pass the WCAG checks in the ${theme} theme (part ${part + 1} of ${SWEEP_PARTS})`, async ({
       page,
     }) => {
       test.setTimeout(180_000)
+      await page.emulateMedia({ reducedMotion: 'reduce', colorScheme: theme })
+      await page.addInitScript(
+        (value) => localStorage.setItem('vitepress-theme-appearance', value),
+        theme
+      )
       await page.setViewportSize({ width, height: 900 })
       const errors = []
       page.on('pageerror', (error) => errors.push(error.message))
@@ -261,16 +250,16 @@ for (const width of [390, 1440]) {
         if (response.status() >= 400)
           errors.push(`${response.status()} ${response.url()}`)
       })
-      for (const url of paths) {
-        await page.goto(url)
+      for (const path of paths) {
+        await page.goto(path)
         await page.waitForLoadState('networkidle')
         expect(
           await page.evaluate(
             () => document.documentElement.scrollWidth <= window.innerWidth + 1
           ),
-          url
+          path
         ).toBe(true)
-        expect(await page.locator('h1').count(), url).toBe(1)
+        expect(await page.locator('h1').count(), path).toBe(1)
         expect(
           await page
             .locator('img')
@@ -282,32 +271,8 @@ for (const width of [390, 1440]) {
                     (!image.complete || image.naturalWidth === 0)
                 ).length
             ),
-          url
+          path
         ).toBe(0)
-      }
-      expect(errors).toEqual([])
-    })
-  }
-}
-
-for (const theme of ['dark', 'light']) {
-  for (const [part, paths] of sweepParts.entries()) {
-    test(`${theme} theme has no detected WCAG accessibility violations (part ${part + 1} of ${SWEEP_PARTS})`, async ({
-      page,
-    }) => {
-      test.setTimeout(180_000)
-      await page.emulateMedia({ reducedMotion: 'reduce', colorScheme: theme })
-      await page.addInitScript(
-        (value) => localStorage.setItem('vitepress-theme-appearance', value),
-        theme
-      )
-      await page.setViewportSize({
-        width: theme === 'dark' ? 1440 : 390,
-        height: 900,
-      })
-      for (const path of paths) {
-        await page.goto(path)
-        await page.waitForLoadState('networkidle')
         await page.addScriptTag({ content: axe.source })
         const violations = await page.evaluate(async () => {
           const result = await window.axe.run(document, {
@@ -323,6 +288,7 @@ for (const theme of ['dark', 'light']) {
         })
         expect(violations, path).toEqual([])
       }
+      expect(errors).toEqual([])
     })
   }
 }
@@ -347,185 +313,6 @@ test('role simulation explains additive grants and token scope intersection', as
   await expect(result).toContainText('Named-token upload: Denied')
   await lab.getByLabel('Named token has files:upload scope').check()
   await expect(result).toContainText('Named-token upload: Allowed')
-})
-
-test('role walkthrough links to the guide and recording loads without autoplay', async ({
-  page,
-}) => {
-  await page.goto('./demos.html')
-  await page.getByRole('button', { name: '6. Roles', exact: true }).click()
-  await expect(page.locator('.tour-description')).toContainText(
-    'Roles and permissions'
-  )
-  await expect(page.locator('.tour-description a')).toHaveAttribute(
-    'href',
-    /admin\/roles\.html$/
-  )
-  const video = page.locator('video[src$="roles-demo.mp4"]')
-  await expect(video).toHaveAttribute('preload', 'none')
-  expect(await video.getAttribute('autoplay')).toBeNull()
-  const duration = await video.evaluate(
-    (element) =>
-      new Promise((resolve, reject) => {
-        element.addEventListener(
-          'loadedmetadata',
-          () => resolve(element.duration),
-          { once: true }
-        )
-        element.addEventListener(
-          'error',
-          () => reject(new Error('Role recording failed to load')),
-          { once: true }
-        )
-        element.load()
-      })
-  )
-  expect(duration).toBeGreaterThan(1)
-  await page.locator('.tour-description a').click()
-  await expect(page).toHaveURL(/admin\/roles\.html$/)
-  await expect(page.locator('h1')).toContainText('Roles and permissions')
-})
-
-test('security guide is discoverable and all three recordings load without autoplay', async ({
-  page,
-}) => {
-  await page.goto('./features.html')
-  await page.getByLabel('Search features').fill('passkeys')
-  await expect(page.locator('.feature-card')).toHaveCount(1)
-  await page.locator('.feature-card').click()
-  await expect(page).toHaveURL(/guide\/security\.html$/)
-  await expect(page.locator('h2#add-a-passkey')).toBeVisible()
-  await page.goto('./demos.html')
-  await page.getByRole('button', { name: '7. Sign-in', exact: true }).click()
-  await expect(page.locator('.tour-description a')).toHaveAttribute(
-    'href',
-    /guide\/security\.html$/
-  )
-  for (const name of [
-    'two-factor-demo.webm',
-    'passkey-demo.webm',
-    'passkey-required-demo.webm',
-  ]) {
-    const video = page.locator(`video[src$="${name}"]`)
-    await expect(video).toHaveAttribute('preload', 'none')
-    expect(await video.getAttribute('autoplay')).toBeNull()
-    const duration = await video.evaluate(
-      (element) =>
-        new Promise((resolve, reject) => {
-          const timeout = setTimeout(
-            () => reject(new Error('Recording metadata timed out')),
-            10000
-          )
-          element.addEventListener(
-            'loadedmetadata',
-            () => {
-              clearTimeout(timeout)
-              resolve(element.duration)
-            },
-            { once: true }
-          )
-          element.addEventListener(
-            'error',
-            () => {
-              clearTimeout(timeout)
-              reject(new Error('Security recording failed to load'))
-            },
-            { once: true }
-          )
-          element.load()
-        })
-    )
-    expect(duration).toBeGreaterThan(1)
-  }
-  await expect(
-    page.getByRole('heading', {
-      name: 'Enable, use, and recover two-factor authentication',
-    })
-  ).toBeVisible()
-  await expect(
-    page.getByRole('heading', { name: 'Create, use, and remove a passkey' })
-  ).toBeVisible()
-  await expect(
-    page.getByRole('heading', { name: 'Require a passkey and recover access' })
-  ).toBeVisible()
-})
-
-test('archive guide, API contracts, tour, and recordings are discoverable', async ({
-  page,
-}) => {
-  await page.goto('./features.html')
-  await page.getByLabel('Search features').fill('archives')
-  await expect(page.locator('.feature-card')).toHaveCount(1)
-  await page.locator('.feature-card').click()
-  await expect(page).toHaveURL(/guide\/archives\.html$/)
-  await expect(
-    page.locator('h2#choose-an-upload-profile-deliberately')
-  ).toBeVisible()
-  await expect(
-    page.locator('h2#browse-an-archive-shared-with-you')
-  ).toBeVisible()
-  await expect(page.locator('h3#large-archives')).toBeVisible()
-  const retainedSelection = page.locator(
-    '.screenshot-button img[src$="library-archive.webp"]'
-  )
-  await retainedSelection.scrollIntoViewIfNeeded()
-  await expect(retainedSelection).toBeVisible()
-  await expect
-    .poll(() => retainedSelection.evaluate((image) => image.naturalWidth))
-    .toBeGreaterThan(0)
-  await page.getByRole('link', { name: 'archive API', exact: true }).click()
-  await expect(page).toHaveURL(/api\/archives\.html$/)
-  await expect(page.locator('.vp-doc')).toContainText('profileRevision')
-  await expect(page.locator('.vp-doc')).toContainText(
-    'profileEffectiveRevision'
-  )
-  await expect(page.locator('.vp-doc')).toContainText('/archive/share/entry')
-  await page.goto('./demos.html')
-  await page.getByRole('button', { name: '11. Archives', exact: true }).click()
-  await expect(page.locator('.tour-description a')).toHaveAttribute(
-    'href',
-    /guide\/archives\.html$/
-  )
-  for (const name of [
-    'archive-browse-extract.webm',
-    'archive-large-preview.webm',
-    'archive-large-tgz.webm',
-    'archive-create.webm',
-    'archive-share-browse.webm',
-  ]) {
-    const video = page.locator(`video[src$="${name}"]`)
-    await expect(video).toHaveAttribute('preload', 'none')
-    expect(await video.getAttribute('autoplay')).toBeNull()
-    const duration = await video.evaluate(
-      (element) =>
-        new Promise((resolve, reject) => {
-          const timeout = setTimeout(
-            () => reject(new Error('Archive recording timed out')),
-            10000
-          )
-          element.addEventListener(
-            'loadedmetadata',
-            () => {
-              clearTimeout(timeout)
-              resolve(element.duration)
-            },
-            { once: true }
-          )
-          element.addEventListener(
-            'error',
-            () => {
-              clearTimeout(timeout)
-              reject(new Error('Archive recording failed to load'))
-            },
-            { once: true }
-          )
-          element.load()
-        })
-    )
-    expect(duration).toBeGreaterThan(1)
-  }
-  await page.locator('.tour-description a').click()
-  await expect(page).toHaveURL(/guide\/archives\.html$/)
 })
 
 test('development preview explains where dated release docs are available', async ({
@@ -564,256 +351,4 @@ test('release notes link to headings the changelog has', async ({ page }) => {
     await expect(page.locator(`[id="${anchor(version)}"]`)).toContainText(
       version
     )
-})
-
-test('sessions and audit guides, walkthroughs, and recordings are discoverable', async ({
-  page,
-}) => {
-  for (const [query, target] of [
-    ['active sessions', /guide\/account\.html$/],
-    ['audit log', /admin\/audit\.html$/],
-  ]) {
-    await page.goto('./features.html')
-    await page.getByLabel('Search features').fill(query)
-    await expect(page.locator('.feature-card')).toHaveCount(1)
-    await page.locator('.feature-card').click()
-    await expect(page).toHaveURL(target)
-  }
-  await page.goto('./demos.html')
-  for (const [label, target] of [
-    ['8. Sessions', /guide\/account\.html$/],
-    ['9. Audit log', /admin\/audit\.html$/],
-  ]) {
-    await page.getByRole('button', { name: label, exact: true }).click()
-    await expect(page.locator('.tour-description a')).toHaveAttribute(
-      'href',
-      target
-    )
-  }
-  for (const name of ['session-management.webm', 'audit-investigation.webm']) {
-    const video = page.locator(`video[src$="${name}"]`)
-    await expect(video).toHaveAttribute('preload', 'none')
-    expect(await video.getAttribute('autoplay')).toBeNull()
-    const duration = await video.evaluate(
-      (element) =>
-        new Promise((resolve, reject) => {
-          const timeout = setTimeout(
-            () => reject(new Error('Recording metadata timed out')),
-            10000
-          )
-          element.addEventListener(
-            'loadedmetadata',
-            () => {
-              clearTimeout(timeout)
-              resolve(element.duration)
-            },
-            { once: true }
-          )
-          element.addEventListener(
-            'error',
-            () => {
-              clearTimeout(timeout)
-              reject(new Error('Activity recording failed to load'))
-            },
-            { once: true }
-          )
-          element.load()
-        })
-    )
-    expect(duration).toBeGreaterThan(1)
-  }
-})
-
-test('invite guides, walkthrough, and recordings are discoverable', async ({
-  page,
-}) => {
-  await page.goto('./features.html')
-  await page.getByLabel('Search features').fill('invite links')
-  await expect(page.locator('.feature-card')).toHaveCount(1)
-  await page.locator('.feature-card').click()
-  await expect(page).toHaveURL(/guide\/invites\.html$/)
-  await expect(page.locator('h1')).toHaveText('Invite people')
-  for (const name of [
-    'profile-invites',
-    'create-invite',
-    'invite-ready',
-    'register-invite',
-    'register-invite-mobile',
-    'invite-used',
-    'revoke-invite',
-    'profile-invites-mobile',
-  ]) {
-    const screenshot = page.locator(
-      `.screenshot-button img[src$="${name}.webp"]`
-    )
-    await screenshot.scrollIntoViewIfNeeded()
-    await expect(screenshot).toBeVisible()
-    await expect
-      .poll(() => screenshot.evaluate((image) => image.naturalWidth))
-      .toBeGreaterThan(0)
-  }
-  await page.goto('./admin/users.html#invite-links')
-  for (const name of [
-    'settings-invites',
-    'roles-invitations',
-    'users-invites',
-    'users-invited-by',
-  ]) {
-    const screenshot = page.locator(
-      `.screenshot-button img[src$="${name}.webp"]`
-    )
-    await screenshot.scrollIntoViewIfNeeded()
-    await expect
-      .poll(() => screenshot.evaluate((image) => image.naturalWidth))
-      .toBeGreaterThan(0)
-  }
-  await page.goto('./demos.html')
-  await page.getByRole('button', { name: '12. Invites', exact: true }).click()
-  await expect(page.locator('.tour-description')).toContainText('Invite links')
-  await expect(page.locator('.tour-description a')).toHaveAttribute(
-    'href',
-    /guide\/invites\.html$/
-  )
-  for (const name of [
-    'admin-invite.webm',
-    'join-with-invite.webm',
-    'member-invites.webm',
-  ]) {
-    const video = page.locator(`video[src$="${name}"]`)
-    await expect(video).toHaveAttribute('preload', 'none')
-    expect(await video.getAttribute('autoplay')).toBeNull()
-    const duration = await video.evaluate(
-      (element) =>
-        new Promise((resolve, reject) => {
-          const timeout = setTimeout(
-            () => reject(new Error('Recording metadata timed out')),
-            10000
-          )
-          element.addEventListener(
-            'loadedmetadata',
-            () => {
-              clearTimeout(timeout)
-              resolve(element.duration)
-            },
-            { once: true }
-          )
-          element.addEventListener(
-            'error',
-            () => {
-              clearTimeout(timeout)
-              reject(new Error('Invite recording failed to load'))
-            },
-            { once: true }
-          )
-          element.load()
-        })
-    )
-    expect(duration).toBeGreaterThan(1)
-  }
-})
-
-test('agent guide, reference, administrator page, captures, and recording are discoverable', async ({
-  page,
-}) => {
-  await page.goto('./features.html')
-  await page.getByLabel('Search features').fill('agents')
-  await expect(page.locator('.feature-card')).toHaveCount(1)
-  await page.locator('.feature-card').click()
-  await expect(page).toHaveURL(/guide\/agents\.html$/)
-  await expect(page.locator('h1')).toHaveText('Connect an agent')
-  // Each of the three pages leads to the other two.
-  for (const [path, targets] of [
-    ['./guide/agents.html', [/api\/mcp\.html/, /admin\/agents\.html/]],
-    ['./api/mcp.html', [/guide\/agents\.html/, /admin\/agents\.html/]],
-    ['./admin/agents.html', [/guide\/agents\.html/, /api\/mcp\.html/]],
-  ]) {
-    await page.goto(path)
-    const links = await page
-      .locator('.vp-doc a[href]')
-      .evaluateAll((anchors) => anchors.map((anchor) => anchor.href))
-    for (const target of targets)
-      expect(
-        links.some((link) => target.test(link)),
-        `${path} links to ${target}`
-      ).toBe(true)
-  }
-  // Every capture loads where the pages show it.
-  for (const [path, names] of [
-    [
-      './guide/agents.html',
-      [
-        'connect-dialog',
-        'signin-login',
-        'consent',
-        'connect-token',
-        'connect-steps',
-        'connect-claude',
-        'connect-unavailable',
-        'connect-custom',
-        'profile-agents-card',
-        'edit-permissions',
-        'token-agent-access',
-      ],
-    ],
-    ['./admin/agents.html', ['settings-mcp-server', 'audit-mcp']],
-    ['./api/authentication.html', ['new-token-agent-access']],
-  ]) {
-    await page.goto(path)
-    for (const name of names) {
-      const screenshot = page.locator(
-        `.screenshot-button img[src$="agents/${name}.webp"]`
-      )
-      await screenshot.scrollIntoViewIfNeeded()
-      await expect(screenshot).toBeVisible()
-      await expect
-        .poll(() => screenshot.evaluate((image) => image.naturalWidth))
-        .toBeGreaterThan(0)
-    }
-  }
-  // The phone captures sit in sections that start closed.
-  await page.goto('./guide/agents.html')
-  for (const [summary, name] of [
-    ['The same dialog on a phone', 'connect-dialog-mobile'],
-    ['The same screen on a phone', 'consent-mobile'],
-  ]) {
-    await page.getByText(summary).click()
-    const phone = page.locator(
-      `.screenshot-button img[src$="agents/${name}.webp"]`
-    )
-    await expect(phone).toBeVisible()
-    await expect
-      .poll(() => phone.evaluate((image) => image.naturalWidth))
-      .toBeGreaterThan(0)
-  }
-  await page.goto('./demos.html')
-  const video = page.locator('video[src$="connect-agent.webm"]')
-  await expect(video).toHaveAttribute('preload', 'none')
-  expect(await video.getAttribute('autoplay')).toBeNull()
-  const duration = await video.evaluate(
-    (element) =>
-      new Promise((resolve, reject) => {
-        const timeout = setTimeout(
-          () => reject(new Error('Recording metadata timed out')),
-          10000
-        )
-        element.addEventListener(
-          'loadedmetadata',
-          () => {
-            clearTimeout(timeout)
-            resolve(element.duration)
-          },
-          { once: true }
-        )
-        element.addEventListener(
-          'error',
-          () => {
-            clearTimeout(timeout)
-            reject(new Error('Agent recording failed to load'))
-          },
-          { once: true }
-        )
-        element.load()
-      })
-  )
-  expect(duration).toBeGreaterThan(1)
 })

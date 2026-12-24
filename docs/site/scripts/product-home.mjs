@@ -10,7 +10,7 @@ export const productNavigation = [
   { text: 'Versions', link: '/versions' },
 ]
 
-export const productPresentation = [
+const productPresentation = [
   'index.md',
   '.vitepress/theme/components/Home.vue',
   '.vitepress/theme/components/DocIcon.vue',
