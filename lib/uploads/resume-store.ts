@@ -247,8 +247,6 @@ export function effectiveOptionsMatch(
   )
     return false
   if (options.expiresAt !== undefined) {
-    if (options.expiresAt && Number.isNaN(options.expiresAt.getTime()))
-      return false
     const wanted = options.expiresAt ? options.expiresAt.toISOString() : null
     if ((server.expiresAt ?? null) !== wanted) return false
   }

@@ -23,7 +23,7 @@ import {
 } from '@/lib/uploads/resume-store'
 
 const MiB = 1024 * 1024
-const S3 = 'https://s3.example.test'
+const S3 = 'https://s3.example.test/'
 const REQUEST_TOO_LARGE =
   'The upload is larger than the server’s request size limit. Ask your administrator to raise it.'
 const uploaded = {
@@ -153,7 +153,7 @@ function chunkServer(
     if (request.url.startsWith(S3)) return answers.s3Part!(request)
     const number = request.url.match(/\/part\/(\d+)$/)?.[1]
     if (number && request.method === 'GET')
-      return request.respond(200, { data: { url: `${S3}/part-${number}` } })
+      return request.respond(200, { data: { url: `${S3}part-${number}` } })
     if (number) return part(request, Number(number))
     if (request.method === 'GET') return answers.status!(request)
     complete(request)
