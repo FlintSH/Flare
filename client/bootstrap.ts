@@ -252,7 +252,8 @@ function prefetchKey(
 
 /** The first page's data, which the server put in the document. */
 export function readInitialBootstrap(): SpaBootstrapPayload {
-  return JSON.parse(document.getElementById(BOOTSTRAP_ELEMENT_ID)!.textContent!)
+  const element = document.getElementById(BOOTSTRAP_ELEMENT_ID)
+  return JSON.parse((element as HTMLScriptElement).text)
 }
 
 export async function fetchPage(

@@ -470,21 +470,23 @@ function syncDocumentHead(head: SpaDocumentHead): void {
 }
 
 export function App({
-  initialBootstrap: bootstrap,
+  initialBootstrap,
 }: {
   initialBootstrap: SpaBootstrapPayload
 }) {
   const [appearance, setAppearance] = useState<AppearanceDocument>(
-    bootstrap.appearance
+    initialBootstrap.appearance
   )
-  const [legacyTheme, setLegacyTheme] = useState<string>(bootstrap.legacyTheme)
+  const [legacyTheme, setLegacyTheme] = useState<string>(
+    initialBootstrap.legacyTheme
+  )
   const [setupComplete, setSetupComplete] = useState<boolean | undefined>(
-    bootstrap.setupComplete
+    initialBootstrap.setupComplete
   )
   const [showShareFooter, setShowShareFooter] = useState<boolean>(
-    bootstrap.showShareFooter
+    initialBootstrap.showShareFooter
   )
-  const [pages] = useState(() => createPageData(bootstrap))
+  const [pages] = useState(() => createPageData(initialBootstrap))
 
   const handleShellUpdate = useCallback((update: SpaDataResponse) => {
     if (update.appearance) setAppearance(update.appearance)
@@ -527,7 +529,7 @@ export function App({
         disableTransitionOnChange
       >
         <QueryProvider>
-          <AuthProvider session={bootstrap.session}>
+          <AuthProvider session={initialBootstrap.session}>
             <AppearanceProvider
               appearance={appearance}
               legacyTheme={legacyTheme}
@@ -539,7 +541,7 @@ export function App({
                 >
                   <Suspense fallback={<StandaloneRouteFallback />}>
                     <SpaRouterView
-                      initialBootstrap={bootstrap}
+                      initialBootstrap={initialBootstrap}
                       appearance={appearance}
                       showShareFooter={showShareFooter}
                       pages={pages}
