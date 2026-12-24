@@ -1,6 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { uploadActivity } from '@/lib/uploads/activity'
 import {
   UploadFailure,
   type UploadOptions,
@@ -220,9 +219,7 @@ describe('upload tray', () => {
 
   it('stops at a fatal failure, pauses active siblings back to waiting, and resumes on retry', async () => {
     const client = fakeClient()
-    const settled = vi.fn()
     const tray = createUploadTray(client.send, { concurrency: 2 })
-    tray.onSettled(settled)
     tray.add([file('a.txt'), file('b.txt'), file('c.txt')], 100, publicly())
     const first = await client.next()
     await client.next()
@@ -235,10 +232,6 @@ describe('upload tray', () => {
         ['waiting', undefined],
         ['waiting', undefined],
       ])
-    })
-    expect(settled).toHaveBeenCalledWith({
-      uploaded: [],
-      failure: { name: 'a.txt', reason: 'Storage quota exceeded' },
     })
 
     tray.retry(tray.getState().files[0]!.key)
@@ -281,7 +274,9 @@ describe('upload tray', () => {
     expect(tray.getState().files.map((f) => f.name)).toEqual(['b.txt'])
     second.succeed()
     await vi.waitFor(() => expect(settled).toHaveBeenCalled())
-    expect(settled.mock.calls[0]![0].failure).toBeUndefined()
+    expect(
+      settled.mock.calls[0]![0].uploaded.map((f: UploadResponse) => f.name)
+    ).toEqual(['b.txt'])
   })
 
   it('cancels a waiting file without sending it', async () => {
@@ -392,20 +387,6 @@ describe('upload tray', () => {
     )
     tray.clear()
     expect(tray.getState().files.map((f) => f.name)).toEqual(['b.txt'])
-  })
-
-  it('reports progress to the progress card and lets it go when done', async () => {
-    const client = fakeClient()
-    const tray = createUploadTray(client.send, { concurrency: 1 })
-    tray.add([file('a.txt')], 100, publicly())
-    const first = await client.next()
-    first.progress(5)
-    expect(uploadActivity.get()).toMatchObject({
-      uploading: true,
-      file: { name: 'a.txt', progress: 50 },
-    })
-    first.succeed()
-    await vi.waitFor(() => expect(uploadActivity.get().uploading).toBe(false))
   })
 
   it('goes on past a file the server refuses on its own account', async () => {

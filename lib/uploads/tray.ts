@@ -1,4 +1,3 @@
-import { TRAY_ACTIVITY, setUploadActivity, uploadActivity } from './activity'
 import {
   type ChunkResumeState,
   type UploadOptions,
@@ -125,7 +124,6 @@ export type TrayState = {
 
 export type TraySettled = {
   readonly uploaded: readonly UploadResponse[]
-  readonly failure?: { readonly name: string; readonly reason: string }
 }
 
 export type TraySender = (
@@ -153,8 +151,6 @@ const NO_PAUSE: PauseState = { kind: 'none' }
 
 const percent = (size: number, uploaded: number) =>
   size > 0 ? Math.min(100, Math.round((uploaded / size) * 100)) : 100
-
-let activityIds = TRAY_ACTIVITY
 
 /**
  * The Upload page's high-throughput transfer engine for the lifetime of the tab:
@@ -216,9 +212,7 @@ export function createUploadTray(
   let keys = 0
   let owner: string | null = null
   let ownerEpoch = 0
-  let shownActivityId = 0
   let runUploaded: UploadResponse[] = []
-  let runFailure: TraySettled['failure'] = undefined
   let runActive = false
 
   let aggregateMeter = createSpeedMeter()
@@ -230,117 +224,15 @@ export function createUploadTray(
     for (let i = 0; i < files.length; i++) indexByKey.set(files[i]!.key, i)
   }
 
-  const computeBatchStats = () => {
-    let total = 0
-    let done = 0
-    let failed = 0
-    let sending = 0
-    let paused = 0
-    let waiting = 0
-    let totalBytes = 0
-    let uploadedBytes = 0
-    let singleActive: TrayFile | null = null
-
+  const batchUploadedBytes = () => {
+    let bytes = 0
     for (const item of files) {
       if (item.batch !== batch) continue
-      total += 1
-      totalBytes += item.size
-      if (item.status === 'done') {
-        done += 1
-        uploadedBytes += item.size
-      } else if (item.status === 'failed') {
-        failed += 1
-      } else if (item.status === 'sending') {
-        sending += 1
-        uploadedBytes += item.uploaded
-        if (!singleActive) singleActive = item
-      } else if (item.status === 'paused') {
-        paused += 1
-        uploadedBytes += item.uploaded
-      } else if (item.status === 'waiting') {
-        waiting += 1
-      }
+      if (item.status === 'done') bytes += item.size
+      else if (item.status === 'sending' || item.status === 'paused')
+        bytes += item.uploaded
     }
-    return {
-      total,
-      done,
-      failed,
-      sending,
-      paused,
-      waiting,
-      totalBytes,
-      uploadedBytes,
-      singleActive,
-    }
-  }
-
-  const syncActivity = () => {
-    const stats = computeBatchStats()
-    const hasActivity = stats.sending > 0
-    const isPaused =
-      !hasActivity &&
-      (pause.kind === 'user' || pause.kind === 'offline' || stats.paused > 0)
-
-    if (hasActivity) {
-      if (!shownActivityId) shownActivityId = ++activityIds
-      const single = stats.total === 1 && stats.singleActive
-      const name = single
-        ? single.name
-        : `${stats.done} of ${stats.total} uploaded`
-      const size = single ? single.size : stats.totalBytes
-      const uploaded = single ? single.uploaded : stats.uploadedBytes
-      setUploadActivity({
-        file: {
-          id: shownActivityId,
-          name,
-          size,
-          uploaded,
-          progress: uploaded ? percent(size, uploaded) : 0,
-          speed: single ? single.speed : batchSpeed,
-        },
-        uploading: true,
-        paused: false,
-        batch: {
-          done: stats.done,
-          total: stats.total,
-          active: stats.sending,
-          failed: stats.failed,
-        },
-      })
-    } else if (isPaused && stats.total > 0) {
-      if (!shownActivityId) shownActivityId = ++activityIds
-      setUploadActivity({
-        file: {
-          id: shownActivityId,
-          name:
-            pause.kind === 'offline'
-              ? 'Offline · waiting to reconnect'
-              : `Paused · ${stats.done} of ${stats.total} uploaded`,
-          size: stats.totalBytes,
-          uploaded: stats.uploadedBytes,
-          progress: percent(stats.totalBytes, stats.uploadedBytes),
-          speed: null,
-        },
-        uploading: false,
-        paused: true,
-        batch: {
-          done: stats.done,
-          total: stats.total,
-          active: 0,
-          failed: stats.failed,
-        },
-      })
-    } else {
-      const latest = uploadActivity.get()
-      if (latest.file?.id === shownActivityId) {
-        setUploadActivity({
-          ...latest,
-          uploading: false,
-          paused: false,
-        })
-      }
-      shownActivityId = 0
-    }
+    return bytes
   }
 
   const emit = () => {
@@ -358,7 +250,6 @@ export function createUploadTray(
       speed: active.size > 0 ? batchSpeed : null,
       batchRootFolder,
     }
-    syncActivity()
     for (const watch of watchers) watch()
   }
 
@@ -439,16 +330,11 @@ export function createUploadTray(
       return
     runActive = false
     const uploaded = runUploaded
-    const failure = runFailure
     runUploaded = []
-    runFailure = undefined
     trim()
     emit()
-    if (uploaded.length || failure) {
-      const payload: TraySettled = failure
-        ? { uploaded, failure }
-        : { uploaded }
-      for (const watch of settledWatchers) watch(payload)
+    if (uploaded.length) {
+      for (const watch of settledWatchers) watch({ uploaded })
     }
   }
 
@@ -464,8 +350,7 @@ export function createUploadTray(
   }
 
   const measureAggregateSpeed = () => {
-    const stats = computeBatchStats()
-    const next = aggregateMeter(stats.uploadedBytes)
+    const next = aggregateMeter(batchUploadedBytes())
     if (next !== null) batchSpeed = next
   }
 
@@ -482,7 +367,6 @@ export function createUploadTray(
     if (!runActive) {
       runActive = true
       runUploaded = []
-      runFailure = undefined
       aggregateMeter = createSpeedMeter()
     }
 
@@ -622,7 +506,6 @@ export function createUploadTray(
                 0
               )
             : 0
-          runFailure = { name: file.name, reason }
           mutateFile(
             key,
             {
@@ -786,7 +669,6 @@ export function createUploadTray(
         cancelIntents.clear()
         runActive = false
         runUploaded = []
-        runFailure = undefined
         dropKeys(new Set(files.map(({ key }) => key)), true)
         clearAccountResumeSessions(previousOwner)
         offlinePausedKeys.clear()
@@ -823,7 +705,7 @@ export function createUploadTray(
       }
     },
 
-    /** Hears each run end: what arrived, and the failure that stopped it. */
+    /** Hears each run end that brought files, with what arrived. */
     onSettled(watch: (settled: TraySettled) => void) {
       settledWatchers.add(watch)
       return () => {

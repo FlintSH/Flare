@@ -19,7 +19,6 @@ import {
 } from '@/components/upload/dock-state'
 import { progressLine, progressOf } from '@/components/upload/tray-display'
 
-import { setUploadDockMounted, uploadDockState } from '@/lib/uploads/activity'
 import type { PauseState, TrayFile } from '@/lib/uploads/tray'
 
 const NO_PAUSE: PauseState = { kind: 'none' }
@@ -419,21 +418,6 @@ describe('corner upload dock state', () => {
     expect(isDockVisible(false, 1, 1, 1, null)).toBe(false)
     // New drop or retry bumps activityId -> reopens.
     expect(isDockVisible(false, 1, 2, 1, null)).toBe(true)
-  })
-
-  it('tracks mount state for deduplicating upload toasts', () => {
-    let calls = 0
-    const unsub = uploadDockState.subscribe(() => {
-      calls += 1
-    })
-    setUploadDockMounted(true)
-    expect(uploadDockState.isMounted()).toBe(true)
-    setUploadDockMounted(true)
-    expect(calls).toBe(1)
-    setUploadDockMounted(false)
-    expect(uploadDockState.isMounted()).toBe(false)
-    expect(calls).toBe(2)
-    unsub()
   })
 
   it('includes earlier-batch pending transfers in dockSummary so retries stay visible', () => {

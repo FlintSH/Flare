@@ -103,8 +103,6 @@ While you are on any dashboard page outside **Upload**, a compact **Uploads** pa
 <Screenshot src="/screenshots/workspace/upload-minimized-links.webp" alt="Files on a phone with a minimized bar showing 2 uploaded, Copy links and a close button" caption="Only the two links from this batch go on the clipboard." />
 </div>
 
-Earlier builds refused files dropped while another drop was still uploading, with **An upload is already in progress**, and showed only a single progress toast without per-file controls.
-
 <Screenshot src="/screenshots/workspace/global-drop.png" alt="Dashboard file drop overlay" caption="Drop files onto the workspace for a quick upload with your Default." />
 
 ## Use the finished links
