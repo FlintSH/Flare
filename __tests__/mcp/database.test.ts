@@ -9538,6 +9538,24 @@ suite.sequential('MCP against disposable PostgreSQL', () => {
       expect(moved).toMatchObject({
         storage_change: { s3_changed: ['bucket'], keys_replaced: true },
       })
+      // A provider switched in the browser while the call waits is what the
+      // answer reports as changed back.
+      await succeeded('update_instance_settings', {
+        storage: { provider: 'local' },
+      })
+      const back = await whileEditing(
+        (tx) =>
+          config.applyConfigUpdate(tx, {
+            settings: { general: { storage: { provider: 's3' } } as never },
+          }),
+        () =>
+          succeeded('update_instance_settings', {
+            storage: { provider: 'local' },
+          })
+      )
+      expect(back).toMatchObject({
+        storage_change: { provider: { from: 's3', to: 'local' } },
+      })
     })
 
     it('merges an email change onto a save that landed while it waited, and keeps where mail goes', async () => {

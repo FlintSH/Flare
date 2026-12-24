@@ -1,7 +1,7 @@
 import * as z from 'zod'
 
 import { setAuditTarget } from '@/lib/audit'
-import { type FlareConfig, getConfig } from '@/lib/config'
+import { type FlareConfig, getConfig, readConfig } from '@/lib/config'
 import { storageChange } from '@/lib/config/credential-moves'
 import { type SettingsPatch, patchSettings } from '@/lib/config/patch'
 import {
@@ -353,10 +353,7 @@ const updateInstanceSettingsTool = defineTool({
     const { user } = context.principal
     const opensRegistration = patch.general?.registrations?.enabled === true
     const storage = patch.general?.storage
-    const change =
-      storage &&
-      storageChange((await getConfig()).settings.general.storage, storage)
-
+    let change: ReturnType<typeof storageChange> | undefined
     let saved: FlareConfig | undefined
     if (invite !== undefined)
       await setEveryoneCanInvite(user.id, invite, async (tx) => {
@@ -368,6 +365,12 @@ const updateInstanceSettingsTool = defineTool({
         check: async (tx) => {
           if (opensRegistration && (await everyoneHoldsKey(tx)))
             throw everyoneHoldsKeyRefusal('opening registration')
+          // Under the role lock, against the storage as saved.
+          if (storage)
+            change = storageChange(
+              (await readConfig(tx)).settings.general.storage,
+              storage
+            )
         },
       }).catch(settingsFailure)
 
