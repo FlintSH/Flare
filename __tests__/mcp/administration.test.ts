@@ -14,6 +14,7 @@ import {
 } from '@/lib/mcp/server'
 import type { ToolContext, ToolDefinition } from '@/lib/mcp/tool'
 import { hasPermission } from '@/lib/permissions/catalog'
+import { PermissionError } from '@/lib/permissions/server'
 
 // The server's own rules, around stand-in tools: whether a call reaches
 // `run`, in which mode, with which arguments, and what it is told when not.
@@ -46,6 +47,13 @@ vi.mock('@/lib/mcp/tools', async () => {
     ...extra,
     async run(args, context) {
       runs.calls.push({ name, args, context })
+      const { query, roles } = args as { query?: string; roles?: string[] }
+      if (roles) context.requireEffect('roles')
+      // The service finds that the account's role may not do this.
+      if (query === 'forbidden')
+        throw new PermissionError(
+          'You cannot manage a user at or above your highest role'
+        )
       return { structured: { ok: true } }
     },
   })
@@ -489,6 +497,20 @@ describe('the administration write limit', () => {
     expect(runs.calls).toHaveLength(ADMIN_WRITES_PER_MINUTE)
     // An invite without roles is not an administration write.
     expect((await call(who, 'create_invite')).refused).toBe(false)
+  })
+
+  it('counts a change the service refuses, and an invite with roles from a connection that may not grant them', async () => {
+    const userId = `user-${randomUUID()}`
+    const admin = principal(['admin:users'], ['users.update'], { userId })
+    const inviter = principal(['invites:write'], ['invites.create'], { userId })
+    for (let made = 0; made < ADMIN_WRITES_PER_MINUTE; made++) {
+      const answer = await (made % 2
+        ? call(admin, 'update_user', { query: 'forbidden' })
+        : call(inviter, 'create_invite', { roles: ['Members'] }))
+      expect(answer.refused).toBe(true)
+      expect(answer.text).not.toBe(LIMITED)
+    }
+    expect((await call(admin, 'update_user')).text).toBe(LIMITED)
   })
 
   it('counts writes per account across its connections, and refuses the 31st', async () => {
