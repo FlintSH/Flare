@@ -157,21 +157,3 @@ export const uploaderClientCatalog: {
 
 /** In the order the dashboard lists them. */
 export const UPLOADER_CLIENT_IDS = Object.keys(catalog) as UploaderClientId[]
-
-export function uploaderClientRequest<Id extends UploaderClientId>(
-  id: Id,
-  options: UploaderOptions<Id>,
-  profileId?: string
-): [string, RequestInit] {
-  const url = `/api/profile/${id}${profileId ? `?profileId=${encodeURIComponent(profileId)}` : ''}`
-  return uploaderClientCatalog[id].method === 'GET'
-    ? [url, {}]
-    : [
-        url,
-        {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(options),
-        },
-      ]
-}

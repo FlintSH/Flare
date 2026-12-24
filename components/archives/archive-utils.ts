@@ -60,17 +60,6 @@ export function archiveProfileRequest(
   }
 }
 
-export function archiveFolderCount(entries: ArchiveEntry[]) {
-  const folders = new Set<string>()
-  for (const entry of entries) {
-    const parts = entry.path.replace(/\/$/, '').split('/')
-    const count = entry.type === 'directory' ? parts.length : parts.length - 1
-    for (let index = 1; index <= count; index++)
-      folders.add(parts.slice(0, index).join('/'))
-  }
-  return folders.size
-}
-
 /** Whether the library offers Browse archive, including for RAR and 7z. */
 export function isArchiveCandidate(name: string, mimeType: string) {
   const { kind } = fileKind({ name, mimeType })
@@ -196,20 +185,6 @@ export function searchArchiveRows(tree: ArchiveTree, search: string) {
   return tree.rows
     .filter((row) => row.path.toLowerCase().includes(query))
     .sort(compareRows)
-}
-
-/** Rows shown for a folder, or for a search across the whole archive. */
-export function archiveEntriesAt(
-  entries: ArchiveEntry[],
-  directory: string,
-  search: string
-): ArchiveEntry[] {
-  const tree = buildArchiveTree(entries)
-  return (
-    search.trim()
-      ? searchArchiveRows(tree, search)
-      : archiveFolderRows(tree, directory)
-  ).map((row) => ({ path: row.path, type: row.type, size: row.size }))
 }
 
 export function archiveOutputName(name: string, format: ArchiveOutputFormat) {

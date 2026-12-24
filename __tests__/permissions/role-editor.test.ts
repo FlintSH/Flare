@@ -6,12 +6,11 @@ import {
   canEditRole,
   maxRolePosition,
   membershipRefusal,
-  roleIdsWith,
   rolePositionProblem,
   withPermissions,
 } from '@/components/roles/role-editor'
 
-import { type Access, EVERYONE_ROLE } from '@/lib/permissions/policy'
+import type { Access } from '@/lib/permissions/policy'
 
 const manager: Access = {
   roles: [{ position: 5 }],
@@ -103,22 +102,5 @@ describe('role editor', () => {
       expect(membershipRefusal(assigner, out)).toBe(
         'You can only assign roles below your highest role, with permissions you have.'
       )
-  })
-
-  it('adds or removes one role and leaves the others, never sending Everyone', () => {
-    const held = [
-      { id: 'everyone', systemKey: EVERYONE_ROLE },
-      { id: 'editor', systemKey: null },
-      { id: 'support', systemKey: null },
-    ]
-    expect(roleIdsWith(held, 'auditor', true)).toEqual([
-      'editor',
-      'support',
-      'auditor',
-    ])
-    expect(roleIdsWith(held, 'editor', true)).toEqual(['support', 'editor'])
-    expect(roleIdsWith(held, 'editor', false)).toEqual(['support'])
-    expect(roleIdsWith(held, 'missing', false)).toEqual(['editor', 'support'])
-    expect(roleIdsWith([], 'auditor', false)).toEqual([])
   })
 })
