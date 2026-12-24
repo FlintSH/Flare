@@ -218,9 +218,7 @@ describe('mail processing and recovery', () => {
     const result = doubles.db.mailOutbox.updateMany.mock.calls.at(-1)![0].data
     expect(result).toMatchObject({
       status: 'pending',
-      availableAt: new Date(
-        now.getTime() + config.delivery.retrySeconds * 2_000
-      ),
+      availableAt: new Date(now.getTime() + 120_000),
     })
     expect(result.lastError).toContain('(450)')
     expect(result.lastError).not.toContain('secret')

@@ -70,7 +70,7 @@ export const POST = api(async (request) => {
   const body = parseInput(registerSchema, json)
   const emailConfig = await getEmailConfig()
   if (verifiesNewAccounts(emailConfig))
-    await limitEmailRequest(request, emailConfig, body.email)
+    await limitEmailRequest(request, body.email)
 
   const hashedPassword = await hashAccountPassword(body.password)
 

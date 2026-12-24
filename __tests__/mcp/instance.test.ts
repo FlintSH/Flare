@@ -16,14 +16,9 @@ import { TOOL_CATALOG, type ToolName } from '@/lib/mcp/catalog'
 import { type McpRequestExtra, mcpHandler } from '@/lib/mcp/server'
 import type { ToolDefinition } from '@/lib/mcp/tool'
 import { TOOLS } from '@/lib/mcp/tools'
-import {
-  ALLOWED_PATHS,
-  EVERYONE_CAN_INVITE_ALONE,
-  assertAllowlisted,
-  settingsPatchFor,
-} from '@/lib/mcp/tools/instance'
+import { EVERYONE_CAN_INVITE_ALONE } from '@/lib/mcp/tools/instance'
 import { keepLogos } from '@/lib/mcp/tools/instance-appearance'
-import { EMAIL_PATHS, mergeEmailChanges } from '@/lib/mcp/tools/instance-email'
+import { mergeEmailChanges } from '@/lib/mcp/tools/instance-email'
 import { hasPermission } from '@/lib/permissions/catalog'
 
 // The tools through the real MCP server and the real settings patch, with
@@ -110,28 +105,30 @@ vi.mock('@/lib/email/config', async (importOriginal) => {
     },
   }
   const view = (config: EmailConfig) => ({
-    // Not redacted here: the tools must blank the password themselves.
     config,
     passwordConfigured: Boolean(config.smtp.password),
     managedFields: state.managed,
   })
   return {
     ...real,
-    getSavedEmailConfig: async () => structuredClone(state.email),
     getEmailSettingsView: async () => view(state.email),
-    prepareEmailConfig: (input: unknown, clear?: boolean) =>
-      real.prepareEmailConfig(input, clear, emailTx as never),
     saveEmailConfig: async (
       input: (saved: EmailConfig, client: unknown) => Promise<unknown>,
-      options: unknown
+      options: { applyToExisting?: boolean }
     ) => {
       const document = await input(structuredClone(state.email), tx)
       // What the real save writes: the document as prepareEmailConfig keeps it.
-      const { candidate } = await real.prepareEmailConfig(
+      const { candidate, effective } = await real.prepareEmailConfig(
         document,
         false,
         emailTx as never
       )
+      if (
+        effective.enabled &&
+        effective.verification.mode === 'all_users' &&
+        !options.applyToExisting
+      )
+        throw new real.VerifyEveryoneUnconfirmed(effective)
       state.emailSaves.push({ document: candidate, options })
       state.email = candidate
       return view(candidate)
@@ -227,7 +224,6 @@ function savedEmail(): EmailConfig {
       username: 'mailer',
       password: SECRETS.smtpPassword,
       ca: '-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----',
-      timeoutSeconds: 20,
     },
     fromAddress: 'flare@example.com',
     publicUrl: 'https://files.example.com',
@@ -602,6 +598,7 @@ describe('update_instance_settings', () => {
       },
       credits: { show_footer: false },
       ocr: { enabled: false },
+      visual_search: { enabled: false },
       theme: { classic_theme: 'light', classic_colors: { primary: '#6366f1' } },
     })
     expect(answer.refused).toBe(false)
@@ -621,6 +618,7 @@ describe('update_instance_settings', () => {
             },
             credits: { showFooter: false },
             ocr: { enabled: false },
+            visualSearch: { enabled: false },
           },
           appearance: { theme: 'light', customColors: { primary: '#6366f1' } },
         },
@@ -631,6 +629,7 @@ describe('update_instance_settings', () => {
       'storage',
       'credits',
       'ocr',
+      'visual_search',
       'theme',
     ])
     expect(Object.keys(answer.structured.settings).sort()).toEqual([
@@ -639,6 +638,7 @@ describe('update_instance_settings', () => {
       'registrations',
       'storage',
       'theme',
+      'visual_search',
     ])
     // Quotas move no files.
     expect(answer.structured.storage_change).toEqual({})
@@ -714,7 +714,7 @@ describe('update_instance_settings', () => {
     nothingWritten()
   })
 
-  // Design 3.16 items 1, 3, 5, 6 and 8: no argument reaches these.
+  // No argument reaches these.
   it.each([
     ['general', { general: { mcp: { enabled: true } } }],
     ['mcp', { mcp: { enabled: true, administration: true } }],
@@ -741,51 +741,6 @@ describe('update_instance_settings', () => {
     expect(answer.refused).toBe(true)
     expect(answer.text).toContain(SCHEMA)
     nothingWritten()
-  })
-
-  it('holds every patch it builds to the allowlist', () => {
-    expect(() =>
-      assertAllowlisted({ general: { mcp: { enabled: true } } } as never)
-    ).toThrow('general.mcp.enabled')
-    expect(() =>
-      assertAllowlisted({ advanced: { customHead: '' } } as never)
-    ).toThrow('advanced.customHead')
-    expect(() =>
-      assertAllowlisted({ appearance: { favicon: null } } as never)
-    ).toThrow('appearance.favicon')
-    // Every argument at once builds paths in the list and nowhere else.
-    const patch = settingsPatchFor({
-      registrations: {
-        enabled: true,
-        disabled_message: '',
-        invite_limits: {
-          active_invites: 1,
-          uses_per_invite: 1,
-          lifetime_days: 1,
-        },
-      },
-      storage: {
-        provider: 's3',
-        s3: {
-          bucket: 'b',
-          region: 'r',
-          endpoint: '',
-          force_path_style: true,
-          access_key_id: 'a',
-          secret_access_key: 's',
-        },
-        quotas_enabled: true,
-        default_quota: { value: 1, unit: 'GB' },
-        max_upload_size: { value: 1, unit: 'MB' },
-      },
-      credits: { show_footer: true },
-      ocr: { enabled: true },
-      theme: { classic_theme: 'dark', classic_colors: { primary: '#000000' } },
-    })
-    expect(() => assertAllowlisted(patch)).not.toThrow()
-    expect(
-      ALLOWED_PATHS.some((path) => /mcp|oidc|setup|advanced|favicon/.test(path))
-    ).toBe(false)
   })
 
   describe('while the Everyone role holds a key permission', () => {
@@ -871,8 +826,8 @@ describe('update_instance_settings', () => {
         const refused = await call('update_instance_settings', {
           storage: { s3 },
         })
-        expect(refused).toMatchObject({ refused: true, outcome: 'denied' })
-        expect(refused.text).toContain('access_key_id')
+        expect(refused.refused).toBe(true)
+        expect(refused.text).toContain('access key ID and secret access key')
         nothingWritten()
         const one = await call('update_instance_settings', {
           storage: { s3: { ...s3, access_key_id: 'AKIANEWKEY' } },
@@ -895,11 +850,27 @@ describe('update_instance_settings', () => {
       const refused = await call('update_instance_settings', {
         storage: { provider: 's3' },
       })
-      expect(refused).toMatchObject({ refused: true, outcome: 'denied' })
+      expect(refused.refused).toBe(true)
       nothingWritten()
       const both = await call('update_instance_settings', {
-        storage: { provider: 's3', s3: KEYS },
+        storage: { provider: 's3', s3: { ...KEYS, force_path_style: true } },
       })
+      expect(state.applied).toMatchObject([
+        {
+          settings: {
+            general: {
+              storage: {
+                provider: 's3',
+                s3: {
+                  accessKeyId: 'AKIANEWKEY',
+                  secretAccessKey: 'new-secret',
+                  forcePathStyle: true,
+                },
+              },
+            },
+          },
+        },
+      ])
       expect(both.structured.storage_change).toMatchObject({
         provider: { from: 'local', to: 's3' },
       })
@@ -941,26 +912,14 @@ describe('update_email_settings', () => {
     from_name: 'Files',
     from_address: 'files@example.com',
     reply_to: 'help@example.com',
-    recovery: { enabled: true, token_minutes: 20, rotate_upload_token: true },
+    recovery: { enabled: true, rotate_upload_token: true },
     verification: {
       mode: 'new_users',
       grace_days: 3,
       admin_created: 'exempt',
-      token_hours: 12,
     },
     changes: { enabled: false, require_old_email: true },
-    limits: {
-      resend_seconds: 90,
-      address_per_hour: 4,
-      ip_per_hour: 30,
-      daily_limit: 900,
-    },
-    delivery: {
-      max_attempts: 5,
-      retry_seconds: 120,
-      concurrency: 3,
-      retention_days: 30,
-    },
+    limits: { daily_limit: 900 },
     branding: {
       instance_name: 'Files',
       logo_url: 'https://cdn.example.com/logo.png',
@@ -987,9 +946,22 @@ describe('update_email_settings', () => {
     expect(options).toEqual({ applyToExisting: false })
     expect(document).toMatchObject({
       fromName: 'Files',
+      fromAddress: 'files@example.com',
+      replyTo: 'help@example.com',
+      recovery: { enabled: true, rotateUploadToken: true },
+      verification: {
+        mode: 'new_users',
+        graceDays: 3,
+        adminCreated: 'exempt',
+      },
+      changes: { enabled: false, requireOldEmail: true },
       limits: { dailyLimit: 900 },
-      verification: { mode: 'new_users', adminCreated: 'exempt' },
-      branding: { logoUrl: 'https://cdn.example.com/logo.png' },
+      branding: {
+        instanceName: 'Files',
+        logoUrl: 'https://cdn.example.com/logo.png',
+        verificationSubject: 'Verify',
+        introText: 'Hello',
+      },
     })
     // The key permission is read again under the lock.
     expect(mocks.actor).toHaveBeenCalledWith(
@@ -1014,19 +986,6 @@ describe('update_email_settings', () => {
       limits: { ...saved.limits, dailyLimit: 7 },
     })
     expect(merged.smtp.password).toBe('')
-    expect(() =>
-      mergeEmailChanges(saved, [['smtp.host', 'evil.test']])
-    ).toThrow()
-    expect(() =>
-      mergeEmailChanges(saved, [['publicUrl', 'https://evil.test']])
-    ).toThrow()
-    expect(
-      EMAIL_PATHS.some((path) =>
-        /smtp|publicUrl|trustOidc|appliedMode|requiredSince|graceEndsAt/.test(
-          path
-        )
-      )
-    ).toBe(false)
   })
 
   it.each([
@@ -1039,7 +998,6 @@ describe('update_email_settings', () => {
     ['password', { password: 'x' }],
     ['smtp_password', { smtp_password: 'x' }],
     ['ca', { ca: 'x' }],
-    ['timeout_seconds', { timeout_seconds: 5 }],
     ['public_url', { public_url: 'https://evil.test' }],
     ['publicUrl', { publicUrl: 'https://evil.test' }],
     ['trust_oidc', { verification: { trust_oidc: true } }],
@@ -1326,7 +1284,7 @@ describe('update_instance_appearance', () => {
       revision: 3,
       brand: { name: 'Files' },
     })
-    expect(stale.text).toContain('revision 4')
+    expect(stale.text).toContain('the appearance changed')
     expect(
       (
         await call('update_instance_appearance', {

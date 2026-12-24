@@ -18,6 +18,14 @@ import {
   sendMail,
 } from './transport'
 
+export const MAIL_MAX_ATTEMPTS = 3
+/** The wait after a first failed attempt; it doubles with each later one. */
+const RETRY_MS = 60_000
+/** Messages in delivery at once, across every server of the instance. */
+const CONCURRENCY = 2
+const LEASE_MS = 120_000
+const HISTORY_MS = 14 * 86_400_000
+
 export class MailLimitError extends HttpError {
   constructor() {
     super(
@@ -83,26 +91,22 @@ export async function enqueueMail(
         'outbox'
       ),
       expiresAt: input.expiresAt,
-      maxAttempts: settings.delivery.maxAttempts,
+      maxAttempts: MAIL_MAX_ATTEMPTS,
     },
   })
 }
 
-function leaseDuration(config: EmailConfig): number {
-  return Math.max(120_000, config.smtp.timeoutSeconds * 5_000)
-}
-
 /** SKIP LOCKED and one UPDATE ensure independent workers cannot claim the same row. */
-export async function claimMail(config: EmailConfig): Promise<MailOutbox[]> {
+export async function claimMail(): Promise<MailOutbox[]> {
   return prisma.$transaction(async (tx) => {
     await lockMailClaims(tx)
     const now = new Date()
     const active = await tx.mailOutbox.count({
       where: { status: 'processing', leaseUntil: { gt: now } },
     })
-    const slots = Math.max(0, config.delivery.concurrency - active)
+    const slots = Math.max(0, CONCURRENCY - active)
     if (!slots) return []
-    const leaseUntil = new Date(now.getTime() + leaseDuration(config))
+    const leaseUntil = new Date(now.getTime() + LEASE_MS)
     const leaseId = randomUUID()
     return tx.$queryRaw<MailOutbox[]>`
     WITH candidates AS (
@@ -201,7 +205,7 @@ export async function deliverClaimedMail(
           leaseId: mail.leaseId,
           leaseUntil: { gt: new Date() },
         },
-        data: { leaseUntil: new Date(Date.now() + leaseDuration(config)) },
+        data: { leaseUntil: new Date(Date.now() + LEASE_MS) },
       })
       .catch(() => undefined)
       .finally(() => {
@@ -257,10 +261,7 @@ export async function deliverClaimedMail(
     const shouldRetry =
       mail.attempts < mail.maxAttempts && !isPermanentMailError(error)
     const retryAt = new Date(
-      Date.now() +
-        config.delivery.retrySeconds *
-          1000 *
-          2 ** Math.min(Math.max(mail.attempts - 1, 0), 10)
+      Date.now() + RETRY_MS * 2 ** Math.min(Math.max(mail.attempts - 1, 0), 10)
     )
     const unexpired = !mail.expiresAt || retryAt < mail.expiresAt
     await finishMail(mail, {
@@ -275,7 +276,7 @@ export async function deliverClaimedMail(
 }
 
 /** Purge secret-bearing payloads promptly and bounded diagnostic history later. */
-export async function cleanupMail(config: EmailConfig): Promise<void> {
+export async function cleanupMail(): Promise<void> {
   const now = new Date()
   await prisma.mailOutbox.updateMany({
     where: {
@@ -296,9 +297,7 @@ export async function cleanupMail(config: EmailConfig): Promise<void> {
     WHERE attempts >= "maxAttempts" AND (status = 'pending'
       OR (status = 'processing' AND "leaseUntil" <= ${now}))
   `
-  const cutoff = new Date(
-    now.getTime() - config.delivery.retentionDays * 86_400_000
-  )
+  const cutoff = new Date(now.getTime() - HISTORY_MS)
   await prisma.mailOutbox.deleteMany({
     where: {
       status: { in: ['sent', 'failed', 'cancelled'] },
@@ -349,7 +348,7 @@ export async function retryMail(id: string): Promise<boolean> {
     data: {
       status: 'pending',
       attempts: 0,
-      maxAttempts: config.delivery.maxAttempts,
+      maxAttempts: MAIL_MAX_ATTEMPTS,
       availableAt: now,
       lastError: null,
       leaseUntil: null,
@@ -370,7 +369,7 @@ export async function deliverTestEmail(
     const active = await tx.mailOutbox.count({
       where: { status: 'processing', leaseUntil: { gt: new Date() } },
     })
-    if (active >= config.delivery.concurrency)
+    if (active >= CONCURRENCY)
       throw new MailDeliveryError(
         'All email delivery slots are busy. Try the test again shortly.'
       )
@@ -391,7 +390,7 @@ export async function deliverTestEmail(
         // A draft test must not later retry through different, saved SMTP settings.
         maxAttempts: 1,
         leaseId: randomUUID(),
-        leaseUntil: new Date(Date.now() + leaseDuration(config)),
+        leaseUntil: new Date(Date.now() + LEASE_MS),
       },
     })
   })

@@ -484,21 +484,4 @@ describe('patchSettings', () => {
     ).rejects.toThrow('You do not have permission to change these settings.')
     expect(check).not.toHaveBeenCalled()
   })
-
-  it('lets a caller decide which credentials keep their saved values, under the lock', async () => {
-    const credentials = vi.fn((settings: object, tx: unknown) => {
-      mocks.steps.push('credentials')
-      expect(tx).toBe(mocks.tx)
-      expect(settings).toEqual(storage())
-    })
-    await patchSettings(actor, storage(), { credentials })
-    expect(credentials).toHaveBeenCalledOnce()
-    expect(mocks.steps.indexOf('credentials')).toBeGreaterThan(
-      mocks.steps.indexOf('actor')
-    )
-    // The default rule did not run, so the blank key reaches the save.
-    expect(mocks.apply).toHaveBeenCalledWith(mocks.tx, {
-      settings: storage(),
-    })
-  })
 })

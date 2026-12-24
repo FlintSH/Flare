@@ -123,9 +123,9 @@ const NAME_MAX_LENGTH = 200
 
 const AVATAR_RULE = `An avatar is a PNG, JPEG, GIF or WebP image of at most ${formatBytes(AVATAR_POLICY.maxBytes)}.`
 
-const PLACEHOLDERS = EMBED_PLACEHOLDERS.map(({ key }) => `{{${key}}}`).join(
-  ', '
-)
+export const PLACEHOLDERS = EMBED_PLACEHOLDERS.map(
+  ({ key }) => `{{${key}}}`
+).join(', ')
 
 /** The embed settings as the tool names them, beside the fields they save. */
 const EMBED_FIELDS = {

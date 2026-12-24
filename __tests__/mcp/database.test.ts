@@ -9483,7 +9483,9 @@ suite.sequential('MCP against disposable PostgreSQL', () => {
       ]) {
         expect(
           await refused('update_instance_settings', { storage: { s3 } })
-        ).toContain('saved keys are never sent')
+        ).toContain(
+          'Saved keys are only sent to the destination they were saved for'
+        )
         expect((await saved()).general.storage.s3).toMatchObject({
           bucket: 'flare-files',
           ...SAVED_KEYS,
@@ -9550,7 +9552,7 @@ suite.sequential('MCP against disposable PostgreSQL', () => {
           succeeded('update_email_settings', {
             limits: { daily_limit: 77 },
             branding: { accent_color: '#112233' },
-            verification: { mode: 'optional', token_hours: 6 },
+            verification: { mode: 'optional' },
             recovery: { enabled: true },
           })
       )
