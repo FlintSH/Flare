@@ -47,15 +47,11 @@ type StoreState = {
   loading: Map<string, Promise<AccountVectors>>
 }
 
-const stateKey = Symbol.for('flare.search.visualStore')
-const processState = globalThis as typeof globalThis & {
-  [stateKey]?: StoreState
-}
-const state: StoreState = (processState[stateKey] ??= {
+const state: StoreState = {
   accounts: new Map(),
   bytes: 0,
   loading: new Map(),
-})
+}
 
 type Row = {
   fileId: string

@@ -26,14 +26,11 @@ export interface IntervalWorkerOptions {
 
 export interface IntervalWorkerStatus {
   key: string
-  everyMs: number
   running: boolean
   lastStartedAt: string | null
   lastFinishedAt: string | null
   lastSucceededAt: string | null
   lastFailedAt: string | null
-  runs: number
-  failures: number
 }
 
 // One registry per process, shared by every route bundle that loads this module.
@@ -69,14 +66,11 @@ export function startIntervalWorker({
 
   const status: IntervalWorkerStatus = {
     key,
-    everyMs,
     running: false,
     lastStartedAt: null,
     lastFinishedAt: null,
     lastSucceededAt: null,
     lastFailedAt: null,
-    runs: 0,
-    failures: 0,
   }
   workerStatuses.set(key, status)
 
@@ -123,12 +117,10 @@ export function startIntervalWorker({
       busy = true
       status.running = true
       status.lastStartedAt = new Date().toISOString()
-      status.runs++
       try {
         await run(controls)
         status.lastSucceededAt = new Date().toISOString()
       } catch {
-        status.failures++
         status.lastFailedAt = new Date().toISOString()
         logger.warn(failure)
       } finally {

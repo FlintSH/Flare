@@ -80,7 +80,5 @@ export const modelDirectory = store.directory
 /** Whether every model file is in place. */
 export const modelPresent = store.present
 export const modelState = store.state
-/** Downloads the model when it isn't there yet; concurrent callers share it. */
 export const ensureModel = store.ensure
-/** Whether the worker should try a download now, after any recent failure. */
 export const downloadMayStart = store.mayStart
