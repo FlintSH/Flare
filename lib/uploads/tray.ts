@@ -65,8 +65,7 @@ export type TrayFile = {
   readonly final?: boolean
   readonly outcome?: TrayOutcome
   readonly result?: {
-    /** Missing from servers that don't send it, which can't delete here. */
-    readonly id?: string
+    readonly id: string
     /** The share page. */
     readonly link: string
     readonly name: string
@@ -389,7 +388,7 @@ export function createUploadTray(
             speed: null,
             result: {
               id: response.id,
-              link: response.pageUrl || response.url,
+              link: response.pageUrl,
               name: response.name,
             },
           },

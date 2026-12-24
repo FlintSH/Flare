@@ -176,16 +176,13 @@ describe('the Profile menu on Upload and Paste', () => {
   })
 
   it('reads Default for a person’s own default profile too, without a suffix', () => {
-    const shown = menu(undefined, {
-      profiles: [blog, work],
-      defaultProfileId: 'p2',
-    })
-    expect(shown).toEqual({
+    expect(
+      menu(undefined, { profiles: [blog, work], defaultProfileId: 'p2' })
+    ).toEqual({
       rows: ['Default', 'Blog'],
       value: FOLLOW_DEFAULT,
       chipValue: 'Default',
     })
-    expect(JSON.stringify(shown)).not.toMatch(/\(default\)|No profile/)
   })
 
   it('names a profile that was chosen', () => {

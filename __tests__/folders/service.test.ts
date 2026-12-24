@@ -409,6 +409,8 @@ describe('sanitizing dropped folder segments', () => {
   it('normalizes NFKC and strips Unicode control and format characters so output always satisfies folderNameSchema', () => {
     // macOS NFD decomposes Café as Cafe\u0301; NFKC unifies it with UI-created Café.
     expect(sanitizeFolderSegment('Cafe\u0301')).toBe('Caf\u00e9')
+    expect(sanitizeFolderSegment('  Vacation 2026  ')).toBe('Vacation 2026')
+    expect(sanitizeFolderSegment('a/b\\c\x00d')).toBe('a b cd')
     // Zero-width spaces and bidi format chars are stripped instead of bypassing isPlainName.
     expect(sanitizeFolderSegment('\u200b\u202e')).toBe('Folder')
     expect(sanitizeFolderSegment('Notes\u200b2026')).toBe('Notes2026')

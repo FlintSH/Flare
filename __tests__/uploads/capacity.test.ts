@@ -68,6 +68,8 @@ describe('upload capacity', () => {
     })
     // An account over a lowered quota has less than nothing left.
     expect(uploadCapacity(quota, member, 2).quotaBytes).toBe(-MB)
+    // A wrong stored total never adds to the quota.
+    expect(uploadCapacity(quota, member, -5).quotaBytes).toBe(MB)
     expect(
       uploadCapacity(quota, member, 0, { fileBytes: 2 * MB }).fileBytes
     ).toBe(2 * MB)

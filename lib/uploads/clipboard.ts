@@ -23,8 +23,7 @@ export function namePastedFile(file: File, now: Date): File {
  * typed in, or an open dialog or menu.
  */
 export function pasteBelongsElsewhere(target: EventTarget | null) {
-  if (typeof Element === 'undefined' || !(target instanceof Element))
-    return false
+  if (!(target instanceof Element)) return false
   return Boolean(
     target.closest(
       'input, textarea, select, [contenteditable=""], [contenteditable="true"], [role="dialog"], [role="alertdialog"], [role="menu"]'

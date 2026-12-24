@@ -182,14 +182,6 @@ export function dockRows(
   return filterTrayFiles(summary.newest, resolved, pinActive)
 }
 
-/** True when closing the dock will not abandon any in-flight or pending transfer. */
-export function canDismissWithoutConfirm(
-  summary: BatchSummary,
-  scan: FolderScanActivity
-): boolean {
-  return !scan && !summary.hasPending
-}
-
 /**
  * Builds the dock's batch summary while ensuring any earlier-batch transfer
  * that is still sending, waiting, paused, or held stays visible and actionable.
@@ -220,38 +212,6 @@ export function dockSummary(
       : file
   )
   return batchSummary(normalized, batch, batchRootFolder)
-}
-
-export interface CancelConfirmTarget {
-  readonly kind: 'scan' | 'pending'
-  readonly activityId: number
-  readonly scanCancel: (() => void) | null
-}
-
-/** Identifies the exact active scan or pending batch a cancel prompt belongs to. */
-export function cancelConfirmTarget(
-  summary: BatchSummary,
-  activityId: number,
-  scan: FolderScanActivity
-): CancelConfirmTarget | null {
-  if (scan) return { kind: 'scan', activityId, scanCancel: scan.cancel }
-  if (summary.hasPending) {
-    return { kind: 'pending', activityId, scanCancel: null }
-  }
-  return null
-}
-
-/** True only while the open cancel confirmation still matches the same scan or batch. */
-export function isConfirmStillActive(
-  confirmed: CancelConfirmTarget | null,
-  current: CancelConfirmTarget | null
-): boolean {
-  if (!confirmed || !current) return false
-  return (
-    confirmed.kind === current.kind &&
-    confirmed.activityId === current.activityId &&
-    confirmed.scanCancel === current.scanCancel
-  )
 }
 
 /**

@@ -228,8 +228,6 @@ export async function fingerprintFile(file: File): Promise<string> {
 export function resumeOptionsDigest(options: UploadOptions): string | null {
   if (options.password) return null
   if (options.visibility === undefined) return null
-  if (options.expiresAt && Number.isNaN(options.expiresAt.getTime()))
-    return null
   // Null means none and an omitted option means the saved one, so they differ.
   return JSON.stringify({
     profileId: options.profileId,
@@ -257,10 +255,7 @@ function readAll(accountId: string): SavedResumeSession[] {
         typeof entry.optionsDigest === 'string' &&
         typeof entry.uploadId === 'string' &&
         typeof entry.partSize === 'number' &&
-        Number.isFinite(entry.partSize) &&
-        entry.partSize > 0 &&
         typeof entry.expiresAt === 'number' &&
-        Number.isFinite(entry.expiresAt) &&
         entry.expiresAt > now
     )
   } catch {
@@ -297,14 +292,7 @@ export function rememberResumeSession(
         entry.optionsDigest === session.optionsDigest
       )
   )
-  if (
-    Number.isFinite(session.partSize) &&
-    session.partSize > 0 &&
-    Number.isFinite(session.expiresAt) &&
-    session.expiresAt > Date.now()
-  ) {
-    filtered.push(session)
-  }
+  filtered.push(session)
   writeAll(accountId, filtered)
 }
 
