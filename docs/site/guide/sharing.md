@@ -219,6 +219,8 @@ With `files.update`, choose **Change** beside **Expires** in the file's [sheet](
 - **Then delete:** also requires `files.delete`; remove the saved file and stop the link from serving it.
 - **Then make private:** also requires `files.share`; stop public access while keeping your file and its storage usage.
 
+Then pick **1 hour** to **1 month**, or **Date…** for a date and time of your own. **Never** removes the expiration.
+
 For a file that already has an expiration, **Expires** names when and what happens, for example **Goes private in 2 days**, and **Change** opens with that action selected; choosing a new time keeps it. Earlier versions always selected **Delete file** in a dialog, so saving a new time for a file set to become private switched it to deletion unless you chose **Set to private** again.
 
 While an expiration is scheduled, the file's share page tells recipients how long they have, as **Expires in …** beside its size, whichever action you chose.

@@ -268,6 +268,38 @@ describe('changing several files in their sheet', () => {
       title: '2 files no longer expire',
     })
   })
+
+  it('takes a date of its own, but not an empty or past one', async () => {
+    open(file('a'))
+    press('Change')
+    choose('Then make private')
+    press('Date…')
+    const field = await screen.findByLabelText('Date and time')
+    const type = (value: string) =>
+      fireEvent.change(field, { target: { value } })
+    type('2099-01-31T18:00')
+    for (const value of ['', '2020-01-31T18:00']) {
+      type(value)
+      press('Set expiration')
+      expect(screen.getByRole('alert').textContent).toBe(
+        'Choose a date and time in the future.'
+      )
+    }
+    expect(asked).toEqual([])
+    type('2099-01-31T18:00')
+    press('Set expiration')
+    await waitFor(() => expect(onChanged).toHaveBeenCalled())
+    expect(asked).toEqual([
+      {
+        method: 'POST',
+        path: '/api/files/a/expiry',
+        body: {
+          expiresAt: new Date('2099-01-31T18:00').toISOString(),
+          action: 'SET_PRIVATE',
+        },
+      },
+    ])
+  })
 })
 
 describe('closing the sheet for several files', () => {
