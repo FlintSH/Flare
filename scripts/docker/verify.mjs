@@ -358,11 +358,11 @@ await Promise.all([
     'bun as a program Flare can fork, and thumbnail-worker.mjs',
     async () => {
       await Promise.all(pictures)
-      // Without it Flare resizes in the server's own process and says so only
-      // in its debug log.
+      // Without it Flare sends the originals and says so only in its debug
+      // log.
       expect(
         await container.ask({ process: 'thumbnail-worker', origin }),
-        'Flare resized the pictures in the server itself: its worker process is missing'
+        'The process that resizes the pictures is missing'
       )
       return 'pictures are resized outside the server'
     }
