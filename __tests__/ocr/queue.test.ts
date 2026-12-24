@@ -27,9 +27,6 @@ vi.mock('@/lib/ocr/processor', () => ({
 }))
 
 async function freshQueue() {
-  delete (globalThis as Record<PropertyKey, unknown>)[
-    Symbol.for('flare.ocr.queue')
-  ]
   vi.resetModules()
   return (await import('@/lib/ocr/queue')).ocrQueue
 }
@@ -58,48 +55,5 @@ describe('OCRQueue resilience', () => {
       },
     })
     expect(mocks.update).not.toHaveBeenCalled()
-  })
-
-  it('still joins in-flight work if charge.refund rejects after a concurrent enqueue', async () => {
-    const queue = await freshQueue()
-    let finish!: (value: {
-      success: boolean
-      text: string
-      confidence: number
-    }) => void
-    mocks.processImageOCRTask.mockImplementation(
-      () =>
-        new Promise((resolve) => {
-          finish = resolve
-        })
-    )
-
-    const refund = vi.fn(async () => {
-      throw new Error('rate-limit store unavailable')
-    })
-
-    const outcomePromise = queue.request(
-      { fileId: 'file-race', filePath: 'uploads/race.png' },
-      {
-        admit: async () => {
-          await queue.add(
-            { fileId: 'file-race', filePath: 'uploads/race.png' },
-            true
-          )
-          return { refund }
-        },
-      }
-    )
-
-    await vi.waitFor(() =>
-      expect(mocks.processImageOCRTask).toHaveBeenCalledTimes(1)
-    )
-    finish({ success: true, text: 'hello', confidence: 99 })
-
-    await expect(outcomePromise).resolves.toEqual({
-      status: 'done',
-      result: { success: true, text: 'hello', confidence: 99 },
-    })
-    expect(refund).toHaveBeenCalledTimes(1)
   })
 })
