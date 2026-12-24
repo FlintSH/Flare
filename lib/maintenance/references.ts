@@ -158,10 +158,11 @@ async function readChunkSessionInventory(): Promise<ChunkSessionInventory> {
 }
 
 export interface ProtectedReferenceSet {
-  /** Canonical `uploads/...` paths currently owned by DB rows, config, or active sessions. */
+  /**
+   * Canonical `uploads/...` paths currently owned by config, active sessions,
+   * or DB rows other than files.
+   */
   paths: Set<string>
-  /** Canonical `uploads/...` paths referenced specifically by `File` rows. */
-  filePaths: Set<string>
   /** Known user `urlId` values and historical file/deletion/session prefixes. */
   knownUrlIds: Set<string>
   /** Active chunk session `s3UploadId`s so multipart cleanup skips live uploads. */
@@ -173,16 +174,21 @@ export interface ProtectedReferenceSet {
 }
 
 /**
- * Builds the complete allowlist of storage paths that Flare currently owns
- * across files, avatars (versioned & legacy), favicons, data exports,
- * storage deletions (including `writePending`), and active chunked uploads.
+ * Builds the allowlist of storage paths that Flare currently owns across
+ * avatars (versioned & legacy), favicons, data exports, storage deletions
+ * (including `writePending`), and active chunked uploads. Files are too many
+ * to hold: only their folders are read, and a scan compares their paths itself.
  */
 export async function collectProtectedReferences(
   activeTarget: StorageTarget
 ): Promise<ProtectedReferenceSet> {
-  const [files, users, exportsRows, deletions, config, sessionInventory] =
+  const [fileFolders, users, exportsRows, deletions, config, sessionInventory] =
     await Promise.all([
-      prisma.file.findMany({ select: { path: true, storageTarget: true } }),
+      prisma.$queryRaw<{ path: string; storageTarget: unknown }[]>`
+        SELECT MIN(path) AS path, "storageTarget" FROM "File"
+        GROUP BY split_part(ltrim(path, '/'), '/', 1),
+          split_part(ltrim(path, '/'), '/', 2), "storageTarget"
+      `,
       prisma.user.findMany({
         select: { id: true, urlId: true, avatarStoragePath: true, image: true },
       }),
@@ -199,7 +205,6 @@ export async function collectProtectedReferences(
   const chunkSessions = sessionInventory.sessions
 
   const paths = new Set<string>()
-  const filePaths = new Set<string>()
   const knownUrlIds = new Set<string>()
   const activeUploadIds = new Set<string>()
 
@@ -210,24 +215,21 @@ export async function collectProtectedReferences(
 
   const add = (
     candidate: string | null | undefined,
-    options: { recordPrefix?: boolean; isFile?: boolean } = {}
+    options: { recordPrefix?: boolean } = {}
   ) => {
     if (!candidate) return
     const normalized = normalizeCanonicalPath(candidate)
     if (!normalized) return
     paths.add(normalized)
-    if (options.isFile) filePaths.add(normalized)
     if (options.recordPrefix) {
       const prefix = extractUserStoragePrefix(normalized)
       if (prefix) knownUrlIds.add(prefix)
     }
   }
 
-  for (const file of files) {
-    add(file.path, {
-      recordPrefix: matchesActiveTarget(file.storageTarget),
-      isFile: true,
-    })
+  for (const { path, storageTarget } of fileFolders) {
+    const prefix = extractUserStoragePrefix(path)
+    if (prefix && matchesActiveTarget(storageTarget)) knownUrlIds.add(prefix)
   }
 
   for (const user of users) {
@@ -270,7 +272,6 @@ export async function collectProtectedReferences(
 
   return {
     paths,
-    filePaths,
     knownUrlIds,
     activeUploadIds,
     chunkSessions,

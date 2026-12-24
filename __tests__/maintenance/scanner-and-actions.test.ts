@@ -34,6 +34,7 @@ const state = vi.hoisted(() => ({
   liveReferencedPaths: new Set<string>(),
   lastListedKnownUrlIds: null as ReadonlySet<string> | null,
   storageProviderKind: 'local' as 'local' | 's3',
+  mostFilesRead: 0,
 }))
 
 vi.mock('@/lib/database/locks', () => ({
@@ -91,7 +92,30 @@ vi.mock('@/lib/database/prisma', async () => {
   const tx = {
     config: configTable(state.configStore),
     file: {
-      findMany: vi.fn(async () => state.files),
+      findMany: vi.fn(
+        async ({
+          where,
+          take,
+        }: {
+          where: { id: { gt?: string; in?: string[] } }
+          take?: number
+        }) => {
+          const { gt, in: listed } = where.id
+          const rows = (
+            listed
+              ? state.files
+                  .filter((file) => listed.includes(file.id))
+                  .sort(
+                    (a, b) => b.uploadedAt.getTime() - a.uploadedAt.getTime()
+                  )
+              : state.files
+                  .filter((file) => file.id > gt!)
+                  .sort((a, b) => (a.id < b.id ? -1 : 1))
+          ).slice(0, take)
+          state.mostFilesRead = Math.max(state.mostFilesRead, rows.length)
+          return rows
+        }
+      ),
       findFirst: vi.fn(
         async ({
           where,
@@ -153,7 +177,11 @@ vi.mock('@/lib/database/prisma', async () => {
       findFirst: vi.fn(async () => null),
     },
     event: { deleteMany: vi.fn(async () => ({ count: 0 })) },
-    $queryRaw: vi.fn(async () => state.users.map(({ id }) => ({ id }))),
+    $queryRaw: vi.fn(async (sql: TemplateStringsArray) =>
+      sql.join('').includes('split_part')
+        ? state.files
+        : state.users.map(({ id }) => ({ id }))
+    ),
   }
   return {
     prisma: {
@@ -444,6 +472,43 @@ describe('maintenance storage scan and safety guards', () => {
     expect(legacyScan.suspectedUnmount).toBe(false)
   })
 
+  it('reads a large library a page at a time and lists the newest missing files', async () => {
+    const old = Date.now() - 48 * 60 * 60 * 1000
+    const pathOf = (id: string) =>
+      `uploads/u1/11111111-1111-1111-1111-111111111111/${id}.txt`
+    // Every tenth file has no object: 1,200 of 12,000 over three pages.
+    state.files = Array.from({ length: 12_000 }, (_, i) => {
+      const id = `f${String(i).padStart(5, '0')}`
+      return {
+        id,
+        name: `${id}.txt`,
+        path: pathOf(id),
+        size: 1,
+        uploadedAt: new Date(old - ((i * 7919) % 12_000) * 1000),
+        storageTarget: { provider: 'local' },
+        userId: 'u1',
+        user: { name: 'User', email: null },
+      }
+    })
+    const missing = state.files.filter((_, i) => i % 10 === 0)
+    state.listedObjects = state.files
+      .filter((_, i) => i % 10 !== 0)
+      .map(({ path }) => ({ path, size: 1, modifiedAt: new Date(old) }))
+    state.mostFilesRead = 0
+
+    const scan = await runStorageIntegrityScan()
+    expect(scan.referencedObjects).toBe(10_800)
+    expect(scan.orphansTotalCount).toBe(0)
+    expect(scan.missingTotalCount).toBe(1200)
+    expect(scan.missingFiles.map(({ fileId }) => fileId)).toEqual(
+      missing
+        .toSorted((a, b) => b.uploadedAt.getTime() - a.uploadedAt.getTime())
+        .slice(0, 500)
+        .map(({ id }) => id)
+    )
+    expect(state.mostFilesRead).toBe(5000)
+  })
+
   it('lists the largest orphans and keeps folder counts for the ones it does not list', async () => {
     const old = new Date(Date.now() - 48 * 60 * 60 * 1000)
     state.listedObjects = Array.from({ length: 2100 }, (_, i) => ({
@@ -609,9 +674,9 @@ describe('maintenance storage scan and safety guards', () => {
       .slice(2)
       .map(({ path }) => ({ path, ...object }))
     const scan = await runStorageIntegrityScan()
-    expect(scan.missingFiles.map(({ fileId }) => fileId)).toEqual([
-      'gone',
+    expect(scan.missingFiles.map(({ fileId }) => fileId).toSorted()).toEqual([
       'back',
+      'gone',
     ])
     state.objectInfoMap.set(state.files[1]!.path, object)
 

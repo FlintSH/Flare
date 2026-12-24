@@ -6,7 +6,11 @@ import { recordAudit } from '@/lib/audit'
 import { getConfig } from '@/lib/config'
 import { prisma } from '@/lib/database/prisma'
 import { getStorageProvider } from '@/lib/storage'
-import { parseStorageTarget, sameStorageTarget } from '@/lib/storage/targets'
+import {
+  type StorageTarget,
+  parseStorageTarget,
+  sameStorageTarget,
+} from '@/lib/storage/targets'
 import { CHUNK_SESSION_TTL_MS } from '@/lib/uploads/chunks'
 
 import { formatStorageTargetSummary } from './health'
@@ -28,6 +32,7 @@ import { ORPHAN_GRACE_MS, SCAN_TTL_MS, type TempUploadArtifact } from './types'
 const MAX_STORED_ORPHANS = 2000
 const MAX_STORED_MISSING = 500
 const MAX_STORED_TEMP = 500
+const FILE_PAGE = 5_000
 
 async function measureDirSummary(
   dir: string
@@ -51,6 +56,96 @@ async function measureDirSummary(
     }
   }
   return { size, newestMtimeMs }
+}
+
+/**
+ * Compares every file record with the listed paths: which objects belong to a
+ * file, and which files have no object. Reads the records a page at a time,
+ * and only the missing files shown whole, so memory doesn't grow with them.
+ *
+ * Files with unknown/null storage provenance are NEVER assumed to live on the
+ * active backend, and files uploaded after the scan started are skipped so
+ * in-flight uploads never look missing.
+ */
+async function compareFiles(
+  listed: ReadonlySet<string>,
+  target: StorageTarget,
+  startedAt: number,
+  missingCheckSkipped: boolean
+) {
+  const referenced = new Set<string>()
+  let total = 0
+  let otherTargetFileCount = 0
+  let unknownTargetFileCount = 0
+  let activeTargetFileCount = 0
+  let missingTotalCount = 0
+  let newestMissing: { id: string; uploadedAt: Date }[] = []
+  let after = ''
+  for (;;) {
+    const page = await prisma.file.findMany({
+      where: { id: { gt: after } },
+      orderBy: { id: 'asc' },
+      take: FILE_PAGE,
+      select: { id: true, path: true, uploadedAt: true, storageTarget: true },
+    })
+    total += page.length
+    for (const file of page) {
+      const canonical = normalizeCanonicalPath(file.path)
+      const present = canonical !== null && listed.has(canonical)
+      if (present) referenced.add(canonical)
+      if (file.uploadedAt.getTime() >= startedAt) continue
+      const recordedTarget = parseStorageTarget(file.storageTarget)
+      if (!recordedTarget) {
+        unknownTargetFileCount++
+        continue
+      }
+      if (!sameStorageTarget(recordedTarget, target)) {
+        otherTargetFileCount++
+        continue
+      }
+      activeTargetFileCount++
+      if (missingCheckSkipped || present) continue
+      missingTotalCount++
+      newestMissing.push({ id: file.id, uploadedAt: file.uploadedAt })
+    }
+    newestMissing = newestMissing
+      .sort((a, b) => b.uploadedAt.getTime() - a.uploadedAt.getTime())
+      .slice(0, MAX_STORED_MISSING)
+    if (page.length < FILE_PAGE) break
+    after = page[page.length - 1].id
+  }
+
+  const missing = await prisma.file.findMany({
+    where: { id: { in: newestMissing.map((file) => file.id) } },
+    select: {
+      id: true,
+      name: true,
+      path: true,
+      size: true,
+      uploadedAt: true,
+      userId: true,
+      user: { select: { name: true, email: true } },
+    },
+    orderBy: { uploadedAt: 'desc' },
+  })
+  const missingFiles: StoredMissingFile[] = missing.map((file) => ({
+    fileId: file.id,
+    name: file.name,
+    path: file.path,
+    sizeMb: file.size,
+    uploadedAt: file.uploadedAt.toISOString(),
+    ownerId: file.userId,
+    ownerLabel: file.user.name || file.user.email || file.userId,
+  }))
+  return {
+    referenced,
+    total,
+    otherTargetFileCount,
+    unknownTargetFileCount,
+    activeTargetFileCount,
+    missingTotalCount,
+    missingFiles,
+  }
 }
 
 /**
@@ -86,7 +181,23 @@ export async function runStorageIntegrityScan(): Promise<StoredStorageScan> {
     knownUrlIds: refs.knownUrlIds,
   })
 
-  const listedPathSet = new Set<string>()
+  // The missing-object check is only reliable when the listing was NOT truncated.
+  const missingCheckSkipped = listing.truncated
+  const {
+    referenced: referencedByFiles,
+    total: fileCount,
+    otherTargetFileCount,
+    unknownTargetFileCount,
+    activeTargetFileCount,
+    missingTotalCount,
+    missingFiles,
+  } = await compareFiles(
+    new Set(listing.objects.map((obj) => obj.path)),
+    target,
+    startedAt,
+    missingCheckSkipped
+  )
+
   const orphans: StoredOrphanCandidate[] = []
   const prefixMap = new Map<string, { count: number; bytes: number }>()
   let orphansTotalCount = 0
@@ -106,11 +217,11 @@ export async function runStorageIntegrityScan(): Promise<StoredStorageScan> {
   }
 
   for (const obj of listing.objects) {
-    listedPathSet.add(obj.path)
-    if (refs.paths.has(obj.path)) {
+    const isFile = referencedByFiles.has(obj.path)
+    if (isFile || refs.paths.has(obj.path)) {
       referencedObjects++
       referencedBytes += obj.size
-      if (refs.filePaths.has(obj.path)) referencedFileObjects++
+      if (isFile) referencedFileObjects++
       continue
     }
     if (obj.modifiedAt.getTime() > cutoffMs) {
@@ -227,60 +338,6 @@ export async function runStorageIntegrityScan(): Promise<StoredStorageScan> {
     }
   }
 
-  // Missing-object check against active target (only reliable when listing was NOT truncated).
-  // Files with unknown/null storage provenance are NEVER assumed to live on the active backend,
-  // and files uploaded after the scan started are skipped so in-flight uploads never look missing.
-  const missingCheckSkipped = listing.truncated
-  let otherTargetFileCount = 0
-  let unknownTargetFileCount = 0
-  let activeTargetFileCount = 0
-  let missingTotalCount = 0
-  const missingFiles: StoredMissingFile[] = []
-
-  const allFiles = await prisma.file.findMany({
-    select: {
-      id: true,
-      name: true,
-      path: true,
-      size: true,
-      uploadedAt: true,
-      storageTarget: true,
-      userId: true,
-      user: { select: { name: true, email: true } },
-    },
-    orderBy: { uploadedAt: 'desc' },
-  })
-
-  for (const file of allFiles) {
-    if (file.uploadedAt.getTime() >= startedAt) continue
-    const recordedTarget = parseStorageTarget(file.storageTarget)
-    if (!recordedTarget) {
-      unknownTargetFileCount++
-      continue
-    }
-    if (!sameStorageTarget(recordedTarget, target)) {
-      otherTargetFileCount++
-      continue
-    }
-    activeTargetFileCount++
-    if (missingCheckSkipped) continue
-    const canonical = normalizeCanonicalPath(file.path)
-    if (!canonical || !listedPathSet.has(canonical)) {
-      missingTotalCount++
-      if (missingFiles.length < MAX_STORED_MISSING) {
-        missingFiles.push({
-          fileId: file.id,
-          name: file.name,
-          path: file.path,
-          sizeMb: file.size,
-          uploadedAt: file.uploadedAt.toISOString(),
-          ownerId: file.userId,
-          ownerLabel: file.user.name || file.user.email || file.userId,
-        })
-      }
-    }
-  }
-
   // Safety guards: unmounted volume / wrong bucket & suspected DB restore.
   const suspectedUnmount =
     !missingCheckSkipped &&
@@ -289,7 +346,7 @@ export async function runStorageIntegrityScan(): Promise<StoredStorageScan> {
       missingTotalCount / activeTargetFileCount > 0.5)
 
   const restoreReasons: string[] = []
-  if (orphansTotalCount > 0 && allFiles.length === 0) {
+  if (orphansTotalCount > 0 && fileCount === 0) {
     restoreReasons.push(
       'Storage contains objects while PostgreSQL has no file records.'
     )
