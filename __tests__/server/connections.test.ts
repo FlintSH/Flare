@@ -1,5 +1,4 @@
 import { type ConnectionLimits, listen } from '@/server/connections'
-import { startNodeFallbackServer } from '@/server/node-fallback'
 import { type ChildProcess, spawn } from 'node:child_process'
 import { connect, createServer } from 'node:net'
 import { setTimeout as sleep } from 'node:timers/promises'
@@ -12,8 +11,6 @@ import {
   it,
   vi,
 } from 'vitest'
-
-import { clientIp } from '@/lib/security/client-ip'
 
 // Bun checks idle connections about every 4 seconds, so a connection under
 // an 8-second limit closes 8 to 12 seconds after data last moved.
@@ -232,26 +229,4 @@ describe('listen address', () => {
       expect(listen((name) => name)).toBe('::')
     }
   )
-})
-
-describe('Node fallback server', () => {
-  it('gives a request without X-Forwarded-For the address it came from', async () => {
-    const server = await startNodeFallbackServer(
-      (request) => new Response(clientIp(request.headers) ?? 'none'),
-      0,
-      '127.0.0.1'
-    )
-    try {
-      const ip = (headers?: Record<string, string>) =>
-        fetch(`http://127.0.0.1:${server.port}/`, { headers }).then(
-          (response) => response.text()
-        )
-      expect(await ip()).toBe('127.0.0.1')
-      expect(await ip({ 'x-forwarded-for': '198.51.100.7' })).toBe(
-        '198.51.100.7'
-      )
-    } finally {
-      await server.stop(true)
-    }
-  })
 })

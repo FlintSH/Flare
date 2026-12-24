@@ -72,7 +72,7 @@ export function responseSentCheck(
  * each client that connects directly as itself. A header the request carries
  * wins: a proxy's, or one a client that reaches the port directly sends.
  */
-export function addSocketAddress(
+function addSocketAddress(
   headers: Headers,
   address: string | null | undefined
 ) {
