@@ -442,61 +442,58 @@ async function uploadWhole(
 ) {
   const maxRetries = transfer.maxRetries ?? 0
   let sentAllBytes = false
-  try {
-    return await withRetry(
-      async () => {
-        sentAllBytes = false
-        const reply = await send(
-          'POST',
-          '/api/files',
-          multipartBody(file, options),
-          selectionHeaders(options),
-          (loaded, total) => {
-            // XHR counts the multipart envelope. Scale its fraction to file bytes.
-            if (loaded >= total) sentAllBytes = true
-            if (total > 0)
-              onProgress?.(
-                Math.min(file.size, Math.floor((loaded / total) * file.size))
-              )
-          },
-          signal
-        )
-        // If a reverse proxy rejects a 5–10 MiB whole-file POST with bare 413,
-        // automatically fall back to 5 MiB chunked upload.
-        if (isProxyPayloadTooLarge(reply) && file.size > MIN_PART_BYTES) {
-          proxyPartCeiling = MIN_PART_BYTES
-          return uploadInParts(file, options, onProgress, signal, {
-            ...transfer,
-            resume: null,
-          })
-        }
-        if (!succeeded(reply))
-          throw failure(reply, `Couldn’t upload the file. ${reply.statusText}`)
-        const uploaded = parseUploadResponse(reply.body)
-        onProgress?.(file.size)
-        return uploaded
+  const uploaded = await withRetry(
+    async () => {
+      sentAllBytes = false
+      const reply = await send(
+        'POST',
+        '/api/files',
+        multipartBody(file, options),
+        selectionHeaders(options),
+        (loaded, total) => {
+          // XHR counts the multipart envelope. Scale its fraction to file bytes.
+          if (loaded >= total) sentAllBytes = true
+          if (total > 0)
+            onProgress?.(
+              Math.min(file.size, Math.floor((loaded / total) * file.size))
+            )
+        },
+        signal
+      )
+      if (isProxyPayloadTooLarge(reply) && file.size > MIN_PART_BYTES)
+        return null
+      if (!succeeded(reply))
+        throw failure(reply, `Couldn’t upload the file. ${reply.statusText}`)
+      const uploaded = parseUploadResponse(reply.body)
+      onProgress?.(file.size)
+      return uploaded
+    },
+    {
+      maxRetries,
+      retryBaseMs: transfer.retryBaseMs ?? 500,
+      onBackoff: (waiting) => {
+        if (waiting) onProgress?.(0)
+        transfer.onBackoff?.(waiting)
       },
-      {
-        maxRetries,
-        retryBaseMs: transfer.retryBaseMs ?? 500,
-        onBackoff: (waiting) => {
-          if (waiting) onProgress?.(0)
-          transfer.onBackoff?.(waiting)
-        },
-        signal,
-        // Never blindly retry a lost connection after 100% of bytes left on a
-        // non-idempotent POST; explicit retryable HTTP statuses (429/502/503/504)
-        // or pre-completion network drops are safe to retry.
-        shouldRetry: (error) => {
-          if (!isTransientError(error)) return false
-          if (error instanceof UploadFailure) return error.status !== 500
-          return !sentAllBytes
-        },
-      }
-    )
-  } catch (error) {
-    throw error
-  }
+      signal,
+      // Never blindly retry a lost connection after 100% of bytes left on a
+      // non-idempotent POST; explicit retryable HTTP statuses (429/502/503/504)
+      // or pre-completion network drops are safe to retry.
+      shouldRetry: (error) => {
+        if (!isTransientError(error)) return false
+        if (error instanceof UploadFailure) return error.status !== 500
+        return !sentAllBytes
+      },
+    }
+  )
+  if (uploaded) return uploaded
+  // A reverse proxy rejected a 5–10 MiB whole-file POST with bare 413: fall
+  // back to 5 MiB parts, which have retries of their own.
+  proxyPartCeiling = MIN_PART_BYTES
+  return uploadInParts(file, options, onProgress, signal, {
+    ...transfer,
+    resume: null,
+  })
 }
 
 async function startChunkedUpload(
