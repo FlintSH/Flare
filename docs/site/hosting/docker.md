@@ -175,7 +175,7 @@ cd Flare
 docker build -t flare:local .
 ```
 
-Use `flare:local` as `FLARE_IMAGE` in your deployment. The build takes two to three minutes on four cores, most of it to compile ffmpeg, and needs internet access for packages from npm, Debian, and GitHub. The handbook, screenshots, CI files, and tests are left out of the build context, so a build needs none of them. To identify a custom rolling build in Settings:
+Use `flare:local` as `FLARE_IMAGE` in your deployment. The build takes two to three minutes on four cores, most of it to compile ffmpeg, and needs Docker 25 or later and internet access for packages from npm, Debian, and GitHub. The handbook, screenshots, CI files, and tests are left out of the build context, so a build needs none of them. To identify a custom rolling build in Settings:
 
 ```sh
 docker build \
