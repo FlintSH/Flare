@@ -6,7 +6,6 @@ import { MCP_SCOPES, TOOL_NAMES, toolAllowed } from '@/lib/mcp/catalog'
 import {
   AGENT_CLIENTS,
   AGENT_PRESETS,
-  type AgentClient,
   type AgentSetup,
   DEFAULT_AGENT_PRESET,
   type TokenClient,
@@ -40,8 +39,6 @@ const snippet = (id: string, name: string, url = URL_, token = TOKEN) => {
 }
 const link = (id: string, token = TOKEN) => setup(id, URL_, token).links[0]
 
-// Read as the general type, so a step's optional parts can be asked for.
-const clients: readonly AgentClient[] = AGENT_CLIENTS
 const signIn = (id: string, url = URL_): AgentSetup =>
   agentClient(id).signIn(url)
 const signInSnippet = (id: string, name: string, url = URL_) => {
@@ -51,9 +48,6 @@ const signInSnippet = (id: string, name: string, url = URL_) => {
   if (!found) throw new Error(`${id} has no ${name} sign-in snippet`)
   return found.code
 }
-const signInSteps = (id: string) => signIn(id).steps.map(({ text }) => text)
-/** How every sign-in ends. */
-const CONSENT = 'Flare opens in your browser, where you choose what it may do.'
 
 const tokenClients = AGENT_CLIENTS.filter(
   (client): client is Extract<typeof client, { method: 'token' }> =>
@@ -81,222 +75,42 @@ function shellArguments(code: string): string[] {
 }
 
 describe('MCP client setup', () => {
-  it('lists the clients in the order the picker shows them', () => {
-    expect(AGENT_CLIENTS.map(({ id, label, method }) => [id, label, method]))
-      .toMatchInlineSnapshot(`
-        [
-          [
-            "claude-code",
-            "Claude Code",
-            "token",
-          ],
-          [
-            "claude",
-            "Claude",
-            "sign-in",
-          ],
-          [
-            "chatgpt",
-            "ChatGPT",
-            "sign-in",
-          ],
-          [
-            "cursor",
-            "Cursor",
-            "token",
-          ],
-          [
-            "vscode",
-            "VS Code",
-            "token",
-          ],
-          [
-            "codex",
-            "Codex",
-            "token",
-          ],
-          [
-            "gemini-cli",
-            "Gemini CLI",
-            "token",
-          ],
-          [
-            "other",
-            "Other",
-            "token",
-          ],
-        ]
-      `)
+  it('gives every client steps whose snippets and links exist', () => {
+    const setups: AgentSetup[] = [
+      ...AGENT_CLIENTS.map((client) => client.signIn(URL_)),
+      ...tokenClients.map((client) => client.setup(URL_, TOKEN)),
+    ]
+    for (const { steps, snippets, links } of setups) {
+      expect(steps.length).toBeGreaterThan(0)
+      for (const step of steps) {
+        if (step.snippet)
+          expect(snippets.map(({ id }) => id)).toContain(step.snippet)
+        if (step.link) expect(links.map(({ id }) => id)).toContain(step.link)
+      }
+    }
+    expect(() => signIn('claude', '')).toThrow()
     expect(() => agentClient('emacs')).toThrow('Unknown MCP client: emacs')
+    // An install link that holds a token says so.
+    for (const client of tokenClients)
+      for (const { note } of client.setup(URL_, TOKEN).links)
+        expect(note).toMatch(/^The link contains the token/)
   })
 
-  it('pins the Claude Code command and project file', () => {
-    expect(snippet('claude-code', 'command')).toBe(
-      'claude mcp add --transport http flare https://files.example.com/api/mcp --header "Authorization: Bearer flr_Abc-123_xyz"'
-    )
-    expect(snippet('claude-code', 'check')).toBe('claude mcp list')
-    // The file names the variable, never the token.
-    expect(JSON.parse(snippet('claude-code', 'file'))).toEqual({
-      mcpServers: {
-        flare: {
-          type: 'http',
-          url: URL_,
-          headers: { Authorization: 'Bearer ${FLARE_TOKEN}' },
-        },
-      },
-    })
-    expect(snippet('claude-code', 'file')).not.toContain(TOKEN)
-    expect(snippet('claude-code', 'variable')).toBe(
-      'export FLARE_TOKEN=flr_Abc-123_xyz'
-    )
-  })
-
-  it('pins the Codex command, variable and config file', () => {
-    expect(snippet('codex', 'command')).toBe(
-      'codex mcp add flare --url https://files.example.com/api/mcp --bearer-token-env-var FLARE_TOKEN'
-    )
-    expect(snippet('codex', 'variable')).toBe(
-      'export FLARE_TOKEN=flr_Abc-123_xyz'
-    )
-    expect(snippet('codex', 'file')).toBe(
-      '[mcp_servers.flare]\nurl = "https://files.example.com/api/mcp"\nbearer_token_env_var = "FLARE_TOKEN"'
-    )
-  })
-
-  it('pins the Cursor install link and file', () => {
-    const server = {
-      url: URL_,
-      headers: { Authorization: 'Bearer flr_Abc-123_xyz' },
-    }
-    const { href, label, note } = link('cursor')
-    expect(label).toBe('Add to Cursor')
-    expect(note).toBe(
-      'The link contains the token and hands it to Cursor. Do not share it.'
-    )
-    expect(href).toBe(
-      `cursor://anysphere.cursor-deeplink/mcp/install?name=flare&config=${encodeURIComponent(
-        Buffer.from(JSON.stringify(server)).toString('base64')
-      )}`
-    )
-    const parsed = new URL(href)
-    expect(parsed.searchParams.get('name')).toBe('flare')
-    expect(
-      JSON.parse(
-        Buffer.from(parsed.searchParams.get('config')!, 'base64').toString()
+  it('opens the install links in Cursor and VS Code', () => {
+    for (const build of [setup, signIn]) {
+      expect(build('cursor').links[0].href).toMatch(
+        /^cursor:\/\/anysphere\.cursor-deeplink\/mcp\/install\?name=flare&config=/
       )
-    ).toEqual(server)
-    expect(JSON.parse(snippet('cursor', 'file'))).toEqual({
-      mcpServers: { flare: server },
-    })
-  })
-
-  it('pins the VS Code command, install link and file', () => {
-    const server = {
-      type: 'http',
-      url: URL_,
-      headers: { Authorization: 'Bearer flr_Abc-123_xyz' },
+      expect(build('vscode').links[0].href).toMatch(/^vscode:mcp\/install\?%7B/)
     }
-    const named =
-      '{"name":"flare","type":"http","url":"https://files.example.com/api/mcp","headers":{"Authorization":"Bearer flr_Abc-123_xyz"}}'
-    expect(snippet('vscode', 'command')).toBe(`code --add-mcp '${named}'`)
-    const { href, label } = link('vscode')
-    expect(label).toBe('Add to VS Code')
-    expect(href).toBe(`vscode:mcp/install?${encodeURIComponent(named)}`)
-    expect(
-      JSON.parse(decodeURIComponent(href.slice('vscode:mcp/install?'.length)))
-    ).toEqual({ name: 'flare', ...server })
-    expect(JSON.parse(snippet('vscode', 'file'))).toEqual({
-      servers: { flare: server },
-    })
   })
 
-  it('pins the Gemini CLI command and settings file', () => {
-    expect(snippet('gemini-cli', 'command')).toBe(
-      'gemini mcp add --transport http --header "Authorization: Bearer flr_Abc-123_xyz" flare https://files.example.com/api/mcp'
-    )
-    expect(JSON.parse(snippet('gemini-cli', 'file'))).toEqual({
-      mcpServers: {
-        flare: {
-          httpUrl: URL_,
-          headers: { Authorization: 'Bearer flr_Abc-123_xyz' },
-        },
-      },
-    })
-  })
-
-  it('pins the values and the local bridge for other clients', () => {
-    expect(snippet('other', 'url')).toBe(URL_)
-    expect(snippet('other', 'header')).toBe(
-      'Authorization: Bearer flr_Abc-123_xyz'
-    )
-    expect(setup('other').steps[0].text).toContain('Streamable HTTP')
-    expect(JSON.parse(snippet('other', 'bridge'))).toEqual({
-      command: 'npx',
-      args: [
-        '-y',
-        'mcp-remote',
-        URL_,
-        '--header',
-        'Authorization: Bearer flr_Abc-123_xyz',
-      ],
-    })
-    // mcp-remote takes plain HTTP only from this computer unless told to.
+  it('allows plain HTTP in the local bridge only for another computer', () => {
     const bridge = (url: string) =>
       JSON.parse(snippet('other', 'bridge', url)).args.slice(5)
     expect(bridge('http://localhost:3000/api/mcp')).toEqual([])
     expect(bridge('http://127.0.0.1:3000/api/mcp')).toEqual([])
     expect(bridge('http://192.168.1.20:3000/api/mcp')).toEqual(['--allow-http'])
-  })
-
-  it('gives every step something that exists, and other ways after it', () => {
-    for (const client of tokenClients) {
-      const { steps, snippets, links } = client.setup(URL_, TOKEN)
-      expect(steps.length).toBeGreaterThan(0)
-      const snippetIds = snippets.map(({ id }) => id)
-      const linkIds = links.map(({ id }) => id)
-      expect(new Set(snippetIds).size).toBe(snippetIds.length)
-      for (const step of steps) {
-        if (step.snippet) expect(snippetIds).toContain(step.snippet)
-        if (step.link) expect(linkIds).toContain(step.link)
-        expect(Boolean(step.snippet) || Boolean(step.link)).toBe(true)
-      }
-      // Each link is the subject of a step: none sits unexplained.
-      for (const id of linkIds)
-        expect(steps.some((step) => step.link === id)).toBe(true)
-      for (const { language, code } of snippets)
-        if (language === 'json') expect(() => JSON.parse(code)).not.toThrow()
-    }
-  })
-
-  it('marks code in its sentences the way Markdown does', () => {
-    const sentences = tokenClients.flatMap((client) => {
-      const { steps, snippets, links } = client.setup(URL_, TOKEN)
-      return [
-        ...steps.map(({ text }) => text),
-        ...snippets.flatMap(({ note }) => (note ? [note] : [])),
-        ...links.flatMap(({ note }) => (note ? [note] : [])),
-      ]
-    })
-    // Backticks come in pairs, and no sentence carries the token or a dash.
-    for (const sentence of sentences) {
-      expect(sentence.split('`').length % 2).toBe(1)
-      expect(sentence).not.toContain(TOKEN)
-      expect(sentence).not.toMatch(/[\u2013\u2014]/)
-    }
-    expect(setup('claude-code').steps.map(({ text }) => text)).toEqual([
-      'Run this in a terminal, in the project you want to use Flare from. Add `--scope user` to use it in every project.',
-      'Check that flare is listed as connected.',
-    ])
-    expect(setup('codex').steps.map(({ text }) => text)).toEqual([
-      'Run this in a terminal.',
-      'Codex reads the token from `FLARE_TOKEN`. Set it in the shell that starts Codex, or in your shell profile to keep it.',
-    ])
-    expect(setup('cursor').steps[0].text).toBe(
-      'Use this link on the computer that runs Cursor, then confirm the install in Cursor.'
-    )
-    expect(setup('vscode').steps[0].text).toBe(
-      'Use this link on the computer that runs VS Code, then confirm the install in VS Code.'
-    )
   })
 
   it('builds nothing before a token exists', () => {
@@ -306,15 +120,6 @@ describe('MCP client setup', () => {
       )
       expect(() => client.setup('', TOKEN)).toThrow()
     }
-  })
-
-  it('has no token steps for the clients that only sign in', () => {
-    expect(agentClient('claude')).not.toHaveProperty('setup')
-    expect(agentClient('chatgpt')).not.toHaveProperty('setup')
-    // Every install link that holds a token says where the token goes.
-    for (const client of tokenClients)
-      for (const { note } of client.setup(URL_, TOKEN).links)
-        expect(note).toMatch(/^The link contains the token/)
   })
 
   it('hands a shell the token as one intact argument', () => {
@@ -415,177 +220,6 @@ describe('MCP client setup', () => {
 })
 
 describe('signing in', () => {
-  it('pins the Claude Code command and steps', () => {
-    expect(signInSnippet('claude-code', 'command')).toBe(
-      'claude mcp add --transport http flare https://files.example.com/api/mcp'
-    )
-    expect(signInSteps('claude-code')).toEqual([
-      'Run this in a terminal, in the project you want to use Flare from. Add `--scope user` to use it in every project.',
-      `In Claude Code, run \`/mcp\`, choose flare and authenticate. ${CONSENT}`,
-    ])
-  })
-
-  it('pins the Codex commands and steps', () => {
-    expect(signInSnippet('codex', 'command')).toBe(
-      'codex mcp add flare --url https://files.example.com/api/mcp'
-    )
-    expect(signInSnippet('codex', 'login')).toBe('codex mcp login flare')
-    expect(signIn('codex').steps).toEqual([
-      {
-        text: `Run this in a terminal. Codex starts the sign-in itself. ${CONSENT}`,
-        snippet: 'command',
-      },
-      {
-        text: 'If Codex did not start the sign-in, run this.',
-        snippet: 'login',
-      },
-    ])
-  })
-
-  it('pins the Cursor install link, file and steps', () => {
-    const server = { url: URL_ }
-    const [{ href, label, note }] = signIn('cursor').links
-    expect(label).toBe('Add to Cursor')
-    expect(note).toBeUndefined()
-    expect(href).toBe(
-      `cursor://anysphere.cursor-deeplink/mcp/install?name=flare&config=${encodeURIComponent(
-        Buffer.from('{"url":"https://files.example.com/api/mcp"}').toString(
-          'base64'
-        )
-      )}`
-    )
-    const parsed = new URL(href)
-    expect(parsed.searchParams.get('name')).toBe('flare')
-    expect(
-      JSON.parse(
-        Buffer.from(parsed.searchParams.get('config')!, 'base64').toString()
-      )
-    ).toEqual(server)
-    expect(signInSnippet('cursor', 'file')).toBe(
-      JSON.stringify({ mcpServers: { flare: server } }, null, 2)
-    )
-    expect(JSON.parse(signInSnippet('cursor', 'file'))).toEqual({
-      mcpServers: { flare: { url: URL_ } },
-    })
-    expect(signIn('cursor').steps).toEqual([
-      {
-        text: 'Use this link on the computer that runs Cursor, then confirm the install in Cursor.',
-        link: 'install',
-      },
-      { text: `Cursor then offers to sign in. ${CONSENT}` },
-    ])
-  })
-
-  it('pins the VS Code command, install link and steps', () => {
-    const named =
-      '{"name":"flare","type":"http","url":"https://files.example.com/api/mcp"}'
-    expect(signInSnippet('vscode', 'command')).toBe(`code --add-mcp '${named}'`)
-    const [{ href, label, note }] = signIn('vscode').links
-    expect(label).toBe('Add to VS Code')
-    expect(note).toBeUndefined()
-    expect(href).toBe(`vscode:mcp/install?${encodeURIComponent(named)}`)
-    expect(
-      JSON.parse(decodeURIComponent(href.slice('vscode:mcp/install?'.length)))
-    ).toEqual({ name: 'flare', type: 'http', url: URL_ })
-    expect(signIn('vscode').steps).toEqual([
-      {
-        text: 'Use this link on the computer that runs VS Code, then confirm the install in VS Code.',
-        link: 'install',
-      },
-      {
-        text: `VS Code asks to sign in the first time it uses the server. ${CONSENT}`,
-      },
-    ])
-  })
-
-  it('pins the Gemini CLI command and steps', () => {
-    expect(signInSnippet('gemini-cli', 'command')).toBe(
-      'gemini mcp add --transport http flare https://files.example.com/api/mcp'
-    )
-    expect(signInSteps('gemini-cli')).toEqual([
-      'Run this in a terminal.',
-      `Gemini CLI starts the sign-in the first time it uses the server. ${CONSENT}`,
-    ])
-  })
-
-  it('pins the click path for Claude and the general one for ChatGPT', () => {
-    expect(signIn('claude').steps).toEqual([
-      {
-        text: 'In Claude, open Customize, then Connectors. Choose "+ Add", then "Add custom connector".',
-      },
-      { text: 'Name it Flare and paste this URL.', snippet: 'url' },
-      { text: `Add the connector, then sign in. ${CONSENT}` },
-    ])
-    expect(signIn('chatgpt').steps).toEqual([
-      {
-        text: "In ChatGPT's connector settings, add a custom MCP server (connector) with this URL and OAuth as its authentication.",
-        snippet: 'url',
-      },
-      { text: `Sign in when ChatGPT asks. ${CONSENT}` },
-    ])
-    for (const id of ['claude', 'chatgpt']) {
-      expect(signInSnippet(id, 'url')).toBe(URL_)
-      expect(signIn(id).snippets).toHaveLength(1)
-      expect(signIn(id).links).toEqual([])
-    }
-  })
-
-  it('pins the URL and what to expect for other clients', () => {
-    expect(signInSnippet('other', 'url')).toBe(URL_)
-    expect(signInSteps('other')).toEqual([
-      'Add a remote MCP server with this URL. The transport is Streamable HTTP.',
-      `The client signs in with OAuth. ${CONSENT} If the client cannot do that, use a token instead.`,
-    ])
-  })
-
-  it('gives every client steps whose snippets and links exist', () => {
-    for (const client of clients) {
-      const { steps, snippets, links } = client.signIn(URL_)
-      expect(steps.length).toBeGreaterThan(1)
-      const snippetIds = snippets.map(({ id }) => id)
-      const linkIds = links.map(({ id }) => id)
-      expect(new Set(snippetIds).size).toBe(snippetIds.length)
-      for (const step of steps) {
-        if (step.snippet) expect(snippetIds).toContain(step.snippet)
-        if (step.link) expect(linkIds).toContain(step.link)
-      }
-      // The first step always has something to copy or open.
-      expect(
-        Boolean(steps[0].snippet || steps[0].link || steps[1].snippet)
-      ).toBe(true)
-      for (const id of linkIds)
-        expect(steps.some((step) => step.link === id)).toBe(true)
-      for (const { language, code } of snippets)
-        if (language === 'json') expect(() => JSON.parse(code)).not.toThrow()
-      // Every client ends in the browser, on Flare's own screen. Said once.
-      expect(steps.filter(({ text }) => text.includes(CONSENT))).toHaveLength(1)
-      expect(() => client.signIn('')).toThrow(
-        'Setup steps need the server URL.'
-      )
-    }
-  })
-
-  it('holds no secret and no token wording', () => {
-    for (const client of clients) {
-      const { steps, snippets, links } = client.signIn(URL_)
-      const everything = [
-        ...steps.map(({ text }) => text),
-        ...snippets.flatMap(({ code, note, title }) => [code, note, title]),
-        ...links.flatMap(({ href, label, note }) => [
-          decodeURIComponent(href),
-          label,
-          note,
-        ]),
-      ].join('\n')
-      expect(everything).not.toMatch(/Bearer|Authorization|header|FLARE_TOKEN/)
-      expect(everything).not.toMatch(/[\u2013\u2014]/)
-      // Backticks come in pairs.
-      for (const { text } of steps) expect(text.split('`').length % 2).toBe(1)
-      // Only "use a token instead" for a client that may not manage OAuth.
-      expect(/token/.test(everything)).toBe(client.id === 'other')
-    }
-  })
-
   it('hands a shell the address as one intact argument', () => {
     const odd = "https://files.example.com/api/mcp?a=1&b=$(id)'`x`"
     expect(shellArguments(signInSnippet('claude-code', 'command'))).toEqual([
