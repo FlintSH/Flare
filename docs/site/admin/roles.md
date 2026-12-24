@@ -254,7 +254,7 @@ node scripts/roles/verify-ui.cjs
 
 It verifies that sharing-only roles can save a file password, editing-only roles can open expiration controls and cancel a schedule, and a real `204` session-revocation response closes the confirmation and signs out the target. It also injects a plain-text `403` and JSON `409` to test error rendering; those failure cases are simulations, clearly labeled in the result output. The script temporarily changes Everyone, restores its original grants, and removes its own fixture account and role. Run the scripts sequentially so their permission fixtures do not interfere.
 
-Set `FLARE_ROLES_UI_SCREENSHOTS=docs/images/roles` only when intentionally refreshing the three documented UI regression screenshots from a production build. Review the captured images before committing them.
+To refresh the handbook screenshot of revoked sessions, set `FLARE_ROLES_UI_SCREENSHOTS` to a temporary directory and run the script against a production build. It captures three UI states; review `sessions-revoked.webp` and copy only that one to `docs/images/roles/`.
 
 To check that the dashboard bar follows the same permissions, run `node scripts/navigation/verify-ui.cjs` against this instance afterward. [Navigation browser checks](/contributing#navigation-browser-checks) describes what it covers.
 

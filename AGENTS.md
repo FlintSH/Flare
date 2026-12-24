@@ -21,7 +21,10 @@ handbook edit.
   `npm ci --prefix docs/site`; the docs have their own lockfile.
 - Do not commit generated site output, dependency directories, copied screenshots,
   copied recordings, or caches. `prepare-assets.mjs` generates optimized assets
-  from the existing source assets. Add only new visual evidence that is necessary.
+  from the existing source assets.
+- `docs/images` and `.github/assets` hold only files that the handbook, README,
+  homepage or a script uses. Attach pull request captures to the pull request
+  (`gh pr create --attach`); do not commit them.
 
 ## Releases
 
