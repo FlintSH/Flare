@@ -274,7 +274,6 @@ export interface MaintenanceSnapshot {
   systems: {
     checks: SystemCheck[]
     database: {
-      connected: boolean
       latencyMs: number | null
       version: string | null
       sizeBytes: number | null

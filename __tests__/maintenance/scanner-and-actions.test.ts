@@ -120,7 +120,6 @@ vi.mock('@/lib/maintenance/health', async (importOriginal) => {
       systems: {
         checks: [],
         database: {
-          connected: true,
           latencyMs: 1,
           version: '16',
           sizeBytes: 1000,

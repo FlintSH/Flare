@@ -56,7 +56,6 @@ export async function buildRedactedDiagnostics() {
       latencyMs: check.latencyMs ?? null,
     })),
     database: {
-      connected: snapshot.systems.database.connected,
       latencyMs: snapshot.systems.database.latencyMs,
       version: snapshot.systems.database.version,
       sizeBytes: snapshot.systems.database.sizeBytes,

@@ -21,7 +21,7 @@ Maintenance operations run immediately on the saved instance configuration and d
 When Maintenance opens, Flare runs lightweight checks that complete without walking your storage volume or bucket:
 
 - **Status line and Needs attention**: Summarizes both attention items and system check warnings/errors. **Needs attention** appears only when something requires action (such as missing files, blocked storage deletions, quota drift, storage probe errors, runtime warnings, or findings from your last scan).
-- **PostgreSQL**: Verifies connectivity, query latency, server version, database size, and the largest public tables.
+- **PostgreSQL**: Shows query latency, server version, database size, and the largest public tables.
 - **Storage backend**: Reports the active target (local filesystem or S3 bucket/region), local disk free space when running on local storage, and a disk usage breakdown separating tracked files, account data exports, local ML models, temporary uploads, and **Orphans (last scan)**.
 - **Storage write/read/delete probe**: Choose **Test storage** to write a 1 KB sentinel object under `uploads/.flare-health/`, read and verify its bytes, delete it, and report latency for each step.
 - **Tools and runtime**: Checks `ffmpeg`, `sharp`, OCR and visual search model state, SMTP status, `NEXTAUTH_SECRET` and CORS warnings, `NEXTAUTH_URL` public origin, `FLARE_AUDIT_RETENTION_DAYS` (read-only; audit retention remains environment-managed), Bun runtime version, uptime, and memory usage.

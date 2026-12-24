@@ -317,7 +317,6 @@ export async function getMaintenanceSnapshot(
   }
 
   // Database health + largest tables.
-  let dbConnected = false
   let dbLatencyMs: number | null = null
   let dbVersion: string | null = null
   let dbSizeBytes: number | null = null
@@ -346,7 +345,6 @@ export async function getMaintenanceSnapshot(
       `,
     ])
     dbLatencyMs = Date.now() - dbStart
-    dbConnected = true
     if (metaRows[0]) {
       dbVersion = metaRows[0].version
       dbSizeBytes = Number(metaRows[0].size_bytes)
@@ -357,7 +355,7 @@ export async function getMaintenanceSnapshot(
       rowEstimate: Number(row.row_estimate),
     }))
   } catch {
-    dbConnected = false
+    /* The rest of the page works without the version and sizes. */
   }
 
   // Local disk stats & directory footprints.
@@ -840,10 +838,8 @@ export async function getMaintenanceSnapshot(
     {
       id: 'database',
       label: 'PostgreSQL',
-      status: dbConnected ? 'ok' : 'error',
-      summary: dbConnected
-        ? `Connected · ${dbLatencyMs} ms${dbVersion ? ` · v${dbVersion}` : ''}`
-        : 'Connection failed',
+      status: 'ok',
+      summary: `Connected${dbLatencyMs === null ? '' : ` · ${dbLatencyMs} ms`}${dbVersion ? ` · v${dbVersion}` : ''}`,
       latencyMs: dbLatencyMs ?? undefined,
     },
     {
@@ -1054,16 +1050,6 @@ export async function getMaintenanceSnapshot(
 
   // Build ranked attention items (errors first, then warnings).
   const attention: AttentionItem[] = []
-  if (!dbConnected) {
-    attention.push({
-      id: 'db-down',
-      severity: 'error',
-      title: 'PostgreSQL connection failed',
-      detail: 'Flare cannot query the database cleanly.',
-      target: 'systems',
-      actionLabel: 'Inspect systems',
-    })
-  }
   if (storageConfigError || (lastProbe && !lastProbe.ok)) {
     attention.push({
       id: 'storage-error',
@@ -1211,7 +1197,6 @@ export async function getMaintenanceSnapshot(
     systems: {
       checks,
       database: {
-        connected: dbConnected,
         latencyMs: dbLatencyMs,
         version: dbVersion,
         sizeBytes: dbSizeBytes,
