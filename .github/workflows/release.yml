@@ -65,9 +65,16 @@ jobs:
       contents: read
     uses: ./.github/workflows/code-quality.yml
 
-  docker-amd64:
-    name: Build and Push Docker Image (AMD64)
-    runs-on: ubuntu-latest
+  docker:
+    name: Build and Push Docker Image (${{ matrix.arch }})
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-latest
+          - arch: arm64
+            runner: ubuntu-24.04-arm
     needs: [check-version]
     if: needs.check-version.outputs.should_release == 'true'
     permissions:
@@ -101,62 +108,19 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Build and push Docker images (AMD64)
+      - name: Build and push Docker images
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
           push: true
-          platforms: linux/amd64
+          platforms: linux/${{ matrix.arch }}
           tags: |
-            ${{ env.DOCKERHUB_REGISTRY }}/flintsh/flare:${{ needs.check-version.outputs.version }}-${{ github.run_id }}-amd64
-            ${{ env.GHCR_REGISTRY }}/flintsh/flare:${{ needs.check-version.outputs.version }}-${{ github.run_id }}-amd64
-
-  docker-arm64:
-    name: Build and Push Docker Image (ARM64)
-    runs-on: ubuntu-24.04-arm
-    needs: [check-version]
-    if: needs.check-version.outputs.should_release == 'true'
-    permissions:
-      packages: write
-      contents: read
-
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-
-      - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
-        with:
-          # The runner is discarded after the job, so removing the builder
-          # first only adds time.
-          cleanup: false
-
-      - name: Log in to Docker Hub
-        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
-        with:
-          username: ${{ secrets.DOCKERHUB_USERNAME }}
-          password: ${{ secrets.DOCKERHUB_TOKEN }}
-
-      - name: Log in to GitHub Container Registry
-        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
-        with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Build and push Docker images (ARM64)
-        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
-        with:
-          context: .
-          push: true
-          platforms: linux/arm64
-          tags: |
-            ${{ env.DOCKERHUB_REGISTRY }}/flintsh/flare:${{ needs.check-version.outputs.version }}-${{ github.run_id }}-arm64
-            ${{ env.GHCR_REGISTRY }}/flintsh/flare:${{ needs.check-version.outputs.version }}-${{ github.run_id }}-arm64
+            ${{ env.DOCKERHUB_REGISTRY }}/flintsh/flare:${{ needs.check-version.outputs.version }}-${{ github.run_id }}-${{ matrix.arch }}
+            ${{ env.GHCR_REGISTRY }}/flintsh/flare:${{ needs.check-version.outputs.version }}-${{ github.run_id }}-${{ matrix.arch }}
 
   docker-test:
     name: Docker Test
-    needs: [check-version, docker-amd64, docker-arm64]
+    needs: [check-version, docker]
     if: needs.check-version.outputs.should_release == 'true'
     permissions:
       contents: read
@@ -175,9 +139,6 @@ jobs:
     permissions:
       packages: write
       contents: read
-    outputs:
-      docker_tags: ${{ steps.meta.outputs.tags }}
-      ghcr_tags: ${{ steps.ghcr_meta.outputs.tags }}
 
     steps:
       - name: Log in to Docker Hub
@@ -192,24 +153,6 @@ jobs:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Extract metadata for Docker Hub
-        id: meta
-        uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
-        with:
-          images: ${{ env.DOCKERHUB_REGISTRY }}/flintsh/flare
-          tags: |
-            type=raw,value=${{ needs.check-version.outputs.version }}
-            type=raw,value=latest
-
-      - name: Extract metadata for GitHub Container Registry
-        id: ghcr_meta
-        uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
-        with:
-          images: ${{ env.GHCR_REGISTRY }}/flintsh/flare
-          tags: |
-            type=raw,value=${{ needs.check-version.outputs.version }}
-            type=raw,value=latest
 
       - name: Create and push multi-arch manifests
         env:
