@@ -27,6 +27,7 @@ const state = vi.hoisted(() => ({
   objects: new Map<string, Buffer>(),
   onUpload: undefined as undefined | (() => Promise<void>),
   onRead: undefined as undefined | (() => Promise<void>),
+  reads: [] as string[],
   targetChanged: false,
   targets: [] as unknown[],
   ocr: vi.fn(),
@@ -71,6 +72,7 @@ const storage = {
     signal?.throwIfAborted()
     const bytes = state.objects.get(path)
     if (!bytes) throw new Error('Missing fixture object')
+    state.reads.push(path)
     await state.onRead?.()
     return Readable.from([
       range
@@ -138,6 +140,7 @@ suite('archive publication against disposable PostgreSQL', () => {
     state.targetChanged = false
     state.onUpload = undefined
     state.onRead = undefined
+    state.reads = []
     state.ocr.mockResolvedValue(undefined)
     await prisma.storageDeletion.deleteMany()
     await prisma.event.deleteMany()
@@ -212,7 +215,7 @@ suite('archive publication against disposable PostgreSQL', () => {
     return file
   }
   async function archive(
-    entries = [
+    entries: { path: string; data: string | Buffer }[] = [
       { path: 'notes/readme.txt', data: 'Hello archive' },
       { path: 'empty.bin', data: '' },
     ]
@@ -878,6 +881,58 @@ suite('archive publication against disposable PostgreSQL', () => {
       await prisma.file.findUnique({ where: { id: file.id } })
     ).toMatchObject({ password: 'source-password-hash', visibility: 'PRIVATE' })
     expect(state.targets).toContainEqual({ provider: 'local' })
+  })
+  it('types what it extracts and creates by the staged bytes, without reading them back', async () => {
+    const png = Buffer.from('89504e470d0a1a0a0000000d49484452', 'hex')
+    const padded = (size: number) => Buffer.concat([png, Buffer.alloc(size)])
+    const expected: [name: string, data: string | Buffer, type: string][] = [
+      ['empty.png', '', 'application/octet-stream'],
+      ['empty.txt', '', 'text/plain'],
+      ['one-byte.txt', 'M', 'text/plain'],
+      ['two-bytes.txt', 'MZ', 'application/x-msdownload'],
+      ['cut-signature.png', png.subarray(0, 7), 'application/octet-stream'],
+      ['picture.txt', png, 'image/png'],
+      [
+        'program.jpg',
+        Buffer.from('4d5a90000300', 'hex'),
+        'application/x-msdownload',
+      ],
+      ['page.png', '<script>alert(1)</script>', 'application/octet-stream'],
+      ['page.html', '<script>alert(1)</script>', 'text/html'],
+      [
+        'drawing.svg',
+        '<svg xmlns="http://www.w3.org/2000/svg"/>',
+        'text/plain',
+      ],
+      ['report.pdf.txt', '%PDF-1.7', 'application/pdf'],
+      ['4100-bytes.bin', padded(4100 - png.length), 'image/png'],
+      ['4101-bytes.bin', padded(4101 - png.length), 'image/png'],
+    ]
+    const file = await archive(expected.map(([path, data]) => ({ path, data })))
+    expect((await extract(file.id)).status).toBe(200)
+    const created = await create({
+      fileIds: [file.id],
+      name: 'Bundle',
+      format: 'tar.gz',
+      folderId: null,
+    })
+    expect(created.status).toBe(200)
+    const outputs = await prisma.file.findMany({
+      where: { id: { not: file.id } },
+    })
+    expect(
+      Object.fromEntries(
+        outputs.map((output) => [output.name, output.mimeType])
+      )
+    ).toEqual({
+      ...Object.fromEntries(expected.map(([name, , type]) => [name, type])),
+      'Bundle.tar.gz': 'application/gzip',
+    })
+    for (const [name, data] of expected)
+      expect(
+        state.objects.get(outputs.find((output) => output.name === name)!.path)
+      ).toEqual(Buffer.from(data))
+    expect(new Set(state.reads)).toEqual(new Set([file.path]))
   })
   it('applies an explicitly chosen profile to every output with one expiration and atomic file-ready events', async () => {
     const tag = await prisma.vaultTag.create({

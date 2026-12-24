@@ -133,7 +133,7 @@ This is one default quota for accounts without bypass. Flare does not currently 
 
 Listing an archive and opening an entry read only the bytes they need from the stored file, with `Range` requests on S3, and use no temporary disk. A TAR.GZ or GZIP file has to be decompressed once from the start for its first listing, which takes CPU time and, on S3, downloads the whole object. Finished listings are kept in memory, up to about **128 MiB** per process.
 
-Extraction and creation copy files to a private `flare-archive-*` directory under the operating system's temporary directory and remove it afterwards. Keep room there for the source, the expanded files, and the output. After a crash, stop every process that uses that directory before removing a leftover one.
+Extraction and creation copy files to a private `flare-archive-*` directory under the operating system's temporary directory and remove it afterwards. Keep room there for the source, the expanded files, and the output. On S3, each file they store is one upload, which Flare doesn't read back. After a crash, stop every process that uses that directory before removing a leftover one.
 
 [Supported sizes and formats](../guide/archives#supported-sizes-and-formats) lists the limits. They are fixed, and counted per process.
 

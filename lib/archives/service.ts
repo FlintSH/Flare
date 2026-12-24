@@ -430,21 +430,26 @@ const TEXT_TYPES = new Map([
   ['.mjs', 'text/javascript'],
 ])
 
-async function sniffType(diskPath: string, name = '') {
+/** The start of a staged file, as much as `prepareUpload` reads back. */
+async function readHead(diskPath: string) {
   const file = await open(diskPath, 'r')
   try {
     const buffer = Buffer.alloc(4100)
     const { bytesRead } = await file.read(buffer, 0, buffer.length, 0)
-    const detected = await fileTypeFromBuffer(buffer.subarray(0, bytesRead))
-    if (detected) return detected.mime
-    const type = TEXT_TYPES.get(extname(name).toLowerCase())
-    if (type) return type
-    return isTextKind(fileKind({ name, mimeType: '' }).kind)
-      ? 'text/plain'
-      : 'application/octet-stream'
+    return buffer.subarray(0, bytesRead)
   } finally {
     await file.close()
   }
+}
+
+async function sniffType(head: Buffer, name: string) {
+  const detected = await fileTypeFromBuffer(head)
+  if (detected) return detected.mime
+  const type = TEXT_TYPES.get(extname(name).toLowerCase())
+  if (type) return type
+  return isTextKind(fileKind({ name, mimeType: '' }).kind)
+    ? 'text/plain'
+    : 'application/octet-stream'
 }
 
 async function stageOutput(
@@ -460,7 +465,8 @@ async function stageOutput(
 ) {
   operation.signal.throwIfAborted()
   const destination = await prepareUploadDestination(actor.user, name, options)
-  const type = mimeType ?? (await sniffType(diskPath, name))
+  const head = await readHead(diskPath)
+  const type = mimeType ?? (await sniffType(head, name))
   written.push(destination.filePath)
   const { size } = await storage.uploadStream(
     createReadStream(diskPath, { signal: operation.signal }),
@@ -479,6 +485,7 @@ async function stageOutput(
     ...destination,
     mimeType: type,
     size,
+    head,
     options,
     passwordHash: null,
     signal: operation.signal,

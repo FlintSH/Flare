@@ -63,6 +63,8 @@ type UploadInput = {
   displayName: string
   mimeType: string
   size: number
+  /** The first `TYPE_CHECK_BYTES` stored; read back from storage when not given. */
+  head?: Buffer
   options: ResolvedUploadOptions
   passwordHash?: string | null
   isPaste?: boolean
@@ -98,9 +100,9 @@ export async function prepareUpload(
   const { storage, filePath, mimeType, size, options } = input
   if (!Number.isSafeInteger(size) || size < 0)
     throw new UploadError('Invalid file size.')
-  let sample: Buffer = Buffer.alloc(0)
+  let sample: Buffer = input.head ?? Buffer.alloc(0)
   // S3 rejects a byte-range request for an empty object with HTTP 416.
-  if (size > 0) {
+  if (size > 0 && !input.head) {
     const head = await storage.getFileStream(
       filePath,
       { start: 0, end: TYPE_CHECK_BYTES - 1 },
