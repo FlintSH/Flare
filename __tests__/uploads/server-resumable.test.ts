@@ -141,7 +141,7 @@ describe('LocalStorageProvider streaming multipart & resume listing', () => {
     for (const parts of [select(one, three), select(three)])
       await expect(
         provider.completeMultipartUpload(path, uploadId, parts)
-      ).rejects.toThrow('already joined')
+      ).rejects.toMatchObject({ code: 'EEXIST' })
     expect(await provider.getFileSize(path)).toBe(6)
   })
 
