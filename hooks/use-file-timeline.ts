@@ -12,7 +12,6 @@ import {
 import {
   TIMELINE_CACHE_PAGES,
   TIMELINE_PAGE_SIZE,
-  bucketAt,
   timelinePage,
 } from '@/lib/library/timeline-layout'
 import {
@@ -152,10 +151,7 @@ export function useFileTimeline(
               (onScreen.current ?? [])
                 .filter((index) => index < data.total)
                 .map((index) => {
-                  const page = timelinePage(
-                    bucketAt(data.buckets, index),
-                    index
-                  )
+                  const page = timelinePage(data.buckets, index)
                   return [page.key, page] as const
                 })
             )
@@ -223,10 +219,7 @@ export function useFileTimeline(
               index < timeline.total
           )
           .map((index) => {
-            const request = timelinePage(
-              bucketAt(timeline.buckets, index),
-              index
-            )
+            const request = timelinePage(timeline.buckets, index)
             return [request.key, request] as const
           })
       )
@@ -298,8 +291,7 @@ export function useFileTimeline(
     (index: number) => {
       if (!timeline || generation.current !== result?.generation)
         return undefined
-      const bucket = bucketAt(timeline.buckets, index)
-      const { key } = timelinePage(bucket, index)
+      const { key, bucket } = timelinePage(timeline.buckets, index)
       return pages.current.get(key)?.[
         (index - bucket.offset) % TIMELINE_PAGE_SIZE
       ]
@@ -309,9 +301,7 @@ export function useFileTimeline(
   const hasFailed = useCallback(
     (index: number) => {
       if (!timeline || generation.current !== result?.generation) return false
-      return failures.current.has(
-        timelinePage(bucketAt(timeline.buckets, index), index).key
-      )
+      return failures.current.has(timelinePage(timeline.buckets, index).key)
     },
     [timeline, result?.generation]
   )
