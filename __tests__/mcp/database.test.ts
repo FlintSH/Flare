@@ -4390,9 +4390,7 @@ suite.sequential('MCP against disposable PostgreSQL', () => {
             // The services notice the session version first, as for a browser.
             refused: (work, why) =>
               expect(work).rejects.toThrow(
-                why === 'signed out'
-                  ? 'Sign in again before creating files.'
-                  : ENDED
+                why === 'signed out' ? 'Sign in again to continue.' : ENDED
               ),
             archive: true,
           })),

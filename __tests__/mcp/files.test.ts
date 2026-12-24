@@ -2002,7 +2002,7 @@ describe('read_file on an archive', () => {
 
     it.each([
       new PermissionError('You no longer have permission for this action'),
-      new ArchiveError('Sign in again before creating files.', 401),
+      new ArchiveError('Sign in again to continue.', 401),
       new ArchiveError(
         'Flare is reading several archives right now. Try again shortly.',
         429

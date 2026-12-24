@@ -635,7 +635,7 @@ const refusals: Array<{
     outcome: 'denied',
     arrange: () =>
       mocks.readEntry.mockRejectedValue(
-        new ArchiveError('Sign in again before creating files.', 401)
+        new ArchiveError('Sign in again to continue.', 401)
       ),
   },
   {
