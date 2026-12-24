@@ -116,6 +116,35 @@ describe('LocalStorageProvider streaming multipart & resume listing', () => {
     expect(await provider.listUploadedParts(path, uploadId)).toEqual([])
   })
 
+  it('never replaces a joined file when a slower join of the same upload ends', async () => {
+    const provider = new LocalStorageProvider()
+    const path = 'uploads/u1/k2/joined-twice.bin'
+    const uploadId = await provider.initializeMultipartUpload(
+      path,
+      'application/octet-stream'
+    )
+    const part = (n: number, text: string) =>
+      provider.uploadPart(path, uploadId, n, Buffer.from(text))
+    const [one, two, three] = await Promise.all([
+      part(1, 'one'),
+      part(2, 'two'),
+      part(3, 'three'),
+    ])
+    const select = (...tags: { ETag: string }[]) =>
+      tags.map(({ ETag }) => ({
+        ETag,
+        PartNumber: Number(ETag.split('-').at(-2)),
+      }))
+
+    await provider.completeMultipartUpload(path, uploadId, select(one, two))
+    await Promise.all([part(1, 'one'), part(3, 'three')])
+    for (const parts of [select(one, three), select(three)])
+      await expect(
+        provider.completeMultipartUpload(path, uploadId, parts)
+      ).rejects.toThrow('already joined')
+    expect(await provider.getFileSize(path)).toBe(6)
+  })
+
   it('completes single-part uploads via O(1) rename and enforces part size limits', async () => {
     const provider = new LocalStorageProvider()
     const path = 'uploads/u1/k2/one-part.bin'

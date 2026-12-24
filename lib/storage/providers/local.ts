@@ -189,10 +189,16 @@ export class LocalStorageProvider implements StorageProvider {
 
     const partsDir = this.getMultipartPartsDir(uploadId)
     const orderedParts = [...parts].sort((a, b) => a.PartNumber - b.PartNumber)
+    // Another process may have joined and published this upload meanwhile.
+    const refuseReplacing = async () => {
+      if (await stat(fullPath).catch(() => null))
+        throw new Error('These parts were already joined')
+    }
 
     // Fast O(1) path for a single-part upload: move the part directly into place.
     if (orderedParts.length === 1) {
       const partPath = join(partsDir, `part-${orderedParts[0].PartNumber}`)
+      await refuseReplacing()
       try {
         await rename(partPath, fullPath)
       } catch (error) {
@@ -238,6 +244,7 @@ export class LocalStorageProvider implements StorageProvider {
           resolveAll()
         })().catch(rejectAll)
       })
+      await refuseReplacing()
       await rename(tempTarget, fullPath)
     } catch (error) {
       writeStream.destroy()

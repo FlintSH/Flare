@@ -327,6 +327,7 @@ export async function initializeChunkUpload(
     )
   }
   const passwordHash = await hashFilePassword(options.password)
+  // react-doctor-disable-next-line react-doctor/server-sequential-independent-await -- must not open an S3 multipart upload before password hashing succeeds
   const s3UploadId = await storage.initializeMultipartUpload(
     destination.filePath,
     mimeType
@@ -546,8 +547,6 @@ export async function getChunkUploadStatus(
           ? String((error as { name: unknown }).name)
           : ''
       if (code === 'NoSuchUpload') {
-        // The bucket forgets the parts before their completion is published.
-        await completions.get(id)?.catch(() => {})
         const finishedNow = await withUploadLock(id, (tx) =>
           tx.file.findFirst({
             where: { userId: user.id, path: metadata.fileKey },
@@ -703,21 +702,26 @@ async function joinAndPublish(
   const published = await prisma.file.findFirst({ where })
   if (published) return published
 
-  // Joining a large file takes many minutes, so it runs before the
-  // transaction. It fails when an earlier attempt already joined the parts;
-  // then the finished file is there and only needs publishing.
+  // Joining fails when an earlier attempt already did it; then the finished
+  // file is there and only needs publishing.
   let joinError: unknown
-  await storage
-    .completeMultipartUpload(metadata.fileKey, metadata.s3UploadId, parts)
-    .catch((error) => {
-      joinError = error
-    })
+  const join = () =>
+    storage
+      .completeMultipartUpload(metadata.fileKey, metadata.s3UploadId, parts)
+      .catch((error) => {
+        joinError = error
+      })
+  // Copying a large local file takes many minutes, so it runs before the
+  // transaction. A bucket joins the parts itself and forgets them at once, so
+  // that stays under the lock a status request waits for.
+  if (storage.kind === 'local') await join()
   const result = await withUploadLock(id, async (transaction) => {
     const existing = await transaction.file.findFirst({ where })
     if (existing) return { file: existing, created: false }
     try {
       // Refuses an upload cancelled while its parts were joined.
       await requireUploadMetadata(user, id, transaction)
+      if (storage.kind !== 'local') await join()
       const deadline = AbortSignal.timeout(60_000)
       const size = await storage
         .getFileSize(metadata.fileKey, deadline)

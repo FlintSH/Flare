@@ -329,7 +329,10 @@ describe('chunked upload concurrency & cleanup invariants', () => {
   })
 
   it('reports a finished upload when the bucket forgot its parts before they are published', async () => {
-    const { chunks, metadata } = await seedSession('joined1')
+    mocks.storageKind = 's3'
+    const { chunks, metadata } = await seedSession('joined1', {
+      storageTarget: { provider: 's3' } as never,
+    })
     let joined!: () => void
     mocks.completeMultipartUpload.mockReturnValue(
       new Promise<void>((resolve) => {
