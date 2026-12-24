@@ -1,5 +1,3 @@
-'use client'
-
 import { type ComponentType, useSyncExternalStore } from 'react'
 
 import { toast } from '@/hooks/use-toast'
@@ -12,13 +10,9 @@ let latestRequest = 0
  * A component whose code is fetched when someone first asks for it, so a page
  * doesn't download dialogs most visits never open.
  *
- * `show` runs its callback once the code is here: at once when it already
- * is, otherwise after the fetch, so the dialog mounts complete instead of
- * arriving in pieces. A callback that had to wait runs only if nothing was
- * asked for since and `stillWanted` agrees, because the person may have
- * moved on while the code was on its way. `preload` fetches ahead of the
- * click, from the hover or focus of whatever opens it. Rendered before its
- * code has arrived, the component renders nothing.
+ * `show` runs its callback once the code is here. One that had to wait runs
+ * only if nothing was asked for since and `stillWanted` agrees. `preload`
+ * fetches ahead of the click, from the hover or focus of whatever opens it.
  */
 export function onDemand<Props extends object>(
   load: () => Promise<ComponentType<Props>>

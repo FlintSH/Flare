@@ -5,18 +5,12 @@ import { availableParallelism } from 'node:os'
 import type { Readable } from 'node:stream'
 
 import { readBoundedStream } from '@/lib/files/stream-guard'
+import { THUMBNAIL_WIDTHS } from '@/lib/files/urls'
 import { loggers } from '@/lib/logger'
 import { childScriptPath } from '@/lib/runtime/child-scripts'
 import { getStorageProvider } from '@/lib/storage'
 
 const logger = loggers.files
-
-/**
- * The widths thumbnails are made in. A request gets the first one that is at
- * least as wide as it asked for, so the widths a browser can choose from
- * share a few resized copies.
- */
-export const THUMBNAIL_WIDTHS = [256, 384, 640, 828, 1080, 1920] as const
 
 /** Larger originals are sent as they are rather than read into memory. */
 const MAX_SOURCE_BYTES = 32 * 1024 ** 2

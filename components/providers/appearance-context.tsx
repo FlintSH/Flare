@@ -1,5 +1,3 @@
-'use client'
-
 import { createContext, useContext } from 'react'
 
 // From the defaults alone: the schema module brings its validator, which

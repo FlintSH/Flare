@@ -56,14 +56,7 @@
 
   .flare-calendar .flare-calendar-week {
     display: grid;
-    grid-template-columns: repeat(
-      var(--flare-calendar-columns, 7),
-      minmax(0, 1fr)
-    );
-  }
-
-  .flare-calendar-weeknumbers {
-    --flare-calendar-columns: 8;
+    grid-template-columns: repeat(7, minmax(0, 1fr));
   }
 
   .flare-calendar .flare-calendar-weekday,

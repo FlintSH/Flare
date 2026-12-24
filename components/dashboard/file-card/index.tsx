@@ -33,7 +33,6 @@ import {
 
 import { openFileSheet } from '@/lib/client/file-sheet'
 import { fileKind, fileTypeLabel, hasThumbnail } from '@/lib/files/file-kind'
-import { thumbnailLoader } from '@/lib/files/urls'
 import type { FolderView } from '@/lib/folders/constants'
 import Link from '@/lib/router/link'
 import { cn, formatFileSize, getRelativeTime } from '@/lib/utils'
@@ -241,13 +240,12 @@ function CardPreview({
       <>
         <Image
           key={thumbnail}
-          loader={thumbnailLoader}
+          resized
           src={thumbnail}
           alt={file.name}
           fill
           className="object-cover opacity-0 data-[loaded=true]:opacity-100"
           sizes="(min-width: 1280px) 25vw, (min-width: 1024px) 33vw, (min-width: 640px) 50vw, 100vw"
-          loading="lazy"
           // Hide native alt text and the broken-image glyph until the image loads.
           onLoad={(event) => {
             event.currentTarget.dataset.loaded = 'true'

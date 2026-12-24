@@ -57,7 +57,7 @@ export function AudioPlayer({
       // drag of a slider, leaves the keys with the player.
       tabIndex={idle ? undefined : 0}
       className={cn(
-        'w-full rounded-xl border border-border/60 bg-muted/40 text-left shadow-inner outline-none [container-type:inline-size] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring',
+        'w-full rounded-xl border border-border/60 bg-muted/40 text-left shadow-inner [container-type:inline-size]',
         className
       )}
       onKeyDown={(event) => {
@@ -79,7 +79,7 @@ export function AudioPlayer({
           disabled={idle}
           aria-label={playLabel}
           title={`${playLabel} (K)`}
-          className="inline-flex h-12 w-12 shrink-0 items-center justify-center rounded-full bg-primary text-primary-foreground shadow transition-[background-color,transform] hover:bg-primary/90 active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background disabled:opacity-50"
+          className="inline-flex h-12 w-12 shrink-0 items-center justify-center rounded-full bg-primary text-primary-foreground shadow transition-[background-color,transform] hover:bg-primary/90 active:scale-95 disabled:opacity-50"
         >
           {state.waiting ? (
             <Loader2 className="h-5 w-5 animate-spin" aria-hidden="true" />

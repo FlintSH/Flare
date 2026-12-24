@@ -71,7 +71,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 
 import { hasThumbnail } from '@/lib/files/file-kind'
 import type { AccountFile } from '@/lib/files/manage'
-import { fileUrls, thumbnailLoader } from '@/lib/files/urls'
+import { fileUrls } from '@/lib/files/urls'
 import { type AccountShortLink, shortLinkUrl } from '@/lib/links/url'
 import type { Permission } from '@/lib/permissions/catalog'
 import { cn, formatFileSize } from '@/lib/utils'
@@ -119,16 +119,12 @@ function FilePreview({
     return (
       <div className="relative flex h-10 w-10 items-center justify-center overflow-hidden rounded-md border bg-muted/30">
         <Image
-          // Flare's own resizer reads the file with this browser's session,
-          // which moderation previews need.
-          loader={thumbnailLoader}
+          resized
           src={fileUrls(file).thumbnail}
           alt={file.name}
           fill
           className="object-cover"
           sizes="40px"
-          priority={false}
-          loading="lazy"
           // A video without a frame keeps its icon.
           onError={onFailed}
         />

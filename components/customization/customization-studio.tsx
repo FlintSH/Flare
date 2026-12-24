@@ -665,7 +665,7 @@ function SectionTabs({
           aria-current={section === item.id ? 'page' : undefined}
           title={item.description}
           className={cn(
-            'inline-flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md px-2 text-sm font-medium transition-colors sm:gap-2 sm:px-3 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background',
+            'inline-flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md px-2 text-sm font-medium transition-colors sm:gap-2 sm:px-3',
             section === item.id
               ? 'bg-secondary text-foreground'
               : 'text-muted-foreground hover:bg-accent hover:text-accent-foreground'

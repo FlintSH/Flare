@@ -1,4 +1,4 @@
-import { type ComponentPropsWithoutRef, forwardRef, useState } from 'react'
+import { type ComponentProps, useState } from 'react'
 
 import {
   AlertCircle,
@@ -56,13 +56,13 @@ import { useLazyPreview } from './use-lazy-preview'
  * A button over the picture: small to look at, with a larger target around
  * it, so it covers little of the picture on a phone.
  */
-const OverlayButton = forwardRef<
-  HTMLButtonElement,
-  ComponentPropsWithoutRef<'button'> & { icon: typeof X }
->(function OverlayButton({ icon: Icon, className, ...props }, ref) {
+function OverlayButton({
+  icon: Icon,
+  className,
+  ...props
+}: ComponentProps<'button'> & { icon: typeof X }) {
   return (
     <button
-      ref={ref}
       type="button"
       className={cn(
         'group/overlay -m-1.5 flex h-10 w-10 items-center justify-center rounded-full outline-none',
@@ -75,7 +75,7 @@ const OverlayButton = forwardRef<
       </span>
     </button>
   )
-})
+}
 
 /**
  * A link's ending, cut at its start, so the suffix that tells two apart and
@@ -229,8 +229,6 @@ function TileMedia({
         src={preview}
         alt=""
         fill
-        unoptimized
-        sizes="(min-width: 1024px) 20vw, (min-width: 640px) 33vw, 50vw"
         onError={() => setBrokenUrl(preview)}
         className={cn(
           'object-cover transition-opacity motion-reduce:transition-none',

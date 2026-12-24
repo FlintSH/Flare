@@ -3,8 +3,6 @@ import { type ReactNode, useState } from 'react'
 import { VideoBadge } from '@/components/file/video-badge'
 import Image from '@/components/shared/image'
 
-import { thumbnailLoader } from '@/lib/files/urls'
-
 /**
  * A shared folder tile's picture: a resized thumbnail rather than the
  * original, so a folder of photos opens quickly. A video's tile shows a
@@ -24,7 +22,7 @@ export function SharedTilePreview({
   return (
     <>
       <Image
-        loader={thumbnailLoader}
+        resized
         src={src}
         alt=""
         fill

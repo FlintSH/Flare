@@ -1,5 +1,3 @@
-'use client'
-
 import { type ComponentProps, useState } from 'react'
 
 import Link, { useLinkStatus } from '@/lib/router/link'

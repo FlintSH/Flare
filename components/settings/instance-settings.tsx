@@ -152,7 +152,7 @@ function handbookUrl(build: BuildInfo, page: string) {
 }
 
 const textLinkClassName =
-  'rounded-sm font-medium text-primary underline underline-offset-4 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background'
+  'rounded-sm font-medium text-primary underline underline-offset-4'
 
 function HandbookLink({
   href,

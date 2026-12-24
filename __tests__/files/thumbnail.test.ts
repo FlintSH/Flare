@@ -4,11 +4,8 @@ import { crc32 } from 'node:zlib'
 import sharp from 'sharp'
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import {
-  THUMBNAIL_WIDTHS,
-  resizedThumbnail,
-  thumbnailWidth,
-} from '@/lib/files/thumbnail'
+import { resizedThumbnail, thumbnailWidth } from '@/lib/files/thumbnail'
+import { THUMBNAIL_WIDTHS } from '@/lib/files/urls'
 
 const mocks = vi.hoisted(() => ({
   getFileStream: vi.fn(),

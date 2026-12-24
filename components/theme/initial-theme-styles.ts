@@ -37,10 +37,5 @@ export function initialThemeStyles(
   return `:root {
     ${cssVariables}
     --radius: 0.75rem;
-    --chart-1: 220 70% 50%;
-    --chart-2: 160 60% 45%;
-    --chart-3: 30 80% 55%;
-    --chart-4: 280 65% 60%;
-    --chart-5: 340 75% 55%;
   }${themeStyles(appearance)}`
 }

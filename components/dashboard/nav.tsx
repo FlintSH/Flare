@@ -225,7 +225,7 @@ export function DashboardNav() {
       <IntentLink
         href={dashboardHome(session?.user)}
         aria-label="Go to your dashboard"
-        className="flex min-w-0 max-w-[180px] shrink items-center rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background xl:max-w-[220px]"
+        className="flex min-w-0 max-w-[180px] shrink items-center rounded-md xl:max-w-[220px]"
       >
         <InstanceBrand iconClassName="h-6 w-6 text-primary" />
       </IntentLink>
