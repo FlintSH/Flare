@@ -221,17 +221,6 @@ Keep these properties when you change a workflow:
 - **The release site filter.** `docs-releases.yml` lists the paths that cannot change the versioned site: application code, handbook pages, and screenshots, which each release takes from its own commit. A pull request that touches only those skips the workflow. If you make `build-releases.mjs` read something new from the checkout, remove it from that list in the same change. Pushes to `main` always build the release site.
 - **Dependency caches for the docs jobs stay off.** They publish the site, and the note in `docs.yml` about not sharing caches across publishing contexts still applies.
 
-To measure a change to CI, compare whole pushes with the timings GitHub records:
-
-```sh
-node scripts/ci/timings.mjs --before BASE_SHA,BASE_SHA --after HEAD_SHA \
-  --out .github/assets/ci-speed/timings.json
-node scripts/ci/chart.cjs --timings .github/assets/ci-speed/timings.json \
-  --image .github/assets/ci-speed/image.json --out .github/assets/ci-speed
-```
-
-Each side takes the head commits of pull request pushes. Every attempt of a commit's workflow runs is one sample, so re-running all jobs of all of a commit's workflows adds a sample; an attempt counts only once every workflow has finished in it, and a re-run of only the failed jobs does not count. GitHub's own code scanning and the preview controller are left out of both sides. The script prints the medians for the time from push to the last check, the runner time added over every job, and each job, and names any job that did not succeed, since a failed job is often a fast one. `chart.cjs` draws the comparison and a timeline of one typical push; it needs the handbook's dependencies and Chromium, as in [Browser checks](#browser-checks). Compare like with like: a commit that changes the lockfile or the Dockerfile runs colder than an ordinary one.
-
 ## Database permission and avatar regression tests
 
 The role/cleanup and avatar race suites require **two separate disposable PostgreSQL databases**. Create them on a loopback server with names beginning `flare_roles_test_` and `flare_avatar_test_`. Use a local test database role allowed to apply migrations and manage fixture tables. Both suites clear fixture tables in their dedicated databases. Do not use an application or browser-demo database for these tests.
@@ -715,56 +704,6 @@ node scripts/embeds/verify.cjs
 ```
 
 `NEXTAUTH_URL` on the instance must equal the origin, because preview addresses follow it. The script uses local storage answers; the signed-URL path on S3 is covered by `__tests__/embeds/routes.test.ts` with a stubbed provider. It checks what Flare sends, not how an app draws it: paste a link into the app itself before promising a result there.
-
-## Performance benchmarks
-
-`scripts/perf/` measures the same requests and page loads against two running builds, so a speed claim comes with numbers anyone can reproduce. It needs a local PostgreSQL, the root dependencies and the handbook's (for Playwright and Sharp), and Chromium as in [Browser checks](#browser-checks).
-
-Seed one disposable database for each build. The seed accepts only a local database named `flare_perf` or `flare_perf_<side>` and refuses one that has accounts. It creates an account with 100,000 files among 120,000, 401 accounts, 300 folders, 200 tags, 5,000 short links, 5,000 pending expirations and 300,000 audit events, and links each file to one of a few generated images under `uploads/perf/`: 12-megapixel photos of about 2.6 MB and screenshots of 360 to 680 KB. The account's password and API token are public and written in the scripts.
-
-```sh
-export DATABASE_URL='postgresql://flare_test@127.0.0.1:5432/flare_perf_before'
-bun x prisma migrate deploy
-bun scripts/migrate-config.js
-node scripts/perf/seed.cjs
-```
-
-Seed the "before" database with the schema of the commit you compare against, and the "after" database the way an upgrade gets it: a copy of "before" (`CREATE DATABASE flare_perf_after TEMPLATE flare_perf_before`) migrated with the newer build. Start each production build against its own database, with `FLARE_CLIENT_IP_HEADER=x-bench-ip` so the upload limit counts the benchmark's simulated clients apart, and share one `uploads/` directory between them. Running the compiled server bundle as the Docker image runs it is closest to a real instance:
-
-```sh
-bun run build
-PORT=3311 FLARE_LISTEN_HOST=127.0.0.1 NEXTAUTH_URL=http://localhost:3311 \
-  NEXTAUTH_SECRET="$NEXTAUTH_SECRET" FLARE_CLIENT_IP_HEADER=x-bench-ip bun run start
-```
-
-Then, from the repository root:
-
-```sh
-node scripts/perf/api.cjs --before http://localhost:3311 --after http://localhost:3312 \
-  --runs 15 --out results/api.json
-node scripts/perf/browser.cjs --before http://localhost:3311 --after http://localhost:3312 \
-  --runs 5 --out results/browser.json
-node scripts/perf/chart.cjs --api results/api.json --browser results/browser.json \
-  --out .github/assets/perf
-```
-
-- `api.cjs` times requests from sign-in to the last byte and removes the files it uploads. Each sample must do all of its work, such as 48 files on a page, the 156 files a search matches, or all 480 pages of the concurrent run, counted against the seed's default sizes. A sample that falls short is an error and its time is left out. The burst of 48 uploads is the exception: it reports how many were stored.
-- `browser.cjs` loads pages in headless Chromium at 1440 × 900, each in a new profile with an empty cache, under Chrome's "Fast 4G" preset and unthrottled. It reports the time until the content shows (every thumbnail in view, the shared image, the sign-in form) and what was downloaded, by kind.
-- Both alternate between the two servers run by run and report the median with its range. Run them on an otherwise idle machine and read the range before trusting a small difference. `--only` takes scenario IDs.
-- `chart.cjs` draws the results as the two pictures a pull request can show, and `filmstrip.cjs` photographs the library opening on both servers at the same moments. The pictures under `.github/assets/perf/` come from the `api.json` and `browser.json` beside them.
-
-These are measurements of two builds on one machine with a local database. They compare builds; they don't predict the speed of a particular server, network or storage provider.
-
-### Loading states
-
-`scripts/perf/loading-states.cjs` walks the seeded account through Files, a photo's sheet and the full-screen viewer, stepping and **Back**, **Refresh files**, Links and Profile and back again, and an upload and a delete made from a second browser while it's away. It reports every loading state that became visible at each step: skeletons, placeholder cards, "Loading…" and "Opening…" text and busy regions. A state that waits before fading in and is gone by then doesn't count. Steps that only show what was already loaded must show none, or the run fails; first visits are reported but allowed. It uploads one small image and deletes it again.
-
-```sh
-node scripts/perf/loading-states.cjs --base http://localhost:3312 \
-  --before http://localhost:3311 --out results/loading-states.json
-```
-
-`--before` runs the same walk against an older build and prints its states beside each step. Run it against production builds: `bun run dev` compiles modules on demand, which shows up as loading.
 
 ## Bundled fonts
 
