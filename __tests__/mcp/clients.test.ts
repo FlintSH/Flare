@@ -87,6 +87,9 @@ describe('MCP client setup', () => {
           expect(snippets.map(({ id }) => id)).toContain(step.snippet)
         if (step.link) expect(links.map(({ id }) => id)).toContain(step.link)
       }
+      // The page shows a link only through the step that names it.
+      for (const { id } of links)
+        expect(steps.map(({ link }) => link)).toContain(id)
     }
     expect(() => signIn('claude', '')).toThrow()
     expect(() => agentClient('emacs')).toThrow('Unknown MCP client: emacs')
