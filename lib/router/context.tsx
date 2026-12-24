@@ -85,7 +85,7 @@ export interface RouterProviderProps {
   initialUrl?: string
   /** Runs first whenever `router.refresh()` is called. */
   onRefresh?: () => void
-  onPrefetch?: (href: string) => void
+  onPrefetch?: (url: URL) => void
   /**
    * Prepares a visit as it begins, for example by starting to load its
    * page. The page reads the result from `visit.data` once the visit is on
@@ -689,8 +689,8 @@ export function RouterProvider({
   }, [])
 
   const prefetch = useCallback((href: string) => {
-    if (!resolveSpaUrl(href)) return
-    onPrefetchRef.current?.(href)
+    const url = resolveSpaUrl(href)
+    if (url) onPrefetchRef.current?.(url)
   }, [])
 
   const router = useMemo<AppRouterInstance>(

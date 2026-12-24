@@ -410,6 +410,39 @@ describe('links', () => {
     expect(settingsCalls()).toBe(2)
   })
 
+  it('wait for a prefetch on its way instead of asking again', async () => {
+    await renderAt('/dashboard')
+    fireEvent.pointerEnter(screen.getByText('intent to settings'))
+    await click('intent to settings')
+    await loaded()
+    expect(shows('settings')).toBe(true)
+    expect(server.calls).toEqual(['/dashboard/settings'])
+  })
+
+  it('leave out a page prefetched before the session changed', async () => {
+    await renderAt('/dashboard')
+    const link = screen.getByText('intent to settings')
+    // Signed out elsewhere for a moment: the answer leads to sign-in.
+    server.session = null
+    fireEvent.pointerEnter(link)
+    await loaded()
+    server.session = fixtures.admin
+    server.version = 2
+    fireEvent.pointerLeave(link)
+    fireEvent.pointerEnter(link)
+    await loaded()
+    expect(server.calls).toHaveLength(2)
+
+    server.session = fixtures.promoted
+    server.version = 3
+    const { syncClientSession } = await import('@/lib/auth/client')
+    await act(async () => syncClientSession(fixtures.promoted as never))
+    await click('intent to settings')
+    await loaded()
+    expect(shows('settings')).toBe(true)
+    expect(text('marker')).toBe('v3')
+  })
+
   it('read a page again when they return to it', async () => {
     await renderAt('/dashboard/settings')
     await click('to files')

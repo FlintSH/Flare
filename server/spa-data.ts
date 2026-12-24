@@ -75,6 +75,9 @@ import { hiddenTips } from '@/lib/users/tips'
 import { bytesToMB, formatFileSize } from '@/lib/utils'
 
 export interface SpaBootstrap extends SpaBootstrapPayload {
+  path: string
+  search: string
+  recovery: boolean
   description?: string
   robots?: string
   referrer?: string

@@ -2,11 +2,12 @@
 
 import { useEffect, useMemo, useRef, useState } from 'react'
 
+import type { UploadPageData } from '@/client/bootstrap'
+
 import { onHandoff, takeHandoff } from '@/lib/client/handoff'
 import { apiRequest } from '@/lib/client/request'
 import { folderDestination } from '@/lib/library/contract'
 import { useRouter, useSearchParams } from '@/lib/router/navigation'
-import type { SavedUploadSettings } from '@/lib/uploads/saved-settings'
 import type { TrayFile } from '@/lib/uploads/tray'
 import { cn } from '@/lib/utils'
 
@@ -23,7 +24,7 @@ import {
   EmptyDropZone,
   RefusedNote,
 } from './upload-batch'
-import { UploadTips, type UploadTipsShown } from './upload-tips'
+import { UploadTips } from './upload-tips'
 import {
   uploadSettings,
   useCopyShortcut,
@@ -46,15 +47,7 @@ export function UploadForm({
   saved,
   folder,
   tips: initialTips = null,
-}: {
-  /** Maximum file size in bytes, or null when unlimited. */
-  maxSize: number | null
-  saved: SavedUploadSettings
-  /** The folder a link to Upload names, when it is the account's. */
-  folder?: { id: string; name: string } | null
-  /** The tips to show while nothing is listed, unless the account hid them. */
-  tips?: UploadTipsShown | null
-}) {
+}: Omit<UploadPageData, 'kind'>) {
   const mounted = useMounted()
   const searchParams = useSearchParams()
   const requested = folderDestination(searchParams.get('folder'))

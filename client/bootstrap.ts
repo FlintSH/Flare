@@ -4,13 +4,11 @@ import type { BuildInfo } from '@/types/dto/updates'
 
 import type { Session } from '@/lib/auth/server'
 import type { FlareConfig } from '@/lib/config'
-import { DEFAULT_APPEARANCE } from '@/lib/customization/defaults'
 import type { AppearanceDocument } from '@/lib/customization/schema'
 import type { FileGrouping, FileTimeline } from '@/lib/library/contract'
 import type { ReturnDestination } from '@/lib/mcp/clients'
 import type { InstanceFeatures } from '@/lib/navigation/places'
 import type { SETTINGS_SECTIONS } from '@/lib/preferences/navigation'
-import { isSpaPath } from '@/lib/router/context'
 import type { SetupResumeStep } from '@/lib/setup/navigation'
 import type { SavedUploadSettings } from '@/lib/uploads/saved-settings'
 
@@ -23,11 +21,12 @@ export const SPA_DATA_ENDPOINT = '/_flare/data'
 // that its settings are never far behind. Pages loaded by a navigation or a
 // refresh aren't kept: going to one again reads it again, as Next.js did for
 // dynamic pages. Back and Forward reuse what their visit showed instead.
-const CACHE_TTL_MS = 30_000
+const PREFETCH_TTL_MS = 30_000
 
 export interface DashboardShellData {
   showFooter: boolean
   maxUploadSize: number | null
+  /** What a plain upload gets, which drop and paste say before they start. */
   saved: SavedUploadSettings | null
   features: InstanceFeatures
 }
@@ -86,6 +85,7 @@ export interface ConnectPageData {
 export interface SetupPageData {
   kind: 'setup'
   documentationUrl: string
+  /** Set once the instance exists: the step to continue from. */
   resumeStep?: SetupResumeStep
   initialEmailEnabled?: boolean
   initialEmailRecoveryEnabled?: boolean
@@ -108,9 +108,12 @@ export interface DashboardFilesPageData {
 
 export interface UploadPageData {
   kind: 'upload'
+  /** Maximum file size in bytes, or null when unlimited. */
   maxSize: number | null
   saved: SavedUploadSettings
+  /** The folder a link to Upload names, when it is the account's. */
   folder?: { id: string; name: string } | null
+  /** The tips to show while nothing is listed, unless the account hid them. */
   tips?: { createProfile: boolean; tools: boolean } | null
 }
 
@@ -149,6 +152,7 @@ export interface SettingsPageData {
   buildInfo: BuildInfo
   recovery: boolean
   initialEveryoneCanInvite: boolean
+  /** NEXTAUTH_URL without a trailing slash, or null when it is not set. */
   publicAddress: string | null
 }
 
@@ -171,16 +175,13 @@ export type SpaPageData =
   | SettingsPageData
 
 export interface SpaBootstrapPayload {
-  path?: string
-  search?: string
   title?: string
   appearance: AppearanceDocument
   legacyTheme: string
-  recovery: boolean
   setupComplete?: boolean
   session?: Session | null
-  showFooter?: boolean
-  showShareFooter?: boolean
+  showFooter: boolean
+  showShareFooter: boolean
   dashboard?: DashboardShellData | null
   page?: SpaPageData | null
   redirectTo?: string
@@ -193,39 +194,18 @@ export interface SpaDocumentHead {
   favicon: { href: string; type: string }
 }
 
-export interface SpaDataResponse {
-  title?: string
-  appearance?: AppearanceDocument
-  legacyTheme?: string
-  recovery?: boolean
-  setupComplete?: boolean
-  session?: Session | null
-  showFooter?: boolean
-  showShareFooter?: boolean
-  dashboard?: DashboardShellData | null
-  page?: SpaPageData | null
-  redirectTo?: string
-  notFound?: boolean
+export type SpaDataResponse = Partial<SpaBootstrapPayload> & {
   head?: SpaDocumentHead
 }
 
-interface CacheEntry {
-  data: SpaDataResponse
-  fetchedAt: number
-  expiresAt: number
-}
-
-interface InFlightRequest {
+interface Prefetch {
+  at: number
   promise: Promise<SpaDataResponse>
-  /** Whether the answer goes into the cache: set once a prefetch asks. */
-  keep: boolean
+  /** The answer, once it has arrived. */
+  data?: SpaDataResponse
 }
 
-const routeDataCache = new Map<string, CacheEntry>()
-const inFlightRequests = new Map<string, InFlightRequest>()
-
-let cachedInitialBootstrap: SpaBootstrapPayload | null = null
-let cacheGeneration = 0
+const prefetches = new Map<string, Prefetch>()
 
 export function sessionCacheIdentity(
   session: Session | null | undefined
@@ -246,11 +226,6 @@ const SEARCH_SIGNIFICANT_PATHS: ReadonlySet<string> = new Set([
   '/dashboard/audit',
 ])
 
-export function normalizeSearch(search: string): string {
-  if (!search || search === '?') return ''
-  return search.startsWith('?') ? search : `?${search}`
-}
-
 /**
  * Returns the search string that affects server-loaded page data for
  * `pathname`. Client-owned query params (such as Settings/Profile `?section=`
@@ -262,191 +237,83 @@ export function routeDataSearch(pathname: string, search: string): string {
     pathname.length > 1 && pathname.endsWith('/')
       ? pathname.slice(0, -1)
       : pathname
-  const normalized = normalizeSearch(search)
-  if (SEARCH_SIGNIFICANT_PATHS.has(normalizedPath)) return normalized
-  if (!normalized) return ''
-  const recovery = new URLSearchParams(normalized).get('recovery')
+  if (SEARCH_SIGNIFICANT_PATHS.has(normalizedPath)) return search
+  const recovery = new URLSearchParams(search).get('recovery')
   return recovery ? `?recovery=${encodeURIComponent(recovery)}` : ''
 }
 
-export function routeCacheKey(
+function prefetchKey(
   pathname: string,
   search: string,
-  sessionIdentity = 'anon'
+  sessionIdentity: string
 ): string {
   return `${sessionIdentity}|${pathname}${routeDataSearch(pathname, search)}`
 }
 
-function defaultBootstrap(): SpaBootstrapPayload {
-  return {
-    appearance: DEFAULT_APPEARANCE,
-    legacyTheme: 'system',
-    recovery: false,
-  }
-}
-
-/**
- * Reads the initial `<script id="__FLARE_BOOTSTRAP__" type="application/json">`
- * payload synchronously on startup so the first paint needs zero extra network
- * round-trips. The first visit shows it (see `client/page-data.ts`).
- */
+/** The first page's data, which the server put in the document. */
 export function readInitialBootstrap(): SpaBootstrapPayload {
-  if (cachedInitialBootstrap) return cachedInitialBootstrap
+  return JSON.parse(document.getElementById(BOOTSTRAP_ELEMENT_ID)!.textContent!)
+}
 
-  let parsed: Partial<SpaBootstrapPayload> | null = null
-  if (typeof document !== 'undefined') {
-    const element = document.getElementById(BOOTSTRAP_ELEMENT_ID)
-    const raw = element instanceof HTMLScriptElement ? element.text : undefined
-    if (raw) {
-      try {
-        parsed = JSON.parse(raw) as Partial<SpaBootstrapPayload>
-      } catch {
-        parsed = null
-      }
+export async function fetchPage(
+  pathname: string,
+  search: string
+): Promise<SpaDataResponse> {
+  const params = new URLSearchParams({ path: pathname })
+  if (search) params.set('search', search)
+  const response = await fetch(`${SPA_DATA_ENDPOINT}?${params}`)
+  if (response.status === 404) return { notFound: true }
+  if (!response.ok) {
+    throw new Error(`Failed to load route data (${response.status})`)
+  }
+  return response.json()
+}
+
+/** Asks for a page ahead of a click, unless a recent answer is here. */
+export function prefetchPage(
+  pathname: string,
+  search: string,
+  sessionIdentity: string
+): void {
+  if (readPrefetch(pathname, search, sessionIdentity)) return
+  const key = prefetchKey(pathname, search, sessionIdentity)
+  const prefetch: Prefetch = {
+    at: Date.now(),
+    promise: fetchPage(pathname, search),
+  }
+  prefetches.set(key, prefetch)
+  const forget = () => {
+    if (prefetches.get(key) === prefetch) prefetches.delete(key)
+  }
+  prefetch.promise.then((data) => {
+    if (
+      data.redirectTo ||
+      data.notFound ||
+      sessionCacheIdentity(data.session) !== sessionIdentity
+    ) {
+      forget()
+    } else {
+      prefetch.data = data
     }
-  }
-
-  const bootstrap: SpaBootstrapPayload = {
-    ...defaultBootstrap(),
-    ...parsed,
-    appearance: parsed?.appearance ?? DEFAULT_APPEARANCE,
-    legacyTheme: parsed?.legacyTheme ?? 'system',
-    recovery: parsed?.recovery ?? false,
-  }
-
-  cachedInitialBootstrap = bootstrap
-  return bootstrap
+  }, forget)
 }
 
-/** A prefetched page still fresh enough to show, with when it was fetched. */
-export function readCachedRoute(
+/** A page prefetched in the last 30 seconds, answered or still on its way. */
+export function readPrefetch(
   pathname: string,
   search: string,
-  sessionIdentity = 'anon'
-): { data: SpaDataResponse; fetchedAt: number } | null {
-  const key = routeCacheKey(pathname, search, sessionIdentity)
-  const entry = routeDataCache.get(key)
-  if (!entry) return null
-  if (Date.now() > entry.expiresAt) {
-    routeDataCache.delete(key)
-    return null
-  }
-  return { data: entry.data, fetchedAt: entry.fetchedAt }
-}
-
-export function getCachedRouteData(
-  pathname: string,
-  search: string,
-  sessionIdentity = 'anon'
-): SpaDataResponse | null {
-  return readCachedRoute(pathname, search, sessionIdentity)?.data ?? null
+  sessionIdentity: string
+): Prefetch | undefined {
+  const prefetch = prefetches.get(
+    prefetchKey(pathname, search, sessionIdentity)
+  )
+  return prefetch && Date.now() - prefetch.at < PREFETCH_TTL_MS
+    ? prefetch
+    : undefined
 }
 
 export function invalidateRouteDataCache(): void {
-  cacheGeneration += 1
-  routeDataCache.clear()
-  inFlightRequests.clear()
-}
-
-/**
- * Loads a page's data. A request already on its way for the same page is
- * shared unless `force` is set. With `keep` (the default, for prefetches)
- * the answer is cached for `CACHE_TTL_MS`; navigations and refreshes pass
- * `keep: false`.
- */
-export async function fetchRouteData(
-  pathname: string,
-  search: string,
-  options?: {
-    force?: boolean
-    keep?: boolean
-    signal?: AbortSignal
-    sessionIdentity?: string
-  }
-): Promise<SpaDataResponse> {
-  const normalizedSearch = normalizeSearch(search)
-  const sessionIdentity = options?.sessionIdentity ?? 'anon'
-  const key = routeCacheKey(pathname, normalizedSearch, sessionIdentity)
-  const generation = cacheGeneration
-  const keep = options?.keep ?? true
-
-  if (!options?.force) {
-    const cached = getCachedRouteData(
-      pathname,
-      normalizedSearch,
-      sessionIdentity
-    )
-    if (cached) return cached
-
-    const existing = inFlightRequests.get(key)
-    if (existing) {
-      if (keep) existing.keep = true
-      return existing.promise
-    }
-  }
-
-  const params = new URLSearchParams({ path: pathname })
-  if (normalizedSearch) params.set('search', normalizedSearch)
-
-  const flight: InFlightRequest = { promise: Promise.resolve({}), keep }
-  flight.promise = (async (): Promise<SpaDataResponse> => {
-    const response = await fetch(`${SPA_DATA_ENDPOINT}?${params.toString()}`, {
-      credentials: 'same-origin',
-      headers: { Accept: 'application/json' },
-      signal: options?.signal,
-    })
-
-    if (response.status === 404) {
-      return { notFound: true }
-    }
-
-    const contentType = response.headers.get('content-type') ?? ''
-    const isJson = contentType.includes('application/json')
-    const payload = isJson ? ((await response.json()) as SpaDataResponse) : null
-
-    if (response.status === 401) {
-      return payload?.redirectTo ? payload : { redirectTo: '/auth/login' }
-    }
-
-    if (!response.ok) {
-      throw new Error(`Failed to load route data (${response.status})`)
-    }
-
-    const result: SpaDataResponse = payload ?? {}
-    if (
-      flight.keep &&
-      generation === cacheGeneration &&
-      !result.redirectTo &&
-      !result.notFound
-    ) {
-      const responseIdentity =
-        result.session !== undefined
-          ? sessionCacheIdentity(result.session)
-          : sessionIdentity
-      const fetchedAt = Date.now()
-      routeDataCache.set(
-        routeCacheKey(pathname, normalizedSearch, responseIdentity),
-        {
-          data: result,
-          fetchedAt,
-          expiresAt: fetchedAt + CACHE_TTL_MS,
-        }
-      )
-    }
-    return result
-  })()
-
-  if (!options?.force) {
-    inFlightRequests.set(key, flight)
-  }
-
-  try {
-    return await flight.promise
-  } finally {
-    if (inFlightRequests.get(key) === flight) {
-      inFlightRequests.delete(key)
-    }
-  }
+  prefetches.clear()
 }
 
 export interface EarlyLoginState {
@@ -519,21 +386,4 @@ export function consumeEarlyLoginState(): EarlyLoginState | null {
   const captured = pendingEarlyLogin
   pendingEarlyLogin = null
   return captured
-}
-
-export function prefetchRouteData(
-  href: string,
-  sessionIdentity?: string
-): void {
-  if (typeof window === 'undefined') return
-  try {
-    const resolved = new URL(href, window.location.origin)
-    if (resolved.origin !== window.location.origin) return
-    if (!isSpaPath(resolved.pathname)) return
-    void fetchRouteData(resolved.pathname, resolved.search, {
-      sessionIdentity,
-    }).catch(() => {})
-  } catch {
-    // Ignore malformed URLs during hover prefetch.
-  }
 }

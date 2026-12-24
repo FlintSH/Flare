@@ -61,6 +61,9 @@ function show(
           commitSha: null,
           commitUrl: null,
         },
+        recovery: false,
+        initialEveryoneCanInvite: false,
+        publicAddress: null,
       })
     )
   )

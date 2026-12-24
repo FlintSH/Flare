@@ -10,6 +10,7 @@ import {
   useSyncExternalStore,
 } from 'react'
 
+import type { SettingsPageData } from '@/client/bootstrap'
 import type { BuildInfo } from '@/types/dto/updates'
 import { css } from '@codemirror/lang-css'
 import { html } from '@codemirror/lang-html'
@@ -424,18 +425,10 @@ export function InstanceSettings({
   initialConfig,
   initialSection,
   buildInfo,
-  recovery = false,
-  initialEveryoneCanInvite = false,
-  publicAddress = null,
-}: {
-  initialConfig: FlareConfig
-  initialSection: (typeof SETTINGS_SECTIONS)[number]
-  buildInfo: BuildInfo
-  recovery?: boolean
-  initialEveryoneCanInvite?: boolean
-  /** NEXTAUTH_URL without a trailing slash, or null when it is not set. */
-  publicAddress?: string | null
-}) {
+  recovery,
+  initialEveryoneCanInvite,
+  publicAddress,
+}: Omit<SettingsPageData, 'kind'>) {
   const { can } = usePermissions()
   // Without a configured address, agents can only be told the one in use.
   const browserAddress = useSyncExternalStore(
