@@ -1,6 +1,5 @@
 import type { PrismaClient } from '@prisma/client'
 import { type ChildProcess, spawn } from 'node:child_process'
-import { once } from 'node:events'
 import { type AddressInfo, createServer } from 'node:net'
 import path from 'node:path'
 import {
@@ -588,12 +587,11 @@ suite('database migrations', () => {
 
     /** Starts Flare as the image does, and stops it once it listens. */
     async function start(url: URL) {
-      const probe = createServer().listen(0, '127.0.0.1')
-      await once(probe, 'listening')
+      const probe = createServer()
+      await new Promise<void>((done) => probe.listen(0, '127.0.0.1', done))
       vi.stubEnv('PORT', String((probe.address() as AddressInfo).port))
       vi.stubEnv('FLARE_LISTEN_HOST', '127.0.0.1')
-      probe.close()
-      await once(probe, 'close')
+      await new Promise((done) => probe.close(done))
 
       const program = run(url.href, START)
       let running = true
