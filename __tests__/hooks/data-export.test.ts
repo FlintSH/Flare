@@ -4,7 +4,7 @@ import { createElement } from 'react'
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { ProfileExport } from '@/components/profile/export'
+import { ProfileExport } from '@/components/profile/export/profile-export'
 
 import type { PreparedExport } from '@/lib/users/export-shared'
 

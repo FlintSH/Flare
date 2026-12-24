@@ -6,3 +6,10 @@ export interface PaginationMeta {
   page: number
   limit: number
 }
+
+/** What JSON makes of a value: its dates are strings. */
+export type Serialized<T> = T extends Date
+  ? string
+  : T extends object
+    ? { [K in keyof T]: Serialized<T[K]> }
+    : T

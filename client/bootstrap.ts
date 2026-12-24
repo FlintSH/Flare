@@ -108,7 +108,7 @@ export interface UploadPageData {
   saved: SavedUploadSettings
   /** The folder a link to Upload names, when it is the account's. */
   folder?: { id: string; name: string } | null
-  /** The tips to show while nothing is listed, unless the account hid them. */
+  /** The tips to show while nothing is listed, unless this browser hid them. */
   tips?: { createProfile: boolean; tools: boolean } | null
 }
 

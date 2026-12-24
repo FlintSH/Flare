@@ -1,5 +1,3 @@
-'use client'
-
 import { useState } from 'react'
 
 import { Fingerprint } from 'lucide-react'
@@ -51,7 +49,7 @@ export function PasskeyConfirmation({
           ' If you can’t use your passkey, sign out and use a saved passkey recovery code.'}
       </p>
       <Button type="button" variant="outline" disabled={busy} onClick={confirm}>
-        <Fingerprint className="mr-2 h-4 w-4" aria-hidden="true" />
+        <Fingerprint className="mr-2 h-4 w-4" />
         {confirming ? 'Confirming…' : 'Confirm with a passkey'}
       </Button>
       {error && (

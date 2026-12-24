@@ -3,7 +3,7 @@ import React from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-import { TOOL_COPY } from '@/components/profile/tools/tool-catalog'
+import { TOOL_COPY, toolName } from '@/components/profile/tools/tool-catalog'
 import { ToolOptions } from '@/components/profile/tools/tool-options'
 import {
   DEFAULT_TOOL_SWITCHES,
@@ -43,7 +43,7 @@ describe('the screenshot tools a connection can be made for', () => {
 
   it('have a name and a download for every client, in registry order', () => {
     expect(Object.keys(TOOL_COPY)).toEqual(UPLOADER_CLIENT_IDS)
-    expect(UPLOADER_CLIENT_IDS.map((id) => TOOL_COPY[id].name)).toEqual([
+    expect(UPLOADER_CLIENT_IDS.map((id) => toolName(id))).toEqual([
       'ShareX',
       'iTake',
       'Flameshot',

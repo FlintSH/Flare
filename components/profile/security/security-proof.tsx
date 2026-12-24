@@ -1,10 +1,9 @@
-'use client'
-
 import { useState } from 'react'
 
 import {
   type SecurityStatus,
   hasRecentSecurityProof,
+  proofDue,
   recentSecurityProofName,
 } from '@/components/auth/security-api'
 import { Button } from '@/components/ui/button'
@@ -37,29 +36,25 @@ export function SecurityProof({
   onConfirmed: () => Promise<void>
   onBusyChange: (busy: boolean) => void
 }) {
-  const recent = requirePasskey
-    ? status.canUseRecentPasskey
-    : hasRecentSecurityProof(status) ||
-      (!status.passkeyRequired && !status.hasPassword && status.canUseRecentSso)
-
-  if (recent) return <RecentProof status={status} />
-
-  if (requirePasskey || status.passkeyRequired) {
-    return (
-      <PasskeyConfirmation
-        busy={busy}
-        onConfirmed={onConfirmed}
-        onBusyChange={onBusyChange}
-        allowRecovery={!requirePasskey && status.passkeyRequired}
-      />
-    )
+  switch (proofDue(status, requirePasskey)) {
+    case 'passkey':
+      return (
+        <PasskeyConfirmation
+          busy={busy}
+          onConfirmed={onConfirmed}
+          onBusyChange={onBusyChange}
+          allowRecovery={!requirePasskey}
+        />
+      )
+    case 'sso':
+      return <SsoProof busy={busy} />
+    case 'password':
+      return (
+        <PasswordProof twoFactorEnabled={status.twoFactorEnabled} busy={busy} />
+      )
+    default:
+      return <RecentProof status={status} />
   }
-
-  if (!status.hasPassword) return <SsoProof busy={busy} />
-
-  return (
-    <PasswordProof twoFactorEnabled={status.twoFactorEnabled} busy={busy} />
-  )
 }
 
 function RecentProof({ status }: { status: SecurityStatus }) {

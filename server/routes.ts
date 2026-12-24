@@ -176,7 +176,6 @@ const ROUTES: RouteTable = {
   '/api/profile/sessions': () => import('@/app/api/profile/sessions/route'),
   '/api/profile/sharex': () => import('@/app/api/profile/sharex/route'),
   '/api/profile/spectacle': () => import('@/app/api/profile/spectacle/route'),
-  '/api/profile/tips': () => import('@/app/api/profile/tips/route'),
   '/api/profile/upload-token': () =>
     import('@/app/api/profile/upload-token/route'),
   '/api/profile': () => import('@/app/api/profile/route'),

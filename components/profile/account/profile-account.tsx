@@ -1,5 +1,3 @@
-'use client'
-
 import { type RefObject, useRef, useState } from 'react'
 
 import { ProfileAccountProps } from '@/types/components/profile'

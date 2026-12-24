@@ -105,6 +105,7 @@ export async function listConnections(userId: string) {
     orderBy: { createdAt: 'desc' },
   })
   return connections.map(({ redirectUri, scopes, ...connection }) => ({
+    // `clientName` is what the client calls itself: shown as text, trusted for nothing.
     ...connection,
     /** The redirect address its sign-in returned to. */
     returnsTo: redirectUri,

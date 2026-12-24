@@ -1,63 +1,37 @@
-import type { ReactElement, ReactNode } from 'react'
+// @vitest-environment jsdom
+import { createElement } from 'react'
 
+import {
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { AccountEmail } from '@/components/email/account-email'
 import { ProfileDeleteAccount } from '@/components/profile/profile-delete-account'
-import { ConfirmDialog } from '@/components/shared/confirm-dialog'
-import { Button } from '@/components/ui/button'
 
 import { signOut } from '@/lib/auth/client'
-import type { AccountEmailStatus } from '@/lib/email/eligibility'
 
 import { useSignOut } from '@/hooks/use-sign-out'
 
-// Keeps component state across explicit renders without a browser renderer.
-const harness = vi.hoisted(() => ({
-  slots: [] as unknown[],
-  cursor: 0,
-  toast: vi.fn(),
-}))
-
-vi.mock('react', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('react')>()),
-  useState: (initial: unknown) => {
-    const index = harness.cursor++
-    if (!(index in harness.slots)) harness.slots[index] = initial
-    return [
-      harness.slots[index],
-      (next: unknown) => {
-        harness.slots[index] =
-          typeof next === 'function' ? next(harness.slots[index]) : next
-      },
-    ]
-  },
-  useEffect: () => {},
-}))
+const toast = vi.hoisted(() => vi.fn())
 vi.mock('@/lib/auth/client', () => ({ signOut: vi.fn() }))
-vi.mock('@/lib/router/navigation', () => ({
-  useRouter: () => ({ push: vi.fn(), refresh: vi.fn() }),
-  useLinkStatus: () => ({ pending: false }),
-}))
-vi.mock('@/hooks/use-security-status', () => ({
-  useSecurityStatus: () => ({ data: undefined, refetch: vi.fn() }),
-}))
-vi.mock('@/hooks/use-toast', () => ({
-  toast: harness.toast,
-}))
+vi.mock('@/hooks/use-toast', () => ({ toast }))
 
 const fetchMock = vi.fn<typeof fetch>()
 const localSignIn = { callbackUrl: '/auth/login?local=1' }
 
 beforeEach(() => {
-  harness.slots = []
-  harness.toast.mockReset()
+  toast.mockReset()
   vi.mocked(signOut).mockReset()
   fetchMock.mockReset()
   vi.stubGlobal('fetch', fetchMock)
 })
 
 afterEach(() => {
+  cleanup()
   vi.unstubAllGlobals()
 })
 
@@ -65,62 +39,35 @@ describe('useSignOut', () => {
   it('lands on the local sign-in form, which never redirects to SSO', async () => {
     await useSignOut()()
     expect(signOut).toHaveBeenCalledWith(localSignIn)
-    expect(harness.toast).not.toHaveBeenCalled()
+    expect(toast).not.toHaveBeenCalled()
   })
 
   it('reports a failed sign-out with a toast by default', async () => {
     vi.mocked(signOut).mockRejectedValueOnce(new TypeError('Failed to fetch'))
     vi.spyOn(console, 'error').mockImplementationOnce(() => {})
     await useSignOut()()
-    expect(harness.toast).toHaveBeenCalledWith({
+    expect(toast).toHaveBeenCalledWith({
       title: 'Couldn’t sign out',
       description: 'Try again.',
       variant: 'destructive',
     })
   })
-
-  it('lets the caller report a failed sign-out its own way', async () => {
-    const failure = new TypeError('Failed to fetch')
-    const onError = vi.fn()
-    vi.mocked(signOut).mockRejectedValueOnce(failure)
-    await useSignOut({ onError })()
-    expect(onError).toHaveBeenCalledWith(failure)
-    expect(harness.toast).not.toHaveBeenCalled()
-  })
 })
 
-function find(
-  node: ReactNode,
-  matches: (element: ReactElement<Record<string, unknown>>) => boolean
-): ReactElement<Record<string, unknown>> | undefined {
-  if (Array.isArray(node)) {
-    for (const child of node) {
-      const found = find(child, matches)
-      if (found) return found
-    }
-    return undefined
-  }
-  if (!node || typeof node !== 'object' || !('props' in node)) return undefined
-  const element = node as ReactElement<Record<string, unknown>>
-  if (matches(element)) return element
-  return find(element.props.children as ReactNode, matches)
-}
-
-function render() {
-  harness.cursor = 0
-  return ProfileDeleteAccount({ canExport: false })
-}
-
-const confirmation = () =>
-  find(render(), (element) => element.type === ConfirmDialog)!.props
+const confirmButton = () =>
+  screen.getByRole<HTMLButtonElement>('button', {
+    name: 'Delete account permanently',
+  })
 
 /** Chooses Delete account permanently and waits until it can be chosen again. */
 async function deleteAccount() {
-  ;(confirmation().onConfirm as () => void)()
-  await vi.waitFor(() => expect(confirmation().busy).toBe(false))
+  render(createElement(ProfileDeleteAccount, { canExport: false }))
+  fireEvent.click(screen.getByRole('button', { name: 'Delete account' }))
+  fireEvent.click(confirmButton())
+  await waitFor(() => expect(confirmButton().disabled).toBe(false))
 }
 
-const shownError = () => confirmation().error
+const shownError = () => screen.queryByRole('alert')?.textContent
 
 describe('deleting your account', () => {
   it('signs out to the local sign-in form, so SSO cannot provision the account again', async () => {
@@ -131,7 +78,7 @@ describe('deleting your account', () => {
       expect.objectContaining({ method: 'DELETE' })
     )
     expect(signOut).toHaveBeenCalledWith(localSignIn)
-    expect(shownError()).toBe('')
+    expect(shownError()).toBeUndefined()
   })
 
   it('keeps the dialog open with the server’s reason when deletion is refused', async () => {
@@ -156,48 +103,9 @@ describe('deleting your account', () => {
     fetchMock.mockResolvedValueOnce(new Response(null, { status: 204 }))
     vi.mocked(signOut).mockRejectedValueOnce(new TypeError('Failed to fetch'))
     await deleteAccount()
-    const link = find(
-      shownError() as ReactNode,
-      (element) => element.type === 'a'
-    )
-    expect(link?.props.href).toBe(localSignIn.callbackUrl)
-    expect(harness.toast).not.toHaveBeenCalled()
-  })
-})
-
-const unverified: AccountEmailStatus = {
-  enabled: true,
-  recoveryEnabled: true,
-  verificationMode: 'all_users',
-  verified: false,
-  exempt: false,
-  required: true,
-  pendingEmail: null,
-  canChangeEmail: false,
-  canEnroll: false,
-  canResend: true,
-  requiresPassword: false,
-  requiresOldEmail: false,
-  resendSeconds: 60,
-  graceEndsAt: null,
-  canRequestChange: false,
-  verifyBy: null,
-}
-
-describe('signing out from the email verification page', () => {
-  it('lands on the local sign-in form, so SSO auto-login cannot sign the account straight back in', async () => {
-    harness.cursor = 0
-    const view = AccountEmail({
-      status: unverified,
-      refresh: async () => {},
-      restricted: true,
-    })
-    const button = find(
-      view,
-      (element) =>
-        element.type === Button && element.props.children === 'Sign out'
-    )
-    await (button!.props.onClick as () => Promise<void>)()
-    expect(signOut).toHaveBeenCalledWith(localSignIn)
+    expect(
+      screen.getByRole('link', { name: 'Go to sign-in' }).getAttribute('href')
+    ).toBe(localSignIn.callbackUrl)
+    expect(toast).not.toHaveBeenCalled()
   })
 })

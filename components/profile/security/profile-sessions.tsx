@@ -1,7 +1,6 @@
-'use client'
-
 import { type RefObject, useRef, useState } from 'react'
 
+import type { Serialized } from '@/types/dto/api-responses'
 import { useInfiniteQuery } from '@tanstack/react-query'
 import { Laptop, RefreshCw } from 'lucide-react'
 
@@ -28,6 +27,7 @@ import {
   BROWSER_SESSION_DAYS,
   LOGIN_HISTORY_DAYS,
 } from '@/lib/auth/security/policy'
+import type { listBrowserSessions, listLoginHistory } from '@/lib/auth/sessions'
 import { apiRequest, errorMessage } from '@/lib/client/request'
 import { shortDateTime } from '@/lib/utils'
 
@@ -40,28 +40,11 @@ import {
   useAccountQuery,
 } from '@/hooks/use-account-query'
 import { useRequestLifetime } from '@/hooks/use-request-lifetime'
-import { useSignOut } from '@/hooks/use-sign-out'
 import { toast } from '@/hooks/use-toast'
 
-type BrowserSession = {
-  id: string
-  createdAt: string
-  lastSeenAt: string
-  expiresAt: string
-  authMethod: string
-  ipAddress: string | null
-  userAgent: string | null
-  current: boolean
-}
-type LoginAttempt = {
-  id: string
-  createdAt: string
-  authMethod: string
-  outcome: string
-  ipAddress: string | null
-  userAgent: string | null
-}
-type HistoryPage = { attempts: LoginAttempt[]; nextCursor: string | null }
+type SessionList = Serialized<Awaited<ReturnType<typeof listBrowserSessions>>>
+type BrowserSession = SessionList['sessions'][number]
+type HistoryPage = Serialized<Awaited<ReturnType<typeof listLoginHistory>>>
 
 const activityFailed = 'Couldn’t load account activity. Try again.'
 /** Sign-in attempts the history shows before it is asked for more. */
@@ -115,9 +98,7 @@ export function ProfileSessions() {
   )
 }
 
-type Sessions = ReturnType<
-  typeof useAccountQuery<{ sessions: BrowserSession[] }>
->
+type Sessions = ReturnType<typeof useAccountQuery<SessionList>>
 
 /** Which sessions an action ends: one of the others, or all of the others. */
 type SignOutTarget = BrowserSession | 'others'
@@ -126,8 +107,7 @@ function AccountSessions({ scope }: { scope: SessionScope }) {
   const lifetime = useRequestLifetime()
   const card = useRef<HTMLDivElement>(null)
   const [signingOut, setSigningOut] = useState(false)
-  const [outcome, setOutcome] = useState('all')
-  const sessions = useAccountQuery<{ sessions: BrowserSession[] }>(
+  const sessions = useAccountQuery<SessionList>(
     'profile-sessions',
     '/api/profile/sessions',
     { fallback: activityFailed, refetchOnWindowFocus: true }
@@ -137,19 +117,13 @@ function AccountSessions({ scope }: { scope: SessionScope }) {
     toastError('Couldn’t sign out', errorMessage(error))
     void sessions.refetch()
   }
-  const signOutHere = useSignOut({ onError: signOutFailed })
   async function end(target: SignOutTarget, signal: AbortSignal) {
-    const result = await apiRequest<{
-      signedOut: boolean
-      revokedCount: number
-    }>(
+    const result = await apiRequest<{ revokedCount: number }>(
       target === 'others'
         ? '/api/profile/sessions?except=current'
         : `/api/profile/sessions/${encodeURIComponent(target.id)}`,
       { method: 'DELETE', signal, fallback: 'Try again.' }
     )
-    // Only this browser's own session answers so, and its row has no button.
-    if (result.signedOut) return signOutHere()
     await sessions.refetch()
     if (signal.aborted) return
     // The button that was pressed is gone with its session.
@@ -182,11 +156,7 @@ function AccountSessions({ scope }: { scope: SessionScope }) {
         signingOut={signingOut}
         onSignOut={(target) => void signOut(target)}
       />
-      <LoginHistoryCard
-        scope={scope}
-        outcome={outcome}
-        onOutcomeChange={setOutcome}
-      />
+      <LoginHistoryCard scope={scope} />
     </>
   )
 }
@@ -212,9 +182,7 @@ function SessionsCard({
     >
       <CardHeader>
         <div className="flex flex-wrap items-start justify-between gap-3">
-          <div className="space-y-1.5">
-            <CardTitle>Active sessions</CardTitle>
-          </div>
+          <CardTitle>Active sessions</CardTitle>
           <Button
             variant="outline"
             className="shrink-0"
@@ -241,11 +209,6 @@ function SessionsCard({
             {sessions.error.message}
           </p>
         )}
-        {sessions.data?.sessions.length === 0 && (
-          <p className="text-sm text-muted-foreground">
-            No active sessions. Sign in again to continue.
-          </p>
-        )}
         {sessions.data?.sessions.map((session) => (
           <div
             key={session.id}
@@ -253,10 +216,7 @@ function SessionsCard({
           >
             <div className="min-w-0 space-y-2">
               <div className="flex flex-wrap items-center gap-2">
-                <Laptop
-                  className="h-4 w-4 text-muted-foreground"
-                  aria-hidden="true"
-                />
+                <Laptop className="h-4 w-4 text-muted-foreground" />
                 {/* Row titles and metadata use one size on every tab. */}
                 <span className="text-sm font-semibold">
                   {deviceName(session.userAgent)}
@@ -332,15 +292,8 @@ function SessionsCard({
   )
 }
 
-function LoginHistoryCard({
-  scope,
-  outcome,
-  onOutcomeChange,
-}: {
-  scope: SessionScope
-  outcome: string
-  onOutcomeChange: (outcome: string) => void
-}) {
+function LoginHistoryCard({ scope }: { scope: SessionScope }) {
+  const [outcome, setOutcome] = useState('all')
   const history = useInfiniteQuery({
     queryKey: accountKey('profile-login-history', scope, outcome),
     ...ACCOUNT_DATA,
@@ -380,7 +333,7 @@ function LoginHistoryCard({
               value={outcome}
               onValueChange={(value) => {
                 setShown(RECENT_ATTEMPTS)
-                onOutcomeChange(value)
+                setOutcome(value)
               }}
             >
               <SelectTrigger id="login-outcome">

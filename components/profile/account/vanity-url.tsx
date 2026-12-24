@@ -1,5 +1,3 @@
-'use client'
-
 import { useState } from 'react'
 
 import { ProfileAccountProps } from '@/types/components/profile'

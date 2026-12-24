@@ -5,13 +5,11 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import type { UploadPageData } from '@/client/bootstrap'
 
 import { onHandoff, takeHandoff } from '@/lib/client/handoff'
-import { apiRequest, errorMessage } from '@/lib/client/request'
 import { folderDestination } from '@/lib/library/contract'
-import { useRouter, useSearchParams } from '@/lib/router/navigation'
+import { useSearchParams } from '@/lib/router/navigation'
 import type { TrayFile } from '@/lib/uploads/tray'
 import { cn } from '@/lib/utils'
 
-import { toastError } from '@/hooks/toast-error'
 import { useUploadTray } from '@/hooks/use-upload-tray'
 
 import { batchSummary, queueIsPaused } from './batch-summary'
@@ -37,6 +35,16 @@ import {
 import { useUploadIngestion } from './use-upload-ingestion'
 import { useUploadOptions } from './use-upload-options'
 
+const TIPS_HIDDEN_KEY = 'flare:upload-tips-hidden'
+
+function readTipsHidden() {
+  try {
+    return localStorage.getItem(TIPS_HIDDEN_KEY) !== null
+  } catch {
+    return false
+  }
+}
+
 /**
  * The Upload page. Files and entire folders go up the moment they land, with
  * parallel resumable transfers, pause/resume controls, and virtualized lists
@@ -46,7 +54,7 @@ export function UploadForm({
   maxSize,
   saved,
   folder,
-  tips: initialTips = null,
+  tips,
 }: Omit<UploadPageData, 'kind'>) {
   const mounted = useMounted()
   const searchParams = useSearchParams()
@@ -70,10 +78,9 @@ export function UploadForm({
   } = useUploadTray()
   const [format, setFormat] = useLinkFormat()
   const [deleting, setDeleting] = useState<TrayFile | null>(null)
-  const [tips, setTips] = useState(initialTips)
+  const [tipsHidden, setTipsHidden] = useState(readTipsHidden)
   const fileInput = useRef<HTMLInputElement>(null)
   const folderInput = useRef<HTMLInputElement>(null)
-  const router = useRouter()
 
   const savedProfileId = saved.profile?.id ?? null
   const settings = useMemo(
@@ -126,20 +133,12 @@ export function UploadForm({
   const actions = useTrayActions(tray, format)
   const announcement = useCopyShortcut(tray, format, actions.flash)
 
-  const hideTips = async () => {
-    const shown = tips
-    setTips(null)
+  const hideTips = () => {
+    setTipsHidden(true)
     try {
-      await apiRequest('/api/profile/tips', {
-        method: 'POST',
-        body: { hide: 'upload' },
-        fallback: 'Try again.',
-      })
-      router.refresh()
-    } catch (failure) {
-      if (!mounted.current) return
-      setTips(shown)
-      toastError('Couldn’t hide the tips', errorMessage(failure))
+      localStorage.setItem(TIPS_HIDDEN_KEY, '1')
+    } catch {
+      /* Hidden on this page only. */
     }
   }
 
@@ -185,7 +184,8 @@ export function UploadForm({
             onChooseFiles={chooseFiles}
             onChooseFolder={chooseFolder}
             tips={
-              tips && <UploadTips shown={tips} onHide={() => void hideTips()} />
+              tips &&
+              !tipsHidden && <UploadTips shown={tips} onHide={hideTips} />
             }
           />
         ) : (

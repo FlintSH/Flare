@@ -227,17 +227,6 @@ describe('active sessions', () => {
       ).toBe(false)
     )
   })
-
-  it('signs this browser out too if the server says its session ended', async () => {
-    await open()
-    refuse = json({ revokedCount: 1, signedOut: true })
-    fireEvent.click(screen.getAllByRole('button', { name: 'Sign out' })[0])
-    await waitFor(() =>
-      expect(mocks.signOut).toHaveBeenCalledWith({
-        callbackUrl: '/auth/login?local=1',
-      })
-    )
-  })
 })
 
 describe('login history', () => {

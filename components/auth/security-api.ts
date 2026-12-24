@@ -27,6 +27,20 @@ export function hasRecentSecurityProof(status: SecurityStatus): boolean {
   )
 }
 
+/** The proof an account still has to give before a security change, or null. */
+export function proofDue(
+  status: SecurityStatus,
+  requirePasskey = false
+): 'passkey' | 'password' | 'sso' | null {
+  if (
+    requirePasskey ? status.canUseRecentPasskey : hasRecentSecurityProof(status)
+  )
+    return null
+  if (requirePasskey || status.passkeyRequired) return 'passkey'
+  if (status.hasPassword) return 'password'
+  return status.canUseRecentSso ? null : 'sso'
+}
+
 export function recentSecurityProofName(status: SecurityStatus): string {
   return status.canUseRecentPasskey
     ? 'passkey'

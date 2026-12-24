@@ -66,7 +66,6 @@ import { isSetupComplete, pageSetupStatus } from '@/lib/setup/status'
 import { storageQuotaBytes } from '@/lib/uploads/capacity'
 import { ownFolder, savedUploadSettings } from '@/lib/uploads/saved-settings'
 import { findUserSummary } from '@/lib/users/admin'
-import { hiddenTips } from '@/lib/users/tips'
 import { bytesToMB, formatFileSize } from '@/lib/utils'
 
 export interface SpaBootstrap extends SpaBootstrapPayload {
@@ -551,12 +550,11 @@ export async function loadSpaBootstrap(
 
       case '/dashboard/upload': {
         const requestedFolder = searchParams.get('folder')
-        const [saved, folder, hidden] = await Promise.all([
+        const [saved, folder] = await Promise.all([
           savedForShell
             ? Promise.resolve(savedForShell)
             : savedUploadSettings(activeUser.id),
           ownFolder(activeUser.id, folderDestination(requestedFolder)),
-          hiddenTips(activeUser.id),
         ])
         if (!saved) return { ...base, dashboard, redirectTo: SIGN_IN_PATH }
         const tips = {
@@ -570,10 +568,7 @@ export async function loadSpaBootstrap(
           maxSize: maxSizeBytes,
           saved,
           folder,
-          tips:
-            !hidden.includes('upload') && (tips.createProfile || tips.tools)
-              ? tips
-              : null,
+          tips: tips.createProfile || tips.tools ? tips : null,
         }
         break
       }
