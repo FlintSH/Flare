@@ -6,8 +6,8 @@ import {
   QueryClientProvider,
   notifyManager,
 } from '@tanstack/react-query'
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { act, fireEvent, render, screen } from '@testing-library/react'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { ProfileExport } from '@/components/profile/export/profile-export'
 
@@ -18,6 +18,8 @@ import {
   WATCH_MS,
   exportDownloadUrl,
 } from '@/hooks/use-data-export'
+
+import { json } from '../helpers/mocks'
 
 const server = vi.hoisted(() => ({
   export: null as PreparedExport | null,
@@ -60,8 +62,6 @@ function prepared(overrides: Partial<PreparedExport> = {}): PreparedExport {
     ...overrides,
   }
 }
-
-const json = (body: unknown, status = 200) => Response.json(body, { status })
 
 // Its own timer would put every answer a tick later on the fake clock.
 notifyManager.setScheduler(queueMicrotask)
@@ -138,13 +138,6 @@ beforeEach(() => {
     )
     return limit.signal
   })
-})
-
-afterEach(() => {
-  cleanup()
-  vi.useRealTimers()
-  vi.restoreAllMocks()
-  vi.unstubAllGlobals()
 })
 
 describe('preparing a data export on the profile page', () => {

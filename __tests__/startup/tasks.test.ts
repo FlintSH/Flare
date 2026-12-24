@@ -57,8 +57,6 @@ afterEach(async () => {
   // Starting a running worker returns it, so this stops the one startup started.
   const { startFileExpiryWorker } = await import('@/lib/files/expiry-worker')
   startFileExpiryWorker().stop()
-  vi.restoreAllMocks()
-  vi.useRealTimers()
 })
 
 describe('startup tasks', () => {

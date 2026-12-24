@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 
 import {
   decodeText,
@@ -30,10 +30,6 @@ function stream(chunks: number, size: number) {
   })
   return { body, sent: () => sent }
 }
-
-afterEach(() => {
-  vi.unstubAllGlobals()
-})
 
 describe('loadPreviewText', () => {
   it('returns a small file’s text, decoded like response.text()', async () => {

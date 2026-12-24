@@ -2,7 +2,7 @@
 import { createElement } from 'react'
 
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { act, cleanup, renderHook, waitFor } from '@testing-library/react'
+import { act, renderHook, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
 import {
@@ -51,8 +51,6 @@ beforeEach(() => {
 })
 
 afterEach(() => {
-  cleanup()
-  vi.restoreAllMocks()
   vi.clearAllMocks()
 })
 

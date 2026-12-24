@@ -1,11 +1,9 @@
 // @vitest-environment jsdom
 import { type ReactNode, createElement, useState } from 'react'
 
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import {
   cleanup,
   fireEvent,
-  render,
   screen,
   waitFor,
   within,
@@ -31,20 +29,14 @@ import { FolderChip } from '@/components/upload/option-chips'
 
 import { useFolders } from '@/hooks/use-folders'
 
+import { json as answer } from '../helpers/mocks'
+import { renderWithQueries } from '../helpers/ui'
+
 const harness = vi.hoisted(() => ({ permissions: [] as string[] }))
 
-vi.mock('@/lib/auth/client', () => ({
-  useSession: () => ({
-    status: 'authenticated',
-    data: {
-      user: {
-        id: 'ada',
-        sessionId: 'ada-browser',
-        permissions: harness.permissions,
-      },
-    },
-  }),
-}))
+vi.mock('@/lib/auth/client', async () =>
+  (await import('../helpers/mocks')).signedInClient(() => harness.permissions)
+)
 
 type Folder = {
   id: string
@@ -71,8 +63,6 @@ let server: {
 /** What the picker last chose. */
 let chosen: (string | null)[]
 
-const answer = (body: unknown, status = 200) => Response.json(body, { status })
-
 beforeEach(() => {
   harness.permissions = ['folders.manage']
   server = {
@@ -89,14 +79,6 @@ beforeEach(() => {
     created: [],
   }
   chosen = []
-  vi.stubGlobal(
-    'ResizeObserver',
-    class {
-      observe() {}
-      unobserve() {}
-      disconnect() {}
-    }
-  )
   vi.stubGlobal(
     'fetch',
     vi.fn(async (_path: string, init?: RequestInit) => {
@@ -128,7 +110,6 @@ afterEach(async () => {
   cleanup()
   // Radix restores focus on the next tick, while jsdom still owns CustomEvent.
   await new Promise((resolve) => setTimeout(resolve, 0))
-  vi.unstubAllGlobals()
 })
 
 /**
@@ -176,12 +157,8 @@ function InPopover({
   )
 }
 
-function show(node: ReactNode = createElement(Picker)) {
-  const client = new QueryClient({
-    defaultOptions: { queries: { retry: false } },
-  })
-  return render(createElement(QueryClientProvider, { client }, node))
-}
+const show = (node: ReactNode = createElement(Picker)) =>
+  renderWithQueries(node)
 
 const ready = () => screen.findByRole('button', { name: 'Receipts' })
 const row = (name: string) => screen.queryByRole('button', { name })

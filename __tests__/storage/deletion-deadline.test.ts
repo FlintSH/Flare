@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 const db = vi.hoisted(() => ({
   updateMany: vi.fn(async () => ({ count: 1 })),
@@ -39,7 +39,6 @@ describe('a storage deletion that never answers', () => {
     vi.useFakeTimers()
     vi.clearAllMocks()
   })
-  afterEach(() => vi.useRealTimers())
 
   it('is given up on and retried later, so the batch moves on', async () => {
     const { processStorageDeletion, STORAGE_DELETION_DEADLINE_MS } =

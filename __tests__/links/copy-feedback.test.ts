@@ -2,14 +2,7 @@
 import { createElement } from 'react'
 
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import {
-  act,
-  cleanup,
-  fireEvent,
-  render,
-  screen,
-  waitFor,
-} from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { LinksManager } from '@/components/links/links-manager'
@@ -42,7 +35,6 @@ const url = window.location.origin + '/u/launch'
 const rowCopy = () => screen.getByRole('button', { name: 'Copy ' + url })
 
 beforeEach(async () => {
-  vi.stubGlobal('matchMedia', () => ({ matches: false }))
   vi.stubGlobal('fetch', async () => Response.json({ urls: [link] }))
   copyText.mockResolvedValue(true)
   render(
@@ -56,8 +48,6 @@ beforeEach(async () => {
 })
 
 afterEach(() => {
-  cleanup()
-  vi.unstubAllGlobals()
   vi.clearAllMocks()
 })
 

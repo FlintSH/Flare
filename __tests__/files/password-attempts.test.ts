@@ -59,7 +59,6 @@ async function guess(
 const rotating = (attempt: number) => `192.0.2.${attempt}`
 
 afterEach(() => {
-  vi.useRealTimers()
   bcrypt.compare.mockClear()
 })
 

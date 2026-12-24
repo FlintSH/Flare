@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
 import { createElement } from 'react'
 
-import { cleanup, fireEvent, render, screen } from '@testing-library/react'
-import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { fireEvent, render, screen } from '@testing-library/react'
+import { beforeEach, expect, it, vi } from 'vitest'
 
 import { EmailSettings } from '@/components/email/email-settings'
 
@@ -20,23 +20,11 @@ const settings = {
 }
 
 beforeEach(() => {
-  vi.stubGlobal(
-    'ResizeObserver',
-    class {
-      observe() {}
-      unobserve() {}
-      disconnect() {}
-    }
-  )
   vi.mocked(apiRequest).mockImplementation(async (path) =>
     path.endsWith('/impact')
       ? { unverifiedUsers: 1, affectedUsers: 1 }
       : settings
   )
-})
-afterEach(() => {
-  cleanup()
-  vi.unstubAllGlobals()
 })
 
 it('lets setup save email when the environment requires verification for all users', async () => {

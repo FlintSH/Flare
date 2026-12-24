@@ -51,8 +51,6 @@ beforeEach(() => {
 })
 afterEach(() => {
   for (const stop of stops.splice(0)) stop()
-  vi.restoreAllMocks()
-  vi.useRealTimers()
 })
 
 describe('waiting for a page to have the person in front of it', () => {

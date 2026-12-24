@@ -31,8 +31,6 @@ beforeEach(() => {
 })
 afterEach(() => {
   unmount()
-  vi.unstubAllGlobals()
-  vi.restoreAllMocks()
 })
 
 it.each([

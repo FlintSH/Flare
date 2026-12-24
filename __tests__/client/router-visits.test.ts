@@ -209,16 +209,6 @@ beforeEach(() => {
   for (const key of Object.keys(probes.unmounts)) delete probes.unmounts[key]
   vi.spyOn(Date, 'now').mockImplementation(() => realNow() + clock)
   window.scrollTo = vi.fn() as never
-  window.matchMedia ??= ((query: string) => ({
-    matches: false,
-    media: query,
-    onchange: null,
-    addEventListener() {},
-    removeEventListener() {},
-    addListener() {},
-    removeListener() {},
-    dispatchEvent: () => false,
-  })) as never
   vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
     const url = new URL(String(input), window.location.origin)
     const json = (body: unknown) =>
@@ -238,7 +228,6 @@ beforeEach(() => {
 
 afterEach(async () => {
   cleanup()
-  vi.restoreAllMocks()
   const { invalidateRouteDataCache } = await import('@/client/bootstrap')
   invalidateRouteDataCache()
 })

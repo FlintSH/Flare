@@ -1,7 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import {
   afterAll,
-  afterEach,
   beforeAll,
   beforeEach,
   describe,
@@ -58,8 +57,6 @@ suite('vault tags against disposable PostgreSQL', () => {
     await prisma?.$disconnect()
     vi.unstubAllEnvs()
   })
-
-  afterEach(() => vi.restoreAllMocks())
 
   function request(path = '/api/tags', method = 'GET', data?: unknown) {
     return new Request(`http://localhost${path}`, {

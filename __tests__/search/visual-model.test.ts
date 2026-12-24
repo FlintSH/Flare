@@ -16,9 +16,7 @@ beforeEach(async () => {
 })
 
 afterEach(async () => {
-  vi.restoreAllMocks()
   vi.unstubAllEnvs()
-  vi.unstubAllGlobals()
   await rm(root, { recursive: true, force: true })
 })
 

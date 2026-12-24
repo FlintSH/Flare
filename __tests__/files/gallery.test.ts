@@ -1,5 +1,5 @@
 import type { FileType } from '@/types/components/file'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 
 import type { LibraryFilters } from '@/lib/library/contract'
 import { adjacentImagePage } from '@/lib/library/gallery'
@@ -36,8 +36,6 @@ function file(
     downloads: 0,
   }
 }
-
-afterEach(() => vi.unstubAllGlobals())
 
 describe('gallery page navigation', () => {
   it.each([1, -1] as const)(

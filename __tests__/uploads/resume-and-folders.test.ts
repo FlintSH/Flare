@@ -1,6 +1,6 @@
 import { POST as ensureFoldersRoute } from '@/app/api/folders/ensure/route'
 import { createHash } from 'node:crypto'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { ingestUploadItems, releaseHeldUploadItems } from '@/lib/uploads/ingest'
 import {
@@ -49,10 +49,6 @@ describe('resume store', () => {
         },
       },
     })
-  })
-
-  afterEach(() => {
-    vi.unstubAllGlobals()
   })
 
   it('fingerprints files consistently and never persists password-protected uploads', async () => {
@@ -177,10 +173,6 @@ describe('resume store', () => {
 })
 
 describe('SHA-256 on plain HTTP', () => {
-  afterEach(() => {
-    vi.unstubAllGlobals()
-  })
-
   it.each([0, 3, 55, 56, 64, 1_100_003])(
     'matches the server’s for %i bytes',
     async (length) => {

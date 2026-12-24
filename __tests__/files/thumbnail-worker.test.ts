@@ -72,7 +72,6 @@ beforeAll(async () => {
   mocks.read.mockImplementation(async () => Readable.from([png]))
 })
 afterEach(async () => {
-  vi.useRealTimers()
   vi.unstubAllEnvs()
   for (const child of mocks.children.splice(0)) {
     if (child.exitCode !== null || child.signalCode !== null) continue

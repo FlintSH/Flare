@@ -1,18 +1,12 @@
 // @vitest-environment jsdom
 import { createElement } from 'react'
 
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import {
-  cleanup,
-  fireEvent,
-  render,
-  screen,
-  waitFor,
-  within,
-} from '@testing-library/react'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { fireEvent, screen, waitFor, within } from '@testing-library/react'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { RoleMembers } from '@/components/roles/role-members'
+
+import { renderWithQueries } from '../helpers/ui'
 
 const harness = vi.hoisted(() => ({
   toast: vi.fn(),
@@ -103,15 +97,6 @@ beforeEach(() => {
   listed = structuredClone(accounts)
   saves = []
   answers = {}
-  Element.prototype.scrollIntoView = () => {}
-  vi.stubGlobal(
-    'ResizeObserver',
-    class {
-      observe() {}
-      unobserve() {}
-      disconnect() {}
-    }
-  )
   vi.stubGlobal(
     'fetch',
     vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -145,24 +130,10 @@ beforeEach(() => {
     })
   )
 })
-afterEach(() => {
-  cleanup()
-  vi.unstubAllGlobals()
-})
 
 async function show() {
   const onChanged = vi.fn()
-  render(
-    createElement(
-      QueryClientProvider,
-      {
-        client: new QueryClient({
-          defaultOptions: { queries: { retry: false } },
-        }),
-      },
-      createElement(RoleMembers, { role: EDITORS, onChanged })
-    )
-  )
+  renderWithQueries(createElement(RoleMembers, { role: EDITORS, onChanged }))
   await screen.findByText('bo@example.test')
   return onChanged
 }

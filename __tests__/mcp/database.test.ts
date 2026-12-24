@@ -181,7 +181,6 @@ suite.sequential('MCP against disposable PostgreSQL', () => {
   afterEach(async () => {
     for (const open of opens.splice(0)) open()
     await Promise.allSettled(running.splice(0))
-    vi.restoreAllMocks()
   })
   /** A door the test opens when it wants the other side to go on. */
   function door() {

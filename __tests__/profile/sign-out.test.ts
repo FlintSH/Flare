@@ -1,14 +1,8 @@
 // @vitest-environment jsdom
 import { createElement } from 'react'
 
-import {
-  cleanup,
-  fireEvent,
-  render,
-  screen,
-  waitFor,
-} from '@testing-library/react'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { ProfileDeleteAccount } from '@/components/profile/profile-delete-account'
 
@@ -28,11 +22,6 @@ beforeEach(() => {
   vi.mocked(signOut).mockReset()
   fetchMock.mockReset()
   vi.stubGlobal('fetch', fetchMock)
-})
-
-afterEach(() => {
-  cleanup()
-  vi.unstubAllGlobals()
 })
 
 describe('useSignOut', () => {

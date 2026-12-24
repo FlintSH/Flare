@@ -23,10 +23,7 @@ beforeEach(() => {
   vi.stubGlobal('fetch', fetchMock)
 })
 
-afterEach(() => {
-  unmount()
-  vi.unstubAllGlobals()
-})
+afterEach(() => unmount())
 
 describe('extracting text from an image', () => {
   it('opens the dialog with the text once Flare answers', async () => {

@@ -56,10 +56,7 @@ beforeEach(() => {
     )
   )
 })
-afterEach(() => {
-  hook.unmount()
-  vi.unstubAllGlobals()
-})
+afterEach(() => hook.unmount())
 
 describe('fresh retained file selections', () => {
   it('fetches every retained ID without view filters and uses current tags, names, and sizes in selection order', async () => {

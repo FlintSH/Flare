@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 
 import {
   archiveEntryHref,
@@ -78,11 +78,6 @@ describe('archive browser navigation', () => {
 })
 
 describe('archive listing transport', () => {
-  afterEach(() => {
-    vi.restoreAllMocks()
-    vi.useRealTimers()
-  })
-
   /** Loads a library listing from these answers, noting its updates. */
   function loadFrom(responses: Response[]) {
     vi.useFakeTimers()

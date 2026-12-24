@@ -5,7 +5,7 @@ import AuthLoginPage from '@/client/pages/auth-login'
 import AuthRegisterPage from '@/client/pages/auth-register'
 import { loadSpaBootstrap } from '@/server/spa-data'
 import { renderToStaticMarkup } from 'react-dom/server'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { EmailCapabilities } from '@/lib/email/eligibility'
 
@@ -105,10 +105,6 @@ beforeEach(() => {
   mocks.capabilities.mockResolvedValue(email)
   mocks.session.mockResolvedValue(null)
   mocks.findFirst.mockResolvedValue({ id: 'admin' })
-})
-
-afterEach(() => {
-  vi.unstubAllGlobals()
 })
 
 describe('sign-in pages', () => {

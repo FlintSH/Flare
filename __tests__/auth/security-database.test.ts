@@ -1,7 +1,6 @@
 import { hash } from 'bcryptjs'
 import {
   afterAll,
-  afterEach,
   beforeAll,
   beforeEach,
   describe,
@@ -77,7 +76,6 @@ suite('account security against disposable PostgreSQL', () => {
       },
     })
   })
-  afterEach(() => vi.restoreAllMocks())
   afterAll(async () => {
     await prisma?.$disconnect()
     vi.unstubAllEnvs()

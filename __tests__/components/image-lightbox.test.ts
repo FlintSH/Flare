@@ -1,7 +1,7 @@
 import React from 'react'
 
 import { renderToStaticMarkup } from 'react-dom/server'
-import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { ImageLightbox } from '@/components/file/image-lightbox'
 
@@ -41,11 +41,10 @@ const render = (props: { canCopyLink?: boolean; shareUrl?: string }) =>
 
 describe('ImageLightbox share actions', () => {
   // The viewer remembers the focused element when it mounts.
-  beforeAll(() => {
+  beforeEach(() => {
     vi.stubGlobal('document', { activeElement: null })
     vi.stubGlobal('HTMLElement', class {})
   })
-  afterAll(() => vi.unstubAllGlobals())
 
   it('offers Copy link only when the viewer may share', () => {
     const allowed = render({ canCopyLink: true, shareUrl: image.shareUrl })

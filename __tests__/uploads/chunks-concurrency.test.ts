@@ -209,7 +209,6 @@ describe('chunked upload concurrency & cleanup invariants', () => {
   })
 
   afterEach(async () => {
-    vi.useRealTimers()
     process.chdir(prevCwd)
     await rm(tempRoot, { recursive: true, force: true })
   })

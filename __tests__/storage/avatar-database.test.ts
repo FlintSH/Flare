@@ -47,14 +47,6 @@ const image = Buffer.from(
   'base64'
 )
 
-function deferred<T>() {
-  let resolve!: (value: T) => void
-  const promise = new Promise<T>((done) => {
-    resolve = done
-  })
-  return { promise, resolve }
-}
-
 suite.sequential(
   'avatar publication and cleanup against isolated PostgreSQL',
   () => {
@@ -124,7 +116,6 @@ suite.sequential(
     })
 
     afterEach(async () => {
-      vi.restoreAllMocks()
       for (const path of paths) await rm(path, { force: true })
       paths.clear()
     })
@@ -205,8 +196,8 @@ suite.sequential(
     }
 
     function pauseUpload(when: 'before' | 'after' = 'before') {
-      const started = deferred<string>()
-      const release = deferred<void>()
+      const started = Promise.withResolvers<string>()
+      const release = Promise.withResolvers<void>()
       const original = storage.LocalStorageProvider.prototype.uploadFile
       vi.spyOn(
         storage.LocalStorageProvider.prototype,
@@ -305,9 +296,9 @@ suite.sequential(
     })
 
     it('concurrent replacements use different keys and only queue the avatar that was actually superseded', async () => {
-      const first = deferred<void>(),
-        second = deferred<void>()
-      const started = deferred<void>()
+      const first = Promise.withResolvers<void>(),
+        second = Promise.withResolvers<void>()
+      const started = Promise.withResolvers<void>()
       const written: string[] = []
       const original = storage.LocalStorageProvider.prototype.uploadFile
       vi.spyOn(

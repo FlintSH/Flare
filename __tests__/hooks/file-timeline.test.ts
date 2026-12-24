@@ -103,10 +103,7 @@ beforeEach(() => {
     )
   )
 })
-afterEach(() => {
-  unmount()
-  vi.unstubAllGlobals()
-})
+afterEach(() => unmount())
 
 describe('virtual file library requests', () => {
   it.each(['bob:first-browser', 'alice:replacement-browser'])(

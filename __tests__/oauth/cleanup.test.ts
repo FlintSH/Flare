@@ -54,7 +54,6 @@ beforeEach(() => {
   db.removes = {}
   db.free = []
 })
-afterEach(() => vi.useRealTimers())
 
 it('counts what each part of the sign-in cleanup removed', async () => {
   db.removes = { OAuthCode: 3, OAuthClient: 6, AgentToken: 5 }

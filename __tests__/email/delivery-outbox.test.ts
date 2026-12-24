@@ -101,7 +101,6 @@ beforeEach(() => {
   doubles.sendMail.mockResolvedValue(undefined)
 })
 afterEach(() => {
-  vi.useRealTimers()
   vi.unstubAllEnvs()
 })
 

@@ -50,14 +50,6 @@ beforeEach(() => {
   document.documentElement.style.colorScheme = 'dark'
   // The visitor picked light for their own dashboard.
   localStorage.setItem('theme', 'light')
-  window.matchMedia = ((query: string) => ({
-    matches: false,
-    media: query,
-    addListener() {},
-    removeListener() {},
-    addEventListener() {},
-    removeEventListener() {},
-  })) as unknown as typeof window.matchMedia
   vi.stubGlobal(
     'fetch',
     vi.fn(async (input: RequestInfo | URL) => respond(String(input)))
@@ -70,7 +62,6 @@ afterEach(async () => {
   })
   document.body.innerHTML = ''
   localStorage.clear()
-  vi.unstubAllGlobals()
 })
 
 const mode = () => [...document.documentElement.classList].sort()

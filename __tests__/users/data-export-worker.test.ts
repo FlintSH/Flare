@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { StorageSettingsError } from '@/lib/storage'
 
@@ -27,7 +27,6 @@ describe('the data export worker', () => {
     vi.useFakeTimers()
     vi.clearAllMocks()
   })
-  afterEach(() => vi.useRealTimers())
 
   it('spends a try only when the storage settings can’t be used', async () => {
     const { startDataExportWorker } = await import('@/lib/users/export-worker')

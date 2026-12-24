@@ -2,8 +2,8 @@
 import { createElement } from 'react'
 
 import type { BuildInfo, UpdateInfo } from '@/types/dto/updates'
-import { cleanup, fireEvent, render, screen } from '@testing-library/react'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { fireEvent, render, screen } from '@testing-library/react'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { InstanceVersion } from '@/components/settings/instance-version'
 
@@ -12,11 +12,6 @@ const fetchMock = vi.fn<typeof fetch>()
 beforeEach(() => {
   fetchMock.mockReset()
   vi.stubGlobal('fetch', fetchMock)
-})
-
-afterEach(() => {
-  cleanup()
-  vi.unstubAllGlobals()
 })
 
 const installedSha = '1111111aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'

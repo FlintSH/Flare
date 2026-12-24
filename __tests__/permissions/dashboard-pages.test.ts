@@ -9,7 +9,7 @@ import {
   dashboardNavigation,
 } from '@/components/dashboard/navigation'
 
-import { DEFAULT_APPEARANCE } from '@/lib/customization/defaults'
+import { shellConfig } from '../helpers/shell-config'
 
 const mocks = vi.hoisted(() => ({
   session: vi.fn(),
@@ -17,25 +17,10 @@ const mocks = vi.hoisted(() => ({
   findUserSummary: vi.fn(),
 }))
 
-const baseConfig = {
-  settings: {
-    appearance: { theme: 'system' },
-    customization: { published: DEFAULT_APPEARANCE },
-    general: {
-      credits: { showFooter: true },
-      mcp: { enabled: false },
-      storage: {
-        maxUploadSize: { value: 100, unit: 'MB', unlimited: false },
-        quotas: { enabled: false, default: { value: 1, unit: 'GB' } },
-      },
-    },
-  },
-}
-
 vi.mock('@/lib/auth/server', () => ({ getServerSession: mocks.session }))
 vi.mock('@/lib/config', () => ({
-  getConfig: async () => baseConfig,
-  getConfigOrDefaults: async () => baseConfig,
+  getConfig: async () => shellConfig,
+  getConfigOrDefaults: async () => shellConfig,
 }))
 vi.mock('@/lib/setup/status', () => ({
   isSetupComplete: async () => true,

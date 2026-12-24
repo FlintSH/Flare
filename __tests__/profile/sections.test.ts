@@ -9,7 +9,7 @@ import {
   waitFor,
   within,
 } from '@testing-library/react'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { ProfileClient } from '@/components/profile'
 
@@ -126,12 +126,6 @@ const cards = () =>
 beforeEach(() => {
   mocks.permissions = MEMBER
   vi.clearAllMocks()
-  // The shell asks whether its sidebar is showing before it moves focus.
-  vi.stubGlobal('matchMedia', () => ({ matches: false }))
-})
-afterEach(() => {
-  cleanup()
-  vi.unstubAllGlobals()
 })
 
 describe('profile sections', () => {

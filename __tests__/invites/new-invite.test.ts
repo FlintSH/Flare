@@ -1,21 +1,14 @@
 // @vitest-environment jsdom
 import { createElement } from 'react'
 
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import {
-  act,
-  cleanup,
-  fireEvent,
-  render,
-  screen,
-  waitFor,
-  within,
-} from '@testing-library/react'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { InviteManager } from '@/components/invites/invite-manager'
 
 import type { InvitePolicyView } from '@/lib/invites/rules'
+
+import { renderWithQueries } from '../helpers/ui'
 
 vi.mock('@/lib/auth/client', () => ({
   useSession: () => ({
@@ -50,16 +43,7 @@ beforeEach(() => {
     limits: LIMITS,
     activeCount: 0,
   }
-  Element.prototype.scrollIntoView = () => {}
   Element.prototype.hasPointerCapture = () => false
-  vi.stubGlobal(
-    'ResizeObserver',
-    class {
-      observe() {}
-      unobserve() {}
-      disconnect() {}
-    }
-  )
   vi.stubGlobal(
     'fetch',
     vi.fn(async () =>
@@ -71,19 +55,11 @@ beforeEach(() => {
     )
   )
 })
-afterEach(() => {
-  cleanup()
-  vi.unstubAllGlobals()
-})
 
 async function show(address: string) {
   window.history.replaceState(null, '', address)
-  const page = render(
-    createElement(
-      QueryClientProvider,
-      { client: new QueryClient() },
-      createElement(InviteManager, { context: 'profile' })
-    )
+  const page = renderWithQueries(
+    createElement(InviteManager, { context: 'profile' })
   )
   await screen.findByText(/active invites?/)
   return page

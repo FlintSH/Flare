@@ -60,7 +60,6 @@ function unfinished() {
 
 describe('shared archive request bodies', () => {
   afterEach(() => {
-    vi.restoreAllMocks()
     vi.unstubAllEnvs()
   })
 

@@ -65,9 +65,6 @@ afterEach(() => {
   settings.unmount()
   profile.unmount()
   scrollIntoView.mockReset()
-  vi.restoreAllMocks()
-  vi.unstubAllGlobals()
-  vi.useRealTimers()
 })
 
 describe('preference browser navigation', () => {

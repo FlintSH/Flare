@@ -1,5 +1,5 @@
 import { Readable } from 'node:stream'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { configureAuditWriter } from '@/lib/audit'
 import type { AuthenticatedUser } from '@/lib/auth/api-auth'
@@ -616,9 +616,6 @@ describe('an upload URL made earlier', () => {
       // Only the clock: the upload itself still runs on real timers.
       vi.useFakeTimers({ toFake: ['Date'] })
       vi.setSystemTime(MADE)
-    })
-    afterEach(() => {
-      vi.useRealTimers()
     })
 
     /** When the file the upload made expires, and what the job will do then. */

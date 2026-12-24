@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { createElement } from 'react'
 
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { act, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
 
 import { UploadDock } from '@/components/upload/upload-dock'
@@ -22,24 +22,13 @@ vi.mock('@/hooks/use-permissions', () => ({
 }))
 vi.mock('@/hooks/use-toast', () => ({ toast: () => {} }))
 
-vi.stubGlobal(
-  'ResizeObserver',
-  class {
-    observe() {}
-    disconnect() {}
-  }
-)
-
 const scanning = (found: number, cancel: () => void) =>
   act(() => setFolderScanActivity({ found, cancel }))
 const close = () =>
   fireEvent.click(screen.getByLabelText('Close uploads panel'))
 const question = () => screen.queryByText(/^(Cancel|Stop) .*\?$/)?.textContent
 
-afterEach(() => {
-  setFolderScanActivity(null)
-  cleanup()
-})
+afterEach(() => setFolderScanActivity(null))
 
 it('asks before closing on unfinished work, and only about that work', async () => {
   render(createElement(UploadDock))

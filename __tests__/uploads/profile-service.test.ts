@@ -6,7 +6,7 @@ import {
 } from '@/app/api/upload-profiles/[id]/route'
 import { PUT as chooseDefault } from '@/app/api/upload-profiles/default/route'
 import { GET, POST } from '@/app/api/upload-profiles/route'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { RECIPE_MAX_BYTES } from '@/lib/uploads/defaults'
 import { uploadRecipeSchema } from '@/lib/uploads/schema'
@@ -88,9 +88,6 @@ beforeEach(() => {
   database.user.findUniqueOrThrow.mockResolvedValue({
     defaultUploadProfileId: null,
   })
-})
-afterEach(() => {
-  vi.useRealTimers()
 })
 
 describe('upload profile requests', () => {

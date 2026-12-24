@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { AuthenticatedUser } from '@/lib/auth/api-auth'
 import { DEFAULT_PERMISSIONS } from '@/lib/permissions/catalog'
@@ -44,10 +44,6 @@ describe('unfinished uploads', () => {
         },
       },
     })
-  })
-
-  afterEach(() => {
-    vi.unstubAllGlobals()
   })
 
   it('resume neither with other options nor after they expired', () => {

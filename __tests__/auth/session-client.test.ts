@@ -2,8 +2,8 @@
 import { createElement, useEffect } from 'react'
 
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { act, cleanup, render } from '@testing-library/react'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { act, render } from '@testing-library/react'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { OidcAutoRedirect } from '@/components/auth/oidc-auto-redirect'
 import { AuthProvider } from '@/components/providers/auth-provider'
@@ -17,6 +17,8 @@ import {
 } from '@/lib/auth/client'
 import type { Session } from '@/lib/auth/server'
 
+import { json } from '../helpers/mocks'
+
 const session = {
   user: { id: 'u-1', sessionId: 's-1', name: 'Alex' },
   expires: '2099-01-01T00:00:00.000Z',
@@ -25,8 +27,6 @@ const renamed = {
   ...session,
   user: { ...session.user, name: 'Alex Rivera' },
 } as unknown as Session
-
-const json = (body: unknown, status = 200) => Response.json(body, { status })
 
 type Answer = () => Response | Promise<Response>
 
@@ -91,11 +91,6 @@ beforeEach(() => {
   seen = []
   current = null
   stubServer()
-})
-
-afterEach(() => {
-  cleanup()
-  vi.unstubAllGlobals()
 })
 
 describe('updating the session', () => {

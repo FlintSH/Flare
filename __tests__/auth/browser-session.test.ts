@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { findBrowserSession, noteSessionActivity } from '@/lib/auth/sessions'
 
@@ -35,9 +35,6 @@ beforeEach(() => {
   vi.setSystemTime(now)
   db.browserSession.findFirst.mockResolvedValue(session())
   db.browserSession.updateMany.mockResolvedValue({ count: 1 })
-})
-afterEach(() => {
-  vi.useRealTimers()
 })
 
 describe('finding a browser session', () => {

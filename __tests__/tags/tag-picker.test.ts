@@ -1,15 +1,8 @@
 // @vitest-environment jsdom
 import { type ReactNode, createElement, useState } from 'react'
 
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import {
-  cleanup,
-  fireEvent,
-  render,
-  screen,
-  waitFor,
-} from '@testing-library/react'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { fireEvent, screen, waitFor } from '@testing-library/react'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { TagPicker } from '@/components/tags/tag-picker'
 import {
@@ -20,20 +13,14 @@ import {
 
 import { useTags } from '@/hooks/use-tags'
 
+import { json as answer } from '../helpers/mocks'
+import { renderWithQueries } from '../helpers/ui'
+
 const harness = vi.hoisted(() => ({ permissions: [] as string[] }))
 
-vi.mock('@/lib/auth/client', () => ({
-  useSession: () => ({
-    status: 'authenticated',
-    data: {
-      user: {
-        id: 'ada',
-        sessionId: 'ada-browser',
-        permissions: harness.permissions,
-      },
-    },
-  }),
-}))
+vi.mock('@/lib/auth/client', async () =>
+  (await import('../helpers/mocks')).signedInClient(() => harness.permissions)
+)
 
 type Tag = { id: string; name: string }
 
@@ -42,8 +29,6 @@ let server: { tags: Tag[]; listFails: boolean; created: string[] }
 const reported = vi.fn<(ids: string[]) => void>()
 /** The ids the picker last reported as ticked. */
 const ticked = () => reported.mock.lastCall?.[0] ?? []
-
-const answer = (body: unknown, status = 200) => Response.json(body, { status })
 
 beforeEach(() => {
   harness.permissions = ['tags.manage']
@@ -56,14 +41,6 @@ beforeEach(() => {
     created: [],
   }
   reported.mockClear()
-  vi.stubGlobal(
-    'ResizeObserver',
-    class {
-      observe() {}
-      unobserve() {}
-      disconnect() {}
-    }
-  )
   vi.stubGlobal(
     'fetch',
     vi.fn(async (_path: string, init?: RequestInit) => {
@@ -78,11 +55,6 @@ beforeEach(() => {
       return answer({ data: tag })
     })
   )
-})
-
-afterEach(() => {
-  cleanup()
-  vi.unstubAllGlobals()
 })
 
 /**
@@ -126,12 +98,8 @@ function InPopover({ children }: { children: ReactNode }) {
   )
 }
 
-function show(node: ReactNode = createElement(Picker)) {
-  const client = new QueryClient({
-    defaultOptions: { queries: { retry: false } },
-  })
-  return render(createElement(QueryClientProvider, { client }, node))
-}
+const show = (node: ReactNode = createElement(Picker)) =>
+  renderWithQueries(node)
 
 const field = () => screen.getByRole<HTMLInputElement>('textbox')
 const row = (name: string) => screen.queryByRole('checkbox', { name })

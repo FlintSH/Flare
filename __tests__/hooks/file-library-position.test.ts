@@ -42,8 +42,6 @@ beforeEach(() => {
 })
 afterEach(() => {
   hook.unmount()
-  vi.useRealTimers()
-  vi.restoreAllMocks()
 })
 
 describe('file library history positions', () => {

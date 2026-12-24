@@ -2,22 +2,8 @@
 import { createElement, createRef, useState } from 'react'
 
 import type { FileType } from '@/types/components/file'
-import {
-  cleanup,
-  fireEvent,
-  render,
-  screen,
-  waitFor,
-} from '@testing-library/react'
-import {
-  afterEach,
-  beforeAll,
-  beforeEach,
-  describe,
-  expect,
-  it,
-  vi,
-} from 'vitest'
+import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { BatchAction } from '@/components/dashboard/file-card/actions'
 import {
@@ -47,17 +33,13 @@ const harness = vi.hoisted(() => ({
     }
   },
 }))
-vi.mock('@/lib/auth/client', () => ({
-  useSession: () => ({
-    status: 'authenticated',
-    data: {
-      user: {
-        id: 'owner',
-        permissions: ['files.share', 'files.update', 'files.delete'],
-      },
-    },
-  }),
-}))
+vi.mock('@/lib/auth/client', async () =>
+  (await import('../helpers/mocks')).signedInClient(() => [
+    'files.share',
+    'files.update',
+    'files.delete',
+  ])
+)
 vi.mock('@tanstack/react-query', () => ({ useQueryClient: () => ({}) }))
 vi.mock('@/hooks/use-toast', () => ({
   toast: harness.toast,
@@ -158,7 +140,6 @@ beforeAll(() =>
 beforeEach(() => {
   vi.clearAllMocks()
   refused = {}
-  Element.prototype.scrollIntoView = () => {}
   vi.stubGlobal(
     'fetch',
     vi.fn(async (path: string, init: RequestInit = {}) => {
@@ -169,11 +150,6 @@ beforeEach(() => {
       })
     })
   )
-})
-
-afterEach(() => {
-  cleanup()
-  vi.unstubAllGlobals()
 })
 
 describe('the selection, when one of its dialogs closes', () => {

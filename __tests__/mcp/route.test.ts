@@ -244,7 +244,6 @@ beforeEach(() => {
 afterEach(async () => {
   await auditSettled()
   vi.unstubAllEnvs()
-  vi.restoreAllMocks()
 })
 
 type Init = {

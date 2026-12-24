@@ -1,5 +1,5 @@
 import { Prisma } from '@prisma/client'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { ArchiveError } from '@/lib/archives/errors'
 import type { ArchiveActor } from '@/lib/archives/http'
@@ -932,8 +932,6 @@ describe('the last check on an archive call', () => {
     mock.mock.invocationCallOrder[0]
   const ENDED =
     'This connection was disconnected, lost the access this call needs, or the MCP server was turned off while the call was running.'
-
-  afterEach(() => vi.useRealTimers())
 
   it('is built for the account as it stands when the call starts', async () => {
     const principal = principalOf()

@@ -1,14 +1,8 @@
 // @vitest-environment jsdom
 import { createElement } from 'react'
 
-import {
-  cleanup,
-  fireEvent,
-  render,
-  screen,
-  within,
-} from '@testing-library/react'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { fireEvent, render, screen, within } from '@testing-library/react'
+import { describe, expect, it, vi } from 'vitest'
 
 import { CustomizationStudio } from '@/components/customization/customization-studio'
 
@@ -31,8 +25,6 @@ vi.mock('@/lib/auth/client', () => ({
     },
   }),
 }))
-
-afterEach(cleanup)
 
 describe('appearance studio', () => {
   function mount() {

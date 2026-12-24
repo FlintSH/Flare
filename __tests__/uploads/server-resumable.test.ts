@@ -261,7 +261,6 @@ describe('authorizeUploadRequest rate limiting', () => {
     if (originalEnv === undefined) delete process.env.FLARE_UPLOAD_RATE_LIMIT
     else process.env.FLARE_UPLOAD_RATE_LIMIT = originalEnv
     vi.resetModules()
-    vi.restoreAllMocks()
   })
 
   it('allows 100+ rapid authenticated uploads without 429 while still throttling unauthenticated floods at 30/min', async () => {

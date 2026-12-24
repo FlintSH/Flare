@@ -3,7 +3,6 @@ import { rm, stat } from 'node:fs/promises'
 import { join } from 'node:path'
 import {
   afterAll,
-  afterEach,
   beforeAll,
   beforeEach,
   describe,
@@ -106,8 +105,6 @@ suite('customization contracts against disposable PostgreSQL', () => {
       permissions: [...DEFAULT_PERMISSIONS],
     }
   })
-
-  afterEach(() => vi.restoreAllMocks())
   afterAll(async () => {
     await prisma?.$disconnect()
     await rm(join(process.cwd(), prefix), { recursive: true, force: true })

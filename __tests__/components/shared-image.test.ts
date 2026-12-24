@@ -2,7 +2,7 @@
 import { type ComponentProps, createElement } from 'react'
 
 import { cleanup, fireEvent, render } from '@testing-library/react'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 
 import Image from '@/components/shared/image'
 
@@ -12,8 +12,6 @@ function img(props: ComponentProps<typeof Image>) {
   const { container } = render(createElement(Image, props))
   return container.querySelector('img')!
 }
-
-afterEach(cleanup)
 
 describe('Image', () => {
   it('offers a thumbnail in the widths Flare makes', () => {

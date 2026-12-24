@@ -26,5 +26,6 @@ export default defineConfig({
     pool: 'forks',
     // On a busy machine a test with real queries can pass the 5 s default.
     testTimeout: 30_000,
+    setupFiles: ['__tests__/helpers/setup.ts'],
   },
 })

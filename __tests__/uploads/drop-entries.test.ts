@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import {
   type DropSnapshot,
@@ -184,9 +184,6 @@ describe('drops one after another', () => {
 
   beforeEach(() => {
     vi.useFakeTimers()
-  })
-  afterEach(() => {
-    vi.useRealTimers()
   })
 
   it('keeps the first folder’s files when a second is dropped during its scan', async () => {

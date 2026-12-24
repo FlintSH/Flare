@@ -1,7 +1,7 @@
 import React from 'react'
 
 import { renderToStaticMarkup } from 'react-dom/server'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 
 import { ToolOptions } from '@/components/profile/tools/tool-options'
 import {
@@ -56,11 +56,6 @@ describe('the options of a screenshot tool', () => {
 })
 
 describe('saveBlobAsFile', () => {
-  afterEach(() => {
-    vi.unstubAllGlobals()
-    vi.useRealTimers()
-  })
-
   it('starts the download before it releases the address', () => {
     const anchor = { href: '', download: '', click: vi.fn(), remove: vi.fn() }
     vi.useFakeTimers()

@@ -63,9 +63,7 @@ beforeEach(() => {
 })
 afterEach(async () => {
   await auditSettled()
-  vi.useRealTimers()
   vi.unstubAllEnvs()
-  vi.restoreAllMocks()
 })
 
 type Fields = Record<string, string | undefined>

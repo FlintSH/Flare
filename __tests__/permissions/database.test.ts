@@ -100,7 +100,6 @@ suite.sequential('roles against disposable PostgreSQL', () => {
     authentication.signedIn = true
   })
   afterEach(async () => {
-    vi.restoreAllMocks()
     for (const path of cleanupPaths) await rm(path, { force: true })
     cleanupPaths.clear()
   })

@@ -936,6 +936,5 @@ describe('POST /api/oauth/register', () => {
     expect(response.status).toBe(500)
     expect(await response.json()).toEqual({ error: 'server_error' })
     expect(response.headers.get('cache-control')).toBe('no-store')
-    vi.restoreAllMocks()
   })
 })

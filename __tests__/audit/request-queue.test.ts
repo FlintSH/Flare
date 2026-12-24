@@ -35,7 +35,6 @@ beforeEach(() => {
 afterEach(async () => {
   // No test leaves an event for the next one's writer.
   await auditSettled()
-  vi.restoreAllMocks()
 })
 
 /** A request under the request audit, as the route kernel runs it. */

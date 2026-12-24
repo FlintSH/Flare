@@ -1,5 +1,5 @@
 import { Readable } from 'node:stream'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 type FileRow = {
   id: string
@@ -93,12 +93,6 @@ vi.mock('@/lib/ocr/recognizer', () => ({
   recognizeStoredImage: () => mocks.recognize(),
 }))
 
-function deferred() {
-  let resolve!: () => void
-  const promise = new Promise<void>((done) => (resolve = done))
-  return { promise, resolve }
-}
-
 function image(id: string, overrides: Partial<FileRow> = {}): FileRow {
   return {
     id,
@@ -147,13 +141,12 @@ beforeEach(() => {
   mocks.session = null
   mocks.ocrEnabled = true
 })
-afterEach(() => vi.useRealTimers())
 
 describe('on-demand OCR requests', () => {
   it('runs one recognition for simultaneous requests for the same image', async () => {
     const { get } = await modules()
     mocks.files.set('shared', image('shared'))
-    const gate = deferred()
+    const gate = Promise.withResolvers<void>()
     mocks.recognize.mockImplementation(async () => {
       await gate.promise
       return { text: ' Receipt 123 ', confidence: 91, lines: 1 }
@@ -181,7 +174,7 @@ describe('on-demand OCR requests', () => {
   it('shares a recognition already queued by upload processing', async () => {
     const { get, ocrQueue } = await modules()
     mocks.files.set('uploaded', image('uploaded'))
-    const gate = deferred()
+    const gate = Promise.withResolvers<void>()
     mocks.recognize.mockImplementation(async () => {
       await gate.promise
       return { text: 'From upload', confidence: 80, lines: 1 }
@@ -296,7 +289,7 @@ describe('on-demand OCR requests', () => {
 
   it('refuses new work with 503 when too many requests are already waiting', async () => {
     const { get } = await modules()
-    const gate = deferred()
+    const gate = Promise.withResolvers<void>()
     mocks.recognize.mockImplementation(async () => {
       await gate.promise
       return { text: 'text', confidence: 70, lines: 1 }
@@ -325,7 +318,7 @@ describe('on-demand OCR requests', () => {
   it('answers 202 after the wait limit and keeps the work for a later request', async () => {
     const { get } = await modules()
     mocks.files.set('slow', image('slow'))
-    const gate = deferred()
+    const gate = Promise.withResolvers<void>()
     mocks.recognize.mockImplementation(async () => {
       await gate.promise
       return { text: ' Slow receipt ', confidence: 77, lines: 1 }
@@ -383,7 +376,7 @@ describe('OCR admission and waiting limits', () => {
       expect((await get(`spent-${index}`, '198.51.100.40')).status).toBe(200)
     }
     mocks.files.set('together', image('together'))
-    const gate = deferred()
+    const gate = Promise.withResolvers<void>()
     mocks.recognize.mockImplementation(async () => {
       await gate.promise
       return { text: 'Together', confidence: 90, lines: 1 }
@@ -402,7 +395,7 @@ describe('OCR admission and waiting limits', () => {
 
   it('does not charge a request that the queue then refuses', async () => {
     const { ocrQueue } = await modules()
-    const gate = deferred()
+    const gate = Promise.withResolvers<void>()
     mocks.recognize.mockImplementation(async () => {
       await gate.promise
       return { text: 'text', confidence: 70, lines: 1 }
@@ -450,7 +443,7 @@ describe('OCR admission and waiting limits', () => {
   it('caps live waiting requests, including ones that join queued work', async () => {
     const { get } = await modules()
     mocks.files.set('popular', image('popular'))
-    const gate = deferred()
+    const gate = Promise.withResolvers<void>()
     mocks.recognize.mockImplementation(async () => {
       await gate.promise
       return { text: 'Popular', confidence: 95, lines: 1 }

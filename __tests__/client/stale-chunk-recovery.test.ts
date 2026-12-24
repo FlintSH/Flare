@@ -6,7 +6,7 @@ import {
   ErrorBoundary,
 } from '@/client/pages/error-boundary'
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 // A tab opened before an upgrade still runs the old build, whose chunk names
 // the new build no longer serves: importing one fails the way browsers report
@@ -60,12 +60,6 @@ beforeEach(() => {
   window.sessionStorage.clear()
   stubLocation('/dashboard/settings?section=general')
   vi.spyOn(console, 'error').mockImplementation(() => {})
-})
-
-afterEach(() => {
-  cleanup()
-  vi.restoreAllMocks()
-  vi.unstubAllGlobals()
 })
 
 describe('a tab that outlived an upgrade', () => {

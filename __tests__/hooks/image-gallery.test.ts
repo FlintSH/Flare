@@ -93,10 +93,7 @@ beforeEach(() => {
   vi.stubGlobal('fetch', harness.fetch)
 })
 
-afterEach(() => {
-  hook.unmount()
-  vi.unstubAllGlobals()
-})
+afterEach(() => hook.unmount())
 
 describe('image gallery refresh lifecycle', () => {
   it('opens on the chosen image alone and finds its neighbors by its ID', async () => {
