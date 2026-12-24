@@ -11,6 +11,7 @@ import { getSharedFolder } from '@/lib/folders/shared'
 const mocks = vi.hoisted(() => ({
   folder: vi.fn(),
   file: vi.fn(),
+  files: [] as unknown[],
   session: vi.fn(),
 }))
 
@@ -18,6 +19,8 @@ vi.mock('@/lib/database/prisma', () => ({
   prisma: {
     vaultFolder: { findUnique: mocks.folder },
     file: { findFirst: mocks.file },
+    $queryRaw: async ([sql]: TemplateStringsArray) =>
+      sql.includes('count(') ? [{ total: mocks.files.length }] : mocks.files,
   },
 }))
 vi.mock('@/lib/auth', () => ({ getAccessSession: mocks.session }))
@@ -69,11 +72,8 @@ beforeEach(() => {
   vi.clearAllMocks()
   mocks.session.mockResolvedValue(null)
   mocks.file.mockResolvedValue(file)
-  mocks.folder.mockResolvedValue({
-    name: 'Marketing assets',
-    files: [file],
-    _count: { files: 1 },
-  })
+  mocks.folder.mockResolvedValue({ id: 'folder', name: 'Marketing assets' })
+  mocks.files = [file]
 })
 
 function openFolder(shareToken = token, page?: string) {
@@ -239,11 +239,7 @@ describe('protected shared-folder links', () => {
   })
 
   it('preserves canonical links for files deliberately published without a password', async () => {
-    mocks.folder.mockResolvedValueOnce({
-      name: 'Marketing assets',
-      files: [{ ...file, password: null }],
-      _count: { files: 1 },
-    })
+    mocks.files = [{ ...file, password: null }]
     const data = await getSharedFolder(token)
     expect(data!.files[0]).toMatchObject({
       name: file.name,
@@ -259,18 +255,14 @@ describe('protected shared-folder links', () => {
   it('shows an image or a video by its thumbnail', async () => {
     const image = { ...file, password: null, mimeType: 'image/jpeg' }
     const video = { ...image, mimeType: 'video/mp4' }
-    mocks.folder.mockResolvedValueOnce({
-      name: 'Marketing assets',
-      files: [
-        image,
-        { ...image, mimeType: 'image/gif' },
-        video,
-        // A protected video's frame would show what it holds.
-        { ...video, password: file.password },
-        file,
-      ],
-      _count: { files: 5 },
-    })
+    mocks.files = [
+      image,
+      { ...image, mimeType: 'image/gif' },
+      video,
+      // A protected video's frame would show what it holds.
+      { ...video, password: file.password },
+      file,
+    ]
     const data = await getSharedFolder(token)
     expect(data!.files.map((entry) => entry.thumbnail)).toEqual([
       { url: `/api/files/${fileId}/thumbnail`, video: false },
@@ -285,11 +277,7 @@ describe('protected shared-folder links', () => {
     // Earlier builds could keep the original name in a file's URL.
     const urlPath = '/recipient-slug/Q&A notes #2.png'
     const page = '/recipient-slug/Q&A%20notes%20%232.png'
-    mocks.folder.mockResolvedValueOnce({
-      name: 'Marketing assets',
-      files: [{ ...file, urlPath, mimeType: 'image/png', password: null }],
-      _count: { files: 1 },
-    })
+    mocks.files = [{ ...file, urlPath, mimeType: 'image/png', password: null }]
     const response = await openFolder()
     expect(response.status).toBe(200)
     const html = await response.text()

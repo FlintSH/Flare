@@ -1,7 +1,6 @@
-import { Prisma } from '@prisma/client'
+import { type File, Prisma } from '@prisma/client'
 
 import { prisma } from '@/lib/database/prisma'
-import { expiryPassed } from '@/lib/files/expiry-notice'
 import { fileKind, hasThumbnail } from '@/lib/files/file-kind'
 import {
   fileUrls,
@@ -11,72 +10,40 @@ import {
 
 export const SHARED_FOLDER_PAGE_SIZE = 48
 
-/**
- * Public files without a passed, unapplied expiry. Older records carry an
- * offset, up to a day off as text, so the few due since then stay in here and
- * the listing leaves them out by instant.
- */
-function listedFiles() {
-  const now = Date.now()
-  const expiresAt = (filter: Prisma.JsonNullableFilter<'File'>) => ({
-    uploadOptions: { path: ['expiresAt'], ...filter },
-  })
-  return {
-    visibility: 'PUBLIC',
-    OR: [
-      expiresAt({ equals: Prisma.AnyNull }),
-      expiresAt({ gt: new Date(now).toISOString() }),
-      {
-        AND: expiresAt({ gt: new Date(now - 86_400_000).toISOString() }),
-        NOT: expiresAt({ string_ends_with: 'Z' }),
-      },
-      {
-        NOT: {
-          uploadOptions: {
-            path: ['lastAppliedExpiryEvent'],
-            equals: Prisma.AnyNull,
-          },
-        },
-      },
-    ],
-  } satisfies Prisma.FileWhereInput
-}
-
 /** Public reads deliberately omit owner details, tags, private files and subfolders. */
 export async function getSharedFolder(token: string, page = 1) {
   if (!/^[A-Za-z0-9_-]{20,100}$/.test(token)) return null
   if (!Number.isSafeInteger(page) || page < 1 || page > 100000) return null
-  const listed = listedFiles()
   const folder = await prisma.vaultFolder.findUnique({
     where: { shareToken: token },
-    select: {
-      name: true,
-      files: {
-        where: listed,
-        orderBy: [{ uploadedAt: 'desc' }, { id: 'asc' }],
-        skip: (page - 1) * SHARED_FOLDER_PAGE_SIZE,
-        take: SHARED_FOLDER_PAGE_SIZE,
-        select: {
-          id: true,
-          name: true,
-          urlPath: true,
-          mimeType: true,
-          size: true,
-          password: true,
-          uploadOptions: true,
-        },
-      },
-      _count: { select: { files: { where: listed } } },
-    },
+    select: { id: true, name: true },
   })
   if (!folder) return null
+  // `expiryPassed` as SQL, so a page and the total agree on what is left out.
+  const listed = Prisma.sql`
+    "vaultFolderId" = ${folder.id} AND visibility = 'PUBLIC' AND (
+      "uploadOptions"->>'expiresAt' IS NULL
+      OR "uploadOptions"->>'lastAppliedExpiryEvent' IS NOT NULL
+      OR ("uploadOptions"->>'expiresAt')::timestamptz > ${new Date()}::timestamptz
+    )`
+  const [files, [{ total }]] = await Promise.all([
+    prisma.$queryRaw<
+      Pick<File, 'id' | 'name' | 'urlPath' | 'mimeType' | 'size' | 'password'>[]
+    >`
+      SELECT id, name, "urlPath", "mimeType", size, password
+      FROM "File" WHERE ${listed}
+      ORDER BY "uploadedAt" DESC, id
+      LIMIT ${SHARED_FOLDER_PAGE_SIZE}
+      OFFSET ${(page - 1) * SHARED_FOLDER_PAGE_SIZE}`,
+    prisma.$queryRaw<[{ total: number }]>`
+      SELECT count(*)::int AS total FROM "File" WHERE ${listed}`,
+  ])
   return {
     name: folder.name,
     page,
-    total: folder._count.files,
-    pageCount: Math.ceil(folder._count.files / SHARED_FOLDER_PAGE_SIZE),
-    files: folder.files.flatMap((file) => {
-      if (expiryPassed(file.uploadOptions)) return []
+    total,
+    pageCount: Math.ceil(total / SHARED_FOLDER_PAGE_SIZE),
+    files: files.map((file) => {
       const urls = fileUrls(file)
       const preview = !file.password && hasThumbnail(file)
       return {

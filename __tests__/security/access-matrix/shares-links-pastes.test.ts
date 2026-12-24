@@ -283,8 +283,7 @@ suite.sequential(
         'no-options.txt',
         'public-again.txt',
       ])
-      // An older record due within the last day is only left out of the list.
-      expect(view!.total).toBe(7)
+      expect(view!.total).toBe(6)
 
       const link = `/api/oembed?url=${encodeURIComponent(`${MATRIX_ORIGIN}/${uid}/`)}`
       const tile = async (name: string) =>
