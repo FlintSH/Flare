@@ -33,7 +33,10 @@ export function useUploadToken() {
         method: 'POST',
         fallback: failed,
       })
-      client.setQueryData(accountKey('upload-token', scope, TOKEN_PATH), answer)
+      const queryKey = accountKey('upload-token', scope, TOKEN_PATH)
+      // A read still under way could bring the old token back.
+      await client.cancelQueries({ queryKey })
+      client.setQueryData(queryKey, answer)
       toast({
         title: 'Upload token replaced',
         description:

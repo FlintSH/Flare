@@ -29,7 +29,7 @@ export type Gift =
  * Flare's own invite links.
  */
 const CREDENTIAL_WORDS =
-  'token|code|key|secret|signature|sig|password|passwd|pass|pwd|auth|session|sid|otp|ticket|credential|invite|apikey|accesstoken|authtoken|sessionid|token[-_]?hash'.split(
+  'token|code|key|secret|signature|sig|password|passwd|pass|pwd|auth|session|sid|otp|ticket|credential|invite|apikey|accesstoken|authtoken|sessionid|token[-_]?[Hh]ash'.split(
     '|'
   )
 /** The word on its own or after a separator, in any case. */
