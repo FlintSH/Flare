@@ -140,7 +140,7 @@ export async function deleteFile(authority: FileAuthority, id: string) {
         ownerId: file.userId,
       },
     })
-    logger.error('Error deleting file from storage', error as Error, {
+    logger.error('Error deleting file from storage', error, {
       fileId: file.id,
       filePath: file.path,
     })

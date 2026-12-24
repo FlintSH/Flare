@@ -246,11 +246,7 @@ const PLACES: readonly PlaceRule[] = [
       'default access',
       'default visibility',
     ],
-    // As the Uploads section shows it: without profiles, a role that can
-    // upload still sets its own expiry and file naming there.
-    allowed: (user) =>
-      can('uploadProfiles.manage')(user) ||
-      can('files.upload', 'profile.update')(user),
+    allowed: can('uploadProfiles.manage'),
   },
   // API tokens, screenshot tools and agents are one list, Connections, and
   // that is the name search gives it. The two below are parts of it.

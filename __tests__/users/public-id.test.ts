@@ -1,13 +1,12 @@
 import { describe, expect, it, vi } from 'vitest'
 
+import { urlIdSchema, vanityIdSchema } from '@/lib/users/public-id'
 import {
   PUBLIC_ID_PATTERN,
   isReservedPublicId,
   isUrlIdDraft,
-  urlIdSchema,
   vanityIdDraft,
-  vanityIdSchema,
-} from '@/lib/users/public-id'
+} from '@/lib/users/public-id-rules'
 
 // IDs queued here are drawn first; the rest come from the real generator.
 const draws = vi.hoisted(() => [] as string[])

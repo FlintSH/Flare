@@ -7,13 +7,13 @@ import { parseInput, readJson } from '@/lib/http/request'
 import { publicOrigin } from '@/lib/security/public-origin'
 import { generatorProfile } from '@/lib/uploads/profiles'
 
+import { uploaderClients } from '.'
 import {
   SHARE_LINK_PATH,
   UPLOADER_DOWNLOAD_PERMISSION,
   type UploaderClientId,
   type UploaderOptions,
-  uploaderClients,
-} from '.'
+} from './catalog'
 import { bashScript, flameshotScript, spectacleScript } from './scripts'
 
 interface UploaderTarget {

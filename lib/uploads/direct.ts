@@ -39,30 +39,18 @@ export type FixedUpload = {
   authorize?: (tx: Prisma.TransactionClient) => Promise<void>
 }
 
-type UploadLinks = ReturnType<typeof uploadLinks>
-
 /**
  * Store the one file a multipart form sends and publish it. The file is
  * stored as it streams in, before Flare has read the fields after it, so its
  * profile, folder and naming come from the request's headers or query, and
  * the form's fields may only repeat them. A caller that passes `fixed` has
- * chosen all of that itself: the request then supplies only the file, and the
- * answer also names the new file's ID.
+ * chosen all of that itself: the request then supplies only the file.
  */
-export function directUpload(
-  request: Request,
-  user: AuthenticatedUser
-): Promise<UploadLinks>
-export function directUpload(
-  request: Request,
-  user: AuthenticatedUser,
-  fixed: FixedUpload
-): Promise<UploadLinks & { id: string }>
 export async function directUpload(
   request: Request,
   user: AuthenticatedUser,
   fixed?: FixedUpload
-): Promise<UploadLinks | (UploadLinks & { id: string })> {
+) {
   const isPaste = fixed
     ? fixed.isPaste === true
     : request.headers.get('X-Flare-Paste') === 'true'
@@ -117,8 +105,6 @@ export async function directUpload(
       ...(fixed && {
         passwordHash: fixed.passwordHash,
         authorize: fixed.authorize,
-        // These callers hand people a curl command, which names no type.
-        adoptDetectedType: true,
       }),
     })
     return uploadLinks(file, user)

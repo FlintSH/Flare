@@ -15,9 +15,10 @@ import {
   TableRow,
 } from '@/components/ui/table'
 
+import { shortDateTime } from '@/lib/utils'
+
 import { ActionCardHeader } from './action-card-header'
 import { type Refresh, type Run, useRun } from './commands'
-import { shortDateTime } from './shared'
 import type { Delivery, Snapshot } from './types'
 
 const deliveryTone = (status: string) =>

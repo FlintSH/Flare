@@ -64,13 +64,7 @@ export function FileViewerContent({
   const renderViewer = () => {
     switch (file.kind) {
       case 'archive':
-        return (
-          <ArchiveViewer
-            file={file}
-            format={file.archiveFormat}
-            password={password}
-          />
-        )
+        return <ArchiveViewer file={file} password={password} />
       case 'unsupported-archive':
         return (
           <UnsupportedState>

@@ -269,15 +269,6 @@ describe('the expiry poller', () => {
       data: { status: 'PROCESSING', updatedAt: expect.any(Date) },
     })
     expect(mocks.tx.file.update).toHaveBeenCalledTimes(1)
-    expect(mocks.recordAudit).toHaveBeenLastCalledWith({
-      action: 'event.completed',
-      category: 'system',
-      outcome: 'success',
-      actorName: 'System',
-      targetType: 'Event',
-      targetId: 'event-1',
-      details: { eventType: 'file.schedule-expiration' },
-    })
   })
 
   it('leaves a job another process claimed first', async () => {

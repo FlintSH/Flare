@@ -470,7 +470,7 @@ describe('GitHub answer cache', () => {
     await vi.waitFor(() =>
       expect(mocks.loggerWarn).toHaveBeenCalledWith(
         'Update check could not refresh a GitHub answer',
-        { error: 'GitHub update check failed (403)' }
+        { error: new Error('GitHub update check failed (403)') }
       )
     )
 
@@ -498,7 +498,7 @@ describe('GitHub answer cache', () => {
     await vi.waitFor(() =>
       expect(mocks.loggerWarn).toHaveBeenCalledWith(
         'Update check could not refresh a GitHub answer',
-        { error: expect.any(String) }
+        { error: expect.any(Error) }
       )
     )
 

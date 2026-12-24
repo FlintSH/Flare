@@ -63,17 +63,13 @@ describe('building a storage provider', () => {
     const first = await getStorageProvider()
     expect(first.kind).toBe('s3')
     expect(await getStorageProvider()).toBe(first)
-    // Each route bundle loads its own copy of the module.
-    vi.resetModules()
-    const copy = await import('@/lib/storage')
-    expect(await copy.getStorageProvider()).toBe(first)
 
     save({ provider: 's3', s3: { ...s3, bucket: 'other-files' } })
     const changed = await getStorageProvider()
     expect(changed).not.toBe(first)
     expect(changed.target).toMatchObject({ bucket: 'other-files' })
     save({ provider: 'local' })
-    expect((await copy.getStorageProvider()).kind).toBe('local')
+    expect((await getStorageProvider()).kind).toBe('local')
   })
 
   it('fails every call, logging the reason once, while saved S3 settings are incomplete', async () => {

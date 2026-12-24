@@ -10,7 +10,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { auditSettled, configureAuditWriter } from '@/lib/audit'
 import { DEFAULT_APPEARANCE } from '@/lib/customization/schema'
-import { DEFAULT_PERSONAL_EMBED } from '@/lib/embeds/schema'
+import { DEFAULT_PERSONAL_EMBED } from '@/lib/embeds/defaults'
 
 const mocks = vi.hoisted(() => ({
   session: vi.fn(),

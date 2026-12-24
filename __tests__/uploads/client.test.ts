@@ -23,6 +23,7 @@ import {
 } from '@/lib/uploads/resume-store'
 
 const MiB = 1024 * 1024
+const S3 = 'https://s3.example.test/'
 const REQUEST_TOO_LARGE =
   'The upload is larger than the server’s request size limit. Ask your administrator to raise it.'
 const uploaded = {
@@ -124,14 +125,22 @@ type Answer = (request: FakeRequest) => void
 function chunkServer(
   answers: {
     init?: Answer
+    /** What the start answers about the session, beside its ID. */
+    session?: Record<string, unknown>
     part?: (request: FakeRequest, part: number) => void
+    /** The part sent straight to S3, once its URL was asked for. */
+    s3Part?: Answer
+    /** The state of a session found again after a reload. */
+    status?: Answer
     complete?: Answer
   } = {}
 ) {
   const init =
     answers.init ??
     ((request) =>
-      request.respond(200, { data: { uploadId: 'abc123', fileKey: 'k' } }))
+      request.respond(200, {
+        data: { uploadId: 'abc123', fileKey: 'k', ...answers.session },
+      }))
   const part =
     answers.part ??
     ((request, number) =>
@@ -141,11 +150,22 @@ function chunkServer(
     answers.complete ?? ((request) => request.respond(200, uploaded))
   FakeRequest.server = (request) => {
     if (request.url === '/api/files/chunks') return init(request)
-    const number = request.url.match(/\/part\/(\d+)$/)
-    if (number) return part(request, Number(number[1]))
+    if (request.url.startsWith(S3)) return answers.s3Part!(request)
+    const number = request.url.match(/\/part\/(\d+)$/)?.[1]
+    if (number && request.method === 'GET')
+      return request.respond(200, { data: { url: `${S3}part-${number}` } })
+    if (number) return part(request, Number(number))
+    if (request.method === 'GET') return answers.status!(request)
     complete(request)
   }
 }
+/** The sessions started so far. */
+const starts = () =>
+  FakeRequest.sent.filter(({ url }) => url === '/api/files/chunks')
+const partsSent = (prefix: string) =>
+  FakeRequest.sent.filter(
+    ({ method, url }) => method === 'PUT' && url.startsWith(prefix)
+  )
 
 const fields = (request: FakeRequest) =>
   [...(request.body as FormData).entries()].map(([name, value]) => {
@@ -531,93 +551,33 @@ describe('chunked uploads', () => {
   })
 
   it('uploads directly to S3 via presigned URLs and transparently falls back when CORS blocks it', async () => {
-    FakeRequest.server = (request) => {
-      if (request.method === 'POST' && request.url === '/api/files/chunks') {
-        request.respond(200, {
-          data: {
-            uploadId: 's3up',
-            fileKey: 'k',
-            storageProvider: 's3',
-            maxPartSize: 64 * MiB,
-            directMaxPartSize: 512 * MiB,
-          },
-        })
-        return
-      }
-      if (request.method === 'GET' && /\/part\/(\d+)$/.test(request.url)) {
-        const part = request.url.split('/').pop()
-        request.respond(200, {
-          data: { url: `https://s3.example.test/bucket/part-${part}` },
-        })
-        return
-      }
-      if (
-        request.method === 'PUT' &&
-        request.url.startsWith('https://s3.example.test/')
-      ) {
+    chunkServer({
+      session: {
+        storageProvider: 's3',
+        maxPartSize: 64 * MiB,
+        directMaxPartSize: 512 * MiB,
+      },
+      s3Part: (request) => {
         expect(request.withCredentials).toBe(false)
-        const part = request.url.split('-').pop()
-        request.respond(200, '', 'OK', { ETag: `"s3-etag-${part}"` })
-        return
-      }
-      request.respond(200, uploaded)
-    }
-
+        request.respond(200, '', 'OK', { ETag: '"s3-etag"' })
+      },
+    })
     await expect(uploadFile(sized(10 * MiB + 1), {})).resolves.toEqual(uploaded)
-    expect(
-      FakeRequest.sent.filter(
-        (r) =>
-          r.method === 'PUT' && r.url.startsWith('https://s3.example.test/')
-      )
-    ).toHaveLength(3)
+    expect(partsSent(S3)).toHaveLength(3)
 
     resetUploadTransportHints()
     FakeRequest.sent = []
-    FakeRequest.server = (request) => {
-      if (request.method === 'POST' && request.url === '/api/files/chunks') {
-        request.respond(200, {
-          data: { uploadId: 's3cors', fileKey: 'k', storageProvider: 's3' },
-        })
-        return
-      }
-      if (request.method === 'GET' && /\/part\/(\d+)$/.test(request.url)) {
-        request.respond(200, {
-          data: { url: 'https://s3-nocors.example.test/part' },
-        })
-        return
-      }
-      if (
-        request.method === 'PUT' &&
-        request.url.startsWith('https://s3-nocors.example.test/')
-      ) {
-        request.fail()
-        return
-      }
-      if (
-        request.method === 'PUT' &&
-        request.url.startsWith('/api/files/chunks/s3cors/part/')
-      ) {
-        const part = request.url.split('/').pop()
-        request.respond(200, { data: { etag: `"proxy-etag-${part}"` } })
-        return
-      }
-      request.respond(200, uploaded)
-    }
-
+    chunkServer({
+      session: { storageProvider: 's3' },
+      s3Part: (request) => request.fail(),
+    })
     await expect(
       uploadFile(sized(10 * MiB + 1), {}, undefined, undefined, {
         partConcurrency: 1,
       })
     ).resolves.toEqual(uploaded)
-
     expect(FakeRequest.sent.filter((r) => r.method === 'GET')).toHaveLength(1)
-    expect(
-      FakeRequest.sent.filter(
-        (r) =>
-          r.method === 'PUT' &&
-          r.url.startsWith('/api/files/chunks/s3cors/part/')
-      )
-    ).toHaveLength(3)
+    expect(partsSent('/api/files/chunks/abc123/part/')).toHaveLength(3)
   })
 
   it('show the server’s reason when a part is refused', async () => {
@@ -686,6 +646,275 @@ describe('chunked uploads', () => {
   ])('report %s', async (_case, answers, message) => {
     chunkServer(answers)
     await expect(uploadFile(sized(10 * MiB + 1), {})).rejects.toThrow(message)
+  })
+
+  it('recovers from proxy bare 413 even after a smaller tail part succeeded concurrently', async () => {
+    // 105 MiB uses 8 MiB parts (13 x 8 MiB + 1 x 1 MiB tail).
+    // Simulate the small tail succeeding before an 8 MiB part returns bare proxy 413.
+    const big = new File([new Uint8Array(1)], 'large.bin', {
+      type: 'application/octet-stream',
+    })
+    Object.defineProperty(big, 'size', { value: 105 * MiB })
+    big.slice = ((start = 0, end = 105 * MiB) =>
+      ({ size: Math.max(0, end - start) }) as Blob) as File['slice']
+
+    chunkServer({
+      session: { storageProvider: 'local', maxPartSize: 1024 * MiB },
+      part: (request) => {
+        const tooLarge = (request.body as Blob).size > 5 * MiB
+        if (starts().length === 1 && tooLarge)
+          request.respond(413, '<html>413 Request Entity Too Large</html>')
+        else request.respond(200, { data: { etag: `"e-${request.url}"` } })
+      },
+    })
+
+    // Run with concurrency 14 so the 1 MiB tail (part 14) succeeds while 8 MiB parts get 413.
+    const result = await uploadFile(
+      big,
+      { visibility: 'PUBLIC' },
+      undefined,
+      undefined,
+      {
+        partConcurrency: 14,
+      }
+    )
+    expect(result).toEqual(uploaded)
+    expect(starts()).toHaveLength(2)
+  })
+
+  it('restarts with proxy-sized parts when direct S3 upload falls back for >64 MiB parts', async () => {
+    // 610 GiB uses 66 MiB parts on direct S3 (1 GiB cap), which exceeds Flare's 64 MiB S3 proxy cap.
+    const GiB = 1024 * MiB
+    const hugeSize = 610 * GiB
+    const huge = new File([new Uint8Array(1)], 'huge.iso', {
+      type: 'application/octet-stream',
+    })
+    Object.defineProperty(huge, 'size', { value: hugeSize })
+    huge.slice = ((start = 0, end = hugeSize) =>
+      ({ size: Math.max(0, end - start) }) as Blob) as File['slice']
+
+    const abortedIds: string[] = []
+    chunkServer({
+      init: (request) =>
+        request.respond(200, {
+          data: {
+            uploadId: `s3-${starts().length}`,
+            fileKey: 'k',
+            storageProvider: 's3',
+            maxPartSize: 64 * MiB,
+            directMaxPartSize: 1024 * MiB,
+          },
+        }),
+      // CORS refuses the part sent straight to S3.
+      s3Part: (request) => request.fail(),
+      // Stops here: the restarted session has 9,760 parts.
+      part: (request) =>
+        request.respond(403, { error: 'Stop test after verifying restart' }),
+    })
+
+    const fetchSpy = vi
+      .spyOn(globalThis, 'fetch')
+      .mockImplementation(async (url) => {
+        abortedIds.push(String(url))
+        return new Response(JSON.stringify({ data: { cancelled: true } }), {
+          status: 200,
+        })
+      })
+
+    await expect(
+      uploadFile(huge, { visibility: 'PUBLIC' }, undefined, undefined, {
+        partConcurrency: 1,
+      })
+    ).rejects.toThrow('Stop test after verifying restart')
+
+    fetchSpy.mockRestore()
+    expect(starts()).toHaveLength(2)
+    expect(JSON.parse(String(starts()[1].body)).partSize).toBe(64 * MiB)
+    expect(abortedIds[0]).toContain('/api/files/chunks/s3-1')
+    const proxied = partsSent('/api/files/chunks/')
+    expect(proxied.length).toBeGreaterThan(0)
+    for (const { body } of proxied)
+      expect((body as Blob).size).toBeLessThanOrEqual(64 * MiB)
+  })
+
+  it('verifies every part hash before reusing a completed cross-reload session', async () => {
+    const storage = new Map<string, string>()
+    vi.stubGlobal('window', {
+      localStorage: {
+        getItem: (k: string) => storage.get(k) ?? null,
+        setItem: (k: string, v: string) => {
+          storage.set(k, v)
+        },
+        removeItem: (k: string) => {
+          storage.delete(k)
+        },
+      },
+    })
+
+    const size = 12 * MiB
+    const partSize = 5 * MiB
+    const bytesA = new Uint8Array(size)
+    const bytesB = new Uint8Array(size)
+    // Identical head (64 KiB) and tail (64 KiB), differing only in part 2 (middle).
+    bytesA[6 * MiB] = 0xaa
+    bytesB[6 * MiB] = 0xbb
+
+    const fileA = new File([bytesA], 'disk.img', {
+      type: 'application/octet-stream',
+      lastModified: 1_700_000_000_000,
+    })
+    const fileB = new File([bytesB], 'disk.img', {
+      type: 'application/octet-stream',
+      lastModified: 1_700_000_000_000,
+    })
+
+    const partHashesA = await Promise.all([
+      sha256Hex(bytesA.subarray(0, 5 * MiB)),
+      sha256Hex(bytesA.subarray(5 * MiB, 10 * MiB)),
+      sha256Hex(bytesA.subarray(10 * MiB, 12 * MiB)),
+    ])
+    const fpA = await fingerprintFile(fileA)
+    const fpB = await fingerprintFile(fileB)
+    expect(fpA).toBe(fpB)
+
+    const options = { visibility: 'PUBLIC' as const }
+    const digest = resumeOptionsDigest(options)!
+    const completedFileA: UploadResponse = {
+      id: 'file-a',
+      url: 'https://files.example/alice/disk-a.img',
+      pageUrl: 'https://files.example/alice/disk-a.img',
+      name: 'disk.img',
+      size,
+      type: 'application/octet-stream',
+    }
+    const freshFileB: UploadResponse = {
+      id: 'file-b',
+      url: 'https://files.example/alice/disk-b.img',
+      pageUrl: 'https://files.example/alice/disk-b.img',
+      name: 'disk.img',
+      size,
+      type: 'application/octet-stream',
+    }
+
+    let returnEmptyParts = false
+    chunkServer({
+      session: { storageProvider: 'local', maxPartSize: 1024 * MiB },
+      status: (request) =>
+        request.respond(200, {
+          data: {
+            size,
+            partSize,
+            storageProvider: 'local',
+            completed: true,
+            parts: returnEmptyParts
+              ? []
+              : [5, 5, 2].map((mib, index) => ({
+                  PartNumber: index + 1,
+                  ETag: `"loc-${index + 1}"`,
+                  size: mib * MiB,
+                  sha256: partHashesA[index],
+                })),
+            file: completedFileA,
+          },
+        }),
+      complete: (request) => request.respond(200, freshFileB),
+    })
+
+    // 1. Exact same fileA verifies all 3 parts and reuses completedFileA without re-uploading.
+    rememberResumeSession('acct-1', {
+      fingerprint: fpA,
+      optionsDigest: digest,
+      uploadId: 'up-a',
+      partSize,
+      expiresAt: Date.now() + 3600_000,
+    })
+    const resA = await uploadFile(fileA, options, undefined, undefined, {
+      accountId: 'acct-1',
+    })
+    expect(resA).toEqual(completedFileA)
+    expect(starts()).toHaveLength(0)
+
+    // The same on plain HTTP, where browsers have no SubtleCrypto.
+    rememberResumeSession('acct-1', {
+      fingerprint: fpA,
+      optionsDigest: digest,
+      uploadId: 'up-a',
+      partSize,
+      expiresAt: Date.now() + 3600_000,
+    })
+    const secure = crypto
+    vi.stubGlobal('crypto', {})
+    expect(
+      await uploadFile(fileA, options, undefined, undefined, {
+        accountId: 'acct-1',
+      })
+    ).toEqual(completedFileA)
+    expect(starts()).toHaveLength(0)
+    vi.stubGlobal('crypto', secure)
+
+    // 2. Different fileB (same head/tail/mtime, different middle) fails part 2 hash check and uploads fresh.
+    rememberResumeSession('acct-1', {
+      fingerprint: fpA,
+      optionsDigest: digest,
+      uploadId: 'up-a',
+      partSize,
+      expiresAt: Date.now() + 3600_000,
+    })
+    const resB = await uploadFile(fileB, options, undefined, undefined, {
+      accountId: 'acct-1',
+    })
+    expect(resB).toEqual(freshFileB)
+    expect(starts()).toHaveLength(1)
+
+    // 3. Completed session with no recorded part hashes fails closed and uploads fresh.
+    returnEmptyParts = true
+    rememberResumeSession('acct-1', {
+      fingerprint: fpA,
+      optionsDigest: digest,
+      uploadId: 'up-a',
+      partSize,
+      expiresAt: Date.now() + 3600_000,
+    })
+    const resUnverified = await uploadFile(
+      fileA,
+      options,
+      undefined,
+      undefined,
+      {
+        accountId: 'acct-1',
+      }
+    )
+    expect(resUnverified).toEqual(freshFileB)
+    expect(starts()).toHaveLength(2)
+
+    clearAccountResumeSessions('acct-1')
+  })
+})
+
+describe('a whole file a proxy refuses', () => {
+  it('goes up in parts, whose retries don’t send the whole file again', async () => {
+    let whole = 0
+    let parts = 0
+    FakeRequest.server = (request) => {
+      if (request.url === '/api/files') {
+        whole += 1
+        request.respond(413, '<html>Too large</html>', 'Payload Too Large')
+      } else if (request.url === '/api/files/chunks') {
+        request.respond(200, { data: { uploadId: 'abc123', fileKey: 'k' } })
+      } else {
+        parts += 1
+        request.respond(503, '', 'Service Unavailable')
+      }
+    }
+    await expect(
+      uploadFile(sized(6 * MiB), {}, undefined, undefined, {
+        maxRetries: 2,
+        retryBaseMs: 0,
+        partConcurrency: 1,
+      })
+    ).rejects.toMatchObject({ status: 503 })
+    expect(whole).toBe(1)
+    expect(parts).toBe(3)
   })
 })
 
@@ -766,319 +995,5 @@ describe('refusals that a retry cannot fix', () => {
     expect(refusedForGood(new UploadFailure('Conflict', 409))).toBe(false)
     expect(refusedForGood(new UploadFailure('Down', 503))).toBe(false)
     expect(refusedForGood(new Error('Network error'))).toBe(false)
-  })
-
-  it('recovers from proxy bare 413 even after a smaller tail part succeeded concurrently', async () => {
-    // 105 MiB uses 8 MiB parts (13 x 8 MiB + 1 x 1 MiB tail).
-    // Simulate the small tail succeeding before an 8 MiB part returns bare proxy 413.
-    const big = new File([new Uint8Array(1)], 'large.bin', {
-      type: 'application/octet-stream',
-    })
-    Object.defineProperty(big, 'size', { value: 105 * MiB })
-    big.slice = ((start = 0, end = 105 * MiB) =>
-      ({ size: Math.max(0, end - start) }) as Blob) as File['slice']
-
-    let initCount = 0
-    FakeRequest.server = (request) => {
-      if (request.method === 'POST' && request.url === '/api/files/chunks') {
-        initCount += 1
-        request.respond(200, {
-          data: {
-            uploadId: `up-${initCount}`,
-            fileKey: `k-${initCount}`,
-            storageProvider: 'local',
-            maxPartSize: 1024 * MiB,
-            expiresAt: new Date(Date.now() + 3600_000).toISOString(),
-          },
-        })
-        return
-      }
-      if (request.method === 'PUT' && request.url.includes('/part/')) {
-        const chunkSize = (request.body as { size?: number })?.size ?? 0
-        if (initCount === 1 && chunkSize > 5 * MiB) {
-          request.respond(413, '<html>413 Request Entity Too Large</html>')
-        } else {
-          request.respond(200, { data: { etag: `"e-${request.url}"` } })
-        }
-        return
-      }
-      if (request.method === 'POST' && request.url.endsWith('/complete')) {
-        request.respond(200, uploaded)
-        return
-      }
-      request.respond(200, { data: { cancelled: true } })
-    }
-
-    // Run with concurrency 14 so the 1 MiB tail (part 14) succeeds while 8 MiB parts get 413.
-    const result = await uploadFile(
-      big,
-      { visibility: 'PUBLIC' },
-      undefined,
-      undefined,
-      {
-        partConcurrency: 14,
-      }
-    )
-    expect(result).toEqual(uploaded)
-    expect(initCount).toBe(2)
-  })
-
-  it('restarts with proxy-sized parts when direct S3 upload falls back for >64 MiB parts', async () => {
-    // 610 GiB uses 66 MiB parts on direct S3 (1 GiB cap), which exceeds Flare's 64 MiB S3 proxy cap.
-    const GiB = 1024 * MiB
-    const hugeSize = 610 * GiB
-    const huge = new File([new Uint8Array(1)], 'huge.iso', {
-      type: 'application/octet-stream',
-    })
-    Object.defineProperty(huge, 'size', { value: hugeSize })
-    huge.slice = ((start = 0, end = hugeSize) =>
-      ({ size: Math.max(0, end - start) }) as Blob) as File['slice']
-
-    const initBodies: Array<{ partSize?: number }> = []
-    const seenProxyPartSizes: number[] = []
-    const abortedIds: string[] = []
-
-    FakeRequest.server = (request) => {
-      if (request.method === 'POST' && request.url === '/api/files/chunks') {
-        const parsed = JSON.parse(String(request.body)) as { partSize?: number }
-        initBodies.push(parsed)
-        request.respond(200, {
-          data: {
-            uploadId: `s3-${initBodies.length}`,
-            fileKey: `k-${initBodies.length}`,
-            storageProvider: 's3',
-            maxPartSize: 64 * MiB,
-            directMaxPartSize: 1024 * MiB,
-            expiresAt: new Date(Date.now() + 3600_000).toISOString(),
-          },
-        })
-        return
-      }
-      if (request.method === 'GET' && request.url.includes('/part/')) {
-        request.respond(200, {
-          data: { url: 'https://s3.example.test/presigned' },
-        })
-        return
-      }
-      if (request.url === 'https://s3.example.test/presigned') {
-        // Simulate CORS failure on direct S3 PUT.
-        request.fail()
-        return
-      }
-      if (request.method === 'PUT' && request.url.includes('/part/')) {
-        const chunkSize = (request.body as { size?: number })?.size ?? 0
-        seenProxyPartSizes.push(chunkSize)
-        // Abort after verifying the restarted session uses <= 64 MiB parts so we don't iterate 9,760 parts in a unit test.
-        request.respond(403, { error: 'Stop test after verifying restart' })
-        return
-      }
-      request.respond(200, { data: { cancelled: true } })
-    }
-
-    const fetchSpy = vi
-      .spyOn(globalThis, 'fetch')
-      .mockImplementation(async (url) => {
-        abortedIds.push(String(url))
-        return new Response(JSON.stringify({ data: { cancelled: true } }), {
-          status: 200,
-        })
-      })
-
-    await expect(
-      uploadFile(huge, { visibility: 'PUBLIC' }, undefined, undefined, {
-        partConcurrency: 1,
-      })
-    ).rejects.toThrow('Stop test after verifying restart')
-
-    fetchSpy.mockRestore()
-    expect(initBodies).toHaveLength(2)
-    expect(initBodies[1]!.partSize).toBe(64 * MiB)
-    expect(abortedIds[0]).toContain('/api/files/chunks/s3-1')
-    expect(seenProxyPartSizes.every((s) => s <= 64 * MiB)).toBe(true)
-    expect(seenProxyPartSizes.length).toBeGreaterThan(0)
-  })
-
-  it('verifies every part hash before reusing a completed cross-reload session', async () => {
-    const storage = new Map<string, string>()
-    vi.stubGlobal('window', {
-      localStorage: {
-        getItem: (k: string) => storage.get(k) ?? null,
-        setItem: (k: string, v: string) => {
-          storage.set(k, v)
-        },
-        removeItem: (k: string) => {
-          storage.delete(k)
-        },
-      },
-    })
-
-    const size = 12 * MiB
-    const partSize = 5 * MiB
-    const bytesA = new Uint8Array(size)
-    const bytesB = new Uint8Array(size)
-    // Identical head (64 KiB) and tail (64 KiB), differing only in part 2 (middle).
-    bytesA[6 * MiB] = 0xaa
-    bytesB[6 * MiB] = 0xbb
-
-    const fileA = new File([bytesA], 'disk.img', {
-      type: 'application/octet-stream',
-      lastModified: 1_700_000_000_000,
-    })
-    const fileB = new File([bytesB], 'disk.img', {
-      type: 'application/octet-stream',
-      lastModified: 1_700_000_000_000,
-    })
-
-    const partHashesA = await Promise.all([
-      sha256Hex(bytesA.subarray(0, 5 * MiB)),
-      sha256Hex(bytesA.subarray(5 * MiB, 10 * MiB)),
-      sha256Hex(bytesA.subarray(10 * MiB, 12 * MiB)),
-    ])
-    const fpA = await fingerprintFile(fileA)
-    const fpB = await fingerprintFile(fileB)
-    expect(fpA).toBe(fpB)
-
-    const options = { visibility: 'PUBLIC' as const }
-    const digest = resumeOptionsDigest(options)!
-    const completedFileA: UploadResponse = {
-      id: 'file-a',
-      url: 'https://files.example/alice/disk-a.img',
-      pageUrl: 'https://files.example/alice/disk-a.img',
-      name: 'disk.img',
-      size,
-      type: 'application/octet-stream',
-    }
-    const freshFileB: UploadResponse = {
-      id: 'file-b',
-      url: 'https://files.example/alice/disk-b.img',
-      pageUrl: 'https://files.example/alice/disk-b.img',
-      name: 'disk.img',
-      size,
-      type: 'application/octet-stream',
-    }
-
-    let initCalls = 0
-    let returnEmptyParts = false
-    FakeRequest.server = (request) => {
-      if (
-        request.method === 'GET' &&
-        request.url === '/api/files/chunks/up-a'
-      ) {
-        request.respond(200, {
-          data: {
-            uploadId: 'up-a',
-            filename: 'disk.img',
-            size,
-            partSize,
-            storageProvider: 'local',
-            maxPartSize: 1024 * MiB,
-            expiresAt: new Date(Date.now() + 3600_000).toISOString(),
-            completed: true,
-            parts: returnEmptyParts
-              ? []
-              : [
-                  {
-                    PartNumber: 1,
-                    ETag: '"loc-1"',
-                    size: 5 * MiB,
-                    sha256: partHashesA[0],
-                  },
-                  {
-                    PartNumber: 2,
-                    ETag: '"loc-2"',
-                    size: 5 * MiB,
-                    sha256: partHashesA[1],
-                  },
-                  {
-                    PartNumber: 3,
-                    ETag: '"loc-3"',
-                    size: 2 * MiB,
-                    sha256: partHashesA[2],
-                  },
-                ],
-            file: completedFileA,
-            effectiveOptions: {
-              visibility: 'PUBLIC',
-              hasPassword: false,
-            },
-          },
-        })
-        return
-      }
-      if (request.method === 'POST' && request.url === '/api/files/chunks') {
-        initCalls += 1
-        request.respond(200, {
-          data: {
-            uploadId: `up-fresh-${initCalls}`,
-            fileKey: `k-fresh-${initCalls}`,
-            storageProvider: 'local',
-            maxPartSize: 1024 * MiB,
-            expiresAt: new Date(Date.now() + 3600_000).toISOString(),
-          },
-        })
-        return
-      }
-      if (request.method === 'PUT' && request.url.includes('/part/')) {
-        request.respond(200, { data: { etag: `"e-${request.url}"` } })
-        return
-      }
-      if (request.method === 'POST' && request.url.endsWith('/complete')) {
-        request.respond(200, freshFileB)
-        return
-      }
-      request.respond(200, { data: { cancelled: true } })
-    }
-
-    // 1. Exact same fileA verifies all 3 parts and reuses completedFileA without re-uploading.
-    rememberResumeSession('acct-1', {
-      fingerprint: fpA,
-      optionsDigest: digest,
-      uploadId: 'up-a',
-      partSize,
-      expiresAt: Date.now() + 3600_000,
-    })
-    const resA = await uploadFile(fileA, options, undefined, undefined, {
-      accountId: 'acct-1',
-    })
-    expect(resA).toEqual(completedFileA)
-    expect(initCalls).toBe(0)
-
-    // 2. Different fileB (same head/tail/mtime, different middle) fails part 2 hash check and uploads fresh.
-    rememberResumeSession('acct-1', {
-      fingerprint: fpA,
-      optionsDigest: digest,
-      uploadId: 'up-a',
-      partSize,
-      expiresAt: Date.now() + 3600_000,
-    })
-    const resB = await uploadFile(fileB, options, undefined, undefined, {
-      accountId: 'acct-1',
-    })
-    expect(resB).toEqual(freshFileB)
-    expect(initCalls).toBe(1)
-
-    // 3. Completed session with no recorded part hashes fails closed and uploads fresh.
-    returnEmptyParts = true
-    rememberResumeSession('acct-1', {
-      fingerprint: fpA,
-      optionsDigest: digest,
-      uploadId: 'up-a',
-      partSize,
-      expiresAt: Date.now() + 3600_000,
-    })
-    const resUnverified = await uploadFile(
-      fileA,
-      options,
-      undefined,
-      undefined,
-      {
-        accountId: 'acct-1',
-      }
-    )
-    expect(resUnverified).toEqual(freshFileB)
-    expect(initCalls).toBe(2)
-
-    clearAccountResumeSessions('acct-1')
-    vi.unstubAllGlobals()
   })
 })

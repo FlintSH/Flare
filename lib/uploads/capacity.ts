@@ -5,7 +5,7 @@ import {
   type PermissionSubject,
   hasPermission,
 } from '@/lib/permissions/catalog'
-import { OVER_SIZE_LIMIT } from '@/lib/uploads/refusals'
+import { OVER_QUOTA, OVER_SIZE_LIMIT } from '@/lib/uploads/refusals'
 import { mbToBytes } from '@/lib/utils/size'
 
 /** An account's total storage allowance in bytes, or null when it has none. */
@@ -43,19 +43,12 @@ export function uploadCapacity(
   return {
     fileBytes,
     quotaBytes:
-      quota === null
-        ? Infinity
-        : Number.isFinite(usedMb)
-          ? quota - mbToBytes(Math.max(0, usedMb))
-          : -Infinity,
+      quota === null ? Infinity : quota - mbToBytes(Math.max(0, usedMb)),
   }
 }
 
 export function overCapacity(limit: 'size' | 'quota') {
-  return new HttpError(
-    413,
-    limit === 'size' ? OVER_SIZE_LIMIT : 'This would exceed your storage quota.'
-  )
+  return new HttpError(413, limit === 'size' ? OVER_SIZE_LIMIT : OVER_QUOTA)
 }
 
 /**
@@ -67,10 +60,8 @@ export function assertFits(
   sizes: number | readonly number[]
 ) {
   const files = typeof sizes === 'number' ? [sizes] : sizes
-  if (files.some((size) => !Number.isFinite(size) || size < 0))
-    throw new HttpError(400, 'Invalid file size.')
-  if (files.some((size) => !(size <= capacity.fileBytes)))
+  if (files.some((size) => size > capacity.fileBytes))
     throw overCapacity('size')
-  if (!(files.reduce((total, size) => total + size, 0) <= capacity.quotaBytes))
+  if (files.reduce((total, size) => total + size, 0) > capacity.quotaBytes)
     throw overCapacity('quota')
 }

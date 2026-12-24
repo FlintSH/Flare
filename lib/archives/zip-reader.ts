@@ -163,7 +163,6 @@ export async function indexZip(
   for (let count = 0; count < layout.entryCount; count++) {
     // Parsing runs on the main thread; let other requests in now and then.
     if (count && count % YIELD_ENTRIES === 0) {
-      // react-doctor-disable-next-line react-doctor/async-await-in-loop -- deliberately yields to other requests while parsing
       await nextTurn()
       limits.signal?.throwIfAborted()
     }
@@ -254,14 +253,14 @@ export async function indexZip(
     }
     const localOffset = headerOffset + layout.shift
     if (
-      !directoryEntry &&
-      !issue &&
-      (localOffset + 30 + compressedSize > layout.directoryStart ||
-        (method === 0 && compressedSize !== size) ||
-        // Deflate cannot expand data by more than about 1032:1.
-        (method === 8 && size > compressedSize * 1032 + 1024))
+      directoryEntry
+        ? size > 0
+        : localOffset + 30 + compressedSize > layout.directoryStart ||
+          (method === 0 && compressedSize !== size) ||
+          // Deflate cannot expand data by more than about 1032:1.
+          (method === 8 && size > compressedSize * 1032 + 1024)
     )
-      issue = 'damaged'
+      issue ??= 'damaged'
     index.add({
       path: normalized.path,
       type: directoryEntry ? 'directory' : 'file',
@@ -269,7 +268,6 @@ export async function indexZip(
       ...(issue ? { issue } : {}),
       offset: localOffset,
       method,
-      flags,
       crc32: checksum,
       compressedSize,
     })

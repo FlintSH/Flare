@@ -111,7 +111,6 @@ function context(
     request: new Request(`${ORIGIN}/api/mcp`, { method: 'POST' }),
     origin: overrides.origin ?? ORIGIN,
     moderating: null,
-    mayModerate: false,
     requireModeration: () => {},
     allows: () => true,
     recheck: async () => {},
@@ -242,6 +241,7 @@ describe('upload_file', () => {
       options: {},
       filename: 'notes.md',
       isPaste: undefined,
+      authorize: expect.any(Function),
     })
     expect(answer).toEqual({
       file: {
@@ -674,7 +674,12 @@ describe('create_paste', () => {
     expect(file.type).toBe('text/plain')
     expect(bytes.toString()).toBe('SELECT 1;')
     expect(account).toBe(toolContext.principal.user)
-    expect(fixed).toEqual({ options: {}, filename: 'paste.txt', isPaste: true })
+    expect(fixed).toEqual({
+      options: {},
+      filename: 'paste.txt',
+      isPaste: true,
+      authorize: expect.any(Function),
+    })
     expect(answer.file).toMatchObject({
       id: 'file-1',
       name: 'paste.txt',
@@ -705,6 +710,7 @@ describe('create_paste', () => {
         tagIds: ['tag-invoice'],
         profileId: 'profile-docs',
       },
+      authorize: expect.any(Function),
     })
   })
 

@@ -2,7 +2,7 @@
 
 import { apiRequest } from '@/lib/client/request'
 import { LIBRARY_LISTS } from '@/lib/library/changes'
-import type { TagView } from '@/lib/tags/schema'
+import type { TagView } from '@/lib/tags/constants'
 
 import { useLibraryList } from '@/hooks/use-library-list'
 

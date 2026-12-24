@@ -44,9 +44,10 @@ export type ToolContext = {
    * `account` itself is not among `run`'s arguments.
    */
   moderating: string | null
-  /** Whether this connection may use the tool on other accounts' content. */
-  mayModerate: boolean
-  /** Refuse the call, saying what is missing, unless `mayModerate`. */
+  /**
+   * Refuse the call, saying what is missing, unless this connection may use
+   * the tool on other accounts' content.
+   */
   requireModeration(): void
   /**
    * Whether the credential and role allow an effect the tool's row names.

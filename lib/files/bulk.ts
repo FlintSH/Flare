@@ -42,7 +42,7 @@ export async function eachFile<File>(
       const index = next++
       const file = files[index]
       try {
-        // react-doctor-disable-next-line react-doctor/async-await-in-loop -- a few workers share the queue, so the server changes the account's files in turn
+        // A few workers share the queue, so the server changes the account's files in turn.
         await change(file)
         outcomes[index] = { file }
       } catch (error) {

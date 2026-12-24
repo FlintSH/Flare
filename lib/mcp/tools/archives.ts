@@ -17,7 +17,7 @@ import { setAuditTarget } from '@/lib/audit'
 import { prisma } from '@/lib/database/prisma'
 import { fileKind } from '@/lib/files/file-kind'
 import { fileUrls } from '@/lib/files/urls'
-import { FOLDER_NAME_MAX_LENGTH } from '@/lib/folders/schema'
+import { FOLDER_NAME_MAX_LENGTH } from '@/lib/folders/constants'
 import { HttpError } from '@/lib/http/errors'
 
 import type { AgentPrincipal } from '../auth'

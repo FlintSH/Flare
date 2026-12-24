@@ -26,7 +26,6 @@ export const newFilePasswordSchema = z.string().superRefine((value, ctx) => {
     })
 })
 
-/** The message for a rejected password field, if that is what failed. */
 export function filePasswordIssue(error: unknown): string | null {
   if (!(error instanceof z.ZodError)) return null
   const issue = error.issues.find((entry) => entry.path.at(-1) === 'password')

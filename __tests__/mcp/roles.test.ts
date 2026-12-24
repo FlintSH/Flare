@@ -111,7 +111,6 @@ function contextFor(permissions: readonly Permission[]): ToolContext {
     request: new Request('https://flare.test/api/mcp', { method: 'POST' }),
     origin: 'https://flare.test',
     moderating: null,
-    mayModerate: false,
     requireModeration: () => {},
     allows: () => {
       throw new Error('The role tools have no effects')

@@ -165,6 +165,26 @@ describe('validateFileType', () => {
     expect(result.detectedType).toBe('application/x-msdownload')
   })
 
+  it.each([
+    'BMW is a car maker.',
+    'ID3 tags are music.',
+    'MZ is a prefix.',
+    'GIF is a format.',
+    '%PDF is a header.',
+    '<?xml version="1.0"?><feed/>',
+  ])('accepts text that begins like another format: %s', async (text) => {
+    const result = await validateFileType(Buffer.from(text), 'text/plain')
+    expect(result.valid).toBe(true)
+    expect(result.detectedType).not.toBeNull()
+  })
+
+  it.each([PNG, JPEG, GIF, ZIP, EXE])(
+    'rejects a binary file claimed as text',
+    async (bytes) => {
+      expect((await validateFileType(bytes, 'text/plain')).valid).toBe(false)
+    }
+  )
+
   it('passes through undetectable/text content as valid', async () => {
     const text = Buffer.from('just some plain text, nothing magic here')
     const result = await validateFileType(text, 'text/plain')

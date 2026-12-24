@@ -31,16 +31,16 @@ import {
 import { getUserAccess } from '@/lib/permissions/server'
 import { publicOrigin } from '@/lib/security/public-origin'
 import { encryptSecret } from '@/lib/security/secret-box'
+import type { UploadProfileOptions } from '@/lib/uploads/defaults'
 import { findOwnedProfile, withOwnedReferences } from '@/lib/uploads/profiles'
 import {
-  type UploadProfileOptions,
   savedUploadOptionsSchema,
   uploadProfileOptionsSchema,
 } from '@/lib/uploads/schema'
 import {
   UPLOADER_CLIENT_IDS,
   type UploaderClientId,
-} from '@/lib/uploads/uploader-clients'
+} from '@/lib/uploads/uploader-clients/catalog'
 import {
   type UploaderFile,
   uploaderFile,
@@ -1003,7 +1003,11 @@ async function testWebhook(tx: Transaction, userId: string, id: string) {
   return { ok: true }
 }
 
-async function retryDelivery(tx: Transaction, userId: string, id: string) {
+export async function retryDelivery(
+  tx: Transaction,
+  userId: string,
+  id: string
+) {
   await lockWebhookQueue(tx, userId)
   const delivery = await tx.webhookDelivery.findFirst({
     where: { id, status: 'failed', webhook: { userId, enabled: true } },

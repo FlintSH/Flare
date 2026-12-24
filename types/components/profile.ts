@@ -1,7 +1,7 @@
 import type { AppearanceDocument } from '@/lib/customization/schema'
-import type { PersonalEmbed } from '@/lib/embeds/schema'
+import type { PersonalEmbed } from '@/lib/embeds/defaults'
 import type { PROFILE_SECTIONS } from '@/lib/preferences/navigation'
-import type { UploadProfileOptions } from '@/lib/uploads/schema'
+import type { UploadProfileOptions } from '@/lib/uploads/defaults'
 
 export interface User {
   id: string
@@ -11,13 +11,10 @@ export interface User {
   storageUsed: number
   roles: import('@/lib/permissions/catalog').RoleSummary[]
   permissions: string[]
-  randomizeFileUrls: boolean
   urlId: string
   vanityId: string | null
   fileCount: number
   shortUrlCount: number
-  defaultFileExpiration: 'DISABLED' | 'HOUR' | 'DAY' | 'WEEK' | 'MONTH' | null
-  defaultFileExpirationAction: 'DELETE' | 'SET_PRIVATE' | null
 }
 
 export interface ProfileClientProps {

@@ -1,9 +1,3 @@
-export const timestamp = (at: string) =>
-  new Date(at).toLocaleString(undefined, {
-    dateStyle: 'medium',
-    timeStyle: 'short',
-  })
-
 export function duration(seconds: number) {
   if (seconds >= 86400)
     return `${Math.floor(seconds / 86400)}d ${Math.floor((seconds % 86400) / 3600)}h`

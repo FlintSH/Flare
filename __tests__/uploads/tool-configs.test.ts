@@ -11,12 +11,12 @@ import {
   requestUploadOptions,
   resolveUploadOptions,
 } from '@/lib/uploads/options'
+import { uploaderClients } from '@/lib/uploads/uploader-clients'
 import {
   UPLOADER_CLIENT_IDS,
   type UploaderClientId,
   uploaderClientRequest,
-  uploaderClients,
-} from '@/lib/uploads/uploader-clients'
+} from '@/lib/uploads/uploader-clients/catalog'
 
 const mocks = vi.hoisted(() => ({
   session: vi.fn(),
@@ -352,6 +352,14 @@ describe.each(clients)('$name setup download', ({ id }) => {
       `attachment; filename="jane--mac---user-${downloads[id].name}"`
     )
   })
+})
+
+it('names a file after an account without a name', async () => {
+  mocks.user.mockResolvedValue({ ...owner, name: null })
+  const response = await download('bash')
+  expect(response.headers.get('content-disposition')).toBe(
+    'attachment; filename="user-upload.sh"'
+  )
 })
 
 describe('script options', () => {

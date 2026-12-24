@@ -2,23 +2,11 @@
 import { z } from 'zod'
 
 import {
-  type AccountShortLink,
-  type AccountShortLinkPage,
   SHORT_CODE_MAX_LENGTH,
   SHORT_CODE_PATTERN,
   SHORT_CODE_PATTERN_MESSAGE,
   SHORT_LINK_SCHEME_MESSAGE,
-  type ShortLink,
-  shortLinkUrl,
 } from './url'
-
-export {
-  type AccountShortLink,
-  type AccountShortLinkPage,
-  SHORT_CODE_MAX_LENGTH,
-  type ShortLink,
-  shortLinkUrl,
-}
 
 const destination = z
   .string()

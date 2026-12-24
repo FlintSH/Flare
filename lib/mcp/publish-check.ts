@@ -119,13 +119,12 @@ export async function stillAllowed(
  * principal, the session version the account is on as the call starts, and
  * the last check on the credential.
  *
- * The services read access again under the account's locks, in the
- * transaction that publishes what they made and when a slow read is
- * rechecked. There they refuse if the account was signed out everywhere
- * meanwhile, as they do for the browser, and run this check: the credential
- * must still hold the scopes of `tool`. Its row is taken after the role lock
- * and the account's row, which the services hold by then, the order uploads
- * take it in (see `lib/oauth/connections.ts`).
+ * The services read access again in the transaction that publishes what they
+ * made and when a slow read is rechecked. There they refuse if the account
+ * was signed out everywhere meanwhile, as they do for the browser, and run
+ * this check: the credential must still hold the scopes of `tool`. When
+ * publishing, its row is taken after the role lock and the account's row, the
+ * order uploads take it in (see `lib/oauth/connections.ts`).
  */
 export async function archiveActor(
   principal: AgentPrincipal,
@@ -158,8 +157,8 @@ export async function archiveActor(
  * `tool`, read through `tx` as it is now. The credential is live and holds
  * the moderation scopes (which count only while MCP and administration
  * through it are on), and the role still holds the moderation permission.
- * The archive reader runs it in its locked recheck, after the file's row;
- * a named token's row is taken here, as `archiveActor` takes it.
+ * The archive reader runs it when it rechecks access; a named token's row is
+ * taken here, as `archiveActor` takes it.
  */
 export function moderatorCheck(principal: AgentPrincipal, tool: ToolName) {
   const { moderation }: ToolRow = TOOL_CATALOG[tool]

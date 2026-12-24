@@ -79,13 +79,7 @@ function ShareViewerIsland({ file, verifiedPassword }: ShareIslandProps) {
   let viewer = null
   switch (file.kind) {
     case 'archive':
-      viewer = (
-        <ArchiveViewer
-          file={file}
-          format={file.archiveFormat}
-          password={verifiedPassword}
-        />
-      )
+      viewer = <ArchiveViewer file={file} password={verifiedPassword} />
       break
     case 'csv':
       viewer = (

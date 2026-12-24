@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
+import type { TagView } from '@/lib/tags/constants'
 import { createTag, listTags, updateTag } from '@/lib/tags/manage'
-import type { TagView } from '@/lib/tags/schema'
 
 const mocks = vi.hoisted(() => ({
   $queryRaw: vi.fn(),

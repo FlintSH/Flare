@@ -103,6 +103,26 @@ describe('multipart uploads', () => {
     expect(result.upload?.displayName).toBe('naïve.txt')
   })
 
+  it('keeps only the form fields that are upload options', async () => {
+    const field = (name: string, value: string) =>
+      `--${boundary}\r\nContent-Disposition: form-data; name="${name}"\r\n\r\n${value}\r\n`
+    const unknown = Array.from({ length: 500 }, (_, index) =>
+      field(`extra-${index}`, 'x'.repeat(1024))
+    ).join('')
+    const result = await parse(
+      Buffer.concat([
+        Buffer.from(unknown + field('password', 'open sesame')),
+        multipart(Buffer.from('report.txt')),
+      ]),
+      destination
+    )
+    expect(result.upload).toMatchObject({ size: 'fixture bytes'.length })
+    expect(result.fields).toEqual({
+      password: 'open sesame',
+      visibility: 'PUBLIC',
+    })
+  })
+
   it('fails promptly when the destination is rejected instead of stalling the request', async () => {
     const started = Date.now()
     await expect(

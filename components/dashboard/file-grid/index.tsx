@@ -11,10 +11,7 @@ import type { DashboardInitialLibrary } from '@/client/bootstrap'
 import type { FileType } from '@/types/components/file'
 import { useQueryClient } from '@tanstack/react-query'
 
-import {
-  type ArchiveFileRef,
-  isArchiveCandidate,
-} from '@/components/archives/archive-utils'
+import type { ArchiveFileRef } from '@/components/archives/archive-utils'
 import { FileCard } from '@/components/dashboard/file-card'
 import type { BatchAction } from '@/components/dashboard/file-card/actions'
 import {
@@ -48,6 +45,7 @@ import {
   openFileSheet,
   setSheetFiles,
 } from '@/lib/client/file-sheet'
+import { fileKind } from '@/lib/files/file-kind'
 import {
   LIBRARY_LISTS,
   libraryChanged,
@@ -634,7 +632,7 @@ function FileLibrary({
                 refreshFiles()
               }}
               onBrowseArchive={
-                isArchiveCandidate(file.name, file.mimeType)
+                fileKind(file).kind === 'archive'
                   ? () =>
                       ArchiveBrowserDialog.show(
                         () => dialogs.setBrowsingArchive(file),

@@ -12,16 +12,16 @@ Maintenance operations run immediately on the saved instance configuration and d
 
 ## Permissions and privacy
 
-- **View health and aggregates (`settings.read`)**: Read system checks, queue counts, disk usage breakdown, database table sizes, cache counts, and redacted diagnostic downloads. Without `content.read`, file names, storage paths, orphan prefixes, temporary artifact labels, raw blocked-job errors, and unrecognized S3 prefixes are omitted or replaced with generic labels. Without `users.read`, account names, email addresses, and maintenance history actor names are redacted. Non-administrators also receive a generic message on failed storage probes.
-- **Run scans and maintenance actions (`administrator`)**: Run storage integrity scans, probe storage read/write access, delete orphaned objects after re-verification, remove missing-file records, recalculate account quotas, retry or wake background workers, dismiss blocked storage deletion jobs, clear video thumbnails, prune expired records, and remove unused local ML models.
-- **Session-only**: Maintenance routes require a signed-in browser session and reject API tokens and MCP credentials. Every scan and action is recorded in the [Audit log](./audit) under the `settings` category.
+- **View health and aggregates (`settings.read`)**: Read system checks, queue counts, disk usage breakdown, database table sizes, cache counts, and redacted diagnostic downloads. Without `content.read`, file names, storage paths, orphan prefixes, temporary artifact labels, raw blocked-job errors, and unrecognized S3 prefixes are omitted or replaced with generic labels. Without `users.read`, account names and email addresses are redacted. Non-administrators also receive a generic message on failed storage probes.
+- **Run scans and maintenance actions (`administrator`)**: Run storage integrity scans, probe storage read/write access, delete orphaned objects after re-verification, remove missing-file records, recalculate account quotas, retry failed background jobs, dismiss blocked storage deletion jobs, clear video thumbnails, and remove unused local ML models.
+- **Session-only**: Maintenance routes require a signed-in browser session and reject API tokens and MCP credentials. Every scan and action is recorded in the [Audit log](./audit) under the `settings` category; with `audit.read`, **Past maintenance in the audit log** at the bottom of the page opens those entries. One scan or storage cleanup runs at a time.
 
 ## Attention summary and system checks
 
 When Maintenance opens, Flare runs lightweight checks that complete without walking your storage volume or bucket:
 
 - **Status line and Needs attention**: Summarizes both attention items and system check warnings/errors. **Needs attention** appears only when something requires action (such as missing files, blocked storage deletions, quota drift, storage probe errors, runtime warnings, or findings from your last scan).
-- **PostgreSQL**: Verifies connectivity, query latency, server version, database size, and the largest public tables.
+- **PostgreSQL**: Shows query latency, server version, database size, and the largest public tables.
 - **Storage backend**: Reports the active target (local filesystem or S3 bucket/region), local disk free space when running on local storage, and a disk usage breakdown separating tracked files, account data exports, local ML models, temporary uploads, and **Orphans (last scan)**.
 - **Storage write/read/delete probe**: Choose **Test storage** to write a 1 KB sentinel object under `uploads/.flare-health/`, read and verify its bytes, delete it, and report latency for each step.
 - **Tools and runtime**: Checks `ffmpeg`, `sharp`, OCR and visual search model state, SMTP status, `NEXTAUTH_SECRET` and CORS warnings, `NEXTAUTH_URL` public origin, `FLARE_AUDIT_RETENTION_DAYS` (read-only; audit retention remains environment-managed), Bun runtime version, uptime, and memory usage.
@@ -32,10 +32,11 @@ Storage walks are always opt-in. Choose **Scan storage** to run a bounded dry-ru
 
 ### What a scan checks
 
-1. **Orphaned objects**: Objects in the active storage target older than the 24-hour safety window that are not referenced by any `File`, `User` avatar (versioned or legacy), active or legacy favicon, `DataExport`, pending `StorageDeletion` (including `writePending` avatar writes), or active chunked upload session. `uploads/.models/` and `uploads/.flare-health/` are always excluded.
+1. **Orphaned objects**: Objects in the active storage target older than the 24-hour safety window that are not referenced by any `File`, `User` avatar (versioned or legacy), active or legacy favicon, `DataExport`, pending `StorageDeletion` (including `writePending` avatar writes), or active chunked upload session. `uploads/.models/` and `uploads/.flare-health/` are always excluded. A scan counts every orphan per folder but lists only the 2,000 largest for review; delete those and scan again to reach the rest.
 2. **Missing objects**: `File` rows explicitly pinned to the active storage target and uploaded before the scan started whose backing object was not found during a complete scan. Files pinned to a different storage backend (`otherTargetFileCount`) and historical files with no recorded storage target (`unknownTargetFileCount`) are reported separately and are never eligible for missing-record removal.
 3. **Abandoned upload artifacts**: Expired chunk upload sessions in `tmp/uploads/` past the 24-hour inactivity limit, orphaned `tmp/local-multipart/` directories older than 24 hours, Flare's own `.<uuid>.tmp` local assembly remnants under `uploads/` older than 24 hours (regular uploaded filenames ending in `.tmp` are treated as normal files/orphans), and Flare-owned incomplete S3 multipart uploads older than 24 hours (when the S3 endpoint supports `ListMultipartUploads`). If any `tmp/uploads/meta-*` session file is corrupted or unreadable, cleanup fails closed and skips local and S3 orphan multipart sweeps until an operator inspects and removes the broken metadata file once no active upload is using it.
-4. **Account quota drift**: Accounts whose recorded `User.storageUsed` differs from the sum of their `File.size` rows by more than 0.01 MB or is negative.
+
+**Account quota drift** is counted live, without a scan: accounts whose recorded `User.storageUsed` differs from the sum of their `File.size` rows by more than 0.01 MB or is negative.
 
 ### Safety guards
 
@@ -44,7 +45,7 @@ Storage walks are always opt-in. Choose **Scan storage** to run a bounded dry-ru
 - **Shared S3 bucket protection**: On S3, only recognized Flare key prefixes (known account `urlId/` prefixes, historical prefixes referenced by file, deletion, or upload records pinned to the active storage target, `avatars/`, `favicons/`, `favicon.png`, and `.exports/`) are listed for both object scans and incomplete multipart upload cleanup. Unrecognized top-level prefixes are reported read-only and never touched. Full S3 maintenance uses `ListBucket`, `ListBucketMultipartUploads`, `GetObject`, `PutObject`, `DeleteObject`, and `AbortMultipartUpload` on the configured bucket.
 - **Database-restore guard**: If storage contains objects while PostgreSQL has no file records, none of the files tracked in PostgreSQL are found in the active storage target, orphaned bytes exceed 25% of referenced bytes, or more than half of all scanned orphans are newer than the latest uploaded file in PostgreSQL, Flare warns that the database may have been restored from an older backup and requires typing the exact deletion count before confirming.
 - **Unmounted-volume guard**: If a complete scan finds zero objects while active-target files exist or more than half of active-target files appear missing, Flare blocks both orphan deletion and **Remove N records** until storage is verified. Missing-record removal also verifies each object live with a definitive missing-object response and rechecks the file's owner, path, and recorded target under the account row lock.
-- **Truncated scans**: If listing hits its 50,000-object or 25-second ceiling, bulk orphan deletion and missing-file checks are disabled.
+- **Truncated scans**: If listing hits its 50,000-object or 25-second ceiling, bulk orphan deletion and missing-file checks are disabled. The same applies when an S3 bucket stops answering partway through; if it never answers, the scan fails and the previous one stays.
 
 ## Background queues & workers
 
@@ -57,9 +58,9 @@ The **Background queues & workers** ledger shows **Waiting**, **Failed**, and **
 - **Account exports** (`DataExport`)
 - **Search & OCR indexing** (summary row linking to [Settings → General → Search](/admin/#index-existing-files))
 
-Administrators can **Wake** a worker when work is waiting or a run failed, or **Retry failed** jobs on eligible queues:
+Workers check their queues by themselves. Administrators can **Retry failed** jobs on eligible queues:
 
-- **Storage cleanup**: Retries only previously failed (`attempts > 0` with an error) jobs whose recorded target is reachable; never advances intentional never-attempted delays (such as data-export late-write cleanup).
+- **Storage cleanup**: Retries only previously failed (`attempts > 0` with an error) jobs whose recorded target is reachable; never advances intentional never-attempted delays (such as the ZIP of a cancelled export a worker may still be writing).
 - **File expiration**: Resets failed expiration events to `PENDING` while preserving their original `scheduledAt` timestamp so the expiry worker still applies them.
 - **Email outbox**: Retries failed non-test outbox entries when outgoing email and the link feature are enabled and any associated email token still exists, matches the recipient/account/purpose, and has not expired or been consumed.
 - **Webhook deliveries**: Retries recent (last 7 days), past-cooldown failed deliveries for enabled webhooks across accounts, excluding permanent 3xx and 4xx rejections (except `408` and `429`) and honoring each account and webhook's pending queue capacity under the webhook queue lock (preserving event IDs so receivers can deduplicate).
@@ -73,7 +74,6 @@ When **Storage cleanup** has blocked jobs (jobs marked `blocked` by the worker, 
 
 - **Video thumbnails**: Shows cached `VideoFrame` rows, database bytes used, and failed or stale markers. Choose **Retry failed videos** to clear only failed (`image IS NULL`) and stale-path rows immediately after installing `ffmpeg`, or **Clear all thumbnails** to reclaim PostgreSQL space (thumbnails regenerate on demand).
 - **Visual search index**: Shows `FileVisualIndex` row count, database footprint, and any rows generated by an older model (with a link to **Index existing files**).
-- **Expired sessions, tokens & exports**: Counts expired rate limits, auth challenges, email tokens, OAuth codes, unused OAuth registrations, expired agent tokens and transfer tickets, expired exports, and sessions past the login-history retention window. Choose **Prune expired** to run cleanup immediately.
 - **Unused local ML models**: Appears only when OCR or visual search is disabled in saved settings and a downloaded model remains under `uploads/.models/` (never shown for custom environment-provided model directories).
 
 ## Redacted diagnostic bundle

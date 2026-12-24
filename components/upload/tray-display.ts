@@ -23,7 +23,6 @@ export const fileExtension = (name: string) => {
     : null
 }
 
-/** Where a file is in being sent. */
 export function progressOf({ status, uploaded, size, retrying }: TrayFile) {
   const sending = status === 'sending'
   const paused = status === 'paused'
@@ -36,7 +35,6 @@ export function progressOf({ status, uploaded, size, retrying }: TrayFile) {
   }
 }
 
-/** How far along a file is, in words, before it's in. */
 export function progressLine(file: TrayFile) {
   const { sending, paused, finishing } = progressOf(file)
   if (sending && file.retrying) return 'Retrying…'

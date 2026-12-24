@@ -7,7 +7,7 @@ description: Manage your identity and sign-in details, verify or change email, c
 
 If registration fails, correct the problem shown and choose **Create account** again. If you see **Account created**, choose **Sign in** and enter the email and password you just used. You don’t need to register again. After automatic sign-in, the form stays disabled until your files or the email verification page opens.
 
-Your [roles](/admin/roles) determine which profile actions are available. Editing identity/avatar or default upload settings uses `profile.update`, downloading account data requires `profile.export`, `files.read`, and `links.read` together, managing tokens uses `tokens.manage`, and managing webhooks uses `webhooks.manage`. Personal appearance uses `appearance.personal`, and choosing how your links preview under **Profile → Embeds** uses `files.share`. Missing controls can reflect your permissions; contact the person managing roles for your instance.
+Your [roles](/admin/roles) determine which profile actions are available. Editing identity/avatar uses `profile.update`, default upload settings and upload profiles use `uploadProfiles.manage`, downloading account data requires `profile.export`, `files.read`, and `links.read` together, managing tokens uses `tokens.manage`, and managing webhooks uses `webhooks.manage`. Personal appearance uses `appearance.personal`, and choosing how your links preview under **Profile → Embeds** uses `files.share`. Missing controls can reflect your permissions; contact the person managing roles for your instance.
 
 Select your avatar at the right of the dashboard bar and choose **Profile** to manage settings that belong to you. The same menu switches your [theme](./appearance#choose-your-workspace-theme) and signs you out. **Settings**, in the **Admin** menu, is the administrators' separate area for instance-wide behavior.
 
@@ -80,7 +80,7 @@ If you see an unfamiliar successful sign-in, sign that session out or choose **S
 <Screenshot src="/screenshots/audit/sessions-mobile.webp" alt="Mobile Profile Security view showing the active-session list, the This browser marker, and Sign out controls" caption="The same session review and sign-out controls work on a phone." />
 </div>
 
-[Watch the session-management demonstration](/demos#review-and-revoke-browser-sessions). Existing installations require everyone to sign in again after the [session-tracking migration](/hosting/maintenance#sessions-and-audit-log-migration).
+[Watch the session-management demonstration](/demos#review-and-revoke-browser-sessions).
 
 ## See your roles
 

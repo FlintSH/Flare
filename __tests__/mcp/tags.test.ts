@@ -16,7 +16,7 @@ import {
 } from '@/lib/mcp/tool'
 import { tagsTools } from '@/lib/mcp/tools/tags'
 import { type Permission, hasPermission } from '@/lib/permissions/catalog'
-import type { TagView } from '@/lib/tags/schema'
+import type { TagView } from '@/lib/tags/constants'
 
 const mocks = vi.hoisted(() => ({
   list: vi.fn(),
@@ -73,7 +73,6 @@ function contextFor(
     request: new Request(`${ORIGIN}/api/mcp`, { method: 'POST' }),
     origin: ORIGIN,
     moderating: null,
-    mayModerate: false,
     requireModeration: () => {},
     allows: (effectName) => needsMet(effect(effectName), principal),
     recheck: async () => {},

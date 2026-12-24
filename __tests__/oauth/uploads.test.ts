@@ -15,6 +15,7 @@ const mocks = vi.hoisted(() => ({
   directUpload: vi.fn(),
   createTransfer: vi.fn(),
   outside: vi.fn(),
+  mcp: { enabled: true, administration: false },
 }))
 vi.mock('@/lib/uploads/direct', () => ({ directUpload: mocks.directUpload }))
 vi.mock('@/lib/security/rate-limit', () => ({
@@ -46,6 +47,7 @@ vi.mock('@/lib/database/prisma', () => ({
   },
 }))
 vi.mock('@/lib/config', () => ({
+  readConfig: async () => ({ settings: { general: { mcp: mocks.mcp } } }),
   getConfig: async () => ({
     settings: {
       customization: { published: { sharing: { defaultStyle: 'framed' } } },
@@ -104,7 +106,6 @@ function context(user: AuthenticatedUser): ToolContext {
     request: new Request(`${ORIGIN}/api/mcp`, { method: 'POST' }),
     origin: ORIGIN,
     moderating: null,
-    mayModerate: false,
     requireModeration: () => {},
     allows: () => true,
     recheck: async () => {},
@@ -127,6 +128,9 @@ const links = {
   rawUrl: `${ORIGIN}/api/files/owner/notes.txt`,
   downloadUrl: `${ORIGIN}/api/files/file-new/download`,
 }
+
+const REFUSED =
+  'This connection was disconnected or lost upload access, or the MCP server was turned off, while the file was being uploaded. Nothing was published.'
 
 /** A transaction client that sees the connection as it stands at publication. */
 function transaction(
@@ -151,6 +155,7 @@ const inline = [
 
 beforeEach(() => {
   vi.clearAllMocks()
+  mocks.mcp.enabled = true
   mocks.directUpload.mockResolvedValue(links)
   mocks.createTransfer.mockResolvedValue({})
 })
@@ -212,9 +217,13 @@ describe.each(inline)('%s by an agent that signed in', (name, args) => {
     )
     expect(refusal).toBeInstanceOf(ToolError)
     expect((refusal as ToolError).outcome).toBe('denied')
-    expect((refusal as ToolError).message).toBe(
-      'This connection was disconnected, or lost upload access, while the file was being uploaded. Nothing was published.'
-    )
+    expect((refusal as ToolError).message).toBe(REFUSED)
+  })
+
+  it('publishes nothing when the MCP server was turned off meanwhile', async () => {
+    const authorize = await publishCheck()
+    mocks.mcp.enabled = false
+    await expect(authorize(transaction().tx)).rejects.toThrow(REFUSED)
   })
 
   it('fails the call when the publication is refused', async () => {
@@ -229,15 +238,17 @@ describe.each(inline)('%s by an agent that signed in', (name, args) => {
 })
 
 describe.each(inline)('%s by a named token', (name, args) => {
-  it('hands the upload code no check of its own: the upload reads the token again itself', async () => {
+  it('publishes only while the token still carries Agent access and the MCP server is on', async () => {
     await call(name, args, withToken)
     const fixed: FixedUpload = mocks.directUpload.mock.calls[0][2]
-    expect(fixed).not.toHaveProperty('authorize')
-    expect(Object.keys(fixed).sort()).toEqual([
-      'filename',
-      'isPaste',
-      'options',
-    ])
+    const check = (scopes: string[]) =>
+      fixed.authorize!({
+        apiToken: { findUnique: async () => ({ scopes }) },
+      } as never)
+    await expect(check(['mcp', 'files:upload'])).resolves.toBeUndefined()
+    await expect(check(['files:upload'])).rejects.toThrow(REFUSED)
+    mocks.mcp.enabled = false
+    await expect(check(['mcp', 'files:upload'])).rejects.toThrow(REFUSED)
   })
 })
 

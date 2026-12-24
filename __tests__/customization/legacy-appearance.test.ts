@@ -6,13 +6,13 @@ import { describe, expect, it } from 'vitest'
 import { initialThemeStyles } from '@/components/theme/initial-theme-styles'
 
 import { DEFAULT_CONFIG, configSchema } from '@/lib/config'
+import { legacyAppearanceUpdateSchema } from '@/lib/customization/legacy-appearance'
 import {
   MAX_LEGACY_COLORS,
-  legacyAppearanceUpdateSchema,
   legacyColorValue,
   legacyColors,
   legacyTheme,
-} from '@/lib/customization/legacy-appearance'
+} from '@/lib/customization/legacy-palette'
 
 describe('classic appearance values', () => {
   it('normalizes HSL triplets and hex colors to the form the theme uses', () => {

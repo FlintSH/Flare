@@ -3,8 +3,10 @@ import { describe, expect, it } from 'vitest'
 import {
   TAG_NAME_MAX_LENGTH,
   TAG_RULE_MAX_LENGTH,
-  fileTagsInputSchema,
   matchesTagRule,
+} from '@/lib/tags/constants'
+import {
+  fileTagsInputSchema,
   tagInputSchema,
   tagNameSchema,
 } from '@/lib/tags/schema'

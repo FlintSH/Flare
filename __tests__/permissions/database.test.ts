@@ -910,7 +910,7 @@ suite.sequential('roles against disposable PostgreSQL', () => {
   it('rejects classic colors that would grow the saved palette past the cap', async () => {
     const { DEFAULT_CONFIG, getConfig } = await import('@/lib/config')
     const { MAX_LEGACY_COLORS } =
-      await import('@/lib/customization/legacy-appearance')
+      await import('@/lib/customization/legacy-palette')
     await prisma.config.create({
       data: { key: 'flare_config', value: structuredClone(DEFAULT_CONFIG) },
     })

@@ -8,6 +8,7 @@ import type { AuthenticatedUser } from '@/lib/auth/api-auth'
 import { parseSingleFileUpload } from '@/lib/files/streaming-upload'
 import { DEFAULT_PERMISSIONS } from '@/lib/permissions/catalog'
 import type { StorageProvider } from '@/lib/storage'
+import type { UploadMetadata } from '@/lib/uploads/chunks'
 
 const mocks = vi.hoisted(() => ({
   txQueue: Promise.resolve(),
@@ -22,6 +23,8 @@ const mocks = vi.hoisted(() => ({
   listUploadedParts: vi.fn(),
   initializeMultipartUpload: vi.fn(),
   storageKind: 'local' as 'local' | 's3',
+  storageForTarget: vi.fn(),
+  s3: { accessKeyId: 'old', secretAccessKey: 'old' },
   finalizeUpload: vi.fn(),
   enqueueUploadProcessing: vi.fn(),
   resolveUploadOptions: vi.fn(),
@@ -81,7 +84,7 @@ vi.mock('@/lib/config', () => {
       general: {
         storage: {
           provider: mocks.storageKind,
-          s3: {},
+          s3: mocks.s3,
           maxUploadSize: { value: 100, unit: 'MB' },
           quotas: { enabled: false, default: { value: 1, unit: 'GB' } },
         },
@@ -94,6 +97,7 @@ vi.mock('@/lib/config', () => {
 vi.mock('@/lib/storage', () => ({
   getStorageProvider: async () => ({
     kind: mocks.storageKind,
+    target: { provider: mocks.storageKind },
     initializeMultipartUpload: mocks.initializeMultipartUpload,
     completeMultipartUpload: mocks.completeMultipartUpload,
     abortMultipartUpload: mocks.abortMultipartUpload,
@@ -103,11 +107,13 @@ vi.mock('@/lib/storage', () => ({
   }),
 }))
 
+vi.mock('@/lib/storage/target-provider', () => ({
+  getStorageProviderForTarget: mocks.storageForTarget,
+}))
+
 vi.mock('@/lib/storage/targets', () => ({
-  captureStorageTarget: (storage: { kind: string }) => ({
-    provider: storage.kind,
-  }),
   parseStorageTarget: (target: unknown) => target ?? null,
+  s3StorageTarget: () => ({ provider: 's3' }),
   sameStorageTarget: (a: { provider?: string }, b: { provider?: string }) =>
     a?.provider === b?.provider,
 }))
@@ -121,6 +127,12 @@ vi.mock('@/lib/uploads/finalize', () => ({
     displayName: filename,
     urlSafeName: filename,
   })),
+}))
+
+// Mocks outlive vi.resetModules(), so the options mock below and a freshly
+// imported chunks.ts keep sharing one HttpError class.
+vi.mock('@/lib/http/errors', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/http/errors')>()),
 }))
 
 vi.mock('@/lib/uploads/options', async (importOriginal) => {
@@ -142,6 +154,29 @@ const user: AuthenticatedUser = {
   credential: 'session',
 }
 
+const options = {
+  visibility: 'PUBLIC',
+  expiration: 'DISABLED',
+  expiryAction: 'DELETE',
+  randomizeFileUrls: false,
+  shareStyle: 'framed',
+  tagIds: [],
+  folderId: null,
+  profileId: null,
+  profileRevision: null,
+  expiresAt: null,
+  password: null,
+} satisfies UploadMetadata['options']
+
+const rowOf = (id: string, metadata: UploadMetadata) => ({
+  id,
+  urlPath: metadata.urlPath,
+  name: metadata.filename,
+  mimeType: metadata.mimeType,
+  size: 100 / 1024 ** 2,
+  path: metadata.fileKey,
+})
+
 describe('chunked upload concurrency & cleanup invariants', () => {
   let prevCwd = ''
   let tempRoot = ''
@@ -159,38 +194,32 @@ describe('chunked upload concurrency & cleanup invariants', () => {
     mocks.commitFailNext = null
     mocks.committedFile = null
     mocks.storageKind = 'local'
+    mocks.s3 = { accessKeyId: 'old', secretAccessKey: 'old' }
+    mocks.storageForTarget.mockResolvedValue({
+      abortMultipartUpload: mocks.abortMultipartUpload,
+      deleteFile: mocks.deleteFile,
+    })
     mocks.abortMultipartUpload.mockResolvedValue(undefined)
     mocks.completeMultipartUpload.mockResolvedValue(undefined)
     mocks.deleteFile.mockResolvedValue(undefined)
     mocks.getFileSize.mockResolvedValue(100)
     mocks.listUploadedParts.mockResolvedValue([])
     mocks.initializeMultipartUpload.mockResolvedValue('s3-up-1')
-    mocks.resolveUploadOptions.mockResolvedValue({
-      visibility: 'PUBLIC',
-      expiration: 'DISABLED',
-      expiryAction: 'DELETE',
-      randomizeFileUrls: false,
-      shareStyle: 'framed',
-      tagIds: [],
-      folderId: null,
-      profileId: null,
-      profileRevision: null,
-      expiresAt: null,
-      password: null,
-    })
+    mocks.resolveUploadOptions.mockResolvedValue(options)
   })
 
   afterEach(async () => {
+    vi.useRealTimers()
     process.chdir(prevCwd)
     await rm(tempRoot, { recursive: true, force: true })
   })
 
   async function seedSession(
     uploadId: string,
-    overrides: Partial<import('@/lib/uploads/chunks').UploadMetadata> = {}
+    overrides: Partial<UploadMetadata> = {}
   ) {
     const chunks = await import('@/lib/uploads/chunks')
-    const metadata: import('@/lib/uploads/chunks').UploadMetadata = {
+    const metadata: UploadMetadata = {
       fileKey: `uploads/alice/uuid/${uploadId}.bin`,
       filename: `${uploadId}.bin`,
       mimeType: 'application/octet-stream',
@@ -203,19 +232,7 @@ describe('chunked upload concurrency & cleanup invariants', () => {
       lastActivity: Date.now(),
       urlPath: `/alice/${uploadId}.bin`,
       s3UploadId: `mp-${uploadId}`,
-      options: {
-        visibility: 'PUBLIC',
-        expiration: 'DISABLED',
-        expiryAction: 'DELETE',
-        randomizeFileUrls: false,
-        shareStyle: 'framed',
-        tagIds: [],
-        folderId: null,
-        profileId: null,
-        profileRevision: null,
-        expiresAt: null,
-        password: null,
-      },
+      options,
       storageTarget: { provider: 'local' },
       ...overrides,
     }
@@ -223,29 +240,18 @@ describe('chunked upload concurrency & cleanup invariants', () => {
     return { chunks, metadata }
   }
 
-  it('never deletes an in-flight completion object when a concurrent completion times out waiting on the lock (Bug 1B)', async () => {
+  it('never deletes an in-flight completion object when a concurrent completion times out waiting on the lock', async () => {
     const { chunks, metadata } = await seedSession('race1')
 
-    let releaseFinalize!: () => void
-    const finalizeGate = new Promise<void>((r) => {
-      releaseFinalize = r
-    })
-    let enteredFinalize!: () => void
-    const enteredFinalizePromise = new Promise<void>((r) => {
-      enteredFinalize = r
-    })
+    const { promise: finalizeGate, resolve: releaseFinalize } =
+      Promise.withResolvers<void>()
+    const { promise: enteredFinalizePromise, resolve: enteredFinalize } =
+      Promise.withResolvers<void>()
 
     mocks.finalizeUpload.mockImplementation(async () => {
       enteredFinalize()
       await finalizeGate
-      const row = {
-        id: 'file-race-1',
-        urlPath: metadata.urlPath,
-        name: metadata.filename,
-        mimeType: metadata.mimeType,
-        size: 100 / 1024 ** 2,
-        path: metadata.fileKey,
-      }
+      const row = rowOf('file-race-1', metadata)
       mocks.committedFile = row
       return row
     })
@@ -264,7 +270,6 @@ describe('chunked upload concurrency & cleanup invariants', () => {
       })
     ).rejects.toThrow('Transaction maxWait timeout')
 
-    // CRITICAL: Request 2 MUST NOT delete Request 1's assembled storage object!
     expect(mocks.deleteFile).not.toHaveBeenCalled()
 
     releaseFinalize()
@@ -273,53 +278,177 @@ describe('chunked upload concurrency & cleanup invariants', () => {
     expect(mocks.deleteFile).not.toHaveBeenCalled()
   })
 
-  it('cleans up an assembled object inside the lock on inner finalize failure and under lock on commit rollback', async () => {
-    const { chunks, metadata } = await seedSession('innerfail1')
+  const complete = { parts: [{ ETag: '"e1"', PartNumber: 1 }] }
+  const publishes = (metadata: UploadMetadata) => async () => {
+    mocks.committedFile = rowOf('file-1', metadata)
+    return mocks.committedFile
+  }
 
-    let lockWasHeldDuringDelete = false
-    mocks.deleteFile.mockImplementation(async () => {
-      lockWasHeldDuringDelete = mocks.lockHeld
+  it('joins the parts outside the transaction, once for repeated requests', async () => {
+    const { chunks, metadata } = await seedSession('longcopy1')
+    let finishCopy!: () => void
+    const copy = new Promise<void>((resolve) => {
+      finishCopy = resolve
     })
-    mocks.finalizeUpload.mockRejectedValueOnce(new Error('Quota exceeded'))
+    mocks.completeMultipartUpload.mockReturnValue(copy)
+    mocks.finalizeUpload.mockImplementation(publishes(metadata))
 
-    await expect(
-      chunks.completeChunkUpload(user, 'innerfail1', {
-        parts: [{ ETag: '"e1"', PartNumber: 1 }],
-      })
-    ).rejects.toThrow('Quota exceeded')
+    const first = chunks.completeChunkUpload(user, 'longcopy1', complete)
+    const repeated = chunks.completeChunkUpload(user, 'longcopy1', complete)
+    await vi.waitFor(() =>
+      expect(mocks.completeMultipartUpload).toHaveBeenCalled()
+    )
+    // Waits for the lock, which the running copy doesn't hold.
+    await chunks.touchUploadSession(user, 'longcopy1')
+    finishCopy()
 
-    expect(mocks.deleteFile).toHaveBeenCalledWith(metadata.fileKey)
-    expect(lockWasHeldDuringDelete).toBe(true)
-
-    // Now test commit-time failure after inner callback returned
-    mocks.deleteFile.mockClear()
-    const { metadata: meta2 } = await seedSession('commitfail1')
-    mocks.finalizeUpload.mockResolvedValueOnce({
-      id: 'file-rolled-back',
-      urlPath: meta2.urlPath,
-      name: meta2.filename,
-      mimeType: meta2.mimeType,
-      size: 100 / 1024 ** 2,
-      path: meta2.fileKey,
-    })
-    mocks.commitFailNext = new Error('Serialization failure on commit')
-
-    await expect(
-      chunks.completeChunkUpload(user, 'commitfail1', {
-        parts: [{ ETag: '"e1"', PartNumber: 1 }],
-      })
-    ).rejects.toThrow('Serialization failure on commit')
-
-    expect(mocks.deleteFile).toHaveBeenCalledWith(meta2.fileKey)
-    expect(lockWasHeldDuringDelete).toBe(true)
+    expect((await first).id).toBe('file-1')
+    expect((await repeated).id).toBe('file-1')
+    expect(mocks.completeMultipartUpload).toHaveBeenCalledTimes(1)
+    expect(mocks.finalizeUpload).toHaveBeenCalledTimes(1)
   })
 
-  it('serializes expiry cleanup under withUploadLock and spares sessions refreshed or committed in flight (Bug 1A)', async () => {
-    const { chunks, metadata } = await seedSession('expiring1', {
-      lastActivity: Date.now() - 25 * 60 * 60 * 1000,
+  it('reports a finished upload when the bucket forgot its parts before they are published', async () => {
+    mocks.storageKind = 's3'
+    const { chunks, metadata } = await seedSession('joined1', {
+      storageTarget: { provider: 's3' } as never,
+    })
+    let joined!: () => void
+    mocks.completeMultipartUpload.mockReturnValue(
+      new Promise<void>((resolve) => {
+        joined = resolve
+      })
+    )
+    mocks.finalizeUpload.mockImplementation(publishes(metadata))
+    mocks.listUploadedParts.mockRejectedValue(
+      Object.assign(new Error('gone'), { name: 'NoSuchUpload' })
+    )
+
+    const completion = chunks.completeChunkUpload(user, 'joined1', complete)
+    await vi.waitFor(() =>
+      expect(mocks.completeMultipartUpload).toHaveBeenCalled()
+    )
+    const status = chunks.getChunkUploadStatus(user, 'joined1')
+    await vi.waitFor(() => expect(mocks.listUploadedParts).toHaveBeenCalled())
+    joined()
+
+    await completion
+    expect((await status).completed).toBe(true)
+  })
+
+  it('deletes a refused file while it holds the lock', async () => {
+    const { chunks, metadata } = await seedSession('refused1')
+    const { HttpError } = await import('@/lib/http/errors')
+    let lockHeldDuringDelete = false
+    mocks.deleteFile.mockImplementation(async () => {
+      lockHeldDuringDelete = mocks.lockHeld
+    })
+    mocks.finalizeUpload.mockRejectedValueOnce(
+      new HttpError(413, 'Quota exceeded')
+    )
+
+    await expect(
+      chunks.completeChunkUpload(user, 'refused1', complete)
+    ).rejects.toThrow('Quota exceeded')
+    expect(mocks.deleteFile).toHaveBeenCalledWith(metadata.fileKey)
+    expect(lockHeldDuringDelete).toBe(true)
+  })
+
+  it('keeps a joined file when publishing it fails, and publishes it on the next try', async () => {
+    const { chunks, metadata } = await seedSession('commitfail1')
+    mocks.finalizeUpload.mockRejectedValueOnce(new Error('Connection lost'))
+    await expect(
+      chunks.completeChunkUpload(user, 'commitfail1', complete)
+    ).rejects.toThrow('Connection lost')
+
+    mocks.finalizeUpload.mockImplementationOnce(async () => {
+      mocks.commitFailNext = new Error('Serialization failure on commit')
     })
 
-    // Hold lock with a completion that commits while an expiry lookup arrives
+    await expect(
+      chunks.completeChunkUpload(user, 'commitfail1', complete)
+    ).rejects.toThrow('Serialization failure on commit')
+    expect(mocks.deleteFile).not.toHaveBeenCalled()
+
+    // The parts are gone by now, so joining them again fails.
+    mocks.completeMultipartUpload.mockRejectedValue(new Error('ENOENT'))
+    mocks.finalizeUpload.mockImplementation(publishes(metadata))
+    const file = await chunks.completeChunkUpload(user, 'commitfail1', complete)
+    expect(file.id).toBe('file-1')
+    expect(mocks.deleteFile).not.toHaveBeenCalled()
+  })
+
+  it('publishes nothing when the upload is cancelled while its parts are joined', async () => {
+    const { chunks, metadata } = await seedSession('cancelled1')
+    mocks.completeMultipartUpload.mockImplementation(() =>
+      chunks.abandonChunkUpload(user, 'cancelled1')
+    )
+
+    await expect(
+      chunks.completeChunkUpload(user, 'cancelled1', complete)
+    ).rejects.toMatchObject({ status: 404 })
+    expect(mocks.finalizeUpload).not.toHaveBeenCalled()
+    expect(mocks.deleteFile).toHaveBeenLastCalledWith(metadata.fileKey)
+  })
+
+  it('refuses a file whose storage was switched while its parts were joined', async () => {
+    const { chunks, metadata } = await seedSession('switching1')
+    mocks.completeMultipartUpload.mockImplementation(async () => {
+      mocks.storageKind = 's3'
+    })
+    mocks.finalizeUpload.mockImplementation(async (input) => {
+      await input.authorize(input.transaction)
+      return publishes(metadata)()
+    })
+
+    await expect(
+      chunks.completeChunkUpload(user, 'switching1', complete)
+    ).rejects.toMatchObject({ status: 409 })
+    expect(mocks.committedFile).toBeNull()
+    expect(mocks.deleteFile).toHaveBeenCalledWith(metadata.fileKey)
+  })
+
+  it('keeps an upload usable after the S3 keys change', async () => {
+    mocks.storageKind = 's3'
+    const chunks = await import('@/lib/uploads/chunks')
+    const { uploadId } = await chunks.initializeChunkUpload(
+      new Request('https://flare.test/api/files/chunks', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          filename: 'rotated.bin',
+          mimeType: 'application/octet-stream',
+          size: 100,
+        }),
+      }),
+      user
+    )
+    mocks.s3 = { accessKeyId: 'new', secretAccessKey: 'new' }
+
+    expect((await chunks.getChunkUploadStatus(user, uploadId)).completed).toBe(
+      false
+    )
+  })
+
+  it('frees the parts of an expired upload where it started, after storage changed', async () => {
+    const { chunks, metadata } = await seedSession('switched1', {
+      lastActivity: 0,
+    })
+    mocks.storageKind = 's3'
+
+    expect(await chunks.getUploadMetadata('switched1')).toBeNull()
+    await chunks.sweepExpiredSessions()
+    expect(mocks.storageForTarget).toHaveBeenCalledWith({ provider: 'local' })
+    expect(mocks.abortMultipartUpload).toHaveBeenCalledWith(
+      metadata.fileKey,
+      metadata.s3UploadId
+    )
+  })
+
+  it('sweeps expired sessions under their lock, so a completion in flight keeps its file', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
+    const { chunks, metadata } = await seedSession('expiring1')
+
     let releaseFinalize!: () => void
     const finalizeGate = new Promise<void>((r) => {
       releaseFinalize = r
@@ -328,53 +457,53 @@ describe('chunked upload concurrency & cleanup invariants', () => {
     const enteredLockPromise = new Promise<void>((r) => {
       enteredLock = r
     })
-
-    // Make session briefly fresh so precheck succeeds, then age it once lock is held
-    await chunks.saveUploadMetadata('expiring1', {
-      ...metadata,
-      lastActivity: Date.now(),
-    })
-
     mocks.finalizeUpload.mockImplementation(async () => {
-      // Simulate clock passing TTL while completion is in flight inside lock
+      // The session expires while its completion is in flight.
       await chunks.saveUploadMetadata('expiring1', {
         ...metadata,
         lastActivity: 0,
       })
       enteredLock()
       await finalizeGate
-      const row = {
-        id: 'file-exp-1',
-        urlPath: metadata.urlPath,
-        name: metadata.filename,
-        mimeType: metadata.mimeType,
-        size: 100 / 1024 ** 2,
-        path: metadata.fileKey,
-      }
-      mocks.committedFile = row
-      return row
+      mocks.committedFile = rowOf('file-exp-1', metadata)
+      return mocks.committedFile
     })
-
-    const completePromise = chunks.completeChunkUpload(user, 'expiring1', {
+    const completing = chunks.completeChunkUpload(user, 'expiring1', {
       parts: [{ ETag: '"e1"', PartNumber: 1 }],
     })
     await enteredLockPromise
 
-    // Concurrent expiry check sees `lastActivity === 0` and must wait for lock!
-    const expiryLookup = chunks.getUploadMetadata('expiring1')
-
-    // Give microtasks a turn: abort must NOT have fired while completion holds the lock!
+    vi.advanceTimersByTime(60 * 60 * 1000)
+    // The sweep reaches the session, and must wait for the completion.
     await new Promise((r) => setTimeout(r, 20))
     expect(mocks.abortMultipartUpload).not.toHaveBeenCalled()
 
     releaseFinalize()
-    await completePromise
-    expect(await expiryLookup).toBeNull()
-    // Because completion committed before the sweep acquired the lock, storage was NEVER aborted!
+    await completing
+    await vi.waitFor(() =>
+      expect(
+        stat(join(process.cwd(), 'tmp', 'uploads', 'meta-expiring1'))
+      ).rejects.toThrow()
+    )
     expect(mocks.abortMultipartUpload).not.toHaveBeenCalled()
+
+    // The parts of one that never became a file are freed.
+    mocks.committedFile = null
+    await chunks.saveUploadMetadata('abandoned1', {
+      ...metadata,
+      s3UploadId: 'mp-abandoned1',
+      lastActivity: 0,
+    })
+    vi.advanceTimersByTime(60 * 60 * 1000)
+    await vi.waitFor(() =>
+      expect(mocks.abortMultipartUpload).toHaveBeenCalledWith(
+        metadata.fileKey,
+        'mp-abandoned1'
+      )
+    )
   })
 
-  it('cleans up orphan local part directories when a late part hits 409 already complete (Bug 1C)', async () => {
+  it('cleans up orphan local part directories when a late part hits 409 already complete', async () => {
     const { chunks, metadata } = await seedSession('latepart1')
     mocks.committedFile = { id: 'already-done', path: metadata.fileKey }
 
@@ -388,7 +517,7 @@ describe('chunked upload concurrency & cleanup invariants', () => {
     )
   })
 
-  it('aborts initialized multipart upload if saving metadata fails during initializeChunkUpload (Bug 1D)', async () => {
+  it('aborts initialized multipart upload if saving metadata fails during initializeChunkUpload', async () => {
     const chunks = await import('@/lib/uploads/chunks')
     // Block `tmp/uploads` directory creation by placing a regular file at `tmp`
     const { writeFile } = await import('node:fs/promises')
@@ -412,31 +541,20 @@ describe('chunked upload concurrency & cleanup invariants', () => {
     )
   })
 
-  it('waits on withUploadLock after NoSuchUpload in getChunkUploadStatus while completion is committing (Bug 1E)', async () => {
+  it('waits on withUploadLock after NoSuchUpload in getChunkUploadStatus while completion is committing', async () => {
     const { chunks, metadata } = await seedSession('statusrace1')
     const events: string[] = []
-    let releaseCommit!: () => void
-    const commitGate = new Promise<void>((resolve) => {
-      releaseCommit = resolve
-    })
-    let completionStarted!: () => void
-    const completionHoldingLock = new Promise<void>((resolve) => {
-      completionStarted = resolve
-    })
+    const { promise: commitGate, resolve: releaseCommit } =
+      Promise.withResolvers<void>()
+    const { promise: completionHoldingLock, resolve: completionStarted } =
+      Promise.withResolvers<void>()
 
     // Hold withUploadLock simulating completeChunkUpload between S3 completeMultipartUpload and DB commit.
     const completionPromise = chunks.withUploadLock('statusrace1', async () => {
       events.push('complete:lock-acquired')
       completionStarted()
       await commitGate
-      mocks.committedFile = {
-        id: 'file-status-1',
-        urlPath: metadata.urlPath,
-        name: metadata.filename,
-        mimeType: metadata.mimeType,
-        size: 100 / 1024 ** 2,
-        path: metadata.fileKey,
-      }
+      mocks.committedFile = rowOf('file-status-1', metadata)
       events.push('complete:committed')
     })
 
@@ -451,7 +569,6 @@ describe('chunked upload concurrency & cleanup invariants', () => {
 
     const statusPromise = chunks.getChunkUploadStatus(user, 'statusrace1')
     await new Promise((resolve) => setTimeout(resolve, 20))
-    // Release completion commit; getChunkUploadStatus must wait for the lock and observe committedFile.
     releaseCommit()
 
     const [, status] = await Promise.all([completionPromise, statusPromise])
@@ -466,7 +583,7 @@ describe('chunked upload concurrency & cleanup invariants', () => {
     ])
   })
 
-  it('blocks a fixed-settings token without profileId from accessing a chunk session with incompatible options (Bug 1F)', async () => {
+  it('blocks a fixed-settings token without profileId from accessing a chunk session with incompatible options', async () => {
     const { chunks } = await seedSession('tokenmismatch1')
     const restrictedTokenUser: AuthenticatedUser = {
       ...user,
@@ -484,7 +601,7 @@ describe('chunked upload concurrency & cleanup invariants', () => {
     ).rejects.toMatchObject({ status: 403 })
   })
 
-  it('returns upload: null whenever streaming-upload hits size limit even if uploadStream resolves cleanly (Bug 1G)', async () => {
+  it('returns upload: null whenever streaming-upload hits size limit even if uploadStream resolves cleanly', async () => {
     const boundary = 'flare-limit-race'
     const payload = Buffer.from(
       `--${boundary}\r\nContent-Disposition: form-data; name="file"; filename="big.bin"\r\nContent-Type: application/octet-stream\r\n\r\n` +

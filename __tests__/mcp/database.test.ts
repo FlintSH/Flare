@@ -4936,7 +4936,7 @@ suite.sequential('MCP against disposable PostgreSQL', () => {
         const URL_REFUSED =
           'This upload URL may no longer be used: its connection lost upload access, or the MCP server was turned off.'
         const CALL_REFUSED =
-          'This connection was disconnected, or lost upload access, while the file was being uploaded. Nothing was published.'
+          'This connection was disconnected or lost upload access, or the MCP server was turned off, while the file was being uploaded. Nothing was published.'
         /** An upload URL answering that it may no longer be used. */
         async function expectUrlRefused(answer: unknown) {
           const response = answer as Response
@@ -4957,7 +4957,6 @@ suite.sequential('MCP against disposable PostgreSQL', () => {
               request: new Request(`${ORIGIN}/api/mcp`, { method: 'POST' }),
               origin: ORIGIN,
               moderating: null,
-              mayModerate: false,
               requireModeration: () => {},
               allows: () => true,
               recheck: async () => {},
@@ -5528,7 +5527,6 @@ suite.sequential('MCP against disposable PostgreSQL', () => {
             request: new Request(`${ORIGIN}/api/mcp`, { method: 'POST' }),
             origin: ORIGIN,
             moderating: null,
-            mayModerate: false,
             requireModeration: () => {},
             allows: () => true,
             recheck: async () => {},
@@ -6019,7 +6017,6 @@ suite.sequential('MCP against disposable PostgreSQL', () => {
           request: new Request(`${ORIGIN}/api/mcp`, { method: 'POST' }),
           origin: ORIGIN,
           moderating: null,
-          mayModerate: false,
           requireModeration: () => {},
           allows: (effect) => catalog.needsMet(row.effects![effect], principal),
           recheck: async () => {},
@@ -6192,12 +6189,11 @@ suite.sequential('MCP against disposable PostgreSQL', () => {
           where: { id: 'p-held' },
         })
         // The browser's edit, through the service the profile route calls.
-        await uploadProfiles.updateProfile(
-          'mcp-alex',
-          'p-held',
-          updatedAt.toISOString(),
-          { name: 'Held', options: { expiryAction: 'DELETE' } }
-        )
+        await uploadProfiles.saveProfileAndDefault('mcp-alex', {
+          id: 'p-held',
+          revision: updatedAt.toISOString(),
+          input: { name: 'Held', options: { expiryAction: 'DELETE' } },
+        })
         start.open()
         await expect(calling).rejects.toThrow(
           `${REFUSED}default_expiry_delete.`
@@ -6388,15 +6384,16 @@ suite.sequential('MCP against disposable PostgreSQL', () => {
             where: { id: 'p-safe' },
           })
           // The owner makes it delete after an hour once the agent read it.
-          const { updatedAt } = await uploadProfiles.updateProfile(
-            'mcp-alex',
-            'p-safe',
-            read.updatedAt.toISOString(),
-            {
+          const {
+            profile: { updatedAt },
+          } = await uploadProfiles.saveProfileAndDefault('mcp-alex', {
+            id: 'p-safe',
+            revision: read.updatedAt.toISOString(),
+            input: {
               name: 'Safe',
               options: { expiration: 'HOUR', expiryAction: 'DELETE' },
-            }
-          )
+            },
+          })
           await expect(
             run(
               'save_upload_profile',

@@ -45,7 +45,7 @@ describe('integrations route', () => {
   it('lists only what the account manages, uncached', async () => {
     const response = await GET(new Request('http://localhost/api/integrations'))
     expect(response.status).toBe(200)
-    expect(response.headers.get('cache-control')).toBe('no-store')
+    expect(response.headers.get('cache-control')).toBe('private, no-store')
     expect(await response.json()).toEqual({
       tokens: [],
       webhooks: [{ id: 'row' }],
@@ -58,7 +58,7 @@ describe('integrations route', () => {
     mocks.tx.webhook.findFirst.mockResolvedValueOnce({ id: 'hook' })
     const deleted = await post({ action: 'delete-webhook', id: 'hook' })
     expect(deleted.status).toBe(200)
-    expect(deleted.headers.get('cache-control')).toBe('no-store')
+    expect(deleted.headers.get('cache-control')).toBe('private, no-store')
     expect(await deleted.json()).toEqual({ ok: true })
 
     mocks.tx.webhook.findFirst.mockResolvedValueOnce(null)

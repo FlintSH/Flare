@@ -86,14 +86,7 @@ export async function entryMediaType(
   return entry.mediaType
 }
 
-const streamsKey = Symbol.for('flare.archive.entry-streams')
-const processState = globalThis as typeof globalThis & {
-  [key: symbol]: unknown
-}
-const streams = (processState[streamsKey] ??= {
-  total: 0,
-  requesters: new Map<string, number>(),
-}) as { total: number; requesters: Map<string, number> }
+const streams = { total: 0, requesters: new Map<string, number>() }
 
 /**
  * Release a streamed response whose body nobody reads. Media players that
@@ -137,7 +130,7 @@ export async function entryResponse(options: {
   entry: IndexedEntry
   range: string | null
   inline: boolean
-  /** HEAD: headers only. Next answers HEAD with GET and never reads the body. */
+  /** HEAD: headers only. */
   head?: boolean
   release: () => void
   signal: AbortSignal
@@ -145,7 +138,6 @@ export async function entryResponse(options: {
   prepared?: (start: number, length: number) => Promise<void>
 }): Promise<Response> {
   const { source, index, entry, release, signal } = options
-  let handed = false
   let activeStream: Readable | null = null
   const finish = () => {
     release()
@@ -155,7 +147,8 @@ export async function entryResponse(options: {
     const issue = entryIssueError(entry)
     if (issue) throw issue
     const { discardBytes } = ARCHIVE_BROWSE_LIMITS
-    if (discardedBefore(index, entry, 0) > discardBytes) throw tooFarIn()
+    if (discardedBefore(index, entry, 0, entry.size) > discardBytes)
+      throw tooFarIn()
     let range = parseByteRange(options.range, entry.size)
     const common = {
       'Accept-Ranges': 'bytes',
@@ -173,7 +166,10 @@ export async function entryResponse(options: {
     }
     // A range deep in compressed data costs decoding everything before it.
     // HTTP lets a server ignore Range, so send the whole file instead.
-    if (range && discardedBefore(index, entry, range.start) > discardBytes)
+    if (
+      range &&
+      discardedBefore(index, entry, range.start, range.end) > discardBytes
+    )
       range = null
     const mediaType = options.inline
       ? await entryMediaType(source, index, entry)
@@ -257,14 +253,10 @@ export async function entryResponse(options: {
       finish()
     }
     stream.once('close', done)
-    if (stream.closed) done()
-    handed = true
     return new Response(body, { status: range ? 206 : 200, headers })
   } catch (error) {
-    if (!handed) {
-      activeStream?.destroy()
-      finish()
-    }
+    activeStream?.destroy()
+    finish()
     throw error
   }
 }

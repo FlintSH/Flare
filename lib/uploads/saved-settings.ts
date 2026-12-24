@@ -1,12 +1,9 @@
 import { getConfig } from '@/lib/config'
 import { prisma } from '@/lib/database/prisma'
 
+import { UPLOAD_DEFAULTS, type UploadProfileOptions } from './defaults'
 import { accountUploadOptions } from './effective-settings'
-import {
-  UPLOAD_DEFAULTS,
-  type UploadProfileOptions,
-  uploadProfileOptionsSchema,
-} from './schema'
+import { uploadProfileOptionsSchema } from './schema'
 
 /** A folder a link to Upload names, if it is the account's. */
 export async function ownFolder(userId: string, id: string | null) {
@@ -18,9 +15,7 @@ export async function ownFolder(userId: string, id: string | null) {
 }
 
 export type SavedUploadSettings = {
-  /** The account's settings with its default profile's over them. */
   effective: Required<UploadProfileOptions>
-  /** The account's settings alone, as an upload with no profile gets. */
   account: Required<UploadProfileOptions>
   /** The default profile, or null when the account's own settings apply. */
   profile: { id: string; name: string } | null

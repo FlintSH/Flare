@@ -447,15 +447,13 @@ bun x vitest run __tests__/archives/database.test.ts
 
 The suite accepts only local PostgreSQL databases named exactly `flare_archive_test_local` or `flare_archive_test_ci`, with the public schema. Without `FLARE_ARCHIVE_DATABASE_URL` it is skipped. It tests atomic publication and rollback, source ownership, quota, upload profiles and stale revisions, storage provenance, and safe filenames against real PostgreSQL, an in-memory storage provider, and real temporary-file codec operations. Shared archive tests also check current visibility/password access, revalidation after reading an archive, separate listing and entry rate budgets, and shared reads joining one listing. The streamed-preview tests cover byte ranges, inline media detection, damaged members, the extraction explanation, `202` progress polling with a cursor, owner role, session, and source changes during progress polls, a progress poll answered while a role change holds its lock, and unlock cookies. The browser demos separately exercise the actual local storage provider. These checks complement the codec and provider tests; they do not establish real S3 compatibility.
 
-Shared-request admission has separate handler and body-guard regression suites:
+The limits on a shared request's body and rate have a suite of their own, which needs no PostgreSQL:
 
 ```sh
-bun x vitest run \
-  __tests__/archives/handler-availability.test.ts \
-  __tests__/archives/shared-body.test.ts
+bun x vitest run __tests__/archives/shared-body.test.ts
 ```
 
-They exercise the route handlers and body guards with streamed request bodies and controlled session/database/archive-service responses, without requiring PostgreSQL. They check that unfinished or rejected shared requests cannot occupy archive-processing slots needed by owner operations, alongside the body deadline, pending-read limit, cancellation, and capacity reuse. These request-admission checks complement the real storage/browser evidence above. Admission ordering changes errors and resource allocation without changing rendered controls or successful workflow steps, so the existing screenshots and recordings remain representative.
+It checks the five-second body deadline, cancellation, the size and type limits, and the separate listing and entry budgets.
 
 ## Security browser checks and demos
 
@@ -775,7 +773,7 @@ python3 -m venv /tmp/fonts && /tmp/fonts/bin/pip install fonttools brotli
 /tmp/fonts/bin/python scripts/fonts/split-inter.py
 ```
 
-The split keeps every character, both variable axes, hinting and all layout features, so text is drawn as the TTF draws it; compare a screenshot of the sign-in page before and after to confirm. The TTF files stay in the repository: the handbook uses them, and [custom CSS](/hosting/maintenance#faster-library-uploads-and-previews) may load them by address.
+The split keeps every character, both variable axes, hinting and all layout features, so text is drawn as the TTF draws it; compare a screenshot of the sign-in page before and after to confirm. The TTF files stay in the repository: the handbook uses them, and custom CSS may load them by address.
 
 ## Automatic coverage checks
 

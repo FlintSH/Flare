@@ -3,7 +3,7 @@ import { type ChildProcess, fork } from 'node:child_process'
 import type { Logger } from '@/lib/logger'
 
 /**
- * A model that runs in its own process, apart from the web server. The
+ * A model, or image work, in its own process apart from the web server. The
  * process starts when there is work, answers one message at a time per
  * request ID, and stops after a few idle minutes, so the model's memory goes
  * back to the system in between.
@@ -21,12 +21,17 @@ export interface ModelProcessOptions {
   script: () => string
   /** Arguments, read when the process starts. */
   args: () => string[]
+  /** Environment defaults; the server's own variables win. */
+  env?: Record<string, string>
   /** The process stops after this long without work. */
   idleMs: number
   /** One request may take this long, starting the process included. */
   requestMs: number
   logger: Pick<Logger, 'debug'>
 }
+
+/** The script's own error answer. Any other error means the process was lost. */
+export class AnsweredError extends Error {}
 
 type Pending = {
   /** The process the request went to; only its exit fails the request. */
@@ -103,6 +108,7 @@ export function modelProcess(options: ModelProcessOptions) {
         // Pixels travel as bytes, not JSON number lists.
         serialization: 'advanced',
         execArgv: [],
+        env: { ...options.env, ...process.env },
         stdio: ['ignore', 'ignore', 'pipe', 'ipc'],
       })
       let errors = ''
@@ -137,7 +143,9 @@ export function modelProcess(options: ModelProcessOptions) {
         clearTimeout(pending.timer)
         if ('result' in message) pending.resolve(message.result)
         else
-          pending.reject(new Error(message.error ?? `${options.name} failed`))
+          pending.reject(
+            new AnsweredError(message.error ?? `${options.name} failed`)
+          )
       })
       child.on('error', (error) => {
         clearTimeout(startup)

@@ -20,7 +20,7 @@ import {
 } from '@/components/integrations/connection-model'
 import type { Token } from '@/components/integrations/types'
 
-import { UPLOAD_DEFAULTS } from '@/lib/uploads/schema'
+import { UPLOAD_DEFAULTS } from '@/lib/uploads/defaults'
 
 const NOW = Date.parse('2026-12-09T12:00:00Z')
 const DAY = 86_400_000

@@ -24,8 +24,8 @@ vi.mock('@/lib/auth', () => ({
 vi.mock('@/lib/email/transport', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/email/transport')>()),
   verifySmtp: mocks.verify,
-  sendTestEmail: mocks.send,
 }))
+vi.mock('@/lib/email/outbox', () => ({ deliverTestEmail: mocks.send }))
 vi.mock('@/lib/database/prisma', () => ({
   prisma: { user: { findMany: mocks.users } },
 }))

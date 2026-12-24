@@ -14,7 +14,7 @@ import {
   actionPermissions,
   allows,
 } from '@/lib/permissions/actions'
-import { UPLOADER_DOWNLOAD_PERMISSION } from '@/lib/uploads/uploader-clients'
+import { UPLOADER_DOWNLOAD_PERMISSION } from '@/lib/uploads/uploader-clients/catalog'
 
 const role = (...permissions: string[]) => ({ permissions })
 

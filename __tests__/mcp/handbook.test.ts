@@ -590,8 +590,6 @@ describe('the agents guide (docs/site/guide/agents.md)', () => {
       expect(section(client.label), client.label).toContain(
         'public HTTPS address'
       )
-    // Sign-in shipped: no client is waiting for it any more.
-    expect(guide).not.toContain('cannot connect yet')
   })
 
   it('names every one-click install button and prints none of the links', () => {

@@ -2,7 +2,7 @@ import { Prisma } from '@prisma/client'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { type AuditContext, auditContext } from '@/lib/audit/context'
-import type { FolderView } from '@/lib/folders/schema'
+import type { FolderView } from '@/lib/folders/constants'
 import { HttpError } from '@/lib/http/errors'
 import {
   TOOL_CATALOG,
@@ -70,7 +70,6 @@ function contextFor(
     request: new Request(`${ORIGIN}/api/mcp`, { method: 'POST' }),
     origin: ORIGIN,
     moderating: null,
-    mayModerate: false,
     requireModeration: () => {},
     allows: (effectName) => needsMet(effect(effectName), principal),
     recheck: async () => {},

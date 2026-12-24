@@ -295,7 +295,7 @@ describe('the mode a call chooses', () => {
     const [{ args, context }] = runs.calls
     expect(args).toEqual({ query: 'report' })
     expect(context.moderating).toBeNull()
-    expect(context.mayModerate).toBe(true)
+    expect(() => context.requireModeration()).not.toThrow()
   })
 
   it('runs in moderator mode with an account, which it takes out of the arguments', async () => {
@@ -309,7 +309,6 @@ describe('the mode a call chooses', () => {
     expect(args).toEqual({ query: 'report' })
     expect(context.moderating).toBe('sam@example.com')
     // The owner's needs do not apply: this connection has none of them.
-    expect(context.mayModerate).toBe(true)
     expect(() => context.requireModeration()).not.toThrow()
   })
 
@@ -435,7 +434,6 @@ describe('the mode a call chooses', () => {
     const who = principal(OWNER, OWNER_PERMISSIONS)
     await call(who, 'search_files')
     const [{ context }] = runs.calls
-    expect(context.mayModerate).toBe(false)
     expect(() => context.requireModeration()).toThrow(
       /^Not allowed on another account's content: this connection was not granted "Moderate content" \(admin:content\)/
     )

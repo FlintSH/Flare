@@ -7,7 +7,7 @@ import {
   CLASSIC_PALETTE,
   SUPERSEDED_CLASSIC_PALETTES,
   defaultClassicColors,
-} from '@/lib/customization/legacy-appearance'
+} from '@/lib/customization/legacy-palette'
 import { DARK_PALETTE, LIGHT_PALETTE } from '@/lib/customization/schema'
 import { paletteVariables } from '@/lib/customization/theme'
 

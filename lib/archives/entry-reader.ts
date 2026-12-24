@@ -15,11 +15,12 @@ import { zipDataOffset } from './zip-reader'
 export function discardedBefore(
   index: ArchiveIndex,
   entry: IndexedEntry,
-  start: number
+  start: number,
+  end: number
 ) {
   if (index.format === 'tar') return 0
   if (index.format === 'zip') return entry.method === 0 ? 0 : start
-  return gzipDiscard(index.gzip, entry.offset + start)
+  return gzipDiscard(index.gzip, entry.offset + start, entry.offset + end)
 }
 
 /**
@@ -33,7 +34,9 @@ export async function openEntryRange(
   start: number,
   end: number
 ): Promise<Readable> {
-  if (end <= start) return Readable.from([], { objectMode: false })
+  // A ZIP entry that declares no bytes still has to prove its data is empty.
+  if (end <= start && (index.format !== 'zip' || entry.size))
+    return Readable.from([], { objectMode: false })
   if (index.format === 'tar')
     return source.stream(entry.offset + start, entry.offset + end)
   if (index.format !== 'zip')
@@ -46,19 +49,12 @@ export async function openEntryRange(
   const dataOffset = await zipDataOffset(source, index, entry)
   const whole = start === 0 && end === entry.size
   const verify = whole ? { crc32: entry.crc32 ?? 0 } : undefined
-  if (entry.method === 0) {
-    if (!whole) return source.stream(dataOffset + start, dataOffset + end)
-    return sliceStream(
-      await source.stream(dataOffset, dataOffset + entry.size),
-      null,
-      0,
-      entry.size,
-      verify
-    )
-  }
+  if (entry.method === 0 && !whole)
+    return source.stream(dataOffset + start, dataOffset + end)
   const compressed = entry.compressedSize ?? 0
   const input = compressed
     ? await source.stream(dataOffset, dataOffset + compressed)
     : Readable.from([], { objectMode: false })
-  return sliceStream(input, createInflateRaw(), start, end - start, verify)
+  const decoder = entry.method && compressed ? createInflateRaw() : null
+  return sliceStream(input, decoder, start, end - start, verify)
 }

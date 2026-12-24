@@ -30,7 +30,6 @@ export const NARROW_HINTS: Record<NarrowKind, string> = {
   date: 'Upload date',
 }
 
-/** A change to the library's filters. */
 export type Narrowing = Partial<LibraryFilters>
 
 /** One active filter. `without` takes only it away. */
@@ -88,7 +87,6 @@ const GROUP_ORDER: readonly FileTypeGroup[] = [
   'Other files',
 ]
 
-/** Other words for a group of types. */
 const GROUP_WORDS: Record<FileTypeGroup, readonly string[]> = {
   Images: ['image', 'pictures', 'photos'],
   Videos: ['video', 'movies', 'clips'],

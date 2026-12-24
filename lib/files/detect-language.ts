@@ -604,7 +604,6 @@ function markdownTitle(text: string) {
   return ''
 }
 
-/** An HTML document's `<title>`. */
 function htmlTitle(text: string) {
   return (
     /<title[^>]*>([^<]*)<\/title>/i.exec(text.slice(0, MAX_CHARS))?.[1] ?? ''

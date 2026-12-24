@@ -37,25 +37,13 @@ type Bucket = {
   /** Checks admitted but still comparing, by attempt, with a count of copies. */
   pending: Map<string, number>
 }
-type State = {
-  key: Buffer
-  files: Map<string, Bucket>
-  requesters: Map<string, Bucket>
-  verified: Map<string, number>
-}
 
-// One process-wide state, whichever route bundle loads this module first.
-const stateKey = Symbol.for('flare.files.password-attempts')
-const processState = globalThis as typeof globalThis & {
-  [key: symbol]: unknown
-}
-const state = (processState[stateKey] ??= {
+const state = {
   key: randomBytes(32),
-  verified: new Map(),
-}) as State
-// A process can keep state created by an earlier module version (dev reloads).
-state.files ??= new Map()
-state.requesters ??= new Map()
+  files: new Map<string, Bucket>(),
+  requesters: new Map<string, Bucket>(),
+  verified: new Map<string, number>(),
+}
 
 // A keyed digest of a non-secret value, such as a client address, so the
 // value itself is never kept in the maps below.

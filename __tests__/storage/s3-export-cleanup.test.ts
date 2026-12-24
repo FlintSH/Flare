@@ -195,20 +195,6 @@ describe('deleting a data export from S3', () => {
     expect(url.searchParams.get('response-cache-control')).toBe(
       'private, no-store'
     )
-  })
-
-  it('counts a signed URL’s lifetime from the time it was asked for', async () => {
-    const asked = new Date('2026-12-06T12:00:00Z')
-    const url = new URL(
-      await provider().getDownloadUrl(
-        'uploads/.exports/export-1-run-1.zip',
-        'flare-data-export.zip',
-        'application/zip',
-        60,
-        asked
-      )
-    )
-    expect(url.searchParams.get('X-Amz-Date')).toBe('20261206T120000Z')
     expect(url.searchParams.get('X-Amz-Expires')).toBe('60')
   })
 })

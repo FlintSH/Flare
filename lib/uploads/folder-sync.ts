@@ -23,7 +23,7 @@ export async function ensureDroppedFolders(
 
   for (let i = 0; i < paths.length; i += ENSURE_FOLDERS_MAX_PATHS) {
     const chunk = paths.slice(i, i + ENSURE_FOLDERS_MAX_PATHS)
-    // react-doctor-disable-next-line react-doctor/async-await-in-loop -- chunks are ordered shallowest-first so parent folders resolve before deeper subtrees
+    // One at a time: paths come shallowest first, so parents exist before children.
     const data = await apiRequest<{ folders: Record<string, FolderView> }>(
       '/api/folders/ensure',
       {

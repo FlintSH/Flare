@@ -108,10 +108,7 @@ export async function processImageOCRTask({
       await askWorker(fileId).catch((queueError) =>
         logger.warn('Could not queue a failed OCR reading again', {
           fileId,
-          error:
-            queueError instanceof Error
-              ? queueError.message
-              : String(queueError),
+          error: queueError,
         })
       )
 

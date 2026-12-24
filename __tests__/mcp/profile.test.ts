@@ -7,8 +7,8 @@ import { DEFAULT_CONFIG } from '@/lib/config'
 import {
   DEFAULT_PERSONAL_EMBED,
   type PersonalEmbed,
-  readPersonalEmbed,
-} from '@/lib/embeds/schema'
+} from '@/lib/embeds/defaults'
+import { readPersonalEmbed } from '@/lib/embeds/schema'
 import { HttpError } from '@/lib/http/errors'
 import { loggers } from '@/lib/logger'
 import {
@@ -26,7 +26,7 @@ import {
 import { profileTools } from '@/lib/mcp/tools/profile'
 import { uploadProfileTools } from '@/lib/mcp/tools/upload-profiles'
 import { type Permission, hasPermission } from '@/lib/permissions/catalog'
-import type { TagView } from '@/lib/tags/schema'
+import type { TagView } from '@/lib/tags/constants'
 
 const mocks = vi.hoisted(() => ({
   account: vi.fn(),
@@ -161,7 +161,6 @@ function contextFor(name: ToolName, grant: Grant): ToolContext {
     request: new Request(`${ORIGIN}/api/mcp`, { method: 'POST' }),
     origin: ORIGIN,
     moderating: null,
-    mayModerate: false,
     requireModeration: () => {},
     allows: (effectName) => needsMet(effect(effectName), principal),
     // The server asks the credential and the role again; here a fake answers.

@@ -10,7 +10,7 @@ Upload settings decide what a new file gets: who can open it, when it expires, w
 - **Your Default** applies to uploads, pastes and connections unless you choose another profile.
 - **A profile** is a named set of settings, such as **Screenshots** or **Client handoff**, that an upload or a connection can pick instead.
 
-Saving profiles, choosing one on **Upload** and **Paste**, and choosing which profile is the Default need `uploadProfiles.manage`. Without it, uploads use your Default, and with `profile.update` you can still change its expiry and file naming. Uploading with any settings needs `files.upload`, and a profile never grants a permission your [roles](/admin/roles) leave out.
+Saving profiles, choosing one on **Upload** and **Paste**, and choosing which profile is the Default need `uploadProfiles.manage`. Without it, uploads use your Default, which you can't change. Uploading with any settings needs `files.upload`, and a profile never grants a permission your [roles](/admin/roles) leave out.
 
 [Try the upload-options lab](/demos#upload-options-lab) to explore how saved settings and one-off choices combine before changing your account.
 
@@ -56,11 +56,7 @@ Your Default can also be a profile with its own name, for example one made the d
 
 ### Without the upload profiles permission
 
-A role with `profile.update` but not `uploadProfiles.manage` sees **Default upload settings** with one **Default** row. Its editor has **Expires** and **File naming** only, and says **Other settings need the “Manage upload profiles” permission.** Saving changes your account's own expiry and naming, which every upload starts from.
-
-On **Upload** and **Paste**, the same role finds **Save as default** at the end of the **Expires** menu when the expiry picked differs from the saved one. It saves that expiry; **Default expiry saved** confirms it with **Undo**. A date from **Pick a date…** can't be saved, and the item doesn't appear while a default profile, set by an administrator or an agent, decides the expiry.
-
-A role with neither permission sees **Your role can’t change upload settings.** and uploads with whatever the Default holds.
+Uploads use whatever the Default holds, and an expiry or file naming already saved for the account still applies. **Profile → Uploads** says **Your role can’t change upload settings.** to a role with `files.upload` and `profile.update`, and isn't listed for others.
 
 ## Create a profile
 
@@ -85,14 +81,14 @@ On **Upload** and **Paste**, the **Profile** chip reads **Default** until you pi
 - **Save as default** saves what the chips show now as your Default. It appears only when that would change the Default. **Default saved** confirms it, with **Undo**.
 - **Manage profiles** opens **Upload profiles** over the page, so the chips keep what you chose. Choose **Done** to return.
 
-**Undo** puts back what the Default held before. If you changed the Default again in this tab since then, from the chips or **Profile**, the notice says **Nothing undone** instead of overwriting the newer choice. If undoing fails, the notice offers **Try again**, unless the server refused the old value, for example because its profile was deleted since.
+**Undo** puts back what the Default held before. If undoing fails, the notice says why and offers **Try again**.
 
 ## Understand the order of settings
 
 Each upload's settings are worked out in layers. A later layer wins for every setting it sets:
 
 1. **Flare's starting values:** public, never expires, original names, unfiled, no tags, and the instance's share page style.
-2. **Your account's own settings:** the expiry and file naming under **Default upload settings**, or saved by an earlier version of Flare.
+2. **Your account's own settings:** the expiry and file naming saved by an earlier version of Flare, by an [AI agent](./agents), or with `PUT /api/profile`.
 3. **A profile:** the one a connection is set to, else the one the upload picks, else your Default.
 4. **A connection's own settings:** the chips you changed on that connection.
 5. **What the upload asks for:** chips you changed on **Upload** or **Paste**, or fields an API request sends.
@@ -107,7 +103,7 @@ Suppose your Default is private and deletes files after a day. On **Upload**, op
 If your account's own settings expire uploads after one day, a profile whose **Expires** chip you left alone keeps that lifetime. Choose **Never** in the profile to override it. On **Upload** or **Paste**, **Never** turns it off for that upload only.
 :::
 
-[Creating or extracting an archive](./archives#choose-an-upload-profile-deliberately) has its own starting point: **Private** (**Private (no profile)** when extracting) creates private files without expiration and skips your Default. You can pick a profile there; the dialog's **Folder** chip (or **Save to** when extracting) still decides the folder, even when the profile names one.
+[Creating or extracting an archive](./archives#choose-an-upload-profile-deliberately) has its own starting point: **Private** creates private files without expiration and skips your Default. You can pick a profile there; the dialog's **Folder** chip still decides the folder, even when the profile names one.
 
 Server limits, file restrictions and quotas apply whatever the settings say. A profile does not raise your allowed file size or storage quota.
 
@@ -137,7 +133,7 @@ A saved profile can hold a setting this version of Flare doesn't have, such as t
 
 In a profile's row menu, **Export to file** downloads `flare-upload-profile.json` with the profile's name and settings. It holds no password, token or account details.
 
-To use it, choose **New profile**, then **Import from file**, and pick the file. The editor fills in the name and chips from it, and nothing is saved until you choose **Save**. Tags and a folder that aren't in your account are left out, and the editor says so, for example **Left out 2 tags and the folder, which aren’t in your account.** A file that isn't an exported profile, or is larger than 64 KiB (65,536 bytes), shows **Choose an exported profile JSON file up to 64 KiB.**
+To use it, choose **New profile**, then **Import from file**, and pick the file. The editor fills in the name and chips from it, and nothing is saved until you choose **Save**. Tags and a folder that aren't in your account are left out, and the editor says so, for example **Left out 2 tags and the folder, which aren’t in your account.** A file that isn't an exported profile, or is larger than 64 KiB (65,536 bytes), shows **Choose an exported profile JSON file up to 64 KiB.** So does a file exported by 2.0.0 that still has `copyFormat`; take that setting out and import it again.
 
 ```json
 {

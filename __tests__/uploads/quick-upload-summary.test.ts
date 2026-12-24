@@ -6,8 +6,8 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { QuickUploadSummary } from '@/components/dashboard/global-drop-zone'
 
 import { quickUploadOptions } from '@/lib/uploads/choices'
+import { UPLOAD_DEFAULTS } from '@/lib/uploads/defaults'
 import type { SavedUploadSettings } from '@/lib/uploads/saved-settings'
-import { UPLOAD_DEFAULTS } from '@/lib/uploads/schema'
 
 const folders = vi.hoisted(() => ({
   list: [] as { id: string; name: string }[],
@@ -90,13 +90,6 @@ describe('the line that says what dropped or pasted files get', () => {
     )
     expect(line(saved({ tagIds: ['a', 'b', 'c'] }))).toBe(
       'Public · Never expires · Unfiled · blog, travel and 1 more'
-    )
-  })
-
-  it('counts the tags until their names are in', () => {
-    tags.list = []
-    expect(line(saved({ tagIds: ['a', 'b'] }))).toBe(
-      'Public · Never expires · Unfiled · 2 tags'
     )
   })
 

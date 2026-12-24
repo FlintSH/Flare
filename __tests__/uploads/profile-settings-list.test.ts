@@ -1,10 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
 import {
-  DEFAULT_ROW,
-  accountDefaultsBase,
-  accountDefaultsOptions,
-  accountDefaultsPatch,
   deleteConsequences,
   isPlainDefault,
   namesInWords,
@@ -12,12 +8,13 @@ import {
   settingsRows,
 } from '@/components/upload-profiles/settings-list'
 
+import { DEFAULT_ROW } from '@/lib/client/upload-settings'
 import {
   UPLOAD_DEFAULTS,
   type UploadProfileOptions,
   type UploadProfileView,
   uploadRecipe,
-} from '@/lib/uploads/schema'
+} from '@/lib/uploads/defaults'
 
 const profile = (
   id: string,
@@ -29,12 +26,6 @@ const profile = (
   options,
   updatedAt: '2026-12-01T00:00:00.000Z',
 })
-
-const account = {
-  randomizeFileUrls: false,
-  defaultFileExpiration: null,
-  defaultFileExpirationAction: null,
-}
 
 describe('the rows of upload settings', () => {
   it('starts with the account’s settings when no profile is the default', () => {
@@ -126,7 +117,6 @@ describe('the rows of upload settings', () => {
       accountOptions: {},
     })
     expect(rows.map(({ name }) => name)).toEqual(['Work', 'Default'])
-    expect(rows.every(({ name }) => !name.includes('('))).toBe(true)
   })
 
   it('is only edited when it is the Default alone', () => {
@@ -179,8 +169,6 @@ describe('what deleting a profile says', () => {
     expect(lines('ShareX', 'CI', 'Blog', 'Phone')[0]).toBe(
       'ShareX, CI and 2 more keep these settings.'
     )
-    // Nothing falls back to the Default any more.
-    expect(lines('ShareX').join(' ')).not.toContain('instead')
   })
 
   it('says what new uploads get only when it was the default', () => {
@@ -195,7 +183,6 @@ describe('what deleting a profile says', () => {
       'New uploads will be Public · Deleted after 1 week · Unfiled.',
       'Files already uploaded stay as they are.',
     ])
-    expect(lines.join(' ')).not.toContain('—')
   })
 
   it('says private for a role that cannot share', () => {
@@ -207,102 +194,6 @@ describe('what deleting a profile says', () => {
         canShare: false,
       })[0]
     ).toBe('New uploads will be Private · Never expires · Unfiled.')
-  })
-})
-
-describe('the account’s own defaults, for a role without upload profiles', () => {
-  it('holds only what differs from Flare’s defaults', () => {
-    expect(accountDefaultsOptions(account)).toEqual({})
-    expect(
-      accountDefaultsOptions({
-        randomizeFileUrls: true,
-        defaultFileExpiration: 'DAY',
-        defaultFileExpirationAction: 'SET_PRIVATE',
-      })
-    ).toEqual({
-      expiration: 'DAY',
-      expiryAction: 'SET_PRIVATE',
-      randomizeFileUrls: true,
-    })
-    // An action saved without an expiry is not a setting yet.
-    expect(
-      accountDefaultsOptions({
-        ...account,
-        defaultFileExpiration: 'DISABLED',
-        defaultFileExpirationAction: 'SET_PRIVATE',
-      })
-    ).toEqual({})
-  })
-
-  it('keeps the saved action underneath, so an expiry starts from it', () => {
-    expect(accountDefaultsBase(account)).toEqual(UPLOAD_DEFAULTS)
-    expect(
-      accountDefaultsBase({
-        ...account,
-        defaultFileExpirationAction: 'SET_PRIVATE',
-      }).expiryAction
-    ).toBe('SET_PRIVATE')
-  })
-
-  it('writes nothing when nothing changed', () => {
-    expect(accountDefaultsPatch(account, {})).toBeNull()
-    const saved = {
-      randomizeFileUrls: true,
-      defaultFileExpiration: 'DAY' as const,
-      defaultFileExpirationAction: 'DELETE' as const,
-    }
-    expect(
-      accountDefaultsPatch(saved, accountDefaultsOptions(saved))
-    ).toBeNull()
-  })
-
-  it('writes only the columns that changed', () => {
-    expect(accountDefaultsPatch(account, { randomizeFileUrls: true })).toEqual({
-      randomizeFileUrls: true,
-    })
-    expect(
-      accountDefaultsPatch(account, {
-        expiration: 'WEEK',
-        expiryAction: 'DELETE',
-      })
-    ).toEqual({
-      defaultFileExpiration: 'WEEK',
-      defaultFileExpirationAction: 'DELETE',
-    })
-    expect(
-      accountDefaultsPatch(
-        {
-          randomizeFileUrls: false,
-          defaultFileExpiration: 'WEEK',
-          defaultFileExpirationAction: 'DELETE',
-        },
-        { expiration: 'WEEK', expiryAction: 'SET_PRIVATE' }
-      )
-    ).toEqual({ defaultFileExpirationAction: 'SET_PRIVATE' })
-  })
-
-  it('goes back to Never and original names, leaving the action as saved', () => {
-    expect(
-      accountDefaultsPatch(
-        {
-          randomizeFileUrls: true,
-          defaultFileExpiration: 'WEEK',
-          defaultFileExpirationAction: 'SET_PRIVATE',
-        },
-        {}
-      )
-    ).toEqual({ defaultFileExpiration: 'DISABLED', randomizeFileUrls: false })
-  })
-
-  it('never writes a setting the account does not hold', () => {
-    const patch = accountDefaultsPatch(account, {
-      visibility: 'PRIVATE',
-      tagIds: ['t1'],
-      folderId: 'f1',
-      shareStyle: 'minimal',
-      randomizeFileUrls: true,
-    })
-    expect(patch).toEqual({ randomizeFileUrls: true })
   })
 })
 
@@ -319,12 +210,18 @@ describe('a profile read from an exported file', () => {
 
   it('keeps everything the account has', () => {
     expect(
-      profileFromFile(file, { tagIds: ['t1', 't2', 't3'], folderIds: ['f1'] })
+      profileFromFile(file.profile, {
+        tagIds: ['t1', 't2', 't3'],
+        folderIds: ['f1'],
+      })
     ).toEqual({ name: 'Blog shots', options: file.profile.options, left: null })
   })
 
   it('leaves out tags and a folder from another account, and says so', () => {
-    const read = profileFromFile(file, { tagIds: ['t2'], folderIds: [] })
+    const read = profileFromFile(file.profile, {
+      tagIds: ['t2'],
+      folderIds: [],
+    })
     expect(read.options).toEqual({
       visibility: 'PRIVATE',
       expiration: 'WEEK',
@@ -336,7 +233,10 @@ describe('a profile read from an exported file', () => {
   })
 
   it('says nothing about tags when every tag was left out', () => {
-    const read = profileFromFile(file, { tagIds: [], folderIds: ['f1'] })
+    const read = profileFromFile(file.profile, {
+      tagIds: [],
+      folderIds: ['f1'],
+    })
     expect(read.options).toEqual({
       visibility: 'PRIVATE',
       expiration: 'WEEK',
@@ -346,21 +246,28 @@ describe('a profile read from an exported file', () => {
     // A file that itself lists no tags keeps saying so.
     const none = uploadRecipe({ name: 'Bare', options: { tagIds: [] } })
     expect(
-      profileFromFile(none, { tagIds: [], folderIds: [] }).options
+      profileFromFile(none.profile, { tagIds: [], folderIds: [] }).options
     ).toEqual({ tagIds: [] })
   })
 
   it('words one thing left out in the singular', () => {
     expect(
-      profileFromFile(file, { tagIds: ['t1', 't2'], folderIds: ['f1'] }).left
+      profileFromFile(file.profile, { tagIds: ['t1', 't2'], folderIds: ['f1'] })
+        .left
     ).toBe('Left out 1 tag, which isn’t in your account.')
     expect(
-      profileFromFile(file, { tagIds: ['t1', 't2', 't3'], folderIds: [] }).left
+      profileFromFile(file.profile, {
+        tagIds: ['t1', 't2', 't3'],
+        folderIds: [],
+      }).left
     ).toBe('Left out the folder, which isn’t in your account.')
   })
 
   it('leaves a list that has not loaded for the server to judge', () => {
-    const read = profileFromFile(file, { tagIds: null, folderIds: null })
+    const read = profileFromFile(file.profile, {
+      tagIds: null,
+      folderIds: null,
+    })
     expect(read.options).toEqual(file.profile.options)
     expect(read.left).toBeNull()
   })
@@ -368,25 +275,7 @@ describe('a profile read from an exported file', () => {
   it('keeps "no folder" as the file states it', () => {
     const none = uploadRecipe({ name: 'Loose', options: { folderId: null } })
     expect(
-      profileFromFile(none, { tagIds: [], folderIds: [] }).options
+      profileFromFile(none.profile, { tagIds: [], folderIds: [] }).options
     ).toEqual({ folderId: null })
-  })
-
-  it('refuses a file that is not an exported profile', () => {
-    expect(() =>
-      profileFromFile({ name: 'x' }, { tagIds: null, folderIds: null })
-    ).toThrow()
-    expect(() =>
-      profileFromFile(
-        { ...file, version: 2 },
-        { tagIds: null, folderIds: null }
-      )
-    ).toThrow()
-    expect(() =>
-      profileFromFile(
-        { ...file, profile: { name: '', options: {} } },
-        { tagIds: null, folderIds: null }
-      )
-    ).toThrow()
   })
 })

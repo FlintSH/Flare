@@ -1,5 +1,3 @@
-import { useCallback, useSyncExternalStore } from 'react'
-
 import { ChevronDown } from 'lucide-react'
 
 import { Button } from '@/components/ui/button'
@@ -19,46 +17,13 @@ import {
   isLinkFormat,
 } from '@/lib/uploads/link-formats'
 
-const KEY = 'flare:upload-link-format'
-const watchers = new Set<() => void>()
-/** The choice made on this page, which holds even when storage refuses it. */
-let chosen: LinkFormat | null = null
+import { useStoredValue } from '@/hooks/use-stored-value'
 
-function read(): LinkFormat {
-  if (chosen) return chosen
-  try {
-    const saved = window.localStorage.getItem(KEY)
-    return isLinkFormat(saved) ? saved : 'link'
-  } catch {
-    return 'link'
-  }
-}
-
-/**
- * What Copy gives on the Upload page, remembered in this browser: a
- * convenience, so a private window or blocked storage just starts at Link.
- */
+/** What Copy gives, remembered in this browser. */
 export function useLinkFormat() {
-  const format = useSyncExternalStore(
-    (watch) => {
-      watchers.add(watch)
-      return () => {
-        watchers.delete(watch)
-      }
-    },
-    read,
-    () => 'link' as const
-  )
-  const choose = useCallback((next: LinkFormat) => {
-    chosen = next
-    try {
-      window.localStorage.setItem(KEY, next)
-    } catch {
-      /* Kept for this page only. */
-    }
-    for (const watch of watchers) watch()
-  }, [])
-  return [format, choose] as const
+  const [saved, save] = useStoredValue('flare:upload-link-format')
+  const format: LinkFormat = isLinkFormat(saved) ? saved : 'link'
+  return [format, save as (next: LinkFormat) => void] as const
 }
 
 const DESCRIPTIONS: Record<LinkFormat, string> = {
@@ -70,18 +35,16 @@ const DESCRIPTIONS: Record<LinkFormat, string> = {
 export function LinkFormatMenu({
   format,
   onChange,
-  disabled,
   attached,
 }: {
   format: LinkFormat
   onChange: (format: LinkFormat) => void
-  disabled?: boolean
   /** The second half of a Copy button, joined to it. */
   attached?: boolean
 }) {
   return (
     <DropdownMenu modal={false}>
-      <DropdownMenuTrigger asChild disabled={disabled}>
+      <DropdownMenuTrigger asChild>
         <Button
           variant={attached ? 'default' : 'ghost'}
           size={attached ? 'default' : 'sm'}
@@ -93,7 +56,7 @@ export function LinkFormatMenu({
           aria-label={`Copy as: ${LINK_FORMAT_NAMES[format]}`}
         >
           {LINK_FORMAT_NAMES[format]}
-          <ChevronDown className="h-3.5 w-3.5" aria-hidden="true" />
+          <ChevronDown className="h-3.5 w-3.5" />
         </Button>
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end" className="w-64">
