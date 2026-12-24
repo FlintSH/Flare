@@ -18,6 +18,8 @@ export function usePagedQuery<T>(
   const [at, setAt] = useState({ query, page: 1 })
   const page = at.query === query ? at.page : 1
   const result = useAccountQuery<T>(name, `${path}?page=${page}&${query}`, {
+    // Offline, it fails now and can be tried again instead of waiting.
+    networkMode: 'always',
     retry: false,
     placeholderData: keepPreviousData,
     whole,

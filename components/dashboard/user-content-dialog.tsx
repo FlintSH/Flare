@@ -167,7 +167,7 @@ export function UserContentDialog({
           </DialogDescription>
         </DialogHeader>
         {/* Mounted with each opening, so it starts without filters. */}
-        {user && <UserContent user={user} can={can} />}
+        {user && <UserContent key={user.id} user={user} can={can} />}
       </DialogContent>
     </Dialog>
   )
