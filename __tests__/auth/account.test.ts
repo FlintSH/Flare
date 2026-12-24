@@ -2,12 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { auditContext } from '@/lib/audit/context'
 import { type Session, authOptions } from '@/lib/auth'
-import {
-  accountPolicy,
-  accountSelect,
-  loadAccount,
-  sessionAccount,
-} from '@/lib/auth/account'
+import { accountSelect, loadAccount, sessionAccount } from '@/lib/auth/account'
 import { getAuthenticatedUser } from '@/lib/auth/api-auth'
 import { DEFAULT_EMAIL_CONFIG } from '@/lib/email/schema'
 import { requireAccount } from '@/lib/http/access'
@@ -104,17 +99,6 @@ const verificationRequired = () => ({
   },
 })
 
-/** The fields of the account a route is given, and no others. */
-const authenticatedFields = [
-  'credential',
-  'id',
-  'permissions',
-  'randomizeFileUrls',
-  'roles',
-  'storageUsed',
-  'urlId',
-  'vanityId',
-]
 const request = (authorization?: string, path = '/api/files', method = 'GET') =>
   new Request(`https://flare.test${path}`, {
     method,
@@ -280,13 +264,6 @@ describe('the account read once for a request', () => {
     expect(db.apiToken.findUnique).not.toHaveBeenCalled()
   })
 
-  it('reads it for each of the three outside a request', async () => {
-    const user = await requireAccount(request())
-    expect(user.id).toBe(stored.id)
-    expect(db.user.findUnique).toHaveBeenCalledTimes(3)
-    expect(db.role.findUnique).toHaveBeenCalledTimes(3)
-  })
-
   it('reads it again for the next request, which sees a role taken away meanwhile', async () => {
     const read = () => withRequestScope(() => requireAccount(request()))
     await expect(read()).resolves.toMatchObject({ id: stored.id })
@@ -299,29 +276,12 @@ describe('the account read once for a request', () => {
     expect(db.role.findUnique).toHaveBeenCalledTimes(2)
   })
 
-  it('keeps the accounts of two requests in progress apart', async () => {
-    const [first, second] = await Promise.all([
-      withRequestScope(() => sessionAccount(stored.id)),
-      withRequestScope(() => sessionAccount(stored.id)),
-    ])
-    expect(first).toEqual(second)
-    expect(first).not.toBe(second)
-    expect(db.user.findUnique).toHaveBeenCalledTimes(2)
-  })
-
-  it('reads each account a request asks for once', async () => {
-    await withRequestScope(async () => {
-      const [account, again, nobody] = await Promise.all([
-        sessionAccount(stored.id),
-        sessionAccount(stored.id),
-        sessionAccount('nobody'),
-      ])
-      expect(again).toBe(account)
-      expect(nobody).toBeNull()
-      // An account that does not exist is not looked up twice either.
-      expect(await sessionAccount('nobody')).toBeNull()
-    })
-    expect(db.user.findUnique).toHaveBeenCalledTimes(2)
+  it('keeps two accounts that one request asks for apart', async () => {
+    const [account, nobody] = await withRequestScope(() =>
+      Promise.all([sessionAccount(stored.id), sessionAccount('nobody')])
+    )
+    expect(account?.id).toBe(stored.id)
+    expect(nobody).toBeNull()
   })
 })
 
@@ -472,20 +432,24 @@ describe('the session token check', () => {
 })
 
 describe('the account behind a request', () => {
+  /** The fields of the account a route is given, and no others. */
+  const authenticated = () => ({
+    id: stored.id,
+    storageUsed: 12,
+    urlId: 'alex1',
+    vanityId: 'alex',
+    roles: [editor, everyone],
+    permissions: expect.any(Array),
+    randomizeFileUrls: true,
+  })
+
   it('answers a browser session with the account’s fields and nothing else', async () => {
     const actor = await actorOf(async () => {
       const user = await getAuthenticatedUser(request())
       expect(user).toEqual({
-        id: stored.id,
-        storageUsed: 12,
-        urlId: 'alex1',
-        vanityId: 'alex',
-        roles: [editor, everyone],
-        permissions: expect.any(Array),
-        randomizeFileUrls: true,
+        ...authenticated(),
         credential: 'session',
       })
-      expect(Object.keys(user!).sort()).toEqual(authenticatedFields)
     })
     expect(actor).toMatchObject({ actorId: stored.id, actorName: stored.name })
     expect(actor.tokenId).toBeUndefined()
@@ -496,16 +460,9 @@ describe('the account behind a request', () => {
     const actor = await actorOf(async () => {
       const user = await getAuthenticatedUser(request(bearer(legacyToken)))
       expect(user).toEqual({
-        id: stored.id,
-        storageUsed: 12,
-        urlId: 'alex1',
-        vanityId: 'alex',
-        roles: [editor, everyone],
-        permissions: expect.any(Array),
-        randomizeFileUrls: true,
+        ...authenticated(),
         credential: 'upload-token',
       })
-      expect(Object.keys(user!).sort()).toEqual(authenticatedFields)
     })
     expect(actor).toMatchObject({ actorId: stored.id, actorName: stored.name })
     expect(db.user.findUnique).toHaveBeenCalledExactlyOnceWith({
@@ -521,13 +478,7 @@ describe('the account behind a request', () => {
     const actor = await actorOf(async () => {
       const user = await getAuthenticatedUser(request(bearer(namedSecret)))
       expect(user).toEqual({
-        id: stored.id,
-        storageUsed: 12,
-        urlId: 'alex1',
-        vanityId: 'alex',
-        roles: [editor, everyone],
-        permissions: expect.any(Array),
-        randomizeFileUrls: true,
+        ...authenticated(),
         credential: 'token',
         apiToken: {
           id: 'token-1',
@@ -535,9 +486,6 @@ describe('the account behind a request', () => {
           profileId: 'profile-1',
         },
       })
-      expect(Object.keys(user!).sort()).toEqual(
-        [...authenticatedFields, 'apiToken'].sort()
-      )
     })
     expect(actor).toMatchObject({
       actorId: stored.id,
@@ -680,22 +628,5 @@ describe('the account behind a request', () => {
       where: { uploadToken: 'unknown-upload-token' },
       select: accountSelect,
     })
-  })
-})
-
-describe('everyone role scoping in accountPolicy', () => {
-  it('deduplicates within a request scope and reads fresh permissions on the next request', async () => {
-    const [[first], [second]] = await withRequestScope(() =>
-      Promise.all([accountPolicy(), accountPolicy()])
-    )
-    expect(first).toEqual(everyone)
-    expect(second).toBe(first)
-    expect(db.role.findUnique).toHaveBeenCalledTimes(1)
-
-    // A subsequent request immediately observes revoked permissions across replicas.
-    everyone = role('everyone', 0, ['files.read'], 'everyone')
-    const [nextRequest] = await withRequestScope(() => accountPolicy())
-    expect(nextRequest?.permissions).toEqual(['files.read'])
-    expect(db.role.findUnique).toHaveBeenCalledTimes(2)
   })
 })

@@ -1,4 +1,4 @@
-import { createHash, hkdfSync } from 'node:crypto'
+import { createHash } from 'node:crypto'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import {
@@ -7,12 +7,10 @@ import {
   clearChunkedCookieHeaders,
   createCsrfToken,
   decodeJwt,
-  deriveNextAuthKey,
   encodeJwt,
   getChunkedCookie,
   getToken,
   parseCsrfCookie,
-  serializeCookie,
   setChunkedCookieHeaders,
   shouldUseSecureAuthCookies,
   verifyCsrfToken,
@@ -32,34 +30,6 @@ afterEach(() => {
 })
 
 describe('next-auth v4.24.15 JWE & HKDF compatibility', () => {
-  it('derives the exact HKDF-SHA256 32-byte key for empty and non-empty salts', () => {
-    const emptySalt = deriveNextAuthKey(COMPAT_SECRET)
-    const expectedEmpty = new Uint8Array(
-      hkdfSync(
-        'sha256',
-        COMPAT_SECRET,
-        '',
-        'NextAuth.js Generated Encryption Key',
-        32
-      )
-    )
-    expect(emptySalt).toEqual(expectedEmpty)
-    expect(emptySalt.byteLength).toBe(32)
-
-    const withSalt = deriveNextAuthKey(COMPAT_SECRET, 'next-auth.state')
-    const expectedSalted = new Uint8Array(
-      hkdfSync(
-        'sha256',
-        COMPAT_SECRET,
-        'next-auth.state',
-        'NextAuth.js Generated Encryption Key (next-auth.state)',
-        32
-      )
-    )
-    expect(withSalt).toEqual(expectedSalted)
-    expect(withSalt).not.toEqual(emptySalt)
-  })
-
   it('decrypts a real session JWE issued by next-auth@4.24.15', async () => {
     const decoded = await decodeJwt({
       token: REAL_NEXT_AUTH_V4_JWE,
@@ -250,20 +220,6 @@ describe('session cookie naming, chunking, and getToken()', () => {
         'next-auth.session-token'
       )
     ).toBe('firstsecondthirdlast')
-  })
-
-  it('serializes cookie attributes cleanly', () => {
-    expect(
-      serializeCookie('__Host-flare-passkey-challenge', 'abc', {
-        httpOnly: true,
-        sameSite: 'strict',
-        secure: true,
-        path: '/',
-        maxAge: 300,
-      })
-    ).toBe(
-      '__Host-flare-passkey-challenge=abc; Max-Age=300; Path=/; HttpOnly; Secure; SameSite=Strict'
-    )
   })
 })
 

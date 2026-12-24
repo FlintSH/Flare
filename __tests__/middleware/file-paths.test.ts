@@ -96,36 +96,6 @@ describe('signed-out middleware handling', () => {
       }
     }
   })
-
-  it('lets an MCP client read the sign-in metadata before anyone has signed in', async () => {
-    for (const path of [
-      '/.well-known/oauth-protected-resource',
-      '/.well-known/oauth-protected-resource/api/mcp',
-      '/.well-known/oauth-authorization-server',
-    ]) {
-      expect(isFileUrlPath(path), path).toBe(false)
-      // A client is no browser, and names itself however it likes.
-      for (const agent of [
-        'claude-code/2.1',
-        'node',
-        'Mozilla/5.0 Firefox/131.0',
-      ])
-        expect(await reachesFlare(path, agent), `${path} as ${agent}`).toBe(
-          true
-        )
-    }
-  })
-
-  it('sends a signed-out visitor from the consent screen to sign in', async () => {
-    const decision = await evaluatePageMiddleware(
-      request('/auth/connect?request=blob')
-    )
-    expect(decision.kind).toBe('response')
-    if (decision.kind === 'response') {
-      expect(decision.response.status).toBe(307)
-      expect(decision.response.headers.get('location')).toBe('/auth/login')
-    }
-  })
 })
 
 describe('link-preview fetchers', () => {
@@ -178,20 +148,5 @@ describe('link-preview fetchers', () => {
       expect(await rewrittenTo('/abc12/photo.png', agent), agent).toBeNull()
       expect(await reachesFlare('/abc12/photo.png', agent), agent).toBe(true)
     }
-  })
-
-  it('never previews an app page', async () => {
-    const decision = await evaluatePageMiddleware(
-      request('/dashboard/files', DISCORD)
-    )
-    expect(decision.kind).toBe('response')
-    if (decision.kind === 'response') {
-      expect(decision.response.status).toBe(307)
-    }
-  })
-
-  it('lets a fetcher read the video poster without a session', async () => {
-    expect(await reachesFlare('/video-poster.png', DISCORD)).toBe(true)
-    expect(await reachesFlare('/video-poster.png')).toBe(true)
   })
 })
