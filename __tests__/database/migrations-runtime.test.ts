@@ -549,24 +549,13 @@ suite('database migrations', () => {
       expect(again.text).toContain('No pending migrations to apply.')
       expect(await password()).toMatch(/^\$argon2id\$/)
 
-      // The commands and scripts people run in the container.
-      await client.file.update({
-        where: { id },
-        data: { password: 'legacy secret' },
-      })
-      await client.config.deleteMany()
-      const [status, passwords, config, other] = await Promise.all([
+      // The commands people run in the container.
+      const [status, other] = await Promise.all([
         result(run(url, PREPARE, 'prisma', 'migrate', 'status')),
-        result(run(url, 'scripts/hash-file-passwords.js')),
-        result(run(url, 'scripts/migrate-config.js')),
         result(run(url, PREPARE, 'prisma', 'studio')),
       ])
       expect(status).toMatchObject({ status: 0 })
       expect(status.text).toContain('Database schema is up to date!')
-      expect(passwords).toMatchObject({ status: 0 })
-      expect(await password()).toMatch(/^\$argon2id\$/)
-      expect(config).toMatchObject({ status: 0 })
-      expect(await client.config.count()).toBe(1)
       expect(other).toMatchObject({ status: 1 })
       expect(other.text).toContain('bun install')
     })

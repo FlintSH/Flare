@@ -73,15 +73,16 @@ ARG FLARE_SKIP_BUILD_TYPECHECK=
 RUN FLARE_SKIP_BUILD_TYPECHECK=$FLARE_SKIP_BUILD_TYPECHECK bun run build
 
 # Flare's own files. public/ rarely changes and gets its own layer. server.js,
-# the two scripts and the Prisma command are where earlier images had them, for
-# start commands that people wrote.
+# the Prisma command and the two scripts, which now prepare the whole database,
+# are where earlier images had them, for start commands that people wrote.
 RUN mkdir -p /layer/public/app /layer/app/app/scripts \
       /layer/app/app/node_modules/.bin \
       /layer/app/app/node_modules/prisma/build && \
     mv public /layer/public/app/ && \
     mv dist prisma package.json scripts/start.sh /layer/app/app/ && \
-    mv scripts/migrate-config.js scripts/hash-file-passwords.js \
-      /layer/app/app/scripts/ && \
+    ln -s ../dist/server/prepare.mjs /layer/app/app/scripts/migrate-config.js && \
+    ln -s ../dist/server/prepare.mjs \
+      /layer/app/app/scripts/hash-file-passwords.js && \
     mv docker/prisma.js /layer/app/app/node_modules/prisma/build/index.js && \
     ln -s ../prisma/build/index.js /layer/app/app/node_modules/.bin/prisma && \
     ln -s dist/server/index.mjs /layer/app/app/server.js && \

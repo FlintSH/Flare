@@ -188,12 +188,12 @@ For a source checkout outside Docker, use Bun 1.5 or later (CI and the official 
 
 ```sh
 bun install --frozen-lockfile
-bun x prisma migrate deploy
-bun scripts/migrate-config.js
-bun scripts/hash-file-passwords.js
+bun server/prepare.ts
 bun run build
 bun run start
 ```
+
+`bun server/prepare.ts` readies the database, as the image does when it starts: it waits up to two minutes for PostgreSQL, applies the migrations, stores the default settings, and hashes file passwords left from the first releases. Run it again after every update. Up to 3.2.2 this took `bun x prisma migrate deploy`, `scripts/migrate-config.js`, and `scripts/hash-file-passwords.js`; the two scripts are gone from the source.
 
 Install ffmpeg too, for example with `apt install ffmpeg`, so video cards and link previews show a frame from the video. Flare runs `ffmpeg` from the `PATH`, or the program named by [`FLARE_FFMPEG_PATH`](./configuration#core-environment-variables). Without it Flare still starts and plays videos; their cards keep a video icon and their link previews show a generic picture, and the log says `Video thumbnails are off` once. The official image includes ffmpeg.
 

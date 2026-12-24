@@ -83,8 +83,7 @@ async function main() {
   const config = await prisma.config.findUnique({
     where: { key: 'flare_config' },
   })
-  if (!config)
-    throw new Error('Run migrations and scripts/migrate-config.js first.')
+  if (!config) throw new Error('Run bun server/prepare.ts first.')
   config.value.settings.general.setup = {
     completed: true,
     completedAt: '2026-10-01T00:00:00.000Z',

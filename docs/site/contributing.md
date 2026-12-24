@@ -276,8 +276,7 @@ From the repository root, use your disposable database role and authentication:
 export DATABASE_URL='postgresql://flare_test@127.0.0.1:5432/flare_timeline_test_local'
 export NEXTAUTH_URL='http://localhost:3064'
 export NEXTAUTH_SECRET='public-disposable-timeline-demo-secret-2026-only'
-bun x prisma migrate deploy
-bun scripts/migrate-config.js
+bun server/prepare.ts
 node scripts/timeline/seed.cjs
 FLARE_LISTEN_HOST=127.0.0.1 PORT=3064 bun run dev
 ```
@@ -724,8 +723,7 @@ Seed one disposable database for each build. The seed accepts only a local datab
 
 ```sh
 export DATABASE_URL='postgresql://flare_test@127.0.0.1:5432/flare_perf_before'
-bun x prisma migrate deploy
-bun scripts/migrate-config.js
+bun server/prepare.ts
 node scripts/perf/seed.cjs
 ```
 
