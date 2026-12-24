@@ -201,7 +201,7 @@ export async function listAccountShortLinks(
   )
   const links = await prisma.shortenedUrl.findMany({
     where,
-    orderBy: { createdAt: 'desc' },
+    orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
     skip: query.offset ?? skip,
     take: limit,
     select: { ...shortLinkSelect, userId: false },

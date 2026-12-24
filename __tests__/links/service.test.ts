@@ -270,7 +270,7 @@ describe('moderating an account', () => {
     expect(links.count).toHaveBeenCalledWith({ where })
     expect(links.findMany).toHaveBeenCalledWith({
       where,
-      orderBy: { createdAt: 'desc' },
+      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
       skip: 0,
       take: 10,
       select: {

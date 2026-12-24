@@ -227,7 +227,7 @@ export async function accountFilesPage(
   })
   const files = await prisma.file.findMany({
     where,
-    orderBy: { uploadedAt: 'desc' },
+    orderBy: [{ uploadedAt: 'desc' }, { id: 'asc' }],
     skip,
     take: limit,
     select: accountFileSelect,

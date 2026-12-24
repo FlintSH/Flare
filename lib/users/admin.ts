@@ -79,9 +79,7 @@ export async function listUsers(
   const users = await prisma.user.findMany({
     where,
     select: userRowSelect,
-    orderBy: {
-      createdAt: 'desc',
-    },
+    orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
     skip,
     take: limit,
   })
