@@ -1,5 +1,3 @@
-'use client'
-
 import {
   type KeyboardEvent as ReactKeyboardEvent,
   type ReactNode,
@@ -107,9 +105,7 @@ export function PickerFrame({
 type PickedTag = Pick<TagView, 'id' | 'name'>
 
 export type TagPickerProps = {
-  /** The ids of the tags that are ticked. */
   value: readonly string[]
-  /** The ids after a tag is ticked, unticked or created. */
   onChange?: (ids: string[]) => void
   /**
    * One tag was ticked or created (`add`) or unticked (`remove`). A promise
@@ -122,11 +118,6 @@ export type TagPickerProps = {
   detail?: (tag: TagView) => ReactNode
   /** The most tags that can be ticked. */
   limit?: number
-  /** Whether a new name can be created. The role's `tags.manage` by default. */
-  canCreate?: boolean
-  disabled?: boolean
-  /** Whether the field takes focus when the picker appears. Default true. */
-  autoFocus?: boolean
   /** False while what the ticks describe is still loading: no rows yet. */
   ready?: boolean
   /** Shown at the top of the list, for the caller's own loading or errors. */
@@ -134,8 +125,6 @@ export type TagPickerProps = {
   /** Called as a change starts saving and again once it has settled. */
   onBusyChange?: (busy: boolean) => void
   className?: string
-  /** For the scrolling list, such as another maximum height. */
-  listClassName?: string
 }
 
 /**
@@ -150,14 +139,10 @@ export function TagPicker({
   partial,
   detail,
   limit,
-  canCreate: mayCreate,
-  disabled = false,
-  autoFocus = true,
   ready = true,
   notice,
   onBusyChange,
   className,
-  listClassName,
 }: TagPickerProps) {
   const lifetime = useRequestLifetime()
   const { can } = usePermissions()
@@ -173,12 +158,12 @@ export function TagPicker({
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [announcement, setAnnouncement] = useState('')
-  const canCreate = mayCreate ?? can('tags.manage')
+  const canCreate = can('tags.manage')
   const field = canCreate ? 'Find or create a tag' : 'Find a tag'
   const ticked = new Set(value)
   const dashed = new Set(partial)
   const full = limit !== undefined && value.length >= limit
-  const usable = ready && !loading && !loadError && !disabled
+  const usable = ready && !loading && !loadError
   // Names compare as they are stored, so the list and Create agree.
   const name = normalizeName(search)
   const searchKey = nameKey(name)
@@ -262,7 +247,7 @@ export function TagPicker({
       onEscape={search ? () => setSearch('') : null}
     >
       <Input
-        autoFocus={autoFocus}
+        autoFocus
         aria-label={field}
         placeholder={`${field}…`}
         enterKeyHint="done"
@@ -278,49 +263,50 @@ export function TagPicker({
         // Read-only rather than disabled while saving, so focus stays here
         // for the next name.
         readOnly={busy}
-        disabled={disabled}
       />
       <div
         ref={scrollFadeRef}
         role="group"
         aria-label="Tags"
         aria-busy={busy || loading}
-        className={cn(
-          'scroll-fade max-h-64 space-y-1 overflow-y-auto overscroll-contain',
-          listClassName
-        )}
+        className="scroll-fade max-h-64 space-y-1 overflow-y-auto overscroll-contain"
       >
         {notice}
-        <TagRows
-          state={listState(loading, loadError, ready)}
-          onRetry={() => void reload()}
-        >
-          {matching.map((tag) => {
-            const on = ticked.has(tag.id)
-            const mixed = on && dashed.has(tag.id)
-            return (
-              <TagRow
-                key={tag.id}
-                name={tag.name}
-                checked={mixed ? 'mixed' : on}
-                disabled={busy || disabled || ((!on || mixed) && full)}
-                detail={detail?.(tag)}
-                onToggle={() => toggle(tag)}
+        {loading ? (
+          <p className="p-3 text-sm text-muted-foreground">Loading tags…</p>
+        ) : loadError ? (
+          <Button type="button" variant="outline" onClick={() => void reload()}>
+            Retry loading tags
+          </Button>
+        ) : (
+          ready && (
+            <>
+              {matching.map((tag) => {
+                const on = ticked.has(tag.id)
+                const mixed = on && dashed.has(tag.id)
+                return (
+                  <TagRow
+                    key={tag.id}
+                    name={tag.name}
+                    checked={mixed ? 'mixed' : on}
+                    disabled={busy || ((!on || mixed) && full)}
+                    detail={detail?.(tag)}
+                    onToggle={() => toggle(tag)}
+                  />
+                )
+              })}
+              <ListEnd
+                name={name}
+                noTags={!tags.length}
+                noMatches={!matching.length}
+                exists={!!exact}
+                canCreate={canCreate}
+                disabled={busy || full}
+                onCreate={add}
               />
-            )
-          })}
-          {!disabled && (
-            <ListEnd
-              name={name}
-              noTags={!tags.length}
-              noMatches={!matching.length}
-              exists={!!exact}
-              canCreate={canCreate}
-              disabled={busy || full}
-              onCreate={add}
-            />
-          )}
-        </TagRows>
+            </>
+          )
+        )}
       </div>
       {full && (
         <p className="px-2 text-xs text-muted-foreground">
@@ -337,40 +323,6 @@ export function TagPicker({
       </p>
     </PickerFrame>
   )
-}
-
-/** `waiting`: the tags are listed, but not yet what the ticks describe. */
-type ListState = 'loading' | 'failed' | 'waiting' | 'ready'
-
-function listState(
-  loading: boolean,
-  failed: boolean,
-  ready: boolean
-): ListState {
-  if (loading) return 'loading'
-  if (failed) return 'failed'
-  return ready ? 'ready' : 'waiting'
-}
-
-/** The list's content: the tags once they are known, or why they aren't. */
-function TagRows({
-  state,
-  onRetry,
-  children,
-}: {
-  state: ListState
-  onRetry: () => void
-  children: ReactNode
-}) {
-  if (state === 'loading')
-    return <p className="p-3 text-sm text-muted-foreground">Loading tags…</p>
-  if (state === 'failed')
-    return (
-      <Button type="button" variant="outline" onClick={onRetry}>
-        Retry loading tags
-      </Button>
-    )
-  return state === 'ready' ? children : null
 }
 
 function TagRow({
@@ -456,14 +408,14 @@ function ListEnd({
         disabled={disabled}
         onClick={onCreate}
       >
-        <Plus className="h-4 w-4 shrink-0" aria-hidden="true" />
+        <Plus className="h-4 w-4 shrink-0" />
         <span className="min-w-0 break-words">Create “{name}”</span>
       </Button>
     )
   if (noTags && canCreate)
     return (
       <div className="px-2 py-5 text-center text-sm text-muted-foreground">
-        <Tag className="mx-auto mb-2 h-5 w-5" aria-hidden="true" />
+        <Tag className="mx-auto mb-2 h-5 w-5" />
         Name your first tag.
       </div>
     )

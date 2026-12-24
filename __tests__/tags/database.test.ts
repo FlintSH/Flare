@@ -152,10 +152,18 @@ suite('vault tags against disposable PostgreSQL', () => {
       (await tags.POST(request('/api/tags', 'POST', { name: 'work DOCS' })))
         .status
     ).toBe(409)
+    // A rename takes its new name in any letter case too.
+    const other = await newTag({ name: 'Other' })
+    const rename = (id: string, name: string) =>
+      tag.PATCH(request(`/api/tags/${id}`, 'PATCH', { name }), {
+        params: Promise.resolve({ id }),
+      })
+    expect((await rename(saved.id, 'Reports')).status).toBe(200)
+    expect((await rename(other.id, 'REPORTS')).status).toBe(409)
     authentication.userId = 'tag-other'
     expect((await (await tags.GET(request())).json()).data).toEqual([])
-    await newTag({ name: 'work docs' })
-    expect(await prisma.vaultTag.count()).toBe(2)
+    await newTag({ name: 'reports' })
+    expect(await prisma.vaultTag.count()).toBe(3)
   })
 
   it('counts the files each tag labels, never an excluded link or another account’s files', async () => {
@@ -280,7 +288,7 @@ suite('vault tags against disposable PostgreSQL', () => {
     expect(await service.applyAutomaticTags(ownFile.id, 'ocr')).toBe(1)
     expect(await service.applyAutomaticTags(ownFile.id, 'ocr')).toBe(0)
     await service.changeFileTags('tag-owner', {
-      fileIds: [ownFile.id],
+      fileIds: [ownFile.id, ownFile.id],
       tagId: saved.id,
       action: 'remove',
     })

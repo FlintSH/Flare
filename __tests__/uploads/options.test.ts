@@ -36,7 +36,6 @@ const database = vi.hoisted(() => ({
 const validateOwnedTagIds = vi.hoisted(() => vi.fn())
 vi.mock('@/lib/tags/service', () => ({
   validateOwnedTagIds,
-  TagError: class extends Error {},
 }))
 vi.mock('@/lib/database/prisma', () => ({ prisma: database }))
 vi.mock('@/lib/config', () => ({

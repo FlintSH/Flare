@@ -32,7 +32,6 @@ vi.mock('@/lib/tags/service', () => ({
   applyProfileTags: mocks.applyProfileTags,
   applyAutomaticTags: mocks.applyAutomaticTags,
   validateOwnedTagIds: vi.fn(),
-  TagError: class extends Error {},
 }))
 vi.mock('@/lib/config', () => ({
   readConfig: async () => ({

@@ -1,5 +1,3 @@
-'use client'
-
 import { type ReactNode, useState } from 'react'
 
 import { VideoBadge } from '@/components/file/video-badge'

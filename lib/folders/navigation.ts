@@ -1,4 +1,4 @@
-import type { FolderView } from './schema'
+import type { FolderView } from './constants'
 
 export function folderTrail(
   folders: FolderView[],
@@ -6,10 +6,7 @@ export function folderTrail(
 ): FolderView[] {
   const trail: FolderView[] = []
   const visited = new Set<string>()
-  const byId = new Map<string, FolderView>()
-  // The first folder with an id wins, as a search from the start would find.
-  for (const folder of folders)
-    if (!byId.has(folder.id)) byId.set(folder.id, folder)
+  const byId = new Map(folders.map((folder) => [folder.id, folder]))
   let current = id === null ? undefined : byId.get(id)
   while (current && !visited.has(current.id)) {
     visited.add(current.id)
