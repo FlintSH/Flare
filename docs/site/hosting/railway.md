@@ -35,8 +35,9 @@ A volume mounted at `/uploads` or `/data` will not preserve Flare's default `/ap
 1. Generate a Railway domain or attach your custom domain to the Flare service.
 2. Route the public service to port `3000`.
 3. Update `NEXTAUTH_URL` to the final HTTPS address and redeploy.
-4. Set the health check path to `/api/health` and allow time for first-start migrations.
-5. Open `/setup` and create your administrator account.
+4. Set the health check path to `/api/health` and keep Railway's timeout of 300 seconds. Flare waits up to two minutes for the database before it applies migrations.
+5. Leave the start command empty. [One set there replaces the image's entrypoint](https://docs.railway.com/deployments/start-command), which prepares the storage folders and then runs Flare as an unprivileged user instead of root.
+6. Open `/setup` and create your administrator account.
 
 Railway checks the configured `PORT` during deployment. Its deployment health check does not continuously monitor your running instance, and volume-attached deployments can have a short interruption during replacement. Flare's endpoint confirms the web process responds; it does not test database, bucket, or SMTP availability. [Railway health-check behavior](https://docs.railway.com/deployments/healthchecks).
 
