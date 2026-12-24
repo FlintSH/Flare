@@ -113,6 +113,13 @@ describe('resume store', () => {
     expect(lookupResumeSession('user-1', fpA, digest!)).toBeNull()
   })
 
+  it('tells an explicit Unfiled from a folder left to the profile', () => {
+    const digest = (options: { folderId?: null; profileId?: null }) =>
+      resumeOptionsDigest({ visibility: 'PUBLIC', ...options })
+    expect(digest({ folderId: null })).not.toBe(digest({}))
+    expect(digest({ profileId: null })).not.toBe(digest({}))
+  })
+
   it('hashes the RFC 1321 test values', () => {
     const md5 = (text: string) => md5Hex(new TextEncoder().encode(text))
     expect(md5('')).toBe('d41d8cd98f00b204e9800998ecf8427e')

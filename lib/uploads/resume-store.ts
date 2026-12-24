@@ -190,16 +190,15 @@ export function resumeOptionsDigest(options: UploadOptions): string | null {
   if (options.visibility === undefined) return null
   if (options.expiresAt && Number.isNaN(options.expiresAt.getTime()))
     return null
+  // Null means none and an omitted option means the saved one, so they differ.
   return JSON.stringify({
-    profileId: options.profileId ?? null,
-    folderId: options.folderId ?? null,
+    profileId: options.profileId,
+    folderId: options.folderId,
     visibility: options.visibility,
-    expiration: options.expiration ?? null,
-    expiresAt: options.expiresAt
-      ? options.expiresAt.toISOString()
-      : (options.expiresAt ?? null),
-    expiryAction: options.expiryAction ?? null,
-    tagIds: options.tagIds ? [...new Set(options.tagIds)].sort() : null,
+    expiration: options.expiration,
+    expiresAt: options.expiresAt,
+    expiryAction: options.expiryAction,
+    tagIds: options.tagIds && [...new Set(options.tagIds)].sort(),
   })
 }
 
