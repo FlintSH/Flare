@@ -4,7 +4,7 @@ import { UploadToken } from '@/types/components/profile'
 
 import { RefusedRequest, apiRequest } from '@/lib/client/request'
 
-import { useToast } from './use-toast'
+import { toast } from './use-toast'
 
 const TOKEN_PATH = '/api/profile/upload-token'
 
@@ -12,7 +12,6 @@ export function useUploadToken(): UploadToken {
   const [uploadToken, setUploadToken] = useState<string | null>(null)
   const [isLoadingToken, setIsLoadingToken] = useState(true)
   const [showToken, setShowToken] = useState(false)
-  const { toast } = useToast()
 
   // Loads the token; the flag is already up, from the start or from a reload.
   const loadToken = useCallback(() => {
@@ -30,7 +29,7 @@ export function useUploadToken(): UploadToken {
         })
       })
       .finally(() => setIsLoadingToken(false))
-  }, [toast])
+  }, [])
 
   useEffect(() => {
     void loadToken()

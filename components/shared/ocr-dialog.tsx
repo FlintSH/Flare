@@ -11,7 +11,7 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog'
 
-import { useToast } from '@/hooks/use-toast'
+import { toast } from '@/hooks/use-toast'
 
 interface OcrDialogProps {
   isOpen: boolean
@@ -38,8 +38,6 @@ export function OcrDialog({
   notice,
   onRetry,
 }: OcrDialogProps) {
-  const { toast } = useToast()
-
   const handleCopy = async () => {
     if (!text) return
     try {

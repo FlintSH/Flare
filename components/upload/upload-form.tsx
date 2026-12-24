@@ -10,7 +10,7 @@ import type { SavedUploadSettings } from '@/lib/uploads/saved-settings'
 import type { TrayFile } from '@/lib/uploads/tray'
 import { cn } from '@/lib/utils'
 
-import { useToast } from '@/hooks/use-toast'
+import { toast } from '@/hooks/use-toast'
 import { useUploadTray } from '@/hooks/use-upload-tray'
 
 import { batchSummary, queueIsPaused } from './batch-summary'
@@ -80,7 +80,6 @@ export function UploadForm({
   const [tips, setTips] = useState(initialTips)
   const fileInput = useRef<HTMLInputElement>(null)
   const folderInput = useRef<HTMLInputElement>(null)
-  const { toast } = useToast()
   const router = useRouter()
 
   const savedProfileId = saved.profile?.id ?? null

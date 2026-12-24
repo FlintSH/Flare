@@ -26,7 +26,7 @@ import {
   useAccountQuery,
   useSessionScope,
 } from '@/hooks/use-account-query'
-import { useToast } from '@/hooks/use-toast'
+import { toast } from '@/hooks/use-toast'
 
 type Mode = PersonalAppearance['themeMode']
 type Saved = { data?: unknown }
@@ -153,7 +153,6 @@ function arriveOnChoice(event: FocusEvent<HTMLElement>) {
  * the account, so it follows the person to other devices.
  */
 export function ThemeChoice() {
-  const { toast } = useToast()
   const client = useQueryClient()
   const key = accountKey(PERSONAL_APPEARANCE, useSessionScope(), PREFERENCES)
   // The answer the page itself is themed from (see AppearanceProvider).

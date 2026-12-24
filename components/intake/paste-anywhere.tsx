@@ -21,7 +21,7 @@ import { cn, formatBytes } from '@/lib/utils'
 
 import { useFreshDefaults } from '@/hooks/use-fresh-defaults'
 import { usePermissions } from '@/hooks/use-permissions'
-import { useToast } from '@/hooks/use-toast'
+import { toast } from '@/hooks/use-toast'
 
 /** Enter does nothing this long after the card appears, so a reflex can't confirm it. */
 const SETTLE_MS = 400
@@ -119,7 +119,6 @@ export function PasteAnywhere({
   const router = useRouter()
   const { read: readDefaults, reading } = useFreshDefaults()
   const pathname = usePathname()
-  const { toast } = useToast()
   const [gift, setGift] = useState<Gift | null>(null)
   const shownAt = useRef(0)
   const returnFocus = useRef<HTMLElement | null>(null)

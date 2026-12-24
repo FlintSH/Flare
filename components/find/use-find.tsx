@@ -41,7 +41,7 @@ import type { TagView } from '@/lib/tags/schema'
 import { useAccountQuery, useAccountRefresh } from '@/hooks/use-account-query'
 import { useMatchCount } from '@/hooks/use-match-count'
 import { usePermissions } from '@/hooks/use-permissions'
-import { useToast } from '@/hooks/use-toast'
+import { toast } from '@/hooks/use-toast'
 
 import { fileRow, typedGroups } from './find-groups'
 import { rememberFind } from './find-memory'
@@ -338,7 +338,6 @@ function markStale(groups: FindGroup[]): FindGroup[] {
 
 /** Copies a link, and says whether it could. */
 function useCopyLink() {
-  const { toast } = useToast()
   return async (text: string) => {
     if (await copyText(text)) toast({ title: 'Link copied' })
     else
@@ -404,7 +403,6 @@ function useSaveTheme(
   setBusy: Dispatch<SetStateAction<boolean>>,
   close: () => void
 ) {
-  const { toast } = useToast()
   const refreshAppearance = useAccountRefresh(PERSONAL_APPEARANCE)
   return (themeMode: 'light' | 'dark') =>
     whileBusy(setBusy, async () => {

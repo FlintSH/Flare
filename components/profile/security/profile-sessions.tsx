@@ -39,7 +39,7 @@ import {
 } from '@/hooks/use-account-query'
 import { useRequestLifetime } from '@/hooks/use-request-lifetime'
 import { useSignOut } from '@/hooks/use-sign-out'
-import { useToast } from '@/hooks/use-toast'
+import { toast } from '@/hooks/use-toast'
 
 type BrowserSession = {
   id: string
@@ -128,7 +128,6 @@ type Sessions = ReturnType<
 type SignOutTarget = BrowserSession | 'others'
 
 function AccountSessions({ scope }: { scope: SessionScope }) {
-  const { toast } = useToast()
   const lifetime = useRequestLifetime()
   const card = useRef<HTMLDivElement>(null)
   const [signingOut, setSigningOut] = useState(false)

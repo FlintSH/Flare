@@ -23,7 +23,7 @@ vi.mock('@/lib/auth/client', () => ({
   signOut: mocks.signOut,
 }))
 vi.mock('@/hooks/use-toast', () => ({
-  useToast: () => ({ toast: mocks.toast }),
+  toast: mocks.toast,
 }))
 
 const CHROME =

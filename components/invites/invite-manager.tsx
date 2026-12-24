@@ -76,7 +76,7 @@ import { SessionScoped, useAccountQuery } from '@/hooks/use-account-query'
 import { useNewIntent } from '@/hooks/use-new-intent'
 import { usePermissions } from '@/hooks/use-permissions'
 import { type ListedRole, useRoles } from '@/hooks/use-roles'
-import { useToast } from '@/hooks/use-toast'
+import { toast } from '@/hooks/use-toast'
 
 type ListResponse = {
   invites: InviteView[]
@@ -150,7 +150,6 @@ function InviteWorkspace({
   context: 'profile' | 'users'
 }) {
   const { can } = usePermissions()
-  const { toast } = useToast()
   const manageAll = context === 'users' && can('invites.manage')
   const [scope, setScope] = useState<Scope>(manageAll ? 'all' : 'mine')
   const [status, setStatus] = useState<StatusFilter>('active')
@@ -336,7 +335,6 @@ function CreateInviteDialog({
   const [saving, setSaving] = useState(false)
   const [created, setCreated] = useState<InviteView | null>(null)
   const [link, setLink] = useState('')
-  const { toast } = useToast()
   const copyRequest = useRef<symbol | null>(null)
   const roles = useRoles({ enabled: open && policy.canGrantRoles })
   const grantable = (roles.data?.roles ?? []).filter((role) =>

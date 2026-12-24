@@ -33,7 +33,7 @@ import {
 
 import { cn } from '@/lib/utils'
 
-import { useToast } from '@/hooks/use-toast'
+import { toast } from '@/hooks/use-toast'
 
 export interface LightboxImage {
   id: string
@@ -88,7 +88,6 @@ export function ImageLightbox({
   canCopyLink = false,
   copyAs,
 }: ImageLightboxProps) {
-  const { toast } = useToast()
   const hasPrevious = hasPreviousProp ?? index > 0
   const hasNext = hasNextProp ?? index < images.length - 1
   // What had focus when the viewer opened, read before the dialog (which

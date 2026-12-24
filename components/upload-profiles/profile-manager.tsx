@@ -59,7 +59,7 @@ import { useFolders } from '@/hooks/use-folders'
 import { useNewIntent } from '@/hooks/use-new-intent'
 import { usePermissions } from '@/hooks/use-permissions'
 import { useTags } from '@/hooks/use-tags'
-import { useToast } from '@/hooks/use-toast'
+import { toast } from '@/hooks/use-toast'
 
 import {
   type EditorDraft,
@@ -170,7 +170,6 @@ function Profiles() {
   const { data, error } = useUploadProfiles()
   const folders = useFolders()
   const { tags } = useTags()
-  const { toast } = useToast()
   const router = useRouter()
   const refreshProfiles = useAccountRefresh(UPLOAD_PROFILES)
   const defaults = useSaveDefaults()
@@ -431,7 +430,6 @@ function AccountDefault({
   onSaved?: () => void
 }) {
   const can = useUploadAbilities()
-  const { toast } = useToast()
   const editor = useEditor()
   const list = useRef<HTMLUListElement>(null)
   useNewIntent('default', () =>

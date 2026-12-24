@@ -31,7 +31,7 @@ import { formatLink } from '@/lib/uploads/link-formats'
 import { useOcr } from '@/hooks/use-ocr'
 import { usePermissions } from '@/hooks/use-permissions'
 import { useRequestLifetime } from '@/hooks/use-request-lifetime'
-import { useToast } from '@/hooks/use-toast'
+import { toast } from '@/hooks/use-toast'
 
 const TRY_AGAIN = 'Try again.'
 const failure = (error: unknown) =>
@@ -65,7 +65,6 @@ export function useFileActions(
   { onDelete, onBrowseArchive, onEditTags, ocr: offersOcr }: FileActionsOptions
 ) {
   const { user } = usePermissions()
-  const { toast } = useToast()
   const lifetime = useRequestLifetime()
   const [isDeleteDialogOpen, setIsDeleteDialogOpen] = useState(false)
   const [deleting, setDeleting] = useState(false)

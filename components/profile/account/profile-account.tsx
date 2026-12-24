@@ -27,7 +27,7 @@ import { ACCOUNT_NAME_MIN_LENGTH } from '@/lib/users/account-rules'
 
 import { useSecurityStatus } from '@/hooks/use-security-status'
 import { useSignOut } from '@/hooks/use-sign-out'
-import { useToast } from '@/hooks/use-toast'
+import { toast } from '@/hooks/use-toast'
 
 import { PasskeyConfirmation } from '../security/passkey-confirmation'
 import { checkProfileProof } from '../security/profile-proof'
@@ -45,7 +45,6 @@ async function uploadAvatar(file: File) {
 export function ProfileAccount({ user, onUpdate }: ProfileAccountProps) {
   const { update: updateSession } = useSession()
   const [isLoading, setIsLoading] = useState(false)
-  const { toast } = useToast()
   const { status: emailStatus, refresh: refreshEmail } = useAccountEmailStatus()
   const { data: security, refetch: refreshSecurity } = useSecurityStatus()
   const recentProof = !!security && hasRecentSecurityProof(security)

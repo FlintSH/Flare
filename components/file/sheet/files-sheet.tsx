@@ -37,7 +37,7 @@ import { libraryChanged } from '@/lib/library/changes'
 
 import { usePermissions } from '@/hooks/use-permissions'
 import { useRequestLifetime } from '@/hooks/use-request-lifetime'
-import { useToast } from '@/hooks/use-toast'
+import { toast } from '@/hooks/use-toast'
 
 const TRY_AGAIN = 'Try again.'
 
@@ -78,7 +78,6 @@ export function FilesSheet({
   onChanged: (files: FileType[]) => void
 }) {
   const { user } = usePermissions()
-  const { toast } = useToast()
   const client = useQueryClient()
   const lifetime = useRequestLifetime()
   const mixId = useId()

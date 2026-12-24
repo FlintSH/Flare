@@ -10,7 +10,7 @@ import {
 import { apiRequest } from '@/lib/client/request'
 import { useRouter } from '@/lib/router/navigation'
 
-import { useToast } from './use-toast'
+import { toast } from './use-toast'
 
 export interface User {
   id: string
@@ -80,7 +80,6 @@ export function useUserManagement(options: UseUserManagementOptions = {}) {
     latestQuery.current = { search, role }
   }, [search, role])
   useEffect(() => () => pendingRequest.current?.abort(), [])
-  const { toast } = useToast()
   const router = useRouter()
 
   const fetchUsers = useCallback(
@@ -131,7 +130,7 @@ export function useUserManagement(options: UseUserManagementOptions = {}) {
       }
       if (!controller.signal.aborted) setIsLoading(false)
     },
-    [toast, search, role]
+    [search, role]
   )
 
   const createUser = useCallback(
@@ -164,7 +163,7 @@ export function useUserManagement(options: UseUserManagementOptions = {}) {
           throw error
         }
       }),
-    [fetchUsers, toast, options]
+    [fetchUsers, options]
   )
 
   const updateUser = useCallback(
@@ -205,7 +204,7 @@ export function useUserManagement(options: UseUserManagementOptions = {}) {
           throw error
         }
       }),
-    [currentPage, fetchUsers, toast, options]
+    [currentPage, fetchUsers, options]
   )
 
   const deleteUser = useCallback(
@@ -238,7 +237,7 @@ export function useUserManagement(options: UseUserManagementOptions = {}) {
           throw error
         }
       }),
-    [currentPage, fetchUsers, toast, router, options]
+    [currentPage, fetchUsers, router, options]
   )
 
   const removeUserAvatar = useCallback(
@@ -268,7 +267,7 @@ export function useUserManagement(options: UseUserManagementOptions = {}) {
           })
         }
       }),
-    [toast]
+    []
   )
 
   return {

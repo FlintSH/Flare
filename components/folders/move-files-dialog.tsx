@@ -22,7 +22,7 @@ import { folderPath } from '@/lib/folders/navigation'
 
 import { FOLDER_REQUEST_FAILED, useFolders } from '@/hooks/use-folders'
 import { useRequestLifetime } from '@/hooks/use-request-lifetime'
-import { useToast } from '@/hooks/use-toast'
+import { toast } from '@/hooks/use-toast'
 
 export function MoveFilesDialog({
   files,
@@ -33,7 +33,6 @@ export function MoveFilesDialog({
 }) {
   const lifetime = useRequestLifetime()
   const { folders, loading, error: loadError, changed } = useFolders()
-  const { toast } = useToast()
   const [destination, setDestination] = useState<string | null | undefined>(
     undefined
   )

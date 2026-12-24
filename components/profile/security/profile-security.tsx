@@ -18,7 +18,7 @@ import { ACCOUNT_PASSWORD_MIN_LENGTH } from '@/lib/users/account-rules'
 
 import { useSecurityStatus } from '@/hooks/use-security-status'
 import { useSignOut } from '@/hooks/use-sign-out'
-import { useToast } from '@/hooks/use-toast'
+import { toast } from '@/hooks/use-toast'
 
 import { PasskeyConfirmation } from './passkey-confirmation'
 import { checkProfileProof } from './profile-proof'
@@ -29,7 +29,6 @@ export function ProfileSecurity({ onUpdate }: ProfileSecurityProps) {
   // Update password waits until the form has something in it, like every
   // save on these tabs.
   const [hasInput, setHasInput] = useState(false)
-  const { toast } = useToast()
   const { data: security, refetch: refreshSecurity } = useSecurityStatus()
   const recentProof = security && hasRecentSecurityProof(security)
 

@@ -33,7 +33,7 @@ vi.mock('@/lib/router/navigation', () => ({
   useSearchParams: () => new URLSearchParams(window.location.search),
   useLinkStatus: () => ({ pending: false }),
 }))
-vi.mock('@/hooks/use-toast', () => ({ useToast: () => ({ toast: () => {} }) }))
+vi.mock('@/hooks/use-toast', () => ({ toast: () => {} }))
 
 const LIMITS = { activeInvites: 2, usesPerInvite: 1, lifetimeDays: 30 }
 /** What the server says the account may do, read with each list. */

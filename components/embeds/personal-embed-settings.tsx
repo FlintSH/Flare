@@ -21,7 +21,7 @@ import {
 } from '@/lib/embeds/defaults'
 import { isEmbedTemplate } from '@/lib/embeds/template'
 
-import { useToast } from '@/hooks/use-toast'
+import { toast } from '@/hooks/use-toast'
 
 import { EmbedCardFields, EmbedModePicker } from './embed-fields'
 import {
@@ -43,7 +43,6 @@ export function PersonalEmbedSettings({
   appearance: Pick<AppearanceDocument, 'brand' | 'sharing'>
   uploader: string
 }) {
-  const { toast } = useToast()
   const designId = useId()
   const [draft, setDraft] = useState(initial)
   const [saved, setSaved] = useState(initial)

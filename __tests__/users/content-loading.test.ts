@@ -14,7 +14,7 @@ const { request, toast } = vi.hoisted(() => ({
   toast: vi.fn(),
 }))
 vi.mock('@/lib/client/request', () => ({ apiRequest: request }))
-vi.mock('@/hooks/use-toast', () => ({ useToast: () => ({ toast }) }))
+vi.mock('@/hooks/use-toast', () => ({ toast }))
 
 afterEach(() => {
   cleanup()

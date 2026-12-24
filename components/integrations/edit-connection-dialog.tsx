@@ -28,7 +28,7 @@ import { ADMIN_SCOPES } from '@/lib/integrations/bearer-routes'
 import { cn } from '@/lib/utils'
 import { scrollFadeRef } from '@/lib/utils/scroll-fade'
 
-import { useToast } from '@/hooks/use-toast'
+import { toast } from '@/hooks/use-toast'
 
 import { sendCommand, useRefreshAfter, whileBusy } from './commands'
 import { ConfirmButton } from './confirm-button'
@@ -209,7 +209,6 @@ function RenewStep({
   const { busy } = dialog
   const tool = tokenTool(token)
   const [switches, setSwitches] = useState(DEFAULT_TOOL_SWITCHES)
-  const { toast } = useToast()
   const refresh = useRefreshAfter(env.refresh)
   const failed = tool ? DOWNLOAD_FAILED : REPLACE_FAILED
 
@@ -331,7 +330,6 @@ function EditForm({
   // A screenshot tool's connection only uploads; its permissions are fixed.
   const forTool = token.tool !== null
   const tool = tokenTool(token)
-  const { toast } = useToast()
   const refresh = useRefreshAfter(env.refresh)
   const uploads = (forTool ? token.scopes : form.scopes).includes(UPLOAD_SCOPE)
 

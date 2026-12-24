@@ -43,7 +43,7 @@ import type { PauseState, TrayFile, UploadTray } from '@/lib/uploads/tray'
 import { cn } from '@/lib/utils'
 
 import { usePermissions } from '@/hooks/use-permissions'
-import { useToast } from '@/hooks/use-toast'
+import { toast } from '@/hooks/use-toast'
 import { useUploadTray } from '@/hooks/use-upload-tray'
 
 import { type BatchSummary, linksLabel, queueIsPaused } from './batch-summary'
@@ -107,11 +107,7 @@ function useDockOffset(
   }, [ref, visible])
 }
 
-function useDockClipboard(
-  format: LinkFormat,
-  done: readonly TrayFile[],
-  toast: ReturnType<typeof useToast>['toast']
-) {
+function useDockClipboard(format: LinkFormat, done: readonly TrayFile[]) {
   const [copiedKeys, setCopiedKeys] = useState<ReadonlySet<number>>(new Set())
   const [copiedRows, setCopiedRows] = useState<readonly TrayFile[] | null>(null)
   const copyTimers = useRef<
@@ -155,7 +151,7 @@ function useDockClipboard(
         })
       }
     },
-    [format, toast]
+    [format]
   )
 
   const copyAll = useCallback(async () => {
@@ -188,7 +184,7 @@ function useDockClipboard(
         description: 'Open Upload or Files to copy addresses.',
       })
     }
-  }, [done, format, toast])
+  }, [done, format])
 
   return { copiedKeys, copiedBatch: copiedRows === done, copyFile, copyAll }
 }
@@ -202,7 +198,6 @@ function useDockClipboard(
 export function UploadDock() {
   const pathname = usePathname()
   const { user } = usePermissions()
-  const { toast } = useToast()
   const [format] = useLinkFormat()
   const {
     tray,
@@ -238,8 +233,7 @@ export function UploadDock() {
   const dockRef = useRef<HTMLElement>(null)
   const { copiedKeys, copiedBatch, copyFile, copyAll } = useDockClipboard(
     format,
-    summary.done,
-    toast
+    summary.done
   )
 
   const visible = isDockVisible(

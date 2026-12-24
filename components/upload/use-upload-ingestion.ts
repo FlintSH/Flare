@@ -18,7 +18,7 @@ import {
 } from '@/lib/uploads/ingest'
 import type { UploadTray } from '@/lib/uploads/tray'
 
-import { useToast } from '@/hooks/use-toast'
+import { toast } from '@/hooks/use-toast'
 
 /**
  * Coordinates drag-and-drop folder traversal, file/folder picker selection,
@@ -40,7 +40,6 @@ export function useUploadIngestion({
   mounted: RefObject<boolean>
 }) {
   const queryClient = useQueryClient()
-  const { toast } = useToast()
   const [refused, setRefused] = useState(0)
   const [unreadable, setUnreadable] = useState(0)
   const [scanning, setScanning] = useState<{ found: number } | null>(null)
@@ -85,7 +84,7 @@ export function useUploadIngestion({
         }
       })
     },
-    [tray, maxSize, mounted, queryClient, toast]
+    [tray, maxSize, mounted, queryClient]
   )
 
   const addFlatFiles = useCallback(
@@ -151,7 +150,7 @@ export function useUploadIngestion({
           if (mounted.current) setScanning(null)
         })
     },
-    [ingestItems, mounted, toast]
+    [ingestItems, mounted]
   )
 
   const cancelScan = useCallback(() => {
@@ -180,7 +179,7 @@ export function useUploadIngestion({
         })
       }
     })
-  }, [tray, mounted, queryClient, toast])
+  }, [tray, mounted, queryClient])
 
   return {
     refused,

@@ -113,7 +113,7 @@ import { useHydrated } from '@/hooks/use-hydrated'
 import { newIntentHref } from '@/hooks/use-new-intent'
 import { usePermissions } from '@/hooks/use-permissions'
 import { usePreferenceSection } from '@/hooks/use-preference-section'
-import { useToast } from '@/hooks/use-toast'
+import { toast } from '@/hooks/use-toast'
 
 interface ColorConfig {
   background: string
@@ -453,7 +453,6 @@ export function InstanceSettings({
   // A save finishing after a reset would put the old classic colors back in
   // savedConfig, so the two never run at once.
   const [themeResetting, setThemeResetting] = useState(false)
-  const { toast } = useToast()
   const router = useRouter()
   const [savedConfig, setSavedConfig] = useState<FlareConfig>(initialConfig)
   const [workingConfig, setWorkingConfig] = useState<FlareConfig>(() =>
@@ -666,7 +665,6 @@ export function InstanceSettings({
             onThemeResetPending={setThemeResetting}
             isSaving={isSaving}
             favicon={favicon}
-            toast={toast}
           />
         ) : (
           <NoAccessNote area="appearance" />
@@ -785,7 +783,6 @@ function AppearancePanel({
   onThemeResetPending,
   isSaving,
   favicon,
-  toast,
 }: {
   form: SettingsForm
   initialCustomization: FlareConfig['settings']['customization']
@@ -796,7 +793,6 @@ function AppearancePanel({
   onThemeResetPending: (pending: boolean) => void
   isSaving: boolean
   favicon: FaviconDraft
-  toast: ReturnType<typeof useToast>['toast']
 }) {
   const [cssEditorOpen, setCssEditorOpen] = useState(false)
   const [htmlEditorOpen, setHtmlEditorOpen] = useState(false)
@@ -823,7 +819,6 @@ function AppearancePanel({
           setFaviconRemoval={favicon.setFaviconRemoval}
           setPendingFaviconFile={favicon.setPendingFaviconFile}
           shownFavicon={favicon.shownFavicon}
-          toast={toast}
         />
         <ClassicColors form={form} />
         <CustomStyles
@@ -2290,7 +2285,6 @@ function FaviconCard({
   setFaviconRemoval,
   setPendingFaviconFile,
   shownFavicon,
-  toast,
 }: {
   faviconPreviewUrl: string | null
   faviconRemoval: boolean
@@ -2301,7 +2295,6 @@ function FaviconCard({
   setFaviconRemoval: Dispatch<SetStateAction<boolean>>
   setPendingFaviconFile: Dispatch<SetStateAction<File | null>>
   shownFavicon: string | null
-  toast: ReturnType<typeof useToast>['toast']
 }) {
   return (
     <Card>

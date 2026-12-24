@@ -26,7 +26,7 @@ import { cn } from '@/lib/utils'
 import { scrollFadeRef } from '@/lib/utils/scroll-fade'
 
 import { useNewIntent } from '@/hooks/use-new-intent'
-import { useToast } from '@/hooks/use-toast'
+import { toast } from '@/hooks/use-toast'
 
 import { ActionCardHeader, AddTrigger } from './action-card-header'
 import {
@@ -358,7 +358,6 @@ function EditWebhook({
   refresh: Refresh
   onDeleted: () => void
 }) {
-  const { toast } = useToast()
   const [fields, setFields] = useState({ name: hook.name, url: hook.url })
   const [view, setView] = useState<'form' | 'replace'>('form')
   const [error, setError] = useState('')

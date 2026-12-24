@@ -59,7 +59,7 @@ import { cn } from '@/lib/utils'
 import { useKeptAccountData, useSessionScope } from '@/hooks/use-account-query'
 import { useHydrated } from '@/hooks/use-hydrated'
 import { usePermissions } from '@/hooks/use-permissions'
-import { useToast } from '@/hooks/use-toast'
+import { toast } from '@/hooks/use-toast'
 
 /**
  * A destination as people read it: without `https://`, which says nothing.
@@ -100,7 +100,6 @@ function AccountLinks() {
   const canDelete = can('links.delete')
   const hydrated = useHydrated()
   const origin = hydrated ? window.location.origin : ''
-  const { toast } = useToast()
 
   // The list as it was last time draws at once while it's read again.
   const { kept, keep } = useKeptAccountData<ShortLink[]>('short-links')
@@ -899,7 +898,6 @@ function DeleteLinkDialog({
   onDeleted: (link: ShortLink) => void
 }) {
   const [busy, setBusy] = useState(false)
-  const { toast } = useToast()
 
   const remove = async () => {
     if (!link || busy) return

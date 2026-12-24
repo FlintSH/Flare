@@ -33,7 +33,7 @@ import {
 import { cn } from '@/lib/utils'
 
 import { usePermissions } from '@/hooks/use-permissions'
-import { useToast } from '@/hooks/use-toast'
+import { toast } from '@/hooks/use-toast'
 
 async function fetchLink(id: string, signal?: AbortSignal) {
   const data = await apiRequest<{ urls?: ShortLink[] }>(
@@ -241,7 +241,6 @@ function LinkSheetBody({
   onClose: () => void
 }) {
   const { can } = usePermissions()
-  const { toast } = useToast()
   const canEdit = can('links.create') && can('links.delete')
   const canDelete = can('links.delete')
   const short = shortLinkUrl(link.shortCode, useOrigin())
@@ -401,7 +400,6 @@ function LinkSheetBody({
 }
 
 function CopyShortLink({ short }: { short: string }) {
-  const { toast } = useToast()
   const [copied, setCopied] = useState(false)
   const copiedTimer = useRef<ReturnType<typeof setTimeout>>(undefined)
   useEffect(() => () => clearTimeout(copiedTimer.current), [])

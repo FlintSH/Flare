@@ -104,7 +104,7 @@ import { scrollFadeRef } from '@/lib/utils/scroll-fade'
 import { useNewIntent } from '@/hooks/use-new-intent'
 import { usePermissions } from '@/hooks/use-permissions'
 import { useRoles } from '@/hooks/use-roles'
-import { useToast } from '@/hooks/use-toast'
+import { toast } from '@/hooks/use-toast'
 import {
   type User,
   UserFormData,
@@ -1018,7 +1018,6 @@ function SignOutDialog({
   onDone: () => void
   onCloseAutoFocus: (event: Event) => void
 }) {
-  const { toast } = useToast()
   const [signingOut, setSigningOut] = useState(false)
 
   const revokeSessions = async () => {

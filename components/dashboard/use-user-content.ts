@@ -8,7 +8,7 @@ import { RefusedRequest, apiRequest } from '@/lib/client/request'
 import type { AccountFile, FileSettings } from '@/lib/files/manage'
 import type { AccountShortLink, AccountShortLinkPage } from '@/lib/links/schema'
 
-import { useToast } from '@/hooks/use-toast'
+import { toast } from '@/hooks/use-toast'
 import type { PaginationData, User } from '@/hooks/use-user-management'
 
 export interface FileFilters {
@@ -61,7 +61,6 @@ const failureMessage = (error: unknown, fallback: string) =>
 
 /** One user's files, as a moderator browses them: filtered and paged. */
 export function useUserFiles(user: User | null) {
-  const { toast } = useToast()
   const request = useRef(0)
   // Multiple writes in the same view can each refresh it. Navigation
   // invalidates their refreshes, even before a debounced search runs.
@@ -220,7 +219,6 @@ export function useUserFiles(user: User | null) {
 
 /** One user's short links, searched and paged. */
 export function useUserUrls(user: User | null) {
-  const { toast } = useToast()
   const request = useRef(0)
   // Multiple writes in the same view can each refresh it. Navigation
   // invalidates their refreshes, even before a debounced search runs.

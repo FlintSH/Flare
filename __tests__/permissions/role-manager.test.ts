@@ -35,7 +35,7 @@ vi.mock('@/lib/router/navigation', () => ({
   useLinkStatus: () => ({ pending: false }),
 }))
 vi.mock('@/hooks/use-toast', () => ({
-  useToast: () => ({ toast: harness.toast }),
+  toast: harness.toast,
 }))
 
 const role = (id: string, name: string, memberCount: number) => ({

@@ -13,7 +13,7 @@ import type { IngestSettings } from '@/lib/uploads/ingest'
 import { type LinkFormat, formatLink } from '@/lib/uploads/link-formats'
 import type { TrayFile, UploadTray } from '@/lib/uploads/tray'
 
-import { useToast } from '@/hooks/use-toast'
+import { toast } from '@/hooks/use-toast'
 
 import { filesLabel, linksLabel } from './batch-summary'
 import { useUploadOptions } from './use-upload-options'
@@ -174,7 +174,6 @@ export function useTabTitleProgress(
 
 /** Copying, sharing, deleting and making private, with what each says. */
 export function useTrayActions(tray: UploadTray, format: LinkFormat) {
-  const { toast } = useToast()
   const router = useRouter()
   const mounted = useMounted()
   const [copied, setCopied] = useState<ReadonlySet<number>>(new Set())
@@ -283,7 +282,6 @@ export function useCopyShortcut(
   format: LinkFormat,
   flash: (keys: readonly number[]) => void
 ) {
-  const { toast } = useToast()
   const formatRef = useRef(format)
   const flashRef = useRef(flash)
   useEffect(() => {
@@ -314,6 +312,6 @@ export function useCopyShortcut(
     }
     document.addEventListener('copy', copying)
     return () => document.removeEventListener('copy', copying)
-  }, [tray, toast])
+  }, [tray])
   return announcement
 }

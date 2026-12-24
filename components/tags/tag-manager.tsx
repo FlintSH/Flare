@@ -44,7 +44,7 @@ import { usePermissions } from '@/hooks/use-permissions'
 import { useRequestLifetime } from '@/hooks/use-request-lifetime'
 import { useUsedBy } from '@/hooks/use-saved-uses'
 import { TAG_REQUEST_FAILED, useTags } from '@/hooks/use-tags'
-import { useToast } from '@/hooks/use-toast'
+import { toast } from '@/hooks/use-toast'
 
 type RequestLifetime = ReturnType<typeof useRequestLifetime>
 
@@ -346,7 +346,6 @@ function RuleOfferActions({
   changed: () => unknown
   onDone: () => void
 }) {
-  const { toast } = useToast()
   const [error, setError] = useState('')
   const apply = () =>
     runTagRequest(
@@ -408,7 +407,6 @@ function TagEditor({
   /** Saved, deleted or given up: the form is finished with. */
   onLeave: () => void
 }) {
-  const { toast } = useToast()
   const { user } = usePermissions()
   const canApply = allows(user, 'applyTagRule')
   // Asked for as the form opens, so the confirm is whole when it shows.

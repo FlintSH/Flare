@@ -62,7 +62,7 @@ import { cn } from '@/lib/utils'
 
 import { useHydrated } from '@/hooks/use-hydrated'
 import { usePermissions } from '@/hooks/use-permissions'
-import { useToast } from '@/hooks/use-toast'
+import { toast } from '@/hooks/use-toast'
 
 import { UploadOptionsBar } from '../upload/options-bar'
 import { useUploadOptions } from '../upload/use-upload-options'
@@ -131,7 +131,6 @@ function useDetectedLanguage(content: string) {
 }
 
 function usePasteResult() {
-  const { toast } = useToast()
   const [created, setCreated] = useState<Created | null>(null)
   const [copied, setCopied] = useState(false)
   const copyLink = async () => {
@@ -194,7 +193,6 @@ export function PasteForm({
     usePasteResult()
   // Pastes on this page go into its editor, not the dashboard's card.
   useEffect(() => claimPaste(), [])
-  const { toast } = useToast()
   // Text handed over by Upload, taken once the page is on screen. A draft
   // already here is kept, with the new text after it.
   useEffect(() => {
@@ -228,7 +226,7 @@ export function PasteForm({
     take()
     // Handed over while this page is open (Find used here).
     return onHandoff(take)
-  }, [owner, toast, setChoices, setCreated])
+  }, [owner, setChoices, setCreated])
   const [submitting, setSubmitting] = useState(false)
   const [error, setError] = useState('')
   const [passwordRequest, setPasswordRequest] = useState(0)

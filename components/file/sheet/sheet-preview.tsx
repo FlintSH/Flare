@@ -17,7 +17,7 @@ import { fileKind } from '@/lib/files/file-kind'
 import { fileUrls, thumbnailLoader } from '@/lib/files/urls'
 import { formatLink } from '@/lib/uploads/link-formats'
 
-import { useToast } from '@/hooks/use-toast'
+import { toast } from '@/hooks/use-toast'
 
 import type { FileActions } from './file-sheet'
 
@@ -130,7 +130,6 @@ export function SheetPreview({
 
 /** The file's link, to copy in the format chosen. */
 export function LinkBar({ file, link }: { file: FileType; link: string }) {
-  const { toast } = useToast()
   const [format, setFormat] = useLinkFormat()
   const [copied, setCopied] = useState(false)
   const copiedTimer = useRef<ReturnType<typeof setTimeout>>(undefined)

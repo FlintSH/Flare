@@ -43,7 +43,7 @@ import { cn } from '@/lib/utils'
 
 import { useNewIntent } from '@/hooks/use-new-intent'
 import { type ListedRole as Role, readRoles } from '@/hooks/use-roles'
-import { useToast } from '@/hooks/use-toast'
+import { toast } from '@/hooks/use-toast'
 
 import {
   type Draft,
@@ -94,7 +94,6 @@ export function RoleManager() {
   const { data: session, update } = useSession()
   const actor = session?.user
   const router = useRouter()
-  const { toast } = useToast()
   const [roles, setRoles] = useState<Role[]>([])
   const [selectedId, setSelectedId] = useState<string | null>(null)
   const [draft, setDraft] = useState<Draft | null>(null)

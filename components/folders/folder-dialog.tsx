@@ -30,7 +30,7 @@ import { folderTreeIds } from '@/lib/folders/tree'
 
 import { FOLDER_REQUEST_FAILED, useFolders } from '@/hooks/use-folders'
 import { useUsedBy } from '@/hooks/use-saved-uses'
-import { useToast } from '@/hooks/use-toast'
+import { toast } from '@/hooks/use-toast'
 
 export type FolderAction =
   | { kind: 'create'; parentId: string | null }
@@ -290,7 +290,6 @@ function FolderNamePanel({
   onCreated: (folder: FolderView) => void
 }) {
   const { changed } = useFolders()
-  const { toast } = useToast()
   const [name, setName] = useState(existing?.name ?? '')
   const { busy } = request
   const save = () =>
@@ -371,7 +370,6 @@ function FolderMovePanel({
   onMoved?: (folder: FolderView) => void
 }) {
   const { folders, changed } = useFolders()
-  const { toast } = useToast()
   // The list as it is now, for a move that began before it last loaded.
   const listed = useRef(folders)
   useEffect(() => {
@@ -474,7 +472,6 @@ function FolderSharePanel({
   fresh: boolean
 }) {
   const { changed } = useFolders()
-  const { toast } = useToast()
   const [token, setToken, copied, setCopiedToken] = useShareToken(
     fresh,
     current,
@@ -610,7 +607,6 @@ function FolderDeletePanel({
   onDeleted: (folder: FolderView) => void
 }) {
   const { folders, changed } = useFolders()
-  const { toast } = useToast()
   const { busy } = request
   const ids = folderTreeIds(folder.id, folders)
   const count = folders.reduce(

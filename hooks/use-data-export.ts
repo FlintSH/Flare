@@ -3,7 +3,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { RefusedRequest, apiRequest, retryable } from '@/lib/client/request'
 import { type PreparedExport, isActiveExport } from '@/lib/users/export-shared'
 
-import { useToast } from './use-toast'
+import { toast } from './use-toast'
 
 export const PREPARED_EXPORT_URL = '/api/profile/export/prepared'
 /** The download of one finished export, so a replaced one is never served. */
@@ -69,7 +69,6 @@ export function useDataExport() {
   const [pending, setPending] = useState(false)
   /** Why the page can't show the export's current state, when it can't. */
   const [notice, setNotice] = useState<string | null>(null)
-  const { toast } = useToast()
   const generation = useRef(0)
 
   const show = useCallback((next: PreparedExport | null) => {
