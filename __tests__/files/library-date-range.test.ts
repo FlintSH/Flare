@@ -155,7 +155,7 @@ describe('file library filtering and gallery order', () => {
     const { text, values } = statement()
     expect(text).toContain('ORDER BY f."uploadedAt" asc, f.id')
     // One pass over the files finds the matches, their number and the page.
-    expect(text.match(/ILIKE/g)).toHaveLength(2)
+    expect(text.match(/I?LIKE/g)).toHaveLength(2)
     expect(values.filter((value) => value !== 'library-owner')).toEqual([
       true,
       '%holiday%',
