@@ -67,6 +67,8 @@ let checksumStallKey: string | null = null
 let brokenErrorKey: string | null = null
 let brokenPutKey: string | null = null
 let retryAfterKey: string | null = null
+/** Answered in chunks, without a length. */
+let unsizedKey: string | null = null
 const stalledResponses = new Set<ServerResponse>()
 let endpoint = ''
 
@@ -169,6 +171,11 @@ const server = createServer((req: IncomingMessage, res: ServerResponse) => {
       const match = /^bytes=(\d+)-(\d*)$/.exec(rangeHeader)
       if (match) {
         const start = Number(match[1])
+        if (start >= payload.length) {
+          res.writeHead(416, { 'Content-Type': 'application/xml' })
+          res.end('<Error><Code>InvalidRange</Code></Error>')
+          return
+        }
         const end = match[2] ? Number(match[2]) : payload.length - 1
         const slice = payload.subarray(start, end + 1)
         res.writeHead(206, {
@@ -179,6 +186,13 @@ const server = createServer((req: IncomingMessage, res: ServerResponse) => {
         res.end(slice)
         return
       }
+    }
+
+    if (unsizedKey && url.includes(unsizedKey)) {
+      res.writeHead(200, { 'Content-Type': 'video/mp4' })
+      res.write(payload.subarray(0, 1024))
+      res.end(payload.subarray(1024))
+      return
     }
 
     res.writeHead(200, {
@@ -247,6 +261,7 @@ beforeEach(() => {
   brokenErrorKey = null
   brokenPutKey = null
   retryAfterKey = null
+  unsizedKey = null
 })
 
 describe('S3 connection pool resilience', () => {
@@ -264,6 +279,39 @@ describe('S3 connection pool resilience', () => {
     }
     expect(counts.get).toBe(0)
     expect(counts.head).toBe(60)
+    await auditSettled()
+  })
+
+  it('sends a file or a range with a single request to S3', async () => {
+    const whole = await raw({})
+    expect(whole.status).toBe(200)
+    expect(whole.headers.get('content-length')).toBe(String(payload.length))
+    expect((await whole.arrayBuffer()).byteLength).toBe(payload.length)
+
+    const part = await raw({ headers: { range: 'bytes=100-199' } })
+    expect(part.status).toBe(206)
+    expect(part.headers.get('content-range')).toBe(
+      `bytes 100-199/${payload.length}`
+    )
+    expect((await part.arrayBuffer()).byteLength).toBe(100)
+    expect(counts).toMatchObject({ head: 0, get: 2 })
+    await auditSettled()
+  })
+
+  it('asks for the size when S3 has no byte in the range or states no length', async () => {
+    const past = await raw({
+      headers: { range: `bytes=${payload.length}-` },
+    })
+    expect(past.status).toBe(416)
+    expect(past.headers.get('content-range')).toBe(`bytes */${payload.length}`)
+    expect(counts).toMatchObject({ head: 1, get: 1 })
+
+    unsizedKey = 'walkthrough.mp4'
+    const whole = await raw({})
+    expect(whole.headers.get('content-length')).toBe(String(payload.length))
+    expect((await whole.arrayBuffer()).byteLength).toBe(payload.length)
+    expect(counts).toMatchObject({ head: 2, get: 3 })
+    await vi.waitFor(() => expect(counts.activeGet).toBe(0))
     await auditSettled()
   })
 

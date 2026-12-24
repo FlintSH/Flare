@@ -12,6 +12,7 @@ import { getRequestHeaders } from '@/lib/runtime/request-scope'
 import { clientNetwork } from '@/lib/security/client-ip'
 import { getStorageProvider } from '@/lib/storage'
 import { isMissingObject } from '@/lib/storage/missing'
+import type { StorageProvider } from '@/lib/storage/types'
 
 import {
   type FileAccessDenied,
@@ -700,10 +701,14 @@ export async function serveFile(
       )
     }
 
+    const opened = await openOrRelease(release, () =>
+      openObject(storage, file.path, request)
+    )
     let size: number
     let range: ReturnType<typeof parseByteRange>
     try {
-      size = await storage.getFileSize(file.path, boundedSignal())
+      size =
+        opened?.size ?? (await storage.getFileSize(file.path, boundedSignal()))
       // HTTP defines ranges for GET only; HEAD was answered above.
       range =
         request.method === 'POST'
@@ -714,6 +719,7 @@ export async function serveFile(
       throw error
     }
     if (range === 'unsatisfiable') {
+      opened?.body.destroy()
       release()
       return new Response(null, {
         status: 416,
@@ -749,9 +755,15 @@ export async function serveFile(
         init,
         release
       )
-    const body = await openOrRelease(release, () =>
-      storage.getFileStream(file.path, range ?? undefined, request.signal)
-    )
+    // Storage may have sent another part than this answers with.
+    const fits =
+      opened?.start === (range?.start ?? 0) && opened.length === length
+    if (!fits) opened?.body.destroy()
+    const body = fits
+      ? opened.body
+      : await openOrRelease(release, () =>
+          storage.getFileStream(file.path, range ?? undefined, request.signal)
+        )
     const room = sendsStreamsWithoutLength() ? reserveSizedBody(length) : null
     if (room)
       return await respondWithBytes(
@@ -771,6 +783,29 @@ export async function serveFile(
     logger.error('File serve error:', error)
     return refusals.content.missing()
   }
+}
+
+/**
+ * The bytes a request asks for with the object's size, in one request to
+ * storage that would otherwise need two (S3). Null when the size has to be
+ * asked for first.
+ */
+async function openObject(
+  storage: StorageProvider,
+  path: string,
+  request: Request
+) {
+  // A client that has a copy may need no bytes.
+  if (!storage.openObject || request.headers.has('if-none-match')) return null
+  const range = parseByteRange(request.headers.get('range'), Infinity)
+  // Only the size tells where the last N bytes start.
+  if (range === 'unsatisfiable' || range?.start === Infinity) return null
+  const { start, end } = range ?? {}
+  return storage.openObject(
+    path,
+    range ? { start, end: end === Infinity ? undefined : end } : undefined,
+    request.signal
+  )
 }
 
 /** Add the view or download `delivery` counts for this request. */

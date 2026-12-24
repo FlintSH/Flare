@@ -21,7 +21,7 @@ import { LocalStorageProvider } from '@/lib/storage/providers/local'
 const state = vi.hoisted(() => ({
   provider: undefined as unknown as Pick<
     StorageProvider,
-    'getFileSize' | 'getFileStream' | 'getDownloadUrl'
+    'getFileSize' | 'getFileStream' | 'getDownloadUrl' | 'openObject'
   >,
   views: 0,
   downloads: 0,
@@ -81,6 +81,29 @@ function s3Like(bytes: Buffer) {
   }
 }
 
+/** The same with the size in the answer to the read, as the S3 provider gives it. */
+function s3InOneRequest(bytes: Buffer) {
+  const storage = s3Like(bytes)
+  return {
+    ...storage,
+    getFileSize: vi.fn(storage.getFileSize),
+    openObject: async (
+      path: string,
+      range?: { start?: number; end?: number }
+    ) => {
+      const start = range?.start ?? 0
+      if (range && start >= bytes.length) return null
+      const end = Math.min(range?.end ?? Infinity, bytes.length - 1)
+      return {
+        body: await storage.getFileStream(path, range),
+        size: bytes.length,
+        start,
+        length: end - start + 1,
+      }
+    },
+  }
+}
+
 const routes = {
   raw: (headers: HeadersInit) =>
     rawGET(
@@ -133,6 +156,7 @@ async function expectBody(response: Response, expected: Buffer) {
 describe.each([
   ['local storage', () => new LocalStorageProvider()],
   ['S3 storage', () => s3Like(content)],
+  ['S3 storage in one request', () => s3InOneRequest(content)],
 ])('byte ranges with %s', (_label, provider) => {
   beforeEach(() => {
     state.provider = provider()
@@ -183,6 +207,53 @@ describe.each([
       // The file itself is public for a year; its refusal must not be.
       expect(response.headers.get('cache-control')).toBe('private, no-store')
     })
+  })
+})
+
+describe('requests to storage that states the size with the bytes', () => {
+  it.each([
+    [undefined, 200, content, 0],
+    ['bytes=2-5', 206, content.subarray(2, 6), 0],
+    ['bytes=3-', 206, content.subarray(3), 0],
+    ['bytes=0-1,4-5', 200, content, 0],
+    // Only the size tells where these start or that they don't exist.
+    ['bytes=-5', 206, content.subarray(15), 1],
+    ['bytes=20-', 416, Buffer.alloc(0), 1],
+  ])('range %s', async (range, status, body, sizes) => {
+    const storage = s3InOneRequest(content)
+    state.provider = storage
+    const response = await routes.raw(range ? { range } : {})
+    expect(response.status).toBe(status)
+    expect(Buffer.from(await response.arrayBuffer())).toEqual(body)
+    expect(storage.getFileSize).toHaveBeenCalledTimes(sizes)
+  })
+
+  it('reads again when storage sent another part than asked', async () => {
+    const storage = s3InOneRequest(content)
+    const ignored = Readable.from([content])
+    state.provider = {
+      ...storage,
+      openObject: async () => ({
+        body: ignored,
+        size: 20,
+        start: 0,
+        length: 20,
+      }),
+    }
+    const response = await routes.raw({ range: 'bytes=2-5' })
+    expect(response.status).toBe(206)
+    await expectBody(response, content.subarray(2, 6))
+    expect(ignored.destroyed).toBe(true)
+
+    const past = Readable.from([content])
+    state.provider.openObject = async () => ({
+      body: past,
+      size: 20,
+      start: 0,
+      length: 20,
+    })
+    expect((await routes.raw({ range: 'bytes=20-' })).status).toBe(416)
+    expect(past.destroyed).toBe(true)
   })
 })
 

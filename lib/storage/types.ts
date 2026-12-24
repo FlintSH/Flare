@@ -76,6 +76,16 @@ export interface RandomAccessFile {
   close(): Promise<void>
 }
 
+/** A stored object being read, with what the same answer said about it. */
+export interface OpenedObject {
+  body: Readable
+  /** Bytes in the whole object. */
+  size: number
+  /** The part `body` carries. */
+  start: number
+  length: number
+}
+
 export interface StorageProvider {
   // Discriminates the backend without resorting to `instanceof` checks.
   readonly kind: 'local' | 's3'
@@ -100,6 +110,16 @@ export interface StorageProvider {
     range?: RangeOptions,
     signal?: AbortSignal
   ): Promise<Readable>
+  /**
+   * {@link getFileStream} that also tells the object's size, for storage that
+   * needs a request for each. Null when storage doesn't state it, or has no
+   * byte in the range.
+   */
+  openObject?(
+    path: string,
+    range?: RangeOptions,
+    signal?: AbortSignal
+  ): Promise<OpenedObject | null>
   /**
    * Optional cheap positional reads. Providers without it serve archive reads
    * through ranged {@link getFileStream} requests instead.
