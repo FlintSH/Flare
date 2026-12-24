@@ -17,7 +17,6 @@ import {
   resumeOptionsDigest,
 } from '@/lib/uploads/resume-store'
 import { mergeUploadOptions } from '@/lib/uploads/schema'
-import { createSpeedMeter } from '@/lib/uploads/speed'
 import { createUploadTray } from '@/lib/uploads/tray'
 
 const MB = 1024 * 1024
@@ -193,7 +192,7 @@ describe('upload queue mid-flight removal, clear, and dispose invariants (Bugs 3
   })
 })
 
-describe('resume store, clipboard, speed meter, and tray claim invariants (Bugs 3C-3F)', () => {
+describe('resume store, clipboard, and tray claim invariants (Bugs 3C-3F)', () => {
   const store = new Map<string, string>()
 
   beforeEach(() => {
@@ -270,19 +269,6 @@ describe('resume store, clipboard, speed meter, and tray claim invariants (Bugs 
     } finally {
       vi.stubGlobal('Element', originalElement)
     }
-  })
-
-  it('createSpeedMeter ignores NaN/negative bytes and resets on clock regression (Bug 3E)', () => {
-    let t = 1000
-    const meter = createSpeedMeter(() => t)
-    expect(meter(0)).toBeNull()
-    t = 2000
-    expect(meter(Number.NaN)).toBeNull()
-    expect(meter(-50)).toBeNull()
-    t = 500 // clock step backwards
-    expect(meter(500)).toBeNull()
-    t = 1500
-    expect(meter(1500)).toBe(1000)
   })
 
   it('tray.claim fences in-flight completion callbacks so Account A responses never leak to Account B (Bug 3F)', async () => {

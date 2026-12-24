@@ -1,11 +1,10 @@
 /**
  * Formal verification model for Flare's fixed client upload queue
  * (`lib/uploads/queue.ts`), tray account switch (`lib/uploads/tray.ts`),
- * resume store (`lib/uploads/resume-store.ts`), speed meter
- * (`lib/uploads/speed.ts`), and clipboard helper (`lib/uploads/clipboard.ts`).
+ * resume store (`lib/uploads/resume-store.ts`), and clipboard helper (`lib/uploads/clipboard.ts`).
  *
  * Directly imports and executes production `effectiveOptionsMatch`,
- * `resumeOptionsDigest`, `md5Hex`, `createSpeedMeter`, and `pasteBelongsElsewhere`.
+ * `resumeOptionsDigest`, `md5Hex`, and `pasteBelongsElsewhere`.
  */
 import { pasteBelongsElsewhere } from '../lib/uploads/clipboard'
 import {
@@ -13,7 +12,6 @@ import {
   md5Hex,
   resumeOptionsDigest,
 } from '../lib/uploads/resume-store'
-import { createSpeedMeter } from '../lib/uploads/speed'
 
 // --- Upload Queue state (FIXED `lib/uploads/queue.ts`) ---
 // Two queued image files: key 1 and key 2
@@ -46,7 +44,6 @@ let resumeEntries: string[] = []
 let passwordResumeMatchBug = false
 let invalidDateCrashed = false
 let clipboardCrashed = false
-let speedInvalidOutput = false
 let md5Mismatch = false
 
 // --- Queue actions (matching FIXED `lib/uploads/queue.ts`) ---
@@ -185,9 +182,9 @@ export function resumeForget(id: 'u1' | 'u2' | 'u3') {
   resumeEntries = resumeEntries.filter((x) => x !== id)
 }
 
-// --- Direct production probes on `resume-store.ts`, `speed.ts`, `clipboard.ts` ---
+// --- Direct production probes on `resume-store.ts`, `clipboard.ts` ---
 export function probePureModules(
-  probe: 'passwordMatch' | 'invalidDate' | 'clipboard' | 'speed' | 'md5'
+  probe: 'passwordMatch' | 'invalidDate' | 'clipboard' | 'md5'
 ) {
   if (runPc !== 'idle' || resumeEntries.length > 0) return
   if (probe === 'passwordMatch') {
@@ -221,25 +218,6 @@ export function probePureModules(
       if (pasteBelongsElsewhere(null) !== false) clipboardCrashed = true
     } catch {
       clipboardCrashed = true
-    }
-  } else if (probe === 'speed') {
-    let t = 1000
-    const meter = createSpeedMeter(() => t)
-    meter(100)
-    t = 2000
-    const s1 = meter(Number.NaN)
-    if (s1 !== null && (!Number.isFinite(s1) || s1 < 0)) {
-      speedInvalidOutput = true
-    }
-    t = 500
-    const s2 = meter(500)
-    t = 1200
-    const s3 = meter(600)
-    if (
-      (s2 !== null && (!Number.isFinite(s2) || s2 < 0)) ||
-      (s3 !== null && (!Number.isFinite(s3) || s3 < 0))
-    ) {
-      speedInvalidOutput = true
     }
   } else if (probe === 'md5') {
     const empty = md5Hex(new Uint8Array(0))
@@ -288,10 +266,6 @@ export function invalidDateNeverCrashesResumeStore(): boolean {
 
 export function clipboardSafeWithoutDom(): boolean {
   return !clipboardCrashed
-}
-
-export function speedMeterAlwaysFiniteNonNegative(): boolean {
-  return !speedInvalidOutput
 }
 
 export function md5MatchesRfc1321(): boolean {

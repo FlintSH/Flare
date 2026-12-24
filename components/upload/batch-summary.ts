@@ -14,13 +14,24 @@ export const filesLabel = (count: number) =>
 export const linksLabel = (count: number) =>
   `${count.toLocaleString('en-US')} ${count === 1 ? 'link' : 'links'}`
 
-/** "about 12 s left", "about 3 min left". */
-function remaining(seconds: number) {
+function timeLeft(seconds: number) {
   if (!Number.isFinite(seconds) || seconds <= 0) return null
   if (seconds < 60) return `about ${Math.max(1, Math.round(seconds))} s left`
   if (seconds < 3600) return `about ${Math.round(seconds / 60)} min left`
   return `about ${Math.round(seconds / 360) / 10} h left`
 }
+
+/** The speed and the time left, or nothing before there is a speed. */
+export function pace(
+  { sending, total, sent }: BatchSummary,
+  aggregateSpeed: number | null
+) {
+  const speed = aggregateSpeed ?? sending?.speed
+  return speed ? [formatSpeed(speed), timeLeft((total - sent) / speed)] : []
+}
+
+export const percentDone = ({ sent, total }: BatchSummary) =>
+  total ? Math.min(100, Math.round((sent / total) * 100)) : 0
 
 /** Single-pass summary of the newest batch so 1,000+ file batches stay fast. */
 export function batchSummary(
@@ -137,89 +148,84 @@ export function queueIsPaused(summary: BatchSummary, pause: PauseState) {
   )
 }
 
-/** The batch's heading: where it stands, and the quieter detail beside it. */
+export type BatchState = 'uploading' | 'paused' | 'offline' | 'done' | 'failed'
+
+export interface BatchStatus {
+  readonly state: BatchState
+  readonly title: string
+  readonly detail: string | null
+}
+
 export function batchStatus(
   summary: BatchSummary,
   pause: PauseState,
   aggregateSpeed: number | null
-): [string, string | null] {
-  const {
-    held,
-    going,
-    done,
-    failedCount,
-    pausedCount,
-    newest,
-    sending,
-    total,
-    sent,
-    failed,
-    waiting,
-  } = summary
-  const speed = aggregateSpeed ?? sending?.speed ?? null
+): BatchStatus {
+  const { held, going, done, failedCount, pausedCount, newest } = summary
+  const count = (value: number) => value.toLocaleString('en-US')
+  const joined = (...parts: (string | null | false)[]) =>
+    parts.filter(Boolean).join(' · ') || null
+  const rest = summary.waiting + pausedCount
   if (summary.singleFailure && !queueIsPaused(summary, pause))
-    return ['Upload failed', null]
-  if (summary.retrying && pause.kind === 'none') return ['Retrying…', null]
-  if (held.length) return [`${filesLabel(held.length)} waiting`, null]
-  if (pause.kind === 'offline') {
-    const rest = waiting + pausedCount
-    return [
-      'Offline',
-      [
+    return { state: 'failed', title: 'Upload failed', detail: null }
+  if (summary.retrying && pause.kind === 'none')
+    return { state: 'uploading', title: 'Retrying…', detail: null }
+  if (held.length)
+    return {
+      state: 'paused',
+      title: `${filesLabel(held.length)} waiting`,
+      detail: null,
+    }
+  if (pause.kind === 'offline')
+    return {
+      state: 'offline',
+      title: 'Offline',
+      detail: joined(
         'waiting to reconnect',
-        done.length ? `${done.length.toLocaleString('en-US')} uploaded` : null,
-        rest ? `${rest.toLocaleString('en-US')} remaining` : null,
-      ]
-        .filter(Boolean)
-        .join(' · '),
-    ]
-  }
-  if (pause.kind === 'user' || (pausedCount > 0 && !going)) {
-    const rest = waiting + pausedCount
-    return [
-      'Paused',
-      [
-        done.length
-          ? `${done.length.toLocaleString('en-US')} of ${newest.length.toLocaleString('en-US')} uploaded`
-          : null,
-        rest ? `${rest.toLocaleString('en-US')} remaining` : null,
-      ]
-        .filter(Boolean)
-        .join(' · ') || null,
-    ]
-  }
-  if (pause.kind === 'error') {
-    const rest = waiting + pausedCount
-    return [
-      'Paused',
-      rest
-        ? `${rest.toLocaleString('en-US')} waiting`
-        : `${failedCount} failed`,
-    ]
-  }
+        done.length > 0 && `${count(done.length)} uploaded`,
+        rest > 0 && `${count(rest)} remaining`
+      ),
+    }
+  if (pause.kind === 'user' || (pausedCount > 0 && !going))
+    return {
+      state: 'paused',
+      title: 'Paused',
+      detail: joined(
+        done.length > 0 &&
+          `${count(done.length)} of ${count(newest.length)} uploaded`,
+        rest > 0 && `${count(rest)} remaining`
+      ),
+    }
+  if (pause.kind === 'error')
+    return {
+      state: 'failed',
+      title: 'Paused',
+      detail: rest ? `${count(rest)} waiting` : `${count(failedCount)} failed`,
+    }
   if (going) {
-    const completed = done.length + failedCount
-    return [
-      `Uploading ${Math.min(completed + 1, newest.length).toLocaleString('en-US')} of ${newest.length.toLocaleString('en-US')}`,
-      [
-        speed ? formatSpeed(speed) : null,
-        speed ? remaining((total - sent) / speed) : null,
-        pausedCount ? `${pausedCount} paused` : null,
-      ]
-        .filter(Boolean)
-        .join(' · ') || null,
-    ]
+    const current = Math.min(done.length + failedCount + 1, newest.length)
+    return {
+      state: 'uploading',
+      title: `Uploading ${count(current)} of ${count(newest.length)}`,
+      detail: joined(
+        ...pace(summary, aggregateSpeed),
+        pausedCount > 0 && `${count(pausedCount)} paused`
+      ),
+    }
   }
-  if (failed) {
-    return [
-      `${done.length.toLocaleString('en-US')} of ${newest.length.toLocaleString('en-US')} uploaded`,
-      `${failedCount.toLocaleString('en-US')} failed`,
-    ]
+  if (failedCount)
+    return {
+      state: 'failed',
+      title: `${count(done.length)} of ${count(newest.length)} uploaded`,
+      detail: `${count(failedCount)} failed`,
+    }
+  return {
+    state: 'done',
+    title: `${filesLabel(done.length)} uploaded`,
+    detail: formatBytes(summary.total),
   }
-  return [`${filesLabel(done.length)} uploaded`, formatBytes(total)]
 }
 
-/** The label of the button that copies the batch's links. */
 export function copyLabelFor(done: number, newest: number) {
   if (done < newest)
     return `Copy ${done.toLocaleString('en-US')} of ${linksLabel(newest)}`
@@ -312,9 +318,6 @@ export function deriveBatchViewState(
     (summary.going || isPaused) &&
     summary.total > 0 &&
     summary.newest.length > 1
-  const percentDone = summary.total
-    ? Math.min(100, Math.round((summary.sent / summary.total) * 100))
-    : 0
 
   return {
     effectiveView,
@@ -323,6 +326,6 @@ export function deriveBatchViewState(
     showFilterStrip,
     showViewSwitch,
     showBatchProgress,
-    percentDone,
+    percentDone: percentDone(summary),
   }
 }

@@ -13,7 +13,6 @@ import {
   dockHeading,
   dockProgressDetail,
   dockRows,
-  dockSummary,
   isConfirmStillActive,
   isDockVisible,
 } from '@/components/upload/dock-state'
@@ -129,7 +128,7 @@ describe('corner upload dock state', () => {
     )
     expect(progressOf(active.sending!).finishing).toBe(false)
     expect(progressLine(active.sending!)).toBe('Retrying…')
-    expect(batchStatus(active, NO_PAUSE, null)).toEqual(['Retrying…', null])
+    expect(batchStatus(active, NO_PAUSE, null).title).toBe('Retrying…')
     expect(dockHeading(active, NO_PAUSE, null).title).toBe('Retrying…')
     const failed = batchSummary(
       [trayFile({ key: 1, status: 'failed' })],
@@ -140,11 +139,11 @@ describe('corner upload dock state', () => {
     expect(queueIsPaused(failed, pause)).toBe(false)
     const manual = { kind: 'user' } as const
     expect(queueIsPaused(failed, manual)).toBe(true)
-    expect(batchStatus(failed, manual, null)[0]).toBe('Paused')
-    expect(dockHeading(failed, manual, null).title).toBe('Uploads paused')
+    expect(batchStatus(failed, manual, null).title).toBe('Paused')
+    expect(dockHeading(failed, manual, null).title).toBe('Paused')
     expect(queueIsPaused(failed, { ...pause, key: 2 })).toBe(true)
     expect(queueIsPaused(failed, { kind: 'offline' })).toBe(true)
-    expect(batchStatus(failed, pause, null)).toEqual(['Upload failed', null])
+    expect(batchStatus(failed, pause, null).title).toBe('Upload failed')
     const queued = batchSummary(
       [...failed.newest, trayFile({ key: 2, status: 'waiting' })],
       1,
@@ -159,7 +158,7 @@ describe('corner upload dock state', () => {
     expect(
       dockHeading(empty, NO_PAUSE, { found: 1240, cancel: () => {} })
     ).toEqual({
-      icon: 'scan',
+      state: 'scan',
       title: 'Scanning folder…',
       detail: '1,240 found',
     })
@@ -170,8 +169,8 @@ describe('corner upload dock state', () => {
       null
     )
     expect(dockHeading(singleUploading, NO_PAUSE, null)).toEqual({
-      icon: 'uploading',
-      title: 'Uploading',
+      state: 'uploading',
+      title: 'Uploading 1 of 1',
       detail: null,
     })
 
@@ -191,21 +190,21 @@ describe('corner upload dock state', () => {
       null
     )
     expect(dockHeading(multiUploading, NO_PAUSE, null)).toEqual({
-      icon: 'uploading',
-      title: 'Uploading 2/3',
+      state: 'uploading',
+      title: 'Uploading 2 of 3',
       detail: null,
     })
 
     expect(dockHeading(multiUploading, { kind: 'offline' }, null)).toEqual({
-      icon: 'offline',
-      title: 'Offline · waiting',
+      state: 'offline',
+      title: 'Offline',
       detail: '1 left',
     })
 
     expect(dockHeading(multiUploading, { kind: 'user' }, null)).toEqual({
-      icon: 'paused',
-      title: 'Uploads paused',
-      detail: '1 of 3',
+      state: 'paused',
+      title: 'Paused',
+      detail: '1 left',
     })
 
     const errorPaused = batchSummary(
@@ -227,8 +226,8 @@ describe('corner upload dock state', () => {
         null
       )
     ).toEqual({
-      icon: 'failed',
-      title: 'Uploads paused',
+      state: 'failed',
+      title: 'Paused',
       detail: '1 waiting',
     })
 
@@ -238,8 +237,8 @@ describe('corner upload dock state', () => {
       null
     )
     expect(dockHeading(held, NO_PAUSE, null)).toEqual({
-      icon: 'paused',
-      title: '1 item waiting',
+      state: 'paused',
+      title: '1 file waiting',
       detail: null,
     })
 
@@ -252,9 +251,9 @@ describe('corner upload dock state', () => {
       null
     )
     expect(dockHeading(allFailed, NO_PAUSE, null)).toEqual({
-      icon: 'failed',
-      title: '2 uploads failed',
-      detail: null,
+      state: 'failed',
+      title: '0 of 2 uploaded',
+      detail: '2 failed',
     })
 
     const mixedFailed = batchSummary(
@@ -272,9 +271,9 @@ describe('corner upload dock state', () => {
       null
     )
     expect(dockHeading(mixedFailed, NO_PAUSE, null)).toEqual({
-      icon: 'failed',
-      title: '1 uploaded · 1 failed',
-      detail: null,
+      state: 'failed',
+      title: '1 of 2 uploaded',
+      detail: '1 failed',
     })
 
     const complete = batchSummary(
@@ -300,8 +299,8 @@ describe('corner upload dock state', () => {
       null
     )
     expect(dockHeading(complete, NO_PAUSE, null)).toEqual({
-      icon: 'done',
-      title: '2 uploads complete',
+      state: 'done',
+      title: '2 files uploaded',
       detail: '4 KB',
     })
   })
@@ -434,32 +433,6 @@ describe('corner upload dock state', () => {
     expect(uploadDockState.isMounted()).toBe(false)
     expect(calls).toBe(2)
     unsub()
-  })
-
-  it('includes earlier-batch pending transfers in dockSummary so retries stay visible', () => {
-    const summary = dockSummary(
-      [
-        trayFile({
-          key: 1,
-          batch: 1,
-          status: 'sending',
-          uploaded: 400,
-          progress: 40,
-        }),
-        trayFile({
-          key: 2,
-          batch: 2,
-          status: 'done',
-          uploaded: 1_000,
-          progress: 100,
-          result: { id: '2', link: 'https://f/2', name: 'newer.txt' },
-        }),
-      ],
-      2,
-      null
-    )
-    expect(summary.going).toBe(true)
-    expect(summary.newest.map((f) => f.key)).toEqual([1, 2])
   })
 
   it('scopes cancel confirmation to the exact active batch or scan so old prompts never return', () => {

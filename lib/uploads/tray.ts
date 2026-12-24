@@ -973,6 +973,7 @@ export function createUploadTray(
         ) {
           files[i] = {
             ...item,
+            batch,
             status: 'waiting',
             reason: undefined,
             final: undefined,
