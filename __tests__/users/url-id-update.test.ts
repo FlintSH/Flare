@@ -52,12 +52,8 @@ vi.mock('@/lib/storage', () => ({
   getStorageProvider: mocks.getStorageProvider,
 }))
 vi.mock('@/lib/logger', () => ({
-  loggers: {
-    users: { error: vi.fn() },
-    storage: {
-      getChildLogger: () => ({ error: vi.fn(), warn: vi.fn() }),
-    },
-  },
+  createLogger: () => ({ error: vi.fn(), warn: vi.fn() }),
+  loggers: { users: { error: vi.fn() } },
 }))
 
 const initialUser = {

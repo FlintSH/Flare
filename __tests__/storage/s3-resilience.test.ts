@@ -50,9 +50,11 @@ vi.mock('@/lib/logger', () => {
     warn: vi.fn(),
     info: vi.fn(),
     debug: vi.fn(),
-    getChildLogger: () => logger,
   }
-  return { loggers: new Proxy({}, { get: () => logger }) }
+  return {
+    createLogger: () => logger,
+    loggers: new Proxy({}, { get: () => logger }),
+  }
 })
 
 // 1 MiB fixture: larger than socket buffers so unread responses genuinely stay

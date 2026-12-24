@@ -19,7 +19,7 @@ import { Transform, addAbortSignal } from 'node:stream'
 import type { Readable } from 'node:stream'
 
 import { contentDisposition } from '@/lib/files/content-disposition'
-import { loggers } from '@/lib/logger'
+import { createLogger } from '@/lib/logger'
 import { validateStoragePath } from '@/lib/security/paths'
 
 import { isMissingObject } from '../missing'
@@ -37,7 +37,7 @@ import type {
   StorageProvider,
 } from '../types'
 
-const logger = loggers.storage.getChildLogger('s3')
+const logger = createLogger('s3')
 
 const MIN_PART_SIZE = 5 * 1024 * 1024
 /** S3 refuses a multipart upload of more parts than this. */
