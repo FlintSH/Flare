@@ -1,7 +1,7 @@
 import { Prisma } from '@prisma/client'
 
 import { getConfig, readConfig } from '@/lib/config'
-import { lockRoleChanges, lockUploadProfiles } from '@/lib/database/locks'
+import { lockUploadProfiles } from '@/lib/database/locks'
 import { prisma } from '@/lib/database/prisma'
 import { validateOwnedFolderId } from '@/lib/folders/service'
 import { HttpError } from '@/lib/http/errors'
@@ -138,23 +138,11 @@ export async function listProfiles(user: PermissionSubject & { id: string }) {
   }
 }
 
-/**
- * Runs before a profile write, with the role lock and the account's profiles
- * held, and throws to refuse it: a caller with rules of its own judges the
- * state the write will change, and the roles, which no other write can
- * change before it commits.
- */
-export type ProfileCheck = (tx: Prisma.TransactionClient) => Promise<void>
-
-/** `checked` says the change runs a `ProfileCheck`, which needs the role lock. */
 function changeProfiles<T>(
   userId: string,
-  change: (tx: Prisma.TransactionClient) => Promise<T>,
-  checked = false
+  change: (tx: Prisma.TransactionClient) => Promise<T>
 ) {
   return prisma.$transaction(async (tx) => {
-    // The role lock goes before row locks.
-    if (checked) await lockRoleChanges(tx)
     await lockUploadProfiles(tx, userId)
     return change(tx)
   })
@@ -263,8 +251,7 @@ export async function updateProfile(
  * unless it is still at `revision`, when one is given, even when nothing
  * about it changes; `input` left out leaves its fields as they are, and
  * changing them needs a `revision`. `makeDefault` left out leaves the
- * default alone. `check` runs once the profile is known to be current and
- * before anything is written. Answers the profile and the default after.
+ * default alone. Answers the profile and the default after.
  */
 export async function saveProfileAndDefault(
   userId: string,
@@ -273,41 +260,35 @@ export async function saveProfileAndDefault(
     revision?: string
     input?: UploadProfileInput
     makeDefault?: boolean
-  },
-  check?: ProfileCheck
+  }
 ) {
-  return changeProfiles(
-    userId,
-    async (tx) => {
-      if (save.id && save.revision !== undefined) {
-        const current = await tx.uploadProfile.findFirst({
-          where: { id: save.id, userId },
-          select: { updatedAt: true },
-        })
-        if (current?.updatedAt.getTime() !== new Date(save.revision).getTime())
-          throw staleProfile()
-      }
-      await check?.(tx)
-      const profile = !save.id
-        ? await createIn(tx, userId, save.input!)
-        : save.input
-          ? await updateIn(tx, userId, save.id, save.revision!, save.input)
-          : await findOwnedProfile(tx, userId, save.id)
-      if (!profile) throw staleProfile()
-      if (save.makeDefault) await setDefaultIn(tx, userId, profile.id)
-      else if (save.makeDefault === false)
-        await clearDefaultIn(tx, userId, profile.id)
-      const { defaultUploadProfileId } = await tx.user.findUniqueOrThrow({
-        where: { id: userId },
-        select: { defaultUploadProfileId: true },
+  return changeProfiles(userId, async (tx) => {
+    if (save.id && save.revision !== undefined) {
+      const current = await tx.uploadProfile.findFirst({
+        where: { id: save.id, userId },
+        select: { updatedAt: true },
       })
-      return {
-        profile: profileView(profile),
-        defaultId: defaultUploadProfileId,
-      }
-    },
-    Boolean(check)
-  )
+      if (current?.updatedAt.getTime() !== new Date(save.revision).getTime())
+        throw staleProfile()
+    }
+    const profile = !save.id
+      ? await createIn(tx, userId, save.input!)
+      : save.input
+        ? await updateIn(tx, userId, save.id, save.revision!, save.input)
+        : await findOwnedProfile(tx, userId, save.id)
+    if (!profile) throw staleProfile()
+    if (save.makeDefault) await setDefaultIn(tx, userId, profile.id)
+    else if (save.makeDefault === false)
+      await clearDefaultIn(tx, userId, profile.id)
+    const { defaultUploadProfileId } = await tx.user.findUniqueOrThrow({
+      where: { id: userId },
+      select: { defaultUploadProfileId: true },
+    })
+    return {
+      profile: profileView(profile),
+      defaultId: defaultUploadProfileId,
+    }
+  })
 }
 
 const SETTING_KEYS = Object.keys(uploadProfileOptionsSchema.shape)
@@ -395,31 +376,27 @@ async function handSettingsToTokensIn(
  * Answers whether a profile was deleted; false for one that was not there.
  * The tokens bound to it keep its settings as their own. A token that names
  * a profile deleted before tokens kept anything stays as it is, and its
- * uploads stay refused.
+ * uploads stay refused. `check` runs under the lock and throws to refuse.
  */
 export async function deleteProfile(
   userId: string,
   id: string,
-  check?: ProfileCheck
+  check?: (tx: Tx) => Promise<void>
 ): Promise<boolean> {
-  return changeProfiles(
-    userId,
-    async (tx) => {
-      await check?.(tx)
-      await clearDefaultIn(tx, userId, id)
-      const profile = await tx.uploadProfile.findFirst({
-        where: { id, userId },
-        select: { id: true, options: true },
-      })
-      // react-doctor-disable-next-line react-doctor/server-sequential-independent-await -- the row is read before it is deleted, in one transaction
-      const { count } = await tx.uploadProfile.deleteMany({
-        where: { id, userId },
-      })
-      if (count && profile) await handSettingsToTokensIn(tx, userId, profile)
-      return count > 0
-    },
-    Boolean(check)
-  )
+  return changeProfiles(userId, async (tx) => {
+    await check?.(tx)
+    await clearDefaultIn(tx, userId, id)
+    const profile = await tx.uploadProfile.findFirst({
+      where: { id, userId },
+      select: { id: true, options: true },
+    })
+    // react-doctor-disable-next-line react-doctor/server-sequential-independent-await -- the row is read before it is deleted, in one transaction
+    const { count } = await tx.uploadProfile.deleteMany({
+      where: { id, userId },
+    })
+    if (count && profile) await handSettingsToTokensIn(tx, userId, profile)
+    return count > 0
+  })
 }
 
 /** The profile uploads use when they select none; null for account settings only. */

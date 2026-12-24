@@ -1,7 +1,6 @@
 import * as z from 'zod'
 
 import { setAuditTarget } from '@/lib/audit'
-import { getConfig } from '@/lib/config'
 import { imageType } from '@/lib/customization/image'
 import { savePersonalAppearance } from '@/lib/customization/personal'
 import {
@@ -24,7 +23,6 @@ import { loggers } from '@/lib/logger'
 import { getStorageProvider } from '@/lib/storage'
 import { AVATAR_POLICY } from '@/lib/storage/avatar-policy'
 import { tokenFixesUploads } from '@/lib/uploads/options'
-import type { ProfileCheck } from '@/lib/uploads/profiles'
 import { removeOwnAvatar, uploadAvatar } from '@/lib/users/avatar'
 import {
   accountToEdit,
@@ -40,11 +38,6 @@ import { formatBytes } from '@/lib/utils/size'
 import type { AgentPrincipal } from '../auth'
 import { compact } from '../results'
 import { type ToolContext, ToolError, defineTool } from '../tool'
-import {
-  type UploadEffects,
-  type UploadState,
-  uploadCheck,
-} from '../upload-guard'
 import {
   fileReference,
   ownFile,
@@ -377,57 +370,26 @@ export async function readAccountSettings(
 
 const BOUND_CANNOT_SET =
   'A token bound to an upload profile, or with upload settings of its own, cannot set this'
-/**
- * What a change to an expiry needs: what it does to every way of uploading,
- * with each profile or none, counting what profiles take from the account.
- * An upload can bring an expiry and take the saved action, or name an action
- * and take the saved length, so each half is judged for itself.
- */
 export const EXPIRY_NEEDS =
-  'A length that is new for uploads with any profile or none, a profile taking what it leaves out from the account, needs a connection that may delete files and may change sharing: an upload can name either action itself and then takes this length'
+  'Every other value needs a connection that may delete files and may change sharing: an upload can name either action itself and then takes this length'
 export const ACTION_NEEDS =
   '`delete` needs a connection that may delete files and `make_private` one that may change sharing'
 
-type StoredAction = (typeof EXPIRY_ACTION)[keyof typeof EXPIRY_ACTION]
-
 /**
- * The effects of each tool that judge what a change does to later uploads.
- * The account has no visibility of its own, so `update_profile` cannot make
- * uploads public and names no effect for it.
+ * Refuses a call that sets an expiry for later uploads without what the
+ * expiry can do. An upload can name an action of its own and take the saved
+ * length, so a length needs both effects. So does null, which takes a
+ * setting out of a profile and leaves it to the account.
  */
-const DEFAULT_EXPIRY_EFFECTS = {
-  DELETE: 'default_expiry_delete',
-  SET_PRIVATE: 'default_expiry_make_private',
-} as const satisfies UploadEffects
-export const PROFILE_EFFECTS = {
-  DELETE: 'expiry_delete',
-  SET_PRIVATE: 'expiry_make_private',
-  PUBLIC: 'visibility_public',
-} as const satisfies UploadEffects
-
-/**
- * Refuses a call that names an expiry action without that action's effect,
- * whether or not a length applies yet. The action is saved either way, and a
- * length set later by another call or by the owner would switch it on.
- */
-export function requireNamedAction(
+export function requireExpiry(
   { requireEffect }: ToolContext,
-  effects: Record<StoredAction, string>,
+  effects: Record<keyof typeof EXPIRY_ACTION, string>,
+  length: keyof typeof EXPIRY | null | undefined,
   action: keyof typeof EXPIRY_ACTION | null | undefined
 ) {
-  if (action) requireEffect(effects[EXPIRY_ACTION[action]])
-}
-
-/**
- * The check a service runs, with the account's row locked, on what `change`
- * does to every later upload of the account.
- */
-export async function uploadProof(
-  context: ToolContext,
-  effects: UploadEffects,
-  change: (state: UploadState) => UploadState
-): Promise<ProfileCheck> {
-  return uploadCheck(context, effects, await getConfig(), change)
+  const both = (length !== undefined && length !== 'never') || action === null
+  if (both || action === 'delete') requireEffect(effects.delete)
+  if (both || action === 'make_private') requireEffect(effects.make_private)
 }
 
 /** What decides how uploads behave, which a token bound to a profile may not set. */
@@ -519,9 +481,13 @@ const updateProfileTool = defineTool({
         `${fixed.why}, so it cannot change ${named(defaults)}, which ${defaults.length > 1 ? 'decide' : 'decides'} how uploads behave. Leave ${defaults.length > 1 ? 'them' : 'it'} out, or use ${fixed.instead}.`,
         'denied'
       )
-    requireNamedAction(
+    requireExpiry(
       context,
-      DEFAULT_EXPIRY_EFFECTS,
+      {
+        delete: 'default_expiry_delete',
+        make_private: 'default_expiry_make_private',
+      },
+      args.default_expiry,
       args.default_expiry_action
     )
     const account = await accountToEdit(userId)
@@ -540,24 +506,6 @@ const updateProfileTool = defineTool({
       },
       { name: 'name', vanityId: 'vanity_id' }
     )
-    // What the new defaults do to every upload is judged once the account
-    // row is locked, against the profiles as they then stand.
-    const expiryChanged =
-      settings.defaultFileExpiration || settings.defaultFileExpirationAction
-    const check = expiryChanged
-      ? await uploadProof(context, DEFAULT_EXPIRY_EFFECTS, (state) => ({
-          ...state,
-          account: {
-            ...state.account,
-            defaultFileExpiration:
-              settings.defaultFileExpiration ??
-              state.account.defaultFileExpiration,
-            defaultFileExpirationAction:
-              settings.defaultFileExpirationAction ??
-              state.account.defaultFileExpirationAction,
-          },
-        }))
-      : undefined
 
     let embed: Partial<PersonalEmbed> | undefined
     if (args.embed !== undefined) {
@@ -596,12 +544,7 @@ const updateProfileTool = defineTool({
     if (settingsGiven.length)
       steps.push({
         saves: settingsGiven,
-        apply: () =>
-          updateProfileSettings(
-            account,
-            settings,
-            check && ((_account, tx) => check(tx))
-          ),
+        apply: () => updateProfileSettings(account, settings),
       })
     if (avatar !== undefined)
       steps.push({

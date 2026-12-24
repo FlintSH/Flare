@@ -4800,29 +4800,23 @@ suite.sequential('MCP against disposable PostgreSQL', () => {
       })
     })
 
-    describe('a change to later uploads beside other changes to the same account', () => {
-      const SETTINGS_TOKEN =
-        'flr_database-suite-setts-token-0123456789abcdefghij'
-      /** The same agent, allowed to delete files too. */
+    describe('a change to upload profiles', () => {
+      /** An agent that may also delete files and change sharing. */
       const DELETING_TOKEN =
         'flr_database-suite-delet-token-0123456789abcdefghij'
-      /** An agent that may change settings and nothing about sharing. */
+      /** An agent that may change settings and no more. */
       const PLAIN_TOKEN = 'flr_database-suite-plain-token-0123456789abcdefghij'
       let profileTools: typeof import('@/lib/mcp/tools/profile')
       let uploadProfileTools: typeof import('@/lib/mcp/tools/upload-profiles')
       let uploadProfiles: typeof import('@/lib/uploads/profiles')
-      let userProfile: typeof import('@/lib/users/profile')
 
       beforeAll(async () => {
         profileTools = await import('@/lib/mcp/tools/profile')
         uploadProfileTools = await import('@/lib/mcp/tools/upload-profiles')
         uploadProfiles = await import('@/lib/uploads/profiles')
-        userProfile = await import('@/lib/users/profile')
       })
 
       beforeEach(async () => {
-        // The account may do everything; the token may change sharing and
-        // may not delete files.
         await prisma.role.create({
           data: {
             name: 'Settings',
@@ -4834,15 +4828,6 @@ suite.sequential('MCP against disposable PostgreSQL', () => {
               'files.delete',
             ],
             users: { connect: { id: 'mcp-alex' } },
-          },
-        })
-        await prisma.apiToken.create({
-          data: {
-            id: 'token-settings',
-            userId: 'mcp-alex',
-            name: 'Settings agent',
-            hash: tokens.hashApiToken(SETTINGS_TOKEN),
-            scopes: ['mcp', 'account:write', 'files:share'],
           },
         })
         await prisma.apiToken.create({
@@ -4875,7 +4860,7 @@ suite.sequential('MCP against disposable PostgreSQL', () => {
       async function run(
         name: string,
         args: Record<string, unknown>,
-        token = SETTINGS_TOKEN
+        token = DELETING_TOKEN
       ) {
         const principal = await principalOf(token)
         const tool = [
@@ -4887,179 +4872,8 @@ suite.sequential('MCP against disposable PostgreSQL', () => {
           contextFor(tool.name, principal, { origin: ORIGIN })
         )
       }
-      const held = (options: Prisma.InputJsonValue) =>
-        prisma.uploadProfile.create({
-          data: { id: 'p-held', userId: 'mcp-alex', name: 'Held', options },
-        })
-      const state = async () => {
-        const account = await prisma.user.findUniqueOrThrow({
-          where: { id: 'mcp-alex' },
-          select: { defaultFileExpiration: true },
-        })
-        const profile = await prisma.uploadProfile.findUniqueOrThrow({
-          where: { id: 'p-held' },
-          select: { options: true },
-        })
-        return { length: account.defaultFileExpiration, held: profile.options }
-      }
 
-      /**
-       * Holds a service of a tool: before it starts, until `start` opens,
-       * and, once its expiry check has passed with the account's row
-       * locked, until `commit` opens. `reached` opens when the tool calls
-       * it, with everything the tool reads first read, and `checked` once
-       * the check has passed.
-       */
-      function hold(
-        service: 'updateProfileSettings' | 'saveProfileAndDefault',
-        start: Promise<void>
-      ) {
-        const reached = door()
-        const checked = door()
-        const commit = door()
-        const owner = (service === 'updateProfileSettings'
-          ? userProfile
-          : uploadProfiles) as unknown as Record<
-          string,
-          (...args: unknown[]) => Promise<unknown>
-        >
-        const real = owner[service]
-        vi.spyOn(owner, service).mockImplementation((async (
-          ...args: unknown[]
-        ) => {
-          reached.open()
-          await start
-          const check = args.at(-1) as (...inner: unknown[]) => Promise<void>
-          return real(...args.slice(0, -1), async (...inner: unknown[]) => {
-            await check(...inner)
-            checked.open()
-            await commit.opened
-          })
-        }) as never)
-        return {
-          reached: reached.opened,
-          checked: checked.opened,
-          commit: commit.open,
-        }
-      }
-
-      // Each call alone is allowed: the profile's own length holds its
-      // delete action off, and taking that length out leaves it on the
-      // account's, which is off. Together, its uploads would be deleted
-      // after an hour, which this token may not ask for.
-      const LENGTH = { default_expiry: 'hour' }
-      const UNHOLD = { profile: 'Held', expiry: null }
-      const REFUSED =
-        'Uploads with the profile "Held" would be deleted when they expire. Not allowed: '
-
-      it('lets either call alone through', async () => {
-        await held({ expiration: 'DISABLED', expiryAction: 'DELETE' })
-        // A new length needs what either action needs, so the agent that
-        // may delete sets it; alone, the other agent could not.
-        await expect(run('update_profile', LENGTH)).rejects.toThrow(
-          'Uploads that name no profile or `none` that ask to be deleted when they expire would be deleted after the new time. Not allowed: default_expiry_delete.'
-        )
-        await run('update_profile', LENGTH, DELETING_TOKEN)
-        expect((await state()).length).toBe('HOUR')
-        await prisma.user.update({
-          where: { id: 'mcp-alex' },
-          data: { defaultFileExpiration: 'DISABLED' },
-        })
-        await run('save_upload_profile', UNHOLD)
-        expect(await state()).toEqual({
-          length: 'DISABLED',
-          held: { expiryAction: 'DELETE' },
-        })
-      })
-
-      it.each([
-        {
-          first: 'the account default',
-          // Set by the agent that may delete; the other then takes the
-          // profile's own length out from under it.
-          one: [
-            'updateProfileSettings',
-            'update_profile',
-            LENGTH,
-            DELETING_TOKEN,
-          ] as const,
-          two: [
-            'saveProfileAndDefault',
-            'save_upload_profile',
-            UNHOLD,
-          ] as const,
-          effect: 'expiry_delete',
-          after: {
-            length: 'HOUR',
-            held: { expiration: 'DISABLED', expiryAction: 'DELETE' },
-          },
-        },
-        {
-          first: 'the profile',
-          one: [
-            'saveProfileAndDefault',
-            'save_upload_profile',
-            UNHOLD,
-          ] as const,
-          two: ['updateProfileSettings', 'update_profile', LENGTH] as const,
-          effect: 'default_expiry_delete',
-          after: { length: 'DISABLED', held: { expiryAction: 'DELETE' } },
-        },
-      ])(
-        'refuses the second of two calls that each read the account before either saved, with $first first',
-        async ({ one, two, effect, after }) => {
-          await held({ expiration: 'DISABLED', expiryAction: 'DELETE' })
-          const startOne = door()
-          const startTwo = door()
-          const first = hold(one[0], startOne.opened)
-          const second = hold(two[0], startTwo.opened)
-          const calls = [
-            quiet(run(one[1], one[2], one[3])),
-            quiet(run(two[1], two[2])),
-          ]
-          // Both calls have read everything they read outside the lock.
-          await Promise.all([first.reached, second.reached])
-          startOne.open()
-          await first.checked
-          // The second waits for the first's lock, then judges what it
-          // committed, not what it read.
-          startTwo.open()
-          await untilWaiting()
-          first.commit()
-          await calls[0]
-          await expect(calls[1]).rejects.toThrow(`${REFUSED}${effect}`)
-          expect(await state()).toEqual(after)
-        }
-      )
-
-      it("judges a profile edit the owner committed after the tool's first read", async () => {
-        await held({})
-        const start = door()
-        const service = hold('updateProfileSettings', start.opened)
-        const calling = quiet(run('update_profile', LENGTH))
-        // The tool has read the account and found no profile that deletes.
-        await service.reached
-        const { updatedAt } = await prisma.uploadProfile.findUniqueOrThrow({
-          where: { id: 'p-held' },
-        })
-        // The browser's edit, through the service the profile route calls.
-        await uploadProfiles.updateProfile(
-          'mcp-alex',
-          'p-held',
-          updatedAt.toISOString(),
-          { name: 'Held', options: { expiryAction: 'DELETE' } }
-        )
-        start.open()
-        await expect(calling).rejects.toThrow(
-          `${REFUSED}default_expiry_delete.`
-        )
-        expect(await state()).toEqual({
-          length: 'DISABLED',
-          held: { expiryAction: 'DELETE' },
-        })
-      })
-
-      it('keeps a private default profile unless the call may change sharing', async () => {
+      it('keeps the default profile unless the call may delete files and change sharing', async () => {
         await prisma.uploadProfile.create({
           data: {
             id: 'p-private',
@@ -5072,12 +4886,9 @@ suite.sequential('MCP against disposable PostgreSQL', () => {
           where: { id: 'mcp-alex' },
           data: { defaultUploadProfileId: 'p-private' },
         })
-        // Without it, uploads that name no profile would be public.
         await expect(
           run('delete_upload_profile', { profile: 'Private' }, PLAIN_TOKEN)
-        ).rejects.toThrow(
-          'Uploads that name no profile would be public. Not allowed: visibility_public'
-        )
+        ).rejects.toThrow('Not allowed: default_profile')
         expect(
           await prisma.user.findUniqueOrThrow({
             where: { id: 'mcp-alex' },
@@ -5122,7 +4933,6 @@ suite.sequential('MCP against disposable PostgreSQL', () => {
         await audit.auditSettled()
         events.length = 0
 
-        // Nothing its uploads become changes, so the call needs no effect.
         await run('delete_upload_profile', { profile: 'Private' }, PLAIN_TOKEN)
         expect(
           await prisma.apiToken.findUniqueOrThrow({
@@ -5207,17 +5017,9 @@ suite.sequential('MCP against disposable PostgreSQL', () => {
         })
         const RENAME = { profile: 'Safe', name: 'Renamed', make_default: false }
 
-        it('changes nothing, the name included, when stopping the default is refused', async () => {
-          const before = await safeDefault()
-          await expect(run('save_upload_profile', RENAME)).rejects.toThrow(
-            'Uploads that name no profile would be deleted when they expire. Not allowed: expiry_delete'
-          )
-          expect(await now()).toEqual({ profile: before, defaultId: 'p-safe' })
-        })
-
-        it('applies both with a connection that may delete files', async () => {
+        it('applies both', async () => {
           await safeDefault()
-          await run('save_upload_profile', RENAME, DELETING_TOKEN)
+          await run('save_upload_profile', RENAME)
           const { profile, defaultId } = await now()
           expect(profile).toMatchObject({
             name: 'Renamed',
@@ -5249,25 +5051,21 @@ suite.sequential('MCP against disposable PostgreSQL', () => {
             }
           )
           await expect(
-            run(
-              'save_upload_profile',
-              {
-                profile: 'Safe',
-                revision: read.updatedAt.toISOString(),
-                make_default: true,
-              },
-              DELETING_TOKEN
-            )
+            run('save_upload_profile', {
+              profile: 'Safe',
+              revision: read.updatedAt.toISOString(),
+              make_default: true,
+            })
           ).rejects.toThrow(
             `Nothing was saved: the upload profile "Safe" changed after revision ${read.updatedAt.toISOString()}. It is now at revision ${updatedAt}.`
           )
           expect((await now()).defaultId).toBeNull()
           // At the revision it now has, it becomes the default.
-          await run(
-            'save_upload_profile',
-            { profile: 'Safe', revision: updatedAt, make_default: true },
-            DELETING_TOKEN
-          )
+          await run('save_upload_profile', {
+            profile: 'Safe',
+            revision: updatedAt,
+            make_default: true,
+          })
           expect((await now()).defaultId).toBe('p-safe')
         })
 

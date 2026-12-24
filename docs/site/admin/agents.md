@@ -58,7 +58,7 @@ The four administration actions are [below](#administration-through-mcp); they e
 - **Theme** (`appearance.personal`) and **link embed** (`files.share`, and only while the instance [allows personal embeds](./appearance)).
 - **Upload profiles:** create, change, delete, and choose the default, including the folder a profile files uploads in (`uploadProfiles.manage`).
 
-The default expiration and upload profiles act on every later upload, so changing them can need more. An expiration action that deletes them also needs **Delete files** and `files.delete`. One that makes them private, or a profile that makes them public, also needs **Change sharing** and `files.share`. A new expiration length needs both. Turning an expiration off or having a profile upload privately needs neither. The [reference](/api/mcp#rules-for-later-uploads) has the exact rules.
+The default expiration and upload profiles act on every later upload, so changing them can need more. Setting an expiration length, leaving a profile's expiration to the account, changing which profile is the default, or deleting the default profile also needs **Delete files** (`files.delete`) and **Change sharing** (`files.share`). Setting only the expiration action needs the one that matches it, and making a profile's uploads public needs **Change sharing**. Turning an expiration off or making uploads private needs neither. The [reference](/api/mcp#rules-for-later-uploads) has the details.
 
 It never covers how the account signs in. No agent, whatever it was allowed, can change the email address, the password, passkeys, two-factor authentication, or recovery codes, read or revoke sessions, or delete the account.
 
