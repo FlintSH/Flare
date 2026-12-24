@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { AccountEmail } from '@/components/email/account-email'
 import { ProfileDeleteAccount } from '@/components/profile/profile-delete-account'
-import { AlertDialogAction } from '@/components/ui/alert-dialog'
+import { ConfirmDialog } from '@/components/shared/confirm-dialog'
 import { Button } from '@/components/ui/button'
 
 import { signOut } from '@/lib/auth/client'
@@ -111,21 +111,16 @@ function render() {
   return ProfileDeleteAccount({ canExport: false })
 }
 
-const confirmButton = () =>
-  find(render(), (element) => element.type === AlertDialogAction)!
+const confirmation = () =>
+  find(render(), (element) => element.type === ConfirmDialog)!.props
 
 /** Chooses Delete account permanently and waits until it can be chosen again. */
 async function deleteAccount() {
-  ;(
-    confirmButton().props.onClick as (event: { preventDefault(): void }) => void
-  )({
-    preventDefault() {},
-  })
-  await vi.waitFor(() => expect(confirmButton().props.disabled).toBe(false))
+  ;(confirmation().onConfirm as () => void)()
+  await vi.waitFor(() => expect(confirmation().busy).toBe(false))
 }
 
-const shownError = () =>
-  find(render(), (element) => element.props.role === 'alert')?.props.children
+const shownError = () => confirmation().error
 
 describe('deleting your account', () => {
   it('signs out to the local sign-in form, so SSO cannot provision the account again', async () => {
@@ -136,7 +131,7 @@ describe('deleting your account', () => {
       expect.objectContaining({ method: 'DELETE' })
     )
     expect(signOut).toHaveBeenCalledWith(localSignIn)
-    expect(shownError()).toBeUndefined()
+    expect(shownError()).toBe('')
   })
 
   it('keeps the dialog open with the server’s reason when deletion is refused', async () => {

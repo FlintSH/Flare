@@ -2,19 +2,9 @@
 
 import { useState } from 'react'
 
-import { Loader2, Trash2 } from 'lucide-react'
+import { Trash2 } from 'lucide-react'
 
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-  AlertDialogTrigger,
-} from '@/components/ui/alert-dialog'
+import { ConfirmDialog } from '@/components/shared/confirm-dialog'
 import { Button } from '@/components/ui/button'
 
 import { apiRequest } from '@/lib/client/request'
@@ -49,41 +39,23 @@ export function ProfileDeleteAccount({ canExport }: { canExport: boolean }) {
   }
 
   return (
-    <AlertDialog open={open} onOpenChange={(value) => !busy && setOpen(value)}>
-      <AlertDialogTrigger asChild>
+    <ConfirmDialog
+      trigger={
         <Button variant="destructive" className="w-full sm:w-auto">
           <Trash2 className="h-4 w-4" />
           Delete account
         </Button>
-      </AlertDialogTrigger>
-      <AlertDialogContent>
-        <AlertDialogHeader>
-          <AlertDialogTitle>Delete your account?</AlertDialogTitle>
-          <AlertDialogDescription>
-            Your account, files and links will be deleted permanently.
-            {canExport && ' Export what you need first.'}
-          </AlertDialogDescription>
-        </AlertDialogHeader>
-        {error && (
-          <p role="alert" className="text-sm text-destructive">
-            {error}
-          </p>
-        )}
-        <AlertDialogFooter>
-          <AlertDialogCancel disabled={busy}>Keep account</AlertDialogCancel>
-          <AlertDialogAction
-            disabled={busy}
-            onClick={(event) => {
-              event.preventDefault()
-              void removeAccount()
-            }}
-            className="bg-destructive-fill text-destructive-foreground hover:brightness-110"
-          >
-            {busy && <Loader2 className="h-4 w-4 animate-spin" />}
-            {busy ? 'Deleting account…' : 'Delete account permanently'}
-          </AlertDialogAction>
-        </AlertDialogFooter>
-      </AlertDialogContent>
-    </AlertDialog>
+      }
+      open={open}
+      onOpenChange={setOpen}
+      title="Delete your account?"
+      description={`Your account, files and links will be deleted permanently.${canExport ? ' Export what you need first.' : ''}`}
+      confirmLabel="Delete account permanently"
+      cancelLabel="Keep account"
+      destructive
+      busy={busy}
+      error={error}
+      onConfirm={() => void removeAccount()}
+    />
   )
 }

@@ -4,17 +4,9 @@ import { type ReactNode, type Ref, useEffect, useRef, useState } from 'react'
 
 import { AlertCircle, MoreHorizontal, Plus } from 'lucide-react'
 
+import { ConfirmDialog } from '@/components/shared/confirm-dialog'
 import { MetaLine } from '@/components/shared/meta-line'
 import { Alert, AlertDescription } from '@/components/ui/alert'
-import {
-  AlertDialog,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-} from '@/components/ui/alert-dialog'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { cardTitleClassName } from '@/components/ui/card'
@@ -393,23 +385,25 @@ function Profiles() {
         onSave={save}
         onCloseAutoFocus={editor.onCloseAutoFocus}
       />
-      <DeleteDialog
+      <ConfirmDialog
         open={confirming}
-        name={deleting?.profile?.name ?? ''}
-        lines={
+        onOpenChange={setConfirming}
+        title={`Delete ${deleting?.profile?.name ?? ''}?`}
+        description={
           deleting?.profile && data
             ? deleteConsequences({
                 usedBy: deleting.profile.usedBy ?? [],
                 isDefault: deleting.isDefault,
                 account: accountSettings(data),
                 canShare: data.canShare,
-              })
-            : []
+              }).join(' ')
+            : ''
         }
         busy={busy}
         error={deleteError}
-        onCancel={() => setConfirming(false)}
-        onDelete={remove}
+        confirmLabel="Delete"
+        destructive
+        onConfirm={remove}
         onCloseAutoFocus={(event) => {
           event.preventDefault()
           if (deleting?.profile) menuButton(deleting.profile.id)?.focus()
@@ -625,53 +619,5 @@ function RowMenu({
         </DropdownMenuItem>
       </DropdownMenuContent>
     </DropdownMenu>
-  )
-}
-
-/** Asks before a profile is deleted, and says what that changes. */
-function DeleteDialog({
-  open,
-  name,
-  lines,
-  busy,
-  error,
-  onCancel,
-  onDelete,
-  onCloseAutoFocus,
-}: {
-  open: boolean
-  name: string
-  lines: readonly string[]
-  busy: boolean
-  error: string
-  onCancel: () => void
-  onDelete: () => void
-  onCloseAutoFocus: (event: Event) => void
-}) {
-  return (
-    <AlertDialog
-      open={open}
-      onOpenChange={(next) => !next && !busy && onCancel()}
-    >
-      <AlertDialogContent onCloseAutoFocus={onCloseAutoFocus}>
-        <AlertDialogHeader>
-          <AlertDialogTitle className="break-words">
-            Delete {name}?
-          </AlertDialogTitle>
-          <AlertDialogDescription>{lines.join(' ')}</AlertDialogDescription>
-        </AlertDialogHeader>
-        {error && (
-          <p role="alert" className="text-sm text-destructive">
-            {error}
-          </p>
-        )}
-        <AlertDialogFooter>
-          <AlertDialogCancel disabled={busy}>Cancel</AlertDialogCancel>
-          <Button variant="destructive" disabled={busy} onClick={onDelete}>
-            {busy ? 'Deleting…' : 'Delete'}
-          </Button>
-        </AlertDialogFooter>
-      </AlertDialogContent>
-    </AlertDialog>
   )
 }

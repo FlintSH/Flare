@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react'
 
+import { ConfirmDialog } from '@/components/shared/confirm-dialog'
 import { Badge } from '@/components/ui/badge'
 import { CardTitle } from '@/components/ui/card'
 
@@ -9,7 +10,6 @@ import type {
 } from '@/lib/maintenance/types'
 import { formatBytes } from '@/lib/utils'
 
-import { Confirm } from './confirm'
 import { timestamp } from './format'
 import { ActionButton, type Controls, Disclosure, SearchLink } from './shared'
 
@@ -100,19 +100,21 @@ export function Hygiene({
             </ActionButton>
           )}
           {video.cachedCount > 0 && (
-            <Confirm
+            <ConfirmDialog
+              trigger={
+                <ActionButton disabled={disabled}>
+                  Clear all thumbnails
+                </ActionButton>
+              }
               disabled={disabled}
-              label="Clear all thumbnails"
+              confirmLabel="Clear all thumbnails"
+              destructive
               title="Clear all video thumbnails?"
               description="Flare clears all cached video thumbnails and failure markers. Thumbnails regenerate the next time someone opens a preview."
               onConfirm={() =>
                 run({ action: 'clear_video_frames', mode: 'all' })
               }
-            >
-              <ActionButton disabled={disabled}>
-                Clear all thumbnails
-              </ActionButton>
-            </Confirm>
+            />
           )}
         </Row>
         <Row
@@ -145,17 +147,19 @@ export function Hygiene({
               </ul>
             }
           >
-            <Confirm
+            <ConfirmDialog
+              trigger={
+                <ActionButton disabled={controls.storageDisabled}>
+                  Remove unused models
+                </ActionButton>
+              }
               disabled={controls.storageDisabled}
               title="Remove unused models?"
               description="Flare deletes local copies of models for disabled features. Enabling those features again requires a new download."
-              label="Remove unused models"
+              confirmLabel="Remove unused models"
+              destructive
               onConfirm={() => run({ action: 'delete_unused_models' })}
-            >
-              <ActionButton disabled={controls.storageDisabled}>
-                Remove unused models
-              </ActionButton>
-            </Confirm>
+            />
           </Row>
         )}
       </div>

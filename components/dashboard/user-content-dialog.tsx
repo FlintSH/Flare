@@ -20,22 +20,12 @@ import type {
 } from '@/components/dashboard/use-user-content'
 import { countOf } from '@/components/dashboard/user-list-utils'
 import { FileTypeIcon } from '@/components/file/file-type-icon'
+import { ConfirmDialog } from '@/components/shared/confirm-dialog'
 import {
-  destructiveActionClassName,
   formDialogBodyClassName,
   formDialogClassName,
 } from '@/components/shared/form-styles'
 import Image from '@/components/shared/image'
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-} from '@/components/ui/alert-dialog'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import {
@@ -239,44 +229,24 @@ export function UserContentDialog({
         }
       />
 
-      <AlertDialog
+      <ConfirmDialog
         open={isFileDeleteDialogOpen}
         onOpenChange={setIsFileDeleteDialogOpen}
-      >
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>Delete this file?</AlertDialogTitle>
-            <AlertDialogDescription className="break-words">
-              <span className="font-medium text-foreground">
-                {selectedFile?.name}
-              </span>{' '}
-              will be deleted permanently. Its link will stop working.
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel
-              onClick={() => {
-                setSelectedFile(null)
-                setIsFileDeleteDialogOpen(false)
-              }}
-            >
-              Cancel
-            </AlertDialogCancel>
-            <AlertDialogAction
-              className={destructiveActionClassName}
-              onClick={() => {
-                if (selectedFile) {
-                  void files.remove(selectedFile.id)
-                }
-                setSelectedFile(null)
-                setIsFileDeleteDialogOpen(false)
-              }}
-            >
-              Delete file
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
+        title="Delete this file?"
+        description={
+          <>
+            <span className="font-medium text-foreground">
+              {selectedFile?.name}
+            </span>{' '}
+            will be deleted permanently. Its link will stop working.
+          </>
+        }
+        confirmLabel="Delete file"
+        destructive
+        onConfirm={() => {
+          if (selectedFile) void files.remove(selectedFile.id)
+        }}
+      />
     </>
   )
 }

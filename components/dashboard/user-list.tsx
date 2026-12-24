@@ -27,23 +27,13 @@ import { UserEmailControls } from '@/components/email/user-email-controls'
 import { PermissionGate } from '@/components/roles/permission-gate'
 import { RoleBadges } from '@/components/roles/role-badges'
 import { RolePicker } from '@/components/roles/role-picker'
+import { ConfirmDialog } from '@/components/shared/confirm-dialog'
 import {
-  destructiveActionClassName,
   formDialogBodyClassName,
   formDialogClassName,
   formDialogFooterClassName,
 } from '@/components/shared/form-styles'
 import { IntentLink } from '@/components/shared/intent-link'
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-} from '@/components/ui/alert-dialog'
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar'
 import { Button } from '@/components/ui/button'
 import {
@@ -244,9 +234,6 @@ export function UserList() {
   const handleDeleteUser = async (userId: string) => {
     try {
       await management.deleteUser(userId)
-      // The confirmation closed when it was answered. One opened since, for
-      // someone else, stays as it is.
-      setUserToDelete((current) => (current?.id === userId ? null : current))
     } catch (error) {
       console.error('Error during user deletion process:', error)
     }
@@ -370,42 +357,25 @@ export function UserList() {
         onCloseAutoFocus={restoreRowMenuFocus}
       />
 
-      <AlertDialog
+      <ConfirmDialog
         open={isDeleteDialogOpen}
         onOpenChange={setIsDeleteDialogOpen}
-      >
-        <AlertDialogContent onCloseAutoFocus={restoreRowMenuFocus}>
-          <AlertDialogHeader>
-            <AlertDialogTitle>Delete this user?</AlertDialogTitle>
-            <AlertDialogDescription className="break-words">
-              <span className="font-medium text-foreground">
-                {userToDelete?.name}
-              </span>{' '}
-              and all their files and data will be permanently deleted.
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel
-              onClick={() => {
-                setUserToDelete(null)
-                setIsDeleteDialogOpen(false)
-              }}
-            >
-              Cancel
-            </AlertDialogCancel>
-            <AlertDialogAction
-              className={destructiveActionClassName}
-              onClick={() => {
-                if (userToDelete) {
-                  handleDeleteUser(userToDelete.id)
-                }
-              }}
-            >
-              Delete user
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
+        title="Delete this user?"
+        description={
+          <>
+            <span className="font-medium text-foreground">
+              {userToDelete?.name}
+            </span>{' '}
+            and all their files and data will be permanently deleted.
+          </>
+        }
+        confirmLabel="Delete user"
+        destructive
+        onConfirm={() => {
+          if (userToDelete) handleDeleteUser(userToDelete.id)
+        }}
+        onCloseAutoFocus={restoreRowMenuFocus}
+      />
 
       <SignOutDialog
         user={userToSignOut}
@@ -1045,33 +1015,15 @@ function SignOutDialog({
   }
 
   return (
-    <AlertDialog
+    <ConfirmDialog
       open={Boolean(user)}
-      onOpenChange={(open) => {
-        if (!open && !signingOut) onDone()
-      }}
-    >
-      <AlertDialogContent onCloseAutoFocus={onCloseAutoFocus}>
-        <AlertDialogHeader>
-          <AlertDialogTitle>Sign out {user?.name}?</AlertDialogTitle>
-          <AlertDialogDescription>
-            This ends all browser sessions. They can sign in again with the same
-            credentials. API tokens still work.
-          </AlertDialogDescription>
-        </AlertDialogHeader>
-        <AlertDialogFooter>
-          <AlertDialogCancel disabled={signingOut}>Cancel</AlertDialogCancel>
-          <AlertDialogAction
-            disabled={signingOut}
-            onClick={(event) => {
-              event.preventDefault()
-              void revokeSessions()
-            }}
-          >
-            {signingOut ? 'Revoking…' : 'Revoke sessions'}
-          </AlertDialogAction>
-        </AlertDialogFooter>
-      </AlertDialogContent>
-    </AlertDialog>
+      onOpenChange={onDone}
+      title={`Sign out ${user?.name}?`}
+      description="This ends all browser sessions. They can sign in again with the same credentials. API tokens still work."
+      confirmLabel="Revoke sessions"
+      busy={signingOut}
+      onConfirm={() => void revokeSessions()}
+      onCloseAutoFocus={onCloseAutoFocus}
+    />
   )
 }

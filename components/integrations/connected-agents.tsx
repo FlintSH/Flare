@@ -2,6 +2,7 @@
 
 import { type FormEvent, type ReactNode, useState } from 'react'
 
+import { ConfirmDialog } from '@/components/shared/confirm-dialog'
 import {
   formDialogBodyClassName,
   formDialogFooterClassName,
@@ -28,7 +29,6 @@ import { usePermissions } from '@/hooks/use-permissions'
 import { useToast } from '@/hooks/use-toast'
 
 import { sendCommand, whileBusy } from './commands'
-import { ConfirmButton } from './confirm-button'
 import { FormError } from './connection-fields'
 import { permissionSummary } from './connection-model'
 import { RowButton, RowText, rowClassName } from './row-parts'
@@ -268,11 +268,21 @@ function EditPermissions({
         <DialogFooter
           className={cn(formDialogFooterClassName, 'sm:justify-between')}
         >
-          <ConfirmButton
-            label="Disconnect"
+          <ConfirmDialog
+            trigger={
+              <Button
+                type="button"
+                variant="ghost"
+                className="text-destructive hover:bg-danger/10 hover:text-destructive"
+                disabled={busy}
+              >
+                Disconnect
+              </Button>
+            }
+            confirmLabel="Disconnect"
+            destructive
             title={`Disconnect ${name}?`}
             description="The agent loses access until it signs in again."
-            disabled={busy}
             onConfirm={disconnect}
           />
           <div className="grid grid-cols-2 gap-2 sm:flex">

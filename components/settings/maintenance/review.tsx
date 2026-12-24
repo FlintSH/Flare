@@ -1,5 +1,6 @@
-import { useRef, useState } from 'react'
+import { useId, useRef, useState } from 'react'
 
+import { ConfirmDialog } from '@/components/shared/confirm-dialog'
 import {
   formDialogClassName,
   formDialogFooterClassName,
@@ -15,6 +16,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog'
+import { Input } from '@/components/ui/input'
 
 import {
   MAX_MISSING_REMOVE_BATCH,
@@ -23,7 +25,6 @@ import {
 } from '@/lib/maintenance/types'
 import { cn, formatBytes, mbToBytes } from '@/lib/utils'
 
-import { Confirm } from './confirm'
 import { age, timestamp } from './format'
 import { ActionButton, CheckRow, type Controls } from './shared'
 
@@ -131,20 +132,31 @@ function ConfirmRemoval({
   disabled: boolean
   submit: (typedConfirm?: string) => void
 }) {
+  const id = useId()
+  const [typed, setTyped] = useState('')
   const confirmRestore = orphans && report.suspectedRestore
   const label = removalLabel(orphans, count)
   return (
-    <Confirm
-      disabled={disabled}
+    <ConfirmDialog
+      trigger={
+        <ActionButton variant="destructive" disabled={disabled}>
+          {orphans && count > 0 ? `${label} (${formatBytes(bytes)})` : label}
+        </ActionButton>
+      }
+      onOpenChange={() => setTyped('')}
+      disabled={disabled || (confirmRestore && typed !== String(count))}
       title={`${label}?`}
       description={
         orphans
           ? `${deletionSize(bytes)} in total. Flare re-verifies each object before deleting. This cannot be undone.`
           : 'This deletes database records only. It cannot recover missing file bytes. This cannot be undone.'
       }
-      requiredCount={confirmRestore ? count : undefined}
-      warning={
-        confirmRestore && (
+      confirmLabel={label}
+      destructive
+      onConfirm={() => submit(confirmRestore ? typed : undefined)}
+    >
+      {confirmRestore && (
+        <>
           <Alert variant="warning">
             <AlertTitle>Possible database restore</AlertTitle>
             <AlertDescription>
@@ -152,15 +164,22 @@ function ConfirmRemoval({
               deleting.
             </AlertDescription>
           </Alert>
-        )
-      }
-      label={label}
-      onConfirm={submit}
-    >
-      <ActionButton variant="destructive" disabled={disabled}>
-        {orphans && count > 0 ? `${label} (${formatBytes(bytes)})` : label}
-      </ActionButton>
-    </Confirm>
+          <div className="space-y-2">
+            <label htmlFor={id} className="text-sm font-medium">
+              Type {count} to confirm
+            </label>
+            <Input
+              id={id}
+              className="min-h-11 sm:min-h-9"
+              inputMode="numeric"
+              autoComplete="off"
+              value={typed}
+              onChange={(event) => setTyped(event.target.value)}
+            />
+          </div>
+        </>
+      )}
+    </ConfirmDialog>
   )
 }
 

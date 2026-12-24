@@ -15,19 +15,9 @@ import {
 } from 'lucide-react'
 
 import { PageHeader, pagePanelClassName } from '@/components/layout/page-header'
-import { destructiveActionClassName } from '@/components/shared/form-styles'
+import { ConfirmDialog } from '@/components/shared/confirm-dialog'
 import { SaveBar } from '@/components/shared/save-bar'
 import { Alert, AlertDescription } from '@/components/ui/alert'
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-} from '@/components/ui/alert-dialog'
 import { Button } from '@/components/ui/button'
 import { cardTitleClassName } from '@/components/ui/card'
 
@@ -118,6 +108,7 @@ export function RoleManager() {
   // hand focus back to the button that opened it as it closes.
   const focusNameOnClose = useRef(false)
   const selected = roles.find((role) => role.id === selectedId)
+  const members = selected?.memberCount ?? 0
   const isEveryone = isEveryoneRole(selected)
   const editable = canEditRole(actor, selected)
   const canToggle = (permission: string) =>
@@ -342,26 +333,36 @@ export function RoleManager() {
           </div>
         </div>
       )}
-      <DeleteRoleDialog
+      <ConfirmDialog
         open={deleting}
         onOpenChange={setDeleting}
-        selected={selected}
+        title={`Delete ${selected?.name}?`}
+        description={`${
+          members > 0
+            ? `This removes the role from ${members.toLocaleString('en-US')} ${members === 1 ? 'member' : 'members'}. They keep permissions from Everyone and their other roles. `
+            : ''
+        }This cannot be undone.`}
+        confirmLabel="Delete role"
+        destructive
         busy={busy}
         onConfirm={() => void remove()}
       />
-      <DiscardChangesDialog
+      <ConfirmDialog
         open={pendingSelection !== null}
-        onCancel={() => setPendingSelection(null)}
+        onOpenChange={() => setPendingSelection(null)}
+        title="Discard unsaved changes?"
+        description="You’ll lose your edits to this role."
+        confirmLabel="Discard changes"
+        cancelLabel="Keep editing"
+        onConfirm={() => {
+          focusNameOnClose.current = pendingSelection === 'new'
+          if (pendingSelection) open(pendingSelection)
+        }}
         onCloseAutoFocus={(event) => {
           if (!focusNameOnClose.current) return
           focusNameOnClose.current = false
           event.preventDefault()
           nameRef.current?.focus()
-        }}
-        onDiscard={() => {
-          focusNameOnClose.current = pendingSelection === 'new'
-          if (pendingSelection) open(pendingSelection)
-          setPendingSelection(null)
         }}
       />
     </div>
@@ -575,84 +576,5 @@ function RoleSaveBar({
         {selected ? 'Save role' : 'Create role'}
       </Button>
     </SaveBar>
-  )
-}
-
-function DeleteRoleDialog({
-  open,
-  onOpenChange,
-  selected,
-  busy,
-  onConfirm,
-}: {
-  open: boolean
-  onOpenChange: (open: boolean) => void
-  selected: Role | undefined
-  busy: boolean
-  onConfirm: () => void
-}) {
-  const members = selected?.memberCount ?? 0
-  return (
-    <AlertDialog open={open} onOpenChange={onOpenChange}>
-      <AlertDialogContent>
-        <AlertDialogHeader>
-          <AlertDialogTitle>Delete {selected?.name}?</AlertDialogTitle>
-          <AlertDialogDescription>
-            {members > 0 &&
-              `This removes the role from ${members.toLocaleString('en-US')} ${members === 1 ? 'member' : 'members'}. They keep permissions from Everyone and their other roles. `}
-            This cannot be undone.
-          </AlertDialogDescription>
-        </AlertDialogHeader>
-        <AlertDialogFooter>
-          <AlertDialogCancel disabled={busy}>Cancel</AlertDialogCancel>
-          <AlertDialogAction
-            disabled={busy}
-            className={destructiveActionClassName}
-            onClick={(event) => {
-              event.preventDefault()
-              onConfirm()
-            }}
-          >
-            Delete role
-          </AlertDialogAction>
-        </AlertDialogFooter>
-      </AlertDialogContent>
-    </AlertDialog>
-  )
-}
-
-function DiscardChangesDialog({
-  open,
-  onCancel,
-  onCloseAutoFocus,
-  onDiscard,
-}: {
-  open: boolean
-  onCancel: () => void
-  onCloseAutoFocus: (event: Event) => void
-  onDiscard: () => void
-}) {
-  return (
-    <AlertDialog
-      open={open}
-      onOpenChange={(open) => {
-        if (!open) onCancel()
-      }}
-    >
-      <AlertDialogContent onCloseAutoFocus={onCloseAutoFocus}>
-        <AlertDialogHeader>
-          <AlertDialogTitle>Discard unsaved changes?</AlertDialogTitle>
-          <AlertDialogDescription>
-            You’ll lose your edits to this role.
-          </AlertDialogDescription>
-        </AlertDialogHeader>
-        <AlertDialogFooter>
-          <AlertDialogCancel>Keep editing</AlertDialogCancel>
-          <AlertDialogAction onClick={onDiscard}>
-            Discard changes
-          </AlertDialogAction>
-        </AlertDialogFooter>
-      </AlertDialogContent>
-    </AlertDialog>
   )
 }
