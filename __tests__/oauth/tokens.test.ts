@@ -74,6 +74,7 @@ beforeEach(() => {
 })
 afterEach(async () => {
   await auditSettled()
+  vi.useRealTimers()
   vi.unstubAllEnvs()
   vi.restoreAllMocks()
 })
@@ -1090,6 +1091,8 @@ describe('refreshing', () => {
     })
 
     it('waits for the thirtieth newest pair when repeated answers went past the limit', async () => {
+      const start = Date.now()
+      vi.setSystemTime(start)
       const older = 4
       let held = await connect()
       for (let index = 1; index < older; index++) held = await refreshed(held)
@@ -1102,9 +1105,10 @@ describe('refreshing', () => {
       for (let index = 0; index < 5; index++) newest = await refreshed(held)
       expect(db.tables.tokens).toHaveLength(PAIRS_PER_HOUR + 4)
       // The four older pairs leave the hour in 20 minutes, which is not enough.
-      expect(await overLimit(newest)).toBeGreaterThan(3590)
-      for (const row of db.tables.tokens.slice(0, older + 1))
-        row.createdAt = new Date(Date.now() - 61 * MINUTE)
+      expect(await overLimit(newest)).toBe(3600)
+      vi.setSystemTime(start + 3599 * 1000)
+      await overLimit(newest)
+      vi.setSystemTime(start + 3600 * 1000)
       await refreshed(newest)
     })
 
