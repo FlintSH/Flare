@@ -5,8 +5,6 @@ import { runMaintenanceAction } from '@/lib/maintenance/actions'
 
 import { storageTarget } from './mocks'
 
-const originalCwd = process.cwd()
-
 type Failed = { id: string; status: string }
 
 const mockState = await vi.hoisted(async () => {
@@ -14,8 +12,10 @@ const mockState = await vi.hoisted(async () => {
   const { mkdtemp } = await import('node:fs/promises')
   const { tmpdir } = await import('node:os')
   const { join } = await import('node:path')
+  const originalCwd = process.cwd()
   process.chdir(await mkdtemp(join(tmpdir(), 'flare-maint-sessions-')))
   return {
+    originalCwd,
     root: process.cwd(),
     configStore: new Map<string, unknown>(),
     storageDeletions: [] as unknown[],
@@ -26,6 +26,7 @@ const mockState = await vi.hoisted(async () => {
     emailTokens: [] as Array<{ id: string; email: string }>,
     webhookDeliveries: [] as Failed[],
     lockedSession: null as string | null,
+    unabortableUpload: null as string | null,
     abortedUploads: [] as string[],
     multipartUploads: [] as Array<{
       path: string
@@ -73,6 +74,8 @@ vi.mock('@/lib/storage', async () => {
       truncated: false,
     })),
     abortMultipartUpload: vi.fn(async (_path: string, uploadId: string) => {
+      if (uploadId === mockState.unabortableUpload)
+        throw new Error('Simulated storage failure')
       mockState.abortedUploads.push(uploadId)
     }),
   }
@@ -184,6 +187,7 @@ describe('maintenance retry and cleanup safety', () => {
     mockState.emailTokens = []
     mockState.webhookDeliveries = []
     mockState.lockedSession = null
+    mockState.unabortableUpload = null
     mockState.abortedUploads = []
     mockState.multipartUploads = []
     await rm('tmp', { recursive: true, force: true })
@@ -191,7 +195,7 @@ describe('maintenance retry and cleanup safety', () => {
   })
 
   afterAll(async () => {
-    process.chdir(originalCwd)
+    process.chdir(mockState.originalCwd)
     await rm(mockState.root, { recursive: true, force: true })
   })
 
@@ -311,6 +315,15 @@ describe('maintenance retry and cleanup safety', () => {
       'upload-orphan',
     ])
     await expect(readdir('tmp/uploads')).resolves.toEqual(['meta-locked'])
+  })
+
+  it('reports an expired session whose parts could not be freed', async () => {
+    mockState.unabortableUpload = 'upload-stuck'
+    await expiredSession('stuck')
+
+    const result = await runMaintenanceAction({ action: 'clean_temp_uploads' })
+
+    expect(result).toMatchObject({ ok: false, affected: 0, failed: 1 })
   })
 
   it('leaves every incomplete upload alone while a session file cannot be read', async () => {

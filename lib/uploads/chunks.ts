@@ -82,7 +82,9 @@ export async function sweepExpiredSessions(deadline = Infinity) {
     if (!expired) continue
     const id = name.slice('meta-'.length)
     try {
-      if (!(await forgetExpiredSession(id))) removed.push(id)
+      const { active, freed } = await forgetExpiredSession(id)
+      if (!freed) failed++
+      else if (!active) removed.push(id)
     } catch {
       failed++
     }
@@ -109,17 +111,19 @@ async function readUploadMetadataFile(
   }
 }
 
+/** Resolves to whether the parts were freed. */
 async function abortUploadSessionStorage(metadata: UploadMetadata) {
   try {
     const target = parseStorageTarget(metadata.storageTarget)
-    if (!target) return
+    if (!target) return false
     const storage = await getStorageProviderForTarget(target)
     await storage.abortMultipartUpload(metadata.fileKey, metadata.s3UploadId)
+    return true
   } catch (error) {
-    // Storage that changed or already forgot the upload has nothing to free.
     loggers.files.warn('Could not abort an abandoned chunked upload', {
       error: error instanceof Error ? error.message : String(error),
     })
+    return false
   }
 }
 
@@ -130,22 +134,24 @@ const lockPostAborts = new WeakMap<Prisma.TransactionClient, UploadMetadata[]>()
  * expiry sweep can never race an in-flight completion or destroy a freshly
  * touched session. Storage parts are aborted only after the lock releases.
  */
-async function forgetExpiredSession(
-  id: string
-): Promise<UploadMetadata | null> {
+async function forgetExpiredSession(id: string) {
   const path = metadataPath(id)
-  return withUploadLock(id, async (tx) => {
+  const { active, abandoned } = await withUploadLock(id, async (tx) => {
     const fresh = await readUploadMetadataFile(path)
-    if (!fresh) return null
-    if (Date.now() - fresh.lastActivity <= CHUNK_SESSION_TTL_MS) return fresh
+    if (!fresh) return { active: null }
+    if (Date.now() - fresh.lastActivity <= CHUNK_SESSION_TTL_MS)
+      return { active: fresh }
     const finished = await tx.file.findFirst({
       where: { userId: fresh.userId, path: fresh.fileKey },
       select: { id: true },
     })
     await unlink(path).catch(() => {})
-    if (!finished) lockPostAborts.get(tx)?.push(fresh)
-    return null
+    return { active: null, abandoned: finished ? undefined : fresh }
   })
+  return {
+    active,
+    freed: !abandoned || (await abortUploadSessionStorage(abandoned)),
+  }
 }
 export interface RecordedPart {
   etag: string
@@ -200,7 +206,7 @@ export async function getUploadMetadata(
   const value = await readUploadMetadataFile(path)
   if (!value) return null
   if (Date.now() - value.lastActivity > CHUNK_SESSION_TTL_MS) {
-    if (!transaction) return forgetExpiredSession(id)
+    if (!transaction) return (await forgetExpiredSession(id)).active
     const finished = await transaction.file.findFirst({
       where: { userId: value.userId, path: value.fileKey },
       select: { id: true },
