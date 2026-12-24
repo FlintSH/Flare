@@ -181,7 +181,7 @@ The compiler skips a whole component it can't compile, without an error. It can'
 
 ### Workflow actions
 
-Every `uses:` reference in `.github/workflows/` names a full commit SHA, followed by a comment with the release it came from, such as `actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0`. A tag like `@v4` can be moved to different code at any time, and the release workflow runs with registry and release credentials. Dependabot doesn't raise security alerts for actions pinned this way, so `.github/dependabot.yml` asks it for monthly `github-actions` updates, grouped into one pull request that bumps the SHA and its comment together. Review those like any dependency update: read the action's release notes, especially for a new major version, and check that the workflows still pass.
+Every `uses:` reference to an action in `.github/workflows/` names a full commit SHA, followed by a comment with the release it came from, such as `actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0`. A tag like `@v4` can be moved to different code at any time, and the release workflow runs with registry and release credentials. Dependabot doesn't raise security alerts for actions pinned this way, so `.github/dependabot.yml` asks it for monthly `github-actions` updates, grouped into one pull request that bumps the SHA and its comment together. Review those like any dependency update: read the action's release notes, especially for a new major version, and check that the workflows still pass.
 
 To add or change an action by hand, resolve the release tag to its commit and pin that, keeping the version comment:
 
@@ -193,7 +193,7 @@ The result shows the target's `sha` and `type`. Pin a `commit` SHA directly. If 
 
 ## How CI stays fast
 
-A push to a pull request starts every workflow at once, so the slowest job decides when the last check finishes. A newer push to the same pull request cancels the runs of the older one; runs on `main` are never cancelled. These are the jobs and what keeps each one short:
+A push to a pull request starts every workflow at once, so the slowest job decides when the last check finishes. A newer push to the same pull request cancels the runs of the older one. On `main`, **Rolling Release** runs Code Quality and tests the images it built before it publishes them. It finishes one commit before it starts the next, and when several are waiting, only the newest runs. These are the jobs and what keeps each one short:
 
 | Workflow                   | Job                                 | What keeps it short                                                                                                                                                                           |
 | -------------------------- | ----------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -821,7 +821,7 @@ This prints the notes, or says what is missing:
 node scripts/releases/notes.mjs 3.2.2
 ```
 
-The **Release** workflow starts when a new version lands on `main`. It runs that check first and stops if the changelog isn't ready. Then it builds AMD64 and ARM64 images, publishes them to Docker Hub and GHCR under the version and `latest`, creates the `vX.Y.Z` tag, and publishes the release with those notes. Let the workflow create the tag: when it already exists, nothing is released. It doesn't wait for other checks, so run the application and documentation checks before that commit lands.
+The **Release** workflow starts when a new version lands on `main`. It runs that check first and stops if the changelog isn't ready. Then it runs Code Quality, builds AMD64 and ARM64 images, and runs Docker Test on them. When everything has passed, it publishes those same images to Docker Hub and GHCR under the version and `latest`, creates the `vX.Y.Z` tag, and publishes the release with those notes. Before that, the images only have tags that end in `-amd64` and `-arm64`, such as `3.2.2-amd64`. Let the workflow create the tag: when it already exists, nothing is released. If a check fails by chance, re-run the failed jobs. If it needs a fix, push that to `main` and start the workflow with `gh workflow run release.yml`. It doesn't wait for the documentation checks, so run those before the version lands.
 
 This workflow always publishes a stable release. A prerelease requires a separate change to its channel and image handling before a prerelease version is pushed. The documentation workflow rebuilds the stable handbook and its dated archive after the successful release workflow; automatic page provenance continues to come from the selected Git tag.
 
