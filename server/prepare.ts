@@ -58,7 +58,6 @@ async function waitForDatabase(
   const stopped = new Promise<never>((_, reject) =>
     signal.addEventListener('abort', () => reject(signal.reason))
   )
-  stopped.catch(() => {})
 
   const deadline = Date.now() + WAIT_MINUTES * 60_000
   for (;;) {

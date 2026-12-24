@@ -409,9 +409,6 @@ export async function readBoundedStream(
     }
     return Buffer.concat(chunks, size)
   })()
-  // Swallow late settlement if the underlying filesystem callback fires after
-  // timeout or caller abort already won the race.
-  consume.catch(() => {})
   try {
     return await Promise.race([consume, deadline])
   } finally {

@@ -1,7 +1,6 @@
 import { createReadStream, createWriteStream } from 'fs'
 import {
   chmod,
-  copyFile,
   link,
   lstat,
   mkdir,
@@ -16,8 +15,7 @@ import {
   writeFile,
 } from 'fs/promises'
 import { randomUUID } from 'node:crypto'
-import { Transform } from 'node:stream'
-import type { Readable } from 'node:stream'
+import { Readable, Transform } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
 import { dirname, join, resolve } from 'path'
 
@@ -33,13 +31,11 @@ import type {
   StorageObjectInfo,
   StorageProvider,
 } from '../types'
-import { ensureLocalCallsAnswered, untilAborted } from '../unanswered'
+import { untilAborted } from '../unanswered'
 
-// Stored files are found from the working directory at request time. The
-// comment stops Turbopack from tracing the whole checkout, uploads included,
-// into the standalone build because it can't tell which files these are.
+// Stored files are found from the working directory at request time.
 function workingPath(path: string): string {
-  return join(/* turbopackIgnore: true */ process.cwd(), path)
+  return join(process.cwd(), path)
 }
 
 export class LocalStorageProvider implements StorageProvider {
@@ -67,25 +63,19 @@ export class LocalStorageProvider implements StorageProvider {
   }
 
   async uploadPart(
-    _path: string,
+    path: string,
     uploadId: string,
     partNumber: number,
     data: Buffer
   ): Promise<{ ETag: string }> {
-    const partsDir = this.getMultipartPartsDir(uploadId)
-    await mkdir(partsDir, { recursive: true })
-
-    const partPath = join(partsDir, `part-${partNumber}`)
-    const tempPath = join(partsDir, `part-${partNumber}.${randomUUID()}.tmp`)
-    try {
-      await writeFile(tempPath, data)
-      await rename(tempPath, partPath)
-    } catch (error) {
-      await unlink(tempPath).catch(() => {})
-      throw error
-    }
-
-    return { ETag: `"${uploadId}-${partNumber}-${data.length}"` }
+    const { ETag } = await this.uploadPartStream(
+      path,
+      uploadId,
+      partNumber,
+      Readable.from([data]),
+      data.length
+    )
+    return { ETag }
   }
 
   async uploadPartStream(
@@ -149,7 +139,6 @@ export class LocalStorageProvider implements StorageProvider {
       const partNumber = Number(match[1])
       if (!Number.isInteger(partNumber) || partNumber < 1) continue
       try {
-        // react-doctor-disable-next-line react-doctor/async-await-in-loop -- statting verified local part files in order
         const info = await stat(join(partsDir, name))
         parts.push({
           PartNumber: partNumber,
@@ -189,7 +178,6 @@ export class LocalStorageProvider implements StorageProvider {
     await mkdir(dir, { recursive: true })
 
     const partsDir = this.getMultipartPartsDir(uploadId)
-    const orderedParts = [...parts].sort((a, b) => a.PartNumber - b.PartNumber)
     // Another process may have joined and published this upload meanwhile. A
     // link never replaces a file, unlike a rename.
     const moveIntoPlace = async (from: string) => {
@@ -202,60 +190,33 @@ export class LocalStorageProvider implements StorageProvider {
       }
       await unlink(from)
     }
+    const partPaths = [...parts]
+      .sort((a, b) => a.PartNumber - b.PartNumber)
+      .map(({ PartNumber }) => join(partsDir, `part-${PartNumber}`))
 
-    // Fast O(1) path for a single-part upload: move the part directly into place.
-    if (orderedParts.length === 1) {
-      const partPath = join(partsDir, `part-${orderedParts[0].PartNumber}`)
+    // A single part moves straight into place, unless it is on another
+    // file system.
+    let moved = false
+    if (partPaths.length === 1) {
       try {
-        await moveIntoPlace(partPath)
+        await moveIntoPlace(partPaths[0])
+        moved = true
       } catch (error) {
         if ((error as NodeJS.ErrnoException).code !== 'EXDEV') throw error
-        const tempTarget = `${fullPath}.${randomUUID()}.tmp`
-        try {
-          await copyFile(partPath, tempTarget)
-          await moveIntoPlace(tempTarget)
-        } catch (copyError) {
-          await unlink(tempTarget).catch(() => {})
-          throw copyError
-        }
       }
-      await rm(partsDir, { recursive: true, force: true })
-      return
     }
 
-    const tempTarget = `${fullPath}.${randomUUID()}.tmp`
-    const writeStream = createWriteStream(tempTarget)
-
-    try {
-      await new Promise<void>((resolveAll, rejectAll) => {
-        writeStream.on('error', rejectAll)
-        ;(async () => {
-          for (const part of orderedParts) {
-            const partPath = join(partsDir, `part-${part.PartNumber}`)
-            // react-doctor-disable-next-line react-doctor/async-await-in-loop -- parts must be appended to the file in order
-            await new Promise<void>((resolve, reject) => {
-              const readStream = createReadStream(partPath)
-              readStream.on('error', reject)
-              readStream.on('end', resolve)
-              readStream.pipe(writeStream, { end: false })
-            })
-          }
-
-          await new Promise<void>((resolve, reject) => {
-            writeStream.end((error: Error | null | undefined) => {
-              if (error) reject(error)
-              else resolve()
-            })
-          })
-
-          resolveAll()
-        })().catch(rejectAll)
-      })
-      await moveIntoPlace(tempTarget)
-    } catch (error) {
-      writeStream.destroy()
-      await unlink(tempTarget).catch(() => {})
-      throw error
+    if (!moved) {
+      const tempTarget = `${fullPath}.${randomUUID()}.tmp`
+      try {
+        await pipeline(async function* () {
+          for (const path of partPaths) yield* createReadStream(path)
+        }, createWriteStream(tempTarget))
+        await moveIntoPlace(tempTarget)
+      } catch (error) {
+        await unlink(tempTarget).catch(() => {})
+        throw error
+      }
     }
 
     await rm(partsDir, { recursive: true, force: true })
@@ -272,10 +233,6 @@ export class LocalStorageProvider implements StorageProvider {
     const dir = fullPath.substring(0, fullPath.lastIndexOf('/'))
     // Data exports hold a whole account: only Flare's own user may read them.
     const exported = validPath.startsWith('uploads/.exports/')
-    // A call given up on that never returns means the volume isn't
-    // answering: another export would only tie up another thread, so it
-    // fails and is tried again later.
-    if (exported) await ensureLocalCallsAnswered(signal)
     signal?.throwIfAborted()
     // A cancel stops waiting on a volume that doesn't answer.
     await untilAborted(mkdir(dir, { recursive: true }), signal)
@@ -342,12 +299,7 @@ export class LocalStorageProvider implements StorageProvider {
     signal?.throwIfAborted()
     const validPath = validateStoragePath(path)
     const fullPath = workingPath(validPath)
-    const options: { start?: number; end?: number } = {}
-    if (range) {
-      if (typeof range.start !== 'undefined') options.start = range.start
-      if (typeof range.end !== 'undefined') options.end = range.end
-    }
-    return createReadStream(fullPath, { ...options, signal })
+    return createReadStream(fullPath, { ...range, signal })
   }
 
   localPath(path: string): string {
@@ -431,88 +383,50 @@ export class LocalStorageProvider implements StorageProvider {
     options: ListStorageObjectsOptions = {}
   ): Promise<ListStorageObjectsResult> {
     const maxObjects = options.maxObjects ?? 50_000
-    const deadlineMs = Math.max(1, options.deadlineMs ?? 25_000)
-    const deadline = Date.now() + deadlineMs
+    const timeout = AbortSignal.timeout(
+      Math.max(1, options.deadlineMs ?? 25_000)
+    )
     const signal = options.signal
-    const timeoutSignal = AbortSignal.timeout(deadlineMs)
-    const effectiveSignal = signal
-      ? AbortSignal.any([signal, timeoutSignal])
-      : timeoutSignal
-    const uploadsRoot = workingPath('uploads')
+      ? AbortSignal.any([options.signal, timeout])
+      : timeout
     const objects: ListedStorageObject[] = []
     let truncated = false
     let skippedSymlinks = 0
-    let inspected = 0
 
-    const stack: { dir: string; prefix: string }[] = [
-      { dir: uploadsRoot, prefix: 'uploads' },
-    ]
+    const stack = [{ dir: workingPath('uploads'), prefix: 'uploads' }]
 
     try {
-      while (stack.length > 0) {
-        signal?.throwIfAborted()
-        if (
-          timeoutSignal.aborted ||
-          Date.now() >= deadline ||
-          objects.length >= maxObjects
-        ) {
-          truncated = true
-          break
-        }
+      while (stack.length > 0 && !truncated) {
+        signal.throwIfAborted()
         const current = stack.pop()!
-        if (inspected % 250 === 0) {
-          // react-doctor-disable-next-line react-doctor/async-await-in-loop -- periodic hung-volume guard during depth-first walk
-          await ensureLocalCallsAnswered(effectiveSignal)
-        }
         let handle: Awaited<ReturnType<typeof opendir>>
         try {
-          // react-doctor-disable-next-line react-doctor/async-await-in-loop -- bounded depth-first walk of uploads/
-          handle = await untilAborted(opendir(current.dir), effectiveSignal)
+          handle = await untilAborted(opendir(current.dir), signal)
         } catch (error) {
-          if (timeoutSignal.aborted && !signal?.aborted) {
-            truncated = true
-            break
-          }
           const code = (error as NodeJS.ErrnoException).code
           if (code === 'ENOENT' || code === 'ENOTDIR') continue
           throw error
         }
         try {
           for (;;) {
-            signal?.throwIfAborted()
-            if (
-              timeoutSignal.aborted ||
-              Date.now() >= deadline ||
-              objects.length >= maxObjects
-            ) {
+            if (objects.length >= maxObjects) {
               truncated = true
               break
             }
-            // react-doctor-disable-next-line react-doctor/async-await-in-loop -- sequential directory stream read bounded by effectiveSignal
-            const entry = await untilAborted(handle.read(), effectiveSignal)
+            const entry = await untilAborted(handle.read(), signal)
             if (!entry) break
-            inspected++
-            if (inspected % 250 === 0) {
-              await ensureLocalCallsAnswered(effectiveSignal)
-            }
             const relPath = `${current.prefix}/${entry.name}`
             if (
               relPath === 'uploads/.models' ||
-              relPath.startsWith('uploads/.models/') ||
-              relPath === 'uploads/.flare-health' ||
-              relPath.startsWith('uploads/.flare-health/')
+              relPath === 'uploads/.flare-health'
             ) {
               continue
             }
             const fullPath = join(current.dir, entry.name)
             let info: Awaited<ReturnType<typeof lstat>>
             try {
-              info = await untilAborted(lstat(fullPath), effectiveSignal)
+              info = await untilAborted(lstat(fullPath), signal)
             } catch (error) {
-              if (timeoutSignal.aborted && !signal?.aborted) {
-                truncated = true
-                break
-              }
               if ((error as NodeJS.ErrnoException).code === 'ENOENT') continue
               throw error
             }
@@ -538,19 +452,13 @@ export class LocalStorageProvider implements StorageProvider {
             })
           }
         } finally {
-          if (effectiveSignal.aborted) {
-            void handle.close().catch(() => {})
-          } else {
-            await untilAborted(handle.close(), effectiveSignal).catch(() => {})
-          }
+          await untilAborted(handle.close(), signal).catch(() => {})
         }
       }
     } catch (error) {
-      if (timeoutSignal.aborted && !signal?.aborted) {
-        truncated = true
-      } else {
-        throw error
-      }
+      // Out of time: report what was found so far.
+      if (!timeout.aborted || options.signal?.aborted) throw error
+      truncated = true
     }
 
     return {
@@ -575,18 +483,11 @@ export class LocalStorageProvider implements StorageProvider {
     let current = dirname(resolve(workingPath(validPath)))
     while (current.startsWith(uploadsRoot) && !protectedDirs.has(current)) {
       try {
-        // react-doctor-disable-next-line react-doctor/async-await-in-loop -- walks up parent directories one level at a time
         await rmdir(current)
-      } catch (error) {
-        const code = (error as NodeJS.ErrnoException).code
-        if (code === 'ENOTEMPTY' || code === 'EEXIST' || code === 'ENOENT') {
-          break
-        }
+      } catch {
         break
       }
-      const parent = dirname(current)
-      if (parent === current) break
-      current = parent
+      current = dirname(current)
     }
   }
 }

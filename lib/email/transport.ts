@@ -145,11 +145,3 @@ export async function sendMail(
     transport.close()
   }
 }
-
-export async function sendTestEmail(
-  config: EmailConfig,
-  recipient: string
-): Promise<void> {
-  const { deliverTestEmail } = await import('./outbox')
-  await deliverTestEmail(config, recipient)
-}

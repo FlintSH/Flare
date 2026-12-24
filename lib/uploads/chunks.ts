@@ -24,7 +24,6 @@ import { getStorageProvider } from '@/lib/storage'
 import type { StorageProvider } from '@/lib/storage'
 import { getStorageProviderForTarget } from '@/lib/storage/target-provider'
 import {
-  captureStorageTarget,
   parseStorageTarget,
   s3StorageTarget,
   sameStorageTarget,
@@ -181,7 +180,7 @@ const storageChanged = () =>
 export async function getUploadStorage(metadata: UploadMetadata) {
   const target = parseStorageTarget(metadata.storageTarget)
   const storage = await getStorageProvider()
-  if (!target || !sameStorageTarget(target, captureStorageTarget(storage)))
+  if (!target || !sameStorageTarget(target, storage.target))
     throw storageChanged()
   return storage
 }
@@ -350,7 +349,7 @@ export async function initializeChunkUpload(
       urlPath: destination.urlPath,
       s3UploadId,
       options: { ...options, password: null },
-      storageTarget: captureStorageTarget(storage),
+      storageTarget: storage.target,
     })
   } catch (error) {
     await storage
@@ -542,11 +541,7 @@ export async function getChunkUploadStatus(
         }
       })
     } catch (error) {
-      const code =
-        typeof error === 'object' && error !== null && 'name' in error
-          ? String((error as { name: unknown }).name)
-          : ''
-      if (code === 'NoSuchUpload') {
+      if ((error as Error).name === 'NoSuchUpload') {
         const finishedNow = await withUploadLock(id, (tx) =>
           tx.file.findFirst({
             where: { userId: user.id, path: metadata.fileKey },
@@ -749,7 +744,7 @@ async function joinAndPublish(
             .storage
           const active: StorageTarget =
             provider === 's3' ? s3StorageTarget(s3) : { provider }
-          if (!sameStorageTarget(captureStorageTarget(storage), active))
+          if (!sameStorageTarget(storage.target, active))
             throw storageChanged()
         },
         ...settings,

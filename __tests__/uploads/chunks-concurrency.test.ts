@@ -96,6 +96,7 @@ vi.mock('@/lib/config', () => {
 vi.mock('@/lib/storage', () => ({
   getStorageProvider: async () => ({
     kind: mocks.storageKind,
+    target: { provider: mocks.storageKind },
     initializeMultipartUpload: mocks.initializeMultipartUpload,
     completeMultipartUpload: mocks.completeMultipartUpload,
     abortMultipartUpload: mocks.abortMultipartUpload,
@@ -110,9 +111,6 @@ vi.mock('@/lib/storage/target-provider', () => ({
 }))
 
 vi.mock('@/lib/storage/targets', () => ({
-  captureStorageTarget: (storage: { kind: string }) => ({
-    provider: storage.kind,
-  }),
   parseStorageTarget: (target: unknown) => target ?? null,
   s3StorageTarget: () => ({ provider: 's3' }),
   sameStorageTarget: (a: { provider?: string }, b: { provider?: string }) =>

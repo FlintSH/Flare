@@ -29,7 +29,6 @@ import { getUserAccess } from '@/lib/permissions/server'
 import { queueUpload } from '@/lib/search/visual/indexer'
 import { validateFileType } from '@/lib/security/file-validation'
 import type { StorageProvider } from '@/lib/storage'
-import { captureStorageTarget } from '@/lib/storage/targets'
 import { applyAutomaticTags, applyProfileTags } from '@/lib/tags/service'
 import { TYPE_MISMATCH } from '@/lib/uploads/refusals'
 import { bytesToMB } from '@/lib/utils/size'
@@ -158,7 +157,7 @@ export async function publishPreparedUpload(input: PreparedUpload) {
   if (!input[validatedUpload]) throw new UploadError('Upload is not validated.')
   const { user, storage, filePath, displayName, mimeType, size, options } =
     input
-  const storageTarget = captureStorageTarget(storage)
+  const storageTarget = storage.target
   const passwordHash = input.passwordHash
   const expiry = fileExpiry(options.expiresAt, options.expiryAction)
   const persist = async (tx: Prisma.TransactionClient) => {

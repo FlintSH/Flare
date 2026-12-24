@@ -23,7 +23,6 @@ import {
 } from '@/lib/permissions/server'
 import { type StorageProvider, getStorageProvider } from '@/lib/storage'
 import { queueStorageDeletion } from '@/lib/storage/deletion'
-import { captureStorageTarget } from '@/lib/storage/targets'
 import { assertFits, uploadCapacity } from '@/lib/uploads/capacity'
 import {
   accountUploadOptions,
@@ -587,12 +586,7 @@ async function cleanupWritten(
         for (const path of paths)
           if (!committed.has(path))
             // react-doctor-disable-next-line react-doctor/async-await-in-loop -- deletions are queued inside the transaction, which runs one query at a time
-            await queueStorageDeletion(
-              tx,
-              actor.user.id,
-              path,
-              captureStorageTarget(storage)
-            )
+            await queueStorageDeletion(tx, actor.user.id, path, storage.target)
       },
       { timeout: 60_000 }
     )

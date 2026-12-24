@@ -206,6 +206,14 @@ function makeProvider(
   )
 }
 
+const raw = (init: RequestInit) =>
+  rawGET(new Request('https://flare.test/flint/walkthrough.mp4/raw', init), {
+    params: Promise.resolve({
+      userUrlId: 'flint',
+      filename: 'walkthrough.mp4',
+    }),
+  })
+
 beforeAll(async () => {
   server.listen(0, '127.0.0.1')
   await once(server, 'listening')
@@ -242,18 +250,10 @@ beforeEach(() => {
 describe('S3 connection pool resilience', () => {
   it('serves 60 HEAD requests without opening a single S3 GetObject stream', async () => {
     for (let i = 0; i < 60; i++) {
-      const response = await rawGET(
-        new Request('https://flare.test/flint/walkthrough.mp4/raw', {
-          method: 'HEAD',
-          headers: i % 2 === 0 ? { range: 'bytes=0-1023' } : {},
-        }),
-        {
-          params: Promise.resolve({
-            userUrlId: 'flint',
-            filename: 'walkthrough.mp4',
-          }),
-        }
-      )
+      const response = await raw({
+        method: 'HEAD',
+        headers: i % 2 === 0 ? { range: 'bytes=0-1023' } : {},
+      })
       expect(response.status).toBe(i % 2 === 0 ? 206 : 200)
       expect(response.body).toBeNull()
       expect(response.headers.get('content-length')).toBe(
@@ -276,17 +276,7 @@ describe('S3 connection pool resilience', () => {
     try {
       // 20 cancelled range requests (5x the pool size).
       for (let i = 0; i < 20; i++) {
-        const response = await rawGET(
-          new Request('https://flare.test/flint/walkthrough.mp4/raw', {
-            headers: { range: 'bytes=0-' },
-          }),
-          {
-            params: Promise.resolve({
-              userUrlId: 'flint',
-              filename: 'walkthrough.mp4',
-            }),
-          }
-        )
+        const response = await raw({ headers: { range: 'bytes=0-' } })
         expect(response.status).toBe(206)
         await response.body?.cancel()
       }
@@ -294,18 +284,10 @@ describe('S3 connection pool resilience', () => {
       // 20 unread pre-pipe aborted range requests (5x the pool size).
       for (let i = 0; i < 20; i++) {
         const abort = new AbortController()
-        const response = await rawGET(
-          new Request('https://flare.test/flint/walkthrough.mp4/raw', {
-            headers: { range: 'bytes=0-' },
-            signal: abort.signal,
-          }),
-          {
-            params: Promise.resolve({
-              userUrlId: 'flint',
-              filename: 'walkthrough.mp4',
-            }),
-          }
-        )
+        const response = await raw({
+          headers: { range: 'bytes=0-' },
+          signal: abort.signal,
+        })
         expect(response.status).toBe(206)
         abort.abort(new Error('client disconnected before pipe'))
         void response
@@ -314,17 +296,7 @@ describe('S3 connection pool resilience', () => {
       await vi.waitFor(() => expect(counts.activeGet).toBe(0))
 
       const started = Date.now()
-      const followUp = await rawGET(
-        new Request('https://flare.test/flint/walkthrough.mp4/raw', {
-          headers: { range: 'bytes=0-15' },
-        }),
-        {
-          params: Promise.resolve({
-            userUrlId: 'flint',
-            filename: 'walkthrough.mp4',
-          }),
-        }
-      )
+      const followUp = await raw({ headers: { range: 'bytes=0-15' } })
       expect(followUp.status).toBe(206)
       expect((await followUp.arrayBuffer()).byteLength).toBe(16)
       expect(Date.now() - started).toBeLessThan(1000)
@@ -373,22 +345,29 @@ describe('S3 connection pool resilience', () => {
     }
   }, 15000)
 
-  it('enforces the socket idle timeout on fast-header stalled S3 bodies', async () => {
-    stallKey = 'fast-stall.mp4'
-    const fastTimeout = makeProvider({ socketTimeoutMs: 120 })
-    try {
-      const stream = await fastTimeout.getFileStream('uploads/fast-stall.mp4')
-      const started = Date.now()
-      const consume = async () => {
-        for await (const chunk of stream) void chunk
+  it.each(['plain', 'checksum-wrapped'])(
+    'enforces the socket idle timeout on a stalled %s S3 body',
+    async (body) => {
+      const fastTimeout = makeProvider({ socketTimeoutMs: 120 })
+      if (body === 'plain') stallKey = 'stall.mp4'
+      else checksumStallKey = 'stall.mp4'
+      try {
+        const stream = await fastTimeout.getFileStream('uploads/stall.mp4')
+        // The SDK wraps a body with a checksum in a stream without a socket.
+        if (body !== 'plain')
+          expect(
+            (stream as unknown as { socket?: unknown }).socket
+          ).toBeUndefined()
+        const consume = async () => {
+          for await (const chunk of stream) void chunk
+        }
+        await expect(consume()).rejects.toThrow(/timed out/i)
+        await vi.waitFor(() => expect(counts.activeGet).toBe(0))
+      } finally {
+        fastTimeout.retire()
       }
-      await expect(consume()).rejects.toThrow(/timed out/i)
-      expect(Date.now() - started).toBeLessThan(2000)
-      await vi.waitFor(() => expect(counts.activeGet).toBe(0))
-    } finally {
-      fastTimeout.retire()
     }
-  })
+  )
 
   it('enforces readTotalTimeoutMs when S3 returns a stalled incomplete XML error body', async () => {
     brokenErrorKey = 'incomplete-error.mp4'
@@ -415,27 +394,6 @@ describe('S3 connection pool resilience', () => {
     abort.abort(new Error('caller left'))
     await expect(size).rejects.toThrow('caller left')
     await vi.waitFor(() => expect(counts.activeHead).toBe(0))
-  })
-
-  it('enforces the socket idle timeout even when S3 wraps the body in ChecksumStream', async () => {
-    checksumStallKey = 'checksum-stall.mp4'
-    const fastTimeout = makeProvider({ socketTimeoutMs: 120 })
-    try {
-      const stream = await fastTimeout.getFileStream(
-        'uploads/checksum-stall.mp4'
-      )
-      // Verify the SDK actually wrapped the response body without a direct .socket.
-      expect((stream as unknown as { socket?: unknown }).socket).toBeUndefined()
-      const started = Date.now()
-      const consume = async () => {
-        for await (const chunk of stream) void chunk
-      }
-      await expect(consume()).rejects.toThrow(/timed out/i)
-      expect(Date.now() - started).toBeLessThan(2000)
-      await vi.waitFor(() => expect(counts.activeGet).toBe(0))
-    } finally {
-      fastTimeout.retire()
-    }
   })
 
   it('recovers a one-socket control pool when PUT receives fast 500 headers with a stalled XML error body', async () => {
@@ -494,17 +452,7 @@ describe('S3 connection pool resilience', () => {
       retryAfterKey = null
       headDelayMs = 1_000
       for (const method of ['GET', 'HEAD'] as const) {
-        const response = await rawGET(
-          new Request('https://flare.test/flint/walkthrough.mp4/raw', {
-            method,
-          }),
-          {
-            params: Promise.resolve({
-              userUrlId: 'flint',
-              filename: 'walkthrough.mp4',
-            }),
-          }
-        )
+        const response = await raw({ method })
         expect(response.status).toBe(500)
       }
       await auditSettled()

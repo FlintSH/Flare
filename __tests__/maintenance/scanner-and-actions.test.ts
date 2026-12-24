@@ -104,7 +104,7 @@ vi.mock('@/lib/storage', () => ({
     }),
     pruneEmptyDirectories: vi.fn(async () => {}),
   })),
-  isStorageSettingsError: () => false,
+  StorageSettingsError: class extends Error {},
 }))
 
 vi.mock('@/lib/maintenance/health', async (importOriginal) => {
