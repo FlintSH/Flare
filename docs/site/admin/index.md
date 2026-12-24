@@ -26,7 +26,7 @@ On phones and narrow windows, use the section menu at the top to see every Setti
 
 Choose **Documentation** in the **Settings** header to open the handbook in a new tab. The link stays available in every settings section, including on phones, so you can read a guide while keeping unsaved changes in the original tab.
 
-Stable builds open the archive for their installed release; rolling builds open the published rolling handbook. During setup, versions before 2.1.0 open their archive homepage for the original setup instructions; newer versions open the dedicated setup guide. Rolling documentation follows the latest published rolling commit, so it may be ahead of an older rolling installation. An unknown or other prerelease version opens [Versions](/versions) for you to choose. Custom builds use their package version and configured release channel; see [build identity](/hosting/configuration#core-environment-variables) if those do not match your source.
+Stable builds open the archive for their installed release; rolling builds open the published rolling handbook. Rolling documentation follows the latest published rolling commit, so it may be ahead of an older rolling installation. Custom builds use their package version and configured release channel; see [build identity](/hosting/configuration#core-environment-variables) if those do not match your source.
 
 <Screenshot src="/screenshots/documentation-links/settings-desktop.webp" alt="Settings on desktop with a Documentation link above the General controls" caption="Open Documentation from the settings header without leaving your working form." />
 
@@ -42,7 +42,7 @@ Reading instance settings needs `settings.read`; changing General needs `setting
 
 ### Version
 
-The first card in **General** shows the installed version. Choose **Check for updates** to check your release channel. On a phone, use the circular arrows beside the version. Official rolling images include a commit identity and check for newer rolling releases. A custom image needs the corresponding build metadata to show it accurately. Flare reuses each answer from GitHub for five minutes, so a new release can take that long to appear, and keeps showing the last answer while later requests to GitHub fail. Update notices are informational; deploy a new image through your hosting system to upgrade.
+The first card in **General** shows the installed version. Choose **Check for updates** to check your release channel. On a phone, use the circular arrows beside the version. Official rolling images include a commit identity and check for newer rolling releases. A custom image needs the corresponding build metadata to show it accurately. Every check asks GitHub. If that fails, the card says **Update check failed. Try again.** Update notices are informational; deploy a new image through your hosting system to upgrade.
 
 ### Search
 

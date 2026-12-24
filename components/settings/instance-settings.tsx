@@ -146,14 +146,6 @@ const isSafeUrl = (url: string | null): url is string => {
   return url.startsWith('blob:') && /^blob:https?:\/\//.test(url)
 }
 
-/** The handbook page on connecting agents, in this build's version of the docs. */
-/** A handbook page for this build. */
-function handbookUrl(build: BuildInfo, page: string) {
-  const handbook = getDocumentationUrl(build)
-  // A build without a handbook of its own gets the version list instead.
-  return handbook.endsWith('/') ? `${handbook}${page}` : handbook
-}
-
 const textLinkClassName =
   'rounded-sm font-medium text-primary underline underline-offset-4 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background'
 
@@ -1633,7 +1625,9 @@ function McpServerCard({
               Connect an agent
             </Link>
           )}
-          <HandbookLink href={handbookUrl(buildInfo, 'guide/agents.html')}>
+          <HandbookLink
+            href={getDocumentationUrl(buildInfo, 'guide/agents.html')}
+          >
             Read the agents guide
           </HandbookLink>
         </div>
@@ -1700,7 +1694,7 @@ function FileStorageCard({
               Files already uploaded are not moved. Copy them to the new storage
               first, or they stop opening.{' '}
               <HandbookLink
-                href={handbookUrl(
+                href={getDocumentationUrl(
                   buildInfo,
                   'hosting/storage.html#changing-backend-or-bucket'
                 )}
