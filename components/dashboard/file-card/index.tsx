@@ -238,7 +238,9 @@ function CardPreview({
           alt={file.name}
           fill
           className="object-cover opacity-0 data-[loaded=true]:opacity-100"
-          sizes="(min-width: 1280px) 25vw, (min-width: 1024px) 33vw, (min-width: 640px) 50vw, 100vw"
+          // The card's drawn width and a fifth more: a 16:9 picture cropped
+          // to 4:3 needs more pixels than the card is wide.
+          sizes="(min-width: 1288px) 358px, (min-width: 1056px) calc(30vw - 29px), (min-width: 800px) calc(40vw - 31px), calc(60vw - 31px)"
           // Hide native alt text and the broken-image glyph until the image loads.
           onLoad={(event) => {
             event.currentTarget.dataset.loaded = 'true'

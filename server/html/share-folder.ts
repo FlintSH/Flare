@@ -38,6 +38,9 @@ import { renderZeroJsDocument } from './shell'
 
 const SHARE_TOKEN_RE = /^[A-Za-z0-9_-]{20,100}$/
 const TILE_THUMBNAIL_WIDTHS = [256, 384, 640, 828, 1080] as const
+/** The tile's drawn width and a fifth more, as on the library's cards. */
+const TILE_SIZES =
+  '(min-width: 1290px) 343px, (min-width: 1024px) calc(30vw - 44px), (min-width: 768px) calc(40vw - 48px), (min-width: 480px) calc(60vw - 60px), 100vw'
 
 const SHARED_FOLDER_HEAD_EXTRA = [
   '<meta name="robots" content="noindex, nofollow">',
@@ -62,7 +65,7 @@ function renderTileThumbnail(
   const srcSet = TILE_THUMBNAIL_WIDTHS.map(
     (width) => `${thumbnailLoader({ src, width })} ${width}w`
   ).join(', ')
-  return `<img src="${escapeAttr(defaultSrc)}" srcset="${escapeAttr(srcSet)}" sizes="(min-width: 1024px) 40vw, (min-width: 768px) 50vw, (min-width: 480px) 75vw, 100vw" alt="" loading="lazy" decoding="async" class="absolute inset-0 h-full w-full object-cover" onerror="this.hidden=true;if(this.nextElementSibling)this.nextElementSibling.hidden=false"><span hidden class="items-center justify-center [&:not([hidden])]:flex">${fallbackIconHtml}</span>${video ? renderVideoBadge() : ''}`
+  return `<img src="${escapeAttr(defaultSrc)}" srcset="${escapeAttr(srcSet)}" sizes="${TILE_SIZES}" alt="" loading="lazy" decoding="async" class="absolute inset-0 h-full w-full object-cover" onerror="this.hidden=true;if(this.nextElementSibling)this.nextElementSibling.hidden=false"><span hidden class="items-center justify-center [&:not([hidden])]:flex">${fallbackIconHtml}</span>${video ? renderVideoBadge() : ''}`
 }
 
 /** Render the shared folder page (`/s/folders/[token]`). */
