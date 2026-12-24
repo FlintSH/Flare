@@ -116,7 +116,7 @@ describe('gallery page navigation', () => {
         galleryAnchor: 'current',
         galleryDirection: direction === 1 ? 'next' : 'previous',
       })
-      expect(options).toEqual({ signal })
+      expect(options.signal).toBe(signal)
       expect(fetchMock).toHaveBeenCalledTimes(1)
     }
   )
@@ -145,7 +145,11 @@ describe('gallery page navigation', () => {
   it('propagates request errors so the viewer can keep the current image and retry', async () => {
     vi.stubGlobal(
       'fetch',
-      vi.fn().mockResolvedValueOnce(new Response(null, { status: 503 }))
+      vi
+        .fn()
+        .mockResolvedValueOnce(
+          Response.json({ error: 'Too many requests' }, { status: 429 })
+        )
     )
     await expect(
       adjacentImagePage({
@@ -154,7 +158,7 @@ describe('gallery page navigation', () => {
         direction: 1,
         signal: new AbortController().signal,
       })
-    ).rejects.toThrow('Could not load the next image')
+    ).rejects.toThrow('Too many requests')
   })
 
   it('ignores a response after the viewer is closed', async () => {

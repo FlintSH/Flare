@@ -310,6 +310,30 @@ describe('image gallery refresh lifecycle', () => {
     )
   })
 
+  it.each([
+    [
+      'the server’s reason for a refusal',
+      () => Response.json({ error: 'Too many requests' }, { status: 429 }),
+      'Too many requests',
+    ],
+    [
+      'Flare’s words for a lost connection',
+      () => Promise.reject(new TypeError('Failed to fetch')),
+      'Check your connection and try again.',
+    ],
+  ])('keeps the image and shows %s', async (_, reply, description) => {
+    render().open(files[0])
+    harness.fetch.mockImplementationOnce(async () => reply())
+    await render().move(1)
+    expect(render().gallery?.files).toEqual([files[0]])
+    expect(render().navigationPending).toBe(false)
+    expect(harness.toast).toHaveBeenCalledWith({
+      title: 'Couldn’t load the next image',
+      description,
+      variant: 'destructive',
+    })
+  })
+
   it('does not replace a later gallery page with a refreshed first grid page', async () => {
     const third = file('third')
     answer({

@@ -1,6 +1,8 @@
 import type { FileType } from '@/types/components/file'
 import type { PaginationMeta } from '@/types/dto/api-responses'
 
+import { readAnswer, sendRequest } from '@/lib/client/request'
+
 import { DEFAULT_PAGE_SIZE, type LibraryFilters, listQuery } from './contract'
 
 export interface GalleryPage {
@@ -25,10 +27,11 @@ export async function adjacentImagePage({
   query.set('limit', String(DEFAULT_PAGE_SIZE))
   query.set('galleryAnchor', anchorId)
   query.set('galleryDirection', direction === 1 ? 'next' : 'previous')
-  const response = await fetch(`/api/files?${query}`, { signal })
+  const response = await sendRequest(`/api/files?${query}`, { signal })
   if (response.status === 404) return null
-  if (!response.ok) throw new Error('Could not load the next image')
-  const result = await response.json()
-  signal.throwIfAborted()
+  const result = await readAnswer<{
+    data: FileType[]
+    pagination: GalleryPage['pagination']
+  }>(response, { signal, fallback: 'Try again.', whole: true })
   return { files: result.data, pagination: result.pagination }
 }

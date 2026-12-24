@@ -46,6 +46,9 @@ export function passkeyError(error: unknown): string {
     if (error.name === 'SecurityError') {
       return 'Passkeys need the configured HTTPS address (or localhost). Open your instance at its usual address and try again.'
     }
+    // A lost connection, in the browser's words.
+    if (error instanceof TypeError)
+      return 'Couldn’t complete the request. Try again.'
     return error.message
   }
   return 'Couldn’t use this passkey. Try again.'

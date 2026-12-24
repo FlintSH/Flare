@@ -153,7 +153,7 @@ describe('loading upload profiles', () => {
     )
   })
 
-  it('keeps its own message for a refusal and passes network failures through', async () => {
+  it('keeps its own message for a refusal and a lost connection', async () => {
     fetchMock.mockResolvedValueOnce(
       Response.json({ error: 'Permission denied' }, { status: 403 })
     )
@@ -163,7 +163,9 @@ describe('loading upload profiles', () => {
 
     client.clear()
     fetchMock.mockRejectedValueOnce(new TypeError('Failed to fetch'))
-    expect((await load()).error).toBe('Failed to fetch')
+    expect((await load()).error).toBe(
+      'Couldn’t load upload profiles. Try again.'
+    )
     // A failed read is not asked again on its own.
     expect(fetchMock).toHaveBeenCalledTimes(2)
   })

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 
 import type { FileType } from '@/types/components/file'
 
+import { RefusedRequest } from '@/lib/client/request'
 import type { LibraryFilters } from '@/lib/library/contract'
 import { type GalleryPage, adjacentImagePage } from '@/lib/library/gallery'
 
@@ -115,11 +116,14 @@ export function useImageGallery(
             libraryFiles: files,
           })
         })
-        .catch(() => {
+        .catch((failure: unknown) => {
           if (!controller.signal.aborted)
             toast({
               title: 'Couldn’t load the next image',
-              description: 'Check your connection and try again.',
+              description:
+                failure instanceof RefusedRequest
+                  ? failure.message
+                  : 'Check your connection and try again.',
               variant: 'destructive',
             })
         })

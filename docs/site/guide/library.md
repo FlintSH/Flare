@@ -158,7 +158,7 @@ Choose an image card to open its [sheet](./moving-around#a-sheet-for-every-file-
 
 The top-right copy control copies the current image’s address in the format you last chose beside **Copy** on **Upload** or in a file's sheet: its share page (**Copy link**), the image itself (**Copy direct link**), or a Markdown image (**Copy Markdown**). Like the copy item on file cards, it appears only for roles with `files.share`; earlier builds showed it in the viewer to every role. **Open share page** takes you to that page in the same tab for every role; browser Back returns to the library. These actions do not change visibility or remove password protection. If copying fails (for example, clipboard access is blocked), open the share page and copy the address from your browser.
 
-If an image disappears from the filtered results while you browse, Flare may ask you to choose another image. If a next image fails to load, check your connection and retry.
+If an image disappears from the filtered results while you browse, Flare may ask you to choose another image. If the next image fails to load, the message gives Flare's reason when there is one. Otherwise check your connection and retry.
 
 <Screenshot src="/screenshots/timeline/library-image-viewer.webp" alt="Full-screen image viewer opened from the continuous library, with copy-link, share-page, download, navigation, and zoom controls" caption="Open any loaded image and continue through the filtered collection beyond the visible cards." />
 
