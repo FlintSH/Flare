@@ -169,7 +169,7 @@ export function FileCard({
               <Button
                 variant="ghost"
                 size="icon"
-                className="h-8 w-8 rounded-lg border border-border/50 bg-background/90 shadow-sm hover:bg-background data-[state=open]:bg-accent"
+                className="h-8 w-8 rounded-lg border border-border/50 bg-background/90 shadow-sm hover:bg-background focus-visible:shadow-focus-gap data-[state=open]:bg-accent"
                 aria-label={`Manage ${file.name}`}
                 title="Manage file"
               >

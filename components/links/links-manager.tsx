@@ -373,7 +373,7 @@ function LinkComposer({
         aria-invalid={Boolean(error)}
         aria-describedby={error ? 'link-error' : undefined}
         ref={field}
-        className="h-11 border-0 bg-transparent px-1 text-base shadow-none focus-visible:outline-none md:text-base"
+        className="h-11 border-0 bg-transparent px-1 text-base shadow-none focus-visible:!outline-none md:text-base"
       />
       <div className="mt-2 flex flex-col gap-2 border-t border-border/60 pt-3 sm:flex-row sm:items-center">
         {/* The link being made: the instance, then the ending. */}
