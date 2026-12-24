@@ -190,6 +190,7 @@ describe('safe durable audit events', () => {
           value: { smtp: 'secret' },
         },
         after: { name: 'invoice.pdf', visibility: 'PRIVATE' },
+        // @ts-expect-error -- naming a detail that would be dropped doesn't compile
         body: { password: 'secret' },
         headers: { authorization: 'secret' },
         error: 'secret database URL',
