@@ -529,12 +529,12 @@ function UserIdentity({ user }: { user: User }) {
         </AvatarFallback>
       </Avatar>
       <div className="min-w-0 lg:max-w-[240px] xl:max-w-sm">
-        <p className="truncate font-semibold" title={user.name}>
+        <p className="truncate font-semibold" title={user.name ?? undefined}>
           {user.name}
         </p>
         <p
           className="truncate text-xs text-muted-foreground"
-          title={user.email}
+          title={user.email ?? undefined}
         >
           {user.email}
         </p>
@@ -694,7 +694,7 @@ function UserRowMenu({
         className="w-56"
         aria-label={`Actions for ${user.name}`}
       >
-        <DropdownMenuLabel className="truncate" title={user.name}>
+        <DropdownMenuLabel className="truncate" title={user.name ?? undefined}>
           {user.name}
         </DropdownMenuLabel>
         <DropdownMenuSeparator />
@@ -762,8 +762,8 @@ function initialForm(user: User | null): UserFormData {
       roleIds: [],
     }
   return {
-    name: user.name,
-    email: user.email,
+    name: user.name ?? '',
+    email: user.email ?? '',
     roleIds: user.roles
       .filter((role) => !isEveryoneRole(role))
       .map((role) => role.id),

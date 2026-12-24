@@ -2,7 +2,7 @@ import { UserResponse, UserSchema, UserUpdateSchema } from '@/types/dto/user'
 
 import { assertPermission, requireSession } from '@/lib/http/access'
 import { HttpError } from '@/lib/http/errors'
-import { readJson } from '@/lib/http/request'
+import { parseInput, readJson } from '@/lib/http/request'
 import { apiResponse, paginatedResponse } from '@/lib/http/response'
 import { routes } from '@/lib/http/route'
 import { loggers } from '@/lib/logger'
@@ -36,16 +36,8 @@ export const POST = api(async (request) => {
     ADMIN_PERMISSIONS.createUser
   )
 
-  const json = await readJson(request)
-  if (!json || typeof json !== 'object' || Array.isArray(json))
-    throw new HttpError(400, 'Provide a JSON object')
-
-  const result = UserSchema.safeParse(json)
-  if (!result.success) {
-    throw new HttpError(400, result.error.issues[0].message)
-  }
-
-  return apiResponse<UserResponse>(await createUser(actor.id, result.data))
+  const input = await readJson(request, UserSchema)
+  return apiResponse<UserResponse>(await createUser(actor.id, input))
 })
 
 export const PUT = api(async (request) => {
@@ -55,13 +47,7 @@ export const PUT = api(async (request) => {
     throw new HttpError(400, 'Provide a JSON object')
   assertPermission(actor, userUpdatePermission(Object.keys(json)))
 
-  const result = UserUpdateSchema.safeParse(json)
-  if (!result.success) {
-    throw new HttpError(400, result.error.issues[0].message)
-  }
-
-  const body = result.data
-
+  const body = parseInput(UserUpdateSchema, json)
   if (!body.id) {
     throw new HttpError(400, 'User ID is required')
   }

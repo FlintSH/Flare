@@ -174,7 +174,7 @@ export async function uploadAvatar(
     } catch (cleanupError) {
       logger.error(
         'Avatar cleanup intent could not be released',
-        cleanupError as Error,
+        cleanupError,
         { intentId: intent.id }
       )
     }

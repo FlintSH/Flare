@@ -205,7 +205,7 @@ export function UserContentDialog({
 
               <TabsContent value="files" tabIndex={-1}>
                 <UserFilesTab
-                  owner={user?.name}
+                  owner={user?.name ?? undefined}
                   files={files}
                   can={can}
                   onSettings={(file) => {
@@ -220,7 +220,11 @@ export function UserContentDialog({
               </TabsContent>
 
               <TabsContent value="urls" tabIndex={-1}>
-                <UserUrlsTab owner={user?.name} urls={urls} can={can} />
+                <UserUrlsTab
+                  owner={user?.name ?? undefined}
+                  urls={urls}
+                  can={can}
+                />
               </TabsContent>
             </Tabs>
           </div>

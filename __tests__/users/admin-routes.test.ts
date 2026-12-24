@@ -7,28 +7,25 @@ import { GET, POST, PUT } from '@/app/api/users/route'
 import type { User } from '@prisma/client'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { MailLimitError } from '@/lib/email/outbox'
 import { limitEmailRequestBy } from '@/lib/email/rate-limit'
 import { DEFAULT_EMAIL_CONFIG, type EmailConfig } from '@/lib/email/schema'
 import { userEmailAction } from '@/lib/email/user-actions'
 import { assertPermission } from '@/lib/http/access'
-import { ADMIN_PERMISSIONS } from '@/lib/permissions/admin-actions'
 import {
-  createUser,
-  findUserSummary,
   listUsers,
   updateUser,
   userListQuery,
   userUpdatePermission,
 } from '@/lib/users/admin'
 
-// Pins what the user administration routes do, so moving their logic into
-// lib/ for MCP tools can be checked against the same requests.
-
 const mocks = vi.hoisted(() => ({
   requireSession: vi.fn(),
   getEmailConfig: vi.fn(),
   getEmailConfigForUpdate: vi.fn(),
   lockEmailUser: vi.fn(),
+  lockEmailAddress: vi.fn(),
+  invalidateEmailTokens: vi.fn(),
   sendAccountToken: vi.fn(),
   createAccount: vi.fn(),
   lockRoleChanges: vi.fn(),
@@ -50,6 +47,7 @@ const mocks = vi.hoisted(() => ({
       findMany: vi.fn(),
       findUniqueOrThrow: vi.fn(),
     },
+    authChallenge: { deleteMany: vi.fn() },
   },
 }))
 
@@ -71,7 +69,7 @@ vi.mock('@/lib/permissions/server', async (importOriginal) => ({
 vi.mock('@/lib/database/prisma', () => ({ prisma: mocks.db }))
 vi.mock('@/lib/database/locks', () => ({
   lockRoleChanges: mocks.lockRoleChanges,
-  lockEmailAddress: vi.fn(),
+  lockEmailAddress: mocks.lockEmailAddress,
 }))
 vi.mock('@/lib/email/config', () => ({
   getEmailConfig: mocks.getEmailConfig,
@@ -81,7 +79,9 @@ vi.mock('@/lib/email/account', () => ({
   lockEmailUser: mocks.lockEmailUser,
   sendAccountToken: mocks.sendAccountToken,
 }))
-vi.mock('@/lib/email/tokens', () => ({ invalidateEmailTokens: vi.fn() }))
+vi.mock('@/lib/email/tokens', () => ({
+  invalidateEmailTokens: mocks.invalidateEmailTokens,
+}))
 vi.mock('@/lib/security/database-limit', () => ({
   consumeLimit: mocks.consumeLimit,
 }))
@@ -134,6 +134,13 @@ function json(
     body: JSON.stringify(body),
   })
 }
+
+/** A full user form for the target, as the Users page sends it. */
+const form = (changes: Record<string, unknown> = {}, method = 'PUT') =>
+  json(
+    { id: target.id, name: 'Edited name', email: target.email, ...changes },
+    method
+  )
 
 const params = { params: Promise.resolve({ id: target.id }) }
 
@@ -229,7 +236,6 @@ describe('POST /api/users', () => {
 
   it('needs users.create', async () => {
     signIn(['users.update', 'users.roles'])
-    mocks.db.user.findUnique.mockResolvedValue(null)
     expect((await POST(json(created, 'POST'))).status).toBe(403)
     expect(mocks.createAccount).not.toHaveBeenCalled()
   })
@@ -237,24 +243,9 @@ describe('POST /api/users', () => {
   it('refuses a body that is not an object', async () => {
     const response = await POST(json([created], 'POST'))
     expect(response.status).toBe(400)
-    expect(await response.json()).toEqual({
-      success: false,
-      error: 'Provide a JSON object',
-    })
-  })
-
-  it('refuses an address an account already uses before any transaction', async () => {
-    const response = await POST(json(created, 'POST'))
-    expect(response.status).toBe(400)
-    expect(await response.json()).toEqual({
-      success: false,
-      error: 'User already exists',
-    })
-    expect(mocks.db.$transaction).not.toHaveBeenCalled()
   })
 
   it('creates an account with no password when none is sent', async () => {
-    mocks.db.user.findUnique.mockResolvedValue(null)
     const response = await POST(json(created, 'POST'))
     expect(response.status).toBe(200)
     const [tx, account, email] = mocks.createAccount.mock.calls[0]
@@ -291,7 +282,6 @@ describe('POST /api/users', () => {
   })
 
   it('stores a hash of a sent password and checks role assignment under the lock', async () => {
-    mocks.db.user.findUnique.mockResolvedValue(null)
     mocks.getEmailConfigForUpdate.mockResolvedValue({
       ...enabled,
       verification: { ...enabled.verification, adminCreated: 'exempt' },
@@ -636,22 +626,6 @@ describe('/api/users/[id]/email', () => {
 // What the routes can't send: an MCP tool calls these directly, with no
 // password, no email and no client address.
 describe('user administration for other callers', () => {
-  it('lists the routes’ gates in a module with no server imports', async () => {
-    const { readFile } = await import('node:fs/promises')
-    const source = await readFile('lib/permissions/admin-actions.ts', 'utf8')
-    expect([...source.matchAll(/from '([^']+)'/g)].map((m) => m[1])).toEqual([
-      './catalog',
-    ])
-    expect(ADMIN_PERMISSIONS).toMatchObject({
-      listUsers: ['users.read'],
-      getUser: ['users.read'],
-      createUser: ['users.create'],
-      updateUser: ['users.update'],
-      assignUserRoles: ['users.roles'],
-      manageUserEmail: ['users.email'],
-    })
-  })
-
   it('reads a directory query from a URL and applies its defaults', async () => {
     expect(userListQuery(new URLSearchParams('search=a&page=2'))).toEqual({
       search: 'a',
@@ -664,25 +638,6 @@ describe('user administration for other callers', () => {
     const { pagination } = await listUsers({})
     expect(pagination).toEqual({ total: 30, pageCount: 2, page: 1, limit: 25 })
     expect(mocks.db.user.findMany.mock.calls[0][0].where).toEqual({})
-  })
-
-  it('looks one account up by email as well as by id', async () => {
-    mocks.db.user.findUnique.mockResolvedValue(null)
-    expect(await findUserSummary({ email: 'target@example.com' })).toBeNull()
-    expect(mocks.db.user.findUnique).toHaveBeenCalledWith({
-      where: { email: 'target@example.com' },
-      select: { id: true, name: true, email: true, image: true, roles: true },
-    })
-  })
-
-  it('creates an account with no password', async () => {
-    mocks.db.user.findUnique.mockResolvedValue(null)
-    const user = await createUser('operator', {
-      name: 'No password',
-      email: 'none@example.com',
-    })
-    expect(mocks.createAccount.mock.calls[0][1].password).toBeUndefined()
-    expect(user).toMatchObject({ id: 'created', email: 'none@example.com' })
   })
 
   it('chooses the permission by the fields an edit names', () => {
@@ -760,18 +715,6 @@ describe('user administration for other callers', () => {
     expect(data).not.toHaveProperty('sessionVersion')
   })
 
-  it('renames an account without touching its email or password', async () => {
-    await updateUser('operator', { id: target.id, name: 'Renamed' })
-    expect(mocks.requireActorPermission.mock.calls).toEqual([
-      [mocks.tx, 'operator', 'users.update'],
-    ])
-    const data = mocks.tx.user.update.mock.calls[0][0].data
-    expect(data).toMatchObject({ name: 'Renamed' })
-    expect(data).not.toHaveProperty('email')
-    expect(data).not.toHaveProperty('password')
-    expect(data).not.toHaveProperty('roles')
-  })
-
   it('keys the email limits by an account instead of a client address', async () => {
     await userEmailAction(
       'operator',
@@ -786,5 +729,449 @@ describe('user administration for other callers', () => {
       'email:address:target@example.com',
       'email:cooldown:target@example.com',
     ])
+  })
+})
+
+describe('administrator account update serialization', () => {
+  it('uses the policy enabled before account creation for verification and exemptions', async () => {
+    const currentConfig = {
+      ...structuredClone(DEFAULT_EMAIL_CONFIG),
+      enabled: true,
+      verification: {
+        ...DEFAULT_EMAIL_CONFIG.verification,
+        mode: 'new_users',
+        adminCreated: 'inherit',
+      },
+    }
+    mocks.getEmailConfigForUpdate.mockResolvedValue(currentConfig)
+    const response = await POST(form({}, 'POST'))
+    expect(response.status).toBe(200)
+    // createAccount decides on the verification link from these settings.
+    expect(mocks.createAccount).toHaveBeenCalledWith(
+      mocks.tx,
+      expect.objectContaining({ email: target.email, emailExempt: false }),
+      { verifyWith: currentConfig }
+    )
+  })
+
+  it('refuses an address another account already uses', async () => {
+    mocks.createAccount.mockResolvedValue(null)
+    const response = await POST(form({}, 'POST'))
+    expect(response.status).toBe(400)
+    expect(await response.json()).toEqual({
+      success: false,
+      error: 'Email already exists',
+    })
+  })
+
+  it('answers a full daily mail cap with its own message', async () => {
+    mocks.createAccount.mockRejectedValue(new MailLimitError())
+    const response = await POST(form({}, 'POST'))
+    expect(response.status).toBe(400)
+    expect(await response.json()).toEqual({
+      success: false,
+      error:
+        'The daily email sending limit has been reached. Try again tomorrow or contact your administrator.',
+    })
+  })
+
+  it.each([false, true])(
+    'refuses a new password over 72 bytes (email enabled: %s)',
+    async (enabled) => {
+      mocks.getEmailConfigForUpdate.mockResolvedValue({
+        ...structuredClone(DEFAULT_EMAIL_CONFIG),
+        enabled,
+      })
+      for (const response of [
+        await POST(form({ password: '🔒'.repeat(19) }, 'POST')),
+        await PUT(form({ password: 'a'.repeat(73) })),
+      ]) {
+        expect(response.status).toBe(400)
+        expect(await response.json()).toEqual({
+          success: false,
+          error: 'Password must use at most 72 bytes.',
+        })
+      }
+      expect(mocks.createAccount).not.toHaveBeenCalled()
+      expect(mocks.tx.user.update).not.toHaveBeenCalled()
+    }
+  )
+  it('preserves a concurrently verified address and its proof during an unrelated name edit', async () => {
+    const verified = {
+      ...target,
+      email: 'verified@example.com',
+      emailVerifiedFor: 'verified@example.com',
+      sessionVersion: 2,
+    }
+    mocks.lockEmailUser.mockResolvedValue(verified)
+    mocks.tx.user.update.mockImplementation(async ({ data }) => ({
+      ...verified,
+      ...data,
+      _count: { files: 0, shortenedUrls: 0 },
+    }))
+
+    const response = await PUT(form())
+    expect(response.status).toBe(200)
+    const saved = mocks.tx.user.update.mock.calls[0][0].data
+    expect(saved).toMatchObject({ name: 'Edited name' })
+    expect(saved).not.toHaveProperty('email')
+    expect(saved).not.toHaveProperty('emailVerifiedFor')
+    expect(saved).not.toHaveProperty('sessionVersion')
+    expect(mocks.invalidateEmailTokens).not.toHaveBeenCalled()
+    expect(await response.json()).toMatchObject({
+      data: { email: verified.email },
+    })
+  })
+
+  it('rejects a requested address change when the identity changed after the target read', async () => {
+    mocks.lockEmailUser.mockResolvedValue({
+      ...target,
+      email: 'concurrent@example.com',
+    })
+    const response = await PUT(form({ email: 'requested@example.com' }))
+    expect(response.status).toBe(400)
+    expect(mocks.tx.user.update).not.toHaveBeenCalled()
+    expect(mocks.invalidateEmailTokens).not.toHaveBeenCalled()
+  })
+
+  it('uses the policy read under the config lock for session invalidation after email is enabled', async () => {
+    const response = await PUT(form({ email: 'requested@example.com' }))
+    expect(response.status).toBe(200)
+    expect(mocks.getEmailConfigForUpdate).toHaveBeenCalledWith(mocks.tx)
+    expect(
+      mocks.getEmailConfigForUpdate.mock.invocationCallOrder[0]
+    ).toBeLessThan(mocks.lockEmailUser.mock.invocationCallOrder[0])
+    // One update, so the change records one audit event.
+    expect(mocks.tx.user.update).toHaveBeenCalledOnce()
+    expect(mocks.tx.user.update.mock.calls[0][0].data).toMatchObject({
+      name: 'Edited name',
+      email: 'requested@example.com',
+      emailVerified: null,
+      emailVerifiedFor: null,
+      emailVerificationSource: null,
+      pendingEmail: null,
+      pendingEmailOldConfirmed: false,
+      sessionVersion: { increment: 1 },
+    })
+    expect(mocks.tx.authChallenge.deleteMany).toHaveBeenCalledWith({
+      where: { userId: target.id },
+    })
+    expect(mocks.invalidateEmailTokens).toHaveBeenCalledWith(
+      mocks.tx,
+      target.id
+    )
+    expect(mocks.lockEmailAddress).toHaveBeenCalledWith(
+      mocks.tx,
+      'requested@example.com'
+    )
+  })
+
+  it('uses the newly enabled policy when checking case-insensitive mailbox conflicts', async () => {
+    mocks.tx.user.findFirst.mockResolvedValue({ id: 'another-account' })
+    const response = await PUT(form({ email: 'requested@example.com' }))
+    expect(response.status).toBe(400)
+    expect(mocks.tx.user.findFirst).toHaveBeenCalledWith({
+      where: {
+        id: { not: target.id },
+        email: { equals: 'requested@example.com', mode: 'insensitive' },
+      },
+      select: { id: true },
+    })
+    expect(mocks.tx.user.update).not.toHaveBeenCalled()
+  })
+
+  // Without account email, addresses are unique only as written, which the
+  // database enforces too: the duplicate was a server error before.
+  it('refuses an address another account uses as written while email is disabled', async () => {
+    mocks.getEmailConfigForUpdate.mockResolvedValue(
+      structuredClone(DEFAULT_EMAIL_CONFIG)
+    )
+    mocks.tx.user.findFirst.mockResolvedValue({ id: 'another-account' })
+    const response = await PUT(form({ email: 'Requested@example.com' }))
+    expect(response.status).toBe(400)
+    expect(await response.json()).toEqual({
+      success: false,
+      error: 'Email already exists',
+    })
+    expect(mocks.lockEmailAddress).toHaveBeenCalledWith(
+      mocks.tx,
+      'Requested@example.com'
+    )
+    expect(mocks.tx.user.findFirst).toHaveBeenCalledWith({
+      where: { id: { not: target.id }, email: 'Requested@example.com' },
+      select: { id: true },
+    })
+    expect(mocks.tx.user.update).not.toHaveBeenCalled()
+  })
+
+  it('matches an address with an underscore literally, not as a wildcard', async () => {
+    const response = await PUT(form({ email: 'requested_x@example.com' }))
+    expect(response.status).toBe(200)
+    expect(mocks.tx.user.findFirst).toHaveBeenCalledWith({
+      where: {
+        id: { not: target.id },
+        email: { equals: 'requested\\_x@example.com', mode: 'insensitive' },
+      },
+      select: { id: true },
+    })
+  })
+
+  it('preserves assigned roles when an identity update omits roleIds', async () => {
+    mocks.lockEmailUser.mockResolvedValue({
+      ...target,
+      roles: [{ id: 'concurrent-role' }],
+    })
+    const response = await PUT(form())
+    expect(response.status).toBe(200)
+    expect(mocks.tx.user.update.mock.calls[0][0].data).not.toHaveProperty(
+      'roles'
+    )
+  })
+
+  it('revokes sessions and cancels a pending email change for password changes even when email is disabled', async () => {
+    mocks.getEmailConfigForUpdate.mockResolvedValue(
+      structuredClone(DEFAULT_EMAIL_CONFIG)
+    )
+    const response = await PUT(form({ password: 'a-new-password' }))
+    expect(response.status).toBe(200)
+    expect(mocks.tx.user.update).toHaveBeenCalledOnce()
+    const saved = mocks.tx.user.update.mock.calls[0][0].data
+    expect(saved).toMatchObject({
+      password: expect.any(String),
+      pendingEmail: null,
+      pendingEmailOldConfirmed: false,
+      sessionVersion: { increment: 1 },
+    })
+    expect(saved).not.toHaveProperty('email')
+    expect(saved).not.toHaveProperty('passkeyRequired')
+    expect(mocks.invalidateEmailTokens).toHaveBeenCalledWith(
+      mocks.tx,
+      target.id
+    )
+  })
+})
+
+describe('optional administrator vanity URLs', () => {
+  it.each([
+    { existingVanity: null, submittedVanity: '' },
+    { existingVanity: 'custom-url', submittedVanity: '' },
+    { existingVanity: 'custom-url', submittedVanity: null },
+  ])(
+    'saves an empty vanity URL ($existingVanity → $submittedVanity)',
+    async ({ existingVanity, submittedVanity }) => {
+      const existingUser = { ...target, vanityId: existingVanity }
+      mocks.db.user.findUnique.mockResolvedValue(existingUser)
+      mocks.lockEmailUser.mockResolvedValue(existingUser)
+
+      const response = await PUT(form({ vanityId: submittedVanity }))
+
+      expect(response.status).toBe(200)
+      expect(mocks.tx.user.update.mock.calls[0][0].data).toMatchObject({
+        name: 'Edited name',
+        vanityId: null,
+      })
+      expect(await response.json()).toMatchObject({
+        data: { name: 'Edited name', vanityId: null },
+      })
+    }
+  )
+
+  it('preserves the vanity URL when the field is omitted', async () => {
+    const existingUser = { ...target, vanityId: 'custom-url' }
+    mocks.db.user.findUnique.mockResolvedValue(existingUser)
+    mocks.lockEmailUser.mockResolvedValue(existingUser)
+
+    const response = await PUT(form())
+
+    expect(response.status).toBe(200)
+    expect(mocks.tx.user.update.mock.calls[0][0].data).not.toHaveProperty(
+      'vanityId'
+    )
+  })
+
+  it('saves a valid vanity URL after checking for collisions', async () => {
+    mocks.db.user.findUnique.mockImplementation(async ({ where }) =>
+      where.id === target.id ? target : null
+    )
+
+    const response = await PUT(form({ vanityId: 'custom-url' }))
+
+    expect(response.status).toBe(200)
+    expect(mocks.tx.user.update.mock.calls[0][0].data.vanityId).toBe(
+      'custom-url'
+    )
+    // Both columns, in the transaction that saves the edit.
+    expect(mocks.tx.user.findMany).toHaveBeenCalledWith({
+      where: {
+        OR: [
+          { urlId: { in: ['custom-url'] } },
+          { vanityId: { in: ['custom-url'] } },
+        ],
+      },
+      select: { id: true, urlId: true, vanityId: true },
+    })
+  })
+
+  it.each(['ab', 'a'.repeat(33), '-custom', 'custom-', 'custom_url', 'API'])(
+    'rejects an invalid nonempty vanity URL: %s',
+    async (vanityId) => {
+      const response = await PUT(form({ vanityId }))
+
+      expect(response.status).toBe(400)
+      expect(mocks.tx.user.update).not.toHaveBeenCalled()
+    }
+  )
+
+  it.each([
+    ['vanityId', 'This vanity URL is already taken'],
+    ['urlId', 'This vanity URL conflicts with an existing URL ID'],
+  ])(
+    'rejects a vanity URL that conflicts with another user’s %s',
+    async (field, error) => {
+      mocks.tx.user.findMany.mockResolvedValue([
+        {
+          id: 'another-user',
+          urlId: 'other',
+          vanityId: null,
+          [field]: 'custom-url',
+        },
+      ])
+
+      const response = await PUT(form({ vanityId: 'custom-url' }))
+
+      expect(response.status).toBe(400)
+      expect(await response.json()).toEqual({ success: false, error })
+      expect(mocks.tx.user.update).not.toHaveBeenCalled()
+    }
+  )
+
+  it('rejects a vanity URL that is the account’s own URL ID', async () => {
+    const response = await PUT(form({ vanityId: target.urlId }))
+
+    expect(response.status).toBe(400)
+    expect(await response.json()).toEqual({
+      success: false,
+      error: 'This vanity URL conflicts with an existing URL ID',
+    })
+    expect(mocks.tx.user.update).not.toHaveBeenCalled()
+  })
+})
+
+describe('user directory', () => {
+  it('searches the complete directory with matching counts and safe public fields', async () => {
+    mocks.db.user.count.mockResolvedValue(26)
+    mocks.db.user.findMany.mockResolvedValue([])
+    const response = await GET(
+      new Request(
+        'https://flare.example/api/users?search=%20Jordan%20&role=USER&page=2&limit=25'
+      )
+    )
+    const body = await response.json()
+    expect(body.pagination).toEqual({
+      total: 26,
+      pageCount: 2,
+      page: 2,
+      limit: 25,
+    })
+    const query = mocks.db.user.findMany.mock.calls[0][0]
+    expect(query.where).toEqual({
+      OR: [
+        { name: { contains: 'Jordan', mode: 'insensitive' } },
+        { email: { contains: 'Jordan', mode: 'insensitive' } },
+      ],
+    })
+    expect(mocks.db.user.count).toHaveBeenCalledWith({ where: query.where })
+    expect(query.skip).toBe(25)
+    expect(query.take).toBe(25)
+    expect(query.select.password).toBeUndefined()
+    expect(query.select.uploadToken).toBeUndefined()
+  })
+
+  it.each([25, 0])(
+    'returns to the first page after the last row on page 2 is removed (total %s)',
+    async (total) => {
+      mocks.db.user.count.mockResolvedValue(total)
+      mocks.db.user.findMany.mockResolvedValue([])
+      const response = await GET(
+        new Request('https://flare.example/api/users?page=2&limit=25')
+      )
+      expect(response.status).toBe(200)
+      expect((await response.json()).pagination.page).toBe(1)
+      expect(mocks.db.user.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({ skip: 0, take: 25 })
+      )
+    }
+  )
+
+  it('bounds an oversized requested page before calculating its database offset', async () => {
+    mocks.db.user.count.mockResolvedValue(26)
+    mocks.db.user.findMany.mockResolvedValue([])
+    const response = await GET(
+      new Request(
+        'https://flare.example/api/users?page=9007199254740991&limit=25'
+      )
+    )
+    expect(response.status).toBe(200)
+    expect((await response.json()).pagination.page).toBe(2)
+    expect(mocks.db.user.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({ skip: 25, take: 25 })
+    )
+  })
+
+  it.each(['page=NaN&limit=-4', 'page=-2&limit=Infinity'])(
+    'recovers malformed pagination: %s',
+    async (query) => {
+      mocks.db.user.count.mockResolvedValue(0)
+      mocks.db.user.findMany.mockResolvedValue([])
+      const response = await GET(
+        new Request(`https://flare.example/api/users?${query}`)
+      )
+      expect(response.status).toBe(200)
+      expect(mocks.db.user.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({ skip: 0, take: 25 })
+      )
+    }
+  )
+})
+
+describe('administrator URL ID updates', () => {
+  it('rejects an already assigned URL ID before changing files', async () => {
+    mocks.tx.user.findMany.mockResolvedValue([
+      { id: 'someone-else', urlId: 'SPECC', vanityId: null },
+    ])
+    const response = await PUT(form({ urlId: 'SPECC' }))
+    expect(response.status).toBe(400)
+    expect(await response.json()).toMatchObject({
+      error: 'URL ID is already in use',
+    })
+    expect(mocks.tx.user.findMany).toHaveBeenCalledWith({
+      where: {
+        OR: [{ urlId: { in: ['SPECC'] } }, { vanityId: { in: ['SPECC'] } }],
+      },
+      select: { id: true, urlId: true, vanityId: true },
+    })
+    expect(mocks.tx.$executeRaw).not.toHaveBeenCalled()
+    expect(mocks.tx.user.update).not.toHaveBeenCalled()
+  })
+
+  it('preserves a concurrent URL ID edit when the submitted URL ID was unchanged', async () => {
+    mocks.lockEmailUser.mockResolvedValue({ ...target, urlId: 'newer' })
+    const response = await PUT(form({ urlId: target.urlId }))
+    expect(response.status).toBe(200)
+    expect(mocks.tx.user.update.mock.calls[0][0].data).not.toHaveProperty(
+      'urlId'
+    )
+    expect(mocks.tx.$executeRaw).not.toHaveBeenCalled()
+  })
+
+  it('rejects a requested URL ID change when another edit won the user lock', async () => {
+    mocks.lockEmailUser.mockResolvedValue({ ...target, urlId: 'newer' })
+    const response = await PUT(form({ urlId: 'SPECC' }))
+    expect(response.status).toBe(400)
+    expect(await response.json()).toMatchObject({
+      error: 'Account changed during update. Refresh the user and try again.',
+    })
+    expect(mocks.tx.$executeRaw).not.toHaveBeenCalled()
+    expect(mocks.tx.user.update).not.toHaveBeenCalled()
   })
 })

@@ -7,26 +7,14 @@ import {
   useState,
 } from 'react'
 
+import type { UserResponse } from '@/types/dto/user'
+
 import { apiRequest } from '@/lib/client/request'
 import { useRouter } from '@/lib/router/navigation'
 
 import { useToast } from './use-toast'
 
-export interface User {
-  id: string
-  name: string
-  email: string
-  image: string | null
-  roles: import('@/lib/permissions/catalog').RoleSummary[]
-  urlId: string
-  vanityId: string | null
-  storageUsed: number
-  invitedBy?: { id: string; name: string | null } | null
-  _count: {
-    files: number
-    shortenedUrls: number
-  }
-}
+export type User = UserResponse
 
 export interface PaginationData {
   total: number
@@ -47,9 +35,6 @@ export interface UserFormData {
 export interface UseUserManagementOptions {
   search?: string
   roleId?: string
-  onUserDeleted?: (userId: string) => void
-  onUserUpdated?: (user: User) => void
-  onUserCreated?: (user: User) => void
 }
 
 /** Counts a mutation as pending while it runs, however it ends. */
@@ -134,142 +119,118 @@ export function useUserManagement(options: UseUserManagementOptions = {}) {
     [toast, search, role]
   )
 
-  const createUser = useCallback(
-    (formData: UserFormData) =>
-      counted(setPendingMutations, async () => {
-        try {
-          const newUser = await apiRequest<User>('/api/users', {
-            body: formData,
-            fallback: 'Try again.',
-          })
+  const createUser = (formData: UserFormData) =>
+    counted(setPendingMutations, async () => {
+      try {
+        const newUser = await apiRequest<User>('/api/users', {
+          body: formData,
+          fallback: 'Try again.',
+        })
 
-          await fetchUsers(1)
+        await fetchUsers(1)
 
-          if (options.onUserCreated) {
-            options.onUserCreated(newUser)
-          }
+        toast({
+          title: 'User created',
+        })
 
-          toast({
-            title: 'User created',
-          })
+        return newUser
+      } catch (error) {
+        console.error('Error creating user:', error)
+        toast({
+          title: 'Couldn’t create user',
+          description: error instanceof Error ? error.message : 'Try again.',
+          variant: 'destructive',
+        })
+        throw error
+      }
+    })
 
-          return newUser
-        } catch (error) {
-          console.error('Error creating user:', error)
-          toast({
-            title: 'Couldn’t create user',
-            description: error instanceof Error ? error.message : 'Try again.',
-            variant: 'destructive',
-          })
-          throw error
-        }
-      }),
-    [fetchUsers, toast, options]
-  )
+  const updateUser = (userId: string, formData: UserFormData) =>
+    counted(setPendingMutations, async () => {
+      try {
+        const updatedUser = await apiRequest<User>('/api/users', {
+          method: 'PUT',
+          body: {
+            ...formData,
+            password: formData.password || undefined,
+            ...(formData.vanityId !== undefined
+              ? { vanityId: formData.vanityId?.trim() || null }
+              : {}),
+            id: userId,
+          },
+          fallback: 'Try again.',
+        })
 
-  const updateUser = useCallback(
-    (userId: string, formData: UserFormData) =>
-      counted(setPendingMutations, async () => {
-        try {
-          const updatedUser = await apiRequest<User>('/api/users', {
-            method: 'PUT',
-            body: {
-              ...formData,
-              password: formData.password || undefined,
-              ...(formData.vanityId !== undefined
-                ? { vanityId: formData.vanityId?.trim() || null }
-                : {}),
-              id: userId,
-            },
-            fallback: 'Try again.',
-          })
+        await fetchUsers(currentPage)
 
-          await fetchUsers(currentPage)
+        toast({
+          title: 'User updated',
+        })
 
-          if (options.onUserUpdated) {
-            options.onUserUpdated(updatedUser)
-          }
+        return updatedUser
+      } catch (error) {
+        console.error('Error updating user:', error)
+        toast({
+          title: 'Couldn’t update user',
+          description: error instanceof Error ? error.message : 'Try again.',
+          variant: 'destructive',
+        })
+        throw error
+      }
+    })
 
-          toast({
-            title: 'User updated',
-          })
+  const deleteUser = (userId: string) =>
+    counted(setPendingMutations, async () => {
+      try {
+        await apiRequest(`/api/users/${userId}`, {
+          method: 'DELETE',
+          fallback: 'Try again.',
+        })
 
-          return updatedUser
-        } catch (error) {
-          console.error('Error updating user:', error)
-          toast({
-            title: 'Couldn’t update user',
-            description: error instanceof Error ? error.message : 'Try again.',
-            variant: 'destructive',
-          })
-          throw error
-        }
-      }),
-    [currentPage, fetchUsers, toast, options]
-  )
+        await fetchUsers(currentPage)
 
-  const deleteUser = useCallback(
-    (userId: string) =>
-      counted(setPendingMutations, async () => {
-        try {
-          await apiRequest(`/api/users/${userId}`, {
-            method: 'DELETE',
-            fallback: 'Try again.',
-          })
+        toast({
+          title: 'User deleted',
+        })
 
-          await fetchUsers(currentPage)
+        router.refresh()
+      } catch (error) {
+        console.error('Error deleting user:', error)
+        toast({
+          title: 'Couldn’t delete user',
+          description: error instanceof Error ? error.message : 'Try again.',
+          variant: 'destructive',
+        })
+        throw error
+      }
+    })
 
-          if (options.onUserDeleted) {
-            options.onUserDeleted(userId)
-          }
+  const removeUserAvatar = (userId: string) =>
+    counted(setPendingMutations, async () => {
+      try {
+        await apiRequest(`/api/users/${userId}/avatar`, {
+          method: 'DELETE',
+          fallback: 'Try again.',
+        })
 
-          toast({
-            title: 'User deleted',
-          })
-
-          router.refresh()
-        } catch (error) {
-          console.error('Error deleting user:', error)
-          toast({
-            title: 'Couldn’t delete user',
-            description: error instanceof Error ? error.message : 'Try again.',
-            variant: 'destructive',
-          })
-          throw error
-        }
-      }),
-    [currentPage, fetchUsers, toast, router, options]
-  )
-
-  const removeUserAvatar = useCallback(
-    (userId: string) =>
-      counted(setPendingMutations, async () => {
-        try {
-          await apiRequest(`/api/users/${userId}/avatar`, {
-            method: 'DELETE',
-            fallback: 'Try again.',
-          })
-
-          setUsers((prevUsers) =>
-            prevUsers.map((user) =>
-              user.id === userId ? { ...user, image: null } : user
-            )
+        setUsers((prevUsers) =>
+          prevUsers.map((user) =>
+            user.id === userId ? { ...user, image: null } : user
           )
+        )
 
-          toast({
-            title: 'Avatar removed',
-          })
-        } catch (error) {
-          console.error('Error removing avatar:', error)
-          toast({
-            title: 'Couldn’t remove the avatar',
-            description: error instanceof Error ? error.message : 'Try again.',
-            variant: 'destructive',
-          })
-        }
-      }),
-    [toast]
-  )
+        toast({
+          title: 'Avatar removed',
+        })
+      } catch (error) {
+        console.error('Error removing avatar:', error)
+        toast({
+          title: 'Couldn’t remove the avatar',
+          description: error instanceof Error ? error.message : 'Try again.',
+          variant: 'destructive',
+        })
+      }
+    })
 
   return {
     users,

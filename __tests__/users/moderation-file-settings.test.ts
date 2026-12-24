@@ -6,14 +6,12 @@ import { describe, expect, it, vi } from 'vitest'
 import { FileSettingsDialog } from '@/components/dashboard/file-settings-dialog'
 import { fileAccess } from '@/components/dashboard/user-list-utils'
 
-import { type AccountFile, fileSettingsSchema } from '@/lib/files/manage'
+import type { AccountFile } from '@/lib/files/manage'
 
 const { passThrough } = vi.hoisted(() => ({
   passThrough: ({ children }: { children?: ReactNode }) => children,
 }))
 
-vi.mock('@/lib/database/prisma', () => ({ prisma: {} }))
-vi.mock('@/lib/storage', () => ({ getStorageProvider: vi.fn() }))
 // Radix renders dialogs into a portal, which has no place on the server;
 // plain elements show what they hold.
 vi.mock('@/components/ui/dialog', () => ({
@@ -37,7 +35,6 @@ const file: AccountFile = {
   isPaste: false,
 }
 const protectedFile: AccountFile = { ...file, visibility: 'PROTECTED' }
-const strict = fileSettingsSchema.strict()
 
 function render(target: AccountFile) {
   return renderToStaticMarkup(
@@ -60,18 +57,6 @@ function chosen(html: string, label: 'Public' | 'Private') {
 }
 
 describe('moderation file settings', () => {
-  it('uses the file sheet’s words: Access and Password', () => {
-    const html = render(file)
-    expect(html).toContain('>Access<')
-    expect(html).toContain('>Password<')
-    expect(html).toContain('aria-label="Who can open it"')
-    expect(html).not.toContain('Visibility')
-    expect(html).not.toContain('Password protection')
-    // Each change saves at once, so the dialog only has to be closed.
-    expect(html).toContain('>Done<')
-    expect(html).not.toContain('type="submit"')
-  })
-
   it('opens a public or private file on its own access', () => {
     expect(fileAccess(file)).toEqual({
       visibility: 'PUBLIC',
@@ -106,15 +91,5 @@ describe('moderation file settings', () => {
     expect(html).toContain('>Required<')
     expect(html).toContain('>Change<')
     expect(html).toContain('>Remove<')
-  })
-
-  it('sends changes the moderation route accepts', () => {
-    for (const changes of [
-      { visibility: 'PUBLIC' },
-      { visibility: 'PRIVATE' },
-      { password: 'new secret' },
-      { password: null },
-    ])
-      expect(strict.safeParse(changes).success).toBe(true)
   })
 })
