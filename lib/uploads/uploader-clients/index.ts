@@ -62,7 +62,6 @@ const clients = {
       includePointer: z.boolean(),
       captureMode,
       recordingMode,
-      delay: z.number().min(0).max(10000).optional(),
     })
   ),
   bash: uploaderClient('bash', z.object({})),

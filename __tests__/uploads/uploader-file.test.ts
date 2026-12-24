@@ -163,7 +163,6 @@ describe("a tool's switches", () => {
     expect(
       uploaderToolOptions('spectacle', {
         captureMode: 'fullscreen',
-        delay: 500,
       })
     ).toEqual({
       scriptType: 'screenshot',
@@ -171,7 +170,6 @@ describe("a tool's switches", () => {
       includePointer: false,
       captureMode: 'fullscreen',
       recordingMode: 'region',
-      delay: 500,
     })
   })
 
@@ -180,7 +178,6 @@ describe("a tool's switches", () => {
     expect(
       uploaderToolOptions('spectacle', { captureMode: '$(reboot)' })
     ).toBeNull()
-    expect(uploaderToolOptions('spectacle', { delay: 10_001 })).toBeNull()
   })
 
   it('drops what the tool has no switch for', () => {

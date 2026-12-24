@@ -70,9 +70,6 @@ export type SpectacleOptions = {
   includePointer: boolean
   captureMode: SpectacleCaptureMode
   recordingMode: SpectacleRecordingMode
-  /** Milliseconds before a screenshot, for API callers; the form has
-   * no control for it. */
-  delay?: number
 }
 
 /**
