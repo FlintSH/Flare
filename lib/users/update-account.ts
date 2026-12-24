@@ -139,5 +139,5 @@ export async function updateAccount<Select extends Prisma.UserSelect>(
       ...(roles && { roles }),
     },
     select,
-  }) as Promise<Prisma.UserGetPayload<{ select: Select }>>
+  })
 }

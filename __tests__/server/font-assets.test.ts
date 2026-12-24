@@ -1,7 +1,4 @@
-import {
-  resetAssetManifestCache,
-  setAssetManifestForTest,
-} from '@/server/html/manifest'
+import { setAssetManifestForTest } from '@/server/html/manifest'
 import { renderSpaShell } from '@/server/html/shell'
 import { serveStaticAsset } from '@/server/static'
 import {
@@ -28,7 +25,7 @@ function fontFaces(family: string) {
 }
 
 afterEach(() => {
-  resetAssetManifestCache()
+  setAssetManifestForTest()
   vi.restoreAllMocks()
   vi.unstubAllEnvs()
 })

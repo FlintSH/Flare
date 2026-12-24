@@ -1,10 +1,8 @@
-import {
-  resetAssetManifestCache,
-  setAssetManifestForTest,
-} from '@/server/html/manifest'
+import { setAssetManifestForTest } from '@/server/html/manifest'
 import { renderSpaShell } from '@/server/html/shell'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import type { Session } from '@/lib/auth/server'
 import { pageSetupStatus } from '@/lib/setup/status'
 
 const mocks = vi.hoisted(() => ({
@@ -35,7 +33,7 @@ async function renderShell(sessionLoader: () => Promise<unknown>) {
     sessionLoader().catch(() => undefined),
   ])
   const response = await renderSpaShell({
-    bootstrap: { setupComplete, session },
+    bootstrap: { setupComplete, session: session as Session | null },
   })
   expect(response.status).toBe(200)
   expect(response.headers.get('content-type')).toBe('text/html; charset=utf-8')
@@ -54,7 +52,7 @@ beforeEach(() => {
 })
 
 afterEach(() => {
-  resetAssetManifestCache()
+  setAssetManifestForTest()
 })
 
 describe('SPA HTML shell', () => {
@@ -103,7 +101,7 @@ describe('SPA HTML shell', () => {
 
   it('safely escapes script-breaking characters and line separators in bootstrap JSON', async () => {
     const payload = {
-      xss: '</script><script>alert(1)</script>&\u2028\u2029',
+      title: '</script><script>alert(1)</script>&\u2028\u2029',
     }
     const response = await renderSpaShell({ bootstrap: payload })
     const html = await response.text()

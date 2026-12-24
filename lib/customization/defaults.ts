@@ -162,6 +162,12 @@ export const DEFAULT_APPEARANCE: AppearanceDocument = {
   },
 }
 
+/** What appearance recovery shows instead of the instance's own look. */
+export const RECOVERY_APPEARANCE: AppearanceDocument = {
+  ...DEFAULT_APPEARANCE,
+  theme: { ...DEFAULT_APPEARANCE.theme, enabled: true },
+}
+
 export function resolveShareStyle(
   options: unknown,
   fallback: ShareStyle

@@ -5,7 +5,7 @@ import type { AppearanceDocument } from '@/lib/customization/schema'
 import { cn } from '@/lib/utils'
 
 import { escapeAttr, escapeHtml } from './escape'
-import { iconSvg } from './icons'
+import { icon } from './icons'
 
 export const publicColumnClassName = 'mx-auto w-full min-w-0 max-w-7xl px-4'
 
@@ -46,7 +46,7 @@ export function renderDynamicBackground(
 </div>`
 }
 
-export function renderInstanceBrand(appearance: AppearanceDocument): string {
+function renderInstanceBrand(appearance: AppearanceDocument): string {
   const { brand } = appearance
   const light = brand.logoLight || brand.logoDark
   const dark = brand.logoDark || brand.logoLight
@@ -75,7 +75,7 @@ export function renderPublicHeader(
 export function renderPublicBackLink(target: PublicBackLinkTarget): string {
   return `<div class="flex min-w-0">
 <a href="${escapeAttr(target.href)}" class="inline-flex min-w-0 items-center gap-1.5 rounded-md text-sm font-medium text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background">
-${iconSvg.arrowLeft('h-4 w-4 shrink-0')}
+${icon('arrowLeft', 'h-4 w-4 shrink-0')}
 <span class="truncate">Back to ${escapeHtml(target.label)}</span>
 </a>
 </div>`
@@ -89,7 +89,7 @@ export function renderFooter(appearance: AppearanceDocument): string {
   return `<footer class="relative z-10 mx-auto w-full max-w-7xl px-4 py-6">
 <div class="${cn(pagePanelClassName, 'flex flex-col items-start justify-between gap-3 py-4 sm:flex-row sm:items-center px-6')}">
 <p class="text-balance text-sm leading-relaxed text-muted-foreground">${escapeHtml(appearance.brand.footerText)}</p>
-<a href="https://github.com/FlintSH/flare" target="_blank" rel="noopener noreferrer" data-flare-control="" class="${githubBtnClass}">${iconSvg.github()}View on GitHub</a>
+<a href="https://github.com/FlintSH/flare" target="_blank" rel="noopener noreferrer" data-flare-control="" class="${githubBtnClass}">${icon('github')}View on GitHub</a>
 </div>
 </footer>`
 }
@@ -161,7 +161,7 @@ export function renderFilePasswordForm(
         invalid
           ? 'border-danger/30 bg-danger/10 [&>svg]:text-danger'
           : 'border-warning/30 bg-warning/10 [&>svg]:text-warning'
-      )}">${invalid ? iconSvg.alertCircle() : iconSvg.clock()}<div class="text-pretty text-sm leading-relaxed [overflow-wrap:anywhere]">${escapeHtml(problem.message)}</div></div>`
+      )}">${invalid ? icon('alertCircle') : icon('clock')}<div class="text-pretty text-sm leading-relaxed [overflow-wrap:anywhere]">${escapeHtml(problem.message)}</div></div>`
     : ''
 
   return `<form method="GET" class="flex flex-col gap-4" action="${escapeAttr(action)}">

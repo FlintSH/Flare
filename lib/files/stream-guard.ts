@@ -417,7 +417,6 @@ export function toGuardedWebStream(
   let released = false
   let timer: ReturnType<typeof setTimeout> | undefined
   let reader: ReadableStreamDefaultReader<Uint8Array> | undefined
-  let pulling = false
   let terminalError: Error | null = null
   let abortPull: ((error: Error) => void) | null = null
 
@@ -466,10 +465,6 @@ export function toGuardedWebStream(
     } else {
       timer.refresh()
     }
-    // Keep the timer alive while a reader is actively waiting for a chunk;
-    // unref while idle so an unconsumed test response does not delay exit.
-    if (pulling) timer.ref?.()
-    else timer.unref?.()
   }
 
   // Keep errors handled even if nobody reads the stream before it fails.
@@ -494,7 +489,6 @@ export function toGuardedWebStream(
         return
       }
       reader ??= source.getReader()
-      pulling = true
       touch()
       try {
         const readPromise = reader.read()
@@ -524,7 +518,6 @@ export function toGuardedWebStream(
             }
           )
         })
-        pulling = false
         if (done) {
           release()
           controller.close()
@@ -548,13 +541,11 @@ export function toGuardedWebStream(
         touch()
         controller.enqueue(value)
       } catch (error) {
-        pulling = false
         destroy(error instanceof Error ? error : undefined)
         controller.error(error)
       }
     },
     cancel(reason) {
-      pulling = false
       const wake = abortPull
       abortPull = null
       release()

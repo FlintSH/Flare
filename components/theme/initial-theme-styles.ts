@@ -1,5 +1,5 @@
 import { DEFAULT_CONFIG, type FlareConfig } from '@/lib/config'
-import { DEFAULT_APPEARANCE } from '@/lib/customization/defaults'
+import { RECOVERY_APPEARANCE } from '@/lib/customization/defaults'
 import {
   defaultClassicColors,
   legacyColors,
@@ -21,10 +21,7 @@ export function initialThemeStyles(
       )),
   }
   const appearance = recovery
-    ? {
-        ...DEFAULT_APPEARANCE,
-        theme: { ...DEFAULT_APPEARANCE.theme, enabled: true },
-      }
+    ? RECOVERY_APPEARANCE
     : config.settings.customization.published
 
   const cssVariables = Object.entries(customColors)

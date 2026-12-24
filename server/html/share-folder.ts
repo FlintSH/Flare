@@ -21,7 +21,7 @@ import { DOCUMENT_CACHE_CONTROL, htmlResponse } from '@/lib/http/document'
 import { cn, formatFileSize } from '@/lib/utils'
 
 import { escapeAttr, escapeHtml } from './escape'
-import { fileTypeIconSvg, iconSvg } from './icons'
+import { fileTypeIconSvg, icon } from './icons'
 import { renderNotFoundPage } from './not-found'
 import {
   pagePanelClassName,
@@ -32,10 +32,10 @@ import {
   renderPublicHeader,
   renderPublicState,
 } from './public-chrome'
-import { normalizeShellConfig, renderZeroJsDocument } from './shell'
+import { renderZeroJsDocument } from './shell'
 
 const SHARE_TOKEN_RE = /^[A-Za-z0-9_-]{20,100}$/
-const TILE_THUMBNAIL_WIDTHS = [256, 384, 640, 750, 828, 1080] as const
+const TILE_THUMBNAIL_WIDTHS = [256, 384, 640, 828, 1080] as const
 
 const SHARED_FOLDER_HEAD_EXTRA = [
   '<meta name="robots" content="noindex, nofollow">',
@@ -43,7 +43,7 @@ const SHARED_FOLDER_HEAD_EXTRA = [
 ].join('\n')
 
 function renderVideoBadge(): string {
-  return `<span aria-hidden="true" class="pointer-events-none absolute inset-0 m-auto flex h-11 w-11 items-center justify-center rounded-full bg-black/55 text-white shadow-sm ring-1 ring-white/15 backdrop-blur-sm">${iconSvg.play('ml-0.5 h-5 w-5 fill-current')}</span>`
+  return `<span aria-hidden="true" class="pointer-events-none absolute inset-0 m-auto flex h-11 w-11 items-center justify-center rounded-full bg-black/55 text-white shadow-sm ring-1 ring-white/15 backdrop-blur-sm">${icon('play', 'ml-0.5 h-5 w-5 fill-current')}</span>`
 }
 
 /**
@@ -63,9 +63,7 @@ function renderTileThumbnail(
   return `<img src="${escapeAttr(defaultSrc)}" srcset="${escapeAttr(srcSet)}" sizes="(min-width: 1024px) 40vw, (min-width: 768px) 50vw, (min-width: 480px) 75vw, 100vw" alt="" loading="lazy" decoding="async" class="absolute inset-0 h-full w-full object-cover" onerror="this.hidden=true;if(this.nextElementSibling)this.nextElementSibling.hidden=false"><span hidden class="items-center justify-center [&:not([hidden])]:flex">${fallbackIconHtml}</span>${video ? renderVideoBadge() : ''}`
 }
 
-/**
- * Render Flare's 100% Zero-JS shared folder page (`/s/folders/[token]`).
- */
+/** Render the shared folder page (`/s/folders/[token]`). */
 export async function renderSharedFolderPage(
   request: Request,
   params: { token: string }
@@ -86,7 +84,7 @@ export async function renderSharedFolderPage(
     return renderNotFoundPage()
   }
 
-  const config = normalizeShellConfig(await getConfig())
+  const config = await getConfig()
   const appearance = config.settings.customization.published
   const { sharing } = appearance
   const showFooter = showsShareFooter(
@@ -123,7 +121,7 @@ ${folder.files
     const previewInner = image
       ? renderTileThumbnail(image.url, image.video, iconHtml)
       : file.hasPassword
-        ? iconSvg.lock(iconClassName)
+        ? icon('lock', iconClassName)
         : iconHtml
 
     const tileName =
@@ -133,7 +131,7 @@ ${folder.files
       : ''
 
     const subtitleHtml = file.hasPassword
-      ? `${iconSvg.lock('h-3 w-3')}Password required`
+      ? `${icon('lock', 'h-3 w-3')}Password required`
       : `<span class="truncate">${escapeHtml(facts.join(' · '))}</span>`
 
     return `<li class="min-w-0">
@@ -141,7 +139,7 @@ ${folder.files
 <div class="${previewBoxClass}">${previewInner}</div>
 <div class="space-y-1.5 p-3.5">
 <h2 class="truncate text-sm font-semibold"${titleAttr}>${escapeHtml(tileName)}</h2>
-<p class="flex items-center gap-1.5 text-xs text-muted-foreground">${subtitleHtml}${iconSvg.arrowRight('ml-auto h-4 w-4 shrink-0 transition-transform group-hover:translate-x-0.5 group-hover:text-foreground')}</p>
+<p class="flex items-center gap-1.5 text-xs text-muted-foreground">${subtitleHtml}${icon('arrowRight', 'ml-auto h-4 w-4 shrink-0 transition-transform group-hover:translate-x-0.5 group-hover:text-foreground')}</p>
 </div>
 </a>
 </li>`
@@ -149,7 +147,7 @@ ${folder.files
   .join('\n')}
 </ul>`
     : `<div class="px-6 py-20 text-center">
-${iconSvg.folderOpen('mx-auto mb-4 h-10 w-10 text-muted-foreground')}
+${icon('folderOpen', 'mx-auto mb-4 h-10 w-10 text-muted-foreground')}
 <h2 class="font-medium">No shared files yet</h2>
 </div>`
 
@@ -159,8 +157,8 @@ ${iconSvg.folderOpen('mx-auto mb-4 h-10 w-10 text-muted-foreground')}
       ? `<nav aria-label="Shared folder pages" class="flex flex-wrap items-center justify-between gap-3 border-t border-border/60 px-6 py-4">
 <p class="text-sm tabular-nums text-muted-foreground">Page ${escapeHtml(folder.page.toLocaleString('en-US'))} of ${escapeHtml(folder.pageCount.toLocaleString('en-US'))}</p>
 <div class="flex gap-2">
-${folder.page > 1 ? `<a href="?page=${folder.page - 1}" data-flare-control="" class="${navBtnClass}">${iconSvg.arrowLeft()}Previous</a>` : ''}
-${folder.page < folder.pageCount ? `<a href="?page=${folder.page + 1}" data-flare-control="" class="${navBtnClass}">Next${iconSvg.arrowRight()}</a>` : ''}
+${folder.page > 1 ? `<a href="?page=${folder.page - 1}" data-flare-control="" class="${navBtnClass}">${icon('arrowLeft')}Previous</a>` : ''}
+${folder.page < folder.pageCount ? `<a href="?page=${folder.page + 1}" data-flare-control="" class="${navBtnClass}">Next${icon('arrowRight')}</a>` : ''}
 </div>
 </nav>`
       : ''
@@ -173,7 +171,7 @@ ${renderPublicHeader(appearance)}
 <section class="${cn(pagePanelClassName, 'overflow-hidden p-0 sm:p-0')}" data-flare-surface="">
 <div class="flex items-start gap-4 border-b border-border/60 p-6 sm:gap-5">
 <div class="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl border bg-muted/30 text-foreground sm:h-14 sm:w-14">
-${iconSvg.folderOpen('h-6 w-6 sm:h-7 sm:w-7')}
+${icon('folderOpen', 'h-6 w-6 sm:h-7 sm:w-7')}
 </div>
 <div class="min-w-0 space-y-1.5">
 <p class="text-xs font-semibold uppercase tracking-[0.1em] text-muted-foreground">Shared folder</p>
@@ -201,7 +199,7 @@ ${showFooter ? renderFooter(appearance) : ''}
 }
 
 /**
- * Render Flare's 100% Zero-JS protected shared-folder file prompt or redirect
+ * Send the visitor on to a shared folder's file, or ask for its password
  * (`/s/folders/[token]/files/[fileId]`).
  */
 export async function renderSharedFolderFilePage(
@@ -252,7 +250,7 @@ export async function renderSharedFolderFilePage(
     return renderNotFoundPage()
   }
 
-  const config = normalizeShellConfig(await getConfig())
+  const config = await getConfig()
   const appearance = config.settings.customization.published
   const showFooter = showsShareFooter(
     appearance,
@@ -261,7 +259,7 @@ export async function renderSharedFolderFilePage(
 
   const bodyHtml = renderPublicState({
     appearance,
-    iconHtml: iconSvg.lock('h-6 w-6'),
+    iconHtml: icon('lock', 'h-6 w-6'),
     title: FILE_PASSWORD_TITLE,
     description: FILE_PASSWORD_DESCRIPTION,
     showFooter,

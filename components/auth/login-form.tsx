@@ -1,6 +1,5 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useState } from 'react'
 
-import { consumeEarlyLoginState } from '@/client/bootstrap'
 import { ArrowLeft, Fingerprint, ShieldCheck } from 'lucide-react'
 
 import { AuthFooter, authLinkClassName } from '@/components/auth/auth-shell'
@@ -101,63 +100,7 @@ export function LoginForm({
   const twoFactorRequired = pending !== null
   const [useRecoveryCode, setUseRecoveryCode] = useState(false)
   const [passkeyRecovery, setPasskeyRecovery] = useState(false)
-  const formRef = useRef<HTMLFormElement>(null)
-  const earlySubmitRef = useRef<Credentials | null>(null)
   const busy = loading !== null
-
-  useLayoutEffect(() => {
-    const early = consumeEarlyLoginState()
-    if (!early) return
-    const form = formRef.current
-    if (form) {
-      const emailInput = form.elements.namedItem(
-        'email'
-      ) as HTMLInputElement | null
-      const passwordInput = form.elements.namedItem(
-        'password'
-      ) as HTMLInputElement | null
-      if (emailInput && early.email) emailInput.value = early.email
-      if (passwordInput && early.password) passwordInput.value = early.password
-      const focusTarget =
-        early.activeId === 'email'
-          ? emailInput
-          : early.activeId === 'password'
-            ? passwordInput
-            : null
-      if (focusTarget) {
-        focusTarget.focus({ preventScroll: true })
-        if (
-          typeof early.selectionStart === 'number' &&
-          typeof early.selectionEnd === 'number'
-        ) {
-          try {
-            focusTarget.setSelectionRange(
-              early.selectionStart,
-              early.selectionEnd
-            )
-          } catch {
-            // Some input types do not support selection ranges.
-          }
-        }
-      }
-    }
-    if (early.submitted && early.email && early.password) {
-      earlySubmitRef.current = {
-        email: early.email,
-        password: early.password,
-      }
-    }
-  }, [])
-
-  useEffect(() => {
-    const queued = earlySubmitRef.current
-    if (!queued) return
-    earlySubmitRef.current = null
-    setLoading('password')
-    setError(null)
-    void signInWithPassword(new FormData(), queued)
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- one-shot handoff from pre-rendered login shell
-  }, [])
 
   function finishSignIn() {
     // Only allow these fixed callbacks on the current origin.
@@ -257,7 +200,7 @@ export function LoginForm({
   }
 
   return (
-    <form ref={formRef} onSubmit={onSubmit} aria-busy={busy}>
+    <form onSubmit={onSubmit} aria-busy={busy}>
       <div className="space-y-4">
         {passkeyRecovery ? (
           <PasskeyRecoveryFields busy={busy} />

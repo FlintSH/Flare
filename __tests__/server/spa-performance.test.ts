@@ -1,18 +1,9 @@
-// @vitest-environment jsdom
-import {
-  captureEarlyLoginState,
-  consumeEarlyLoginState,
-} from '@/client/bootstrap'
 import {
   getShareIslandAssets,
   getSpaAssets,
-  resetAssetManifestCache,
   setAssetManifestForTest,
 } from '@/server/html/manifest'
-import { renderSpaShell } from '@/server/html/shell'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-
-import { DEFAULT_CONFIG } from '@/lib/config'
 
 const TEST_MANIFEST = {
   'client/main.tsx': {
@@ -58,7 +49,7 @@ describe('SPA active-route modulepreload and share-island isolation', () => {
   })
 
   afterEach(() => {
-    resetAssetManifestCache()
+    setAssetManifestForTest()
   })
 
   it('preloads active route chunks for /dashboard and /auth/login while isolating share-island', () => {
@@ -104,101 +95,5 @@ describe('SPA active-route modulepreload and share-island isolation', () => {
           href.includes('vendor-dashboard')
       )
     ).toBe(false)
-  })
-})
-
-describe('SSR login shell and early input handoff', () => {
-  beforeEach(() => {
-    setAssetManifestForTest(TEST_MANIFEST)
-  })
-
-  afterEach(() => {
-    resetAssetManifestCache()
-    document.body.innerHTML = ''
-    delete window.__FLARE_EARLY_LOGIN__
-    consumeEarlyLoginState()
-  })
-
-  it('renders an immediate login form in #root for /auth/login and escapes untrusted copy', async () => {
-    const res = await renderSpaShell({
-      config: DEFAULT_CONFIG,
-      bootstrap: {
-        path: '/auth/login',
-        page: {
-          kind: 'login',
-          agentWaiting: true,
-          registrationsEnabled: false,
-          disabledMessage: '<script>alert(1)</script>Closed',
-          oidcEnabled: true,
-          oidcButtonText: 'SSO & "Team"',
-          oidcAutoRedirect: false,
-          recoveryEnabled: true,
-          errorCode: 'OAuthSignin',
-        },
-      },
-    })
-    const html = await res.text()
-
-    expect(html).toContain('<div id="root" data-ssr-login="1">')
-    expect(html).toContain('id="email"')
-    expect(html).toContain('id="password"')
-    expect(html).toContain('Sign in to connect an agent to this account.')
-    expect(html).toContain('Forgot your password?')
-    expect(html).toContain('&lt;script&gt;alert(1)&lt;/script&gt;Closed')
-    expect(html).toContain('SSO &amp; &quot;Team&quot;')
-    expect(html).not.toContain('<script>alert(1)</script>')
-    expect(html).toContain('rel="modulepreload"')
-    expect(html).toContain('auth-login')
-  })
-
-  it('skips the SSR password form when oidcAutoRedirect is enabled', async () => {
-    const res = await renderSpaShell({
-      config: DEFAULT_CONFIG,
-      bootstrap: {
-        path: '/auth/login',
-        page: {
-          kind: 'login',
-          agentWaiting: false,
-          registrationsEnabled: false,
-          disabledMessage: '',
-          oidcEnabled: true,
-          oidcButtonText: 'Sign in with SSO',
-          oidcAutoRedirect: true,
-          recoveryEnabled: false,
-        },
-      },
-    })
-    const html = await res.text()
-    expect(html).toContain('<div id="root"></div>')
-    expect(html).not.toContain('data-ssr-login="1"')
-  })
-
-  it('captures typed credentials, focus, and early submit before React mounts, then clears them', () => {
-    const root = document.createElement('div')
-    root.innerHTML =
-      '<form><input id="email" value="alice@example.com"><input id="password" value="s3cret!"></form>'
-    document.body.appendChild(root)
-    const email = root.querySelector<HTMLInputElement>('#email')!
-    email.focus()
-    email.setSelectionRange(2, 5)
-    window.__FLARE_EARLY_LOGIN__ = {
-      email: 'alice@example.com',
-      password: 's3cret!',
-      submitted: true,
-    }
-
-    captureEarlyLoginState(root)
-    expect(window.__FLARE_EARLY_LOGIN__).toBeUndefined()
-
-    const captured = consumeEarlyLoginState()
-    expect(captured).toEqual({
-      email: 'alice@example.com',
-      password: 's3cret!',
-      submitted: true,
-      activeId: 'email',
-      selectionStart: 2,
-      selectionEnd: 5,
-    })
-    expect(consumeEarlyLoginState()).toBeNull()
   })
 })
