@@ -1,5 +1,3 @@
-'use client'
-
 import { useEffect, useRef, useState } from 'react'
 
 import { useQuery, useQueryClient } from '@tanstack/react-query'
@@ -371,7 +369,7 @@ function IndexAction({
   if (missing <= 0)
     return (
       <p className="flex items-center gap-2 text-sm text-muted-foreground">
-        <CircleCheck className="h-4 w-4 text-success" aria-hidden />
+        <CircleCheck className="h-4 w-4 text-success" />
         Every file is indexed.
       </p>
     )
@@ -519,10 +517,7 @@ export function SearchIndexing({
           <span className="ml-auto text-right font-normal tabular-nums text-muted-foreground">
             {!expanded && indexSummary(status)}
           </span>
-          <ChevronDown
-            className="size-4 shrink-0 text-muted-foreground group-data-[state=open]:rotate-180"
-            aria-hidden
-          />
+          <ChevronDown className="size-4 shrink-0 text-muted-foreground group-data-[state=open]:rotate-180" />
         </CollapsibleTrigger>
       </h3>
       <CollapsibleContent className="space-y-4 pt-2">
