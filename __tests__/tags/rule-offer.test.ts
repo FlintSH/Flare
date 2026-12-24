@@ -180,17 +180,11 @@ describe('in-use line (savedUses / usedByLine)', () => {
       {
         name: 'ShareX',
         uploadOptions: { tagIds: ['t-used'], folderId: 'f-inbox' },
-        revokedAt: null,
-      },
-      {
-        name: 'Old CLI',
-        uploadOptions: { tagIds: ['t-used'], folderId: 'f-inbox' },
-        revokedAt: '2026-01-01T00:00:00.000Z',
       },
     ],
   }
 
-  it('lists the Default first, then other profiles and active connections, skipping revoked tokens', () => {
+  it('lists the Default first, then other profiles and connections', () => {
     expect(savedUses(lists, { tagId: 't-used' })).toEqual([
       'the Default',
       'Blog',
@@ -300,7 +294,6 @@ describe('TagManager UI', () => {
                 {
                   name: 'ShareX',
                   uploadOptions: { tagIds: ['t-ruled'] },
-                  revokedAt: null,
                 },
               ],
             },

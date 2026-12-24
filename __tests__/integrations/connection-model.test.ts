@@ -10,7 +10,6 @@ import {
   expiryChoices,
   listConnections,
   permissionSummary,
-  profileGone,
   settingsFields,
   startingDraft,
   tokenChanges,
@@ -34,7 +33,6 @@ const token = (changes: Partial<Token> = {}): Token => ({
   uploadOptions: null,
   tool: null,
   expiresAt: null,
-  revokedAt: null,
   lastUsedAt: null,
   createdAt: at(-10),
   ...changes,
@@ -60,13 +58,10 @@ describe('what a token is', () => {
     expect(tokenTool(token({ tool: 'a-tool-from-later' }))).toBeNull()
   })
 
-  it('is revoked before it is expired, and live until its expiry passes', () => {
+  it('is live until its expiry passes', () => {
     expect(tokenState(token(), NOW)).toBe('live')
     expect(tokenState(token({ expiresAt: at(1) }), NOW)).toBe('live')
     expect(tokenState(token({ expiresAt: at(0) }), NOW)).toBe('expired')
-    expect(
-      tokenState(token({ expiresAt: at(-1), revokedAt: at(-2) }), NOW)
-    ).toBe('revoked')
   })
 })
 
@@ -80,11 +75,10 @@ describe('the one list of connections', () => {
     lastUsedAt: null,
   })
 
-  it('mixes tokens and agents newest first, with revoked tokens last', () => {
+  it('mixes tokens and agents newest first', () => {
     const rows = listConnections(
       [
         token({ id: 'old', createdAt: at(-30) }),
-        token({ id: 'revoked', createdAt: at(-1), revokedAt: at(0) }),
         token({ id: 'new', createdAt: at(-2) }),
         token({ id: 'expired', createdAt: at(-20), expiresAt: at(-5) }),
       ],
@@ -96,11 +90,10 @@ describe('the one list of connections', () => {
       'agent:agent',
       'token:expired',
       'token:old',
-      'token:revoked',
     ])
     expect(
       rows.flatMap((row) => (row.type === 'token' ? [row.state] : []))
-    ).toEqual(['live', 'expired', 'live', 'revoked'])
+    ).toEqual(['live', 'expired', 'live'])
   })
 
   it('leaves the lists it was given in the order they came', () => {
@@ -176,21 +169,6 @@ describe('what a command sends for upload settings', () => {
       profileId: 'blog',
       uploadOptions: { visibility: 'PRIVATE' },
     })
-  })
-
-  it('starts a form on the Default when the token’s profile is gone', () => {
-    const orphan = { profileId: 'deleted', uploadOptions: null }
-    expect(connectionSettings(orphan, [{ id: 'blog' }])).toEqual({
-      profileId: null,
-      options: {},
-    })
-    expect(connectionSettings(orphan, [{ id: 'deleted' }]).profileId).toBe(
-      'deleted'
-    )
-    // Without the list of profiles nothing is known to be gone.
-    expect(connectionSettings(orphan).profileId).toBe('deleted')
-    expect(profileGone({ profileId: 'blog' }, undefined)).toBe(false)
-    expect(profileGone({ profileId: null }, [])).toBe(false)
   })
 })
 
@@ -331,16 +309,6 @@ describe('what an edit sends', () => {
     ).toEqual({ uploadOptions: { visibility: 'PRIVATE' } })
   })
 
-  it('moves a token off a profile that is gone', () => {
-    const orphan = token({ profileId: 'deleted' })
-    // The form starts on the Default once the profile is known to be gone.
-    expect(
-      changesTo(orphan, { settings: connectionSettings(orphan, []) })
-    ).toEqual({ profileId: null })
-    // Not while the list of profiles is unknown.
-    expect(changesTo(orphan, {})).toBeNull()
-  })
-
   it('sends an expiry only when one is picked', () => {
     const expiring = token({ expiresAt: at(-3) })
     expect(changesTo(expiring, {})).toBeNull()
@@ -446,60 +414,49 @@ describe('what a row says a connection uploads with', () => {
   })
 
   it('starts from the default profile when the connection names none', () => {
-    expect(says({})).toEqual({
-      summary: 'Private · Never expires · Unfiled',
-    })
+    expect(says({})).toBe('Private · Never expires · Unfiled')
   })
 
   it('names the tags once it has them, and counts them until then', () => {
-    expect(says({ profileId: 'blog' }, { tags })).toEqual({
-      summary: 'Public · Never expires · into Posts · wip',
-    })
-    expect(says({ uploadOptions: { tagIds: ['a', 'b'] } }, { tags })).toEqual({
-      summary: 'Private · Never expires · Unfiled · blog, wip',
-    })
+    expect(says({ profileId: 'blog' }, { tags })).toBe(
+      'Public · Never expires · into Posts · wip'
+    )
+    expect(says({ uploadOptions: { tagIds: ['a', 'b'] } }, { tags })).toBe(
+      'Private · Never expires · Unfiled · blog, wip'
+    )
     // A tag whose name is not known yet is counted with the rest.
-    expect(
-      says({ uploadOptions: { tagIds: ['a', 'gone'] } }, { tags })
-    ).toEqual({ summary: 'Private · Never expires · Unfiled · 2 tags' })
+    expect(says({ uploadOptions: { tagIds: ['a', 'gone'] } }, { tags })).toBe(
+      'Private · Never expires · Unfiled · 2 tags'
+    )
   })
 
   it('names the profile for a role that cannot read what it sets', () => {
     // Without the profiles' settings the row would show the Default's.
-    expect(says({ profileId: 'blog' }, { profiles: null })).toEqual({
-      summary: 'Blog profile',
-    })
+    expect(says({ profileId: 'blog' }, { profiles: null })).toBe('Blog profile')
     expect(boundProfile({ profileId: 'blog' }, known)).toEqual(known[1])
     expect(boundProfile({ profileId: 'deleted' }, known)).toBeNull()
     expect(boundProfile({ profileId: null }, known)).toBeNull()
   })
 
   it('puts the connection’s own settings over its profile', () => {
-    expect(says({ profileId: 'blog' })).toEqual({
-      summary: 'Public · Never expires · into Posts · 1 tag',
-    })
+    expect(says({ profileId: 'blog' })).toBe(
+      'Public · Never expires · into Posts · 1 tag'
+    )
     expect(
       says({
         profileId: 'blog',
         uploadOptions: { visibility: 'PRIVATE', folderId: null },
       })
-    ).toEqual({ summary: 'Private · Never expires · Unfiled · 1 tag' })
+    ).toBe('Private · Never expires · Unfiled · 1 tag')
   })
 
   it('leaves out a folder that is gone, once the folders are known', () => {
-    expect(says({ profileId: 'blog' }, { folders: [] })).toEqual({
-      summary: 'Public · Never expires · Unfiled · 1 tag',
-    })
-    expect(says({ profileId: 'blog' }, { folders: null })).toEqual({
-      summary: 'Public · Never expires · into a folder · 1 tag',
-    })
-  })
-
-  it('says the profile is gone, whatever else is known', () => {
-    expect(says({ profileId: 'deleted' })).toEqual({ problem: 'profile-gone' })
-    expect(says({ profileId: 'deleted' }, { profiles: undefined })).toEqual({
-      problem: 'profile-gone',
-    })
+    expect(says({ profileId: 'blog' }, { folders: [] })).toBe(
+      'Public · Never expires · Unfiled · 1 tag'
+    )
+    expect(says({ profileId: 'blog' }, { folders: null })).toBe(
+      'Public · Never expires · into a folder · 1 tag'
+    )
   })
 
   it('waits for the profiles, and starts from the base without them', () => {
@@ -512,9 +469,9 @@ describe('what a row says a connection uploads with', () => {
           base: { ...UPLOAD_DEFAULTS, visibility: 'PRIVATE' },
         }
       )
-    ).toEqual({ summary: 'Private · Never expires · Unfiled · 2 tags' })
-    expect(says({}, { profiles: null })).toEqual({
-      summary: 'Public · Never expires · Unfiled',
-    })
+    ).toBe('Private · Never expires · Unfiled · 2 tags')
+    expect(says({}, { profiles: null })).toBe(
+      'Public · Never expires · Unfiled'
+    )
   })
 })

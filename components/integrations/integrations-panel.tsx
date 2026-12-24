@@ -1,5 +1,3 @@
-'use client'
-
 import { AlertCircle } from 'lucide-react'
 
 import { PermissionGate } from '@/components/roles/permission-gate'
@@ -14,7 +12,6 @@ import { usePermissions } from '@/hooks/use-permissions'
 import { ConnectionsCard } from './connections-card'
 import { DeliveryHistory } from './delivery-history'
 import type { ConnectionsEnv, Snapshot } from './types'
-import { mcpAddress, useOrigin } from './use-origin'
 import { WebhooksCard } from './webhooks-card'
 
 /**
@@ -22,11 +19,9 @@ import { WebhooksCard } from './webhooks-card'
  * account, its webhooks, and what the webhooks delivered.
  */
 export function IntegrationsPanel({
-  embedded = false,
   active = true,
   uploadBase,
 }: {
-  embedded?: boolean
   /** False while the panel's section is hidden; it then stops polling. */
   active?: boolean
   /**
@@ -36,7 +31,6 @@ export function IntegrationsPanel({
   uploadBase?: EffectiveUploadSettings
 }) {
   const { can, user } = usePermissions()
-  const origin = useOrigin()
   // Delivery statuses change on their own, so a visible panel polls.
   const snapshot = useAccountQuery<Snapshot>(
     'integrations',
@@ -55,7 +49,10 @@ export function IntegrationsPanel({
     can,
     mcpOn,
     administration: mcpOn && (data?.mcp?.administration ?? false),
-    agentUrl: mcpOn && data?.mcp ? mcpAddress(data.mcp, origin) : null,
+    agentUrl:
+      mcpOn && data?.mcp
+        ? (data.mcp.url ?? `${window.location.origin}/api/mcp`)
+        : null,
     tools: allows(user, 'uploaderTools'),
     profiles: data?.profiles ?? [],
     // A role that lists its profiles gets what a chosen profile inherits
@@ -65,15 +62,13 @@ export function IntegrationsPanel({
   }
 
   return (
-    <div
-      className={
-        embedded
-          ? 'min-w-0 space-y-6'
-          : 'container mx-auto max-w-6xl space-y-6 pb-10'
-      }
-    >
-      {!embedded && <PanelHeading />}
-      {error && <ErrorAlert error={error} />}
+    <div className="min-w-0 space-y-6">
+      {error && (
+        <Alert variant="destructive">
+          <AlertCircle />
+          <AlertDescription>{error}</AlertDescription>
+        </Alert>
+      )}
       <PermissionGate permission="tokens.manage">
         <ConnectionsCard data={data} env={env} />
       </PermissionGate>
@@ -82,22 +77,5 @@ export function IntegrationsPanel({
         <DeliveryHistory data={data} refresh={snapshot.refetch} />
       </PermissionGate>
     </div>
-  )
-}
-
-function PanelHeading() {
-  return (
-    <h1 className="text-balance text-2xl font-semibold tracking-tight sm:text-3xl">
-      Integrations
-    </h1>
-  )
-}
-
-function ErrorAlert({ error }: { error: string }) {
-  return (
-    <Alert variant="destructive">
-      <AlertCircle aria-hidden="true" />
-      <AlertDescription>{error}</AlertDescription>
-    </Alert>
   )
 }

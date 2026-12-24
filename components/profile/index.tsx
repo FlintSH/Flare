@@ -165,7 +165,6 @@ export function ProfileClient({
       <PreferencesPanel active={displayedSection === 'integrations'}>
         <Suspense fallback={<SectionFallback />}>
           <IntegrationsPanel
-            embedded
             active={displayedSection === 'integrations'}
             uploadBase={uploadBase}
           />

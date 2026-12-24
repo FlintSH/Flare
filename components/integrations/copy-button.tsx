@@ -1,5 +1,3 @@
-'use client'
-
 import { useEffect, useRef, useState } from 'react'
 
 import { Check, Copy } from 'lucide-react'
@@ -50,11 +48,7 @@ export function CopyButton({
         onClick={() => void copy()}
         {...props}
       >
-        {state === 'copied' ? (
-          <Check aria-hidden="true" />
-        ) : (
-          <Copy aria-hidden="true" />
-        )}
+        {state === 'copied' ? <Check /> : <Copy />}
         {label && (status ?? label)}
       </Button>
       {/* A changed icon or label alone tells a screen reader nothing. */}

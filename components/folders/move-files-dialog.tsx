@@ -70,12 +70,7 @@ export function MoveFilesDialog({
       )
       onClose()
     } catch (failure) {
-      if (!signal.aborted)
-        setError(
-          failure instanceof Error
-            ? failure.message
-            : 'Couldn’t move these files. Try again.'
-        )
+      if (!signal.aborted) setError((failure as Error).message)
     }
     if (!signal.aborted) setMoving(false)
   }

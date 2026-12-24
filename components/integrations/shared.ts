@@ -4,19 +4,7 @@ import {
   ADMIN_TOKEN_MAX_DAYS,
 } from '@/lib/oauth/constants'
 
-/**
- * One header layout for cards with actions, as on the other profile tabs:
- * title and description on the left, actions at the top right. On phones the
- * actions follow the description.
- */
-export const cardHeaderRow =
-  'flex flex-col gap-3 space-y-0 sm:flex-row sm:items-start sm:justify-between'
-
-/**
- * A day as the lists show it: in the viewer's locale, in the form the
- * Security tab dates its sessions with ("Dec 9, 2026"). Everything dated
- * here is fetched in the browser, so it never renders on the server.
- */
+/** A day as the lists show it ("Dec 9, 2026"). */
 export const shortDate = (value: Date | string) =>
   new Date(value).toLocaleDateString(undefined, { dateStyle: 'medium' })
 
@@ -27,12 +15,7 @@ export const shortDateTime = (value: Date | string) =>
     timeStyle: 'short',
   })
 
-/**
- * When a connection authorized at `start` with an administration scope
- * ends, in the viewer's locale. The consent screen and the connected agents
- * list both take the day from here, so they cannot disagree. A sentence
- * spells the month; the list keeps the short form its other dates use.
- */
+/** When a connection authorized at `start` with an administration scope ends. */
 export function adminConnectionEnd(
   start: Date | string = new Date(),
   form: 'sentence' | 'list' = 'sentence'
@@ -49,10 +32,7 @@ export function adminConnectionEnd(
       })
 }
 
-/**
- * How long a token lasts from now, in days; 0 never expires. Worded to
- * follow "Expires", beside the date an existing token already has.
- */
+/** How long a token lasts from now, in days; 0 never expires. */
 export const TOKEN_LIFETIMES = [
   ['30', 'In 30 days'],
   ['90', 'In 90 days'],
@@ -61,14 +41,11 @@ export const TOKEN_LIFETIMES = [
 ] as const
 export const DEFAULT_TOKEN_LIFETIME = '90'
 
-/** Why the longer lifetimes are unavailable while an administration scope is ticked. */
 export const ADMIN_LIFETIME_REASON = `Tokens with administration permissions must expire within ${ADMIN_TOKEN_MAX_DAYS} days.`
 
-/** Why an existing token with administration permissions has no later expiry to pick. */
 export const ADMIN_EXPIRY_REASON =
   'You can’t extend a token with administration permissions.'
 
-/** Whether a token with administration permissions may have this lifetime. */
 export const lifetimeAllowed = (days: string, admin: boolean): boolean =>
   !admin || (Number(days) > 0 && Number(days) <= ADMIN_TOKEN_MAX_DAYS)
 

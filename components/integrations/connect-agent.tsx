@@ -1,5 +1,3 @@
-'use client'
-
 import { type FormEvent, type ReactNode, useId, useState } from 'react'
 
 import { ChevronDown, ExternalLink, Info } from 'lucide-react'
@@ -21,12 +19,8 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog'
-import { Input } from '@/components/ui/input'
-import { Label } from '@/components/ui/label'
 
-import { apiRequest } from '@/lib/client/request'
 import { MCP_SCOPE, holdsAdminScope } from '@/lib/integrations/bearer-routes'
-import { CONNECTION_NAME_MAX_LENGTH } from '@/lib/integrations/limits'
 import {
   AGENT_CLIENTS,
   type AgentClient,
@@ -44,14 +38,13 @@ import { scrollFadeRef } from '@/lib/utils/scroll-fade'
 import { usePermissions } from '@/hooks/use-permissions'
 
 import { ChipRadio } from './chip-radio'
-import { whileBusy } from './commands'
-import { FormError, NO_NAME } from './connection-fields'
+import { runInDialog, sendCommand } from './commands'
+import { ExpiryField, FormError, NO_NAME, NameField } from './connection-fields'
 import { CopyButton } from './copy-button'
 import { offeredScopes } from './scope-catalog'
 import { AgentScopes, useAgentScopes } from './scope-picker'
 import { type DialogState, useCloseGuard } from './secret-dialog'
 import { DEFAULT_TOKEN_LIFETIME, allowedLifetime, tokenExpiry } from './shared'
-import { TokenLifetime } from './token-lifetime'
 
 const CREATE_FAILED = 'Couldn’t create the token. Try again.'
 
@@ -69,8 +62,8 @@ async function createAgentToken({
   scopes: readonly string[]
   lifetime: string
 }) {
-  const result = await apiRequest<{ secret?: string }>('/api/integrations', {
-    body: {
+  const result = await sendCommand<{ secret?: string }>(
+    {
       action: 'create-token',
       name,
       scopes: [MCP_SCOPE, ...scopes],
@@ -78,9 +71,8 @@ async function createAgentToken({
         Number(allowedLifetime(lifetime, holdsAdminScope(scopes)))
       ),
     },
-    fallback: CREATE_FAILED,
-    whole: true,
-  })
+    CREATE_FAILED
+  )
   if (!result.secret) throw new Error(CREATE_FAILED)
   return result.secret
 }
@@ -98,9 +90,7 @@ export function ConnectAgent({
   onCreated,
   lead,
 }: {
-  /** The MCP endpoint clients connect to. */
   url: string
-  /** Whether administration through MCP is on. */
   administration: boolean
   dialog: DialogState
   /** The dialog's other forms hold something that closing would lose. */
@@ -141,22 +131,15 @@ export function ConnectAgent({
     event.preventDefault()
     if (!withToken || client.method !== 'token') return
     if (!name.trim()) return setError(NO_NAME)
-    setError('')
-    setError(
-      await whileBusy(
-        dialog,
-        async () => {
-          const token = await createAgentToken({
-            name,
-            scopes: picker.scopes,
-            lifetime,
-          })
-          setCreated({ client, token })
-          onCreated()
-        },
-        CREATE_FAILED
-      )
-    )
+    await runInDialog(dialog, setError, async () => {
+      const token = await createAgentToken({
+        name,
+        scopes: picker.scopes,
+        lifetime,
+      })
+      setCreated({ client, token })
+      onCreated()
+    })
   }
 
   if (created)
@@ -190,7 +173,6 @@ export function ConnectAgent({
                 Client
               </p>
               <ChipRadio
-                compact
                 labelledBy={`${id}-client`}
                 value={clientId}
                 onValueChange={(value) => {
@@ -211,27 +193,17 @@ export function ConnectAgent({
             <>
               <AgentScopes picker={picker} credential="token" disabled={busy} />
               <div className="grid gap-4 sm:grid-cols-2">
-                <div className="space-y-2">
-                  <Label htmlFor={`${id}-name`}>Name</Label>
-                  <Input
-                    id={`${id}-name`}
-                    value={name}
-                    onChange={(event) => setTypedName(event.target.value)}
-                    required
-                    maxLength={CONNECTION_NAME_MAX_LENGTH}
-                    disabled={busy}
-                  />
-                </div>
-                <div className="space-y-2">
-                  <Label htmlFor={`${id}-lifetime`}>Token expires</Label>
-                  <TokenLifetime
-                    id={`${id}-lifetime`}
-                    value={lifetime}
-                    onChange={setLifetime}
-                    scopes={picker.scopes}
-                    disabled={busy}
-                  />
-                </div>
+                <NameField
+                  value={name}
+                  onChange={setTypedName}
+                  disabled={busy}
+                />
+                <ExpiryField
+                  value={lifetime}
+                  onChange={setLifetime}
+                  scopes={picker.scopes}
+                  disabled={busy}
+                />
               </div>
             </>
           ) : (
@@ -265,7 +237,7 @@ function ClientSteps({ client, url }: { client: AgentClient; url: string }) {
   if (blocked)
     return (
       <Alert variant="info" role="status">
-        <Info aria-hidden="true" />
+        <Info />
         <AlertDescription>{blocked}</AlertDescription>
       </Alert>
     )
@@ -503,7 +475,7 @@ function InstallLink({ link }: { link: AgentLink }) {
       <div className="flex flex-wrap gap-2">
         <Button asChild>
           <a href={link.href} rel="noreferrer">
-            <ExternalLink aria-hidden="true" />
+            <ExternalLink />
             {link.label}
           </a>
         </Button>
@@ -576,10 +548,7 @@ function SetupSteps({ setup, token }: { setup: AgentSetup; token?: string }) {
         <Collapsible className="rounded-xl border bg-muted/30">
           <CollapsibleTrigger className="group flex w-full items-center justify-between gap-3 rounded-xl p-4 text-left text-sm font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background">
             Other ways to set it up
-            <ChevronDown
-              className="h-4 w-4 shrink-0 transition-transform group-data-[state=open]:rotate-180"
-              aria-hidden="true"
-            />
+            <ChevronDown className="h-4 w-4 shrink-0 transition-transform group-data-[state=open]:rotate-180" />
           </CollapsibleTrigger>
           <CollapsibleContent className="space-y-4 px-4 pb-4">
             {others.map((other) => (
