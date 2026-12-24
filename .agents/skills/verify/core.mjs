@@ -418,6 +418,35 @@ async function walk(size) {
     await look(page, size, 'profile')
   })
 
+  // Members can't open these pages.
+  if (size === 'desktop')
+    await step('footer while a list loads', async () => {
+      const footer = page.getByRole('contentinfo')
+      for (const list of ['audit', 'users', 'roles']) {
+        let arrive
+        const arrived = new Promise((resolve) => (arrive = resolve))
+        await page.route(
+          (url) => url.pathname === `/api/${list}`,
+          async (route) => {
+            await arrived
+            await route.continue()
+          }
+        )
+        try {
+          await go(page, `/dashboard/${list}`)
+          await expect(page.getByRole('heading', { level: 1 })).toBeVisible()
+          await expect(
+            page.getByText(`Loading ${list === 'audit' ? 'activity' : list}…`)
+          ).toBeVisible()
+          // It was in view under the empty list, then jumped off screen.
+          await expect(footer, list).toBeHidden()
+        } finally {
+          arrive()
+        }
+        await expect(footer, list).toBeVisible()
+      }
+    })
+
   await step('delete', async () => {
     await go(page, `/dashboard?file=${stored[picture].id}`)
     await panel.getByRole('button', { name: 'Delete', exact: true }).click()

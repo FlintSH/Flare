@@ -128,6 +128,7 @@ function UserTableSkeleton() {
       className="overflow-hidden rounded-xl border bg-card"
       aria-label="Loading users"
       aria-busy="true"
+      data-page-loading
     >
       <Table>
         <UserTableHeader />
