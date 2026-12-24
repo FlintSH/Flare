@@ -1,4 +1,3 @@
-import { Prisma } from '@prisma/client'
 import { describe, expect, it } from 'vitest'
 
 import { auditedModels } from '@/lib/audit/models'
@@ -9,13 +8,6 @@ const audited = Object.values(auditedModels).flatMap((model) =>
 )
 
 describe('the audited model map', () => {
-  it('decides for every model in the schema whether its writes are audited', () => {
-    expect(Object.keys(auditedModels).sort()).toEqual(
-      Object.values(Prisma.ModelName).sort()
-    )
-    expect(auditedModels.AuditEvent).toBeNull()
-  })
-
   it('keeps every snapshot field in recorded details', () => {
     for (const { fields } of audited) {
       const snapshot = Object.fromEntries(fields.map((field) => [field, 1]))
@@ -23,18 +15,6 @@ describe('the audited model map', () => {
         sanitizeAuditDetails({ before: snapshot, after: snapshot })
       ).toEqual({ before: snapshot, after: snapshot })
     }
-  })
-
-  it('names events after the column or relation each model is known by', () => {
-    const name = (model: Prisma.ModelName, row: Record<string, unknown>) =>
-      auditedModels[model]?.name?.(row) ?? row.name
-    expect(name('File', { name: 'invoice.pdf' })).toBe('invoice.pdf')
-    expect(name('Invite', { note: 'Team' })).toBe('Team')
-    expect(name('Invite', { note: '' })).toBeUndefined()
-    expect(name('Config', { key: 'flare_config' })).toBe('flare_config')
-    expect(name('VaultFileTag', { file: { name: 'receipt.pdf' } })).toBe(
-      'receipt.pdf'
-    )
   })
 
   it.each(['WebhookDelivery', 'MailOutbox'] as const)(

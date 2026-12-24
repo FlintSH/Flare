@@ -5,6 +5,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { AuthenticatedUser } from '@/lib/auth/api-auth'
 import {
   applyFileExpiration,
+  cancelFileExpiration,
   getFilesExpirationInfo,
   processDueExpirations,
 } from '@/lib/files/expiry'
@@ -31,9 +32,16 @@ const mocks = vi.hoisted(() => ({
       findUnique: vi.fn(),
       create: vi.fn(),
       update: vi.fn(),
+      updateMany: vi.fn(),
       delete: vi.fn(),
     },
-    event: { findUnique: vi.fn(), create: vi.fn(), update: vi.fn() },
+    event: {
+      findUnique: vi.fn(),
+      create: vi.fn(),
+      update: vi.fn(),
+      updateMany: vi.fn(),
+      deleteMany: vi.fn(),
+    },
     vaultFolder: { findFirst: vi.fn() },
   },
 }))
@@ -142,9 +150,21 @@ describe('applying a due expiration', () => {
           },
         },
       })
-      expect(mocks.recordAudit).toHaveBeenCalledWith(
-        expect.objectContaining({ action: 'file.expiration.applied' })
-      )
+      expect(mocks.recordAudit).toHaveBeenCalledExactlyOnceWith({
+        action: 'file.expiration.applied',
+        category: 'files',
+        actorId: null,
+        actorName: 'System',
+        targetType: 'file',
+        targetId: 'file-1',
+        targetName: 'receipt.pdf',
+        details: {
+          ownerId: 'owner-1',
+          eventId: 'event-1',
+          expiresAt: deadline,
+          expiryAction: 'SET_PRIVATE',
+        },
+      })
       expect(mocks.tx.event.update).toHaveBeenCalledWith({
         where: { id: 'event-1' },
         data: { status: 'COMPLETED', processedAt: expect.any(Date) },
@@ -166,6 +186,15 @@ describe('applying a due expiration', () => {
       where: { id: 'owner-1' },
       data: { storageUsed: { decrement: 2 } },
     })
+  })
+
+  it('keeps the file and records nothing when its bytes cannot be deleted', async () => {
+    mocks.storageDelete.mockRejectedValue(new Error('Storage failure'))
+    await expect(applyFileExpiration(job(ExpiryAction.DELETE))).rejects.toThrow(
+      'Storage failure'
+    )
+    expect(mocks.tx.file.delete).not.toHaveBeenCalled()
+    expect(mocks.recordAudit).not.toHaveBeenCalled()
   })
 
   it.each([
@@ -202,6 +231,28 @@ describe('applying a due expiration', () => {
       )
     }
   )
+})
+
+it('records a cancellation once, and none when nothing is scheduled', async () => {
+  mocks.tx.file.findFirst.mockResolvedValue(structuredClone(file))
+  mocks.tx.event.updateMany.mockResolvedValue({ count: 0 })
+  mocks.tx.event.deleteMany.mockResolvedValue({ count: 1 })
+  expect(await cancelFileExpiration('owner-1', 'file-1')).toBe(true)
+  mocks.tx.event.deleteMany.mockResolvedValue({ count: 0 })
+  expect(await cancelFileExpiration('owner-1', 'file-1')).toBe(false)
+  expect(mocks.recordAudit).toHaveBeenCalledExactlyOnceWith({
+    action: 'file.expiration.cancelled',
+    category: 'files',
+    targetType: 'file',
+    targetId: 'file-1',
+    targetName: 'receipt.pdf',
+    details: {
+      ownerId: 'owner-1',
+      count: 1,
+      expiresAt: deadline,
+      expiryAction: 'SET_PRIVATE',
+    },
+  })
 })
 
 describe('pending expirations for a list of files', () => {
