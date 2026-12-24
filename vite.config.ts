@@ -82,7 +82,7 @@ export default defineConfig({
                 /node_modules[\\/](?:next-themes|@radix-ui[\\/]react-toast|lucide-react|clsx|tailwind-merge|class-variance-authority)[\\/]/.test(
                   id
                 ) ||
-                /[\\/](?:components[\\/](?:ui[\\/]toast(?:er)?|theme[\\/]theme-provider|file[\\/]viewer[\\/]components[\\/]loading-state)|hooks[\\/](?:use-toast|use-ocr|use-request-lifetime)|lib[\\/](?:utils|client[\\/]request|files[\\/]urls))\.[tj]sx?$/.test(
+                /[\\/](?:components[\\/](?:ui[\\/]toast(?:er)?|theme[\\/]theme-provider|file[\\/]viewer[\\/]components[\\/]loading-state)|hooks[\\/](?:use-toast|use-ocr|use-request-lifetime)|lib[\\/](?:client[\\/]request|files[\\/]urls))\.[tj]sx?$/.test(
                   id
                 ),
               priority: 45,
@@ -104,7 +104,7 @@ export default defineConfig({
               name: 'vendor-dashboard',
               test: (id: string) =>
                 !/\.css(?:\?|$)/.test(id) &&
-                /node_modules[\\/](?:@radix-ui|@floating-ui|aria-hidden|react-remove-scroll|use-sidecar|use-callback-ref|react-style-singleton|get-nonce|detect-node-es|@tanstack[\\/]react-virtual|date-fns|cmdk)[\\/]/.test(
+                /node_modules[\\/](?:@radix-ui|@floating-ui|react-remove-scroll|use-sidecar|use-callback-ref|react-style-singleton|get-nonce|detect-node-es|@tanstack[\\/]react-virtual|date-fns)[\\/]/.test(
                   id
                 ),
               priority: 35,
@@ -114,7 +114,7 @@ export default defineConfig({
               test: (id: string) =>
                 !id.includes('node_modules') &&
                 !/\.css(?:\?|$)/.test(id) &&
-                /[\\/](?:components[\\/](?:delete-files-option|ui[\\/](?:dialog|select|popover|dropdown-menu|tooltip|tabs|alert-dialog|checkbox|scroll-area|badge|command|separator|textarea|progress|table|sheet)|file[\\/](?:actions|sheet[\\/]file-sheet-code)|folders[\\/](?:folder-picker|folder-browser)|tags[\\/]tag-picker|archives[\\/]archive-utils|upload[\\/](?:profile-picker|tray\.|tray-display\.|give|handoff|upload-settings\.|upload-filename\.|profile\.|constants|use-lazy-preview)|intake|dashboard[\\/]file-card[\\/]actions|find[\\/]find-host|shared[\\/](?:scroll-fade|image|intent-link))|hooks[\\/](?:use-match-count|use-saved-uses|use-new-intent|use-remembered-expansion|use-folders|use-tags|use-library-list|use-permissions|use-hydrated|use-sign-out)|lib[\\/](?:library|folders|tags|uploads|clipboard|client[\\/](?:clipboard|give|paste-claim|file-sheet|handoff|upload-settings|profile)|files[\\/]detect-language|oauth[\\/]constants))/.test(
+                /[\\/](?:components[\\/](?:delete-files-option|ui[\\/](?:dialog|select|popover|dropdown-menu|tooltip|tabs|alert-dialog|badge|textarea|progress|table|sheet)|file[\\/](?:actions|sheet[\\/]file-sheet-code)|folders[\\/](?:folder-picker|folder-browser)|tags[\\/]tag-picker|archives[\\/]archive-utils|upload[\\/](?:tray-display\.|upload-filename\.|use-lazy-preview)|intake|dashboard[\\/]file-card[\\/]actions|find[\\/]find-host|shared[\\/](?:image|intent-link))|hooks[\\/](?:use-match-count|use-saved-uses|use-new-intent|use-remembered-expansion|use-folders|use-tags|use-library-list|use-permissions|use-hydrated|use-sign-out)|lib[\\/](?:library|folders|tags|uploads|client[\\/](?:clipboard|give|paste-claim|file-sheet|handoff|upload-settings|profile)|files[\\/]detect-language|oauth[\\/]constants))/.test(
                   id
                 ),
               minShareCount: 2,

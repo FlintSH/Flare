@@ -14,7 +14,7 @@ export default defineConfig({
   test: {
     environment: 'node',
     include: ['**/*.test.ts'],
-    exclude: ['node_modules', 'dist', '.next', 'coverage'],
+    exclude: ['node_modules', 'dist', 'coverage'],
     pool: 'forks',
   },
 })

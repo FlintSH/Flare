@@ -1,5 +1,4 @@
 .git
-.next
 node_modules
 npm-debug.log
 README.md
@@ -17,7 +16,6 @@ scripts/timeline
 Dockerfile
 docker-compose.yml
 **/dist
-**/.turbo
 **/.env.local
 **/.env.*.local
 **/coverage

@@ -10,8 +10,6 @@ import {
   startExport,
 } from '@/lib/users/export-jobs'
 
-export const dynamic = 'force-dynamic'
-
 const api = routes('/api/profile/export/prepared', {
   failure: { message: 'Internal server error' },
   logger: loggers.users,

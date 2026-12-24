@@ -12,8 +12,6 @@ import { ADMIN_PERMISSIONS } from '@/lib/permissions/admin-actions'
 import { getUserAccess } from '@/lib/permissions/server'
 import { generalLimiter, rateLimit } from '@/lib/security/rate-limit'
 
-export const dynamic = 'force-dynamic'
-
 const api = routes('/api/invites', {
   failure: { message: 'Could not load invites' },
 })

@@ -4,9 +4,6 @@ import { routes } from '@/lib/http/route'
 import { loggers } from '@/lib/logger'
 import { exportAccountData, exportFilename } from '@/lib/users/export'
 
-export const dynamic = 'force-dynamic'
-export const fetchCache = 'force-no-store'
-
 const api = routes('/api/profile/export', {
   failure: { message: 'Internal server error' },
   logger: loggers.users,
