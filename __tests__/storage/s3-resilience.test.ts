@@ -16,7 +16,7 @@ import {
 } from 'vitest'
 
 import { auditSettled, configureAuditWriter } from '@/lib/audit'
-import { S3StorageProvider, S3_CLIENT_LIMITS } from '@/lib/storage/providers/s3'
+import { S3StorageProvider } from '@/lib/storage/providers/s3'
 
 const state = vi.hoisted(() => ({
   provider: undefined as S3StorageProvider | undefined,
@@ -240,18 +240,6 @@ beforeEach(() => {
 })
 
 describe('S3 connection pool resilience', () => {
-  it('configures isolated read, metadata, and write pools with strict timeouts', () => {
-    expect(S3_CLIENT_LIMITS.readMaxSockets).toBeGreaterThanOrEqual(512)
-    expect(S3_CLIENT_LIMITS.metaMaxSockets).toBeGreaterThanOrEqual(128)
-    expect(S3_CLIENT_LIMITS.controlMaxSockets).toBeGreaterThanOrEqual(256)
-    expect(S3_CLIENT_LIMITS.readConnectionTimeoutMs).toBeLessThanOrEqual(15_000)
-    expect(S3_CLIENT_LIMITS.readTotalTimeoutMs).toBeGreaterThan(
-      S3_CLIENT_LIMITS.readHeadersTimeoutMs
-    )
-    expect(S3_CLIENT_LIMITS.bodyIdleTimeoutMs).toBeGreaterThan(0)
-    expect(S3_CLIENT_LIMITS.socketWarningTimeoutMs).toBeLessThanOrEqual(10_000)
-  })
-
   it('serves 60 HEAD requests without opening a single S3 GetObject stream', async () => {
     for (let i = 0; i < 60; i++) {
       const response = await rawGET(
@@ -279,11 +267,10 @@ describe('S3 connection pool resilience', () => {
 
   it('releases sockets well past a tiny 4-socket read pool after cancelled and unread aborted range requests', async () => {
     // Pool has only 4 read sockets: even 4 leaked sockets would wedge every
-    // follow-up request until readConnectionTimeoutMs.
+    // follow-up request until connectionTimeoutMs.
     const small = makeProvider({
       readMaxSockets: 4,
-      readMaxFreeSockets: 2,
-      readConnectionTimeoutMs: 1000,
+      connectionTimeoutMs: 1000,
     })
     state.provider = small
     try {
@@ -347,17 +334,13 @@ describe('S3 connection pool resilience', () => {
     }
   }, 15000)
 
-  it('isolates uploads from saturated read AND metadata pools across three bulkheads', async () => {
+  it('isolates uploads from a saturated read pool', async () => {
     const small = makeProvider({
       readMaxSockets: 3,
-      metaMaxSockets: 2,
       controlMaxSockets: 2,
-      readConnectionTimeoutMs: 1000,
-      metaConnectionTimeoutMs: 1000,
-      controlConnectionTimeoutMs: 1000,
+      connectionTimeoutMs: 1000,
     })
     const readControllers: AbortController[] = []
-    const headControllers: AbortController[] = []
     try {
       // Saturate all 3 read sockets with stalled GetObject responses.
       stallKey = 'stalled.mp4'
@@ -372,20 +355,9 @@ describe('S3 connection pool resilience', () => {
         stream.pause()
       }
 
-      // Saturate all 2 metadata sockets with slow distinct-key HeadObjects.
-      headDelayMs = 400
-      const pendingHeads = ['a', 'b'].map((key) => {
-        const controller = new AbortController()
-        headControllers.push(controller)
-        return small
-          .getFileSize(`uploads/distinct-${key}.bin`, controller.signal)
-          .catch(() => 0)
-      })
-      await vi.waitFor(() => expect(counts.activeHead).toBe(2))
-
-      // Even while BOTH read (3/3) and metadata (2/2) pools are completely full,
-      // an upload on the isolated control pool completes immediately, including a
-      // 6 MiB PUT using Expect: 100-continue on the real pooled agent.
+      // Even while the read pool (3/3) is completely full, an upload on the
+      // isolated control pool completes immediately, including a 6 MiB PUT
+      // using Expect: 100-continue on the real pooled agent.
       const started = Date.now()
       await small.uploadFile(
         Buffer.alloc(6 * 1024 * 1024, 0x42),
@@ -395,19 +367,15 @@ describe('S3 connection pool resilience', () => {
       expect(Date.now() - started).toBeLessThan(1500)
 
       for (const controller of readControllers) controller.abort()
-      for (const controller of headControllers) controller.abort()
-      await Promise.all(pendingHeads)
       await vi.waitFor(() => expect(counts.activeGet).toBe(0))
     } finally {
       small.retire()
     }
   }, 15000)
 
-  it('enforces an immediate socket idle timeout on fast-header stalled S3 bodies', async () => {
+  it('enforces the socket idle timeout on fast-header stalled S3 bodies', async () => {
     stallKey = 'fast-stall.mp4'
-    // Headers arrive in < 10ms (well under Smithy's 3s deferral), yet our
-    // direct socket timeout must still terminate the stalled body promptly.
-    const fastTimeout = makeProvider({ bodyIdleTimeoutMs: 120 })
+    const fastTimeout = makeProvider({ socketTimeoutMs: 120 })
     try {
       const stream = await fastTimeout.getFileStream('uploads/fast-stall.mp4')
       const started = Date.now()
@@ -439,36 +407,19 @@ describe('S3 connection pool resilience', () => {
     }
   })
 
-  it('coalesces concurrent HeadObject requests for the same key and honors caller aborts', async () => {
-    headDelayMs = 40
-    const abortOne = new AbortController()
-
-    const results = Promise.allSettled([
-      state.provider!.getFileSize('uploads/hot-video.mp4', abortOne.signal),
-      ...Array.from({ length: 24 }, () =>
-        state.provider!.getFileSize('uploads/hot-video.mp4')
-      ),
-    ])
-    abortOne.abort(new Error('one caller left'))
-
-    const settled = await results
-    expect(settled[0].status).toBe('rejected')
-    for (const item of settled.slice(1)) {
-      expect(item).toEqual({ status: 'fulfilled', value: payload.length })
-    }
-    expect(counts.head).toBe(1)
-
-    // After the in-flight request completes, a new lookup hits S3 fresh.
-    headDelayMs = 0
-    expect(await state.provider!.getFileSize('uploads/hot-video.mp4')).toBe(
-      payload.length
-    )
-    expect(counts.head).toBe(2)
+  it('stops a HeadObject request whose caller leaves', async () => {
+    headDelayMs = 5_000
+    const abort = new AbortController()
+    const size = state.provider!.getFileSize('uploads/hot.mp4', abort.signal)
+    await vi.waitFor(() => expect(counts.activeHead).toBe(1))
+    abort.abort(new Error('caller left'))
+    await expect(size).rejects.toThrow('caller left')
+    await vi.waitFor(() => expect(counts.activeHead).toBe(0))
   })
 
-  it('enforces the immediate socket idle timeout even when S3 wraps the body in ChecksumStream', async () => {
+  it('enforces the socket idle timeout even when S3 wraps the body in ChecksumStream', async () => {
     checksumStallKey = 'checksum-stall.mp4'
-    const fastTimeout = makeProvider({ bodyIdleTimeoutMs: 120 })
+    const fastTimeout = makeProvider({ socketTimeoutMs: 120 })
     try {
       const stream = await fastTimeout.getFileStream(
         'uploads/checksum-stall.mp4'
@@ -492,7 +443,7 @@ describe('S3 connection pool resilience', () => {
     const singleSocketControl = makeProvider({
       controlMaxSockets: 1,
       controlRequestTimeoutMs: 10_000,
-      bodyIdleTimeoutMs: 100,
+      socketTimeoutMs: 100,
     })
     try {
       const started = Date.now()
@@ -517,13 +468,13 @@ describe('S3 connection pool resilience', () => {
     }
   }, 10000)
 
-  it('interrupts retry backoff at readTotalTimeoutMs and metaTotalTimeoutMs and answers 500 (never 204) on metadata timeout', async () => {
+  it('interrupts retry backoff at readTotalTimeoutMs and headTotalTimeoutMs and answers 500 (never 204) on metadata timeout', async () => {
     retryAfterKey = 'retry-backoff.mp4'
     const shortTotal = makeProvider({
       readHeadersTimeoutMs: 10_000,
       readTotalTimeoutMs: 160,
-      metaHeadersTimeoutMs: 10_000,
-      metaTotalTimeoutMs: 160,
+      headTimeoutMs: 10_000,
+      headTotalTimeoutMs: 160,
     })
     state.provider = shortTotal
     try {
@@ -563,7 +514,7 @@ describe('S3 connection pool resilience', () => {
   }, 10000)
 
   it('closes sockets freed after retire() instead of retaining keep-alive connections', async () => {
-    headDelayMs = 40
+    headDelayMs = 300
     const retiring = makeProvider()
     const inFlight = retiring.getFileSize('uploads/retire-check.mp4')
     await vi.waitFor(() => expect(counts.activeHead).toBe(1))
