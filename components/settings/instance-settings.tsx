@@ -3,6 +3,8 @@ import {
   type Dispatch,
   type ReactNode,
   type SetStateAction,
+  Suspense,
+  lazy,
   useEffect,
   useId,
   useState,
@@ -10,9 +12,6 @@ import {
 
 import type { SettingsPageData } from '@/client/bootstrap'
 import type { BuildInfo } from '@/types/dto/updates'
-import { css } from '@codemirror/lang-css'
-import { html } from '@codemirror/lang-html'
-import CodeMirror from '@uiw/react-codemirror'
 import { deepEqual } from 'fast-equals'
 import {
   ArrowUpRight,
@@ -44,6 +43,7 @@ import {
   PreferencesPanel,
   PreferencesShell,
 } from '@/components/preferences/preferences-shell'
+import type { CodeFieldProps } from '@/components/settings/code-field'
 import { InstanceVersion } from '@/components/settings/instance-version'
 import { Maintenance } from '@/components/settings/maintenance'
 import { SearchIndexing } from '@/components/settings/search-indexing'
@@ -76,6 +76,7 @@ import {
   SelectValue,
 } from '@/components/ui/select'
 import { Switch } from '@/components/ui/switch'
+import { Textarea } from '@/components/ui/textarea'
 
 import { LOCAL_SIGN_IN_PATH } from '@/lib/auth/sign-in'
 import { apiRequest, errorMessage } from '@/lib/client/request'
@@ -1516,7 +1517,7 @@ function CustomStyles({ form }: { form: SettingsForm }) {
           path="advanced.customCSS"
           title="Custom CSS"
           icon={Code}
-          language={css}
+          language="css"
         />
         <CodeCard
           form={form}
@@ -1524,10 +1525,33 @@ function CustomStyles({ form }: { form: SettingsForm }) {
           title="Head HTML"
           description="Inserted in the page head before custom CSS."
           icon={FileCode}
-          language={html}
+          language="html"
         />
       </div>
     </details>
+  )
+}
+
+/**
+ * The code editor, loaded when one is opened. A tab from before an upgrade
+ * can't get its script any more and edits in a plain field, because a reload
+ * would lose what isn't saved.
+ */
+const CodeField = lazy(() =>
+  import('@/components/settings/code-field').catch(() => ({
+    default: PlainCodeField,
+  }))
+)
+
+function PlainCodeField({ label, value, onChange, className }: CodeFieldProps) {
+  return (
+    <Textarea
+      aria-label={label}
+      value={value}
+      onChange={(event) => onChange(event.target.value)}
+      spellCheck={false}
+      className={cn(className, 'h-[202px] overflow-auto font-mono')}
+    />
   )
 }
 
@@ -1544,7 +1568,7 @@ function CodeCard({
   title: string
   description?: string
   icon: LucideIcon
-  language: typeof css | typeof html
+  language: CodeFieldProps['language']
 }) {
   const { resolvedTheme } = useTheme()
   const [open, setOpen] = useState(false)
@@ -1576,17 +1600,19 @@ function CodeCard({
       </CardHeader>
       {open && (
         <CardContent>
-          <CodeMirror
-            value={String(readPath(form.workingConfig.settings, path))}
-            height="200px"
-            extensions={[language()]}
-            onChange={(value) => form.change(path, value)}
-            theme={resolvedTheme === 'light' ? 'light' : 'dark'}
-            className={cn(
-              'overflow-hidden rounded-md border text-sm',
-              changed && 'border-primary'
-            )}
-          />
+          <Suspense fallback={<div className="h-[202px]" />}>
+            <CodeField
+              label={title}
+              value={String(readPath(form.workingConfig.settings, path))}
+              language={language}
+              onChange={(value) => form.change(path, value)}
+              theme={resolvedTheme === 'light' ? 'light' : 'dark'}
+              className={cn(
+                'overflow-hidden rounded-md border text-sm',
+                changed && 'border-primary'
+              )}
+            />
+          </Suspense>
         </CardContent>
       )}
     </Card>
