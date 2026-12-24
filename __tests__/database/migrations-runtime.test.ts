@@ -585,8 +585,8 @@ suite('database migrations', () => {
   describe('server/start.ts', () => {
     afterEach(() => vi.unstubAllEnvs())
 
-    /** Starts Flare as the image does, and stops it once it listens. */
-    async function start(url: URL) {
+    /** Starts Flare as the image does, and stops it once it listens and `check` passes. */
+    async function start(url: URL, check?: () => Promise<void>) {
       const probe = createServer()
       await new Promise<void>((done) => probe.listen(0, '127.0.0.1', done))
       vi.stubEnv('PORT', String((probe.address() as AddressInfo).port))
@@ -597,8 +597,10 @@ suite('database migrations', () => {
       let running = true
       void program.ended.then(() => (running = false))
       await vi.waitFor(
-        () => {
-          if (running) expect(program.output.text).toContain('listening on')
+        async () => {
+          if (!running) return
+          expect(program.output.text).toContain('listening on')
+          await check?.()
         },
         { timeout: 30_000 }
       )
@@ -635,9 +637,11 @@ suite('database migrations', () => {
           userId: user.id,
         },
       })
-      expect(await start(url)).toMatchObject({ status: 0 })
-      const file = await client.file.findUniqueOrThrow({ where: { id } })
-      expect(file.password).toMatch(/^\$argon2id\$/)
+      const third = await start(url, async () => {
+        const file = await client.file.findUniqueOrThrow({ where: { id } })
+        expect(file.password).toMatch(/^\$argon2id\$/)
+      })
+      expect(third).toMatchObject({ status: 0 })
 
       // A migration is missing, but its tables are already there.
       await client.$executeRaw`DELETE FROM _prisma_migrations WHERE migration_name = ${all[0].name}`
