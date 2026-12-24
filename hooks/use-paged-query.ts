@@ -16,6 +16,7 @@ export function usePagedQuery<T>(
 ) {
   const query = new URLSearchParams(filters).toString()
   const [at, setAt] = useState({ query, page: 1 })
+  if (at.query !== query) setAt({ query, page: 1 })
   const page = at.query === query ? at.page : 1
   const result = useAccountQuery<T>(name, `${path}?page=${page}&${query}`, {
     // Offline, it fails now and can be tried again instead of waiting.

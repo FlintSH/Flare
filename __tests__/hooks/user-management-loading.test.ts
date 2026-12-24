@@ -98,6 +98,8 @@ describe('the user list', () => {
     rerender({ search: 'Matching' })
     await waitFor(() => expect(result.current.users[0].name).toBe('Matching1'))
     expect(result.current.pagination?.page).toBe(1)
+    rerender({ search: '' })
+    await waitFor(() => expect(result.current.users[0].name).toBe('1'))
   })
 
   it('says when it can’t load, and tries the same page again', async () => {
