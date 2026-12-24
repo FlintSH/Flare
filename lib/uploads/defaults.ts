@@ -21,6 +21,11 @@ export const PROFILE_TAG_LIMIT = 20
 export const MAX_UPLOAD_PARTS = 10_000
 /** Proxied S3 part uploads buffer one part before calling S3. */
 export const PROXY_MAX_PART_BYTES = 64 * 1024 * 1024
+/**
+ * How much of a file's start decides what type its bytes are. A caller that
+ * names the type itself reads the same bytes, so the two always agree.
+ */
+export const TYPE_CHECK_BYTES = 4100
 /** The largest recipe file the importer reads, and the largest create request. */
 export const RECIPE_MAX_BYTES = 64 * 1024
 

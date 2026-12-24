@@ -85,6 +85,8 @@ export interface StorageProvider {
   /**
    * `sizeHint` is roughly how many bytes the stream will carry, when that is
    * known, so S3 can choose parts large enough for its 10,000-part limit.
+   * `head` is the first `TYPE_CHECK_BYTES` stored, from storage that would
+   * need a request to read them back.
    */
   uploadStream(
     stream: Readable,
@@ -92,7 +94,7 @@ export interface StorageProvider {
     mimeType: string,
     signal?: AbortSignal,
     sizeHint?: number
-  ): Promise<{ size: number }>
+  ): Promise<{ size: number; head?: Buffer }>
   /** `signal` asks the provider to stop; a local delete can only check it first. */
   deleteFile(path: string, signal?: AbortSignal): Promise<void>
   getFileStream(

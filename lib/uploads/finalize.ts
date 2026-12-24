@@ -34,6 +34,7 @@ import { TYPE_MISMATCH } from '@/lib/uploads/refusals'
 import { bytesToMB } from '@/lib/utils/size'
 
 import { assertFits, uploadCapacity } from './capacity'
+import { TYPE_CHECK_BYTES } from './defaults'
 import { UploadError } from './options'
 import { findOwnedProfile } from './profiles'
 import type { ResolvedUploadOptions } from './schema'
@@ -63,6 +64,8 @@ type UploadInput = {
   displayName: string
   mimeType: string
   size: number
+  /** The first `TYPE_CHECK_BYTES` stored; read back from storage when not given. */
+  head?: Buffer
   options: ResolvedUploadOptions
   passwordHash?: string | null
   isPaste?: boolean
@@ -79,12 +82,6 @@ type UploadInput = {
 /** What browsers and curl send for formats they have no type for (`.mkv`, `.7z`). */
 const UNNAMED_TYPE = 'application/octet-stream'
 
-/**
- * How much of a file's start decides what type its bytes are. A caller that
- * names the type itself reads the same bytes, so the two always agree.
- */
-export const TYPE_CHECK_BYTES = 4100
-
 const validatedUpload = Symbol('validated upload')
 type PreparedUpload = UploadInput & {
   passwordHash: string | null
@@ -98,9 +95,9 @@ export async function prepareUpload(
   const { storage, filePath, mimeType, size, options } = input
   if (!Number.isSafeInteger(size) || size < 0)
     throw new UploadError('Invalid file size.')
-  let sample: Buffer = Buffer.alloc(0)
+  let sample: Buffer = input.head ?? Buffer.alloc(0)
   // S3 rejects a byte-range request for an empty object with HTTP 416.
-  if (size > 0) {
+  if (size > 0 && !input.head) {
     const head = await storage.getFileStream(
       filePath,
       { start: 0, end: TYPE_CHECK_BYTES - 1 },

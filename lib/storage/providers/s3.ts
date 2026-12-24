@@ -23,7 +23,7 @@ import type { Readable } from 'node:stream'
 import { contentDisposition } from '@/lib/files/content-disposition'
 import { createLogger } from '@/lib/logger'
 import { validateStoragePath } from '@/lib/security/paths'
-import { MAX_UPLOAD_PARTS } from '@/lib/uploads/defaults'
+import { MAX_UPLOAD_PARTS, TYPE_CHECK_BYTES } from '@/lib/uploads/defaults'
 
 import { isMissingObject } from '../missing'
 import { s3StorageTarget } from '../targets'
@@ -254,12 +254,18 @@ export class S3StorageProvider implements StorageProvider {
     mimeType: string,
     signal?: AbortSignal,
     sizeHint = 0
-  ): Promise<{ size: number }> {
+  ): Promise<{ size: number; head: Buffer }> {
     const key = path.replace(/^\/+/, '').replace(/^uploads\//, '')
 
     let size = 0
+    let head = Buffer.alloc(0)
     const counter = new Transform({
       transform(chunk, _encoding, callback) {
+        if (size < TYPE_CHECK_BYTES)
+          head = Buffer.concat([
+            head,
+            chunk.subarray(0, TYPE_CHECK_BYTES - size),
+          ])
         size += chunk.length
         callback(null, chunk)
       },
@@ -333,7 +339,7 @@ export class S3StorageProvider implements StorageProvider {
       signal.throwIfAborted()
     }
 
-    return { size }
+    return { size, head }
   }
 
   async deleteFile(path: string, signal?: AbortSignal): Promise<void> {
