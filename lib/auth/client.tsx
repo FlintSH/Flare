@@ -39,14 +39,23 @@ export function syncClientSession(session: Session | null) {
   }
 }
 
+/** Null where the browser refuses one, as Firefox does with site data blocked. */
+function openAuthChannel() {
+  try {
+    return new BroadcastChannel(AUTH_CHANNEL_NAME)
+  } catch {
+    return null
+  }
+}
+
 function broadcastAuthChange() {
-  const channel = new BroadcastChannel(AUTH_CHANNEL_NAME)
-  channel.postMessage({
+  const channel = openAuthChannel()
+  channel?.postMessage({
     type: 'session',
     timestamp: Date.now(),
     source: TAB_ID,
   })
-  channel.close()
+  channel?.close()
 }
 
 function parseSessionPayload(payload: unknown): Session | null {
@@ -209,10 +218,12 @@ export function SessionProvider({
   }, [hasInitialSession])
 
   useEffect(() => {
-    const channel = new BroadcastChannel(AUTH_CHANNEL_NAME)
-    channel.onmessage = (event: MessageEvent) => {
-      if ((event.data as { source?: unknown } | null)?.source !== TAB_ID)
-        void readSession()
+    const channel = openAuthChannel()
+    if (channel) {
+      channel.onmessage = (event: MessageEvent) => {
+        if ((event.data as { source?: unknown } | null)?.source !== TAB_ID)
+          void readSession()
+      }
     }
     const onVisibilityChange = () => {
       if (document.visibilityState === 'visible') void readSession()
@@ -220,7 +231,7 @@ export function SessionProvider({
     document.addEventListener('visibilitychange', onVisibilityChange)
 
     return () => {
-      channel.close()
+      channel?.close()
       document.removeEventListener('visibilitychange', onVisibilityChange)
     }
   }, [])

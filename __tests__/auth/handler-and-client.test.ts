@@ -244,7 +244,7 @@ describe('auth protocol handler (/api/auth/*)', () => {
         headers: {
           'content-type': 'application/x-www-form-urlencoded',
           'x-auth-return-redirect': '1',
-          cookie: `${names.sessionToken}.0=${validJwe.slice(0, 20)}; ${names.sessionToken}.1=${validJwe.slice(20)}; ${names.csrfToken}=${cookieValue.replace('|', '%7C')}`,
+          cookie: `${names.sessionToken}.0=${validJwe.slice(0, 20)}; ${names.sessionToken}.1=${validJwe.slice(20)}; ${names.csrfToken}=${encodeURIComponent(cookieValue)}`,
         },
         body: new URLSearchParams({
           csrfToken,

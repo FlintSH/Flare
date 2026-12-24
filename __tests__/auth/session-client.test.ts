@@ -193,4 +193,21 @@ describe('reading the session in one tab', () => {
     await settle()
     expect(calls).toEqual(['GET /api/auth/session'])
   })
+
+  it('works where the browser refuses a BroadcastChannel', async () => {
+    vi.stubGlobal(
+      'BroadcastChannel',
+      class {
+        constructor() {
+          throw new DOMException('The operation is insecure.', 'SecurityError')
+        }
+      }
+    )
+    serverSession = renamed
+    mount()
+    await act(async () => {
+      await current!.update()
+    })
+    expect(seen.at(-1)).toBe('authenticated:Alex Rivera')
+  })
 })
