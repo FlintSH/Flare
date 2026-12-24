@@ -17,7 +17,7 @@ Using **Confirm with a passkey** for the same account keeps the current security
 
 Security dialogs and the password/basic email forms check that confirmation window again when you submit. If it has expired, they keep your edits and restore the required password/code fields or **Confirm with a passkey** prompt before sending the change. An SSO-only account using optional passkeys is asked to confirm with SSO again. Complete that confirmation, then submit again. If the confirmation requirements cannot be refreshed, the change stays unsent. [Updating your account](./account#change-your-password) describes the profile prompts.
 
-For example, if recent recovery proof expires while **Add a passkey** is open, its name stays in the dialog while the required password/code fields return. No enrollment starts until you complete that proof. The [reproducible expiry check](/contributing#security-browser-checks-and-demos) exercises this with real server requests and controlled session time.
+For example, if recent recovery proof expires while **Add a passkey** is open, its name stays in the dialog while the required password/code fields return. No enrollment starts until you complete that proof.
 
 <Screenshot src="/screenshots/security/security-overview.webp" alt="Sign-in security with authenticator setup and passkey registration controls, before either method is enabled" caption="Start in Profile → Security → Sign-in security. These screens use an isolated demonstration account." />
 

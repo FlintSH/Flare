@@ -91,7 +91,7 @@ Do not add filler to satisfy a gate. For an internal change with no user-visible
 
 ## Screenshots and recordings
 
-Use a local instance and demonstration data. Never photograph a real token, secret, private file, or customer account. Capture the real interface; do not reconstruct it in an image generator. Inspect the image before adding it, especially after feature removals or renamed controls.
+Use a local instance and demonstration data; the [verify skill](https://github.com/FlintSH/Flare/blob/main/.agents/skills/verify/SKILL.md) starts one with a disposable database. Never photograph a real token, secret, private file, or customer account. Capture the real interface; do not reconstruct it in an image generator. Inspect the image before adding it, especially after feature removals or renamed controls.
 
 Use the globally registered component:
 
@@ -234,7 +234,7 @@ Each side takes the head commits of pull request pushes. Every attempt of a comm
 
 ## Database permission and avatar regression tests
 
-The role/cleanup and avatar race suites require **two separate disposable PostgreSQL databases**. Create them on a loopback server with names beginning `flare_roles_test_` and `flare_avatar_test_`. Use a local test database role allowed to apply migrations and manage fixture tables. Both suites clear fixture tables in their dedicated databases. Do not use an application or browser-demo database for these tests.
+The role/cleanup and avatar race suites require **two separate disposable PostgreSQL databases**. Create them on a loopback server with names beginning `flare_roles_test_` and `flare_avatar_test_`. Use a local test database role allowed to apply migrations and manage fixture tables. Both suites clear fixture tables in their dedicated databases. Do not use an application database for these tests.
 
 From the repository root, set connection URLs appropriate to that disposable server. These examples assume the local test role can connect without a password; supply your test server's authentication and port when needed:
 
@@ -250,8 +250,6 @@ bun x vitest run \
 
 Apply migrations to both databases before running the suites. Missing either environment variable **skips that suite**; check the test output rather than treating a skipped run as coverage. CI supplies both URLs. The database checks exercise role authority, recovery safeguards, bulk account cleanup, original storage targets, upload/deletion races, and durable avatar intents. They use real PostgreSQL and local files, with controlled S3 SDK responses; they do not substitute for testing a real S3-compatible provider.
 
-The [browser/API role recipes](/admin/roles#reproduce-the-permission-checks-locally) cover the rendered controls and real session behavior separately.
-
 ## Server entry checks
 
 `__tests__/server/entry.test.ts` starts Flare's real server entry under Bun, as production runs it, and checks the listen address, client addresses of direct and proxied clients, the relative sign-in redirect, the same-origin write check, the drain on `SIGTERM`, and the logging of stray errors. It needs a migrated disposable database. `__tests__/server/connections.test.ts` checks the [time limits](/hosting/reverse-proxy#time-limits) against a small Bun server in about 25 seconds and needs no database. Both start `bun`, so it must be on `PATH`.
@@ -264,89 +262,7 @@ bun x vitest run __tests__/server/entry.test.ts __tests__/server/connections.tes
 
 Without `FLARE_SERVER_DATABASE_URL` the entry suite is skipped. The client-address checks connect from `127.0.0.2` to `127.0.0.4`, which Linux routes to loopback; where those addresses are missing, the checks are skipped.
 
-## Continuous library browser checks and demos
-
-The [library guide](/guide/library#scroll-through-your-library) and [recorded walkthrough](/demos#browse-a-large-library) use a disposable account with 12,000 files dated from July 2018 to October 2026. The uploaded landscape illustrations and dates are demonstration fixtures. Captures render the actual application and use its real database and file requests.
-
-Create a **disposable local PostgreSQL database named exactly `flare_timeline_test_local`**. The seed accepts only `localhost` or `127.0.0.1` with the public schema and refuses a database containing accounts other than its two fixtures. It resets those fixture accounts and writes their local file objects beneath `uploads/timeline-demo/`; do not point it at an existing application installation. Install the root dependencies and the separate handbook dependencies first; the scripts use the handbook's Playwright and Sharp packages. Install Chromium as described in [Browser checks](#browser-checks) before the first run.
-
-From the repository root, use your disposable database role and authentication:
-
-```sh
-export DATABASE_URL='postgresql://flare_test@127.0.0.1:5432/flare_timeline_test_local'
-export NEXTAUTH_URL='http://localhost:3064'
-export NEXTAUTH_SECRET='public-disposable-timeline-demo-secret-2026-only'
-bun x prisma migrate deploy
-bun scripts/migrate-config.js
-node scripts/timeline/seed.cjs
-FLARE_LISTEN_HOST=127.0.0.1 PORT=3064 bun run dev
-```
-
-In another terminal, run the real browser checks:
-
-```sh
-export FLARE_TIMELINE_TEST_ORIGIN='http://localhost:3064'
-node scripts/timeline/verify-ui.cjs
-```
-
-The demonstration account is `timeline-demo-alex@example.test` with the deliberately public password `Timeline-demo-only-2026!`. The second account supplies an ownership-isolation check. The checks use UTC so dates are reproducible; the shipped library uses each viewer's browser time zone. This is local browser coverage, not a benchmark of production storage.
-
-The browser checks cover direct date jumps, bounded mounted cards and file requests, one shared height for cards and loading placeholders whether or not files have tags or a folder, no repeated folder label inside that folder, selection and archive inputs across scrolling, fresh bulk-tag membership after a real external API change, search and folder totals, date grouping, alternate sorts, image navigation, old page links, and position preservation when using browser Back or resizing between desktop and mobile. One retry check **simulates a network failure by aborting a request**; the retry fetches real files from the local server. The recordings omit that injected failure and the separate archive-input and current-tag membership regressions. Set `FLARE_TIMELINE_RESULTS` to a temporary JSON path to save the measured counts and check results alongside the console output.
-
-The order and grouping checks choose them from the **Sort files** menu, as people do. Below 1360px wide the date rail is not beside the grid, so the checks and the phone recording open **Browse by date…** from that menu instead.
-
-At desktop and mobile widths, the checks also open **Create archive** after selected cards have scrolled out of the rendered window, verify the selected filenames and private defaults, and cancel without creating an archive. Closing that dialog clears the selection. With screenshot output enabled, the desktop check captures `library-archive.webp` with the selected-file list expanded. These unrecorded checks complement the separate archive suite’s real creation and extraction operations below.
-
-Separate unrecorded checks create and revoke disposable named tokens, verify selected-ID listing and timeline counts stay within the token owner's account, reject an upload-only token on those reads, and run `examples/integrations.mjs files` against the real local server. They verify request-level audit attribution to the owner and token ID, including denied reads, without retaining token secrets in audit details or captures.
-
-The retained-selection tagging regression has a separate check against the same disposable server:
-
-```sh
-export FLARE_TIMELINE_TEST_ORIGIN='http://localhost:3064'
-node scripts/timeline/verify-tag-refresh.cjs
-```
-
-It selects a tagged file, removes the tag through another authenticated client, refreshes, and verifies that **Edit tags** reads current membership and sends an addition when the unchecked tag is clicked. It also checks selected files that have scrolled off screen, mixed membership, recovery from a failed membership request, and cancellation when a loading dialog closes. The failed and delayed requests are simulations; successful reads and tag changes use the real local application. The check restores its fixture tag assignments afterward.
-
-Set `FLARE_TIMELINE_SCREENSHOTS` to a temporary directory to capture `library-tags.webp` during the successful membership read, before the simulated request failure. Inspect it before replacing `docs/images/timeline/library-tags.webp`. This separate tagging image supplements the seven library screenshots captured by `verify-ui.cjs`.
-
-### Thumbnail browser regression
-
-With the same disposable timeline database and server running, check thumbnail delivery in the library and another account's **View content** dialog:
-
-```sh
-export FLARE_TIMELINE_TEST_ORIGIN='http://localhost:3064'
-node scripts/timeline/verify-thumbnails.cjs
-```
-
-Keep `DATABASE_URL` set to the disposable `flare_timeline_test_local` database. The check refuses other database names and accounts. It uploads four temporary images through the real API, verifies the original thumbnail bytes and anonymous private/password access boundaries with and without a width, and checks public, private, password-protected, and animated GIF previews at desktop and mobile widths. Every preview must ask the thumbnail route for a width and none may go through `/_next/image`: PNG previews come back as smaller WebP copies under the file's own cache policy, and the GIF comes back whole so it stays animated. The second seeded administrator supplies the moderation session. Requests and uploads are real; the check uses no network stubs. It deletes its uploads afterward.
-
-Cleanup attempts every tracked upload even when a deletion fails, then closes Chromium. Verification, deletion, and browser-shutdown failures are reported together, and the command exits unsuccessfully. If a deletion failed, restore the local server/session and remove the listed **Thumbnail check** uploads from Alex's disposable library before retrying; the next run refuses stale fixtures. Cleanup failure tests use simulated responses and rejected requests without making real deletions.
-
-Set `FLARE_TIMELINE_SCREENSHOTS` to a temporary directory to capture `thumbnail-library-desktop.webp`, `thumbnail-library-mobile.webp`, `thumbnail-moderation-desktop.webp`, and `thumbnail-moderation-mobile.webp`. Inspect every capture before updating handbook evidence. These checks verify the rendered application; they do not establish a pixel-identical comparison with a baseline.
-
-The shared storage contract tests also delay attaching a reader by a full event-loop turn, for complete and ranged reads. They catch S3 streams that lose their bytes before response setup finishes. The default S3 contract uses an in-memory SDK backend; the optional `TEST_S3_*` run in `__tests__/storage/s3.test.ts` exercises a separately configured S3-compatible endpoint. Local browser checks against filesystem storage alone do not establish S3 service compatibility.
-
-`__tests__/files/thumbnail-stream.test.ts` additionally serves a controlled S3 GET response on a loopback HTTP socket and exercises the actual AWS SDK response stream and audited thumbnail route. The fixture simulates the S3 service response; it does not call a hosted bucket. Both delayed reads and route responses must preserve the exact PNG bytes, including when audit persistence yields before the response is returned.
-
-### Account changes in an open library
-
-With the same disposable timeline database and server running, check an account change while the original library tab stays open:
-
-```sh
-export FLARE_TIMELINE_TEST_ORIGIN='http://localhost:3064'
-node scripts/timeline/verify-account-switch.cjs
-```
-
-Keep `DATABASE_URL` set to the same disposable database. The check accepts only the two seed accounts, adds 96 Jamie demonstration file records using existing fixture image bytes, and removes those added records afterward. It retains Alex's selection and an open **Create archive** dialog, signs in as Jamie through a real form in a second tab, and reloads only that second tab to trigger normal session synchronization. The original document stays open. It verifies that the old files and dialog disappear, Jamie's library loads, and date navigation cannot bring Alex's cards back. It also checks a replacement session for the same account and sign-out from the other tab.
-
-Separate scenarios **simulate delayed network delivery** by holding completed, real timeline or file-list responses until after the account changes. They check that an old response cannot repopulate the new library; they do not fabricate a successful API response. These checks are separate from the ordinary scrolling recordings.
-
-Set `FLARE_TIMELINE_SCREENSHOTS` to a temporary directory to capture `library-account-switch.webp` after the new account loads and passes date-navigation checks. Inspect it before replacing `docs/images/timeline/library-account-switch.webp`; the image should contain only the current demonstration account's files, with no old selection or dialog.
-
-Set `FLARE_TIMELINE_SCHEMA_EVIDENCE` to a temporary JSON path to capture actual dated and undated timeline responses for two known fixture IDs. `scripts/checks.test.mjs` checks the published OpenAPI boundary types against the captured examples in `scripts/fixtures/timeline-responses.json`, including JSON null for non-date sorts. This is a focused contract regression, not validation of every OpenAPI operation.
-
-### Timeline API and capture output
+## Timeline database checks
 
 The timeline API regression suite needs a **separate disposable database**, because it clears users and events between cases. For example:
 
@@ -356,11 +272,7 @@ DATABASE_URL="$FLARE_TIMELINE_DATABASE_URL" bun x prisma migrate deploy
 bun x vitest run __tests__/files/timeline-database.test.ts
 ```
 
-Create that database first and keep it separate from `flare_timeline_test_local`. The API suite accepts only PostgreSQL on `localhost` or `127.0.0.1`, with the exact database name `flare_timeline_test_api` or `flare_timeline_test_ci`. Omit the query string or use a single `schema=public`; other query parameters and URL fragments are rejected. Omitting `FLARE_TIMELINE_DATABASE_URL` skips the database suite; a skipped run is not database coverage. The code-quality CI workflow supplies and migrates its separate `flare_timeline_test_ci` database before running the suite.
-
-To refresh the screenshots and silent recordings, set `FLARE_TIMELINE_SCREENSHOTS` to a temporary screenshot directory and `FLARE_TIMELINE_VIDEOS` to a separate temporary recording directory before running the browser script. Recording requires `ffmpeg` on your `PATH` with its `libx264` H.264 encoder; ordinary browser checks and screenshots do not require it. The script converts the browser recordings to MP4 for playback in the handbook and PR links. Inspect every capture before replacing the nine canonical WebP sources in `docs/images/timeline/` and `timeline-scroll.mp4` / `timeline-mobile.mp4` in `.github/assets/timeline/`. The main suite captures seven screenshots; the tag-refresh and account-switch checks each capture one more. Keep one source for each asset; the handbook build prepares its own copies. Update the written transcripts in [demos](/demos#browse-a-large-library) if the recorded actions change. The mobile recording uses Chromium at a narrow viewport, not a physical phone. Keep temporary output, failed recordings, and fixture uploads out of Git.
-
-Run these tools from a source checkout. The timeline fixture/capture scripts, their evidence directories, and the handbook tooling are excluded from Flare's Docker build context and application image.
+Create that database first. The API suite accepts only PostgreSQL on `localhost` or `127.0.0.1`, with the exact database name `flare_timeline_test_api` or `flare_timeline_test_ci`. Omit the query string or use a single `schema=public`; other query parameters and URL fragments are rejected. Omitting `FLARE_TIMELINE_DATABASE_URL` skips the database suite; a skipped run is not database coverage. The code-quality CI workflow supplies and migrates its separate `flare_timeline_test_ci` database before running the suite.
 
 ## Search indexing database checks
 
@@ -397,39 +309,7 @@ bun x vitest run __tests__/database/direct-pool
 
 Without the variable the runtime cases are skipped. They cover `sslmode=prefer` against a server without TLS, as in CI, options Prisma ignores, an option that keeps the pool off with one warning, Prisma answering after a query error and after a lost connection, a click that isn't counted twice when the connection breaks after saving it, and connections opening under load and closing when idle.
 
-## Archive browser checks and demos
-
-The [archive workspace](/guide/archives) uses real uploads, sessions, storage, and database publication. Its local browser script creates ZIP, TAR.GZ, and GZIP fixtures, exercises owner-library browsing and extraction, packages selected files, and checks both private defaults and an explicitly selected public upload profile. It also tests anonymous share-page browsing, file-password protection with the unlock cookie, and individual entry downloads without offering extraction to recipients. A cut-off ZIP and a ZIP with one damaged member check the archive-level and per-entry errors.
-
-Use a **disposable local PostgreSQL database named exactly `archive_demo`**. `scripts/archives/seed.cjs` accepts only `localhost` or `127.0.0.1` and either no query parameters or a single `schema=public`. It resets the two public fixture accounts, uses local storage, and disables OCR and OIDC in that disposable instance. Do not point it at an existing installation. Create the database with your local PostgreSQL tools, then run from the repository root:
-
-```sh
-export DATABASE_URL='postgresql://flare_test@127.0.0.1:5432/archive_demo'
-export NEXTAUTH_URL='http://localhost:3062'
-export NEXTAUTH_SECRET="$(node -e "process.stdout.write(require('node:crypto').randomBytes(32).toString('hex'))")"
-bun x prisma migrate deploy
-FLARE_LISTEN_HOST=127.0.0.1 PORT=3062 bun run dev
-```
-
-Match the role, port, and database authentication to your disposable PostgreSQL server. In another terminal with the same `DATABASE_URL`, open `http://localhost:3062/auth/login` once to initialize configuration, then run:
-
-```sh
-node scripts/archives/seed.cjs
-node scripts/archives/verify-ui.cjs
-```
-
-The public fixtures are `archive-demo-alex@example.test` and `archive-demo-jamie@example.test`, both with password `Archive-demo-only-2026!`. The seed also raises the disposable instance's upload limit to 4 GB for the optional large-archive checks. Reseed before repeating the browser suite. It verifies nested extraction, empty directories, exact downloaded content, unchanged originals, default private output, explicit profile visibility/tags/expiration, TAR.GZ creation, and ownership/session/origin failures. Shared reads separately check anonymous access, protected/private boundaries, body-only passwords on the archive routes, and exact entry downloads. It checks library dialogs and shared browsing at 390px wide and displays a real malformed-archive error. No remote storage provider is involved.
-
-Set `FLARE_ARCHIVE_SCREENSHOTS` and `FLARE_ARCHIVE_VIDEOS` to separate temporary output directories to capture evidence. The primary recordings are `archive-browse-extract.webm`, `archive-create.webm`, and `archive-share-browse.webm`; inspect generated screenshots and recordings before replacing sources in `docs/images/archives/` and `.github/assets/archives/`. The shared recording uses an anonymous, unprotected public archive. Protected-file checks produce separate stills; do not capture password values or credential-bearing URLs. Preserve written transcripts in [Demos](/demos), and keep failed or incidental recordings out of Git. `FLARE_ARCHIVE_TEST_ORIGIN` can override the default `http://localhost:3062`, but must remain a disposable HTTP `localhost` origin matching the running app's `NEXTAUTH_URL`.
-
-To repeat only the shared-page checks, reseed first, then use the optional mode. It still uploads its own fresh fixtures:
-
-```sh
-node scripts/archives/seed.cjs
-FLARE_ARCHIVE_SHARE_ONLY=true node scripts/archives/verify-ui.cjs
-```
-
-Set `FLARE_ARCHIVE_LARGE=true` to add the large-archive checks. `scripts/archives/large-fixtures.cjs` generates, in a temporary directory, a ZIP of about 906 MiB with 20,025 files (20 handbook screenshots, an existing Flare recording, a generated tone and log, 20,000 small files, and 900 MiB of random data) and a TAR.GZ of about 337 MiB. The script uploads both through the chunked upload API in 5 MiB parts, then checks the listing time, the extraction explanation, video seeking with `206` responses, audio, **Load more**, the image viewer, path search, TAR.GZ reading progress, and a fast preview of the TAR.GZ's last entry. Allow roughly 4 GB of free disk space for the fixtures, the uploaded copies, and multipart staging; the temporary fixtures are removed afterward. The recordings `archive-large-preview.webm` and `archive-large-tgz.webm` and the `large-*`, `video-preview`, `text-preview-more`, `image-gallery`, and `tgz-*` stills come from this mode.
+## Archive checks
 
 The archive reader has its own suite, which needs no database or browser. It builds ZIP (including ZIP64, prepended data, CP437 and Unicode names, and problem entries), TAR, TAR.GZ, and GZIP fixtures and checks listings, ranged reads, CRC verification, checkpoint seeking, resume points in multi-member GZIP files, the 1 GiB decompression limit, truncation, the extraction assessment, unlock cookies, and the listing cache. Regression tests also cover hostile PAX headers against tar-stream's parsing, cancelling a stream during a long seek, yielding to timers during large listings, the encoded-listing cache, remembered failures, and the per-requester listing limit:
 
@@ -437,7 +317,7 @@ The archive reader has its own suite, which needs no database or browser. It bui
 bun x vitest run __tests__/archives/reader.test.ts
 ```
 
-The separate archive database suite requires its own disposable database; do not reuse the browser fixture database:
+The separate archive database suite requires its own disposable database:
 
 ```sh
 export FLARE_ARCHIVE_DATABASE_URL='postgresql://flare_test@127.0.0.1:5432/flare_archive_test_local'
@@ -445,7 +325,7 @@ DATABASE_URL="$FLARE_ARCHIVE_DATABASE_URL" bun x prisma migrate deploy
 bun x vitest run __tests__/archives/database.test.ts
 ```
 
-The suite accepts only local PostgreSQL databases named exactly `flare_archive_test_local` or `flare_archive_test_ci`, with the public schema. Without `FLARE_ARCHIVE_DATABASE_URL` it is skipped. It tests atomic publication and rollback, source ownership, quota, upload profiles and stale revisions, storage provenance, and safe filenames against real PostgreSQL, an in-memory storage provider, and real temporary-file codec operations. Shared archive tests also check current visibility/password access, revalidation after reading an archive, separate listing and entry rate budgets, and shared reads joining one listing. The streamed-preview tests cover byte ranges, inline media detection, damaged members, the extraction explanation, `202` progress polling with a cursor, owner role, session, and source changes during progress polls, a progress poll answered while a role change holds its lock, and unlock cookies. The browser demos separately exercise the actual local storage provider. These checks complement the codec and provider tests; they do not establish real S3 compatibility.
+The suite accepts only local PostgreSQL databases named exactly `flare_archive_test_local` or `flare_archive_test_ci`, with the public schema. Without `FLARE_ARCHIVE_DATABASE_URL` it is skipped. It tests atomic publication and rollback, source ownership, quota, upload profiles and stale revisions, storage provenance, and safe filenames against real PostgreSQL, an in-memory storage provider, and real temporary-file codec operations. Shared archive tests also check current visibility/password access, revalidation after reading an archive, separate listing and entry rate budgets, and shared reads joining one listing. The streamed-preview tests cover byte ranges, inline media detection, damaged members, the extraction explanation, `202` progress polling with a cursor, owner role, session, and source changes during progress polls, a progress poll answered while a role change holds its lock, and unlock cookies. These checks complement the codec and provider tests; they do not establish real S3 compatibility.
 
 Shared-request admission has separate handler and body-guard regression suites:
 
@@ -455,49 +335,11 @@ bun x vitest run \
   __tests__/archives/shared-body.test.ts
 ```
 
-They exercise the route handlers and body guards with streamed request bodies and controlled session/database/archive-service responses, without requiring PostgreSQL. They check that unfinished or rejected shared requests cannot occupy archive-processing slots needed by owner operations, alongside the body deadline, pending-read limit, cancellation, and capacity reuse. These request-admission checks complement the real storage/browser evidence above. Admission ordering changes errors and resource allocation without changing rendered controls or successful workflow steps, so the existing screenshots and recordings remain representative.
+They exercise the route handlers and body guards with streamed request bodies and controlled session/database/archive-service responses, without requiring PostgreSQL. They check that unfinished or rejected shared requests cannot occupy archive-processing slots needed by owner operations, alongside the body deadline, pending-read limit, cancellation, and capacity reuse.
 
-## Security browser checks and demos
+## Authentication database checks
 
-The [sign-in security guide](/guide/security) includes real application captures for authenticator setup, both recovery methods, passkeys, and the optional passkey requirement. The passkey recordings use Chromium's virtual authenticator: the application and server perform real WebAuthn ceremonies, while the virtual device stands in for a physical authenticator. They do not show or test a native biometric prompt or a live external SSO provider.
-
-Use a **disposable local PostgreSQL database named exactly `flare_auth_demo`**. The seed script accepts only `localhost` or `127.0.0.1` and rejects other database names, including `flare_auth_demo_backup`. Omit the `schema` URL parameter or set it once to `public`; other schemas, duplicate schema parameters, and all other URL query parameters are rejected. It resets its two public fixture accounts and security rate counters. Never use an existing application database. With the dependencies installed, create the database using your local PostgreSQL tools, then start the app from the repository root:
-
-```sh
-export DATABASE_URL='postgresql://flare_test@127.0.0.1:5432/flare_auth_demo'
-export NEXTAUTH_URL='http://localhost:3061'
-export NEXTAUTH_SECRET='public-disposable-security-demo-secret-2026-only'
-bun x prisma migrate deploy
-FLARE_LISTEN_HOST=127.0.0.1 PORT=3061 bun run dev
-```
-
-The database role, port, and authentication must match your disposable server. In another terminal with the same `DATABASE_URL`, initialize the app configuration by opening `http://localhost:3061/auth/login`, then run:
-
-```sh
-node scripts/security/seed.cjs
-node scripts/security/verify-ui.cjs
-```
-
-The fixture emails are `security-demo-alex@example.test` and `security-demo-jamie@example.test`; both use the deliberately public password `Security-demo-only-2026!`. The browser checks use real requests to enroll an authenticator, require a second factor at login, consume and reject reused authenticator recovery codes, replace codes, disable 2FA, register and use a passkey, rename/remove it, reject assertion replay and removed credentials, reject bearer/origin misuse, and invalidate old sessions. The required-passkey flow additionally blocks the correct password, refuses last-key removal, signs in with dedicated emergency codes without a password, rejects their reuse and replaced sets, and restores password sign-in only after an explicit disable operation. The ordinary browser run uses a 390 × 844 viewport for recovery and replacement flows. Recordings keep a stable desktop viewport; separate mobile stills use the same 390px width with extra height so the complete controls remain visible. A fresh TOTP time step may require waiting up to 30 seconds. Run the seed again before repeating the suite.
-
-To refresh visual evidence, set `FLARE_SECURITY_SCREENSHOTS` to an output directory and `FLARE_SECURITY_VIDEOS` to a separate temporary directory before running the browser script. It captures screenshots as WebP and three completed walkthroughs as `two-factor-demo.webm`, `passkey-demo.webm`, and `passkey-required-demo.webm`. Secrets are hidden by capture-only CSS installed before application scripts: QR codes, manual keys, both recovery-code sets, and sensitive inputs never appear in recorded frames. The capture CSS does not alter the shipped UI. Inspect every resulting image and recording before replacing the canonical sources in `docs/images/security/` and `.github/assets/security/`. Include updated written transcripts in the guide and [demos](/demos). Keep temporary browser output and failed recordings out of Git.
-
-To check a recent sign-in expiring while password/email edits or an **Add a passkey** dialog remain open, run this separate regression after reseeding:
-
-```sh
-node scripts/security/seed.cjs
-node scripts/security/verify-proof-expiry.cjs
-```
-
-This check uses the exact public demonstration secret above and an HTTP `localhost` origin. It performs real authenticator enrollment and recovery sign-in, then adjusts only the demonstration session's authentication timestamp to just beyond five minutes. Server responses are real; elapsed time is controlled. It exercises three open forms:
-
-1. Enter password changes, expire the recent recovery proof, submit, and verify the code prompt appears without a profile mutation. Complete the proof and verify the password change succeeds.
-2. Repeat for a plain email change, verifying the entered address remains and no update is sent before the restored proof fields are completed.
-3. Open **Add a passkey** and enter a name while recovery proof is fresh. Expire that proof while the dialog stays open. Verify the name remains, password/code controls appear, and no security mutation is sent. Complete the proof and the virtual authenticator's real WebAuthn registration, then verify the saved passkey retains its name.
-
-Optional `FLARE_SECURITY_SCREENSHOTS` output includes `proof-expired.webp` with password values masked. The check changes Alex's email/password and registers a passkey; reseed before another suite or demo run.
-
-For the separate authentication database regression suite, create and migrate a disposable local database named exactly `flare_security_test_local` (or `flare_security_test_ci` for CI), then run:
+Create and migrate a disposable local database named exactly `flare_security_test_local` (or `flare_security_test_ci` for CI), then run:
 
 ```sh
 export FLARE_SECURITY_DATABASE_URL='postgresql://flare_test@127.0.0.1:5432/flare_security_test_local'
@@ -505,83 +347,11 @@ DATABASE_URL="$FLARE_SECURITY_DATABASE_URL" bun x prisma migrate deploy
 bun x vitest run __tests__/auth/security-database.test.ts
 ```
 
-Without that variable the database suite is skipped. The guard accepts only PostgreSQL URLs on `localhost` or `127.0.0.1`, using one of the two exact database names above and either no `schema` parameter or a single `schema=public`. Other URL query parameters are rejected. CI supplies its dedicated database. These tests cover atomic redemption for both code sets, stale-session fences, enrollment, encrypted secret handling, required-passkey transitions and fallback guards, and recovery for local and SSO-only accounts. They complement the browser ceremonies; neither substitutes for testing actual platform authenticators or a live identity provider.
+Without that variable the database suite is skipped. The guard accepts only PostgreSQL URLs on `localhost` or `127.0.0.1`, using one of the two exact database names above and either no `schema` parameter or a single `schema=public`. Other URL query parameters are rejected. CI supplies its dedicated database. These tests cover atomic redemption for both code sets, stale-session fences, enrollment, encrypted secret handling, required-passkey transitions and fallback guards, and recovery for local and SSO-only accounts. They do not substitute for testing actual platform authenticators or a live identity provider.
 
-## Sessions and audit browser checks and demos
+## Audit database regression checks
 
-The [profile session guide](/guide/account#login-history-and-active-sessions), [audit guide](/admin/audit), and [recorded walkthroughs](/demos#review-and-revoke-browser-sessions) use real application operations with disposable accounts. They do not rely on production accounts or fabricated audit rows.
-
-Create a **disposable local PostgreSQL database named exactly `flare_audit_demo`** using your local PostgreSQL tools. The seed guard accepts only `localhost` or `127.0.0.1`, with `schema` omitted or set once to `public`; suffix database names, other schemas, duplicate schema parameters, and other URL query parameters are rejected. Use isolated uploads too. Never point this recipe at an existing application database: the seed replaces its demonstration accounts, clears security rate counters, and disables automatic OCR and OIDC in the fixture configuration.
-
-With application dependencies installed, run from the repository root:
-
-```sh
-export DATABASE_URL='postgresql://flare_test@127.0.0.1:5432/flare_audit_demo'
-export NEXTAUTH_URL='http://localhost:3071'
-export NEXTAUTH_SECRET='public-disposable-audit-demo-secret-2026-only'
-bun x prisma migrate deploy
-PORT=3071 bun run dev
-```
-
-Adjust the database role, port, and authentication to match your disposable PostgreSQL server. Open `http://localhost:3071/auth/login` once so the app initializes its configuration. In a second terminal with the same `DATABASE_URL`, run:
-
-```sh
-npm ci --prefix docs/site
-cd docs/site
-npx playwright install chromium
-cd ../..
-node scripts/audit/seed.cjs
-node scripts/audit/verify-ui.cjs
-```
-
-The deliberately public fixture password is `Audit-demo-only-2026!`. The accounts are **Alex Morgan** (`audit-demo-alex@example.test`, administrator), **Jamie Rivera** (`audit-demo-jamie@example.test`), and **Casey Chen** (`audit-demo-casey@example.test`). Use `FLARE_AUDIT_TEST_ORIGIN` to select another `localhost` application origin; its default is `http://localhost:3071`. The audit scripts use the documentation Playwright installation and launch the Chromium that `npx playwright install chromium` downloaded; unlike the invite, navigation, and role checks, they ignore `PW_CHROMIUM_EXECUTABLE_PATH`. Install Chromium's required system libraries on a new Linux host.
-
-Run the seed before repeating the browser checks. The session check signs out one other browser, signs out the remaining browsers with **Sign out everywhere else**, then signs out locally. The phone check verifies that an event is visible before expanding **Filters** and that a draft outcome still applies after closing the controls. When every check passes, the script prints a `PASS:` line for each flow and exits with status 0; otherwise it prints the error and exits with status 1. The workflow performs real account/file/security operations and OCR of a generated receipt test image, verifies that recognized text is absent from audit details, leaves demonstration evidence for inspection, and should run only against its disposable server. Discard its database and upload directory after verification. API examples in [sessions and audit contracts](/api/activity) can be executed in an authenticated console on this same instance.
-
-Capture screenshots and videos in separate runs, reseeding before each. Set only `FLARE_AUDIT_SCREENSHOTS` to a temporary directory for desktop/mobile stills; for the recording pass, leave that variable unset and set only `FLARE_AUDIT_VIDEOS`. Element screenshots can briefly resize the browser and spoil a simultaneous recording. The videos keep desktop dimensions; mobile coverage is recorded separately in the stills and browser assertions. Review every image and both recordings for credentials, private data, readable pauses, and the final sign-in screen. Only then replace canonical sources under `docs/images/audit/` and `.github/assets/audit/`. Keep generated copies under `docs/site/public/`, failed recordings, and temporary browser output out of Git. Update the descriptive transcripts on the demos page when the recorded steps change. The documentation browser checks verify that both recordings load without autoplay and that the new guides fit desktop and mobile viewports.
-
-To verify archives and audit logging together on that same disposable instance, reseed and run the separate integration check:
-
-```sh
-node scripts/audit/seed.cjs
-node scripts/audit/verify-archives.cjs
-```
-
-This uses real requests to upload a source, create and browse a ZIP, download an entry, and extract it. It verifies per-file attribution, denied and failed requests, selected member paths, and exclusion of entry contents from audit metadata, then opens the real administrator log with **Category** set to `archives`. Set `FLARE_AUDIT_SCREENSHOTS` to a temporary directory to capture `archive-events.webp`; inspect it before replacing the canonical [audit guide](/admin/audit) image. This check uses the same `FLARE_AUDIT_TEST_ORIGIN` and fixture accounts as the sessions/audit suite. It does not replace the broader archive codec, shared-access, and resource-limit checks above.
-
-### Same-tab account and session isolation
-
-Use the same disposable `flare_audit_demo` database and fixture setup above. To run this check on port 3072, start the application with that matching authentication origin in place of the earlier server:
-
-```sh
-export NEXTAUTH_URL='http://localhost:3072'
-PORT=3072 bun run dev
-```
-
-Open `http://localhost:3072/auth/login` once to initialize configuration if needed. In a second terminal with the same `DATABASE_URL`, reseed and run:
-
-```sh
-export FLARE_AUDIT_TEST_ORIGIN='http://localhost:3072'
-node scripts/audit/seed.cjs
-node scripts/audit/verify-account-switch.cjs
-```
-
-This check loads Alex’s profile activity, revokes that exact browser session from a separate authenticated client, and follows **Files** to the real sign-in form for Jamie in the same tab. It checks that Alex’s activity is absent and Jamie’s activity is freshly loaded. It then remotely revokes Jamie’s session, follows the unvisited **Upload** link, and signs in as Jamie again, checking the new **This browser** marker while preserving Jamie’s legitimate earlier login history. A browser-document marker verifies that these transitions retain the same page context instead of clearing it with a full reload.
-
-Requests and sign-ins use the real disposable server. Reserved example IP addresses are deliberately supplied as proxy headers to distinguish fixture sessions; they are not measured device locations or evidence that arbitrary proxy headers are trustworthy. Set `FLARE_AUDIT_SCREENSHOTS` to a temporary directory to capture `account-switch.webp`, and inspect it before replacing `docs/images/audit/account-switch.webp`. The eleven canonical audit screenshots include this check and `archive-events.webp`; the main session/audit suite captures the other nine. The existing session-management recordings show normal review and revocation; this separate check covers account/session transitions without changing those walkthroughs.
-
-To check responses that arrive after an account switch, run the separate **controlled network-delay simulation** on the same disposable server:
-
-```sh
-node scripts/audit/seed.cjs
-node scripts/audit/verify-account-switch-delays.cjs
-```
-
-It holds an unchanged real response after Alex’s session revocation has completed, then signs in as Jamie through a second tab’s real form before releasing the response. A second case holds the confirmation-requirements read for **Set up authenticator** across the same account switch. The second tab reloads after sign-in to trigger normal session synchronization; the original document remains loaded. The checks use native session updates and verify that an earlier response cannot sign out Jamie or start a security change for Jamie. Unexpected follow-up mutations are counted and blocked, causing failure; the script does not fabricate successful operations. The original tab may remain signed out after the second-tab login; the check requires Alex’s panels to disappear and verifies Jamie’s live session separately. These timing simulations complement the primary same-tab check, which does not intercept backend responses. They produce no screenshots or recordings.
-
-### Audit database regression checks
-
-Create and migrate a separate local PostgreSQL database named exactly **`flare_audit_test`** before running the database suite. The guard accepts only `localhost` or `127.0.0.1`; supported URL options are `schema=public` and `connection_limit`. These tests erase users, roles, settings, and audit rows in that disposable database, so keep it separate from both the browser demo and an existing instance.
+Create and migrate a separate local PostgreSQL database named exactly **`flare_audit_test`** before running the database suite. The guard accepts only `localhost` or `127.0.0.1`; supported URL options are `schema=public` and `connection_limit`. These tests erase users, roles, settings, and audit rows in that disposable database, so keep it separate from an existing instance.
 
 ```sh
 export FLARE_AUDIT_DATABASE_URL='postgresql://flare_test@127.0.0.1:5432/flare_audit_test'
@@ -589,43 +359,9 @@ DATABASE_URL="$FLARE_AUDIT_DATABASE_URL" bun x prisma migrate deploy
 bun x vitest run __tests__/audit
 ```
 
-Without `FLARE_AUDIT_DATABASE_URL`, database cases are skipped while core/API tests still run. The PostgreSQL cases verify commit/rollback handling, transaction connection use, safe settings and role snapshots, bulk filename retention beyond 1,000 files, tag metadata, email-failure outcomes, and avoiding recursive logging. Retention cases cover the cutoff, oldest-first batches, the per-run batch limit, the `audit.retention.applied` summary, and two clients pruning at once under the advisory lock. Leave at least two connections available so one transaction can hold the lock while the other attempts to prune. These checks complement the rendered browser flows and the session-security tests.
+Without `FLARE_AUDIT_DATABASE_URL`, database cases are skipped while core/API tests still run. The PostgreSQL cases verify commit/rollback handling, transaction connection use, safe settings and role snapshots, bulk filename retention beyond 1,000 files, tag metadata, email-failure outcomes, and avoiding recursive logging. Retention cases cover the cutoff, oldest-first batches, the per-run batch limit, the `audit.retention.applied` summary, and two clients pruning at once under the advisory lock. Leave at least two connections available so one transaction can hold the lock while the other attempts to prune.
 
-## Invite browser checks and demos
-
-The [invite guide](/guide/invites), [administrator guide](/admin/users#invite-links), and [recorded walkthroughs](/demos#invite-someone-with-a-role) use real application operations with disposable accounts. Nothing is simulated: the script creates invites, registers real accounts with them, revokes them, and toggles the Everyone grant.
-
-Create a **disposable local PostgreSQL database named exactly `flare_invites_demo`**. The seed guard accepts only `localhost` or `127.0.0.1`, with `schema` omitted or set once to `public`; other names, schemas, and URL query parameters are rejected. Never point this recipe at an existing application database: the seed deletes every invite, replaces its demonstration accounts and accounts using `@invite-demo.example` addresses, clears security rate counters and audit events, closes registration, and removes invite permissions from Everyone.
-
-With application dependencies installed, run from the repository root:
-
-```sh
-export DATABASE_URL='postgresql://flare_test@127.0.0.1:5432/flare_invites_demo'
-export NEXTAUTH_URL='http://localhost:3073'
-export NEXTAUTH_SECRET='public-disposable-invite-demo-secret-2026-only'
-bun x prisma migrate deploy
-bun run build
-PORT=3073 bun run start
-```
-
-`PORT=3073 bun run dev` also works for quick checks; the published captures use the production build. Open `http://localhost:3073/auth/login` once so the app initializes its configuration. In a second terminal with the same `DATABASE_URL`, run:
-
-```sh
-npm ci --prefix docs/site
-cd docs/site
-npx playwright install chromium
-cd ../..
-node scripts/invites/seed.cjs
-node scripts/invites/verify-ui.cjs
-```
-
-The deliberately public fixture password is `Invite-demo-only-2026!`. The accounts are **Alex Morgan** (`invite-demo-alex@example.test`, administrator) and **Jamie Rivera** (`invite-demo-jamie@example.test`, Everyone only). Use `FLARE_INVITES_TEST_ORIGIN` to select another `localhost` origin; the default is `http://localhost:3073`. The script uses the documentation Playwright installation and accepts `PW_CHROMIUM_EXECUTABLE_PATH`. On a Linux host without Chromium's system libraries, install them with `npx playwright install-deps chromium` as a machine administrator.
-
-The script turns on **Let everyone create invites** through Settings, creates a Moderator invite in **Users → Invites** (checking the Administrator warning), registers Sam Rivera in a signed-out browser, and confirms that the spent link shows **Invite unavailable** and that closed registration still hides the ordinary sign-up page. As Jamie, it creates invites within the member limits, verifies the API rejects unlimited uses and non-expiring links, and registers Priya Shah on a phone-sized screen. As Alex, it revokes one of Jamie's invites, turns the switch off to confirm member invites pause, checks **Invited by** in the accounts list, the Invitations permission group in Roles, and the `invites` audit category, and verifies that audit events contain no tokens. Registration is rate-limited per client address, so each fixture browser sends a different reserved documentation address in `X-Forwarded-For`; these are not real visitors.
-
-Capture screenshots and videos in separate runs, reseeding before each. Set only `FLARE_INVITES_SCREENSHOTS` to a temporary directory for the thirteen desktop/mobile stills; for the recording pass, leave it unset and set only `FLARE_INVITES_VIDEOS`, which records `admin-invite.webm`, `join-with-invite.webm`, and `member-invites.webm` with visible typing. Both modes blur the one-time invite link field; review every frame anyway for tokens, credentials, and private data. Then replace the canonical sources under `docs/images/invites/` and `.github/assets/invites/` and update the transcripts on the demos page. Discard the database afterward.
-
-### Invite database regression checks
+## Invite database regression checks
 
 Create and migrate a separate local PostgreSQL database whose name starts with **`flare_invites_test_`**, for example `flare_invites_test_local`. The tests erase users, roles, settings, invites, and audit events in that database.
 
@@ -666,7 +402,7 @@ bun x vitest run __tests__/mcp/database.test.ts
 
 Without `FLARE_MCP_DATABASE_URL` the suite is skipped; CI supplies it. Besides tokens, transfer URLs, and search, it runs agent sign-in against real PostgreSQL: registration, consent to a working connection, codes, refresh tokens, revocation, everything that ends an account's agents, pairs of operations that race, and cleanup. The other suites in `__tests__/mcp` and those in `__tests__/oauth` run without a database.
 
-The screenshots under `docs/images/agents/` and the recording `.github/assets/agents/connect-agent.webm` come from a production build on a disposable instance, signed in as a demonstration account. They follow the conventions of the invite captures: dark scheme, a 1440×1000 window, 390×844 for the phone, dialogs and the sign-in cards photographed as elements, and the recording at 1440×1000. To refresh them:
+The screenshots under `docs/images/agents/` and the recording `.github/assets/agents/connect-agent.webm` come from a production build on a disposable instance, signed in as a demonstration account. They use the dark scheme, a 1440×1000 window, 390×844 for the phone, dialogs and the sign-in cards photographed as elements, and the recording at 1440×1000. To refresh them:
 
 - **Sign real clients in.** The consent and permission screenshots use **Local demo**, a disposable OAuth client that registers a loopback callback, starts authorization with PKCE and exchanges the code after approval. Use **Read only** for the permission editor and disconnect afterward. The recording and other connected client examples use Claude Code and the Codex CLI. Each client adds the server at `http://localhost:PORT/api/mcp` with its own scratch configuration directory (`CLAUDE_CONFIG_DIR`, `CODEX_HOME`) and prints the address it wants opened, the capture browser opens that address as the demonstration account and chooses **Allow**, and the client's own listener receives the answer. Do not put a connection in a picture by registering a client under another product's name.
 - **Capture the server link first.** Open **Profile → Integrations → New connection → AI agent** for `connect-dialog.webp` and `connect-dialog-mobile.webp`. Verify that **Copy link** copies exactly the displayed MCP address. Choose **Manual setup** for the client and token screenshots.
@@ -677,44 +413,6 @@ The screenshots under `docs/images/agents/` and the recording `.github/assets/ag
 - **Mind the limits.** An account may sign in 20 times in 15 minutes, and one address may register 10 clients an hour for each redirect host. Keep the session cookies between browser contexts, and let each client register once.
 - **Make the audit events first.** `audit-mcp.webp` shows the `mcp` category after two demonstration tokens worked on the files: reads, an upload, a move, tagging, a sharing change, and one deletion the read-only token was refused.
 - **Review each image** for stale labels, clipped text, and anything private, and every frame of the recording, then update the transcript in [Demos](/demos#connect-an-agent) if the recorded steps change. `settings-mcp-server.webp` is the whole card, with the note under the **Server URL** that only an address that is not a public HTTPS one shows.
-
-## Navigation browser checks
-
-The [dashboard bar](/guide/#find-your-way-around) follows each account's permissions. `scripts/navigation/verify-ui.cjs` checks the real bar on the same disposable instance as the [role regression scripts](/admin/roles#reproduce-the-permission-checks-locally): Flare on `http://127.0.0.1:3060`, set up with the name **Alex**, the email `alex@example.test`, and the public fixture password `Roles-demo-only-2026!`. Everyone must keep its default grants. Run it after the role scripts finish, not alongside them:
-
-```sh
-node scripts/navigation/verify-ui.cjs
-```
-
-As Alex, the script checks the four places, the **Admin** menu's pages, order, and hints, one-click switching while the menu is open, the current-page markers on **Roles**, keyboard use (Enter, arrow keys, End, and Escape returning focus to **Admin**), the account menu, the 900-pixel breakpoint, and the phone sheet with its **Admin** and **Account** groups. It then creates two roles and three accounts: one with **View users** and **View audit log** gets an **Admin** menu of two, whose **Users** hint leaves out invites, one with only **View audit log** gets a plain **Audit log** link, and a member with neither gets the full bar from 768 pixels and an account menu that opens **Profile** and signs out. axe checks the bar and every open menu or sheet for serious WCAG 2.1 AA problems, and browser runtime errors fail the run. The script removes its roles and accounts when it finishes, including after a failure.
-
-`FLARE_NAVIGATION_TEST_ORIGIN` selects another loopback origin, `FLARE_NAVIGATION_PASSWORD` another fixture password, and `PW_CHROMIUM_EXECUTABLE_PATH` an installed Chromium. Set `FLARE_NAVIGATION_SCREENSHOTS` to a temporary directory, with a production build running, to capture `admin-menu.webp`, `account-menu.webp`, and `mobile-sheet.webp` for `docs/images/navigation/`, along with three images for review only. Captures use twice the pixel density, so the menus stay legible when the handbook scales them down. Inspect them before replacing the canonical copies.
-
-## Workspace interaction regression
-
-`scripts/ui-hillclimb/verify-ui.cjs` checks the shared controls and creation flows against a populated disposable local instance. Prepare a `.test` administrator session, a member named **Sam Okafor**, at least one uploaded file and folder, and the default roles. Keep its Playwright storage state outside Git. The script refuses non-local origins and an administrator without a `.test` email.
-
-```sh
-FLARE_HILLCLIMB_ORIGIN=http://localhost:3195 \
-FLARE_HILLCLIMB_AUTH="$PWD/.agent-artifacts/ui-check/admin-state.json" \
-node scripts/ui-hillclimb/verify-ui.cjs
-```
-
-Install the handbook's separate dependencies first so its Playwright is available. The suite creates and deletes disposable upload/paste files, opens and cancels account actions, and restores local Settings edits without saving them. It checks folder disclosure and remembered state, removable filters, section history and focus, audit presets, password recovery with closed options, real coarse-pointer switch/calendar controls, tablet tabs, and a 200% layout emulation. The latter uses a 720 CSS-pixel viewport at device scale 2; it is not an operating-system zoom or device test. Results and screenshots stay under `.agent-artifacts/visual-polish/qa/` unless `FLARE_HILLCLIMB_OUTPUT` selects another temporary directory.
-
-## Embed checks
-
-A share link answers by who asks, so its [embeds](/guide/embeds) are checked with real requests. `scripts/embeds/verify.cjs` asks a running instance for share links the way link-preview fetchers do, with the `User-Agent` of Discord, X, and WhatsApp, a browser, and a fetcher Flare doesn't know, and checks each answer: the redirect to an image, the preview page's tags, the video's poster and lasting address, the protected and private cases, the share page's tags in its `<head>`, oEmbed, a rich embed, an account's own embed, personal embeds turned off, and details the instance hides.
-
-It writes to the database directly: it marks setup complete, turns OCR off, deletes and recreates the accounts `embeds-demo-alex` and `embeds-demo-mira` with their files, uploads five small files, and edits the saved appearance. So it refuses any database not named exactly `flare_embeds_demo` on `localhost` or `127.0.0.1`, and any origin on another host. Point a local instance at that database, then run:
-
-```sh
-DATABASE_URL=postgresql://flare_test@127.0.0.1:5432/flare_embeds_demo \
-FLARE_EMBEDS_TEST_ORIGIN=http://localhost:3070 \
-node scripts/embeds/verify.cjs
-```
-
-`NEXTAUTH_URL` on the instance must equal the origin, because preview addresses follow it. The script uses local storage answers; the signed-URL path on S3 is covered by `__tests__/embeds/routes.test.ts` with a stubbed provider. It checks what Flare sends, not how an app draws it: paste a link into the app itself before promising a result there.
 
 ## Performance benchmarks
 
@@ -881,7 +579,3 @@ Comparisons show added and removed source lines between the selected releases. H
 The same-commit documentation gate starts when the policy is introduced; it does not retroactively reject commits that predate the handbook.
 
 If a feature is renamed or removed, update navigation and incoming links in the same change. Keep a short redirect/link page when there are established external links. OpenAPI and example clients must change with the implementation; do not promise a versioning policy the server does not implement.
-
-### Gallery layout regression check
-
-After preparing the disposable timeline fixtures described above, run `FLARE_TIMELINE_TEST_ORIGIN=http://localhost:3064 node scripts/timeline/verify-gallery-layout.cjs`. It delays one real thumbnail request to check that the pending image stays hidden, its filename stays visible and nearby previews load independently. It checks 320–1440px layouts, alignment with the navbar, search and card edges, two phone columns, mobile sort/filter disclosure, date-rail hit-area separation, the fixed Dates dialog remaining visible through a jump, and resizing after a jump to the last file. Set `FLARE_TIMELINE_STORAGE_STATE` to an existing local fixture browser-state file to reuse a sign-in. The 12,000-file fixture now fits within one 8,000-row window on phones; window rebasing remains covered by the timeline-layout unit tests. It uses the real local server and fixture account; no responses are mocked.

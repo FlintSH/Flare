@@ -72,7 +72,7 @@ Pick the rest from the diff:
 | Uploads, limits, storage                                                               | group `upload`; cut an upload off and resume it; a file at and just over the limit                                    |
 | Share pages, file delivery, access                                                     | visitor, other member and administrator; status, `Cache-Control` and `Content-Length`; `flare core --browser firefox` |
 | Thumbnails, video, OCR, visual search, archives, exports, mail, webhooks, dependencies | `flare media` (24 checks on an instance of its own)                                                                   |
-| Setup, sign-in, sessions, roles                                                        | a new instance; end the session in a second browser; a member without the permission; `scripts/roles/verify.cjs`      |
+| Setup, sign-in, sessions, roles                                                        | a new instance; end the session in a second browser; a member without the permission                                  |
 | Settings, saves, deletion                                                              | reload after saving; two tabs; a slow answer; nested folders                                                          |
 | Pastes, links, folders, tags                                                           | the rules in the handbook at their edges: a name that is taken, in other letter case, from a second account           |
 | Layout, theme                                                                          | both sizes and both themes, screenshots before and after                                                              |
@@ -137,7 +137,6 @@ next run.
 | A write answers 403                        | It needs `Origin` equal to the printed address: `localhost`, not `127.0.0.1`                                                                                                                                                            |
 | 429 after many runs                        | Limits are per address and minute, and per account for sign-ins. Reuse the saved states, or `up` to restart                                                                                                                             |
 | Chromium misses a library                  | `npx playwright install-deps chromium` in `docs/site` needs root. Otherwise unpack the packages and set `LD_LIBRARY_PATH`, which `flare` passes on                                                                                      |
-| An old `scripts/*/verify-ui.cjs` fails     | CI doesn't run them and several lag behind the interface. Try it on `main` first                                                                                                                                                        |
 | The handbook's tests find port 4175 taken  | Somebody else's run. Wait; don't stop it                                                                                                                                                                                                |
 
 **Never end a process you looked up** by name, port or number, and never use
