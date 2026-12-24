@@ -36,6 +36,7 @@ import { openFileSheet } from '@/lib/client/file-sheet'
 import { credentialIn } from '@/lib/client/give'
 import { handOff, onHandoff, takeHandoff } from '@/lib/client/handoff'
 import { claimPaste } from '@/lib/client/paste-claim'
+import { errorMessage } from '@/lib/client/request'
 import { detectLanguage, suggestPasteName } from '@/lib/files/detect-language'
 import {
   LANGUAGES,
@@ -54,6 +55,7 @@ import { expiryLabel } from '@/lib/uploads/choices'
 import { uploadPaste } from '@/lib/uploads/client'
 import type { SavedUploadSettings } from '@/lib/uploads/saved-settings'
 
+import { toastError } from '@/hooks/toast-error'
 import { usePermissions } from '@/hooks/use-permissions'
 import { useToast } from '@/hooks/use-toast'
 
@@ -124,7 +126,6 @@ function useDetectedLanguage(content: string) {
 }
 
 function usePasteResult() {
-  const { toast } = useToast()
   const [created, setCreated] = useState<Created | null>(null)
   const [copied, setCopied] = useState(false)
   const copyLink = async () => {
@@ -133,11 +134,10 @@ function usePasteResult() {
       setCopied(true)
     } else {
       setCopied(false)
-      toast({
-        title: 'Couldn’t copy the link',
-        description: 'Select the link to copy it manually.',
-        variant: 'destructive',
-      })
+      toastError(
+        'Couldn’t copy the link',
+        'Select the link to copy it manually.'
+      )
     }
   }
 
@@ -292,9 +292,10 @@ export function PasteForm({
       },
       (failure) => {
         setError(
-          failure instanceof Error
-            ? failure.message
-            : 'Couldn’t create the paste. Your draft is still here. Try again.'
+          errorMessage(
+            failure,
+            'Couldn’t create the paste. Your draft is still here. Try again.'
+          )
         )
         setSubmitting(false)
       }

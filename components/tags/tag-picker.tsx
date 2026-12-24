@@ -12,6 +12,7 @@ import { Plus, Tag } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 
+import { errorMessage } from '@/lib/client/request'
 import { nameKey, normalizeName } from '@/lib/library/normalize'
 import { TAG_NAME_MAX_LENGTH, type TagView } from '@/lib/tags/constants'
 import { cn } from '@/lib/utils'
@@ -186,8 +187,7 @@ export function TagPicker({
     try {
       await work(signal)
     } catch (failure) {
-      if (!signal.aborted)
-        setError(failure instanceof Error ? failure.message : fallback)
+      if (!signal.aborted) setError(errorMessage(failure, fallback))
     }
     if (signal.aborted) return
     setBusy(false)

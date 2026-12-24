@@ -17,6 +17,7 @@ import { PickerFrame } from '@/components/tags/tag-picker'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 
+import { errorMessage } from '@/lib/client/request'
 import {
   FOLDER_NAME_MAX_LENGTH,
   type FolderView,
@@ -218,9 +219,7 @@ function useNewFolder({
     } catch (failure) {
       if (!signal.aborted)
         setError(
-          failure instanceof Error
-            ? failure.message
-            : 'Couldn’t create this folder. Try again.'
+          errorMessage(failure, 'Couldn’t create this folder. Try again.')
         )
     }
     if (signal.aborted) return

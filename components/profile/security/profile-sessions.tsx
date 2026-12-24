@@ -28,9 +28,10 @@ import {
   BROWSER_SESSION_DAYS,
   LOGIN_HISTORY_DAYS,
 } from '@/lib/auth/security/policy'
-import { apiRequest } from '@/lib/client/request'
+import { apiRequest, errorMessage } from '@/lib/client/request'
 import { shortDateTime } from '@/lib/utils'
 
+import { toastError } from '@/hooks/toast-error'
 import {
   ACCOUNT_DATA,
   type SessionScope,
@@ -134,11 +135,7 @@ function AccountSessions({ scope }: { scope: SessionScope }) {
   )
   const signOutFailed = (error: unknown) => {
     if (lifetime.current.signal.aborted) return
-    toast({
-      title: 'Couldn’t sign out',
-      description: error instanceof Error ? error.message : 'Try again.',
-      variant: 'destructive',
-    })
+    toastError('Couldn’t sign out', errorMessage(error))
     void sessions.refetch()
   }
   const signOutHere = useSignOut({ onError: signOutFailed })

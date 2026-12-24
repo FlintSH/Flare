@@ -4,7 +4,7 @@ import { useCallback, useEffect, useState } from 'react'
 
 import { Button } from '@/components/ui/button'
 
-import { apiRequest } from '@/lib/client/request'
+import { apiRequest, errorMessage } from '@/lib/client/request'
 import type { UserEmailStatus } from '@/lib/email/eligibility'
 
 import { fetchEmailCapabilities } from './api'
@@ -48,9 +48,7 @@ export function UserEmailControls({ userId }: { userId: string }) {
       setMessage(result.message)
       await refresh()
     } catch (error) {
-      setError(
-        error instanceof Error ? error.message : 'Couldn’t update email policy.'
-      )
+      setError(errorMessage(error, 'Couldn’t update email policy.'))
     }
     setBusy(false)
   }

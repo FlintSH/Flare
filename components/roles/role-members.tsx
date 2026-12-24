@@ -17,10 +17,10 @@ import { resolvePermissions } from '@/lib/permissions/catalog'
 import { userManagementRefusal } from '@/lib/permissions/policy'
 import { useRouter } from '@/lib/router/navigation'
 
+import { toastError } from '@/hooks/toast-error'
 import { useAccountQuery, useAccountRefresh } from '@/hooks/use-account-query'
 import { usePermissions } from '@/hooks/use-permissions'
 import type { ListedRole } from '@/hooks/use-roles'
-import { useToast } from '@/hooks/use-toast'
 
 import { PEOPLE_SEARCH, type Person, initials } from './people'
 import { PersonSearch } from './person-search'
@@ -77,7 +77,6 @@ function useMembership(
   const { user: actor } = usePermissions()
   const { update: refreshSession } = useSession()
   const router = useRouter()
-  const { toast } = useToast()
   const refreshSearch = useAccountRefresh(PEOPLE_SEARCH)
   const [pendingId, setPendingId] = useState<string | null>(null)
   const [announcement, setAnnouncement] = useState('')
@@ -107,13 +106,12 @@ function useMembership(
         router.refresh()
       }
     } else {
-      toast({
-        title: member
+      toastError(
+        member
           ? `Couldn’t add ${person.name}`
           : `Couldn’t remove ${person.name}`,
-        description: failure,
-        variant: 'destructive',
-      })
+        failure
+      )
       // What the account holds now, to try again from.
       void reloadLists()
     }

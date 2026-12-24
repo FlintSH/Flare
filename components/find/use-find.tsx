@@ -15,7 +15,7 @@ import { copyAndSay } from '@/components/shared/copy-and-say'
 
 import { openFileSheet } from '@/lib/client/file-sheet'
 import { asLink, linkCarriesCredential, searchHold } from '@/lib/client/give'
-import { apiRequest } from '@/lib/client/request'
+import { apiRequest, errorMessage } from '@/lib/client/request'
 import { LIBRARY_LISTS } from '@/lib/library/changes'
 import { type LibraryFilters, libraryHref } from '@/lib/library/contract'
 import {
@@ -35,11 +35,11 @@ import {
 import { type FindResults } from '@/lib/search/contract'
 import type { TagView } from '@/lib/tags/schema'
 
+import { toastError } from '@/hooks/toast-error'
 import { useAccountQuery, useAccountRefresh } from '@/hooks/use-account-query'
 import { useDebounced } from '@/hooks/use-debounced'
 import { useMatchCount } from '@/hooks/use-match-count'
 import { usePermissions } from '@/hooks/use-permissions'
-import { useToast } from '@/hooks/use-toast'
 
 import { fileRow, typedGroups } from './find-groups'
 import { rememberFind } from './find-memory'
@@ -346,7 +346,6 @@ function useSaveTheme(
   setBusy: Dispatch<SetStateAction<boolean>>,
   close: () => void
 ) {
-  const { toast } = useToast()
   const refreshAppearance = useAccountRefresh(PERSONAL_APPEARANCE)
   return async (themeMode: 'light' | 'dark') => {
     setBusy(true)
@@ -359,11 +358,7 @@ function useSaveTheme(
       await refreshAppearance()
       close()
     } catch (failure) {
-      toast({
-        title: 'Couldn’t switch theme',
-        description: failure instanceof Error ? failure.message : undefined,
-        variant: 'destructive',
-      })
+      toastError('Couldn’t switch theme', errorMessage(failure))
     }
     setBusy(false)
   }

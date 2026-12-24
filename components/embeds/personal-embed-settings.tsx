@@ -10,7 +10,7 @@ import { Card, CardContent } from '@/components/ui/card'
 import { Label } from '@/components/ui/label'
 import { Switch } from '@/components/ui/switch'
 
-import { apiRequest } from '@/lib/client/request'
+import { apiRequest, errorMessage } from '@/lib/client/request'
 import type { AppearanceDocument } from '@/lib/customization/schema'
 import {
   EMBED_LIMITS,
@@ -123,11 +123,7 @@ export function PersonalEmbedSettings({
       setSaved(draft)
       toast({ title: 'Your embed is saved' })
     } catch (cause) {
-      setError(
-        cause instanceof Error
-          ? cause.message
-          : 'Couldn’t save embed settings. Try again.'
-      )
+      setError(errorMessage(cause, 'Couldn’t save embed settings. Try again.'))
     }
     setBusy(false)
   }

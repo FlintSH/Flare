@@ -20,6 +20,7 @@ import {
   type UploadSettingsValue,
 } from '@/components/upload/upload-settings-editor'
 
+import { errorMessage } from '@/lib/client/request'
 import { DEFAULT_PROFILE_NAME } from '@/lib/client/upload-settings'
 import { type UploadSettingsOptions, sameSettings } from '@/lib/uploads/choices'
 import {
@@ -171,11 +172,7 @@ function EditorBody({
     try {
       await onSave(target, { name: name.trim(), options: value.options })
     } catch (failure) {
-      setMessage(
-        failure instanceof Error
-          ? failure.message
-          : 'Couldn’t save the profile. Try again.'
-      )
+      setMessage(errorMessage(failure, 'Couldn’t save the profile. Try again.'))
     }
     onBusyChange(false)
   }

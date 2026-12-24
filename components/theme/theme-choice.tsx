@@ -18,15 +18,15 @@ import {
   DropdownMenuRadioItem,
 } from '@/components/ui/dropdown-menu'
 
-import { apiRequest } from '@/lib/client/request'
+import { apiRequest, errorMessage } from '@/lib/client/request'
 import type { PersonalAppearance } from '@/lib/customization/schema'
 
+import { toastError } from '@/hooks/toast-error'
 import {
   accountKey,
   useAccountQuery,
   useSessionScope,
 } from '@/hooks/use-account-query'
-import { useToast } from '@/hooks/use-toast'
 
 type Mode = PersonalAppearance['themeMode']
 type Saved = { data?: unknown }
@@ -153,7 +153,6 @@ function arriveOnChoice(event: FocusEvent<HTMLElement>) {
  * the account, so it follows the person to other devices.
  */
 export function ThemeChoice() {
-  const { toast } = useToast()
   const client = useQueryClient()
   const key = accountKey(PERSONAL_APPEARANCE, useSessionScope(), PREFERENCES)
   // The answer the page itself is themed from (see AppearanceProvider).
@@ -170,11 +169,7 @@ export function ThemeChoice() {
 
   const choose = (themeMode: Mode) =>
     save(client, key, themeMode, (failure) =>
-      toast({
-        title: 'Couldn’t switch theme',
-        description: failure instanceof Error ? failure.message : undefined,
-        variant: 'destructive',
-      })
+      toastError('Couldn’t switch theme', errorMessage(failure))
     )
 
   return (

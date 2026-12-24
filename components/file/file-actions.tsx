@@ -27,6 +27,7 @@ import {
 import { type FileUrls, fileUrls } from '@/lib/files/urls'
 import { cn } from '@/lib/utils'
 
+import { toastError } from '@/hooks/toast-error'
 import { useHydrated } from '@/hooks/use-hydrated'
 import { useOcr } from '@/hooks/use-ocr'
 import { useToast } from '@/hooks/use-toast'
@@ -111,11 +112,10 @@ export function FileActions({
       setCopied('link')
       confirm('Link copied')
     } catch {
-      toast({
-        title: 'Couldn’t copy the link',
-        description: 'Copy the address from your browser instead.',
-        variant: 'destructive',
-      })
+      toastError(
+        'Couldn’t copy the link',
+        'Copy the address from your browser instead.'
+      )
     }
   }
 
@@ -127,11 +127,7 @@ export function FileActions({
       setCopied('text')
       confirm('Text copied')
     } catch {
-      toast({
-        title: 'Couldn’t copy the text',
-        description: 'Try again.',
-        variant: 'destructive',
-      })
+      toastError('Couldn’t copy the text', 'Try again.')
     }
     setIsCopyingText(false)
   }

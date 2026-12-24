@@ -23,6 +23,7 @@ vi.mock('@/lib/auth/client', () => ({
   signOut: mocks.signOut,
 }))
 vi.mock('@/hooks/use-toast', () => ({
+  toast: mocks.toast,
   useToast: () => ({ toast: mocks.toast }),
 }))
 

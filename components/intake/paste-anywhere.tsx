@@ -17,9 +17,9 @@ import type { SavedUploadSettings } from '@/lib/uploads/saved-settings'
 import { uploadTray } from '@/lib/uploads/tray'
 import { cn, countOf, formatBytes } from '@/lib/utils'
 
+import { toastError } from '@/hooks/toast-error'
 import { useFreshDefaults } from '@/hooks/use-fresh-defaults'
 import { usePermissions } from '@/hooks/use-permissions'
-import { useToast } from '@/hooks/use-toast'
 
 /** Enter does nothing this long after the card appears, so a reflex can't confirm it. */
 const SETTLE_MS = 400
@@ -95,7 +95,6 @@ export function PasteAnywhere({
   const router = useRouter()
   const { read: readDefaults, reading } = useFreshDefaults()
   const pathname = usePathname()
-  const { toast } = useToast()
   const [gift, setGift] = useState<Gift | null>(null)
   const shownAt = useRef(0)
   const returnFocus = useRef<HTMLElement | null>(null)
@@ -177,11 +176,10 @@ export function PasteAnywhere({
       options: quickUploadOptions(folderId),
     })
     if (tooLarge.length && maxSize !== null)
-      toast({
-        title: `${countOf(tooLarge.length, 'file')} over ${formatBytes(maxSize)}`,
-        description: 'Those weren’t uploaded.',
-        variant: 'destructive',
-      })
+      toastError(
+        `${countOf(tooLarge.length, 'file')} over ${formatBytes(maxSize)}`,
+        'Those weren’t uploaded.'
+      )
     dismiss()
   }
 

@@ -20,6 +20,7 @@ import { copyText } from '@/lib/client/clipboard'
 import { fileUrls } from '@/lib/files/urls'
 import { formatLink } from '@/lib/uploads/link-formats'
 
+import { toastError } from '@/hooks/toast-error'
 import { useOcr } from '@/hooks/use-ocr'
 import { usePermissions } from '@/hooks/use-permissions'
 import { useRequestLifetime } from '@/hooks/use-request-lifetime'
@@ -76,11 +77,10 @@ export function useFileActions(
     if (signal.aborted) return
     if (copied) toast({ title: 'Link copied' })
     else
-      toast({
-        title: 'Couldn’t copy the link',
-        description: 'Open the file and copy its address from your browser.',
-        variant: 'destructive',
-      })
+      toastError(
+        'Couldn’t copy the link',
+        'Open the file and copy its address from your browser.'
+      )
   }
 
   const isImage = file.mimeType.startsWith('image/')

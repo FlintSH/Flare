@@ -40,6 +40,11 @@ export async function refusal(response: Response, fallback = UNEXPLAINED) {
   )
 }
 
+/** What to say about a failure: its own message, or the fallback without one. */
+export function errorMessage(error: unknown, fallback = 'Try again.') {
+  return error instanceof Error ? error.message : fallback
+}
+
 /**
  * Whether asking again can help: no answer arrived, or the server timed out,
  * was busy or failed. Any other refusal answers the same way every time.

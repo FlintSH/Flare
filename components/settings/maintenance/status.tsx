@@ -16,6 +16,7 @@ import type {
 } from '@/lib/maintenance/types'
 import { cn } from '@/lib/utils'
 
+import { toastError } from '@/hooks/toast-error'
 import { toast } from '@/hooks/use-toast'
 
 import { ActionButton, Dot, SearchLink } from './shared'
@@ -27,12 +28,7 @@ async function copyDiagnostics() {
   const report = await apiRequest(diagnostics).catch(() => null)
   if (report && (await copyText(JSON.stringify(report, null, 2))))
     toast({ title: 'Diagnostics copied' })
-  else
-    toast({
-      title: 'Couldn’t copy diagnostics',
-      description: 'Try Download JSON instead.',
-      variant: 'destructive',
-    })
+  else toastError('Couldn’t copy diagnostics', 'Try Download JSON instead.')
 }
 
 function plural(count: number, singular: string, pluralWord: string) {

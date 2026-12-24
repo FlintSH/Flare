@@ -16,7 +16,7 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog'
 
-import { apiRequest } from '@/lib/client/request'
+import { apiRequest, errorMessage } from '@/lib/client/request'
 import { folderPath } from '@/lib/folders/navigation'
 
 import { FOLDER_REQUEST_FAILED, useFolders } from '@/hooks/use-folders'
@@ -61,11 +61,7 @@ export function MoveFilesDialog({
       )
       onClose()
     } catch (failure) {
-      setError(
-        failure instanceof Error
-          ? failure.message
-          : 'Couldn’t move these files. Try again.'
-      )
+      setError(errorMessage(failure, 'Couldn’t move these files. Try again.'))
     }
     setMoving(false)
   }

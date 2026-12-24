@@ -21,10 +21,11 @@ import { Label } from '@/components/ui/label'
 import { signIn, useSession } from '@/lib/auth/client'
 import { RECOVERY_CODE_INPUT_LENGTH } from '@/lib/auth/security/policy'
 import { updateProfile } from '@/lib/client/profile'
-import { apiRequest } from '@/lib/client/request'
+import { apiRequest, errorMessage } from '@/lib/client/request'
 import { AVATAR_ACCEPT, avatarProblem } from '@/lib/storage/avatar-policy'
 import { ACCOUNT_NAME_MIN_LENGTH } from '@/lib/users/account-rules'
 
+import { toastError } from '@/hooks/toast-error'
 import { useSecurityStatus } from '@/hooks/use-security-status'
 import { useSignOut } from '@/hooks/use-sign-out'
 import { useToast } from '@/hooks/use-toast'
@@ -70,11 +71,7 @@ export function ProfileAccount({ user, onUpdate }: ProfileAccountProps) {
     if (!e.target.files?.length) return
     const problem = avatarProblem(e.target.files[0])
     if (problem) {
-      toast({
-        title: problem.title,
-        description: problem.message,
-        variant: 'destructive',
-      })
+      toastError(problem.title, problem.message)
       e.target.value = ''
       return
     }
@@ -90,12 +87,7 @@ export function ProfileAccount({ user, onUpdate }: ProfileAccountProps) {
         title: 'Avatar updated',
       })
     } catch (error) {
-      console.error('Avatar upload error:', error)
-      toast({
-        title: 'Couldn’t update avatar',
-        description: error instanceof Error ? error.message : 'Try again.',
-        variant: 'destructive',
-      })
+      toastError('Couldn’t update avatar', errorMessage(error))
     }
     setIsLoading(false)
     if (fileInputRef.current) {
@@ -105,11 +97,7 @@ export function ProfileAccount({ user, onUpdate }: ProfileAccountProps) {
 
   const saveFailed = (error: unknown, mutationStarted: boolean) => {
     if (mutationStarted) void refreshSecurity()
-    toast({
-      title: 'Couldn’t save profile',
-      description: error instanceof Error ? error.message : 'Try again.',
-      variant: 'destructive',
-    })
+    toastError('Couldn’t save profile', errorMessage(error))
   }
   const signOut = useSignOut({ onError: (error) => saveFailed(error, true) })
 

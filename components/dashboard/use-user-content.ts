@@ -6,6 +6,7 @@ import { RefusedRequest, apiRequest } from '@/lib/client/request'
 import type { AccountFile, FileSettings } from '@/lib/files/manage'
 import type { AccountShortLinkPage } from '@/lib/links/schema'
 
+import { toastError } from '@/hooks/toast-error'
 import { useAccountRefresh } from '@/hooks/use-account-query'
 import { useDebounced } from '@/hooks/use-debounced'
 import { usePagedQuery } from '@/hooks/use-paged-query'
@@ -53,13 +54,10 @@ function useUserContent<T extends { pagination: PaginationData }>(
         void refresh()
         return saved
       } catch (error) {
-        console.error(failure, error)
-        toast({
-          title: failure,
-          description:
-            error instanceof RefusedRequest ? error.message : 'Try again.',
-          variant: 'destructive',
-        })
+        toastError(
+          failure,
+          error instanceof RefusedRequest ? error.message : 'Try again.'
+        )
       }
     },
   }

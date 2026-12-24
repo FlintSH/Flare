@@ -16,6 +16,7 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog'
 
+import { errorMessage } from '@/lib/client/request'
 import { canGrantPermissions } from '@/lib/permissions/policy'
 import { cn } from '@/lib/utils'
 import { scrollFadeRef } from '@/lib/utils/scroll-fade'
@@ -194,9 +195,7 @@ function NewRoleForm({
       await refreshRoles()
       onCreated(id)
     } catch (cause) {
-      setError(
-        cause instanceof Error ? cause.message : 'Couldn’t save this role.'
-      )
+      setError(errorMessage(cause, 'Couldn’t save this role.'))
     }
     onBusyChange(false)
   }

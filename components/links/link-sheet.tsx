@@ -14,7 +14,12 @@ import { Input } from '@/components/ui/input'
 import { SheetDescription, SheetTitle } from '@/components/ui/sheet'
 
 import { linkCarriesCredential } from '@/lib/client/give'
-import { RefusedRequest, apiRequest, refusedFor } from '@/lib/client/request'
+import {
+  RefusedRequest,
+  apiRequest,
+  errorMessage,
+  refusedFor,
+} from '@/lib/client/request'
 import { withScheme } from '@/lib/links/compose'
 import {
   type ShortLink,
@@ -23,6 +28,7 @@ import {
 } from '@/lib/links/url'
 import { cn } from '@/lib/utils'
 
+import { toastError } from '@/hooks/toast-error'
 import { usePermissions } from '@/hooks/use-permissions'
 import { useToast } from '@/hooks/use-toast'
 
@@ -111,10 +117,6 @@ async function makeQrCode(text: string) {
   })
 }
 
-function failureMessage(failure: unknown) {
-  return failure instanceof Error ? failure.message : undefined
-}
-
 function LinkSheetBody({
   link,
   onSaved,
@@ -166,11 +168,7 @@ function LinkSheetBody({
       closeDestination()
       toast({ title: 'Destination changed' })
     } catch (failure) {
-      toast({
-        title: 'Couldn’t save the destination',
-        description: failureMessage(failure),
-        variant: 'destructive',
-      })
+      toastError('Couldn’t save the destination', errorMessage(failure))
     }
     running.current = false
     setBusy(false)
@@ -189,14 +187,12 @@ function LinkSheetBody({
     } catch (failure) {
       running.current = false
       setBusy(false)
-      toast({
-        title: 'Couldn’t delete the link',
-        description:
-          failure instanceof RefusedRequest
-            ? failure.message
-            : 'Deletion unconfirmed. Refresh your links to check.',
-        variant: 'destructive',
-      })
+      toastError(
+        'Couldn’t delete the link',
+        failure instanceof RefusedRequest
+          ? failure.message
+          : 'Deletion unconfirmed. Refresh your links to check.'
+      )
     }
   }
 

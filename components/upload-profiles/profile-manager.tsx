@@ -37,6 +37,7 @@ import {
   setDefaultProfile,
   updateProfile,
 } from '@/lib/client/profile'
+import { errorMessage } from '@/lib/client/request'
 import {
   DEFAULT_NAME_TAKEN,
   DEFAULT_PROFILE_NAME,
@@ -54,6 +55,7 @@ import {
   uploadSettingsParts,
 } from '@/lib/uploads/choices'
 
+import { toastError } from '@/hooks/toast-error'
 import { useAccountRefresh } from '@/hooks/use-account-query'
 import { useFolders } from '@/hooks/use-folders'
 import { useNewIntent } from '@/hooks/use-new-intent'
@@ -132,9 +134,6 @@ function editorTarget(row: SettingsRow): EditorTarget {
     ? { kind: 'default', profile: row.profile }
     : { kind: 'profile', profile: row.profile, isDefault: row.isDefault }
 }
-
-const failureMessage = (failure: unknown) =>
-  failure instanceof Error ? failure.message : SAVE_FAILED
 
 /** Runs `work` with the busy flag up, and takes it down however that ends. */
 async function whileBusy(
@@ -288,11 +287,10 @@ function Profiles() {
             : `${profile.name} is no longer the default`,
         })
       } catch (failure) {
-        toast({
-          title: 'Couldn’t change the default',
-          description: failureMessage(failure),
-          variant: 'destructive',
-        })
+        toastError(
+          'Couldn’t change the default',
+          errorMessage(failure, SAVE_FAILED)
+        )
       }
       await settle()
     })
@@ -312,7 +310,7 @@ function Profiles() {
         await settle()
         setConfirming(false)
       } catch (failure) {
-        setDeleteError(failureMessage(failure))
+        setDeleteError(errorMessage(failure, SAVE_FAILED))
       }
     })
   }

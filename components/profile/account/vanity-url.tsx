@@ -9,6 +9,7 @@ import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 
 import { updateProfile } from '@/lib/client/profile'
+import { errorMessage } from '@/lib/client/request'
 import {
   VANITY_ID_MAX_LENGTH,
   vanityIdDraft,
@@ -32,7 +33,7 @@ export function VanityUrl({ user, onUpdate }: ProfileAccountProps) {
       onUpdate()
       toast({ title: next ? 'Vanity URL saved' : 'Vanity URL removed' })
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : failure)
+      setError(errorMessage(cause, failure))
     }
     setIsLoading(false)
   }

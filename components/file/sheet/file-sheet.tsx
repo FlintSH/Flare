@@ -32,7 +32,7 @@ import { SheetDescription, SheetTitle } from '@/components/ui/sheet'
 
 import { sheetNeighbor, sheetSeed } from '@/lib/client/file-sheet'
 import { isEditable } from '@/lib/client/paste-claim'
-import { apiRequest, refusedFor } from '@/lib/client/request'
+import { apiRequest, errorMessage, refusedFor } from '@/lib/client/request'
 import { fileTypeDescription } from '@/lib/files/file-kind'
 import { renameExtension } from '@/lib/files/name'
 import { fileUrls } from '@/lib/files/urls'
@@ -40,6 +40,7 @@ import { libraryChanged, onLibraryChange } from '@/lib/library/changes'
 import { uploadTray } from '@/lib/uploads/tray'
 import { cn, countOf, formatFileSize } from '@/lib/utils'
 
+import { toastError } from '@/hooks/toast-error'
 import { usePermissions } from '@/hooks/use-permissions'
 import { useToast } from '@/hooks/use-toast'
 
@@ -399,12 +400,7 @@ function FileSheetBody({
       })
       .catch((failure: unknown) => {
         if (!done) throw failure
-        toast({
-          title: 'Couldn’t save changes',
-          description:
-            failure instanceof Error ? failure.message : 'Try again.',
-          variant: 'destructive',
-        })
+        toastError('Couldn’t save changes', errorMessage(failure))
         return false
       })
       .finally(() => {

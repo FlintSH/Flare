@@ -4,6 +4,8 @@ import { useQueryClient } from '@tanstack/react-query'
 
 import { RefusedRequest, apiRequest } from '@/lib/client/request'
 
+import { toastError } from '@/hooks/toast-error'
+
 import {
   accountKey,
   useAccountQuery,
@@ -26,12 +28,11 @@ export function useUploadToken() {
   const { toast } = useToast()
 
   const handleRefreshToken = async () => {
-    const failed = 'Try again.'
     setReplacing(true)
     try {
       const answer = await apiRequest<Answer>(TOKEN_PATH, {
         method: 'POST',
-        fallback: failed,
+        fallback: 'Try again.',
       })
       const queryKey = accountKey('upload-token', scope, TOKEN_PATH)
       // A read still under way could bring the old token back.
@@ -43,12 +44,10 @@ export function useUploadToken() {
           'Update older tools with the new token. Named connections keep working.',
       })
     } catch (error) {
-      console.error('Error refreshing upload token:', error)
-      toast({
-        title: 'Couldn’t replace upload token',
-        description: error instanceof RefusedRequest ? error.message : failed,
-        variant: 'destructive',
-      })
+      toastError(
+        'Couldn’t replace upload token',
+        error instanceof RefusedRequest ? error.message : 'Try again.'
+      )
     }
     setReplacing(false)
   }

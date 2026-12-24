@@ -39,7 +39,7 @@ import { copyText, copyWhenReady } from '@/lib/client/clipboard'
 import { openLinkSheet } from '@/lib/client/file-sheet'
 import { asLink, linkCarriesCredential } from '@/lib/client/give'
 import { claimPaste, isEditable } from '@/lib/client/paste-claim'
-import { RefusedRequest, apiRequest } from '@/lib/client/request'
+import { RefusedRequest, apiRequest, errorMessage } from '@/lib/client/request'
 import {
   sameDestination,
   suggestEnding,
@@ -54,6 +54,7 @@ import {
 } from '@/lib/links/url'
 import { cn, countOf } from '@/lib/utils'
 
+import { toastError } from '@/hooks/toast-error'
 import { useSessionScope } from '@/hooks/use-account-query'
 import { usePermissions } from '@/hooks/use-permissions'
 import { useToast } from '@/hooks/use-toast'
@@ -66,9 +67,6 @@ import { useLinks } from './use-links'
  * shows its own links without either: their scheme is the instance's.)
  */
 const readable = (url: string) => url.replace(/^https:\/\//i, '')
-
-const problem = (failure: unknown, fallback: string) =>
-  failure instanceof Error ? failure.message : fallback
 
 /**
  * The Links page: shorten a link, optionally under an ending of your own,
@@ -128,11 +126,10 @@ function AccountLinks() {
         setAnnouncement(`Copied ${url}`)
       }
     } else
-      toast({
-        title: 'Couldn’t copy the link',
-        description: 'Press and hold or right-click the link to copy it.',
-        variant: 'destructive',
-      })
+      toastError(
+        'Couldn’t copy the link',
+        'Press and hold or right-click the link to copy it.'
+      )
   }
 
   const listError = (
@@ -303,9 +300,7 @@ function LinkComposer({
   const existing =
     exact ??
     (tracking
-      ? links.find((link) =>
-          sameDestination(link.targetUrl, tracking.cleaned)
-        )
+      ? links.find((link) => sameDestination(link.targetUrl, tracking.cleaned))
       : undefined)
   const reuse = !code && exact
 
@@ -351,7 +346,7 @@ function LinkComposer({
         onCreated(link, copying)
       },
       (failure) => {
-        setError(problem(failure, 'Couldn’t create the link. Try again.'))
+        setError(errorMessage(failure, 'Couldn’t create the link. Try again.'))
         setBusy(false)
       }
     )
@@ -796,7 +791,6 @@ function DeleteLinkDialog({
   onDeleted: (link: ShortLink) => void
 }) {
   const [busy, setBusy] = useState(false)
-  const { toast } = useToast()
 
   const remove = async () => {
     if (!link || busy) return
@@ -808,14 +802,12 @@ function DeleteLinkDialog({
       })
       onDeleted(link)
     } catch (failure) {
-      toast({
-        title: 'Couldn’t delete the link',
-        description:
-          failure instanceof RefusedRequest
-            ? failure.message
-            : 'Deletion unconfirmed. Refresh your links to check.',
-        variant: 'destructive',
-      })
+      toastError(
+        'Couldn’t delete the link',
+        failure instanceof RefusedRequest
+          ? failure.message
+          : 'Deletion unconfirmed. Refresh your links to check.'
+      )
     }
     setBusy(false)
   }

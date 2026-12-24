@@ -25,7 +25,7 @@ import {
 } from '@/components/ui/select'
 import { Switch } from '@/components/ui/switch'
 
-import { apiRequest } from '@/lib/client/request'
+import { apiRequest, errorMessage } from '@/lib/client/request'
 import { allows } from '@/lib/permissions/actions'
 import {
   type RuleSource,
@@ -67,7 +67,7 @@ async function runTagRequest(
     await work(signal)
   } catch (error) {
     if (!signal.aborted) {
-      setError(error instanceof Error ? error.message : fallback)
+      setError(errorMessage(error, fallback))
     }
   }
   if (!signal.aborted) setBusy(false)

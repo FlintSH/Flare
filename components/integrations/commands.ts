@@ -2,8 +2,9 @@
 
 import { useState } from 'react'
 
-import { apiRequest } from '@/lib/client/request'
+import { apiRequest, errorMessage } from '@/lib/client/request'
 
+import { toastError } from '@/hooks/toast-error'
 import { useAccountRefresh } from '@/hooks/use-account-query'
 import { useToast } from '@/hooks/use-toast'
 
@@ -23,9 +24,6 @@ export function sendCommand<T = unknown>(
     whole: true,
   })
 }
-
-export const failureReason = (error: unknown, fallback = COMMAND_FAILED) =>
-  error instanceof Error ? error.message : fallback
 
 /** Reads the lists again after a command. */
 export type Refresh = () => Promise<unknown>
@@ -52,7 +50,7 @@ export function whileBusy(
   return work()
     .then(
       () => '',
-      (reason: unknown) => failureReason(reason, fallback)
+      (reason: unknown) => errorMessage(reason, fallback)
     )
     .finally(() => dialog.onBusyChange(false))
 }
@@ -76,10 +74,10 @@ export function useRun(refresh: Refresh): { busy: boolean; run: Run } {
     return sendCommand(command)
       .then(
         () => null,
-        (error: unknown) => failureReason(error)
+        (error: unknown) => errorMessage(error, COMMAND_FAILED)
       )
       .then(async (failed) => {
-        if (failed) toast({ title: failed, variant: 'destructive' })
+        if (failed) toastError(failed)
         else toast({ title: done })
         await refresh()
         return !failed

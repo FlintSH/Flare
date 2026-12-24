@@ -59,7 +59,7 @@ import {
 } from '@/components/ui/select'
 
 import { copyText } from '@/lib/client/clipboard'
-import { apiRequest } from '@/lib/client/request'
+import { apiRequest, errorMessage } from '@/lib/client/request'
 import {
   INVITE_NOTE_MAX,
   type InvitePolicyView,
@@ -74,6 +74,7 @@ import { canGrantRole } from '@/lib/permissions/policy'
 import { cn } from '@/lib/utils'
 import { scrollFadeRef } from '@/lib/utils/scroll-fade'
 
+import { toastError } from '@/hooks/toast-error'
 import { SessionScoped, useAccountQuery } from '@/hooks/use-account-query'
 import { useNewIntent } from '@/hooks/use-new-intent'
 import { usePermissions } from '@/hooks/use-permissions'
@@ -199,11 +200,7 @@ function InviteWorkspace({
       toast({ title: 'Invite revoked' })
       await list.refetch()
     } catch (error) {
-      toast({
-        title: 'Couldn’t revoke the invite',
-        description: error instanceof Error ? error.message : 'Try again.',
-        variant: 'destructive',
-      })
+      toastError('Couldn’t revoke the invite', errorMessage(error))
     }
     setBusy(false)
   }
@@ -804,7 +801,7 @@ function InviteForm({
       )
       onCreated(invite)
     } catch (error) {
-      setError(error instanceof Error ? error.message : CREATE_FAILED)
+      setError(errorMessage(error, CREATE_FAILED))
     }
     onSavingChange(false)
   }
