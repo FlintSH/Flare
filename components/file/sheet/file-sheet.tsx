@@ -593,7 +593,11 @@ function FileSheetBody({
 
       {actions.dialogs}
       {browsing && (
-        <ArchiveBrowserDialog file={file} onClose={() => setBrowsing(false)} />
+        <ArchiveBrowserDialog
+          key={file.id}
+          file={file}
+          onClose={() => setBrowsing(false)}
+        />
       )}
     </>
   )

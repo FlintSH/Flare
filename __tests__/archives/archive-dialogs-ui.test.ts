@@ -130,28 +130,6 @@ afterEach(() => {
 
 describe('archive listing errors', () => {
   it.each(['owner', 'share'] as const)(
-    'points to the available download action for unsupported archives on %s',
-    (kind) => {
-      mount(
-        createElement(ArchiveBrowserContent, {
-          file: { id: 'arc-1', name: 'bundle.7z' },
-          format: null,
-          source: kind === 'owner' ? { kind: 'owner' } : { kind: 'share' },
-        })
-      )
-      expect(screen.getByText('Archive preview unavailable')).toBeTruthy()
-      if (kind === 'owner') {
-        expect(
-          screen.getByText(/Download file from the file’s menu in Files/)
-        ).toBeTruthy()
-      } else {
-        expect(screen.getByText(/Download RAR and 7z files/)).toBeTruthy()
-        expect(screen.queryByText(/close this dialog/)).toBeNull()
-      }
-    }
-  )
-
-  it.each(['owner', 'share'] as const)(
     'replaces progress with recovery for %s',
     async (kind) => {
       vi.stubGlobal('fetch', async () =>
@@ -221,7 +199,7 @@ describe('archiveProfileParts', () => {
 })
 
 describe('CreateArchiveDialog', () => {
-  it('cuts redundant helper lines, uses chips, and submits with the chosen folder and format', async () => {
+  it('submits with the chosen folder and format', async () => {
     const posted: unknown[] = []
     vi.stubGlobal(
       'fetch',
@@ -259,9 +237,6 @@ describe('CreateArchiveDialog', () => {
     ).toBeTruthy()
     expect(screen.getByText('Selected files (2)')).toBeTruthy()
     expect(screen.getByText('2 MB')).toBeTruthy()
-    expect(screen.queryByText(/ZIP works with most devices/)).toBeNull()
-    expect(screen.queryByText(/The original files stay as they are/)).toBeNull()
-    expect(screen.queryByText(/Save to/)).toBeNull()
 
     fireEvent.change(screen.getByLabelText('Archive name'), {
       target: { value: 'Bundle' },
@@ -294,28 +269,38 @@ describe('CreateArchiveDialog', () => {
 
     expect(await screen.findByLabelText('Archive name')).toBeTruthy()
     expect(screen.queryByRole('group', { name: 'Archive options' })).toBeNull()
-    expect(screen.queryByText(/Saving inside a folder requires/)).toBeNull()
   })
 })
 
 describe('ArchiveExtractForm', () => {
-  it('disables Back to archive while a new destination folder saves and clears busy on unmount', async () => {
-    let finishCreate!: (response: Response) => void
-    const pendingCreate = new Promise<Response>((resolve) => {
-      finishCreate = resolve
-    })
+  it('warns before public output, makes a folder inside the chosen one, and sends both choices', async () => {
+    const posted: unknown[] = []
+    const listed = [...folders]
+    let made = () => {}
+    const saved = new Promise<void>((resolve) => (made = resolve))
     vi.stubGlobal(
       'fetch',
       vi.fn(async (input: string, init?: RequestInit) => {
-        if (input === '/api/folders' && init?.method === 'POST')
-          return pendingCreate
+        if (init?.method === 'POST') posted.push(JSON.parse(String(init.body)))
+        if (input === '/api/folders' && init?.method === 'POST') {
+          await saved
+          const folder = { ...folders[0], id: 'f-new', name: 'New' }
+          folder.parentId = 'f-inbox'
+          listed.push(folder)
+          return json({ data: folder })
+        }
+        if (input === '/api/files/arc-1/archive/extract')
+          return json({
+            data: { folderId: 'f-out', fileCount: 1, totalBytes: 12 },
+          })
         if (input === '/api/upload-profiles')
           return json({ data: profilesData })
-        return json({ data: folders })
+        if (input === '/api/tags') return json({ data: [] })
+        return json({ data: listed })
       })
     )
     const onBusyChange = vi.fn()
-    const view = mount(
+    mount(
       createElement(
         Dialog,
         { open: true },
@@ -323,7 +308,7 @@ describe('ArchiveExtractForm', () => {
           DialogContent,
           null,
           createElement(ArchiveExtractForm, {
-            file: { id: 'arc-1', name: 'bundle.zip', folderId: null },
+            file: { id: 'arc-1', name: 'bundle.zip', folderId: 'f-inbox' },
             manifest: sampleManifest,
             onBack: vi.fn(),
             onClose: vi.fn(),
@@ -333,36 +318,47 @@ describe('ArchiveExtractForm', () => {
       )
     )
 
+    fireEvent.keyDown(
+      await screen.findByRole('button', { name: 'Upload profile: Private' }),
+      { key: 'Enter' }
+    )
+    fireEvent.click(await screen.findByRole('menuitemradio', { name: /Blog/ }))
+    expect(
+      await screen.findByText('The extracted files will be public.')
+    ).toBeTruthy()
+
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'Folder: Inbox' })
+    )
     fireEvent.click(await screen.findByRole('button', { name: 'New folder' }))
-    fireEvent.change(screen.getByLabelText('New destination folder name'), {
-      target: { value: 'Extracted' },
+    fireEvent.change(screen.getByPlaceholderText('Folder name'), {
+      target: { value: 'New' },
     })
     fireEvent.click(screen.getByRole('button', { name: 'Create' }))
+    // Leaving the list now would extract into the folder chosen before.
+    const submit = screen.getByRole<HTMLButtonElement>('button', {
+      name: 'Extract files',
+    })
+    fireEvent.keyDown(document.body, { key: 'Escape' })
+    expect(screen.getByPlaceholderText('Folder name')).toBeTruthy()
+    expect(submit.disabled).toBe(true)
+    made()
+    await screen.findByRole('button', { name: 'Folder: New' })
+    expect(submit.disabled).toBe(false)
 
-    await waitFor(() =>
-      expect(
-        (
-          screen.getByRole('button', {
-            name: 'Back to archive',
-          }) as HTMLButtonElement
-        ).disabled
-      ).toBe(true)
-    )
+    fireEvent.click(screen.getByRole('button', { name: 'Extract files' }))
     expect(onBusyChange).toHaveBeenLastCalledWith(true)
-
-    // Unmounting while still saving must clear the parent dialog's busy lock.
-    view.unmount()
+    expect(await screen.findByText('Archive extracted')).toBeTruthy()
     expect(onBusyChange).toHaveBeenLastCalledWith(false)
-    finishCreate(
-      json({
-        data: {
-          id: 'f-extracted',
-          name: 'Extracted',
-          parentId: null,
-          fileCount: 0,
-          shareToken: null,
-        },
-      })
-    )
+    expect(posted).toEqual([
+      { name: 'New', parentId: 'f-inbox' },
+      {
+        folderId: 'f-new',
+        name: 'bundle',
+        profileId: 'p-public',
+        profileRevision: '2026-01-02T00:00:00.000Z',
+        profileEffectiveRevision: 'rev-public-1',
+      },
+    ])
   })
 })

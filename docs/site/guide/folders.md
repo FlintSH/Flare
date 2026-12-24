@@ -63,7 +63,7 @@ An empty folder suggests only actions your role allows. If you can upload and mo
 
 A folder chosen for an upload must still exist when the upload finishes. If it is removed while an upload is running, finalization can fail instead of quietly putting the file somewhere else. Choose a valid destination and retry. A folder saved in your Default, a profile or a connection is different: once it is removed, uploads that start afterwards go to **Unfiled** until you choose another. The same happens when your role can't use folders (`folders.manage`): a saved folder is ignored and uploads are unfiled.
 
-[Archive extraction](./archives#extract-into-your-library) creates a new wrapper folder inside the chosen destination and preserves the archive's subfolders. It requires `files.read`, `files.upload`, and `folders.manage`. With **Private (no profile)**, extracted files stay private even in a shared destination. Explicitly selecting an upload profile can instead publish them with that profile’s visibility and expiration; check the summary before confirming. Choosing **Unfiled** in that flow creates a top-level wrapper rather than leaving the extracted files unfiled.
+[Archive extraction](./archives#extract-into-your-library) creates a new wrapper folder inside the chosen destination and preserves the archive's subfolders. It requires `files.read`, `files.upload`, and `folders.manage`. With **Private**, extracted files stay private even in a shared destination. Explicitly selecting an upload profile can instead publish them with that profile’s visibility and expiration; the dialog warns when that makes them public. Choosing **Unfiled** in that flow creates a top-level wrapper rather than leaving the extracted files unfiled.
 
 ## Share a folder
 

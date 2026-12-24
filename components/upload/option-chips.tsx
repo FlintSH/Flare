@@ -624,10 +624,12 @@ export function FolderChip({
   value,
   picked,
   invalid,
+  nest,
   disabled,
   saved,
   onChange,
   onReset,
+  onSaving,
 }: {
   /** The folder in effect, or null for none. */
   folderId: string | null
@@ -636,16 +638,25 @@ export function FolderChip({
   picked: boolean
   /** The folder chosen is gone. */
   invalid?: boolean
+  /** New folders go inside the chosen folder. */
+  nest?: boolean
   disabled?: boolean
   /** The folder underneath, which resetting goes back to. */
   saved: string
   onChange: (folderId: string | null) => void
   /** Left out where the list itself holds the way back. */
   onReset?: () => void
+  /** A new folder is being made, to be chosen when it is there. */
+  onSaving?: (saving: boolean) => void
 }) {
   const [open, setOpen] = useState(false)
+  const saving = useRef(false)
   return (
-    <Popover open={open} onOpenChange={setOpen}>
+    // Closing the list would drop the folder being made.
+    <Popover
+      open={open}
+      onOpenChange={(next) => !saving.current && setOpen(next)}
+    >
       <PopoverTrigger asChild disabled={disabled}>
         <Chip
           icon={Folder}
@@ -663,9 +674,14 @@ export function FolderChip({
       >
         <FolderPicker
           value={invalid ? undefined : folderId}
+          nest={nest}
           onChange={(id) => {
             onChange(id)
             setOpen(false)
+          }}
+          onCreating={(state) => {
+            saving.current = state === 'saving'
+            onSaving?.(state === 'saving')
           }}
         />
         {picked && onReset && (
@@ -673,6 +689,7 @@ export function FolderChip({
             saved={saved}
             onClick={() => {
               onReset()
+              saving.current = false
               setOpen(false)
             }}
           />

@@ -165,7 +165,7 @@ const CODE_TYPES = byLanguage({
  * names the grammar.
  */
 const EXTENSION_LANGUAGES = byLanguage({
-  html: ['html', 'htm'],
+  html: ['html', 'htm', 'xhtml'],
   css: ['css'],
   javascript: ['js', 'mjs', 'cjs'],
   jsx: ['jsx'],
@@ -180,7 +180,7 @@ const EXTENSION_LANGUAGES = byLanguage({
   xml: ['xml', 'svg'],
   wasm: ['wat'],
   c: ['c', 'h'],
-  cpp: ['cpp', 'cc', 'hpp'],
+  cpp: ['cpp', 'cc', 'cxx', 'hpp'],
   rust: ['rs'],
   php: ['php'],
   go: ['go'],
@@ -240,8 +240,10 @@ const PLAIN_TEXT_EXTENSIONS = new Set([
 
 /** Text files commonly shared without an extension. */
 const PLAIN_TEXT_NAMES = new Set([
-  ...['dockerfile', 'makefile', 'license', 'readme', 'changelog', 'authors'],
-  ...['notice', 'gemfile', 'procfile', 'caddyfile', 'jenkinsfile'],
+  ...['dockerfile', 'makefile', 'license', 'licence', 'copying', 'readme'],
+  ...['changelog', 'changes', 'todo', 'authors', 'contributors', 'notice'],
+  ...['gemfile', 'rakefile', 'procfile', 'caddyfile', 'justfile'],
+  ...['jenkinsfile', 'vagrantfile'],
 ])
 
 const GENERIC_TYPES = new Set([

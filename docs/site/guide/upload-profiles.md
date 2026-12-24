@@ -103,7 +103,7 @@ Suppose your Default is private and deletes files after a day. On **Upload**, op
 If your account's own settings expire uploads after one day, a profile whose **Expires** chip you left alone keeps that lifetime. Choose **Never** in the profile to override it. On **Upload** or **Paste**, **Never** turns it off for that upload only.
 :::
 
-[Creating or extracting an archive](./archives#choose-an-upload-profile-deliberately) has its own starting point: **Private** (**Private (no profile)** when extracting) creates private files without expiration and skips your Default. You can pick a profile there; the dialog's **Folder** chip (or **Save to** when extracting) still decides the folder, even when the profile names one.
+[Creating or extracting an archive](./archives#choose-an-upload-profile-deliberately) has its own starting point: **Private** creates private files without expiration and skips your Default. You can pick a profile there; the dialog's **Folder** chip still decides the folder, even when the profile names one.
 
 Server limits, file restrictions and quotas apply whatever the settings say. A profile does not raise your allowed file size or storage quota.
 

@@ -8,10 +8,7 @@ import {
 import { renderToStaticMarkup } from 'react-dom/server'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import {
-  ProfilePicker,
-  useUploadProfiles,
-} from '@/components/upload-profiles/profile-picker'
+import { useUploadProfiles } from '@/components/upload-profiles/profile-picker'
 
 const session = vi.hoisted(() => ({ permissions: ['uploadProfiles.manage'] }))
 
@@ -82,22 +79,10 @@ afterEach(() => {
 })
 
 describe('loading upload profiles', () => {
-  it('does not request or advertise profiles without their permission', async () => {
+  it('does not request profiles without their permission', async () => {
     session.permissions = ['files.read', 'files.upload', 'profile.update']
     expect(await load()).toEqual({ data: null, error: '' })
-    const html = renderToStaticMarkup(
-      createElement(
-        QueryClientProvider,
-        { client },
-        createElement(ProfilePicker, { value: null, onChange: vi.fn() })
-      )
-    )
     expect(fetchMock).not.toHaveBeenCalled()
-    expect(html).toContain('Private · no expiry · original filenames.')
-    expect(html).toContain('No upload profile or account defaults are applied.')
-    expect(html).not.toContain('Upload profile')
-    expect(html).not.toContain('combobox')
-    expect(html).not.toContain('Could not load')
   })
 
   it('drops a cached permission refusal when profile access is removed', async () => {

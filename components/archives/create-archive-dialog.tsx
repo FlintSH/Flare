@@ -1,6 +1,4 @@
-'use client'
-
-import { useRef, useState } from 'react'
+import { useState } from 'react'
 
 import type { FileType } from '@/types/components/file'
 import {
@@ -20,10 +18,6 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog'
-import {
-  DropdownMenuItem,
-  DropdownMenuSeparator,
-} from '@/components/ui/dropdown-menu'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import {
@@ -33,15 +27,9 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select'
-import {
-  ChipWordingContext,
-  DEFAULT_WORDING,
-} from '@/components/upload/chip-wording'
-import { FolderChip, ProfileChip } from '@/components/upload/option-chips'
 
 import { ARCHIVE_LIMITS, type ArchiveOutputFormat } from '@/lib/archives/shared'
 import { apiRequest } from '@/lib/client/request'
-import type { FolderView } from '@/lib/folders/constants'
 import { UNFILED, libraryHref } from '@/lib/library/contract'
 import { allows } from '@/lib/permissions/actions'
 import Link from '@/lib/router/link'
@@ -53,10 +41,10 @@ import { usePermissions } from '@/hooks/use-permissions'
 import { useRequestLifetime } from '@/hooks/use-request-lifetime'
 
 import {
-  ARCHIVE_PRIVATE_VALUE,
-  archiveDestinationUnavailable,
+  archiveDestinationView,
   isStaleArchiveProfile,
 } from './archive-form-state'
+import { ArchiveFormStatus, ArchiveOptionsRow } from './archive-options'
 import { useArchiveProfile, useProfileManager } from './archive-profile'
 import {
   ARCHIVE_REQUEST_FAILED,
@@ -68,39 +56,6 @@ import {
 } from './archive-utils'
 
 type CreateResult = { file: ArchiveFileRef; totalBytes: number }
-
-function destinationView({
-  folderId,
-  canUseFolders,
-  folders,
-  loading,
-  error,
-}: {
-  folderId: string | null
-  canUseFolders: boolean
-  folders: FolderView[]
-  loading: boolean
-  error: unknown
-}) {
-  const effectiveId = canUseFolders ? folderId : null
-  const unavailable = archiveDestinationUnavailable(
-    effectiveId,
-    { loading, error, items: folders },
-    canUseFolders
-  )
-  const selected = effectiveId
-    ? folders.find((folder) => folder.id === effectiveId)
-    : undefined
-  const missing = !!effectiveId && !loading && !error && !selected
-  const label = !effectiveId
-    ? 'Unfiled'
-    : selected
-      ? selected.name
-      : missing || error
-        ? 'Folder unavailable'
-        : 'Loading folder…'
-  return { effectiveId, unavailable, missing, label }
-}
 
 export function CreateArchiveDialog({
   files,
@@ -136,9 +91,7 @@ export function CreateArchiveDialog({
   const [error, setError] = useState('')
   const [result, setResult] = useState<CreateResult | null>(null)
   const { totalBytes, overLimit } = archiveSelectionSize(files)
-  const destination = destinationView({
-    folderId,
-    canUseFolders,
+  const destination = archiveDestinationView(canUseFolders ? folderId : null, {
     folders,
     loading,
     error: foldersError,
@@ -164,8 +117,8 @@ export function CreateArchiveDialog({
           fileIds: files.map((file) => file.id),
           name: archiveOutputName(name, format),
           format,
-          folderId: destination.effectiveId,
-          ...archiveProfileRequest(profile.selectedId, profile.snapshot),
+          folderId: destination.folderId,
+          ...archiveProfileRequest(profile.snapshot),
         },
         signal,
         fallback: ARCHIVE_REQUEST_FAILED,
@@ -228,10 +181,12 @@ export function CreateArchiveDialog({
                 <ArchiveOptionsRow
                   profile={profile}
                   canUseFolders={canUseFolders}
-                  folderId={destination.effectiveId}
-                  folderValue={destination.label}
-                  folderInvalid={destination.unavailable}
+                  destination={destination}
                   disabled={busy}
+                  publicNote={{
+                    title: 'This archive will be public.',
+                    text: 'Anyone with the link can open its contents, including private or password-protected files.',
+                  }}
                   onProfileChange={(next) => {
                     setProfileId(next)
                     setError('')
@@ -243,22 +198,15 @@ export function CreateArchiveDialog({
                   onManageProfiles={profiles.manage}
                 />
               )}
-              {profile.makesPublic && (
-                <p className="rounded-lg border border-warning/30 bg-warning/5 p-3 text-sm leading-relaxed text-foreground">
-                  <strong className="font-semibold">
-                    This archive will be public.
-                  </strong>{' '}
-                  Anyone with the link can open its contents, including private
-                  or password-protected files.
-                </p>
-              )}
-              <CreateStatus
-                folderMissing={destination.missing}
-                profileMissing={profile.missing}
-                profileError={profile.error}
-                overLimit={overLimit}
-                error={error}
-                busy={busy}
+              <ArchiveFormStatus
+                destination={destination}
+                profile={profile}
+                problems={[
+                  overLimit &&
+                    `Choose up to ${ARCHIVE_LIMITS.selectedFiles} files, no larger than 256 MiB each and 512 MiB in total.`,
+                  error,
+                ]}
+                busy={busy && 'Creating archive…'}
               />
               <DialogFooter>
                 <Button
@@ -270,12 +218,7 @@ export function CreateArchiveDialog({
                   Cancel
                 </Button>
                 <Button type="submit" disabled={!canSubmit}>
-                  {busy && (
-                    <Loader2
-                      className="mr-2 h-4 w-4 animate-spin"
-                      aria-hidden="true"
-                    />
-                  )}
+                  {busy && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
                   Create archive
                 </Button>
               </DialogFooter>
@@ -285,86 +228,6 @@ export function CreateArchiveDialog({
         )}
       </DialogContent>
     </Dialog>
-  )
-}
-
-function ArchiveOptionsRow({
-  profile,
-  canUseFolders,
-  folderId,
-  folderValue,
-  folderInvalid,
-  disabled,
-  onProfileChange,
-  onFolderChange,
-  onManageProfiles,
-}: {
-  profile: ReturnType<typeof useArchiveProfile>
-  canUseFolders: boolean
-  folderId: string | null
-  folderValue: string
-  folderInvalid: boolean
-  disabled: boolean
-  onProfileChange: (value: string | null) => void
-  onFolderChange: (value: string | null) => void
-  onManageProfiles: (from: HTMLElement | null) => void
-}) {
-  const profileChip = useRef<HTMLButtonElement>(null)
-  // Opening Manage profiles hands focus to that dialog; the closing menu
-  // must not pull it back to the chip.
-  const handingOff = useRef(false)
-  return (
-    <ChipWordingContext value={DEFAULT_WORDING}>
-      <div
-        role="group"
-        aria-label="Archive options"
-        className="flex min-w-0 flex-wrap items-center gap-2"
-      >
-        {profile.canManage && (
-          <ProfileChip
-            chipRef={profileChip}
-            rows={profile.rows}
-            value={profile.selectedId ?? ARCHIVE_PRIVATE_VALUE}
-            onValueChange={(next) =>
-              onProfileChange(next === ARCHIVE_PRIVATE_VALUE ? null : next)
-            }
-            chipValue={profile.chipValue}
-            empty={!profile.selectedId}
-            disabled={disabled}
-            onCloseAutoFocus={(event) => {
-              if (!handingOff.current) return
-              handingOff.current = false
-              event.preventDefault()
-            }}
-          >
-            {profile.data && (
-              <>
-                <DropdownMenuSeparator />
-                <DropdownMenuItem
-                  onSelect={() => {
-                    handingOff.current = true
-                    onManageProfiles(profileChip.current)
-                  }}
-                >
-                  Manage profiles
-                </DropdownMenuItem>
-              </>
-            )}
-          </ProfileChip>
-        )}
-        {canUseFolders && (
-          <FolderChip
-            folderId={folderId}
-            value={folderValue}
-            picked={false}
-            invalid={folderInvalid}
-            disabled={disabled}
-            saved="Unfiled"
-            onChange={onFolderChange}
-          />
-        )}
-      </div>
-    </ChipWordingContext>
   )
 }
 
@@ -383,7 +246,7 @@ function CreateDone({
     <>
       <DialogHeader>
         <span className="mx-auto flex h-11 w-11 items-center justify-center rounded-xl bg-primary/10 text-primary sm:mx-0">
-          <CheckCircle2 className="h-6 w-6" aria-hidden="true" />
+          <CheckCircle2 className="h-6 w-6" />
         </span>
         <DialogTitle>Archive created</DialogTitle>
         <DialogDescription className="break-words">
@@ -403,7 +266,7 @@ function CreateDone({
             })}
             onClick={onClose}
           >
-            <FolderOpen className="mr-2 h-4 w-4" aria-hidden="true" />
+            <FolderOpen className="mr-2 h-4 w-4" />
             Open folder
           </Link>
         </Button>
@@ -414,7 +277,7 @@ function CreateDone({
             onOpenArchive(file)
           }}
         >
-          <Archive className="mr-2 h-4 w-4" aria-hidden="true" />
+          <Archive className="mr-2 h-4 w-4" />
           Open archive
         </Button>
       </DialogFooter>
@@ -433,10 +296,7 @@ function SelectedFiles({
     <details className="group rounded-xl border bg-muted/30 px-3 py-2.5 text-sm">
       <summary className="flex cursor-pointer list-none items-center justify-between gap-3 font-semibold tabular-nums [&::-webkit-details-marker]:hidden">
         <span className="flex items-center gap-1.5">
-          <ChevronRight
-            className="h-4 w-4 text-muted-foreground transition-transform group-open:rotate-90"
-            aria-hidden="true"
-          />
+          <ChevronRight className="h-4 w-4 text-muted-foreground transition-transform group-open:rotate-90" />
           Selected files ({files.length})
         </span>
         <span className="shrink-0 text-xs font-normal tabular-nums text-muted-foreground">
@@ -505,68 +365,6 @@ function NameAndFormat({
           </SelectContent>
         </Select>
       </div>
-    </div>
-  )
-}
-
-function CreateStatus({
-  folderMissing,
-  profileMissing,
-  profileError,
-  overLimit,
-  error,
-  busy,
-}: {
-  folderMissing: boolean
-  profileMissing: boolean
-  profileError: string
-  overLimit: boolean
-  error: string
-  busy: boolean
-}) {
-  if (
-    !folderMissing &&
-    !profileMissing &&
-    !profileError &&
-    !overLimit &&
-    !error &&
-    !busy
-  )
-    return null
-  return (
-    <div className="space-y-2">
-      {folderMissing && (
-        <p role="alert" className="text-sm text-destructive">
-          This folder is no longer available. Choose another destination.
-        </p>
-      )}
-      {profileMissing && (
-        <p role="alert" className="text-sm text-destructive">
-          Profile unavailable. Choose another profile or Private.
-        </p>
-      )}
-      {profileError && (
-        <p role="alert" className="text-sm text-destructive">
-          {profileError}
-        </p>
-      )}
-      {overLimit && (
-        <p role="alert" className="text-sm text-destructive">
-          Choose up to {ARCHIVE_LIMITS.selectedFiles} files, no larger than 256
-          MiB each and 512 MiB in total.
-        </p>
-      )}
-      {error && (
-        <p role="alert" className="text-sm text-destructive">
-          {error}
-        </p>
-      )}
-      {busy && (
-        <p role="status" className="text-sm text-muted-foreground">
-          Creating archive… Keep this dialog open. This can take up to two
-          minutes.
-        </p>
-      )}
     </div>
   )
 }

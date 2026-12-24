@@ -553,7 +553,7 @@ An agent works with [archives](./archives) the way you do in the library, on ZIP
 
 Extracting and creating need **Read file contents** and **Upload files** together, and your role's `files.read` and `files.upload`; extracting also needs `folders.manage`. Both are in **Read and upload**.
 
-**What an agent extracts or creates is private and never expires**, whatever your Default says, unless you ask it to use an upload profile by name. That is the same private default (**Private** in **Create archive**, **Private (no profile)** in **Extract archive**) the archive dialogs start on. A token whose **Upload settings** are fixed, by a profile or by chips changed on the token, always uses those settings, and puts what it creates in the folder they name when they name one; asking it for another profile or folder is refused and nothing is created.
+**What an agent extracts or creates is private and never expires**, whatever your Default says, unless you ask it to use an upload profile by name. That is the same private default the archive dialogs start on. A token whose **Upload settings** are fixed, by a profile or by chips changed on the token, always uses those settings, and puts what it creates in the folder they name when they name one; asking it for another profile or folder is refused and nothing is created.
 
 Flare runs one archive operation for your account at a time, yours in the browser included. If one is running, the agent is told so and nothing is created; ask again when it has finished.
 
