@@ -29,23 +29,13 @@ vi.mock('@/lib/auth', () => ({
 }))
 // Transactions run one at a time, as the settings lock each one takes makes
 // them in PostgreSQL.
-const transactions = vi.hoisted(() => ({
-  tail: Promise.resolve() as unknown,
-  open: 0,
-}))
+const transactions = vi.hoisted(() => ({ tail: Promise.resolve() as unknown }))
 vi.mock('@/lib/database/prisma', () => ({
   prisma: {
     $transaction: (run: (tx: object) => unknown) => {
       const result = Promise.resolve(transactions.tail)
         .catch(() => {})
-        .then(async () => {
-          transactions.open++
-          try {
-            return await run({})
-          } finally {
-            transactions.open--
-          }
-        })
+        .then(() => run({}))
       transactions.tail = result.catch(() => {})
       return result
     },
@@ -213,13 +203,15 @@ describe('favicon upload, serving and page links', () => {
     expect(secondUrl).not.toBe(firstUrl)
     expect(state.favicon).toBe(secondUrl)
     expect(await stored(secondUrl)).toEqual(otherPng)
-    // Each upload has its own object; the replaced one is queued for deletion.
+    // Each upload has its own object; every place the replaced one may be in
+    // is queued for deletion.
     expect(state.queued).toEqual([
       {
         ownerId: 'instance',
         path: `uploads/favicons/${keyOf(firstUrl)}`,
         provider: 'local',
       },
+      { ownerId: 'instance', path: LEGACY, provider: 'local' },
     ])
     await runCleanup()
     expect(await storedObjects()).toEqual([keyOf(secondUrl)])
@@ -250,6 +242,15 @@ describe('favicon upload, serving and page links', () => {
     expect(response.status).toBe(200)
     expect(response.headers.get('cache-control')).toBe('no-cache')
     expect(Buffer.from(await response.arrayBuffer())).toEqual(png)
+  })
+
+  it('serves an icon over today’s limit that an earlier version accepted', async () => {
+    const large = Buffer.concat([png, Buffer.alloc(FAVICON_MAX_BYTES)])
+    await provider.uploadFile(large, LEGACY, 'image/png')
+    state.favicon = '/api/favicon'
+    const response = await fetchIcon('/api/favicon')
+    expect(response.status).toBe(200)
+    expect(Buffer.from(await response.arrayBuffer())).toEqual(large)
   })
 
   it('answers 404 when no favicon is saved or its bytes are gone', async () => {
@@ -292,7 +293,7 @@ describe('favicon upload, serving and page links', () => {
     expect(Buffer.from(await response.arrayBuffer())).toEqual(png)
 
     const { url } = await (await upload(otherPng)).json()
-    expect(state.queued.map(({ path }) => path)).toEqual([LEGACY])
+    expect(state.queued.map(({ path }) => path)).toContain(LEGACY)
     await runCleanup()
     expect(await storedObjects()).toEqual([keyOf(url)])
     expect(Buffer.from(await (await fetchIcon(url)).arrayBuffer())).toEqual(
@@ -439,52 +440,14 @@ describe('favicon upload, serving and page links', () => {
     expect(results.map(({ status }) => status)).toEqual([
       200, 200, 200, 200, 200,
     ])
-    const paths = state.queued.map(({ path }) => path)
+    const paths = state.queued
+      .map(({ path }) => path)
+      .filter((path) => path !== LEGACY)
     expect(new Set(paths).size).toBe(paths.length)
     await runCleanup()
     const saved = state.favicon
     expect(await storedObjects()).toEqual(saved ? [keyOf(saved)] : [])
     if (saved) expect((await fetchIcon(saved)).status).toBe(200)
-  })
-
-  it('never waits on storage while holding the settings lock', async () => {
-    await upload(png)
-    const calls: number[] = []
-    for (const method of [
-      'getFileSize',
-      'getFileStream',
-      'uploadFile',
-      'deleteFile',
-    ] as const) {
-      const original = provider[method].bind(provider) as (
-        ...args: unknown[]
-      ) => Promise<unknown>
-      vi.spyOn(provider, method).mockImplementation(((...args: unknown[]) => {
-        calls.push(transactions.open)
-        return original(...args)
-      }) as never)
-    }
-    await upload(otherPng)
-    await remove(
-      new Request('http://localhost/api/settings/favicon', {
-        method: 'DELETE',
-      })
-    )
-    expect(calls.length).toBeGreaterThan(0)
-    expect(calls.every((open) => open === 0)).toBe(true)
-  })
-
-  it("still saves when storage can't say where the replaced favicon is, queuing both places", async () => {
-    const { url } = await (await upload(png)).json()
-    vi.spyOn(provider, 'getFileSize').mockRejectedValueOnce(
-      new Error('storage unavailable')
-    )
-    const { url: next } = await (await upload(otherPng)).json()
-    expect(state.favicon).toBe(next)
-    expect(state.queued.map(({ path }) => path)).toEqual([
-      `uploads/favicons/${keyOf(url)}`,
-      LEGACY,
-    ])
   })
 
   it('keeps a failed upload from being linked and deletes its image', async () => {

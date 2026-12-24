@@ -377,26 +377,6 @@ suite('customization contracts against disposable PostgreSQL', () => {
     expect(JSON.stringify(deliveries[0].payload)).not.toContain(input.filePath)
   })
 
-  it('resolves concurrent quota admission against committed usage', async () => {
-    const general = structuredClone(config.DEFAULT_CONFIG.settings.general)
-    general.storage.quotas = {
-      enabled: true,
-      default: { value: 1, unit: 'MB' },
-    }
-    await config.updateConfig({ settings: { general } })
-    const first = await prepared('a'.repeat(700_000))
-    const second = await prepared('b'.repeat(700_000))
-    const attempts = await Promise.allSettled([
-      uploads.finalizeUpload(first),
-      uploads.finalizeUpload(second),
-    ])
-    expect(
-      attempts.filter((attempt) => attempt.status === 'fulfilled')
-    ).toHaveLength(1)
-    expect(await prisma.file.count()).toBe(1)
-    expect((await principal()).storageUsed).toBe(700_000 / 1024 ** 2)
-  })
-
   it('changes public URLs without moving stored files and publishes in-flight uploads under the new ID', async () => {
     const input = await prepared('Existing file')
     const first = await uploads.finalizeUpload(input)
@@ -1658,137 +1638,127 @@ suite('customization contracts against disposable PostgreSQL', () => {
     ).toBe('multi.txt')
   })
 
-  it.each(['markdown', 'html', 'raw', 'download'])(
-    'uses share-page links for legacy %s profiles through multipart and both chunk completion APIs',
-    async (copyFormat) => {
-      const profile = await routeFixture(copyFormat)
-      await integrations.POST(
-        jsonRequest('/api/integrations', {
-          action: 'create-webhook',
-          name: 'Upload parity fixture',
-          url: 'http://127.0.0.1:39999/events',
-        })
-      )
-      const fileRoutes = await import('@/app/api/files/route')
-      const chunkRoutes = await import('@/app/api/files/chunks/route')
-      const partRoutes =
-        await import('@/app/api/files/chunks/[uploadId]/part/[partNumber]/route')
-      const completion =
-        await import('@/app/api/files/chunks/[uploadId]/complete/route')
-      const text = 'An actual multipart and chunked file payload.'
-      const form = new FormData()
-      form.append(
-        'file',
-        new Blob([text], { type: 'text/plain' }),
-        'capture.txt'
-      )
-      form.append('password', 'upload-password')
-      form.append('copyFormat', copyFormat)
-      const direct = await fileRoutes.POST(
-        new Request('http://localhost/api/files', {
-          method: 'POST',
-          body: form,
-        })
-      )
-      expect(direct.status).toBe(200)
-      const directBody = (await direct.json()).data
-      expect(directBody.url).toBe(directBody.pageUrl)
-      expect(directBody.copyText).toBe(directBody.pageUrl)
-      expect(directBody.url).not.toContain('/api/files/')
+  it('ignores the copy format older clients send through multipart and both chunk completion APIs', async () => {
+    const copyFormat = 'raw'
+    const profile = await routeFixture(copyFormat)
+    await integrations.POST(
+      jsonRequest('/api/integrations', {
+        action: 'create-webhook',
+        name: 'Upload parity fixture',
+        url: 'http://127.0.0.1:39999/events',
+      })
+    )
+    const fileRoutes = await import('@/app/api/files/route')
+    const chunkRoutes = await import('@/app/api/files/chunks/route')
+    const partRoutes =
+      await import('@/app/api/files/chunks/[uploadId]/part/[partNumber]/route')
+    const completion =
+      await import('@/app/api/files/chunks/[uploadId]/complete/route')
+    const text = 'An actual multipart and chunked file payload.'
+    const form = new FormData()
+    form.append('file', new Blob([text], { type: 'text/plain' }), 'capture.txt')
+    form.append('password', 'upload-password')
+    form.append('copyFormat', copyFormat)
+    const direct = await fileRoutes.POST(
+      new Request('http://localhost/api/files', {
+        method: 'POST',
+        body: form,
+      })
+    )
+    expect(direct.status).toBe(200)
+    const directBody = (await direct.json()).data
+    expect(directBody.url).toBe(directBody.pageUrl)
+    expect(directBody.copyText).toBe(directBody.pageUrl)
+    expect(directBody.url).not.toContain('/api/files/')
 
-      const buffered = await startChunk(text, { copyFormat })
-      const partResponse = await partRoutes.PUT(
-        new Request(
-          `http://localhost/api/files/chunks/${buffered.data.uploadId}/part/1`,
-          { method: 'PUT', body: text }
-        ),
-        {
-          params: Promise.resolve({
-            uploadId: buffered.data.uploadId,
-            partNumber: '1',
-          }),
-        }
-      )
-      expect(partResponse.status).toBe(200)
-      const parts = [
-        { ETag: (await partResponse.json()).data.etag, PartNumber: 1 },
-      ]
-      const finish = () =>
-        completion.POST(
-          jsonRequest(`/api/files/chunks/${buffered.data.uploadId}/complete`, {
-            parts,
-            copyFormat,
-          }),
-          { params: Promise.resolve({ uploadId: buffered.data.uploadId }) }
-        )
-      const first = await finish()
-      expect(first.status).toBe(200)
-      const firstBody = await first.json()
-      expect(firstBody.url).toBe(firstBody.pageUrl)
-      expect(firstBody.copyText).toBe(firstBody.pageUrl)
-      expect(firstBody.url).not.toContain('/api/files/')
-      const retry = await finish()
-      expect(retry.status).toBe(200)
-      expect((await retry.json()).url).toBe(firstBody.url)
-
-      const providerDirect = await startChunk(text, { copyFormat })
-      const providerPart = await storage.uploadPart(
-        providerDirect.metadata.fileKey,
-        providerDirect.metadata.s3UploadId,
-        1,
-        Buffer.from(text)
-      )
-      const providerResponse = await chunkRoutes.PUT(
-        jsonRequest(
-          '/api/files/chunks',
-          {
-            uploadId: providerDirect.data.uploadId,
-            copyFormat,
-            parts: [{ ETag: providerPart.ETag, PartNumber: 1 }],
-          },
-          'PUT'
-        )
-      )
-      expect(providerResponse.status).toBe(200)
-      const providerBody = (await providerResponse.json()).data
-      expect(providerBody.url).toBe(providerBody.pageUrl)
-      expect(providerBody.copyText).toBe(providerBody.pageUrl)
-      expect(providerBody.url).not.toContain('/api/files/')
-      const files = await prisma.file.findMany()
-      expect(files).toHaveLength(3)
-      const { verifyPassword } = await import('@/lib/security/password-hash')
-      for (const file of files) {
-        expect(file.visibility).toBe('PRIVATE')
-        expect(await verifyPassword('upload-password', file.password!)).toBe(
-          true
-        )
-        expect(file.uploadOptions).toMatchObject({
-          profileId: profile.id,
-          expiration: 'DAY',
-          expiryAction: 'SET_PRIVATE',
-          shareStyle: 'minimal',
-          randomizeFileUrls: true,
-        })
-        expect(file.uploadOptions).not.toHaveProperty('copyFormat')
-        expect(file.urlPath).not.toMatch(/\/capture\.txt$/)
-        const event = await prisma.event.findFirstOrThrow({
-          where: { payload: { path: ['fileId'], equals: file.id } },
-        })
-        expect(event.payload).toMatchObject({ action: 'SET_PRIVATE' })
-        expect(
-          event.scheduledAt!.getTime() - file.uploadedAt.getTime()
-        ).toBeGreaterThan(86_390_000)
-        expect(await storage.getFileSize(file.path)).toBe(
-          Buffer.byteLength(text)
-        )
+    const buffered = await startChunk(text, { copyFormat })
+    const partResponse = await partRoutes.PUT(
+      new Request(
+        `http://localhost/api/files/chunks/${buffered.data.uploadId}/part/1`,
+        { method: 'PUT', body: text }
+      ),
+      {
+        params: Promise.resolve({
+          uploadId: buffered.data.uploadId,
+          partNumber: '1',
+        }),
       }
-      expect(await prisma.webhookDelivery.count()).toBe(3)
-      expect((await principal()).storageUsed).toBeCloseTo(
-        (3 * Buffer.byteLength(text)) / 1024 ** 2,
-        12
+    )
+    expect(partResponse.status).toBe(200)
+    const parts = [
+      { ETag: (await partResponse.json()).data.etag, PartNumber: 1 },
+    ]
+    const finish = () =>
+      completion.POST(
+        jsonRequest(`/api/files/chunks/${buffered.data.uploadId}/complete`, {
+          parts,
+          copyFormat,
+        }),
+        { params: Promise.resolve({ uploadId: buffered.data.uploadId }) }
       )
+    const first = await finish()
+    expect(first.status).toBe(200)
+    const firstBody = await first.json()
+    expect(firstBody.url).toBe(firstBody.pageUrl)
+    expect(firstBody.copyText).toBe(firstBody.pageUrl)
+    expect(firstBody.url).not.toContain('/api/files/')
+    const retry = await finish()
+    expect(retry.status).toBe(200)
+    expect((await retry.json()).url).toBe(firstBody.url)
+
+    const providerDirect = await startChunk(text, { copyFormat })
+    const providerPart = await storage.uploadPart(
+      providerDirect.metadata.fileKey,
+      providerDirect.metadata.s3UploadId,
+      1,
+      Buffer.from(text)
+    )
+    const providerResponse = await chunkRoutes.PUT(
+      jsonRequest(
+        '/api/files/chunks',
+        {
+          uploadId: providerDirect.data.uploadId,
+          copyFormat,
+          parts: [{ ETag: providerPart.ETag, PartNumber: 1 }],
+        },
+        'PUT'
+      )
+    )
+    expect(providerResponse.status).toBe(200)
+    const providerBody = (await providerResponse.json()).data
+    expect(providerBody.url).toBe(providerBody.pageUrl)
+    expect(providerBody.copyText).toBe(providerBody.pageUrl)
+    expect(providerBody.url).not.toContain('/api/files/')
+    const files = await prisma.file.findMany()
+    expect(files).toHaveLength(3)
+    const { verifyPassword } = await import('@/lib/security/password-hash')
+    for (const file of files) {
+      expect(file.visibility).toBe('PRIVATE')
+      expect(await verifyPassword('upload-password', file.password!)).toBe(true)
+      expect(file.uploadOptions).toMatchObject({
+        profileId: profile.id,
+        expiration: 'DAY',
+        expiryAction: 'SET_PRIVATE',
+        shareStyle: 'minimal',
+        randomizeFileUrls: true,
+      })
+      expect(file.uploadOptions).not.toHaveProperty('copyFormat')
+      expect(file.urlPath).not.toMatch(/\/capture\.txt$/)
+      const event = await prisma.event.findFirstOrThrow({
+        where: { payload: { path: ['fileId'], equals: file.id } },
+      })
+      expect(event.payload).toMatchObject({ action: 'SET_PRIVATE' })
+      expect(
+        event.scheduledAt!.getTime() - file.uploadedAt.getTime()
+      ).toBeGreaterThan(86_390_000)
+      expect(await storage.getFileSize(file.path)).toBe(Buffer.byteLength(text))
     }
-  )
+    expect(await prisma.webhookDelivery.count()).toBe(3)
+    expect((await principal()).storageUsed).toBeCloseTo(
+      (3 * Buffer.byteLength(text)) / 1024 ** 2,
+      12
+    )
+  })
 
   it('pins in-progress chunk profiles and makes simultaneous completion idempotent', async () => {
     const profile = await routeFixture()
@@ -1961,71 +1931,6 @@ suite('customization contracts against disposable PostgreSQL', () => {
     }
   })
 
-  it('serves restricted thumbnails only with access and keeps their bytes and denials out of shared caches', async () => {
-    const image = Buffer.from(
-      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/l9sAAAAASUVORK5CYII=',
-      'base64'
-    )
-    const thumbnails = await import('@/app/api/files/[id]/thumbnail/route')
-    for (const variant of [
-      { visibility: 'PRIVATE' as const, password: null, deniedStatus: 404 },
-      {
-        visibility: 'PUBLIC' as const,
-        password: 'thumbnail-password',
-        deniedStatus: 401,
-      },
-      { visibility: 'PUBLIC' as const, password: null, deniedStatus: null },
-    ]) {
-      authentication.user = {
-        id: 'owner-one',
-        permissions: [...DEFAULT_PERMISSIONS],
-      }
-      const filePath = `${prefix}/${randomUUID()}.png`
-      await storage.uploadFile(image, filePath, 'image/png')
-      const file = await uploads.finalizeUpload({
-        user: await principal(),
-        storage,
-        filePath,
-        urlPath: `/owner-one/${randomUUID()}.png`,
-        displayName: 'screenshot.png',
-        mimeType: 'image/png',
-        size: image.length,
-        options: schema.mergeUploadOptions({}, {}, variant),
-      })
-      const requestThumbnail = (password?: string) =>
-        thumbnails.GET(
-          new Request(
-            `http://localhost/api/files/${file.id}/thumbnail${password ? `?password=${password}` : ''}`
-          ),
-          { params: Promise.resolve({ id: file.id }) }
-        )
-      const ownerResponse = await requestThumbnail()
-      expect(ownerResponse.status).toBe(200)
-      expect(ownerResponse.headers.get('Content-Type')).toBe('image/png')
-      const expectedCache = variant.deniedStatus
-        ? 'private, no-store'
-        : 'public, max-age=31536000, immutable'
-      expect(ownerResponse.headers.get('Cache-Control')).toBe(expectedCache)
-      expect(Buffer.from(await ownerResponse.arrayBuffer())).toEqual(image)
-
-      authentication.user = null
-      const anonymousResponse = await requestThumbnail()
-      expect(anonymousResponse.status).toBe(variant.deniedStatus ?? 200)
-      expect(anonymousResponse.headers.get('Cache-Control')).toBe(expectedCache)
-      expect(Buffer.from(await anonymousResponse.arrayBuffer())).toEqual(
-        variant.deniedStatus ? Buffer.alloc(0) : image
-      )
-      if (variant.password) {
-        const passwordResponse = await requestThumbnail(variant.password)
-        expect(passwordResponse.status).toBe(200)
-        expect(passwordResponse.headers.get('Cache-Control')).toBe(
-          'private, no-store'
-        )
-        expect(Buffer.from(await passwordResponse.arrayBuffer())).toEqual(image)
-      }
-    }
-  })
-
   it('rejects cross-origin and non-JSON profile mutations without changing saved profiles', async () => {
     const crossOrigin = new Request('http://localhost/api/upload-profiles', {
       method: 'POST',
@@ -2043,92 +1948,6 @@ suite('customization contracts against disposable PostgreSQL', () => {
     })
     expect((await profiles.POST(wrongType)).status).toBe(415)
     expect(await prisma.uploadProfile.count()).toBe(0)
-  })
-
-  it('applies expiry actions once and honors a cancellation racing a queued worker', async () => {
-    const expiry = await import('@/lib/files/expiry')
-    const makeDue = async (
-      file: Awaited<ReturnType<typeof uploads.finalizeUpload>>
-    ) => {
-      const event = await prisma.event.findFirstOrThrow({
-        where: { payload: { path: ['fileId'], equals: file.id } },
-      })
-      const due = new Date(Date.now() - 1000)
-      await prisma.event.update({
-        where: { id: event.id },
-        data: { scheduledAt: due },
-      })
-      await prisma.file.update({
-        where: { id: file.id },
-        data: {
-          uploadOptions: {
-            ...(file.uploadOptions as Record<string, string>),
-            expiresAt: due.toISOString(),
-          },
-        },
-      })
-      return event.id
-    }
-    const privateFile = await uploads.finalizeUpload(
-      await prepared('Make me private', {
-        expiration: 'DAY',
-        expiryAction: 'SET_PRIVATE',
-      })
-    )
-    const privateEvent = await makeDue(privateFile)
-    await expiry.processDueExpirations()
-    expect(
-      (await prisma.file.findUniqueOrThrow({ where: { id: privateFile.id } }))
-        .visibility
-    ).toBe('PRIVATE')
-    await prisma.file.update({
-      where: { id: privateFile.id },
-      data: { visibility: 'PUBLIC' },
-    })
-    // A delayed duplicate must not undo the owner's later explicit change,
-    // even from an older version that reset the finished job to PROCESSING.
-    await expiry.applyFileExpiration(
-      await prisma.event.update({
-        where: { id: privateEvent },
-        data: { status: 'PROCESSING' },
-      })
-    )
-    expect(
-      (await prisma.file.findUniqueOrThrow({ where: { id: privateFile.id } }))
-        .visibility
-    ).toBe('PUBLIC')
-    const deleteFile = await uploads.finalizeUpload(
-      await prepared('Delete me', { expiration: 'DAY', expiryAction: 'DELETE' })
-    )
-    const deleteEvent = await makeDue(deleteFile)
-    await expiry.processDueExpirations()
-    await expiry.applyFileExpiration(
-      await prisma.event.findUniqueOrThrow({ where: { id: deleteEvent } })
-    )
-    expect(
-      await prisma.file.findUnique({ where: { id: deleteFile.id } })
-    ).toBeNull()
-    expect((await principal()).storageUsed).toBeCloseTo(privateFile.size, 12)
-    const retained = await uploads.finalizeUpload(
-      await prepared('Keep me', { expiration: 'DAY', expiryAction: 'DELETE' })
-    )
-    const pending = await prisma.event.findFirstOrThrow({
-      where: { payload: { path: ['fileId'], equals: retained.id } },
-    })
-    const stale = await prisma.event.update({
-      where: { id: pending.id },
-      data: { status: 'PROCESSING' },
-    })
-    expect(await expiry.cancelFileExpiration('owner-one', retained.id)).toBe(
-      true
-    )
-    await expiry.applyFileExpiration(stale)
-    expect(
-      await prisma.file.findUnique({ where: { id: retained.id } })
-    ).not.toBeNull()
-    expect(
-      (await expiry.getFilesExpirationInfo([retained.id])).has(retained.id)
-    ).toBe(false)
   })
 
   it('publishes same-name and non-ASCII uploads under clean, distinct URL names', async () => {

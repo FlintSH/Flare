@@ -31,9 +31,7 @@ export function imageType(bytes: Uint8Array): ImageType | null {
 export interface ImagePolicy {
   types: readonly ImageType[]
   maxBytes: number
-  /** Why a larger file is refused. */
   tooLarge: string
-  /** Why a file of another type is refused. */
   wrongType: string
 }
 

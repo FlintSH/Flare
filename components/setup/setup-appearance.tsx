@@ -1,16 +1,10 @@
 'use client'
 
-import {
-  type CSSProperties,
-  type FormEvent,
-  useEffect,
-  useId,
-  useRef,
-  useState,
-} from 'react'
+import { type FormEvent, useEffect, useId, useRef, useState } from 'react'
 
 import { ArrowRight, Check, ImageIcon, InfoIcon, Loader2 } from 'lucide-react'
 
+import { previewVariables } from '@/components/customization/preview-variables'
 import { Icons } from '@/components/shared/icons'
 import {
   SetupActions,
@@ -33,7 +27,6 @@ import {
   appearanceDocumentSchema,
   customizationSchema,
 } from '@/lib/customization/schema'
-import { paletteVariables } from '@/lib/customization/theme'
 import Link from '@/lib/router/link'
 import {
   SETUP_APPEARANCE_PRESETS,
@@ -99,21 +92,6 @@ async function publishAppearance(
           : 'Couldn’t save appearance settings. Try again.',
     }
   }
-}
-
-function previewStyle(document: AppearanceDocument): CSSProperties {
-  return {
-    ...paletteVariables(
-      document.theme.enabled ? document.theme.dark : DARK_PALETTE
-    ),
-    '--radius': `${document.theme.radius}rem`,
-    fontFamily:
-      document.theme.font === 'mono'
-        ? 'ui-monospace, monospace'
-        : document.theme.font === 'system'
-          ? 'system-ui, sans-serif'
-          : 'var(--font-inter)',
-  } as CSSProperties
 }
 
 export function SetupAppearance({
@@ -365,7 +343,10 @@ function AppearancePreview({
       </div>
       <div
         data-setup-appearance-preview
-        style={previewStyle(document)}
+        style={previewVariables(
+          document.theme,
+          document.theme.enabled ? document.theme.dark : DARK_PALETTE
+        )}
         className="overflow-hidden rounded-xl border bg-background text-foreground shadow-lg"
       >
         <div className="flex items-center gap-2 border-b bg-muted/50 px-4 py-3">

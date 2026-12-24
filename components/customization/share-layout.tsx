@@ -5,6 +5,10 @@ import { ArrowLeft, Clock } from 'lucide-react'
 import { FileTypeIcon } from '@/components/file/file-type-icon'
 import { DynamicBackground } from '@/components/layout/dynamic-background'
 import { Footer } from '@/components/layout/footer'
+import {
+  publicChipClassName,
+  publicColumnClassName,
+} from '@/components/shared/public-classes'
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar'
 import { Card } from '@/components/ui/card'
 
@@ -15,17 +19,6 @@ import Link from '@/lib/router/link'
 import { cn } from '@/lib/utils'
 
 import { InstanceBrand } from './instance-brand'
-
-/**
- * The column shared by public pages: share pages, shared folders, password
- * prompts and the not-found page. It matches the dashboard's content column,
- * so headers, content and the footer share edges at every width.
- */
-export const publicColumnClassName = 'mx-auto w-full min-w-0 max-w-7xl px-4'
-
-/** A header chip: the instance brand, or the uploader on a share page. */
-export const publicChipClassName =
-  'inline-flex h-10 min-w-0 max-w-full items-center rounded-full border border-border/60 bg-panel px-3 shadow-sm sm:px-4'
 
 /** The brand chip at the start of the row, with optional content at the end. */
 export function PublicHeader({ children }: { children?: ReactNode }) {

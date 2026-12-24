@@ -158,153 +158,59 @@ export function customStylesheet(css: string): string {
   return rewrite(css, 0, css.length, false, 0)
 }
 
-const HEAD_TAGS = [
-  'base',
-  'link',
-  'meta',
+const VOID_TAGS = new Set(['base', 'link', 'meta'])
+// Head elements taken whole, up to their end tag.
+const CONTENT_TAGS = new Set([
   'noscript',
   'script',
   'style',
   'template',
   'title',
-] as const
-
-export type HeadTag = (typeof HEAD_TAGS)[number]
-
-export interface HeadElement {
-  tag: HeadTag
-  /** Its attributes, named as React names them. */
-  props: Record<string, string | true>
-  /** What the element holds, as written; the text of a title. */
-  content?: string
-}
-
-const VOID_TAGS = new Set(['base', 'link', 'meta'])
-// Elements taken whole, up to their end tag, because what they hold isn't
-// markup or isn't the page's own: a script in an SVG or an iframe is not one
-// for the head. Those that aren't head elements are left out whole.
-const WHOLE_TAGS = new Set([
+])
+// Left out whole: what these hold isn't the page's own, such as a script in
+// an SVG or an iframe.
+const FOREIGN_TAGS = new Set([
   'iframe',
   'math',
   'noembed',
   'noframes',
-  'noscript',
-  'script',
-  'style',
   'svg',
-  'template',
   'textarea',
-  'title',
   'xmp',
 ])
-// HTML attribute names React spells differently.
-const REACT_NAMES: Record<string, string> = {
-  charset: 'charSet',
-  class: 'className',
-  crossorigin: 'crossOrigin',
-  fetchpriority: 'fetchPriority',
-  hreflang: 'hrefLang',
-  'http-equiv': 'httpEquiv',
-  imagesizes: 'imageSizes',
-  imagesrcset: 'imageSrcSet',
-  itemid: 'itemID',
-  itemprop: 'itemProp',
-  itemref: 'itemRef',
-  itemscope: 'itemScope',
-  itemtype: 'itemType',
-  nomodule: 'noModule',
-  referrerpolicy: 'referrerPolicy',
-  tabindex: 'tabIndex',
-}
-// React treats these as true or false; in HTML, being present means true.
-const BOOLEAN_PROPS = new Set([
-  'async',
-  'defer',
-  'disabled',
-  'hidden',
-  'itemScope',
-  'noModule',
-])
-const CHARACTERS: Record<string, string> = {
-  amp: '&',
-  AMP: '&',
-  apos: "'",
-  gt: '>',
-  GT: '>',
-  lt: '<',
-  LT: '<',
-  nbsp: '\u00a0',
-  quot: '"',
-  QUOT: '"',
-}
 
-function decode(text: string) {
-  return text.replace(
-    /&(?:#(\d+)|#x([\da-f]+)|([a-z]+));/gi,
-    (reference, decimal?: string, hex?: string, name?: string) => {
-      if (name !== undefined) return CHARACTERS[name] ?? reference
-      const code = decimal ? Number(decimal) : parseInt(hex!, 16)
-      return code > 0 && code <= 0x10ffff && (code < 0xd800 || code > 0xdfff)
-        ? String.fromCodePoint(code)
-        : '\ufffd'
-    }
-  )
-}
-
-/** The attributes of the tag whose name ends at `i`, and where the tag ends. */
-function readAttributes(html: string, i: number) {
-  const attributes = new Map<string, string>()
+/** Where the tag whose name ends at `i` ends, or -1 without a closing quote or `>`. */
+function tagEnd(html: string, i: number) {
   while (i < html.length) {
     while (isSpace(html[i]) || html[i] === '/') i++
-    if (i >= html.length || html[i] === '>') break
-    let j = i + 1
-    while (j < html.length && !/[\s/>=]/.test(html[j])) j++
-    const name = html.slice(i, j).toLowerCase()
-    i = j
+    if (html[i] === '>') return i + 1
+    i++
+    while (i < html.length && !/[\s/>=]/.test(html[i])) i++
     while (isSpace(html[i])) i++
-    let value = ''
-    if (html[i] === '=') {
-      i++
-      while (isSpace(html[i])) i++
-      const quote = html[i]
-      if (quote === '"' || quote === "'") {
-        const close = html.indexOf(quote, i + 1)
-        value = html.slice(i + 1, close === -1 ? html.length : close)
-        i = close === -1 ? html.length : close + 1
-      } else {
-        j = i
-        while (j < html.length && !/[\s>]/.test(html[j])) j++
-        value = html.slice(i, j)
-        i = j
-      }
+    if (html[i] !== '=') continue
+    i++
+    while (isSpace(html[i])) i++
+    const quote = html[i]
+    if (quote === '"' || quote === "'") {
+      const close = html.indexOf(quote, i + 1)
+      if (close === -1) return -1
+      i = close + 1
+    } else {
+      while (i < html.length && !/[\s>]/.test(html[i])) i++
     }
-    // As in browsers, the first of two same-named attributes counts.
-    if (!attributes.has(name)) attributes.set(name, decode(value))
   }
-  return { attributes, end: Math.min(i + 1, html.length) }
-}
-
-function reactProps(attributes: Map<string, string>) {
-  const props: Record<string, string | true> = {}
-  for (const [name, value] of attributes) {
-    // React renders none of these from text: event handlers need functions
-    // and `style` an object, and the others are its own.
-    if (/^on/.test(name) || ['children', 'key', 'ref', 'style'].includes(name))
-      continue
-    const prop = REACT_NAMES[name] ?? name
-    props[prop] = BOOLEAN_PROPS.has(prop) || value
-  }
-  return props
+  return -1
 }
 
 /**
- * The head elements in custom head HTML, in order: base, link, meta,
- * noscript, script, style, template and title. Anything else, such as text
- * or a `div`, would end the head, so it is left out; head elements inside it
- * are kept.
+ * The head elements in custom head HTML, in order and as written: base, link,
+ * meta, noscript, script, style, template and title. Anything else, such as
+ * text or a `div`, would end the head, so it is left out; head elements inside
+ * it are kept. A tag that never ends would take the page with it, so it is
+ * left out too.
  */
-export function headElements(html: string): HeadElement[] {
-  const elements: HeadElement[] = []
+export function customHeadHtml(html: string): string {
+  let out = ''
   let i = 0
   while (i < html.length) {
     const open = html.indexOf('<', i)
@@ -324,26 +230,15 @@ export function headElements(html: string): HeadElement[] {
     }
     const name = tag[1].toLowerCase()
     if (name === 'plaintext') break
-    const { attributes, end } = readAttributes(html, open + tag[0].length)
-    i = end
-    let content: string | undefined
-    if (WHOLE_TAGS.has(name)) {
-      const endTag = new RegExp(`</${name}(?=[\\s/>]|$)`, 'gi')
-      endTag.lastIndex = i
-      const close = endTag.exec(html)?.index ?? html.length
-      content = html.slice(i, close)
-      i = html.indexOf('>', close) + 1 || html.length
-    }
-    if (!(HEAD_TAGS as readonly string[]).includes(name)) continue
-    elements.push({
-      tag: name as HeadTag,
-      props: reactProps(attributes),
-      ...(VOID_TAGS.has(name)
-        ? {}
-        : {
-            content: name === 'title' ? decode(content ?? '') : (content ?? ''),
-          }),
-    })
+    i = tagEnd(html, open + tag[0].length)
+    if (i === -1) break
+    if (VOID_TAGS.has(name)) out += html.slice(open, i)
+    if (!CONTENT_TAGS.has(name) && !FOREIGN_TAGS.has(name)) continue
+    const endTag = new RegExp(`</${name}(?=[\\s/>]|$)`, 'gi')
+    endTag.lastIndex = i
+    const close = endTag.exec(html)?.index ?? html.length
+    if (CONTENT_TAGS.has(name)) out += `${html.slice(open, close)}</${name}>`
+    i = html.indexOf('>', close) + 1 || html.length
   }
-  return elements
+  return out
 }

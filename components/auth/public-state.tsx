@@ -5,9 +5,9 @@ import {
   PublicBackLink,
   type PublicBackLinkTarget,
   PublicHeader,
-  publicColumnClassName,
 } from '@/components/customization/share-layout'
 import { DynamicBackground } from '@/components/layout/dynamic-background'
+import { publicColumnClassName } from '@/components/shared/public-classes'
 
 import { cn } from '@/lib/utils'
 

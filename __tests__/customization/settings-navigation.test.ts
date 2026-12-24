@@ -109,15 +109,6 @@ describe('settings permission and legacy navigation', () => {
     }
   )
 
-  it('sends a former administrator to personal appearance without recovery', async () => {
-    mocks.session.mockResolvedValue({
-      user: { id: 'operator', permissions: [], roles: [] },
-    })
-    const bootstrap = await openRoute('/dashboard/customize', { recovery: '1' })
-    expect(bootstrap.redirectTo).toBe('/dashboard/profile?section=account')
-    expect(mocks.config).not.toHaveBeenCalled()
-  })
-
   it.each([
     ['appearance', 'appearance'],
     ['advanced', 'appearance'],
@@ -168,40 +159,6 @@ describe('settings permission and legacy navigation', () => {
       expect(JSON.stringify(bootstrap.page)).not.toContain('private-s3-key')
     }
   )
-
-  it.each([
-    ['1', '&recovery=1'],
-    ['true', ''],
-    ['1&section=advanced', ''],
-    [undefined, ''],
-  ])(
-    'preserves only the explicit admin recovery flag: %s',
-    async (recovery, suffix) => {
-      const bootstrap = await openRoute('/dashboard/customize', { recovery })
-      expect(bootstrap.redirectTo).toBe(
-        `/dashboard/settings?section=appearance${suffix}`
-      )
-    }
-  )
-
-  it('preserves existing upload-profile and integration links', async () => {
-    const uploadProfiles = await openRoute('/dashboard/upload-profiles')
-    expect(uploadProfiles.redirectTo).toBe(
-      '/dashboard/profile?section=uploads#upload-profiles'
-    )
-    const integrations = await openRoute('/dashboard/integrations')
-    expect(integrations.redirectTo).toBe(
-      '/dashboard/profile?section=integrations'
-    )
-  })
-
-  it('requires sign-in before redirecting old personal configuration pages', async () => {
-    mocks.session.mockResolvedValue(null)
-    const uploadProfiles = await openRoute('/dashboard/upload-profiles')
-    expect(uploadProfiles.redirectTo).toBe('/auth/login')
-    const integrations = await openRoute('/dashboard/integrations')
-    expect(integrations.redirectTo).toBe('/auth/login')
-  })
 })
 
 describe('profile section compatibility', () => {

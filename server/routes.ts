@@ -21,7 +21,7 @@ import { SIGN_IN_PATH } from '@/lib/auth/sign-in'
 import { DOCUMENT_CACHE_CONTROL } from '@/lib/http/document'
 import { headResponse } from '@/lib/http/head'
 import { isFileUrlPath, isSharePagePath } from '@/lib/middleware/constants'
-import { SETUP_PATH, getSetupResumePath } from '@/lib/setup/navigation'
+import { SETUP_PATH } from '@/lib/setup/navigation'
 import { isSetupComplete } from '@/lib/setup/status'
 
 import { escapeAttr } from './html/escape'
@@ -1061,8 +1061,6 @@ export function registerRoutes(app: Hono): void {
     }
     return pageRedirect('/dashboard')
   })
-
-  page(app, '/setup/email', () => pageRedirect(getSetupResumePath('email')))
 
   // ── 7. SPA shell routes (/setup, /auth/*, /dashboard, /dashboard/*) ───────
   page(app, '/setup', handleSpaPage)

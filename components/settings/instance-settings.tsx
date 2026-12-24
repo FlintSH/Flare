@@ -40,7 +40,6 @@ import { useTheme } from 'next-themes'
 import { createPortal } from 'react-dom'
 
 import { CustomizationStudio } from '@/components/customization/customization-studio'
-import { RecoveryLink } from '@/components/customization/recovery-link'
 import { EmailSettings } from '@/components/email/email-settings'
 import { CopyButton } from '@/components/integrations/copy-button'
 import {
@@ -2435,7 +2434,6 @@ function ClassicColors({ form }: { form: SettingsForm }) {
         className="min-w-0 disabled:opacity-50"
       >
         <ThemeCustomizer
-          livePreview={false}
           onColorChange={handleCustomColorsChange}
           initialColors={workingConfig.settings.appearance.customColors}
         />
@@ -2578,12 +2576,13 @@ function RecoveryNotice() {
       <AlertDescription>
         Appearance recovery is active. Custom CSS and head HTML are disabled on
         this page.{' '}
-        <RecoveryLink
+        {/* A full page load: the recovery styles come with the HTML. */}
+        <a
           href="/dashboard/settings?section=appearance"
           className="underline underline-offset-4"
         >
           Return to your live appearance
-        </RecoveryLink>
+        </a>
         .
       </AlertDescription>
     </Alert>

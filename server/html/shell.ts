@@ -1,5 +1,9 @@
 import type { LoginPageData } from '@/client/bootstrap'
 
+import {
+  authLinkClassName,
+  publicChipClassName,
+} from '@/components/shared/public-classes'
 import { initialThemeStyles } from '@/components/theme/initial-theme-styles'
 import { buttonVariants } from '@/components/ui/button-variants'
 
@@ -10,9 +14,8 @@ import {
   getConfigOrDefaults,
 } from '@/lib/config'
 import {
-  type HeadElement,
+  customHeadHtml,
   customStylesheet,
-  headElements,
 } from '@/lib/customization/custom-code'
 import { DEFAULT_APPEARANCE } from '@/lib/customization/defaults'
 import { faviconUrl } from '@/lib/customization/favicon'
@@ -33,32 +36,7 @@ import {
   getSharePageStylesheets,
   getSpaAssets,
 } from './manifest'
-import {
-  publicChipClassName,
-  renderDynamicBackground,
-  renderInstanceBrand,
-} from './public-chrome'
-
-const HTML_ATTR_NAMES: Record<string, string> = {
-  charSet: 'charset',
-  className: 'class',
-  crossOrigin: 'crossorigin',
-  fetchPriority: 'fetchpriority',
-  hrefLang: 'hreflang',
-  httpEquiv: 'http-equiv',
-  imageSizes: 'imagesizes',
-  imageSrcSet: 'imagesrcset',
-  itemID: 'itemid',
-  itemProp: 'itemprop',
-  itemRef: 'itemref',
-  itemScope: 'itemscope',
-  itemType: 'itemtype',
-  noModule: 'nomodule',
-  referrerPolicy: 'referrerpolicy',
-  tabIndex: 'tabindex',
-}
-
-const VOID_HEAD_TAGS = new Set(['base', 'link', 'meta'])
+import { renderDynamicBackground, renderInstanceBrand } from './public-chrome'
 
 export interface FaviconLink {
   href: string
@@ -127,22 +105,6 @@ export function resolveFaviconLink(config: FlareConfig): FaviconLink {
     : { href: '/icon.svg', type: 'image/svg+xml' }
 }
 
-function renderHeadElement({ tag, props, content }: HeadElement): string {
-  const attrs: string[] = []
-  for (const [key, value] of Object.entries(props)) {
-    const attrName = HTML_ATTR_NAMES[key] ?? key
-    if (value === true) {
-      attrs.push(attrName)
-    } else {
-      attrs.push(`${attrName}="${escapeAttr(value)}"`)
-    }
-  }
-  const open = attrs.length > 0 ? `<${tag} ${attrs.join(' ')}>` : `<${tag}>`
-  if (VOID_HEAD_TAGS.has(tag)) return open
-  if (tag === 'title') return `${open}${escapeHtml(content ?? '')}</title>`
-  return `${open}${content ?? ''}</${tag}>`
-}
-
 /**
  * Render the administrator's custom head elements followed by the rewritten
  * custom stylesheet. Returns an empty string in appearance recovery mode.
@@ -153,12 +115,11 @@ export function renderCustomHeadHtml(
 ): string {
   if (recovery) return ''
   const { customCSS, customHead } = config.settings.advanced
-  const headHtml = headElements(customHead).map(renderHeadElement).join('')
   const css = customStylesheet(customCSS)
   const cssHtml = css
     ? `<style id="custom-css" data-custom-css="true">${escapeStyleContent(css)}</style>`
     : ''
-  return `${headHtml}${cssHtml}`
+  return `${customHeadHtml(customHead)}${cssHtml}`
 }
 
 /**
@@ -321,9 +282,6 @@ export interface SpaShellOptions {
   config?: FlareConfig
 }
 
-const AUTH_LINK_CLASS =
-  'rounded-sm font-medium text-foreground underline underline-offset-4 transition-colors hover:text-primary hover:decoration-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background'
-
 const AUTH_INPUT_CLASS =
   'flex h-11 w-full rounded-md border border-control bg-background/50 px-3 py-1 text-base shadow-sm transition-colors file:border-0 file:bg-transparent file:text-sm file:font-medium file:text-foreground placeholder:text-muted-foreground focus:bg-background focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background disabled:cursor-not-allowed disabled:opacity-50 aria-[invalid=true]:border-danger aria-[invalid=true]:focus-visible:ring-danger md:text-sm'
 
@@ -393,7 +351,7 @@ function renderSsrLoginShell(
     : ''
 
   const recoveryLink = data.recoveryEnabled
-    ? `<p class="text-right text-sm"><a href="/auth/forgot-password" class="${AUTH_LINK_CLASS}">Forgot your password?</a></p>`
+    ? `<p class="text-right text-sm"><a href="/auth/forgot-password" class="${authLinkClassName}">Forgot your password?</a></p>`
     : ''
 
   const oidcSection = data.oidcEnabled
@@ -401,7 +359,7 @@ function renderSsrLoginShell(
     : ''
 
   const footerContent = data.registrationsEnabled
-    ? `New here? <a href="/auth/register" class="${AUTH_LINK_CLASS}">Create an account</a>`
+    ? `New here? <a href="/auth/register" class="${authLinkClassName}">Create an account</a>`
     : escapeHtml(
         data.disabledMessage ||
           'Registration is closed. Contact your administrator for an account.'
@@ -410,7 +368,7 @@ function renderSsrLoginShell(
   const earlySubmitHandler =
     "event.preventDefault();var f=this,b=f.querySelector('button[type=submit]');window.__FLARE_EARLY_LOGIN__={email:(f.elements.namedItem('email')||{}).value||'',password:(f.elements.namedItem('password')||{}).value||'',submitted:true};if(b){b.disabled=true;b.textContent='Signing in\\u2026';}"
 
-  return `<div class="flex-1"><main class="relative isolate min-h-[calc(100dvh-57px)] overflow-hidden">${renderDynamicBackground(appearance)}<div class="relative z-10 flex min-h-[calc(100dvh-57px)] items-start justify-center px-4 py-10 sm:px-6 sm:pb-12 sm:pt-[max(3rem,10vh)]"><div class="w-full max-w-[400px] space-y-6"><div class="flex justify-center"><a href="/" class="${brandLinkClass}">${renderInstanceBrand(appearance)}</a></div><section aria-labelledby="auth-title" class="w-full max-w-[400px] rounded-2xl border border-border/60 bg-panel p-6 shadow-sm" data-flare-surface=""><div class="mb-6 space-y-2 text-center"><h1 id="auth-title" class="text-balance text-2xl font-semibold tracking-tight">Sign in</h1></div>${agentAlert}<form method="post" onsubmit="${escapeAttr(earlySubmitHandler)}"><div class="space-y-4"><div class="space-y-2"><label class="text-sm font-medium leading-snug peer-disabled:cursor-not-allowed peer-disabled:opacity-70" for="email">Email address</label><input id="email" name="email" type="email" placeholder="name@example.com" required autocomplete="email" autofocus data-flare-control="" class="${AUTH_INPUT_CLASS}"></div><div class="space-y-2"><label class="text-sm font-medium leading-snug peer-disabled:cursor-not-allowed peer-disabled:opacity-70" for="password">Password</label><input id="password" name="password" type="password" required autocomplete="current-password" data-sensitive="true" data-flare-control="" class="${AUTH_INPUT_CLASS}">${recoveryLink}</div>${errorAlert}</div><div class="pt-6"><button type="submit" data-flare-control="" class="${submitClass}">Sign in</button></div>${oidcSection}<p class="mt-2 text-center text-sm"><button type="button" class="${cn(AUTH_LINK_CLASS, 'disabled:cursor-not-allowed disabled:opacity-50 inline-flex min-h-10 items-center')}">Use a passkey recovery code</button></p><div class="mt-6 border-t border-border pt-5 text-center text-sm leading-relaxed text-muted-foreground">${footerContent}</div></form></section></div></div></main></div>`
+  return `<div class="flex-1"><main class="relative isolate min-h-[calc(100dvh-57px)] overflow-hidden">${renderDynamicBackground(appearance)}<div class="relative z-10 flex min-h-[calc(100dvh-57px)] items-start justify-center px-4 py-10 sm:px-6 sm:pb-12 sm:pt-[max(3rem,10vh)]"><div class="w-full max-w-[400px] space-y-6"><div class="flex justify-center"><a href="/" class="${brandLinkClass}">${renderInstanceBrand(appearance)}</a></div><section aria-labelledby="auth-title" class="w-full max-w-[400px] rounded-2xl border border-border/60 bg-panel p-6 shadow-sm" data-flare-surface=""><div class="mb-6 space-y-2 text-center"><h1 id="auth-title" class="text-balance text-2xl font-semibold tracking-tight">Sign in</h1></div>${agentAlert}<form method="post" onsubmit="${escapeAttr(earlySubmitHandler)}"><div class="space-y-4"><div class="space-y-2"><label class="text-sm font-medium leading-snug peer-disabled:cursor-not-allowed peer-disabled:opacity-70" for="email">Email address</label><input id="email" name="email" type="email" placeholder="name@example.com" required autocomplete="email" autofocus data-flare-control="" class="${AUTH_INPUT_CLASS}"></div><div class="space-y-2"><label class="text-sm font-medium leading-snug peer-disabled:cursor-not-allowed peer-disabled:opacity-70" for="password">Password</label><input id="password" name="password" type="password" required autocomplete="current-password" data-sensitive="true" data-flare-control="" class="${AUTH_INPUT_CLASS}">${recoveryLink}</div>${errorAlert}</div><div class="pt-6"><button type="submit" data-flare-control="" class="${submitClass}">Sign in</button></div>${oidcSection}<p class="mt-2 text-center text-sm"><button type="button" class="${cn(authLinkClassName, 'disabled:cursor-not-allowed disabled:opacity-50 inline-flex min-h-10 items-center')}">Use a passkey recovery code</button></p><div class="mt-6 border-t border-border pt-5 text-center text-sm leading-relaxed text-muted-foreground">${footerContent}</div></form></section></div></div></main></div>`
 }
 
 /**

@@ -5,9 +5,7 @@ import {
   type AppearanceDocument,
   type CustomizationState,
   DEFAULT_APPEARANCE,
-  appearanceCommandSchema,
   appearancePackSchema,
-  customizationSchema,
 } from './schema'
 
 export class CustomizationError extends HttpError {
@@ -19,10 +17,9 @@ export class CustomizationError extends HttpError {
 
 export function transitionAppearance(
   current: CustomizationState,
-  input: AppearanceCommand,
+  command: AppearanceCommand,
   now = new Date().toISOString()
 ): CustomizationState {
-  const command = appearanceCommandSchema.parse(input)
   if (command.revision !== current.revision) {
     throw new CustomizationError(
       'Appearance changed in another tab. Reload before saving your draft.',
@@ -32,24 +29,24 @@ export function transitionAppearance(
   const next = { ...current, revision: current.revision + 1 }
   switch (command.action) {
     case 'save':
-      return customizationSchema.parse({ ...next, draft: command.document })
+      return { ...next, draft: command.document }
     case 'import':
-      return customizationSchema.parse({
+      return {
         ...next,
         draft: command.pack.appearance,
-      })
+      }
     case 'discard':
-      return customizationSchema.parse({ ...next, draft: null })
+      return { ...next, draft: null }
     case 'publish':
-      return customizationSchema.parse({
+      return {
         ...next,
         previous: current.published,
         published: command.document,
         draft: null,
         publishedAt: now,
-      })
+      }
     case 'reset-theme':
-      return customizationSchema.parse({
+      return {
         ...next,
         previous: current.published,
         published: { ...current.published, theme: DEFAULT_APPEARANCE.theme },
@@ -58,19 +55,19 @@ export function transitionAppearance(
           ? { ...current.draft, theme: DEFAULT_APPEARANCE.theme }
           : null,
         publishedAt: now,
-      })
+      }
     case 'restore':
       if (!current.previous)
         throw new CustomizationError(
           'There is no previous appearance to restore.'
         )
-      return customizationSchema.parse({
+      return {
         ...next,
         published: current.previous,
         previous: current.published,
         draft: null,
         publishedAt: now,
-      })
+      }
   }
 }
 

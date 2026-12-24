@@ -11,7 +11,7 @@ import { keepSavedCredentials } from '@/lib/config/views'
 import {
   LEGACY_THEMES,
   MAX_LEGACY_COLORS,
-} from '@/lib/customization/legacy-appearance'
+} from '@/lib/customization/legacy-palette'
 import { getEmailSettingsView } from '@/lib/email/config'
 import { HttpError } from '@/lib/http/errors'
 import { setEveryoneCanInvite } from '@/lib/invites/service'

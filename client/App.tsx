@@ -8,6 +8,8 @@ import {
   useState,
 } from 'react'
 
+import { ThemeProvider } from 'next-themes'
+
 import { AppearanceProvider } from '@/components/customization/appearance-provider'
 import {
   type DashboardPage,
@@ -18,7 +20,6 @@ import { AuthProvider } from '@/components/providers/auth-provider'
 import { InputModality } from '@/components/providers/input-modality'
 import { QueryProvider } from '@/components/providers/query-provider'
 import { SetupChecker } from '@/components/setup/setup-checker'
-import { ThemeProvider } from '@/components/theme/theme-provider'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Toaster } from '@/components/ui/toaster'
 
@@ -43,7 +44,6 @@ import {
   readInitialBootstrap,
 } from './bootstrap'
 import {
-  LEGACY_REDIRECTS,
   type PageData,
   type PageResult,
   accountOf,
@@ -186,8 +186,6 @@ function DashboardRouteContent({
       ) : (
         <DashboardRouteFallback />
       )
-    case '/dashboard/customize':
-      return <DashboardRouteFallback />
     default:
       return <NotFoundPage showFooter={showShareFooter} />
   }
@@ -310,14 +308,7 @@ function SpaRouterView({
   }, [activeData, onShellUpdate, result.at])
 
   const isDashboard = isDashboardPathname(normalizedPath)
-  const legacyRedirect = LEGACY_REDIRECTS[normalizedPath]
   const knownRoute = isKnownSpaRoute(normalizedPath)
-
-  useEffect(() => {
-    if (legacyRedirect) {
-      router.replace(legacyRedirect)
-    }
-  }, [legacyRedirect, router])
 
   useEffect(() => {
     if (!isDashboard || sessionStatus === 'loading') return
@@ -369,8 +360,7 @@ function SpaRouterView({
     return <NotFoundPage showFooter={effectiveShowShareFooter} />
   }
 
-  const waiting =
-    !showsPage || Boolean(legacyRedirect) || Boolean(activeData?.redirectTo)
+  const waiting = !showsPage || Boolean(activeData?.redirectTo)
 
   if (isDashboard) {
     const shell = effectiveDashboardShell ?? {

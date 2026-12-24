@@ -150,11 +150,5 @@ export function resolveDocumentTitle(
 
 export function isKnownSpaRoute(pathname: string): boolean {
   const normalized = normalizePathname(pathname)
-  return (
-    normalized in CHUNK_LOADERS ||
-    normalized === '/setup/email' ||
-    normalized === '/dashboard/customize' ||
-    normalized === '/dashboard/integrations' ||
-    normalized === '/dashboard/upload-profiles'
-  )
+  return normalized in CHUNK_LOADERS
 }

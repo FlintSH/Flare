@@ -1,15 +1,13 @@
 import type { ReactNode } from 'react'
 
 import { InstanceBrand } from '@/components/customization/instance-brand'
-import { publicChipClassName } from '@/components/customization/share-layout'
 import { DynamicBackground } from '@/components/layout/dynamic-background'
+import { publicChipClassName } from '@/components/shared/public-classes'
 
 import Link from '@/lib/router/link'
 import { cn } from '@/lib/utils'
 
-/** The one link style on sign-in cards and public prompts. */
-export const authLinkClassName =
-  'rounded-sm font-medium text-foreground underline underline-offset-4 transition-colors hover:text-primary hover:decoration-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background'
+export { authLinkClassName } from '@/components/shared/public-classes'
 
 /** The centred closing line of a card, such as "New here? Create an account". */
 export function AuthFooter({ children }: { children: ReactNode }) {

@@ -1,34 +1,22 @@
 import { createHash, randomBytes } from 'node:crypto'
-import type { Readable } from 'node:stream'
 
 import { applyConfigUpdate, getConfig, readConfig } from '@/lib/config'
 import { lockSettings } from '@/lib/database/locks'
 import { prisma } from '@/lib/database/prisma'
-import {
-  FILE_STREAM_LIMITS,
-  acquireFileStreamSlot,
-  busyStreamResponse,
-  fileRequester,
-  isStreamAbort,
-  readBoundedStream,
-  toGuardedWebStream,
-} from '@/lib/files/stream-guard'
+import { FILE_STREAM_LIMITS, readBoundedStream } from '@/lib/files/stream-guard'
 import { loggers } from '@/lib/logger'
 import { getStorageProvider } from '@/lib/storage'
 import { queueStorageDeletion } from '@/lib/storage/deletion'
 import { isMissingObject } from '@/lib/storage/missing'
 import { captureStorageTarget } from '@/lib/storage/targets'
 
-import {
-  FAVICON_MAX_BYTES,
-  FAVICON_TYPE,
-  faviconAddress,
-  faviconUrl,
-  faviconVersion,
-} from './index'
+import { FAVICON_TYPE, faviconAddress, faviconVersion } from './index'
 
 /** Where earlier versions kept every favicon, replacing it in place. */
 const LEGACY_KEY = 'uploads/favicon.png'
+
+/** Earlier versions stored icons of any size; a larger one is not served. */
+const MAX_ICON_BYTES = 32 * 1024 * 1024
 
 /**
  * Each upload gets its own object, never written again, so a slow write or
@@ -55,48 +43,21 @@ function possibleObjects(saved: string) {
 }
 
 /**
- * The objects to delete once `saved` is replaced. An address saved by an
- * earlier version names the shared object instead of its own; when storage
- * can't say which, both are queued, since deleting a missing object succeeds.
- */
-async function objectsOf(
-  storage: Awaited<ReturnType<typeof getStorageProvider>>,
-  saved: string | null
-): Promise<string[]> {
-  if (!saved) return []
-  const [own] = possibleObjects(saved)
-  if (own === LEGACY_KEY) return [LEGACY_KEY]
-  try {
-    await storage.getFileSize(own)
-    return [own]
-  } catch (error) {
-    return isMissingObject(error) ? [LEGACY_KEY] : possibleObjects(saved)
-  }
-}
-
-/**
  * Saves `next` as the favicon address and queues the replaced image for
  * deletion in the same transaction. The settings lock orders concurrent
- * uploads and removals, so each replaced address is queued exactly once, and
- * the storage cleanup worker retries the deletion until storage accepts it.
- * Storage is read before the transaction, never while it holds the lock.
+ * uploads and removals, and the storage cleanup worker retries the deletion
+ * until storage accepts it. Deleting a missing object succeeds, so every
+ * place the replaced address may name is queued.
  */
 async function replaceSavedFavicon(next: string | null) {
-  const storage = await getStorageProvider()
-  const target = captureStorageTarget(storage)
-  const expected = (await getConfig()).settings.appearance.favicon
-  const expectedObjects = await objectsOf(storage, expected)
+  const target = captureStorageTarget(await getStorageProvider())
   await prisma.$transaction(async (tx) => {
     await lockSettings(tx)
     const previous = (await readConfig(tx)).settings.appearance.favicon
     await applyConfigUpdate(tx, { settings: { appearance: { favicon: next } } })
     if (!previous) return
-    // Changed since the check: queue every place it may name. Neither holds
-    // the favicon saved now.
-    const keys =
-      previous === expected ? expectedObjects : possibleObjects(previous)
-    // react-doctor-disable-next-line react-doctor/async-await-in-loop -- deletions are queued inside the transaction, which runs one query at a time
-    for (const key of keys) await queueStorageDeletion(tx, OWNER, key, target)
+    for (const key of possibleObjects(previous))
+      await queueStorageDeletion(tx, OWNER, key, target)
   })
 }
 
@@ -131,98 +92,29 @@ export async function removeFavicon(): Promise<void> {
   await replaceSavedFavicon(null)
 }
 
-type ReadIconResult =
-  | { kind: 'buffer'; bytes: Buffer }
-  | { kind: 'stream'; stream: Readable; release: () => void }
-  | { kind: 'head'; size: number }
-  | { kind: 'busy' }
-  | { kind: 'aborted' }
-
+/** An icon in storage, without its bytes when only its size was asked for. */
 async function readIcon(
   key: string,
   request: Request,
-  headWithoutBytes: boolean
-): Promise<ReadIconResult | null> {
+  sizeOnly = false
+): Promise<{ size: number; bytes?: Buffer } | null> {
+  const signal = AbortSignal.any([
+    request.signal,
+    AbortSignal.timeout(FILE_STREAM_LIMITS.prepareTimeoutMs),
+  ])
   const storage = await getStorageProvider()
   try {
-    const size = await storage.getFileSize(
-      key,
-      AbortSignal.any([
-        request.signal,
-        AbortSignal.timeout(FILE_STREAM_LIMITS.prepareTimeoutMs),
-      ])
-    )
-    if (
-      headWithoutBytes ||
-      (request.method === 'HEAD' && size > FAVICON_MAX_BYTES)
-    )
-      return { kind: 'head', size }
-    // Earlier versions accepted any size; stream those instead of buffering.
-    if (size > FAVICON_MAX_BYTES) {
-      const release = await acquireFileStreamSlot(
-        fileRequester(request),
-        request.signal
-      )
-      if (release === 'aborted') return { kind: 'aborted' }
-      if (release === 'busy') return { kind: 'busy' }
-      try {
-        const stream = await storage.getFileStream(
-          key,
-          undefined,
-          request.signal
-        )
-        return { kind: 'stream', stream, release }
-      } catch (error) {
-        release()
-        throw error
-      }
-    }
-    const stream = await storage.getFileStream(key, undefined, request.signal)
+    if (sizeOnly) return { size: await storage.getFileSize(key, signal) }
+    const stream = await storage.getFileStream(key, undefined, signal)
     const bytes = await readBoundedStream(stream, {
-      idleMs: 30_000,
-      maxBytes: FAVICON_MAX_BYTES,
-      signal: request.signal,
+      maxBytes: MAX_ICON_BYTES,
+      signal,
     })
-    if (!bytes) return null
-    return { kind: 'buffer', bytes }
+    return bytes && { size: bytes.length, bytes }
   } catch (error) {
-    if (request.signal.aborted || isStreamAbort(error))
-      return { kind: 'aborted' }
     if (isMissingObject(error)) return null
     throw error
   }
-}
-
-function iconResponse(
-  icon: ReadIconResult,
-  current: boolean,
-  request: Request
-) {
-  if (icon.kind === 'aborted') return new Response(null, { status: 204 })
-  if (icon.kind === 'busy') return busyStreamResponse()
-  const headers: Record<string, string> = {
-    'Content-Type': FAVICON_TYPE,
-    'Cache-Control': current
-      ? 'public, max-age=31536000, immutable'
-      : 'no-cache',
-  }
-  if (icon.kind === 'head')
-    return new Response(null, {
-      headers: { ...headers, 'Content-Length': String(icon.size) },
-    })
-  if (icon.kind === 'buffer')
-    return new Response(
-      request.method === 'HEAD' ? null : new Uint8Array(icon.bytes),
-      {
-        headers: { ...headers, 'Content-Length': String(icon.bytes.length) },
-      }
-    )
-  icon.stream.pause()
-  const body = toGuardedWebStream(icon.stream, {
-    signal: request.signal,
-    onClose: icon.release,
-  })
-  return new Response(body, { headers })
 }
 
 /**
@@ -233,26 +125,27 @@ function iconResponse(
  * even where the storage address isn't reachable.
  */
 export async function faviconResponse(request: Request): Promise<Response> {
-  if (request.signal.aborted) return new Response(null, { status: 204 })
   const saved = (await getConfig()).settings.appearance.favicon
-  if (!faviconUrl(saved)) return new Response(null, { status: 404 })
+  if (!saved) return new Response(null, { status: 404 })
+  const head = request.method === 'HEAD'
   const requested = new URL(request.url).searchParams.get('v')
   const version = faviconVersion(saved)
-  const uploaded = version
-    ? await readIcon(uploadKey(version), request, request.method === 'HEAD')
-    : null
-  if (uploaded) return iconResponse(uploaded, requested === version, request)
-  // Saved by an earlier version: its address carries a hash of the shared
-  // object's content, if anything.
-  const legacy = await readIcon(
-    LEGACY_KEY,
-    request,
-    request.method === 'HEAD' && !requested
-  )
-  if (!legacy) return new Response(null, { status: 404 })
-  return iconResponse(
-    legacy,
-    legacy.kind === 'buffer' && requested === contentVersion(legacy.bytes),
-    request
-  )
+  let icon = version ? await readIcon(uploadKey(version), request, head) : null
+  let current = requested === version
+  if (!icon) {
+    // Saved by an earlier version: its address carries a hash of the shared
+    // object's content, if anything.
+    icon = await readIcon(LEGACY_KEY, request)
+    current = !!icon?.bytes && requested === contentVersion(icon.bytes)
+  }
+  if (!icon) return new Response(null, { status: 404 })
+  return new Response(head || !icon.bytes ? null : new Uint8Array(icon.bytes), {
+    headers: {
+      'Content-Type': FAVICON_TYPE,
+      'Content-Length': String(icon.size),
+      'Cache-Control': current
+        ? 'public, max-age=31536000, immutable'
+        : 'no-cache',
+    },
+  })
 }

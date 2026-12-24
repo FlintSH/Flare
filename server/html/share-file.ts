@@ -9,6 +9,10 @@ import {
   type FileViewerFile,
   isCompactKind,
 } from '@/components/file/viewer/types'
+import {
+  publicChipClassName,
+  publicColumnClassName,
+} from '@/components/shared/public-classes'
 import { buttonVariants } from '@/components/ui/button-variants'
 
 import { recordAudit } from '@/lib/audit'
@@ -54,8 +58,6 @@ import {
 import { renderNotFoundPage } from './not-found'
 import {
   type PublicBackLinkTarget,
-  publicChipClassName,
-  publicColumnClassName,
   renderDynamicBackground,
   renderFilePasswordForm,
   renderFooter,

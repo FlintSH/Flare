@@ -79,7 +79,7 @@ describe('setup steps', () => {
       expect(getSetupStep(step)).toBe('appearance')
   })
 
-  it('treats the setup page and its legacy email page as setup', () => {
+  it('treats the setup page and everything under it as setup', () => {
     for (const path of ['/setup', '/setup/email'])
       expect(isSetupPath(path)).toBe(true)
     for (const path of ['/', '/dashboard', '/auth/login', '/abc12/setup'])

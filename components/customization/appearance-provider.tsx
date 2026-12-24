@@ -1,17 +1,15 @@
-'use client'
-
 import { useEffect } from 'react'
 
 import { useTheme } from 'next-themes'
 
-import {
-  PERSONAL_APPEARANCE,
-  personalThemeMode,
-} from '@/components/customization/personal-appearance'
+import { PERSONAL_APPEARANCE } from '@/components/customization/personal-appearance'
 import { AppearanceContext } from '@/components/providers/appearance-context'
 
 import { useSession } from '@/lib/auth/client'
-import type { AppearanceDocument } from '@/lib/customization/schema'
+import type {
+  AppearanceDocument,
+  PersonalAppearance,
+} from '@/lib/customization/schema'
 import { usePathname } from '@/lib/router/navigation'
 
 import { useAccountQuery } from '@/hooks/use-account-query'
@@ -29,13 +27,11 @@ export function AppearanceProvider({
   const pathname = usePathname()
   const { setTheme } = useTheme()
   // The instance appearance stays if preferences are unavailable.
-  const personalMode = personalThemeMode(
-    useAccountQuery<{ data?: unknown }>(
-      PERSONAL_APPEARANCE,
-      '/api/customization/preferences',
-      { whole: true, retry: false }
-    ).data?.data
-  )
+  const personalMode = useAccountQuery<{ data?: PersonalAppearance }>(
+    PERSONAL_APPEARANCE,
+    '/api/customization/preferences',
+    { whole: true, retry: false }
+  ).data?.data?.themeMode
 
   useEffect(() => {
     if (status === 'loading') return

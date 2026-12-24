@@ -63,7 +63,6 @@ import { parseCookieHeader } from '@/lib/runtime/request-scope'
 import { publicOrigin } from '@/lib/security/public-origin'
 import {
   SETUP_PATH,
-  getSetupResumePath,
   getSetupSignInPath,
   getSetupStep,
 } from '@/lib/setup/navigation'
@@ -296,40 +295,6 @@ export async function loadSpaBootstrap(
       config.settings.general.credits.showFooter
     ),
     ...(head ? { head } : {}),
-  }
-
-  // Pure redirect aliases
-  if (pathname === '/setup/email') {
-    return { ...base, redirectTo: getSetupResumePath('email') }
-  }
-
-  if (pathname === '/dashboard/customize') {
-    const authRedirect = pageSessionRedirect(session)
-    if (authRedirect) return { ...base, redirectTo: authRedirect }
-    if (!hasPermission(session!.user, 'appearance.manage')) {
-      return { ...base, redirectTo: '/dashboard/profile?section=account' }
-    }
-    const recoverySuffix =
-      singleParam(searchParams, 'recovery') === '1' ? '&recovery=1' : ''
-    return {
-      ...base,
-      redirectTo: `/dashboard/settings?section=appearance${recoverySuffix}`,
-    }
-  }
-
-  if (pathname === '/dashboard/integrations') {
-    const authRedirect = pageSessionRedirect(session)
-    if (authRedirect) return { ...base, redirectTo: authRedirect }
-    return { ...base, redirectTo: '/dashboard/profile?section=integrations' }
-  }
-
-  if (pathname === '/dashboard/upload-profiles') {
-    const authRedirect = pageSessionRedirect(session)
-    if (authRedirect) return { ...base, redirectTo: authRedirect }
-    return {
-      ...base,
-      redirectTo: '/dashboard/profile?section=uploads#upload-profiles',
-    }
   }
 
   // Auth & setup routes

@@ -10,8 +10,8 @@ describe('appearance recovery request boundary', () => {
     const headers = new Headers({ [RECOVERY_HEADER]: '1', Accept: 'text/html' })
     for (const [path, requested, admin] of [
       ['/someone/photo.png', true, true],
-      ['/dashboard/customize', true, false],
-      ['/dashboard/customize', false, true],
+      ['/dashboard/settings', true, false],
+      ['/dashboard/settings', false, true],
       ['/api/customization', true, true],
     ] as const) {
       const result = recoveryRequestHeaders(headers, path, requested, admin)
@@ -20,13 +20,14 @@ describe('appearance recovery request boundary', () => {
     }
   })
 
-  it('enables recovery only for explicitly requested administrator recovery pages', () => {
-    for (const path of ['/dashboard/customize', '/dashboard/settings']) {
-      expect(
-        recoveryRequestHeaders(new Headers(), path, true, true).get(
-          RECOVERY_HEADER
-        )
-      ).toBe('1')
-    }
+  it('enables recovery only for the settings page an administrator asked for', () => {
+    expect(
+      recoveryRequestHeaders(
+        new Headers(),
+        '/dashboard/settings',
+        true,
+        true
+      ).get(RECOVERY_HEADER)
+    ).toBe('1')
   })
 })

@@ -11,7 +11,7 @@ Open `/setup` on a new instance. One page takes you through six steps with the s
 
 The first three steps create the administrator and instance configuration together. You can go back and edit them before creating the instance. Once creation succeeds, those steps are complete; subsequent changes belong in Settings. Passwords and storage credentials stay in form memory and are not stored in browser storage or URLs.
 
-Refreshing before account creation starts over. After creation, refreshing resumes the optional step in the URL. If automatic sign-in fails, the account is still created and setup offers a sign-in link. A signed-out administrator can sign in to resume the same optional step; other users cannot access instance setup. Older `/setup/email` links redirect to the email step on `/setup`.
+Refreshing before account creation starts over. After creation, refreshing resumes the optional step in the URL. If automatic sign-in fails, the account is still created and setup offers a sign-in link. A signed-out administrator can sign in to resume the same optional step; other users cannot access instance setup.
 
 ## Appearance defaults and existing installations
 
