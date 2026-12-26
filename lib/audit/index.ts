@@ -1,6 +1,7 @@
 import { Prisma } from '@prisma/client'
 import { randomUUID } from 'node:crypto'
 
+import { utc } from '@/lib/database/utc'
 import { loggers } from '@/lib/logger'
 import { withRequestScope } from '@/lib/runtime/request-scope'
 
@@ -249,13 +250,14 @@ export async function recordCascadedDeletes(
   await tx.$executeRaw`
     INSERT INTO "AuditEvent"
       (id, action, category, outcome, "actorId", "actorName", "targetType",
-       "targetId", "targetName", "requestId", method, route, details)
+       "targetId", "targetName", "requestId", method, route, "createdAt", details)
     SELECT gen_random_uuid()::text, ${row.action}, ${row.category},
       ${row.outcome}, ${row.actorId ?? null}, ${row.actorName ?? null},
       ${row.targetType ?? null},
       LEFT(${column(keys?.[0] ?? 'id')}, ${textLimits.targetId}::int),
       NULLIF(LEFT(${column(name)}, ${textLimits.targetName}::int), ''),
       ${row.requestId ?? null}, ${row.method ?? null}, ${row.route ?? null},
+      ${utc(new Date())},
       ${JSON.stringify(row.details)}::jsonb ||
         ${copied.length ? Prisma.sql`jsonb_build_object(${Prisma.join(copied)})` : Prisma.sql`'{}'::jsonb`}
     FROM ${Prisma.raw(`"${model}"`)}

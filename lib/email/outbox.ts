@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto'
 
 import { lockMailBudget, lockMailClaims } from '@/lib/database/locks'
 import { prisma } from '@/lib/database/prisma'
+import { utc } from '@/lib/database/utc'
 import { HttpError } from '@/lib/http/errors'
 import { decryptSecret, encryptSecret } from '@/lib/security/secret-box'
 
@@ -111,17 +112,17 @@ export async function claimMail(): Promise<MailOutbox[]> {
     return tx.$queryRaw<MailOutbox[]>`
     WITH candidates AS (
       SELECT id FROM "MailOutbox"
-      WHERE ((status = 'pending' AND "availableAt" <= ${now})
-        OR (status = 'processing' AND "leaseUntil" <= ${now}))
+      WHERE ((status = 'pending' AND "availableAt" <= ${utc(now)})
+        OR (status = 'processing' AND "leaseUntil" <= ${utc(now)}))
         AND attempts < "maxAttempts"
-        AND ("expiresAt" IS NULL OR "expiresAt" > ${now})
+        AND ("expiresAt" IS NULL OR "expiresAt" > ${utc(now)})
       ORDER BY "availableAt", "createdAt"
       LIMIT ${slots}
       FOR UPDATE SKIP LOCKED
     )
     UPDATE "MailOutbox" AS mail
     SET status = 'processing', attempts = attempts + 1,
-      "leaseId" = ${leaseId}, "leaseUntil" = ${leaseUntil}, "updatedAt" = ${now}
+      "leaseId" = ${leaseId}, "leaseUntil" = ${utc(leaseUntil)}, "updatedAt" = ${utc(now)}
     FROM candidates WHERE mail.id = candidates.id
     RETURNING mail.*
   `
@@ -269,9 +270,9 @@ export async function cleanupMail(): Promise<void> {
   })
   await prisma.$executeRaw`
     UPDATE "MailOutbox" SET status = 'failed', "leaseId" = NULL, "leaseUntil" = NULL,
-      "lastError" = 'Delivery attempts exhausted after worker interruption.', "updatedAt" = ${now}
+      "lastError" = 'Delivery attempts exhausted after worker interruption.', "updatedAt" = ${utc(now)}
     WHERE attempts >= "maxAttempts" AND (status = 'pending'
-      OR (status = 'processing' AND "leaseUntil" <= ${now}))
+      OR (status = 'processing' AND "leaseUntil" <= ${utc(now)}))
   `
   const cutoff = new Date(now.getTime() - HISTORY_MS)
   await prisma.mailOutbox.deleteMany({
@@ -281,7 +282,9 @@ export async function cleanupMail(): Promise<void> {
     },
   })
   await prisma.emailToken.deleteMany({ where: { expiresAt: { lt: cutoff } } })
-  await prisma.emailRateLimit.deleteMany({ where: { resetAt: { lt: now } } })
+  // consumeLimit counts in the session's time zone; a day covers any offset.
+  const ended = new Date(now.getTime() - 86_400_000)
+  await prisma.emailRateLimit.deleteMany({ where: { resetAt: { lt: ended } } })
 }
 
 /** A manual retry never revives an expired/revoked account link. */
