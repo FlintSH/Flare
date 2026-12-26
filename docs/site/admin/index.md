@@ -56,6 +56,8 @@ What it costs:
 - **CPU:** one core while it reads: about half a second for a small screenshot and 1 to 2 seconds for a full-screen one.
 - **Memory:** the model runs in a separate process that Flare starts when there is an image to read and stops after an idle minute. It uses about 400 to 600 MB while it reads, and up to about 1 GB for a moment on a large photo. With visual search on too, both processes can run at once while existing files are indexed, so plan for about 1.5 GB at the peak.
 
+On a server or in a container with less than 700 MB of memory, swap included, Flare finds text in a smaller copy of each image, so reading fits beside the rest of Flare. It finds a little less: about 2% fewer words in screenshots, and about a quarter fewer on a large photo full of small print. Swap counts only where Flare can see how much it may use, which needs cgroup v2. An image read this way keeps that text if you add memory later.
+
 Text that older versions read with Tesseract stays searchable, and Flare doesn't read those images again on its own. **Index existing files** (below) reads those images again with PP-OCRv6, along with images uploaded while OCR was off and images whose text couldn't be read.
 
 #### Visual search
