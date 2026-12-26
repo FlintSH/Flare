@@ -131,6 +131,21 @@ async function drawn(image) {
     })
     .toBeGreaterThan(0)
 }
+/** That the browser took a copy of about the size the card shows it in. */
+async function fits(image) {
+  const { asked, needed } = await image.evaluate((node) => ({
+    asked: Number(new URL(node.currentSrc).searchParams.get('w')),
+    // A 16:9 picture cropped to the card's 4:3 needs a third more width.
+    needed: (node.clientWidth * devicePixelRatio * 4) / 3,
+  }))
+  expect(asked, 'the card asked for a blurry copy').toBeGreaterThan(
+    needed * 0.8
+  )
+  // Chromium takes a larger copy when it has one from another page.
+  expect(asked, 'the card asked for a needlessly large copy').toBeLessThan(
+    needed * 2
+  )
+}
 
 async function setUp() {
   const { context, page, problems } = await open('desktop')
@@ -306,6 +321,7 @@ async function walk(size) {
     await go(page, '/dashboard')
     await drawn(card(picture).locator('img').first())
     await drawn(card(video).locator('img').first())
+    await fits(card(picture).locator('img').first())
     await look(page, size, 'library')
   })
 
