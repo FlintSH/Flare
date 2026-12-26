@@ -1,16 +1,14 @@
 import type { PrismaClient } from '@prisma/client'
 import { hash as bcryptHash } from 'bcryptjs'
-import { type MockInstance, beforeEach, expect, it, vi } from 'vitest'
+import { beforeEach, expect, it, vi } from 'vitest'
 
 import { verifyPassword } from '@/lib/security/password-hash'
 import { hashFilePasswords } from '@/lib/startup/file-passwords'
 
-let log: MockInstance
-let error: MockInstance
-beforeEach(() => {
-  log = vi.spyOn(console, 'log').mockImplementation(() => {})
-  error = vi.spyOn(console, 'error').mockImplementation(() => {})
-})
+const logger = vi.hoisted(() => ({ info: vi.fn(), error: vi.fn() }))
+vi.mock('@/lib/logger', () => ({ loggers: { startup: logger } }))
+
+beforeEach(() => vi.clearAllMocks())
 
 interface StoredFile {
   id: string
@@ -42,7 +40,10 @@ it('hashes plain passwords and leaves hashes and empty ones alone', async () => 
   // Only while it is still the password that was read.
   expect(where).toEqual({ id: 'plain', password: 'legacy secret' })
   expect(await verifyPassword('legacy secret', data.password)).toBe(true)
-  expect(log).toHaveBeenCalledExactlyOnceWith('Hashed 1 file passwords')
+  expect(logger.info).toHaveBeenCalledExactlyOnceWith(
+    'Hashed file passwords from the first releases',
+    { hashed: 1, failed: 0 }
+  )
 })
 
 it('goes on after a row it cannot store, and names the file', async () => {
@@ -50,26 +51,18 @@ it('goes on after a row it cannot store, and names the file', async () => {
     { id: '1', name: 'broken.txt', password: 'one' },
     { id: '2', name: 'fine.txt', password: 'two' },
   ])
-  updateMany.mockRejectedValueOnce(new Error('row is locked'))
+  const locked = new Error('row is locked')
+  updateMany.mockRejectedValueOnce(locked)
   await expect(hashFilePasswords(client)).resolves.toBeUndefined()
 
   expect(updateMany).toHaveBeenCalledTimes(2)
-  expect(error).toHaveBeenCalledWith(
-    'Error processing file broken.txt:',
-    'row is locked'
+  expect(logger.error).toHaveBeenCalledExactlyOnceWith(
+    'Could not hash a file password',
+    locked,
+    { file: 'broken.txt' }
   )
-  expect(error).toHaveBeenLastCalledWith('Could not hash 1 of 2 file passwords')
-})
-
-it('stops between two files when Flare is stopped', async () => {
-  const { client, updateMany } = clientWith([
-    { id: '1', name: 'a.txt', password: 'one' },
-    { id: '2', name: 'b.txt', password: 'two' },
-  ])
-  const stop = new AbortController()
-  updateMany.mockImplementationOnce(async () => stop.abort())
-  await expect(hashFilePasswords(client, stop.signal)).rejects.toMatchObject({
-    name: 'AbortError',
-  })
-  expect(updateMany).toHaveBeenCalledOnce()
+  expect(logger.info).toHaveBeenCalledExactlyOnceWith(
+    'Hashed file passwords from the first releases',
+    { hashed: 1, failed: 1 }
+  )
 })

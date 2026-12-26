@@ -554,27 +554,9 @@ suite('database migrations', () => {
         all.map(({ name }) => `${name} finished`)
       )
 
-      // The next start hashes a password from the first releases.
-      const user = await client.user.create({
-        data: { name: 'test', urlId: 'test', uploadToken: 'test' },
-      })
-      const { id } = await client.file.create({
-        data: {
-          name: 'a.txt',
-          urlPath: '/a.txt',
-          mimeType: 'text/plain',
-          size: 1,
-          path: 'a.txt',
-          password: 'legacy secret',
-          userId: user.id,
-        },
-      })
-      const password = async () =>
-        (await client.file.findUniqueOrThrow({ where: { id } })).password
       const again = await result(run(url, PREPARE))
       expect(again.status).toBe(0)
       expect(again.text).toContain('No pending migrations to apply.')
-      expect(await password()).toMatch(/^\$argon2id\$/)
 
       // The commands people run in the container.
       const [status, other] = await Promise.all([
@@ -594,7 +576,6 @@ suite('database migrations', () => {
       const filled = await result(run(url.href, PREPARE))
       expect(filled.status).toBe(1)
       expect(filled.text).toMatch(/P3005[^]*Failed to run migrations\s*$/)
-      expect(filled.text).not.toContain('Running password migrations')
 
       const wrong = await result(run('mysql://localhost/flare', PREPARE))
       expect(wrong.status).toBe(1)

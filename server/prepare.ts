@@ -20,13 +20,11 @@ import {
 } from '@/lib/database/migrations/connection'
 import { readMigrations } from '@/lib/database/migrations/history'
 import { withMigrationLock } from '@/lib/database/migrations/runner'
-import { hashFilePasswords } from '@/lib/startup/file-passwords'
 
 // Readies the database for the server, which scripts/start.sh starts next:
-// waits for PostgreSQL, applies the migrations and hashes file passwords left
-// from the first releases. The server stores the default settings when it first
-// needs them. The image has no Prisma CLI, so docker/prisma.js brings its
-// commands here too.
+// waits for PostgreSQL and applies the migrations. The server stores the default
+// settings when it first needs them. The image has no Prisma CLI, so
+// docker/prisma.js brings its commands here too.
 
 // For a database that has to recover first. The image's health check leaves
 // time for it.
@@ -150,10 +148,6 @@ async function prepare(signal: AbortSignal): Promise<boolean> {
       signal,
       onWait: announceWait,
     })
-
-    failure = 'Failed to run password migrations'
-    console.log('Running password migrations...')
-    await hashFilePasswords(db, signal)
     return true
   } catch (error) {
     // A stop is no failure; whoever asked for it knows.
