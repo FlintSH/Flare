@@ -1,4 +1,6 @@
 import type { Prisma } from '@prisma/client'
+import { Readable } from 'node:stream'
+import { createGunzip } from 'node:zlib'
 
 import { getStorageProvider } from '@/lib/storage'
 import { getStorageProviderForTarget } from '@/lib/storage/target-provider'
@@ -81,6 +83,8 @@ export async function archiveListing(
     /** At most this many entries, for a caller that reads a page at a time. */
     limit?: number
     signal: AbortSignal
+    /** Whether the client takes gzip. */
+    gzip?: boolean
     /** Account or IP address, for the per-requester indexing limit. */
     requester: string
     /** Checks access again. */
@@ -92,9 +96,13 @@ export async function archiveListing(
     wait: options.progress ? PROGRESS_WAIT_MS : 'complete',
     requester: options.requester,
   })
-  // Access can change while this request waits for the archive to be read.
-  // Confirm it before returning any entry names, including partial progress.
-  if (!view.cached) await options.confirm()
+  const whole = !options.after && options.limit === undefined
+  const listing = view.complete && whole ? view.index?.packedListing() : null
+  const packed = await listing
+  // Access can change while this request waits for the archive to be read or
+  // its listing to be packed. Confirm it before returning any entry names,
+  // including partial progress.
+  if (!view.cached || listing instanceof Promise) await options.confirm()
   if (!view.complete || !view.index) {
     const progress: ArchiveListingProgress = view.index?.progress(
       options.after,
@@ -112,17 +120,26 @@ export async function archiveListing(
       { status: 202, headers: { 'Retry-After': '1' } }
     )
   }
-  if (options.after || options.limit !== undefined)
+  if (!packed)
     return Response.json({
       data: view.index.listing(options.after, options.limit),
       success: true,
     })
-  // Blob parts share the encoded listing instead of copying it.
-  return new Response(
-    new Blob(['{"data":', view.index.listingJson(), ',"success":true}'], {
-      type: 'application/json',
+  if (options.gzip)
+    return new Response(packed, {
+      headers: {
+        'Content-Type': 'application/json',
+        'Content-Encoding': 'gzip',
+        'Content-Length': String(packed.byteLength),
+        Vary: 'Accept-Encoding',
+      },
     })
-  )
+  // Unpacked as it's sent, so clients without gzip don't each hold a copy.
+  const plain = createGunzip()
+  plain.end(packed)
+  return new Response(Readable.toWeb(plain) as unknown as ReadableStream, {
+    headers: { 'Content-Type': 'application/json' },
+  })
 }
 
 /** Stream one file entry, honoring a single `Range` and inline media. */

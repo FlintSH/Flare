@@ -17,9 +17,9 @@ export const MIN_COMPRESSED_BYTES = 1024
 const SYNC_GZIP_BYTES = 64 * 1024
 
 /**
- * Longer bodies, such as the listings of large archives, go out as they are.
- * Gzip takes about 5 ms for 1 MiB, about as long as Flare takes to render a
- * share page.
+ * Longer bodies go out as they are: gzip takes about 5 ms for 1 MiB, about as
+ * long as Flare takes to render a share page. An archive's whole listing is
+ * packed once for all its readers instead.
  */
 export const MAX_COMPRESSED_BYTES = 1024 ** 2
 
@@ -111,8 +111,8 @@ export async function compressResponse(
   )
     return response
 
-  // Bun hands a Blob body over without copying it, so a long archive listing
-  // goes back out as it was.
+  // Bun hands a Blob body over without copying it, so a long body goes
+  // back out as it was.
   const body = await response.blob()
   const headers = new Headers(response.headers)
   if (!worthCompressing(body.size)) return withHeaders(response, headers, body)

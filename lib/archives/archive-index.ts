@@ -1,3 +1,6 @@
+import { promisify } from 'node:util'
+import { gzip } from 'node:zlib'
+
 import { formatBytes } from '@/lib/utils'
 
 import { ManifestBuilder } from './codec'
@@ -37,17 +40,21 @@ export const ARCHIVE_INDEX_MAX_BYTES = 64 * 1024 ** 2
 
 /**
  * Estimated memory for one listed entry: the entry object, plus its share of
- * the finished listing's encoded JSON, which is kept for repeat visits.
+ * the finished listing's JSON, which is whole for a moment before it's packed.
  */
 function entryCost(path: string) {
   return 240 + 5 * path.length
 }
 
+const gzipAsync = promisify(gzip)
+
+type PackedListing = Awaited<ReturnType<typeof gzipAsync>>
+
 export class ArchiveIndex {
   readonly entries: IndexedEntry[] = []
   private readonly files = new Map<string, number>()
   private extraction: ArchiveExtraction | null = null
-  private encoded: Blob | null = null
+  private packed: PackedListing | Promise<PackedListing> | null = null
   private entryBytes = 0
   fileCount = 0
   totalBytes = 0
@@ -120,9 +127,21 @@ export class ArchiveIndex {
     }
   }
 
-  listingJson() {
-    this.encoded ??= new Blob([JSON.stringify(this.listing())])
-    return this.encoded
+  /**
+   * The answer that lists the whole archive, gzipped once and kept for repeat
+   * visits. A promise until it's packed.
+   */
+  packedListing(): PackedListing | Promise<PackedListing> {
+    this.packed ??= gzipAsync(
+      JSON.stringify({ data: this.listing(), success: true })
+    ).then(
+      (packed) => (this.packed = packed),
+      (error) => {
+        this.packed = null
+        throw error
+      }
+    )
+    return this.packed
   }
 
   progress(after = 0, limit?: number): ArchiveListingProgress {

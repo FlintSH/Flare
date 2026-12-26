@@ -31,6 +31,8 @@ export interface ArchiveSourceRef {
 
 /** Approximate memory kept for finished indexes in each process. */
 export const ARCHIVE_INDEX_CACHE_BYTES = 128 * 1024 ** 2
+/** A finished index nobody opened for this long is dropped. */
+export const ARCHIVE_INDEX_IDLE_MS = 10 * 60_000
 /** Indexes being built at once per process; more wait in a short queue. */
 export const ARCHIVE_INDEX_CONCURRENCY = 2
 const QUEUED_INDEXES = 32
@@ -61,7 +63,10 @@ class IndexJob {
 }
 
 interface CacheState {
-  ready: Map<string, { index: ArchiveIndex; bytes: number }>
+  ready: Map<
+    string,
+    { index: ArchiveIndex; bytes: number; idle: NodeJS.Timeout }
+  >
   bytes: number
   jobs: Map<string, IndexJob>
   running: number
@@ -85,8 +90,7 @@ export function clearArchiveIndexCache() {
     job.dropped = true
     job.controller.abort(new ArchiveError('Archive cache cleared.', 503))
   }
-  state.ready.clear()
-  state.bytes = 0
+  for (const key of state.ready.keys()) forget(key)
   state.failed.clear()
 }
 
@@ -109,21 +113,25 @@ function recentFailure(key: string) {
   return null
 }
 
+function forget(key: string) {
+  const old = state.ready.get(key)
+  if (!old) return
+  clearTimeout(old.idle)
+  state.ready.delete(key)
+  state.bytes -= old.bytes
+}
+
 function remember(key: string, index: ArchiveIndex) {
   const bytes = index.memoryBytes
   // Listings are bounded while they're built; never let one exceed the cache.
   if (bytes > ARCHIVE_INDEX_CACHE_BYTES) return
-  const existing = state.ready.get(key)
-  if (existing) {
-    state.ready.delete(key)
-    state.bytes -= existing.bytes
-  }
-  for (const [oldKey, old] of state.ready) {
+  forget(key)
+  for (const oldKey of state.ready.keys()) {
     if (state.bytes + bytes <= ARCHIVE_INDEX_CACHE_BYTES) break
-    state.ready.delete(oldKey)
-    state.bytes -= old.bytes
+    forget(oldKey)
   }
-  state.ready.set(key, { index, bytes })
+  const idle = setTimeout(forget, ARCHIVE_INDEX_IDLE_MS, key).unref()
+  state.ready.set(key, { index, bytes, idle })
   state.bytes += bytes
 }
 
@@ -365,6 +373,7 @@ export async function getArchiveIndex(
     // Refresh recency; Map iteration order doubles as the LRU order.
     state.ready.delete(ref.key)
     state.ready.set(ref.key, ready)
+    ready.idle.refresh()
     return { index: ready.index, complete: true, cached: true }
   }
   let job = state.jobs.get(ref.key)

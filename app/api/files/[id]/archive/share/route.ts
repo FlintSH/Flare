@@ -9,6 +9,7 @@ import {
 } from '@/lib/archives/sharing'
 import { readArchiveUnlock } from '@/lib/archives/unlock'
 import { setAuditTarget } from '@/lib/audit'
+import { acceptsEncoding } from '@/lib/http/compression'
 import { parseInput } from '@/lib/http/request'
 import { routes } from '@/lib/http/route'
 import { clientNetwork } from '@/lib/security/client-ip'
@@ -35,6 +36,7 @@ export const POST = api(
     )
     const response = await listSharedArchive(access, {
       ...parseListingQuery(input),
+      gzip: acceptsEncoding(request.headers.get('accept-encoding'), 'gzip'),
       signal: request.signal,
       requester: requesterKey(request),
     })

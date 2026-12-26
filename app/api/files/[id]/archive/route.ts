@@ -5,6 +5,7 @@ import {
 } from '@/lib/archives/http'
 import { listArchive } from '@/lib/archives/service'
 import { setAuditTarget } from '@/lib/audit'
+import { acceptsEncoding } from '@/lib/http/compression'
 import { routes } from '@/lib/http/route'
 import { actionPermissions } from '@/lib/permissions/actions'
 
@@ -23,6 +24,7 @@ export const GET = api(
         progress: query.get('progress') ?? undefined,
         after: query.get('after') ?? undefined,
       }),
+      gzip: acceptsEncoding(request.headers.get('accept-encoding'), 'gzip'),
       signal: request.signal,
     })
   },
