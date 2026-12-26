@@ -25,8 +25,8 @@ import { gunzip, gzip } from 'node:zlib'
 // In MB, a few percent above what the image needed when they were set. A change
 // that is worth its size raises them in the same pull request.
 const BUDGETS = {
-  amd64: { disk: 205, download: 93 },
-  arm64: { disk: 187, download: 89 },
+  amd64: { disk: 218, download: 101 },
+  arm64: { disk: 200, download: 97 },
 }
 
 const [image, flag, older] = process.argv.slice(2)

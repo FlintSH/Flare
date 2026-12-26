@@ -204,9 +204,9 @@ The Dockerfile makes each part of the image in a stage of its own and copies the
 
 | Part            | What it is                                                                                                                                                                                  |
 | --------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Flare           | `/app/dist`: the server with nearly every npm package bundled into it, and the browser app with its scripts and styles stored compressed. `/app/public` and the migrations in `/app/prisma` |
+| Flare           | `/app/dist`: the browser app with its scripts and styles stored compressed, and the server's helper programs. `/app/public` and the migrations in `/app/prisma`                             |
 | Native packages | `sharp` with libvips, `onnxruntime-node` with ONNX Runtime's library for CPUs, and Prisma's query engine, in `/app/node_modules`                                                            |
-| Bun             | Bun's runtime with every language and time zone, without its package manager, bundler, and test runner                                                                                      |
+| Bun             | Bun's runtime with every language and time zone, without its package manager, bundler, and test runner. The same file has Flare's server with nearly all npm packages, compiled to bytecode |
 | ffmpeg          | Compiled from Debian's source package with every video decoder and the containers Flare opens, for [video thumbnails](/guide/library)                                                       |
 | Debian          | The libraries these programs load, certificate authorities, time zones, and bash with the usual small tools, from Debian 13                                                                 |
 
@@ -222,7 +222,7 @@ These commands work in the container, for example with `docker compose exec flar
 | `bun x prisma`                         | `migrate status`, `migrate deploy`, `migrate resolve`, and `db execute`, without network access                                                   |
 | `healthcheck`                          | The image's health check, which asks `/api/health` where Flare listens                                                                            |
 
-`bun /app/server.js`, `node /app/server.js`, and `bun start` start Flare without preparing the database. The image has no `openssl`, `git`, `npm`, or package manager; generate secrets with `openssl` on the host. Security scanners such as Trivy find the npm packages in the server's bundle, and the Debian packages that the libraries, ffmpeg, and curl come from. `/app/dist/server/licenses.txt` has the licences of the bundled packages.
+`bun /app/server.js`, `node /app/server.js`, and `bun start` start Flare without preparing the database. The files they name only start the server inside `/usr/local/bin/bun`. The image has no `openssl`, `git`, `npm`, or package manager; generate secrets with `openssl` on the host. Security scanners such as Trivy find the npm packages in the server's bundle, and the Debian packages that the libraries, ffmpeg, and curl come from. `/app/dist/server/licenses.txt` has the licences of the bundled packages.
 
 ### Install Debian packages in your own image
 
@@ -236,7 +236,7 @@ RUN apt-get update && \
     rm -rf /var/lib/apt/lists/*
 ```
 
-That adds about 30 MB to download and 90 MB on disk before your own packages. Flare's `ffmpeg` and `curl` stay as they are until you install Debian's. `update-ca-certificates`, for a certificate authority of your own, comes with the `ca-certificates` package. For Bun's own commands, such as `bun add`, copy the whole Bun back with `COPY --from=oven/bun:1.5.0-slim /usr/local/bin/bun /usr/local/bin/bun`.
+That adds about 30 MB to download and 90 MB on disk before your own packages. Flare's `ffmpeg` and `curl` stay as they are until you install Debian's. `update-ca-certificates`, for a certificate authority of your own, comes with the `ca-certificates` package. For Bun's own commands, such as `bun add`, copy the whole Bun next to Flare's with `COPY --from=oven/bun:1.5.0-slim /usr/local/bin/bun /opt/bun` and run `/opt/bun add`. Leave `/usr/local/bin/bun` as it is: Flare's server is part of that file.
 
 ### Use the repository's Compose file
 
