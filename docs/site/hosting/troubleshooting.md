@@ -123,7 +123,7 @@ curl -sI https://flare.example.com/USER/FILE/raw
 
 If the header is present when you ask Flare directly and missing through your proxy or CDN, that layer is rewriting the response, usually by compressing it; a response compressed on the fly has no fixed length.
 
-Flare itself compresses only its pages and JSON answers, which keep their `Content-Length`, and never file content. See [compression](./reverse-proxy#compression).
+Flare itself compresses only its pages, its JSON answers and text files shown in the browser, which keep a `Content-Length`, and never a download. See [compression](./reverse-proxy#compression).
 
 ## Image thumbnails fail
 

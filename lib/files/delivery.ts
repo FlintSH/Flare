@@ -7,6 +7,11 @@ import { getAccessSession } from '@/lib/auth'
 import { type DirectQuery, viaDirectPool } from '@/lib/database/pg'
 import { prisma } from '@/lib/database/prisma'
 import { parseByteRange } from '@/lib/http/byte-range'
+import {
+  acceptsEncoding,
+  gzipBytes,
+  worthCompressing,
+} from '@/lib/http/compression'
 import { readJson } from '@/lib/http/request'
 import { loggers } from '@/lib/logger'
 import { getRequestHeaders } from '@/lib/runtime/request-scope'
@@ -22,6 +27,7 @@ import {
   retryAfterMinutes,
 } from './access'
 import { contentDisposition } from './content-disposition'
+import { fileKind, isTextKind } from './file-kind'
 import {
   type LocalFileBody,
   type SizedBodyReservation,
@@ -664,6 +670,7 @@ export async function serveFile(
   const guard: Record<string, string> = {
     ...(delivery.sandbox ? { 'Content-Security-Policy': 'sandbox' } : {}),
     'X-Content-Type-Options': 'nosniff',
+    ...(showsText(file, delivery) ? { Vary: 'Accept-Encoding' } : {}),
   }
   const { name } = file
   const boundedSignal = () => prepareSignal(request, delivery.prepareTimeoutMs)
@@ -889,6 +896,56 @@ async function countDelivery(
     await count(file.id, 'downloads', signal)
 }
 
+/** Whether this sends a text file to be shown, which goes out gzipped. */
+function showsText(file: DeliveredFile, delivery: Delivery) {
+  return (
+    delivery.disposition === 'inline' &&
+    (isTextKind(fileKind(file).kind) || file.mimeType === 'image/svg+xml')
+  )
+}
+
+/**
+ * The answer with `body`, gzipped when it is a whole text file to be shown, the
+ * client takes gzip and memory has room. Private files too: the stored bytes
+ * hold nothing a request chose, so their packed length tells no more than their
+ * own.
+ */
+async function bytesResponse(
+  request: Request,
+  file: DeliveredFile,
+  delivery: Delivery,
+  body: Blob | ArrayBuffer,
+  init: ResponseInit & { headers: Headers }
+): Promise<Response> {
+  const { headers } = init
+  const length = Number(headers.get('content-length'))
+  const packs =
+    showsText(file, delivery) &&
+    !request.headers.has('range') &&
+    worthCompressing(length) &&
+    acceptsEncoding(request.headers.get('accept-encoding'), 'gzip')
+  // A local file goes into memory for this; bytes from S3 have their room.
+  const room =
+    packs && body instanceof Blob ? reserveSizedBody(length) : undefined
+  if (!packs || room === null) return new Response(body, init)
+  try {
+    const packed = await gzipBytes(
+      new Uint8Array(body instanceof Blob ? await body.arrayBuffer() : body)
+    )
+    headers.set('Content-Encoding', 'gzip')
+    headers.set('Content-Length', String(packed.byteLength))
+    // Ranges and a strong tag are of the stored bytes.
+    headers.delete('Accept-Ranges')
+    const etag = headers.get('etag')
+    if (etag) headers.set('ETag', `W/${etag}`)
+    room?.holdUntilSent()
+    return new Response(packed, init)
+  } catch (error) {
+    room?.release()
+    throw error
+  }
+}
+
 /**
  * Answer with a local file that Bun sends itself, with its length. The stream
  * slot covers counting and checking the file; Bun's idle timeout then covers
@@ -913,7 +970,10 @@ async function respondWithFile(
     await countDelivery(request, file, delivery, signal)
     await local.check(signal)
     if (request.signal.aborted) return new Response(null, { status: 204 })
-    return new Response(local.body, { ...init, headers })
+    return await bytesResponse(request, file, delivery, local.body, {
+      ...init,
+      headers,
+    })
   } finally {
     release()
   }
@@ -967,7 +1027,10 @@ async function respondWithBytes(
     }
     await countDelivery(request, file, delivery, signal)
     if (request.signal.aborted) return new Response(null, { status: 204 })
-    const response = new Response(bytes, { ...init, headers })
+    const response = await bytesResponse(request, file, delivery, bytes, {
+      ...init,
+      headers,
+    })
     room.holdUntilSent()
     held = true
     return response

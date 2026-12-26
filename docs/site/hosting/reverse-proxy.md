@@ -184,6 +184,8 @@ A passkey registered at one hostname cannot sign in at a different hostname. Bef
 
 Flare compresses its pages and JSON answers itself, with gzip, for any client whose `Accept-Encoding` accepts it: share pages, password prompts, shared folders, the app's pages, not-found and error pages, and API answers, each from 1 KiB to 1 MiB. A share page goes from about 15.7 KB to 4.4 KB, and a page of the file list from 8.1 KB to 1.1 KB. An archive's complete listing is compressed at any size, once for all its readers. Other answers over 1 MiB go out uncompressed. These answers keep a `Content-Length` and say `Vary: Accept-Encoding`. File content is never compressed: raw files, downloads, `/api/files/{path}`, thumbnails, avatars, exports, and archive entries go out as stored.
 
+The one exception is a text file that a page or browser shows. From `/raw` and `/api/files/{path}`, text, logs, CSV, JSON, Markdown, source code, HTML and SVG are gzipped within the same limits, unless the request asks for a `Range`. In a test, an 800 KB log full of random IDs went out as 258 KB, and a 115 KB JSON file as 24 KB.
+
 The app's scripts and styles are stored in the image as Brotli and gzip and go out that way. If your proxy drops `Accept-Encoding`, for example to compress answers itself, Flare sends them unpacked. It unpacks each one once and keeps it in memory; all of them together take less than 4 MB.
 
 Your proxy needs no compression setting for Flare. Caddy's `encode` and nginx's `gzip` leave an answer that already has a `Content-Encoding` as it is. If your proxy compresses file content, those files lose their `Content-Length`; see [downloads show no size or progress](./troubleshooting#downloads-show-no-size-or-progress).

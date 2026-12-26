@@ -485,6 +485,8 @@ File-list and timeline reads can appear as request-level `http.get` events in th
 
 `GET /{userUrlId}/{filename}/raw`, `GET /api/files/{path}`, and `GET /api/files/{id}/download` honor one `Range` header per request, so media players can seek and download tools can resume. `Content-Length` matches the bytes in the body, for whole files, ranges, and `HEAD`. An S3 body over 8 MiB that Flare streams from the bucket arrives in chunks without it, because Bun sends a stream without its length, and so can a smaller one while the server is busy or the bucket is slow; see [downloads show no size](../hosting/troubleshooting#downloads-show-no-size-or-progress).
 
+A text file from 1 KiB to 1 MiB comes gzipped from `/raw` and `/api/files/{path}` when the request's `Accept-Encoding` accepts gzip and it has no `Range`: `Content-Encoding: gzip`, the compressed `Content-Length`, and no `Accept-Ranges`. These answers say `Vary: Accept-Encoding`. `curl` without `--compressed`, ranges, `HEAD` and `/download` get the stored bytes and their length.
+
 | `Range` header                                                                                | Response                                                                                    |
 | --------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------- |
 | `bytes=0-1023`                                                                                | `206` with bytes 0 through 1,023 and `Content-Range: bytes 0-1023/<size>`                   |
