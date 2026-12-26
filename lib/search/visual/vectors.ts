@@ -86,20 +86,21 @@ export function frameLengths(vectors: Int8Array, width: number): Float32Array {
 /**
  * How alike the query is to the closest of a file's frames, as the cosine
  * between the query and the frame, each measured from its center: about
- * 0.3 for a clear match with CLIP ViT-B/32, around 0 for none. `vectors`
- * holds `frames` vectors back to back; `lengths` holds `frameLengths` for
- * them.
+ * 0.3 for a clear match with CLIP ViT-B/32, around 0 for none. The file's
+ * `frames` vectors start at vector `first` of `vectors`; `lengths` holds
+ * `frameLengths` for all of them.
  */
 export function bestSimilarity(
   query: VisualQuery,
   vectors: Int8Array,
   lengths: Float32Array,
-  frames: number
+  frames: number,
+  first = 0
 ): number {
   const { weights, offset } = query
   const width = weights.length
   let best = -Infinity
-  for (let frame = 0; frame < frames; frame++) {
+  for (let frame = first; frame < first + frames; frame++) {
     const start = frame * width
     let sum = 0
     for (let index = 0; index < width; index++)

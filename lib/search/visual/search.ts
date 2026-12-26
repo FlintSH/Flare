@@ -4,7 +4,7 @@ import { loggers } from '@/lib/logger'
 
 import { embedText } from './embedder'
 import { modelPresent } from './model'
-import { forgetAccount, scoreAccount } from './store'
+import { forgetFiles, scoreAccount } from './store'
 import { MATCH_FLOOR, type Scored, selectMatches } from './vectors'
 
 const logger = loggers.visualSearch
@@ -63,7 +63,12 @@ async function liveOnly(userId: string, scored: Scored[]) {
     ).map(({ id }) => id)
   )
   if (live.size === candidates.length) return candidates
-  forgetAccount(userId)
+  forgetFiles(
+    userId,
+    new Set(
+      candidates.map(({ fileId }) => fileId).filter((id) => !live.has(id))
+    )
+  )
   return candidates.filter(({ fileId }) => live.has(fileId))
 }
 
