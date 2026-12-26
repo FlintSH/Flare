@@ -97,7 +97,8 @@
               }
             }
           },
-          "500": { "$ref": "#/components/responses/OperationFailed" }
+          "500": { "$ref": "#/components/responses/OperationFailed" },
+          "503": { "$ref": "#/components/responses/DatabaseAway" }
         },
         "parameters": [
           { "$ref": "#/components/parameters/FileIds" },
@@ -196,7 +197,8 @@
           "404": { "$ref": "#/components/responses/UploadResourceNotFound" },
           "413": { "$ref": "#/components/responses/UploadTooLarge" },
           "429": { "$ref": "#/components/responses/UploadRateLimited" },
-          "500": { "$ref": "#/components/responses/UploadOperationFailed" }
+          "500": { "$ref": "#/components/responses/UploadOperationFailed" },
+          "503": { "$ref": "#/components/responses/DatabaseAway" }
         },
         "parameters": [
           { "$ref": "#/components/parameters/UploadProfileHeader" },
@@ -245,7 +247,8 @@
           },
           "401": { "$ref": "#/components/responses/Unauthorized" },
           "403": { "$ref": "#/components/responses/PermissionMissing" },
-          "500": { "$ref": "#/components/responses/OperationFailed" }
+          "500": { "$ref": "#/components/responses/OperationFailed" },
+          "503": { "$ref": "#/components/responses/DatabaseAway" }
         },
         "x-flare-permissions": ["files.read"]
       }
@@ -278,7 +281,8 @@
           "404": { "$ref": "#/components/responses/UploadResourceNotFound" },
           "413": { "$ref": "#/components/responses/UploadTooLarge" },
           "429": { "$ref": "#/components/responses/UploadRateLimited" },
-          "500": { "$ref": "#/components/responses/UploadOperationFailed" }
+          "500": { "$ref": "#/components/responses/UploadOperationFailed" },
+          "503": { "$ref": "#/components/responses/DatabaseAway" }
         },
         "parameters": [
           { "$ref": "#/components/parameters/UploadProfileHeader" },
@@ -319,7 +323,8 @@
           "403": { "$ref": "#/components/responses/UploadForbidden" },
           "404": { "$ref": "#/components/responses/UploadResourceNotFound" },
           "409": { "$ref": "#/components/responses/UploadConflict" },
-          "500": { "$ref": "#/components/responses/UploadOperationFailed" }
+          "500": { "$ref": "#/components/responses/UploadOperationFailed" },
+          "503": { "$ref": "#/components/responses/DatabaseAway" }
         },
         "parameters": [
           {
@@ -379,7 +384,8 @@
           "404": { "$ref": "#/components/responses/UploadResourceNotFound" },
           "409": { "$ref": "#/components/responses/UploadConflict" },
           "413": { "$ref": "#/components/responses/UploadTooLarge" },
-          "500": { "$ref": "#/components/responses/UploadOperationFailed" }
+          "500": { "$ref": "#/components/responses/UploadOperationFailed" },
+          "503": { "$ref": "#/components/responses/DatabaseAway" }
         },
         "requestBody": {
           "required": true,
@@ -426,7 +432,8 @@
           "403": { "$ref": "#/components/responses/UploadForbidden" },
           "404": { "$ref": "#/components/responses/UploadResourceNotFound" },
           "409": { "$ref": "#/components/responses/UploadConflict" },
-          "500": { "$ref": "#/components/responses/UploadOperationFailed" }
+          "500": { "$ref": "#/components/responses/UploadOperationFailed" },
+          "503": { "$ref": "#/components/responses/DatabaseAway" }
         },
         "x-flare-permissions": ["files.upload"]
       },
@@ -452,7 +459,8 @@
           "404": { "$ref": "#/components/responses/UploadResourceNotFound" },
           "409": { "$ref": "#/components/responses/UploadConflict" },
           "413": { "$ref": "#/components/responses/UploadTooLarge" },
-          "500": { "$ref": "#/components/responses/UploadOperationFailed" }
+          "500": { "$ref": "#/components/responses/UploadOperationFailed" },
+          "503": { "$ref": "#/components/responses/DatabaseAway" }
         },
         "requestBody": {
           "required": true,
@@ -503,7 +511,8 @@
           "404": { "$ref": "#/components/responses/UploadResourceNotFound" },
           "409": { "$ref": "#/components/responses/UploadConflict" },
           "413": { "$ref": "#/components/responses/UploadTooLarge" },
-          "500": { "$ref": "#/components/responses/UploadOperationFailed" }
+          "500": { "$ref": "#/components/responses/UploadOperationFailed" },
+          "503": { "$ref": "#/components/responses/DatabaseAway" }
         },
         "requestBody": {
           "required": true,
@@ -552,7 +561,8 @@
               }
             }
           },
-          "500": { "$ref": "#/components/responses/UploadOperationFailed" }
+          "500": { "$ref": "#/components/responses/UploadOperationFailed" },
+          "503": { "$ref": "#/components/responses/DatabaseAway" }
         },
         "x-flare-permissions": ["files.upload"]
       },
@@ -602,7 +612,8 @@
               }
             }
           },
-          "500": { "$ref": "#/components/responses/UploadOperationFailed" }
+          "500": { "$ref": "#/components/responses/UploadOperationFailed" },
+          "503": { "$ref": "#/components/responses/DatabaseAway" }
         },
         "x-flare-permissions": ["files.upload"]
       }
@@ -657,7 +668,8 @@
           },
           "401": { "$ref": "#/components/responses/Unauthorized" },
           "403": { "$ref": "#/components/responses/PermissionMissing" },
-          "500": { "$ref": "#/components/responses/OperationFailed" }
+          "500": { "$ref": "#/components/responses/OperationFailed" },
+          "503": { "$ref": "#/components/responses/DatabaseAway" }
         },
         "x-flare-permissions": ["links.read"]
       },
@@ -716,7 +728,8 @@
               }
             }
           },
-          "500": { "$ref": "#/components/responses/OperationFailed" }
+          "500": { "$ref": "#/components/responses/OperationFailed" },
+          "503": { "$ref": "#/components/responses/DatabaseAway" }
         },
         "requestBody": {
           "required": true,
@@ -802,7 +815,8 @@
             }
           },
           "404": { "$ref": "#/components/responses/ShortLinkNotFound" },
-          "500": { "$ref": "#/components/responses/InternalServerError" }
+          "500": { "$ref": "#/components/responses/InternalServerError" },
+          "503": { "$ref": "#/components/responses/DatabaseAway" }
         },
         "x-flare-permissions": ["links.create", "links.delete"]
       },
@@ -826,7 +840,8 @@
             }
           },
           "404": { "$ref": "#/components/responses/ShortLinkNotFound" },
-          "500": { "$ref": "#/components/responses/InternalServerError" }
+          "500": { "$ref": "#/components/responses/InternalServerError" },
+          "503": { "$ref": "#/components/responses/DatabaseAway" }
         },
         "x-flare-permissions": ["links.delete"]
       }
@@ -917,7 +932,8 @@
           },
           "401": { "$ref": "#/components/responses/Unauthorized" },
           "403": { "$ref": "#/components/responses/PermissionMissing" },
-          "500": { "$ref": "#/components/responses/OperationFailed" }
+          "500": { "$ref": "#/components/responses/OperationFailed" },
+          "503": { "$ref": "#/components/responses/DatabaseAway" }
         }
       }
     }
@@ -1051,6 +1067,21 @@
             "description": "Seconds to wait; currently 60.",
             "schema": { "type": "string" },
             "example": "60"
+          }
+        }
+      },
+      "DatabaseAway": {
+        "description": "Flare can't connect to its database. Send the request again after `Retry-After`.",
+        "content": {
+          "application/json": {
+            "schema": { "$ref": "#/components/schemas/Error" }
+          }
+        },
+        "headers": {
+          "Retry-After": {
+            "description": "Seconds to wait; currently 5.",
+            "schema": { "type": "string" },
+            "example": "5"
           }
         }
       },

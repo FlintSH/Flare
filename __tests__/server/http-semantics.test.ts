@@ -267,7 +267,8 @@ describe('server errors', () => {
     const log = vi.spyOn(loggers.api, 'error').mockImplementation(() => {})
     mocks.findFile.mockRejectedValue(outage)
     const response = await send('/owner/file.txt?from=menu')
-    expect(response.status).toBe(500)
+    expect(response.status).toBe(503)
+    expect(response.headers.get('retry-after')).toBe('5')
     expect(response.headers.get('content-type')).toBe(
       'text/html; charset=utf-8'
     )
@@ -294,9 +295,15 @@ describe('server errors', () => {
     vi.spyOn(loggers.api, 'error').mockImplementation(() => {})
     mocks.findFirst.mockRejectedValue(outage)
     const response = await send('/_flare/data?path=%2Fsetup')
-    expect(response.status).toBe(500)
+    expect(response.status).toBe(503)
+    expect(response.headers.get('retry-after')).toBe('5')
     expect(response.headers.get('cache-control')).toBe('private, no-store')
     expect(await response.json()).toEqual({ error: 'Internal server error' })
+
+    mocks.findFirst.mockRejectedValue(new Error('a bug'))
+    const failed = await send('/_flare/data?path=%2Fsetup')
+    expect(failed.status).toBe(500)
+    expect(failed.headers.get('retry-after')).toBeNull()
   })
 })
 

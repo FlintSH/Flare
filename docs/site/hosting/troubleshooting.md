@@ -44,7 +44,7 @@ All replicas must use the same authentication secret. A secret regenerated on ev
 
 ## Couldn’t load this page
 
-While Flare can't read its database, for example because PostgreSQL is stopped, unreachable, or rejecting the configured account, pages show **Couldn’t load this page**, API requests that read the instance settings answer `500`, and `GET /api/setup/check` answers `503`. No page sends visitors to setup. Nobody is signed out: a session that can't be checked keeps its cookie, and an open tab keeps working once the database answers again. The sign-in form says **Couldn’t sign in. Try again.** instead of calling the password wrong, and the attempt isn't recorded as a failed sign-in.
+While Flare can't read its database, for example because PostgreSQL is stopped, unreachable, or rejecting the configured account, pages show **Couldn’t load this page**, and pages and API requests answer `503` with `Retry-After: 5`. The upload page repeats an upload answered this way up to four times by itself. A request whose connection broke while it was running answers `500` instead, because it may have been stored. No page sends visitors to setup. Nobody is signed out: a session that can't be checked keeps its cookie, and an open tab keeps working once the database answers again. The sign-in form says **Couldn’t sign in. Try again.** instead of calling the password wrong, and the attempt isn't recorded as a failed sign-in.
 
 Check the database the same way as for a container that never becomes healthy:
 
@@ -55,7 +55,7 @@ docker compose exec -T db pg_isready -U flare -d flare
 docker compose logs --tail=150 flare
 ```
 
-Flare draws the error page on the server, without the app's scripts: status `500`, the instance's published appearance when Flare can read it within a second and the default appearance otherwise, **Try again** to load the same address, and **Go to your files**. It is sent with `Cache-Control: private, no-cache, no-store, max-age=0, must-revalidate`, so no proxy or CDN keeps it. An unexpected failure on an `/api/` or `/_flare/` address answers `500` with `{ "error": "Internal server error" }` and `Cache-Control: private, no-store` instead.
+Flare draws the error page on the server, without the app's scripts: status `503` while the database can't be reached and `500` for any other failure, the instance's published appearance when Flare can read it within a second and the default appearance otherwise, **Try again** to load the same address, and **Go to your files**. It is sent with `Cache-Control: private, no-cache, no-store, max-age=0, must-revalidate`, so no proxy or CDN keeps it. The same failure on an `/api/` or `/_flare/` address answers the same status with `{ "error": "Internal server error" }` and `Cache-Control: private, no-store` instead.
 
 Flare logs the database error under each failing API route, as `Unhandled server error on GET /path` for the page or request that failed, and as `Could not read settings; page shell uses defaults` when it draws the frame around the error message with the default appearance. Once the database answers again, choose **Try again** or reload the page; nothing in Flare needs repairing. If the setup form appears while the database is reachable, Flare is connected to a database with no accounts: read [Files disappear after redeploying](#files-disappear-after-redeploying) before you complete setup again.
 

@@ -39,7 +39,8 @@ async function settingsOrDefaults(): Promise<FlareConfig> {
  * depends on settings that may be what failed.
  */
 export async function renderServerErrorPage(
-  request: Request
+  request: Request,
+  answer: { status: number; headers?: HeadersInit }
 ): Promise<Response> {
   const config = await settingsOrDefaults()
   const url = new URL(request.url)
@@ -68,5 +69,5 @@ export async function renderServerErrorPage(
     headExtra: '<meta name="robots" content="noindex, nofollow">',
     bodyHtml: `<div class="flex-1">${bodyHtml}</div>`,
   })
-  return htmlResponse(html, { status: 500 })
+  return htmlResponse(html, answer)
 }

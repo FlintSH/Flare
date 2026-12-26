@@ -5,6 +5,7 @@ import { loggers } from '@/lib/logger'
 
 import { type CorsKind, applyCors } from './cors'
 import { AccessError, HttpError, InvalidInput } from './errors'
+import { failureAnswer } from './prisma'
 import { mediaType } from './request'
 
 /** How one family of routes answers errors; the handlers only throw. */
@@ -29,7 +30,7 @@ export interface RouteContract {
   /** Word a 400 for request input; defaults to the first issue's message. */
   invalid?: (error: ZodError) => HttpError
   /**
-   * The message of the 500 for anything else, 'Internal server error' unless
+   * The message of the 500 or 503 for anything else, 'Internal server error' unless
    * given. The error itself is logged, never sent.
    */
   failure?: { message: string }
@@ -105,8 +106,8 @@ export function routes(template: string, contract: RouteContract = {}) {
 
 /**
  * An HttpError is answered as it is, and invalid request input as the family
- * words it. Anything else is logged and answered with a 500; a 5xx HttpError
- * logs what caused it.
+ * words it. Anything else is logged and answered with a 500, or a 503 while
+ * the database is away; a 5xx HttpError logs what caused it.
  */
 export function errorResponse(
   error: unknown,
@@ -122,9 +123,11 @@ export function errorResponse(
         : undefined)
   if (!answer) {
     loggers.api.error(`${label} failed`, error)
+    const { status, headers } = failureAnswer(error)
     answer = new HttpError(
-      500,
-      contract.failure?.message ?? 'Internal server error'
+      status,
+      contract.failure?.message ?? 'Internal server error',
+      { headers }
     )
   } else if (answer.status >= 500 && answer.cause !== undefined)
     loggers.api.error(`${label} failed`, answer.cause)

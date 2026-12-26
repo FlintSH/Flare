@@ -4,6 +4,7 @@ import { TrieRouter } from 'hono/router/trie-router'
 import { canonicalPathRedirect } from '@/lib/http/canonical-path'
 import { compressResponse } from '@/lib/http/compression'
 import { headResponse } from '@/lib/http/head'
+import { failureAnswer } from '@/lib/http/prisma'
 import { loggers } from '@/lib/logger'
 
 import { renderServerErrorPage } from './html/error-page'
@@ -54,16 +55,21 @@ export function createApp(): Hono {
       error
     )
 
+    const { status, headers } = failureAnswer(error)
     const response = isApiPath(pathname)
       ? Response.json(
           { error: 'Internal server error' },
-          { status: 500, headers: { 'Cache-Control': 'private, no-store' } }
+          {
+            status,
+            headers: { ...headers, 'Cache-Control': 'private, no-store' },
+          }
         )
-      : await renderServerErrorPage(c.req.raw).catch(
+      : await renderServerErrorPage(c.req.raw, { status, headers }).catch(
           () =>
             new Response('Internal server error', {
-              status: 500,
+              status,
               headers: {
+                ...headers,
                 'Content-Type': 'text/plain; charset=utf-8',
                 'Cache-Control': 'private, no-store',
               },
