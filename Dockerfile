@@ -149,8 +149,9 @@ ENV PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/usr/local
 EXPOSE 3000
 
 # Failed checks don't count for the first 150 seconds: Flare waits up to two
-# minutes for the database before it applies migrations.
-HEALTHCHECK --interval=10s --timeout=3s --start-period=150s --retries=3 \
+# minutes for the database before it applies migrations. Until one succeeds,
+# Docker checks every second rather than at its default of 5 or 10.
+HEALTHCHECK --interval=10s --timeout=3s --start-period=150s --start-interval=1s --retries=3 \
   CMD ["healthcheck"]
 
 # The entrypoint runs as root and turns into the command as nextjs.

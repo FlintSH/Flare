@@ -15,7 +15,7 @@ docker compose logs --tail=100 db
 docker compose exec -T db pg_isready -U flare -d flare
 ```
 
-The image's health check requests `/api/health` inside the container. Failed checks in the first 150 seconds don't count, which leaves time for the database wait, up to two minutes, and migrations: `docker compose ps` shows `health: starting` until a check succeeds, then `healthy`. After those 150 seconds, three failed checks 10 seconds apart mark the container `unhealthy`.
+The image's health check requests `/api/health` inside the container. Failed checks in the first 150 seconds don't count, which leaves time for the database wait, up to two minutes, and migrations: `docker compose ps` shows `health: starting` until a check succeeds, then `healthy`. Docker 25 and later checks every second until then, so the container is `healthy` within about a second of Flare answering; earlier versions check every 10 seconds. After those 150 seconds, three failed checks 10 seconds apart mark the container `unhealthy`.
 
 The startup script waits for PostgreSQL and runs migrations. Check `DATABASE_URL` points to the database's network hostname (`db` in the documented Compose example, `postgres` in the repository's `docker-compose.yml`), not the app container's `localhost`. Check credentials, reachability, schema permissions, and database disk space.
 

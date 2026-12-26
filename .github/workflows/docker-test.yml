@@ -108,12 +108,9 @@ jobs:
             exit 1
           fi
 
-          # The image's own startup applies the migrations. Checking health
-          # every second while it starts shows a healthy container at once,
-          # rather than at the next of Docker's 5-second checks. The port and
-          # the last four settings are for the steps below.
+          # The image's own startup applies the migrations. The port and the
+          # last four settings are for the steps below.
           docker run --name flare-test -d \
-            --health-start-interval 1s \
             -p 127.0.0.1:3000:3000 \
             -e DATABASE_URL=postgresql://postgres:postgres@postgres:5432/flare_test \
             -e NEXTAUTH_SECRET=flare-docker-test-disposable-session-secret \
