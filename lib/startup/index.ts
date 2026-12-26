@@ -67,6 +67,10 @@ export async function runStartupTasks() {
         (await import('@/lib/integrations/worker')).startWebhookWorker(),
     ],
     [
+      'due work check',
+      async () => (await import('@/lib/runtime/due-work')).startDueWorkCheck(),
+    ],
+    [
       'OCR tag retries',
       async () => (await import('@/lib/tags/worker')).startOcrTagWorker(),
     ],

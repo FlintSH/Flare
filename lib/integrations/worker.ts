@@ -10,7 +10,7 @@ export function startWebhookWorker() {
   let cleanupAt = 0
   return startIntervalWorker({
     key: 'webhooks',
-    everyMs: 5_000,
+    everyMs: 60_000,
     logger,
     failure: 'Webhook processing unavailable; retrying on the next poll.',
     run: async () => {

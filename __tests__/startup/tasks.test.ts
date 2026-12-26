@@ -28,6 +28,7 @@ for (const [path, name] of [
   ['@/lib/email/worker', 'startMailWorker'],
   ['@/lib/integrations/worker', 'startWebhookWorker'],
   ['@/lib/mcp/worker', 'startTransferCleanupWorker'],
+  ['@/lib/runtime/due-work', 'startDueWorkCheck'],
   ['@/lib/storage/deletion-worker', 'startStorageDeletionWorker'],
   ['@/lib/tags/worker', 'startOcrTagWorker'],
   ['@/lib/search/visual/indexer', 'startSearchIndexWorker'],
@@ -44,6 +45,7 @@ for (const [path, name] of [
 const workers = [
   'startAuditRetentionWorker',
   'startDataExportWorker',
+  'startDueWorkCheck',
   'startMailWorker',
   'startOcrTagWorker',
   'startSearchIndexWorker',

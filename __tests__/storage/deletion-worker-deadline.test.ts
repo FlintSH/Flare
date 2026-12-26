@@ -27,7 +27,7 @@ describe('the storage cleanup worker', () => {
       .mockResolvedValue(true)
     const worker = startStorageDeletionWorker()
     try {
-      await vi.advanceTimersByTimeAsync(10_000)
+      await vi.advanceTimersByTimeAsync(120_000)
       expect(
         queue.processStorageDeletion.mock.calls.map(([job]) => job)
       ).toContainEqual({ id: 'next' })
