@@ -1,5 +1,4 @@
 import { createHash } from 'node:crypto'
-import { Readable } from 'node:stream'
 
 import { prisma } from '@/lib/database/prisma'
 import { requireAccount } from '@/lib/http/access'
@@ -76,17 +75,15 @@ export const PUT = api(async (request, { params }: Context) => {
   let sha256: string | undefined
   if (storage.uploadPartStream) {
     const hasher = createHash('sha256')
-    const rawStream = Readable.fromWeb(
-      request.body as unknown as Parameters<typeof Readable.fromWeb>[0]
-    )
-    const hashedStream = Readable.from(
-      (async function* () {
-        for await (const chunk of rawStream) {
-          hasher.update(chunk)
-          yield chunk
-        }
-      })()
-    )
+    // The DOM types leave out that a body can be iterated.
+    const body = request.body as unknown as AsyncIterable<Uint8Array>
+    const hashedStream = (async function* () {
+      for await (const chunk of body) {
+        hasher.update(chunk)
+        yield chunk
+      }
+    })()
+    const length = Number(request.headers.get('content-length'))
     try {
       const streamed = await storage.uploadPartStream(
         metadata.fileKey,
@@ -94,7 +91,14 @@ export const PUT = api(async (request, { params }: Context) => {
         part,
         hashedStream,
         maxBytes,
-        request.signal
+        request.signal,
+        length > 0
+          ? {
+              length,
+              partSize: metadata.partSize,
+              totalSize: metadata.totalSize,
+            }
+          : undefined
       )
       etag = streamed.ETag
       size = streamed.size

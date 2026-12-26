@@ -162,7 +162,7 @@ tmpfs:
   - /app/tmp:uid=1001,gid=1001
 ```
 
-A named volume at `/app/uploads` already has the right owner; give a directory of your own to that user first with `sudo chown -R 1001:1001 ./uploads`. Uploads in progress wait in `/app/tmp`, and archives are unpacked in `/tmp`. `tmpfs` keeps both in memory, so mount volumes there instead when people send files larger than the machine can spare.
+A named volume at `/app/uploads` already has the right owner; give a directory of your own to that user first with `sudo chown -R 1001:1001 ./uploads`. Archives are unpacked in `/tmp`, and `/app/tmp` holds a small file for each large upload in progress. `tmpfs` keeps both in memory, so mount a volume at `/tmp` instead when people unpack files larger than the machine can spare.
 
 ## Build or run from source
 

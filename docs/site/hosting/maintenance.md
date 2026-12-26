@@ -441,6 +441,7 @@ Background work runs inside the application. Each process starts these workers w
 | [Webhook delivery](../api/webhooks#retries-and-delivery-states)                                                | Every 5 seconds                                                                | `integrations`     |
 | [Automatic-tag retries after OCR](../guide/tags#keep-manual-control)                                           | Every 15 seconds                                                               | `ocr`              |
 | [Search indexing](../admin/#index-existing-files): visual search, and OCR for existing files                   | 5 seconds after start, then every 15 seconds; without a pause while files wait | `visual-search`    |
+| [Unfinished uploads](storage#local-storage) cleanup                                                            | 5 seconds after start, then hourly                                             | `files`            |
 | [Transfer URL](../api/mcp#transfer-urls) and [agent sign-in](#agent-sign-in) cleanup for the MCP server        | Every 15 minutes                                                               | `mcp-transfers`    |
 
 A failed run logs one warning, such as `Email worker could not process mail; it will retry on the next poll.`, without the underlying error, which can contain credentials, query parameters or message contents. The next run tries again.

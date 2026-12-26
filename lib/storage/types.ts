@@ -148,15 +148,16 @@ export interface StorageProvider {
   /**
    * Optional zero-buffer streaming part upload (implemented by local storage)
    * so large parts never accumulate in application RAM. Throws when the stream
-   * exceeds `maxBytes`.
+   * exceeds `maxBytes`, or ends before `layout.length`.
    */
   uploadPartStream?(
     path: string,
     uploadId: string,
     partNumber: number,
-    stream: Readable,
+    stream: AsyncIterable<Uint8Array>,
     maxBytes: number,
-    signal?: AbortSignal
+    signal?: AbortSignal,
+    layout?: PartLayout
   ): Promise<{ ETag: string; size: number }>
   /**
    * Lists the parts a multipart upload already has, so a transfer can resume
@@ -211,6 +212,15 @@ export interface StorageProvider {
   ): Promise<ListIncompleteMultipartResult>
   /** Removes now-empty parent directories inside `uploads/` after local deletion. */
   pruneEmptyDirectories?(path: string): Promise<void>
+}
+
+/** What storage needs to know to put a part straight into its place in the file. */
+export interface PartLayout {
+  /** The part's own size, as its request declares it. */
+  length: number
+  /** The distance between two parts, when the client named one. */
+  partSize?: number
+  totalSize: number
 }
 
 export interface S3Config {

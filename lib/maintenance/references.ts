@@ -16,7 +16,7 @@ import type { UploadMetadata } from '@/lib/uploads/chunks'
 import type { BlockedStorageDeletionItem, OrphanCategory } from './types'
 
 export const CHUNK_TEMP_DIR = join(process.cwd(), 'tmp', 'uploads')
-export const LOCAL_MULTIPART_DIR = join(process.cwd(), 'tmp', 'local-multipart')
+export const LOCAL_MULTIPART_DIR = join(process.cwd(), 'uploads', '.parts')
 
 export function normalizeCanonicalPath(raw: string): string | null {
   try {

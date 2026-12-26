@@ -31,6 +31,7 @@ for (const [path, name] of [
   ['@/lib/storage/deletion-worker', 'startStorageDeletionWorker'],
   ['@/lib/tags/worker', 'startOcrTagWorker'],
   ['@/lib/search/visual/indexer', 'startSearchIndexWorker'],
+  ['@/lib/uploads/chunks', 'startUploadCleanupWorker'],
   ['@/lib/users/export-worker', 'startDataExportWorker'],
 ])
   vi.doMock(path, () => ({
@@ -49,6 +50,7 @@ const workers = [
   'startSecurityCleanupWorker',
   'startStorageDeletionWorker',
   'startTransferCleanupWorker',
+  'startUploadCleanupWorker',
   'startWebhookWorker',
 ]
 /** The workers startup started, sorted: the order they start in doesn't matter. */

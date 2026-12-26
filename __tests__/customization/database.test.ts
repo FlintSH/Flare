@@ -115,7 +115,7 @@ suite('customization contracts against disposable PostgreSQL', () => {
       await rm(join(process.cwd(), 'tmp/uploads', `meta-${session.id}`), {
         force: true,
       })
-      await rm(join(process.cwd(), 'tmp/local-multipart', session.providerId), {
+      await rm(join(process.cwd(), 'uploads/.parts', session.providerId), {
         recursive: true,
         force: true,
       })
@@ -1542,11 +1542,7 @@ suite('customization contracts against disposable PostgreSQL', () => {
     )
     expect(part.status).toBe(200)
     const etag = (await part.json()).data.etag
-    const partsDir = join(
-      process.cwd(),
-      'tmp/local-multipart',
-      metadata.s3UploadId
-    )
+    const partsDir = join(process.cwd(), 'uploads/.parts', metadata.s3UploadId)
     await expect(stat(partsDir)).resolves.toBeTruthy()
 
     const cancelled = await sessionRoute.DELETE(

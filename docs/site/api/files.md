@@ -597,7 +597,7 @@ curl --fail-with-body \
   "$FLARE_URL/api/files/chunks"
 ```
 
-Required fields are `filename` (1–255 characters), `mimeType` (1–255 characters), and `size` (positive integer **bytes**). An optional `partSize` (positive integer bytes) records the client's chosen part size for resume inspection. The body also accepts the upload options above, including `profileId`, `folderId`, and `randomizeFileUrls`. Header/query profile/folder choices must agree with JSON choices if both are present. Unknown JSON fields are rejected.
+Required fields are `filename` (1–255 characters), `mimeType` (1–255 characters), and `size` (positive integer **bytes**). An optional `partSize` (positive integer bytes) records the client's chosen part size for resume inspection, and tells local storage how far apart the parts are. Parts may still have any size. The body also accepts the upload options above, including `profileId`, `folderId`, and `randomizeFileUrls`. Header/query profile/folder choices must agree with JSON choices if both are present. Unknown JSON fields are rejected.
 
 `filename` names the file; it never selects a folder or storage location. Flare keeps only the part after the last `/` or `\` as the display name and removes control characters, so `photos/2026/shot.png` and `C:\Users\me\shot.png` are both stored as `shot.png`. Multipart uploads to `POST /api/files` treat the form's filename the same way. A chunked `filename` with nothing left after that, such as `folder/` or `..`, returns `400` with `Invalid filename.`; a multipart upload in the same situation is named `file`.
 
@@ -700,7 +700,7 @@ The compatibility endpoint **`GET /api/files/chunks?uploadId=…&partNumber=…`
 }
 ```
 
-Send every part once. There must be 1–10,000 entries with unique integer part numbers. ETags must be nonempty strings of at most 512 characters. Flare sorts parts by number, assembles the object, verifies its actual size equals your declared size, rechecks policy, and creates the file. On local storage it copies the parts into one file first, so completing a very large upload takes as long as that copy, and the answer comes at the end.
+Send every part once. There must be 1–10,000 entries with unique integer part numbers. ETags must be nonempty strings of at most 512 characters. Flare sorts parts by number, assembles the object, verifies its actual size equals your declared size, rechecks policy, and creates the file. On local storage, parts of equal size (the last may be shorter) are already in their place by then, so completing is quick whatever the size. Without `partSize`, the first part of at least 5 MiB to arrive sets that size, so name it if you send smaller ones. Other parts, and parts sent more than once or without a `Content-Length`, are copied into place first, and the answer comes when that is done.
 
 This endpoint returns the **upload-link object directly**:
 
@@ -726,7 +726,7 @@ Completion accepts permitted upload-option overrides, but cannot change the prof
 
 Upload metadata expires after **24 hours of inactivity**. Inspecting the session, requesting a part URL, successfully sending a part, or completing refreshes activity. Completion does not create an indefinite retention guarantee. The session ID is scoped to its account and, for bound tokens, its profile.
 
-Metadata is stored under `tmp/uploads` on the application filesystem. Multi-replica deployments must ensure all requests for a chunk session can reach its metadata and, for local storage, its temporary parts. An ephemeral restart can lose an in-progress upload even when finalized files are safely stored in S3.
+Metadata is stored under `tmp/uploads` on the application filesystem. Multi-replica deployments must ensure all requests for a chunk session can reach its metadata and, for local storage, its parts in `uploads/.parts`. An ephemeral restart can lose an in-progress upload even when finalized files are safely stored in S3.
 
 Switching the storage provider, or the S3 bucket, region, endpoint, or path style, during an upload causes `409`; start again against the current storage. New S3 access keys for the same bucket don't end an upload. Each new chunk session records the actual provider identity that initialized its parts. Session-status, part-URL, part-write, and completion requests return `409` when that provider differs or the session lacks recorded provenance, including sessions started before the storage-provenance upgrade. Restart the entire affected upload with a new initialization request; repeatedly resending completion or old part numbers cannot repair it. Successfully completed files and successful request/response formats are unchanged.
 
