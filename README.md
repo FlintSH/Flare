@@ -118,8 +118,7 @@ services:
     volumes:
       - uploads:/app/uploads
     depends_on:
-      db:
-        condition: service_healthy
+      - db
 
 volumes:
   postgres_data:

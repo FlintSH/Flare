@@ -1,5 +1,6 @@
 import type { PrismaClient } from '@prisma/client'
 import { existsSync } from 'node:fs'
+import { createConnection } from 'node:net'
 import path from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
 
@@ -31,6 +32,8 @@ import { hashFilePasswords } from '@/lib/startup/file-passwords'
 // time for it.
 const WAIT_MINUTES = 2
 const RETRY_MS = 2000
+// How often to look whether it listens by now, which costs next to nothing.
+const LOOK_MS = 100
 
 /** The status a stop during start-up ends with, as a shell reports it. */
 const STOP_STATUS = { SIGTERM: 143, SIGINT: 130 } as const
@@ -43,6 +46,46 @@ function projectRoot(): string {
   return existsSync(path.join(near, 'prisma', 'migrations'))
     ? near
     : path.resolve(near, '..')
+}
+
+/** Whether anything accepts connections where the database should be. */
+function listens(databaseUrl: string): Promise<boolean> {
+  const { hostname, port, searchParams } = new URL(databaseUrl)
+  // A unix socket, which is tried only every `RETRY_MS`.
+  if (searchParams.has('host')) return Promise.resolve(false)
+  return new Promise((resolve) => {
+    const socket = createConnection({
+      host: hostname.replace(/^\[(.*)\]$/, '$1'),
+      port: Number(port) || 5432,
+      timeout: 1000,
+    })
+    const answer = (value: boolean) => () => {
+      socket.destroy()
+      resolve(value)
+    }
+    socket.once('connect', answer(true))
+    socket.on('error', answer(false))
+    socket.once('timeout', answer(false))
+  })
+}
+
+/**
+ * Waits for `pause`, then until the database listens, but no longer than
+ * `RETRY_MS`. Returns whether it didn't listen at first.
+ */
+async function waitToRetry(
+  url: string,
+  pause: number,
+  signal: AbortSignal
+): Promise<boolean> {
+  const end = Date.now() + RETRY_MS
+  let closed = false
+  do {
+    await sleep(closed ? LOOK_MS : pause, undefined, { signal })
+    if (await listens(url)) break
+    closed = true
+  } while (Date.now() < end)
+  return closed
 }
 
 /**
@@ -59,6 +102,7 @@ async function waitForDatabase(
   )
 
   const deadline = Date.now() + WAIT_MINUTES * 60_000
+  let pause = LOOK_MS
   for (;;) {
     try {
       signal.throwIfAborted()
@@ -75,8 +119,11 @@ async function waitForDatabase(
           `${message}\n\nCould not connect to the database for ${WAIT_MINUTES} minutes`
         )
     }
-    console.log('Database not ready yet. Retrying in 2 seconds...')
-    await sleep(RETRY_MS, undefined, { signal })
+    console.log('Database not ready yet. Trying again...')
+    // Every try takes a new Prisma client. A server that listens and refuses,
+    // because it recovers or the password is wrong, gets them ever less often.
+    const wasClosed = await waitToRetry(url, pause, signal)
+    pause = wasClosed ? LOOK_MS : Math.min(pause * 2, RETRY_MS)
   }
 }
 
