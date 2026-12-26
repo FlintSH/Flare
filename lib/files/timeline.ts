@@ -81,22 +81,40 @@ export async function fileTimeline(
     year: Prisma.sql`INTERVAL '1 year'`,
   }[groupBy]
   const order = sort.direction === 'asc' ? Prisma.sql`ASC` : Prisma.sql`DESC`
-  // Prisma stores DateTime as UTC timestamp without time zone. Truncate in the
-  // requested local calendar, then convert both boundaries back to UTC. PostgreSQL
-  // weeks start Monday; local interval arithmetic keeps DST weeks/months correct.
-  // Truncating straight to the bucket's starting instant converts each row
-  // once and sorts 8-byte keys, about a third less work than a local timestamp.
+  // Prisma stores DateTime as UTC timestamp without time zone. Work out where
+  // the buckets start in the requested local calendar once, from the oldest file
+  // to the newest, and let width_bucket place each file between those instants.
+  // PostgreSQL weeks start Monday; local interval arithmetic keeps DST
+  // weeks/months correct. One bucket early, because where clocks go back at
+  // midnight the oldest file can come before the start of its own month.
   const rows = await withSearchPlan(Boolean(search), (db) =>
     db.$queryRaw<{ from: Date; to: Date; count: bigint }[]>(Prisma.sql`
-      SELECT bucket AT TIME ZONE 'UTC' AS "from",
-        ((bucket AT TIME ZONE ${timezone} + ${interval}) AT TIME ZONE ${timezone})
-          AT TIME ZONE 'UTC' AS "to",
+      WITH edges AS MATERIALIZED (
+        SELECT array_agg(
+          start AT TIME ZONE ${timezone} AT TIME ZONE 'UTC' ORDER BY start
+        ) AS starts
+        FROM (
+          SELECT
+            min("uploadedAt") AT TIME ZONE 'UTC' AT TIME ZONE ${timezone} AS oldest,
+            max("uploadedAt") AT TIME ZONE 'UTC' AT TIME ZONE ${timezone} AS newest
+          FROM "File" WHERE "userId" = ${userId}
+        ) span,
+        generate_series(
+          date_trunc(${groupBy}, oldest) - ${interval}, newest, ${interval}
+        ) start
+      )
+      SELECT bucket AS "from",
+        (bucket AT TIME ZONE 'UTC' AT TIME ZONE ${timezone} + ${interval})
+          AT TIME ZONE ${timezone} AT TIME ZONE 'UTC' AS "to",
         count
       FROM (
-        SELECT date_trunc(${groupBy}, f."uploadedAt" AT TIME ZONE 'UTC', ${timezone}) AS bucket,
-          COUNT(*) AS count
-        FROM "File" f WHERE ${sql}
-        GROUP BY bucket
+        SELECT (SELECT starts FROM edges)[number] AS bucket, count
+        FROM (
+          SELECT width_bucket(f."uploadedAt", (SELECT starts FROM edges)) AS number,
+            COUNT(*) AS count
+          FROM "File" f WHERE ${sql}
+          GROUP BY number
+        ) numbered
       ) buckets
       ORDER BY bucket ${order}
     `)
