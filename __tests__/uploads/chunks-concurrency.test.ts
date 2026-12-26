@@ -328,11 +328,35 @@ describe('chunked upload concurrency & cleanup invariants', () => {
       expect(mocks.completeMultipartUpload).toHaveBeenCalled()
     )
     const status = chunks.getChunkUploadStatus(user, 'joined1')
-    await vi.waitFor(() => expect(mocks.listUploadedParts).toHaveBeenCalled())
+    await vi.waitFor(() =>
+      expect(mocks.listUploadedParts).toHaveBeenCalledTimes(2)
+    )
     joined()
 
     await completion
     expect((await status).completed).toBe(true)
+  })
+
+  it('never lets a bucket join a list that leaves a part out, since the rest would be gone', async () => {
+    mocks.storageKind = 's3'
+    const { chunks, metadata } = await seedSession('missing1', {
+      storageTarget: { provider: 's3' } as never,
+    })
+    const half = (PartNumber: number) => ({ PartNumber, ETag: 'e', size: 50 })
+    mocks.listUploadedParts.mockResolvedValue([half(1)])
+    mocks.getFileSize.mockRejectedValueOnce(new Error('NotFound'))
+
+    await expect(
+      chunks.completeChunkUpload(user, 'missing1', complete)
+    ).rejects.toMatchObject({ status: 400 })
+    expect(mocks.completeMultipartUpload).not.toHaveBeenCalled()
+    expect(mocks.deleteFile).not.toHaveBeenCalled()
+
+    mocks.listUploadedParts.mockResolvedValue([half(1), half(2)])
+    mocks.finalizeUpload.mockImplementation(publishes(metadata))
+    const parts = [1, 2].map((PartNumber) => ({ PartNumber, ETag: 'e' }))
+    const file = await chunks.completeChunkUpload(user, 'missing1', { parts })
+    expect(file.id).toBe('file-1')
   })
 
   it('deletes a refused file while it holds the lock', async () => {
