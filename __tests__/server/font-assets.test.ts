@@ -54,4 +54,17 @@ describe('Inter on Flare’s pages', () => {
     expect(response?.headers.get('cache-control')).toBe('public, max-age=86400')
     await response?.body?.cancel()
   })
+
+  it('shows the arrows and key symbols of buttons from the Latin file', () => {
+    const [, ranges] = /Inter-latin[^}]*unicode-range:([^;]+);/.exec(
+      stylesheet
+    )!
+    const inLatin = (character: string) =>
+      ranges.split(',').some((range) => {
+        const [first, last = first] = range.trim().slice(2).split('-')
+        const point = character.codePointAt(0)!
+        return point >= parseInt(first, 16) && point <= parseInt(last, 16)
+      })
+    expect([...'←→↵⌘'].filter((character) => !inLatin(character))).toEqual([])
+  })
 })

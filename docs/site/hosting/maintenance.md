@@ -120,7 +120,7 @@ Use the normal upgrade steps above. Startup applies three small migrations: one 
 - **You set `FLARE_EMAIL_*` variables.** The SMTP timeout, link lifetimes, hourly limits and delivery timing are [fixed](/admin/email#limits-and-delivery-history) now, and their variables and saved values are ignored. Every other email variable works as before; see [email environment variables](./configuration#email-environment-variables).
 - **You use a configuration that a screenshot tool downloaded from `/api/profile/…`.** It keeps uploading. The routes that made those files are gone; new ones come from [Integrations](/guide/screenshot-tools).
 - **Custom API clients and scripts.** A `copyFormat` upload option in JSON and the `revoke-token` command answer `400`; leave the option out and use `delete-token`. `POST /api/files/{id}/archive/share/entry` takes JSON only. These dashboard routes are gone: `POST /api/settings`, `GET /api/settings/invites`, `/api/auth/registration-status`, `/api/storage/type`, `/api/profile/tips` and `/api/users/{id}/login`.
-- **Custom CSS that names `Inter-latin.woff2` or `Inter-other.woff2`.** Point it at a [TTF file](./reverse-proxy) under `/fonts/`.
+- **Custom CSS that names `Inter-latin.woff2` or `Inter-other.woff2`, or turns on Inter's optional alternates such as `ss01`.** Point it at a [TTF file](./reverse-proxy) under `/fonts/`.
 - **You run Flare from the source.** `bun server/prepare.ts` replaces `bun x prisma migrate deploy`, `scripts/migrate-config.js` and `scripts/hash-file-passwords.js`; see [build or run from source](./docker#build-or-run-from-source).
 
 ### Upgrading from 3.2.1 to 3.2.2

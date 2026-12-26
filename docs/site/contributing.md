@@ -358,7 +358,7 @@ python3 -m venv /tmp/fonts && /tmp/fonts/bin/pip install fonttools brotli
 /tmp/fonts/bin/python scripts/fonts/split-inter.py
 ```
 
-The split keeps every character, both variable axes, hinting and all layout features, so text is drawn as the TTF draws it; compare a screenshot of the sign-in page before and after to confirm. The TTF files stay in the repository: the handbook uses them, and custom CSS may load them by address.
+The split keeps every character, both variable axes and hinting. The Latin file also holds the arrows and key symbols of Flare's buttons, and of the layout features only the ones browsers apply by default plus tabular figures, so Flare's text is drawn as the TTF draws it; compare a screenshot of the sign-in page before and after to confirm. The TTF files stay in the repository: the handbook uses them, and custom CSS may load them by address.
 
 ## Automatic coverage checks
 
