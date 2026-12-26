@@ -145,12 +145,12 @@ describe('profile sections', () => {
 
   it('keeps Account to who you are: identity, vanity URL and roles', () => {
     open('?section=account')
-    expect(screen.getByRole('heading', { name: 'Account' })).toBeTruthy()
+    screen.getByRole('heading', { name: 'Account' })
     expect(cards()).toEqual(['name, photo, email'])
     const identity = document.getElementById('profile-identity')!
-    expect(within(identity).getByLabelText('Vanity URL')).toBeTruthy()
+    within(identity).getByLabelText('Vanity URL')
     expect(identity.querySelector('#vanity-url')).toBeTruthy()
-    expect(screen.getByText(/^Your roles\./)).toBeTruthy()
+    screen.getByText(/^Your roles\./)
     // Nothing of Security is loaded until it is opened.
     expect(document.getElementById('password')).toBeNull()
     expect(document.getElementById('active-sessions')).toBeNull()
@@ -175,7 +175,7 @@ describe('profile sections', () => {
 
   it('holds sign-in security, password, sessions and history in Security', () => {
     open('?section=security')
-    expect(screen.getByRole('heading', { name: 'Security' })).toBeTruthy()
+    screen.getByRole('heading', { name: 'Security' })
     expect(cards()).toEqual([
       'sign-in security',
       'password form',
@@ -191,9 +191,7 @@ describe('profile sections', () => {
 
   it('has no upload settings for a role without upload profiles', async () => {
     open('?section=uploads')
-    expect(
-      screen.getByText('Your role can’t change upload settings.')
-    ).toBeTruthy()
+    screen.getByText('Your role can’t change upload settings.')
     expect(cards()).toEqual([])
     cleanup()
     mocks.permissions = [...MEMBER, 'uploadProfiles.manage']
@@ -213,7 +211,7 @@ describe('profile sections', () => {
       'Webhooks and delivery history',
       'Storage',
     ]) {
-      expect(nav.getByText(summary)).toBeTruthy()
+      nav.getByText(summary)
     }
   })
 
@@ -223,9 +221,9 @@ describe('profile sections', () => {
     const nav = within(
       screen.getByRole('navigation', { name: 'Profile sections' })
     )
-    expect(nav.getByText('Upload defaults')).toBeTruthy()
-    expect(nav.getByText('Tools, tokens')).toBeTruthy()
-    expect(nav.getByText('Storage, delete account')).toBeTruthy()
+    nav.getByText('Upload defaults')
+    nav.getByText('Tools, tokens')
+    nav.getByText('Storage, delete account')
   })
 
   it.each([null, 'profile.export', 'files.read', 'links.read'])(
@@ -257,7 +255,7 @@ describe('profile sections', () => {
     open('')
     expect(sections()).toEqual(['Account', 'Security', 'Your data'])
     expect(cards()).toEqual([])
-    expect(screen.getByText(/^Your roles\./)).toBeTruthy()
+    screen.getByText(/^Your roles\./)
     fireEvent.click(screen.getByRole('button', { name: /^Security/ }))
     // Two-factor and sessions are the account's own, whatever its role.
     expect(cards()).toEqual(['sign-in security', 'sessions and history'])
@@ -265,7 +263,7 @@ describe('profile sections', () => {
 
   it('opens the card an address names', () => {
     open('?section=security#sign-in-security')
-    expect(screen.getByRole('heading', { name: 'Security' })).toBeTruthy()
+    screen.getByRole('heading', { name: 'Security' })
     const card = document.getElementById('sign-in-security')!
     expect(card.closest('[hidden]')).toBeNull()
   })
@@ -276,7 +274,7 @@ describe('profile invites', () => {
     mocks.permissions = [...MEMBER, 'invites.create']
     open('?section=invites')
     expect(sections()).toContain('Invites')
-    expect(screen.getByRole('heading', { name: 'Invites' })).toBeTruthy()
+    screen.getByRole('heading', { name: 'Invites' })
     expect(cards()).toEqual(['invites'])
   })
 
@@ -290,7 +288,7 @@ describe('profile invites', () => {
   it('is not offered without the permission to invite', () => {
     open('?section=invites')
     expect(sections()).not.toContain('Invites')
-    expect(screen.getByRole('heading', { name: 'Account' })).toBeTruthy()
+    screen.getByRole('heading', { name: 'Account' })
   })
 })
 
@@ -321,12 +319,12 @@ describe('vanity URL, now in Identity', () => {
     open('?section=account')
     const field = screen.getByLabelText('Vanity URL') as HTMLInputElement
     const save = screen.getByRole('button', { name: 'Save' })
-    expect(screen.getByText('/a1b2c/filename')).toBeTruthy()
+    screen.getByText('/a1b2c/filename')
     expect((save as HTMLButtonElement).disabled).toBe(true)
     expect(screen.queryByRole('button', { name: 'Clear' })).toBeNull()
 
     fireEvent.change(field, { target: { value: 'ada' } })
-    expect(screen.getByText('/ada/filename')).toBeTruthy()
+    screen.getByText('/ada/filename')
     fireEvent.click(save)
     await waitFor(() =>
       expect(screen.getByText('That vanity URL is already in use')).toBeTruthy()

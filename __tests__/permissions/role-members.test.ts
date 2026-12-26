@@ -181,7 +181,7 @@ describe('role members', () => {
 
   it('does not offer to remove yourself', async () => {
     await show()
-    expect(screen.getByText('alex@example.test')).toBeTruthy()
+    screen.getByText('alex@example.test')
     expect(remove('Alex')).toBeNull()
     expect(remove('Bo')).not.toBeNull()
   })
@@ -229,9 +229,7 @@ describe('role members', () => {
     expect(saves).toEqual([{ id: 'bo', removeRoleIds: ['editors'] }])
     const alert = await screen.findByRole('alert')
     expect(alert.textContent).toContain('Database unavailable')
-    expect(
-      within(alert).getByRole('button', { name: 'Try again' })
-    ).toBeTruthy()
+    within(alert).getByRole('button', { name: 'Try again' })
     // The save itself worked.
     expect(harness.toast).not.toHaveBeenCalled()
   })

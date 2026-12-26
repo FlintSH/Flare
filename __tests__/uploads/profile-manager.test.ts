@@ -156,17 +156,15 @@ describe('the list of upload settings', () => {
   it('shows the default profile first, then the others, each with what uploads get', async () => {
     renderWithQueries(createElement(ProfileManager))
     await screen.findByText('Blog')
-    expect(
-      screen.getByRole('heading', { name: 'Upload profiles' })
-    ).toBeTruthy()
+    screen.getByRole('heading', { name: 'Upload profiles' })
     expect(rowNames()).toEqual([
       // The tags by name, not "2 tags".
       'Work | Default | Private | Never expires | into Receipts | blog, wip',
       'Blog | Public | Deleted after 1 week | Unfiled',
     ])
     // Every profile has its menu; the first row is one here.
-    expect(screen.getByRole('button', { name: 'More for Work' })).toBeTruthy()
-    expect(screen.getByRole('button', { name: 'More for Blog' })).toBeTruthy()
+    screen.getByRole('button', { name: 'More for Work' })
+    screen.getByRole('button', { name: 'More for Blog' })
   })
 
   it('shows the profile named Default as the Default alone: edited, never deleted', async () => {
@@ -207,10 +205,8 @@ describe('the list of upload settings', () => {
       'Blog'
     )
     for (const chip of ['Access', 'Expires', 'Folder', 'Tags', 'More'])
-      expect(
-        within(dialog).getByRole('button', { name: new RegExp(`^${chip}: `) })
-      ).toBeTruthy()
-    expect(within(dialog).getByText('Used by Blog uploader.')).toBeTruthy()
+      within(dialog).getByRole('button', { name: new RegExp(`^${chip}: `) })
+    within(dialog).getByText('Used by Blog uploader.')
     // Nothing changed yet.
     expect(
       within(dialog).getByRole<HTMLButtonElement>('button', { name: 'Save' })
@@ -265,11 +261,9 @@ describe('the list of upload settings', () => {
     const dialog = await screen.findByRole('alertdialog', {
       name: 'Delete Blog?',
     })
-    expect(
-      within(dialog).getByText(
-        'Blog uploader keeps these settings. Files already uploaded stay as they are.'
-      )
-    ).toBeTruthy()
+    within(dialog).getByText(
+      'Blog uploader keeps these settings. Files already uploaded stay as they are.'
+    )
     expect(calls('/api/upload-profiles/p1', 'DELETE')).toHaveLength(0)
 
     fireEvent.click(within(dialog).getByRole('button', { name: 'Delete' }))
@@ -288,11 +282,9 @@ describe('the list of upload settings', () => {
     const dialog = await screen.findByRole('alertdialog', {
       name: 'Delete Work?',
     })
-    expect(
-      within(dialog).getByText(
-        'New uploads will be Public · Never expires · Unfiled. Files already uploaded stay as they are.'
-      )
-    ).toBeTruthy()
+    within(dialog).getByText(
+      'New uploads will be Public · Never expires · Unfiled. Files already uploaded stay as they are.'
+    )
   })
 })
 
@@ -532,11 +524,9 @@ describe('what the address can open', () => {
     renderWithQueries(createElement(ProfileManager))
     const dialog = await screen.findByRole('dialog', { name: 'Default' })
     expect(within(dialog).queryByLabelText('Name')).toBeNull()
-    expect(
-      within(dialog).getByText(
-        'Uploads, pastes and tools without their own settings use it.'
-      )
-    ).toBeTruthy()
+    within(dialog).getByText(
+      'Uploads, pastes and tools without their own settings use it.'
+    )
     expect(window.location.search).toBe('?section=uploads')
   })
 

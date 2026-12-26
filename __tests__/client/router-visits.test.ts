@@ -61,7 +61,7 @@ const probes = vi.hoisted(() => ({
 const server = vi.hoisted(() => ({
   session: null as unknown,
   version: 1,
-  delay: 40,
+  pending: [] as Array<() => void>,
   calls: [] as string[],
 }))
 
@@ -202,7 +202,7 @@ let clock = 0
 beforeEach(() => {
   server.session = fixtures.admin
   server.version = 1
-  server.delay = 40
+  server.pending = []
   server.calls = []
   clock = 0
   for (const key of Object.keys(probes.mounts)) delete probes.mounts[key]
@@ -219,7 +219,7 @@ beforeEach(() => {
     if (url.pathname === '/_flare/data') {
       const path = url.searchParams.get('path') ?? ''
       server.calls.push(`${path}${url.searchParams.get('search') ?? ''}`)
-      await new Promise((resolve) => setTimeout(resolve, server.delay))
+      await new Promise<void>((resolve) => server.pending.push(resolve))
       return json(answer(path))
     }
     return json({})
@@ -237,8 +237,13 @@ const settle = (ms = 0) =>
     await new Promise((resolve) => setTimeout(resolve, ms))
   })
 
-/** Waits out a request to `/_flare/data` and what follows it. */
-const loaded = () => settle(server.delay + 40)
+// Hold the response until the test has inspected the page in flight.
+// A slow render must never finish the request on its own.
+async function loaded() {
+  await act(async () => {
+    for (const resolve of server.pending.splice(0)) resolve()
+  })
+}
 
 async function renderAt(href: string) {
   window.history.replaceState(null, '', href)
@@ -581,19 +586,6 @@ describe('sessions', () => {
     expect(probes.client!.getQueryData(PRIVATE)).toBeUndefined()
   })
 
-  it('forget what an account read once it signs out elsewhere', async () => {
-    await renderAt('/dashboard/settings')
-    probes.client!.setQueryData(PRIVATE, privateAnswer)
-    server.session = null
-
-    await click('to files')
-    await loaded()
-    await loaded()
-    await loaded()
-    expect(window.location.pathname).toBe('/auth/login')
-    expect(probes.client!.getQueryData(PRIVATE)).toBeUndefined()
-  })
-
   async function finishSetup() {
     server.session = null
     await renderAt('/setup')
@@ -622,6 +614,7 @@ describe('sessions', () => {
 
   it('lead to sign-in once a session ended elsewhere', async () => {
     await renderAt('/dashboard/profile')
+    probes.client!.setQueryData(PRIVATE, privateAnswer)
     server.session = null
 
     await click('to files')
@@ -630,6 +623,7 @@ describe('sessions', () => {
     await loaded()
     expect(window.location.pathname).toBe('/auth/login')
     expect(shows('login')).toBe(true)
+    expect(probes.client!.getQueryData(PRIVATE)).toBeUndefined()
   })
 
   it('never show a page read for one account to another', async () => {

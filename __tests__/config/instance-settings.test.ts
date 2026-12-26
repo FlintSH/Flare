@@ -113,9 +113,7 @@ describe('the administration through MCP switch', () => {
     session.permissions = ['settings.read', 'settings.security']
     showMcp()
     expect((administration() as HTMLButtonElement).disabled).toBe(true)
-    expect(
-      screen.getByText(/Only an administrator can change this\./)
-    ).toBeTruthy()
+    screen.getByText(/Only an administrator can change this\./)
     // The server switch beside it stays theirs to change.
     expect(
       (
@@ -196,11 +194,9 @@ describe('the MCP server card', () => {
   it('offers the link only to someone who can open Integrations', () => {
     session.permissions = ['settings.security', 'settings.general']
     showMcp({ enabled: true, administration: false })
-    expect(
-      screen.getByRole('switch', { name: 'Enable the MCP server' })
-    ).toBeTruthy()
+    screen.getByRole('switch', { name: 'Enable the MCP server' })
     expect(link('Connect an agent')).toBeNull()
-    expect(screen.getByText('Read the agents guide')).toBeTruthy()
+    screen.getByText('Read the agents guide')
     cleanup()
 
     session.permissions = ['settings.security', 'tokens.manage']
@@ -243,18 +239,16 @@ describe('the storage quotas card', () => {
 
   it('names the permission that exempts someone, and links to Roles', () => {
     show('storage')
-    expect(
-      screen.getByText(
-        /Applies to everyone except users with “Bypass storage quota”\./
-      )
-    ).toBeTruthy()
+    screen.getByText(
+      /Applies to everyone except users with “Bypass storage quota”\./
+    )
     expect(link('Manage roles')?.getAttribute('href')).toBe('/dashboard/roles')
   })
 
   it('leaves the link out for someone who cannot manage roles', () => {
     session.permissions = ['settings.read', 'settings.storage']
     show('storage')
-    expect(screen.getByText(/Bypass storage quota/)).toBeTruthy()
+    screen.getByText(/Bypass storage quota/)
     expect(link('Manage roles')).toBeNull()
   })
 })

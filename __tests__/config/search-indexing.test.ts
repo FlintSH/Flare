@@ -67,7 +67,7 @@ describe('existing files in Search settings', () => {
       const toggle = showIndex(queued, 0, cached)
       expect(fetch).not.toHaveBeenCalled()
       fireEvent.click(toggle)
-      expect(screen.getByRole('button', { name: action })).toBeTruthy()
+      screen.getByRole('button', { name: action })
       expect(fetch).toHaveBeenCalledWith(
         '/api/settings/search-index/live',
         expect.objectContaining({ method: 'GET' })
@@ -80,11 +80,11 @@ describe('existing files in Search settings', () => {
     expect(toggle.textContent).toContain('Ready to index')
     expect(screen.queryByText('Index existing files')).toBeNull()
     fireEvent.click(toggle)
-    expect(screen.getByText('Index existing files')).toBeTruthy()
+    screen.getByText('Index existing files')
     cleanup()
     const active = showIndex()
     expect(active.getAttribute('aria-expanded')).toBe('true')
-    expect(screen.getByText('Pause')).toBeTruthy()
+    screen.getByText('Pause')
     fireEvent.click(active)
     cleanup()
     const closed = showIndex(44, 2)

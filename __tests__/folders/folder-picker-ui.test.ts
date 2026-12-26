@@ -221,9 +221,7 @@ describe('FolderPicker', () => {
     await ready()
 
     type(find(), 'Invoices')
-    expect(
-      screen.getByRole('button', { name: 'Create “Invoices”' })
-    ).toBeTruthy()
+    screen.getByRole('button', { name: 'Create “Invoices”' })
     expect(screen.queryByText('No matching folders.')).toBeNull()
     press(find(), 'Enter')
 
@@ -253,7 +251,7 @@ describe('FolderPicker', () => {
 
     type(find(), 'Invoices')
     expect(screen.queryByRole('button', { name: /^Create/ })).toBeNull()
-    expect(screen.getByText('No matching folders.')).toBeTruthy()
+    screen.getByText('No matching folders.')
     press(find(), 'Enter')
 
     await settle()
@@ -270,7 +268,7 @@ describe('FolderPicker', () => {
 
     // Where it goes is said first: nothing is made yet.
     expect(naming()?.value).toBe('Invoices')
-    expect(screen.getByText('Inside Receipts')).toBeTruthy()
+    screen.getByText('Inside Receipts')
     await settle()
     expect(server.created).toEqual([])
 
@@ -345,7 +343,7 @@ describe('FolderPicker', () => {
     await ready()
     const dialog = screen.getByRole('dialog', { name: 'New profile' })
     // In the dialog's own element, where its scroll lock lets the list scroll.
-    expect(within(dialog).getByRole('group', { name: 'Folder' })).toBeTruthy()
+    within(dialog).getByRole('group', { name: 'Folder' })
 
     fireEvent.click(screen.getByRole('button', { name: 'New folder' }))
     type(naming()!, 'Invoices')
@@ -353,7 +351,7 @@ describe('FolderPicker', () => {
 
     expect(naming()).toBeNull()
     expect(row('Receipts')).toBeTruthy()
-    expect(screen.getByRole('dialog', { name: 'New profile' })).toBeTruthy()
+    screen.getByRole('dialog', { name: 'New profile' })
   })
 })
 

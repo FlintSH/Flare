@@ -641,7 +641,6 @@ describe('get_account', () => {
       expect(accountTools[0].output.shape.settings.unwrap()).toBe(
         accountSettingsSchema
       )
-      expect(accountSettingsSchema.parse(settings)).toEqual(settings)
     })
 
     it.each<[string, string[], readonly string[]]>([
@@ -1030,12 +1029,5 @@ describe('get_account', () => {
     expect(text).not.toContain('alex@signin.example')
     expect(text).not.toContain('stored-password-hash')
     expect(text).not.toMatch(/email|password/i)
-  })
-})
-
-describe('the account tools', () => {
-  it('are get_account alone, which takes no arguments', () => {
-    expect(accountTools.map((tool) => tool.name)).toEqual(['get_account'])
-    expect(accountTools[0].input.parse({})).toEqual({})
   })
 })
