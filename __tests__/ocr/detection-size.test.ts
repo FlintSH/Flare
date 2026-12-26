@@ -1,10 +1,6 @@
-import { describe, expect, it, vi } from 'vitest'
+import { describe, expect, it } from 'vitest'
 
-vi.mock('@/lib/runtime/model-process', () => ({
-  modelProcess: () => ({ request: vi.fn() }),
-}))
-
-const { detectionSize } = await import('@/lib/ocr/recognizer')
+import { detectionSize } from '../../scripts/ocr/pipeline.mjs'
 
 describe('the size the text detector looks at', () => {
   it('keeps a screenshot at its own size, in multiples of 32', () => {
