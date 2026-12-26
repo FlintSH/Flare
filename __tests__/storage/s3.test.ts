@@ -1,6 +1,8 @@
-import { afterAll, beforeAll, describe } from 'vitest'
+import { Readable } from 'node:stream'
+import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 
 import { S3StorageProvider } from '@/lib/storage/providers/s3'
+import { TYPE_CHECK_BYTES } from '@/lib/uploads/defaults'
 
 import { createInMemoryS3 } from './helpers/in-memory-s3'
 import { runStorageProviderContract } from './provider-contract'
@@ -17,8 +19,8 @@ describe('in-memory S3 backend', () => {
     s3.restore()
   })
 
-  runStorageProviderContract('s3 (in-memory)', async () => {
-    const provider = new S3StorageProvider({
+  const newProvider = () =>
+    new S3StorageProvider({
       bucket: 'test-bucket',
       region: 'us-east-1',
       accessKeyId: 'test',
@@ -27,10 +29,27 @@ describe('in-memory S3 backend', () => {
       forcePathStyle: true,
     })
 
-    return {
-      provider,
-      prefix: 'uploads/contract',
-    }
+  runStorageProviderContract('s3 (in-memory)', async () => ({
+    provider: newProvider(),
+    prefix: 'uploads/contract',
+  }))
+
+  it.each([
+    ['nothing', []],
+    ['a short file', [10]],
+    ['many small chunks', Array<number>(50).fill(100)],
+    ['one large chunk', [70_000]],
+  ])('hands back the first bytes of %s', async (_name, chunks) => {
+    const sent = chunks.map((length, i) => Buffer.alloc(length, i + 1))
+    const path = 'uploads/head/file.bin'
+    const { size, head } = await newProvider().uploadStream(
+      Readable.from(sent),
+      path,
+      'application/octet-stream'
+    )
+    const all = Buffer.concat(sent)
+    expect(size).toBe(all.length)
+    expect(head).toEqual(all.subarray(0, TYPE_CHECK_BYTES))
   })
 })
 

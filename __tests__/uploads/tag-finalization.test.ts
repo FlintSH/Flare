@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { AuthenticatedUser } from '@/lib/auth/api-auth'
 import { DEFAULT_PERMISSIONS } from '@/lib/permissions/catalog'
+import { validateFileType } from '@/lib/security/file-validation'
 import type { StorageProvider } from '@/lib/storage'
 import { finalizeUpload } from '@/lib/uploads/finalize'
 import { mergeUploadOptions } from '@/lib/uploads/schema'
@@ -34,7 +35,7 @@ vi.mock('@/lib/config', () => ({
   configSchema: { parse: (value: unknown) => value },
 }))
 vi.mock('@/lib/security/file-validation', () => ({
-  validateFileType: async () => ({ valid: true }),
+  validateFileType: vi.fn(async () => ({ valid: true })),
 }))
 vi.mock('@/lib/integrations/webhooks', () => ({
   enqueueFileReady: mocks.enqueueFileReady,
@@ -120,6 +121,24 @@ describe('tags at the shared upload commit boundary', () => {
     expect(mocks.tx.file.create).toHaveBeenCalledWith(
       expect.objectContaining({ data: expect.objectContaining({ size: 0 }) })
     )
+  })
+  it('judges the type by the first bytes it is given instead of reading them back', async () => {
+    const upload = input()
+    const getFileStream = vi.fn(upload.storage.getFileStream)
+    upload.storage.getFileStream = getFileStream
+    await finalizeUpload({ ...upload, head: Buffer.from('kept') })
+    expect(getFileStream).not.toHaveBeenCalled()
+    expect(validateFileType).toHaveBeenLastCalledWith(
+      Buffer.from('kept'),
+      'text/plain'
+    )
+
+    await finalizeUpload(upload)
+    expect(validateFileType).toHaveBeenLastCalledWith(
+      Buffer.from('invoice'),
+      'text/plain'
+    )
+    expect(getFileStream).toHaveBeenCalledOnce()
   })
   it('records the actual writing backend even when current configuration differs', async () => {
     const upload = input()

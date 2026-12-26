@@ -41,7 +41,7 @@ The credential needs the object operations Flare uses: read, write, delete, obje
 
 ### Direct browser uploads to S3 (CORS)
 
-When S3 storage is active, Flare's web uploader streams chunk parts directly from the browser to your bucket using short-lived presigned part URLs (up to **1 GiB** per part), keeping application memory and bandwidth out of the data path. To allow direct browser PUTs, add a CORS rule on your S3 bucket for your Flare origin (`NEXTAUTH_URL`) that allows `PUT` (and `OPTIONS` preflight) and exposes the `ETag` response header:
+When S3 storage is active, Flare's web uploader streams chunk parts directly from the browser to your bucket using short-lived presigned part URLs (up to **1 GiB** per part), keeping application memory and bandwidth out of the data path. A file sent in one request, as ShareX and scripts do, streams through Flare, which checks its type on the way and doesn't read it back. To allow direct browser PUTs, add a CORS rule on your S3 bucket for your Flare origin (`NEXTAUTH_URL`) that allows `PUT` (and `OPTIONS` preflight) and exposes the `ETag` response header:
 
 ```json
 [

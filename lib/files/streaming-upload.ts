@@ -17,6 +17,7 @@ export interface ResolvedDestination {
 export interface ParsedUpload extends ResolvedDestination {
   mimeType: string
   size: number
+  head?: Buffer
 }
 
 export interface ParseUploadResult {
@@ -218,7 +219,7 @@ export async function parseSingleFileUpload({
             return
           }
 
-          const { size } = await storageProvider.uploadStream(
+          const { size, head } = await storageProvider.uploadStream(
             fileStream,
             destination.filePath,
             mimeType,
@@ -226,7 +227,7 @@ export async function parseSingleFileUpload({
           )
 
           if (!limitHit && !settled && !uploadAbort.signal.aborted) {
-            upload = { ...destination, mimeType, size }
+            upload = { ...destination, mimeType, size, head }
           }
         } finally {
           uploadSettled = true
