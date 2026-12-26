@@ -38,11 +38,16 @@ vi.mock('@/components/email/email-settings', () => ({
   EmailSettings: () => null,
 }))
 
+// A tab from before an upgrade: the server no longer has the editor's script.
+vi.mock('@/components/settings/code-field', () => {
+  throw new Error('Failed to fetch dynamically imported module')
+})
+
 const SWITCH = 'Allow administration through MCP'
 const fetchMock = vi.fn()
 
 function show(
-  section: 'access' | 'storage',
+  section: 'access' | 'appearance' | 'storage',
   change: (config: FlareConfig) => void = () => {}
 ) {
   address.section = section
@@ -251,5 +256,22 @@ describe('the storage quotas card', () => {
     show('storage')
     expect(screen.getByText(/Bypass storage quota/)).toBeTruthy()
     expect(link('Manage roles')).toBeNull()
+  })
+})
+
+describe('the custom CSS editor', () => {
+  it('is a plain field that saves when its script is gone', async () => {
+    show('appearance')
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Open editor for Custom CSS' })
+    )
+    fireEvent.change(
+      await screen.findByRole('textbox', { name: 'Custom CSS' }),
+      { target: { value: 'body { color: red }' } }
+    )
+    await save()
+    expect(patches()).toEqual([
+      { advanced: { customCSS: 'body { color: red }' } },
+    ])
   })
 })
