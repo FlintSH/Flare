@@ -41,11 +41,43 @@ function requireShareIslandExports(): Plugin {
   }
 }
 
+/**
+ * One small module in the wrong chunk makes sign-in, sign-up and password
+ * pages download the dashboard's code, so the build fails when one would.
+ */
+function keepDashboardOutOfAuthPages(): Plugin {
+  return {
+    name: 'flare:auth-pages',
+    apply: 'build',
+    generateBundle(_options, bundle) {
+      const loads = (fileName: string, seen = new Set<string>()) => {
+        const output = bundle[fileName]
+        if (output?.type !== 'chunk' || seen.has(fileName)) return seen
+        seen.add(fileName)
+        for (const name of output.imports) loads(name, seen)
+        return seen
+      }
+      for (const page of Object.values(bundle)) {
+        if (page.type !== 'chunk' || !page.name.startsWith('auth-')) continue
+        for (const fileName of loads(page.fileName)) {
+          const chunk = bundle[fileName]
+          if (chunk.type === 'chunk' && chunk.name === 'dashboard-shared') {
+            this.error(
+              `${page.name} loads ${fileName}. Move what it needs from the dashboard-shared group to spa-core in vite.config.ts.`
+            )
+          }
+        }
+      }
+    },
+  }
+}
+
 export default defineConfig({
   plugins: [
     react(),
     babel({ presets: [reactCompilerPreset()] }),
     requireShareIslandExports(),
+    keepDashboardOutOfAuthPages(),
   ],
   resolve: {
     alias: {
@@ -95,7 +127,7 @@ export default defineConfig({
                 ) ||
                 (!id.includes('node_modules') &&
                   !/\.css(?:\?|$)/.test(id) &&
-                  /[\\/](?:client[\\/]chunk-recovery|components[\\/](?:ui[\\/](?:button|input|label|alert|skeleton|card|avatar)|shared[\\/](?:icons|public-classes)|providers[\\/]appearance-context|dashboard[\\/]navigation|auth[\\/](?:passkey-sign-in|security-api))|hooks[\\/]use-account-query|lib[\\/](?:library[\\/]timeline-memory|files[\\/](?:file-kind|expiry-notice)|customization[\\/](?:defaults|sharing)|auth[\\/](?:client|sign-in|security[\\/]policy)|router[\\/]|permissions[\\/](?:catalog|actions)|setup[\\/]navigation|navigation[\\/]|middleware[\\/]constants))/.test(
+                  /[\\/](?:client[\\/]chunk-recovery|components[\\/](?:ui[\\/](?:button|input|label|alert|skeleton|card|avatar|badge)|shared[\\/](?:icons|public-classes)|providers[\\/]appearance-context|dashboard[\\/]navigation|auth[\\/](?:passkey-sign-in|security-api))|hooks[\\/](?:use-account-query|use-sign-out)|lib[\\/](?:oauth[\\/]constants|library[\\/]timeline-memory|files[\\/](?:file-kind|expiry-notice)|customization[\\/](?:defaults|sharing)|auth[\\/](?:client|sign-in|security[\\/]policy)|router[\\/]|permissions[\\/](?:catalog|actions)|setup[\\/]navigation|navigation[\\/]|middleware[\\/]constants))/.test(
                     id
                   )),
               priority: 40,
