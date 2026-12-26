@@ -102,6 +102,14 @@ export function thumbnailWidth(value: string): number | null {
   )
 }
 
+/**
+ * Starts the resize worker for an image that is about to be shown, because
+ * its start takes longer than most resizes.
+ */
+export function expectThumbnail(mimeType: string) {
+  if (RESIZABLE.has(mimeType)) resizer.prepare()
+}
+
 const cost = (thumbnail: Thumbnail) => thumbnail?.length ?? EMPTY_COST
 
 function remember(key: string, thumbnail: Thumbnail) {

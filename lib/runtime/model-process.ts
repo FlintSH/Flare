@@ -201,5 +201,10 @@ export function modelProcess(options: ModelProcessOptions) {
     })
   }
 
-  return { request }
+  /** Starts the process for work that is about to come. */
+  function prepare() {
+    start().then(scheduleIdleStop, () => {})
+  }
+
+  return { request, prepare }
 }

@@ -61,4 +61,50 @@ describe('a model process', () => {
     })
     expect(await model.request<number>({ pid: true })).not.toBe(first)
   })
+
+  it('started ahead of work takes the first request, and stops when none comes', async () => {
+    let starts = 0
+    const model = modelProcess({
+      name: 'Test model',
+      script: slowModel,
+      args: () => {
+        starts++
+        return []
+      },
+      idleMs: 100,
+      requestMs: 5000,
+      logger: { debug: () => {} },
+    })
+    model.prepare()
+    model.prepare()
+    await expect(model.request<string>({ value: 'answer' })).resolves.toBe(
+      'answer'
+    )
+    expect(starts).toBe(1)
+    // The second process gets no work, so a third means it stopped by itself.
+    // Looks less often than the idle time, which every look starts again.
+    const startedTwiceMore = () => {
+      model.prepare()
+      expect(starts).toBe(3)
+    }
+    await vi.waitFor(startedTwiceMore, { interval: 400, timeout: 5000 })
+  })
+
+  it('that cannot start ahead of work is started again by the next request', async () => {
+    let script = 'missing.mjs'
+    const model = modelProcess({
+      name: 'Test model',
+      script: () => script,
+      args: () => [],
+      idleMs: 60_000,
+      requestMs: 5000,
+      logger: { debug: () => {} },
+    })
+    model.prepare()
+    await expect(model.request({ value: 'lost' })).rejects.toThrow('exited')
+    script = slowModel()
+    await expect(model.request<string>({ value: 'answer' })).resolves.toBe(
+      'answer'
+    )
+  })
 })

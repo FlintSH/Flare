@@ -7,7 +7,7 @@ import { Readable } from 'node:stream'
 import sharp from 'sharp'
 import { afterAll, afterEach, beforeAll, expect, it, vi } from 'vitest'
 
-import { resizedThumbnail } from '@/lib/files/thumbnail'
+import { expectThumbnail, resizedThumbnail } from '@/lib/files/thumbnail'
 
 const worker = join(process.cwd(), 'lib/files/thumbnail-worker.mjs')
 const mocks = vi.hoisted(() => ({
@@ -80,6 +80,17 @@ afterEach(async () => {
   }
 })
 afterAll(() => rmSync(folder, { recursive: true, force: true }))
+
+it('starts the worker ahead of an image it can resize, and of nothing else', async () => {
+  mocks.script = worker
+  expectThumbnail('image/svg+xml')
+  expectThumbnail('video/mp4')
+  expect(mocks.children).toHaveLength(0)
+  expectThumbnail('image/png')
+  expect(mocks.children).toHaveLength(1)
+  expect(await width(await thumbnail('expected.png'))).toBe(256)
+  expect(mocks.children).toHaveLength(1)
+})
 
 it('sends the originals when the worker cannot start, and tries again', async () => {
   mocks.script = join(folder, 'missing.mjs')
