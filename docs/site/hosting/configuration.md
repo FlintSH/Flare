@@ -78,6 +78,8 @@ The direct pool reads `DATABASE_URL` the way Prisma does:
 | `pgbouncer=true`, `statement_cache_size=0`                                      | Sends queries without named prepared statements.                                                                                   |
 | `pool_timeout`, `port`, `sslpassword`, `sslrootcert`, `sslkey`, `sslcrl`        | Ignored. `pool_timeout` applies only to Prisma's pool and `sslpassword` only with `sslidentity`; Prisma ignores the others too.    |
 
+File lists and searches, in the library, the API and the MCP server's `search_files`, run on the direct pool too: at most two at a time, and never on its last connection, so a slow list doesn't hold up files. Any more at once use Prisma's pool.
+
 A few options can't be matched: `sslidentity` (a client certificate), `channel_binding=require`, `socket_timeout`, a `host` that isn't a socket directory, a relative `sslcert` with `sslaccept=strict`, and any option not listed above. With any of them the direct pool stays off, Prisma's pool serves those requests too, and Flare logs one warning at startup, such as `Direct PostgreSQL pool is off: it does not read the DATABASE_URL parameter target_session_attrs.`
 
 The direct pool also reads who is asking: the browser session or token, its account and its roles, in one statement for every request. Nothing of it is kept between requests, so ending a session, revoking a token or taking a role away counts from the next one.
