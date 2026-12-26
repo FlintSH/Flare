@@ -1,3 +1,5 @@
+import { setTimeout as sleep } from 'node:timers/promises'
+
 import { recordAudit } from '@/lib/audit'
 import { getConfig } from '@/lib/config'
 import { prisma } from '@/lib/database/prisma'
@@ -86,6 +88,17 @@ export async function processImageOCRTask({
     })
     return { success: true, text, confidence }
   } catch (error) {
+    // Deleted while it was read: nothing is wrong, and nothing is left to
+    // record or to try again. A deletion removes the bytes just before the
+    // record, so when they couldn't be read, it looks again a second later.
+    let kept = await isKept(fileId)
+    if (kept && !(error instanceof Unreadable)) {
+      await sleep(1000)
+      kept = await isKept(fileId)
+    }
+    if (!kept)
+      return { success: false, error: 'The file was deleted', unreadable: true }
+
     await recordAudit({
       ...target,
       action: 'ocr.failed',
@@ -118,6 +131,13 @@ export async function processImageOCRTask({
       unreadable: error instanceof Unreadable,
     }
   }
+}
+
+/** Whether the file still exists. A lookup that fails doesn't hide the error. */
+function isKept(id: string) {
+  return prisma.file
+    .findUnique({ where: { id }, select: { id: true } })
+    .then(Boolean, () => true)
 }
 
 const NO_MODEL = 'The OCR model is not downloaded yet'

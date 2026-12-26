@@ -13,6 +13,8 @@ const mocks = vi.hoisted(() => ({
   updateMany: vi.fn(),
   executeRaw: vi.fn(),
   recognize: vi.fn(),
+  logError: vi.fn(),
+  sleep: vi.fn(),
   applyPendingOcrTags: vi.fn(),
 }))
 vi.mock('@/lib/database/prisma', () => ({
@@ -43,8 +45,10 @@ vi.mock('@/lib/tags/ocr', () => ({
   applyPendingOcrTags: mocks.applyPendingOcrTags,
 }))
 vi.mock('@/lib/logger', () => ({
-  loggers: { ocr: { info: vi.fn(), warn: vi.fn(), error: vi.fn() } },
+  loggers: { ocr: { info: vi.fn(), warn: vi.fn(), error: mocks.logError } },
 }))
+
+vi.mock('node:timers/promises', () => ({ setTimeout: mocks.sleep }))
 
 const recorded: Record<string, unknown>[] = []
 
@@ -175,6 +179,58 @@ describe('OCR audit lifecycle', () => {
     // It may pass, so the indexing worker is asked to try it again.
     expect(mocks.executeRaw).toHaveBeenCalledOnce()
     expect(mocks.executeRaw.mock.calls[0].at(-1)).toBe('file-1')
+  })
+
+  it.each([
+    [
+      'before its text is saved',
+      () => mocks.update.mockRejectedValue(new Error('No record was found')),
+    ],
+    [
+      'before its bytes are read',
+      () => mocks.recognize.mockRejectedValue(new Error('no such file')),
+    ],
+  ])('says nothing about an image deleted %s', async (_when, deleted) => {
+    deleted()
+    mocks.findUnique
+      .mockResolvedValueOnce({ name: 'receipt.png', userId: 'owner-1' })
+      .mockResolvedValueOnce(null)
+    expect(
+      await processImageOCRTask({ fileId: 'file-1', filePath: 'a.png' })
+    ).toEqual({
+      success: false,
+      error: 'The file was deleted',
+      unreadable: true,
+    })
+    expect(mocks.logError).not.toHaveBeenCalled()
+    expect(recorded.map(({ action }) => action)).toEqual(['ocr.started'])
+    expect(mocks.executeRaw).not.toHaveBeenCalled()
+  })
+
+  it('waits for a deletion that has only removed the bytes so far', async () => {
+    mocks.recognize.mockRejectedValue(new Error('no such file'))
+    mocks.sleep.mockImplementation(async () => {
+      mocks.findUnique.mockResolvedValue(null)
+    })
+    expect(
+      await processImageOCRTask({ fileId: 'file-1', filePath: 'a.png' })
+    ).toMatchObject({ error: 'The file was deleted' })
+    expect(mocks.logError).not.toHaveBeenCalled()
+    expect(recorded.map(({ action }) => action)).toEqual(['ocr.started'])
+  })
+
+  it('still logs a failure when the file cannot be looked up', async () => {
+    const reason = new Error('storage away')
+    mocks.recognize.mockRejectedValue(reason)
+    mocks.findUnique
+      .mockResolvedValueOnce({ name: 'receipt.png', userId: 'owner-1' })
+      .mockRejectedValue(new Error('database away'))
+    await processImageOCRTask({ fileId: 'file-1', filePath: 'a.png' })
+    expect(mocks.logError).toHaveBeenCalledWith(
+      expect.stringContaining('OCR processing failed'),
+      reason,
+      { fileId: 'file-1' }
+    )
   })
 
   it('leaves retrying its own failed readings to the indexing worker', async () => {
