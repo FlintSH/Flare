@@ -63,13 +63,19 @@ export async function directUpload(
       ? undefined
       : uploadDisplayName(fixed.filename)
   if (fixedName === null) throw new UploadError('Invalid filename.')
+  // Started together, they check the saved settings once.
+  const [config, storage] = await Promise.all([
+    getConfig(),
+    getStorageProvider(),
+  ])
   const selected = await resolveUploadOptions(
     user,
-    fixed ? fixed.options : requestUploadOptions(request)
+    fixed ? fixed.options : requestUploadOptions(request),
+    new Date(),
+    config
   )
-  const capacity = uploadCapacity(await getConfig(), user, user.storageUsed)
+  const capacity = uploadCapacity(config, user, user.storageUsed)
   if (!(capacity.quotaBytes > 0)) throw overCapacity('quota')
-  const storage = await getStorageProvider()
   let filePath = ''
   try {
     const { upload, fields, limitHit } = await parseSingleFileUpload({

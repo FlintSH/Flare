@@ -34,8 +34,7 @@ export async function lockRoleChanges(tx: Tx) {
  * settings and role writers still wait for them and block new ones.
  */
 export async function lockRoleChangesShared(tx: Tx) {
-  await lockSettingsShared(tx)
-  await tx.$executeRaw`SELECT pg_advisory_xact_lock_shared(712347202)`
+  await tx.$executeRaw`SELECT pg_advisory_xact_lock_shared(721150092), pg_advisory_xact_lock_shared(712347202)`
 }
 
 /** One account's row: its quota, files, folders, tags, profiles, credentials and webhooks. */

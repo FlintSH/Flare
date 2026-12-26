@@ -1,5 +1,5 @@
 import type { AuthenticatedUser } from '@/lib/auth/api-auth'
-import { getConfig } from '@/lib/config'
+import { type FlareConfig, getConfig } from '@/lib/config'
 import { prisma } from '@/lib/database/prisma'
 import { validateOwnedFolderId } from '@/lib/folders/service'
 import { HttpError } from '@/lib/http/errors'
@@ -172,7 +172,9 @@ async function savedFolder(
 export async function resolveUploadOptions(
   user: AuthenticatedUser,
   input: UploadRequestOptions = {},
-  now = new Date()
+  now = new Date(),
+  /** The settings, when the caller has just read them. */
+  settings?: FlareConfig
 ): Promise<ResolvedUploadOptions> {
   const request = parseInput(uploadRequestOptionsSchema, input)
   const account = await prisma.user.findUnique({
@@ -227,7 +229,7 @@ export async function resolveUploadOptions(
   }
   const [folder, config] = await Promise.all([
     savedFolder(user, namedFolder),
-    getConfig(),
+    settings ?? getConfig(),
   ])
   const defaults = accountUploadOptions(account, config)
   if (token && fixes) {

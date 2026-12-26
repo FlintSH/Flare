@@ -511,8 +511,105 @@ suite('customization contracts against disposable PostgreSQL', () => {
     }
   })
 
+  it('reads the same state in one statement as Prisma reads in several', async () => {
+    const { publishState } = await import('@/lib/uploads/publish-state')
+    const { ensureBuiltInRoles, getUserAccess } =
+      await import('@/lib/permissions/server')
+    const taken = await uploads.finalizeUpload(await prepared())
+    const name = taken.urlPath.split('/').pop()!
+    await prisma.$transaction(ensureBuiltInRoles)
+    const token = await prisma.apiToken.create({
+      data: {
+        userId: 'owner-one',
+        name: 'Screenshot client',
+        hash: randomUUID(),
+        scopes: ['files:upload'],
+        expiresAt: new Date('2099-10-06T15:30:00.123Z'),
+        revokedAt: new Date('2026-07-06T15:30:00.456Z'),
+      },
+    })
+    const same = async (apiToken: typeof token | null, urlName: string) => {
+      const [settings, account, access, file, rules, hooks] = await Promise.all(
+        [
+          config.readConfig(prisma),
+          prisma.user.findUniqueOrThrow({ where: { id: 'owner-one' } }),
+          getUserAccess('owner-one'),
+          prisma.file.findUnique({
+            where: { urlPath: `/owner-one/${urlName}` },
+          }),
+          prisma.vaultTag.count({
+            where: { userId: 'owner-one', ruleSource: 'filename' },
+          }),
+          prisma.webhook.count({
+            where: { userId: 'owner-one', enabled: true },
+          }),
+        ]
+      )
+      expect(
+        await publishState(
+          prisma,
+          {
+            id: 'owner-one',
+            ...(apiToken && { apiToken }),
+          },
+          urlName
+        )
+      ).toEqual({
+        config: settings,
+        access: { permissions: access.permissions },
+        urlId: account.urlId,
+        storageUsed: account.storageUsed,
+        token: apiToken && {
+          profileId: apiToken.profileId,
+          expiresAt: apiToken.expiresAt,
+          revokedAt: apiToken.revokedAt,
+        },
+        urlTaken: file !== null,
+        filenameRules: rules > 0,
+        webhooks: hooks > 0,
+      })
+    }
+    await same(token, name)
+    await prisma.role.create({
+      data: {
+        name: 'Uploaders',
+        permissions: ['quotas.bypass', 'files.upload', 'not.a.permission'],
+        users: { connect: { id: 'owner-one' } },
+      },
+    })
+    await prisma.vaultTag.createMany({
+      data: [
+        { userId: 'owner-one', name: 'Scans', ruleSource: 'ocr' },
+        { userId: 'owner-two', name: 'Bills', ruleSource: 'filename' },
+      ].map((tag) => ({ ...tag, normalizedName: tag.name, ruleText: 'a' })),
+    })
+    await prisma.webhook.create({
+      data: {
+        userId: 'owner-one',
+        name: 'Off',
+        url: 'http://127.0.0.1:39999/events',
+        secret: 'fixture-only',
+        enabled: false,
+      },
+    })
+    await same(null, 'free.txt')
+    await prisma.vaultTag.updateMany({ data: { userId: 'owner-one' } })
+    await prisma.webhook.updateMany({ data: { enabled: true } })
+    await prisma.config.deleteMany()
+    await same(null, name)
+    expect(await publishState(prisma, { id: 'nobody' }, name)).toBeNull()
+  })
+
   it('rolls back file and accounting if transactional webhook enqueue fails', async () => {
     const input = await prepared()
+    await prisma.webhook.create({
+      data: {
+        userId: 'owner-one',
+        name: 'Local fixture',
+        url: 'http://127.0.0.1:39999/events',
+        secret: 'fixture-only',
+      },
+    })
     vi.spyOn(webhooks, 'enqueueFileReady').mockRejectedValueOnce(
       new Error('Unavailable outbox')
     )

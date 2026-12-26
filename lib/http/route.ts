@@ -38,6 +38,7 @@ export interface RouteContract {
     action?: string | ((request: Request) => string)
     category?: string
     skipSuccess?: boolean
+    joinChanges?: boolean
   }
 }
 

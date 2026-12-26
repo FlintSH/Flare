@@ -4,7 +4,6 @@ import { basename, extname } from 'node:path'
 
 import { setAuditTarget } from '@/lib/audit'
 import type { AuthenticatedUser } from '@/lib/auth/api-auth'
-import { readConfig } from '@/lib/config'
 import { lockRoleChangesShared, lockUserRow } from '@/lib/database/locks'
 import { prisma } from '@/lib/database/prisma'
 import {
@@ -25,7 +24,6 @@ import { ocrQueue } from '@/lib/ocr'
 import { textReadable } from '@/lib/ocr/readable'
 import { EXPIRY_EFFECTS, allows } from '@/lib/permissions/actions'
 import { hasPermission } from '@/lib/permissions/catalog'
-import { getUserAccess } from '@/lib/permissions/server'
 import { queueUpload } from '@/lib/search/visual/indexer'
 import { validateFileType } from '@/lib/security/file-validation'
 import type { StorageProvider } from '@/lib/storage'
@@ -37,6 +35,7 @@ import { bytesToMB } from '@/lib/utils/size'
 import { assertFits, uploadCapacity } from './capacity'
 import { UploadError } from './options'
 import { findOwnedProfile } from './profiles'
+import { publishState } from './publish-state'
 import type { ResolvedUploadOptions } from './schema'
 
 export async function prepareUploadDestination(
@@ -185,11 +184,11 @@ export async function publishPreparedUpload(input: PreparedUpload) {
     // Shared policy lock lets concurrent uploads proceed together while still
     // serializing against settings and role writes.
     await lockRoleChangesShared(tx)
-    const config = await readConfig(tx)
     await lockUserRow(tx, user.id)
-    const fresh = await tx.user.findUnique({ where: { id: user.id } })
+    const name = basename(input.urlPath)
+    const fresh = await publishState(tx, user, name)
     if (!fresh) throw new UploadError('Account no longer exists.', 401)
-    const access = await getUserAccess(user.id, tx)
+    const { access, token } = fresh
     if (
       !hasPermission(access, 'files.upload') ||
       (input.isPaste && !hasPermission(access, 'pastes.create'))
@@ -215,12 +214,6 @@ export async function publishPreparedUpload(input: PreparedUpload) {
       tx
     )
     if (user.apiToken) {
-      // Held to the commit, so revoking the token is either seen by this read
-      // or waits until the file is published.
-      await tx.$queryRaw`SELECT "id" FROM "ApiToken" WHERE "id" = ${user.apiToken.id} FOR SHARE`
-      const token = await tx.apiToken.findUnique({
-        where: { id: user.apiToken.id },
-      })
       if (!token || !tokenUsable(token))
         throw new UploadError('Upload token has expired or been revoked.', 403)
       if (token.profileId && options.profileId !== token.profileId)
@@ -237,7 +230,7 @@ export async function publishPreparedUpload(input: PreparedUpload) {
         )
     }
     await input.authorize?.(tx)
-    assertFits(uploadCapacity(config, access, fresh.storageUsed), size)
+    assertFits(uploadCapacity(fresh.config, access, fresh.storageUsed), size)
     const sizeMB = bytesToMB(size)
     if (expiry && expiry.expiresAt <= new Date())
       throw new UploadError(
@@ -245,9 +238,8 @@ export async function publishPreparedUpload(input: PreparedUpload) {
       )
     // An upload may have started before an administrator changed the URL ID.
     // Publish it under the locked user's current ID, keeping its object key stable.
-    const name = basename(input.urlPath)
     let urlPath = `/${fresh.urlId}/${name}`
-    if (await tx.file.findUnique({ where: { urlPath } })) {
+    if (fresh.urlTaken) {
       const extension = extname(name)
       urlPath = `/${fresh.urlId}/${name.slice(0, name.length - extension.length)}-${randomUUID().slice(0, 12)}${extension}`
     }
@@ -279,13 +271,13 @@ export async function publishPreparedUpload(input: PreparedUpload) {
       },
     })
     await applyProfileTags(tx, file, options.tagIds ?? [])
-    await applyAutomaticTags(file.id, 'filename', tx)
+    if (fresh.filenameRules) await applyAutomaticTags(file.id, 'filename', tx)
     await tx.user.update({
       where: { id: user.id },
       data: { storageUsed: { increment: sizeMB } },
     })
     if (expiry) await queueFileExpiration(tx, file, expiry)
-    await enqueueFileReady(tx, file)
+    if (fresh.webhooks) await enqueueFileReady(tx, file)
     return file
   }
   // The file is already stored, so a busy moment is worth waiting out: with

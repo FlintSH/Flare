@@ -23,9 +23,7 @@ const mocks = vi.hoisted(() => ({
   tx: {
     $executeRaw: vi.fn(),
     $queryRaw: vi.fn(),
-    config: { findUnique: vi.fn() },
-    role: { findUnique: vi.fn() },
-    user: { findUnique: vi.fn(), update: vi.fn() },
+    user: { update: vi.fn() },
     file: {
       findFirst: vi.fn(),
       findUnique: vi.fn(),
@@ -68,16 +66,7 @@ vi.mock('@/lib/tags/service', () => ({
   applyAutomaticTags: vi.fn(),
 }))
 vi.mock('@/lib/config', () => ({
-  readConfig: async () => ({
-    settings: {
-      general: {
-        storage: {
-          maxUploadSize: { value: 10, unit: 'MB' },
-          quotas: { enabled: false, default: { value: 10, unit: 'GB' } },
-        },
-      },
-    },
-  }),
+  configSchema: { parse: (value: unknown) => value },
 }))
 vi.mock('@/lib/security/file-validation', () => ({
   validateFileType: async () => ({ valid: true }),
@@ -318,17 +307,29 @@ describe('upload-time expiration', () => {
       { expiresAt: '2099-10-06T17:30+0200', expiryAction }
     ),
   })
-  const role = (permissions: readonly string[]) => ({
-    id: 'everyone',
-    name: 'Everyone',
-    position: 0,
-    systemKey: 'everyone',
-    permissions: [...permissions],
-  })
+  /** The account's row as `publishState` reads it. */
+  const granted = (permissions: readonly string[]) =>
+    mocks.tx.$queryRaw.mockResolvedValue([
+      {
+        config: {
+          settings: {
+            general: {
+              storage: {
+                maxUploadSize: { value: 10, unit: 'MB' },
+                quotas: { enabled: false, default: { value: 10, unit: 'GB' } },
+              },
+            },
+          },
+        },
+        urlId: user.urlId,
+        storageUsed: 0,
+        granted: [...permissions],
+        tokenId: null,
+      },
+    ])
 
   beforeEach(() => {
-    mocks.tx.user.findUnique.mockResolvedValue({ ...user, roles: [] })
-    mocks.tx.role.findUnique.mockResolvedValue(role(DEFAULT_PERMISSIONS))
+    granted(DEFAULT_PERMISSIONS)
     mocks.tx.file.findFirst.mockResolvedValue(null)
     mocks.tx.file.findUnique.mockResolvedValue(null)
     mocks.tx.file.create.mockImplementation(async ({ data }) => ({
@@ -343,9 +344,7 @@ describe('upload-time expiration', () => {
   ] as const)(
     'rejects a %s expiration when the role lacks %s',
     async (action, permission) => {
-      mocks.tx.role.findUnique.mockResolvedValue(
-        role(DEFAULT_PERMISSIONS.filter((granted) => granted !== permission))
-      )
+      granted(DEFAULT_PERMISSIONS.filter((name) => name !== permission))
       await expect(finalizeUpload(upload(action))).rejects.toMatchObject({
         status: 403,
         message:

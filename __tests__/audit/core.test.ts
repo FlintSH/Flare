@@ -298,6 +298,57 @@ describe('safe durable audit events', () => {
   })
 })
 
+describe('changes recorded with their request', () => {
+  const change = { action: 'file.create', category: 'files' }
+  const run = (handle: () => Promise<Response>) =>
+    auditRequest(
+      new Request('http://localhost/api/files', { method: 'POST' }),
+      { route: '/api/files', joinChanges: true },
+      handle
+    )
+
+  it('writes them and the request at once, and later changes on their own', async () => {
+    const writeMany = vi.fn(async (batch) => void events.push(...batch))
+    const write = vi.fn(async (event) => void events.push(event))
+    configureAuditWriter(write, writeMany)
+    let context: ReturnType<typeof auditContext.getStore>
+    await run(async () => {
+      context = auditContext.getStore()
+      context!.committed!.push(change)
+      return new Response(null, { status: 200 })
+    })
+    expect(writeMany).toHaveBeenCalledOnce()
+    expect(write).not.toHaveBeenCalled()
+    expect(events.map(({ action }) => action)).toEqual([
+      'file.create',
+      'http.post',
+    ])
+    expect(context!.committed).toBeUndefined()
+  })
+
+  it.each([
+    [
+      'throws',
+      async (): Promise<Response> => {
+        throw new Error('Connection lost')
+      },
+    ],
+    [
+      'is not recorded itself',
+      async () => {
+        auditContext.getStore()!.overloaded = true
+        return new Response(null, { status: 503 })
+      },
+    ],
+  ])('keeps them when the request %s', async (_name, end) => {
+    await run(async () => {
+      auditContext.getStore()!.committed!.push(change)
+      return end()
+    }).catch(() => {})
+    expect(events.map(({ action }) => action)).toContain('file.create')
+  })
+})
+
 describe('audit filters and authorization contract', () => {
   it('defaults to 50 events and grants access only through explicit audit permission or Administrator', () => {
     expect(auditQuerySchema.parse({})).toEqual({ page: 1, limit: 50 })

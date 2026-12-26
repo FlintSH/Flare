@@ -353,7 +353,9 @@ export function withPrismaAudit(base: PrismaClient): AuditedClient {
           )
           throw error
         }
-        await recordAuditMany(pending)
+        const committed = auditContext.getStore()?.committed
+        if (committed) committed.push(...pending)
+        else await recordAuditMany(pending)
         return result
       }
     },

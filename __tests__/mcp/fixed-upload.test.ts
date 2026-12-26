@@ -27,12 +27,9 @@ const mocks = vi.hoisted(() => ({
   tx: {
     $executeRaw: vi.fn(),
     $queryRaw: vi.fn(),
-    config: { findUnique: vi.fn() },
-    role: { findUnique: vi.fn() },
-    user: { findUnique: vi.fn(), update: vi.fn() },
-    file: { findFirst: vi.fn(), findUnique: vi.fn(), create: vi.fn() },
+    user: { update: vi.fn() },
+    file: { create: vi.fn() },
     vaultFolder: { findFirst: vi.fn() },
-    apiToken: { findUnique: vi.fn() },
     uploadProfile: { findFirst: vi.fn() },
     // Where an upload URL is kept between being made and being used.
     agentTransfer: { deleteMany: vi.fn(), count: vi.fn(), create: vi.fn() },
@@ -60,7 +57,7 @@ vi.mock('@/lib/database/prisma', () => ({
 }))
 vi.mock('@/lib/config', () => ({
   getConfig: async () => ({ settings }),
-  readConfig: async () => ({ settings }),
+  configSchema: { parse: (value: unknown) => value },
 }))
 vi.mock('@/lib/storage', () => ({
   getStorageProvider: async () => ({
@@ -160,6 +157,25 @@ async function request({
   })
 }
 
+/** The row `publishState` reads under the account's lock. */
+const reads = (token: Record<string, unknown> = {}) =>
+  mocks.tx.$queryRaw.mockResolvedValue([
+    {
+      config: { settings },
+      urlId: 'owner',
+      storageUsed: 0,
+      granted: [...DEFAULT_PERMISSIONS],
+      tokenId: 'token-1',
+      tokenProfileId: null,
+      tokenExpiresAt: null,
+      tokenRevokedAt: null,
+      urlTaken: false,
+      filenameRules: false,
+      webhooks: false,
+      ...token,
+    },
+  ])
+
 /** The file row the upload wrote. */
 const created = () => {
   expect(mocks.tx.file.create).toHaveBeenCalledOnce()
@@ -192,31 +208,10 @@ beforeEach(() => {
     return { size: mocks.stored.bytes.length }
   })
   mocks.transaction.mockImplementation((callback) => callback(mocks.tx))
-  mocks.tx.config.findUnique.mockResolvedValue(null)
-  mocks.tx.user.findUnique.mockResolvedValue({
-    id: 'owner',
-    urlId: 'owner',
-    storageUsed: 0,
-    roles: [],
-  })
-  mocks.tx.role.findUnique.mockResolvedValue({
-    id: 'everyone',
-    name: 'Everyone',
-    position: 0,
-    systemKey: 'everyone',
-    permissions: [...DEFAULT_PERMISSIONS],
-  })
-  mocks.tx.file.findFirst.mockResolvedValue(null)
-  mocks.tx.file.findUnique.mockResolvedValue(null)
+  reads()
   mocks.tx.vaultFolder.findFirst.mockImplementation(
     async ({ where }: { where: { id: string } }) => ({ id: where.id })
   )
-  mocks.tx.apiToken.findUnique.mockResolvedValue({
-    id: 'token-1',
-    revokedAt: null,
-    expiresAt: null,
-    profileId: null,
-  })
   mocks.tx.file.create.mockImplementation(async ({ data }) => ({
     id: 'file-1',
     size: 0.00001,
@@ -393,7 +388,9 @@ describe('an upload whose options its caller fixed', () => {
       expect(authorize).toHaveBeenCalledExactlyOnceWith(mocks.tx)
       const order = (mock: { mock: { invocationCallOrder: number[] } }) =>
         mock.mock.invocationCallOrder[0]
-      expect(order(mocks.tx.apiToken.findUnique)).toBeLessThan(order(authorize))
+      expect(mocks.tx.$queryRaw.mock.invocationCallOrder[1]).toBeLessThan(
+        order(authorize)
+      )
       expect(order(authorize)).toBeLessThan(order(mocks.tx.file.create))
       expect(order(authorize)).toBeLessThan(order(mocks.tx.user.update))
     })
@@ -416,12 +413,7 @@ describe('an upload whose options its caller fixed', () => {
     })
 
     it('never reaches the check for a token that was revoked meanwhile', async () => {
-      mocks.tx.apiToken.findUnique.mockResolvedValue({
-        id: 'token-1',
-        revokedAt: new Date(),
-        expiresAt: null,
-        profileId: null,
-      })
+      reads({ tokenRevokedAt: new Date() })
       const authorize = vi.fn(async () => {})
       await expect(
         directUpload(await request(), user, { options: {}, authorize })
@@ -502,12 +494,7 @@ describe('an upload URL made earlier', () => {
   /** The upload the transfer route runs for a stored URL. */
   async function useUrl(stored: UploadTransfer, who: AuthenticatedUser = user) {
     if (who.apiToken?.profileId)
-      mocks.tx.apiToken.findUnique.mockResolvedValue({
-        id: 'token-1',
-        revokedAt: null,
-        expiresAt: null,
-        profileId: who.apiToken.profileId,
-      })
+      reads({ tokenProfileId: who.apiToken.profileId })
     return directUpload(await request(), who, {
       options: stored.options,
       filename: stored.filename,
