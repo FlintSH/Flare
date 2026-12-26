@@ -2,4 +2,6 @@ import { PrismaClient } from '@prisma/client'
 
 import { withPrismaAudit } from '@/lib/audit/prisma'
 
-export const prisma = withPrismaAudit(new PrismaClient())
+import { withReconnect } from './reconnect'
+
+export const prisma = withPrismaAudit(withReconnect(new PrismaClient()))

@@ -80,6 +80,8 @@ A few options can't be matched: `sslidentity` (a client certificate), `channel_b
 
 The direct pool doesn't fail a request on its own. Prisma's pool answers until the direct pool's first connection succeeds, and runs again any query that fails on the direct pool. When the failure is the connection's, for example after a database restart, the direct pool rests for 30 seconds. A short-link redirect caught by such a failure still redirects, but without counting the click again, because the direct pool may have saved it before the connection broke. At most that one click goes uncounted; none counts twice. [Direct PostgreSQL pool warnings](./troubleshooting#direct-postgresql-pool-warnings) explains each log message.
 
+After PostgreSQL restarts, every connection in Prisma's pool is dead. The first request that meets one makes Flare drop them all and ask again, so pages, files, and API reads keep working, and audit events and view counts are kept. Any other change whose connection breaks fails once and isn't sent again, because Flare can't know whether PostgreSQL stored it: check, then repeat it.
+
 ### Features without a switch
 
 [Two-factor authentication and passkeys](/guide/security), [sessions and login history](/guide/account#login-history-and-active-sessions), the [audit log](/admin/audit), and [archives](/guide/archives#supported-sizes-and-formats) have no switch, and archive limits are fixed. Only audit retention has a variable, [`FLARE_AUDIT_RETENTION_DAYS`](#core-environment-variables). Passkeys belong to the hostname in `NEXTAUTH_URL`, and authenticator secrets are encrypted with `NEXTAUTH_SECRET`, so keep both stable and the same on every replica.
