@@ -20,7 +20,7 @@ export interface HistoryRow {
 }
 
 /** Runs raw statements: the client itself, or one of its transactions. */
-type Queryable = Pick<
+export type Queryable = Pick<
   Prisma.TransactionClient,
   '$executeRawUnsafe' | '$queryRawUnsafe'
 >

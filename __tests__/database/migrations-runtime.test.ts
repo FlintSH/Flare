@@ -81,6 +81,7 @@ const FIRST = migration(
   '1_first',
   `CREATE TABLE a (id int PRIMARY KEY);\nINSERT INTO a VALUES (1);\n`
 )
+const SECOND = migration('2_second', 'CREATE TABLE b (id int);')
 const THIRD = migration('3_third', 'CREATE TABLE c (id int);')
 
 const apply = (client: PrismaClient, migrations: Migration[]) =>
@@ -404,15 +405,53 @@ suite('database migrations', () => {
 
     it('stops between two migrations when Flare is stopped', async () => {
       const client = await open(await emptyDatabase('stopped'))
-      const stop = new AbortController()
-      await expect(
-        applyMigrations(client, [FIRST, THIRD], {
+      const applyAndStop = (migrations: Migration[]) => {
+        const stop = new AbortController()
+        return applyMigrations(client, migrations, {
           schema: 'public',
           signal: stop.signal,
           onApply: () => stop.abort(),
         })
-      ).rejects.toMatchObject({ name: 'AbortError' })
-      expect(await history(client)).toEqual(['1_first finished'])
+      }
+      // An empty database gets all of them or none.
+      await expect(applyAndStop([FIRST, SECOND, THIRD])).rejects.toMatchObject({
+        name: 'AbortError',
+      })
+      expect(await tables(client)).toEqual([])
+
+      await apply(client, [FIRST])
+      await expect(applyAndStop([FIRST, SECOND, THIRD])).rejects.toMatchObject({
+        name: 'AbortError',
+      })
+      expect(await history(client)).toEqual([
+        '1_first finished',
+        '2_second finished',
+      ])
+    })
+
+    it('fills an empty database in one transaction, if it can', async () => {
+      const transactions = async (client: PrismaClient) => {
+        const [{ count }] = await client.$queryRawUnsafe<{ count: number }[]>(
+          'SELECT count(DISTINCT xmin::text)::int AS count FROM _prisma_migrations'
+        )
+        return count
+      }
+      const one = await open(await emptyDatabase('one'))
+      expect(await apply(one, all)).toEqual(all.map(({ name }) => name))
+      expect(await transactions(one)).toBe(1)
+
+      // This one can't, and has to be applied after what comes before it.
+      const concurrent = migration(
+        '2_concurrent',
+        'CREATE INDEX CONCURRENTLY by_id ON a (id);'
+      )
+      const several = await open(await emptyDatabase('several'))
+      expect(await apply(several, [FIRST, concurrent, THIRD])).toEqual([
+        '1_first',
+        '2_concurrent',
+        '3_third',
+      ])
+      expect(await transactions(several)).toBe(3)
     })
   })
 
