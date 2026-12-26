@@ -149,6 +149,19 @@ describe('anchored image navigation API', () => {
     ).toEqual(filteredWhere)
   })
 
+  it.each([
+    ['next', 'newest', 'uploadedAt', 'lte'],
+    ['previous', 'newest', 'uploadedAt', 'gte'],
+    ['next', 'smallest', 'size', 'gte'],
+  ] as const)(
+    'starts reading at the open image for %s in %s order',
+    async (galleryDirection, sortBy, field, bound) => {
+      await request({ galleryDirection, sortBy })
+      const { where } = mocks.transactionFile.findMany.mock.calls[0][0]
+      expect(where.AND[1][field]).toEqual({ [bound]: anchor[field] })
+    }
+  )
+
   it('returns the same 404 for a missing or ineligible anchor without exposing counts', async () => {
     mocks.transactionFile.findFirst.mockResolvedValue(null)
     const response = await request()
