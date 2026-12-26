@@ -269,7 +269,7 @@ Normal pages use offsets, so a library changing between requests can move entrie
 
 ### Check raw view counts
 
-`views` includes share-page visits that show the file and successful `GET /{userUrlId}/{filename}/raw` responses. Each full response or `206` range response increments the total once. Raw access denials, missing files, failures opening storage, and `HEAD` requests do not increment it. This counts requests, including bots and repeated media ranges, rather than unique visitors or completed transfers. Existing totals are preserved after upgrading; earlier raw traffic is not backfilled. See [sharing and privacy](/guide/sharing#view-counts) for caching and direct-storage limits.
+`views` includes share-page visits that show the file and successful `GET /{userUrlId}/{filename}/raw` responses. Each full response, `206` range response or [`304`](#reopen-a-file-you-already-have) increments the total once. Raw access denials, missing files, failures opening storage, and `HEAD` requests do not increment it. This counts requests, including bots and repeated media ranges, rather than unique visitors or completed transfers. Existing totals are preserved after upgrading; earlier raw traffic is not backfilled. See [sharing and privacy](/guide/sharing#view-counts) for caching and direct-storage limits.
 
 The stored file must open successfully before Flare writes the counter. A stored object that is gone returns `404`; another storage failure, such as a local file the Flare process isn't allowed to read, or a failed counter write returns `500`, and the acquired stream is closed. After resolving the [storage or database failure](/hosting/troubleshooting#raw-links-return-500), retry the request.
 
@@ -292,19 +292,32 @@ curl --fail-with-body --get \
   "$FLARE_URL/api/files"
 ```
 
+### Reopen a file you already have
+
+Public files without a password carry an `ETag` on `/api/files/{path}`, `/raw` and `/download` answers that Flare sends itself. Send it back as `If-None-Match` and Flare answers `304` without the bytes while the file is the same and still public; browsers do this on their own. The `304` counts as the view or download the full answer would. A renamed or replaced file gets a new tag, and private and password-protected files have none. `If-Range` resumes only with the current tag: with any other value, or for a file without a tag, Flare sends the whole file.
+
+```sh
+ETAG=$(curl --fail --silent --head "$FLARE_URL$FLARE_FILE_PATH/raw" \
+  | tr -d '\r' | sed -n 's/^etag: //Ip')
+curl --silent --output /dev/null --write-out '%{http_code} %{size_download}\n' \
+  -H "If-None-Match: $ETAG" "$FLARE_URL$FLARE_FILE_PATH/raw"
+```
+
+For an unchanged public file this prints `304 0`.
+
 ### Content caching
 
 File content responses set `Cache-Control` from the file's access state, so a shared cache never stores bytes that needed a session or a password:
 
-| Response                                                                | Private or password-protected | Public, no password                                                    |
-| ----------------------------------------------------------------------- | ----------------------------- | ---------------------------------------------------------------------- |
-| `GET /api/files/{path}` (the `rawUrl` in upload responses), `200`/`206` | `private, no-store`           | `public, max-age=31536000` for `video/*` content, otherwise `no-cache` |
-| `GET /{userUrlId}/{filename}/raw`, `200`/`206`                          | `private, no-store`           | No `Cache-Control` header                                              |
-| `GET`/`POST /api/files/{id}/download`, including a signed S3 redirect   | `private, no-store`           | No `Cache-Control` header                                              |
-| `GET /api/files/{id}/thumbnail`                                         | `private, no-store`           | `public, max-age=31536000, immutable`                                  |
-| `GET /{userUrlId}/{filename}/media`, a `302`                            | `private, no-store`           | `private, no-store`: each request is checked and signed again          |
+| Response                                                                | Private or password-protected | Public, no password                                                                                 |
+| ----------------------------------------------------------------------- | ----------------------------- | --------------------------------------------------------------------------------------------------- |
+| `GET /api/files/{path}` (the `rawUrl` in upload responses), `200`/`206` | `private, no-store`           | `public, max-age=0, must-revalidate, s-maxage=31536000` for `video/*` content, otherwise `no-cache` |
+| `GET /{userUrlId}/{filename}/raw`, `200`/`206`                          | `private, no-store`           | No `Cache-Control` header                                                                           |
+| `GET`/`POST /api/files/{id}/download`, including a signed S3 redirect   | `private, no-store`           | No `Cache-Control` header                                                                           |
+| `GET /api/files/{id}/thumbnail`                                         | `private, no-store`           | `public, max-age=31536000, immutable`                                                               |
+| `GET /{userUrlId}/{filename}/media`, a `302`                            | `private, no-store`           | `private, no-store`: each request is checked and signed again                                       |
 
-Missing-file `404`s and access denials from these routes (`404` for a private file and `401` for a missing or wrong password) also send `private, no-store`, so a `404` does not distinguish a private file from a missing one. `GET /api/files/{id}/thumbnail` answers both with an empty body, and `GET /api/files/{id}/ocr` with `{ "success": false, "error": "File not found" }`. Archive listings and entries always do. There is no `Vary` header: a public, unprotected response is the same for every requester, and the others are never stored. A response cached while a file was public stays cached after it becomes private or gets a password; see [browser and CDN caching](/guide/sharing#browser-and-cdn-caching).
+Missing-file `404`s and access denials from these routes (`404` for a private file and `401` for a missing or wrong password) also send `private, no-store`, so a `404` does not distinguish a private file from a missing one. `GET /api/files/{id}/thumbnail` answers both with an empty body, and `GET /api/files/{id}/ocr` with `{ "success": false, "error": "File not found" }`. Archive listings and entries always do. A public, unprotected response is the same for every requester, and the others are never stored. A copy cached while a file was public can stay in that cache after the file becomes private or gets a password; see [browser and CDN caching](/guide/sharing#browser-and-cdn-caching).
 
 ## Addresses for players and previews
 

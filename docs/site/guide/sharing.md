@@ -186,11 +186,11 @@ Dashboard copy buttons and generated screenshot tools copy the normal share-page
 
 ### Browser and CDN caching
 
-Content from a private or password-protected file, including what a visitor unlocks with the password, is sent with `Cache-Control: private, no-store`, so browsers and shared caches such as a CDN do not keep a copy. A private file's thumbnail, raw content or OCR text answers exactly as a file that doesn't exist, so a link or file ID never tells anyone else that a private file is there. Public files without a password can be cached: their video at the `/api/files/...` content URL that upload tools return, and their image thumbnails, for up to a year. The library and shared folder pages show those thumbnails.
+Content from a private or password-protected file, including what a visitor unlocks with the password, is sent with `Cache-Control: private, no-store`, so browsers and shared caches such as a CDN do not keep a copy. A private file's thumbnail, raw content or OCR text answers exactly as a file that doesn't exist, so a link or file ID never tells anyone else that a private file is there. Public files without a password can be cached. A CDN may keep their video at the `/api/files/...` content URL that upload tools return for up to a year, and a CDN or browser their image thumbnails. The library and shared folder pages show those thumbnails. For the file itself, a browser that keeps a copy asks Flare each time before showing it, so opening a public file again usually downloads nothing but still checks access.
 
 Share pages, password prompts, shared folder pages, the not-found page a private file shows, and an answer that refuses a byte range past a file's end are never cached, so making a file public or private shows on the next load. If someone still sees **not found** after you made a file public, ask the operator to check the [CDN in front of Flare](../hosting/reverse-proxy#keep-access-decisions-in-flare).
 
-That cache is not recalled when access changes. If you make a cached public file private or add a password, a visitor's browser or a CDN in front of Flare can keep serving the copy it already has. Ask the operator to purge the file's paths from the CDN. A browser keeps its copy until it expires or its cache is cleared.
+That cache is not recalled when access changes. If you make a cached public file private or add a password, a CDN in front of Flare can keep serving the copy it already has, and a visitor's browser the thumbnail. Ask the operator to purge the file's paths from the CDN. A browser keeps a thumbnail until it expires or its cache is cleared.
 
 ### View counts
 

@@ -55,21 +55,27 @@ const file = {
   downloads: 0,
 }
 
-type Options = { range?: string; password?: string }
+type Options = {
+  range?: string
+  password?: string
+  method?: string
+  headers?: Record<string, string>
+}
 
-function request(path: string, { range, password }: Options) {
+function request(path: string, { range, password, method, headers }: Options) {
   const query = password ? `?${new URLSearchParams({ password })}` : ''
   return new Request(`https://flare.test${path}${query}`, {
-    headers: range ? { range } : {},
+    method,
+    headers: { ...headers, ...(range && { range }) },
   })
 }
 
-const VIDEO_CACHE = 'public, max-age=31536000'
+const VIDEO_CACHE = 'public, max-age=0, must-revalidate, s-maxage=31536000'
 const id = { params: Promise.resolve({ id: file.id }) }
 const senders = [
   {
     route: 'GET /api/files/{path}',
-    // Browsers play videos from here, so caches may keep public ones.
+    // Browsers play videos from here, so shared caches may keep public ones.
     publicCache: { 'video/mp4': VIDEO_CACHE, 'text/plain': 'no-cache' },
     send: (options: Options) =>
       contentGET(request(`/api/files${file.urlPath}`, options) as never, {
@@ -192,6 +198,117 @@ describe.each(senders)('$route', ({ route, publicCache, send }) => {
     })
   })
 })
+
+describe.each(senders.filter(({ route }) => route.startsWith('GET')))(
+  'reopening a file with $route',
+  ({ route, send }) => {
+    async function read(headers: Record<string, string> = {}, method = 'GET') {
+      const response = await send({ headers, method })
+      return {
+        status: response.status,
+        etag: response.headers.get('etag'),
+        cache: response.headers.get('cache-control'),
+        policy: response.headers.get('content-security-policy'),
+        body: await response.text(),
+      }
+    }
+    const whole = content.toString()
+
+    it('answers 304 to a client that has the public file', async () => {
+      const first = await read()
+      expect(first).toMatchObject({ status: 200, body: whole })
+      expect(first.etag).toMatch(/^"[\w-]{22}"$/)
+      expect(await read({}, 'HEAD')).toMatchObject({
+        status: 200,
+        etag: first.etag,
+      })
+      mocks.stream.mockClear()
+      mocks.update.mockClear()
+      const weak = `W/${first.etag}`
+      const known = [
+        [first.etag!, first.etag],
+        // As a proxy that compressed the file hands it on.
+        [weak, weak],
+        [`"x", ${first.etag}`, first.etag],
+        ['*', first.etag],
+      ] as const
+      for (const [sent, etag] of known)
+        expect(await read({ 'if-none-match': sent })).toEqual({
+          ...first,
+          etag,
+          status: 304,
+          body: '',
+        })
+      // Opening it again is still a view or a download.
+      expect(mocks.update).toHaveBeenCalledTimes(
+        route.includes('{path}') ? 0 : known.length
+      )
+      expect(
+        await read({ 'if-none-match': first.etag! }, 'HEAD')
+      ).toMatchObject({ status: 304 })
+      expect(mocks.stream).not.toHaveBeenCalled()
+    })
+
+    it('sends the file again once its bytes, name or type changed', async () => {
+      const { etag } = await read()
+      const before = { ...file }
+      for (const change of [
+        { path: 'uploads/owner/other-key/clip.mp4' },
+        { name: 'renamed.mp4' },
+        { mimeType: 'video/webm' },
+      ]) {
+        Object.assign(file, before, change)
+        const again = await read({ 'if-none-match': etag! })
+        expect(again).toMatchObject({ status: 200, body: whole })
+        expect(again.etag).not.toBe(etag)
+      }
+      Object.assign(file, before)
+    })
+
+    it('never confirms a copy of a file that is no longer open', async () => {
+      const { etag } = await read()
+      for (const known of [etag!, '*']) {
+        Object.assign(file, { visibility: 'PRIVATE', password: null })
+        expect(await read({ 'if-none-match': known })).toMatchObject({
+          status: 404,
+          etag: null,
+        })
+        Object.assign(file, { visibility: 'PUBLIC', password: passwordHash })
+        expect(await read({ 'if-none-match': known })).toMatchObject({
+          status: 401,
+          etag: null,
+        })
+        mocks.session.mockResolvedValueOnce(owner)
+        expect(await read({ 'if-none-match': known })).toMatchObject({
+          status: 200,
+          etag: null,
+          cache: 'private, no-store',
+        })
+      }
+    })
+
+    it('resumes only the version the client started with', async () => {
+      const { etag } = await read()
+      const range = 'bytes=0-3'
+      const part = { status: 206, etag, body: whole.slice(0, 4) }
+      expect(await read({ range })).toMatchObject(part)
+      expect(await read({ range, 'if-range': etag! })).toMatchObject(part)
+      for (const other of ['"other"', `W/${etag}`, new Date().toUTCString()])
+        expect(await read({ range, 'if-range': other })).toMatchObject({
+          status: 200,
+          body: whole,
+        })
+      // The owner's own private file has no tag to compare with.
+      Object.assign(file, { visibility: 'PRIVATE' })
+      mocks.session.mockResolvedValue(owner)
+      expect(await read({ range, 'if-range': etag! })).toMatchObject({
+        status: 200,
+        etag: null,
+        body: whole,
+      })
+    })
+  }
+)
 
 it.each(senders.filter(({ route }) => route.endsWith('download')))(
   'keeps a protected signed-URL redirect out of caches ($route)',

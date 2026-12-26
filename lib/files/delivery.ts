@@ -1,4 +1,5 @@
 import type { Prisma } from '@prisma/client'
+import { createHash } from 'node:crypto'
 import type { Readable } from 'node:stream'
 
 import { setAuditOutcome, setAuditTarget } from '@/lib/audit'
@@ -613,6 +614,38 @@ export function cacheHeaders(
 const REFUSED_RANGE_CACHE = { 'Cache-Control': 'private, no-store' }
 
 /**
+ * The tag of a public file's bytes and name, so a client asks again instead of
+ * fetching them again. Flare never rewrites a stored object, and a new upload
+ * gets a new path; hashed because that path isn't public. Other files have
+ * none: they are sent `no-store`.
+ */
+function entityTag(file: DeliveredFile, size: number): string | null {
+  if (file.visibility !== 'PUBLIC' || file.password) return null
+  const version = JSON.stringify([file.path, file.name, file.mimeType, size])
+  const hash = createHash('sha256').update(version).digest('base64url')
+  return `"${hash.slice(0, 22)}"`
+}
+
+/**
+ * The tag by which the client already has the file, as it sent it: a proxy
+ * that repacks a body makes the tag weak.
+ */
+function knownTag(request: Request, etag: string | null) {
+  if (!etag || request.method === 'POST') return undefined
+  const known = request.headers.get('if-none-match')?.split(',') ?? []
+  return known
+    .map((tag) => (tag.trim() === '*' ? etag : tag.trim()))
+    .find((tag) => tag.replace(/^W\//, '') === etag)
+}
+
+/** The range to send: none when `If-Range` names another version of the file. */
+function requestedRange(request: Request, file: DeliveredFile, size: number) {
+  const ifRange = request.headers.get('if-range')
+  if (ifRange !== null && ifRange.trim() !== entityTag(file, size)) return null
+  return parseByteRange(request.headers.get('range'), size)
+}
+
+/**
  * Send the stored bytes of a file the requester may read, honoring one
  * `Range` header. A stored object that is gone answers 404; other storage
  * failures are thrown.
@@ -656,6 +689,13 @@ export async function serveFile(
       ...delivery.headers,
       ...cacheControl,
     }
+    // `guard` again: a browser puts these headers in place of the ones it
+    // stored, and one a proxy adds must not replace the sandbox alone.
+    const notModified = (etag: string) =>
+      new Response(null, {
+        status: 304,
+        headers: { ...guard, ...cacheControl, ETag: etag },
+      })
     // Hono answers HEAD by calling GET and dropping the response body
     // without cancelling it. Never open a storage stream for HEAD.
     if (request.method === 'HEAD') {
@@ -664,7 +704,10 @@ export async function serveFile(
         return new Response(null, {
           headers: { ...contentHeaders, 'Content-Length': String(size) },
         })
-      const range = parseByteRange(request.headers.get('range'), size)
+      const etag = entityTag(file, size)
+      const known = knownTag(request, etag)
+      if (known) return notModified(known)
+      const range = requestedRange(request, file, size)
       if (range === 'unsatisfiable')
         return new Response(null, {
           status: 416,
@@ -679,6 +722,7 @@ export async function serveFile(
         return new Response(null, {
           headers: {
             ...contentHeaders,
+            ...(etag && { ETag: etag }),
             'Accept-Ranges': 'bytes',
             'Content-Length': String(size),
           },
@@ -687,6 +731,7 @@ export async function serveFile(
         status: 206,
         headers: {
           ...contentHeaders,
+          ...(etag && { ETag: etag }),
           'Accept-Ranges': 'bytes',
           'Content-Range': `bytes ${range.start}-${range.end}/${size}`,
           'Content-Length': String(range.end - range.start + 1),
@@ -725,12 +770,20 @@ export async function serveFile(
         opened?.size ?? (await storage.getFileSize(file.path, boundedSignal()))
       // HTTP defines ranges for GET only; HEAD was answered above.
       range =
-        request.method === 'POST'
-          ? null
-          : parseByteRange(request.headers.get('range'), size)
+        request.method === 'POST' ? null : requestedRange(request, file, size)
     } catch (error) {
       release()
       throw error
+    }
+    const etag = entityTag(file, size)
+    const known = knownTag(request, etag)
+    if (known) {
+      try {
+        await countDelivery(request, file, delivery, boundedSignal())
+      } finally {
+        release()
+      }
+      return notModified(known)
     }
     if (range === 'unsatisfiable') {
       opened?.body.destroy()
@@ -748,6 +801,7 @@ export async function serveFile(
     const length = range ? range.end - range.start + 1 : size
     const headers: Record<string, string> = {
       ...contentHeaders,
+      ...(etag && { ETag: etag }),
       'Accept-Ranges': 'bytes',
       ...(range && {
         'Content-Range': `bytes ${range.start}-${range.end}/${size}`,

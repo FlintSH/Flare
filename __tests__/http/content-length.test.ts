@@ -378,6 +378,20 @@ describe.skipIf(!onBun)('file bytes on the wire', () => {
         }
       })
 
+      it('sends the whole file when the client resumes another version', async () => {
+        const path = '/owner/small.bin/raw'
+        const etag = (await wire(path)).header('etag')!
+        const resume = (tag: string) =>
+          wire(path, { headers: { Range: 'bytes=2-5', 'If-Range': tag } })
+        expect(await resume(etag)).toMatchObject({ status: 206 })
+        const whole = await resume('"other"')
+        expect(whole.status).toBe(200)
+        expect(sha(whole.body)).toBe(sha(small))
+
+        const known = await wire(path, { headers: { 'If-None-Match': etag } })
+        expect(known).toMatchObject({ status: 304, body: Buffer.alloc(0) })
+      })
+
       it('sends a short range of a large file with its length', async () => {
         mocks.file = fileRow('large.bin', 'video/mp4')
         const part = await wire('/owner/large.bin/raw', {

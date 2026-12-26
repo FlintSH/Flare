@@ -24,8 +24,9 @@ async function serveContent(request: Request, { params }: Context) {
     return serveFile(request, file, {
       disposition: download ? 'attachment' : 'inline',
       sandbox: true,
+      // Browsers ask each time, so a video made private stops playing.
       publicCache: file.mimeType.startsWith('video/')
-        ? 'public, max-age=31536000'
+        ? 'public, max-age=0, must-revalidate, s-maxage=31536000'
         : 'no-cache',
       count: download ? 'downloads' : undefined,
       requester: fileRequester(request, grant.session?.user?.id),
