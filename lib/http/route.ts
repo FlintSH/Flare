@@ -73,6 +73,10 @@ export function routes(template: string, contract: RouteContract = {}) {
         async () => {
           let response: Response
           try {
+            // PostgreSQL can't store a null byte, so no name or ID has one.
+            // Looking one up would fail instead of finding nothing.
+            if (request.url.split('?', 1)[0].includes('%00'))
+              throw new HttpError(404, 'Not found')
             const value = await handle(request, context)
             response =
               value instanceof Response

@@ -106,6 +106,57 @@ describe('one address per route', () => {
   })
 })
 
+describe('addresses with a null byte', () => {
+  it('are missing, and nothing looks them up', async () => {
+    for (const [type, paths] of [
+      [
+        'text/html; charset=utf-8',
+        [
+          '/owner/a%00.txt',
+          '/owner/%00',
+          '/s/folders/abcdefghijklmnopqrstuvwx/files/a%00',
+        ],
+      ],
+      [
+        'application/json',
+        [
+          '/owner/a%00.txt/raw',
+          '/owner/a%00.txt/direct',
+          '/owner/a%00.txt/media',
+          '/owner/a%00.txt/embed',
+          '/u/a%00',
+          '/api/files/owner/a%00.txt',
+          '/api/files/a%00/download',
+          '/api/files/a%00/thumbnail',
+          '/api/files/a%00/ocr',
+          '/api/files/a%00/archive/share/entry',
+          '/api/users/a%00/files',
+        ],
+      ],
+    ] as const)
+      for (const path of paths) {
+        const response = await send(path)
+        expect(response.status, path).toBe(404)
+        expect(response.headers.get('content-type'), path).toBe(type)
+        expect(response.headers.get('x-content-type-options')).toBe('nosniff')
+      }
+    expect(mocks.findFile).not.toHaveBeenCalled()
+  })
+
+  it('leaves other encoded names alone, even one spelled "%00"', async () => {
+    for (const [path, name] of [
+      ['/owner/a%2500.txt/raw', 'a%00.txt'],
+      ['/owner/100%25.txt/raw', '100%.txt'],
+      ['/owner/caf%C3%A9%20%E6%97%A5.txt/raw', 'café 日.txt'],
+    ]) {
+      expect((await send(path)).status, path).toBe(404)
+      expect(mocks.findFile).toHaveBeenCalledWith(
+        expect.objectContaining({ where: { urlPath: `/owner/${name}` } })
+      )
+    }
+  })
+})
+
 describe('methods a route has no handler for', () => {
   it('answers OPTIONS with 204 and the methods the route has', async () => {
     for (const [path, allow] of [
@@ -169,6 +220,7 @@ describe('methods a route has no handler for', () => {
     vi.stubEnv(CORS_ENV, SITE)
     for (const path of [
       '/owner/file.txt/raw',
+      '/owner/a%00.txt/raw',
       '/owner/file.txt/direct',
       '/api/files/owner/file.txt',
       '/api/files/file-1/download',

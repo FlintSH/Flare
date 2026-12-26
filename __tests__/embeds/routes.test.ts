@@ -368,6 +368,7 @@ describe('oEmbed', () => {
       'https://flare.example/owner',
       'https://flare.example/owner/photo.png/raw',
       'https://flare.example/owner/%E0%A4%A',
+      'https://flare.example/owner/photo%00.png',
     ])
       expect((await lookup(url)).status, url).toBe(404)
     expect(

@@ -11,7 +11,7 @@ Use the [OpenAPI document](/openapi.json) for custom clients using `flr_…` tok
 
 AI agents do not call these routes. They connect to the [MCP server](#mcp-server-routes), signing in through the [agent sign-in routes](#agent-sign-in-routes) or sending a named token, and its tools do the same work through the same code under their own scopes. Some things [stay in the browser](./mcp#what-stays-in-the-browser) whatever an agent was granted.
 
-Paths use `{id}` for a dynamic segment. `{path}` and `{nextauth}` are catch-all path segments. A path supports only the methods listed for it.
+Paths use `{id}` for a dynamic segment. `{path}` and `{nextauth}` are catch-all path segments. A path supports only the methods listed for it. No name or ID holds a null byte, so a path with `%00` in it answers `404`.
 
 ## Answers and errors
 

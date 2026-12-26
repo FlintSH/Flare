@@ -343,7 +343,11 @@ function page(
   app.all(path, (c: Context, next: Next) => {
     if (guard && !guard(new URL(c.req.raw.url).pathname)) return next()
     const method = c.req.method.toUpperCase()
-    if (method === 'GET' || method === 'HEAD') return handler(c)
+    if (method === 'GET' || method === 'HEAD')
+      // A null byte, as in `routes`.
+      return c.req.raw.url.split('?', 1)[0].includes('%00')
+        ? renderNotFoundPage()
+        : handler(c)
     return unhandledMethod(method, PAGE_METHODS)
   })
 }

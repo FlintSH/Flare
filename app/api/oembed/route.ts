@@ -13,8 +13,10 @@ const api = routes('/api/oembed')
 function shareLink(url: string | null, origin: string) {
   if (!url) return null
   try {
-    const segments = new URL(url, origin).pathname.split('/')
+    const { pathname } = new URL(url, origin)
+    const segments = pathname.split('/')
     if (segments.length !== 3 || !segments[1] || !segments[2]) return null
+    if (pathname.includes('%00')) return null
     return {
       userUrlId: decodeURIComponent(segments[1]),
       filename: decodeURIComponent(segments[2]),
