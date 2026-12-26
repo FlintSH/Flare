@@ -1114,18 +1114,17 @@ suite('visual search indexing against disposable PostgreSQL', () => {
     )
   })
 
-  it('leaves a file another run has claimed, and renews its own claims', async () => {
+  it('leaves a file another run has claimed, and keeps its own claims', async () => {
     await settings(true, false)
     await indexer.queueExistingFiles()
     const pending = async (id: string) => (await row(id)).searchIndexPendingAt
     const taken = new Date(Date.now() + 3_600_000)
-    let renewed: Date | null = null
+    const claims: (Date | null)[] = []
     mocks.frames.mockImplementation(async ({ path }) => {
-      if (path === 'uploads/photo-new') {
+      if (path === 'uploads/photo-new')
         // Another replica claims the next file after this run's lease ran out.
         await setFile('theirs', { searchIndexPendingAt: taken })
-        renewed = await pending('clip')
-      }
+      claims.push(await pending('photo-old'))
       return [Buffer.alloc(1)]
     })
     const before = Date.now()
@@ -1137,9 +1136,35 @@ suite('visual search indexing against disposable PostgreSQL', () => {
       'uploads/photo-old',
     ])
     expect(await pending('theirs')).toEqual(taken)
-    // Files still ahead were renewed from when each file started.
-    expect(renewed!.getTime()).toBeGreaterThan(before + 14 * 60_000)
+    // The first claim lasts; it isn't written again for every file.
+    expect(claims[0]!.getTime()).toBeGreaterThan(before + 14 * 60_000)
+    expect(claims).toEqual([claims[0], claims[0], claims[0]])
     expect(await pending('clip')).toBeNull()
+  })
+
+  it('renews its claims in a batch that takes longer than one lasts', async () => {
+    await settings(true, false)
+    await indexer.queueExistingFiles()
+    const real = Date.now
+    let passed = 0
+    const now = vi.spyOn(Date, 'now').mockImplementation(() => real() + passed)
+    const left: number[] = []
+    mocks.frames.mockImplementation(async () => {
+      const { searchIndexPendingAt } = await row('photo-old')
+      left.push((searchIndexPendingAt!.getTime() - Date.now()) / 60_000)
+      // Each file takes 4 minutes, so four outlast the 15-minute claim.
+      passed += 4 * 60_000
+      return [Buffer.alloc(1)]
+    })
+    try {
+      await indexer.indexPendingFiles()
+    } finally {
+      now.mockRestore()
+    }
+    // Once less than 10 minutes were left, they got 15 again.
+    expect(left.map(Math.round)).toEqual([15, 11, 15, 11])
+    expect(await prisma.fileVisualIndex.count()).toBe(4)
+    expect(await waitingFiles()).toBe(0)
   })
 
   it('reads text while the model is missing, and keeps visual work queued', async () => {
