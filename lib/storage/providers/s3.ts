@@ -35,6 +35,7 @@ import type {
   ListStorageObjectsOptions,
   ListStorageObjectsResult,
   ListedStorageObject,
+  OpenedObject,
   RangeOptions,
   S3Config,
   StorageObjectInfo,
@@ -405,6 +406,36 @@ export class S3StorageProvider implements StorageProvider {
     range?: RangeOptions,
     signal?: AbortSignal
   ): Promise<Readable> {
+    return (await this.getObject(path, range, signal)).stream
+  }
+
+  async openObject(
+    path: string,
+    range?: RangeOptions,
+    signal?: AbortSignal
+  ): Promise<OpenedObject | null> {
+    const object = await this.getObject(path, range, signal).catch(
+      (error: S3ServiceException) => {
+        if (error.$metadata?.httpStatusCode === 416) return null
+        throw error
+      }
+    )
+    if (!object) return null
+    const { stream: body, ContentRange, ContentLength: length } = object
+    const [, start, size] = ContentRange
+      ? (/^bytes (\d+)-\d+\/(\d+)$/.exec(ContentRange) ?? [])
+      : ['', '0', length]
+    if (length !== undefined && size !== undefined)
+      return { body, size: Number(size), start: Number(start), length }
+    body.destroy()
+    return null
+  }
+
+  private async getObject(
+    path: string,
+    range?: RangeOptions,
+    signal?: AbortSignal
+  ) {
     const key = path.replace(/^\/+/, '').replace(/^uploads\//, '')
 
     const options: { Range?: string } = {}
@@ -451,7 +482,8 @@ export class S3StorageProvider implements StorageProvider {
 
     // The consumer starts reading. Resuming before it attaches discards
     // bytes while callers prepare responses or await other work.
-    return signal ? addAbortSignal(signal, stream) : stream
+    if (signal) addAbortSignal(signal, stream)
+    return { ...response, stream }
   }
 
   async getPublicUrl(

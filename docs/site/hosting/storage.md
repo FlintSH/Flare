@@ -65,7 +65,7 @@ Reading an object retries only inside the AWS SDK: up to five attempts in all, w
 
 On S3 storage, each app process keeps separate connections for reads and for writes, so heavy reads can't hold up uploads or deletes:
 
-- **Reads (`GetObject` and `HeadObject`):** up to **512** connections. S3 gets **30 seconds** per attempt to start answering a read, and **45 seconds** over all attempts. A size lookup (`HeadObject`) gets **15 seconds** per attempt and **20 seconds** in all.
+- **Reads (`GetObject` and `HeadObject`):** up to **512** connections. S3 gets **30 seconds** per attempt to start answering a read, and **45 seconds** over all attempts. A size lookup (`HeadObject`) gets **15 seconds** per attempt and **20 seconds** in all. Sending a file takes one `GetObject`; Flare looks up the size first only for a range counted from the end of the file, or when the answer states no length.
 - **Writes, deletes, multipart calls, and listing:** up to **256** connections. One request gets **10 minutes** until S3 answers it.
 
 Both make up to five attempts, wait up to **10 seconds** for a connection to open, and drop one that moves no bytes for about **60 seconds**, also in the middle of an answer. An S3-compatible service that takes longer than that to finish a multipart upload must keep sending whitespace, as Amazon S3 does. Flare logs a warning, at most every 15 seconds, when all connections of a kind are busy and at least twice as many requests are waiting for one.
