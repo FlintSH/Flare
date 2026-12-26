@@ -61,6 +61,8 @@ Flare needs PostgreSQL 13 or later. Each Flare process keeps two connection pool
 
 One process therefore uses at most `connection_limit` plus 4 connections, or `connection_limit` plus `FLARE_PG_POOL_MAX`. Leave that much room for every running process, replicas included, within PostgreSQL's `max_connections`, beside backups, migrations, and other clients.
 
+Share pages and their link previews read the file and its owner through the direct pool too, and so does the check for changed settings that nearly every request makes.
+
 The direct pool reads `DATABASE_URL` the way Prisma does:
 
 | Option in `DATABASE_URL`                                                        | What the direct pool does                                                                                                          |
