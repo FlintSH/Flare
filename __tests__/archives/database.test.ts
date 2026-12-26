@@ -679,7 +679,7 @@ suite('archive publication against disposable PostgreSQL', () => {
     }
   )
 
-  it('uses worker-applied expiration and canonical sharing independently of folder discovery', async () => {
+  it('uses recorded expiration and canonical sharing independently of folder discovery', async () => {
     const file = await publicArchive()
     const folder = await prisma.vaultFolder.create({
       data: {
@@ -694,7 +694,7 @@ suite('archive publication against disposable PostgreSQL', () => {
       data: {
         folderId: folder.id,
         uploadOptions: {
-          expiresAt: '2020-01-01T00:00:00.000Z',
+          expiresAt: '2099-01-01T00:00:00.000Z',
           expiryAction: 'SET_PRIVATE',
         },
       },
@@ -710,10 +710,10 @@ suite('archive publication against disposable PostgreSQL', () => {
       data: { folderId: null },
     })
     expect((await sharedList(file.id)).status).toBe(200)
-    // This is the state change performed by the expiration worker.
+    // It closes at its time, before the expiration worker makes it private.
     await prisma.file.update({
       where: { id: file.id },
-      data: { visibility: 'PRIVATE' },
+      data: { uploadOptions: { expiresAt: '2020-01-01T00:00:00.000Z' } },
     })
     expect((await sharedList(file.id)).status).toBe(404)
   })

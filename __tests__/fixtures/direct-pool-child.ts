@@ -62,6 +62,7 @@ await prisma.file.create({
     mimeType: 'text/plain',
     size: 5,
     userId: tag,
+    uploadOptions: { expiresAt: '2026-01-01T10:00:00.000Z' },
   },
 })
 await prisma.shortenedUrl.create({
@@ -73,7 +74,7 @@ await prisma.shortenedUrl.create({
 })
 
 try {
-  const select = { id: true, name: true } as const
+  const select = { id: true, name: true, uploadOptions: true } as const
   // The first requests go through Prisma while the pool connects.
   result.firstRedirect = await open(tag)
   result.firstFile = await findFile({ id: `${tag}f` }, select)

@@ -29,6 +29,7 @@ const image: EmbedFileRow = {
   userId: 'owner-id',
   views: 128,
   uploadedAt: new Date('2026-11-12T10:00:00Z'),
+  uploadOptions: null,
   user: { name: 'Mira', preferences: {} },
 }
 const video = {

@@ -1,3 +1,5 @@
+import { type File, Prisma } from '@prisma/client'
+
 import { prisma } from '@/lib/database/prisma'
 import { fileKind, hasThumbnail } from '@/lib/files/file-kind'
 import {
@@ -14,32 +16,34 @@ export async function getSharedFolder(token: string, page = 1) {
   if (!Number.isSafeInteger(page) || page < 1 || page > 100000) return null
   const folder = await prisma.vaultFolder.findUnique({
     where: { shareToken: token },
-    select: {
-      name: true,
-      files: {
-        where: { visibility: 'PUBLIC' },
-        orderBy: [{ uploadedAt: 'desc' }, { id: 'asc' }],
-        skip: (page - 1) * SHARED_FOLDER_PAGE_SIZE,
-        take: SHARED_FOLDER_PAGE_SIZE,
-        select: {
-          id: true,
-          name: true,
-          urlPath: true,
-          mimeType: true,
-          size: true,
-          password: true,
-        },
-      },
-      _count: { select: { files: { where: { visibility: 'PUBLIC' } } } },
-    },
+    select: { id: true, name: true },
   })
   if (!folder) return null
+  // `expiryPassed` as SQL, so a page and the total agree on what is left out.
+  const listed = Prisma.sql`
+    "vaultFolderId" = ${folder.id} AND visibility = 'PUBLIC' AND (
+      "uploadOptions"->>'expiresAt' IS NULL
+      OR "uploadOptions"->>'lastAppliedExpiryEvent' IS NOT NULL
+      OR ("uploadOptions"->>'expiresAt')::timestamptz > ${new Date()}::timestamptz
+    )`
+  const [files, [{ total }]] = await Promise.all([
+    prisma.$queryRaw<
+      Pick<File, 'id' | 'name' | 'urlPath' | 'mimeType' | 'size' | 'password'>[]
+    >`
+      SELECT id, name, "urlPath", "mimeType", size, password
+      FROM "File" WHERE ${listed}
+      ORDER BY "uploadedAt" DESC, id
+      LIMIT ${SHARED_FOLDER_PAGE_SIZE}
+      OFFSET ${(page - 1) * SHARED_FOLDER_PAGE_SIZE}`,
+    prisma.$queryRaw<[{ total: number }]>`
+      SELECT count(*)::int AS total FROM "File" WHERE ${listed}`,
+  ])
   return {
     name: folder.name,
     page,
-    total: folder._count.files,
-    pageCount: Math.ceil(folder._count.files / SHARED_FOLDER_PAGE_SIZE),
-    files: folder.files.map((file) => {
+    total,
+    pageCount: Math.ceil(total / SHARED_FOLDER_PAGE_SIZE),
+    files: files.map((file) => {
       const urls = fileUrls(file)
       const preview = !file.password && hasThumbnail(file)
       return {

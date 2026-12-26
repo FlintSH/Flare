@@ -219,7 +219,7 @@ For a file that already has an expiration, **Expires** names when and what happe
 
 While an expiration is scheduled, the file's share page tells recipients how long they have, as **Expires in …** beside its size, whichever action you chose.
 
-A previously scheduled expiration keeps running if a role grant is later revoked; cancel the schedule explicitly to stop it. Expiry work runs through the server's scheduled worker. A link can remain available until that worker processes the action. Downloaded copies and external caches cannot be recalled by expiration or deletion.
+A previously scheduled expiration keeps running if a role grant is later revoked; cancel the schedule explicitly to stop it. At its time a file becomes private, even while the server's scheduled worker is behind or can't delete it. Until the action is applied, only you and accounts that can open private files still see it. Downloaded copies and external caches cannot be recalled by expiration or deletion.
 
 Changing your [Default](./upload-profiles#account-upload-defaults) or a profile affects future uploads. To change the lifetime of a file already in the library, update that file's expiration directly, or select several files in **Files** and choose [**Access and expiration**](./library#change-access-and-expiration-for-several-files) to change them together. If the file is deleted while you save its expiration, for example from another tab, **Couldn’t update expiration** says **File not found**.
 

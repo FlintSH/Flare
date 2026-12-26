@@ -84,6 +84,7 @@ const fixture = {
   userId: 'owner',
   visibility: 'PUBLIC' as const,
   password: null,
+  uploadOptions: null,
   size: 0.01,
 }
 const sampleBytes = Buffer.from('0123456789abcdef')

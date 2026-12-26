@@ -3,6 +3,7 @@ import { embedFileFields, fileEmbedCard } from '@/lib/embeds/file-embed'
 import { requestOrigin } from '@/lib/embeds/origin'
 import { ownerEmbed } from '@/lib/embeds/owner'
 import { findFile } from '@/lib/files/delivery'
+import { expiryPassed } from '@/lib/files/expiry-notice'
 import { HttpError } from '@/lib/http/errors'
 import { routes } from '@/lib/http/route'
 
@@ -37,7 +38,12 @@ export const GET = api(async (request) => {
   const origin = requestOrigin(request.headers)
   const link = shareLink(query.get('url'), origin)
   const file = link && (await findFile(link, embedFileFields))
-  if (!file || file.visibility !== 'PUBLIC' || file.password)
+  if (
+    !file ||
+    file.visibility !== 'PUBLIC' ||
+    file.password ||
+    expiryPassed(file.uploadOptions)
+  )
     throw new HttpError(404, 'Not found')
   const appearance = (await getConfig()).settings.customization.published
   const { card } = fileEmbedCard(

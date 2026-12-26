@@ -9,6 +9,8 @@ import { pageWindow } from '@/lib/http/pagination'
 import { loggers } from '@/lib/logger'
 import { getStorageProvider } from '@/lib/storage'
 
+import { clearFailedExpiration } from './expiry'
+import { expiryPassed } from './expiry-notice'
 import { hashFilePassword } from './password-hash'
 import { newFilePasswordSchema } from './password-policy'
 
@@ -50,6 +52,7 @@ const managedFileSelect = {
   userId: true,
   path: true,
   size: true,
+  uploadOptions: true,
 } satisfies Prisma.FileSelect
 
 const accountFileSelect = {
@@ -96,7 +99,9 @@ export async function updateFileSettings(
   { visibility, password }: FileSettings
 ) {
   const where = fileWhere(authority, id)
-  await findManagedFile(authority, where)
+  const { userId, uploadOptions } = await findManagedFile(authority, where)
+  if (visibility === 'PUBLIC' && expiryPassed(uploadOptions))
+    await clearFailedExpiration(userId, id)
   const data: Prisma.FileUpdateInput = {}
   if (visibility) data.visibility = visibility
   if (password !== undefined) data.password = await hashFilePassword(password)

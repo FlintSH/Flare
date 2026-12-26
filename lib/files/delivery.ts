@@ -256,6 +256,7 @@ const deliveredFields = {
   password: true,
   path: true,
   mimeType: true,
+  uploadOptions: true,
 } satisfies Prisma.FileSelect
 
 export type DeliveredFile = Found<typeof deliveredFields>

@@ -13,6 +13,21 @@ export function recordedExpiry(uploadOptions: unknown): Date | null {
   return Number.isNaN(instant.getTime()) ? null : instant
 }
 
+/**
+ * Whether a file's recorded expiry has passed and nothing has applied it yet:
+ * the worker is behind, or deleting the file failed. Such a file is private.
+ */
+export function expiryPassed(uploadOptions: unknown): boolean {
+  const expiresAt = recordedExpiry(uploadOptions)
+  return (
+    expiresAt !== null &&
+    expiresAt.getTime() <= Date.now() &&
+    // An applied expiry is over: its file may have been made public again.
+    !(uploadOptions as { lastAppliedExpiryEvent?: unknown })
+      .lastAppliedExpiryEvent
+  )
+}
+
 /** "Expires in 3 days" for an expiry still ahead; null once it has passed. */
 export function expiryNotice(expiresAt: Date, now = new Date()): string | null {
   const remaining = expiresAt.getTime() - now.getTime()

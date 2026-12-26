@@ -95,6 +95,7 @@ const sharedSourceSelect = {
   storageTarget: true,
   visibility: true,
   password: true,
+  uploadOptions: true,
 } satisfies Prisma.FileSelect
 type SharedSource = Prisma.FileGetPayload<{ select: typeof sharedSourceSelect }>
 type Viewer = {
@@ -215,9 +216,8 @@ export function withArchiveUnlock(
 }
 
 /**
- * The source must still be shared the same way and unchanged. Expiration is
- * worker-applied throughout sharing: a completed DELETE or SET_PRIVATE is
- * observed here, a scheduled deadline alone is not a ban.
+ * The source must still be shared the same way and unchanged. An expiry that
+ * passes while a listing or entry is read refuses the visitor here.
  */
 export async function confirmSharedArchive(
   access: SharedArchiveAccess,

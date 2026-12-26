@@ -1,8 +1,9 @@
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import {
   expiresSoon,
   expiryNotice,
+  expiryPassed,
   recordedExpiry,
 } from '@/lib/files/expiry-notice'
 
@@ -35,6 +36,28 @@ describe('recordedExpiry', () => {
       { expiresAt: 'soon' },
     ])
       expect(recordedExpiry(options), JSON.stringify(options)).toBeNull()
+  })
+})
+
+describe('expiryPassed', () => {
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
+  it('is true from the recorded instant until the expiry is applied', () => {
+    vi.useFakeTimers({ toFake: ['Date'], now })
+    const at = (time: string, more = {}) =>
+      expiryPassed({ expiresAt: time, ...more })
+    expect(at('2026-11-12T12:00:00.001Z')).toBe(false)
+    expect(at('2026-11-12T12:00:00.000Z')).toBe(true)
+    // Compared as text, both of these would answer the opposite.
+    expect(at('2026-11-12T13:30+02:00')).toBe(true)
+    expect(at('2026-11-12T11:30-02:00')).toBe(false)
+    expect(
+      at('2026-11-12T11:00:00.000Z', { lastAppliedExpiryEvent: 'event-1' })
+    ).toBe(false)
+    expect(expiryPassed({ expiresAt: null })).toBe(false)
+    expect(expiryPassed(null)).toBe(false)
   })
 })
 

@@ -131,6 +131,7 @@ const archiveSourceSelect = {
   storageTarget: true,
   visibility: true,
   password: true,
+  uploadOptions: true,
 } satisfies Prisma.FileSelect
 
 /**

@@ -1,6 +1,7 @@
 import { hasPermission } from '@/lib/permissions/catalog'
 import { verifyPassword } from '@/lib/security/password-hash'
 
+import { expiryPassed } from './expiry-notice'
 import {
   admitFilePasswordAttempt,
   clearFilePasswordFailures,
@@ -16,6 +17,8 @@ export type FileAccessInfo = {
   visibility: 'PUBLIC' | 'PRIVATE'
   userId: string
   password: string | null
+  /** Holds the file's expiry, which makes it private from that moment. */
+  uploadOptions: unknown
 }
 
 export type SessionInfo = {
@@ -60,6 +63,10 @@ export async function checkFileAccess(
     session?.user?.id === file.userId &&
     hasPermission(session?.user, 'files.read')
   const canModerate = hasPermission(session?.user, 'content.read')
+
+  // Set on the file itself, so the cache headers of an answer to its owner
+  // follow it too.
+  if (expiryPassed(file.uploadOptions)) file.visibility = 'PRIVATE'
 
   if (file.visibility === 'PRIVATE' && !isOwner && !canModerate) {
     return { allowed: false, reason: 'private', status: 404 }

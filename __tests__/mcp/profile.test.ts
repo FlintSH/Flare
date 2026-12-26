@@ -885,6 +885,11 @@ describe('update_profile', () => {
       it.each([
         ['a private image', { visibility: 'PRIVATE' }, 'private'],
         [
+          'an expired image',
+          { uploadOptions: { expiresAt: '2026-01-01T10:00:00.000Z' } },
+          'private',
+        ],
+        [
           'a public image with a password',
           { password: '$2b$10$stored-hash' },
           'protected by a password',

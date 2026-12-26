@@ -26,6 +26,7 @@ import { DEFAULT_CONFIG } from '@/lib/config'
 const mocks = vi.hoisted(() => ({
   file: undefined as unknown,
   folder: undefined as unknown,
+  sharedFiles: [] as unknown[],
   themeMode: 'dark' as 'dark' | 'light' | 'system',
 }))
 
@@ -64,6 +65,8 @@ vi.mock('@/lib/database/prisma', () => ({
     },
     user: { findUnique: async () => null },
     vaultFolder: { findUnique: async () => mocks.folder },
+    $queryRaw: async ([sql]: TemplateStringsArray) =>
+      sql.includes('count(') ? [{ total: 1 }] : mocks.sharedFiles,
   },
 }))
 vi.mock('@/lib/config', async (importOriginal) => {
@@ -496,20 +499,17 @@ describe('Uploaded by', () => {
 describe('shared folder thumbnails', () => {
   it('keeps the file icon out of sight until the thumbnail fails', async () => {
     const token = 'shared-folder-thumbnail-token'
-    mocks.folder = {
-      name: 'Harbor walk',
-      files: [
-        {
-          id: 'harbor-photo',
-          name: 'Harbor.jpg',
-          urlPath: '/owner/harbor.jpg',
-          mimeType: 'image/jpeg',
-          size: 1.2,
-          password: null,
-        },
-      ],
-      _count: { files: 1 },
-    }
+    mocks.folder = { id: 'harbor', name: 'Harbor walk' }
+    mocks.sharedFiles = [
+      {
+        id: 'harbor-photo',
+        name: 'Harbor.jpg',
+        urlPath: '/owner/harbor.jpg',
+        mimeType: 'image/jpeg',
+        size: 1.2,
+        password: null,
+      },
+    ]
     const response = await renderSharedFolderPage(
       new Request(`http://share.example/s/folders/${token}`, {
         headers: { 'x-real-ip': '203.0.113.96' },
