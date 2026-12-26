@@ -209,6 +209,32 @@ describe('virtual file library requests', () => {
     expect(render(props).getFile(48_005)?.id).toBe('48005')
   })
 
+  it('reads months with few files in one request and finds each file in it', async () => {
+    const months = Array.from({ length: 12 }, (_, index) => {
+      const from = new Date(Date.UTC(2026, 11 - index, 1)).toISOString()
+      const to = new Date(Date.UTC(2026, 12 - index, 1)).toISOString()
+      return { key: from, from, to, count: 2, offset: index * 2 }
+    })
+    const sparse = { ...summary, total: 24, buckets: months }
+    let hook = await initialize(initial, sparse)
+    const visible = Array.from({ length: 24 }, (_, index) => index)
+    hook.ensureRange(visible)
+    expect(requests).toHaveLength(2)
+    expect(Object.fromEntries(requests[1].url.searchParams)).toMatchObject({
+      page: '1',
+      dateFrom: '2026-01-01T00:00:00.000Z',
+      dateTo: '2026-12-31T23:59:59.999Z',
+    })
+    requests[1].resolve(
+      json({ data: visible.map((index) => ({ id: `file-${index}` })) })
+    )
+    await flush()
+    hook = render()
+    expect(visible.map((index) => hook.getFile(index)?.id)).toEqual(
+      visible.map((index) => `file-${index}`)
+    )
+  })
+
   it('uses an exclusive bucket end minus one millisecond for the inclusive file API', async () => {
     const hook = await initialize()
     hook.ensureRange([0])

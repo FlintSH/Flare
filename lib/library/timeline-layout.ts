@@ -28,7 +28,44 @@ export function bucketAt(
   return buckets[low]
 }
 
-export function timelinePage(bucket: FileTimelineBucket, index: number) {
+const merged = new WeakMap<FileTimelineBucket[], FileTimelineBucket[]>()
+
+/**
+ * The buckets files are requested in. Neighbours whose files fit on one page
+ * together become one, so a few files a month don't take a request for each
+ * month on screen.
+ */
+export function requestBuckets(
+  buckets: FileTimelineBucket[]
+): FileTimelineBucket[] {
+  const known = merged.get(buckets)
+  if (known) return known
+  const requested: FileTimelineBucket[] = []
+  for (const bucket of buckets) {
+    const last = requested.at(-1)
+    if (
+      last?.from &&
+      last.to &&
+      bucket.from &&
+      bucket.to &&
+      last.count + bucket.count <= TIMELINE_PAGE_SIZE
+    )
+      requested[requested.length - 1] = {
+        ...last,
+        // Oldest first, a neighbour is later; newest first, earlier.
+        from: last.from < bucket.from ? last.from : bucket.from,
+        to: last.to > bucket.to ? last.to : bucket.to,
+        count: last.count + bucket.count,
+      }
+    else requested.push(bucket)
+  }
+  merged.set(buckets, requested)
+  return requested
+}
+
+/** The request that holds the file at `index`. */
+export function timelinePage(buckets: FileTimelineBucket[], index: number) {
+  const bucket = bucketAt(requestBuckets(buckets), index)
   const page = Math.floor((index - bucket.offset) / TIMELINE_PAGE_SIZE) + 1
   return { key: `${bucket.key}:${page}`, bucket, page }
 }

@@ -41,7 +41,10 @@ import {
   readLibraryFilters,
   timelineWindow,
 } from '@/lib/library/contract'
-import { TIMELINE_PAGE_SIZE } from '@/lib/library/timeline-layout'
+import {
+  TIMELINE_PAGE_SIZE,
+  requestBuckets,
+} from '@/lib/library/timeline-layout'
 import { scopeAvailable } from '@/lib/mcp/catalog'
 import { returnDestination, shownClientName } from '@/lib/mcp/clients'
 import { administrationOn, mcpEnabled } from '@/lib/mcp/settings'
@@ -108,7 +111,7 @@ async function loadInitialDashboardLibrary(
     if (timeline.total > 0 && timeline.buckets.length > 0) {
       const bucketsToLoad = []
       let covered = 0
-      for (const bucket of timeline.buckets) {
+      for (const bucket of requestBuckets(timeline.buckets)) {
         if (bucketsToLoad.length >= INITIAL_LIBRARY_MAX_BUCKETS) break
         bucketsToLoad.push(bucket)
         covered += Math.min(bucket.count, TIMELINE_PAGE_SIZE)
