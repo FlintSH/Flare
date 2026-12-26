@@ -27,7 +27,7 @@ type TlsMode = 'disable' | 'prefer' | 'require'
 
 /** The direct pool's reading of a `DATABASE_URL`. */
 export interface DirectPoolPlan {
-  /** Settings of every connection, without `tls`. */
+  /** Settings of every connection, without `tls`. `idleTimeout` only when the URL sets it. */
   options: BunSqlOptions
   /** `prefer` tries TLS first and uses plain text when the server has none. */
   tls: TlsMode
@@ -145,7 +145,6 @@ export function planDirectPool(
     password,
     // Prisma connects to `postgres` when the URL names no database.
     database: database || 'postgres',
-    idleTimeout: DEFAULT_IDLE_TIMEOUT_SECONDS,
     connectionTimeout: DEFAULT_CONNECTION_TIMEOUT_SECONDS,
   }
   const startup: Record<string, string> = {}
@@ -247,8 +246,9 @@ type DirectClient = { sql: BunSqlClient; running: number }
 /**
  * Bun.SQL opens every connection of a pool at its first query. Each client
  * here holds one connection, and the pool adds a client only while all of
- * them are busy, up to `max`. A client closes its connection after
- * `idleTimeout` and opens it again for its next query.
+ * them are busy, up to `max`. The first client keeps its connection open. The
+ * others close theirs after 30 idle seconds and open it again for their next
+ * query. An idle lifetime in the URL applies to all of them.
  */
 class DirectPool {
   private readonly clients: DirectClient[]
@@ -351,14 +351,19 @@ async function openPool(plan: DirectPoolPlan): Promise<DirectPool> {
           ? { rejectUnauthorized: true, ...(ca ? { ca } : {}) }
           : { rejectUnauthorized: false },
     }
-    const first = new SqlCtor(options)
+    const first = new SqlCtor({ idleTimeout: 0, ...options })
     try {
       await first.unsafe(PROBE_SQL, [])
     } catch (error) {
       await first.close().catch(() => {})
       throw error
     }
-    return new DirectPool(() => new SqlCtor(options), plan.max, first)
+    return new DirectPool(
+      () =>
+        new SqlCtor({ idleTimeout: DEFAULT_IDLE_TIMEOUT_SECONDS, ...options }),
+      plan.max,
+      first
+    )
   }
   if (plan.tls === 'disable') return start(false)
   try {

@@ -28,7 +28,6 @@ describe('planDirectPool', () => {
           username: 'flare',
           password: 'p@ss:w/rd',
           database: 'flare_db',
-          idleTimeout: 30,
           connectionTimeout: 10,
         },
         tls: 'prefer',

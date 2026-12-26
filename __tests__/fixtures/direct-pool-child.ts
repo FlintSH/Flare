@@ -9,6 +9,15 @@ import { closePgPool, viaDirectPool } from '@/lib/database/pg'
 import { prisma } from '@/lib/database/prisma'
 import { findFile } from '@/lib/files/delivery'
 
+// Each connection's idle limit, in the order the pool opens them. Bun gets
+// any limit as one second, so a test needn't wait for 30.
+const idleTimeouts: number[] = []
+const { SQL } = Bun
+Bun.SQL = function (options: { idleTimeout: number }) {
+  idleTimeouts.push(options.idleTimeout)
+  return new SQL({ ...options, idleTimeout: Math.min(options.idleTimeout, 1) })
+} as unknown as typeof SQL
+
 const scenario = process.argv[2]
 const tag = `dp${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`
 const result: Record<string, unknown> = { scenario }
@@ -343,6 +352,12 @@ try {
   }
 
   if (scenario === 'lazy') {
+    const backend = () =>
+      viaDirectPool(
+        async (query) => (await query('SELECT pg_backend_pid() AS pid', []))[0],
+        async () => null
+      )
+    const first = await backend()
     result.connectionsAfterReady = await connections()
     await Promise.all(
       Array.from({ length: 12 }, () =>
@@ -353,8 +368,10 @@ try {
       )
     )
     result.connectionsAfterBurst = await connections()
+    result.idleTimeouts = idleTimeouts
     await Bun.sleep(2500)
     result.connectionsAfterIdle = await connections()
+    result.sameConnection = Bun.deepEquals(await backend(), first)
   }
 
   if (scenario === 'lists') {
