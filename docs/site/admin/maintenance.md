@@ -28,7 +28,7 @@ When Maintenance opens, Flare runs lightweight checks that complete without walk
 
 ## Storage integrity scan
 
-Storage walks are always opt-in. Choose **Scan storage** to run a bounded dry-run inspection of the active storage backend (listing is bounded to 50,000 objects or 25 seconds per scan). Scan snapshots remain viewable until replaced, while destructive actions require a scan less than 1 hour old against the unchanged active storage target.
+Storage walks are always opt-in. Choose **Scan storage** to run a bounded dry-run inspection of the active storage backend (listing is bounded to 50,000 objects or 25 seconds per scan). File records are compared with that list 5,000 at a time, so the memory a scan needs doesn't grow with their number. Scan snapshots remain viewable until replaced, while destructive actions require a scan less than 1 hour old against the unchanged active storage target.
 
 ### What a scan checks
 

@@ -101,7 +101,8 @@ vi.mock('@/lib/database/prisma', async () => {
   const tx = {
     config: configTable(mockState.configStore),
     user: { findMany: vi.fn(async () => [{ urlId: 'alice' }]) },
-    file: { findMany: vi.fn(none), findFirst: vi.fn(async () => null) },
+    file: { findFirst: vi.fn(async () => null) },
+    $queryRaw: vi.fn(none),
     dataExport: { findMany: vi.fn(none) },
     storageDeletion: {
       findMany: vi.fn(async () => mockState.storageDeletions),
