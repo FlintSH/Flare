@@ -114,7 +114,7 @@ Test sign-in, upload, download, and any integrations you depend on after the upd
 
 ### Upgrading from 3.2.2
 
-Use the normal upgrade steps above. Startup applies three small migrations: one deletes revoked API tokens, which already opened nothing, and gives a token whose upload profile is gone private upload settings of its own; one drops a column of `OAuthCode` that always held this instance's own MCP address; one drops the unused `EventHandler` table. Then work through the items that apply to your installation.
+Use the normal upgrade steps above. Startup applies four small migrations: one deletes revoked API tokens, which already opened nothing, and gives a token whose upload profile is gone private upload settings of its own; one drops a column of `OAuthCode` that always held this instance's own MCP address; one drops the unused `EventHandler` table; one adds the [text search index](#text-search-index) to a small library. Building it can make the first start take a few seconds longer, and uploads through an older Flare that still runs on the same database wait meanwhile. Then work through the items that apply to your installation.
 
 - **Every update of the image.** An update now downloads about 56 MB when only Flare changed, where it was about 5 MB. The server is part of Bun's file, already compiled to bytecode, so Bun's part of the image is new in every release. In return Flare starts with about 30% less CPU time and needs about 15 MB less memory of its own.
 - **Your own image copies the whole Bun to `/usr/local/bin/bun`**, as this handbook used to suggest for `bun add`. Copy it to `/opt/bun` instead and run `/opt/bun add`. Flare's server is part of `/usr/local/bin/bun` now, and with another file there the container stops with a `Cannot find module` error for a file in `/$bunfs/root/server/`.
@@ -122,6 +122,7 @@ Use the normal upgrade steps above. Startup applies three small migrations: one 
 - **You set `FLARE_EMAIL_*` variables.** The SMTP timeout, link lifetimes, hourly limits and delivery timing are [fixed](/admin/email#limits-and-delivery-history) now, and their variables and saved values are ignored. Every other email variable works as before; see [email environment variables](./configuration#email-environment-variables).
 - **PostgreSQL connections.** Each Flare process opens up to 2 more connections, which only save counts and read events. If PostgreSQL's `max_connections` was a tight fit, raise it or lower `connection_limit`; see [database connections](./configuration#database-connections).
 - **You use a configuration that a screenshot tool downloaded from `/api/profile/…`.** It keeps uploading. The routes that made those files are gone; new ones come from [Integrations](/guide/screenshot-tools).
+- **You have more than about 5,000 images with text in them.** Startup leaves the text search index out, because building it would take too long. Nothing breaks without it. For faster searches, [add it yourself](#text-search-index) after the upgrade, while Flare runs.
 - **Custom API clients and scripts.** A `copyFormat` upload option in JSON and the `revoke-token` command answer `400`; leave the option out and use `delete-token`. `POST /api/files/{id}/archive/share/entry` takes JSON only. These dashboard routes are gone: `POST /api/settings`, `GET /api/settings/invites`, `/api/auth/registration-status`, `/api/storage/type`, `/api/profile/tips` and `/api/users/{id}/login`.
 - **Custom CSS that names `Inter-latin.woff2` or `Inter-other.woff2`, or turns on Inter's optional alternates such as `ss01`.** Point it at a [TTF file](./reverse-proxy) under `/fonts/`.
 - **You run Flare from the source.** `bun server/prepare.ts` replaces `bun x prisma migrate deploy`, `scripts/migrate-config.js` and `scripts/hash-file-passwords.js`; see [build or run from source](./docker#build-or-run-from-source).
@@ -294,6 +295,22 @@ An older image may not understand a newer database schema. Do not assume changin
 ### PostgreSQL upgrades
 
 Upgrade PostgreSQL separately from Flare. Keeping `postgres:16-alpine` within PostgreSQL 16 is different from changing the database major version. A new major image cannot simply reuse an old major's data directory. Use a planned logical dump/restore or the PostgreSQL-supported upgrade procedure, and test with an isolated restored instance first. Keep database storage private and monitor its own health and disk use.
+
+### Text search index
+
+Two indexes on lowercase file names and the text read in images let PostgreSQL find a word without reading every file. **Files** uses them when a search has three letters or digits in a row. They need PostgreSQL's own `pg_trgm` extension, which the `postgres` images include.
+
+A new installation has them from the start. An upgrade adds them only while the `File` table is smaller than 8 MB, about 5,000 images with 170 words each or 30,000 files without text, because uploads wait while they are built. On a larger table, or when the server doesn't have or allow `pg_trgm`, startup goes on without them: searches find the same files, only slower. Add them yourself while Flare runs. If you aren't sure whether you have them, run the commands anyway; they skip what is already there:
+
+```sh
+docker compose exec db psql -U flare -d flare \
+  -c 'CREATE EXTENSION IF NOT EXISTS pg_trgm' \
+  -c 'CREATE INDEX CONCURRENTLY IF NOT EXISTS "File_name_trgm_idx" ON "File" USING gin (lower("name") gin_trgm_ops)' \
+  -c 'CREATE INDEX CONCURRENTLY IF NOT EXISTS "File_ocrText_trgm_idx" ON "File" USING gin (lower("ocrText") gin_trgm_ops)' \
+  -c 'ANALYZE "File"'
+```
+
+With 200,000 files, 90,000 of them images with text, this takes about 25 seconds and 110 MB of disk space, and uploads go on meanwhile. If it is interrupted, remove both with `DROP INDEX IF EXISTS "File_name_trgm_idx", "File_ocrText_trgm_idx"` before you try again. A backup of a database with the indexes needs `pg_trgm` on the server you restore it to.
 
 ## Secrets and key rotation
 

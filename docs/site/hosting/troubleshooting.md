@@ -209,6 +209,10 @@ Visual search shows only files that clearly look like the words, but it matches 
 
 The model process logs nothing on success. If it exits, the next search or indexing run starts it again. An indexing failure logs `Search indexing failed for a file` with the file ID, which try it was, and the underlying error.
 
+## Searches are slow in a large library
+
+Add the [text search index](./maintenance#text-search-index). An upgrade builds it by itself only in a small library.
+
 ## OCR, expiration, or delivery jobs seem delayed
 
 Flare's application process must remain running for background work. Check startup logs, database reachability, memory pressure, and whether the host sleeps the service. OCR is enabled in Settings → General and may be opted out for an upload. Processing an image takes time and does not guarantee useful extracted text.

@@ -440,7 +440,7 @@ suite('file timeline against disposable PostgreSQL', () => {
       mimeType: 'image/jpeg',
       password: 'hash',
     })
-    await file('2025-01-15T12:00:00.000Z')
+    await file('2025-01-15T12:00:00.000Z', { name: 'ÜBER_100% a\\bcd.png' })
     await file('2025-03-15T12:00:00.000Z', {
       userId: 'timeline-other',
       folderId: 'other-folder',
@@ -453,6 +453,12 @@ suite('file timeline against disposable PostgreSQL', () => {
     })
     for (const params of [
       { search: 'INVOICE' },
+      { search: 'über' },
+      { search: 'BER_1' },
+      { search: 'r%100' },
+      { search: 'A\\\\BCD' },
+      { search: 'a\\bcd' },
+      { search: 'vo' },
       { search: "' OR true --" },
       { types: 'image/jpeg' },
       { types: 'image/png,image/jpeg', visibility: 'private,hasPassword' },
