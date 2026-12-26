@@ -188,6 +188,8 @@ The one exception is a text file that a page or browser shows. From `/raw` and `
 
 The app's scripts and styles are stored in the image as Brotli and gzip and go out that way. If your proxy drops `Accept-Encoding`, for example to compress answers itself, Flare sends them unpacked. It unpacks each one once and keeps it in memory; all of them together take less than 4 MB.
 
+Flare keeps up to 4 MB of finished, gzipped share pages of public files in memory, and sends one again while it would come out the same. Every visit still checks access and counts a view.
+
 Your proxy needs no compression setting for Flare. Caddy's `encode` and nginx's `gzip` leave an answer that already has a `Content-Encoding` as it is. If your proxy compresses file content, those files lose their `Content-Length`; see [downloads show no size or progress](./troubleshooting#downloads-show-no-size-or-progress).
 
 ## Security headers
