@@ -50,7 +50,7 @@ describe('appearance studio', () => {
     )
     const chat = () =>
       within(preview.getByText('In a chat app').closest('figure')!)
-    expect(screen.getByText('Published appearance')).toBeTruthy()
+    screen.getByText('Published appearance')
 
     expect(
       screen
@@ -59,9 +59,9 @@ describe('appearance studio', () => {
     ).toBe('true')
     expect(chat().queryByText('a-little-inspiration.png (1.8 MB)')).toBeNull()
     fireEvent.click(screen.getByRole('button', { name: /Rich embed/ }))
-    expect(chat().getByText('a-little-inspiration.png (1.8 MB)')).toBeTruthy()
-    expect(chat().getByText('Uploaded by you')).toBeTruthy()
-    expect(screen.getByText('Unsaved changes')).toBeTruthy()
+    chat().getByText('a-little-inspiration.png (1.8 MB)')
+    chat().getByText('Uploaded by you')
+    screen.getByText('Unsaved changes')
 
     const title = screen.getByLabelText('Title') as HTMLInputElement
     expect(title.value).toBe('{{filename}} ({{size}})')
@@ -72,11 +72,11 @@ describe('appearance studio', () => {
     fireEvent.change(title, {
       target: { value: '{{filename}} on {{instanceName}}' },
     })
-    expect(chat().getByText('a-little-inspiration.png on Flare')).toBeTruthy()
+    chat().getByText('a-little-inspiration.png on Flare')
     fireEvent.change(screen.getByLabelText('Author'), {
       target: { value: '{{uploader}} · {{views}} views' },
     })
-    expect(chat().getByText('you · 128 views')).toBeTruthy()
+    chat().getByText('you · 128 views')
 
     const personal = screen.getByRole('switch', {
       name: 'Let people design their own',

@@ -101,9 +101,9 @@ describe('AudioPlayer', () => {
 
   it('shows the length once the file reports it', async () => {
     const { announce } = open()
-    expect(screen.getByText('–:––')).toBeTruthy()
+    screen.getByText('–:––')
     await announce('loadedmetadata', { duration: 205 })
-    expect(screen.getByText('3:25')).toBeTruthy()
+    screen.getByText('3:25')
     expect(slider('Seek').disabled).toBe(false)
     expect(slider('Seek').getAttribute('aria-valuetext')).toBe(
       '0 seconds of 3 minutes 25 seconds'

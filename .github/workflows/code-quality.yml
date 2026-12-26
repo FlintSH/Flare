@@ -14,7 +14,19 @@ concurrency:
 
 jobs:
   code-quality:
-    name: Code Quality Checks
+    # Vitest splits files between two runners. Each has its own PostgreSQL.
+    # Run the static checks once, alongside both halves of the suite.
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Static checks and Bun
+            shard: ''
+          - name: Tests (1/2)
+            shard: 1/2
+          - name: Tests (2/2)
+            shard: 2/2
+    name: ${{ matrix.name }}
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -26,6 +38,7 @@ jobs:
       # image downloads while dependencies install; as a service container it
       # held up every step until that download had finished.
       - name: Start PostgreSQL
+        if: matrix.shard != ''
         run: |
           docker run --detach --name postgres \
             --env POSTGRES_USER=flare_test \
@@ -65,10 +78,12 @@ jobs:
       # configuration starts them afresh. Restored after the install, which
       # would otherwise replace node_modules.
       - name: Name the check results
+        if: matrix.shard == ''
         id: check-key
         run: echo "key=checks-${{ runner.os }}-${{ hashFiles('bun.lock', 'package.json', 'tsconfig.json', 'eslint.config.mjs', '.prettierrc.json', '.prettierignore') }}" >> "$GITHUB_OUTPUT"
 
       - name: Restore check results
+        if: matrix.shard == ''
         id: check-cache
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -80,9 +95,11 @@ jobs:
           restore-keys: ${{ steps.check-key.outputs.key }}-
 
       - name: Type Check
+        if: matrix.shard == ''
         run: bun --bun x tsc --noEmit
 
       - name: Test
+        if: matrix.shard != ''
         env:
           PGPASSWORD: public-ci-test-password
           # Each suite uses the database flare_test_<suite> on this server.
@@ -108,24 +125,29 @@ jobs:
           for suite in archive audit avatar customization data_export direct_pool email_auth email_config email_delivery expiry folders invites mcp migrations roles security server setup tags time_zones timeline visual_search access_matrix_account access_matrix_delivery access_matrix_export access_matrix_mcp access_matrix_shares access_matrix_tokens; do
             createdb -h 127.0.0.1 -U flare_test -T flare_migrated "flare_test_$suite"
           done
-          bun x vitest run
+          bun x vitest run --shard=${{ matrix.shard }}
 
       - name: Bun Runtime Tests
+        if: matrix.shard == ''
         run: bun --bun x vitest run __tests__/http/content-length.test.ts __tests__/security/password-hash-bun.test.ts
 
       - name: Lint
+        if: matrix.shard == ''
         run: bun run lint
 
       - name: Check formatting
+        if: matrix.shard == ''
         run: bun run format:check
 
       # Routes, token scopes, permissions and settings the handbook must name.
       - name: Check handbook coverage
+        if: matrix.shard == ''
         run: node docs/site/scripts/check-coverage.mjs
 
       # About a megabyte, so every passing run saves it and the next push to
       # the same pull request rechecks only what changed since this one.
       - name: Save check results
+        if: matrix.shard == ''
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
@@ -133,3 +155,14 @@ jobs:
             node_modules/.cache/eslint
             node_modules/.cache/prettier
           key: ${{ steps.check-key.outputs.key }}-${{ github.sha }}
+
+  # Branch protection requires this name. A skipped or failed shard must
+  # never leave the required check green.
+  result:
+    name: Code Quality Checks
+    needs: code-quality
+    if: always()
+    runs-on: ubuntu-latest
+    permissions: {}
+    steps:
+      - run: test "${{ needs.code-quality.result }}" = success

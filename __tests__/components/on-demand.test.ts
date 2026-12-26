@@ -56,7 +56,7 @@ describe('onDemand', () => {
     await act(async () => requests[0].resolve(Dialog))
     expect(open).toHaveBeenCalledTimes(1)
     // A component that was already on the page shows its dialog too.
-    expect(screen.getByText('Move files')).toBeTruthy()
+    screen.getByText('Move files')
 
     Lazy.show(open)
     expect(open).toHaveBeenCalledTimes(2)

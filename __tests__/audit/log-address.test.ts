@@ -145,9 +145,7 @@ describe('audit log address', () => {
     view.rerender(log())
     expect(search().value).toBe('profile draft')
     expect(applied()).toEqual(['Search: profile'])
-    expect(
-      screen.getByText('Apply filters to update the results.')
-    ).toBeTruthy()
+    screen.getByText('Apply filters to update the results.')
     // Nothing was read again.
     expect(asked.length).toBe(requests)
   })

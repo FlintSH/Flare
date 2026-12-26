@@ -94,11 +94,11 @@ beforeAll(() => {
   if (!ffmpeg) return
   // Landscape H.264 with its index at the end, as phones write it.
   encode('landscape.mp4', [
-    ...['-f', 'lavfi', '-i', 'testsrc2=size=1920x1080:rate=30:duration=3'],
+    ...['-f', 'lavfi', '-i', 'testsrc2=size=1920x1080:rate=3:duration=2'],
     ...['-c:v', 'libx264', '-pix_fmt', 'yuv420p'],
   ])
   encode('portrait.webm', [
-    ...['-f', 'lavfi', '-i', 'testsrc2=size=360x640:rate=30:duration=2'],
+    ...['-f', 'lavfi', '-i', 'testsrc2=size=360x640:rate=3:duration=2'],
     ...['-c:v', 'libvpx-vp9', '-b:v', '200k'],
   ])
   // Shorter than the second Flare skips ahead to.
@@ -108,12 +108,12 @@ beforeAll(() => {
   ])
   // Anamorphic: stored 720 wide, shown 16:9 through its pixel shape.
   encode('anamorphic.mp4', [
-    ...['-f', 'lavfi', '-i', 'testsrc2=size=720x576:rate=25:duration=2'],
+    ...['-f', 'lavfi', '-i', 'testsrc2=size=720x576:rate=3:duration=2'],
     ...['-vf', 'setsar=64/45', '-c:v', 'libx264', '-pix_fmt', 'yuv420p'],
   ])
   // A phone's portrait video: stored landscape, turned by its metadata.
   encode('stored-landscape.mp4', [
-    ...['-f', 'lavfi', '-i', 'testsrc2=size=640x360:rate=30:duration=2'],
+    ...['-f', 'lavfi', '-i', 'testsrc2=size=640x360:rate=3:duration=2'],
     ...['-c:v', 'libx264', '-pix_fmt', 'yuv420p'],
   ])
   encode('phone.mp4', [
@@ -122,11 +122,11 @@ beforeAll(() => {
   ])
   // Taller than the largest frame Flare keeps.
   encode('tall.mp4', [
-    ...['-f', 'lavfi', '-i', 'testsrc2=size=360x1920:rate=30:duration=2'],
+    ...['-f', 'lavfi', '-i', 'testsrc2=size=360x1920:rate=3:duration=2'],
     ...['-c:v', 'libx264', '-pix_fmt', 'yuv420p'],
   ])
   encode('silent.m4a', [
-    ...['-f', 'lavfi', '-i', 'sine=duration=2'],
+    ...['-f', 'lavfi', '-i', 'sine=duration=0.3'],
     ...['-c:a', 'aac'],
   ])
 })

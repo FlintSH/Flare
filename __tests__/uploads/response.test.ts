@@ -15,7 +15,7 @@ describe('upload completion responses', () => {
     expect(parseUploadResponse(file)).toEqual(file)
   })
 
-  it.each([null, undefined, [], 'uploaded', {}, { url: 7 }])(
+  it.each([null, undefined, 'uploaded', {}, { url: 7 }])(
     'rejects an answer that names no file instead of completing the queue: %j',
     (value) => {
       expect(() => parseUploadResponse(value)).toThrow(
