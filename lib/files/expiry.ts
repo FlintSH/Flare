@@ -451,17 +451,20 @@ async function recordFailure(job: Event, claimedAt: Date, error: unknown) {
   return { eventType: job.type, retry }
 }
 
-export async function processDueExpirations(): Promise<void> {
+/** Applies the 10 oldest due jobs; true when more may be due right now. */
+export async function processDueExpirations(): Promise<boolean> {
   const due = await prisma.event.findMany({
     where: dueJobs(Date.now()),
     orderBy: [{ scheduledAt: 'asc' }, { id: 'asc' }],
     take: BATCH,
   })
+  let applied = 0
   for (const job of due) {
     const claimedAt = await claim(job)
     if (!claimedAt) continue
     try {
       await applyFileExpiration(job)
+      applied++
     } catch (error) {
       await recordAudit({
         action: 'event.failed',
@@ -474,6 +477,8 @@ export async function processDueExpirations(): Promise<void> {
       })
     }
   }
+  // With storage down every job fails, and those behind them can wait.
+  return due.length === BATCH && applied > 0
 }
 
 /** Delete jobs 30 days after they finish; true when more may remain. */

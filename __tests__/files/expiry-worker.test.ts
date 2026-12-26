@@ -20,7 +20,7 @@ let worker: ReturnType<typeof startFileExpiryWorker> | undefined
 beforeEach(() => {
   vi.useFakeTimers()
   vi.resetAllMocks()
-  mocks.process.mockResolvedValue(undefined)
+  mocks.process.mockResolvedValue(false)
   mocks.prune.mockResolvedValue(false)
 })
 afterEach(() => {
@@ -43,6 +43,17 @@ describe('file expiry poller', () => {
     expect(mocks.prune).toHaveBeenCalledTimes(1)
     await vi.advanceTimersByTimeAsync(3_600_000)
     expect(mocks.prune).toHaveBeenCalledTimes(2)
+  })
+
+  it('goes on at once while more files are due, then polls as before', async () => {
+    mocks.process.mockResolvedValueOnce(true).mockResolvedValueOnce(true)
+    worker = startFileExpiryWorker()
+    await vi.advanceTimersByTimeAsync(5_010)
+    expect(mocks.process).toHaveBeenCalledTimes(3)
+    await vi.advanceTimersByTimeAsync(4_900)
+    expect(mocks.process).toHaveBeenCalledTimes(3)
+    await vi.advanceTimersByTimeAsync(100)
+    expect(mocks.process).toHaveBeenCalledTimes(4)
   })
 
   it('keeps pruning on the next poll while full batches remain', async () => {
