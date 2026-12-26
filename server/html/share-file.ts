@@ -11,7 +11,7 @@ import {
 } from '@/components/shared/public-classes'
 import { buttonVariants } from '@/components/ui/button-variants'
 
-import { recordAudit } from '@/lib/audit'
+import { recordAudit, recordAuditRead } from '@/lib/audit'
 import { getConfig } from '@/lib/config'
 import { resolveShareStyle } from '@/lib/customization/defaults'
 import type { AppearanceDocument, ShareStyle } from '@/lib/customization/schema'
@@ -615,7 +615,7 @@ export async function renderFileSharePage(
     request.headers
   )
 
-  await recordAudit({
+  await (access.allowed ? recordAuditRead : recordAudit)({
     action: 'file.view',
     category: 'files',
     outcome: access.allowed ? 'success' : 'denied',

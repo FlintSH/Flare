@@ -39,13 +39,14 @@ const state = vi.hoisted(() => ({
 const db = vi.hoisted(() => ({
   findFile: vi.fn(),
   findOwner: vi.fn(),
-  update: vi.fn(),
+  count: vi.fn(),
 }))
 
 vi.mock('@/lib/auth', () => ({ getAccessSession: async () => null }))
+vi.mock('@/lib/database/counts', () => ({ countFile: db.count }))
 vi.mock('@/lib/database/prisma', () => ({
   prisma: {
-    file: { findUnique: db.findFile, update: db.update },
+    file: { findUnique: db.findFile },
     user: { findUnique: db.findOwner },
   },
 }))
@@ -119,7 +120,6 @@ beforeEach(() => {
     async ({ where }: { where: { vanityId: string } }) =>
       state.owners.get(where.vanityId) ?? null
   )
-  db.update.mockResolvedValue(undefined)
 })
 // A file that was served is recorded after its response; keep that event out
 // of the next test's list.
@@ -174,7 +174,7 @@ describe('refusals', () => {
         targetId: 'file-1',
       }),
     ])
-    expect(db.update).not.toHaveBeenCalled()
+    expect(db.count).not.toHaveBeenCalled()
   })
 
   it('keeps the /direct lookup refusal without a cache directive', async () => {
@@ -297,9 +297,7 @@ describe('a stored object that is gone', () => {
       )
       state.provider = storage
       expect((await request()).status).toBe(404)
-      expect(db.update).not.toHaveBeenCalledWith(
-        expect.objectContaining({ data: { views: { increment: 1 } } })
-      )
+      expect(db.count).not.toHaveBeenCalled()
     }
   )
 
@@ -341,10 +339,7 @@ describe('downloads', () => {
     expect(response.headers.get('accept-ranges')).toBe('bytes')
     expect(response.headers.get('content-range')).toBeNull()
     expect(await response.text()).toBe(bytes.toString())
-    expect(db.update).toHaveBeenCalledWith({
-      where: { id: 'file-1' },
-      data: { downloads: { increment: 1 } },
-    })
+    expect(db.count).toHaveBeenCalledExactlyOnceWith('file-1', 'downloads')
   })
 
   it('name the file for every browser', async () => {

@@ -41,19 +41,15 @@ const fixture = {
 }
 
 vi.mock('@/lib/auth', () => ({ getAccessSession: async () => null }))
+vi.mock('@/lib/database/counts', () => ({
+  countFile: async (_id: string, total: 'views' | 'downloads') => {
+    state[total]++
+  },
+}))
 vi.mock('@/lib/database/prisma', () => ({
   prisma: {
     file: {
       findUnique: async () => fixture,
-      update: async ({
-        data,
-      }: {
-        data: { views?: { increment: number }; downloads?: object }
-      }) => {
-        if (data.views) state.views++
-        if (data.downloads) state.downloads++
-        return fixture
-      },
     },
   },
 }))

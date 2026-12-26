@@ -11,6 +11,8 @@ type BunSqlClient = InstanceType<BunSqlConstructor>
 type BunSqlOptions = SQL.PostgresOrMySQLOptions
 
 const DEFAULT_POOL_MAX = 4
+/** Connections for writes, beside those for reads. */
+const WRITE_MAX = 2
 const MAX_POOL_LIMIT = 100
 const DEFAULT_IDLE_TIMEOUT_SECONDS = 30
 const DEFAULT_CONNECTION_TIMEOUT_SECONDS = 10
@@ -33,17 +35,21 @@ export interface DirectPoolPlan {
   verify: boolean
   /** The certificate authority to verify against (`sslcert`). */
   caFile?: string
-  /** Most connections the pool opens. */
+  /** Most connections the pool opens for reads. */
   max: number
 }
 
 export type DirectPoolSetup =
   { ok: true; plan: DirectPoolPlan } | { ok: false; reason: string }
 
-/** Runs one parameterized query on the direct pool. */
+/**
+ * Runs one parameterized query on the direct pool. A `write` runs on
+ * connections of its own, so one that waits never holds up a read.
+ */
 export type DirectQuery = <R = Record<string, unknown>>(
   text: string,
-  values: unknown[]
+  values: unknown[],
+  kind?: 'write'
 ) => Promise<R[]>
 
 // Prisma ignores these, or they tune only its own pool, so the direct pool
@@ -236,6 +242,8 @@ export function planDirectPool(
   }
 }
 
+type DirectClient = { sql: BunSqlClient; running: number }
+
 /**
  * Bun.SQL opens every connection of a pool at its first query. Each client
  * here holds one connection, and the pool adds a client only while all of
@@ -243,7 +251,8 @@ export function planDirectPool(
  * `idleTimeout` and opens it again for its next query.
  */
 class DirectPool {
-  private readonly clients: { sql: BunSqlClient; running: number }[]
+  private readonly clients: DirectClient[]
+  private readonly writers: DirectClient[] = []
 
   constructor(
     private readonly open: () => BunSqlClient,
@@ -253,8 +262,15 @@ class DirectPool {
     this.clients = [{ sql: first, running: 0 }]
   }
 
-  async query<R>(text: string, values: unknown[]): Promise<R[]> {
-    const client = this.pick()
+  async query<R>(
+    text: string,
+    values: unknown[],
+    kind?: 'write'
+  ): Promise<R[]> {
+    const client =
+      kind === 'write'
+        ? this.pick(this.writers, Math.min(this.max, WRITE_MAX))
+        : this.pick(this.clients, this.max)
     client.running++
     try {
       return Array.from(await client.sql.unsafe(text, values))
@@ -263,21 +279,23 @@ class DirectPool {
     }
   }
 
-  private pick() {
-    let least = this.clients[0]
-    for (const client of this.clients) {
+  private pick(clients: DirectClient[], max: number) {
+    let least = clients[0]
+    for (const client of clients) {
       if (client.running === 0) return client
       if (client.running < least.running) least = client
     }
-    if (this.clients.length >= this.max) return least
+    if (clients.length >= max) return least
     const added = { sql: this.open(), running: 0 }
-    this.clients.push(added)
+    clients.push(added)
     return added
   }
 
   async close() {
     await Promise.allSettled(
-      this.clients.map(({ sql }) => sql.close({ timeout: 5 }))
+      [...this.clients, ...this.writers].map(({ sql }) =>
+        sql.close({ timeout: 5 })
+      )
     )
   }
 }
@@ -416,6 +434,22 @@ export function openDirectPool(): void {
 }
 
 /**
+ * Whether PostgreSQL surely saved nothing of the query that failed: it was
+ * starting (57P03), ended the connection because it was stopping (57P01), or
+ * never accepted one.
+ */
+export function neverSaved(error: unknown): boolean {
+  const state = (error as { errno?: unknown } | null)?.errno
+  const code = errorCode(error)
+  return (
+    state === '57P01' ||
+    state === '57P03' ||
+    code === 'ERR_POSTGRES_CONNECTION_REFUSED' ||
+    code === 'ERR_POSTGRES_CONNECTION_TIMEOUT'
+  )
+}
+
+/**
  * Runs a hot query through the direct `Bun.SQL` pool when it is connected,
  * and through Prisma otherwise or when it fails there. Off in test runs, so
  * mocked Prisma unit tests stay authoritative.
@@ -426,12 +460,12 @@ export function openDirectPool(): void {
 export async function viaDirectPool<T>(
   fast: (query: DirectQuery) => Promise<T>,
   fallback: () => Promise<T>,
-  afterLostConnection: () => Promise<T> = fallback
+  afterLostConnection: (error: unknown) => Promise<T> = fallback
 ): Promise<T> {
   const pool = readyPool()
   if (!pool) return fallback()
   try {
-    return await fast((text, values) => pool.query(text, values))
+    return await fast((...query) => pool.query(...query))
   } catch (error) {
     // An ordinary query error leaves the connection usable. Anything else,
     // such as a refused or dropped connection, pauses the pool.
@@ -444,7 +478,7 @@ export async function viaDirectPool<T>(
       logger.warn(
         `Direct PostgreSQL pool failed: ${describe(error)}. File delivery and short links use Prisma's pool for 30 seconds.`
       )
-      return afterLostConnection()
+      return afterLostConnection(error)
     }
     return fallback()
   }

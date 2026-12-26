@@ -2,7 +2,9 @@ import { Prisma } from '@prisma/client'
 import { nanoid } from 'nanoid'
 
 import { setAuditTarget } from '@/lib/audit'
+import { countClick } from '@/lib/database/counts'
 import { lockShortCode } from '@/lib/database/locks'
+import { viaDirectPool } from '@/lib/database/pg'
 import { prisma } from '@/lib/database/prisma'
 import { HttpError } from '@/lib/http/errors'
 import { pageWindow } from '@/lib/http/pagination'
@@ -235,30 +237,31 @@ export async function deleteAccountShortLink(userId: string, id: string) {
   if (!count) throw new HttpError(404, 'URL not found')
 }
 
-/**
- * The destination for a code, counting the click unless `countClick` is
- * false; null for an unknown code.
- */
+/** The destination for a code, counting the click; null for an unknown code. */
 export async function followShortLink(
-  shortCode: string,
-  { countClick = true }: { countClick?: boolean } = {}
+  shortCode: string
 ): Promise<string | null> {
-  const link = await prisma.shortenedUrl.findUnique({
-    where: { shortCode },
-    select: { id: true, shortCode: true, targetUrl: true },
-  })
-  if (!link) return null
-  if (countClick)
-    try {
-      await prisma.shortenedUrl.update({
-        where: { id: link.id },
-        data: { clicks: { increment: 1 } },
+  const link = await viaDirectPool(
+    async (query) => {
+      const [found] = await query<{
+        id: string
+        shortCode: string
+        targetUrl: string
+      }>(
+        `SELECT "id", "shortCode", "targetUrl" FROM "ShortenedUrl"
+         WHERE "shortCode" = $1`,
+        [shortCode]
+      )
+      return found ?? null
+    },
+    () =>
+      prisma.shortenedUrl.findUnique({
+        where: { shortCode },
+        select: { id: true, shortCode: true, targetUrl: true },
       })
-    } catch (error) {
-      // Deleted between the read and the click update.
-      if (recordNotFound(error)) return null
-      throw error
-    }
+  )
+  if (!link) return null
+  await countClick(link.id)
   // The click counter is not a separate change event; the request's audit
   // event names the link instead.
   setAuditTarget({ type: 'link', id: link.id, name: link.shortCode })

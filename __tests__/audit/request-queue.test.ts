@@ -1,4 +1,4 @@
-import type { Prisma } from '@prisma/client'
+import type { Prisma, PrismaClient } from '@prisma/client'
 import { setImmediate as nextTurn } from 'node:timers/promises'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -12,6 +12,7 @@ import {
   setAuditTarget,
 } from '@/lib/audit'
 import { auditContext } from '@/lib/audit/context'
+import { withPrismaAudit } from '@/lib/audit/prisma'
 import { oncePerRequest } from '@/lib/runtime/request-scope'
 
 type Row = Prisma.AuditEventCreateManyInput
@@ -105,6 +106,25 @@ describe('successful reads recorded after the response', () => {
         method: 'POST',
       }),
     ])
+  })
+
+  it('gives reads to their own writer and waits for everything else', async () => {
+    const writeReads = vi.fn<(batch: Row[]) => Promise<void>>()
+    configureAuditWriter(write, writeMany, writeReads)
+    await send(ok)
+    await auditSettled()
+    expect(writeReads).toHaveBeenCalledExactlyOnceWith([
+      expect.objectContaining({ action: 'http.get', outcome: 'success' }),
+    ])
+    expect(events).toEqual([])
+
+    await send(ok, { method: 'POST' })
+    await send(() => new Response(null, { status: 403 }))
+    expect(events).toEqual([
+      expect.objectContaining({ action: 'http.post', outcome: 'success' }),
+      expect.objectContaining({ action: 'http.get', outcome: 'denied' }),
+    ])
+    expect(writeReads).toHaveBeenCalledOnce()
   })
 
   it('writes reads that finish together with one batch', async () => {
@@ -397,6 +417,61 @@ describe('a log that cannot be written', () => {
     expect(events).toHaveLength(2)
     expect(error).toHaveBeenCalledOnce()
   })
+
+  it('keeps reads while the database is away and writes them once', async () => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const createMany = vi.fn().mockResolvedValue({ count: 1 })
+    const base = {
+      $extends: () => ({}),
+      $transaction: (run: (tx: object) => unknown) =>
+        run({ auditEvent: { createMany } }),
+    }
+    withPrismaAudit(base as unknown as PrismaClient)
+    createMany
+      .mockRejectedValueOnce(
+        Object.assign(new Error('closed'), { code: 'P1017' })
+      )
+      .mockRejectedValueOnce(
+        Object.assign(new Error("Can't reach database server"), {
+          name: 'PrismaClientInitializationError',
+        })
+      )
+      .mockRejectedValueOnce(
+        Object.assign(new Error('FATAL: the database system is starting up'), {
+          name: 'PrismaClientUnknownRequestError',
+        })
+      )
+    await send(ok)
+    await auditSettled()
+    expect(createMany).toHaveBeenCalledTimes(4)
+    // The same ID each time, so a write that was saved after all adds nothing.
+    const [[first], , , [last]] = createMany.mock.calls
+    expect(last).toEqual(first)
+    expect(last).toMatchObject({
+      data: [{ id: expect.any(String), action: 'http.get' }],
+      skipDuplicates: true,
+    })
+    expect(error).not.toHaveBeenCalled()
+
+    // What the database refuses for another reason holds up no other read.
+    createMany.mockRejectedValueOnce(new Error('secret database URL'))
+    await send(ok)
+    await auditSettled()
+    expect(error).toHaveBeenCalledExactlyOnceWith(FAILED)
+    expect(createMany).toHaveBeenCalledTimes(5)
+  })
+
+  it('does not hold up a stopping server while the database is away', async () => {
+    let answer!: () => void
+    writeMany.mockImplementationOnce(
+      () => new Promise((resolve) => (answer = resolve))
+    )
+    await Promise.all([send(ok), send(ok)])
+    const started = Date.now()
+    await auditSettled()
+    expect(Date.now() - started).toBeLessThan(6_000)
+    answer()
+  }, 10_000)
 
   it('reports details it cannot record instead of failing the operation', async () => {
     const error = vi.spyOn(console, 'error').mockImplementation(() => {})

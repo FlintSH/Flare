@@ -30,6 +30,8 @@ async function untilPool(limitMs: number): Promise<number | null> {
 }
 
 async function open(shortCode: string) {
+  // A click opens a connection for writes, which `lazy` doesn't count.
+  if (scenario === 'lazy') return
   const started = Date.now()
   const response = await follow(
     new Request(`http://localhost/u/${shortCode}`),

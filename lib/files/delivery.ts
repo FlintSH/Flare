@@ -4,6 +4,7 @@ import type { Readable } from 'node:stream'
 
 import { setAuditOutcome, setAuditTarget } from '@/lib/audit'
 import { getAccessSession } from '@/lib/auth'
+import { countFile } from '@/lib/database/counts'
 import { type DirectQuery, viaDirectPool } from '@/lib/database/pg'
 import { prisma } from '@/lib/database/prisma'
 import { parseByteRange } from '@/lib/http/byte-range'
@@ -425,142 +426,19 @@ export async function checkPageAccess(
   return { session, access }
 }
 
-type CounterWaiter = {
-  resolve: () => void
-  reject: (error: unknown) => void
-  cleanup: () => void
-}
-
-type PendingCount = {
-  views: number
-  downloads: number
-  waiters: Set<CounterWaiter>
-}
-
-type CounterEntry = {
-  inFlight: Promise<void>
-  pending?: PendingCount
-}
-
-// A burst of concurrent reads or downloads on one hot file uses at most one
-// database row update at a time across both counters. Waiters live in detachable
-// sets so timed-out or disconnected callers release their callbacks immediately.
-const counterBatches = new Map<string, CounterEntry>()
-
-function settleCounterWaiters(waiters: Set<CounterWaiter>, error?: unknown) {
-  const snapshot = [...waiters]
-  waiters.clear()
-  for (const waiter of snapshot) {
-    waiter.cleanup()
-    if (error !== undefined) waiter.reject(error)
-    else waiter.resolve()
-  }
-}
-
-function waitForCounter(
-  waiters: Set<CounterWaiter>,
-  signal?: AbortSignal,
-  onDetach?: () => void
-): Promise<void> {
-  return new Promise<void>((resolve, reject) => {
-    const onAbort = () => {
-      if (!waiters.delete(waiter)) return
-      onDetach?.()
-      reject(signal!.reason)
-    }
-    const waiter: CounterWaiter = {
-      resolve,
-      reject,
-      cleanup: () => signal?.removeEventListener('abort', onAbort),
-    }
-    waiters.add(waiter)
-    signal?.addEventListener('abort', onAbort, { once: true })
-  })
-}
-
-async function writeCount(
-  id: string,
-  views: number,
-  downloads: number
-): Promise<void> {
-  const data: Prisma.FileUpdateInput = {}
-  if (views > 0) data.views = { increment: views }
-  if (downloads > 0) data.downloads = { increment: downloads }
-  await prisma.file.update({ where: { id }, data })
-}
-
+/** Counts nothing for a visitor who left or a file that took too long. */
 async function count(
   id: string,
   total: 'views' | 'downloads',
-  signal?: AbortSignal
-): Promise<void> {
-  signal?.throwIfAborted()
-  const existing = counterBatches.get(id)
-  if (!existing) {
-    const entry: CounterEntry = { inFlight: Promise.resolve() }
-    const advance = () => {
-      const next = entry.pending
-      if (!next) {
-        if (counterBatches.get(id) === entry) counterBatches.delete(id)
-        return
-      }
-      entry.pending = undefined
-      if (next.views <= 0 && next.downloads <= 0) {
-        settleCounterWaiters(next.waiters)
-        advance()
-        return
-      }
-      entry.inFlight = writeCount(id, next.views, next.downloads).then(
-        () => {
-          settleCounterWaiters(next.waiters)
-          advance()
-        },
-        (error: unknown) => {
-          settleCounterWaiters(next.waiters, error)
-          advance()
-        }
-      )
-    }
-    const firstWaiters = new Set<CounterWaiter>()
-    const wait = waitForCounter(firstWaiters, signal)
-    entry.inFlight = writeCount(
-      id,
-      total === 'views' ? 1 : 0,
-      total === 'downloads' ? 1 : 0
-    ).then(
-      () => {
-        settleCounterWaiters(firstWaiters)
-        advance()
-      },
-      (error: unknown) => {
-        settleCounterWaiters(firstWaiters, error)
-        advance()
-      }
-    )
-    counterBatches.set(id, entry)
-    return await wait
-  }
-
-  let pending = existing.pending
-  if (!pending) {
-    pending = { views: 0, downloads: 0, waiters: new Set() }
-    existing.pending = pending
-  }
-  pending[total]++
-  const batch = pending
-
-  return await waitForCounter(batch.waiters, signal, () => {
-    if (existing.pending === batch) batch[total] = Math.max(0, batch[total] - 1)
-  })
+  signal: AbortSignal
+) {
+  signal.throwIfAborted()
+  await countFile(id, total)
 }
 
 /** A share page adds a view only when its visitor may see the file. */
 export function countView(id: string) {
-  return count(
-    id,
-    'views',
-    AbortSignal.timeout(FILE_STREAM_LIMITS.prepareTimeoutMs)
-  )
+  return countFile(id, 'views')
 }
 
 export type Delivery = {

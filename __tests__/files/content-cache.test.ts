@@ -23,6 +23,7 @@ vi.mock('@/lib/auth', () => ({ getAccessSession: mocks.session }))
 vi.mock('@/lib/database/prisma', () => ({
   prisma: { file: { findUnique: mocks.findUnique, update: mocks.update } },
 }))
+vi.mock('@/lib/database/counts', () => ({ countFile: mocks.update }))
 vi.mock('@/lib/storage', () => ({
   getStorageProvider: async () => ({
     getFileSize: mocks.size,

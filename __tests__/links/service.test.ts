@@ -1,12 +1,10 @@
 import { Prisma } from '@prisma/client'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { type AuditContext, auditContext } from '@/lib/audit/context'
 import {
   createShortLink,
   deleteOwnShortLink,
   findAccountShortLink,
-  followShortLink,
   listAccountShortLinks,
   listOwnShortLinks,
   updateOwnShortLink,
@@ -286,33 +284,5 @@ describe('moderating an account', () => {
     expect(links.count).toHaveBeenLastCalledWith({
       where: { userId: 'member' },
     })
-  })
-})
-
-describe('following a short link', () => {
-  it('looks the link up without counting the click when asked to', async () => {
-    links.findUnique.mockResolvedValue(stored)
-    const request: AuditContext = {}
-    const target = await auditContext.run(request, () =>
-      followShortLink('aB3_dE', { countClick: false })
-    )
-    expect(target).toBe(stored.targetUrl)
-    expect(links.update).not.toHaveBeenCalled()
-    expect(request).toMatchObject({
-      targetType: 'link',
-      targetId: 'cm_link',
-      targetName: 'aB3_dE',
-    })
-  })
-
-  it('returns null when a link is deleted between lookup and click increment', async () => {
-    links.findUnique.mockResolvedValue(stored)
-    links.update.mockRejectedValue(prismaError('P2025'))
-    const request: AuditContext = {}
-    const target = await auditContext.run(request, () =>
-      followShortLink('aB3_dE')
-    )
-    expect(target).toBeNull()
-    expect(request.targetId).toBeUndefined()
   })
 })

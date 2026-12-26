@@ -92,7 +92,11 @@ const safeField = /^[a-zA-Z][a-zA-Z0-9_.]{0,99}$/
 
 export function auditText(value: unknown, limit = 300): string | undefined {
   if (typeof value !== 'string') return undefined
-  return value.replace(/[\u0000-\u001f\u007f]/g, ' ').slice(0, limit)
+  // Cutting can leave half an emoji, which PostgreSQL refuses.
+  return value
+    .replace(/[\u0000-\u001f\u007f]/g, ' ')
+    .slice(0, limit)
+    .toWellFormed()
 }
 
 export function sanitizeAuditDetails(

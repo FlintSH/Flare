@@ -11,15 +11,15 @@ import { FILE_PASSWORD_ATTEMPTS } from '@/lib/files/password-attempts'
 
 const mocks = vi.hoisted(() => ({
   file: null as Record<string, unknown> | null,
-  update: vi.fn(),
+  count: vi.fn(),
 }))
 
 vi.mock('@/lib/auth', () => ({ getAccessSession: async () => null }))
+vi.mock('@/lib/database/counts', () => ({ countFile: mocks.count }))
 vi.mock('@/lib/database/prisma', () => ({
   prisma: {
     file: {
       findUnique: async () => mocks.file,
-      update: mocks.update,
     },
   },
 }))
@@ -79,7 +79,7 @@ async function exhaust() {
 
 beforeEach(() => {
   configureAuditWriter(async () => undefined)
-  mocks.update.mockReset()
+  mocks.count.mockReset()
 })
 
 describe('paused file password checks over HTTP', () => {
@@ -90,7 +90,7 @@ describe('paused file password checks over HTTP', () => {
     const response = await raw(password)
     expect(response.status).toBe(429)
     expect(Number(response.headers.get('retry-after'))).toBeGreaterThan(14 * 60)
-    expect(mocks.update).not.toHaveBeenCalled()
+    expect(mocks.count).not.toHaveBeenCalled()
   })
 
   it('keeps thumbnails private while telling the client when to retry', async () => {
