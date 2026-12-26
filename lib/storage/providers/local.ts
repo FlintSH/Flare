@@ -505,6 +505,10 @@ export class LocalStorageProvider implements StorageProvider {
     const fullPath = workingPath(validPath)
     signal?.throwIfAborted()
     await unlink(fullPath)
+    // An upload's own folder goes with it. Folders that uploads share stay:
+    // one could be about to write there.
+    if (/^uploads\/[^/]+\/[\da-f-]{36}\/[^/]+$/.test(validPath))
+      await rmdir(dirname(fullPath)).catch(() => {})
   }
 
   async getFileStream(
@@ -701,8 +705,9 @@ export class LocalStorageProvider implements StorageProvider {
     while (current.startsWith(uploadsRoot) && !protectedDirs.has(current)) {
       try {
         await rmdir(current)
-      } catch {
-        break
+      } catch (error) {
+        // `deleteFile` may have removed the upload's own folder.
+        if ((error as NodeJS.ErrnoException).code !== 'ENOENT') break
       }
       current = dirname(current)
     }
