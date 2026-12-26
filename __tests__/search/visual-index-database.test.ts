@@ -392,6 +392,25 @@ suite('visual search indexing against disposable PostgreSQL', () => {
     ).toEqual([['theirs', null]])
   })
 
+  it('counts a file both waiting and given up on under each, and its account once', async () => {
+    await settings(true, false)
+    await prisma.searchIndexFailure.createMany({
+      data: ['photo-old', 'clip'].map((fileId) => ({
+        fileId,
+        userId: owner,
+        error: 'model crashed',
+        gaveUpAt: new Date(),
+      })),
+    })
+    await setFile('photo-old', { searchIndexPendingAt: new Date() })
+    expect(await indexer.searchIndexStatus(everything)).toMatchObject({
+      queued: 1,
+      failed: 2,
+      accountCount: 1,
+      accounts: [{ id: owner, waiting: 1, failed: 2 }],
+    })
+  })
+
   it('scores only the account’s own files, and sees new and deleted ones', async () => {
     await settings(true, false)
     await indexer.queueExistingFiles()

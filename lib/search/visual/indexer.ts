@@ -723,22 +723,34 @@ export async function searchIndexStatus(
       queued: bigint
     }[]
   >(Prisma.sql`
-    SELECT
-      count(*) FILTER (WHERE ${VISUAL_FILES}) AS visual,
-      count(v."fileId") FILTER (WHERE v.frames > 0) AS indexed,
-      count(v."fileId") FILTER (WHERE v.frames = 0) AS unreadable,
-      count(*) FILTER (WHERE ${TEXT_IMAGES}) AS images,
-      count(*) FILTER (
-        WHERE ${TEXT_IMAGES} AND f."ocrModel" = ${OCR_MODEL.id}
-      ) AS read,
-      count(*) FILTER (
-        WHERE ${TEXT_NOT_CURRENT} AND f."ocrConfidence" IS NOT NULL
-      ) AS older,
-      count(*) FILTER (WHERE ${waiting}) AS queued
-    FROM "File" f
-    LEFT JOIN "FileVisualIndex" v
-      ON v."fileId" = f.id AND v.model = ${VISUAL_MODEL.id}
+    SELECT * FROM (
+      SELECT
+        count(*) FILTER (WHERE ${VISUAL_FILES}) AS visual,
+        count(*) FILTER (WHERE ${TEXT_IMAGES}) AS images,
+        count(*) FILTER (
+          WHERE ${TEXT_IMAGES} AND f."ocrModel" = ${OCR_MODEL.id}
+        ) AS read,
+        count(*) FILTER (
+          WHERE ${TEXT_NOT_CURRENT} AND f."ocrConfidence" IS NOT NULL
+        ) AS older,
+        count(*) FILTER (WHERE ${waiting}) AS queued
+      FROM "File" f
+    ) files, (
+      SELECT
+        count(*) FILTER (WHERE frames > 0) AS indexed,
+        count(*) FILTER (WHERE frames = 0) AS unreadable
+      FROM "FileVisualIndex" WHERE model = ${VISUAL_MODEL.id}
+    ) vectors
   `)
+  // The files waiting, then the files given up on, each found by its own index.
+  // Asked for with an OR across the two tables, PostgreSQL reads every file.
+  const unfinished = Prisma.sql`(
+    SELECT f."userId", true AS waits FROM "File" f WHERE ${waiting}
+    UNION ALL
+    SELECT f."userId", false
+    FROM "SearchIndexFailure" s JOIN "File" f ON f.id = s."fileId"
+    WHERE s."gaveUpAt" IS NOT NULL
+  ) unfinished`
   const [accounts, [accountCount], failures, failed] = await Promise.all([
     !viewer.accounts
       ? []
@@ -752,22 +764,17 @@ export async function searchIndexStatus(
           }[]
         >(Prisma.sql`
       SELECT u.id, u.name, u.email, w.waiting, w.failed FROM (
-        SELECT f."userId",
-          count(*) FILTER (WHERE ${waiting}) AS waiting,
-          count(s."fileId") FILTER (WHERE s."gaveUpAt" IS NOT NULL) AS failed
-        FROM "File" f
-        LEFT JOIN "SearchIndexFailure" s ON s."fileId" = f.id
-        WHERE ${waiting} OR s."gaveUpAt" IS NOT NULL
-        GROUP BY f."userId"
+        SELECT "userId",
+          count(*) FILTER (WHERE waits) AS waiting,
+          count(*) FILTER (WHERE NOT waits) AS failed
+        FROM ${unfinished}
+        GROUP BY "userId"
       ) w JOIN "User" u ON u.id = w."userId"
       ORDER BY w.waiting DESC, w.failed DESC, u.id
       LIMIT ${LISTED}
     `),
     prisma.$queryRaw<{ count: bigint }[]>(Prisma.sql`
-      SELECT count(DISTINCT f."userId") AS count
-      FROM "File" f
-      LEFT JOIN "SearchIndexFailure" s ON s."fileId" = f.id
-      WHERE ${waiting} OR s."gaveUpAt" IS NOT NULL
+      SELECT count(DISTINCT "userId") AS count FROM ${unfinished}
     `),
     !viewer.files
       ? []
