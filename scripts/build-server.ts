@@ -145,7 +145,7 @@ process.env.NODE_ENV = 'production'
 await rm(SERVER_DIR, { recursive: true, force: true })
 
 await bundle({
-  entrypoints: ['server/index.ts', 'server/prepare.ts'],
+  entrypoints: ['server/index.ts', 'server/prepare.ts', 'server/start.ts'],
   splitting: true,
   naming: { entry: '[name].mjs', chunk: 'chunks/[name]-[hash].mjs' },
 })

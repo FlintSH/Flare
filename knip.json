@@ -1,7 +1,7 @@
 {
   "$schema": "https://unpkg.com/knip@5/schema.json",
   "entry": [
-    "server/{index,prepare}.ts",
+    "server/{index,prepare,start}.ts",
     "client/{main,share-island}.tsx",
     "scripts/**/*.{js,mjs,cjs,ts}",
     "docker/**/*.ts"

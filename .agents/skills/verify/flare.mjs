@@ -321,14 +321,7 @@ async function supervise(name) {
   async function serve() {
     const script = (file) => path.join(cwd, 'dist/server', file)
     // As scripts/start.sh does it in the image.
-    const prepared = await launch(
-      bunIn(kit),
-      [script('prepare.mjs')],
-      'server.log',
-      { cwd, env }
-    ).over
-    if (prepared !== 0) throw new Error(`prepare.mjs ended with ${prepared}`)
-    server = launch(bunIn(kit), [script('index.mjs')], 'server.log', {
+    server = launch(bunIn(kit), [script('start.mjs')], 'server.log', {
       cwd,
       env,
     })

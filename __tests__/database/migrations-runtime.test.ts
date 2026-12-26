@@ -139,6 +139,7 @@ function run(url: string, ...args: string[]) {
 }
 
 const PREPARE = 'server/prepare.ts'
+const START = 'server/start.ts'
 const PRISMA_CLI = 'node_modules/prisma/build/index.js'
 
 /** Waits for a program to end and returns its exit status and output. */
@@ -657,5 +658,98 @@ suite('database migrations', () => {
         expect(program.output.text).toMatch(/Stopping before Flare starts\s*$/)
       }
     )
+  })
+
+  describe('server/start.ts', () => {
+    afterEach(() => vi.unstubAllEnvs())
+
+    /** Starts Flare as the image does, and stops it once it listens and `check` passes. */
+    async function start(url: URL, check?: () => Promise<void>) {
+      const probe = createServer()
+      await new Promise<void>((done) => probe.listen(0, '127.0.0.1', done))
+      vi.stubEnv('PORT', String((probe.address() as AddressInfo).port))
+      vi.stubEnv('FLARE_LISTEN_HOST', '127.0.0.1')
+      await new Promise((done) => probe.close(done))
+
+      const program = run(url.href, START)
+      await vi.waitFor(
+        async () => {
+          expect(program.output.text).toContain('listening on')
+          await check?.()
+        },
+        { timeout: 30_000 }
+      )
+      program.child.kill('SIGTERM')
+      return result(program)
+    }
+
+    it('prepares the database only when there is something to do', async () => {
+      const url = await emptyDatabase('entry')
+      const first = await start(url)
+      expect(first).toMatchObject({ status: 0 })
+      expect(first.text).toContain('Running database migrations')
+      const client = await open(url)
+      expect(await history(client)).toEqual(
+        all.map(({ name }) => `${name} finished`)
+      )
+
+      const second = await start(url)
+      expect(second).toMatchObject({ status: 0 })
+      expect(second.text).toContain('Database is up to date.')
+      expect(second.text).not.toContain('Running')
+
+      const user = await client.user.create({
+        data: { name: 'test', urlId: 'test', uploadToken: 'test' },
+      })
+      const { id } = await client.file.create({
+        data: {
+          name: 'a.txt',
+          urlPath: '/a.txt',
+          mimeType: 'text/plain',
+          size: 1,
+          path: 'a.txt',
+          password: 'legacy secret',
+          userId: user.id,
+        },
+      })
+      const third = await start(url, async () => {
+        const file = await client.file.findUniqueOrThrow({ where: { id } })
+        expect(file.password).toMatch(/^\$argon2id\$/)
+      })
+      expect(third).toMatchObject({ status: 0 })
+
+      // A migration is missing, but its tables are already there.
+      await client.$executeRaw`DELETE FROM _prisma_migrations WHERE migration_name = ${all[0].name}`
+      for (const code of ['P3018', 'P3009']) {
+        const failed = await result(run(url.href, START))
+        expect(failed).toMatchObject({ status: 1 })
+        expect(failed.text).toContain(code)
+        expect(failed.text).not.toContain('listening on')
+      }
+    })
+
+    it('leaves the only connection of a limited user to prepare.ts', async () => {
+      const url = await emptyDatabase('limited')
+      const role = `${NAME}_limited`
+      await admin.$executeRawUnsafe(`DROP ROLE IF EXISTS ${role}`)
+      await admin.$executeRawUnsafe(
+        `CREATE ROLE ${role} LOGIN PASSWORD 'test' CONNECTION LIMIT 1`
+      )
+      try {
+        await admin.$executeRawUnsafe(
+          `ALTER DATABASE ${quoteName(url.pathname.slice(1))} OWNER TO ${role}`
+        )
+        url.username = role
+        url.password = 'test'
+        url.searchParams.set('connection_limit', '1')
+        const limited = await start(url)
+        expect(limited).toMatchObject({ status: 0 })
+        expect(limited.text).toContain('Running database migrations')
+      } finally {
+        // The database goes first, as the role owns it.
+        await missingDatabase('limited')
+        await admin.$executeRawUnsafe(`DROP ROLE ${role}`)
+      }
+    })
   })
 })
