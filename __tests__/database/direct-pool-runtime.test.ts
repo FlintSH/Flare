@@ -197,6 +197,18 @@ suite('direct PostgreSQL pool under Bun', () => {
     expect(logs).toContain('Direct PostgreSQL pool connected')
   })
 
+  it('keeps a thumbnail with its file, for its width and path, and no longer', async () => {
+    const { result } = await run('thumbnail', { connection_limit: '2' })
+    expect(result.error).toBeUndefined()
+    expect(result.readyAfterMs).toEqual(expect.any(Number))
+    expect(result.saved).toBe('second')
+    expect(result.otherWidth).toBeUndefined()
+    expect(result.otherPath).toBeUndefined()
+    expect(result.unreadable).toBeUndefined()
+    expect(result.afterDelete).toBeUndefined()
+    expect(result.rows).toBe(0)
+  })
+
   it('stays off with one warning for a parameter it cannot read, and Prisma serves', async () => {
     const { result, logs } = await run('unsupported', {
       target_session_attrs: 'read-write',

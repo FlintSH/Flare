@@ -8,6 +8,7 @@ import { getConfig } from '@/lib/config'
 import { closePgPool, viaDirectPool } from '@/lib/database/pg'
 import { prisma } from '@/lib/database/prisma'
 import { findFile } from '@/lib/files/delivery'
+import { saveThumbnail, savedThumbnail } from '@/lib/files/saved-thumbnails'
 
 // Each connection's idle limit, in the order the pool opens them. Bun gets
 // any limit as one second, so a test needn't wait for 30.
@@ -387,6 +388,26 @@ try {
     where: { shortCode: tag },
   })
   result.clicks = link.clicks
+
+  if (scenario === 'thumbnail') {
+    const file = { id: `${tag}f`, path: `uploads/${tag}/hello.txt` }
+    const saved = async (path = file.path, width = 384) =>
+      (await savedThumbnail({ ...file, path }, width))?.toString()
+    await saveThumbnail(file, 384, Buffer.from('first'))
+    await saveThumbnail(file, 384, Buffer.from('second'))
+    result.saved = await saved()
+    result.otherWidth = await saved(file.path, 640)
+    result.otherPath = await saved('uploads/moved.txt')
+    // The table can't be read: Prisma is asked too, and there is no copy.
+    await prisma.$executeRaw`ALTER TABLE "Thumbnail" RENAME TO "Away"`
+    result.unreadable = await saved()
+    await prisma.$executeRaw`ALTER TABLE "Away" RENAME TO "Thumbnail"`
+    await prisma.file.delete({ where: { id: file.id } })
+    result.afterDelete = await saved()
+    // A resize that ends after its file is gone leaves nothing behind.
+    await saveThumbnail(file, 384, Buffer.from('late'))
+    result.rows = await prisma.thumbnail.count({ where: { fileId: file.id } })
+  }
 } catch (error) {
   result.error = error instanceof Error ? error.message : String(error)
 } finally {

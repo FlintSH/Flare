@@ -1,6 +1,11 @@
 import { availableParallelism } from 'node:os'
 import type { Readable } from 'node:stream'
 
+import {
+  MAX_SAVED_WIDTH,
+  saveThumbnail,
+  savedThumbnail,
+} from '@/lib/files/saved-thumbnails'
 import { readBoundedStream } from '@/lib/files/stream-guard'
 import { THUMBNAIL_WIDTHS } from '@/lib/files/urls'
 import { loggers } from '@/lib/logger'
@@ -209,9 +214,10 @@ async function make(
  * original should be sent instead: it isn't a still JPEG, PNG, WebP or AVIF,
  * it is too large to resize, it couldn't be read or decoded in time, too
  * many resizes are waiting, or the resize worker went away while it had the
- * image. Copies are kept in memory up to `CACHE_BYTES`, so a library's recent
- * thumbnails are made once, and so are the answers that an image can't be
- * resized. The last two reasons aren't kept: the next request tries again.
+ * image. Copies are kept in memory up to `CACHE_BYTES`, and so are the answers
+ * that an image can't be resized. The last two reasons aren't kept: the next
+ * request tries again. Copies up to `MAX_SAVED_WIDTH` are also saved with
+ * their file, so they are made once.
  *
  * `signal` is the request's: a copy every requester stopped waiting for is
  * not made, and they get null. The caller has already checked that the
@@ -244,9 +250,20 @@ export async function resizedThumbnail(
     return making.thumbnail
   }
   const requesters: Requesters = [signal]
-  const thumbnail = withResizeSlot(() =>
-    make(key, file, width, requesters, source ?? stored)
-  ).finally(() => state.making.delete(key))
+  // A video's frame is saved already.
+  const saves = !source && width <= MAX_SAVED_WIDTH
+  const thumbnail = (async () => {
+    const saved = saves && (await savedThumbnail(file, width))
+    if (saved) {
+      remember(key, saved)
+      return saved
+    }
+    const made = await withResizeSlot(() =>
+      make(key, file, width, requesters, source ?? stored)
+    )
+    if (saves && made) void saveThumbnail(file, width, made)
+    return made
+  })().finally(() => state.making.delete(key))
   state.making.set(key, { thumbnail, requesters })
   return thumbnail
 }
