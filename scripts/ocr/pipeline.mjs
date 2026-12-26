@@ -343,6 +343,28 @@ export function cropLine(rgb, width, height, quad) {
 }
 
 /**
+ * The widest batch, padding included: 8 of the narrowest lines, or one long
+ * one. A wider batch takes more memory, and more time for each line.
+ */
+const BATCH_WIDTH = 2560
+
+/**
+ * Splits lines, narrowest first, into the batches the recognizer reads: at
+ * most `most` lines each, and fewer when they are wide.
+ */
+export function recognitionGroups(lines, most) {
+  const groups = []
+  for (const line of lines) {
+    const width = Math.max(RECOGNITION.minWidth, line.width)
+    const group = groups.at(-1)
+    if (group?.length < most && (group.length + 1) * width <= BATCH_WIDTH)
+      group.push(line)
+    else groups.push([line])
+  }
+  return groups
+}
+
+/**
  * Lines of similar width batched together for the recognizer, each padded
  * on the right to the batch's widest, at least the training width.
  */

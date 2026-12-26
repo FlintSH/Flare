@@ -9,6 +9,7 @@ import {
   minAreaRect,
   parseCharacters,
   recognitionBatch,
+  recognitionGroups,
   scaleBoxes,
 } from '../../scripts/ocr/pipeline.mjs'
 
@@ -117,6 +118,25 @@ describe('OCR pipeline', () => {
       [0, 2],
     ])
     expect(tall.width).toBe(RECOGNITION.height * 2)
+  })
+
+  it('reads fewer lines at once the wider they are', () => {
+    const lines = [40, 300, 320, 700, 800, 860, 1290, 3200].map((width) => ({
+      width,
+    }))
+    const widths = (most: number) =>
+      recognitionGroups(lines, most).map((group) =>
+        group.map((line) => line.width)
+      )
+    expect(widths(8)).toEqual([
+      [40, 300, 320],
+      [700, 800],
+      [860],
+      [1290],
+      [3200],
+    ])
+    expect(widths(2)[0]).toEqual([40, 300])
+    expect(recognitionGroups([], 8)).toEqual([])
   })
 
   it('pads a batch to its widest line, at least the training width', () => {
