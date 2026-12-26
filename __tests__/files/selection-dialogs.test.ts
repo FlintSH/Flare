@@ -122,8 +122,10 @@ const focused = () => (document.activeElement as HTMLElement).dataset.action
 const press = (name: string) =>
   fireEvent.click(screen.getByRole('button', { name }))
 
-/** How the server answers a delete, by file id; it deletes the rest. */
-let refused: Record<string, string>
+/** The files the server no longer has; it deletes the rest. */
+let missing: string[]
+/** Why the server refuses every request. */
+let refused: string
 
 beforeAll(() =>
   Promise.all(
@@ -139,14 +141,22 @@ beforeAll(() =>
 
 beforeEach(() => {
   vi.clearAllMocks()
-  refused = {}
+  missing = []
+  refused = ''
   vi.stubGlobal(
     'fetch',
     vi.fn(async (path: string, init: RequestInit = {}) => {
-      const reason = refused[path.split('/')[3]]
-      if (reason) return Response.json({ error: reason }, { status: 403 })
+      if (refused) return Response.json({ error: refused }, { status: 403 })
+      const body = init.body ? JSON.parse(init.body as string) : {}
       return Response.json({
-        data: init.body ? JSON.parse(init.body as string) : {},
+        data:
+          path === '/api/files/delete'
+            ? {
+                deleted: body.fileIds.filter(
+                  (id: string) => !missing.includes(id)
+                ),
+              }
+            : body,
       })
     })
   )
@@ -194,27 +204,38 @@ describe('the selection, when one of its dialogs closes', () => {
     expect(closed.mock.calls).toEqual([['access']])
   })
 
-  it('loses the files that were deleted, and keeps those that weren’t', async () => {
-    refused = { b: 'Permission denied' }
+  it('loses a file that was already gone, too', async () => {
+    missing = ['b']
+    render(createElement(Library, { opened: 'delete' }))
+    press('Delete 2 files')
+    await waitFor(() => expect(closed.mock.calls).toEqual([['delete']]))
+    expect(selected()).toBe('')
+    expect(screen.queryByRole('dialog')).toBeNull()
+  })
+
+  it('keeps every file when the server refuses, with its reason', async () => {
+    refused = 'Permission denied'
     render(createElement(Library, { opened: 'delete' }))
     press('Delete 2 files')
     const failure = await screen.findByRole('alert')
     expect(failure.textContent).toBe(
-      'Deleted 1 of 2. Couldn’t delete this file: Permission denied'
+      'Couldn’t delete 2 files: Permission denied'
     )
-    expect(selected()).toBe('b PUBLIC')
-    // The dialog stays on the file that is left, to try again.
-    expect(screen.getByRole('heading').textContent).toBe('Delete this file?')
+    expect(selected()).toBe('a PUBLIC, b PUBLIC')
+    expect(screen.getByLabelText('Files to delete').textContent).toBe(
+      'a.pngb.png'
+    )
     expect(closed).not.toHaveBeenCalled()
   })
 
-  it('is empty once every file is deleted', async () => {
+  it('is empty once every file is deleted, in one request', async () => {
     render(createElement(Library, { opened: 'delete' }))
     press('Delete 2 files')
     await waitFor(() => expect(closed.mock.calls).toEqual([['delete']]))
     expect(selected()).toBe('')
     expect(screen.queryByRole('dialog')).toBeNull()
     expect(harness.toast).toHaveBeenCalledWith({ title: '2 files deleted' })
+    expect(fetch).toHaveBeenCalledTimes(1)
     // The button keeps the keys, though it does nothing without a file.
     expect(focused()).toBe('delete')
     press('Delete')

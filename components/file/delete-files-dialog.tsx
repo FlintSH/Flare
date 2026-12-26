@@ -15,7 +15,7 @@ import {
 } from '@/components/ui/dialog'
 
 import { apiRequest } from '@/lib/client/request'
-import { eachFile } from '@/lib/files/bulk'
+import { failureReason } from '@/lib/files/bulk'
 import { libraryChanged } from '@/lib/library/changes'
 import { scrollFadeRef } from '@/lib/utils/scroll-fade'
 
@@ -41,7 +41,6 @@ export function DeleteFilesDialog({
   const lifetime = useRequestLifetime()
   const client = useQueryClient()
   const [busy, setBusy] = useState(false)
-  const [done, setDone] = useState(0)
   const [failure, setFailure] = useState('')
   const count = files.length
 
@@ -49,41 +48,27 @@ export function DeleteFilesDialog({
     const { signal } = lifetime.current
     if (busy || signal.aborted) return
     setBusy(true)
-    setDone(0)
     setFailure('')
-    // Each file through the single-file endpoint, a few at a time.
-    const outcomes = await eachFile(
-      files,
-      (file) =>
-        apiRequest(`/api/files/${file.id}`, {
-          method: 'DELETE',
-          signal,
-          fallback: TRY_AGAIN,
-        }),
-      { signal, onProgress: setDone }
-    ).finally(() => {
-      if (!signal.aborted) setBusy(false)
-    })
-    if (signal.aborted) return
-    const failed = outcomes.filter((outcome) => outcome.error)
-    const deleted = outcomes.length - failed.length
-    // Keep the selection's order for the files left.
-    const left = new Set(failed.map((outcome) => outcome.file.id))
-    onRemaining(files.filter((file) => left.has(file.id)))
-    if (deleted) void libraryChanged(client)
-    if (!failed.length) {
-      toast({ title: count === 1 ? 'File deleted' : `${count} files deleted` })
-      onClose()
+    try {
+      await apiRequest('/api/files/delete', {
+        body: { fileIds: files.map((file) => file.id) },
+        signal,
+        fallback: TRY_AGAIN,
+      })
+    } catch (error) {
+      if (signal.aborted) return
+      setBusy(false)
+      setFailure(
+        `${count === 1 ? 'Couldn’t delete this file' : `Couldn’t delete ${count} files`}: ${failureReason(error)}`
+      )
       return
     }
-    const reasons = [...new Set(failed.map((outcome) => outcome.error))]
-    setFailure(
-      `${deleted ? `Deleted ${deleted} of ${outcomes.length}. ` : ''}${
-        failed.length === 1
-          ? 'Couldn’t delete this file'
-          : `Couldn’t delete ${failed.length} files`
-      }: ${reasons.join(' ')}`
-    )
+    // Deleted all at once. One the server no longer had is gone all the same.
+    setBusy(false)
+    onRemaining([])
+    void libraryChanged(client)
+    toast({ title: count === 1 ? 'File deleted' : `${count} files deleted` })
+    onClose()
   }
 
   return (
@@ -135,7 +120,7 @@ export function DeleteFilesDialog({
           >
             {busy && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
             {busy
-              ? `Deleting ${Math.min(done + 1, count)} of ${count}…`
+              ? 'Deleting…'
               : failure
                 ? 'Try again'
                 : count === 1

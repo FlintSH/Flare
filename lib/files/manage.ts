@@ -6,7 +6,9 @@ import { lockUserRow } from '@/lib/database/locks'
 import { prisma } from '@/lib/database/prisma'
 import { HttpError } from '@/lib/http/errors'
 import { pageWindow } from '@/lib/http/pagination'
+import { deleteAssociatedFiles } from '@/lib/library/delete-files'
 import { loggers } from '@/lib/logger'
+import { wakeIntervalWorker } from '@/lib/runtime/interval-worker'
 import { getStorageProvider } from '@/lib/storage'
 
 import { clearFailedExpiration } from './expiry'
@@ -115,8 +117,8 @@ export async function updateFileSettings(
 /**
  * Delete a file now: its bytes from the active storage provider, then its
  * record and its size from the owner's storage use. A storage failure is
- * audited and logged, and the record is deleted anyway. Account deletion
- * queues its files' bytes in `lib/storage/deletion.ts` instead.
+ * audited and logged, and the record is deleted anyway. Account deletion and
+ * `deleteFiles` queue their files' bytes in `lib/storage/deletion.ts` instead.
  */
 export async function deleteFile(authority: FileAuthority, id: string) {
   const where = fileWhere(authority, id)
@@ -160,6 +162,25 @@ export async function deleteFile(authority: FileAuthority, id: string) {
       data: { storageUsed: { decrement: file.size } },
     })
   })
+}
+
+/**
+ * Delete several files of an account at once, as deleting a folder with its
+ * files does: the records go together, or none does, and the storage cleanup
+ * queue removes the bytes. Answers the IDs it deleted; those of missing files
+ * and of other accounts' files are left out.
+ */
+export async function deleteFiles(userId: string, fileIds: string[]) {
+  const active = await getStorageProvider().then(
+    (storage) => storage.target,
+    () => null
+  )
+  const deleted = await prisma.$transaction(async (tx) => {
+    await lockUserRow(tx, userId)
+    return deleteAssociatedFiles(tx, userId, { fileIds }, null, active)
+  })
+  if (deleted.length) wakeIntervalWorker('storage-deletion')
+  return deleted
 }
 
 /** Visibility names match in any letter case, as in the owner's list; anything else is refused. */

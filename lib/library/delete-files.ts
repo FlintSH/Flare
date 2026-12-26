@@ -5,6 +5,7 @@ import type { AuthenticatedUser } from '@/lib/auth/api-auth'
 import { utc } from '@/lib/database/utc'
 import { HttpError } from '@/lib/http/errors'
 import { hasPermission } from '@/lib/permissions/catalog'
+import type { StorageTarget } from '@/lib/storage/targets'
 
 type Caller = Pick<AuthenticatedUser, 'credential' | 'permissions'>
 
@@ -51,13 +52,18 @@ export function confirmedFileCount(
 export async function deleteAssociatedFiles(
   tx: Prisma.TransactionClient,
   userId: string,
-  source: { folderIds: string[] } | { tagId: string },
-  expected: number
-) {
+  source: { folderIds: string[] } | { tagId: string } | { fileIds: string[] },
+  /** How many files the request confirmed; null when it listed them. */
+  expected: number | null,
+  /** Where files from before their storage was recorded are taken to be. */
+  assumed: StorageTarget | null = null
+): Promise<string[]> {
   const membership =
-    'folderIds' in source
-      ? Prisma.sql`f."vaultFolderId" = ANY(${source.folderIds}::text[])`
-      : Prisma.sql`EXISTS (
+    'fileIds' in source
+      ? Prisma.sql`f.id = ANY(${source.fileIds}::text[])`
+      : 'folderIds' in source
+        ? Prisma.sql`f."vaultFolderId" = ANY(${source.folderIds}::text[])`
+        : Prisma.sql`EXISTS (
         SELECT 1 FROM "VaultFileTag" link
         WHERE link."fileId" = f.id AND link."tagId" = ${source.tagId} AND NOT link.excluded
       )`
@@ -67,7 +73,8 @@ export async function deleteAssociatedFiles(
   >`
     WITH removed AS (
       DELETE FROM "File" f WHERE f."userId" = ${userId} AND ${membership}
-      RETURNING id, name, "userId", path, "storageTarget", size
+      RETURNING id, name, "userId", path, size,
+        COALESCE("storageTarget", ${assumed && JSON.stringify(assumed)}::jsonb) AS "storageTarget"
     ), queued AS (
       INSERT INTO "StorageDeletion" (id, "ownerId", path, provider, target,
         "availableAt", "createdAt", "updatedAt")
@@ -79,7 +86,7 @@ export async function deleteAssociatedFiles(
     )
     SELECT id, name, size FROM removed
   `
-  if (removed.length !== expected)
+  if (expected !== null && removed.length !== expected)
     throw new HttpError(
       409,
       'The file count changed. Refresh and review the files before deleting.'
@@ -96,7 +103,8 @@ export async function deleteAssociatedFiles(
       targetName: name,
     }))
   )
-  if (!removed.length) return
+  const ids = removed.map((file) => file.id)
+  if (!ids.length) return ids
   await tx.user.update({
     where: { id: userId },
     data: {
@@ -105,4 +113,5 @@ export async function deleteAssociatedFiles(
       },
     },
   })
+  return ids
 }
