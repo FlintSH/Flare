@@ -325,6 +325,26 @@ async function walk(size) {
     await look(page, size, 'library')
   })
 
+  await step('footer while a page loads', async () => {
+    const footer = page.getByRole('contentinfo')
+    let arrive
+    const arrived = new Promise((resolve) => (arrive = resolve))
+    await page.route(/\/assets\/dashboard-files-/, async (route) => {
+      await arrived
+      await route.continue()
+    })
+    try {
+      await page.goto(`${origin}/dashboard`, { waitUntil: 'commit' })
+      await expect(page.locator('[data-page-loading]')).toBeVisible()
+      // It was in view under the placeholder, then jumped off screen.
+      await expect(footer).toBeHidden()
+    } finally {
+      arrive()
+    }
+    await expect(card(picture)).toBeVisible()
+    await expect(footer).toBeVisible()
+  })
+
   await step('search', async () => {
     const find = page.getByRole('combobox', { name: 'Search your files' })
     await find.fill(picture)
