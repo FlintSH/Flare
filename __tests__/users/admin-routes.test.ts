@@ -191,9 +191,10 @@ describe('GET /api/users', () => {
     expect(mocks.db.user.findMany.mock.calls[0][0].where).toEqual({
       roles: { some: { id: 'role-a' } },
     })
-    expect(mocks.db.user.findMany.mock.calls[0][0].orderBy).toEqual({
-      createdAt: 'desc',
-    })
+    expect(mocks.db.user.findMany.mock.calls[0][0].orderBy).toEqual([
+      { createdAt: 'desc' },
+      { id: 'desc' },
+    ])
     expect(body.success).toBe(true)
     expect(body.data[0].roles.map((role: { id: string }) => role.id)).toEqual([
       'role-a',

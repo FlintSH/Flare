@@ -671,6 +671,60 @@ suite.sequential('roles against disposable PostgreSQL', () => {
     }
   })
 
+  it('pages accounts, files and links from one moment without repeating or missing any', async () => {
+    const { listUsers } = await import('@/lib/users/admin')
+    const { listAccountFiles } = await import('@/lib/files/manage')
+    const { listAccountShortLinks } = await import('@/lib/links/service')
+    const createdAt = new Date('2026-01-01T00:00:00.000Z')
+    const ids = Array.from({ length: 48 }, () => randomUUID())
+    await prisma.user.updateMany({ data: { createdAt } })
+    await prisma.user.createMany({
+      data: ids.map((id) => ({ id, urlId: id, uploadToken: id, createdAt })),
+    })
+    await prisma.file.createMany({
+      data: ids.map((id) => ({
+        id,
+        name: `${id}.txt`,
+        urlPath: `/member/${id}`,
+        path: `uploads/member/${id}`,
+        mimeType: 'text/plain',
+        size: 1,
+        userId: 'member',
+        uploadedAt: createdAt,
+      })),
+    })
+    await prisma.shortenedUrl.createMany({
+      data: ids.map((id) => ({
+        id,
+        shortCode: id,
+        targetUrl: 'https://example.com',
+        userId: 'member',
+        createdAt,
+      })),
+    })
+    // PostgreSQL sorts a table it knows to be small instead of reading an index.
+    await prisma.$executeRaw`ANALYZE "User", "File", "ShortenedUrl"`
+
+    const query = { limit: 10, search: '', visibility: '', type: '' }
+    const shown = { accounts: [], files: [], links: [] } as Record<
+      'accounts' | 'files' | 'links',
+      string[]
+    >
+    for (let page = 1; page <= 5; page++) {
+      const accounts = await listUsers({ ...query, page })
+      const files = await listAccountFiles('member', { ...query, page })
+      const links = await listAccountShortLinks('member', { ...query, page })
+      shown.accounts.push(...accounts.data.map(({ id }) => id))
+      shown.files.push(...files.files.map(({ id }) => id))
+      shown.links.push(...links.urls.map(({ id }) => id))
+    }
+    expect({
+      accounts: new Set(shown.accounts).size,
+      files: new Set(shown.files).size,
+      links: new Set(shown.links).size,
+    }).toEqual({ accounts: 50, files: 48, links: 48 })
+  })
+
   it('ignores unknown stored permission keys for account management, as the dashboard does', async () => {
     const { canGrantRole, userManagementRefusal } =
       await import('@/lib/permissions/policy')

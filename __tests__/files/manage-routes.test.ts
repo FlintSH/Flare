@@ -443,7 +443,10 @@ describe('the moderation file list', () => {
     }
     expect(files.count).toHaveBeenCalledWith({ where })
     expect(files.findMany).toHaveBeenCalledWith(
-      expect.objectContaining({ where, orderBy: { uploadedAt: 'desc' } })
+      expect.objectContaining({
+        where,
+        orderBy: [{ uploadedAt: 'desc' }, { id: 'asc' }],
+      })
     )
     await listAccountFiles('member', query)
     expect(files.count).toHaveBeenLastCalledWith({
