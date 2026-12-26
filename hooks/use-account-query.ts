@@ -18,6 +18,7 @@ import {
 
 import { useSession } from '@/lib/auth/client'
 import type { SessionUser } from '@/lib/auth/server'
+import { firstAnswer, firstAnswerShown } from '@/lib/client/first-answers'
 import { apiRequest } from '@/lib/client/request'
 import { forgetTimelines } from '@/lib/library/timeline-memory'
 
@@ -213,13 +214,17 @@ export function useAccountQuery<T>(
   }: AccountQueryOptions<T> = {}
 ) {
   const scope = useSessionScope()
-  return useQuery({
+  const query = useQuery({
+    initialData: () => firstAnswer<T>(scope?.key, path),
+    refetchOnMount: () => firstAnswer(scope?.key, path) === undefined,
     ...ACCOUNT_DATA,
     ...options,
     queryKey: accountKey(name, scope, path, ...key),
     queryFn: ({ signal }) => apiRequest<T>(path, { signal, fallback, whole }),
     enabled: !!scope && enabled,
   })
+  useEffect(() => firstAnswerShown(path), [path])
+  return query
 }
 
 /** Reads every open query of this name again; resolves once they have loaded. */

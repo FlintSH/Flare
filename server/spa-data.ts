@@ -24,18 +24,25 @@ import { isOidcProviderConfigured } from '@/lib/config/oidc'
 import { redactSettings } from '@/lib/config/views'
 import { customStylesheet } from '@/lib/customization/custom-code'
 import { RECOVERY_APPEARANCE } from '@/lib/customization/defaults'
+import { readPersonalAppearance } from '@/lib/customization/schema'
 import { showsShareFooter } from '@/lib/customization/sharing'
 import { prisma } from '@/lib/database/prisma'
 import { getDocumentationUrl } from '@/lib/documentation'
 import { getEmailCapabilities, getEmailConfig } from '@/lib/email/config'
 import { isEnforcedVerificationMode } from '@/lib/email/policy'
 import { readPersonalEmbed } from '@/lib/embeds/schema'
-import { fileListPage } from '@/lib/files/list'
+import { accountFileTypes, fileListPage } from '@/lib/files/list'
 import { fileTimeline } from '@/lib/files/timeline'
-import { API_SCOPES, MCP_SCOPE } from '@/lib/integrations/bearer-routes'
+import { listFolders } from '@/lib/folders/service'
+import {
+  API_SCOPES,
+  MCP_SCOPE,
+  requestPermissions,
+} from '@/lib/integrations/bearer-routes'
 import { INVITE_LINK_MESSAGES } from '@/lib/invites/rules'
 import { everyoneCanInvite, inspectInvite } from '@/lib/invites/service'
 import {
+  TIMEZONE_COOKIE,
   folderDestination,
   listQuery,
   readLibraryFilters,
@@ -66,6 +73,7 @@ import {
   getSetupStep,
 } from '@/lib/setup/navigation'
 import { isSetupComplete, pageSetupStatus } from '@/lib/setup/status'
+import { listTags } from '@/lib/tags/manage'
 import { storageQuotaBytes } from '@/lib/uploads/capacity'
 import { ownFolder, savedUploadSettings } from '@/lib/uploads/saved-settings'
 import { findUserSummary } from '@/lib/users/admin'
@@ -103,9 +111,17 @@ async function loadInitialDashboardLibrary(
     const query = listQuery(filters)
     const timelineParams = new URLSearchParams(query)
     timelineParams.set('groupBy', filters.groupBy)
-    timelineParams.set('timezone', 'UTC')
+    timelineParams.set(
+      'timezone',
+      parseCookieHeader(request.headers.get('cookie')).get(TIMEZONE_COOKIE) ??
+        'UTC'
+    )
 
-    const timeline = await fileTimeline(userId, timelineParams)
+    const timeline = await fileTimeline(userId, timelineParams).catch(() => {
+      // The cookie can hold anything, or a zone PostgreSQL doesn't know.
+      timelineParams.set('timezone', 'UTC')
+      return fileTimeline(userId, timelineParams)
+    })
     const pages: DashboardInitialLibrary['pages'] = {}
 
     if (timeline.total > 0 && timeline.buckets.length > 0) {
@@ -183,6 +199,59 @@ function pageSessionRedirect(
   if (session?.user?.emailAccessRequired) return '/auth/verify-email'
   if (!session?.user) return SIGN_IN_PATH
   return null
+}
+
+/** Longer lists would hold up the page more than reading them after it. */
+const FIRST_LIST_MAX = 100
+
+/**
+ * What a dashboard page asks for as soon as it runs, by API path, under each
+ * route's permissions. The page asks for whatever is missing here.
+ */
+async function firstAnswers(pathname: string, user: Session['user']) {
+  const [account] = await prisma.$queryRaw<
+    { preferences: unknown; longTags: boolean; longFolders: boolean }[]
+  >`
+    SELECT preferences,
+      EXISTS (SELECT 1 FROM "VaultTag" WHERE "userId" = ${user.id}
+        OFFSET ${FIRST_LIST_MAX}::int) AS "longTags",
+      EXISTS (SELECT 1 FROM "VaultFolder" WHERE "userId" = ${user.id}
+        OFFSET ${FIRST_LIST_MAX}::int) AS "longFolders"
+    FROM "User" WHERE id = ${user.id}
+  `.catch(() => [])
+  if (!account) return undefined
+
+  const reads: Record<string, () => Promise<unknown>> = {
+    '/api/customization/preferences': async () => ({
+      data: readPersonalAppearance(account.preferences),
+    }),
+  }
+  if (
+    pathname === '/dashboard' ||
+    pathname === '/dashboard/upload' ||
+    pathname === '/dashboard/paste'
+  ) {
+    if (!account.longTags) reads['/api/tags'] = () => listTags(user.id)
+    if (!account.longFolders) reads['/api/folders'] = () => listFolders(user.id)
+  }
+  if (pathname === '/dashboard')
+    reads['/api/files/types'] = async () => ({
+      types: await accountFileTypes(user.id),
+    })
+  return Object.fromEntries(
+    await Promise.all(
+      Object.entries(reads)
+        .filter(([path]) =>
+          (requestPermissions('GET', path) ?? []).every((permission) =>
+            hasPermission(user, permission)
+          )
+        )
+        .map(async ([path, read]) => [
+          path,
+          await read().catch(() => undefined),
+        ])
+    )
+  )
 }
 
 /**
@@ -515,6 +584,11 @@ export async function loadSpaBootstrap(
       features: { agents: fullConfig.settings.general.mcp.enabled },
     }
 
+    // For a page load only; a navigation already has these.
+    const answers = () =>
+      head ? undefined : firstAnswers(pathname, activeUser)
+    // Beside the library, which takes longest. Other pages may still redirect.
+    const besideLibrary = pathname === '/dashboard' ? answers() : undefined
     let page: SpaPageData
 
     switch (pathname) {
@@ -685,6 +759,7 @@ export async function loadSpaBootstrap(
 
     return {
       ...base,
+      answers: await (besideLibrary ?? answers()),
       dashboard,
       page,
     }

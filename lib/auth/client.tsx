@@ -49,12 +49,26 @@ function openAuthChannel() {
   }
 }
 
-function broadcastAuthChange() {
+/** Who is signed in with what access, to compare between tabs. */
+function identityOf(session: Session | null) {
+  return JSON.stringify(session?.user ?? null)
+}
+
+/**
+ * Tells other tabs whose session the server sent with this page. Only a tab
+ * that shows another one reads its session again.
+ */
+export function announceSession(session: Session | null) {
+  broadcastAuthChange(identityOf(session))
+}
+
+function broadcastAuthChange(identity?: string) {
   const channel = openAuthChannel()
   channel?.postMessage({
     type: 'session',
     timestamp: Date.now(),
     source: TAB_ID,
+    identity,
   })
   channel?.close()
 }
@@ -229,7 +243,11 @@ export function SessionProvider({
     const channel = openAuthChannel()
     if (channel) {
       channel.onmessage = (event: MessageEvent) => {
-        if ((event.data as { source?: unknown } | null)?.source !== TAB_ID)
+        const { source, identity } = event.data as {
+          source?: string
+          identity?: string
+        }
+        if (source !== TAB_ID && identity !== identityOf(dataRef.current))
           void readSession()
       }
     }

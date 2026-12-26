@@ -2,6 +2,7 @@ import { useCallback, useLayoutEffect, useRef, useState } from 'react'
 
 import type { FileType } from '@/types/components/file'
 
+import { pageJustLoaded } from '@/lib/client/first-answers'
 import { apiRequest } from '@/lib/client/request'
 import {
   type FileTimeline,
@@ -117,7 +118,12 @@ export function useFileTimeline(
     const params = new URLSearchParams(query)
     params.set('groupBy', grouping)
     params.set('timezone', Intl.DateTimeFormat().resolvedOptions().timeZone)
-    if (scope)
+    // A view that came with this page just now needs no check.
+    const current =
+      kept?.fromPage &&
+      pageJustLoaded() &&
+      kept.data.timezone === params.get('timezone')
+    if (scope && !current)
       void apiRequest<FileTimeline>(`/api/files/timeline?${params}`, {
         signal: controller.signal,
       })

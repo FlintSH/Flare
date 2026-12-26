@@ -149,7 +149,7 @@ describe('updating the session', () => {
 })
 
 describe('reading the session in one tab', () => {
-  it('reads the session once per page load', async () => {
+  it('asks nothing after a page load, and other tabs hear whose it is', async () => {
     const otherTab = listenAsAnotherTab()
     render(
       createElement(QueryClientProvider, {
@@ -163,10 +163,36 @@ describe('reading the session in one tab', () => {
     await settle()
     otherTab.close()
 
-    expect(calls).toEqual(['GET /api/auth/session'])
-    // Other open tabs still hear of the load, as they did with next-auth.
+    expect(calls).toEqual([])
     expect(otherTab.messages).toHaveLength(1)
     expect(seen).toEqual(['authenticated:Alex'])
+  })
+
+  it('reads the session only when a page elsewhere came with another one', async () => {
+    mount()
+    await settle()
+    const otherTab = new BroadcastChannel('flare-auth')
+    const announce = async (user: Partial<Session['user']> | null) => {
+      calls.length = 0
+      otherTab.postMessage({
+        type: 'session',
+        source: 'another-tab',
+        identity: JSON.stringify(user),
+      })
+      await settle()
+    }
+    await announce(session.user)
+    expect(calls).toEqual([])
+    for (const user of [
+      { ...session.user, id: 'u-2' },
+      { ...session.user, sessionId: 's-2' },
+      { ...session.user, permissions: ['files.read'] as never },
+      null,
+    ]) {
+      await announce(user)
+      expect(calls).toEqual(['GET /api/auth/session'])
+    }
+    otherTab.close()
   })
 
   it('asks the server once in the tab that calls getSession()', async () => {

@@ -125,7 +125,7 @@ Open the Sort menu and, under **Group by upload date**, choose **Week**, **Month
 
 To see only files from a period, use **Uploaded** in the [Filter panel](#filter). On a short screen the panel scrolls to **Choose dates** and its calendar, with **Clear filters** after them.
 
-Grouping adds headings to the continuous list and adjusts the date rail to the same period. Upload dates use your browser's time zone; weeks begin on Monday. Without grouping, the rail shows the upload month. Grouping changes presentation without moving files or changing their upload dates.
+Grouping adds headings to the continuous list and adjusts the date rail to the same period. Upload dates use your browser's time zone; weeks begin on Monday. Flare keeps that zone in a `flare-timezone` cookie for a year, so the library opens with the right groups. Without grouping, the rail shows the upload month. Grouping changes presentation without moving files or changing their upload dates.
 
 ## Inspect images
 

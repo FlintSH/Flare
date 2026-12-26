@@ -172,6 +172,8 @@ export interface SpaBootstrapPayload {
   appearance: AppearanceDocument
   legacyTheme: string
   session?: Session | null
+  /** What the page asks for as soon as it runs, by API path. */
+  answers?: Record<string, unknown>
   showFooter: boolean
   showShareFooter: boolean
   dashboard?: DashboardShellData | null
