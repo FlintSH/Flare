@@ -1,4 +1,3 @@
-import { fileTypeFromBuffer } from 'file-type'
 import { availableParallelism } from 'node:os'
 import type { Readable } from 'node:stream'
 
@@ -145,6 +144,7 @@ async function read(
 }
 
 async function resize(source: Buffer, width: number): Promise<Thumbnail> {
+  const { fileTypeFromBuffer } = await import('file-type')
   // Bytes whose type can't be read are no image either.
   const type = await fileTypeFromBuffer(source).catch(() => undefined)
   if (!type || !RESIZABLE.has(type.mime)) return null

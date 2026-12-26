@@ -1,4 +1,3 @@
-import nodemailer from 'nodemailer'
 import type SMTPTransport from 'nodemailer/lib/smtp-transport'
 
 import type { EmailConfig } from './schema'
@@ -60,7 +59,8 @@ export function isPermanentMailError(error: unknown): boolean {
   )
 }
 
-function createSmtpTransport({ smtp }: EmailConfig) {
+async function createSmtpTransport({ smtp }: EmailConfig) {
+  const { default: nodemailer } = await import('nodemailer')
   const options: SMTPTransport.Options = {
     host: smtp.host,
     port: smtp.port,
@@ -86,7 +86,7 @@ function createSmtpTransport({ smtp }: EmailConfig) {
 }
 
 export async function verifySmtp(config: EmailConfig): Promise<void> {
-  const transport = createSmtpTransport(config)
+  const transport = await createSmtpTransport(config)
   try {
     await transport.verify()
   } finally {
@@ -99,7 +99,7 @@ export async function sendMail(
   message: OutgoingEmail
 ): Promise<void> {
   if (!config.enabled) throw new Error('Email delivery is disabled.')
-  const transport = createSmtpTransport(config)
+  const transport = await createSmtpTransport(config)
   try {
     const result = await transport.sendMail({
       from: {

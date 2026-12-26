@@ -433,7 +433,7 @@ export async function runExport(
     )
     if (!counted.count) return
 
-    const built = accountArchive(account, {
+    const built = await accountArchive(account, {
       storage,
       snapshotAt: row.snapshotAt,
       signal: stop.signal,

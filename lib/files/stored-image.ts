@@ -1,5 +1,3 @@
-import { fileTypeFromBuffer } from 'file-type'
-
 import { readBoundedStream } from '@/lib/files/stream-guard'
 import { getStorageProvider } from '@/lib/storage'
 
@@ -73,6 +71,7 @@ export async function readStoredImage(
     if (error instanceof TooLarge) throw error
     throw new StorageUnavailable(error)
   }
+  const { fileTypeFromBuffer } = await import('file-type')
   const type = await fileTypeFromBuffer(source)
   if (!type || !DECODABLE.has(type.mime))
     throw new Unreadable(

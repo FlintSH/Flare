@@ -602,7 +602,7 @@ describe('the export archive', () => {
     const { provider } = s3Provider({ 'uploads/o/1/a.txt': Buffer.from('a') })
     const options = { storage: provider as never, snapshotAt: new Date() }
 
-    const whole = accountArchive(account, {
+    const whole = await accountArchive(account, {
       ...options,
       signal: new AbortController().signal,
     })
@@ -611,7 +611,10 @@ describe('the export archive', () => {
 
     // Cancelled: the stream may end quietly, but the ZIP isn't whole.
     const cancel = new AbortController()
-    const cut = accountArchive(account, { ...options, signal: cancel.signal })
+    const cut = await accountArchive(account, {
+      ...options,
+      signal: cancel.signal,
+    })
     cancel.abort()
     for await (const _chunk of cut.archive);
     expect(cut.complete()).toBe(false)
@@ -622,7 +625,7 @@ describe('the export archive', () => {
     state.files = [exportFile('a.txt', 'uploads/o/1/a.txt')]
     const { provider } = s3Provider({ 'uploads/o/1/a.txt': Buffer.from('a') })
     const cancel = new AbortController()
-    const built = accountArchive(account, {
+    const built = await accountArchive(account, {
       storage: provider as never,
       snapshotAt: new Date(),
       signal: cancel.signal,

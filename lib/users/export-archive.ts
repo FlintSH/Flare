@@ -1,4 +1,4 @@
-import archiver from 'archiver'
+import type { Archiver, EntryData } from 'archiver'
 import { once } from 'node:events'
 import { ReadStream, createReadStream } from 'node:fs'
 import { mkdtemp, open, readdir, rm, stat } from 'node:fs/promises'
@@ -401,7 +401,7 @@ const SKIPPED_NOTE =
 
 export type AccountArchive = {
   /** The ZIP. Reading it drives the export. */
-  archive: archiver.Archiver
+  archive: Archiver
   progress: ArchiveProgress
   /**
    * Whether every entry and the ZIP's closing directory were written. A
@@ -422,14 +422,15 @@ export type AccountArchive = {
  * destroys the archive with that error rather than ending with a cut-off file.
  * Aborting `signal` stops reading and ends the archive unfinished.
  */
-export function accountArchive(
+export async function accountArchive(
   account: ExportedAccount,
   {
     storage,
     snapshotAt,
     signal,
   }: { storage: StorageProvider; snapshotAt: Date; signal: AbortSignal }
-): AccountArchive {
+): Promise<AccountArchive> {
+  const { default: archiver } = await import('archiver')
   const archive = archiver('zip', { zlib: { level: 6 } })
   const progress: ArchiveProgress = {
     stage: 'files',
@@ -480,7 +481,7 @@ export function accountArchive(
    */
   const write = async (
     stream: Readable,
-    entry: archiver.EntryData & { store?: boolean }
+    entry: EntryData & { store?: boolean }
   ) => {
     source = stream
     // archiver reads sources through its own PassThrough and never sees

@@ -1,11 +1,7 @@
-import {
-  type AuthenticationResponseJSON,
-  type AuthenticatorTransport,
-  type RegistrationResponseJSON,
-  generateAuthenticationOptions,
-  generateRegistrationOptions,
-  verifyAuthenticationResponse,
-  verifyRegistrationResponse,
+import type {
+  AuthenticationResponseJSON,
+  AuthenticatorTransport,
+  RegistrationResponseJSON,
 } from '@simplewebauthn/server'
 
 import type { Session } from '@/lib/auth/server'
@@ -65,6 +61,8 @@ export async function registrationOptions(
   name: string
 ) {
   const rp = relyingParty()
+  // Loaded before the transaction, which holds the account row.
+  const { generateRegistrationOptions } = await import('@simplewebauthn/server')
   return prisma.$transaction(async (tx) => {
     const user = await lockSecurityUser(tx, session.user.id)
     await assertFreshIdentity(user, proof, session, {
@@ -109,6 +107,7 @@ export async function registerPasskey(
   response: RegistrationResponseJSON
 ) {
   const rp = relyingParty()
+  const { verifyRegistrationResponse } = await import('@simplewebauthn/server')
   // Claim and burn the challenge in its own transaction once ownership and
   // session version match, so a failed WebAuthn check cannot resurrect it,
   // while another user's probe rolls back without burning the owner's challenge.
@@ -173,6 +172,8 @@ export async function registerPasskey(
 
 export async function authenticationOptions() {
   const rp = relyingParty()
+  const { generateAuthenticationOptions } =
+    await import('@simplewebauthn/server')
   const options = await generateAuthenticationOptions({
     rpID: rp.rpID,
     userVerification: 'required',
@@ -195,6 +196,9 @@ export async function authenticatePasskey(
   expectedUserId?: string
 ) {
   const rp = relyingParty()
+  // Loaded before the transaction, which holds the account row.
+  const { verifyAuthenticationResponse } =
+    await import('@simplewebauthn/server')
   // Verify the initiating browser's cookie and commit challenge consumption
   // first: a wrong browser rolls back (preventing cross-browser DoS), while
   // any subsequent verification failure leaves the single-use challenge burned.
