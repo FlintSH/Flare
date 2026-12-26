@@ -1,4 +1,5 @@
 import { Hono } from 'hono'
+import { TrieRouter } from 'hono/router/trie-router'
 
 import { canonicalPathRedirect } from '@/lib/http/canonical-path'
 import { compressResponse } from '@/lib/http/compression'
@@ -14,7 +15,9 @@ function isApiPath(pathname: string) {
 }
 
 export function createApp(): Hono {
-  const app = new Hono()
+  // Hono's default first tries a router that can't hold Flare's routes, then
+  // ends up with this one.
+  const app = new Hono({ router: new TrieRouter() })
 
   // Before anything else reads the path: `/dashboard/` and `/api/files//x`
   // move to the one address each route has.
