@@ -990,6 +990,7 @@ function ActivitySection({
       className="overflow-hidden rounded-2xl border border-border/60 bg-panel shadow-sm"
       aria-label="Audit events"
       aria-busy={loading}
+      data-page-loading={(loading && !result) || undefined}
     >
       <div className="flex flex-wrap items-center justify-between gap-2 border-b px-6 py-4">
         <h2 className={cardTitleClassName}>Activity</h2>

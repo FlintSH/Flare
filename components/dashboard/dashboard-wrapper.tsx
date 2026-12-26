@@ -59,10 +59,12 @@ export function DashboardWrapper({
             </div>
           </div>
         </header>
+        {/* The footer waits for a list that is still loading: the list would
+            push it off screen. */}
         <main
           id="main-content"
           tabIndex={-1}
-          className="relative z-10 w-full min-w-0 flex-1 pt-24 outline-none"
+          className="relative z-10 w-full min-w-0 flex-1 pt-24 outline-none [&:has([data-page-loading])+footer]:hidden"
         >
           <div className="mx-auto max-w-7xl px-4 py-6">{children}</div>
         </main>
