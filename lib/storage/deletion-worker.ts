@@ -12,11 +12,19 @@ export function startStorageDeletionWorker() {
     everyMs: 5_000,
     logger,
     failure: 'Storage cleanup is unavailable; retrying on the next poll.',
-    run: async () => {
+    run: async (worker) => {
       const jobs = await claimStorageDeletions()
       // Not awaited: a job stuck on hung storage must not hold up the next poll.
       void Promise.allSettled(jobs.map(processStorageDeletion)).then(
         (results) => {
+          // Only progress earns another round at once: failing storage would
+          // otherwise be tried, and audited, without a pause.
+          if (
+            results.some(
+              (result) => result.status === 'fulfilled' && result.value
+            )
+          )
+            worker.runAgainIn(0)
           if (
             results.some(
               (result) => result.status === 'rejected' || !result.value

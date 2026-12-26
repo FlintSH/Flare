@@ -35,4 +35,28 @@ describe('the storage cleanup worker', () => {
       worker.stop()
     }
   })
+
+  it.each([
+    ['goes on at once after a round that deleted something', [true, false], 3],
+    ['waits for the next poll when the whole round failed', [false, false], 1],
+  ])('%s', async (_, outcomes, rounds) => {
+    const { startStorageDeletionWorker } =
+      await import('@/lib/storage/deletion-worker')
+    const round = outcomes.map((deleted, id) => ({ id, deleted }))
+    queue.claimStorageDeletions
+      .mockReset()
+      .mockResolvedValueOnce(round)
+      .mockResolvedValueOnce(round)
+      .mockResolvedValue([])
+    queue.processStorageDeletion
+      .mockReset()
+      .mockImplementation(async (job: { deleted: boolean }) => job.deleted)
+    const worker = startStorageDeletionWorker()
+    try {
+      await vi.advanceTimersByTimeAsync(5_100)
+      expect(queue.claimStorageDeletions).toHaveBeenCalledTimes(rounds)
+    } finally {
+      worker.stop()
+    }
+  })
 })
