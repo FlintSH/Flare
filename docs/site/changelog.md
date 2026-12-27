@@ -11,7 +11,7 @@ Every release is on [Docker Hub](https://hub.docker.com/r/flintsh/flare/tags) an
 
 December 27, 2026 · [Updating from 3.2.2](https://flintsh.github.io/Flare/versions/v3.3.0/hosting/maintenance.html#upgrading-from-3-2-2-to-3-3-0) · [Video: Any second now](https://cdn.fl1nt.dev/GAGE1/tM4M8w.mp4)
 
-<!-- plays on GitHub: https://github.com/user-attachments/assets/ATTACHMENT -->
+<!-- plays on GitHub: https://github.com/user-attachments/assets/80868760-8458-4dbc-8517-2380555ddd6b -->
 
 - Finishing a 500 MB upload on local storage: 0.1 seconds (was 3.7). On S3 it takes as long as before.
 - Large uploads on local storage are written to disk once instead of twice.
