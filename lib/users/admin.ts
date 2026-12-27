@@ -52,7 +52,11 @@ export function userListQuery(searchParams: URLSearchParams): UserListQuery {
 export async function listUsers(
   query: UserListQuery
 ): Promise<{ data: UserResponse[]; pagination: PaginationMeta }> {
-  const search = escapeLike((query.search || '').trim().slice(0, 200))
+  const search = escapeLike(
+    Array.from((query.search || '').trim())
+      .slice(0, 200)
+      .join('')
+  )
   const { roleId } = query
   const everyone = await prisma.role.findUnique({
     where: { systemKey: EVERYONE_ROLE },

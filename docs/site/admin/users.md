@@ -4,7 +4,7 @@ description: Manage registration, invite links, accounts, administrator roles, c
 
 # Users, roles, and access
 
-Choose **Admin → Users** in the dashboard bar to find accounts by name or email, filter by role, and inspect file counts, storage use, and shortened links. Search ignores capitalization and matches punctuation literally, so `alex_lee` finds `Alex_Lee` and leaves out `Alex-Lee`. The list is paginated so you can manage a larger instance without loading every account at once.
+Choose **Admin → Users** in the dashboard bar to find accounts by name or email, filter by role, and inspect file counts, storage use, and shortened links. Search uses the first 200 characters after trimming spaces. It ignores capitalization and matches punctuation literally, so `alex_lee` finds `Alex_Lee` and leaves out `Alex-Lee`. The list is paginated so you can manage a larger instance without loading every account at once.
 
 Each row keeps **Edit** in view. Open its **More actions** menu for **View content**, **View activity** (with `audit.read`, it opens the [audit log](./audit#find-an-event) filtered to what this person did), **Revoke sessions**, **Remove avatar** when the account has one, and **Delete user**, separated at the bottom. The same arrangement works on phones and desktops. Your permissions and authority over the target account still determine which actions are available.
 

@@ -807,6 +807,24 @@ suite.sequential('roles against disposable PostgreSQL', () => {
     }
   )
 
+  it('keeps the last whole character at the account search limit', async () => {
+    const { listUsers } = await import('@/lib/users/admin')
+    const prefix = 'a'.repeat(199)
+    for (const [id, letter] of [
+      ['admin', '𠮷'],
+      ['member', '𠮸'],
+    ]) {
+      await prisma.user.update({
+        where: { id },
+        data: { name: prefix + letter },
+      })
+    }
+
+    const found = await listUsers({ search: `  ${prefix}𠮷extra` })
+    expect(found.pagination.total).toBe(1)
+    expect(found.data.map(({ id }) => id)).toEqual(['admin'])
+  })
+
   it('counts and pages literal punctuation in account names and email addresses', async () => {
     const { listUsers } = await import('@/lib/users/admin')
     const createdAt = new Date('2026-01-01T00:00:00.000Z')
