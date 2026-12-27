@@ -53,6 +53,17 @@ export async function listUsers(
 ): Promise<{ data: UserResponse[]; pagination: PaginationMeta }> {
   const search = (query.search || '').trim().slice(0, 200)
   const { roleId } = query
+  if (search.includes('\0') || roleId?.includes('\0')) {
+    const { page, pages, limit } = pageWindow(
+      0,
+      { page: query.page ?? 0, limit: query.limit ?? 0 },
+      { defaultLimit: 25, maxLimit: 100 }
+    )
+    return {
+      data: [],
+      pagination: { total: 0, pageCount: pages, page, limit },
+    }
+  }
   const everyone = await prisma.role.findUnique({
     where: { systemKey: EVERYONE_ROLE },
   })

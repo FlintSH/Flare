@@ -725,6 +725,67 @@ suite.sequential('roles against disposable PostgreSQL', () => {
     }).toEqual({ accounts: 50, files: 48, links: 48 })
   })
 
+  it('returns empty results when filters or upload folder lookups contain a null byte', async () => {
+    const { ownFolder } = await import('@/lib/uploads/saved-settings')
+    const { fileListPage } = await import('@/lib/files/list')
+    const { fileTimeline } = await import('@/lib/files/timeline')
+    const { listUsers } = await import('@/lib/users/admin')
+    const { listAccountFiles } = await import('@/lib/files/manage')
+    const { listAccountShortLinks } = await import('@/lib/links/service')
+
+    expect(await ownFolder('member', 'a\0b')).toBeNull()
+    for (const key of ['search', 'folder', 'tag', 'types']) {
+      const page = await fileListPage(
+        'member',
+        new URLSearchParams({ [key]: 'a\0b' })
+      )
+      expect(page.files, key).toEqual([])
+      expect(page.pagination.total, key).toBe(0)
+      const timeline = await fileTimeline(
+        'member',
+        new URLSearchParams({ [key]: 'a\0b', groupBy: 'none', timezone: 'UTC' })
+      )
+      expect(timeline.total, key).toBe(0)
+    }
+    expect(
+      (await listUsers({ search: 'a\0b', page: 1, limit: 10 })).data
+    ).toEqual([])
+    expect(
+      (await listUsers({ roleId: 'a\0b', page: 1, limit: 10 })).data
+    ).toEqual([])
+    expect(
+      (
+        await listAccountFiles('member', {
+          search: 'a\0b',
+          visibility: '',
+          type: '',
+          page: 1,
+          limit: 10,
+        })
+      ).files
+    ).toEqual([])
+    expect(
+      (
+        await listAccountFiles('member', {
+          search: '',
+          visibility: '',
+          type: 'a\0b',
+          page: 1,
+          limit: 10,
+        })
+      ).files
+    ).toEqual([])
+    expect(
+      (
+        await listAccountShortLinks('member', {
+          search: 'a\0b',
+          page: 1,
+          limit: 10,
+        })
+      ).urls
+    ).toEqual([])
+  })
+
   it('ignores unknown stored permission keys for account management, as the dashboard does', async () => {
     const { canGrantRole, userManagementRefusal } =
       await import('@/lib/permissions/policy')
