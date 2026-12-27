@@ -24,7 +24,7 @@ Settings lives at `/dashboard/settings`; Users at `/dashboard/users`; Roles at `
 
 On phones and narrow windows, use the section menu at the top to see every Settings section. On desktop the section rail stays beside the form as you scroll. Switching sections keeps unfinished edits; sections with changes are marked **Unsaved changes** in the menu. This does not save or publish them.
 
-Choose **Documentation** in the **Settings** header to open the handbook in a new tab. The link stays available in every settings section, including on phones, so you can read a guide while keeping unsaved changes in the original tab. It opens the guide for the installed version, or [Versions](/versions) when Flare doesn't recognize it.
+Choose **Documentation** in the **Settings** header to open the handbook in a new tab. The link stays available in every settings section, including on phones, so you can read a guide while keeping unsaved changes in the original tab. It links to the installed stable version or the rolling handbook. If a custom build points to an unpublished version, use [Versions](/versions) to pick an available guide.
 
 <Screenshot src="/screenshots/documentation-links/settings-desktop.webp" alt="Settings on desktop with a Documentation link above the General controls" caption="Open Documentation from the settings header without leaving your working form." />
 
@@ -34,7 +34,7 @@ Reading instance settings needs `settings.read`; changing General needs `setting
 
 ### Version
 
-The first card in **General** shows the installed version. Choose **Check for updates** to check your release channel. On a phone, use the circular arrows beside the version. Official rolling images include a commit identity and check for newer rolling releases. A custom image needs the corresponding build metadata to show it accurately. Every check asks GitHub. If that fails, the card says **Update check failed. Try again.** Update notices are informational; deploy a new image through your hosting system to upgrade.
+The first card in **General** shows the installed version. Choose **Check for updates** to check your release channel. On a phone, use the circular arrows beside the version. Official rolling images include a commit identity and check for newer rolling releases. A custom image needs the corresponding build metadata to show it accurately. Flare skips the GitHub request for an unrecognized stable version or a rolling build without a full 40-character commit SHA. If the request fails, the card says **Update check failed. Try again.** Update notices are informational; deploy a new image through your hosting system to upgrade.
 
 ### Search
 

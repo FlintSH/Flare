@@ -78,7 +78,7 @@ For an S3 restore, use a separate restored bucket. The restored database contain
 
 Verify sign-in, Settings, several file types, a private file, a password-protected file, folders, short links, avatars, and a new upload/delete cycle. Confirm the app can decrypt its secrets without printing them. A health-check response alone is not a restore test.
 
-After a restore or storage migration, open **Settings → Maintenance** ([Maintenance and instance health](/admin/maintenance)) to verify PostgreSQL, run a live storage write/read/delete probe, inspect blocked storage cleanup jobs pinned to an older target, and run a dry-run **Scan storage** check. If PostgreSQL was restored from an older backup than your files, Maintenance's restore guard flags the mismatch and requires typing the exact count before deleting any orphaned objects; if a volume is unmounted or pointed at the wrong bucket, the unmount guard blocks both orphan deletion and missing-record removal.
+After a restore or storage migration, open **Settings → Maintenance** ([Maintenance and instance health](/admin/maintenance)) to verify PostgreSQL, run a live storage write/read/delete probe, inspect blocked storage cleanup jobs pinned to an older target, and run a dry-run **Scan storage** check. If the scan suspects an older database backup, you must type the exact count before deleting orphaned objects. If it suspects an unmounted volume or the wrong bucket, it blocks both orphan deletion and missing-record removal. These checks use the number, age and size of unmatched objects and can miss a mismatch. Verify the backup dates, volume and bucket before deleting anything.
 
 ### What an older backup brings back
 
@@ -121,7 +121,7 @@ Use the normal upgrade steps above. Startup applies four small migrations: one d
 - **Agents.** Agents that are connected stay connected. If you go back to an older image without restoring the backup from before the upgrade, they keep working, but no new one can sign in.
 - **If you moved files between storage providers**, [reconcile the stored targets](./storage#reconcile-copied-object-metadata) before reopening writes. Individual deletions, including those by moderators and agents, use each file’s recorded target and can retry after a restart.
 - **S3 storage.** Check that Flare's credentials can [list the parts of a multipart upload](./storage#s3-compatible-storage). If the bucket refuses the listing, Flare leaves the parts in place and answers `500`. Grant the permission and retry completion.
-- **Image thumbnails are saved in the database.** Flare makes a thumbnail the first time a picture is shown and saves it with the file, so a restart or an update doesn't make them all again. One more migration adds the empty `Thumbnail` table for them. They take about 40 KB per picture that somebody has looked at, or 420 MB for 10,000 pictures, in the database and in its backups, and don't count against quotas. A thumbnail is deleted with its file. `DELETE FROM "Thumbnail";` is safe at any time: Flare makes them again as pictures are shown. An older image leaves the table alone.
+- **Image thumbnails are saved in the database.** When a picture is first shown, Flare can save a resized still image with the file. Copies requested at up to 828 pixels wide and no larger than 256 KiB can survive restarts and updates. One more migration adds the empty `Thumbnail` table for them. They take about 40 KB per picture that somebody has looked at, or 420 MB for 10,000 pictures, in the database and in its backups, and don't count against quotas. A thumbnail is deleted with its file. `DELETE FROM "Thumbnail";` is safe at any time: Flare makes them again as pictures are shown. An older image leaves the table alone.
 - **You set `FLARE_EMAIL_*` variables.** The SMTP timeout, link lifetimes, hourly limits and delivery timing are [fixed](/admin/email#limits-and-delivery-history) now, and their variables and saved values are ignored. Every other email variable works as before; see [email environment variables](./configuration#email-environment-variables).
 - **PostgreSQL connections.** Each Flare process opens up to 2 more connections, which only save counts and read events. If PostgreSQL's `max_connections` was a tight fit, raise it or lower `connection_limit`; see [database connections](./configuration#database-connections).
 - **You use a configuration that a screenshot tool downloaded from `/api/profile/…`.** It keeps uploading. The routes that made those files are gone; new ones come from [Integrations](/guide/screenshot-tools).
@@ -481,17 +481,17 @@ Every **60 seconds**, each process removes at most **1,000** authentication rate
 
 ## Monitoring and routine checks
 
-| Signal                                | Why it matters                                                                                                                   |
-| ------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
-| `/api/health` responds                | Web process liveness only; the endpoint does not query PostgreSQL, storage, or SMTP                                              |
-| Disk free space and inodes            | Local uploads, temporary files, database, and logs can fill disk independently                                                   |
-| Memory and CPU                        | Large uploads, [OCR](../admin/#background-image-ocr) and [visual search](../admin/#visual-search) indexing increase resource use |
-| Database reachability and connections | Authentication, settings, file records, and durable jobs rely on PostgreSQL                                                      |
-| Pending account-cleanup jobs          | Storage failures can outlive the deleted account; inspect retries and the recorded target                                        |
-| Failed file-expiry jobs               | A failed expiration leaves the file public or stored until its owner schedules it again                                          |
-| Failed email/webhook deliveries       | A running web service can still fail external delivery                                                                           |
-| A periodic upload/download check      | Tests the database-and-storage path together                                                                                     |
-| Backup age and restore result         | Confirms recovery is practical                                                                                                   |
+| Signal                                | Why it matters                                                                                                                                                  |
+| ------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `/api/health` responds                | Web process liveness only; the endpoint does not query PostgreSQL, storage, or SMTP                                                                             |
+| Disk free space and inodes            | Local uploads, temporary files, database, and logs can fill disk independently                                                                                  |
+| Memory and CPU                        | Large uploads, [OCR](../admin/#background-image-ocr) and [visual search](../admin/#visual-search) indexing increase resource use                                |
+| Database reachability and connections | Authentication, settings, file records, and durable jobs rely on PostgreSQL                                                                                     |
+| Pending account-cleanup jobs          | Storage failures can outlive the deleted account; inspect retries and the recorded target                                                                       |
+| Failed file-expiry jobs               | Access becomes private at expiry. A final failure saves private visibility, but the bytes may remain. An administrator can retry the failed job in Maintenance. |
+| Failed email/webhook deliveries       | A running web service can still fail external delivery                                                                                                          |
+| A periodic upload/download check      | Tests the database-and-storage path together                                                                                                                    |
+| Backup age and restore result         | Confirms recovery is practical                                                                                                                                  |
 
 Use `docker compose logs --tail=100 flare` for app diagnostics and `docker compose logs --tail=100 db` for database startup issues. Set `LOG_LEVEL=debug` temporarily when investigating a reproducible problem, then restore your usual level. Review logs before sharing them externally.
 
