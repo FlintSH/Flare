@@ -9,6 +9,8 @@ import {
   vi,
 } from 'vitest'
 
+import { sharedFolderUrl } from '@/lib/files/urls'
+
 import { testDatabaseUrl } from '../helpers/database'
 
 const authentication = vi.hoisted(() => ({ userId: 'folder-owner' }))
@@ -814,6 +816,33 @@ suite('vault folders against disposable PostgreSQL', () => {
     })
     expect(reenabled.shareToken).not.toBe(enabled.shareToken)
     expect(await shared.getSharedFolder(enabled.shareToken!)).toBeNull()
+  })
+
+  it('keeps short links to shared folders distinct when an ending contains an underscore', async () => {
+    const links = await import('@/lib/links/service')
+    async function share(name: string) {
+      const owner = authentication.userId
+      const { id } = await newFolder(name)
+      const { shareToken } = await service.updateFolder(owner, id, {
+        sharing: true,
+      })
+      const url = sharedFolderUrl(shareToken!, { origin: 'https://flare.test' })
+      await links.createShortLink(owner, url, name)
+      return url
+    }
+
+    const first = await share('Work-2026')
+    authentication.userId = 'folder-other'
+    const second = await share('Work_2026')
+    expect(await links.followShortLink('Work-2026')).toBe(first)
+    expect(await links.followShortLink('Work_2026')).toBe(second)
+    expect(await links.followShortLink('work_2026')).toBeNull()
+    await expect(
+      links.createShortLink('folder-owner', first, 'work_2026')
+    ).rejects.toMatchObject({
+      status: 409,
+      message: 'That ending is already taken. Choose another.',
+    })
   })
 
   it('allows account deletion with nested duplicate names without violating root uniqueness', async () => {

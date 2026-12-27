@@ -3,6 +3,7 @@ import { nanoid } from 'nanoid'
 
 import { setAuditTarget } from '@/lib/audit'
 import { countClick } from '@/lib/database/counts'
+import { escapeLike } from '@/lib/database/like'
 import { lockShortCode } from '@/lib/database/locks'
 import { viaDirectPool } from '@/lib/database/pg'
 import { prisma } from '@/lib/database/prisma'
@@ -83,7 +84,7 @@ async function createCustomLink(
     return await prisma.$transaction(async (tx) => {
       await lockShortCode(tx, code)
       const taken = await tx.shortenedUrl.findFirst({
-        where: { shortCode: { equals: code, mode: 'insensitive' } },
+        where: { shortCode: { equals: escapeLike(code), mode: 'insensitive' } },
         select: { id: true },
       })
       if (taken) throw new HttpError(409, ENDING_TAKEN)
@@ -126,15 +127,19 @@ export async function updateOwnShortLink(
   }
 }
 
+function linkSearch(query: string) {
+  const contains = { contains: escapeLike(query), mode: 'insensitive' as const }
+  return { OR: [{ shortCode: contains }, { targetUrl: contains }] }
+}
+
 /** The owner's newest links whose ending or destination contains `query`. */
 export async function searchOwnShortLinks(
   userId: string,
   query: string,
   take: number
 ): Promise<ShortLink[]> {
-  const contains = { contains: query, mode: 'insensitive' as const }
   const links = await prisma.shortenedUrl.findMany({
-    where: { userId, OR: [{ shortCode: contains }, { targetUrl: contains }] },
+    where: { userId, ...linkSearch(query) },
     orderBy: { createdAt: 'desc' },
     take,
     select: shortLinkSelect,
@@ -186,14 +191,7 @@ export async function listAccountShortLinks(
 ): Promise<AccountShortLinkPage> {
   const where: Prisma.ShortenedUrlWhereInput = {
     userId,
-    ...(query.search
-      ? {
-          OR: [
-            { shortCode: { contains: query.search, mode: 'insensitive' } },
-            { targetUrl: { contains: query.search, mode: 'insensitive' } },
-          ],
-        }
-      : {}),
+    ...(query.search ? linkSearch(query.search) : {}),
   }
   const total = await prisma.shortenedUrl.count({ where })
   const { page, pages, limit, skip } = pageWindow(

@@ -723,6 +723,124 @@ suite.sequential('roles against disposable PostgreSQL', () => {
       files: new Set(shown.files).size,
       links: new Set(shown.links).size,
     }).toEqual({ accounts: 50, files: 48, links: 48 })
+    expect(shown.accounts).toEqual([...ids, 'admin', 'member'].sort().reverse())
+    expect(shown.files).toEqual([...ids].sort())
+    expect(shown.links).toEqual([...ids].sort().reverse())
+  })
+
+  it.each([
+    { search: 'plan_50%', type: '', ids: ['name', 'ocr'] },
+    { search: '', type: 'text/x_', ids: ['name'] },
+  ])(
+    'matches literal file filters in View content ($search, $type)',
+    async ({ search, type, ids }) => {
+      const { listAccountFiles } = await import('@/lib/files/manage')
+      const rows = [
+        { id: 'name', name: 'Plan_50%.txt', mimeType: 'text/x_notes' },
+        {
+          id: 'ocr',
+          name: 'scan.png',
+          mimeType: 'image/png',
+          ocrText: 'Plan_50% approved',
+        },
+        {
+          id: 'other',
+          name: 'plan-50%.txt',
+          mimeType: 'text/x-notes',
+          ocrText: 'plan_500',
+        },
+      ]
+      await prisma.file.createMany({
+        data: rows.map((row) => ({
+          ...row,
+          urlPath: `/member/${row.id}`,
+          path: `uploads/member/${row.id}`,
+          userId: 'member',
+          size: 1,
+        })),
+      })
+      const result = await listAccountFiles('member', {
+        search,
+        type,
+        visibility: '',
+        page: 1,
+        limit: 10,
+      })
+      expect(result.pagination.total).toBe(ids.length)
+      expect(result.files.map(({ id }) => id).sort()).toEqual(ids)
+    }
+  )
+
+  it.each(['Find', 'View content'])(
+    'matches literal link endings and destinations in %s',
+    async (surface) => {
+      const { searchOwnShortLinks, listAccountShortLinks } =
+        await import('@/lib/links/service')
+      const rows = [
+        { shortCode: 'a_b', targetUrl: 'https://example.test/other' },
+        { shortCode: 'a-b', targetUrl: 'https://example.test/a-b' },
+        { shortCode: 'docs', targetUrl: 'https://example.test/A_B%20docs' },
+      ]
+      await prisma.shortenedUrl.createMany({
+        data: rows.map((row) => ({ ...row, userId: 'member' })),
+      })
+      for (const [search, expected] of [
+        ['a_b', ['a_b', 'docs']],
+        ['%', ['docs']],
+      ] as const) {
+        if (surface === 'Find') {
+          const found = await searchOwnShortLinks('member', search, 10)
+          expect(found.map(({ shortCode }) => shortCode).sort()).toEqual(
+            expected
+          )
+        } else {
+          const found = await listAccountShortLinks('member', {
+            search,
+            limit: 10,
+          })
+          expect(found.pagination.total).toBe(expected.length)
+          expect(found.urls.map(({ shortCode }) => shortCode).sort()).toEqual(
+            expected
+          )
+        }
+      }
+    }
+  )
+
+  it('counts and pages literal punctuation in account names and email addresses', async () => {
+    const { listUsers } = await import('@/lib/users/admin')
+    const createdAt = new Date('2026-01-01T00:00:00.000Z')
+    const rows = [
+      { id: 'named', name: 'Team_50%' },
+      { id: 'mail', email: 'team_50%@example.test' },
+      { id: 'other-name', name: 'Team_500' },
+      { id: 'other-mail', email: 'teamx50%@example.test' },
+    ]
+    await prisma.user.createMany({
+      data: rows.map((row) => ({
+        ...row,
+        urlId: row.id,
+        uploadToken: row.id,
+        createdAt,
+      })),
+    })
+    const query = { search: 'team_50%', limit: 1 }
+    const first = await listUsers(query)
+    const last = await listUsers({ ...query, page: 99 })
+    expect(first.pagination).toEqual({
+      total: 2,
+      pageCount: 2,
+      page: 1,
+      limit: 1,
+    })
+    expect(last.pagination).toEqual({
+      total: 2,
+      pageCount: 2,
+      page: 2,
+      limit: 1,
+    })
+    expect(first.data.map(({ id }) => id)).toEqual(['named'])
+    expect(last.data.map(({ id }) => id)).toEqual(['mail'])
   })
 
   it('ignores unknown stored permission keys for account management, as the dashboard does', async () => {

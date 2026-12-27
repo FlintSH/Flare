@@ -27,7 +27,7 @@ While you compose, Flare reads the address in your browser, without visiting it:
 
 <Screenshot src="/screenshots/workspace/urls-reuse.webp" alt="Links offers Copy existing link and Create another for an address already in the list." caption="Reuse the existing link or give the same destination a separate link." />
 
-An ending can be up to 64 letters, numbers, `-` and `_`. Endings are case-sensitive, but Flare refuses an ending you choose while another link on the instance uses it in any letter case, so a chosen `/u/Launch` can't sit beside `/u/launch` and pass for it. A taken ending shows **That ending is already taken. Choose another.** Your account's vanity URL setting affects uploaded-file URLs, not the `/u/…` path.
+An ending can be up to 64 letters, numbers, `-` and `_`. An underscore is literal, so `Work_2026` and `Work-2026` are distinct endings. Endings are case-sensitive, but Flare refuses an ending you choose while another link on the instance uses it in any letter case, so a chosen `/u/Launch` can't sit beside `/u/launch` and pass for it. A taken ending shows **That ending is already taken. Choose another.** Your account's vanity URL setting affects uploaded-file URLs, not the `/u/…` path.
 
 If two links created at the same moment draw the same random ending, Flare gives the second one another.
 

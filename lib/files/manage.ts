@@ -2,6 +2,7 @@ import type { FileVisibility, Prisma } from '@prisma/client'
 import { z } from 'zod'
 
 import { recordAudit, setAuditTarget } from '@/lib/audit'
+import { escapeLike } from '@/lib/database/like'
 import { lockUserRow } from '@/lib/database/locks'
 import { prisma } from '@/lib/database/prisma'
 import { HttpError } from '@/lib/http/errors'
@@ -233,18 +234,15 @@ export async function accountFilesPage(
   query: AccountFileQuery
 ) {
   const visibility = visibilityFilter(query.visibility)
+  const search = {
+    contains: escapeLike(query.search),
+    mode: 'insensitive' as const,
+  }
   const where: Prisma.FileWhereInput = {
     userId: accountId,
-    ...(query.search
-      ? {
-          OR: [
-            { name: { contains: query.search, mode: 'insensitive' } },
-            { ocrText: { contains: query.search, mode: 'insensitive' } },
-          ],
-        }
-      : {}),
+    ...(query.search ? { OR: [{ name: search }, { ocrText: search }] } : {}),
     ...(visibility ? { visibility } : {}),
-    ...(query.type ? { mimeType: { startsWith: query.type } } : {}),
+    ...(query.type ? { mimeType: { startsWith: escapeLike(query.type) } } : {}),
   }
   const total = await prisma.file.count({ where })
   const { page, pages, limit, skip } = pageWindow(total, query, {
