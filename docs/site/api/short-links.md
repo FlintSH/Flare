@@ -38,14 +38,14 @@ curl --fail-with-body \
 | `url`  | Yes      | Absolute `http://` or `https://` URL.                                                                                                                                                                 |
 | `code` | No       | 1 to 64 of `A–Z`, `a–z`, `0–9`, `-` and `_`, after trimming spaces. Omitted, `null` or empty: a random six-character code. Case-sensitive, but refused while any link uses it in another letter case. |
 
-Successful creation returns **200**:
+Creating the link with `code` set to `launch` returns **200**.
 
 ```json
 {
   "success": true,
   "data": {
     "id": "cm_link",
-    "shortCode": "aB3_dE",
+    "shortCode": "launch",
     "targetUrl": "https://example.com/a/long/path",
     "clicks": 0,
     "createdAt": "2026-09-20T12:00:00.000Z",
@@ -57,7 +57,7 @@ Successful creation returns **200**:
 The response returns a code rather than a complete short URL. Combine your instance origin with `/u/` and `shortCode`:
 
 ```text
-https://files.example.com/u/aB3_dE
+https://files.example.com/u/launch
 ```
 
 Without `code`, Flare generates a unique six-character code. When a drawn code is already taken, including by a request that arrives at the same moment, Flare draws another, up to five times.
@@ -83,7 +83,7 @@ curl --fail-with-body \
     "urls": [
       {
         "id": "cm_link",
-        "shortCode": "aB3_dE",
+        "shortCode": "launch",
         "targetUrl": "https://example.com/a/long/path",
         "clicks": 12,
         "createdAt": "2026-09-20T12:00:00.000Z",
@@ -128,15 +128,19 @@ Deletion stops future redirects through that code. It does not delete the target
 
 ## What visitors see
 
-`GET /u/{shortCode}` is a public redirect route. It increments the link's click count and sends the visitor to the target URL. It does not require a Flare account. A missing/deleted code, including one deleted while a redirect is in flight, returns `404`. The [audit log](/admin/audit) records each redirect as an `http.get` request event that names the link by its short code; the click increment itself is not a separate change event.
+`GET /u/{shortCode}` redirects anyone to the destination with `307`. A missing code at lookup time returns `404`. A redirect that already looked up its destination can finish after the link is deleted. The [audit log](/admin/audit) records each redirect as an `http.get` request event that names the link by its short code.
 
 The `Location` header holds the target as an encoded URL: spaces and characters outside ASCII are percent-encoded as UTF-8, and an internationalized domain name uses its ASCII form. For example, a link to `https://пример.рф/путь` redirects to `https://xn--e1afmkfd.xn--p1ai/%D0%BF%D1%83%D1%82%D1%8C`.
 
-The count reflects redirect requests, including requests from bots and link previews. It is not a unique-person analytics metric. A short link does not change the destination's permissions: a target private file remains private.
+The count reflects redirect requests, including requests from bots and link previews. When a database write runs slowly or fails, [Flare saves the count later](/hosting/storage#connection-pools-and-stream-limits), so the total can lag behind redirects. A short link does not change the destination's permissions: a target private file remains private.
 
 ## Error handling
 
-Invalid destinations and codes return `400` with an `error` message and `success: false`; a taken code returns `409`. Missing or insufficient credentials return `401` with `{ "error": "Unauthorized" }`. An authenticated account missing the required current role permission receives `403`. Server failures return `500`. Malformed JSON returns `400` with `{ "success": false, "error": "Invalid JSON." }`. A request a browser session makes must also follow the [browser-session write rule](./authentication#browser-session-writes): from another origin it returns `403`, and with a body not sent as `application/json` it returns `415`. Token requests aren't checked this way.
+Invalid destinations and codes return `400` with an `error` message and `success: false`; a taken code returns `409`. Missing or insufficient credentials return `401` with `{ "error": "Unauthorized" }`. A missing role permission returns `403` with an `error` field alone. Trying to edit or delete another account's link returns `403` with `success: false` too.
+
+Creation and edits accept up to 1 MiB of JSON. A larger body returns `413` with `{ "success": false, "error": "Request body is too large." }`. Malformed JSON returns `400` with `{ "success": false, "error": "Invalid JSON." }`. A database connection failure returns `503` with `Retry-After: 5`. Other server failures return `500`.
+
+A request a browser session makes must also follow the [browser-session write rule](./authentication#browser-session-writes): from another origin it returns `403`, and with a body not sent as `application/json` it returns `415`. Token requests aren't checked this way.
 
 ## Moderation routes
 
@@ -159,7 +163,7 @@ A `page` or `limit` that isn't a positive integer uses its default. The body has
   "urls": [
     {
       "id": "cm_link",
-      "shortCode": "aB3_dE",
+      "shortCode": "launch",
       "targetUrl": "https://example.com/a/long/path",
       "clicks": 12,
       "createdAt": "2026-09-20T12:00:00.000Z"

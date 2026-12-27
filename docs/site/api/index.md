@@ -36,7 +36,7 @@ The response includes `data.pageUrl`, the share page to send to someone, alongsi
 | Upload, list, search, or filter files                           | [Files API](./files)                                                      |
 | Upload a large file in parts                                    | [Chunked uploads](./files#chunked-uploads)                                |
 | Browse a shared archive                                         | [Archive API](./archives)                                                 |
-| Create, list, or remove short links                             | [Short links API](./short-links)                                          |
+| Create, list, edit or remove short links                        | [Short links API](./short-links)                                          |
 | Run your own automation after an upload                         | [Webhooks](./webhooks)                                                    |
 | Call Flare from a web app or PWA in the browser                 | [Call Flare from a web app](./authentication#call-flare-from-a-web-app)   |
 | Let an AI agent work with files, archives, and account settings | [Connect an agent](/guide/agents), then the [MCP server reference](./mcp) |
@@ -61,9 +61,9 @@ The API has a few established response shapes. Check the HTTP status before read
 
 | Operation                                                  | Successful response                                     |
 | ---------------------------------------------------------- | ------------------------------------------------------- |
-| Multipart upload, file types, create/list short links      | `{ "success": true, "data": ... }`                      |
+| Upload, file types, timeline, create/list/edit short links | `{ "success": true, "data": ... }`                      |
 | List files                                                 | `{ "success": true, "data": [...], "pagination": ... }` |
-| Initialize upload, obtain part URL, upload part            | `{ "data": ... }`                                       |
+| Start, inspect or cancel upload, get part URL, send part   | `{ "data": ... }`                                       |
 | Complete with `PUT /api/files/chunks`                      | `{ "data": ... }`                                       |
 | Complete with `POST /api/files/chunks/{uploadId}/complete` | Upload links directly, with no `data` wrapper           |
 | Delete short link                                          | `204 No Content`, with no JSON body                     |

@@ -32,7 +32,7 @@ curl --fail-with-body --silent --show-error \
 
 Use `X-Upload-Profile` to select a saved profile, or give the token [upload settings](./authentication#upload-settings-on-a-token) in the dashboard: a profile to follow, settings of its own, or both. A token with upload settings keeps your script's policy on the Flare side; the script only needs to send the file, and a request that asks for something else is refused with `403`.
 
-To file the upload in a folder, name it before the bytes are sent. `none` keeps it unfiled even when the token's settings or the account's default profile save a folder:
+To file the upload in a folder, name it before sending the bytes. Use `none` to override a default folder unless the token fixes the folder.
 
 ```sh
 curl --fail-with-body \
@@ -189,7 +189,12 @@ try {
   } = await request('/api/files/chunks', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ filename: basename(filePath), mimeType, size }),
+    body: JSON.stringify({
+      filename: basename(filePath),
+      mimeType,
+      size,
+      partSize: chunkSize,
+    }),
   })
 
   const parts = []
