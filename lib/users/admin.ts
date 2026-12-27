@@ -213,7 +213,7 @@ export async function createUser(
         roleIds: input.roleIds,
         emailExempt: emailConfig.verification.adminCreated === 'exempt',
       },
-      { verifyWith: emailConfig }
+      emailConfig
     )
     if (!created) throw new HttpError(400, 'Email already exists')
     return created
@@ -314,7 +314,6 @@ export async function updateUser(
       },
       {
         kind: 'administrator',
-        emailEnabled: latestConfig.enabled,
         // Full user forms carry the roles unchanged. Keep a concurrent role
         // change unless this request actually edits them.
         roles: hasRoleMutation

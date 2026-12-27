@@ -67,11 +67,10 @@ beforeEach(() => {
 
 describe('createAccount', () => {
   it('claims a mailbox in any letter case, with LIKE characters kept literal', async () => {
-    const created = await createAccount(
-      tx,
-      { ...account, email: 'a_b%c@example.test' },
-      { enabled: true }
-    )
+    const created = await createAccount(tx, {
+      ...account,
+      email: 'a_b%c@example.test',
+    })
     expect(created).not.toBeNull()
     expect(mocks.lockEmailAddress).toHaveBeenCalledWith(
       tx,
@@ -85,14 +84,10 @@ describe('createAccount', () => {
     })
   })
 
-  it('claims an exact address while email is disabled', async () => {
+  it('refuses an address another account holds', async () => {
     mocks.tx.user.findFirst.mockResolvedValue({ id: 'holder' })
     expect(await createAccount(tx, account)).toBeNull()
     expect(mocks.lockEmailAddress).toHaveBeenCalledWith(tx, account.email)
-    expect(mocks.tx.user.findFirst).toHaveBeenCalledWith({
-      where: { email: account.email },
-      select: { id: true },
-    })
     expect(mocks.tx.user.create).not.toHaveBeenCalled()
   })
 
@@ -116,7 +111,7 @@ describe('createAccount', () => {
   it('refuses every other account until setup has created the first administrator', async () => {
     mocks.tx.user.findFirst.mockResolvedValue(null)
     await expect(
-      createAccount(tx, account, { verifyWith: emailConfig() })
+      createAccount(tx, account, emailConfig())
     ).rejects.toBeInstanceOf(SetupIncompleteError)
     expect(mocks.ensureBuiltInRoles).not.toHaveBeenCalled()
     expect(mocks.tx.user.create).not.toHaveBeenCalled()
@@ -137,7 +132,7 @@ describe('createAccount', () => {
     const config = emailConfig({
       recovery: { ...DEFAULT_EMAIL_CONFIG.recovery, enabled: true },
     })
-    const created = await createAccount(tx, account, { verifyWith: config })
+    const created = await createAccount(tx, account, config)
     expect(mocks.tx.user.create.mock.calls[0][0].data).toMatchObject({
       emailVerificationSource: 'pending_local',
     })
@@ -150,12 +145,8 @@ describe('createAccount', () => {
   })
 
   it('sends nothing when verification and recovery are off, or for an identity provider address', async () => {
-    await createAccount(tx, account, { verifyWith: emailConfig() })
-    await createAccount(
-      tx,
-      { ...account, emailVerificationSource: 'oidc' },
-      { enabled: true }
-    )
+    await createAccount(tx, account, emailConfig())
+    await createAccount(tx, { ...account, emailVerificationSource: 'oidc' })
     expect(mocks.sendAccountToken).not.toHaveBeenCalled()
     expect(
       mocks.tx.user.create.mock.calls.map(

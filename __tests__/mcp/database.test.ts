@@ -3618,13 +3618,7 @@ suite.sequential('MCP against disposable PostgreSQL', () => {
           where: { id: 'mcp-alex' },
         })
         return prisma.$transaction((tx) =>
-          accounts.updateAccount(
-            tx,
-            seen,
-            edit,
-            { kind, emailEnabled: false },
-            { id: true }
-          )
+          accounts.updateAccount(tx, seen, edit, { kind }, { id: true })
         )
       }
 

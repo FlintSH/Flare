@@ -119,7 +119,7 @@ describe('PUT /api/profile', () => {
           defaultFileExpirationAction: 'SET_PRIVATE',
         },
       },
-      { kind: 'self', emailEnabled: false, prove: undefined },
+      { kind: 'self', prove: undefined },
       select
     )
     expect(mocks.findUser).toHaveBeenCalledWith({ where: { id: 'owner' } })
@@ -168,7 +168,7 @@ describe('PUT /api/profile', () => {
       vanityId: undefined,
       settings: {},
     })
-    expect(editor).toMatchObject({ kind: 'self', emailEnabled: true })
+    expect(editor).toMatchObject({ kind: 'self' })
     expect(fields).toEqual(select)
     // The proof is checked against the browser session, once the row is locked.
     await editor.prove({ id: 'owner' })
@@ -226,7 +226,6 @@ describe('saving profile settings without the route', () => {
     })
     expect(editor).toEqual({
       kind: 'self',
-      emailEnabled: false,
       prove: undefined,
     })
     expect(mocks.hash).not.toHaveBeenCalled()

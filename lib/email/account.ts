@@ -215,12 +215,7 @@ export async function confirmEmailToken(token: string, config: EmailConfig) {
       throw new EmailHttpError(
         'Approve the change with the link sent to your current address first. Start the email change again if you have no working link.'
       )
-    if (
-      !(await claimEmail(tx, record.email, {
-        accountId: user.id,
-        anyCase: true,
-      }))
-    )
+    if (!(await claimEmail(tx, record.email, user.id)))
       throw new EmailHttpError('This email address is unavailable.')
     const oldEmail = user.email
     await tx.user.update({
@@ -332,7 +327,7 @@ export async function requestEmailChange(
       throw new EmailHttpError(
         'Your current email must be verified before changing it.'
       )
-    if (!(await claimEmail(tx, email, { accountId: user.id, anyCase: true })))
+    if (!(await claimEmail(tx, email, user.id)))
       throw new EmailHttpError('This email address is unavailable.')
     await invalidateEmailTokens(tx, user.id)
     const pending = await tx.user.update({

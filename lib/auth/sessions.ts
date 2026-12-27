@@ -3,7 +3,7 @@ import type { BrowserSession, Prisma } from '@prisma/client'
 import { recordAudit } from '@/lib/audit'
 import { prisma } from '@/lib/database/prisma'
 import { clientIp } from '@/lib/security/client-ip'
-import { findAccountByEmail } from '@/lib/users/email-claim'
+import { findAccountByEmail, findSignInAccount } from '@/lib/users/email-claim'
 
 import { BROWSER_SESSION_DAYS, LOGIN_HISTORY_DAYS } from './security/policy'
 import { revokeSecuritySessions } from './security/service'
@@ -121,9 +121,9 @@ export async function recordFailedLogin(
         name: true,
       })
     else
-      user = await prisma.user.findUnique({
-        where: { email: identity.email },
-        select: { id: true, name: true },
+      user = await findSignInAccount(prisma, identity.email, {
+        id: true,
+        name: true,
       })
   } else if (identity.passkeyId)
     user =

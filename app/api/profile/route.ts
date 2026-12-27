@@ -50,12 +50,11 @@ export const PUT = api(async (request) => {
     : undefined
 
   const updatedUser = await prisma.$transaction(async (tx) => {
-    let emailEnabled = false
     if (emailChanged || passwordHash) {
       // Serialize the effective policy with this account mutation. An admin
       // enabling email must commit either before this check or after our save.
-      emailEnabled = (await getEmailConfigForUpdate(tx)).enabled
-      if (emailEnabled && emailChanged)
+      const { enabled } = await getEmailConfigForUpdate(tx)
+      if (enabled && emailChanged)
         throw new HttpError(
           400,
           'Use the verified email change form to change your email address.'
@@ -64,7 +63,6 @@ export const PUT = api(async (request) => {
     return saveProfile(tx, account, body, {
       email: emailChanged ? body.email : undefined,
       password: passwordHash,
-      emailEnabled,
       prove: security
         ? (fresh) =>
             assertFreshIdentity(

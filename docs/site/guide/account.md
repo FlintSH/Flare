@@ -5,7 +5,7 @@ description: Manage your identity and sign-in details, verify or change email, c
 
 # Account, email, and data
 
-If registration fails, correct the problem shown and choose **Create account** again. If you see **Account created**, choose **Sign in** and enter the email and password you just used. You don’t need to register again. After automatic sign-in, the form stays disabled until your files or the email verification page opens.
+If registration fails, correct the problem shown and choose **Create account** again. If you see **Account created**, choose **Sign in** and enter the email and password you just used. The capitalization of your email doesn't matter. You don’t need to register again. After automatic sign-in, the form stays disabled until your files or the email verification page opens.
 
 Your [roles](/admin/roles) determine which profile actions are available. Editing your Default upload settings and upload profiles needs `uploadProfiles.manage`. Downloading account data needs `profile.export`, `files.read` and `links.read` together. Managing tokens needs `tokens.manage` and managing webhooks needs `webhooks.manage`. Personal appearance uses `appearance.personal`, and **Profile → Embeds** uses `files.share`.
 

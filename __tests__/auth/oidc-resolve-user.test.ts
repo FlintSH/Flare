@@ -151,26 +151,24 @@ describe('resolveOidcUser', () => {
         email: 'newperson@example.com',
         name: 'newperson',
         oidcSubject: 'idp-subject-1',
-      }),
-      { enabled: false }
+      })
     )
   })
 
-  it('claims the address in any letter case with email enabled and never sends a verification link', async () => {
+  it('refuses an address another account holds in another letter case, and never asks for a verification link', async () => {
     mocks.userFindUnique.mockResolvedValueOnce(null).mockResolvedValueOnce(null)
     // Another account holds the address in another letter case.
     mocks.createAccount.mockResolvedValueOnce(null)
 
     const result = await resolveOidcUser(
       makeProfile(),
-      makeConfig({ autoProvision: true, emailEnabled: true })
+      makeConfig({ autoProvision: true })
     )
 
     expect(result).toEqual({ ok: false, reason: 'account_exists' })
     expect(mocks.createAccount).toHaveBeenCalledWith(
       expect.anything(),
-      expect.objectContaining({ email: 'user@example.com' }),
-      { enabled: true }
+      expect.objectContaining({ email: 'user@example.com' })
     )
   })
 

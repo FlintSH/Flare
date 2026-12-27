@@ -34,14 +34,6 @@ export class SetupIncompleteError extends Error {
   }
 }
 
-/**
- * How the email settings apply to a new account's address. An address the
- * person typed in (registration, administrators) is checked under the
- * settings and gets a verification link when they ask for one. An identity
- * provider's address only needs to know whether email is enabled.
- */
-type NewAccountEmail = { verifyWith: EmailConfig } | { enabled: boolean }
-
 export function verifiesNewAccounts(config: EmailConfig) {
   return (
     config.enabled &&
@@ -51,23 +43,21 @@ export function verifiesNewAccounts(config: EmailConfig) {
 
 /**
  * Creates an account that claims its address, or returns null when another
- * account already uses it: exactly, or in any letter case while email is
- * enabled. Until an account exists, only `firstAdministrator` is created, as
- * an administrator; anything else throws `SetupIncompleteError`. That check
- * and the new URL ID need `lockRoleChanges`, so call this with it held, after
- * the caller's own authority checks.
- * Setup's first administrator passes no email settings.
+ * account already uses it in any letter case. Until an account exists, only
+ * `firstAdministrator` is created, as an administrator; anything else throws
+ * `SetupIncompleteError`. That check and the new URL ID need
+ * `lockRoleChanges`, so call this with it held, after the caller's own
+ * authority checks.
+ * An address the person typed in (registration, administrators) passes the
+ * email settings as `verifyWith` and gets a verification link when they ask
+ * for one. Setup and identity providers pass none.
  */
 export async function createAccount(
   tx: Prisma.TransactionClient,
   account: NewAccount,
-  email: NewAccountEmail = { enabled: false }
+  verifyWith?: EmailConfig
 ): Promise<User | null> {
-  const settings = 'verifyWith' in email ? email.verifyWith : null
-  const emailEnabled =
-    'verifyWith' in email ? email.verifyWith.enabled : email.enabled
-  if (!(await claimEmail(tx, account.email, { anyCase: emailEnabled })))
-    return null
+  if (!(await claimEmail(tx, account.email))) return null
 
   const roleIds = [...new Set(account.roleIds ?? [])]
   if (!(await isSetupComplete(tx))) {
@@ -75,7 +65,8 @@ export async function createAccount(
     const { administrator } = await ensureBuiltInRoles(tx)
     if (!roleIds.includes(administrator.id)) roleIds.push(administrator.id)
   }
-  const verify = settings && verifiesNewAccounts(settings) ? settings : null
+  const verify =
+    verifyWith && verifiesNewAccounts(verifyWith) ? verifyWith : null
   const created = await tx.user.create({
     data: {
       email: account.email,
