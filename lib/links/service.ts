@@ -7,6 +7,7 @@ import { escapeLike } from '@/lib/database/like'
 import { lockShortCode } from '@/lib/database/locks'
 import { viaDirectPool } from '@/lib/database/pg'
 import { prisma } from '@/lib/database/prisma'
+import { readSnapshot } from '@/lib/database/read-snapshot'
 import { HttpError } from '@/lib/http/errors'
 import { pageWindow } from '@/lib/http/pagination'
 import type {
@@ -193,23 +194,25 @@ export async function listAccountShortLinks(
     userId,
     ...(query.search ? linkSearch(query.search) : {}),
   }
-  const total = await prisma.shortenedUrl.count({ where })
-  const { page, pages, limit, skip } = pageWindow(
-    total,
-    { page: 1, ...query },
-    { defaultLimit: 10, maxLimit: 100 }
-  )
-  const links = await prisma.shortenedUrl.findMany({
-    where,
-    orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
-    skip: query.offset ?? skip,
-    take: limit,
-    select: { ...shortLinkSelect, userId: false },
+  return readSnapshot(async (tx) => {
+    const total = await tx.shortenedUrl.count({ where })
+    const { page, pages, limit, skip } = pageWindow(
+      total,
+      { page: 1, ...query },
+      { defaultLimit: 10, maxLimit: 100 }
+    )
+    const links = await tx.shortenedUrl.findMany({
+      where,
+      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+      skip: query.offset ?? skip,
+      take: limit,
+      select: { ...shortLinkSelect, userId: false },
+    })
+    return {
+      urls: links.map((link) => linkView(link)),
+      pagination: { total, pages, page, limit },
+    }
   })
-  return {
-    urls: links.map((link) => linkView(link)),
-    pagination: { total, pages, page, limit },
-  }
 }
 
 /** One link of an account, by its id or else by its code; null when the account has none such. */

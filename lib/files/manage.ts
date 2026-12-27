@@ -5,6 +5,7 @@ import { recordAudit, setAuditTarget } from '@/lib/audit'
 import { escapeLike } from '@/lib/database/like'
 import { lockUserRow } from '@/lib/database/locks'
 import { prisma } from '@/lib/database/prisma'
+import { readSnapshot } from '@/lib/database/read-snapshot'
 import { HttpError } from '@/lib/http/errors'
 import { pageWindow } from '@/lib/http/pagination'
 import { deleteAssociatedFiles } from '@/lib/library/delete-files'
@@ -283,23 +284,25 @@ export async function accountFilesPage(
     ...(visibility ? { visibility } : {}),
     ...(query.type ? { mimeType: { startsWith: escapeLike(query.type) } } : {}),
   }
-  const total = await prisma.file.count({ where })
-  const { page, pages, limit, skip } = pageWindow(total, query, {
-    defaultLimit: 10,
-    maxLimit: 100,
+  return readSnapshot(async (tx) => {
+    const total = await tx.file.count({ where })
+    const { page, pages, limit, skip } = pageWindow(total, query, {
+      defaultLimit: 10,
+      maxLimit: 100,
+    })
+    const files = await tx.file.findMany({
+      where,
+      orderBy: [{ uploadedAt: 'desc' }, { id: 'asc' }],
+      skip,
+      take: limit,
+      select: accountFileSelect,
+    })
+    return {
+      files: files.map(({ password, ...file }) => ({
+        ...file,
+        hasPassword: Boolean(password),
+      })),
+      pagination: { total, pages, page, limit },
+    }
   })
-  const files = await prisma.file.findMany({
-    where,
-    orderBy: [{ uploadedAt: 'desc' }, { id: 'asc' }],
-    skip,
-    take: limit,
-    select: accountFileSelect,
-  })
-  return {
-    files: files.map(({ password, ...file }) => ({
-      ...file,
-      hasPassword: Boolean(password),
-    })),
-    pagination: { total, pages, page, limit },
-  }
 }

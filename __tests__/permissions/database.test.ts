@@ -807,6 +807,78 @@ suite.sequential('roles against disposable PostgreSQL', () => {
     }
   )
 
+  it.each(['User', 'File', 'ShortenedUrl'] as const)(
+    'keeps the %s page and its count together across a concurrent deletion',
+    async (model) => {
+      const database = await import('@/lib/database/prisma')
+      const { listUsers } = await import('@/lib/users/admin')
+      const { listAccountFiles } = await import('@/lib/files/manage')
+      const { listAccountShortLinks } = await import('@/lib/links/service')
+      const id = 'needle'
+      const userId = 'member'
+      await prisma.user.create({
+        data: { id, name: id, urlId: id, uploadToken: id },
+      })
+      await prisma.file.create({
+        data: {
+          id,
+          userId,
+          name: id,
+          urlPath: '/member/needle',
+          path: 'uploads/member/needle',
+          mimeType: 'text/plain',
+          size: 1,
+        },
+      })
+      await prisma.shortenedUrl.create({
+        data: { id, userId, shortCode: id, targetUrl: 'https://example.com' },
+      })
+
+      // Commit on another connection after the page count, before fetching rows.
+      const remove = {
+        User: () => prisma.user.delete({ where: { id } }),
+        File: () => prisma.file.delete({ where: { id } }),
+        ShortenedUrl: () => prisma.shortenedUrl.delete({ where: { id } }),
+      }
+      const deleted = vi.fn(remove[model])
+      const reader = prisma.$extends({
+        query: {
+          $allModels: {
+            async count({ model: table, args, query }) {
+              const total = await query(args)
+              if (model === table) await deleted()
+              return total
+            },
+          },
+        },
+      })
+      const useReader = vi.spyOn(database, 'prisma', 'get')
+      useReader.mockReturnValue(reader as unknown as typeof prisma)
+      try {
+        const query = {
+          search: id,
+          page: 1,
+          limit: 1,
+          type: '',
+          visibility: '',
+        }
+        const page =
+          model === 'User'
+            ? await listUsers(query)
+            : model === 'File'
+              ? await listAccountFiles(userId, query)
+              : await listAccountShortLinks(userId, query)
+        const rows =
+          'data' in page ? page.data : 'files' in page ? page.files : page.urls
+        expect(deleted).toHaveBeenCalledOnce()
+        expect(page.pagination.total).toBe(1)
+        expect(rows.map((row) => row.id)).toEqual([id])
+      } finally {
+        useReader.mockRestore()
+      }
+    }
+  )
+
   it('keeps the last whole character at the account search limit', async () => {
     const { listUsers } = await import('@/lib/users/admin')
     const prefix = 'a'.repeat(199)

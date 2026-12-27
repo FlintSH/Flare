@@ -146,8 +146,8 @@ const params = { params: Promise.resolve({ id: target.id }) }
 beforeEach(() => {
   vi.resetAllMocks()
   signIn(['administrator'])
-  mocks.db.$transaction.mockImplementation(async (callback) =>
-    callback(mocks.tx)
+  mocks.db.$transaction.mockImplementation(async (callback, options) =>
+    callback(options?.isolationLevel === 'RepeatableRead' ? mocks.db : mocks.tx)
   )
   mocks.db.user.findUnique.mockResolvedValue(target)
   mocks.lockEmailUser.mockResolvedValue(target)

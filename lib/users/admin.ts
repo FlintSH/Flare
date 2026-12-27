@@ -5,6 +5,7 @@ import type { Prisma, Role } from '@prisma/client'
 import { escapeLike } from '@/lib/database/like'
 import { lockRoleChanges } from '@/lib/database/locks'
 import { prisma } from '@/lib/database/prisma'
+import { readSnapshot } from '@/lib/database/read-snapshot'
 import { getEmailConfigForUpdate } from '@/lib/email/config'
 import { HttpError } from '@/lib/http/errors'
 import { pageWindow } from '@/lib/http/pagination'
@@ -58,41 +59,43 @@ export async function listUsers(
       .join('')
   )
   const { roleId } = query
-  const everyone = await prisma.role.findUnique({
-    where: { systemKey: EVERYONE_ROLE },
-  })
-  const where: Prisma.UserWhereInput = {
-    ...(roleId && roleId !== everyone?.id
-      ? { roles: { some: { id: roleId } } }
-      : {}),
-    ...(search
-      ? {
-          OR: [
-            { name: { contains: search, mode: 'insensitive' as const } },
-            { email: { contains: search, mode: 'insensitive' as const } },
-          ],
-        }
-      : {}),
-  }
-  const total = await prisma.user.count({ where })
-  const { page, pages, limit, skip } = pageWindow(
-    total,
-    { page: query.page ?? 0, limit: query.limit ?? 0 },
-    { defaultLimit: 25, maxLimit: 100 }
-  )
+  return readSnapshot(async (tx) => {
+    const everyone = await tx.role.findUnique({
+      where: { systemKey: EVERYONE_ROLE },
+    })
+    const where: Prisma.UserWhereInput = {
+      ...(roleId && roleId !== everyone?.id
+        ? { roles: { some: { id: roleId } } }
+        : {}),
+      ...(search
+        ? {
+            OR: [
+              { name: { contains: search, mode: 'insensitive' as const } },
+              { email: { contains: search, mode: 'insensitive' as const } },
+            ],
+          }
+        : {}),
+    }
+    const total = await tx.user.count({ where })
+    const { page, pages, limit, skip } = pageWindow(
+      total,
+      { page: query.page ?? 0, limit: query.limit ?? 0 },
+      { defaultLimit: 25, maxLimit: 100 }
+    )
 
-  const users = await prisma.user.findMany({
-    where,
-    select: userRowSelect,
-    orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
-    skip,
-    take: limit,
-  })
+    const users = await tx.user.findMany({
+      where,
+      select: userRowSelect,
+      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+      skip,
+      take: limit,
+    })
 
-  return {
-    data: users.map((user) => userRow(user, everyone)),
-    pagination: { total, pageCount: pages, page, limit },
-  }
+    return {
+      data: users.map((user) => userRow(user, everyone)),
+      pagination: { total, pageCount: pages, page, limit },
+    }
+  })
 }
 
 const accountRowSelect = {

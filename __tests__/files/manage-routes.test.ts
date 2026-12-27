@@ -48,7 +48,7 @@ vi.mock('@/lib/database/prisma', () => ({
     file: mocks.file,
     storageDeletion: mocks.tx.storageDeletion,
     $transaction: async (run: (client: typeof mocks.tx) => unknown) =>
-      run(mocks.tx),
+      run({ ...mocks.tx, file: { ...mocks.file, ...mocks.tx.file } }),
   },
 }))
 vi.mock('@/lib/storage', () => ({
