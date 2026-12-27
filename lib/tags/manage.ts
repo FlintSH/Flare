@@ -14,16 +14,19 @@ import type { TagInput } from './schema'
 // tag edits upload profiles and tokens, which check their tags through
 // service.ts.
 
-const tagViewSelect = {
-  id: true,
-  name: true,
-  ruleSource: true,
-  ruleText: true,
-  _count: { select: { files: { where: { excluded: false } } } },
-} satisfies Prisma.VaultTagSelect
+const tagViewSelect = (userId: string) =>
+  ({
+    id: true,
+    name: true,
+    ruleSource: true,
+    ruleText: true,
+    _count: {
+      select: { files: { where: { excluded: false, file: { userId } } } },
+    },
+  }) satisfies Prisma.VaultTagSelect
 
 function tagView(
-  tag: Prisma.VaultTagGetPayload<{ select: typeof tagViewSelect }>
+  tag: Prisma.VaultTagGetPayload<{ select: ReturnType<typeof tagViewSelect> }>
 ): TagView {
   return {
     id: tag.id,
@@ -43,6 +46,7 @@ export async function listTags(userId: string): Promise<TagView[]> {
   >`
     SELECT tag.id, tag.name, tag."ruleSource", tag."ruleText",
       (SELECT COUNT(*) FROM "VaultFileTag" link
+        JOIN "File" f ON f.id = link."fileId" AND f."userId" = tag."userId"
         WHERE link."tagId" = tag.id AND link.excluded = false) AS "fileCount"
     FROM "VaultTag" tag
     WHERE tag."userId" = ${userId}
@@ -54,7 +58,7 @@ export async function listTags(userId: string): Promise<TagView[]> {
 export async function createTag(userId: string, input: TagInput) {
   const tag = await prisma.vaultTag.create({
     data: { ...input, userId, normalizedName: nameKey(input.name) },
-    select: tagViewSelect,
+    select: tagViewSelect(userId),
   })
   return tagView(tag)
 }
@@ -64,7 +68,7 @@ export async function updateTag(userId: string, id: string, input: TagInput) {
   const tag = await prisma.vaultTag.update({
     where: { id, userId },
     data: { ...input, normalizedName: nameKey(input.name) },
-    select: tagViewSelect,
+    select: tagViewSelect(userId),
   })
   return tagView(tag)
 }

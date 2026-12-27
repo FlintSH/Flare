@@ -10,9 +10,9 @@ An invite link lets someone create their own account on a Flare instance, even w
 
 ## Who can invite
 
-Administrators can always create invites. Other people need the **Create invites** permission. An administrator can give it to every account with **Let everyone create invites** in [Settings → Access](/admin/users#invite-links), or to selected people through a [role](/admin/roles). Until then, invites are administrator-only.
+Creating a link requires **Create invites** (`invites.create`). Administrators have it by default. To grant it to every account, turn on **Let everyone create invites** in [Settings → Access](/admin/users#invite-links). To grant it to selected people, use a [role](/admin/roles). Turning the switch off removes the grant from Everyone. It pauses existing links only for members who lose the permission. Links from people who can still invite through another role keep working.
 
-Your invites live in **Profile → Invites**. If you can also open **Users**, they live in **Users → Invites** instead, beside everyone else's you are allowed to see, and the Profile address leads there. If neither shows invites, your roles do not include Create invites. Ask an administrator for an invite-enabled role or for a link for the person you want to invite.
+Find your invites in **Profile → Invites** or, if you have `users.read`, in **Users → Invites**. With **Manage all invites** (`invites.manage`), you can also view and revoke other people’s invites there. You still need **Create invites** to make a new link.
 
 ## Create an invite {#create-an-invite-link}
 
@@ -28,11 +28,11 @@ Your invites live in **Profile → Invites**. If you can also open **Users**, th
 
 <Screenshot src="/screenshots/invites/invite-ready.webp" alt="Your invite link is ready dialog showing a blurred invite link, a Copy and close button, and the summary Single use, an expiry date, and Grants Moderator" caption="The link is ready to copy. The token is blurred in this screenshot." />
 
-An invite link looks like `https://files.example.com/auth/register?invite=…`, using your instance's address. **Anyone who has the link can use it** until it is used up, expires, or is revoked. Treat it like a password: avoid public channels, and prefer a single use and a short expiry.
+An invite link looks like `https://files.example.com/auth/register?invite=…`, using your instance's address. **Anyone who has an active link can use it.** Keep it out of public channels and choose a single use and a short expiry where possible.
 
 Selecting a role that includes **Administrator** shows a warning: anyone who uses that link becomes a full administrator of the instance.
 
-An [AI agent you connected](./agents#invite-people) with **Manage invites** can list, create, and revoke your invites too, within the same limits. It never attaches a role that holds **Administrator**, **Security settings**, or **Email settings**, the [key permissions](/admin/roles#key-permissions), and it never sees the link of such an invite.
+An [AI agent you connected](./agents#invite-people) with **Manage invites** can create and manage your invites when you have `invites.create`. With `invites.manage` it can list and revoke anyone’s invites. Granting roles also needs **Manage users and roles** and `users.roles`. An agent can’t grant a role with a [key permission](/admin/roles#key-permissions) or read the link for such an invite. If Everyone holds a key permission, agents can’t create invites.
 
 ## What the invited person sees
 
@@ -54,13 +54,13 @@ If the link cannot be used, the page explains why, such as **This invite link ha
 
 Your list shows each link's note, status, uses, and expiry. When someone joins, their name appears after **Joined**. Use **Show** to switch between **Active invites**, **Ended invites**, and **All invites**.
 
-| Status      | Meaning                                                                                                                                                                                                                                                                              |
-| ----------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| **Active**  | The link works now.                                                                                                                                                                                                                                                                  |
-| **Paused**  | Its creator can no longer create invites or grant the link's roles, or must verify an email address before using Flare. It resumes automatically if that access returns before the link expires. An administrator turning **Let everyone create invites** off pauses members' links. |
-| **Used up** | It created as many accounts as its **Uses** allowed.                                                                                                                                                                                                                                 |
-| **Expired** | Its expiry time has passed.                                                                                                                                                                                                                                                          |
-| **Revoked** | Someone revoked it.                                                                                                                                                                                                                                                                  |
+| Status      | Meaning                                                                                                                                                                  |
+| ----------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| **Active**  | The link works now.                                                                                                                                                      |
+| **Paused**  | The creator lost permission to create invites or grant the link’s roles, or must verify an email address. A paused link works again if access returns before it expires. |
+| **Used up** | It created as many accounts as its **Uses** allowed.                                                                                                                     |
+| **Expired** | Its expiry time has passed.                                                                                                                                              |
+| **Revoked** | Someone revoked it.                                                                                                                                                      |
 
 Used-up, expired, and revoked links have **ended**: they never work again, even if settings change. Create a new link instead.
 
@@ -74,7 +74,9 @@ Choose **Revoke** on an active or paused link, then confirm **Revoke invite**. T
 
 ## Limits for members
 
-Unless you can create accounts directly, your invites follow the instance's member limits. By default you can have **5 active invites** at a time, each link works **once**, and every link must expire within **30 days**. The note at the top of **Profile → Invites** shows the limits that apply to you, and the form offers only choices within them. Administrators and others with **Create users** are not limited this way.
+By default you can have **5 active invites** at a time. Each works **once** and must expire within **30 days**. The note at the top of **Profile → Invites** shows your instance’s member limits. The form offers choices within those limits.
+
+Administrators and other accounts with **Create users** can go beyond the member limits. Each can have up to **1,000 active invites** at a time.
 
 An invite counts toward your active limit until it is used up, expires, or is revoked. Paused invites still count. Revoke an invite you no longer need to free a slot.
 

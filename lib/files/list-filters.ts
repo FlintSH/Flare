@@ -1,5 +1,6 @@
 import { Prisma } from '@prisma/client'
 
+import { escapeLike } from '@/lib/database/like'
 import { utc } from '@/lib/database/utc'
 import { HttpError } from '@/lib/http/errors'
 import {
@@ -52,16 +53,15 @@ export function fileListFilters(
 
   const folder = params.get('folder')
   if (folder) {
+    const ownedFolder = Prisma.sql`EXISTS (SELECT 1 FROM "VaultFolder" folder
+      WHERE folder.id = f."vaultFolderId" AND folder."userId" = ${userId})`
     if (folder === UNFILED)
-      add({ folderId: null }, Prisma.sql`f."vaultFolderId" IS NULL`)
+      add({ folder: { isNot: { userId } } }, Prisma.sql`NOT ${ownedFolder}`)
     else if (folder.includes('\0')) noMatch()
     else
       add(
         { folderId: folder, folder: { userId } },
-        Prisma.sql`f."vaultFolderId" = ${folder} AND EXISTS (
-          SELECT 1 FROM "VaultFolder" folder
-          WHERE folder.id = f."vaultFolderId" AND folder."userId" = ${userId}
-        )`
+        Prisma.sql`f."vaultFolderId" = ${folder} AND ${ownedFolder}`
       )
   }
 
@@ -69,9 +69,11 @@ export function fileListFilters(
   if (tag) {
     if (tag === UNTAGGED)
       add(
-        { tags: { none: { excluded: false } } },
+        { tags: { none: { excluded: false, tag: { userId } } } },
         Prisma.sql`NOT EXISTS (SELECT 1 FROM "VaultFileTag" ft
-          WHERE ft."fileId" = f.id AND ft.excluded = false)`
+          JOIN "VaultTag" tag ON tag.id = ft."tagId"
+          WHERE ft."fileId" = f.id AND ft.excluded = false
+            AND tag."userId" = f."userId")`
       )
     else if (tag.includes('\0')) noMatch()
     else
@@ -93,7 +95,8 @@ export function fileListFilters(
       )
     else noMatch()
   } else if (search) {
-    const pattern = `%${search}%`
+    const literal = escapeLike(search)
+    const pattern = `%${literal}%`
     // The text index holds lowercase text in groups of three letters or digits.
     // PostgreSQL may read all of it for a search without three in a row, which
     // takes longer than reading the account's files.
@@ -103,8 +106,8 @@ export function fileListFilters(
     add(
       {
         OR: [
-          { name: { contains: search, mode: 'insensitive' } },
-          { ocrText: { contains: search, mode: 'insensitive' } },
+          { name: { contains: literal, mode: 'insensitive' } },
+          { ocrText: { contains: literal, mode: 'insensitive' } },
           ...(visualIds.length ? [{ id: { in: [...visualIds] } }] : []),
         ],
       },
@@ -136,9 +139,12 @@ export function fileListFilters(
       bounds.push(Prisma.sql`f."uploadedAt" >= ${utc(start)}`)
     }
     if (dateTo) {
-      const end = dateValue(dateTo, 'dateTo')
-      // Preserve legacy date-only requests; timestamp callers choose their own zone.
-      if (/^\d{4}-\d{2}-\d{2}$/.test(dateTo)) end.setHours(23, 59, 59, 999)
+      // Parse the final hour on the server's calendar. A bare date starts at
+      // UTC midnight, which can still be the previous day on the server.
+      const end = dateValue(
+        /^\d{4}-\d{2}-\d{2}$/.test(dateTo) ? `${dateTo}T23:59:59.999` : dateTo,
+        'dateTo'
+      )
       uploadedAt.lte = end
       bounds.push(Prisma.sql`f."uploadedAt" <= ${utc(end)}`)
     }
@@ -186,7 +192,6 @@ export function fileListFilters(
     )
   }
 
-  const where: Prisma.FileWhereInput = { userId }
-  if (conditions.length) where.AND = conditions
+  const where = { userId, ...(conditions.length && { AND: conditions }) }
   return { where, sql: Prisma.join(sqlConditions, ' AND ') }
 }

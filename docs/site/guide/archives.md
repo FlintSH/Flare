@@ -5,11 +5,11 @@ description: Browse archives of any size, preview images, video, audio, and text
 
 # Work with archives
 
-Open an archive from **Files → ⋯ → Browse archive** or its [sheet](./moving-around#a-sheet-for-every-file-and-link), or browse an accessible archive on its share page. Flare can browse **ZIP, TAR, TAR.GZ/TGZ, and GZIP** files without first adding their contents to a library. It reads only what it needs: the archive's file list, then the entry you open. A multi-gigabyte ZIP opens as quickly as a small one, and an image, video, or log inside it starts showing without the rest of the archive being read. Share-page visitors can preview and download individual entries. In your own library, you can also extract contents into a new folder or create a ZIP or TAR.GZ from files you own.
+Open an archive from **Files → ⋯ → Browse archive** or its [sheet](./moving-around#a-sheet-for-every-file-and-link), or browse an accessible archive on its share page. Flare can browse **ZIP, TAR, TAR.GZ/TGZ, and GZIP** files without first adding their contents to a library. For a ZIP, Flare reads the central directory first, then the entry you open. Share-page visitors can preview and download individual entries. In your own library, you can also extract contents into a new folder or create a ZIP or TAR.GZ from files you own.
 
 Share-page browsing follows the archive file's [visibility and password rules](./sharing#choose-who-can-open-a-file). An unprotected public archive can be browsed while signed out. A protected public archive requires its file password; knowing a private file's password does not make it public. Owners with `files.read` and accounts with `content.read` retain their usual privileged file access. Named API tokens do not grant archive access over the REST API.
 
-Creation and extraction remain **owner-only library operations**: you do them signed in to the browser, or through an [AI agent you connected](./agents#work-with-archives), which can look inside your archives, extract them, and create them with the same limits and the same private default. Share pages provide browsing and downloads, including for signed-in recipients; they do not extract another person's archive into your account.
+Creation and extraction remain **owner-only library operations**: you do them signed in to the browser, or through an [AI agent you connected](./agents#work-with-archives), which can look inside your archives, extract them, and create them within the same limits. Share pages provide browsing and downloads, including for signed-in recipients; they do not extract another person's archive into your account.
 
 | Action                                   | Required permissions                                                             |
 | ---------------------------------------- | -------------------------------------------------------------------------------- |
@@ -18,7 +18,9 @@ Creation and extraction remain **owner-only library operations**: you do them si
 | Create an archive from owned files       | `files.read` and `files.upload`; also `folders.manage` when saving into a folder |
 | Extract into a new folder                | `files.read`, `files.upload`, and `folders.manage`                               |
 
-Existing files and links stay unchanged. **Private** output with no profile is the default: new files are private, with no file password or expiration. Your account's default upload profile is not selected automatically. You can explicitly choose an owned upload profile to apply its sharing, tags, expiration, naming, and share-page settings. The dialog warns you when a profile makes new outputs public. Original files' Flare passwords and visibility are not copied into the result.
+Existing files and links stay unchanged. In the browser or with an agent you signed in through the browser, **Private** is the default. New files have no file password or expiration. Your account's default upload profile is not selected automatically. You can explicitly choose an owned upload profile to apply its sharing, tags, expiration, naming, and share-page settings. The dialog warns you when a profile makes new outputs public. Original files' Flare passwords and visibility are not copied into the result.
+
+An agent using an API token with fixed upload settings uses those settings even when it didn’t request a profile. Check the token before creating or extracting an archive. Its settings can make the new files public or put them in a particular folder.
 
 The screenshots below show real operations with disposable demonstration files. Watch the recorded [library workflows](../demos#browse-and-extract-an-archive), [large-archive previews](../demos#preview-files-in-a-large-archive), and [shared browsing](../demos#browse-and-download-a-shared-archive).
 
@@ -35,12 +37,12 @@ The screenshots below show real operations with disposable demonstration files. 
 
 Browsing and downloading an entry do not create new library files or folders. Previews depend on the file type:
 
-| File type                                                                   | What the preview shows                                                                                                                                                                                                                      |
-| --------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Images: PNG, JPEG, GIF, WebP, AVIF, BMP, ICO                                | The image, once Flare has checked from its bytes that it really is one. **Expand** opens the full-screen viewer; the arrow keys move between images in the open folder or search results. Images over **50 MiB** wait for **Load preview**. |
-| Video: MP4, WebM, MOV, MKV, OGV. Audio: MP3, M4A, AAC, WAV, FLAC, OGG, Opus | [Flare's player](./sharing#flare-s-player), which streams and seeks inside the archive. Your browser decides which codecs it can play.                                                                                                      |
-| Text, code, data, and logs                                                  | The first **256 KiB**. **Load more** adds the next 256 KiB. HTML and SVG are displayed as text rather than active documents. A file that looks like binary data is not shown as text.                                                       |
-| Anything else                                                               | **Download entry**.                                                                                                                                                                                                                         |
+| File type                                                                             | What the preview shows                                                                                                                                                                                                                      |
+| ------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Images: PNG, JPEG, GIF, WebP, AVIF, BMP, ICO                                          | The image, once Flare has checked from its bytes that it really is one. **Expand** opens the full-screen viewer; the arrow keys move between images in the open folder or search results. Images over **50 MiB** wait for **Load preview**. |
+| Video: MP4, M4V, WebM, MOV, MKV, OGV. Audio: MP3, M4A, AAC, WAV, FLAC, OGG, OGA, Opus | [Flare's player](./sharing#flare-s-player), which streams and seeks inside the archive. Your browser decides which codecs it can play.                                                                                                      |
+| Text, code, data, and logs                                                            | The first **256 KiB**. **Load more** adds the next 256 KiB. HTML and SVG are displayed as text rather than active documents. A file that looks like binary data is not shown as text.                                                       |
+| Anything else                                                                         | **Download entry**.                                                                                                                                                                                                                         |
 
 ::: details See an image entry preview
 <Screenshot src="/screenshots/archives/image-preview.webp" alt="Verified PNG image preview of the Flare icon inside Field kit.zip with an Expand button" caption="Supported raster images can be previewed without extracting the archive." />
@@ -52,11 +54,11 @@ Flare file passwords and archive encryption are different. A normal Flare file p
 
 How quickly a listing appears depends on the format:
 
-- **ZIP** keeps its file list at the end of the archive. Flare reads that list and nothing else, so a ZIP of any size opens almost immediately. Opening an entry reads only that entry's bytes.
-- **TAR** has no file list. Flare reads each entry's small header and skips over its contents.
+- **ZIP** keeps its file list at the end of the archive. Listing time depends on the size of that directory, the number of entries and how many archives are waiting to be read. Opening an entry reads only that entry's bytes.
+- **TAR** has no file list. Flare reads each entry's small header and skips over its contents. In TAR and TAR.GZ archives with several sections separated by padding, the list includes files from each section.
 - **TAR.GZ/TGZ and GZIP** are compressed as one stream, which has to be read from the beginning. The first time you open one, a progress bar shows how much has been read. Files appear in the list as they are found, and you can open them before reading finishes. During that first read, Flare also records points it can resume from, so later previews start near the file you open instead of decompressing everything before it.
 
-Flare keeps recently read file lists in memory, so reopening an archive is immediate. Flare reads the list again if nobody opened the archive for 10 minutes, after a restart, or when other archives needed the memory.
+Flare can reuse a recent listing while the archive’s name, type, recorded size and storage location stay the same. Flare reads the list again if nobody opened the archive for 10 minutes, after a restart, or when other archives needed the memory.
 
 <Screenshot src="/screenshots/archives/large-browse.webp" alt="Studio handoff.zip, a 906 MB ZIP with 20,025 files and 114 folders, open in the archive browser with Extract all unavailable" caption="A 906 MB ZIP with 20,025 files lists at once. Extraction limits are explained before you try." />
 
@@ -85,6 +87,8 @@ Flare lists every entry it can read and marks the ones it can't open, instead of
 | Warning | A compression method Flare can't read (such as Deflate64, BZIP2, LZMA, XZ, or Zstandard inside a ZIP), a sparse TAR file, a special filesystem entry, a path that escapes the archive, or a GZIP file whose end Flare didn't reach within the listing limits. |
 
 Selecting a marked entry explains the problem. Other entries still open normally.
+
+If a TAR or TAR.GZ is missing either of its two end blocks, Flare marks the listing as incomplete. You can still open intact entries. **Extract all** stays unavailable.
 
 ZIP entries carry a checksum. Flare checks it whenever it reads a whole entry, which includes downloads, image previews, and text previews of files up to 256 KiB. A damaged text file or an entry of up to 8 MiB shows an integrity error, a damaged image doesn't display, and a larger damaged download stops before it completes; the rest of the archive is unaffected. Reads of part of an entry, such as seeking in a video or **Load more**, can't be checked until the whole entry is read.
 
@@ -169,6 +173,8 @@ You can include up to **100 files** from your account. The result is one new lib
 
 <Screenshot src="/screenshots/timeline/library-archive.webp" alt="Create archive dialog with collapsible Selected files (2) after those cards have scrolled out of the library view, ZIP format, and the Private default chip" caption="The archive dialog keeps the full selection, including files whose cards are no longer visible." />
 
+Flare checks the bytes it reads against each source file’s recorded size before creating or extracting an archive. If a source is renamed, changes size or moves to different storage during the operation, Flare can stop before publishing any files. Refresh the library, check the source and try again. If the sizes still differ, ask the operator to check the stored object.
+
 Selected files are placed at the archive's root rather than recreating their library folders. Names are normalized for portable archive paths: path-like names are flattened and unsafe separators or punctuation are cleaned. Conflicting filenames receive a suffix such as `report (2).pdf` so each selected file remains represented. The output receives the chosen `.zip` or `.tar.gz` extension.
 
 Archive creation does not encrypt the result or carry over each source file's Flare password, visibility, expiration, tags, or share link as archive access controls. Anyone who later obtains the archive bytes can read its contents with an archive tool. Keep the result private until you have reviewed everything it contains.
@@ -180,6 +186,8 @@ Archive creation does not encrypt the result or carry over each source file's Fl
 :::
 
 ## Choose an upload profile deliberately
+
+The browser’s **Private** option and the profile chooser below apply to the library dialogs. For an agent with fixed upload settings, check the [connection’s settings](./agents#work-with-archives) first.
 
 An explicitly selected profile applies to every new extracted file, or to the single generated archive. Its destination remains controlled by the dialog's **Folder** chip, even when the profile names a folder. **Manage profiles** in the profile chip's menu opens **Upload profiles** over the dialog, so you can check or change a profile without losing what you filled in; choose **Done** to return. If the dialog says **This archive will be public** or **The extracted files will be public**, anyone with a new link can open the contents, including copies of private or password-protected files. Choose **Private** to keep them private.
 

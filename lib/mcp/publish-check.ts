@@ -2,6 +2,7 @@ import type { Prisma } from '@prisma/client'
 
 import type { ArchiveActor } from '@/lib/archives/http'
 import type { SharedArchiveAccess } from '@/lib/archives/sharing'
+import { sharedSourceSelect } from '@/lib/archives/source'
 import { readConfig } from '@/lib/config'
 import { prisma } from '@/lib/database/prisma'
 import { MCP_SCOPE, holdsAdminScope } from '@/lib/integrations/bearer-routes'
@@ -121,19 +122,6 @@ export function moderatorCheck(principal: AgentPrincipal, tool: ToolName) {
   }
 }
 
-/** What the shared archive reader reads of a source file. */
-const archiveSourceSelect = {
-  id: true,
-  userId: true,
-  name: true,
-  path: true,
-  mimeType: true,
-  storageTarget: true,
-  visibility: true,
-  password: true,
-  uploadOptions: true,
-} satisfies Prisma.FileSelect
-
 /**
  * A moderator's standing to read an archive of `accountId`. The viewer is the
  * moderator, so every recheck reads the moderator's role, never the owner's,
@@ -147,7 +135,7 @@ export async function moderatorArchiveAccess(
   const [file, viewer] = await Promise.all([
     prisma.file.findFirst({
       where: { id: fileId, userId: accountId },
-      select: archiveSourceSelect,
+      select: sharedSourceSelect,
     }),
     prisma.user.findUnique({
       where: { id: principal.user.id },

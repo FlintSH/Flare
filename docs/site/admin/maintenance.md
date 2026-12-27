@@ -14,7 +14,7 @@ Maintenance operations run immediately on the saved instance configuration and d
 
 - **View health and aggregates (`settings.read`)**: Read system checks, queue counts, disk usage breakdown, database table sizes, cache counts, and redacted diagnostic downloads. Without `content.read`, file names, storage paths, orphan prefixes, temporary artifact labels, raw blocked-job errors, and unrecognized S3 prefixes are omitted or replaced with generic labels. Without `users.read`, account names and email addresses are redacted. Non-administrators also receive a generic message on failed storage probes.
 - **Run scans and maintenance actions (`administrator`)**: Run storage integrity scans, probe storage read/write access, delete orphaned objects after re-verification, remove missing-file records, recalculate account quotas, retry failed background jobs, dismiss blocked storage deletion jobs, clear video thumbnails, and remove unused local ML models.
-- **Session-only**: Maintenance routes require a signed-in browser session and reject API tokens and MCP credentials. Every scan and action is recorded in the [Audit log](./audit) under the `settings` category; with `audit.read`, **Past maintenance in the audit log** at the bottom of the page opens those entries. An event's details give the results, such as `deleted`, `failed`, and `reclaimedBytes` for deleted orphans; events from version 3.2.2 and earlier lack most of them. One scan or storage cleanup runs at a time.
+- **Session-only** maintenance routes require a signed-in browser session and reject API tokens and MCP credentials. Flare records scans and actions in the [Audit log](./audit) under `settings`. With `audit.read`, **Past maintenance in the audit log** at the bottom of the page opens those entries. Event details include results such as `deleted`, `failed` and `reclaimedBytes` for deleted orphans. Events from version 3.2.2 and earlier lack most of these details.
 
 ## Attention summary and system checks
 
@@ -28,7 +28,9 @@ When Maintenance opens, Flare runs lightweight checks that complete without walk
 
 ## Storage integrity scan
 
-Storage walks are always opt-in. Choose **Scan storage** to run a bounded dry-run inspection of the active storage backend (listing is bounded to 50,000 objects or 25 seconds per scan). File records are compared with that list 5,000 at a time, so the memory a scan needs doesn't grow with their number. Scan snapshots remain viewable until replaced, while destructive actions require a scan less than 1 hour old against the unchanged active storage target.
+Choose **Scan storage** to inspect the active storage target without changing it. Flare lists up to 50,000 objects or stops listing after 25 seconds, then compares file records with the list 5,000 at a time. Results stay visible until the next scan replaces them.
+
+Each Flare process runs only one scan or storage cleanup at a time. Other replicas can run their own, so coordinate scans and cleanups across replicas.
 
 ### What a scan checks
 
@@ -40,12 +42,17 @@ Storage walks are always opt-in. Choose **Scan storage** to run a bounded dry-ru
 
 ### Safety guards
 
-- **24-hour grace window**: Objects modified within the last 24 hours are skipped during orphan detection so uploads in progress are never flagged.
-- **Live re-verification before deletion**: Deleting orphans never trusts a stale scan alone. Immediately before removing each selected object, Flare checks that the scan is still current (< 1 hour), complete, not flagged as suspected unmount, storage settings have not changed, the object is still unreferenced across every table and active upload session, its modification time is still older than the grace window, and (on local storage) it is a regular file rather than a symlink. Empty local UUID directories are pruned afterward.
+- **Before each batch** of up to 500 orphan deletions or missing-record removals, Flare checks that the selected scan is still the latest, finished within the past hour, covered the active storage target, completed its listing and raised no unmount warning.
+- **Before deleting each orphan**, Flare checks database and upload session references again and skips objects modified in the past 24 hours. On local storage it deletes only regular files, skips symlinks and prunes empty upload directories afterward.
+- **Before removing each missing record**, Flare confirms the object is still missing, then rechecks the owner, path and recorded target under the account row lock.
+- **Clean up** checks for expired upload sessions and abandoned local or S3 multipart uploads independently of the scan. Only leftover `.<uuid>.tmp` files require a current, complete scan of the active target with no unmount warning. The dashboard disables **Clean up** if the target has changed or Flare suspects an unmounted volume.
 - **Shared S3 bucket protection**: On S3, only recognized Flare key prefixes (known account `urlId/` prefixes, historical prefixes referenced by file, deletion, or upload records pinned to the active storage target, `avatars/`, `favicons/`, `favicon.png`, and `.exports/`) are listed for both object scans and incomplete multipart upload cleanup. Unrecognized top-level prefixes are reported read-only and never touched. Full S3 maintenance uses `ListBucket`, `ListBucketMultipartUploads`, `GetObject`, `PutObject`, `DeleteObject`, and `AbortMultipartUpload` on the configured bucket.
-- **Database-restore guard**: If storage contains objects while PostgreSQL has no file records, none of the files tracked in PostgreSQL are found in the active storage target, orphaned bytes exceed 25% of referenced bytes, or more than half of all scanned orphans are newer than the latest uploaded file in PostgreSQL, Flare warns that the database may have been restored from an older backup and requires typing the exact deletion count before confirming.
-- **Unmounted-volume guard**: If a complete scan finds zero objects while active-target files exist or more than half of active-target files appear missing, Flare blocks both orphan deletion and **Remove N records** until storage is verified. Missing-record removal also verifies each object live with a definitive missing-object response and rechecks the file's owner, path, and recorded target under the account row lock.
 - **Truncated scans**: If listing hits its 50,000-object or 25-second ceiling, bulk orphan deletion and missing-file checks are disabled. The same applies when an S3 bucket stops answering partway through; if it never answers, the scan fails and the previous one stays.
+
+Flare infers possible database restores and unmounted volumes from the scan results. These warnings can miss a problem or have another cause. Check the mount or bucket and your database backup before deleting anything, even if neither warning appears.
+
+- **Possible database restore** appears when the scan finds orphans but no objects that match file records in PostgreSQL, including when there are no file records. Flare also warns if orphaned bytes exceed 25% of a nonzero referenced total, or more than half the orphans are newer than the latest file upload in PostgreSQL. When warned, type the number of selected orphans to confirm deletion.
+- **Storage may be unmounted or pointing to the wrong bucket.** A complete scan triggers this warning if it finds no objects despite file records for the active target, or if more than half of that target's files appear missing. Flare blocks orphan deletion and **Remove N records**. Check the storage target and run a fresh scan.
 
 ## Background queues & workers
 

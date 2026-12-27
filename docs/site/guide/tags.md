@@ -9,7 +9,7 @@ Viewing tags in your library uses `files.read`. Creating tags/rules and applying
 
 Tags let a file belong to several topics without duplicating or moving it. A screenshot might have **Website**, **Bug report**, and **Release 2** tags while staying in its project folder.
 
-Tags, automatic matching rules, and tag names belong to your account. They are not listed on public file pages or shared folders, and they do not change file access or URLs.
+Tags, automatic matching rules, and tag names belong to your account. The count beside a tag includes only your files that currently carry it. Removing an automatic tag takes that file out of the count, even if its name or text still matches the rule. They are not listed on public file pages or shared folders, and they do not change file access or URLs.
 
 <Screenshot src="/screenshots/timeline/library-desktop.webp" alt="The continuous file library with tags shown beneath individual file previews" caption="Labels add context to your library without changing where a file lives." />
 

@@ -7,10 +7,12 @@ import { readBody } from '@/lib/http/request'
 import { routes } from '@/lib/http/route'
 import {
   LOCAL_MAX_PART_BYTES,
+  assertAcceptsParts,
   getUploadStorage,
+  partUploadUrl,
   recordUploadedPart,
+  replaceLocalPart,
   requireUploadMetadata,
-  touchUploadSession,
 } from '@/lib/uploads/chunks'
 import { MAX_UPLOAD_PARTS, PROXY_MAX_PART_BYTES } from '@/lib/uploads/defaults'
 import { uploadRoutes } from '@/lib/uploads/http'
@@ -33,14 +35,7 @@ export const GET = api(async (request, { params }: Context) => {
   const user = await requireAccount(request)
   const { uploadId, partNumber } = await params
   const part = validPart(partNumber)
-  const metadata = await requireUploadMetadata(user, uploadId)
-  const storage = await getUploadStorage(metadata)
-  const url = await storage.getPresignedPartUploadUrl(
-    metadata.fileKey,
-    metadata.s3UploadId,
-    part
-  )
-  await touchUploadSession(user, uploadId)
+  const url = await partUploadUrl(user, uploadId, part)
   return { data: { url } }
 })
 
@@ -50,6 +45,7 @@ export const PUT = api(async (request, { params }: Context) => {
   const { uploadId, partNumber } = await params
   const part = validPart(partNumber)
   const metadata = await requireUploadMetadata(user, uploadId)
+  assertAcceptsParts(metadata)
   if (!request.body) throw new UploadError('No upload part provided.')
 
   const storage = await getUploadStorage(metadata)
@@ -73,6 +69,7 @@ export const PUT = api(async (request, { params }: Context) => {
   let etag: string
   let size: number
   let sha256: string | undefined
+  let version: number | undefined
   if (storage.uploadPartStream) {
     const hasher = createHash('sha256')
     // The DOM types leave out that a body can be iterated.
@@ -98,6 +95,17 @@ export const PUT = api(async (request, { params }: Context) => {
               partSize: metadata.partSize,
               totalSize: metadata.totalSize,
             }
+          : undefined,
+        metadata.storageTarget?.provider === 'local'
+          ? async (install) => {
+              version = await replaceLocalPart(
+                user,
+                uploadId,
+                part,
+                metadata,
+                install
+              )
+            }
           : undefined
       )
       etag = streamed.ETag
@@ -121,7 +129,16 @@ export const PUT = api(async (request, { params }: Context) => {
     etag = result.ETag
   }
 
-  await recordUploadedPart(user, uploadId, part, etag, size, metadata, sha256)
+  await recordUploadedPart(
+    user,
+    uploadId,
+    part,
+    etag,
+    size,
+    metadata,
+    sha256,
+    version
+  )
   return { data: { etag } }
 })
 

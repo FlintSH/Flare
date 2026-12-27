@@ -11,11 +11,11 @@ Flare works the same way wherever you are in the dashboard. One search finds any
 
 ## Search everything
 
-Press <kbd>Ctrl</kbd>+<kbd>K</kbd> (<kbd>⌘</kbd>+<kbd>K</kbd> on a Mac) on any dashboard page and search opens over it. **Search** in the account menu does the same without a keyboard, as does **Search** at the top of the navigation menu on a phone, where search fills the screen. Closing it puts you back where you were, on the button or field you came from.
+Press <kbd>Ctrl</kbd>+<kbd>K</kbd> (<kbd>⌘</kbd>+<kbd>K</kbd> on a Mac) on a dashboard page to open **Search**. Close any sheet or dialog first. An editor such as the one in **Paste** can use the shortcut itself. You can also choose **Search** in the account menu or at the top of the navigation menu on a phone, where it fills the screen. Closing Search returns focus to the button or field you came from.
 
 1. Type what you're after: a file's name or words in a screenshot, a short link's ending or destination, a folder, or a setting by the words you'd use for it, such as `sharex`, `vanity`, `2fa`, `token`, `webhook`, `quota` or `invite`.
 2. Move with the arrow keys and press <kbd>Enter</kbd>. A file or a short link opens its [sheet](#a-sheet-for-every-file-and-link), a folder opens in **Files**, and a page or setting opens at that card.
-3. To copy a file's or link's address instead, press <kbd>Ctrl</kbd>+<kbd>Enter</kbd> (<kbd>⌘</kbd>+<kbd>Enter</kbd>).
+3. Press <kbd>Ctrl</kbd>+<kbd>Enter</kbd> (<kbd>⌘</kbd>+<kbd>Enter</kbd>) to copy a short link or a file’s share page address. Copying a file result requires `files.share`.
 
 <kbd>Esc</kbd> undoes what you typed; press it again, or click outside, and search closes. After you open a result, the next time you open search (within five minutes) it starts from that search, with the result you opened chosen and the words selected, so the next match is a key away and typing starts afresh.
 
@@ -36,18 +36,18 @@ Type what you want to make, in your own words, and search offers to start it. Mo
 | Type, for example                                     | Row                                                   | What it does                                                                     | Needs                                                     |
 | ----------------------------------------------------- | ----------------------------------------------------- | -------------------------------------------------------------------------------- | --------------------------------------------------------- |
 | `upload`                                              | **Upload files**                                      | Opens **Upload**                                                                 | `files.upload`                                            |
-| `new paste`, `new snippet`                            | **New paste**                                         | Opens **Paste**                                                                  | `pastes.create`                                           |
-| `new link`                                            | **Shorten a link**                                    | Opens **Links**                                                                  | `links.create`                                            |
-| `new folder`, `create directory`                      | **New folder**                                        | Opens **Files**, naming a new folder inside the folder that's open               | `folders.manage`                                          |
-| `new tag`, `add tag rule`                             | **New tag**                                           | Opens the tag manager over the page, on a new tag                                | `tags.manage`                                             |
+| `new paste`, `new snippet`                            | **New paste**                                         | Opens **Paste**                                                                  | `files.upload` and `pastes.create`                        |
+| `new link`                                            | **Shorten a link**                                    | Opens **Links**                                                                  | `links.read` and `links.create`                           |
+| `new folder`, `create directory`                      | **New folder**                                        | Opens **Files**, naming a new folder inside the folder that's open               | `files.read` and `folders.manage`                         |
+| `new tag`, `add tag rule`                             | **New tag**                                           | Opens the tag manager over the page, on a new tag                                | `files.read` and `tags.manage`                            |
 | `new token`, `create api key`, `generate token`       | **New API token**                                     | Opens **New connection** in **Profile → Integrations** with **API token** chosen | `tokens.manage`                                           |
 | `connect sharex`, `set up flameshot`                  | **Connect ShareX**, **Connect Flameshot**             | Opens **New connection** with your tool already selected                         | `tokens.manage` and `files.upload`                        |
 | `connect an ai agent`, `connect claude`, `set up mcp` | **Connect an AI agent**                               | Opens **New connection** in **Profile → Integrations** on **AI agent**           | `tokens.manage`, and the [MCP server](./agents) turned on |
 | `new upload profile`, `create preset`                 | **New upload profile**                                | Opens **New profile** in **Profile → Uploads**                                   | `uploadProfiles.manage`                                   |
 | `new webhook`, `add hook`                             | **New webhook**                                       | Opens **New webhook** in **Profile → Integrations**                              | `webhooks.manage`                                         |
 | `invite someone`                                      | **Invite someone**                                    | Opens a new invite, in **Users → Invites** or **Profile → Invites**              | `invites.create`                                          |
-| `new user`, `add member`                              | **New user**                                          | Opens a new account in **Users**                                                 | `users.create`                                            |
-| `new role`                                            | **New role**                                          | Opens a new role in **Roles**                                                    | `roles.manage`                                            |
+| `new user`, `add member`                              | **New user**                                          | Opens a new account in **Users**                                                 | `users.read` and `users.create`                           |
+| `new role`                                            | **New role**                                          | Opens a new role in **Roles**                                                    | `roles.manage` and position above 1, or Administrator     |
 | `dark mode`, `switch to light`                        | **Switch to dark theme** or **Switch to light theme** | Switches your theme at once and saves it to your account                         | `appearance.personal`                                     |
 
 The words that start something are `new`, `create`, `add` and `make`, plus `generate` for a token, `connect` and `set up` for a screenshot tool or an agent, `install` for a screenshot tool, `invite`, `shorten`, and `switch` or `change` for the theme. `new connection` lists the token, tool and agent starts together. Typing only what it is, such as `token` or `webhook`, lists the start under the page or setting it belongs to. `token` and `sharex` find **Connections**, and so does `agent` while the MCP server is on.
@@ -103,13 +103,15 @@ Press <kbd>Enter</kbd> or choose the action, or press <kbd>Esc</kbd> or **×** t
 
 **Text is never shared from the card.** It always opens in Paste first, where you choose who can open it. If it looks like it holds a secret (a key, a token, or a link that carries one), the card says what it found, for example **May contain a GitHub token**, shows no preview, and opens it in Paste as a private paste. Search does the same for long text.
 
-Files dropped or pasted while **Files** has a folder open go into that folder when your role can organize folders (`folders.manage`), as dropping does. Anywhere else, they go where your Default says: its folder, or unfiled. Pasted text needs `pastes.create`.
+When you drop or paste files in an open folder in **Files**, Flare saves them there if you have `folders.manage`. Otherwise it uses the folder in your Default or leaves them unfiled. Opening pasted text in **Paste** needs `files.upload` and `pastes.create`.
 
 **Upload** takes pasted files immediately with the settings on the page. Pasted text gets the same card as elsewhere. On **Paste**, paste into the editor. On **Links**, pasting a web address fills in the link to shorten.
 
 ## A sheet for every file and link
 
-Clicking a file anywhere in the dashboard opens its sheet: a card in **Files**, a search result, **Manage** in the notice after an upload, a row on **Upload**, or **Manage** after creating a paste. **Manage** appears when your role can view your files (a role that can only upload gets **Open**, the share page, instead), and after shortening a link when it can view links. The sheet slides in beside the page (full screen on a phone), so you stay where you were. Its address is the page's own with `?file=` added, so **Back** closes it, closing it doesn't leave it in your history, and the address opens it again.
+Choose a card in **Files**, a file in Search, or a finished filename on **Upload** or in the **Uploads** panel to open its sheet. After creating a paste, choose **Manage**. Without `files.read`, finished filenames open the share page and the paste button says **Open**.
+
+After shortening a link, choose the new short address at the top of **Links** or open it from Search. The sheet slides in beside the page and fills the screen on a phone. Its address adds `?file=` for a file or `?link=` for a short link. Opening that address brings the sheet back.
 
 When you open a file or link from the dashboard, press <kbd>Esc</kbd> or use **Back** to close its sheet. Once the sheet closes, focus returns to the item you opened if it’s still there. This also works if the sheet shows an error. With reduced motion enabled on your device, the sheet appears and disappears without sliding.
 
@@ -130,13 +132,13 @@ Choose **[Rename](./library#rename-a-file)** beside the filename to change the n
 
 On an image's corner, **Extract text** reads the text in it; an archive's preview has **Browse archive**. At the bottom: **Share page** (the public page, in a new tab), **Download**, and **Delete**. Every change saves at once and shows in **Files** too. Opening a sheet doesn't count a view. When you open a sheet from **Files**, <kbd>←</kbd> and <kbd>→</kbd> open the file before or after it there (a focused video or audio player seeks with them instead), and choosing a picture opens the full-screen viewer that steps through the library's images; a picture that isn't in the library's loaded files, such as one opened from search, opens full size in a new tab.
 
-The card in **Files** keeps only the quick things in its **⋯** menu: **Browse archive** for archives, a copy item, **Download** and **Delete file**. The copy item follows the format you last chose beside **Copy**: **Copy link**, **Copy direct link** or **Copy Markdown**. Clicking a card with <kbd>Ctrl</kbd>, <kbd>⌘</kbd> or <kbd>Shift</kbd> held opens its share page instead, as a link does.
+A file card’s **⋯** menu offers **Browse archive** for archives, a copy action, **Download file** and **Delete file**, depending on your permissions. The format you chose beside **Copy** sets the action to **Copy link**, **Copy direct link** or **Copy Markdown**. Hold <kbd>Ctrl</kbd>, <kbd>⌘</kbd> or <kbd>Shift</kbd> while clicking a card to open its share page.
 
 Short links have the same kind of sheet, opened from a row on **Links** or from search. It's titled by the site the link leads to, and shows the short link with **Copy**, where it leads with **Change** (needs `links.create` and `links.delete`), its clicks, and its QR code with **Download**. Choosing where it leads opens it in a new tab without counting a click; **Delete** is at the bottom. A link row's **⋯** keeps **Open destination** and **Delete**.
 
 <Screenshot src="/screenshots/continuity/link-sheet.webp" alt="A link sheet titled github.com, Short link made 12 days ago, the short link files.example.com/u/release-notes with Copy, Leads to the v3.1.0 release address with Change, Clicks 97, and a QR code with Download" caption="A short link's sheet: where it leads, its clicks, and its QR code." />
 
-Share pages are the same for everyone, you included: what you see there is what the people you send the link to see.
+Everyone who can open a share page sees the same layout. File owners with `files.read` and accounts with `content.read` can open private files and bypass file passwords. Open a link in a signed-out window to check what a recipient can access.
 
 ## Moving between pages
 
@@ -172,9 +174,9 @@ The folder, tags and profile chips appear whenever your role can use them, even 
 
 | Keys                                                             | Where                                   | Does                                                                                                     |
 | ---------------------------------------------------------------- | --------------------------------------- | -------------------------------------------------------------------------------------------------------- |
-| <kbd>Ctrl</kbd>/<kbd>⌘</kbd>+<kbd>K</kbd>                        | Any dashboard page                      | Opens search over the page, and closes it                                                                |
+| <kbd>Ctrl</kbd>/<kbd>⌘</kbd>+<kbd>K</kbd>                        | Any dashboard page                      | Opens or closes Search. Close any sheet or dialog first. An editor can use this shortcut itself.         |
 | <kbd>↓</kbd> / <kbd>↑</kbd>                                      | Search                                  | Moves through the list                                                                                   |
-| <kbd>Enter</kbd> / <kbd>Ctrl</kbd>/<kbd>⌘</kbd>+<kbd>Enter</kbd> | Search, on a row                        | Opens the result / copies a file's or link's address                                                     |
+| <kbd>Enter</kbd> / <kbd>Ctrl</kbd>/<kbd>⌘</kbd>+<kbd>Enter</kbd> | Search, on a row                        | Opens the result / copies a short link or, with `files.share`, a file’s share page address               |
 | <kbd>Enter</kbd>                                                 | The Files search field, no row chosen   | Keeps your words as the library's search                                                                 |
 | <kbd>Backspace</kbd>                                             | The Files search field, when it's empty | Removes the last filter                                                                                  |
 | <kbd>Esc</kbd>                                                   | Search                                  | Undoes what you typed, then closes it (the Files field: closes its list first, then undoes, then leaves) |
@@ -182,7 +184,7 @@ The folder, tags and profile chips appear whenever your role can use them, even 
 | <kbd>Ctrl</kbd>/<kbd>⌘</kbd>+<kbd>V</kbd>                        | Any dashboard page, no field focused    | Paste anywhere                                                                                           |
 | <kbd>Enter</kbd> / <kbd>Esc</kbd>                                | The pasted card                         | Its action / dismiss                                                                                     |
 
-Flare has no single-key shortcuts outside fields, so typing never triggers one by accident.
+There are no global letter shortcuts. When [Flare’s player](./sharing#flare-s-player) has focus, <kbd>J</kbd> and <kbd>L</kbd> jump back or forward 10 seconds, <kbd>K</kbd> plays or pauses, and <kbd>M</kbd> toggles mute. For video, <kbd>F</kbd> toggles full screen.
 
 ## Troubleshooting
 

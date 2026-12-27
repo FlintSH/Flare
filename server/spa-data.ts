@@ -143,7 +143,14 @@ async function loadInitialDashboardLibrary(
             1,
             TIMELINE_PAGE_SIZE
           )
-          const { files } = await fileListPage(userId, window.query)
+          const { files, pagination } = await fileListPage(userId, window.query)
+          // A deletion between the counts and the cards can leave a hole
+          // even when the first page still fills. Let Files read a fresh view.
+          if (
+            pagination.total !== bucket.count ||
+            files.length !== window.length
+          )
+            return null
           return [
             `${bucket.key}:1`,
             files.map((file) => ({
@@ -165,7 +172,9 @@ async function loadInitialDashboardLibrary(
           ] as const
         })
       )
-      for (const [key, files] of loaded) {
+      for (const page of loaded) {
+        if (!page) return undefined
+        const [key, files] = page
         pages[key] = files
       }
     }

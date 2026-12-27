@@ -198,9 +198,11 @@ describe('the list API reads the same vocabulary', () => {
   it('reads Unfiled, Untagged and the selection limit as the library writes them', () => {
     const where = (params: Record<string, string>) =>
       fileListFilters('owner', new URLSearchParams(params)).where.AND
-    expect(where({ folder: UNFILED })).toEqual([{ folderId: null }])
+    expect(where({ folder: UNFILED })).toEqual([
+      { folder: { isNot: { userId: 'owner' } } },
+    ])
     expect(where({ tag: UNTAGGED })).toEqual([
-      { tags: { none: { excluded: false } } },
+      { tags: { none: { excluded: false, tag: { userId: 'owner' } } } },
     ])
     const ids = Array.from({ length: BATCH_LIMIT + 1 }, (_, i) => `id${i}`)
     expect(() =>

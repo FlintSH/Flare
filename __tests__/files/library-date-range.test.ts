@@ -36,10 +36,24 @@ describe('file library date boundaries', () => {
     const response = await GET(
       new Request('https://flare.example/api/files?dateTo=2026-09-13')
     )
-    const end = new Date('2026-09-13')
-    end.setHours(23, 59, 59, 999)
+    const end = new Date('2026-09-13T23:59:59.999')
     expect(response.status).toBe(200)
     expect(statement().values).toContainEqual(end)
+  })
+  it('uses the requested calendar day for a date-only end west of UTC', async () => {
+    vi.stubEnv('TZ', 'America/Los_Angeles')
+    try {
+      const response = await GET(
+        new Request('https://flare.example/api/files?dateTo=2026-03-08')
+      )
+      expect(response.status).toBe(200)
+      // The switch to daylight time leaves March 8 ending at UTC-7.
+      expect(statement().values).toContainEqual(
+        new Date('2026-03-09T06:59:59.999Z')
+      )
+    } finally {
+      vi.unstubAllEnvs()
+    }
   })
   it.each([
     ['UTC', '2026-09-13T00:00:00.000Z', '2026-09-13T23:59:59.999Z'],
@@ -87,7 +101,7 @@ describe('file library filtering and gallery order', () => {
     // Counted and listed with the same filters.
     expect(
       text.match(
-        /f\."userId" = \$\d+ AND f\.id IN \(\$\d+,\$\d+\) AND f\."vaultFolderId" IS NULL/g
+        /f\."userId" = \$\d+ AND f\.id IN \(\$\d+,\$\d+\) AND NOT EXISTS \(SELECT 1 FROM "VaultFolder" folder\s+WHERE folder\.id = f\."vaultFolderId" AND folder\."userId" = \$\d+\)/g
       )
     ).toHaveLength(2)
     expect(values).toEqual(

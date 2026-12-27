@@ -6,10 +6,8 @@ import { readJson } from '@/lib/http/request'
 import { routes } from '@/lib/http/route'
 import {
   completeChunkUpload,
-  getUploadStorage,
   initializeChunkUpload,
-  requireUploadMetadata,
-  touchUploadSession,
+  partUploadUrl,
 } from '@/lib/uploads/chunks'
 import { MAX_UPLOAD_PARTS } from '@/lib/uploads/defaults'
 import { uploadRoutes } from '@/lib/uploads/http'
@@ -41,14 +39,7 @@ export const GET = api(async (request) => {
   const part = Number(query.get('partNumber'))
   if (!id || !Number.isInteger(part) || part < 1 || part > MAX_UPLOAD_PARTS)
     throw new UploadError('Upload ID and valid part number are required.')
-  const metadata = await requireUploadMetadata(user, id)
-  const storage = await getUploadStorage(metadata)
-  const url = await storage.getPresignedPartUploadUrl(
-    metadata.fileKey,
-    metadata.s3UploadId,
-    part
-  )
-  await touchUploadSession(user, id)
+  const url = await partUploadUrl(user, id, part)
   return { data: { url, presignedUrl: url } }
 })
 

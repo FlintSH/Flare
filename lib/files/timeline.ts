@@ -85,8 +85,9 @@ export async function fileTimeline(
   // the buckets start in the requested local calendar once, from the oldest file
   // to the newest, and let width_bucket place each file between those instants.
   // PostgreSQL weeks start Monday; local interval arithmetic keeps DST
-  // weeks/months correct. One bucket early, because where clocks go back at
-  // midnight the oldest file can come before the start of its own month.
+  // weeks/months correct. Begin one bucket early for a repeated midnight.
+  // Include one extra boundary at the end: if a midnight was skipped, its
+  // UTC instant can read back as 01:00 and shift a calculated end by an hour.
   const rows = await withSearchPlan(Boolean(search), (db) =>
     db.$queryRaw<{ from: Date; to: Date; count: bigint }[]>(Prisma.sql`
       WITH edges AS MATERIALIZED (
@@ -100,23 +101,19 @@ export async function fileTimeline(
           FROM "File" WHERE "userId" = ${userId}
         ) span,
         generate_series(
-          date_trunc(${groupBy}, oldest) - ${interval}, newest, ${interval}
+          date_trunc(${groupBy}, oldest) - ${interval}, newest + ${interval}, ${interval}
         ) start
       )
-      SELECT bucket AS "from",
-        (bucket AT TIME ZONE 'UTC' AT TIME ZONE ${timezone} + ${interval})
-          AT TIME ZONE ${timezone} AT TIME ZONE 'UTC' AS "to",
+      SELECT (SELECT starts FROM edges)[number] AS "from",
+        (SELECT starts FROM edges)[number + 1] AS "to",
         count
       FROM (
-        SELECT (SELECT starts FROM edges)[number] AS bucket, count
-        FROM (
-          SELECT width_bucket(f."uploadedAt", (SELECT starts FROM edges)) AS number,
-            COUNT(*) AS count
-          FROM "File" f WHERE ${sql}
-          GROUP BY number
-        ) numbered
-      ) buckets
-      ORDER BY bucket ${order}
+        SELECT width_bucket(f."uploadedAt", (SELECT starts FROM edges)) AS number,
+          COUNT(*) AS count
+        FROM "File" f WHERE ${sql}
+        GROUP BY number
+      ) numbered
+      ORDER BY number ${order}
     `)
   )
   let total = 0

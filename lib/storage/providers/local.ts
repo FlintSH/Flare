@@ -207,7 +207,9 @@ export class LocalStorageProvider implements StorageProvider {
     stream: AsyncIterable<Uint8Array>,
     maxBytes: number,
     signal?: AbortSignal,
-    layout?: PartLayout
+    layout?: PartLayout,
+    replace: (install: () => Promise<void>) => Promise<void> = (install) =>
+      install()
   ): Promise<{ ETag: string; size: number }> {
     const partsDir = this.getMultipartPartsDir(uploadId)
     await mkdir(partsDir, { recursive: true })
@@ -238,6 +240,9 @@ export class LocalStorageProvider implements StorageProvider {
             err.name = 'PartSizeLimitError'
             throw err
           }
+          // A flush beyond the claimed range would overwrite the next part.
+          if (layout && size > layout.length)
+            throw new Error('The part arrived incomplete')
           held.push(chunk)
           heldBytes += chunk.byteLength
           // One system call takes at most 1,024 buffers.
@@ -252,9 +257,14 @@ export class LocalStorageProvider implements StorageProvider {
       }
       if (place) {
         await writeFile(place.claim, `${position} ${size}`)
-        // An earlier send of this part.
-        await rm(partPath, { force: true })
-      } else await rename(tempPath, partPath)
+        // A separate copy takes precedence until it is removed.
+        const earlier = await lstat(partPath).catch(
+          (error: NodeJS.ErrnoException) => {
+            if (error.code !== 'ENOENT') throw error
+          }
+        )
+        if (earlier) await replace(() => rm(partPath, { force: true }))
+      } else await replace(() => rename(tempPath, partPath))
     } catch (error) {
       // Nothing writes to the place any more, so the part can be sent again.
       await (
@@ -299,8 +309,10 @@ export class LocalStorageProvider implements StorageProvider {
           if (parts.has(Number(number))) return
           const [position, size] = note.split(' ').map(Number)
           parts.set(Number(number), { size, position })
-        } catch {
-          /* A part removed concurrently is simply omitted. */
+        } catch (error) {
+          // A concurrent removal is harmless. A failed read could otherwise
+          // make a superseded copy look like the last part received.
+          if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
         }
       })
     )

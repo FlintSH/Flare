@@ -126,11 +126,20 @@ describe('sanitizing dropped folder segments', () => {
       '',
       'a/b\\c\x00d',
       'x'.repeat(120),
+      `${'a'.repeat(79)}\u{20bb7}`,
+      `${'a'.repeat(78)}\u{20bb7}`,
+      '\u{20bb7}'.repeat(50),
     ]) {
       expect(
         folderNameSchema.safeParse(sanitizeFolderSegment(raw)).success,
         raw
       ).toBe(true)
     }
+    expect(sanitizeFolderSegment(`${'a'.repeat(79)}\u{20bb7}`)).toBe(
+      'a'.repeat(79)
+    )
+    expect(sanitizeFolderSegment(`${'a'.repeat(78)}\u{20bb7}`)).toBe(
+      `${'a'.repeat(78)}\u{20bb7}`
+    )
   })
 })

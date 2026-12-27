@@ -48,13 +48,14 @@ vi.mock('@/lib/database/prisma', () => ({
         where,
         data,
       }: {
-        where: { id: string; ocrConfidence?: null }
+        where: { id: string; ocrConfidence?: null; ocrText?: null }
         data: Partial<FileRow>
       }) => {
         const file = mocks.files.get(where.id)
         if (
           !file ||
-          (where.ocrConfidence === null && file.ocrConfidence !== null)
+          (where.ocrConfidence === null && file.ocrConfidence !== null) ||
+          (where.ocrText === null && file.ocrText !== null)
         )
           return { count: 0 }
         Object.assign(file, data)
@@ -364,6 +365,53 @@ describe('on-demand OCR requests', () => {
       text: 'Receipt 123',
       confidence: 91,
     })
+  })
+
+  it.each([
+    ['text', 'Receipt 123', 91],
+    ['an empty reading', '', 0],
+  ] as const)(
+    'keeps %s if disabled background OCR skips the file after a manual reading',
+    async (_kind, text, confidence) => {
+      const { get, ocrQueue } = await modules()
+      mocks.ocrEnabled = false
+      const file = image('manual')
+      mocks.files.set(file.id, file)
+      mocks.recognize.mockResolvedValueOnce({ text, confidence, lines: 1 })
+      const result = { success: true, text, confidence }
+      expect(await (await get(file.id)).json()).toEqual(result)
+
+      // The upload's background task reaches its write last.
+      await ocrQueue.add({ fileId: file.id, filePath: file.path })
+      expect(file).toMatchObject({ ocrText: text, ocrConfidence: confidence })
+      expect(await (await get(file.id)).json()).toEqual(result)
+      expect(mocks.recognize).toHaveBeenCalledOnce()
+    }
+  )
+
+  it('keeps earlier text without a confidence score after a failed reread', async () => {
+    const { get, ocrQueue } = await modules()
+    const { Unreadable } = await import('@/lib/files/stored-image')
+    const file = image('older', {
+      isOcrProcessed: true,
+      ocrText: 'Earlier reading',
+      ocrConfidence: null,
+    })
+    mocks.files.set(file.id, file)
+    mocks.recognize.mockRejectedValueOnce(new Unreadable('Cannot decode'))
+    expect(
+      await ocrQueue.request({
+        fileId: file.id,
+        filePath: file.path,
+        byIndexer: true,
+      })
+    ).toMatchObject({ status: 'done', result: { success: false } })
+    expect(await (await get(file.id)).json()).toEqual({
+      success: true,
+      text: 'Earlier reading',
+      confidence: null,
+    })
+    expect(mocks.recognize).toHaveBeenCalledOnce()
   })
 })
 

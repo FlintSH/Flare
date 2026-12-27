@@ -27,7 +27,7 @@ While you compose, Flare reads the address in your browser, without visiting it:
 
 <Screenshot src="/screenshots/workspace/urls-reuse.webp" alt="Links offers Copy existing link and Create another for an address already in the list." caption="Reuse the existing link or give the same destination a separate link." />
 
-An ending can be up to 64 letters, numbers, `-` and `_`. Endings are case-sensitive, but Flare refuses an ending you choose while another link on the instance uses it in any letter case, so a chosen `/u/Launch` can't sit beside `/u/launch` and pass for it. A taken ending shows **That ending is already taken. Choose another.** Your account's vanity URL setting affects uploaded-file URLs, not the `/u/…` path.
+An ending can be up to 64 letters, numbers, `-` and `_`. An underscore is literal, so `Work_2026` and `Work-2026` are distinct endings. Endings are case-sensitive, but Flare refuses an ending you choose while another link on the instance uses it in any letter case, so a chosen `/u/Launch` can't sit beside `/u/launch` and pass for it. A taken ending shows **That ending is already taken. Choose another.** Your account's vanity URL setting affects uploaded-file URLs, not the `/u/…` path.
 
 If two links created at the same moment draw the same random ending, Flare gives the second one another.
 
@@ -40,7 +40,7 @@ Coming back to **Links** shows your list as you left it while Flare reads it aga
 - **Copy** copies the complete short link. A checkmark on the row confirms the copy. If the browser refuses clipboard access, press and hold or right-click the short link and copy its address.
 - **⋯ → Open destination** opens where the link leads, without counting a click.
 - **⋯ → Delete** stops the redirect after you confirm (see below).
-- Choose the short link itself to open its [sheet](./moving-around#a-sheet-for-every-file-and-link), the same panel as a file's. Search and **Manage** after shortening open it too.
+- Choose the short address to open its [sheet](./moving-around#a-sheet-for-every-file-and-link). A new link appears at the top of **Links**. You can also open its sheet from Search.
 
 The sheet holds everything else about the link:
 

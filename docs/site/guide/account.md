@@ -7,9 +7,9 @@ description: Manage your identity and sign-in details, verify or change email, c
 
 If registration fails, correct the problem shown and choose **Create account** again. If you see **Account created**, choose **Sign in** and enter the email and password you just used. You don’t need to register again. After automatic sign-in, the form stays disabled until your files or the email verification page opens.
 
-Your [roles](/admin/roles) determine which profile actions are available. Editing identity/avatar uses `profile.update`, default upload settings and upload profiles use `uploadProfiles.manage`, downloading account data requires `profile.export`, `files.read`, and `links.read` together, managing tokens uses `tokens.manage`, and managing webhooks uses `webhooks.manage`. Personal appearance uses `appearance.personal`, and choosing how your links preview under **Profile → Embeds** uses `files.share`. Missing controls can reflect your permissions; contact the person managing roles for your instance.
+Your [roles](/admin/roles) determine which profile actions are available. Editing your Default upload settings and upload profiles needs `uploadProfiles.manage`. Downloading account data needs `profile.export`, `files.read` and `links.read` together. Managing tokens needs `tokens.manage` and managing webhooks needs `webhooks.manage`. Personal appearance uses `appearance.personal`, and **Profile → Embeds** uses `files.share`.
 
-Select your avatar at the right of the dashboard bar and choose **Profile** to manage settings that belong to you. The same menu switches your [theme](./appearance#choose-your-workspace-theme) and signs you out. **Settings**, in the **Admin** menu, is the administrators' separate area for instance-wide behavior.
+Select your avatar at the right of the dashboard bar and choose **Profile** to manage settings that belong to you. Use the same menu to sign out or, if your roles allow it, switch your [theme](./appearance#choose-your-workspace-theme). **Settings**, in the **Admin** menu, is the administrators' separate area for instance-wide behavior.
 
 On a phone or narrow window, open the section menu at the top to see all your available Profile sections. On a wider screen, use the section list at the left; it stays within reach while you scroll. The descriptions follow your permissions. For example, if you can manage webhooks but not tokens, **Integrations** lists only webhooks and delivery history. Without permission to edit your profile, **Account** shows your roles.
 
@@ -29,7 +29,7 @@ Switching sections keeps unfinished edits available in the same page, but does n
 
 <Screenshot src="/screenshots/preferences-grouping/profile-account-desktop.png" alt="Profile Account section showing Identity with the username, avatar, email address and vanity URL, followed by the demonstration account's Admin and Everyone roles" caption="Account holds your identity, then your roles." />
 
-Verification, recovery-address enrollment, password recovery, and confirmed email-change flows remain available under their own identity and email-policy checks, even without `profile.update`. Role restrictions on application preferences do not remove those account-security paths.
+**Identity** in **Account** and **Password** in **Security** require `profile.update`. Without it, you can still [check your email status](#verify-your-email), request verification or recover a password when your instance allows it. Confirmation links for a pending email change still work under the instance’s email policy.
 
 ## Protect your sign-in
 
@@ -68,7 +68,7 @@ An open [file library](./library#change-accounts-or-sign-in-again) also reloads 
 
 ### Review successful and failed sign-ins
 
-**Login history** shows completed sign-in successes and recorded failures attributed to your account, with time, sign-in method, and available client details. Choose **All attempts**, **Successful**, or **Failed**. The card shows the latest five; **Load more attempts** adds 25 at a time. The list covers the last 90 days. History starts when this feature is installed; earlier logins cannot be reconstructed. Some failed sign-ins cannot be associated with an account and therefore do not appear in a personal history. The intermediate authenticator prompt is not a failed login. Rate-limited attempts and failures handled only by an external SSO provider may not appear. A failed attempt is not an active session.
+**Login history** shows completed sign-in successes and recorded failures attributed to your account, with time, sign-in method, and available client details. Choose **All attempts**, **Successful**, or **Failed**. The card starts with the latest five attempts. Choose **Load more attempts** to see up to 25 in total, then up to 25 more each time. The list covers the last 90 days. History starts when this feature is installed. Some failed sign-ins cannot be associated with an account and therefore do not appear in a personal history. The intermediate authenticator prompt is not a failed login. Rate-limited attempts and failures handled only by an external SSO provider may not appear. A failed attempt is not an active session.
 
 <Screenshot src="/screenshots/audit/login-history.webp" alt="Login history showing successful and failed password attempts with timestamps, browser details, IP addresses, and an All attempts filter" caption="A failed attempt stays in history without becoming an active session." />
 
@@ -112,7 +112,7 @@ Changing or clearing it can stop older vanity links from resolving. Links under 
 
 ## Change your password
 
-Open **Profile → Security**. Under **Password**, enter your current password, choose a new password of at least eight characters and at most 72 UTF-8 bytes, and confirm it. If two-factor authentication is enabled, complete **Authenticator or recovery code** with a fresh code unless the form confirms a recent passkey or recovery-code sign-in already supplies that proof. **Update password** becomes available once you start filling in the form. Choose it, then sign in again; registered factors remain in place. The new password also cancels an email address change you haven't finished, and links Flare already emailed you, such as verification links, stop working.
+With `profile.update`, open **Profile → Security**. Under **Password**, enter your current password, choose a new password of at least eight characters and at most 72 UTF-8 bytes, and confirm it. If two-factor authentication is enabled, complete **Authenticator or recovery code** with a fresh code unless the form confirms a recent passkey or recovery-code sign-in already supplies that proof. **Update password** becomes available once you start filling in the form. Choose it, then sign in again. Registered factors remain in place. The new password also cancels an email address change you haven't finished, and links Flare already emailed you, such as verification links, stop working.
 
 If you require passkeys, confirm with a passkey or dedicated passkey-recovery sign-in within five minutes before changing the password; the current password is still needed to replace it. Updating or resetting the password preserves the requirement, so the new password alone still cannot sign you in.
 
@@ -136,7 +136,7 @@ There is currently no user-facing flow to link an existing local account to an S
 
 ## Verify your email
 
-When email features are enabled, **Profile → Account** shows your address and verification status. Choose **Verify my email** if offered, complete any current-password confirmation, and open the message sent to your inbox.
+With `profile.update` and email features enabled, **Profile → Account → Identity** shows your address and verification status. You can also open `/auth/verify-email` while signed in, even without `profile.update`. For an unverified address, choose **Verify my email** or **Resend verification email** if offered, complete any requested identity check and open the message in your inbox.
 
 For SSO accounts, Flare may require a recent SSO sign-in instead of a password before a sensitive email action. If prompted, sign in with the provider again and retry within five minutes. If Flare keeps asking right after you sign in, ask your administrator to check the server clocks: a sign-in timed ahead of the clock of the server checking it doesn't count.
 
@@ -150,13 +150,13 @@ If the message does not arrive, check spam, confirm the address, and wait for th
 
 ## Change your email address
 
-When email features are disabled, edit the email field with your basic account information, confirm your current password and any **Authenticator or recovery code** requested, and save. The address change ends existing browser sessions. An SSO-only account instead needs a recent SSO or passkey sign-in.
+When email features are disabled, you need `profile.update`. Edit your address in **Profile → Account → Identity**, confirm your current password and any **Authenticator or recovery code** requested, and save. The address change ends existing browser sessions. An SSO-only account instead needs a recent SSO or passkey sign-in.
 
 With a passkey requirement enabled, both the basic and confirmed email-change flows require a passkey or dedicated passkey-recovery sign-in within five minutes. The address change keeps the requirement and both recovery-code sets; use your new email address with dedicated passkey recovery codes afterward.
 
-When email features are enabled:
+When email features are enabled and your instance allows address changes, follow these steps.
 
-1. Choose **Change email address** in the email controls.
+1. Choose **Change email address** under **Profile → Account → Identity** if you have `profile.update`. For an unverified address, `/auth/verify-email` may also offer the change if the instance allows it.
 2. Enter the new address and complete the requested identity confirmation. An account requiring passkeys needs a recent passkey or dedicated recovery sign-in.
 3. Follow the confirmation links Flare sends.
 4. If the instance requires approval from both addresses, check both your current and new inboxes.

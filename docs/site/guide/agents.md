@@ -93,7 +93,9 @@ Every client except Claude and ChatGPT can connect with a named API token in pla
 4. Choose **Create token** and copy the token before you choose **Done**. Flare shows it only this once.
 5. Follow **With a token** in the [steps for your client](#steps-for-each-client), with your token and your instance's MCP address in place of the examples.
 
-If you lose the token, open its row under **Connections** and choose **Replace token**, then put the new token where your client keeps it, or [delete it](#disconnect-an-agent) and create another.
+Agent tokens share the account limit of 50 active named tokens with scripts and screenshot tools. The limit of 50 agents signed in through the browser is separate.
+
+If you lose the token, open its row under **Connections** and choose **Replace token**, then update the client. Replacement keeps the expiry. You can't extend a token with administration permissions. When it expires, create a new one.
 
 ## Steps for each client
 
@@ -366,11 +368,11 @@ When your instance is served over plain `http` from another computer, add `--all
 | **Read short links**        | List your short links and their click counts                                                                                                                                                  |
 | **Manage short links**      | Create short links, change where they lead, and delete them                                                                                                                                   |
 | **Change account settings** | Change your display name, vanity URL, default upload settings, theme, link embed, and avatar, and create, change, and delete upload profiles                                                  |
-| **Manage invites**          | List your invite links, create new ones, and revoke them. Not in any preset                                                                                                                   |
+| **Manage invites**          | List or revoke invites and create them when your role permits it. Only available under **Custom** on the consent screen                                                                       |
 
-**Read files**, **Read file contents**, and **Read short links** together also let an agent [export your account](#export-your-account). All three are in every full preset, **Read only** included. Your role also needs `profile.export`.
+**Read files**, **Read file contents**, and **Read short links** together also let an agent [export your account](#export-your-account). All three are in every full preset, **Read only** included. Your role also needs `profile.export`, `files.read` and `links.read`.
 
-**Manage invites** is in no preset. It appears under **Custom** when your role may create or manage invites, and lets an agent list, create, and revoke your invite links; see [invites](#invite-people). Administrators can also see administration actions there, when the instance allows them; see [administer the instance](#administer-the-instance).
+**Manage invites** appears under **Custom** when your role can create or manage invites. Your [invite permissions](#invite-people) decide whose invites the agent can manage. Administrators can also see [administration actions](#administer-the-instance) when the instance allows them.
 
 **Read and upload** leaves out deleting, sharing changes, managing short links, and changing account settings, because each of those can remove something, expose it, or change how your account behaves. Start there, and give an agent more only for work that needs it.
 
@@ -378,7 +380,7 @@ An agent can never do more than you can:
 
 - Flare offers only the actions your [role](/admin/roles) allows, and leaves out a preset that would add nothing for you.
 - Flare checks your role again on every call. If an administrator removes a permission from your role, the agent loses the matching tools at once.
-- The agent works only with your own files, folders, tags, short links, upload profiles, settings, and invites, unless an administrator grants it [administration](#administer-the-instance).
+- Without [administration](#administer-the-instance), an agent works with your own files, folders, tags, short links, upload profiles and settings. With **Manage invites** and `invites.manage`, it can also list and revoke other people's invites.
 
 ### Before you allow Change account settings
 
@@ -422,9 +424,11 @@ An agent that signed in holds a way into your account, as a browser session does
 
 Signing out of one browser, **Sign out** on a session or **Sign out everywhere else** in [**Profile → Security**](./account#login-history-and-active-sessions), and renaming a passkey disconnect nothing. To cut off one agent, [disconnect it](#disconnect-an-agent).
 
-A connection also ends when the client signs out of Flare itself, when it has not been used for 90 days, 30 days after you allowed it if it holds an administration action, and when Flare sees an old sign-in credential of that agent used again, which can mean a copy of it was taken. After any of these, sign in again from the client.
+A connection ends when the client signs out of Flare, after 90 days without a refresh, or 30 days after you granted an administration action. Sign in again from the client to reconnect.
 
-**Agents connected with a token are not affected by any of this.** A token works until it expires or you delete it, whatever happens to your password and sessions.
+Reusing a sign-in code ends the connection it created. When the client replaces a refresh token, it has 60 seconds to retry with the old one if it lost the answer. Reusing the old token after that window ends the connection. See [agent sign-in and renewal](../api/mcp#the-token-endpoint).
+
+**Agents using a named token** stay connected through password or session changes. Replacing, deleting or letting that token expire stops it working.
 
 ## What you can ask for
 
@@ -449,17 +453,20 @@ A connection also ends when the client signs out of Flare itself, when it has no
 | Export everything             | "Export my account and save the ZIP in my Downloads folder."                                   | Read files, Read file contents, Read short links                          |
 | Invite someone                | "Make an invite link for Sam that works once and expires in two days."                         | Manage invites                                                            |
 
-Searching matches file names and the text Flare has read from images. Changes to several files run on up to 50 files at a time, and the agent repeats the call for more.
+Searching matches file names and the text Flare has read from images. With [visual search](../admin/#visual-search) on, a description can also find images and videos in your own account. Changes to several files run on up to 50 files at a time, and the agent repeats the call for more.
 
 Whatever you allow, an agent can never create or read API tokens, your upload token, or webhooks, it can never connect or change another agent, and it can never change how you or anyone else signs in: email addresses, passwords, passkeys, and two-factor authentication. The [reference](/api/mcp#what-stays-in-the-browser) lists every boundary.
 
 ## Invite people
 
-With **Manage invites**, an agent does what **Profile → Invites** (or **Users → Invites**) does: it lists your invite links, creates them, and revokes them. It needs your role's `invites.create`, and to see or revoke other people's invites, `invites.manage`.
+With **Manage invites**, your role decides what the agent can do.
+
+- `invites.create` lets it create invites and list or revoke your own.
+- `invites.manage` lets it list and revoke anyone's invites, even if it can't create them.
 
 - **A new invite link lets whoever opens it create an account**, even while registration is closed, until it is used up, expires, or is revoked. The agent gets the link in its answer, so share it only with the person it is for. An invite works once and for 7 days unless you ask for something else, within the [invite limits](./invites#limits-for-members) that apply to your account.
-- **Links are shown only for your own current invites.** An agent never sees the link of an invite whose roles hold one of the instance's key permissions, and sees no links at all while the Everyone role holds one; it can still revoke those invites.
-- **Giving an invite roles is administration.** It also needs **Manage users and roles**, which is offered only where an administrator has turned on administration through MCP.
+- **Links are shown only for your own current invites.** An agent never sees a link that grants a key permission. While **Everyone** holds a key permission, the agent sees no invite links and cannot create any invites. It can still revoke invites your role lets it manage.
+- **Giving an invite roles** also requires **Manage users and roles** and your role's `users.roles`. The chosen roles must be below yours and have no [key permissions](../api/mcp#what-stays-in-the-browser).
 - **Revoking is for good.** The link stops working at once; people who already joined keep their accounts.
 
 ## Administer the instance
@@ -506,26 +513,30 @@ Small content can go through the conversation instead: up to 256 KB of text, suc
 
 What an agent gets depends on the file:
 
-- **Text, code, CSV, and pastes** arrive as text, 24 KB at a time. The agent asks for the next part when it needs more.
-- **Images** arrive as a picture, scaled down to at most 1,080 pixels wide, together with any [text Flare has read from the image](./tags).
-- **Videos** arrive as one frame.
+- **Text, code, CSV and pastes** come in chunks of 24 KiB by default. An agent can request between 64 bytes and 96 KiB at a time and request the next part as needed.
+- **Images** come with a preview up to 1,080 pixels wide when Flare can make one, and any [text Flare has read from the image](./tags).
+- **Videos** show one frame when Flare can make a preview.
 - **Archives** arrive as a list of what is inside. The agent can then [read single files in them](#work-with-archives).
-- **Anything else**, such as a PDF or audio, is not shown. The agent gets a download link that works for 10 minutes without signing in, which it can fetch with `curl`. An agent can also ask for such a link for any file.
+- **Other files**, such as PDFs and audio, can be downloaded. When Flare can't show a file, it includes a download link if one is available. The agent can also ask for a link to any file it can read.
 
-Reading through an agent does not add to a file's view or download counts. The links an agent shows you in its answers are your normal Flare links: a private file still needs you to be signed in to open it.
+A download link works for 10 minutes without signing in. Each credential can have 20 active download links across files and archive entries combined, plus separate limits of 20 upload URLs and 20 export links. Reusing a download link does not free a place. Wait for old links to expire before asking for more.
+
+Reading through an agent does not add to a file's view or download counts. Regular share links still follow the file's access rules.
 
 ## Work with archives
 
 An agent works with [archives](./archives) the way you do in the library, on ZIP, TAR, TAR.GZ, TGZ, and GZIP files:
 
 - **Look inside.** The agent gets the list of entries, 200 at a time, without unpacking anything. This needs only **Read file contents**. For a large archive Flare may still be reading the list, and the agent is told to ask again in a few seconds.
-- **Read one file inside.** Text comes back as text, 24 KB at a time, like any text file. For anything else, such as an image or a PDF inside the archive, the agent gets a 10-minute download link to that one entry.
+- **Read one file inside.** Text uses the same [chunk sizes](#read-files) as other text files. For an image, PDF or other binary file, the agent gets a 10-minute link to that entry when one is available.
 - **Extract.** The contents go into a new folder you name, in folders that follow the archive's own. This is **Extract all** from the library and has its limits: an archive of up to 256 MB that unpacks to at most 512 MB, 256 MB a file, and 1,000 files and folders. An archive with an entry Flare cannot unpack, such as an encrypted one, is refused as a whole.
 - **Create.** Up to 100 of your files, 256 MB each and 512 MB together, become one new ZIP or TAR.GZ file in your library.
 
 Extracting and creating need **Read file contents** and **Upload files** together, and your role's `files.read` and `files.upload`; extracting also needs `folders.manage`. Both are in **Read and upload**.
 
-**What an agent extracts or creates is private and never expires**, whatever your Default says, unless you ask it to use an upload profile by name. That is the same private default the archive dialogs start on. A token whose **Upload settings** are fixed, by a profile or by chips changed on the token, always uses those settings, and puts what it creates in the folder they name when they name one; asking it for another profile or folder is refused and nothing is created.
+By default, the agent's new files are **private and never expire**, even if your Default says otherwise. Ask for an upload profile by name to use its settings.
+
+**Check the token's Upload settings first.** A token with a profile or its own settings always uses them, even when the agent asks for no profile. This can make the new files public or set an expiration. A saved folder fixes the destination when it still exists and your role can use it. A conflicting profile or folder is refused before Flare creates anything.
 
 Flare runs one archive operation for your account at a time, yours in the browser included. If one is running, the agent is told so and nothing is created; ask again when it has finished.
 
@@ -549,17 +560,17 @@ Looking inside an archive and reading a file in it answer quickly and need none 
 
 ## Export your account
 
-Ask an agent to export your account and it gets a temporary link to the same ZIP that **Export all data** builds under [**Profile → Your data**](./account#export-your-data): every file you store, and a `user-data.json` with your name, your email address, and a list of your files and short links. No other tool shows an agent your own email address, so an agent with **Read only** can learn it this way. (An agent with **View administration** also sees email addresses, of every account on the instance, yours included.) An agent that can run commands downloads it with one command:
+Ask an agent to export your account and it gets a temporary link to the same ZIP that **Export all data** builds under [**Profile → Your data**](./account#export-your-data): available file contents and a `user-data.json` with your name, email address, file metadata and short links. No other tool shows an agent your own email address, so an agent with **Read only** can learn it this way. (An agent with **View administration** also sees email addresses, of every account on the instance, yours included.) An agent that can run commands downloads it with one command:
 
 ```sh
 curl -fsS -o flare-export.zip "https://files.example.com/api/mcp/transfer/SECRET"
 ```
 
-The export goes straight from Flare to the computer that runs the command and never passes through the model. It needs **Read files**, **Read file contents**, and **Read short links** together, which **Read only** has, and your role's `profile.export`.
+The export goes straight from Flare to the computer that runs the command and never passes through the model. It needs **Read files**, **Read file contents**, and **Read short links** together, which **Read only** has, and your role's `profile.export`, `files.read` and `links.read`.
 
 - **The link gives every file in your account to whoever has it.** It needs no sign-in, so for the 15 minutes it works, treat it like the files themselves. It stays in the agent's transcript.
 - **It works for 15 minutes.** The download has to start in that time, and the link can be used again until then. If a download breaks off part way it cannot be resumed; run the command again, or ask the agent to export again.
-- **It can be large and slow.** Flare builds the ZIP while it downloads. Make sure the computer has room for all your files.
+- **Flare builds the ZIP while it downloads.** Make sure the computer has room for all your files. If a file is missing from storage, its record has `"entry": null` and the ZIP lists it in `skipped-files.txt`. A storage outage fails the download.
 - **A client that cannot run commands** can only show you the link. Opening it in your browser downloads the ZIP.
 
 ## Stay safe
@@ -606,9 +617,9 @@ For the other clients, delete the `flare` entry from the configuration file you 
 | **This sign-in cannot continue**, with another reason                                   | The page says what the client sent wrong, such as an address it did not register or a missing security check. That is the client's to fix: update it, then connect again.                                                                                                                                                                                                                            |
 | The client reports `Too many registrations from this address`                           | A client registers itself before its first sign-in, and one address may register 10 times an hour for each place a sign-in returns to. Wait an hour, then connect again.                                                                                                                                                                                                                             |
 | The client cannot find where to sign in, or says the server offers no sign-in           | Use the address exactly as **Copy link** provides it. Sign-in is published for the instance's public address only, so a client that reaches Flare under another name or port is sent to an address that does not match. If the URL is right, a reverse proxy in front of Flare is not passing `/.well-known/` to it; ask whoever runs the instance to [check](/hosting/reverse-proxy#agent-sign-in). |
-| The client reports that it `refreshed its tokens too often in the last hour`            | The client renewed its access more than 30 times in an hour; a working client does it about once. It is still connected and works again within the hour. If it keeps happening, the client is renewing in a loop: update it, or disconnect it from its row under **Connections** and sign in again.                                                                                                  |
-| A connected agent starts reporting `401` or asks you to sign in again                   | Its connection ended: you or the client disconnected it, [something signed you out everywhere](#what-else-disconnects-agents), or it was unused for 90 days. Sign in again from the client.                                                                                                                                                                                                          |
-| A client with a token reports `401` or `unauthorized`                                   | The token was deleted, has expired, was replaced with **Replace token**, or was copied incompletely, or it has no **Agent access** because it was made without that box. With Codex or `.mcp.json`, check that `FLARE_TOKEN` is set in the shell that starts the client. Its row under **Connections** lets you add **Agent access**, set a later date, or choose **Replace token**.                 |
+| The client reports that it `refreshed its tokens too often in the last hour`            | Flare issued at least 30 token pairs in the past hour, including the first pair at sign-in. New refreshes wait for room. Retries within 60 seconds of a refresh can still work, up to five pairs per refresh token. The agent stays connected. If this keeps happening, update the client or disconnect it and sign in again.                                                                        |
+| A connected agent starts reporting `401` or asks you to sign in again                   | Check [what ended the connection](#what-else-disconnects-agents), including 90 days without a refresh or 30 days with an administration action. Sign in again from the client.                                                                                                                                                                                                                       |
+| A client with a token reports `401` or `unauthorized`                                   | Check **Agent access**, expiry and whether the token was deleted, replaced or copied incompletely. For Codex or `.mcp.json`, check `FLARE_TOKEN` in the shell that starts the client. **Replace token** keeps the expiry. Create a new token if one with administration permissions expired.                                                                                                         |
 | The client reports `404` or `Not found`                                                 | The MCP server is turned off on this instance, or the address is not the one shown above **Copy link**, which ends in `/api/mcp`. Ask an administrator whether it is on.                                                                                                                                                                                                                             |
 | **New connection** offers no **AI agent**                                               | The MCP server is off, and the **Connections** card says **AI agents are off on this instance.** Without `tokens.manage`, **Connections** isn't shown at all.                                                                                                                                                                                                                                        |
 | A tool you expect is missing                                                            | The connection was not given that action, or your role lacks the permission behind it. Add the action with **Edit permissions**, or in **Edit connection** for a token. An [administration action](#administer-the-instance) cannot be added to an existing connection: sign the agent in again and tick it, or create a new token with it. Then restart the client so it loads the tool list again. |

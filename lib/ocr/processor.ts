@@ -21,9 +21,10 @@ export async function processImageOCRTask({
   byIndexer,
 }: OCRTask): Promise<OCRResult> {
   // Not a reading of the image: the file stays unread, and waits in the
-  // indexing queue to be read once the model is there.
+  // indexing queue to be read once the model is there. The indexer already
+  // has a request and keeps it unless Pause took it away.
   if (!(await ocrModelUsable())) {
-    await askWorker(fileId)
+    if (!byIndexer) await askWorker(fileId)
     return { success: false, error: NO_MODEL, waiting: true }
   }
   try {
@@ -34,23 +35,25 @@ export async function processImageOCRTask({
       fileId,
       error: error instanceof Error ? error.message : String(error),
     })
-    await askWorker(fileId)
+    if (!byIndexer) await askWorker(fileId)
     return { success: false, error: NO_MODEL, waiting: true }
   }
   const file = await prisma.file.findUnique({
     where: { id: fileId },
     select: { name: true, userId: true },
   })
+  if (!file)
+    return { success: false, error: 'The file was deleted', unreadable: true }
   const target = {
     category: 'ocr',
     targetType: 'file',
     targetId: fileId,
-    targetName: file?.name,
+    targetName: file.name,
   }
   await recordAudit({
     ...target,
     action: 'ocr.started',
-    details: { ownerId: file?.userId },
+    details: { ownerId: file.userId },
   })
   try {
     const read = await recognizeStoredImage(filePath, onLines)
@@ -112,7 +115,7 @@ export async function processImageOCRTask({
     // Text read earlier, by an older model, stays until a new reading
     // replaces it.
     await prisma.file.updateMany({
-      where: { id: fileId, ocrConfidence: null },
+      where: { id: fileId, ocrText: null, ocrConfidence: null },
       data: { isOcrProcessed: true, ocrText: null },
     })
     // A reason that may pass, such as storage being away: the indexing

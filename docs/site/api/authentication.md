@@ -65,30 +65,32 @@ Then the app sends a named token in the `Authorization` header, as any client do
 const flare = 'https://files.example.com'
 const token = 'flr_YOUR_TOKEN' // from the person using the app, never hardcoded
 
-const response = await fetch(`${flare}/api/files?limit=10`, {
+const response = await fetch(`${flare}/api/files?limit=10&visibility=public`, {
   headers: { Authorization: `Bearer ${token}` },
 })
 if (!response.ok) throw new Error((await response.json()).error)
 const { data } = await response.json()
 
-// File content follows the file's own access rules, not the token,
-// so this works for public files.
-const bytes = await fetch(`${flare}/api/files/${data[0].id}/download`)
+// The token grants access to metadata. Read public content without it.
+const file = data.find((item) => !item.hasPassword)
+if (!file) throw new Error('No public file without a password on this page')
+const bytes = await fetch(`${flare}/api/files/${file.id}/download`)
+if (!bytes.ok) throw new Error(`Download failed with HTTP ${bytes.status}`)
 const blob = await bytes.blob()
 ```
 
 What other sites can reach:
 
 - **Every method a named token can call**, listed in the [scope reference](#scope-reference). The token's scopes and its owner's role permissions apply exactly as they do elsewhere. Browsers send a preflight `OPTIONS` request first; Flare answers it for these routes and caches it in the browser for 10 minutes.
-- **File content for anonymous visitors**, with `GET` and `HEAD`: `/{userUrlId}/{filename}/raw`, `/{userUrlId}/{filename}/direct`, `/api/files/{path}`, and `/api/files/{id}/download`, `/thumbnail` and `/ocr`. Public files work, password-protected ones with the `password` query value. Private files stay unavailable to other sites: named tokens [don't unlock file content](./endpoint-inventory#file-content-and-access-checks), and a page can't read an answer that Flare's session cookie authorized.
-- **Response headers** an app needs: `Retry-After` on API routes, and `Accept-Ranges`, `Content-Disposition` and `Content-Range` on file content.
+- **File content for anonymous visitors**, with `GET` and `HEAD`: `/{userUrlId}/{filename}/raw`, `/{userUrlId}/{filename}/direct`, `/{userUrlId}/{filename}/media`, `/api/files/{path}`, and `/api/files/{id}/download`, `/thumbnail` and `/ocr`. Public files work, password-protected ones with the `password` query value. Private files stay unavailable to other sites: named tokens [don't unlock file content](./endpoint-inventory#file-content-and-access-checks), and a page can't read an answer that Flare's session cookie authorized.
+- **Response headers** include `Retry-After` on both API and file content routes. File content also exposes `Accept-Ranges`, `Content-Disposition` and `Content-Range`.
 
 What stays on Flare's own pages:
 
-- **The session cookie never works for another site.** Flare doesn't send `Access-Control-Allow-Credentials`. A request without `credentials: 'include'` carries no Flare cookie and answers `401`. With it, a browser can still send the cookie, for example between two ports of `localhost` or two subdomains of one site, but it won't let the page read the answer, and a change the cookie authorizes is refused with `403` by the [browser-session write rule](#browser-session-writes). Such a `GET` does reach Flare, so it can count a file view, as an `<img>` tag on that page already could. A signed-in person visiting a hostile page doesn't let it read their files or act as them.
+- **The session cookie never works for another site.** Flare doesn't send `Access-Control-Allow-Credentials`. A cross-origin request without `credentials: 'include'` carries no Flare cookie. A protected API route requires a token. With it, a browser can still send the cookie, for example between two ports of `localhost` or two subdomains of one site, but it won't let the page read the answer, and a change the cookie authorizes is refused with `403` by the [browser-session write rule](#browser-session-writes). Such a `GET` does reach Flare, so it can count a file view, as an `<img>` tag on that page already could. A signed-in person visiting a hostile page doesn't let it read their files or act as them.
 - **Routes named tokens can't call** get no CORS headers, whatever the setting: account settings, organization, tags, folders, file changes, invites, roles, audit and the rest of what the dashboard uses. The legacy upload token works from another site only on the named-token routes it can also call, such as uploads.
 
-The token sits in the app's storage in the visitor's browser, where any script the app runs can read it. Create a separate token for the app with only the scopes it uses, set an expiration, and delete it in **Profile → Integrations** if the app or device is lost.
+Keep the token in memory and out of browser storage. Treat every script running on the page as able to read it. Create a separate token for the app with only the scopes it uses, set an expiration, and delete it in **Profile → Integrations** if the app or device is lost.
 
 On S3 storage, `/api/files/{id}/download` redirects to a signed storage URL, and the browser follows it. The bucket needs its own CORS rule for the app's origin to read that answer; Flare's setting doesn't reach the bucket. The same applies to presigned chunk part URLs, as [chunked uploads](./files#optional-send-parts-directly-to-s3) describe.
 
@@ -178,6 +180,7 @@ A scope restricts the token; it does not grant a permission missing from the own
 | ----------------------------------- | ----------------- | --------------------------------- |
 | List files, MIME types, or timeline | `files:read`      | `files.read`                      |
 | Upload, upload parts, or finalize   | `files:upload`    | `files.upload`                    |
+| Save a paste via `POST /api/files`  | `files:upload`    | `files.upload`, `pastes.create`   |
 | List short links                    | `urls:read`       | `links.read`                      |
 | Create a short link                 | `urls:write`      | `links.create`                    |
 | Change an owned short link          | `urls:write`      | `links.create` and `links.delete` |
@@ -189,7 +192,7 @@ MCP tools follow the same rule with their own table, the [authorization matrix](
 
 Everyone initially grants these personal capabilities. A role change can revoke them on the next request without waiting for token expiration. Granting the permission again restores the authority of an otherwise valid token; delete it too if it should never be used again. Administrator satisfies account permission checks but does not expand a named token's selected scopes or supported routes.
 
-Additional operation rules still apply: without `files.share`, new uploads become private; without `folders.manage` or `tags.manage`, uploads targeting a folder or applying tags are rejected, including options inherited from a profile. An expiring upload also needs `files.delete` for a deletion action or `files.share` for a make-private action, including inherited expiration. Token [upload settings](#upload-settings-on-a-token), ownership, verification, size, and storage limits remain in force. Over the REST API, roles and account administration remain browser-session-only even when the token owner can administer the instance; the administration scopes work only through [MCP tools](./mcp#administration).
+Without `files.share`, new uploads become private. Without `folders.manage`, Flare ignores a saved folder and refuses a request that names a folder. Applying tags requires `tags.manage`, including tags inherited from a profile. An expiring upload also needs `files.delete` for a deletion action or `files.share` for a make-private action, including inherited expiration. Token [upload settings](#upload-settings-on-a-token), ownership, verification, size, and storage limits remain in force. Over the REST API, roles and account administration remain browser-session-only even when the token owner can administer the instance; the administration scopes work only through [MCP tools](./mcp#administration).
 
 ## Upload settings on a token
 
@@ -280,4 +283,4 @@ Missing credentials, unknown tokens, expired tokens, missing scopes, and require
 
 ## Browser-session revocation and audit access
 
-[Active sessions](/guide/account#login-history-and-active-sessions) covers browser sign-ins only: revoking a session doesn't revoke API tokens or the legacy upload credential, so retire those in **Profile → Integrations** when access was compromised. Signing out of every session also disconnects agents that signed in. No token can read session history or the audit log.
+[Active sessions](/guide/account#login-history-and-active-sessions) covers browser sign-ins only: revoking a session doesn't revoke API tokens or the legacy upload credential, so retire those in **Profile → Integrations** when access was compromised. Signing out of every session also disconnects agents that signed in. The REST routes for session history and the audit log require a browser session. When administration through MCP is enabled, a connection with `admin:read` and the account permission `audit.read` can [search the audit log](./mcp#audit-log).

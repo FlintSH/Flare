@@ -5,9 +5,9 @@ description: Choose a personal light, dark, or system theme and understand how i
 
 # Make your workspace comfortable
 
-Changing personal appearance requires `appearance.personal`. Instance branding is a separate permission, `appearance.manage`, which can be delegated through [roles](/admin/roles) without giving full Administrator access.
+The **Everyone** role includes `appearance.personal` by default. Without it, you won’t see the theme switch. A theme you saved before losing the permission still applies.
 
-Every account can choose how the signed-in workspace looks. Administrators can also change the instance's identity, colors, typography, surfaces, and public share pages. Those are separate settings with different scopes.
+Changing the instance’s identity, colors, typography, surfaces and public share pages requires `appearance.manage`. An administrator can grant it through [roles](/admin/roles).
 
 <Screenshot src="/screenshots/navigation/account-menu.webp" alt="Account menu open below the avatar, showing the account's name and email address, Search, Profile, the theme row with System, Light and Dark, and Sign out" caption="Your personal workspace theme is in the avatar menu and follows your account across devices." />
 
@@ -56,7 +56,7 @@ Your Default, an [upload profile](./upload-profiles) or a connection can set the
 - **Framed:** show the file in a card in the middle of the page.
 - **Delivery:** use a full-width card that opens with **A file for you** and names the uploader inside it.
 
-Leave it alone, or choose **Use inherited setting**, and new uploads get the instance's starting style.
+On a connection, **Use inherited setting** takes the share-page style from the selected profile, or from your Default when you haven’t picked a profile. If that profile or Default leaves the style unset, Flare uses the instance’s starting style.
 
 <Screenshot src="/screenshots/customization/share-framed.png" alt="Framed share-page layout" caption="Framed is one of three presentation choices available for sharing files." />
 

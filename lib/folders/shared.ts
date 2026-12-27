@@ -14,30 +14,38 @@ export const SHARED_FOLDER_PAGE_SIZE = 48
 export async function getSharedFolder(token: string, page = 1) {
   if (!/^[A-Za-z0-9_-]{20,100}$/.test(token)) return null
   if (!Number.isSafeInteger(page) || page < 1 || page > 100000) return null
-  const folder = await prisma.vaultFolder.findUnique({
-    where: { shareToken: token },
-    select: { id: true, name: true },
-  })
-  if (!folder) return null
   // `expiryPassed` as SQL, so a page and the total agree on what is left out.
   const listed = Prisma.sql`
-    "vaultFolderId" = ${folder.id} AND visibility = 'PUBLIC' AND (
+    "vaultFolderId" = folder.id AND "userId" = folder."userId"
+    AND visibility = 'PUBLIC' AND (
       "uploadOptions"->>'expiresAt' IS NULL
       OR "uploadOptions"->>'lastAppliedExpiryEvent' IS NOT NULL
       OR ("uploadOptions"->>'expiresAt')::timestamptz > ${new Date()}::timestamptz
     )`
-  const [files, [{ total }]] = await Promise.all([
-    prisma.$queryRaw<
-      Pick<File, 'id' | 'name' | 'urlPath' | 'mimeType' | 'size' | 'password'>[]
-    >`
-      SELECT id, name, "urlPath", "mimeType", size, password
-      FROM "File" WHERE ${listed}
-      ORDER BY "uploadedAt" DESC, id
-      LIMIT ${SHARED_FOLDER_PAGE_SIZE}
-      OFFSET ${(page - 1) * SHARED_FOLDER_PAGE_SIZE}`,
-    prisma.$queryRaw<[{ total: number }]>`
-      SELECT count(*)::int AS total FROM "File" WHERE ${listed}`,
-  ])
+  // The token, total and page must all be valid at the same instant. A
+  // revoked link must never list a file added after the revocation.
+  type Tile = Pick<File, 'id' | 'name' | 'urlPath' | 'mimeType' | 'size'> & {
+    hasPassword: boolean
+  }
+  const [folder] = await prisma.$queryRaw<
+    { name: string; total: number; files: Tile[] }[]
+  >`
+    SELECT folder.name,
+      (SELECT count(*)::int FROM "File" WHERE ${listed}) AS total,
+      COALESCE((
+        SELECT json_agg(tile) FROM (
+          SELECT id, name, "urlPath", "mimeType", size,
+            COALESCE(password, '') <> '' AS "hasPassword"
+          FROM "File" WHERE ${listed}
+          ORDER BY "uploadedAt" DESC, id
+          LIMIT ${SHARED_FOLDER_PAGE_SIZE}
+          OFFSET ${(page - 1) * SHARED_FOLDER_PAGE_SIZE}
+        ) tile
+      ), '[]') AS files
+    FROM "VaultFolder" folder WHERE folder."shareToken" = ${token}
+  `
+  if (!folder) return null
+  const { total, files } = folder
   return {
     name: folder.name,
     page,
@@ -45,22 +53,24 @@ export async function getSharedFolder(token: string, page = 1) {
     pageCount: Math.ceil(total / SHARED_FOLDER_PAGE_SIZE),
     files: files.map((file) => {
       const urls = fileUrls(file)
-      const preview = !file.password && hasThumbnail(file)
+      const preview = !file.hasPassword && hasThumbnail(file)
       return {
         id: file.id,
-        name: file.password ? 'Password-protected file' : file.name,
+        name: file.hasPassword ? 'Password-protected file' : file.name,
         // Even the link target must hide a protected file's filename. This
         // route checks membership and the password before revealing its
         // canonical URL.
-        href: file.password ? sharedFolderFileUrl(token, file.id) : urls.page,
+        href: file.hasPassword
+          ? sharedFolderFileUrl(token, file.id)
+          : urls.page,
         // An image's or video's tile shows its thumbnail, which the browser
         // can ask Flare to resize and which adds no view, unlike its raw link.
         thumbnail: preview
           ? { url: urls.thumbnail, video: fileKind(file).kind === 'video' }
           : null,
-        mimeType: file.password ? null : file.mimeType,
-        size: file.password ? null : file.size,
-        hasPassword: Boolean(file.password),
+        mimeType: file.hasPassword ? null : file.mimeType,
+        size: file.hasPassword ? null : file.size,
+        hasPassword: file.hasPassword,
       }
     }),
   }
@@ -73,7 +83,7 @@ export async function getSharedFolder(token: string, page = 1) {
  * link appears only while the file is still a public member of that folder.
  */
 export async function sharedFolderBackLink(
-  file: { folderId: string | null; visibility: string },
+  file: { folderId: string | null; visibility: string; userId: string },
   referer: string | null
 ): Promise<{ href: string; label: string } | null> {
   if (!referer || !file.folderId || file.visibility !== 'PUBLIC') return null
@@ -86,7 +96,7 @@ export async function sharedFolderBackLink(
   if (!match) return null
   const [, token, viaFileRoute] = match
   const folder = await prisma.vaultFolder.findUnique({
-    where: { shareToken: token },
+    where: { shareToken: token, userId: file.userId },
     select: { id: true, name: true },
   })
   if (!folder || folder.id !== file.folderId) return null

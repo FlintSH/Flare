@@ -544,6 +544,17 @@ describe('requests that stop waiting', () => {
     ).toMatchObject({ format: 'webp', width: 256 })
   })
 
+  it('does not make a live request inherit an abandoned wide resize', async () => {
+    // Wide copies skip the lookup for a saved thumbnail.
+    const original = file('wide.png', images.png)
+    const cancelled = resizedThumbnail(original, 1080, gaveUp())
+    const wanted = resizedThumbnail(original, 1080)
+    await cancelled
+    expect(await describeImage(await wanted)).toMatchObject({ width: 1080 })
+    expect(mocks.getFileStream).toHaveBeenCalledOnce()
+    expect(kept().making.size).toBe(0)
+  })
+
   /**
    * Fills every resize slot with a read the test releases, so later requests
    * wait. Reads after those three answer at once.
@@ -583,6 +594,46 @@ describe('requests that stop waiting', () => {
     expect(
       kept().cached.has('scrolled-away.png:uploads/owner/scrolled-away.png:256')
     ).toBe(false)
+  })
+
+  it('keeps queue space for a live preview when cancelled requests arrive first', async () => {
+    const finish = busySlots()
+    const cancelled = Array.from({ length: 256 }, (_, index) =>
+      resizedThumbnail(file(`gone-${index}.png`, images.png), 256, gaveUp())
+    )
+    const wanted = resizedThumbnail(file('visible.png', images.png), 256)
+    await nextTurn()
+    const waiting = kept().waiting.length
+    await finish()
+    expect(await Promise.all(cancelled)).toEqual(Array(256).fill(null))
+    expect(waiting).toBe(1)
+    expect(await describeImage(await wanted)).toMatchObject({ width: 256 })
+    expect(mocks.getFileStream).toHaveBeenCalledTimes(4)
+  })
+
+  it('releases a queued resize when its last reader leaves and shares a fresh request', async () => {
+    const finish = busySlots()
+    const original = file('returning.png', images.png)
+    const first = new AbortController()
+    const last = new AbortController()
+    const one = resizedThumbnail(original, 256, first.signal)
+    await nextTurn()
+    const two = resizedThumbnail(original, 256, last.signal)
+    first.abort()
+    expect(kept().waiting).toHaveLength(1)
+    last.abort()
+    const left = kept().waiting.length
+    const fresh = resizedThumbnail(original, 256)
+    await nextTurn()
+    const shared = resizedThumbnail(original, 256)
+    await finish()
+    expect(left).toBe(0)
+    expect(await Promise.all([one, two])).toEqual([null, null])
+    expect(await describeImage(await fresh)).toMatchObject({ width: 256 })
+    expect(await shared).toBe(await fresh)
+    expect(mocks.getFileStream).toHaveBeenCalledTimes(4)
+    expect(kept().making.size).toBe(0)
+    expect(kept().running).toBe(0)
   })
 
   it('still makes a waiting copy while anyone waits for it', async () => {

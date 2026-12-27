@@ -7,7 +7,9 @@ description: Scroll through every file, jump through your upload history, combin
 
 Browsing your library requires `files.read`. File edits, sharing changes, and deletion use the separate `files.update`, `files.share`, and `files.delete` permissions. Bulk actions follow the same checks; missing actions may reflect your [roles](/admin/roles).
 
-**Files** is your home for uploaded files and pastes. Each card brings together a preview, filename, size, activity, and file actions. The library opens with all your files, newest first; organizing into folders or tags is optional. The folder directory starts collapsed until you choose to keep it open on this device so your files stay close to search. Choose **Folders** and its count to browse it; **All files** and **Unfiled** stay available without expanding it. On phones, expand the directory to find **New folder** when folders already exist; the labeled **New folder** button stays beside navigation when the directory is empty. Inside a folder, the directory is named **Subfolders** and its path stays visible. Long folder directories scroll within their own region.
+**Files** opens your library of uploads and pastes, newest first. Each card shows a preview, filename, size, activity and file actions. Organizing files into folders or tags is optional.
+
+Choose **Folders** and its count to open the directory. It starts collapsed and remembers your choice on this device. **All files**, **Unfiled** and, if you can create folders, **New folder** stay visible when the directory is closed. On a phone, **New folder** appears as a folder with a plus at the top level when you already have folders. Inside a folder, the directory is named **Subfolders** and its path stays visible. Long folder directories scroll within their own region.
 
 <Screenshot src="/screenshots/timeline/library-desktop.webp" alt="The Files page: one header row with the Your files title, a search field with a Filter button at its end, the Newest first sort menu, Select, a count of 39 files and refresh, then All files, Unfiled and Folders, above a grid of file cards with a slim date rail at the right edge" caption="One continuous library includes every matching file. Its search field holds the filters too." />
 
@@ -71,9 +73,9 @@ Everything that narrows the library is in the search field at its top: the words
 
 ### Search
 
-Type in **Search files** to narrow the library as you type. You don’t need to press Enter. Searches find matches in filenames and extracted OCR text. Matching ignores capitalization. Search does not read the contents of every text file, PDF, or document: searchable content comes from image text that Flare has extracted.
+Type in **Search files** to narrow the library as you type. You don’t need to press Enter. Searches find matches in filenames and extracted OCR text. Matching ignores capitalization and treats punctuation such as `%`, `_` and `\` literally. For example, `IMG_4102` finds `img_4102.jpg` and leaves out `IMG-4102.jpg`. Search does not read the contents of every text file, PDF, or document. Searchable content comes from image text that Flare has extracted.
 
-When your administrator has turned on [visual search](../admin/#visual-search), searches also find images and videos by what they show. Describe the picture in a few English words, such as `lighthouse`, `coffee cup` or `city at night`, and the library includes the closest matches, even ones named `IMG_4102.jpg` with no text in them. A video matches when any part of it does. These matches are by resemblance, so the library shows only close ones, and a search for a file name or code, such as `IMG_4102`, matches names only. Files appear once Flare has indexed them, usually within 15 seconds of uploading; older files need an administrator to choose **Index existing files**.
+When your administrator has turned on [visual search](../admin/#visual-search), searches also find images and videos by what they show. Describe the picture in a few English words, such as `lighthouse`, `coffee cup` or `city at night`, and the library includes the closest matches, even ones named `IMG_4102.jpg` with no text in them. Flare samples up to eight frames from a video. A match in any one of them can bring up the video. A search for a file name or code, such as `IMG_4102`, skips visual matching and still checks filenames and extracted image text. Files appear in visual results once Flare has indexed them, usually within 15 seconds of uploading. Older files need an administrator to choose **Index existing files**.
 
 Inside a folder the field says **Search in** and the folder's name, and searches that folder. A screen reader announces the field by the same name (**Search unfiled files** in Unfiled), so what it searches is said as well as shown. When the folder or a filter keeps a match out of view, the list under the field offers **Search all files**, with what that changes under it; it also lists other folders your words name. See [The field in Files searches the library](./moving-around#the-field-in-files-searches-the-library). To search pages, settings and short links as well, press <kbd>Ctrl</kbd>+<kbd>K</kbd> (<kbd>⌘</kbd>+<kbd>K</kbd>) for [search over the page](./moving-around#search-everything).
 
@@ -109,7 +111,9 @@ When nothing matches, the empty library says so and has one button: **Clear sear
 
 ### Combine them
 
-The folder browser below the field chooses **All files**, **Unfiled**, or the direct contents of a folder; opening a folder does not merge its subfolders' contents into the results. Folder, words and filters combine. For example, a folder, the **Images** type, and a search phrase narrow results to matching images in that folder. Within **Type** and within **Access**, several choices include files matching any of them.
+The folder browser below the field chooses **All files**, **Unfiled**, or the direct contents of a folder. A file whose folder no longer belongs to your account appears in **Unfiled**. Opening a folder does not merge its subfolders' contents into the results. Folder, words and filters combine. For example, a folder, the **Images** type, and a search phrase narrow results to matching images in that folder. Within **Type** and within **Access**, several choices include files matching any of them.
+
+Cards, search results and the gallery show only active tags from your account. Choose **Untagged** to see files with no such tags, including files whose only automatic tags you removed.
 
 ### Sort
 
@@ -123,9 +127,9 @@ If you follow a file's link from the library, browser Back returns to the same f
 
 Open the Sort menu and, under **Group by upload date**, choose **Week**, **Month**, or **Year**; **None** turns it off. From a keyboard, the Left/Right arrow keys move along that row, as Up/Down do. Grouping works with **Newest first** and **Oldest first**. Choosing a size or activity sort turns date grouping off; enabling grouping from those sorts returns to newest first.
 
-To see only files from a period, use **Uploaded** in the [Filter panel](#filter). On a short screen the panel scrolls to **Choose dates** and its calendar, with **Clear filters** after them.
+To see only files from a period, use **Uploaded** in the [Filter panel](#filter). On a short screen the panel scrolls to **Choose dates** and its calendar, with **Clear filters** after them. The calendar includes the full last day in your browser’s time zone. If you [list files through the API](../api/files#list-and-search-files), a date without a time in `dateTo` includes the full last day in the server’s time zone.
 
-Grouping adds headings to the continuous list and adjusts the date rail to the same period. Upload dates use your browser's time zone; weeks begin on Monday. Flare keeps that zone in a `flare-timezone` cookie for a year, so the library opens with the right groups. Without grouping, the rail shows the upload month. Grouping changes presentation without moving files or changing their upload dates.
+Grouping adds headings to the continuous list and adjusts the date rail to the same period. Upload dates use your browser's time zone. Weeks begin on Monday. Each group ends exactly where the next period starts, even when the clocks skip midnight. Flare keeps that zone in a `flare-timezone` cookie for a year, so the library opens with the right groups. Without grouping, the rail shows the upload month. Grouping changes presentation without moving files or changing their upload dates.
 
 ## Inspect images
 
@@ -251,7 +255,9 @@ Cards show view and download counts, and those counts can drive sorting. Share-p
 
 Use **Refresh files** to fetch the latest results. Uploads completed through the dashboard drop overlay also refresh an open library. The cards stay on screen while it checks: when nothing moved, each card updates in place from the latest listing (so a file that replaced another in the same spot shows), and when files were added or removed the cards you're looking at load first and the view changes in one step, without loading placeholders. Leaving **Files** and coming back within five minutes works the same way (see [moving between pages](./moving-around#moving-between-pages)). Files can move within a sorted list when uploads, deletions, or activity change its order.
 
-If a section fails to load, choose **Retry** after checking your connection. If it still fails after files were changed in another tab or client, choose **Refresh files** to rebuild the current view. Flare keeps the active search and filters. Loading placeholders and a failed request do not mean that files have been deleted.
+If the first cards no longer match their counts while **Files** opens, Flare checks the list again. A refresh also replaces any requests still loading from the previous view, even when the file count stays the same.
+
+If you see **Couldn’t load these files**, check your connection and choose **Retry**. A deletion in another tab can shift files between pages while you scroll. If the section still fails to load, choose **Refresh files** to rebuild the current view. Flare keeps the active search and filters. Loading placeholders and a failed request do not mean that files have been deleted.
 
 ::: details A file seems to have disappeared
 Choose **All files**, then **Filter** and **Clear filters**. A move, tag edit, or visibility change can remove a file from a filtered view; your unfiltered library still includes your private files. If it uploaded under a different account or was permanently deleted, including by an expiration, it will not appear in this account's library. A failed results request shows a retry state; it does not mean your files were deleted.

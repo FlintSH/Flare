@@ -53,7 +53,11 @@ Keep sufficient local free space for temporary uploads as well as completed loca
 
 ### Multiple replicas and serverless hosts
 
-Use a single application replica unless you have tested your complete upload workflow across replicas. Database-backed email and webhook deliveries use leases, but that does not make the entire application stateless. Settings, role, and account changes, per-account storage accounting, and claims on the mail, webhook, and storage-deletion queues are serialized with PostgreSQL locks, so those stay consistent across replicas that share one database. Chunk-upload metadata uses `/app/tmp`, and local parts wait in `/app/uploads/.parts`; some rate limits and OCR queues are process-local. S3 alone does not remove those constraints. A multi-replica design needs shared temporary storage or reliable upload affinity, consistent secrets, shared file access, coordinated changes, and workload-specific testing. Saved settings reach every replica on its next request, except storage settings, which need the other replicas restarted; see [how changes take effect](./configuration#how-changes-take-effect).
+Use a single application replica unless you have tested your complete upload workflow across replicas. Database-backed email and webhook deliveries use leases. PostgreSQL locks keep settings, role and account changes, per-account storage accounting and claims on the mail, webhook and storage-deletion queues consistent across replicas that share one database.
+
+Each replica sees [saved settings](./configuration#how-changes-take-effect) on its next request and uses new storage settings on its next storage operation. No replica needs a restart.
+
+Chunk-upload metadata uses `/app/tmp`, and local parts wait in `/app/uploads/.parts`. Some rate limits and OCR queues are process-local. S3 alone does not remove those constraints. A multi-replica design needs shared temporary storage or reliable upload affinity, consistent secrets, shared file access, coordinated changes, and workload-specific testing.
 
 Hosts that suspend or terminate the process between requests are a poor fit for Flare's background work. A static web host can serve these documentation pages, but cannot run the Flare application itself.
 

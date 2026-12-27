@@ -155,7 +155,7 @@ More screens and recorded walkthroughs are in the [demos](https://flintsh.github
 ## Documentation
 
 The [Flare handbook](https://flintsh.github.io/Flare/guide/) covers using, running and
-extending Flare, with docs archived for every stable release.
+extending Flare, with docs archived for every stable release since 2.1.0.
 
 | I want to…               | Start with                                                                                                                                |
 | ------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------- |

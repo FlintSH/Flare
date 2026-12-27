@@ -723,6 +723,214 @@ suite.sequential('roles against disposable PostgreSQL', () => {
       files: new Set(shown.files).size,
       links: new Set(shown.links).size,
     }).toEqual({ accounts: 50, files: 48, links: 48 })
+    expect(shown.accounts).toEqual([...ids, 'admin', 'member'].sort().reverse())
+    expect(shown.files).toEqual([...ids].sort())
+    expect(shown.links).toEqual([...ids].sort().reverse())
+  })
+
+  it.each([
+    { search: 'plan_50%', type: '', ids: ['name', 'ocr'] },
+    { search: '', type: 'text/x_', ids: ['name'] },
+  ])(
+    'matches literal file filters in View content ($search, $type)',
+    async ({ search, type, ids }) => {
+      const { listAccountFiles } = await import('@/lib/files/manage')
+      const rows = [
+        { id: 'name', name: 'Plan_50%.txt', mimeType: 'text/x_notes' },
+        {
+          id: 'ocr',
+          name: 'scan.png',
+          mimeType: 'image/png',
+          ocrText: 'Plan_50% approved',
+        },
+        {
+          id: 'other',
+          name: 'plan-50%.txt',
+          mimeType: 'text/x-notes',
+          ocrText: 'plan_500',
+        },
+      ]
+      await prisma.file.createMany({
+        data: rows.map((row) => ({
+          ...row,
+          urlPath: `/member/${row.id}`,
+          path: `uploads/member/${row.id}`,
+          userId: 'member',
+          size: 1,
+        })),
+      })
+      const result = await listAccountFiles('member', {
+        search,
+        type,
+        visibility: '',
+        page: 1,
+        limit: 10,
+      })
+      expect(result.pagination.total).toBe(ids.length)
+      expect(result.files.map(({ id }) => id).sort()).toEqual(ids)
+    }
+  )
+
+  it.each(['Find', 'View content'])(
+    'matches literal link endings and destinations in %s',
+    async (surface) => {
+      const { searchOwnShortLinks, listAccountShortLinks } =
+        await import('@/lib/links/service')
+      const rows = [
+        { shortCode: 'a_b', targetUrl: 'https://example.test/other' },
+        { shortCode: 'a-b', targetUrl: 'https://example.test/a-b' },
+        { shortCode: 'docs', targetUrl: 'https://example.test/A_B%20docs' },
+      ]
+      await prisma.shortenedUrl.createMany({
+        data: rows.map((row) => ({ ...row, userId: 'member' })),
+      })
+      for (const [search, expected] of [
+        ['a_b', ['a_b', 'docs']],
+        ['%', ['docs']],
+      ] as const) {
+        if (surface === 'Find') {
+          const found = await searchOwnShortLinks('member', search, 10)
+          expect(found.map(({ shortCode }) => shortCode).sort()).toEqual(
+            expected
+          )
+        } else {
+          const found = await listAccountShortLinks('member', {
+            search,
+            limit: 10,
+          })
+          expect(found.pagination.total).toBe(expected.length)
+          expect(found.urls.map(({ shortCode }) => shortCode).sort()).toEqual(
+            expected
+          )
+        }
+      }
+    }
+  )
+
+  it.each(['User', 'File', 'ShortenedUrl'] as const)(
+    'keeps the %s page and its count together across a concurrent deletion',
+    async (model) => {
+      const database = await import('@/lib/database/prisma')
+      const { listUsers } = await import('@/lib/users/admin')
+      const { listAccountFiles } = await import('@/lib/files/manage')
+      const { listAccountShortLinks } = await import('@/lib/links/service')
+      const id = 'needle'
+      const userId = 'member'
+      await prisma.user.create({
+        data: { id, name: id, urlId: id, uploadToken: id },
+      })
+      await prisma.file.create({
+        data: {
+          id,
+          userId,
+          name: id,
+          urlPath: '/member/needle',
+          path: 'uploads/member/needle',
+          mimeType: 'text/plain',
+          size: 1,
+        },
+      })
+      await prisma.shortenedUrl.create({
+        data: { id, userId, shortCode: id, targetUrl: 'https://example.com' },
+      })
+
+      // Commit on another connection after the page count, before fetching rows.
+      const remove = {
+        User: () => prisma.user.delete({ where: { id } }),
+        File: () => prisma.file.delete({ where: { id } }),
+        ShortenedUrl: () => prisma.shortenedUrl.delete({ where: { id } }),
+      }
+      const deleted = vi.fn(remove[model])
+      const reader = prisma.$extends({
+        query: {
+          $allModels: {
+            async count({ model: table, args, query }) {
+              const total = await query(args)
+              if (model === table) await deleted()
+              return total
+            },
+          },
+        },
+      })
+      const useReader = vi.spyOn(database, 'prisma', 'get')
+      useReader.mockReturnValue(reader as unknown as typeof prisma)
+      try {
+        const query = {
+          search: id,
+          page: 1,
+          limit: 1,
+          type: '',
+          visibility: '',
+        }
+        const page =
+          model === 'User'
+            ? await listUsers(query)
+            : model === 'File'
+              ? await listAccountFiles(userId, query)
+              : await listAccountShortLinks(userId, query)
+        const rows =
+          'data' in page ? page.data : 'files' in page ? page.files : page.urls
+        expect(deleted).toHaveBeenCalledOnce()
+        expect(page.pagination.total).toBe(1)
+        expect(rows.map((row) => row.id)).toEqual([id])
+      } finally {
+        useReader.mockRestore()
+      }
+    }
+  )
+
+  it('keeps the last whole character at the account search limit', async () => {
+    const { listUsers } = await import('@/lib/users/admin')
+    const prefix = 'a'.repeat(199)
+    for (const [id, letter] of [
+      ['admin', '𠮷'],
+      ['member', '𠮸'],
+    ]) {
+      await prisma.user.update({
+        where: { id },
+        data: { name: prefix + letter },
+      })
+    }
+
+    const found = await listUsers({ search: `  ${prefix}𠮷extra` })
+    expect(found.pagination.total).toBe(1)
+    expect(found.data.map(({ id }) => id)).toEqual(['admin'])
+  })
+
+  it('counts and pages literal punctuation in account names and email addresses', async () => {
+    const { listUsers } = await import('@/lib/users/admin')
+    const createdAt = new Date('2026-01-01T00:00:00.000Z')
+    const rows = [
+      { id: 'named', name: 'Team_50%' },
+      { id: 'mail', email: 'team_50%@example.test' },
+      { id: 'other-name', name: 'Team_500' },
+      { id: 'other-mail', email: 'teamx50%@example.test' },
+    ]
+    await prisma.user.createMany({
+      data: rows.map((row) => ({
+        ...row,
+        urlId: row.id,
+        uploadToken: row.id,
+        createdAt,
+      })),
+    })
+    const query = { search: 'team_50%', limit: 1 }
+    const first = await listUsers(query)
+    const last = await listUsers({ ...query, page: 99 })
+    expect(first.pagination).toEqual({
+      total: 2,
+      pageCount: 2,
+      page: 1,
+      limit: 1,
+    })
+    expect(last.pagination).toEqual({
+      total: 2,
+      pageCount: 2,
+      page: 2,
+      limit: 1,
+    })
+    expect(first.data.map(({ id }) => id)).toEqual(['named'])
+    expect(last.data.map(({ id }) => id)).toEqual(['mail'])
   })
 
   it('returns empty results when filters or upload folder lookups contain a null byte', async () => {

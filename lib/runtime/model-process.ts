@@ -76,20 +76,26 @@ export function modelProcess(options: ModelProcessOptions) {
     }
   }
 
-  function stop() {
+  function cancelIdleStop() {
     if (state.idle) clearTimeout(state.idle)
     state.idle = null
+  }
+
+  function stop() {
+    cancelIdleStop()
     state.child?.kill()
     state.child = null
     state.ready = null
   }
 
-  function scheduleIdleStop() {
-    if (state.idle) clearTimeout(state.idle)
-    state.idle = setTimeout(() => {
-      if (state.pending.size === 0) stop()
-      else scheduleIdleStop()
-    }, options.idleMs)
+  function scheduleIdleStop(child: ChildProcess) {
+    // Count from this process's last answer. A stopped process can still
+    // have requests of its own while its replacement is already idle.
+    if (state.child !== child) return
+    for (const pending of state.pending.values())
+      if (pending.child === child) return
+    cancelIdleStop()
+    state.idle = setTimeout(stop, options.idleMs)
     state.idle.unref()
   }
 
@@ -147,6 +153,7 @@ export function modelProcess(options: ModelProcessOptions) {
         clearTimeout(startup)
         // One that exits before it is ready is cleared by the catch below.
         if (state.child === child) {
+          cancelIdleStop()
           state.child = null
           if (state.ready === ready) state.ready = null
         }
@@ -176,7 +183,7 @@ export function modelProcess(options: ModelProcessOptions) {
     progress?: (progress: unknown) => void
   ): Promise<T> {
     const child = await start()
-    scheduleIdleStop()
+    cancelIdleStop()
     const id = state.nextId++
     return new Promise<T>((resolve, reject) => {
       const timer = setTimeout(() => {
@@ -198,7 +205,7 @@ export function modelProcess(options: ModelProcessOptions) {
         clearTimeout(timer)
         reject(new Error(`${options.name} could not be reached`))
       })
-    })
+    }).finally(() => scheduleIdleStop(child))
   }
 
   /** Starts the process for work that is about to come. */

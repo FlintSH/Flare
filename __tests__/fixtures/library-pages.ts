@@ -92,7 +92,7 @@ async function modelPage(userId: string, query: URLSearchParams) {
     orderBy: fileOrderBy(query.get('sortBy') || 'newest'),
     take: LIMIT,
     skip: (page - 1) * LIMIT,
-    select: fileListSelect,
+    select: fileListSelect(userId),
   })
   const expiry = await getFilesExpirationInfo(files.map((file) => file.id))
   const total = await prisma.file.count({ where })

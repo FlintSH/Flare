@@ -5,7 +5,7 @@ description: Write or paste text and code in an editor that highlights it like t
 
 # Text and code pastes
 
-**Paste** saves text straight into Flare as a file in your library, without creating it on your device first. Use it for code snippets, configuration examples, logs, notes and small text handoffs. The editor shows your text the way recipients will see it on the share page.
+**Paste** saves text straight into Flare as a file in your library, without creating it on your device first. Use it for code snippets, configuration examples, logs, notes and small text handoffs. The editor previews the syntax highlighting as you type.
 
 <Screenshot src="/screenshots/workspace/paste.png" alt="Paste page with TypeScript code in the editor, colored, the name deploy typed with .ts shown after it, TypeScript Auto as the language, the options row and Create paste" caption="Paste, and Flare picks the language and the extension." />
 
@@ -34,9 +34,9 @@ Choose **Open in Paste** on [Upload](./uploading#upload-from-your-browser) or an
 
 Everything here happens in your browser. Nothing about the text leaves the page until you create the paste.
 
-- **Its language.** Flare recognizes JSON, Markdown, HTML, XML, CSS and its variants, JavaScript, TypeScript, JSX and TSX, Python, Go, Rust, Java, C, C++, PHP, SQL, YAML, TOML, INI and `.env` files, shell scripts and diffs, and colors the text to match. The language button at the right of the bar above the editor names it with **Auto**. When Flare isn't sure, as with logs, stack traces and prose, it keeps **Plain text**. Choose a language from the menu to set it yourself; **Detect automatically** at the top hands it back to Flare. While you type, Flare waits for a pause before changing its mind, so the colors don't flicker.
+- **Its language.** Flare recognizes JSON, Markdown, HTML, XML, CSS and its variants, JavaScript, TypeScript, JSX and TSX, Python, Go, Rust, Java, C, C++, PHP, SQL, YAML, TOML, INI and `.env` files, shell scripts and diffs, and colors the text to match. The language button at the right of the bar above the editor names it with **Auto**. When Flare isn't sure, as with logs, stack traces and prose, it keeps **Plain text**. Choose a language from the menu to set it yourself. A recognized filename extension, including `.txt`, sets the language and hides **Detect automatically**. Remove the extension to get that option back. While you type, Flare waits for a pause before changing its mind, so the colors don't flicker.
 - **Its name.** With no name typed, the name field shows what the paste will be saved as: a Markdown paste starting with `# Release notes` becomes `release-notes.md`, an HTML page is named from its `<title>`, and anything else is `paste` with the language's extension, such as `paste.py`. Type your own name to replace it.
-- **A credential.** If the text looks like it holds a private key, an access token or key from a well-known service (GitHub, GitLab, Slack, Stripe, Google, AWS, OpenAI and others, or a Flare token), a password inside an address, or lines such as `DB_PASSWORD=…`, and the paste would be public without a password, a warning under the editor names what it found, with **Add a password** and **Make private**. A public paste with a password requires both the link and the password. A private paste is visible to you and accounts with `content.read` (including Administrator). The warning never stops you creating the paste, and its absence doesn't mean the text is safe to share.
+- **A credential.** If the text looks like it holds a private key, an access token or key from a well-known service (GitHub, GitLab, Slack, Stripe, Google, AWS, OpenAI and others, or a Flare token), a password inside an address, or lines such as `DB_PASSWORD=…`, and the paste would be public without a password, a warning under the editor names what it found, with **Add a password** and **Make private**. A public paste with a password requires both the link and the password. A private paste is visible to you with `files.read` and to accounts with `content.read` (including Administrator). The warning never stops you creating the paste, and its absence doesn't mean the text is safe to share.
 <Screenshot src="/screenshots/workspace/paste-secret.png" alt="Paste detects a possible password in an INI file and offers Add a password and Make private below the editor" caption="A credential in a public paste is pointed out before you share it." />
 
 - **A single link.** A web address stays in your draft like any other text. To shorten it, paste it in [Links](./short-links).
@@ -49,21 +49,26 @@ Hand-offs between pages keep the text or file in the tab's memory, never in the 
 
 ## Choose a useful filename
 
-A meaningful filename helps recipients and future searches. A name you type with a language's extension, such as `deploy.ts` or `notes.md`, sets the language. A name without one keeps your words and gains the language's extension, shown after what you typed: `deploy` with TypeScript is saved as `deploy.ts`. Choosing a language while a name is typed changes its extension: **Python** turns `notes.md` into `notes.py`. An ending that isn't a language, as in `report.final`, stays part of the name. **Plain text** saves as `.txt`.
+A recognized extension such as `.ts` or `.md` sets the language. Without one, `deploy` becomes `deploy.ts` when Flare detects TypeScript. A plain-text draft you name `notes` stays `notes`. Leave the name empty for the suggestion `paste.txt`, or choose **Plain text** while `notes` is in the field to get `notes.txt`.
 
-The paste is saved as `text/plain`, and the share page picks the highlighting from the extension:
+Choosing a language replaces a recognized extension and keeps the rest of the name. **Python** turns `notes.md` into `notes.py` and `report.final` into `report.final.py`.
 
-| Highlighting      | Extensions                                                                      |
-| ----------------- | ------------------------------------------------------------------------------- |
-| JavaScript, JSX   | `.js`, `.mjs`, `.cjs`, `.jsx`                                                   |
-| TypeScript, TSX   | `.ts`, `.mts`, `.cts`, `.tsx`                                                   |
-| Web               | `.html`, `.htm`, `.css`, `.scss`, `.sass`, `.less`, `.xml`, `.svg`              |
-| Data and docs     | `.json`, `.yaml`, `.yml`, `.md`, `.markdown`, `.sql`                            |
-| Configuration     | `.toml`, `.ini`, `.env`, `.cfg`, `.properties`                                  |
-| Shell and patches | `.sh`, `.bash`, `.zsh`, `.diff`, `.patch`                                       |
-| Other languages   | `.py`, `.java`, `.c`, `.h`, `.cpp`, `.cc`, `.hpp`, `.rs`, `.php`, `.go`, `.wat` |
+Flare saves a paste as `text/plain`. The share page uses the last extension to pick the highlighting, ignoring case.
 
-Flare reads the last extension, in any case: `notes.MD` is Markdown and `report.final.py` is Python. Any other extension, including `.txt` and `.log`, shows plain text without coloring. Uploaded files with a code MIME type, such as `text/x-python` or `text/x-shellscript`, are highlighted by that type when it's one of the languages above. Code in other languages, such as Ruby or Kotlin, shows plain text. Files with another text type, such as `text/x-csharp`, are highlighted by their extension, like a paste. The extension also helps a recipient open the download in the right application.
+| Highlighting      | Extensions                                                                   |
+| ----------------- | ---------------------------------------------------------------------------- |
+| JavaScript, JSX   | `.js`, `.mjs`, `.cjs`, `.jsx`                                                |
+| TypeScript, TSX   | `.ts`, `.mts`, `.cts`, `.tsx`                                                |
+| Web               | `.html`, `.htm`, `.xhtml`, `.css`, `.scss`, `.sass`, `.less`, `.xml`, `.svg` |
+| Data and docs     | `.json`, `.yaml`, `.yml`, `.md`, `.markdown`, `.sql`                         |
+| Configuration     | `.toml`, `.ini`, `.env`, `.cfg`, `.properties`                               |
+| Shell and patches | `.sh`, `.bash`, `.zsh`, `.diff`, `.patch`                                    |
+| C and C++         | `.c`, `.h`, `.cpp`, `.cc`, `.cxx`, `.hpp`                                    |
+| Other languages   | `.py`, `.java`, `.rs`, `.php`, `.go`, `.wat`                                 |
+
+For example, `notes.MD` is Markdown and `report.final.py` is Python. Pastes saved with a `.csv` or `.tsv` extension get a [table preview](./sharing#what-recipients-can-preview) up to 1 MiB. Files ending in `.txt` or `.log` show plain text without coloring.
+
+Uploaded files with a code MIME type, such as `text/x-python` or `text/x-shellscript`, are highlighted by that type when it's one of the languages above. Code in other languages, such as Ruby or Kotlin, shows plain text. Files with another text type, such as `text/x-csharp`, are highlighted by their extension, like a paste. The extension also helps a recipient open the download in the right application.
 
 Markdown pastes wrap long lines to fit the screen, so they stay readable on a phone. Code, logs and other plain text keep their line breaks and scroll sideways, so columns stay aligned; the bottom edge fades while more lines follow.
 
@@ -85,7 +90,7 @@ Find a paste by its filename in **Files**. You can download it, add tags, move i
 
 Pastes count toward storage and are subject to upload restrictions. Library search matches filenames and saved OCR text; it does not provide full-text search across paste contents.
 
-A private paste stays accessible only to its owner and accounts with `content.read` (including Administrator). A password does not turn a private paste into a link accessible to other users. See [sharing and privacy](./sharing).
+A private paste stays accessible only to its owner with `files.read` and to accounts with `content.read` (including Administrator). A password does not turn a private paste into a link accessible to other users. See [sharing and privacy](./sharing).
 
 ## If creation fails
 

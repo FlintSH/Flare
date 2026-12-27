@@ -9,6 +9,8 @@ import {
   vi,
 } from 'vitest'
 
+import { sharedFolderUrl } from '@/lib/files/urls'
+
 import { testDatabaseUrl } from '../helpers/database'
 
 const authentication = vi.hoisted(() => ({ userId: 'folder-owner' }))
@@ -294,6 +296,10 @@ suite('vault folders against disposable PostgreSQL', () => {
         fileCount: 1,
       },
     ])
+    const renamed = await service.updateFolder('folder-owner', photos.id, {
+      name: 'Spring',
+    })
+    expect(renamed).toMatchObject({ name: 'Spring', fileCount: 2 })
   })
 
   it('lists the types of each account’s own files, each once and in order', async () => {
@@ -751,6 +757,117 @@ suite('vault folders against disposable PostgreSQL', () => {
     ).toBe(404)
   })
 
+  it('keeps the 48-file boundary stable for shared files uploaded together', async () => {
+    const userId = 'folder-owner'
+    const { id: folderId } = await newFolder('Batch')
+    const { shareToken } = await service.updateFolder(userId, folderId, {
+      sharing: true,
+    })
+    const read = (page: number) => shared.getSharedFolder(shareToken!, page)
+    expect(await read(1)).toMatchObject({ total: 0, pageCount: 0, files: [] })
+    const ids = Array.from({ length: 49 }, () => randomUUID()).sort()
+    await prisma.file.createMany({
+      data: ids.toReversed().map((id) => ({
+        id,
+        userId,
+        folderId,
+        name: id,
+        path: id,
+        urlPath: '/' + id,
+        size: 1,
+        mimeType: 'text/plain',
+        uploadedAt: new Date('2026-01-01'),
+      })),
+    })
+    const first = await read(1)
+    expect(first).toMatchObject({ page: 1, total: 49, pageCount: 2 })
+    expect(first!.files.map(({ id }) => id)).toEqual(ids.slice(0, 48))
+    expect(await read(2)).toMatchObject({
+      page: 2,
+      total: 49,
+      pageCount: 2,
+      files: [{ id: ids[48] }],
+    })
+    await prisma.file.delete({ where: { id: ids[0] } })
+    expect(await read(2)).toMatchObject({ total: 48, pageCount: 1, files: [] })
+    expect((await read(1))!.files.map(({ id }) => id)).toEqual(ids.slice(1))
+  })
+
+  it.each(['directory', 'shared page'])(
+    'keeps the %s on one revision when a link is revoked and a file arrives',
+    async (surface) => {
+      const database = await import('@/lib/database/prisma')
+      const userId = 'folder-owner'
+      const folder = await newFolder('Before')
+      const original = await file({ folderId: folder.id })
+      const { shareToken } = await service.updateFolder(userId, folder.id, {
+        sharing: true,
+      })
+      const changed = Promise.withResolvers<void>()
+      let first = true
+      const reader = prisma.$extends({
+        query: {
+          async $allOperations({ operation, args, query }) {
+            // Hold a parallel count until the second connection has committed.
+            if (operation === 'groupBy') await changed.promise
+            const result = await query(args)
+            if (first) {
+              first = false
+              try {
+                await prisma.$transaction(async (tx) => {
+                  await tx.vaultFolder.update({
+                    where: { id: folder.id },
+                    data: {
+                      name: 'After',
+                      normalizedName: 'after',
+                      shareToken: null,
+                    },
+                  })
+                  await tx.file.create({
+                    data: {
+                      userId,
+                      folderId: folder.id,
+                      visibility: 'PUBLIC',
+                      name: 'Never shared',
+                      path: 'later',
+                      urlPath: '/later',
+                      mimeType: 'text/plain',
+                      size: 1,
+                    },
+                  })
+                })
+              } finally {
+                changed.resolve()
+              }
+            }
+            return result
+          },
+        },
+      })
+      const useReader = vi.spyOn(database, 'prisma', 'get')
+      useReader.mockReturnValue(reader as unknown as typeof prisma)
+      try {
+        if (surface === 'directory') {
+          expect(await service.listFolders(userId)).toEqual([
+            { ...folder, fileCount: 1, shareToken },
+          ])
+        } else {
+          expect(await shared.getSharedFolder(shareToken!)).toMatchObject({
+            name: 'Before',
+            total: 1,
+            files: [{ id: original.id }],
+          })
+        }
+      } finally {
+        useReader.mockRestore()
+      }
+      expect(await shared.getSharedFolder(shareToken!)).toBeNull()
+      expect(await service.listFolders(userId)).toEqual([
+        { ...folder, name: 'After', fileCount: 2, shareToken: null },
+      ])
+    }
+  )
+
   it('shares only direct public files, keeps protected metadata hidden, and revokes old tokens', async () => {
     const photos = await newFolder('Photos')
     const child = await newFolder('Hidden child', photos.id)
@@ -767,6 +884,11 @@ suite('vault folders against disposable PostgreSQL', () => {
       urlPath: '/folder-owner/Protected-secret.png',
     })
     await file({ folderId: child.id, name: 'Nested.png' })
+    await file({
+      folderId: photos.id,
+      userId: 'folder-other',
+      name: 'Unrelated.png',
+    })
     const enabled = await service.updateFolder('folder-owner', photos.id, {
       sharing: true,
     })
@@ -801,6 +923,7 @@ suite('vault folders against disposable PostgreSQL', () => {
       'never-expose-this-hash',
       'Hidden child',
       'Nested.png',
+      'Unrelated.png',
       'userId',
       'folder-owner',
       'storage-path',
@@ -816,6 +939,77 @@ suite('vault folders against disposable PostgreSQL', () => {
     expect(await shared.getSharedFolder(enabled.shareToken!)).toBeNull()
   })
 
+  it.each(['Prisma', 'direct SQL'])(
+    'requires the folder owner to own the shared file via %s',
+    async (reader) => {
+      const { findFile } = await import('@/lib/files/delivery')
+      const pool = await import('@/lib/database/pg')
+      const read = vi.spyOn(pool, 'viaDirectPool')
+      if (reader === 'direct SQL') {
+        read.mockImplementation((fast) =>
+          fast((text, values) => prisma.$queryRawUnsafe(text, ...values))
+        )
+      }
+      try {
+        const { id } = await newFolder('Photos')
+        const folder = await service.updateFolder('folder-owner', id, {
+          sharing: true,
+        })
+        const own = await file({ folderId: id })
+        const other = await file({ folderId: id, userId: 'folder-other' })
+        const lookup = (fileId: string) =>
+          findFile(
+            { id: fileId, sharedFolder: folder.shareToken! },
+            { id: true }
+          )
+        expect(await lookup(own.id)).toEqual({ id: own.id })
+        expect(await lookup(other.id)).toBeNull()
+        expect(read).toHaveBeenCalledTimes(2)
+      } finally {
+        read.mockRestore()
+      }
+    }
+  )
+
+  it('omits a folder back link for a file owned by another account', async () => {
+    const { id } = await newFolder('Photos')
+    const folder = await service.updateFolder('folder-owner', id, {
+      sharing: true,
+    })
+    const other = await file({ folderId: id, userId: 'folder-other' })
+    const url = sharedFolderUrl(folder.shareToken!, {
+      origin: 'https://flare.test',
+    })
+    expect(await shared.sharedFolderBackLink(other, url)).toBeNull()
+  })
+
+  it('keeps short links to shared folders distinct when an ending contains an underscore', async () => {
+    const links = await import('@/lib/links/service')
+    async function share(name: string) {
+      const owner = authentication.userId
+      const { id } = await newFolder(name)
+      const { shareToken } = await service.updateFolder(owner, id, {
+        sharing: true,
+      })
+      const url = sharedFolderUrl(shareToken!, { origin: 'https://flare.test' })
+      await links.createShortLink(owner, url, name)
+      return url
+    }
+
+    const first = await share('Work-2026')
+    authentication.userId = 'folder-other'
+    const second = await share('Work_2026')
+    expect(await links.followShortLink('Work-2026')).toBe(first)
+    expect(await links.followShortLink('Work_2026')).toBe(second)
+    expect(await links.followShortLink('work_2026')).toBeNull()
+    await expect(
+      links.createShortLink('folder-owner', first, 'work_2026')
+    ).rejects.toMatchObject({
+      status: 409,
+      message: 'That ending is already taken. Choose another.',
+    })
+  })
+
   it('allows account deletion with nested duplicate names without violating root uniqueness', async () => {
     const root = await newFolder('Photos')
     const child = await newFolder('Photos', root.id)
@@ -823,6 +1017,54 @@ suite('vault folders against disposable PostgreSQL', () => {
     await prisma.user.delete({ where: { id: 'folder-owner' } })
     expect(await prisma.vaultFolder.count()).toBe(0)
     expect(await prisma.file.count()).toBe(0)
+  })
+
+  it('returns every path prefix for a folder named __proto__', async () => {
+    const response = await ensureFolders.POST(
+      request('/api/folders/ensure', 'POST', {
+        paths: [['__proto__', 'Drafts']],
+      })
+    )
+    expect(response.status).toBe(200)
+    const { folders } = (await response.json()).data
+    expect(Object.keys(folders).sort()).toEqual([
+      '__proto__',
+      '__proto__/Drafts',
+    ])
+    expect(folders['__proto__']).toMatchObject({
+      id: expect.any(String),
+      name: '__proto__',
+      parentId: null,
+    })
+    expect(folders['__proto__/Drafts']).toMatchObject({
+      name: 'Drafts',
+      parentId: folders['__proto__'].id,
+    })
+  })
+
+  it('shortens a long folder name without splitting a Unicode character', async () => {
+    const fitting = `${'a'.repeat(78)}𠮷`
+    const trimmed = 'a'.repeat(79)
+    const overflow = `${trimmed}𠮷extra`
+    const response = await ensureFolders.POST(
+      request('/api/folders/ensure', 'POST', {
+        paths: [[overflow], [trimmed], [`${fitting}extra`], [fitting]],
+      })
+    )
+    expect(response.status).toBe(200)
+    const { folders } = (await response.json()).data
+    expect(folders[overflow]).toEqual({
+      id: expect.any(String),
+      name: trimmed,
+      parentId: null,
+    })
+    expect(folders[trimmed]).toEqual(folders[overflow])
+    expect(folders[`${fitting}extra`]).toEqual({
+      id: expect.any(String),
+      name: fitting,
+      parentId: null,
+    })
+    expect(folders[fitting]).toEqual(folders[`${fitting}extra`])
   })
 
   it('ensures nested folder trees idempotently, reuses existing folders, and survives concurrent calls', async () => {

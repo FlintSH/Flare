@@ -24,7 +24,7 @@ What each kind of file is given:
 | Video (MP4, WebM, MOV)                         | A player with the title and nothing else in the apps above. The card with the video elsewhere.                                                                                                                                     | The card with the video     |
 | Audio                                          | The card, which names the audio for apps that can play it                                                                                                                                                                          | The same card               |
 | Anything else, such as text, PDFs and archives | The card                                                                                                                                                                                                                           | The card                    |
-| A file behind a password                       | A card titled **Protected file** with the instance name, saying only that the file is protected                                                                                                                                    | The same                    |
+| A public file without its required password    | A card titled **Protected file** with the instance name, saying only that the file is protected                                                                                                                                    | The same                    |
 | A private file                                 | Nothing: the link answers as if no file were there                                                                                                                                                                                 | Nothing                     |
 
 An image in another format, such as SVG, BMP, or HEIC, counts as "anything else": apps don't preview those, so its link shows the card without a picture.
@@ -55,7 +55,7 @@ Your choice applies to every link you own, including files you uploaded before. 
 | **Description**  | The text under the title. It can have several lines.                                                                                              | 500 characters |
 | **Accent color** | The colored edge of the card in Discord. Leave it empty for the app's own color.                                                                  | `#rrggbb`      |
 
-Leave a line empty to leave it off the card. The title is the exception: an empty title shows the file's name. WhatsApp and Signal show no preview without a description, so for them an empty description is filled with the instance's tagline.
+An empty title uses the visible filename, or **Shared file** if the instance hides it. For WhatsApp and Signal, Flare fills an empty description with the instance’s tagline, or its name if the tagline is empty too. Other empty lines disappear from the card.
 
 A line that comes out longer than its limit once the placeholders are filled in is cut at the limit and ends with `…`. The same goes for a long file name that stands in for an empty title or describes the image to screen readers: it is cut at the title's 500 characters. The accent color goes to the apps Flare knows by name; an app it doesn't know reads the share page, which leaves the color out so it can't tint a visitor's browser.
 
@@ -100,11 +100,13 @@ Apps keep the previews they make. A change to your embed shows on links pasted f
 
 - Discord keeps a preview for about 30 minutes. To see a change sooner, paste the link with an extra query string, such as `?v=2`.
 - Slack keeps a preview for about 30 minutes and Facebook for about a day. A message already sent usually keeps the preview it was sent with.
-- Making a file private or adding a password stops new previews. It can't remove a picture an app already copied.
+- Making a file private stops new previews. Adding a password replaces the regular preview with a **Protected file** card for anyone without the password. Neither change removes a picture the app already copied.
 
 ## What a preview can reveal
 
-A preview is built from what an anonymous visitor could see on the share page: the lines you wrote, the details the instance shows, and the file's own image or video. A video's preview shows a frame from the video until it plays. A file behind a password gives a preview only when the link itself carries the password, like the address in your browser after you unlock it. Treat such a link like the password; **Copy link** never includes it.
+A public file’s preview can show the lines you wrote, the details the instance shows and the file’s image or video. Videos use a frame when available and a generic cover otherwise.
+
+**A link that includes the correct password can reveal the full preview.** The address in your browser after you unlock a file can include that password. Use **Copy link** to share the page without it, then send the password separately.
 
 An app reading the card doesn't add a view to the file. Fetching the image or video through `/raw` does, like any other [raw request](./sharing#view-counts). A video or audio file on S3 storage plays from the bucket, which adds none.
 

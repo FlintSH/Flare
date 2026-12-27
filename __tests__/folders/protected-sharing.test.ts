@@ -11,7 +11,7 @@ import { getSharedFolder } from '@/lib/folders/shared'
 const mocks = vi.hoisted(() => ({
   folder: vi.fn(),
   file: vi.fn(),
-  files: [] as unknown[],
+  files: [] as (Omit<typeof file, 'password'> & { password: string | null })[],
   session: vi.fn(),
 }))
 
@@ -19,8 +19,16 @@ vi.mock('@/lib/database/prisma', () => ({
   prisma: {
     vaultFolder: { findUnique: mocks.folder },
     file: { findFirst: mocks.file },
-    $queryRaw: async ([sql]: TemplateStringsArray) =>
-      sql.includes('count(') ? [{ total: mocks.files.length }] : mocks.files,
+    $queryRaw: async () => [
+      {
+        ...(await mocks.folder()),
+        total: mocks.files.length,
+        files: mocks.files.map(({ password, ...file }) => ({
+          ...file,
+          hasPassword: Boolean(password),
+        })),
+      },
+    ],
   },
 }))
 vi.mock('@/lib/auth', () => ({ getAccessSession: mocks.session }))
@@ -72,7 +80,11 @@ beforeEach(() => {
   vi.clearAllMocks()
   mocks.session.mockResolvedValue(null)
   mocks.file.mockResolvedValue(file)
-  mocks.folder.mockResolvedValue({ id: 'folder', name: 'Marketing assets' })
+  mocks.folder.mockResolvedValue({
+    id: 'folder',
+    name: 'Marketing assets',
+    userId: file.userId,
+  })
   mocks.files = [file]
 })
 
@@ -168,6 +180,7 @@ describe('protected shared-folder links', () => {
       expect.objectContaining({
         where: {
           id: fileId,
+          userId: file.userId,
           visibility: 'PUBLIC',
           folder: { shareToken: token },
         },

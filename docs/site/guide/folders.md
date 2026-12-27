@@ -7,7 +7,7 @@ description: Organize files and subfolders, move files in bulk, and share a coll
 
 Browsing folders uses `files.read`; creating and organizing them requires `folders.manage`. Moving existing files also needs `files.update`, and uploading into a folder also needs `files.upload`. Publishing or revoking a folder link requires `folders.share` as well as `folders.manage`. These grants come from your [roles](/admin/roles), not from membership in the folder.
 
-Folders give a project or collection its own place while **All files** keeps your entire library available. Each file belongs to one folder or is unfiled. [Tags](./tags) work across folders when a file belongs to several topics.
+Folders give a project or collection its own place while **All files** keeps your entire library available. Each file belongs to one folder or is unfiled. A folder’s count includes only your own files directly inside it, even after you move or rename it. [Tags](./tags) work across folders when a file belongs to several topics.
 
 Everyone initially includes folder permissions; an administrator can restrict them through roles. Creating a folder does not change file links, storage paths, visibility, or passwords.
 
@@ -54,7 +54,7 @@ When a folder has a share link, moving a public file into it adds that file to t
 - The folder button on **Upload** and **Paste** (**Folder**, with a dashed outline, until you choose one) puts the new file in one of your folders. **New folder** in its list creates a folder and selects it. It appears with `folders.manage`, even before you have a folder; without the permission, uploads are unfiled, even from a link that opens the upload page with a folder selected.
 - Your [Default](./upload-profiles#account-upload-defaults), an upload profile, or a [screenshot tool's connection](./screenshot-tools#what-a-connections-settings-do) can name a folder, so files that pick nothing else go there.
 - Dropping files onto the library uploads them into the folder currently open when your role has `folders.manage`, and leaves them unfiled otherwise. See [quick drag-and-drop](./uploading#quick-drag-and-drop).
-- Dropping whole folders onto **Upload** or any dashboard page, or choosing **Choose folder**, creates or reuses matching nested folders automatically when your role has `folders.manage`, placing every file in its corresponding subfolder. See [upload entire folders and large batches](./uploading#upload-entire-folders-and-large-batches).
+- Dropping whole folders onto **Upload** or any dashboard page, or choosing **Choose folder**, creates or reuses matching nested folders automatically when your role has `folders.manage`, placing every file in its corresponding subfolder. Flare keeps the first 80 characters of a long directory name, including a complete character at the cutoff. Every level of the path gets a folder, even a directory named `__proto__`. See [upload entire folders and large batches](./uploading#upload-entire-folders-and-large-batches).
 - Dropping or [pasting files](./moving-around#paste-anywhere) elsewhere in the dashboard puts them where your Default says: its folder, or unfiled when it names none. A file pasted while a folder is open in **Files** goes into it, as a drop does.
 
 An empty folder suggests only actions your role allows. If you can upload and move files, it says **Upload here or select files in All files and choose Move.** Moving files requires `files.update` and `folders.manage`. If you can do neither, the message says **Your role can’t add files to folders.**
@@ -79,7 +79,7 @@ If your browser blocks copying, the link is still active. Select **Folder link**
 
 **Share** and **Share folder** appear only when your role has both `folders.share` and `folders.manage`, the permissions Flare checks when it creates or disables a link.
 
-The shared page uses a link under `/s/folders/…`. It lists up to 48 files per page and follows changes to the collection: newly added public files appear, and files moved out, made private or past their expiration disappear.
+The shared page uses a link under `/s/folders/…`. Each page lists up to 48 public files that belong to the folder’s owner and sit directly in that folder. The link, file list and count are checked together. A revoked link cannot list files added after you disabled it. Refresh a working link to see newly added public files. Files moved out, made private or past their expiration disappear.
 
 A visitor who opens a file from the shared page sees **Back to** and the folder's name above the file, including on the password page of a locked tile, to return to the listing page they opened it from. From a locked tile, both its password page and the unlocked file return to the first page. Flare shows the link only while the file is still a public member of that folder. The file's own link doesn't change: the folder pages pass their address, as the browser's referrer, only to your Flare instance, so the folder link never appears in a file URL or reaches other sites. A browser set to send no referrer opens the file without the link.
 

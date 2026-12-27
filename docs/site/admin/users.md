@@ -4,7 +4,7 @@ description: Manage registration, invite links, accounts, administrator roles, c
 
 # Users, roles, and access
 
-Choose **Admin → Users** in the dashboard bar to find accounts by name or email, filter by role, and inspect file counts, storage use, and shortened links. The list is paginated so you can manage a larger instance without loading every account at once.
+Choose **Admin → Users** in the dashboard bar to find accounts by name or email, filter by role, and inspect file counts, storage use, and shortened links. Search uses the first 200 characters after trimming spaces. It ignores capitalization and matches punctuation literally, so `alex_lee` finds `Alex_Lee` and leaves out `Alex-Lee`. Each page of **Users** or **View content** gets its rows and total from the same point in time. Later pages reflect any changes made since, so refresh the list if someone adds or deletes items while you browse.
 
 Each row keeps **Edit** in view. Open its **More actions** menu for **View content**, **View activity** (with `audit.read`, it opens the [audit log](./audit#find-an-event) filtered to what this person did), **Revoke sessions**, **Remove avatar** when the account has one, and **Delete user**, separated at the bottom. The same arrangement works on phones and desktops. Your permissions and authority over the target account still determine which actions are available.
 
@@ -25,7 +25,7 @@ Accounts use reusable [roles](./roles), not a fixed Admin/User choice. Everyone 
 | Delete an account                          | `users.delete`                                                     |
 | Read, edit, or remove other users' content | `content.read`, `content.update`, or `content.delete` respectively |
 
-Administrator grants all these permissions. Delegated managers can manage only accounts below their own highest role whose effective permissions are within their own grants. They cannot acquire extra permissions by resetting another account’s credentials or assigning a role they cannot grant. There are no per-folder membership roles, per-account numeric quota overrides, or suspended-account states. See the [complete permission reference](./roles#permission-reference) before delegating sensitive content access.
+**Administrator** grants all these permissions regardless of role rank. Delegated managers can manage only accounts below their own highest role whose permissions they already hold. They cannot acquire extra permissions by resetting another account’s credentials or assigning a role they cannot grant. There are no per-folder membership roles, per-account numeric quota overrides, or suspended-account states. See the [complete permission reference](./roles#permission-reference) before delegating sensitive content access.
 
 ## Open or close registration
 
@@ -33,7 +33,7 @@ With `settings.security`, go to **Settings → Access → Registration**. Disabl
 
 Before [setup](./setup#_1-create-the-administrator) has created the first administrator, registration is closed whatever this setting says, invite links included.
 
-While email is enabled with **Required for new users** or **Required for all users** [verification](/admin/email#choose-an-access-policy), the registration form tells people they'll confirm their email address before using the account. The sign-in form links **Forgot your password?** only while [password recovery](/admin/email#password-recovery) is available.
+When email is enabled and [verification](/admin/email#choose-an-access-policy) is **Required for new users only** or **Required for all users**, the registration form tells people they'll need to confirm their address. The sign-in form links **Forgot your password?** only while [password recovery](/admin/email#password-recovery) is available.
 
 OIDC auto-provisioning is a separate setting. Closing password registration does not by itself define which identities your identity provider may provision. Review both controls when operating a private instance.
 
@@ -41,7 +41,7 @@ OIDC auto-provisioning is a separate setting. Closing password registration does
 
 An invite link lets a person create their own local password account while registration is closed. It is the friendlier alternative to choosing someone's password with **New user**: the invited person picks their own username, email address, and password. The [invite guide](/guide/invites) covers creating, copying, sharing, tracking, and revoking links; this section covers who may invite and how to oversee invites across the instance.
 
-An AI agent its owner allowed **Manage invites** can list, create, and revoke invites through MCP with that owner's invite permissions; it never attaches a role that holds a [key permission](./roles#key-permissions) and never sees such an invite's link. [Agent access](./agents#administration-through-mcp) has the rules.
+An AI agent with **Manage invites** can list, create and revoke invites through MCP within its owner's invite permissions. Adding roles also requires [administration through MCP](./agents#administration-through-mcp), **Manage users and roles** and the owner's `users.roles` permission. An agent can never grant a [key permission](./roles#key-permissions) or see the link for an invite that grants one.
 
 ### Choose who can invite
 
@@ -114,7 +114,7 @@ Deleting an account also deletes the invites it created, so they stop working. A
 
 The account form requires a name of at least one character and a valid email. A password needs at least eight characters and at most 72 UTF-8 bytes. Registration, invites, **Profile**, and setup apply the same rules. A longer password from an older version still signs in and is stored again as an Argon2id hash of the whole password. Do not treat a passwordless local account as an invitation or an SSO link: there is no email-based automatic account linking. To let a person choose their own password, send an [invite link](#invite-links) instead. [SSO provisioning](/admin/sso#account-creation-and-identity) explains how new SSO accounts are created.
 
-With email enabled, new administrator-created accounts follow the configured **inherit/exempt** verification policy. Flare can queue a verification message when recovery or verification is active, but that is not a substitute for creating a working sign-in method. If the daily email limit is already used up, creating the account fails with **The daily email sending limit has been reached. Try again tomorrow or contact your administrator.** and nothing is created.
+Accounts you create follow the instance verification policy unless **Accounts created by administrators** is set to **Exempt from required verification**. With email enabled and either recovery or verification on, Flare queues a verification link even for an exempt account. The person still needs a way to sign in. If the [daily email limit](./email#limits-and-delivery-history) prevents Flare from queuing the link, no account is created.
 
 With email enabled, an address another account uses in any capitalization is refused with **Email already exists**. Only capitalization is ignored: `a_b@example.com` and `axb@example.com` are different addresses.
 
@@ -136,11 +136,11 @@ Keep at least one accessible local administrator account. Flare rejects supporte
 
 ## Manage verification and recovery access
 
-With `users.email`, the user edit dialog exposes email verification state and exemption controls when email is enabled. This capability is separate from changing the instance email policy (`settings.email`). You can exempt a user, remove their exemption, or resend an eligible pending verification message.
+With email enabled and `users.email`, open **Edit user → Email verification** to check the current address. Choose **Exempt from requirement** to let the person keep access without verifying, or **Follow instance policy** to remove the exemption. Changing the instance policy requires `settings.email`.
 
-**Send verification** appears only while Flare can send that account another link: the person enrolled the address from their own Profile and hasn't confirmed it yet.
+**Send verification** appears when Flare has queued a verification link for the current address and the person hasn't confirmed it yet. Flare can start verification at registration, through an invite, when an administrator creates the account or when the person enrolls in **Profile**. Sending a new link invalidates the previous one.
 
-An exemption permits access under the verification policy; it does not make an address verified or recoverable. Older accounts must enroll their recovery address from their own signed-in Profile. When **Send verification** is missing for an unverified account, ask the person to complete that flow rather than assuming an old saved email is trustworthy.
+An exemption alone does not verify an address or enable password recovery. If an older address is unverified and **Send verification** is missing, ask the person to sign in and enroll it from **Profile**.
 
 Removing the last administrator exemption under an all-user policy requires a verified administrator recovery path. [Email policy details](/admin/email#choose-an-access-policy).
 
@@ -150,7 +150,7 @@ An [AI agent](./agents#administration-through-mcp) with **Manage users and roles
 
 ## Moderate files and shortened links
 
-With `users.read` and `content.read`, open a user's **More actions** menu and choose **View content** to inspect their files and shortened URLs. Changing their file settings needs `content.update`; deleting content needs `content.delete`. Content permissions are instance-wide, including content owned by accounts above your role; they do not grant role assignment or instance settings access. The content dialog provides search, pagination, and file filters. The type filter offers **Images**, **Videos**, **Audio**, **Text** and **Other files**, which holds PDFs, office documents, archives and programs. A few types, such as fonts, only show under **All file types**. Each file is marked **Public**, **Private** (in amber, since private files are usually the ones to check), or **Password** for a password-protected file. You can open files, adjust visibility, delete a file, inspect link destinations/clicks, and delete shortened links. Deleting a file or a link asks first. To remove a user's avatar, open the row's **More actions** menu and choose **Remove avatar**. It clears the profile image immediately and queues the owned object for durable cleanup; stored bytes and cached copies can remain until cleanup or cache expiry.
+With `users.read` and `content.read`, open a user's **More actions** menu and choose **View content** to inspect their files and shortened URLs. Changing their file settings needs `content.update`; deleting content needs `content.delete`. Content permissions are instance-wide, including content owned by accounts above your role; they do not grant role assignment or instance settings access. The content dialog provides search, pagination, and file filters. Search matches file names and extracted text in **Files**, and endings and destinations in **Links**. It ignores case and treats `%`, `_` and backslashes as ordinary characters. The type filter offers **Images**, **Videos**, **Audio**, **Text** and **Other files**, which holds PDFs, office documents, archives and programs. A few types, such as fonts, only show under **All file types**. Each file is marked **Public**, **Private** (in amber, since private files are usually the ones to check), or **Password** for a password-protected file. You can open files, adjust visibility, delete a file, inspect link destinations/clicks, and delete shortened links. Deleting a file or a link asks first. To remove a user's avatar, open the row's **More actions** menu and choose **Remove avatar**. It clears the profile image immediately and queues the owned object for durable cleanup; stored bytes and cached copies can remain until cleanup or cache expiry.
 
 To change a file, choose **Settings** in its row's menu. **File settings** opens with two rows that save as soon as you change them:
 
@@ -163,7 +163,7 @@ Image previews in **View content** use your current browser session. With `conte
 
 <Screenshot src="/screenshots/roles/users-content.webp" alt="Administrator content dialog showing Sam Okafor's public-image thumbnails and private text file" caption="Open More actions, then View content to review another account's files and shortened links without signing in as that person." />
 
-Deletion has no recycle bin. Individual file deletion removes the stored bytes with the active storage provider, then the database record, and frees the file's size from the owner's storage use; it does not use the account-cleanup queue described below. If the storage backend fails, the record is deleted anyway: the [audit log](./audit) records `storage.delete_failed` with the file's name, ID, and owner, and the application log names the stored path, so you can reconcile the leftover object. Never make broad direct bucket deletions from a UI count alone.
+Deletion has no recycle bin. Flare deletes the file record, frees its space from the owner’s quota and saves a [storage cleanup job](/hosting/maintenance#account-storage-cleanup) in one transaction. If the transaction fails, the file stays intact. After it commits, Flare tries to remove the stored bytes immediately. If storage is unavailable, the job remains for a retry. The [audit log](./audit) records `storage.delete_failed` with the file’s name, ID and owner. The application log names the stored path.
 
 If **Files** or **Links** fails to load in **View content**, choose **Try again** in that tab. Flare keeps the same page, search and filters. The tab hides its count until the list loads. If you switch accounts or change filters while a change saves, the previous list won’t replace the one you’re viewing.
 
@@ -175,7 +175,7 @@ The [archive workspace](/guide/archives) separates owner-library mutations from 
 
 ## Revoke browser sessions
 
-Open the account's **More actions** menu and choose **Revoke sessions**, review **Sign out {name}?**, then confirm **Revoke sessions**. This requires `users.sessions` and authority above that account. On success, the confirmation closes and **Sessions revoked** appears; the person must sign in again. The server returns an empty `204 No Content`, which is a successful result. It invalidates browser sessions and disconnects every [AI agent the person signed in](./agents#decide-who-can-connect-agents) through the browser. It does not revoke named API tokens, including tokens agents use, or the legacy upload credential. Revoke or rotate those separately when retiring an integration.
+Open the account's **More actions** menu and choose **Revoke sessions**, review **Sign out {name}?**, then confirm **Revoke sessions**. You need `users.sessions` and [permission to manage that account](#roles-and-permissions). On success, the confirmation closes and **Sessions revoked** appears. The person must sign in again. The server returns an empty `204 No Content`, which is a successful result. It invalidates browser sessions and disconnects every [AI agent the person signed in](./agents#decide-who-can-connect-agents) through the browser. Named API tokens, including tokens agents use, individually connected screenshot tools and the legacy upload token keep working. Revoke or rotate those separately when retiring an integration.
 
 If the request fails, the confirmation stays open and shows an error so you can address the cause and retry. Owners can also review their own [active sessions and login history](/guide/account#login-history-and-active-sessions) in **Profile → Security**, sign out one session at a time, or sign out every other one with **Sign out everywhere else**. Their self-service controls do not require `users.sessions`.
 
@@ -185,7 +185,7 @@ The [audit log](./audit) records account/session, role, and moderation activity.
 
 ## Delete an account
 
-With `users.delete` and authority above the target account, open its **More actions** menu, choose **Delete user**, and read the confirmation carefully: deleting an account removes its account data and associated content, including file records, profiles, integrations, and short links. Per-file deletion audit evidence, account removal, and durable cleanup jobs for stored files and the uploaded avatar commit together. In the [audit log](./audit), each removed file and invite link appears as `file.delete` or `invite.delete` with the reason **Account deleted** and the deletion request's method and route, like the other events of that request. A failure to write that audit evidence rolls back the deletion and cleanup queue; resolve the database error before retrying. A permission or last-administrator refusal leaves both the account and its stored bytes untouched. Once deletion succeeds, the removed account can no longer authenticate; no separate session-revocation permission is required.
+With `users.delete` and [permission to manage the account](#roles-and-permissions), open its **More actions** menu, choose **Delete user**, and read the confirmation carefully. Deleting an account removes its data and associated content, including file records, profiles, integrations, and short links. Per-file deletion audit evidence, account removal, and durable cleanup jobs for stored files and the uploaded avatar commit together. In the [audit log](./audit), each removed file and invite link appears as `file.delete` or `invite.delete` with the reason **Account deleted** and the deletion request's method and route, like the other events of that request. A failure to write that audit evidence rolls back the deletion and cleanup queue. Resolve the database error before retrying. A permission or last-administrator refusal leaves both the account and its stored bytes untouched. Once deletion succeeds, the removed account can no longer authenticate. No separate session-revocation permission is required.
 
 A successful response means the account is gone and cleanup is queued. A background worker removes the bytes after commit and retries temporary failures automatically, including after a restart. Unknown storage locations block cleanup until an operator verifies them. During that time, already-issued S3 links or public avatar URLs can remain usable until the objects are deleted or links expire. For pending work, ask the operator to follow [account storage cleanup](/hosting/maintenance#account-storage-cleanup). External avatar URLs, backups, and external caches are outside that cleanup.
 

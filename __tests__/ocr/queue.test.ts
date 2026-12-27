@@ -47,7 +47,7 @@ describe('OCRQueue resilience', () => {
     ).resolves.toBeUndefined()
 
     expect(mocks.updateMany).toHaveBeenCalledWith({
-      where: { id: 'deleted-file' },
+      where: { id: 'deleted-file', ocrText: null, ocrConfidence: null },
       data: {
         isOcrProcessed: true,
         ocrText: null,

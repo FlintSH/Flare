@@ -9,7 +9,7 @@ import { configureAuditWriter } from '@/lib/audit'
 import type { FlareConfig } from '@/lib/config'
 
 const mocks = vi.hoisted(() => ({
-  file: {} as Record<string, unknown>,
+  file: null as Record<string, unknown> | null,
   config: undefined as unknown,
   session: null as unknown,
   countView: vi.fn(),
@@ -180,6 +180,60 @@ describe('reusing a finished share page', () => {
     expect((await visit()).status).toBe(404)
     mocks.file = { ...image, password: hashSync('secret-1', 4) }
     expect((await visit()).html).not.toContain('Lisbon rooftops')
+  })
+
+  it('refuses a cached public page at the exact expiry without counting a view', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    try {
+      const expiresAt = '2026-10-12T10:00:00+02:00'
+      mocks.file = { ...image, uploadOptions: { expiresAt } }
+      vi.setSystemTime(new Date('2026-10-12T07:59:59.999Z'))
+      expect((await visit()).html).toContain(image.name)
+      expect((await visit()).html).toContain(image.name)
+      expect(drawn).toHaveBeenCalledOnce()
+
+      vi.setSystemTime(new Date('2026-10-12T08:00:00.000Z'))
+      const expired = await visit()
+      expect(expired.status).toBe(404)
+      expect(expired.html).not.toContain(image.name)
+      expect(mocks.countView.mock.calls).toEqual([[image.id], [image.id]])
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('rechecks a deleted page and counts its replacement at the same address separately', async () => {
+    expect((await visit()).html).toContain(image.name)
+    mocks.file = null
+    const gone = await visit()
+    expect(gone.status).toBe(404)
+    expect(gone.html).not.toContain(image.name)
+    mocks.file = { ...image, id: 'replacement', name: 'New roof.png' }
+    const replacement = await visit()
+    expect(replacement.status).toBe(200)
+    expect(replacement.html).toContain('New roof.png')
+    expect(replacement.html).not.toContain(image.name)
+    expect(mocks.countView.mock.calls).toEqual([[image.id], ['replacement']])
+  })
+
+  it('does not replace a new page with an older compression that finishes late', async () => {
+    const previous = mocks.config as FlareConfig
+    const key = 'late'
+    expect(reusedPage(previous, key)).toBeNull()
+    const { promise, resolve } = Promise.withResolvers<ArrayBuffer>()
+    const old = new Response(null, { headers: { 'content-encoding': 'gzip' } })
+    vi.spyOn(old, 'arrayBuffer').mockReturnValue(promise)
+    const finishing = keepPage(previous, key, old)
+    await saveSharing({ showFilename: false })
+    const current = mocks.config as FlareConfig
+    expect(reusedPage(current, key)).toBeNull()
+    const fresh = new Response('new', {
+      headers: { 'content-encoding': 'gzip' },
+    })
+    await keepPage(current, key, fresh)
+    resolve(new TextEncoder().encode('old').buffer)
+    expect(await (await finishing).text()).toBe('old')
+    expect(await reusedPage(current, key)?.text()).toBe('new')
   })
 
   it('shows the way back to a shared folder only to who came from it', async () => {

@@ -42,12 +42,17 @@ async function readPage(
     page,
     TIMELINE_PAGE_SIZE
   )
-  const files = await apiRequest<unknown>(`/api/files?${request.query}`, {
-    signal,
-  })
-  if (!Array.isArray(files) || files.length !== request.length)
+  const { data: files, pagination } = await apiRequest<{
+    data: FileType[]
+    pagination: { total: number }
+  }>(`/api/files?${request.query}`, { signal, whole: true })
+  if (
+    !Array.isArray(files) ||
+    files.length !== request.length ||
+    pagination?.total !== bucket.count
+  )
     throw new LibraryMoved()
-  return files as FileType[]
+  return files
 }
 
 export function useFileTimeline(
@@ -105,7 +110,7 @@ export function useFileTimeline(
     const cachedPages = pages.current
     const failedPages = failures.current
     const stale = stalePages.current
-    const started = ++generation.current
+    let activeGeneration = ++generation.current
     shown.current = null
     onScreen.current = null
     screenKnown.current = null
@@ -113,7 +118,11 @@ export function useFileTimeline(
     if (kept) {
       kept.pages.forEach((files, key) => cachedPages.set(key, files))
       shown.current = kept.data
-      setResult({ key: resultKey, data: kept.data, generation: started })
+      setResult({
+        key: resultKey,
+        data: kept.data,
+        generation: activeGeneration,
+      })
     }
     const params = new URLSearchParams(query)
     params.set('groupBy', grouping)
@@ -129,27 +138,28 @@ export function useFileTimeline(
       })
         .then((data) => {
           if (controller.signal.aborted) return
-          if (kept && sameTimeline(kept.data, data)) {
-            // The same counts in the same places: the kept cards stay, and
-            // each page is read again as it's shown, as of this timeline, to
-            // catch a file replaced by another, a rename and the like.
-            cachedPages.forEach((_, key) => stale.add(key))
-            shown.current = data
-            setResult({ key: resultKey, data, generation: started })
-            return
-          }
-          const adopt = (fresh: Map<string, FileType[]>) => {
+          const adopt = (fresh?: Map<string, FileType[]>) => {
             if (controller.signal.aborted) return
+            // Even with identical counts, old requests, failures and delayed
+            // viewport callbacks belong to the previous snapshot.
             activeRequests.forEach((request) => request.abort())
             activeRequests.clear()
-            cachedPages.clear()
-            fresh.forEach((files, key) => cachedPages.set(key, files))
             failedPages.clear()
             stale.clear()
+            if (fresh) {
+              cachedPages.clear()
+              fresh.forEach((files, key) => cachedPages.set(key, files))
+            } else {
+              // Keep the cards in place, but reread each page as it's shown
+              // to catch a file replaced by another, a rename and the like.
+              cachedPages.forEach((_, key) => stale.add(key))
+            }
             shown.current = data
-            setResult({ key: resultKey, data, generation: started })
+            activeGeneration = ++generation.current
+            setResult({ key: resultKey, data, generation: activeGeneration })
           }
           if (!kept) return adopt(new Map())
+          if (sameTimeline(kept.data, data)) return adopt()
           // The library moved since the kept view: it stays until the files
           // on screen have loaded in their new places, then both swap at once.
           const pagesOnScreen = () =>
@@ -199,7 +209,7 @@ export function useFileTimeline(
           pages: new Map(cachedPages),
         })
       shown.current = null
-      generation.current = started + 1
+      generation.current = activeGeneration + 1
       controller.abort()
       activeRequests.forEach((request) => request.abort())
       activeRequests.clear()

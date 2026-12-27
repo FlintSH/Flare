@@ -41,6 +41,7 @@ import {
   mergeUploadOptions,
   uploadProfileOptionsSchema,
 } from '@/lib/uploads/schema'
+import { mbToBytes } from '@/lib/utils/size'
 
 import type { IndexedEntry } from './archive-index'
 import {
@@ -61,16 +62,8 @@ import type { ArchiveEntrySelector } from './index-cache'
 import type { ArchiveOperation } from './operation'
 import { ARCHIVE_LIMITS, type ArchiveManifest } from './shared'
 import { type SharedArchiveAccess, confirmSharedArchive } from './sharing'
+import { type SourceFile, sameArchiveSource, sourceSelect } from './source'
 
-const sourceSelect = {
-  id: true,
-  userId: true,
-  name: true,
-  path: true,
-  mimeType: true,
-  storageTarget: true,
-} satisfies Prisma.FileSelect
-type SourceFile = Prisma.FileGetPayload<{ select: typeof sourceSelect }>
 type Prepared = Awaited<ReturnType<typeof prepareUpload>>
 
 async function ownedFiles(actor: ArchiveActor, ids: string[]) {
@@ -108,6 +101,9 @@ async function stageArchiveSource(
       file.path,
       maxBytes
     )
+    // A provider can end the stream cleanly after returning only part of
+    // the file. Never publish those bytes as a complete member.
+    if (source.size !== Math.round(mbToBytes(file.size))) throw sourceChanged()
     await recordAudit({ ...event, details: { size: source.size } })
     return source
   } catch (error) {
@@ -234,14 +230,6 @@ const sourceChanged = () =>
     409
   )
 
-/** Both rows name the same stored bytes. */
-function sameObject(a: SourceFile, b: SourceFile) {
-  return (
-    a.path === b.path &&
-    JSON.stringify(a.storageTarget) === JSON.stringify(b.storageTarget)
-  )
-}
-
 async function lockPublication(
   tx: Prisma.TransactionClient,
   actor: ArchiveActor,
@@ -302,7 +290,7 @@ async function lockPublication(
     sources.some(
       (file) =>
         !current.some(
-          (fresh) => fresh.id === file.id && sameObject(fresh, file)
+          (fresh) => fresh.id === file.id && sameArchiveSource(fresh, file)
         )
     )
   )
@@ -347,7 +335,7 @@ async function confirmRead(
     throw new PermissionError('You no longer have permission for this action')
   if (user.sessionVersion !== actor.sessionVersion)
     throw new ArchiveError('Sign in again to continue.', 401)
-  if (!current || !sameObject(current, file)) throw sourceChanged()
+  if (!current || !sameArchiveSource(current, file)) throw sourceChanged()
   if (actor.authorize)
     await prisma.$transaction(actor.authorize, {
       timeout: 10_000,

@@ -410,7 +410,12 @@ export async function findArchiveEntry(
   selector: ArchiveEntrySelector,
   options: { signal: AbortSignal; requester: string }
 ) {
-  let view = await getArchiveIndex(ref, { ...options, wait: 0 })
+  // A position is stable as soon as it appears. A later member can still
+  // replace a path until the scan ends.
+  let view = await getArchiveIndex(ref, {
+    ...options,
+    wait: 'path' in selector ? 'complete' : 0,
+  })
   let entry = select(view.index, selector)
   if (!entry && !view.complete) {
     view = await getArchiveIndex(ref, { ...options, wait: 'complete' })

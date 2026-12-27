@@ -674,7 +674,15 @@ export class S3StorageProvider implements StorageProvider {
           })
         }
       }
-      if (!response.IsTruncated || !response.NextPartNumberMarker) break
+      if (!response.IsTruncated) break
+      // Never use a partial list or keep asking for the same page.
+      const next = Number(response.NextPartNumberMarker)
+      if (
+        !Number.isInteger(next) ||
+        next <= Number(marker ?? 0) ||
+        next > MAX_UPLOAD_PARTS
+      )
+        throw new Error('S3 returned an invalid part number marker')
       marker = response.NextPartNumberMarker
     }
 

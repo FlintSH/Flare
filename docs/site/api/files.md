@@ -34,7 +34,9 @@ A successful request returns **200** with `{ "id": "cm_example", "name": "Design
 
 **`POST /api/files`** · Scope: **`files:upload`** · Body: **`multipart/form-data`**
 
-Send one file in the `file` field. Use a separate request for each file. This route streams file bytes to storage; it does not require the entire file to fit in application memory.
+Send one file in the `file` field. Use a separate request for each file. Flare streams the bytes to storage.
+
+To save a paste, add `X-Flare-Paste: true` to this multipart request. The token needs the same `files:upload` scope. The account needs both `files.upload` and `pastes.create`. The response has the same fields as a file upload.
 
 ```sh
 curl --fail-with-body \
@@ -82,7 +84,7 @@ After an allowed download, S3 can issue a temporary signed storage URL. That URL
 
 Flare chooses safe URL names and handles collisions. Always use the returned URL instead of predicting a path from the original filename. The public origin in these responses comes from the operator's `NEXTAUTH_URL` setting.
 
-The URL name is built from the original filename, which is kept unchanged as the display name:
+Flare removes any directory path and control characters from the [display name](#_1-start-the-upload). It builds the URL name from that result.
 
 - The part after the last dot is the extension only when it is 1 to 16 ASCII letters or digits. It is lowercased. Otherwise the dot and that part stay in the name, so `notes 2026.10.25 final` has no extension.
 - The rest is lowercased, and each run of characters other than ASCII letters and digits becomes one hyphen, with none at either end. `My Report.PDF` becomes `my-report.pdf`, and `notes.h#ml` becomes `notes-h-ml`.
@@ -97,12 +99,12 @@ Signed-out visitors can open a public file's share page, `/raw`, and `/direct` w
 
 Use request headers or query parameters for decisions that affect where and how the upload starts:
 
-| Selection          | Header                         | Query alternative       | Special value                                                                   |
-| ------------------ | ------------------------------ | ----------------------- | ------------------------------------------------------------------------------- |
-| Upload profile     | `X-Upload-Profile: PROFILE_ID` | `?profileId=PROFILE_ID` | `none` bypasses your account's default profile.                                 |
-| Destination folder | `X-Upload-Folder: FOLDER_ID`   | `?folderId=FOLDER_ID`   | `none` leaves the file unfiled, even where the profile or token names a folder. |
+| Selection          | Header                         | Query alternative       | Special value                                               |
+| ------------------ | ------------------------------ | ----------------------- | ----------------------------------------------------------- |
+| Upload profile     | `X-Upload-Profile: PROFILE_ID` | `?profileId=PROFILE_ID` | `none` bypasses your account's default profile.             |
+| Destination folder | `X-Upload-Folder: FOLDER_ID`   | `?folderId=FOLDER_ID`   | `none` leaves it unfiled unless the token fixes the folder. |
 
-IDs must belong to your account. If both header and query are supplied, they must agree; otherwise the answer is `400` with `Conflicting upload profile selections.` or `Conflicting upload folder selections.` A token with [upload settings](./authentication#upload-settings-on-a-token) limits both choices.
+IDs must belong to your account. Profile IDs can have up to 100 characters and folder IDs up to 128. If both header and query are supplied, they must agree; otherwise the answer is `400` with `Conflicting upload profile selections.` or `Conflicting upload folder selections.` A token with [upload settings](./authentication#upload-settings-on-a-token) limits both choices.
 
 Where the file lands:
 
@@ -110,7 +112,7 @@ Where the file lands:
 2. Otherwise, the folder saved in the token's own upload settings, then the one saved in the profile in use: the token's bound profile, the profile the request names, or the account's default profile.
 3. Otherwise, no folder.
 
-A saved folder that has since been deleted is ignored, so the file is unfiled instead of the upload failing. So is a saved folder while the uploader's role lacks `folders.manage`. Saving a folder in the account's default profile therefore files every upload that names no folder, including uploads from scripts and tools; send `X-Upload-Folder: none` to keep one unfiled. Archives created or extracted in the library always use the destination chosen there, never a profile's folder. An agent token with fixed upload settings is held to their folder by the [MCP archive tools](./mcp#archives-and-the-account-export).
+A saved folder that has since been deleted is ignored, so the file is unfiled instead of the upload failing. So is a saved folder while the uploader's role lacks `folders.manage`. Saving a folder in the account's default profile therefore files every upload that names no folder, including uploads from scripts and tools. Send `X-Upload-Folder: none` to keep one unfiled unless the token fixes the folder. Archives created or extracted in the library always use the destination chosen there, never a profile's folder. An agent token with fixed upload settings is held to their folder by the [MCP archive tools](./mcp#archives-and-the-account-export).
 
 ```sh
 curl --fail-with-body \
@@ -129,8 +131,8 @@ Omitting an option inherits the selected profile or account/default value. Suppl
 
 | Option              | Values                                             | Behavior                                                                                                                                                                                                                                          |
 | ------------------- | -------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `visibility`        | `PUBLIC`, `PRIVATE`                                | Public files are shareable; private files require an eligible owner/admin session. Default without a profile override is `PUBLIC`.                                                                                                                |
-| `password`          | String, or `null`                                  | Adds a password for other viewers: at least 8 characters and at most 72 UTF-8 bytes; otherwise `400`. Omitted means no password unless already selected for this chunk session; empty/null clears it.                                             |
+| `visibility`        | `PUBLIC`, `PRIVATE`                                | The default is `PUBLIC`. Without `files.share`, Flare saves the upload as `PRIVATE` regardless of the requested visibility.                                                                                                                       |
+| `password`          | String, or `null`                                  | Use at least 8 UTF-16 code units and at most 72 UTF-8 bytes or Flare returns `400`. Omit to keep the current chunk session's password, if any. An empty value or `null` clears it.                                                                |
 | `expiration`        | `DISABLED`, `HOUR`, `DAY`, `WEEK`, `MONTH`         | Relative expiration. `DISABLED` explicitly turns expiration off. Month means a UTC calendar-month increment, not a fixed 30 days.                                                                                                                 |
 | `expiresAt`         | Future ISO 8601 timestamp with timezone, or `null` | Absolute expiration override. `null` explicitly disables expiration. A supplied value takes precedence over the relative duration. The timezone is `Z` or an offset from `-23:59` to `+23:59`, such as `+02:00` or `+0200`; seconds are optional. |
 | `expiryAction`      | `DELETE`, `SET_PRIVATE`                            | Delete the file or make it private when its scheduled expiration is processed.                                                                                                                                                                    |
@@ -138,7 +140,7 @@ Omitting an option inherits the selected profile or account/default value. Suppl
 | `tagIds`            | Array of owned tag IDs, maximum 20                 | Adds the selected profile/manual tags. For multipart forms, send a JSON array encoded as a string.                                                                                                                                                |
 | `randomizeFileUrls` | Boolean                                            | Randomized URL naming. Set before upload via profile/account settings, or in the chunk initialization JSON.                                                                                                                                       |
 | `profileId`         | Owned profile ID, or `null`                        | Selects a profile. For multipart use the header/query described above; chunk initialization also accepts JSON.                                                                                                                                    |
-| `folderId`          | Owned folder ID, or `null`                         | Selects a destination folder; `null` means no folder, even where saved settings name one. Omitted, the token's settings or the profile decide, as [above](#select-a-profile-and-folder-before-sending-bytes).                                     |
+| `folderId`          | Owned folder ID, or `null`                         | Selects a destination folder. Use `null` to leave the file unfiled unless the token fixes the folder. Omit it to use the [saved settings](#select-a-profile-and-folder-before-sending-bytes).                                                     |
 
 Multipart fields are strings: use `true`/`false` for booleans, and an empty string or `null` string for nullable `password`, `expiresAt`, `profileId`, and `folderId`. In JSON bodies use actual booleans, arrays, and `null`.
 
@@ -167,11 +169,11 @@ Base defaults are public visibility, no expiration, delete on expiration, origin
 | `403`  | A token with upload settings was asked for different ones; changing the profile once the upload has started; token invalidated before finalization; a browser-session upload from another origin | Leave out the fixed options, change the token's settings, or replace the credential.                                          |
 | `404`  | Selected profile/folder/tag or chunk session not found                                                                                                                                           | Verify ownership and IDs. Start a new chunk session if it expired.                                                            |
 | `409`  | Storage provider or bucket changed during chunk upload; part sent after completion                                                                                                               | Start again after a storage change. Do not upload new parts to a completed session.                                           |
-| `413`  | Instance upload limit, remaining quota, or part-size limit exceeded                                                                                                                              | Check the instance limit, free storage, or send smaller parts.                                                                |
+| `413`  | Instance upload limit, remaining quota or part-size limit exceeded, or a JSON body over 1 MiB                                                                                                    | Check file and part sizes, available storage and the size of the JSON body.                                                   |
 | `415`  | A browser session sent a chunk step's JSON with another content type                                                                                                                             | Send `Content-Type: application/json`, as the [browser-session write rule](./authentication#browser-session-writes) requires. |
 | `429`  | Too many upload starts                                                                                                                                                                           | Honor `Retry-After: 60`.                                                                                                      |
 | `500`  | Upload/storage operation failed, or saved settings or profile options Flare can't read; the server logs the cause                                                                                | Check instance health and operator logs. Avoid blindly repeating a multipart upload if its response was lost.                 |
-| `503`  | Flare can't connect to its database                                                                                                                                                              | Nothing was stored. Send the request again after `Retry-After: 5`.                                                            |
+| `503`  | Flare can't connect to its database                                                                                                                                                              | Honor `Retry-After: 5`. For a chunked upload, inspect the session before retrying.                                            |
 
 `POST /api/files` and `POST /api/files/chunks` protect unauthenticated traffic at **30 requests per 60 seconds per client IP per application process**. Once a request authenticates, that IP point is returned so signed-in accounts and valid upload tokens can upload large folder batches without hitting an artificial 30/min ceiling. Operators who want a per-account cap can set [`FLARE_UPLOAD_RATE_LIMIT`](/hosting/configuration#core-environment-variables) to a positive integer (requests per 60 seconds per account per process). Limits reset on process restart and are not a distributed rate-limit service. Proxies should supply accurate client IP headers. Other file-read and part/completion routes do not use this upload-start limiter.
 
@@ -209,14 +211,16 @@ curl --fail-with-body --get \
 | `search`           | Empty          | Case-insensitive match against filename or stored OCR text. With [visual search](../admin/#visual-search) on, also images and videos that look like what it describes (at most 200 of them, the closest), unless it looks like a file name or code. |
 | `sortBy`           | `newest`       | `newest`, `oldest`, `largest`, `smallest`, `name`, `most-viewed`, `least-viewed`, `most-downloaded`, `least-downloaded`. Unrecognized values use newest order.                                                                                      |
 | `types`            | All types      | Comma-separated exact MIME types, such as `image/png,image/jpeg`.                                                                                                                                                                                   |
-| `dateFrom`         | No lower bound | Inclusive upload date/time lower bound. Prefer ISO 8601 timestamps with a timezone.                                                                                                                                                                 |
-| `dateTo`           | No upper bound | Inclusive upper bound. A date-only value includes the final day using server-local time; explicit timestamps preserve the supplied instant.                                                                                                         |
+| `dateFrom`         | No lower bound | Inclusive lower bound. A date alone starts at midnight UTC. Use a timestamp with a timezone for an exact instant.                                                                                                                                   |
+| `dateTo`           | No upper bound | Inclusive upper bound. A date alone includes that day through `23:59:59.999` in the server’s timezone. An explicit timestamp with a timezone keeps its instant.                                                                                     |
 | `visibility`       | All files      | Comma-separated `public`, `private`, `hasPassword`. Multiple values are ORed together. `public` and `private` match in any letter case; `hasPassword` only as written.                                                                              |
-| `folder`           | All folders    | Owned folder ID or `unfiled`. A folder filter matches that folder directly, not its descendants.                                                                                                                                                    |
-| `tag`              | All tags       | Owned tag ID or `untagged`. Excluded automatic tags do not count as active tags.                                                                                                                                                                    |
+| `folder`           | All folders    | Owned folder ID or `unfiled`. Matches direct members only. A stale reference to another account’s folder counts as unfiled in the library, Find and the gallery. The file returns `folderId: null`.                                                 |
+| `tag`              | All tags       | Owned tag ID or `untagged`. Only active tags owned by your account count for these filters and appear in `tags`. Excluded automatic tags do not count.                                                                                              |
 | `snapshot`         | No ceiling     | Inclusive upload timestamp ceiling returned by the timeline endpoint; send it unchanged on each window request.                                                                                                                                     |
 | `galleryAnchor`    | None           | An image's file ID, used together with `galleryDirection` for neighboring images.                                                                                                                                                                   |
 | `galleryDirection` | None           | `next` or `previous`; requires `galleryAnchor`.                                                                                                                                                                                                     |
+
+File name and OCR searches treat `%`, `_` and backslash (`\`) literally. For example, `search=100%25` looks for the text `100%`.
 
 Different filter categories combine with AND. For example, `types=image/png&visibility=private,hasPassword` returns PNGs that are private **or** password-protected.
 
@@ -338,9 +342,9 @@ On local storage this prints `302` and the file's `/raw` address. A private file
 
 ### Thumbnails
 
-`GET /api/files/{id}/thumbnail` sends a file's image, or a frame from a video, for a preview and adds no view. Access is the file's own: a public file answers anyone, a private one needs its owner's browser session, and a password-protected one needs the `password` query value. A named token does not authorize it.
+`GET /api/files/{id}/thumbnail` sends a file's image, or a frame from a video, for a preview and adds no view. The owner's browser session with `files.read` or a session with `content.read` can read private thumbnails and bypass passwords. Other viewers can read only public files and must supply the `password` query value for a protected file. A named token does not authorize this route.
 
-With `w`, Flare answers a WebP copy scaled down to that width. The library, shared folders and an administrator's **View content** ask for their previews this way:
+Use `w` to request a WebP preview at the nearest supported width rounded up. The library, shared folders and an administrator's **View content** ask for their previews this way:
 
 ```sh
 curl --fail-with-body --silent --show-error --output preview.webp \
@@ -348,7 +352,7 @@ curl --fail-with-body --silent --show-error --output preview.webp \
   "$FLARE_URL/api/files/$FLARE_FILE_ID/thumbnail?w=384"
 ```
 
-`FLARE_FILE_ID` is the file's `id` from a list or upload response. For a public photo this prints `200 image/webp` and a size in kilobytes.
+`FLARE_FILE_ID` is the file's `id` from a list or upload response. For a public photo that Flare can resize, this prints `200 image/webp` and the size in bytes.
 
 - `w` is a whole number of pixels from 1 to 999999. Flare makes copies 256, 384, 640, 828, 1080 and 1920 pixels wide and answers the first that is at least as wide as `w`, or the widest. Any other value answers `400`.
 - A copy keeps the image's proportions, is never wider than the original, is turned the way the camera recorded it, and carries none of the original's metadata.
@@ -357,7 +361,7 @@ curl --fail-with-body --silent --show-error --output preview.webp \
 
 For a video, Flare answers a WebP frame from about one second in, or from the start of a shorter video, shown the way the video plays: turned as a phone recorded it and with square pixels. The frame is at most 1280 pixels wide and 1280 tall; with `w` it is scaled down like an image, and without `w` the whole frame comes back. A video with no frame to show answers `404` with `Cache-Control: private, max-age=600`: the server can't run ffmpeg, the video has no picture, has frames over 40 megapixels (a little more than 8K), or can't be decoded, or the frame took more than 20 seconds in all. While too many frames are already waiting to be made, a video answers `503` with `Retry-After: 5` and `Cache-Control: no-store`. Other files answer `400`, after access is checked.
 
-Both forms follow the [content caching](#content-caching) table and are sent with `Content-Security-Policy: sandbox`. Copies of images up to 828 pixels wide and 256 KB are saved in the database with their file, so each is made once, also across restarts and processes, and is deleted with the file. In front of them each process keeps up to 64 MiB of copies in memory; it makes a larger copy again when it no longer holds it. It also remembers the images it couldn't resize, so it doesn't try them again until it restarts. By default resizing runs in a separate process: if that process stops, or stops answering, while it holds images, each of them gets its original that time and is tried again on its next request. It resizes at most three images at a time; with more than 256 waiting it answers the rest with originals, and it skips a copy whose requests were all cancelled, as a browser cancels previews that scroll out of view.
+Both forms follow the [content caching](#content-caching) table and are sent with `Content-Security-Policy: sandbox`. Copies of images up to 828 pixels wide and 256 KB are saved in the database with their file, so each is made once, also across restarts and processes, and is deleted with the file. In front of them each process keeps up to 64 MiB of copies in memory; it makes a larger copy again when it no longer holds it. It also remembers the images it couldn't resize, so it doesn't try them again until it restarts. By default resizing runs in a separate process: if that process stops, or stops answering, while it holds images, each of them gets its original that time and is tried again on its next request. It resizes at most three images at a time; with more than 256 waiting it answers the rest with originals, and requests for the same copy share the work. When the last reader cancels a waiting copy, Flare frees its queue place immediately. A later request can start a fresh copy.
 
 ffmpeg reads only the part of a video it needs: the file on local storage, or ranges of a short-lived signed URL on S3. Flare makes a video's frame right after it is uploaded, or, for a video uploaded before frames existed, the first time it is asked for, and saves it in the database with the file, so ffmpeg runs once per video. A saved frame is deleted with its file. Flare runs at most two ffmpeg processes at a time, each decoding on one thread, lets 64 more wait, and keeps up to 32 MiB of frames per process in memory in front of the saved ones. A waiting frame whose requests were all cancelled is not made. A video ffmpeg ran on but got no frame from is not tried again for a day; one whose frame failed for another reason, such as a missing ffmpeg, for ten minutes.
 
@@ -403,7 +407,7 @@ curl --fail-with-body --get \
 | Parameter                                                                     | Default               | Meaning                                                                                                                            |
 | ----------------------------------------------------------------------------- | --------------------- | ---------------------------------------------------------------------------------------------------------------------------------- |
 | `ids`, `search`, `types`, `dateFrom`, `dateTo`, `visibility`, `folder`, `tag` | Same as the file list | All filter rules above apply.                                                                                                      |
-| `sortBy`                                                                      | `newest`              | Date order produces calendar buckets. Other supported sorts produce one undated bucket. Unknown values use newest.                 |
+| `sortBy`                                                                      | `newest`              | Date sorts use calendar buckets. Other sorts use one undated bucket if any files match. Unknown values use newest order.           |
 | `groupBy`                                                                     | `none`                | `none`, `month`, `week`, or `year`. `none` uses month buckets internally, without requesting visible headings. Weeks start Monday. |
 | `timezone`                                                                    | `UTC`                 | IANA time zone for calendar boundaries, such as `America/Los_Angeles`. Browser clients can use their local IANA zone.              |
 
@@ -584,7 +588,7 @@ The [audit log](/admin/audit) records a request-level `http.get` outcome with th
 
 Chunked uploads let a client transfer parts in parallel, pause and resume across interruptions, and finalize one file. Both local and S3 storage support Flare's authenticated part-upload route. S3 additionally provides direct presigned part URLs so browser clients with bucket CORS can upload straight to object storage.
 
-All steps require **`files:upload`**. Use the same account throughout and keep the returned `uploadId` and each part's ETag. Flare's dashboard adapts part sizes automatically from **5 MiB up to 1 GiB** so files up to 5 TiB stay within the 10,000-part limit. Through Flare's authenticated part route, local storage streams parts directly to disk up to **1 GiB** per part, while S3-proxied parts are capped at **64 MiB** (direct presigned S3 PUTs allow up to **1 GiB** per part). No part may exceed the declared total file size.
+All steps require **`files:upload`**. Use the same account throughout and keep the returned `uploadId` and each part's ETag. Upload IDs use 1 to 100 lowercase ASCII letters and digits. Flare's dashboard adapts part sizes automatically from **5 MiB up to 1 GiB** so files up to 5 TiB stay within the 10,000-part limit. Through Flare's authenticated part route, local storage streams parts directly to disk up to **1 GiB** per part, while S3-proxied parts are capped at **64 MiB** (direct presigned S3 PUTs allow up to **1 GiB** per part). No part may exceed the declared total file size.
 
 ### 1. Start the upload
 
@@ -594,11 +598,11 @@ All steps require **`files:upload`**. Use the same account throughout and keep t
 curl --fail-with-body \
   -H "Authorization: Bearer $FLARE_TOKEN" \
   -H 'Content-Type: application/json' \
-  --data '{"filename":"archive.zip","mimeType":"application/zip","size":10485760,"visibility":"PRIVATE"}' \
+  --data '{"filename":"archive.zip","mimeType":"application/zip","size":10485760,"partSize":5242880,"visibility":"PRIVATE"}' \
   "$FLARE_URL/api/files/chunks"
 ```
 
-Required fields are `filename` (1–255 characters), `mimeType` (1–255 characters), and `size` (positive integer **bytes**). An optional `partSize` (positive integer bytes) records the client's chosen part size for resume inspection, and tells local storage how far apart the parts are. Parts may still have any size. The body also accepts the upload options above, including `profileId`, `folderId`, and `randomizeFileUrls`. Header/query profile/folder choices must agree with JSON choices if both are present. Unknown JSON fields are rejected.
+Required fields are `filename` (1–255 characters), `mimeType` (1–255 characters), and `size` (positive integer **bytes**). The optional `partSize` is an integer from 1 to 1,073,741,824 bytes. Flare returns it on inspection and uses it to position parts on local storage. Choose a size that fits the file in at most 10,000 parts or the request returns `400`. Individual parts can still differ in size. The body also accepts the upload options above, including `profileId`, `folderId`, and `randomizeFileUrls`. Header/query profile/folder choices must agree with JSON choices if both are present. Unknown JSON fields are rejected.
 
 `filename` names the file; it never selects a folder or storage location. Flare keeps only the part after the last `/` or `\` as the display name and removes control characters, so `photos/2026/shot.png` and `C:\Users\me\shot.png` are both stored as `shot.png`. Multipart uploads to `POST /api/files` treat the form's filename the same way. A chunked `filename` with nothing left after that, such as `folder/` or `..`, returns `400` with `Invalid filename.`; a multipart upload in the same situation is named `file`.
 
@@ -672,7 +676,15 @@ curl --fail-with-body \
 }
 ```
 
-Returns the session's current uploaded parts (queried from storage where supported, with server-tracked part metadata and SHA-256 digests computed while streaming local or proxied parts) plus `effectiveOptions` so a paused or restarted client can cryptographically verify the file's bytes before skipping parts already received, and see the sharing settings the session keeps. If the session was already finalized, `completed` is `true`, `file` carries the upload-link object, and `parts` includes any server-recorded part hashes so clients can verify full file contents before reusing the completed result. Returns `404` when the session does not exist, has expired, belongs to another account, or was aborted on S3, and `409` if storage configuration changed.
+While the upload is open, `parts` lists what storage has received. If listing fails, Flare falls back to the parts it recorded itself. Each part has a `size` in bytes. Compare `sha256` with the same bytes from your file before you skip a part. Flare can record that digest only for parts sent through Flare. Parts sent directly to S3 can be missing from the fallback list.
+
+A local part’s `ETag` can stay the same when you replace it with different bytes of the same size. If writes overlap or Flare cannot save a replacement’s digest, the part can have no `sha256`. Send an unverifiable part again before completing the upload.
+
+After listing parts, Flare checks again for a file published while the request was in progress. A completed file takes precedence over an older part listing. Once published, `completed` is `true` and `file` holds the upload links.
+
+Storage can finish joining the parts before Flare can publish the file. While publication is pending, `completed` stays `false`. After the join, `parts` lists only the parts Flare recorded and could match to the assembled file. A direct S3 upload that replaced an earlier part can leave that part out of the list. Asking for another part URL or sending another part returns `409`. Retry completion with your original list of parts.
+
+`effectiveOptions` shows the settings chosen at the start. Its `expiresAt` is the file's expiration calculated at the start, including any relative duration, or `null` if disabled. The outer `expiresAt` is the session's inactivity deadline. A malformed upload ID returns `400`. A missing, expired or unowned session, or an aborted S3 upload, returns `404`. A change of storage returns `409`.
 
 ### Optional: send parts directly to S3
 
@@ -721,13 +733,19 @@ This endpoint returns the **upload-link object directly**:
 
 Alternatively, **`PUT /api/files/chunks`** accepts the same body plus `uploadId` and returns **`{ "data": { ...uploadLinks } }`**. Use one completion route consistently in your client. A body without a string `uploadId` answers `400` with `Upload ID is required.`, a JSON `null` body included.
 
-Completion accepts permitted upload-option overrides, but cannot change the profile, folder, or naming strategy chosen at initialization. The restrictions of a [token with upload settings](./authentication#upload-settings-on-a-token) still apply. Repeating completion after a lost response returns the existing file while the upload session remains available, or waits for the completion still running; it does not publish another copy or enqueue another normal file-ready event. After a `5xx`, complete again with the same parts: Flare keeps the assembled file until the session ends.
+Both completion routes accept permitted upload options. Keep the profile, folder and naming strategy chosen at the start. You can clear the folder with `"folderId": null` unless the [token fixes the upload settings](./authentication#upload-settings-on-a-token), in which case Flare returns `403`.
+
+Repeating completion after a lost response returns the existing file while the upload session remains available, or waits for the completion still running; it does not publish another copy or enqueue another normal file-ready event. After a `5xx`, retry completion with the same parts. Flare keeps the assembled file until the session ends. If Flare refuses publication after joining the parts, for example because the account is over quota, it discards the assembled file and closes the session. Fix the cause and start a new upload.
+
+Deleting the published file closes its session. Inspecting it, sending another part or repeating completion returns `404`. Start a new upload if you want to send the file again. A completion retry cannot publish bytes queued for deletion.
 
 When a listed part hasn't arrived, or the listed parts don't add up to the declared size, completion answers `400`, says what is wrong, and keeps the upload. [Inspect the session](#optional-inspect-and-resume-a-session) to see which parts Flare has, send the missing ones, and complete again with all of them.
 
+If storage cannot list the parts, completion answers `500` and leaves them in place. Retry completion after storage recovers. On S3, check that Flare can list multipart parts.
+
 ### Session lifetime and recovery
 
-Upload metadata expires after **24 hours of inactivity**. Inspecting the session, requesting a part URL, successfully sending a part, or completing refreshes activity. Completion does not create an indefinite retention guarantee. The session ID is scoped to its account and, for bound tokens, its profile.
+Upload metadata expires after **24 hours of inactivity**. Inspecting an unfinished session, requesting a part URL, successfully sending a part or requesting completion refreshes activity. Inspecting a completed session leaves the deadline unchanged. The session ID is scoped to its account and, for bound tokens, its profile.
 
 Metadata is stored under `tmp/uploads` on the application filesystem. Multi-replica deployments must ensure all requests for a chunk session can reach its metadata and, for local storage, its parts in `uploads/.parts`. An ephemeral restart can lose an in-progress upload even when finalized files are safely stored in S3.
 
@@ -735,11 +753,11 @@ Switching the storage provider, or the S3 bucket, region, endpoint, or path styl
 
 ### Cancel an upload
 
-**`DELETE /api/files/chunks/{uploadId}`** ends a session you won't complete. Flare forgets the session and tells storage to discard the parts it holds: S3 aborts the multipart upload, and local storage deletes its temporary parts. It answers `{ "data": { "cancelled": true } }`, `404` for a session that doesn't exist, has expired or isn't yours, and `409` with `This upload has already finished.` when the file was already created; delete that file instead. The browser's **×** on [Upload](/guide/uploading#upload-from-your-browser) uses it.
+**`DELETE /api/files/chunks/{uploadId}`** ends an unfinished session immediately. S3 aborts the multipart upload and local storage deletes its temporary parts. It answers `{ "data": { "cancelled": true } }`, `404` for a session that doesn't exist, has expired or isn't yours, and `409` with `This upload has already finished.` when the file was already created; delete that file instead. The browser's **×** on [Upload](/guide/uploading#upload-from-your-browser) uses it.
 
 ```bash
 curl -X DELETE -H "Authorization: Bearer $FLARE_TOKEN" \
   "$FLARE_URL/api/files/chunks/$UPLOAD_ID"
 ```
 
-Sessions nobody cancels expire after 24 hours of inactivity, and the hourly cleanup discards their storage parts the same way.
+Unfinished sessions expire after 24 hours of inactivity. If storage is unavailable when an upload is cancelled or expires, the hourly cleanup retries deleting its parts and any assembled file that was never published, as long as the session metadata remains on disk.

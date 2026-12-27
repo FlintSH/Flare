@@ -19,10 +19,16 @@ import {
 
 /** What happens right after the provider's next listings of a folder. */
 const listed = vi.hoisted(() => [] as (() => Promise<unknown>)[])
+const unreadable = vi.hoisted(() => new Set<string>())
 vi.mock('fs/promises', async (original) => {
   const fs = await original<typeof import('node:fs/promises')>()
   return {
     ...fs,
+    stat: async (path: string) => {
+      if (unreadable.has(path))
+        throw Object.assign(new Error('Disk unavailable'), { code: 'EIO' })
+      return fs.stat(path)
+    },
     readdir: async (folder: string) => {
       const names = await fs.readdir(folder)
       await listed.shift()?.()
@@ -54,6 +60,7 @@ beforeEach(async () => {
 })
 afterEach(async () => {
   listed.length = 0
+  unreadable.clear()
   process.chdir(previous)
   await rm(root, { recursive: true, force: true })
 })
@@ -188,6 +195,21 @@ describe('parts of a local upload', () => {
     expect(await movedFrom(file)).toBe(true)
   })
 
+  it('never substitutes the old bytes when a replacement part cannot be read', async () => {
+    await send(1, one)
+    await send(2, two)
+    await send(3, three)
+    const replacement = Buffer.alloc(two.length, 'r')
+    await send(2, replacement)
+    unreadable.add(join(folder, 'part-2'))
+    await expect(finish(1, 2, 3)).rejects.toMatchObject({ code: 'EIO' })
+    await expect(stored()).rejects.toMatchObject({ code: 'ENOENT' })
+
+    unreadable.clear()
+    await finish(1, 2, 3)
+    expect(await stored()).toEqual(Buffer.concat([one, replacement, three]))
+  })
+
   it('leave the finished file alone when one is still arriving', async () => {
     const file = await stat(join(folder, 'file'))
     await send(1, one)
@@ -307,6 +329,27 @@ describe('a part that breaks off', () => {
   const fileSize = async () => (await stat(join(folder, 'file'))).size
   const isWhole = async () =>
     (await stored()).equals(Buffer.concat([1, 2, 3, 4].map(data)))
+
+  it('cannot overwrite the next part before a length mismatch is noticed', async () => {
+    await sendAll(2)
+    // A write large enough to flush to disk before the stream ends.
+    const overlong = Buffer.alloc(size + 1, 'x')
+    await expect(
+      provider.uploadPartStream(
+        path,
+        uploadId,
+        1,
+        pieces(overlong),
+        4 * size,
+        undefined,
+        { length: size, partSize: size, totalSize: 4 * size }
+      )
+    ).rejects.toThrow('incomplete')
+
+    await Promise.all([1, 3, 4].map((part) => sendAll(part)))
+    await finish(1, 2, 3, 4)
+    expect(await isWhole()).toBe(true)
+  })
 
   it('gives back the space it took', async () => {
     await sendAll(1)

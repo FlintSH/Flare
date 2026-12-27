@@ -43,7 +43,12 @@ const EMPTY_COST = 1024
 
 type Thumbnail = Buffer | null
 /** The requests waiting for one copy. One without a signal never gives up. */
-type Requesters = (AbortSignal | undefined)[]
+type Requesters = {
+  signals: (AbortSignal | undefined)[]
+  cancelled: boolean
+  /** While this copy is queued, its last reader can give up its place. */
+  leave?: () => void
+}
 
 type ThumbnailState = {
   /** Least recently used first. Null marks an image that can't be resized. */
@@ -122,6 +127,36 @@ function remember(key: string, thumbnail: Thumbnail) {
   }
 }
 
+function cancelIfAbandoned(requesters: Requesters) {
+  if (!requesters.signals.every((signal) => signal?.aborted)) return false
+  // A new reader must not join work that already decided to skip this copy.
+  requesters.cancelled = true
+  return true
+}
+
+/** Give back the queue place as soon as the last reader leaves. */
+function waitForSlot(requesters: Requesters) {
+  return new Promise<boolean>((resolve) => {
+    const finish = (started: boolean) => {
+      for (const signal of requesters.signals)
+        signal?.removeEventListener('abort', leave)
+      requesters.leave = undefined
+      resolve(started)
+    }
+    const start = () => finish(true)
+    const leave = () => {
+      const index = state.waiting.indexOf(start)
+      if (index < 0 || !cancelIfAbandoned(requesters)) return
+      state.waiting.splice(index, 1)
+      finish(false)
+    }
+    state.waiting.push(start)
+    requesters.leave = leave
+    for (const signal of requesters.signals)
+      signal?.addEventListener('abort', leave)
+  })
+}
+
 /**
  * Decoding is CPU work. Leave a core free, so a screen of new thumbnails
  * doesn't stall the server.
@@ -129,11 +164,15 @@ function remember(key: string, thumbnail: Thumbnail) {
  * bounds how many originals are in memory at once. Null when too many
  * resizes already wait.
  */
-async function withResizeSlot<T>(run: () => Promise<T>): Promise<T | null> {
+async function withResizeSlot<T>(
+  requesters: Requesters,
+  run: () => Promise<T>
+): Promise<T | null> {
   const slots = Math.max(1, Math.min(3, availableParallelism() - 1))
   if (state.running >= slots) {
-    if (state.waiting.length >= MAX_WAITING) return null
-    await new Promise<void>((resolve) => state.waiting.push(resolve))
+    if (state.waiting.length >= MAX_WAITING || cancelIfAbandoned(requesters))
+      return null
+    if (!(await waitForSlot(requesters))) return null
   } else state.running++
   try {
     return await run()
@@ -219,7 +258,7 @@ async function make(
 ): Promise<Thumbnail> {
   // Every browser that asked has since given up, as when cards scroll out of
   // view while their previews wait. Don't make what nobody will see.
-  if (requesters.every((signal) => signal?.aborted)) return null
+  if (cancelIfAbandoned(requesters)) return null
   const reason = (error: unknown) => ({ fileId: file.id, error })
   let source: Buffer | string | null
   try {
@@ -230,7 +269,7 @@ async function make(
     logger.debug('Thumbnail source could not be read', reason(error))
     return null
   }
-  if (requesters.every((signal) => signal?.aborted)) return null
+  if (cancelIfAbandoned(requesters)) return null
   let thumbnail: Thumbnail = null
   if (source) {
     try {
@@ -289,11 +328,13 @@ export async function resizedThumbnail(
   if (!source && file.size * 1024 ** 2 > MAX_SOURCE_BYTES) return null
   // Requests for the same copy while it is being made share the work.
   const making = state.making.get(key)
-  if (making) {
-    making.requesters.push(signal)
+  if (making && !making.requesters.cancelled) {
+    making.requesters.signals.push(signal)
+    if (making.requesters.leave)
+      signal?.addEventListener('abort', making.requesters.leave)
     return making.thumbnail
   }
-  const requesters: Requesters = [signal]
+  const requesters: Requesters = { signals: [signal], cancelled: false }
   // A video's frame is saved already.
   const saves = !source && width <= MAX_SAVED_WIDTH
   const thumbnail = (async () => {
@@ -302,12 +343,16 @@ export async function resizedThumbnail(
       remember(key, saved)
       return saved
     }
-    const made = await withResizeSlot(() =>
+    const made = await withResizeSlot(requesters, () =>
       make(key, file, width, requesters, source ?? stored)
     )
     if (saves && made) void saveThumbnail(file, width, made)
     return made
-  })().finally(() => state.making.delete(key))
+  })().finally(() => {
+    // A cancelled copy may already have a replacement.
+    if (state.making.get(key)?.requesters === requesters)
+      state.making.delete(key)
+  })
   state.making.set(key, { thumbnail, requesters })
   return thumbnail
 }

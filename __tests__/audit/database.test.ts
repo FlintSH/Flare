@@ -1039,6 +1039,78 @@ suite.sequential('audit against disposable PostgreSQL', () => {
     expect(await base.auditEvent.count()).toBe(1)
   })
 
+  it('retries the recorded object after a storage outage during individual deletion', async () => {
+    const { deleteFile } = await import('@/lib/files/manage')
+    const storage = await import('@/lib/storage')
+    const targets = await import('@/lib/storage/target-provider')
+    const { LocalStorageProvider } =
+      await import('@/lib/storage/providers/local')
+    const { claimStorageDeletions, processStorageDeletion } =
+      await import('@/lib/storage/deletion')
+    const { loggers } = await import('@/lib/logger')
+    const provider = new LocalStorageProvider()
+    const path = 'uploads/audit-actor/retry.txt'
+    const remove = vi
+      .spyOn(provider, 'deleteFile')
+      .mockRejectedValueOnce(new Error('volume unavailable'))
+      .mockResolvedValue(undefined)
+    const active = vi
+      .spyOn(storage, 'getStorageProvider')
+      .mockResolvedValue(provider)
+    const recorded = vi
+      .spyOn(targets, 'getStorageProviderForTarget')
+      .mockResolvedValue(provider)
+    const logged = vi.spyOn(loggers.files, 'error').mockImplementation(() => {})
+    try {
+      await base.user.update({
+        where: { id: 'audit-actor' },
+        data: { storageUsed: 2 },
+      })
+      await base.file.create({
+        data: {
+          id: 'retry',
+          name: 'retry.txt',
+          userId: 'audit-actor',
+          urlPath: '/actor/retry',
+          path,
+          mimeType: 'text/plain',
+          size: 2,
+          storageTarget: { provider: 'local' },
+        },
+      })
+      await deleteFile({ as: 'owner', userId: 'audit-actor' }, 'retry')
+      expect(await base.file.findUnique({ where: { id: 'retry' } })).toBeNull()
+      expect(
+        await base.user.findUniqueOrThrow({ where: { id: 'audit-actor' } })
+      ).toMatchObject({ storageUsed: 0 })
+      const queued = await base.storageDeletion.findFirstOrThrow({
+        where: { path },
+      })
+      expect(queued).toMatchObject({
+        ownerId: 'audit-actor',
+        provider: 'local',
+        status: 'pending',
+        attempts: 0,
+      })
+      await base.storageDeletion.update({
+        where: { id: queued.id },
+        data: { availableAt: new Date(0) },
+      })
+      const job = (await claimStorageDeletions()).find(
+        ({ id }) => id === queued.id
+      )
+      expect(job).toBeDefined()
+      expect(await processStorageDeletion(job!)).toBe(true)
+      expect(recorded).toHaveBeenCalledWith({ provider: 'local' })
+      expect(remove.mock.calls.map(([key]) => key)).toEqual([path, path])
+      expect(await base.storageDeletion.count({ where: { path } })).toBe(0)
+    } finally {
+      active.mockRestore()
+      recorded.mockRestore()
+      logged.mockRestore()
+    }
+  })
+
   it("moderates a file only through its owner's account and keeps the deletion evidence", async () => {
     const { deleteFile, updateFileSettings } =
       await import('@/lib/files/manage')
@@ -1090,6 +1162,12 @@ suite.sequential('audit against disposable PostgreSQL', () => {
     // This suite's storage stub cannot delete, so the record goes anyway.
     await deleteFile(moderating('file-owner'), 'moderated-file')
     expect(await base.file.count()).toBe(0)
+    expect(
+      await base.storageDeletion.findMany({
+        where: { ownerId: 'file-owner', path: 'fixture/moderated-file' },
+        select: { provider: true, status: true, target: true },
+      })
+    ).toEqual([{ provider: 'unknown', status: 'pending', target: {} }])
     expect(
       await base.user.findUniqueOrThrow({
         where: { id: 'file-owner' },

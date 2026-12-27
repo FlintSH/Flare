@@ -134,7 +134,7 @@ Do not assume global event ordering. Several deliveries can run concurrently, an
 
 ## Retries and delivery states
 
-The application worker in each process checks for deliveries every **five seconds**, starting when the process starts, and never starts a check while its previous one is still running. Database leases coordinate a global maximum of **four concurrent deliveries** across application replicas. Normal scheduling can be later than a nominal retry time if the worker is busy or the application is offline.
+Every **five seconds**, each process [checks for due work](/hosting/maintenance#background-workers) and wakes the webhook worker if a delivery is due. The worker also runs at startup and once a minute. It waits for its previous run to finish before starting another. Database leases coordinate a global maximum of **four concurrent deliveries** across application replicas. Normal scheduling can be later than a nominal retry time if the worker is busy or the application is offline.
 
 | Receiver result                          | What Flare does                                      |
 | ---------------------------------------- | ---------------------------------------------------- |

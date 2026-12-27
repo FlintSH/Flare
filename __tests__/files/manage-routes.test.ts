@@ -26,11 +26,13 @@ const mocks = vi.hoisted(() => {
     $queryRaw: vi.fn(),
     file: { delete: vi.fn() },
     user: { update: vi.fn() },
+    storageDeletion: { create: vi.fn(), deleteMany: vi.fn() },
   }
   return {
     tx,
     session: vi.fn(),
     removeBytes: vi.fn(),
+    recordedStorage: vi.fn(),
     file: {
       findUnique: vi.fn(),
       update: vi.fn(),
@@ -44,12 +46,19 @@ vi.mock('@/lib/auth', () => ({ getAccessSession: mocks.session }))
 vi.mock('@/lib/database/prisma', () => ({
   prisma: {
     file: mocks.file,
+    storageDeletion: mocks.tx.storageDeletion,
     $transaction: async (run: (client: typeof mocks.tx) => unknown) =>
-      run(mocks.tx),
+      run({ ...mocks.tx, file: { ...mocks.file, ...mocks.tx.file } }),
   },
 }))
 vi.mock('@/lib/storage', () => ({
-  getStorageProvider: async () => ({ deleteFile: mocks.removeBytes }),
+  getStorageProvider: async () => ({
+    target: { provider: 'local' },
+    deleteFile: mocks.removeBytes,
+  }),
+}))
+vi.mock('@/lib/storage/target-provider', () => ({
+  getStorageProviderForTarget: mocks.recordedStorage,
 }))
 
 const files = mocks.file
@@ -61,6 +70,7 @@ const found = {
   userId: 'owner',
   path: 'owner/meeting-notes.txt',
   size: 12,
+  storageTarget: null,
 }
 const stored = {
   id: 'file-one',
@@ -108,6 +118,9 @@ beforeEach(() => {
   signIn('owner', 'files.share', 'files.delete')
   files.findUnique.mockResolvedValue(found)
   files.update.mockResolvedValue(stored)
+  mocks.tx.file.delete.mockResolvedValue(found)
+  mocks.tx.storageDeletion.create.mockResolvedValue({ id: 'deletion' })
+  mocks.tx.storageDeletion.deleteMany.mockResolvedValue({ count: 1 })
 })
 
 describe("the owner's file routes", () => {
@@ -317,6 +330,91 @@ describe('deleting a file', () => {
       .then(() => request)
   }
 
+  it('leaves storage untouched when the quota update rolls back the deletion', async () => {
+    mocks.tx.user.update.mockRejectedValue(
+      new Error('database connection dropped')
+    )
+    await expect(remove(owner)).rejects.toThrow('database connection dropped')
+    expect(mocks.removeBytes).not.toHaveBeenCalled()
+    expect(events).toEqual([])
+  })
+
+  it('keeps the recorded bucket when it is unavailable after a switch to local storage', async () => {
+    const target = {
+      provider: 's3',
+      bucket: 'original',
+      region: 'us-west-2',
+      endpoint: '',
+      forcePathStyle: false,
+    }
+    const file = {
+      ...found,
+      storageTarget: target,
+      path: 'uploads/owner/old.txt',
+    }
+    files.findUnique.mockResolvedValue(file)
+    mocks.tx.file.delete.mockResolvedValue(file)
+    mocks.recordedStorage.mockRejectedValue(new Error('bucket unavailable'))
+    vi.spyOn(loggers.files, 'error').mockImplementation(() => {})
+    await remove(moderator)
+    expect(mocks.removeBytes).not.toHaveBeenCalled()
+    expect(mocks.recordedStorage).toHaveBeenCalledExactlyOnceWith(target)
+    expect(mocks.tx.storageDeletion.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          path: file.path,
+          ownerId: file.userId,
+          target,
+          provider: 's3',
+        }),
+      })
+    )
+    expect(mocks.tx.storageDeletion.deleteMany).not.toHaveBeenCalled()
+    expect(events.map(({ action }) => action)).toEqual([
+      'storage.delete_failed',
+    ])
+  })
+
+  it('uses the path and size actually removed under the owner lock', async () => {
+    const path = 'uploads/owner/replaced.txt'
+    mocks.tx.file.delete.mockResolvedValue({ ...found, path, size: 3 })
+    await remove(owner)
+    expect(mocks.removeBytes).toHaveBeenCalledExactlyOnceWith(path)
+    expect(mocks.tx.user.update).toHaveBeenCalledWith({
+      where: { id: found.userId },
+      data: { storageUsed: { decrement: 3 } },
+    })
+    expect(mocks.tx.storageDeletion.deleteMany).toHaveBeenCalledExactlyOnceWith(
+      {
+        where: { id: 'deletion', status: 'pending' },
+      }
+    )
+  })
+
+  it('records a missing object as already deleted and clears the retry', async () => {
+    mocks.removeBytes.mockRejectedValue(
+      Object.assign(new Error('missing'), { code: 'ENOENT' })
+    )
+    await remove(owner)
+    expect(events.map(({ action }) => action)).toEqual(['storage.deleted'])
+    expect(mocks.tx.storageDeletion.deleteMany).toHaveBeenCalledExactlyOnceWith(
+      {
+        where: { id: 'deletion', status: 'pending' },
+      }
+    )
+  })
+
+  it('keeps a successful storage audit if the database drops during acknowledgement', async () => {
+    mocks.tx.storageDeletion.deleteMany.mockRejectedValue(
+      new Error('database connection dropped')
+    )
+    const logged = vi.spyOn(loggers.files, 'warn').mockImplementation(() => {})
+    await remove(owner)
+    expect(mocks.removeBytes).toHaveBeenCalledExactlyOnceWith(found.path)
+    expect(events.map(({ action }) => action)).toEqual(['storage.deleted'])
+    expect(logged).toHaveBeenCalledOnce()
+  })
+
   it.each([
     ['its owner', owner, { id: 'file-one' }],
     ['a moderator', moderator, { id: 'file-one', userId: 'owner' }],
@@ -374,6 +472,17 @@ describe('deleting a file', () => {
     )
     expect(mocks.tx.file.delete).toHaveBeenCalledOnce()
     expect(mocks.tx.user.update).toHaveBeenCalledOnce()
+    expect(mocks.tx.storageDeletion.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          ownerId: 'owner',
+          path: found.path,
+          provider: 'local',
+          target: { provider: 'local' },
+        }),
+      })
+    )
+    expect(mocks.tx.storageDeletion.deleteMany).not.toHaveBeenCalled()
   })
 })
 

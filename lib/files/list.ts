@@ -172,14 +172,15 @@ async function readFilePage(
         'mimeType', f."mimeType", 'size', f.size,
         'uploadedAt', ${epochMs(Prisma.sql`f."uploadedAt"`)},
         'visibility', f.visibility, 'views', f.views, 'downloads', f.downloads,
-        'folderId', f."vaultFolderId",
+        'folderId', folder.id,
         'user', json_build_object(
           'urlId', (SELECT "urlId" FROM "User" WHERE id = ${userId})),
         'tags', COALESCE((
           SELECT json_agg(json_build_object('id', tag.id, 'name', tag.name)
             ORDER BY tag."normalizedName")
           FROM "VaultFileTag" ft JOIN "VaultTag" tag ON tag.id = ft."tagId"
-          WHERE ft."fileId" = f.id AND ft.excluded = false), '[]'),
+          WHERE ft."fileId" = f.id AND ft.excluded = false
+            AND tag."userId" = f."userId"), '[]'),
         'hasPassword', COALESCE(f.password, '') <> '',
         'expiry', (
           SELECT json_build_object(
@@ -193,7 +194,9 @@ async function readFilePage(
             AND job."scheduledAt" IS NOT NULL
           ORDER BY job."scheduledAt" LIMIT 1)
       ) ORDER BY ${place} ${direction}, f.id), '[]')::text AS files
-    FROM ids JOIN "File" f ON f.id = ids.id`
+    FROM ids JOIN "File" f ON f.id = ids.id
+    LEFT JOIN "VaultFolder" folder
+      ON folder.id = f."vaultFolderId" AND folder."userId" = f."userId"`
   const [row] = await viaListPool<{ total: number; files: string }>(statement)
   return {
     total: row.total,
