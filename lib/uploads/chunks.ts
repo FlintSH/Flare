@@ -23,6 +23,7 @@ import { startIntervalWorker } from '@/lib/runtime/interval-worker'
 import { safeJoin, validatePathSegment } from '@/lib/security/paths'
 import { getStorageProvider } from '@/lib/storage'
 import type { StorageProvider } from '@/lib/storage'
+import { isMissingObject } from '@/lib/storage/missing'
 import { removeAbandonedParts } from '@/lib/storage/providers/local'
 import { getStorageProviderForTarget } from '@/lib/storage/target-provider'
 import {
@@ -150,30 +151,39 @@ async function readUploadMetadataFile(
 }
 
 /**
- * Frees what an unpublished upload holds in the storage that started it.
- * Resolves to whether its parts were freed.
+ * The expired session tells the next sweep what to retry if storage fails.
+ * Only forget it after both the joined object and the parts are gone.
  */
-async function abortUploadSessionStorage(metadata: UploadMetadata) {
+async function discardAbandonedUpload(path: string, metadata: UploadMetadata) {
+  const target = parseStorageTarget(metadata.storageTarget)
   try {
-    const target = parseStorageTarget(metadata.storageTarget)
-    if (!target) return false
-    const storage = await getStorageProviderForTarget(target)
-    // The parts may already be joined, by a completion that never published.
-    await storage.deleteFile(metadata.fileKey).catch(() => {})
-    await storage.abortMultipartUpload(metadata.fileKey, metadata.s3UploadId)
-    return true
+    if (target) {
+      const storage = await getStorageProviderForTarget(target)
+      const [object, parts] = await Promise.allSettled([
+        storage.deleteFile(metadata.fileKey),
+        storage.abortMultipartUpload(metadata.fileKey, metadata.s3UploadId),
+      ])
+      if (object.status === 'rejected' && !isMissingObject(object.reason))
+        throw object.reason
+      if (parts.status === 'rejected' && parts.reason?.name !== 'NoSuchUpload')
+        throw parts.reason
+    }
   } catch (error) {
-    // Finished or already aborted, so storage holds no parts.
-    if (error instanceof Error && error.name === 'NoSuchUpload') return true
     loggers.files.warn('Could not abort an abandoned chunked upload', {
       error,
     })
     return false
   }
+  // Another sweep may have finished it too. Old sessions without a target
+  // cannot be retried against a known location.
+  await unlink(path).catch((error: NodeJS.ErrnoException) => {
+    if (error.code !== 'ENOENT') throw error
+  })
+  return target !== null
 }
 
 /**
- * Re-reads and removes an expired session under `withUploadLock(id)` so an
+ * Re-reads an expired session under `withUploadLock(id)` so an
  * expiry sweep can never race an in-flight completion or destroy a freshly
  * touched session. Storage parts are aborted only after the lock releases.
  */
@@ -187,12 +197,12 @@ async function forgetExpiredSession(id: string) {
       where: { userId: fresh.userId, path: fresh.fileKey },
       select: { id: true },
     })
-    await unlink(path).catch(() => {})
+    if (finished) await unlink(path)
     return { active: false, abandoned: finished ? undefined : fresh }
   })
   return {
     active,
-    freed: !abandoned || (await abortUploadSessionStorage(abandoned)),
+    freed: !abandoned || (await discardAbandonedUpload(path, abandoned)),
   }
 }
 
@@ -486,25 +496,56 @@ export async function getChunkUploadStatus(
   user: AuthenticatedUser,
   id: string
 ) {
-  const metadata = await requireUploadMetadata(user, id)
+  const initial = await requireUploadMetadata(user, id)
+  const where = { userId: user.id, path: initial.fileKey }
   const [storage, committed] = await Promise.all([
-    getUploadStorage(metadata),
-    prisma.file.findFirst({
-      where: { userId: user.id, path: metadata.fileKey },
-    }),
+    getUploadStorage(initial),
+    prisma.file.findFirst({ where }),
   ])
 
-  const recorded = metadata.parts ?? {}
-  const recordedParts = Object.entries(recorded)
-    .map(([part, { etag, size, sha256 }]) => ({
-      PartNumber: Number(part),
-      ETag: etag,
-      size,
-      ...(sha256 && { sha256 }),
-    }))
-    .sort((a, b) => a.PartNumber - b.PartNumber)
+  const listed = committed
+    ? undefined
+    : await storage
+        .listUploadedParts(initial.fileKey, initial.s3UploadId)
+        .catch((error: unknown) => {
+          if (error instanceof Error && error.name === 'NoSuchUpload')
+            return null
+          loggers.files.warn(
+            'Could not list multipart parts from storage; falling back to session metadata',
+            { error }
+          )
+          return undefined
+        })
 
-  const status = ({ lastActivity }: UploadMetadata) => ({
+  // Joining removes the parts before the file is published. Local storage
+  // then lists none and S3 answers NoSuchUpload. Wait for the publisher and
+  // take the final part hashes from the same session it finished.
+  const { metadata, file } = committed
+    ? { metadata: await requireUploadMetadata(user, id), file: committed }
+    : await withUploadLock(id, async (tx) => {
+        const metadata = await requireUploadMetadata(user, id)
+        if (!listed?.length) {
+          const file = await tx.file.findFirst({ where })
+          if (file) return { metadata, file }
+          if (listed === null) throw new UploadError('Upload not found.', 404)
+        }
+        metadata.lastActivity = Date.now()
+        await saveUploadMetadata(id, metadata)
+        return { metadata, file: null }
+      })
+
+  const recorded = metadata.parts ?? {}
+  const recordedParts = () =>
+    Object.entries(recorded)
+      .map(([part, { etag, size, sha256 }]) => ({
+        PartNumber: Number(part),
+        ETag: etag,
+        size,
+        ...(sha256 && { sha256 }),
+      }))
+      .sort((a, b) => a.PartNumber - b.PartNumber)
+
+  const status = {
     uploadId: id,
     filename: metadata.filename,
     size: metadata.totalSize,
@@ -515,53 +556,32 @@ export async function getChunkUploadStatus(
     ...(storage.kind === 's3' && {
       directMaxPartSize: S3_DIRECT_MAX_PART_BYTES,
     }),
-    expiresAt: new Date(lastActivity + CHUNK_SESSION_TTL_MS).toISOString(),
+    expiresAt: new Date(
+      metadata.lastActivity + CHUNK_SESSION_TTL_MS
+    ).toISOString(),
     effectiveOptions: effectiveOptionsSummary(metadata),
-  })
-  const completedStatus = (file: NonNullable<typeof committed>) => ({
-    ...status(metadata),
-    completed: true as const,
-    parts: recordedParts,
-    file: uploadLinks(file, user),
-  })
-
-  if (committed) return completedStatus(committed)
-
-  let parts = recordedParts
-  try {
-    const listed = await storage.listUploadedParts(
-      metadata.fileKey,
-      metadata.s3UploadId
-    )
-    parts = listed.map((part) => {
-      const rec = recorded[part.PartNumber]
-      return {
-        ...part,
-        ...(rec?.sha256 && rec.etag === part.ETag
-          ? { sha256: rec.sha256 }
-          : {}),
-      }
-    })
-  } catch (error) {
-    if ((error as Error).name === 'NoSuchUpload') {
-      const finishedNow = await withUploadLock(id, (tx) =>
-        tx.file.findFirst({
-          where: { userId: user.id, path: metadata.fileKey },
-        })
-      )
-      if (finishedNow) return completedStatus(finishedNow)
-      throw new UploadError('Upload not found.', 404)
-    }
-    loggers.files.warn(
-      'Could not list multipart parts from storage; falling back to session metadata',
-      { error }
-    )
   }
+  if (file)
+    return {
+      ...status,
+      completed: true as const,
+      parts: recordedParts(),
+      file: uploadLinks(file, user),
+    }
 
   return {
-    ...status(await touchUploadSession(user, id)),
+    ...status,
     completed: false as const,
-    parts,
+    parts:
+      listed?.map((part) => {
+        const rec = recorded[part.PartNumber]
+        return {
+          ...part,
+          ...(rec?.sha256 && rec.etag === part.ETag
+            ? { sha256: rec.sha256 }
+            : {}),
+        }
+      }) ?? recordedParts(),
   }
 }
 
@@ -580,15 +600,14 @@ const completeSchema = z.strictObject({
 })
 
 /**
- * Stops an upload someone cancelled: Flare forgets the session, then the
- * storage forgets the parts. An upload whose file already exists is
- * finished, and stays.
+ * A cancelled session expires immediately. Its storage cleanup can be
+ * retried like any other expired session. A published file stays.
  */
 export async function abandonChunkUpload(user: AuthenticatedUser, id: string) {
-  const metadata = await requireUploadMetadata(user, id)
+  await requireUploadMetadata(user, id)
   const path = metadataPath(id)
   // Under the session lock, so a completion can't publish alongside.
-  await withUploadLock(id, async (transaction) => {
+  const metadata = await withUploadLock(id, async (transaction) => {
     const fresh = await requireUploadMetadata(user, id)
     const committed = await transaction.file.findFirst({
       where: { userId: user.id, path: fresh.fileKey },
@@ -596,11 +615,10 @@ export async function abandonChunkUpload(user: AuthenticatedUser, id: string) {
     })
     if (committed)
       throw new UploadError('This upload has already finished.', 409)
-    await unlink(path).catch((error: NodeJS.ErrnoException) => {
-      if (error.code !== 'ENOENT') throw error
-    })
+    await saveUploadMetadata(id, { ...fresh, lastActivity: 0 })
+    return fresh
   })
-  await abortUploadSessionStorage(metadata)
+  await discardAbandonedUpload(path, metadata)
 }
 
 /** Serialize changes to one session across all application processes. */
@@ -667,10 +685,14 @@ async function requireAllParts(
   storage: StorageProvider,
   parts: { PartNumber: number }[]
 ) {
-  // A bucket that has joined them, or doesn't let Flare list them, can't tell.
   const stored = await storage
     .listUploadedParts(metadata.fileKey, metadata.s3UploadId)
-    .catch(() => null)
+    .catch((error: unknown) => {
+      // S3 forgets the parts when it joins them, even if publishing failed.
+      // Any other failure leaves the list unchecked. Joining could lose parts.
+      if (error instanceof Error && error.name === 'NoSuchUpload') return null
+      throw error
+    })
   if (!stored) return
   const sizes = new Map(stored.map((part) => [part.PartNumber, part.size]))
   const missing = parts.find((part) => !sizes.has(part.PartNumber))

@@ -348,7 +348,7 @@
         "operationId": "completeChunkUploadCompatibility",
         "summary": "Complete a chunk upload (wrapped response)",
         "tags": ["Files"],
-        "description": "Requires the files:upload scope. Same finalization as the dedicated completion route but requires uploadId in JSON and wraps output in data. Completion retries return the same committed file while session metadata exists. Does not refresh the inactivity timestamp. The token owner must currently have files.upload; role revocation applies on the next request. Without files.share, new uploads are private. Expiration requires files.delete for DELETE or files.share for SET_PRIVATE, including inherited defaults; missing action permission returns 403. Uploads applying tags/folders need tags.manage/folders.manage. Returns 409 if the actual storage target changed or upload metadata lacks provenance (including sessions started before the provenance upgrade). Initialize a new upload and resend its parts; do not reuse the old uploadId.",
+        "description": "Requires the files:upload scope. Same finalization as the dedicated completion route but requires uploadId in JSON and wraps output in data. Completion retries return the same committed file while session metadata exists. If storage cannot list the parts, completion returns 500 and leaves them in place. Retry completion after storage recovers. Does not refresh the inactivity timestamp. The token owner must currently have files.upload; role revocation applies on the next request. Without files.share, new uploads are private. Expiration requires files.delete for DELETE or files.share for SET_PRIVATE, including inherited defaults; missing action permission returns 403. Uploads applying tags/folders need tags.manage/folders.manage. Returns 409 if the actual storage target changed or upload metadata lacks provenance (including sessions started before the provenance upgrade). Initialize a new upload and resend its parts; do not reuse the old uploadId.",
         "x-flare-scope": "files:upload",
         "responses": {
           "200": {
@@ -483,7 +483,7 @@
         "operationId": "completeChunkUpload",
         "summary": "Complete a chunk upload (unwrapped response)",
         "tags": ["Files"],
-        "description": "Requires the files:upload scope. Returns upload links directly without a data/success wrapper. Unique parts are sorted by PartNumber. Actual size must equal declared size. If a listed part has not arrived or the listed parts add up to another size, returns 400 and keeps the session: send the missing parts and complete again. Profile, folder, and naming cannot change; allowed sharing overrides apply. Repeated completion returns the existing file while metadata remains valid. Cancel an unfinished session with DELETE /api/files/chunks/{uploadId}. The token owner must currently have files.upload; role revocation applies on the next request. Without files.share, new uploads are private. Expiration requires files.delete for DELETE or files.share for SET_PRIVATE, including inherited defaults; missing action permission returns 403. Uploads applying tags/folders need tags.manage/folders.manage. Returns 409 if the actual storage target changed or upload metadata lacks provenance (including sessions started before the provenance upgrade). Initialize a new upload and resend its parts; do not reuse the old uploadId.",
+        "description": "Requires the files:upload scope. Returns upload links directly without a data/success wrapper. Unique parts are sorted by PartNumber. Actual size must equal declared size. If a listed part has not arrived or the listed parts add up to another size, returns 400 and keeps the session: send the missing parts and complete again. If storage cannot list the parts, completion returns 500 and leaves them in place. Retry completion after storage recovers. Profile, folder, and naming cannot change; allowed sharing overrides apply. Repeated completion returns the existing file while metadata remains valid. Cancel an unfinished session with DELETE /api/files/chunks/{uploadId}. The token owner must currently have files.upload; role revocation applies on the next request. Without files.share, new uploads are private. Expiration requires files.delete for DELETE or files.share for SET_PRIVATE, including inherited defaults; missing action permission returns 403. Uploads applying tags/folders need tags.manage/folders.manage. Returns 409 if the actual storage target changed or upload metadata lacks provenance (including sessions started before the provenance upgrade). Initialize a new upload and resend its parts; do not reuse the old uploadId.",
         "x-flare-scope": "files:upload",
         "responses": {
           "200": {
@@ -570,7 +570,7 @@
         "operationId": "cancelChunkUpload",
         "summary": "Cancel a chunk upload",
         "tags": ["Files"],
-        "description": "Requires the files:upload scope. Ends an unfinished chunk session the token owner started: Flare forgets the session and storage discards its parts (S3 aborts the multipart upload; local storage deletes temporary parts). Returns 409 when the file was already created; delete that file instead. Sessions nobody cancels expire after 24 hours of inactivity and are cleaned up the same way.",
+        "description": "Requires the files:upload scope. Ends an unfinished session immediately. If storage is unavailable, the hourly cleanup retries deleting the parts and any unpublished assembled file while the session metadata remains on disk. A published file stays in place and the request returns 409. Unfinished sessions expire after 24 hours of inactivity.",
         "x-flare-scope": "files:upload",
         "responses": {
           "200": {
@@ -605,7 +605,7 @@
             }
           },
           "409": {
-            "description": "The upload already finished, or storage configuration changed.",
+            "description": "The upload already finished.",
             "content": {
               "application/json": {
                 "schema": { "$ref": "#/components/schemas/Error" }

@@ -154,6 +154,14 @@ const user: AuthenticatedUser = {
   credential: 'session',
 }
 
+const s3Target = {
+  provider: 's3',
+  bucket: 'files',
+  region: 'us-east-1',
+  endpoint: '',
+  forcePathStyle: false,
+} as const
+
 const options = {
   visibility: 'PUBLIC',
   expiration: 'DISABLED',
@@ -310,7 +318,7 @@ describe('chunked upload concurrency & cleanup invariants', () => {
   it('reports a finished upload when the bucket forgot its parts before they are published', async () => {
     mocks.storageKind = 's3'
     const { chunks, metadata } = await seedSession('joined1', {
-      storageTarget: { provider: 's3' } as never,
+      storageTarget: s3Target,
     })
     let joined!: () => void
     mocks.completeMultipartUpload.mockReturnValue(
@@ -337,10 +345,44 @@ describe('chunked upload concurrency & cleanup invariants', () => {
     expect((await status).completed).toBe(true)
   })
 
+  it.each(['local', 's3'] as const)(
+    'reports a file committed while listing %s parts with its final part hashes',
+    async (kind) => {
+      mocks.storageKind = kind
+      const { chunks, metadata } = await seedSession('inspectrace', {
+        storageTarget: kind === 's3' ? s3Target : { provider: 'local' },
+      })
+      const hash = 'a'.repeat(64)
+      mocks.listUploadedParts.mockImplementationOnce(async () => {
+        // The last part and the file land after the initial status lookup.
+        await chunks.recordUploadedPart(
+          user,
+          'inspectrace',
+          1,
+          '"final"',
+          100,
+          metadata,
+          hash
+        )
+        mocks.committedFile = rowOf('file-final', metadata)
+        if (kind === 's3')
+          throw Object.assign(new Error('Joined'), { name: 'NoSuchUpload' })
+        return []
+      })
+
+      const status = await chunks.getChunkUploadStatus(user, 'inspectrace')
+      expect(status).toMatchObject({
+        completed: true,
+        file: { id: 'file-final' },
+        parts: [{ PartNumber: 1, ETag: '"final"', size: 100, sha256: hash }],
+      })
+    }
+  )
+
   it('never lets a bucket join a list that leaves a part out, since the rest would be gone', async () => {
     mocks.storageKind = 's3'
     const { chunks, metadata } = await seedSession('missing1', {
-      storageTarget: { provider: 's3' } as never,
+      storageTarget: s3Target,
     })
     const half = (PartNumber: number) => ({ PartNumber, ETag: 'e', size: 50 })
     mocks.listUploadedParts.mockResolvedValue([half(1)])
@@ -357,6 +399,54 @@ describe('chunked upload concurrency & cleanup invariants', () => {
     const parts = [1, 2].map((PartNumber) => ({ PartNumber, ETag: 'e' }))
     const file = await chunks.completeChunkUpload(user, 'missing1', { parts })
     expect(file.id).toBe('file-1')
+  })
+
+  it('keeps the parts for a retry when storage cannot check the completion list', async () => {
+    mocks.storageKind = 's3'
+    const { chunks, metadata } = await seedSession('listoutage', {
+      storageTarget: s3Target,
+    })
+    const outage = new Error('ListParts timed out')
+    mocks.listUploadedParts.mockRejectedValueOnce(outage)
+    mocks.getFileSize.mockImplementation(async () => {
+      if (mocks.completeMultipartUpload.mock.calls.length) return 50
+      throw new Error('NotFound')
+    })
+
+    // Completing with only part 1 would consume both parts on S3.
+    await expect(
+      chunks.completeChunkUpload(user, 'listoutage', complete)
+    ).rejects.toBe(outage)
+    expect(mocks.completeMultipartUpload).not.toHaveBeenCalled()
+    expect(mocks.deleteFile).not.toHaveBeenCalled()
+    expect(mocks.finalizeUpload).not.toHaveBeenCalled()
+
+    const parts = [2, 1].map((PartNumber) => ({
+      PartNumber,
+      ETag: `"e${PartNumber}"`,
+    }))
+    mocks.listUploadedParts.mockResolvedValue(
+      parts.map((part) => ({ ...part, size: 50 }))
+    )
+    mocks.getFileSize.mockResolvedValue(100)
+    mocks.finalizeUpload.mockImplementation(publishes(metadata))
+    const file = await chunks.completeChunkUpload(user, 'listoutage', { parts })
+    expect(file.id).toBe('file-1')
+    expect(mocks.completeMultipartUpload).toHaveBeenCalledTimes(1)
+  })
+
+  it('refuses duplicate part numbers before joining or publishing anything', async () => {
+    const { chunks } = await seedSession('duplicate')
+    const parts = [
+      { PartNumber: 1, ETag: '"old"' },
+      { PartNumber: 1, ETag: '"new"' },
+    ]
+    await expect(
+      chunks.completeChunkUpload(user, 'duplicate', { parts })
+    ).rejects.toMatchObject({ status: 400, message: 'Duplicate upload part.' })
+    expect(mocks.completeMultipartUpload).not.toHaveBeenCalled()
+    expect(mocks.finalizeUpload).not.toHaveBeenCalled()
+    expect(mocks.deleteFile).not.toHaveBeenCalled()
   })
 
   it('deletes a refused file while it holds the lock', async () => {
@@ -466,6 +556,61 @@ describe('chunked upload concurrency & cleanup invariants', () => {
       metadata.fileKey,
       metadata.s3UploadId
     )
+  })
+
+  it('retries a failed abort on the next sweep without reviving a cancelled upload', async () => {
+    const { chunks, metadata } = await seedSession('retryabort')
+    mocks.abortMultipartUpload.mockRejectedValueOnce(new Error('Disk busy'))
+    mocks.deleteFile.mockRejectedValue(
+      Object.assign(new Error('No joined file'), { code: 'ENOENT' })
+    )
+    await chunks.abandonChunkUpload(user, 'retryabort')
+    await expect(
+      chunks.getChunkUploadStatus(user, 'retryabort')
+    ).rejects.toMatchObject({ status: 404 })
+    expect(mocks.abortMultipartUpload).toHaveBeenCalledTimes(1)
+
+    expect(await chunks.sweepExpiredSessions()).toEqual({
+      removed: ['retryabort'],
+      failed: 0,
+    })
+    expect(mocks.abortMultipartUpload).toHaveBeenCalledTimes(2)
+    expect(mocks.abortMultipartUpload).toHaveBeenLastCalledWith(
+      metadata.fileKey,
+      metadata.s3UploadId
+    )
+    expect(await chunks.sweepExpiredSessions()).toEqual({
+      removed: [],
+      failed: 0,
+    })
+    expect(mocks.abortMultipartUpload).toHaveBeenCalledTimes(2)
+  })
+
+  it('retries deletion of an expired joined object even when S3 has forgotten its parts', async () => {
+    const { chunks, metadata } = await seedSession('retrydelete', {
+      lastActivity: 0,
+      storageTarget: s3Target,
+    })
+    mocks.deleteFile.mockRejectedValueOnce(new Error('Bucket unavailable'))
+    mocks.abortMultipartUpload.mockRejectedValue(
+      Object.assign(new Error('Already joined'), { name: 'NoSuchUpload' })
+    )
+
+    expect(await chunks.sweepExpiredSessions()).toEqual({
+      removed: [],
+      failed: 1,
+    })
+    expect(await chunks.sweepExpiredSessions()).toEqual({
+      removed: ['retrydelete'],
+      failed: 0,
+    })
+    expect(mocks.deleteFile).toHaveBeenCalledTimes(2)
+    expect(mocks.deleteFile).toHaveBeenLastCalledWith(metadata.fileKey)
+    expect(await chunks.sweepExpiredSessions()).toEqual({
+      removed: [],
+      failed: 0,
+    })
+    expect(mocks.deleteFile).toHaveBeenCalledTimes(2)
   })
 
   it('sweeps expired sessions under their lock, so a completion in flight keeps its file', async () => {

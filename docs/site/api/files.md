@@ -672,7 +672,11 @@ curl --fail-with-body \
 }
 ```
 
-Returns the session's current uploaded parts (queried from storage where supported, with server-tracked part metadata and SHA-256 digests computed while streaming local or proxied parts) plus `effectiveOptions` so a paused or restarted client can cryptographically verify the file's bytes before skipping parts already received, and see the sharing settings the session keeps. If the session was already finalized, `completed` is `true`, `file` carries the upload-link object, and `parts` includes any server-recorded part hashes so clients can verify full file contents before reusing the completed result. Returns `404` when the session does not exist, has expired, belongs to another account, or was aborted on S3, and `409` if storage configuration changed.
+While the upload is open, `parts` lists what storage has received. If listing fails, Flare falls back to the parts it recorded itself. Each part has a `size` in bytes. Compare `sha256` with the same bytes from your file before you skip a part. Flare can record that digest only for parts sent through Flare. Parts sent directly to S3 can be missing from the fallback list.
+
+If storage lists no parts or S3 reports the multipart upload gone, Flare checks again for a file published while the request was in progress. Once published, `completed` is `true`, `file` holds the upload links, and `parts` lists only the parts Flare recorded, with their saved digests.
+
+`effectiveOptions` shows the settings chosen at the start. Its `expiresAt` is the file's expiration calculated at the start, including any relative duration, or `null` if disabled. The outer `expiresAt` is the session's inactivity deadline. A malformed upload ID returns `400`. A missing, expired or unowned session, or an aborted S3 upload, returns `404`. A change of storage returns `409`.
 
 ### Optional: send parts directly to S3
 
@@ -725,9 +729,11 @@ Completion accepts permitted upload-option overrides, but cannot change the prof
 
 When a listed part hasn't arrived, or the listed parts don't add up to the declared size, completion answers `400`, says what is wrong, and keeps the upload. [Inspect the session](#optional-inspect-and-resume-a-session) to see which parts Flare has, send the missing ones, and complete again with all of them.
 
+If storage cannot list the parts, completion answers `500` and leaves them in place. Retry completion after storage recovers. On S3, check that Flare can list multipart parts.
+
 ### Session lifetime and recovery
 
-Upload metadata expires after **24 hours of inactivity**. Inspecting the session, requesting a part URL, successfully sending a part, or completing refreshes activity. Completion does not create an indefinite retention guarantee. The session ID is scoped to its account and, for bound tokens, its profile.
+Upload metadata expires after **24 hours of inactivity**. Inspecting an unfinished session, requesting a part URL, successfully sending a part or requesting completion refreshes activity. Inspecting a completed session leaves the deadline unchanged. The session ID is scoped to its account and, for bound tokens, its profile.
 
 Metadata is stored under `tmp/uploads` on the application filesystem. Multi-replica deployments must ensure all requests for a chunk session can reach its metadata and, for local storage, its parts in `uploads/.parts`. An ephemeral restart can lose an in-progress upload even when finalized files are safely stored in S3.
 
@@ -735,11 +741,11 @@ Switching the storage provider, or the S3 bucket, region, endpoint, or path styl
 
 ### Cancel an upload
 
-**`DELETE /api/files/chunks/{uploadId}`** ends a session you won't complete. Flare forgets the session and tells storage to discard the parts it holds: S3 aborts the multipart upload, and local storage deletes its temporary parts. It answers `{ "data": { "cancelled": true } }`, `404` for a session that doesn't exist, has expired or isn't yours, and `409` with `This upload has already finished.` when the file was already created; delete that file instead. The browser's **×** on [Upload](/guide/uploading#upload-from-your-browser) uses it.
+**`DELETE /api/files/chunks/{uploadId}`** ends an unfinished session immediately. S3 aborts the multipart upload and local storage deletes its temporary parts. It answers `{ "data": { "cancelled": true } }`, `404` for a session that doesn't exist, has expired or isn't yours, and `409` with `This upload has already finished.` when the file was already created; delete that file instead. The browser's **×** on [Upload](/guide/uploading#upload-from-your-browser) uses it.
 
 ```bash
 curl -X DELETE -H "Authorization: Bearer $FLARE_TOKEN" \
   "$FLARE_URL/api/files/chunks/$UPLOAD_ID"
 ```
 
-Sessions nobody cancels expire after 24 hours of inactivity, and the hourly cleanup discards their storage parts the same way.
+Unfinished sessions expire after 24 hours of inactivity. If storage is unavailable when an upload is cancelled or expires, the hourly cleanup retries deleting its parts and any assembled file that was never published, as long as the session metadata remains on disk.
