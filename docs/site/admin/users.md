@@ -163,7 +163,7 @@ Image previews in **View content** use your current browser session. With `conte
 
 <Screenshot src="/screenshots/roles/users-content.webp" alt="Administrator content dialog showing Sam Okafor's public-image thumbnails and private text file" caption="Open More actions, then View content to review another account's files and shortened links without signing in as that person." />
 
-Deletion has no recycle bin. Individual file deletion removes the stored bytes with the active storage provider, then the database record, and frees the file's size from the owner's storage use; it does not use the account-cleanup queue described below. If the storage backend fails, the record is deleted anyway: the [audit log](./audit) records `storage.delete_failed` with the file's name, ID, and owner, and the application log names the stored path, so you can reconcile the leftover object. Never make broad direct bucket deletions from a UI count alone.
+Deletion has no recycle bin. Flare deletes the file record, frees its space from the owner’s quota and saves a [storage cleanup job](/hosting/maintenance#account-storage-cleanup) in one transaction. If the transaction fails, the file stays intact. After it commits, Flare tries to remove the stored bytes immediately. If storage is unavailable, the job remains for a retry. The [audit log](./audit) records `storage.delete_failed` with the file’s name, ID and owner. The application log names the stored path.
 
 If **Files** or **Links** fails to load in **View content**, choose **Try again** in that tab. Flare keeps the same page, search and filters. The tab hides its count until the list loads. If you switch accounts or change filters while a change saves, the previous list won’t replace the one you’re viewing.
 

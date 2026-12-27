@@ -563,7 +563,7 @@ Tools that take `files` accept 1 to 50 file IDs from `search_files`. Wherever a 
 
 What cannot be undone:
 
-- **`delete_files` is permanent.** Flare has no trash. A deleted file, its contents, and its link cannot be recovered.
+- **`delete_files` is permanent.** Flare has no trash. Once a deletion commits, the link stops working and the file no longer counts against the owner’s quota. If storage is unavailable, a [cleanup job](/hosting/maintenance#account-storage-cleanup) retries removing the bytes.
 - **`set_file_expiry` with `delete`** deletes just as permanently, later.
 - **`set_file_sharing`** can expose a file to everyone who has its link, or cut those people off.
 - **`delete_folder`** keeps the files but not the folder or its public link. It is refused while one of its subfolders has the same name as a folder one level up.

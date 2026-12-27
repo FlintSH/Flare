@@ -148,7 +148,7 @@ Set the same `NEXTAUTH_SECRET` on every replica, or visitors have to unlock prot
 ::: warning A settings change does not move your files
 While a different provider is selected but not yet saved, **Settings → Storage** says **Files already uploaded are not moved. Copy them to the new storage first, or they stop opening.** Its **How to move files** link opens this section.
 
-There is one active storage provider for ordinary file reads and individual file deletion. New file records also retain the actual upload-time target for account cleanup; that metadata does not automatically serve files across multiple backends. Switching from local to S3, between buckets, or back again requires migrating the bytes and reconciling their storage metadata.
+Ordinary file reads use the active storage provider. Deletion follows the file's recorded storage target. When a file has no recorded target, deleting it individually or in a library selection uses the active provider if available. Whole-account cleanup leaves unknown targets for [operator review](./maintenance#resolve-an-unknown-storage-target). Switching from local to S3, between buckets, or back again requires migrating the bytes and reconciling their storage metadata.
 :::
 
 Plan a maintenance window:

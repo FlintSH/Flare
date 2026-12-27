@@ -11,6 +11,10 @@ import { deleteAssociatedFiles } from '@/lib/library/delete-files'
 import { loggers } from '@/lib/logger'
 import { wakeIntervalWorker } from '@/lib/runtime/interval-worker'
 import { getStorageProvider } from '@/lib/storage'
+import { STORAGE_DELETION_RETRY_MS } from '@/lib/storage/deletion'
+import { isMissingObject } from '@/lib/storage/missing'
+import { getStorageProviderForTarget } from '@/lib/storage/target-provider'
+import { parseStorageTarget, sameStorageTarget } from '@/lib/storage/targets'
 
 import { clearFailedExpiration } from './expiry'
 import { expiryPassed } from './expiry-notice'
@@ -116,25 +120,51 @@ export async function updateFileSettings(
 }
 
 /**
- * Delete a file now: its bytes from the active storage provider, then its
- * record and its size from the owner's storage use. A storage failure is
- * audited and logged, and the record is deleted anyway. Account deletion and
- * `deleteFiles` queue their files' bytes in `lib/storage/deletion.ts` instead.
+ * Commit the deletion, quota change and a retry together. Try storage as soon
+ * as the commit succeeds. A crash or storage outage leaves the retry in place.
  */
 export async function deleteFile(authority: FileAuthority, id: string) {
   const where = fileWhere(authority, id)
-  const file = await findManagedFile(authority, where)
-  setAuditTarget({ type: 'file', id: file.id, name: file.name })
-  try {
-    const storage = await getStorageProvider()
-    await storage.deleteFile(file.path)
-    await recordAudit({
-      action: 'storage.deleted',
-      category: 'storage',
-      targetType: 'file',
-      targetId: file.id,
-      targetName: file.name,
+  const { userId, name } = await findManagedFile(authority, where)
+  setAuditTarget({ type: 'file', id, name })
+  const active = await getStorageProvider().catch(() => null)
+  const { file, target, job } = await prisma.$transaction(async (tx) => {
+    // Keep the global User -> File lock order, and use the exact row removed.
+    await lockUserRow(tx, userId)
+    const file = await tx.file.delete({ where })
+    await tx.user.update({
+      where: { id: userId },
+      data: { storageUsed: { decrement: file.size } },
     })
+    // As with deleteFiles, only legacy rows with no recorded target use the
+    // active provider. Unknown targets stay queued for operator recovery.
+    const target =
+      file.storageTarget === null
+        ? (active?.target ?? null)
+        : parseStorageTarget(file.storageTarget)
+    const job = await tx.storageDeletion.create({
+      data: {
+        ownerId: userId,
+        path: file.path,
+        provider: target?.provider ?? 'unknown',
+        target: target ?? {},
+        availableAt: new Date(Date.now() + STORAGE_DELETION_RETRY_MS),
+      },
+      select: { id: true },
+    })
+    return { file, target, job }
+  })
+  try {
+    if (!target) throw new Error('Storage provenance is unknown')
+    const storage =
+      active && sameStorageTarget(target, active.target)
+        ? active
+        : await getStorageProviderForTarget(target)
+    try {
+      await storage.deleteFile(file.path)
+    } catch (error) {
+      if (!isMissingObject(error)) throw error
+    }
   } catch (error) {
     await recordAudit({
       action: 'storage.delete_failed',
@@ -152,16 +182,25 @@ export async function deleteFile(authority: FileAuthority, id: string) {
       fileId: file.id,
       filePath: file.path,
     })
+    return
   }
-  await prisma.$transaction(async (tx) => {
-    // Lock the owner's row before the file row to match the global User -> File
-    // lock order used by uploads, folders, expiration and account updates.
-    await lockUserRow(tx, file.userId)
-    await tx.file.delete({ where })
-    await tx.user.update({
-      where: { id: file.userId },
-      data: { storageUsed: { decrement: file.size } },
+  // An unacknowledged job can safely run again. A worker that already
+  // claimed it owns its lease and will acknowledge the missing object.
+  await prisma.storageDeletion
+    .deleteMany({
+      where: { id: job.id, status: 'pending' },
     })
+    .catch(() => {
+      logger.warn('Could not clear the storage deletion retry', {
+        jobId: job.id,
+      })
+    })
+  await recordAudit({
+    action: 'storage.deleted',
+    category: 'storage',
+    targetType: 'file',
+    targetId: file.id,
+    targetName: file.name,
   })
 }
 
