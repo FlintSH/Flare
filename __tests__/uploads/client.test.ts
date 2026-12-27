@@ -17,6 +17,7 @@ import { TYPE_MISMATCH } from '@/lib/uploads/refusals'
 import {
   clearAccountResumeSessions,
   fingerprintFile,
+  lookupResumeSession,
   rememberResumeSession,
   resumeOptionsDigest,
   sha256Hex,
@@ -733,7 +734,7 @@ describe('chunked uploads', () => {
       expect((body as Blob).size).toBeLessThanOrEqual(64 * MiB)
   })
 
-  it('verifies every part hash before reusing a completed cross-reload session', async () => {
+  function stubResumeStorage() {
     const storage = new Map<string, string>()
     vi.stubGlobal('window', {
       localStorage: {
@@ -746,7 +747,155 @@ describe('chunked uploads', () => {
         },
       },
     })
+  }
 
+  async function savedUpload() {
+    stubResumeStorage()
+    const accountId = 'alice'
+    const options = { visibility: 'PRIVATE' as const }
+    const file = sized(10 * MiB + 1)
+    const fingerprint = await fingerprintFile(file)
+    const optionsDigest = resumeOptionsDigest(options)!
+    const saved = {
+      fingerprint,
+      optionsDigest,
+      uploadId: 'original',
+      partSize: 5 * MiB,
+      expiresAt: Date.now() + 3600_000,
+    }
+    rememberResumeSession(accountId, saved)
+    const lookup = () =>
+      lookupResumeSession(accountId, fingerprint, optionsDigest)
+    return { accountId, file, options, saved, lookup }
+  }
+
+  it('keeps a saved session during a status outage and retries before sending any bytes', async () => {
+    const { accountId, file, options, saved, lookup } = await savedUpload()
+    chunkServer({
+      status: (request) => request.respond(503, { error: 'Database offline' }),
+    })
+    await expect(
+      uploadFile(file, options, undefined, undefined, { accountId })
+    ).rejects.toMatchObject({ status: 503 })
+    expect(lookup()).toEqual(saved)
+    expect(FakeRequest.sent.map(({ method }) => method)).toEqual(['GET'])
+
+    // Retry after a reload. Only the last part had arrived before the outage.
+    let attempts = 0
+    const sha256 = await sha256Hex(new Uint8Array(1))
+    chunkServer({
+      status: (request) => {
+        if (++attempts === 1) return request.fail()
+        request.respond(200, {
+          data: {
+            size: file.size,
+            partSize: saved.partSize,
+            completed: false,
+            parts: [{ PartNumber: 3, ETag: '"last"', size: 1, sha256 }],
+          },
+        })
+      },
+    })
+    await expect(
+      uploadFile(file, options, undefined, undefined, {
+        accountId,
+        maxRetries: 1,
+        retryBaseMs: 0,
+      })
+    ).resolves.toEqual(uploaded)
+    expect(attempts).toBe(2)
+    expect(starts()).toHaveLength(0)
+    expect(partsSent('/api/').map(({ url }) => url)).toEqual([
+      '/api/files/chunks/original/part/1',
+      '/api/files/chunks/original/part/2',
+    ])
+    expect(JSON.parse(String(FakeRequest.sent.at(-1)!.body))).toEqual({
+      parts: [
+        { PartNumber: 1, ETag: '"etag-1"' },
+        { PartNumber: 2, ETag: '"etag-2"' },
+        { PartNumber: 3, ETag: '"last"' },
+      ],
+    })
+    expect(lookup()).toBeNull()
+  })
+
+  it('keeps the refreshed session deadline across a second interruption', async () => {
+    const { accountId, file, options, saved, lookup } = await savedUpload()
+    const expiresAt = saved.expiresAt + 12 * 3600_000
+    chunkServer({
+      status: (request) =>
+        request.respond(200, {
+          data: {
+            size: file.size,
+            partSize: saved.partSize,
+            completed: false,
+            parts: [],
+            expiresAt: new Date(expiresAt).toISOString(),
+          },
+        }),
+      part: (request) => request.respond(503, { error: 'Offline again' }),
+    })
+    await expect(
+      uploadFile(file, options, undefined, undefined, {
+        accountId,
+        partConcurrency: 1,
+      })
+    ).rejects.toMatchObject({ status: 503 })
+    expect(starts()).toHaveLength(0)
+    expect(lookup()).toEqual({ ...saved, expiresAt })
+  })
+
+  it('does not replace a newer session saved while checking the old one', async () => {
+    const { accountId, file, options, saved, lookup } = await savedUpload()
+    const newer = { ...saved, uploadId: 'newer' }
+    chunkServer({
+      status: (request) => {
+        rememberResumeSession(accountId, newer)
+        request.respond(200, {
+          data: {
+            size: file.size,
+            partSize: saved.partSize,
+            completed: false,
+            parts: [],
+          },
+        })
+      },
+      part: (request) => request.respond(503, { error: 'Offline again' }),
+    })
+    await expect(
+      uploadFile(file, options, undefined, undefined, {
+        accountId,
+        partConcurrency: 1,
+      })
+    ).rejects.toMatchObject({ status: 503 })
+    expect(starts()).toHaveLength(0)
+    expect(lookup()).toEqual(newer)
+  })
+
+  it('restarts an expired paused session even when its first part never arrived', async () => {
+    chunkServer({
+      part(request, number) {
+        if (request.url.includes('/expired/'))
+          return request.respond(404, { error: 'Upload not found.' })
+        request.respond(200, { data: { etag: `"etag-${number}"` } })
+      },
+    })
+    await expect(
+      uploadFile(sized(10 * MiB + 1), {}, undefined, undefined, {
+        resume: { uploadId: 'expired', partSize: 5 * MiB, parts: new Map() },
+        partConcurrency: 1,
+      })
+    ).resolves.toEqual(uploaded)
+    expect(starts()).toHaveLength(1)
+    expect(partsSent('/api/files/chunks/expired/')).toHaveLength(1)
+    expect(partsSent('/api/files/chunks/abc123/')).toHaveLength(3)
+    expect(FakeRequest.sent.at(-1)!.url).toBe(
+      '/api/files/chunks/abc123/complete'
+    )
+  })
+
+  it('verifies every part hash before reusing a completed cross-reload session', async () => {
+    stubResumeStorage()
     const size = 12 * MiB
     const partSize = 5 * MiB
     const bytesA = new Uint8Array(size)

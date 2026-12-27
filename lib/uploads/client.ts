@@ -571,16 +571,22 @@ async function inspectChunkSession(
   expectedPartSize: number,
   signal?: AbortSignal
 ): Promise<InspectedSession | null> {
+  // A temporary failure says nothing about whether the original upload was
+  // saved. Keep its pointer and retry the lookup before starting another.
+  const reply = await send(
+    'GET',
+    `/api/files/chunks/${encodeURIComponent(uploadId)}`,
+    null,
+    {},
+    undefined,
+    signal
+  )
+  if (!succeeded(reply)) {
+    const error = failure(reply, 'Couldn’t check the upload.')
+    if (isTransientError(error)) throw error
+    return null
+  }
   try {
-    const reply = await send(
-      'GET',
-      `/api/files/chunks/${encodeURIComponent(uploadId)}`,
-      null,
-      {},
-      undefined,
-      signal
-    )
-    if (!succeeded(reply)) return null
     const data = field(reply.body, 'data')
     if (field(data, 'size') !== file.size) return null
 
@@ -757,18 +763,16 @@ async function uploadInParts(
   const optDigest = accountId ? resumeOptionsDigest(options) : null
   let fingerprint: string | null = null
   let session: ChunkResumeState | null = transfer.resume ?? null
-  let resumed = Boolean(session && session.parts.size > 0)
+  let resumed = Boolean(session)
 
   // Try cross-reload resume when no in-memory session was handed in.
   if (!session && accountId && optDigest) {
     fingerprint = await fingerprintFile(file)
     const saved = lookupResumeSession(accountId, fingerprint, optDigest)
     if (saved) {
-      const inspected = await inspectChunkSession(
-        file,
-        saved.uploadId,
-        saved.partSize,
-        signal
+      const inspected = await withRetry(
+        () => inspectChunkSession(file, saved.uploadId, saved.partSize, signal),
+        { maxRetries, retryBaseMs, signal, onBackoff: transfer.onBackoff }
       )
       if (inspected?.kind === 'completed') {
         forgetResumeSession(accountId, saved.uploadId)
@@ -777,7 +781,19 @@ async function uploadInParts(
       }
       if (inspected?.kind === 'resumable') {
         session = inspected.session
-        resumed = inspected.session.parts.size > 0
+        resumed = true
+        // The status check renewed the server session. Don't replace a newer
+        // upload saved by another tab while the parts were being verified.
+        if (
+          session.expiresAt !== undefined &&
+          lookupResumeSession(accountId, fingerprint, optDigest)?.uploadId ===
+            saved.uploadId
+        ) {
+          rememberResumeSession(accountId, {
+            ...saved,
+            expiresAt: session.expiresAt,
+          })
+        }
       } else {
         forgetResumeSession(accountId, saved.uploadId)
       }
