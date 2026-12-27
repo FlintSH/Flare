@@ -92,8 +92,9 @@ class OCRQueue {
         logger.debug('OCR processing is disabled in settings, skipping queue', {
           fileId: task.fileId,
         })
+        // A manual reading can finish before this background task does.
         await prisma.file.updateMany({
-          where: { id: task.fileId },
+          where: { id: task.fileId, ocrText: null, ocrConfidence: null },
           data: {
             isOcrProcessed: true,
             ocrText: null,

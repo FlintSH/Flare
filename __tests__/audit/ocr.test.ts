@@ -113,6 +113,43 @@ describe('OCR audit lifecycle', () => {
     expect(recorded).toEqual([])
   })
 
+  it.each(['is unavailable', 'fails to download'])(
+    'does not restore a paused indexing request when the model %s',
+    async (reason) => {
+      if (reason === 'is unavailable') mocks.modelUsable.mockReturnValue(false)
+      else mocks.ensure.mockRejectedValue(new Error('download failed'))
+      // The indexer already owns the request. Pause can remove it while
+      // this task waits for the model.
+      expect(
+        await processImageOCRTask({
+          fileId: 'file-1',
+          filePath: 'a.png',
+          byIndexer: true,
+        })
+      ).toMatchObject({ success: false, waiting: true })
+      expect(mocks.executeRaw).not.toHaveBeenCalled()
+      expect(mocks.recognize).not.toHaveBeenCalled()
+      expect(recorded).toEqual([])
+    }
+  )
+
+  it('skips recognition and audit events for a file deleted while queued', async () => {
+    mocks.findUnique.mockResolvedValue(null)
+    mocks.recognize.mockRejectedValue(new Error('no such file'))
+    expect(
+      await processImageOCRTask({ fileId: 'file-1', filePath: 'a.png' })
+    ).toEqual({
+      success: false,
+      error: 'The file was deleted',
+      unreadable: true,
+    })
+    expect(mocks.recognize).not.toHaveBeenCalled()
+    expect(mocks.update).not.toHaveBeenCalled()
+    expect(mocks.executeRaw).not.toHaveBeenCalled()
+    expect(mocks.logError).not.toHaveBeenCalled()
+    expect(recorded).toEqual([])
+  })
+
   it('records named start/completion with aggregate confidence and text length, never recognized content', async () => {
     const result = await processImageOCRTask({
       fileId: 'file-1',
@@ -171,7 +208,7 @@ describe('OCR audit lifecycle', () => {
     // Text an older model read stays: only an image without any is
     // marked as having none.
     expect(mocks.updateMany).toHaveBeenLastCalledWith({
-      where: { id: 'file-1', ocrConfidence: null },
+      where: { id: 'file-1', ocrText: null, ocrConfidence: null },
       data: { isOcrProcessed: true, ocrText: null },
     })
     expect(mocks.update).not.toHaveBeenCalled()

@@ -1,3 +1,6 @@
+import { cpSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { Readable } from 'node:stream'
 import sharp from 'sharp'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
@@ -69,4 +72,36 @@ describe('images OCR refuses', () => {
     expect(noModel).not.toBeInstanceOf(Unreadable)
     expect(noModel.message).toContain('/nonexistent-model')
   })
+})
+
+it('retries a failed model load and keeps concurrent OCR replies and progress separate', async () => {
+  const folder = mkdtempSync(join(tmpdir(), 'flare-ocr-model-'))
+  const fixtures = join(process.cwd(), 'scripts/docker/verify')
+  try {
+    // A fresh worker with an empty model directory. The tiny local ONNX
+    // fixtures read coloured blocks as letters, without a model download.
+    vi.stubEnv('FLARE_OCR_MODEL_DIR', folder)
+    vi.resetModules()
+    const { recognizeStoredImage: recognize } =
+      await import('@/lib/ocr/recognizer')
+    files.set('blocks.png', readFileSync(join(fixtures, 'samples/blocks.png')))
+    files.set('blank.png', await blank(200, 200).png().toBuffer())
+    await expect(recognize('blocks.png')).rejects.toThrow('detection.onnx')
+    cpSync(join(fixtures, 'models/ocr'), folder, { recursive: true })
+
+    const found: number[] = []
+    const empty: number[] = []
+    const [letters, white] = await Promise.all([
+      recognize('blocks.png', (lines) => found.push(lines)),
+      recognize('blank.png', (lines) => empty.push(lines)),
+    ])
+    expect(letters).toMatchObject({ text: 'FLARE', lines: 1 })
+    expect(letters.confidence).toBeGreaterThan(50)
+    expect(white).toEqual({ text: '', lines: 0, confidence: 0 })
+    expect(found).toEqual([1])
+    expect(empty).toEqual([0])
+  } finally {
+    vi.unstubAllEnvs()
+    rmSync(folder, { recursive: true, force: true })
+  }
 })

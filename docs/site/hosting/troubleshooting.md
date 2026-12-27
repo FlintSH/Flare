@@ -221,9 +221,11 @@ OCR needs its model before it reads anything. If **Settings → General → Sear
 
 With `audit.read`, filter [Audit log](/admin/audit) for the relevant file and processing outcomes, then compare the timestamps with worker diagnostics. Recorded OCR events retain outcomes rather than extracted text.
 
-Expiration is a background action; an unavailable process cannot apply it on schedule. Email, webhook, and account storage-cleanup jobs use durable queues and retries, while image OCR work has process-local queue state. A green `/api/health` response does not certify that any of these jobs succeeded.
+Flare checks expiration when someone opens a file, even if the worker has yet to apply the scheduled action. Email, webhooks, storage cleanup and background indexing keep their queues in the database. A green `/api/health` response cannot tell you whether those jobs succeeded.
 
-Each Flare process reads one image at a time. Automatic OCR after upload and **Extract text** requests share that queue, so a burst of uploads delays manual requests and the reverse. A request waits up to 60 seconds and then answers `202` while reading continues. At most ten new images wait to be read, and at most 30 requests wait for results at once, including requests for an image that is already being read; more get `503`. Each account, or client address for anonymous visitors, can start 20 readings per 10 minutes before getting `429`. After a failed reading, Flare waits 5 minutes before trying that image again. All of this state is in memory: a restart clears it, and queued work that hadn't finished is not resumed. Ask for **Extract text** again after a restart. Correct client addresses depend on your [proxy configuration](/hosting/reverse-proxy).
+Each Flare process reads one image at a time. Uploads and **Extract text** share that queue. A request waits up to 60 seconds and then answers `202` while reading continues. Up to ten new manual readings can wait in the queue. At most 30 requests can wait for results at once, including requests for an image already being read. Further requests get `503`. Each account, or client address for anonymous visitors, can start 20 readings per 10 minutes before getting `429`. Correct client addresses depend on your [proxy configuration](/hosting/reverse-proxy).
+
+The manual queue and its five-minute cooldown after a failed reading live in memory. After a restart, try **Extract text** again. With **Read text in images** on, Flare also saves work waiting for the model or a retry after a temporary failure in the [indexing queue](/admin/#index-existing-files). Pausing indexing removes waiting requests. A failed retry keeps any earlier text.
 
 ## Archive operations fail or stay busy
 
