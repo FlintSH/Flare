@@ -25,7 +25,7 @@ import { DEFAULT_CONFIG } from '@/lib/config'
 
 const mocks = vi.hoisted(() => ({
   file: undefined as unknown,
-  folder: undefined as unknown,
+  folder: undefined as { id: string; name: string } | undefined,
   sharedFiles: [] as unknown[],
   themeMode: 'dark' as 'dark' | 'light' | 'system',
 }))
@@ -66,8 +66,16 @@ vi.mock('@/lib/database/prisma', () => ({
     },
     user: { findUnique: async () => null },
     vaultFolder: { findUnique: async () => mocks.folder },
-    $queryRaw: async ([sql]: TemplateStringsArray) =>
-      sql.includes('count(') ? [{ total: 1 }] : mocks.sharedFiles,
+    $queryRaw: async () =>
+      mocks.folder
+        ? [
+            {
+              name: mocks.folder.name,
+              total: mocks.sharedFiles.length,
+              files: mocks.sharedFiles,
+            },
+          ]
+        : [],
   },
 }))
 vi.mock('@/lib/config', async (importOriginal) => {
@@ -508,7 +516,7 @@ describe('shared folder thumbnails', () => {
         urlPath: '/owner/harbor.jpg',
         mimeType: 'image/jpeg',
         size: 1.2,
-        password: null,
+        hasPassword: false,
       },
     ]
     const response = await renderSharedFolderPage(
