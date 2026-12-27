@@ -53,12 +53,22 @@ export function userListQuery(searchParams: URLSearchParams): UserListQuery {
 export async function listUsers(
   query: UserListQuery
 ): Promise<{ data: UserResponse[]; pagination: PaginationMeta }> {
-  const search = escapeLike(
-    Array.from((query.search || '').trim())
-      .slice(0, 200)
-      .join('')
-  )
+  const rawSearch = Array.from((query.search || '').trim())
+    .slice(0, 200)
+    .join('')
   const { roleId } = query
+  if (rawSearch.includes('\0') || roleId?.includes('\0')) {
+    const { page, pages, limit } = pageWindow(
+      0,
+      { page: query.page ?? 0, limit: query.limit ?? 0 },
+      { defaultLimit: 25, maxLimit: 100 }
+    )
+    return {
+      data: [],
+      pagination: { total: 0, pageCount: pages, page, limit },
+    }
+  }
+  const search = escapeLike(rawSearch)
   return readSnapshot(async (tx) => {
     const everyone = await tx.role.findUnique({
       where: { systemKey: EVERYONE_ROLE },

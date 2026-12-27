@@ -33,6 +33,7 @@ export function fileListFilters(
     conditions.push(where)
     sqlConditions.push(sql)
   }
+  const noMatch = () => add({ id: { in: [] } }, Prisma.sql`FALSE`)
 
   const idFilters = params.getAll('ids')
   if (idFilters.length) {
@@ -56,6 +57,7 @@ export function fileListFilters(
       WHERE folder.id = f."vaultFolderId" AND folder."userId" = ${userId})`
     if (folder === UNFILED)
       add({ folder: { isNot: { userId } } }, Prisma.sql`NOT ${ownedFolder}`)
+    else if (folder.includes('\0')) noMatch()
     else
       add(
         { folderId: folder, folder: { userId } },
@@ -73,6 +75,7 @@ export function fileListFilters(
           WHERE ft."fileId" = f.id AND ft.excluded = false
             AND tag."userId" = f."userId")`
       )
+    else if (tag.includes('\0')) noMatch()
     else
       add(
         { tags: { some: { tagId: tag, excluded: false, tag: { userId } } } },
@@ -84,7 +87,14 @@ export function fileListFilters(
   }
 
   const search = params.get('search') || ''
-  if (search) {
+  if (search && search.includes('\0')) {
+    if (visualIds.length)
+      add(
+        { id: { in: [...visualIds] } },
+        Prisma.sql`f.id IN (${Prisma.join(visualIds)})`
+      )
+    else noMatch()
+  } else if (search) {
     const literal = escapeLike(search)
     const pattern = `%${literal}%`
     // The text index holds lowercase text in groups of three letters or digits.
@@ -107,12 +117,16 @@ export function fileListFilters(
     )
   }
 
-  const types = params.get('types')?.split(',') || []
-  if (types.length)
-    add(
-      { mimeType: { in: types } },
-      Prisma.sql`f."mimeType" IN (${Prisma.join(types)})`
-    )
+  const rawTypes = params.get('types')?.split(',') || []
+  if (rawTypes.length) {
+    const types = rawTypes.filter((type) => !type.includes('\0'))
+    if (types.length)
+      add(
+        { mimeType: { in: types } },
+        Prisma.sql`f."mimeType" IN (${Prisma.join(types)})`
+      )
+    else noMatch()
+  }
 
   const dateFrom = params.get('dateFrom')
   const dateTo = params.get('dateTo')

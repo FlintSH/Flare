@@ -274,6 +274,13 @@ export async function accountFilesPage(
   query: AccountFileQuery
 ) {
   const visibility = visibilityFilter(query.visibility)
+  if (query.search.includes('\0') || query.type.includes('\0')) {
+    const { page, pages, limit } = pageWindow(0, query, {
+      defaultLimit: 10,
+      maxLimit: 100,
+    })
+    return { files: [], pagination: { total: 0, pages, page, limit } }
+  }
   const search = {
     contains: escapeLike(query.search),
     mode: 'insensitive' as const,

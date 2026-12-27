@@ -190,6 +190,14 @@ export async function listAccountShortLinks(
   userId: string,
   query: { page?: number; offset?: number; limit: number; search: string }
 ): Promise<AccountShortLinkPage> {
+  if (query.search.includes('\0')) {
+    const { page, pages, limit } = pageWindow(
+      0,
+      { page: 1, ...query },
+      { defaultLimit: 10, maxLimit: 100 }
+    )
+    return { urls: [], pagination: { total: 0, pages, page, limit } }
+  }
   const where: Prisma.ShortenedUrlWhereInput = {
     userId,
     ...(query.search ? linkSearch(query.search) : {}),

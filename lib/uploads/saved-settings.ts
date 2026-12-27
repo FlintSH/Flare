@@ -7,7 +7,7 @@ import { uploadProfileOptionsSchema } from './schema'
 
 /** A folder a link to Upload names, if it is the account's. */
 export async function ownFolder(userId: string, id: string | null) {
-  if (!id) return null
+  if (!id || id.includes('\0')) return null
   return prisma.vaultFolder.findFirst({
     where: { id, userId },
     select: { id: true, name: true },
