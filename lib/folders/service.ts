@@ -40,28 +40,20 @@ export function folderView(
 }
 
 export async function listFolders(userId: string) {
-  // The counts come from a second query limited to this account's files.
-  // Selecting `_count` with the list made PostgreSQL group the files of every
-  // account on the instance before joining this account's folders.
-  const { _count: _, ...fields } = folderViewSelect
-  const [folders, counts] = await Promise.all([
-    prisma.vaultFolder.findMany({
-      where: { userId },
-      orderBy: [{ normalizedName: 'asc' }, { id: 'asc' }],
-      select: fields,
-    }),
-    prisma.file.groupBy({
-      by: ['folderId'],
-      where: { userId, folderId: { not: null } },
-      _count: { _all: true },
-    }),
-  ])
-  const files = new Map(
-    counts.map((count) => [count.folderId, count._count._all])
-  )
-  return folders.map((folder) =>
-    folderView({ ...folder, _count: { files: files.get(folder.id) ?? 0 } })
-  )
+  // Keep the folder and count on one snapshot. Group only this account's
+  // files, so the join doesn't count every folder on the instance.
+  return prisma.$queryRaw<FolderView[]>`
+    SELECT folder.id, folder.name, folder."parentId", folder."shareToken",
+      COALESCE(totals.files, 0) AS "fileCount"
+    FROM "VaultFolder" folder
+    LEFT JOIN (
+      SELECT "vaultFolderId", count(*)::int AS files
+      FROM "File" WHERE "userId" = ${userId} AND "vaultFolderId" IS NOT NULL
+      GROUP BY "vaultFolderId"
+    ) totals ON totals."vaultFolderId" = folder.id
+    WHERE folder."userId" = ${userId}
+    ORDER BY folder."normalizedName", folder.id
+  `
 }
 
 /** The caller must hold the owner's row lock when using this before a write. */

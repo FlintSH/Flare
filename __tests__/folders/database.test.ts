@@ -757,6 +757,117 @@ suite('vault folders against disposable PostgreSQL', () => {
     ).toBe(404)
   })
 
+  it('keeps the 48-file boundary stable for shared files uploaded together', async () => {
+    const userId = 'folder-owner'
+    const { id: folderId } = await newFolder('Batch')
+    const { shareToken } = await service.updateFolder(userId, folderId, {
+      sharing: true,
+    })
+    const read = (page: number) => shared.getSharedFolder(shareToken!, page)
+    expect(await read(1)).toMatchObject({ total: 0, pageCount: 0, files: [] })
+    const ids = Array.from({ length: 49 }, () => randomUUID()).sort()
+    await prisma.file.createMany({
+      data: ids.toReversed().map((id) => ({
+        id,
+        userId,
+        folderId,
+        name: id,
+        path: id,
+        urlPath: '/' + id,
+        size: 1,
+        mimeType: 'text/plain',
+        uploadedAt: new Date('2026-01-01'),
+      })),
+    })
+    const first = await read(1)
+    expect(first).toMatchObject({ page: 1, total: 49, pageCount: 2 })
+    expect(first!.files.map(({ id }) => id)).toEqual(ids.slice(0, 48))
+    expect(await read(2)).toMatchObject({
+      page: 2,
+      total: 49,
+      pageCount: 2,
+      files: [{ id: ids[48] }],
+    })
+    await prisma.file.delete({ where: { id: ids[0] } })
+    expect(await read(2)).toMatchObject({ total: 48, pageCount: 1, files: [] })
+    expect((await read(1))!.files.map(({ id }) => id)).toEqual(ids.slice(1))
+  })
+
+  it.each(['directory', 'shared page'])(
+    'keeps the %s on one revision when a link is revoked and a file arrives',
+    async (surface) => {
+      const database = await import('@/lib/database/prisma')
+      const userId = 'folder-owner'
+      const folder = await newFolder('Before')
+      const original = await file({ folderId: folder.id })
+      const { shareToken } = await service.updateFolder(userId, folder.id, {
+        sharing: true,
+      })
+      const changed = Promise.withResolvers<void>()
+      let first = true
+      const reader = prisma.$extends({
+        query: {
+          async $allOperations({ operation, args, query }) {
+            // Hold a parallel count until the second connection has committed.
+            if (operation === 'groupBy') await changed.promise
+            const result = await query(args)
+            if (first) {
+              first = false
+              try {
+                await prisma.$transaction(async (tx) => {
+                  await tx.vaultFolder.update({
+                    where: { id: folder.id },
+                    data: {
+                      name: 'After',
+                      normalizedName: 'after',
+                      shareToken: null,
+                    },
+                  })
+                  await tx.file.create({
+                    data: {
+                      userId,
+                      folderId: folder.id,
+                      visibility: 'PUBLIC',
+                      name: 'Never shared',
+                      path: 'later',
+                      urlPath: '/later',
+                      mimeType: 'text/plain',
+                      size: 1,
+                    },
+                  })
+                })
+              } finally {
+                changed.resolve()
+              }
+            }
+            return result
+          },
+        },
+      })
+      const useReader = vi.spyOn(database, 'prisma', 'get')
+      useReader.mockReturnValue(reader as unknown as typeof prisma)
+      try {
+        if (surface === 'directory') {
+          expect(await service.listFolders(userId)).toEqual([
+            { ...folder, fileCount: 1, shareToken },
+          ])
+        } else {
+          expect(await shared.getSharedFolder(shareToken!)).toMatchObject({
+            name: 'Before',
+            total: 1,
+            files: [{ id: original.id }],
+          })
+        }
+      } finally {
+        useReader.mockRestore()
+      }
+      expect(await shared.getSharedFolder(shareToken!)).toBeNull()
+      expect(await service.listFolders(userId)).toEqual([
+        { ...folder, name: 'After', fileCount: 2, shareToken: null },
+      ])
+    }
+  )
+
   it('shares only direct public files, keeps protected metadata hidden, and revokes old tokens', async () => {
     const photos = await newFolder('Photos')
     const child = await newFolder('Hidden child', photos.id)
