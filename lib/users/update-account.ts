@@ -35,8 +35,6 @@ const refusals = {
 
 export interface AccountEditor {
   kind: keyof typeof refusals
-  /** Whether account email is enabled, which makes addresses unique in any letter case. */
-  emailEnabled: boolean
   /**
    * Proves the person may make this edit, once the account row is locked:
    * with the account as it now stands, and the transaction, to read what
@@ -96,13 +94,7 @@ export async function updateAccount<Select extends Prisma.UserSelect>(
       { urlId: urlIdChanged, vanityId: Boolean(edit.vanityId) }
     )
   const roles = await editor.roles?.(account)
-  if (
-    emailChanged &&
-    !(await claimEmail(tx, edit.email!, {
-      accountId: account.id,
-      anyCase: editor.emailEnabled,
-    }))
-  )
+  if (emailChanged && !(await claimEmail(tx, edit.email!, account.id)))
     throw new HttpError(400, refuse.emailTaken)
   const credentials =
     emailChanged || edit.password !== undefined

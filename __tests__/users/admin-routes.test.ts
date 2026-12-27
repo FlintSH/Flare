@@ -257,7 +257,7 @@ describe('POST /api/users', () => {
       roleIds: undefined,
       emailExempt: false,
     })
-    expect(email).toEqual({ verifyWith: enabled })
+    expect(email).toEqual(enabled)
     expect(mocks.requireActorPermission.mock.calls).toEqual([
       [mocks.tx, 'operator', 'users.create'],
     ])
@@ -681,7 +681,7 @@ describe('administrator account update serialization', () => {
     expect(mocks.createAccount).toHaveBeenCalledWith(
       mocks.tx,
       expect.objectContaining({ email: target.email, emailExempt: false }),
-      { verifyWith: currentConfig }
+      currentConfig
     )
   })
 
@@ -811,9 +811,7 @@ describe('administrator account update serialization', () => {
     expect(mocks.tx.user.update).not.toHaveBeenCalled()
   })
 
-  // Without account email, addresses are unique only as written, which the
-  // database enforces too: the duplicate was a server error before.
-  it('refuses an address another account uses as written while email is disabled', async () => {
+  it('refuses an address another account uses in any letter case while email is disabled', async () => {
     mocks.getEmailConfigForUpdate.mockResolvedValue(
       structuredClone(DEFAULT_EMAIL_CONFIG)
     )
@@ -829,7 +827,10 @@ describe('administrator account update serialization', () => {
       'Requested@example.com'
     )
     expect(mocks.tx.user.findFirst).toHaveBeenCalledWith({
-      where: { id: { not: target.id }, email: 'Requested@example.com' },
+      where: {
+        id: { not: target.id },
+        email: { equals: 'Requested@example.com', mode: 'insensitive' },
+      },
       select: { id: true },
     })
     expect(mocks.tx.user.update).not.toHaveBeenCalled()

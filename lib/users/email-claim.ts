@@ -34,20 +34,35 @@ export async function findAccountByEmail<Select extends Prisma.UserSelect>(
 }
 
 /**
+ * The account a typed sign-in address names: the one holding it exactly as
+ * written, otherwise the only one using it in any letter case.
+ */
+export async function findSignInAccount<Select extends Prisma.UserSelect>(
+  db: Lookup,
+  email: string,
+  select: Select
+) {
+  return (
+    (await db.user.findUnique({ where: { email }, select })) ??
+    (await findAccountByEmail(db, email, select))
+  )
+}
+
+/**
  * Holds a sign-in address until the transaction ends and says whether it is
- * free for `accountId` (or a new account): no other account may use it as
- * written, nor in any letter case while account email is enabled (`anyCase`).
+ * free for `accountId` (or a new account): no other account may use it in any
+ * letter case.
  */
 export async function claimEmail(
   tx: Prisma.TransactionClient,
   email: string,
-  { accountId, anyCase }: { accountId?: string; anyCase: boolean }
+  accountId?: string
 ) {
   await lockEmailAddress(tx, email)
   const holder = await tx.user.findFirst({
     where: {
       ...(accountId ? { id: { not: accountId } } : {}),
-      email: anyCase ? sameAddress(email) : email,
+      email: sameAddress(email),
     },
     select: { id: true },
   })

@@ -111,6 +111,9 @@ vi.mock('@/lib/database/prisma', async () => {
       roles.find((role) => role.systemKey === where.systemKey)
     ),
   }
+  type AnyCase = { equals: string; mode: 'insensitive' }
+  const usesAddress = (row: StoredUser, { equals }: AnyCase) =>
+    row.email?.toLowerCase() === equals.replace(/\\(.)/g, '$1').toLowerCase()
   const user = {
     findUnique: vi.fn(async ({ where }: { where: UserWhere }) => {
       const row = db.rows.find((candidate) =>
@@ -126,21 +129,29 @@ vi.mock('@/lib/database/prisma', async () => {
       async ({
         where,
       }: {
-        where?: { email?: string; id?: { not: string } }
+        where?: { email?: AnyCase; id?: { not: string } }
       } = {}) => {
         const row = db.rows.find(
           (candidate) =>
-            (where?.email === undefined || candidate.email === where.email) &&
+            (!where?.email || usesAddress(candidate, where.email)) &&
             candidate.id !== where?.id?.not
         )
         return row ? { id: row.id } : null
       }
     ),
-    // Accounts holding a URL ID a new account could draw.
+    // Accounts using an address, or holding a URL ID a new account could draw.
     findMany: vi.fn(
-      async ({ where }: { where: { OR: [{ urlId: { in: string[] } }] } }) =>
+      async ({
+        where,
+      }: {
+        where: { email: AnyCase } | { OR: [{ urlId: { in: string[] } }] }
+      }) =>
         db.rows
-          .filter((row) => where.OR[0].urlId.in.includes(row.urlId))
+          .filter((row) =>
+            'email' in where
+              ? usesAddress(row, where.email)
+              : where.OR[0].urlId.in.includes(row.urlId)
+          )
           .map((row) => ({ id: row.id, urlId: row.urlId, vanityId: null }))
     ),
     create: vi.fn(async ({ data }: { data: CreateUserData }) => {

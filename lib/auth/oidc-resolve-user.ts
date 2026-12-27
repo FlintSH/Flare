@@ -15,7 +15,6 @@ interface OidcConfig {
   autoProvision: boolean
   requireEmailVerified: boolean
   trustEmail?: boolean
-  emailEnabled?: boolean
 }
 
 export type OidcResolveResult =
@@ -100,20 +99,16 @@ export async function resolveOidcUser(
 
   const created = await prisma.$transaction(async (tx) => {
     await lockRoleChanges(tx)
-    return createAccount(
-      tx,
-      {
-        email,
-        name: profile.name || email.split('@')[0],
-        image: profile.picture,
-        oidcSubject: profile.sub,
-        emailVerified: profile.email_verified === true ? new Date() : undefined,
-        ...(config.trustEmail && profile.email_verified === true
-          ? { emailVerifiedFor: email, emailVerificationSource: 'oidc' }
-          : {}),
-      },
-      { enabled: config.emailEnabled === true }
-    )
+    return createAccount(tx, {
+      email,
+      name: profile.name || email.split('@')[0],
+      image: profile.picture,
+      oidcSubject: profile.sub,
+      emailVerified: profile.email_verified === true ? new Date() : undefined,
+      ...(config.trustEmail && profile.email_verified === true
+        ? { emailVerifiedFor: email, emailVerificationSource: 'oidc' }
+        : {}),
+    })
   })
 
   if (!created) return { ok: false, reason: 'account_exists' }

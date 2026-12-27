@@ -25,8 +25,6 @@ export interface CredentialChange {
   email?: string
   /** A new password, as `hashPassword` stores it. */
   password?: string
-  /** Whether account email is enabled, which decides how an address is claimed. */
-  emailEnabled: boolean
   /** Proves the person may make the change, once the account row is locked. */
   prove?: AccountEditor['prove']
 }
@@ -56,7 +54,7 @@ export function saveProfile(
   tx: Prisma.TransactionClient,
   seen: User,
   settings: ProfileSettings,
-  credentials: CredentialChange = { emailEnabled: false }
+  credentials: CredentialChange = {}
 ) {
   return updateAccount(
     tx,
@@ -80,7 +78,6 @@ export function saveProfile(
     },
     {
       kind: 'self',
-      emailEnabled: credentials.emailEnabled,
       prove: credentials.prove,
     },
     profileSelect

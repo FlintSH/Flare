@@ -83,7 +83,7 @@ export const POST = api(async (request) => {
         roleIds: redeemed?.roleIds,
         inviteId: redeemed?.id,
       },
-      { verifyWith: emailConfig }
+      emailConfig
     )
     if (!created) throw new HttpError(400, 'User already exists')
     return { user: created, redeemed }

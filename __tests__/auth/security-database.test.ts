@@ -239,6 +239,32 @@ suite('account security against disposable PostgreSQL', () => {
       })
     ).toBeNull()
   })
+  it('signs in with a password in any letter case, and with legacy case variants only as saved', async () => {
+    const signIn = async (email: string, typed = 'correct test password') =>
+      (await authorizeProvider()({ email, password: typed }))?.id ?? null
+    expect(await signIn('Test@Example.INVALID')).toBe('security-owner')
+    expect(await signIn('t_st@example.invalid')).toBeNull()
+    expect(await signIn('TEST@example.invalid', 'wrong password')).toBeNull()
+    // The failed attempt is in the history of the account it was aimed at.
+    expect(await prisma.loginAttempt.findFirstOrThrow()).toMatchObject({
+      userId: 'security-owner',
+      outcome: 'failure',
+    })
+
+    await prisma.user.create({
+      data: {
+        id: 'case-variant',
+        email: 'Test@example.invalid',
+        password,
+        urlId: 'case-variant',
+        uploadToken: 'case-variant',
+      },
+    })
+    expect(await signIn('test@example.invalid')).toBe('security-owner')
+    expect(await signIn('Test@example.invalid')).toBe('case-variant')
+    expect(await signIn('TEST@example.invalid')).toBeNull()
+  })
+
   it('blocks OIDC and weak JWT sessions even when a session version matches', async () => {
     const config = await (await import('@/lib/config')).getConfig()
     const issuer = config.settings.general.oidc.issuer.replace(/\/+$/, '')

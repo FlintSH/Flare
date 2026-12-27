@@ -116,7 +116,9 @@ The account form requires a name of at least one character and a valid email. A 
 
 Accounts you create follow the instance verification policy unless **Accounts created by administrators** is set to **Exempt from required verification**. With email enabled and either recovery or verification on, Flare queues a verification link even for an exempt account. The person still needs a way to sign in. If the [daily email limit](./email#limits-and-delivery-history) prevents Flare from queuing the link, no account is created.
 
-With email enabled, an address another account uses in any capitalization is refused with **Email already exists**. Only capitalization is ignored: `a_b@example.com` and `axb@example.com` are different addresses.
+An address another account uses in any capitalization is refused with **Email already exists**, whether or not account email is enabled. Only capitalization is ignored: `a_b@example.com` and `axb@example.com` are different addresses.
+
+People can type their address in any capitalization when they sign in. Accounts from earlier versions can still have addresses that differ only in capitalization. Each of them signs in with its address exactly as saved; any other capitalization is refused. To end the ambiguity, give one of the accounts a different address or delete it.
 
 ## Edit identity and links
 

@@ -11,6 +11,7 @@ import {
   needsPasswordRehash,
   verifyPassword,
 } from '@/lib/security/password-hash'
+import { findSignInAccount } from '@/lib/users/email-claim'
 
 import type { AuthJWT } from './jwt'
 import {
@@ -118,14 +119,11 @@ const authorizePassword: Authorize = async (credentials, headers) => {
           `password-account:${credentials.email!.trim().toLowerCase()}`,
           30
         )
-        const user = await prisma.user.findUnique({
-          where: { email: credentials.email },
-          select: {
-            id: true,
-            email: true,
-            password: true,
-            sessionVersion: true,
-          },
+        const user = await findSignInAccount(prisma, credentials.email!, {
+          id: true,
+          email: true,
+          password: true,
+          sessionVersion: true,
         })
         if (
           !user?.password ||
@@ -288,7 +286,6 @@ export async function resolveSsoSignIn(
       autoProvision: oidcConfig.autoProvision,
       requireEmailVerified: oidcConfig.requireEmailVerified,
       trustEmail: emailConfig.enabled && emailConfig.verification.trustOidc,
-      emailEnabled: emailConfig.enabled,
     }
   )
 

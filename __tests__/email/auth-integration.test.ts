@@ -330,7 +330,7 @@ describe.skipIf(!authDatabaseUrl)(
               tx,
               await tx.user.findUniqueOrThrow({ where: { id: account.id } }),
               { name: 'Renamed', password: edited },
-              { kind: 'self', emailEnabled: true },
+              { kind: 'self' },
               { id: true }
             )
           )
@@ -455,6 +455,42 @@ describe.skipIf(!authDatabaseUrl)(
           where: { email: { equals: email, mode: 'insensitive' } },
         })
       ).toBe(1)
+    })
+
+    it('refuses an address in another letter case while email is off, for sign-ups and edits', async () => {
+      state.config = { ...config, enabled: false }
+      const other = await user()
+      const id = randomUUID()
+      const email = `Sam-${id}@example.com`
+      const signUp = (address: string) =>
+        register(
+          request({ email: address, name: 'S', password: 'signup-password' })
+        )
+      expect((await signUp(email)).status).toBe(200)
+      const refused = await signUp(email.toLowerCase())
+      expect(refused.status).toBe(400)
+      expect(await refused.json()).toMatchObject({
+        error: 'User already exists',
+      })
+
+      const edit = (account: User, address: string) =>
+        prisma.$transaction((tx) =>
+          updateAccount(
+            tx,
+            account,
+            { email: address },
+            { kind: 'self' },
+            { email: true }
+          )
+        )
+      await expect(edit(other, email.toUpperCase())).rejects.toThrow(
+        'Email already taken'
+      )
+      // The holder may still change the letter case of its own address.
+      const holder = await prisma.user.findUniqueOrThrow({ where: { email } })
+      expect(await edit(holder, email.toLowerCase())).toEqual({
+        email: email.toLowerCase(),
+      })
     })
 
     it('reads underscores and percent signs in an address literally, not as wildcards', async () => {
