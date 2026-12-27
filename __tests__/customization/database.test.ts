@@ -1626,6 +1626,72 @@ suite('customization contracts against disposable PostgreSQL', () => {
     abort.mockRestore()
   })
 
+  it.each(['queued', 'removed', 'queued after a lost reply'] as const)(
+    'keeps a deleted chunk upload closed when its bytes are %s',
+    async (state) => {
+      await routeFixture()
+      const { deleteFiles, deleteFile } = await import('@/lib/files/manage')
+      const { PUT } =
+        await import('@/app/api/files/chunks/[uploadId]/part/[partNumber]/route')
+      const { POST } =
+        await import('@/app/api/files/chunks/[uploadId]/complete/route')
+      const { GET } = await import('@/app/api/files/chunks/[uploadId]/route')
+      const text = 'Do not publish this file again.'
+      const {
+        data: { uploadId },
+        metadata,
+      } = await startChunk(text)
+      const url = `/api/files/chunks/${uploadId}`
+      const session = { params: Promise.resolve({ uploadId }) }
+      const send = () =>
+        PUT(
+          new Request(`http://localhost${url}/part/1`, {
+            method: 'PUT',
+            body: text,
+          }),
+          { params: Promise.resolve({ uploadId, partNumber: '1' }) }
+        )
+      const sent = await send()
+      expect(sent.status).toBe(200)
+      const parts = [{ ETag: (await sent.json()).data.etag, PartNumber: 1 }]
+      const finish = () =>
+        POST(jsonRequest(`${url}/complete`, { parts }), session)
+      const chunks = await import('@/lib/uploads/chunks')
+      const inFlight = await chunks.getUploadMetadata(uploadId)
+      const created = await finish()
+      expect(created.status).toBe(200)
+      const { id } = await created.json()
+      expect((await (await finish()).json()).id).toBe(id)
+      const userId = 'owner-one'
+      const path = metadata.fileKey
+      if (state !== 'removed') {
+        expect(await deleteFiles(userId, [id])).toEqual([id])
+        expect(await readFile(path, 'utf8')).toBe(text)
+        expect(await prisma.storageDeletion.count({ where: { path } })).toBe(1)
+      } else {
+        await deleteFile({ as: 'owner', userId }, id)
+        await expect(stat(path)).rejects.toMatchObject({ code: 'ENOENT' })
+      }
+
+      if (state === 'queued after a lost reply') {
+        // The server stopped after commit but before recording completion on disk.
+        await chunks.saveUploadMetadata(uploadId, inFlight!)
+        expect.soft((await finish()).status).toBe(404)
+        expect(await prisma.file.count({ where: { path } })).toBe(0)
+        return
+      }
+      const status = await GET(jsonRequest(url, undefined, 'GET'), session)
+      expect.soft(status.status).toBe(404)
+      expect.soft((await finish()).status).toBe(404)
+      expect.soft((await send()).status).toBe(404)
+      expect(await prisma.file.count({ where: { path } })).toBe(0)
+      expect(
+        (await prisma.user.findUniqueOrThrow({ where: { id: userId } }))
+          .storageUsed
+      ).toBe(0)
+    }
+  )
+
   it('keeps a chunk upload finished without one of its parts, and completes it once that is sent', async () => {
     const pieces = ['First part, ', 'the second, ', 'and the last.']
     const text = pieces.join('')

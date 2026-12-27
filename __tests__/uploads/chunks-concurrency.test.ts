@@ -51,6 +51,7 @@ vi.mock('@/lib/http/access', () => ({
 vi.mock('@/lib/database/prisma', () => {
   const makeTx = () => ({
     $executeRaw: vi.fn(async () => 1),
+    storageDeletion: { findFirst: vi.fn(async () => null) },
     file: {
       findFirst: vi.fn(async () => mocks.committedFile),
     },
@@ -394,6 +395,38 @@ describe('chunked upload concurrency & cleanup invariants', () => {
       })
     }
   )
+
+  it('prefers the committed file when a part listing arrives late with earlier bytes', async () => {
+    const { chunks, metadata } = await seedSession('listedlate')
+    const part = {
+      PartNumber: 1,
+      ETag: '"final"',
+      size: 100,
+      sha256: 'a'.repeat(64),
+    }
+    mocks.listUploadedParts.mockImplementationOnce(async () => {
+      await chunks.recordUploadedPart(
+        user,
+        'listedlate',
+        1,
+        part.ETag,
+        part.size,
+        metadata,
+        part.sha256
+      )
+      // The listing started before commit and returns before the publisher
+      // can record the file ID in the session.
+      mocks.committedFile = rowOf('published', metadata)
+      return [{ PartNumber: 1, ETag: '"prior"', size: 50 }]
+    })
+    expect(await chunks.getChunkUploadStatus(user, 'listedlate')).toMatchObject(
+      {
+        completed: true,
+        file: { id: 'published' },
+        parts: [part],
+      }
+    )
+  })
 
   it('never lets a bucket join a list that leaves a part out, since the rest would be gone', async () => {
     mocks.storageKind = 's3'

@@ -680,7 +680,7 @@ While the upload is open, `parts` lists what storage has received. If listing fa
 
 A local part’s `ETag` can stay the same when you replace it with different bytes of the same size. If writes overlap or Flare cannot save a replacement’s digest, the part can have no `sha256`. Send an unverifiable part again before completing the upload.
 
-If storage lists no parts or S3 reports the multipart upload gone, Flare checks again for a file published while the request was in progress. Once published, `completed` is `true`, `file` holds the upload links, and `parts` lists only the parts Flare recorded, with their saved digests.
+After listing parts, Flare checks again for a file published while the request was in progress. A completed file takes precedence over an older part listing. Once published, `completed` is `true`, `file` holds the upload links, and `parts` lists only the parts Flare recorded, with their saved digests.
 
 `effectiveOptions` shows the settings chosen at the start. Its `expiresAt` is the file's expiration calculated at the start, including any relative duration, or `null` if disabled. The outer `expiresAt` is the session's inactivity deadline. A malformed upload ID returns `400`. A missing, expired or unowned session, or an aborted S3 upload, returns `404`. A change of storage returns `409`.
 
@@ -733,7 +733,9 @@ Alternatively, **`PUT /api/files/chunks`** accepts the same body plus `uploadId`
 
 Both completion routes accept permitted upload options. Keep the profile, folder and naming strategy chosen at the start. You can clear the folder with `"folderId": null` unless the [token fixes the upload settings](./authentication#upload-settings-on-a-token), in which case Flare returns `403`.
 
-Repeating completion after a lost response returns the existing file while the upload session remains available, or waits for the completion still running; it does not publish another copy or enqueue another normal file-ready event. After a `5xx`, complete again with the same parts: Flare keeps the assembled file until the session ends.
+Repeating completion after a lost response returns the existing file while the upload session remains available, or waits for the completion still running; it does not publish another copy or enqueue another normal file-ready event. After a `5xx`, retry completion with the same parts. Flare keeps the assembled file until the session ends.
+
+Deleting the published file closes its session. Inspecting it, sending another part or repeating completion returns `404`. Start a new upload if you want to send the file again. A completion retry cannot publish bytes queued for deletion.
 
 When a listed part hasn't arrived, or the listed parts don't add up to the declared size, completion answers `400`, says what is wrong, and keeps the upload. [Inspect the session](#optional-inspect-and-resume-a-session) to see which parts Flare has, send the missing ones, and complete again with all of them.
 

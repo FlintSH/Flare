@@ -220,6 +220,8 @@ export interface UploadMetadata {
   partSize?: number
   parts?: Record<string, RecordedPart>
   localPartVersions?: Record<string, number>
+  /** After commit the session can only return this file, never create another. */
+  publishedFileId?: string
   userId: string
   visibility: 'PUBLIC' | 'PRIVATE'
   password: string | null
@@ -265,10 +267,23 @@ export async function saveUploadMetadata(id: string, metadata: UploadMetadata) {
 
 export async function requireUploadMetadata(
   user: AuthenticatedUser,
-  id: string
+  id: string,
+  db: Pick<Prisma.TransactionClient, 'file'> = prisma
 ) {
   const metadata = await getUploadMetadata(id)
   if (!metadata || metadata.userId !== user.id)
+    throw new UploadError('Upload not found.', 404)
+  if (
+    metadata.publishedFileId &&
+    !(await db.file.findFirst({
+      where: {
+        id: metadata.publishedFileId,
+        userId: user.id,
+        path: metadata.fileKey,
+      },
+      select: { id: true },
+    }))
+  )
     throw new UploadError('Upload not found.', 404)
   if (
     user.apiToken?.profileId &&
@@ -404,8 +419,8 @@ export async function touchUploadSession(
   user: AuthenticatedUser,
   id: string
 ): Promise<UploadMetadata> {
-  return withUploadLock(id, async () => {
-    const metadata = await requireUploadMetadata(user, id)
+  return withUploadLock(id, async (tx) => {
+    const metadata = await requireUploadMetadata(user, id, tx)
     metadata.lastActivity = Date.now()
     await saveUploadMetadata(id, metadata)
     return metadata
@@ -481,7 +496,7 @@ async function updatePartRecord(
   let alreadyComplete = false
   try {
     await withUploadLock(id, async (transaction) => {
-      const fresh = await requireUploadMetadata(user, id)
+      const fresh = await requireUploadMetadata(user, id, transaction)
       if (
         await transaction.file.findFirst({
           where: { userId: user.id, path: fresh.fileKey },
@@ -565,18 +580,15 @@ export async function getChunkUploadStatus(
           return undefined
         })
 
-  // Joining removes the parts before the file is published. Local storage
-  // then lists none and S3 answers NoSuchUpload. Wait for the publisher and
-  // take the final part hashes from the same session it finished.
+  // Even a nonempty listing can predate publication. Wait for the publisher
+  // and take the final part hashes from the same session it finished.
   const { metadata, file } = committed
     ? { metadata: await requireUploadMetadata(user, id), file: committed }
     : await withUploadLock(id, async (tx) => {
-        const metadata = await requireUploadMetadata(user, id)
-        if (!listed?.length) {
-          const file = await tx.file.findFirst({ where })
-          if (file) return { metadata, file }
-          if (listed === null) throw new UploadError('Upload not found.', 404)
-        }
+        const metadata = await requireUploadMetadata(user, id, tx)
+        const file = await tx.file.findFirst({ where })
+        if (file) return { metadata, file }
+        if (listed === null) throw new UploadError('Upload not found.', 404)
         metadata.lastActivity = Date.now()
         await saveUploadMetadata(id, metadata)
         return { metadata, file: null }
@@ -656,7 +668,7 @@ export async function abandonChunkUpload(user: AuthenticatedUser, id: string) {
   const path = metadataPath(id)
   // Under the session lock, so a completion can't publish alongside.
   const metadata = await withUploadLock(id, async (transaction) => {
-    const fresh = await requireUploadMetadata(user, id)
+    const fresh = await requireUploadMetadata(user, id, transaction)
     const committed = await transaction.file.findFirst({
       where: { userId: user.id, path: fresh.fileKey },
       select: { id: true },
@@ -720,7 +732,26 @@ export async function completeChunkUpload(
       options,
       passwordHash:
         overrides.password !== undefined ? undefined : metadata.passwordHash,
-    }).finally(() => completions.delete(id))
+    })
+      .then(async (file) => {
+        // Only a committed file closes the session. A rolled-back publication
+        // still needs its joined object for the next completion attempt.
+        if (!metadata.publishedFileId)
+          await withUploadLock(id, async () => {
+            const fresh = await getUploadMetadata(id)
+            if (fresh && !fresh.publishedFileId)
+              await saveUploadMetadata(id, {
+                ...fresh,
+                publishedFileId: file.id,
+              })
+          }).catch((error) => {
+            loggers.files.warn('Could not mark the chunk upload complete', {
+              error,
+            })
+          })
+        return file
+      })
+      .finally(() => completions.delete(id))
     completions.set(id, completion)
   }
   // The session is kept a while, so a lost completion response can retry.
@@ -792,9 +823,18 @@ async function joinAndPublish(
   const result = await withUploadLock(id, async (transaction) => {
     const existing = await transaction.file.findFirst({ where })
     if (existing) return { file: existing, created: false }
+    // A previous process may have stopped between the commit and marking
+    // the session complete. Bytes waiting for deletion aren't a failed join.
+    if (
+      await transaction.storageDeletion.findFirst({
+        where: { ownerId: user.id, path: metadata.fileKey },
+        select: { id: true },
+      })
+    )
+      throw new UploadError('Upload not found.', 404)
     try {
       // Refuses an upload cancelled while its parts were joined.
-      await requireUploadMetadata(user, id)
+      await requireUploadMetadata(user, id, transaction)
       if (storage.kind !== 'local') await join()
       const deadline = AbortSignal.timeout(60_000)
       const size = await storage
