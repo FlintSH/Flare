@@ -26,6 +26,7 @@ import {
   sessionFor,
   status,
 } from './helpers'
+import { tokenContract } from './openapi'
 
 const matrixDbUrl = requireMatrixDatabaseUrl('tokens')
 const describeMatrix = matrixDbUrl ? describe : describe.skip
@@ -269,6 +270,118 @@ describeMatrix(
         },
       })
       expect(await status('GET', '/api/files', { token: tokRead })).toBe(403)
+    })
+
+    it('matches OpenAPI on success, revoked tokens and lost permissions for every named-token operation', async () => {
+      const token = 'flr_matrix_handbook_active_0123456789'
+      const revoked = 'flr_matrix_handbook_revoked_0987654321'
+      const scopes = ['files:read', 'files:upload', 'urls:read', 'urls:write']
+      await createNamedToken(prisma, world.users.owner.id, token, scopes)
+      await createNamedToken(prisma, world.users.owner.id, revoked, scopes, {
+        revokedAt: new Date(0),
+      })
+      const { request, checkRevokedRole } = tokenContract(token, revoked)
+
+      const files = '/api/files'
+      const body = new FormData()
+      body.set(
+        'file',
+        new File(['sample'], 'field-notes.txt', { type: 'text/plain' })
+      )
+      await request('POST', files, { body })
+      await request('GET', files + '?limit=1&search=field-notes')
+      await request('GET', files + '/types')
+      await request('GET', files + '/timeline')
+      await request('GET', files + '/timeline?sortBy=smallest')
+      await request('GET', files + '/timeline?groupBy=bogus', {}, 400)
+
+      const chunks = files + '/chunks'
+      for (const mode of ['dedicated', 'compatibility', 'cancel']) {
+        const {
+          data: { uploadId },
+        } = await request('POST', chunks, {
+          json: {
+            filename: mode + '.txt',
+            mimeType: 'text/plain',
+            size: 6,
+            partSize: 3,
+          },
+        })
+        expect(uploadId).toMatch(/^[a-z0-9]+$/)
+        try {
+          const session = chunks + '/' + uploadId
+          const partUrl = session + '/part/1'
+          const legacy = chunks + '?uploadId=' + uploadId + '&partNumber=1'
+          await request('GET', legacy)
+          await request('GET', partUrl)
+          const parts = []
+          for (const PartNumber of [2, 1]) {
+            const response = await request(
+              'PUT',
+              session + '/part/' + PartNumber,
+              {
+                body: PartNumber === 1 ? 'abc' : 'def',
+                headers: {
+                  'Content-Type': 'application/octet-stream',
+                  'Content-Length': '3',
+                },
+              }
+            )
+            parts.push({ PartNumber, ETag: response.data.etag })
+          }
+          const progress = await request('GET', session)
+          expect(progress.data).toMatchObject({
+            completed: false,
+            parts: [
+              { PartNumber: 1, size: 3 },
+              { PartNumber: 2, size: 3 },
+            ],
+          })
+          if (mode === 'cancel') {
+            await request('DELETE', session)
+            await request('GET', session, {}, 404)
+            continue
+          }
+          const file =
+            mode === 'dedicated'
+              ? await request('POST', session + '/complete', {
+                  json: { parts },
+                })
+              : (await request('PUT', chunks, { json: { parts, uploadId } }))
+                  .data
+          const done = await request('GET', session)
+          expect(done.data).toMatchObject({
+            completed: true,
+            file: { id: file.id, size: 6 },
+          })
+          await request('GET', legacy, {}, 409)
+          await request('GET', partUrl, {}, 409)
+          await request('PUT', partUrl, { body: 'ghi' }, 409)
+          await request('DELETE', session, {}, 409)
+        } finally {
+          await rm(join(process.cwd(), 'tmp', 'uploads', 'meta-' + uploadId), {
+            force: true,
+          })
+        }
+      }
+
+      const links = '/api/urls'
+      const json = { url: 'https://example.test/guide', code: 'Field_notes' }
+      const created = await request('POST', links, { json })
+      await request('POST', links, { json }, 409)
+      await request('GET', links)
+      const link = links + '/' + created.data.id
+      await request('PATCH', link, {
+        json: { url: 'https://example.test/updated' },
+      })
+      await request('DELETE', link, {}, 204)
+      await request('DELETE', link, {}, 404)
+
+      await prisma.role.update({
+        where: { id: world.roles.everyone.id },
+        data: { permissions: [] },
+      })
+      await checkRevokedRole()
     })
 
     it('rejects admin-scoped named tokens, OAuth tokens, and legacy upload tokens on session-only and admin routes', async () => {

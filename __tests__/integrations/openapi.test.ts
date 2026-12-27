@@ -12,7 +12,6 @@ import { POST as createLink } from '@/app/api/urls/route'
 import eventSchema from '@/docs/site/public/file-ready-event.schema.json'
 import spec from '@/docs/site/public/openapi.json'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { z } from 'zod'
 
 import { configureAuditWriter } from '@/lib/audit'
 import { InvalidInput } from '@/lib/http/errors'
@@ -23,6 +22,8 @@ import { S3_DIRECT_MAX_PART_BYTES } from '@/lib/uploads/chunks'
 import { requestUploadOptions } from '@/lib/uploads/options'
 import { uploadRequestOptionsSchema } from '@/lib/uploads/schema'
 
+import { checkResponse, validator } from './openapi-assertions'
+
 const account = vi.hoisted(() => vi.fn())
 vi.mock('@/lib/auth/api-auth', () => ({ getAuthenticatedUser: account }))
 vi.mock('@/lib/database/prisma', () => ({
@@ -30,14 +31,6 @@ vi.mock('@/lib/database/prisma', () => ({
     shortenedUrl: { findUnique: async () => ({ userId: 'other' }) },
   },
 }))
-
-// Zod resolves local JSON Schema references under $defs.
-function validator(schema: object) {
-  const json = JSON.stringify({ ...schema, $defs: spec.components.schemas })
-  return z.fromJSONSchema(
-    JSON.parse(json.replaceAll('#/components/schemas/', '#/$defs/'))
-  )
-}
 
 function checkExamples(value: unknown, path = '#') {
   if (!value || typeof value !== 'object') return
@@ -49,31 +42,6 @@ function checkExamples(value: unknown, path = '#') {
   }
   for (const [key, child] of Object.entries(value))
     checkExamples(child, `${path}/${key}`)
-}
-
-type Reply =
-  | { $ref: string }
-  | { content: { 'application/json': { schema: object } } }
-  | { description: string }
-
-async function checkError(
-  response: Response,
-  status: number,
-  responses: Record<string, Reply>
-) {
-  expect(response.status).toBe(status)
-  let reply = responses[status]
-  expect(reply, `Missing HTTP ${status} response`).toBeDefined()
-  if ('$ref' in reply) {
-    const shared: Record<string, Reply> = spec.components.responses
-    reply = shared[reply.$ref.split('/').at(-1)!]
-  }
-  if (!('content' in reply)) throw new Error(`Missing HTTP ${status} body`)
-  const body = await response.json()
-  expect(
-    validator(reply.content['application/json'].schema).parse(body)
-  ).toEqual(body)
-  return body
 }
 
 function request(path: string, method: string, data?: unknown) {
@@ -129,7 +97,7 @@ describe('the named-token OpenAPI document', () => {
     expect(schema.parse(valid)).toEqual(valid)
     const large = { ...valid, partSize: valid.partSize + 1 }
     const response = await start(request('files/chunks', 'POST', large))
-    expect(await checkError(response, 400, init.responses)).toEqual({
+    expect(await checkResponse(response, 400, init.responses)).toEqual({
       error: 'Invalid upload options.',
     })
     expect(schema.safeParse(large).success).toBe(false)
@@ -185,7 +153,7 @@ describe('the named-token OpenAPI document', () => {
     })
     const operation = paths['/api/files'].post
     expect(
-      await checkError(await upload(req), 403, operation.responses)
+      await checkResponse(await upload(req), 403, operation.responses)
     ).toEqual({
       error: 'You do not have permission to create pastes.',
     })
@@ -205,7 +173,7 @@ describe('the named-token OpenAPI document', () => {
         }
       )
       expect(
-        await checkError(response, 400, session[method].responses)
+        await checkResponse(response, 400, session[method].responses)
       ).toEqual({
         error: 'Invalid upload ID.',
       })
@@ -231,10 +199,10 @@ describe('the named-token OpenAPI document', () => {
         credential: 'token',
         permissions: [],
       })
-      expect(await checkError(await call(), 403, responses)).toEqual({
+      expect(await checkResponse(await call(), 403, responses)).toEqual({
         error: 'You do not have permission to perform this action.',
       })
-      expect(await checkError(await call(), 403, responses)).toEqual({
+      expect(await checkResponse(await call(), 403, responses)).toEqual({
         success: false,
         error: 'Unauthorized',
       })
@@ -252,7 +220,7 @@ describe('the named-token OpenAPI document', () => {
               params: Promise.resolve({ id: 'example' }),
             })
       const operation = method === 'post' ? create : link.patch
-      expect(await checkError(response, 413, operation.responses)).toEqual({
+      expect(await checkResponse(response, 413, operation.responses)).toEqual({
         success: false,
         error: 'Request body is too large.',
       })
