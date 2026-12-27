@@ -272,30 +272,25 @@ export async function getUploadMetadata(
     )
     if (object && !object.isSymlink) {
       metadata.assembly = 'joined'
-      // Assembly stopped before `recordAssembly` could run. Keep a recorded
-      // digest only when the part version and hash match the snapshot taken
-      // right before the join started; otherwise clear the unverified hash.
-      if (metadata.parts) {
-        metadata.parts = Object.fromEntries(
-          Object.entries(metadata.parts).map(([part, recorded]) => {
-            const joined = metadata.joiningParts?.[part]
-            const sameVersion =
-              metadata.joiningPartVersions?.[part] ===
-              metadata.localPartVersions?.[part]
-            const verified =
-              Boolean(joined) &&
-              sameVersion &&
-              joined?.etag === recorded.etag &&
-              joined?.sha256 === recorded.sha256
-            return [
-              part,
-              verified
-                ? recorded
-                : { etag: recorded.etag, size: recorded.size },
-            ]
-          })
-        )
+      // Assembly stopped before `recordAssembly` could run. Keep only parts
+      // from the pre-join snapshot whose version, ETag, and digest stayed
+      // unchanged while storage was copying bytes.
+      const verified: Record<string, RecordedPart> = {}
+      for (const [part, joined] of Object.entries(
+        metadata.joiningParts ?? {}
+      )) {
+        const current = metadata.parts?.[part]
+        if (
+          current &&
+          current.etag === joined.etag &&
+          current.sha256 === joined.sha256 &&
+          metadata.joiningPartVersions?.[part] ===
+            metadata.localPartVersions?.[part]
+        ) {
+          verified[part] = current
+        }
       }
+      metadata.parts = verified
       delete metadata.joiningPartVersions
       delete metadata.joiningParts
     }
@@ -466,7 +461,8 @@ export async function initializeChunkUpload(
 export async function touchUploadSession(
   user: AuthenticatedUser,
   id: string,
-  intent?: 'complete'
+  intent?: 'complete',
+  joining?: { ETag: string; PartNumber: number }[]
 ): Promise<UploadMetadata> {
   return withUploadLock(id, async (tx) => {
     const metadata = await requireUploadMetadata(user, id, tx)
@@ -477,12 +473,17 @@ export async function touchUploadSession(
     ) {
       metadata.assembly = 'joining'
       metadata.joiningPartVersions = { ...metadata.localPartVersions }
-      metadata.joiningParts = Object.fromEntries(
-        Object.entries(metadata.parts ?? {}).map(([part, value]) => [
-          part,
-          { ...value },
-        ])
-      )
+      const snapshot: Record<string, RecordedPart> = {}
+      if (joining) {
+        for (const { PartNumber: number, ETag } of joining) {
+          const part = metadata.parts?.[number]
+          if (part?.etag === ETag) snapshot[number] = { ...part }
+        }
+      } else {
+        for (const [part, value] of Object.entries(metadata.parts ?? {}))
+          snapshot[part] = { ...value }
+      }
+      metadata.joiningParts = snapshot
     }
     metadata.lastActivity = Date.now()
     await saveUploadMetadata(id, metadata)
@@ -810,7 +811,7 @@ export async function completeChunkUpload(
   if (new Set(parts.map((part) => part.PartNumber)).size !== parts.length)
     throw new UploadError('Duplicate upload part.')
   // Counts as activity, so the session can't expire while its parts are joined.
-  const metadata = await touchUploadSession(user, id, 'complete')
+  const metadata = await touchUploadSession(user, id, 'complete', parts)
   const initial =
     metadata.options ??
     (await resolveUploadOptions(user, {

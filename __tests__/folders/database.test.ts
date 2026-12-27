@@ -1043,19 +1043,28 @@ suite('vault folders against disposable PostgreSQL', () => {
   })
 
   it('shortens a long folder name without splitting a Unicode character', async () => {
-    const prefix = `${'a'.repeat(79)}𠮷`
-    const segment = `${prefix}extra`
+    const fitting = `${'a'.repeat(78)}𠮷`
+    const trimmed = 'a'.repeat(79)
+    const overflow = `${trimmed}𠮷extra`
     const response = await ensureFolders.POST(
-      request('/api/folders/ensure', 'POST', { paths: [[segment], [prefix]] })
+      request('/api/folders/ensure', 'POST', {
+        paths: [[overflow], [trimmed], [`${fitting}extra`], [fitting]],
+      })
     )
     expect(response.status).toBe(200)
     const { folders } = (await response.json()).data
-    expect(folders[segment]).toEqual({
+    expect(folders[overflow]).toEqual({
       id: expect.any(String),
-      name: prefix,
+      name: trimmed,
       parentId: null,
     })
-    expect(folders[prefix]).toEqual(folders[segment])
+    expect(folders[trimmed]).toEqual(folders[overflow])
+    expect(folders[`${fitting}extra`]).toEqual({
+      id: expect.any(String),
+      name: fitting,
+      parentId: null,
+    })
+    expect(folders[fitting]).toEqual(folders[`${fitting}extra`])
   })
 
   it('ensures nested folder trees idempotently, reuses existing folders, and survives concurrent calls', async () => {

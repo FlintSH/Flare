@@ -1273,7 +1273,6 @@ describe('chunked upload concurrency & cleanup invariants', () => {
     const recovered = await chunks.getUploadMetadata('recoverhash1')
     expect(recovered?.assembly).toBe('joined')
     expect(recovered?.parts).toEqual({
-      '1': { etag: '"local-1-100"', size: 100 },
       '2': { etag: '"local-2-100"', size: 100, sha256: 'c'.repeat(64) },
     })
   })
