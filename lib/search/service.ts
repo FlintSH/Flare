@@ -24,9 +24,16 @@ export async function findOwnContent(
   user: PermissionSubject & { id: string },
   query: string
 ) {
-  const contains = { contains: query, mode: 'insensitive' as const }
   const canFiles = hasPermission(user, 'files.read')
   const canLinks = hasPermission(user, 'links.read')
+  if (query.includes('\0')) {
+    return {
+      files: canFiles ? [] : null,
+      links: canLinks ? [] : null,
+      folders: canFiles ? [] : null,
+    }
+  }
+  const contains = { contains: query, mode: 'insensitive' as const }
 
   const [files, links, folders] = await Promise.all([
     canFiles ? findOwnFiles(user.id, query) : [],
