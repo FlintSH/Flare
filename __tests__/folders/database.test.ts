@@ -296,6 +296,10 @@ suite('vault folders against disposable PostgreSQL', () => {
         fileCount: 1,
       },
     ])
+    const renamed = await service.updateFolder('folder-owner', photos.id, {
+      name: 'Spring',
+    })
+    expect(renamed).toMatchObject({ name: 'Spring', fileCount: 2 })
   })
 
   it('lists the types of each account’s own files, each once and in order', async () => {
@@ -769,6 +773,11 @@ suite('vault folders against disposable PostgreSQL', () => {
       urlPath: '/folder-owner/Protected-secret.png',
     })
     await file({ folderId: child.id, name: 'Nested.png' })
+    await file({
+      folderId: photos.id,
+      userId: 'folder-other',
+      name: 'Unrelated.png',
+    })
     const enabled = await service.updateFolder('folder-owner', photos.id, {
       sharing: true,
     })
@@ -803,6 +812,7 @@ suite('vault folders against disposable PostgreSQL', () => {
       'never-expose-this-hash',
       'Hidden child',
       'Nested.png',
+      'Unrelated.png',
       'userId',
       'folder-owner',
       'storage-path',
@@ -816,6 +826,50 @@ suite('vault folders against disposable PostgreSQL', () => {
     })
     expect(reenabled.shareToken).not.toBe(enabled.shareToken)
     expect(await shared.getSharedFolder(enabled.shareToken!)).toBeNull()
+  })
+
+  it.each(['Prisma', 'direct SQL'])(
+    'requires the folder owner to own the shared file via %s',
+    async (reader) => {
+      const { findFile } = await import('@/lib/files/delivery')
+      const pool = await import('@/lib/database/pg')
+      const read = vi.spyOn(pool, 'viaDirectPool')
+      if (reader === 'direct SQL') {
+        read.mockImplementation((fast) =>
+          fast((text, values) => prisma.$queryRawUnsafe(text, ...values))
+        )
+      }
+      try {
+        const { id } = await newFolder('Photos')
+        const folder = await service.updateFolder('folder-owner', id, {
+          sharing: true,
+        })
+        const own = await file({ folderId: id })
+        const other = await file({ folderId: id, userId: 'folder-other' })
+        const lookup = (fileId: string) =>
+          findFile(
+            { id: fileId, sharedFolder: folder.shareToken! },
+            { id: true }
+          )
+        expect(await lookup(own.id)).toEqual({ id: own.id })
+        expect(await lookup(other.id)).toBeNull()
+        expect(read).toHaveBeenCalledTimes(2)
+      } finally {
+        read.mockRestore()
+      }
+    }
+  )
+
+  it('omits a folder back link for a file owned by another account', async () => {
+    const { id } = await newFolder('Photos')
+    const folder = await service.updateFolder('folder-owner', id, {
+      sharing: true,
+    })
+    const other = await file({ folderId: id, userId: 'folder-other' })
+    const url = sharedFolderUrl(folder.shareToken!, {
+      origin: 'https://flare.test',
+    })
+    expect(await shared.sharedFolderBackLink(other, url)).toBeNull()
   })
 
   it('keeps short links to shared folders distinct when an ending contains an underscore', async () => {

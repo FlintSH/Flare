@@ -16,12 +16,13 @@ export async function getSharedFolder(token: string, page = 1) {
   if (!Number.isSafeInteger(page) || page < 1 || page > 100000) return null
   const folder = await prisma.vaultFolder.findUnique({
     where: { shareToken: token },
-    select: { id: true, name: true },
+    select: { id: true, name: true, userId: true },
   })
   if (!folder) return null
   // `expiryPassed` as SQL, so a page and the total agree on what is left out.
   const listed = Prisma.sql`
-    "vaultFolderId" = ${folder.id} AND visibility = 'PUBLIC' AND (
+    "vaultFolderId" = ${folder.id} AND "userId" = ${folder.userId}
+    AND visibility = 'PUBLIC' AND (
       "uploadOptions"->>'expiresAt' IS NULL
       OR "uploadOptions"->>'lastAppliedExpiryEvent' IS NOT NULL
       OR ("uploadOptions"->>'expiresAt')::timestamptz > ${new Date()}::timestamptz
@@ -73,7 +74,7 @@ export async function getSharedFolder(token: string, page = 1) {
  * link appears only while the file is still a public member of that folder.
  */
 export async function sharedFolderBackLink(
-  file: { folderId: string | null; visibility: string },
+  file: { folderId: string | null; visibility: string; userId: string },
   referer: string | null
 ): Promise<{ href: string; label: string } | null> {
   if (!referer || !file.folderId || file.visibility !== 'PUBLIC') return null
@@ -86,7 +87,7 @@ export async function sharedFolderBackLink(
   if (!match) return null
   const [, token, viaFileRoute] = match
   const folder = await prisma.vaultFolder.findUnique({
-    where: { shareToken: token },
+    where: { shareToken: token, userId: file.userId },
     select: { id: true, name: true },
   })
   if (!folder || folder.id !== file.folderId) return null

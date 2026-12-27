@@ -9,7 +9,7 @@ vi.mock('@/lib/database/prisma', () => ({
 }))
 
 const token = 'abcdefghijklmnopqrstuvwxyz012345'
-const file = { folderId: 'folder-1', visibility: 'PUBLIC' }
+const file = { folderId: 'folder-1', visibility: 'PUBLIC', userId: 'owner' }
 const origin = 'http://localhost:3000'
 
 beforeEach(() => {

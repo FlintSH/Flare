@@ -72,7 +72,11 @@ beforeEach(() => {
   vi.clearAllMocks()
   mocks.session.mockResolvedValue(null)
   mocks.file.mockResolvedValue(file)
-  mocks.folder.mockResolvedValue({ id: 'folder', name: 'Marketing assets' })
+  mocks.folder.mockResolvedValue({
+    id: 'folder',
+    name: 'Marketing assets',
+    userId: file.userId,
+  })
   mocks.files = [file]
 })
 
@@ -168,6 +172,7 @@ describe('protected shared-folder links', () => {
       expect.objectContaining({
         where: {
           id: fileId,
+          userId: file.userId,
           visibility: 'PUBLIC',
           folder: { shareToken: token },
         },

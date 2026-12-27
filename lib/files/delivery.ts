@@ -149,7 +149,7 @@ async function findFilePg<S extends Prisma.FileSelect>(
     const rows = await query(
       `SELECT ${columns}
        FROM "File" f
-       INNER JOIN "VaultFolder" vf ON vf."id" = f."vaultFolderId"
+       INNER JOIN "VaultFolder" vf ON vf."id" = f."vaultFolderId" AND vf."userId" = f."userId"
        WHERE f."id" = $1
          AND f."visibility" = 'PUBLIC'
          AND vf."shareToken" = $2
@@ -231,17 +231,24 @@ async function findFileWithPrisma<S extends Prisma.FileSelect>(
   locator: FileLocator,
   select: S
 ): Promise<Found<S> | null> {
-  if ('sharedFolder' in locator)
-    // Only while the file is public and directly in the folder that link
-    // shares: moving it, making it private or unsharing the folder hides it.
+  if ('sharedFolder' in locator) {
+    // Prisma can't compare columns on different models. Recheck the token
+    // when reading the file in case sharing changed after the owner lookup.
+    const folder = await prisma.vaultFolder.findUnique({
+      where: { shareToken: locator.sharedFolder },
+      select: { userId: true },
+    })
+    if (!folder) return null
     return (await prisma.file.findFirst({
       where: {
         id: locator.id,
+        userId: folder.userId,
         visibility: 'PUBLIC',
         folder: { shareToken: locator.sharedFolder },
       },
       select,
     })) as Found<S> | null
+  }
   if ('id' in locator)
     return (await prisma.file.findUnique({
       where: { id: locator.id },

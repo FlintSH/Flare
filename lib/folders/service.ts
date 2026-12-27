@@ -251,7 +251,10 @@ export async function updateFolder(
             }
           : {}),
       },
-      select: folderViewSelect,
+      select: {
+        ...folderViewSelect,
+        _count: { select: { files: { where: { userId } } } },
+      },
     })
     return folderView(folder)
   })

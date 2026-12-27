@@ -183,6 +183,10 @@ suite('vault tags against disposable PostgreSQL', () => {
     await prisma.vaultFileTag.createMany({
       data: foreign.map((entry) => ({ fileId: entry.id, tagId: theirs.id })),
     })
+    // As in the deletion case, a stale link can name another account's file.
+    await prisma.vaultFileTag.create({
+      data: { fileId: foreign[0].id, tagId: work.id },
+    })
     expect(await list()).toEqual([
       {
         id: theirs.id,
@@ -226,6 +230,29 @@ suite('vault tags against disposable PostgreSQL', () => {
     expect(
       (await list()).map((entry: { fileCount: number }) => entry.fileCount)
     ).toEqual([0, 1, 3])
+  })
+
+  it('returns only active labels on the owner’s files after a rename', async () => {
+    const { id } = await newTag({ name: 'Work' })
+    await prisma.vaultFileTag.createMany({
+      data: [
+        { fileId: (await file()).id, tagId: id },
+        { fileId: (await file()).id, tagId: id, excluded: true },
+        { fileId: (await file('tag-other')).id, tagId: id },
+      ],
+    })
+    const response = await tag.PATCH(
+      request(`/api/tags/${id}`, 'PATCH', { name: 'Invoices' }),
+      {
+        params: Promise.resolve({ id }),
+      }
+    )
+    expect(response.status).toBe(200)
+    expect((await response.json()).data).toMatchObject({
+      id,
+      name: 'Invoices',
+      fileCount: 1,
+    })
   })
 
   it('rejects cross-account CRUD and mixed file selection, even for administrators', async () => {
@@ -301,6 +328,50 @@ suite('vault tags against disposable PostgreSQL', () => {
         },
       })
     ).toBe(1)
+  })
+
+  it('continues an OCR backfill past 500 nonmatches and counts only new labels', async () => {
+    const saved = await newTag({
+      name: 'Invoices',
+      ruleSource: 'ocr',
+      ruleText: 'invoice',
+    })
+    // The first page matches by filename only. The next has one new match
+    // and one the owner excluded. The last file is beyond the scan cutoff.
+    await prisma.file.createMany({
+      data: Array.from({ length: 503 }, (_, index) => ({
+        id: `scan-${1000 + index}`,
+        userId: 'tag-owner',
+        name: 'Invoice.png',
+        urlPath: `/scan/${index}`,
+        path: `scan/${index}`,
+        mimeType: 'image/png',
+        size: 1,
+        ocrText: index >= 500 ? 'Invoice from Acme' : null,
+        uploadedAt: new Date(index === 502 ? '9999-01-01' : '2020-01-01'),
+      })),
+    })
+    await service.changeFileTags('tag-owner', {
+      fileIds: ['scan-1501'],
+      tagId: saved.id,
+      action: 'remove',
+    })
+    const { POST } = await import('@/app/api/tags/[id]/apply/route')
+    const apply = () =>
+      POST(request(`/api/tags/${saved.id}/apply`, 'POST'), {
+        params: Promise.resolve({ id: saved.id }),
+      })
+    for (const count of [1, 0]) {
+      const response = await apply()
+      expect(response.status).toBe(200)
+      expect(await response.json()).toEqual({ success: true, data: { count } })
+    }
+    expect(
+      await prisma.vaultFileTag.findMany({ orderBy: { fileId: 'asc' } })
+    ).toEqual([
+      { fileId: 'scan-1500', tagId: saved.id, excluded: false },
+      { fileId: 'scan-1501', tagId: saved.id, excluded: true },
+    ])
   })
 
   it('applies literal filenames only on request and leaves existing assignments after a rule edit', async () => {
