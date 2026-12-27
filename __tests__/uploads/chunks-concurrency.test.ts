@@ -1276,4 +1276,48 @@ describe('chunked upload concurrency & cleanup invariants', () => {
       '2': { etag: '"local-2-100"', size: 100, sha256: 'c'.repeat(64) },
     })
   })
+
+  it('never trusts a replacement hash when a second completion races an interrupted local join', async () => {
+    const { chunks, metadata, id, provider, old, next, put, status, part } =
+      await localPartFixture()
+    const body = { parts: [{ PartNumber: 1, ETag: part.ETag }] }
+    expect((await put(old)).status).toBe(200)
+
+    // Simulate a first process that entered joining with `old`, copied `old`
+    // bytes, then saw a same-size replacement `next` land before placing the
+    // joined object (and before `recordAssembly` could run).
+    const assemble = provider.completeMultipartUpload.bind(provider)
+    vi.spyOn(provider, 'completeMultipartUpload').mockImplementationOnce(
+      async (...args) => {
+        await assemble(...args)
+        mocks.lockFailNext = new Error('Process stopped before recordAssembly')
+      }
+    )
+    // Start a second completion while assembly is still `joining` and part 1
+    // has already been replaced with `next`; the existing pre-join snapshot
+    // must not be overwritten with `next`.
+    await chunks.saveUploadMetadata(id, {
+      ...(await chunks.getUploadMetadata(id))!,
+      assembly: 'joining',
+      joiningPartVersions: { '1': 1 },
+      joiningParts: {
+        '1': {
+          etag: part.ETag,
+          size: part.size,
+          sha256: 'a'.repeat(64),
+        },
+      },
+    })
+    expect((await put(next)).status).toBe(200)
+    await expect(chunks.completeChunkUpload(user, id, body)).rejects.toThrow(
+      'Process stopped before recordAssembly'
+    )
+
+    // Recovery must omit the ambiguous replacement digest rather than pairing
+    // `next`'s hash with whichever copy won the rename.
+    expect(await status()).toEqual([])
+    mocks.finalizeUpload.mockImplementationOnce(publishes(metadata))
+    expect((await chunks.completeChunkUpload(user, id, body)).id).toBe('file-1')
+    expect(await status()).toEqual([])
+  })
 })

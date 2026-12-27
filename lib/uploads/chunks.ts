@@ -256,6 +256,32 @@ export async function getUploadStorage(metadata: UploadMetadata) {
   return storage
 }
 
+function verifiedLocalParts(
+  metadata: UploadMetadata,
+  snapshotParts = metadata.joiningParts,
+  snapshotVersions = metadata.joiningPartVersions,
+  requested?: { ETag: string; PartNumber: number }[]
+): Record<string, RecordedPart> {
+  if (!snapshotParts || !snapshotVersions) return {}
+  const requestedEtags = requested
+    ? new Map(requested.map(({ PartNumber: n, ETag }) => [String(n), ETag]))
+    : null
+  const verified: Record<string, RecordedPart> = {}
+  for (const [part, joined] of Object.entries(snapshotParts)) {
+    if (requestedEtags && requestedEtags.get(part) !== joined.etag) continue
+    const current = metadata.parts?.[part]
+    if (
+      current &&
+      current.etag === joined.etag &&
+      current.sha256 === joined.sha256 &&
+      snapshotVersions[part] === metadata.localPartVersions?.[part]
+    ) {
+      verified[part] = current
+    }
+  }
+  return verified
+}
+
 export async function getUploadMetadata(
   id: string
 ): Promise<UploadMetadata | null> {
@@ -275,22 +301,7 @@ export async function getUploadMetadata(
       // Assembly stopped before `recordAssembly` could run. Keep only parts
       // from the pre-join snapshot whose version, ETag, and digest stayed
       // unchanged while storage was copying bytes.
-      const verified: Record<string, RecordedPart> = {}
-      for (const [part, joined] of Object.entries(
-        metadata.joiningParts ?? {}
-      )) {
-        const current = metadata.parts?.[part]
-        if (
-          current &&
-          current.etag === joined.etag &&
-          current.sha256 === joined.sha256 &&
-          metadata.joiningPartVersions?.[part] ===
-            metadata.localPartVersions?.[part]
-        ) {
-          verified[part] = current
-        }
-      }
-      metadata.parts = verified
+      metadata.parts = verifiedLocalParts(metadata)
       delete metadata.joiningPartVersions
       delete metadata.joiningParts
     }
@@ -460,30 +471,49 @@ export async function initializeChunkUpload(
 /** Bumps session activity under the session lock without clobbering concurrent part updates. */
 export async function touchUploadSession(
   user: AuthenticatedUser,
-  id: string,
-  intent?: 'complete',
-  joining?: { ETag: string; PartNumber: number }[]
+  id: string
 ): Promise<UploadMetadata> {
   return withUploadLock(id, async (tx) => {
     const metadata = await requireUploadMetadata(user, id, tx)
-    if (
-      intent === 'complete' &&
-      metadata.storageTarget?.provider === 'local' &&
-      metadata.assembly !== 'joined'
-    ) {
+    metadata.lastActivity = Date.now()
+    await saveUploadMetadata(id, metadata)
+    return metadata
+  })
+}
+
+/**
+ * Records the pre-join local part versions and digests right before storage
+ * starts copying bytes. A concurrent join never overwrites an existing
+ * snapshot with newer replacement versions.
+ */
+async function beginLocalJoin(
+  user: AuthenticatedUser,
+  id: string,
+  parts: { ETag: string; PartNumber: number }[]
+): Promise<UploadMetadata> {
+  return withUploadLock(id, async (tx) => {
+    const metadata = await requireUploadMetadata(user, id, tx)
+    if (metadata.assembly === 'joined') {
+      metadata.lastActivity = Date.now()
+      await saveUploadMetadata(id, metadata)
+      return metadata
+    }
+    if (metadata.assembly !== 'joining') {
       metadata.assembly = 'joining'
       metadata.joiningPartVersions = { ...metadata.localPartVersions }
       const snapshot: Record<string, RecordedPart> = {}
-      if (joining) {
-        for (const { PartNumber: number, ETag } of joining) {
-          const part = metadata.parts?.[number]
-          if (part?.etag === ETag) snapshot[number] = { ...part }
-        }
-      } else {
-        for (const [part, value] of Object.entries(metadata.parts ?? {}))
-          snapshot[part] = { ...value }
+      for (const { PartNumber: number, ETag } of parts) {
+        const part = metadata.parts?.[number]
+        if (part?.etag === ETag) snapshot[number] = { ...part }
       }
       metadata.joiningParts = snapshot
+    } else {
+      metadata.joiningParts = verifiedLocalParts(
+        metadata,
+        metadata.joiningParts,
+        metadata.joiningPartVersions,
+        parts
+      )
     }
     metadata.lastActivity = Date.now()
     await saveUploadMetadata(id, metadata)
@@ -811,7 +841,7 @@ export async function completeChunkUpload(
   if (new Set(parts.map((part) => part.PartNumber)).size !== parts.length)
     throw new UploadError('Duplicate upload part.')
   // Counts as activity, so the session can't expire while its parts are joined.
-  const metadata = await touchUploadSession(user, id, 'complete', parts)
+  const metadata = await touchUploadSession(user, id)
   const initial =
     metadata.options ??
     (await resolveUploadOptions(user, {
@@ -894,23 +924,23 @@ async function recordAssembly(
   fresh: UploadMetadata,
   parts: { ETag: string; PartNumber: number }[]
 ) {
-  const recorded: Record<string, RecordedPart> = {}
-  for (const { PartNumber: number, ETag } of parts) {
-    const part = fresh.parts?.[number]
-    // A direct S3 PUT can supersede an earlier proxied part.
-    if (part?.etag !== ETag) continue
-    // Same-size local replacements have identical ETags. Never infer which
-    // one was copied if the record changed while storage was joining them.
-    if (
-      fresh.storageTarget?.provider === 'local' &&
-      (initial.localPartVersions?.[number] !==
-        fresh.localPartVersions?.[number] ||
-        initial.parts?.[number]?.sha256 !== part.sha256)
+  if (fresh.storageTarget?.provider === 'local') {
+    fresh.parts = verifiedLocalParts(
+      fresh,
+      initial.joiningParts ?? initial.parts,
+      initial.joiningPartVersions ?? initial.localPartVersions ?? {},
+      parts
     )
-      continue
-    recorded[number] = part
+  } else {
+    const recorded: Record<string, RecordedPart> = {}
+    for (const { PartNumber: number, ETag } of parts) {
+      const part = fresh.parts?.[number]
+      // A direct S3 PUT can supersede an earlier proxied part.
+      if (part?.etag !== ETag) continue
+      recorded[number] = part
+    }
+    fresh.parts = recorded
   }
-  fresh.parts = recorded
   fresh.assembly = 'joined'
   delete fresh.joiningPartVersions
   delete fresh.joiningParts
@@ -947,7 +977,10 @@ async function joinAndPublish(
   // Copying a large local file takes many minutes, so it runs before the
   // transaction. A bucket joins the parts itself and forgets them at once, so
   // that stays under the lock a status request waits for.
-  if (storage.kind === 'local' && metadata.assembly !== 'joined') await join()
+  if (storage.kind === 'local' && metadata.assembly !== 'joined') {
+    metadata = await beginLocalJoin(user, id, parts)
+    if (metadata.assembly !== 'joined') await join()
+  }
   const result = await withUploadLock(id, async (transaction) => {
     const existing = await transaction.file.findFirst({ where })
     if (existing) return { file: existing, created: false }
@@ -967,8 +1000,11 @@ async function joinAndPublish(
       if (storage.kind !== 'local' && fresh.assembly !== 'joined') await join()
       // The join survives a failed database commit. A successful join also
       // consumes the parts even if the following size check times out.
-      if (metadata.assembly !== 'joined' && !joinError)
+      let assembled = metadata.assembly === 'joined'
+      if (!assembled && !joinError) {
         await recordAssembly(id, metadata, fresh, parts)
+        assembled = true
+      }
       const deadline = AbortSignal.timeout(60_000)
       const size = await storage
         .getFileSize(metadata.fileKey, deadline)
@@ -979,8 +1015,9 @@ async function joinAndPublish(
         throw new UploadError(
           'Uploaded size does not match the declared file size.'
         )
-      // The storage reply may have been lost after the object was written.
-      if (fresh.assembly !== 'joined')
+      // The storage reply may have been lost after the object was written,
+      // or local recovery may have observed the placed object before saving.
+      if (!assembled || fresh.assembly !== 'joined')
         await recordAssembly(id, metadata, fresh, parts)
       const file = await finalizeUpload({
         user,
