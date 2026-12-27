@@ -7,11 +7,12 @@ import { readBody } from '@/lib/http/request'
 import { routes } from '@/lib/http/route'
 import {
   LOCAL_MAX_PART_BYTES,
+  assertAcceptsParts,
   getUploadStorage,
+  partUploadUrl,
   recordUploadedPart,
   replaceLocalPart,
   requireUploadMetadata,
-  touchUploadSession,
 } from '@/lib/uploads/chunks'
 import { MAX_UPLOAD_PARTS, PROXY_MAX_PART_BYTES } from '@/lib/uploads/defaults'
 import { uploadRoutes } from '@/lib/uploads/http'
@@ -34,14 +35,7 @@ export const GET = api(async (request, { params }: Context) => {
   const user = await requireAccount(request)
   const { uploadId, partNumber } = await params
   const part = validPart(partNumber)
-  const metadata = await requireUploadMetadata(user, uploadId)
-  const storage = await getUploadStorage(metadata)
-  const url = await storage.getPresignedPartUploadUrl(
-    metadata.fileKey,
-    metadata.s3UploadId,
-    part
-  )
-  await touchUploadSession(user, uploadId)
+  const url = await partUploadUrl(user, uploadId, part)
   return { data: { url } }
 })
 
@@ -51,6 +45,7 @@ export const PUT = api(async (request, { params }: Context) => {
   const { uploadId, partNumber } = await params
   const part = validPart(partNumber)
   const metadata = await requireUploadMetadata(user, uploadId)
+  assertAcceptsParts(metadata)
   if (!request.body) throw new UploadError('No upload part provided.')
 
   const storage = await getUploadStorage(metadata)

@@ -24,7 +24,10 @@ import { safeJoin, validatePathSegment } from '@/lib/security/paths'
 import { getStorageProvider } from '@/lib/storage'
 import type { StorageProvider } from '@/lib/storage'
 import { isMissingObject } from '@/lib/storage/missing'
-import { removeAbandonedParts } from '@/lib/storage/providers/local'
+import {
+  LocalStorageProvider,
+  removeAbandonedParts,
+} from '@/lib/storage/providers/local'
 import { getStorageProviderForTarget } from '@/lib/storage/target-provider'
 import {
   parseStorageTarget,
@@ -220,6 +223,8 @@ export interface UploadMetadata {
   partSize?: number
   parts?: Record<string, RecordedPart>
   localPartVersions?: Record<string, number>
+  /** A local join runs outside the publication lock. Both providers consume the parts. */
+  assembly?: 'joining' | 'joined'
   /** After commit the session can only return this file, never create another. */
   publishedFileId?: string
   userId: string
@@ -252,7 +257,19 @@ export async function getUploadMetadata(
   id: string
 ): Promise<UploadMetadata | null> {
   const metadata = await readUploadMetadataFile(metadataPath(id))
-  return metadata && !expired(metadata) ? metadata : null
+  if (!metadata || expired(metadata)) return null
+  // Local storage moves the joined file into place before PostgreSQL can
+  // take the publication lock. The process may stop between those two steps.
+  if (
+    metadata.assembly === 'joining' &&
+    metadata.storageTarget?.provider === 'local'
+  ) {
+    const object = await new LocalStorageProvider().getObjectInfo(
+      metadata.fileKey
+    )
+    if (object && !object.isSymlink) metadata.assembly = 'joined'
+  }
+  return metadata
 }
 
 export async function saveUploadMetadata(id: string, metadata: UploadMetadata) {
@@ -417,14 +434,44 @@ export async function initializeChunkUpload(
 /** Bumps session activity under the session lock without clobbering concurrent part updates. */
 export async function touchUploadSession(
   user: AuthenticatedUser,
-  id: string
+  id: string,
+  intent?: 'complete'
 ): Promise<UploadMetadata> {
   return withUploadLock(id, async (tx) => {
     const metadata = await requireUploadMetadata(user, id, tx)
+    if (intent === 'complete' && metadata.storageTarget?.provider === 'local')
+      metadata.assembly ??= 'joining'
     metadata.lastActivity = Date.now()
     await saveUploadMetadata(id, metadata)
     return metadata
   })
+}
+
+export function assertAcceptsParts(metadata: UploadMetadata) {
+  if (metadata.publishedFileId)
+    throw new UploadError('This upload is already complete.', 409)
+  if (metadata.assembly === 'joined')
+    throw new UploadError(
+      'The parts are already joined. Retry completion.',
+      409
+    )
+}
+
+export async function partUploadUrl(
+  user: AuthenticatedUser,
+  id: string,
+  part: number
+) {
+  const metadata = await requireUploadMetadata(user, id)
+  assertAcceptsParts(metadata)
+  const storage = await getUploadStorage(metadata)
+  const url = await storage.getPresignedPartUploadUrl(
+    metadata.fileKey,
+    metadata.s3UploadId,
+    part
+  )
+  assertAcceptsParts(await touchUploadSession(user, id))
+  return url
 }
 
 /**
@@ -497,6 +544,10 @@ async function updatePartRecord(
   try {
     await withUploadLock(id, async (transaction) => {
       const fresh = await requireUploadMetadata(user, id, transaction)
+      if (fresh.assembly === 'joined' || fresh.publishedFileId) {
+        alreadyComplete = true
+        assertAcceptsParts(fresh)
+      }
       if (
         await transaction.file.findFirst({
           where: { userId: user.id, path: fresh.fileKey },
@@ -566,19 +617,20 @@ export async function getChunkUploadStatus(
     prisma.file.findFirst({ where }),
   ])
 
-  const listed = committed
-    ? undefined
-    : await storage
-        .listUploadedParts(initial.fileKey, initial.s3UploadId)
-        .catch((error: unknown) => {
-          if (error instanceof Error && error.name === 'NoSuchUpload')
-            return null
-          loggers.files.warn(
-            'Could not list multipart parts from storage; falling back to session metadata',
-            { error }
-          )
-          return undefined
-        })
+  const listed =
+    committed || initial.assembly === 'joined'
+      ? undefined
+      : await storage
+          .listUploadedParts(initial.fileKey, initial.s3UploadId)
+          .catch((error: unknown) => {
+            if (error instanceof Error && error.name === 'NoSuchUpload')
+              return null
+            loggers.files.warn(
+              'Could not list multipart parts from storage; falling back to session metadata',
+              { error }
+            )
+            return undefined
+          })
 
   // Even a nonempty listing can predate publication. Wait for the publisher
   // and take the final part hashes from the same session it finished.
@@ -588,7 +640,8 @@ export async function getChunkUploadStatus(
         const metadata = await requireUploadMetadata(user, id, tx)
         const file = await tx.file.findFirst({ where })
         if (file) return { metadata, file }
-        if (listed === null) throw new UploadError('Upload not found.', 404)
+        if (listed === null && metadata.assembly !== 'joined')
+          throw new UploadError('Upload not found.', 404)
         metadata.lastActivity = Date.now()
         await saveUploadMetadata(id, metadata)
         return { metadata, file: null }
@@ -633,7 +686,7 @@ export async function getChunkUploadStatus(
     ...status,
     completed: false as const,
     parts:
-      listed?.map((part) => {
+      (metadata.assembly === 'joined' ? undefined : listed)?.map((part) => {
         const rec = recorded[part.PartNumber]
         return {
           ...part,
@@ -714,7 +767,7 @@ export async function completeChunkUpload(
   if (new Set(parts.map((part) => part.PartNumber)).size !== parts.length)
     throw new UploadError('Duplicate upload part.')
   // Counts as activity, so the session can't expire while its parts are joined.
-  const metadata = await touchUploadSession(user, id)
+  const metadata = await touchUploadSession(user, id, 'complete')
   const initial =
     metadata.options ??
     (await resolveUploadOptions(user, {
@@ -790,6 +843,34 @@ async function requireAllParts(
   )
 }
 
+/** A proxy digest describes only the copy actually used in the join. */
+async function recordAssembly(
+  id: string,
+  initial: UploadMetadata,
+  fresh: UploadMetadata,
+  parts: { ETag: string; PartNumber: number }[]
+) {
+  const recorded: Record<string, RecordedPart> = {}
+  for (const { PartNumber: number, ETag } of parts) {
+    const part = fresh.parts?.[number]
+    // A direct S3 PUT can supersede an earlier proxied part.
+    if (part?.etag !== ETag) continue
+    // Same-size local replacements have identical ETags. Never infer which
+    // one was copied if the record changed while storage was joining them.
+    if (
+      fresh.storageTarget?.provider === 'local' &&
+      (initial.localPartVersions?.[number] !==
+        fresh.localPartVersions?.[number] ||
+        initial.parts?.[number]?.sha256 !== part.sha256)
+    )
+      continue
+    recorded[number] = part
+  }
+  fresh.parts = recorded
+  fresh.assembly = 'joined'
+  await saveUploadMetadata(id, fresh)
+}
+
 async function joinAndPublish(
   user: AuthenticatedUser,
   id: string,
@@ -805,7 +886,8 @@ async function joinAndPublish(
   const where = { userId: user.id, path: metadata.fileKey }
   const published = await prisma.file.findFirst({ where })
   if (published) return published
-  await requireAllParts(metadata, storage, parts)
+  if (metadata.assembly !== 'joined')
+    await requireAllParts(metadata, storage, parts)
 
   // Joining fails when an earlier attempt already did it; then the finished
   // file is there and only needs publishing.
@@ -819,7 +901,7 @@ async function joinAndPublish(
   // Copying a large local file takes many minutes, so it runs before the
   // transaction. A bucket joins the parts itself and forgets them at once, so
   // that stays under the lock a status request waits for.
-  if (storage.kind === 'local') await join()
+  if (storage.kind === 'local' && metadata.assembly !== 'joined') await join()
   const result = await withUploadLock(id, async (transaction) => {
     const existing = await transaction.file.findFirst({ where })
     if (existing) return { file: existing, created: false }
@@ -832,10 +914,15 @@ async function joinAndPublish(
       })
     )
       throw new UploadError('Upload not found.', 404)
+    let fresh: UploadMetadata | undefined
     try {
       // Refuses an upload cancelled while its parts were joined.
-      await requireUploadMetadata(user, id, transaction)
-      if (storage.kind !== 'local') await join()
+      fresh = await requireUploadMetadata(user, id, transaction)
+      if (storage.kind !== 'local' && fresh.assembly !== 'joined') await join()
+      // The join survives a failed database commit. A successful join also
+      // consumes the parts even if the following size check times out.
+      if (metadata.assembly !== 'joined' && !joinError)
+        await recordAssembly(id, metadata, fresh, parts)
       const deadline = AbortSignal.timeout(60_000)
       const size = await storage
         .getFileSize(metadata.fileKey, deadline)
@@ -846,6 +933,9 @@ async function joinAndPublish(
         throw new UploadError(
           'Uploaded size does not match the declared file size.'
         )
+      // The storage reply may have been lost after the object was written.
+      if (fresh.assembly !== 'joined')
+        await recordAssembly(id, metadata, fresh, parts)
       const file = await finalizeUpload({
         user,
         storage,
@@ -871,8 +961,11 @@ async function joinAndPublish(
     } catch (error) {
       // Only a refusal gives the file up, still under the lock. After any
       // other failure, completing again publishes it.
-      if (error instanceof HttpError)
+      if (error instanceof HttpError && error.status < 500) {
+        if (fresh?.assembly === 'joined')
+          await saveUploadMetadata(id, { ...fresh, lastActivity: 0 })
         await storage.deleteFile(metadata.fileKey).catch(() => {})
+      }
       throw error
     }
   }).catch(async (error) => {
