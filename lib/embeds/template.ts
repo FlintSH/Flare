@@ -53,10 +53,9 @@ function renderLine(line: string, values: EmbedValues, limit: number) {
       empty++
       return ''
     }
-    // No more of a value than the whole line may show, plus one character so
-    // a longer one still ends in the ellipsis: names have no length limit of
-    // their own, and a line can repeat one many times.
-    filled.push(value.slice(0, limit + 1))
+    // Keep at most two UTF-16 units per character plus one to detect overflow.
+    // A template can repeat a very long filename many times.
+    filled.push(value.slice(0, 2 * limit + 1))
     return FILLED
   })
   // Nothing this line was written to show is available.
@@ -74,7 +73,14 @@ function renderLine(line: string, values: EmbedValues, limit: number) {
 
 /** `text`, ending in an ellipsis at `limit` characters when it is longer. */
 export function cutToLimit(text: string, limit: number): string {
-  return text.length > limit ? `${text.slice(0, limit - 1).trimEnd()}…` : text
+  if (text.length <= limit) return text
+  const characters = [...text.slice(0, 2 * limit + 1)]
+  return characters.length > limit
+    ? `${characters
+        .slice(0, limit - 1)
+        .join('')
+        .trimEnd()}…`
+    : text
 }
 
 /**

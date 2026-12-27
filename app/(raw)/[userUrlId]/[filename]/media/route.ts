@@ -1,9 +1,9 @@
 import { authorizeFile } from '@/lib/files/delivery'
 import { fileKind } from '@/lib/files/file-kind'
-import { fileUrls } from '@/lib/files/urls'
 import { preflight } from '@/lib/http/cors'
 import { routes } from '@/lib/http/route'
-import { getStorageProvider } from '@/lib/storage'
+
+import { playbackUrl } from '../playback-url'
 
 type Context = { params: Promise<{ userUrlId: string; filename: string }> }
 
@@ -21,18 +21,12 @@ export const GET = api(
       urlPath: true,
     })
     if (grant instanceof Response) return grant
-    const { file, password } = grant
-    const { kind } = fileKind(file)
-    const stored =
-      kind === 'video' || kind === 'audio'
-        ? await (
-            await getStorageProvider()
-          ).getPublicUrl(file.path, file.mimeType)
-        : null
+    const { kind } = fileKind(grant.file)
+    const url = await playbackUrl(grant, kind === 'video' || kind === 'audio')
     return new Response(null, {
-      status: 302,
+      status: url ? 302 : 404,
       headers: {
-        Location: stored ?? fileUrls(file, { password }).raw,
+        ...(url && { Location: url }),
         // The next request must be checked, and signed, again.
         'Cache-Control': 'private, no-store',
       },

@@ -176,7 +176,7 @@ export function VideoPlayer({
       tabIndex={0}
       data-flare-player="video"
       className={cn(
-        'group/player relative isolate mx-auto w-full overflow-hidden bg-black text-white outline-none [container-type:inline-size] focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring',
+        'group/player relative isolate mx-auto min-h-40 w-full overflow-hidden bg-black text-white outline-none [container-type:inline-size] focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring',
         // Hidden with the controls, so nothing sits over a playing video.
         !controlsShown && 'cursor-none',
         fullscreen ? 'h-full' : className
@@ -228,9 +228,8 @@ export function VideoPlayer({
         onError={onError}
       />
 
-      {/* The big button: Play before the first play, and whatever comes next
-          while the controls are up. */}
-      <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
+      {/* Keep the button centered unless its lower edge would hit the timeline. */}
+      <div className="pointer-events-none absolute inset-x-0 top-[min(50%,calc(100%-6.25rem))] flex -translate-y-1/2 justify-center">
         <CenterButton media={media} controlsShown={controlsShown} />
       </div>
 
@@ -309,7 +308,7 @@ function ControlBar({
   return (
     <div
       className={cn(
-        'absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/85 via-black/45 to-transparent px-2 pb-1.5 pt-10 transition-opacity duration-200 sm:px-3 sm:pb-2',
+        'absolute inset-x-0 bottom-0 isolate px-2 pb-1.5 transition-opacity duration-200 sm:px-3 sm:pb-2',
         // A control focused from the keyboard keeps them up, so the focus
         // ring is never hidden. One that was clicked doesn't: the button
         // keeps focus after a click, and the controls would never leave.
@@ -317,6 +316,11 @@ function ControlBar({
           'pointer-events-none opacity-0 has-[:focus-visible]:pointer-events-auto has-[:focus-visible]:opacity-100'
       )}
     >
+      {/* Only the fade extends over the picture. On a phone it can cover Play. */}
+      <div
+        aria-hidden="true"
+        className="pointer-events-none absolute inset-x-0 -top-10 bottom-0 -z-10 bg-gradient-to-t from-black/85 via-black/45 to-transparent"
+      />
       <Timeline
         video={video}
         playing={state.playing}
@@ -324,7 +328,8 @@ function ControlBar({
         onSeek={media.seekTo}
         onDragChange={onDragChange}
       />
-      <div className="flex items-center gap-0.5">
+      {/* Leave room for an hour-long clock even beside the widest speed, 1.25×. */}
+      <div className="flex items-center gap-0.5 [@container(max-width:16rem)]:gap-0 [@container(max-width:16rem)]:[&>button]:min-w-9 [@container(max-width:16rem)]:[&>button]:px-0">
         <PlayButton media={media} />
         <MuteButton media={media} tone="media" />
         {/* A phone sets the volume with its own buttons. */}
@@ -453,10 +458,11 @@ function TimeLabel({
 }) {
   const { time } = useMediaProgress(video, playing)
   return (
-    <span className="ml-1.5 whitespace-nowrap text-xs font-medium tabular-nums text-white/90">
+    <span className="ml-1.5 flex flex-wrap gap-x-2.5 overflow-hidden whitespace-nowrap text-xs font-medium tabular-nums text-white/90 [@container(max-width:16rem)]:ml-0">
       {formatMediaTime(time, duration)}
-      <span className="text-white/85">
-        {' / '}
+      <span className="relative text-white/85">
+        {/* The separator sits in the gap, outside the box when the clocks wrap. */}
+        <span className="absolute right-full w-2.5 text-center"> / </span>
         {duration ? formatMediaTime(duration) : '–:––'}
       </span>
     </span>

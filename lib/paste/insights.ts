@@ -1,6 +1,6 @@
 /** Finds a credential in a text before it is shared. Runs in the browser. */
 
-/** How much text is searched for credentials: more than any paste holds. */
+/** Bound the work on a long paste each time the editor changes. */
 const SCAN_LIMIT = 4 * 1024 * 1024
 
 /**
@@ -36,12 +36,19 @@ const SECRETS: readonly [RegExp, string][] = [
 ]
 
 /**
- * `PASSWORD=…`, `"api_key": "…"`, `secret: …` at the start of a line, as in
- * `.env` files, JSON and YAML. Code such as `const token = getToken()` is not
- * at the start of its line and isn't matched.
+ * Assignments at the start of a line (possibly after a byte order mark),
+ * or a quoted key after { or , in compact JSON. Quoted values may contain
+ * spaces, commas and # characters. Keep every run bounded for large pastes.
  */
-const ASSIGNMENT =
-  /^[ \t]{0,32}(?:export[ \t]{1,8})?["']?[A-Za-z0-9_.-]{0,48}(?:password|passwd|pwd|secret|token|api[_-]?key|private[_-]?key|access[_-]?key|credentials?)["']?[ \t]{0,8}[:=][ \t]{0,8}["']?([^\s"'#,]{6,256})/gim
+const KEY_START =
+  /(?:^\uFEFF?[ \t]{0,32}(?:export[ \t]{1,8})?["']?|([,{])[ \t]{0,32}")/
+const CREDENTIAL_KEY =
+  /[A-Za-z0-9_.-]{0,48}(?:password|passwd|pwd|secret|token|api[_-]?key|private[_-]?key|access[_-]?key|credentials?)["']?[ \t]{0,8}[:=][ \t]{0,8}/
+const VALUE = /(?:"([^"\r\n]{6,256})|'([^'\r\n]{6,256})|([^\s"'#,]{6,256}))/
+const ASSIGNMENT = new RegExp(
+  KEY_START.source + CREDENTIAL_KEY.source + VALUE.source,
+  'gim'
+)
 
 /** Values that stand for a secret rather than being one. */
 const STAND_IN =
@@ -55,9 +62,12 @@ const STAND_IN =
 export function findSecret(text: string): string | null {
   const sample = text.length > SCAN_LIMIT ? text.slice(0, SCAN_LIMIT) : text
   for (const [pattern, name] of SECRETS) if (pattern.test(sample)) return name
-  for (const match of sample.matchAll(ASSIGNMENT)) {
-    const value = match[1] ?? ''
-    if (!STAND_IN.test(value)) return 'a password or secret'
+  for (const [, inline, double, single, bare] of sample.matchAll(ASSIGNMENT)) {
+    // Inside an object, skip expressions such as {"token": getToken()}.
+    if (inline && bare) continue
+    const value = (double ?? single ?? bare).trim()
+    if (/[^\s"'#,]/.test(value) && !STAND_IN.test(value))
+      return 'a password or secret'
   }
   return null
 }

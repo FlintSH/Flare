@@ -56,11 +56,15 @@ export function embedHeadHtml(
 ): string {
   const list = [`<title>${escape(card.title)}</title>`]
   if (card.description) list.push(meta('description', card.description))
+  // A lookup can resolve an alias to a different, identifying filename.
   if (locked) list.push(meta('robots', 'noindex, nofollow'))
+  else
+    list.push(
+      `<link rel="canonical" href="${escape(url)}">`,
+      property('og:url', url)
+    )
   list.push(
-    `<link rel="canonical" href="${escape(url)}">`,
     property('og:type', media?.kind === 'video' ? 'video.other' : 'website'),
-    property('og:url', url),
     property('og:title', card.title)
   )
   if (card.description) list.push(property('og:description', card.description))
@@ -128,6 +132,10 @@ export function embedHeadHtml(
  * or style, so every tag sits at the top of a small document.
  */
 export function embedHtml(document: EmbedDocument): string {
+  const title = escape(document.card.title)
+  const link = document.locked
+    ? title
+    : `<a href="${escape(document.url)}">${title}</a>`
   return `<!doctype html>
 <html lang="en">
 <head>
@@ -135,7 +143,7 @@ export function embedHtml(document: EmbedDocument): string {
 ${embedHeadHtml(document)}
 </head>
 <body>
-<p><a href="${escape(document.url)}">${escape(document.card.title)}</a></p>
+<p>${link}</p>
 </body>
 </html>
 `

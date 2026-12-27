@@ -2,13 +2,9 @@ import type { Prisma } from '@prisma/client'
 
 import type { AppearanceDocument } from '@/lib/customization/schema'
 import type { FileAccessResult } from '@/lib/files/access'
+import { expiryPassed } from '@/lib/files/expiry-notice'
 import { fileKind } from '@/lib/files/file-kind'
-import {
-  VIDEO_POSTER_SIZE,
-  fileIdUrls,
-  fileUrls,
-  thumbnailLoader,
-} from '@/lib/files/urls'
+import { VIDEO_POSTER_SIZE, fileUrls, thumbnailLoader } from '@/lib/files/urls'
 import { formatFileSize } from '@/lib/utils'
 
 import { type EmbedCard, embedFileLabel, renderEmbedCard } from './card'
@@ -69,7 +65,7 @@ export interface FileEmbedRequest {
   /** The owner's own embed while they may have one; see `ownerEmbed`. */
   personal: PersonalEmbed | null
   access: FileAccessResult
-  /** The file password the request carried, which its media links keep. */
+  /** The query password, which media links keep only when it granted access. */
   password?: string | null
   /** Where the request reached Flare, for absolute URLs. */
   origin: string
@@ -92,7 +88,7 @@ export type FileEmbed =
   | { kind: 'document'; document: EmbedDocument }
 
 function media(
-  { file, appearance, signedStorage, videoFrame, password }: FileEmbedRequest,
+  { file, appearance, signedStorage, videoFrame }: FileEmbedRequest,
   urls: ReturnType<typeof fileUrls>,
   origin: string
 ): EmbedMedia | null {
@@ -115,7 +111,7 @@ function media(
       ...(videoFrame
         ? {
             poster: thumbnailLoader({
-              src: fileIdUrls(file.id, { origin, password }).thumbnail,
+              src: urls.thumbnail,
               width: VIDEO_POSTER_SIZE,
             }),
             width: videoFrame.width,
@@ -165,7 +161,16 @@ export function fileEmbedCard(
  * told, and a file behind a password says only that it is protected.
  */
 export function fileEmbed(request: FileEmbedRequest): FileEmbed {
-  const { file, ownerId, personal, access, password, origin, crawler } = request
+  const { file, ownerId, personal, access, origin, crawler } = request
+  // Metadata is public even on an owner's share page. A file can also expire
+  // between the initial access check and the arrival of its video frame.
+  if (
+    file.visibility !== 'PUBLIC' ||
+    expiryPassed(file.uploadOptions) ||
+    (!access.allowed && access.reason === 'private')
+  )
+    return { kind: 'missing' }
+
   const { appearance } = request
   const { brand } = appearance
   const storedId = file.urlPath.split('/')[1] ?? ''
@@ -175,8 +180,12 @@ export function fileEmbed(request: FileEmbedRequest): FileEmbed {
   }
   const url = fileUrls(file, { origin, owner }).page
 
-  if (!access.allowed) {
-    if (access.reason === 'private') return { kind: 'missing' }
+  // A stale query on a public link, or one an owner opened, was never checked.
+  const password =
+    access.allowed && file.password && !access.isOwner && !access.canModerate
+      ? request.password
+      : null
+  if (!access.allowed || (file.password && !password)) {
     return {
       kind: 'document',
       document: {

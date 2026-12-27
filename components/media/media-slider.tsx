@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react'
+import { type PointerEvent, useRef, useState } from 'react'
 
 import { cn } from '@/lib/utils'
 
@@ -63,7 +63,8 @@ export function MediaSlider({
   className,
 }: MediaSliderProps) {
   const root = useRef<HTMLDivElement>(null)
-  const [dragging, setDragging] = useState(false)
+  const [dragPointer, setDragPointer] = useState<number | null>(null)
+  const dragging = dragPointer !== null
   const [hover, setHover] = useState<{
     x: number
     width: number
@@ -83,9 +84,10 @@ export function MediaSlider({
     }
   }
 
-  const drag = (active: boolean) => {
-    setDragging(active)
-    onDragChange?.(active)
+  const endDrag = (event: PointerEvent<HTMLDivElement>) => {
+    if (event.pointerId !== dragPointer) return
+    setDragPointer(null)
+    onDragChange?.(false)
   }
 
   return (
@@ -98,9 +100,10 @@ export function MediaSlider({
         className
       )}
       onPointerDown={(event) => {
-        if (disabled || event.button !== 0) return
+        if (disabled || dragging || event.button !== 0) return
         event.currentTarget.setPointerCapture(event.pointerId)
-        drag(true)
+        setDragPointer(event.pointerId)
+        onDragChange?.(true)
         onChange(at(event.clientX).value)
       }}
       onPointerMove={(event) => {
@@ -108,10 +111,11 @@ export function MediaSlider({
         const point = at(event.clientX)
         // A finger hides what a pointer's hint would show.
         if (event.pointerType === 'mouse') setHover(point)
-        if (dragging) onChange(point.value)
+        if (event.pointerId === dragPointer) onChange(point.value)
       }}
-      onPointerUp={() => dragging && drag(false)}
-      onPointerCancel={() => dragging && drag(false)}
+      onPointerUp={endDrag}
+      onPointerCancel={endDrag}
+      onLostPointerCapture={endDrag}
       onPointerLeave={() => setHover(undefined)}
     >
       <div

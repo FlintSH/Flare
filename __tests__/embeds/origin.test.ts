@@ -8,6 +8,24 @@ const origin = (headers: Record<string, string>) =>
 afterEach(() => vi.unstubAllEnvs())
 
 describe('the address a preview links back to', () => {
+  it('recognizes the configured host regardless of case or an explicit default port', () => {
+    vi.stubEnv('NEXTAUTH_URL', 'http://files.example/flare/')
+    vi.stubEnv('NODE_ENV', 'production')
+    expect(origin({ host: 'FILES.EXAMPLE:80' })).toBe(
+      'http://files.example/flare'
+    )
+    expect(
+      origin({ host: 'proxy:3000', 'x-forwarded-host': 'FILES.example:80' })
+    ).toBe('http://files.example/flare')
+  })
+
+  it('never puts a configured query or fragment in front of the file path', () => {
+    vi.stubEnv('NEXTAUTH_URL', 'https://files.example/flare/?old=true#top')
+    expect(origin({ host: 'files.example' })).toBe(
+      'https://files.example/flare'
+    )
+  })
+
   it('is the configured public address when the request names its host', () => {
     vi.stubEnv('NEXTAUTH_URL', 'http://files.lan:3000/')
     vi.stubEnv('NODE_ENV', 'production')

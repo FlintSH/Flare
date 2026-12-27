@@ -314,14 +314,15 @@ describe('addresses in a preview', () => {
   })
 
   it('carries a file password in media links only', () => {
+    const file = { ...image, password: 'hash' }
     const password = 'open sesame&more'
     const query = new URLSearchParams({ password })
-    expect(embed({ password })).toEqual({
+    expect(embed({ file, password })).toEqual({
       kind: 'redirect',
       location: `/owner/photo.png/raw?${query}`,
     })
     const document = page({
-      file: { ...image, password: 'hash' },
+      file,
       password,
       crawler: TWITTER,
       appearance: appearance({ authorTemplate: '{{uploader}}' }),
@@ -347,6 +348,30 @@ describe('addresses in a preview', () => {
 })
 
 describe('files not everyone may open', () => {
+  it('keeps privileged viewer access out of share page metadata', () => {
+    const request = {
+      access: { allowed: true, isOwner: true, canModerate: false },
+      crawler: null,
+    } as const
+    for (const file of [
+      { ...video, visibility: 'PRIVATE' as const },
+      { ...video, uploadOptions: { expiresAt: '2000-01-01T00:00:00Z' } },
+    ]) {
+      expect(embed({ ...request, file })).toEqual({ kind: 'missing' })
+    }
+    const document = page({
+      ...request,
+      file: { ...video, password: 'hash' },
+      password: 'not-verified',
+      videoFrame: frame,
+    })
+    const head = embedHeadHtml(document, { visitor: true })
+    expect(head).toContain('Protected file - Flare')
+    expect(head).not.toMatch(
+      /not-verified|clip\.mp4|Mira|og:(video|image)|thumbnail|oembed/i
+    )
+  })
+
   it('tells nothing about a private file', () => {
     expect(
       embed({ access: { allowed: false, reason: 'private', status: 404 } })

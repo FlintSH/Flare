@@ -1,8 +1,8 @@
 import { authorizeFile } from '@/lib/files/delivery'
-import { fileUrls } from '@/lib/files/urls'
 import { preflight } from '@/lib/http/cors'
 import { routes } from '@/lib/http/route'
-import { getStorageProvider } from '@/lib/storage'
+
+import { playbackUrl } from '../playback-url'
 
 type Context = { params: Promise<{ userUrlId: string; filename: string }> }
 
@@ -14,26 +14,15 @@ export const GET = api(
       urlPath: true,
     })
     if (grant instanceof Response) return grant
-    const { file, password } = grant
-
-    if (!file.mimeType.startsWith('video/')) {
+    if (!grant.file.mimeType.startsWith('video/')) {
       return new Response(null, {
         status: 400,
         statusText: 'Not a video file',
       })
     }
 
-    const storageProvider = await getStorageProvider()
-
-    const directUrl = await storageProvider.getPublicUrl(
-      file.path,
-      file.mimeType
-    )
-    if (directUrl) {
-      return Response.json({ url: directUrl })
-    }
-
-    return Response.json({ url: fileUrls(file, { password }).raw })
+    const url = await playbackUrl(grant, true)
+    return url ? Response.json({ url }) : new Response(null, { status: 404 })
   },
   { audit: { action: 'file.read', category: 'files' } }
 )

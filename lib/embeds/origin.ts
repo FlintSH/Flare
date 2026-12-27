@@ -13,11 +13,16 @@ export function requestOrigin(headers: Headers): string {
   // A forwarded host is only ever recognized, never repeated: any client can
   // send one, and a preview must not name a host of the client's choosing.
   const forwarded = headers.get('x-forwarded-host')?.split(',')[0]?.trim()
-  if (
-    configured &&
-    (!host || host === configured.host || forwarded === configured.host)
-  )
-    return configured.href.replace(/\/+$/, '')
+  if (configured) {
+    // URL strips the default port and normalizes host names to lowercase.
+    const port = configured.protocol === 'https:' ? '443' : '80'
+    const matches = (value: string | undefined) =>
+      value?.toLowerCase() === configured.host ||
+      (!configured.port &&
+        value?.toLowerCase() === `${configured.host}:${port}`)
+    if (!host || matches(host) || matches(forwarded))
+      return configured.origin + configured.pathname.replace(/\/+$/, '')
+  }
   const scheme = process.env.NODE_ENV === 'production' ? 'https' : 'http'
   return (
     URL.parse(`${scheme}://${host ?? 'localhost:3000'}`)?.origin ??

@@ -125,4 +125,12 @@ describe('embed templates', () => {
     expect(long).toHaveLength(20)
     expect(long.endsWith('…')).toBe(true)
   })
+
+  it('counts whole Unicode characters at the limit and before the ellipsis', () => {
+    const name = '🌙'.repeat(100)
+    const title = (filename: string) =>
+      renderTemplate('{{filename}}', { ...values, filename }, 100)
+    expect(title(name)).toBe(name)
+    expect(title(name + '.png')).toBe('🌙'.repeat(99) + '…')
+  })
 })
