@@ -219,6 +219,7 @@ export interface UploadMetadata {
   totalSize: number
   partSize?: number
   parts?: Record<string, RecordedPart>
+  localPartVersions?: Record<string, number>
   userId: string
   visibility: 'PUBLIC' | 'PRIVATE'
   password: string | null
@@ -412,18 +413,70 @@ export async function touchUploadSession(
 }
 
 /**
- * Records a part that finished uploading outside the session lock. If the
- * session was abandoned or completed while the part was in flight, this
- * refuses the late part and removes any stray local part directory.
+ * Same-size local writes have the same ETag. Retire the old digest before
+ * replacing its bytes, even if neither request initially saw the other.
+ * The stream is closed. Only the final rename or unlink needs the lock.
  */
-export async function recordUploadedPart(
+export async function replaceLocalPart(
+  user: AuthenticatedUser,
+  id: string,
+  partNumber: number,
+  initialMetadata: UploadMetadata,
+  install: () => Promise<void>
+) {
+  let version = 0
+  await updatePartRecord(user, id, initialMetadata, async (fresh) => {
+    const versions = (fresh.localPartVersions ??= {})
+    version = (versions[partNumber] ?? 0) + 1
+    versions[partNumber] = version
+    delete fresh.parts?.[partNumber]?.sha256
+    await saveUploadMetadata(id, fresh)
+    await install()
+  })
+  return version
+}
+
+export function recordUploadedPart(
   user: AuthenticatedUser,
   id: string,
   partNumber: number,
   etag: string,
   size: number,
   initialMetadata: UploadMetadata,
-  sha256?: string
+  sha256?: string,
+  version = 0
+): Promise<void> {
+  return updatePartRecord(user, id, initialMetadata, async (fresh) => {
+    // A later replacement has already installed its bytes.
+    if ((fresh.localPartVersions?.[partNumber] ?? 0) !== version) return
+    const previous = fresh.parts?.[partNumber]
+    // Two unversioned local writes with different hashes are ambiguous.
+    if (
+      !version &&
+      initialMetadata.storageTarget?.provider === 'local' &&
+      previous?.etag === etag &&
+      previous.sha256 !== sha256
+    )
+      sha256 = undefined
+    fresh.parts = {
+      ...fresh.parts,
+      [partNumber]: { etag, size, ...(sha256 && { sha256 }) },
+    }
+    fresh.lastActivity = Date.now()
+    await saveUploadMetadata(id, fresh)
+  })
+}
+
+/**
+ * A part streams outside the session lock. If the session was abandoned
+ * or completed meanwhile, refuse the late part and remove any stray local
+ * part directory.
+ */
+async function updatePartRecord(
+  user: AuthenticatedUser,
+  id: string,
+  initialMetadata: UploadMetadata,
+  update: (fresh: UploadMetadata) => Promise<void>
 ): Promise<void> {
   let alreadyComplete = false
   try {
@@ -438,12 +491,7 @@ export async function recordUploadedPart(
         alreadyComplete = true
         throw new UploadError('This upload is already complete.', 409)
       }
-      fresh.parts = {
-        ...fresh.parts,
-        [String(partNumber)]: { etag, size, ...(sha256 && { sha256 }) },
-      }
-      fresh.lastActivity = Date.now()
-      await saveUploadMetadata(id, fresh)
+      await update(fresh)
     })
   } catch (error) {
     // If the upload was cancelled or completed while this part was streaming to

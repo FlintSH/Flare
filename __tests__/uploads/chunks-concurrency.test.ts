@@ -1,4 +1,13 @@
-import { mkdir, mkdtemp, rm, stat, utimes, writeFile } from 'node:fs/promises'
+import { createHash } from 'node:crypto'
+import {
+  mkdir,
+  mkdtemp,
+  readFile,
+  rm,
+  stat,
+  utimes,
+  writeFile,
+} from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { Readable } from 'node:stream'
@@ -23,6 +32,7 @@ const mocks = vi.hoisted(() => ({
   listUploadedParts: vi.fn(),
   initializeMultipartUpload: vi.fn(),
   storageKind: 'local' as 'local' | 's3',
+  local: null as StorageProvider | null,
   storageForTarget: vi.fn(),
   s3: { accessKeyId: 'old', secretAccessKey: 'old' },
   finalizeUpload: vi.fn(),
@@ -32,6 +42,10 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock('@/lib/database/locks', () => ({
   lockUploadSession: vi.fn(async () => {}),
+}))
+
+vi.mock('@/lib/http/access', () => ({
+  requireAccount: async () => user,
 }))
 
 vi.mock('@/lib/database/prisma', () => {
@@ -95,16 +109,17 @@ vi.mock('@/lib/config', () => {
 })
 
 vi.mock('@/lib/storage', () => ({
-  getStorageProvider: async () => ({
-    kind: mocks.storageKind,
-    target: { provider: mocks.storageKind },
-    initializeMultipartUpload: mocks.initializeMultipartUpload,
-    completeMultipartUpload: mocks.completeMultipartUpload,
-    abortMultipartUpload: mocks.abortMultipartUpload,
-    deleteFile: mocks.deleteFile,
-    getFileSize: mocks.getFileSize,
-    listUploadedParts: mocks.listUploadedParts,
-  }),
+  getStorageProvider: async () =>
+    mocks.local ?? {
+      kind: mocks.storageKind,
+      target: { provider: mocks.storageKind },
+      initializeMultipartUpload: mocks.initializeMultipartUpload,
+      completeMultipartUpload: mocks.completeMultipartUpload,
+      abortMultipartUpload: mocks.abortMultipartUpload,
+      deleteFile: mocks.deleteFile,
+      getFileSize: mocks.getFileSize,
+      listUploadedParts: mocks.listUploadedParts,
+    },
 }))
 
 vi.mock('@/lib/storage/target-provider', () => ({
@@ -202,6 +217,7 @@ describe('chunked upload concurrency & cleanup invariants', () => {
     mocks.commitFailNext = null
     mocks.committedFile = null
     mocks.storageKind = 'local'
+    mocks.local = null
     mocks.s3 = { accessKeyId: 'old', secretAccessKey: 'old' }
     mocks.storageForTarget.mockResolvedValue({
       abortMultipartUpload: mocks.abortMultipartUpload,
@@ -686,6 +702,145 @@ describe('chunked upload concurrency & cleanup invariants', () => {
     await rm(damaged)
     await chunks.sweepAbandonedParts()
     await expect(stat(folder)).rejects.toMatchObject({ code: 'ENOENT' })
+  })
+
+  async function localPartFixture() {
+    const { LocalStorageProvider } =
+      await import('@/lib/storage/providers/local')
+    const provider = new LocalStorageProvider()
+    mocks.local = provider
+    const id = 'replaced'
+    const fileKey = 'uploads/alice/uuid/replaced.bin'
+    const s3UploadId = await provider.initializeMultipartUpload(
+      fileKey,
+      'application/octet-stream'
+    )
+    const { chunks, metadata } = await seedSession(id, {
+      fileKey,
+      s3UploadId,
+      partSize: 100,
+    })
+    const { PUT } =
+      await import('@/app/api/files/chunks/[uploadId]/part/[partNumber]/route')
+    const put = (body: string, length = body.length) =>
+      PUT(
+        new Request(`https://flare.test/api/files/chunks/${id}/part/1`, {
+          method: 'PUT',
+          body,
+          headers: { 'Content-Length': String(length) },
+        }),
+        { params: Promise.resolve({ uploadId: id, partNumber: '1' }) }
+      )
+    const hash = (bytes: string) =>
+      createHash('sha256').update(bytes).digest('hex')
+    const old = 'a'.repeat(100)
+    const next = 'b'.repeat(100)
+    const part = { PartNumber: 1, ETag: `"${s3UploadId}-1-100"`, size: 100 }
+    const status = async () =>
+      (await chunks.getChunkUploadStatus(user, id)).parts
+    const stored = () =>
+      readFile(join('uploads/.parts', s3UploadId, 'part-1'), 'utf8')
+    const recordOld = () =>
+      chunks.recordUploadedPart(
+        user,
+        id,
+        1,
+        part.ETag,
+        part.size,
+        metadata,
+        hash(old)
+      )
+    return { put, status, old, next, part, provider, hash, stored, recordOld }
+  }
+
+  it('never pairs a replacement part with the old hash when saving its record fails', async () => {
+    const { put, status, old, next, part, provider, hash, stored } =
+      await localPartFixture()
+    expect((await put(old)).status).toBe(200)
+    expect(await status()).toEqual([{ ...part, sha256: hash(old) }])
+    // An interrupted replacement never gets installed. The previous bytes
+    // are still there and can still be verified.
+    expect((await put(next.slice(0, 50), 100)).status).toBe(500)
+    expect(await status()).toEqual([{ ...part, sha256: hash(old) }])
+
+    const save = provider.uploadPartStream.bind(provider)
+    vi.spyOn(provider, 'uploadPartStream').mockImplementationOnce(
+      async (...args) => {
+        const saved = await save(...args)
+        mocks.lockFailNext = new Error(
+          'Database dropped after storage accepted the replacement'
+        )
+        return saved
+      }
+    )
+    expect((await put(next)).status).toBe(500)
+    expect(await stored()).toBe(next)
+    expect(await status()).toEqual([part])
+
+    expect((await put(next)).status).toBe(200)
+    expect(await status()).toEqual([{ ...part, sha256: hash(next) }])
+  })
+
+  it('never trusts the first hash when two first writes race and the second cannot record its bytes', async () => {
+    const { put, status, old, next, part, provider, hash, stored, recordOld } =
+      await localPartFixture()
+    const ready = Promise.withResolvers<void>()
+    const release = Promise.withResolvers<void>()
+    const save = provider.uploadPartStream.bind(provider)
+    vi.spyOn(provider, 'uploadPartStream').mockImplementationOnce(
+      async (...args) => {
+        // Both requests have seen an empty session. Only one can record its bytes.
+        ready.resolve()
+        await release.promise
+        const saved = await save(...args)
+        mocks.lockFailNext = new Error(
+          'Database dropped after a competing first write'
+        )
+        return saved
+      }
+    )
+    const delayed = put(next)
+    await ready.promise
+    try {
+      expect((await put(old)).status).toBe(200)
+      expect(await status()).toEqual([{ ...part, sha256: hash(old) }])
+    } finally {
+      release.resolve()
+    }
+    expect((await delayed).status).toBe(500)
+    expect(await stored()).toBe(next)
+    expect(await status()).toEqual([part])
+    vi.spyOn(provider, 'listUploadedParts').mockRejectedValueOnce(
+      new Error('Disk unavailable')
+    )
+    expect(await status()).toEqual([part])
+    // A delayed record from the first writer cannot put the old hash back.
+    await recordOld()
+    expect(await status()).toEqual([part])
+    expect((await put(next)).status).toBe(200)
+    expect(await status()).toEqual([{ ...part, sha256: hash(next) }])
+    await recordOld()
+    expect(await status()).toEqual([{ ...part, sha256: hash(next) }])
+  })
+
+  it('withholds the hash when concurrent local writes disagree on the same part', async () => {
+    const id = 'concurrentpart'
+    const { chunks, metadata } = await seedSession(id)
+    const part = { PartNumber: 1, ETag: '"same-size"', size: 100 }
+    mocks.listUploadedParts.mockResolvedValue([part])
+    // Both started from the same empty record. Disk writes can finish in
+    // a different order than their database locks.
+    for (const hash of ['a', 'b'])
+      await chunks.recordUploadedPart(
+        user,
+        id,
+        1,
+        part.ETag,
+        part.size,
+        metadata,
+        hash.repeat(64)
+      )
+    expect((await chunks.getChunkUploadStatus(user, id)).parts).toEqual([part])
   })
 
   it('cleans up orphan local part directories when a late part hits 409 already complete', async () => {

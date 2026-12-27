@@ -9,6 +9,7 @@ import {
   LOCAL_MAX_PART_BYTES,
   getUploadStorage,
   recordUploadedPart,
+  replaceLocalPart,
   requireUploadMetadata,
   touchUploadSession,
 } from '@/lib/uploads/chunks'
@@ -73,6 +74,7 @@ export const PUT = api(async (request, { params }: Context) => {
   let etag: string
   let size: number
   let sha256: string | undefined
+  let version: number | undefined
   if (storage.uploadPartStream) {
     const hasher = createHash('sha256')
     // The DOM types leave out that a body can be iterated.
@@ -98,6 +100,17 @@ export const PUT = api(async (request, { params }: Context) => {
               partSize: metadata.partSize,
               totalSize: metadata.totalSize,
             }
+          : undefined,
+        metadata.storageTarget?.provider === 'local'
+          ? async (install) => {
+              version = await replaceLocalPart(
+                user,
+                uploadId,
+                part,
+                metadata,
+                install
+              )
+            }
           : undefined
       )
       etag = streamed.ETag
@@ -121,7 +134,16 @@ export const PUT = api(async (request, { params }: Context) => {
     etag = result.ETag
   }
 
-  await recordUploadedPart(user, uploadId, part, etag, size, metadata, sha256)
+  await recordUploadedPart(
+    user,
+    uploadId,
+    part,
+    etag,
+    size,
+    metadata,
+    sha256,
+    version
+  )
   return { data: { etag } }
 })
 

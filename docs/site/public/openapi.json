@@ -1547,7 +1547,7 @@
                     "size": { "type": "integer", "minimum": 0 },
                     "sha256": {
                       "type": "string",
-                      "description": "Lowercase hex SHA-256 of the uploaded part bytes when recorded by Flare.",
+                      "description": "Lowercase hex SHA-256 when Flare has a verified digest. Overlapping local writes or a failed record update can leave it absent. A local ETag alone cannot verify the bytes.",
                       "pattern": "^[0-9a-f]{64}$"
                     }
                   },

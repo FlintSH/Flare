@@ -148,7 +148,8 @@ export interface StorageProvider {
   /**
    * Optional zero-buffer streaming part upload (implemented by local storage)
    * so large parts never accumulate in application RAM. Throws when the stream
-   * exceeds `maxBytes`, or ends before `layout.length`.
+   * exceeds `maxBytes`, or ends before `layout.length`. After the stream
+   * closes, `replace` serializes switching between copies of the same part.
    */
   uploadPartStream?(
     path: string,
@@ -157,7 +158,8 @@ export interface StorageProvider {
     stream: AsyncIterable<Uint8Array>,
     maxBytes: number,
     signal?: AbortSignal,
-    layout?: PartLayout
+    layout?: PartLayout,
+    replace?: (install: () => Promise<void>) => Promise<void>
   ): Promise<{ ETag: string; size: number }>
   /**
    * Lists the parts a multipart upload already has, so a transfer can resume

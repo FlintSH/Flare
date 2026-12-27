@@ -207,7 +207,9 @@ export class LocalStorageProvider implements StorageProvider {
     stream: AsyncIterable<Uint8Array>,
     maxBytes: number,
     signal?: AbortSignal,
-    layout?: PartLayout
+    layout?: PartLayout,
+    replace: (install: () => Promise<void>) => Promise<void> = (install) =>
+      install()
   ): Promise<{ ETag: string; size: number }> {
     const partsDir = this.getMultipartPartsDir(uploadId)
     await mkdir(partsDir, { recursive: true })
@@ -255,9 +257,14 @@ export class LocalStorageProvider implements StorageProvider {
       }
       if (place) {
         await writeFile(place.claim, `${position} ${size}`)
-        // An earlier send of this part.
-        await rm(partPath, { force: true })
-      } else await rename(tempPath, partPath)
+        // A separate copy takes precedence until it is removed.
+        const earlier = await lstat(partPath).catch(
+          (error: NodeJS.ErrnoException) => {
+            if (error.code !== 'ENOENT') throw error
+          }
+        )
+        if (earlier) await replace(() => rm(partPath, { force: true }))
+      } else await replace(() => rename(tempPath, partPath))
     } catch (error) {
       // Nothing writes to the place any more, so the part can be sent again.
       await (

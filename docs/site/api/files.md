@@ -678,6 +678,8 @@ curl --fail-with-body \
 
 While the upload is open, `parts` lists what storage has received. If listing fails, Flare falls back to the parts it recorded itself. Each part has a `size` in bytes. Compare `sha256` with the same bytes from your file before you skip a part. Flare can record that digest only for parts sent through Flare. Parts sent directly to S3 can be missing from the fallback list.
 
+A local part’s `ETag` can stay the same when you replace it with different bytes of the same size. If writes overlap or Flare cannot save a replacement’s digest, the part can have no `sha256`. Send an unverifiable part again before completing the upload.
+
 If storage lists no parts or S3 reports the multipart upload gone, Flare checks again for a file published while the request was in progress. Once published, `completed` is `true`, `file` holds the upload links, and `parts` lists only the parts Flare recorded, with their saved digests.
 
 `effectiveOptions` shows the settings chosen at the start. Its `expiresAt` is the file's expiration calculated at the start, including any relative duration, or `null` if disabled. The outer `expiresAt` is the session's inactivity deadline. A malformed upload ID returns `400`. A missing, expired or unowned session, or an aborted S3 upload, returns `404`. A change of storage returns `409`.
