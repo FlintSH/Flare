@@ -19,6 +19,8 @@ Silent recordings of the real app with demonstration data.
 
 <video class="demo-video" controls playsinline preload="none" aria-label="Upload a file, open it, copy the link: 11-second silent Flare recording" :poster="withBase('/landing/desktop-dark-poster.webp')"><source type="video/mp4" :src="withBase('/landing/desktop-dark.mp4')" /><source type="video/webm" :src="withBase('/landing/desktop-dark.webm')" />Your browser does not support this video. Follow the steps below.</video>
 
+On the dashboard, look for **Drop files or folders to upload**. Select the finished filename to open its sheet, or choose **Upload → ⋯ → Open** for the share page.
+
 <details class="demo-transcript">
 <summary>Transcript</summary>
 

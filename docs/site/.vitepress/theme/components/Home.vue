@@ -34,7 +34,7 @@ const features = [
   {
     icon: 'image',
     title: 'Links that preview',
-    text: 'Images and video show up in Discord and Slack. PDFs and code open in the browser.',
+    text: 'Supported public images and videos can preview in Discord and Slack. PDFs and code open in the browser.',
     link: '/guide/embeds.html',
   },
   {
