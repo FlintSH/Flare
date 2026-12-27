@@ -107,10 +107,12 @@ export function sanitizeFolderSegment(raw: string): string {
     .replace(/[\\/]+/g, ' ')
     .replace(/\s+/g, ' ')
     .trim()
-  const bounded = Array.from(cleaned)
-    .slice(0, FOLDER_NAME_MAX_LENGTH)
-    .join('')
-    .trim()
+  let bounded = ''
+  for (const ch of cleaned) {
+    if (bounded.length + ch.length > FOLDER_NAME_MAX_LENGTH) break
+    bounded += ch
+  }
+  bounded = bounded.trim()
   if (!bounded || bounded === '.' || bounded === '..') return 'Folder'
   return bounded
 }

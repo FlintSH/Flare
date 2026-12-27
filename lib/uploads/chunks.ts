@@ -223,6 +223,9 @@ export interface UploadMetadata {
   partSize?: number
   parts?: Record<string, RecordedPart>
   localPartVersions?: Record<string, number>
+  /** Snapshot taken right before a local join so crash recovery only trusts unchanged parts. */
+  joiningPartVersions?: Record<string, number>
+  joiningParts?: Record<string, RecordedPart>
   /** A local join runs outside the publication lock. Both providers consume the parts. */
   assembly?: 'joining' | 'joined'
   /** After commit the session can only return this file, never create another. */
@@ -267,7 +270,35 @@ export async function getUploadMetadata(
     const object = await new LocalStorageProvider().getObjectInfo(
       metadata.fileKey
     )
-    if (object && !object.isSymlink) metadata.assembly = 'joined'
+    if (object && !object.isSymlink) {
+      metadata.assembly = 'joined'
+      // Assembly stopped before `recordAssembly` could run. Keep a recorded
+      // digest only when the part version and hash match the snapshot taken
+      // right before the join started; otherwise clear the unverified hash.
+      if (metadata.parts) {
+        metadata.parts = Object.fromEntries(
+          Object.entries(metadata.parts).map(([part, recorded]) => {
+            const joined = metadata.joiningParts?.[part]
+            const sameVersion =
+              metadata.joiningPartVersions?.[part] ===
+              metadata.localPartVersions?.[part]
+            const verified =
+              Boolean(joined) &&
+              sameVersion &&
+              joined?.etag === recorded.etag &&
+              joined?.sha256 === recorded.sha256
+            return [
+              part,
+              verified
+                ? recorded
+                : { etag: recorded.etag, size: recorded.size },
+            ]
+          })
+        )
+      }
+      delete metadata.joiningPartVersions
+      delete metadata.joiningParts
+    }
   }
   return metadata
 }
@@ -439,8 +470,20 @@ export async function touchUploadSession(
 ): Promise<UploadMetadata> {
   return withUploadLock(id, async (tx) => {
     const metadata = await requireUploadMetadata(user, id, tx)
-    if (intent === 'complete' && metadata.storageTarget?.provider === 'local')
-      metadata.assembly ??= 'joining'
+    if (
+      intent === 'complete' &&
+      metadata.storageTarget?.provider === 'local' &&
+      metadata.assembly !== 'joined'
+    ) {
+      metadata.assembly = 'joining'
+      metadata.joiningPartVersions = { ...metadata.localPartVersions }
+      metadata.joiningParts = Object.fromEntries(
+        Object.entries(metadata.parts ?? {}).map(([part, value]) => [
+          part,
+          { ...value },
+        ])
+      )
+    }
     metadata.lastActivity = Date.now()
     await saveUploadMetadata(id, metadata)
     return metadata
@@ -868,6 +911,8 @@ async function recordAssembly(
   }
   fresh.parts = recorded
   fresh.assembly = 'joined'
+  delete fresh.joiningPartVersions
+  delete fresh.joiningParts
   await saveUploadMetadata(id, fresh)
 }
 

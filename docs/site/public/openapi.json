@@ -1535,7 +1535,7 @@
               "completed": { "type": "boolean" },
               "parts": {
                 "type": "array",
-                "description": "After assembly, only recorded parts that Flare can match to the joined file. A replacement sent directly to S3 can leave the part absent.",
+                "description": "Flare lists the parts from storage while the upload is open. After assembly or if listing fails, only recorded parts that Flare can match to the joined file appear; parts sent directly to S3 can be absent.",
                 "items": {
                   "type": "object",
                   "properties": {
@@ -1553,8 +1553,7 @@
                     }
                   },
                   "required": ["PartNumber", "ETag", "size"]
-                },
-                "description": "Flare lists the parts from storage while the upload is open. If listing fails or the upload is complete, only parts recorded by Flare appear. Parts sent directly to S3 can be absent."
+                }
               },
               "file": { "$ref": "#/components/schemas/UploadLinks" },
               "effectiveOptions": {

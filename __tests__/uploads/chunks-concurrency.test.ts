@@ -1235,4 +1235,46 @@ describe('chunked upload concurrency & cleanup invariants', () => {
       code: 'ENOENT',
     })
   })
+
+  it('clears unverified part hashes when recovering a local upload whose part changed during assembly', async () => {
+    const { chunks, metadata } = await seedSession('recoverhash1', {
+      assembly: 'joining',
+      parts: {
+        '1': {
+          etag: '"local-1-100"',
+          size: 100,
+          sha256: 'b'.repeat(64),
+        },
+        '2': {
+          etag: '"local-2-100"',
+          size: 100,
+          sha256: 'c'.repeat(64),
+        },
+      },
+      localPartVersions: { '1': 2, '2': 1 },
+      joiningPartVersions: { '1': 1, '2': 1 },
+      joiningParts: {
+        '1': {
+          etag: '"local-1-100"',
+          size: 100,
+          sha256: 'a'.repeat(64),
+        },
+        '2': {
+          etag: '"local-2-100"',
+          size: 100,
+          sha256: 'c'.repeat(64),
+        },
+      },
+    })
+    const targetPath = join(tempRoot, metadata.fileKey)
+    await mkdir(join(targetPath, '..'), { recursive: true })
+    await writeFile(targetPath, Buffer.alloc(100, 1))
+
+    const recovered = await chunks.getUploadMetadata('recoverhash1')
+    expect(recovered?.assembly).toBe('joined')
+    expect(recovered?.parts).toEqual({
+      '1': { etag: '"local-1-100"', size: 100 },
+      '2': { etag: '"local-2-100"', size: 100, sha256: 'c'.repeat(64) },
+    })
+  })
 })
