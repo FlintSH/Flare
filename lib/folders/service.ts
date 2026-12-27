@@ -115,7 +115,10 @@ export function sanitizeFolderSegment(raw: string): string {
     .replace(/[\\/]+/g, ' ')
     .replace(/\s+/g, ' ')
     .trim()
-  const bounded = cleaned.slice(0, FOLDER_NAME_MAX_LENGTH).trim()
+  const bounded = Array.from(cleaned)
+    .slice(0, FOLDER_NAME_MAX_LENGTH)
+    .join('')
+    .trim()
   if (!bounded || bounded === '.' || bounded === '..') return 'Folder'
   return bounded
 }
@@ -154,7 +157,7 @@ export async function ensureFolderPaths(
         ])
       )
 
-      const resolved: Record<string, EnsuredFolder> = {}
+      const resolved: Record<string, EnsuredFolder> = Object.create(null)
       for (const segments of input.paths) {
         let parentId: string | null = rootParentId
         const prefix: string[] = []

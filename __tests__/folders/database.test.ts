@@ -854,6 +854,45 @@ suite('vault folders against disposable PostgreSQL', () => {
     expect(await prisma.file.count()).toBe(0)
   })
 
+  it('returns every path prefix for a folder named __proto__', async () => {
+    const response = await ensureFolders.POST(
+      request('/api/folders/ensure', 'POST', {
+        paths: [['__proto__', 'Drafts']],
+      })
+    )
+    expect(response.status).toBe(200)
+    const { folders } = (await response.json()).data
+    expect(Object.keys(folders).sort()).toEqual([
+      '__proto__',
+      '__proto__/Drafts',
+    ])
+    expect(folders['__proto__']).toMatchObject({
+      id: expect.any(String),
+      name: '__proto__',
+      parentId: null,
+    })
+    expect(folders['__proto__/Drafts']).toMatchObject({
+      name: 'Drafts',
+      parentId: folders['__proto__'].id,
+    })
+  })
+
+  it('shortens a long folder name without splitting a Unicode character', async () => {
+    const prefix = `${'a'.repeat(79)}𠮷`
+    const segment = `${prefix}extra`
+    const response = await ensureFolders.POST(
+      request('/api/folders/ensure', 'POST', { paths: [[segment], [prefix]] })
+    )
+    expect(response.status).toBe(200)
+    const { folders } = (await response.json()).data
+    expect(folders[segment]).toEqual({
+      id: expect.any(String),
+      name: prefix,
+      parentId: null,
+    })
+    expect(folders[prefix]).toEqual(folders[segment])
+  })
+
   it('ensures nested folder trees idempotently, reuses existing folders, and survives concurrent calls', async () => {
     const existingRoot = await newFolder('Photos')
     const response = await ensureFolders.POST(
