@@ -73,7 +73,7 @@ async function initialize(props = initial, timeline = summary) {
   await flush()
   return render(props)
 }
-function complete(request: PendingRequest, prefix = '') {
+function complete(request: PendingRequest, prefix = '', total = summary.total) {
   const page = Number(request.url.searchParams.get('page'))
   const start = (page - 1) * TIMELINE_PAGE_SIZE
   request.resolve(
@@ -82,6 +82,7 @@ function complete(request: PendingRequest, prefix = '') {
         { length: TIMELINE_PAGE_SIZE },
         (_, index) => ({ id: `${prefix}${start + index}` }) as FileType
       ),
+      pagination: { total },
     })
   )
 }
@@ -226,7 +227,10 @@ describe('virtual file library requests', () => {
       dateTo: '2026-12-31T23:59:59.999Z',
     })
     requests[1].resolve(
-      json({ data: visible.map((index) => ({ id: `file-${index}` })) })
+      json({
+        data: visible.map((index) => ({ id: `file-${index}` })),
+        pagination: { total: sparse.total },
+      })
     )
     await flush()
     hook = render()
@@ -352,6 +356,62 @@ describe('virtual file library requests', () => {
       expect(hook.hasFailed(0)).toBe(false)
     })
 
+    it('replaces an in-flight page from a kept view when the counts still match', async () => {
+      await leaveAfterLoading()
+      let hook = render()
+      hook.ensureRange([48])
+      const oldPage = requests[1]
+      expect(oldPage.url.searchParams.get('snapshot')).toBe(summary.snapshot)
+      const snapshot = '2026-10-06T12:05:00.000Z'
+      requests[0].resolve(json({ data: { ...summary, snapshot } }))
+      await flush()
+      hook = render()
+      hook.ensureRange([48])
+      expect(oldPage.signal.aborted).toBe(true)
+      expect(requests[2].url.searchParams.get('snapshot')).toBe(snapshot)
+      complete(requests[2], 'fresh-')
+      complete(oldPage, 'late-')
+      await flush()
+      expect(render().getFile(48)?.id).toBe('fresh-48')
+    })
+
+    it('rechecks a page that failed before the new snapshot arrived', async () => {
+      await leaveAfterLoading()
+      let hook = render()
+      hook.ensureRange([48])
+      requests[1].resolve(
+        json({ data: [], pagination: { total: summary.total } })
+      )
+      await flush()
+      expect(render().hasFailed(48)).toBe(true)
+      const snapshot = '2026-10-06T12:05:00.000Z'
+      requests[0].resolve(json({ data: { ...summary, snapshot } }))
+      await flush()
+      hook = render()
+      hook.ensureRange([48])
+      expect(hook.hasFailed(48)).toBe(false)
+      expect(requests[2].url.searchParams.get('snapshot')).toBe(snapshot)
+      complete(requests[2], 'fresh-')
+      await flush()
+      expect(render().getFile(48)?.id).toBe('fresh-48')
+    })
+
+    it('ignores a delayed viewport callback from before a refresh', async () => {
+      await leaveAfterLoading()
+      const before = render()
+      const snapshot = '2026-10-06T12:05:00.000Z'
+      requests[0].resolve(json({ data: { ...summary, snapshot } }))
+      await flush()
+      const refreshed = render()
+      refreshed.ensureRange([48])
+      before.ensureRange([96])
+      expect(requests[1].signal.aborted).toBe(false)
+      expect(requests).toHaveLength(2)
+      complete(requests[1], 'fresh-')
+      await flush()
+      expect(render().getFile(48)?.id).toBe('fresh-48')
+    })
+
     it('keeps a page that can’t be read again, and stays when the check fails', async () => {
       await leaveAfterLoading()
       let hook = render()
@@ -382,7 +442,12 @@ describe('virtual file library requests', () => {
       await flush()
       hook = render()
       hook.ensureRange([0])
-      requests[1].resolve(json({ data: [{ id: 'only-one' }] }))
+      requests[1].resolve(
+        json({
+          data: [{ id: 'only-one' }],
+          pagination: { total: summary.total },
+        })
+      )
       await flush()
       hook = render()
       expect(hook.getFile(0)).toBeUndefined()
@@ -431,7 +496,7 @@ describe('virtual file library requests', () => {
       expect(hook.getFile(0)?.id).toBe('kept-0')
       expect(requests).toHaveLength(2)
       expect(requests[1].url.searchParams.get('snapshot')).toBe(moved.snapshot)
-      complete(requests[1], 'moved-')
+      complete(requests[1], 'moved-', moved.total)
       await flush()
       hook = render()
       expect(hook.timeline?.total).toBe(100_001)
@@ -460,7 +525,9 @@ describe('virtual file library requests', () => {
   it('stops retrying failed windows until requested, and rejects changed window lengths', async () => {
     let hook = await initialize()
     hook.ensureRange([0])
-    requests[1].resolve(json({ data: [] }))
+    requests[1].resolve(
+      json({ data: [], pagination: { total: summary.total } })
+    )
     await flush()
     hook = render()
     expect(hook.hasFailed(0)).toBe(true)
@@ -474,6 +541,22 @@ describe('virtual file library requests', () => {
     await flush()
     expect(render().hasFailed(0)).toBe(false)
     expect(render().getFile(0)?.id).toBe('0')
+  })
+
+  it('rejects a full page when a deletion shifts the bucket under it', async () => {
+    let hook = await initialize()
+    hook.ensureRange([48])
+    complete(requests[1], 'shifted-', summary.total - 1)
+    await flush()
+    hook = render()
+    expect(hook.getFile(48)).toBeUndefined()
+    expect(hook.hasFailed(48)).toBe(true)
+    hook.retry()
+    hook = render()
+    hook.ensureRange([48])
+    complete(requests[2], 'current-')
+    await flush()
+    expect(render().getFile(48)?.id).toBe('current-48')
   })
 
   it('refreshes the viewport when browser history changes only a legacy page number', async () => {

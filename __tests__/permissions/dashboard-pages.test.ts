@@ -20,6 +20,7 @@ const mocks = vi.hoisted(() => ({
   account: vi.fn(async () => [{ preferences: null, longTags: false }]),
   tags: vi.fn(),
   fileTimeline: vi.fn(),
+  fileListPage: vi.fn(),
 }))
 
 vi.mock('@/lib/auth/server', () => ({ getServerSession: mocks.session }))
@@ -48,6 +49,7 @@ vi.mock('@/lib/tags/manage', () => ({ listTags: mocks.tags }))
 vi.mock('@/lib/folders/service', () => ({ listFolders: async () => [] }))
 vi.mock('@/lib/files/list', () => ({
   accountFileTypes: async () => ['image/png'],
+  fileListPage: mocks.fileListPage,
 }))
 vi.mock('@/lib/files/timeline', () => ({ fileTimeline: mocks.fileTimeline }))
 
@@ -143,6 +145,7 @@ describe('answers sent with a dashboard page', () => {
     mocks.tags.mockResolvedValue([{ id: 'tag' }])
     mocks.fileTimeline.mockReset()
     mocks.fileTimeline.mockRejectedValue(new Error('not needed here'))
+    mocks.fileListPage.mockReset()
   })
 
   it('are what the page asks for, as far as the account may', async () => {
@@ -191,6 +194,54 @@ describe('answers sent with a dashboard page', () => {
     expect(await answers('/dashboard')).toBeUndefined()
     expect(mocks.tags).not.toHaveBeenCalled()
   })
+
+  it.each([1, 49])(
+    'leaves a changed library out of the page if one of %i files disappears while opening it',
+    async (total) => {
+      mocks.session.mockResolvedValue({
+        user: {
+          id: 'member',
+          sessionId: 'browser',
+          permissions: ['files.read'],
+          roles: [],
+        },
+      })
+      const from = '2026-03-01T00:00:00.000Z'
+      const to = '2026-04-01T00:00:00.000Z'
+      const snapshot = '2026-03-15T12:00:00.000Z'
+      mocks.fileTimeline.mockResolvedValue({
+        snapshot,
+        groupBy: 'none',
+        timezone: 'UTC',
+        total,
+        buckets: [{ key: from, from, to, count: total, offset: 0 }],
+      })
+      const page = (count: number) => ({
+        pagination: { total: count },
+        files: Array.from({ length: Math.min(count, 48) }, (_, index) => ({
+          id: String(index),
+          uploadedAt: new Date(from),
+        })),
+      })
+      mocks.fileListPage.mockResolvedValueOnce(page(total))
+      const unchanged = await openDashboardPage('/dashboard')
+      expect(unchanged.page).toMatchObject({
+        kind: 'dashboard',
+        initialLibrary: {
+          timeline: { total, snapshot },
+          pages: {
+            [`${from}:1`]: expect.arrayContaining([
+              expect.objectContaining({ id: '0' }),
+            ]),
+          },
+        },
+      })
+      mocks.fileListPage.mockResolvedValueOnce(page(total - 1))
+      const changed = await openDashboardPage('/dashboard')
+      expect(changed.page).toEqual({ kind: 'dashboard' })
+      expect(mocks.fileListPage).toHaveBeenCalledTimes(2)
+    }
+  )
 
   it.each([
     ['flare-timezone=Asia/Kolkata', ['Asia/Kolkata', 'UTC']],

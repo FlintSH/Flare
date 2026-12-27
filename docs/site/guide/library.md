@@ -251,7 +251,9 @@ Cards show view and download counts, and those counts can drive sorting. Share-p
 
 Use **Refresh files** to fetch the latest results. Uploads completed through the dashboard drop overlay also refresh an open library. The cards stay on screen while it checks: when nothing moved, each card updates in place from the latest listing (so a file that replaced another in the same spot shows), and when files were added or removed the cards you're looking at load first and the view changes in one step, without loading placeholders. Leaving **Files** and coming back within five minutes works the same way (see [moving between pages](./moving-around#moving-between-pages)). Files can move within a sorted list when uploads, deletions, or activity change its order.
 
-If a section fails to load, choose **Retry** after checking your connection. If it still fails after files were changed in another tab or client, choose **Refresh files** to rebuild the current view. Flare keeps the active search and filters. Loading placeholders and a failed request do not mean that files have been deleted.
+If the first cards no longer match their counts while **Files** opens, Flare checks the list again. A refresh also replaces any requests still loading from the previous view, even when the file count stays the same.
+
+If you see **Couldn’t load these files**, check your connection and choose **Retry**. A deletion in another tab can shift files between pages while you scroll. If the section still fails to load, choose **Refresh files** to rebuild the current view. Flare keeps the active search and filters. Loading placeholders and a failed request do not mean that files have been deleted.
 
 ::: details A file seems to have disappeared
 Choose **All files**, then **Filter** and **Clear filters**. A move, tag edit, or visibility change can remove a file from a filtered view; your unfiltered library still includes your private files. If it uploaded under a different account or was permanently deleted, including by an expiration, it will not appear in this account's library. A failed results request shows a retry state; it does not mean your files were deleted.
