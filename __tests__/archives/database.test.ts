@@ -1,4 +1,4 @@
-import type { Prisma } from '@prisma/client'
+import { Prisma } from '@prisma/client'
 import { hash } from 'bcryptjs'
 import { randomUUID } from 'node:crypto'
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
@@ -613,6 +613,7 @@ suite('archive publication against disposable PostgreSQL', () => {
     'password',
     'deleted',
     'path',
+    'size',
     'target',
     'session',
     'role',
@@ -646,6 +647,11 @@ suite('archive publication against disposable PostgreSQL', () => {
             where: { id: file.id },
             data: { path: 'changed/path' },
           })
+        if (change === 'size')
+          await prisma.file.update({
+            where: { id: file.id },
+            data: { size: { increment: 1 } },
+          })
         if (change === 'target')
           await prisma.file.update({
             where: { id: file.id },
@@ -672,6 +678,7 @@ suite('archive publication against disposable PostgreSQL', () => {
           password: 401,
           deleted: 404,
           path: 409,
+          size: 409,
           target: 409,
           session: 404,
           role: 404,
@@ -795,6 +802,60 @@ suite('archive publication against disposable PostgreSQL', () => {
     expect(entry.headers.get('content-disposition')).toContain('attachment')
     expect(await entry.text()).toBe('Hello archive')
     expect(await prisma.file.count()).toBe(1)
+  })
+
+  it('rebuilds the listing when a replacement at the same path has a different recorded size', async () => {
+    const first = await archive()
+    const second = await archive([{ path: 'second.txt', data: 'replacement' }])
+    expect(second.size).not.toBe(first.size)
+    expect((await (await list(first.id)).json()).data.fileCount).toBe(2)
+    state.objects.set(first.path, state.objects.get(second.path)!)
+    await prisma.file.update({
+      where: { id: first.id },
+      data: { size: second.size },
+    })
+    const fresh = await list(first.id)
+    expect(fresh.status).toBe(200)
+    expect((await fresh.json()).data).toMatchObject({
+      fileCount: 1,
+      entries: [{ path: 'second.txt' }],
+    })
+  })
+
+  it('does not reuse a historical archive listing after the active provider changes', async () => {
+    const providers = await import('@/lib/storage')
+    const first = await archive([{ path: 'a.txt', data: 'same' }])
+    const second = await archive([{ path: 'b.txt', data: 'same' }])
+    expect(second.size).toBe(first.size)
+    await prisma.file.update({
+      where: { id: first.id },
+      data: { storageTarget: Prisma.DbNull },
+    })
+    expect((await (await list(first.id)).json()).data.entries[0].path).toBe(
+      'a.txt'
+    )
+    state.objects.set(first.path, state.objects.get(second.path)!)
+    const local = await providers.getStorageProvider()
+    const useBucket = vi
+      .spyOn(providers, 'getStorageProvider')
+      .mockResolvedValue({
+        ...local,
+        kind: 's3',
+        target: {
+          provider: 's3',
+          bucket: 'other',
+          region: 'us-west-1',
+          endpoint: '',
+          forcePathStyle: false,
+        },
+      })
+    try {
+      const current = await list(first.id)
+      expect(current.status).toBe(200)
+      expect((await current.json()).data.entries[0].path).toBe('b.txt')
+    } finally {
+      useBucket.mockRestore()
+    }
   })
   it('rejects bearer credentials, other owners, stale sessions, missing permissions, and cross-site writes', async () => {
     const file = await archive()
@@ -1027,6 +1088,104 @@ suite('archive publication against disposable PostgreSQL', () => {
     expect(await prisma.storageDeletion.count()).toBe(2)
     expect(await prisma.event.count()).toBe(0)
   })
+  it('refuses a short source read before writing an archive and permits a complete retry', async () => {
+    const bytes = Buffer.from('one two three')
+    const file = await source('notes.txt', bytes)
+    const build = () =>
+      create({
+        fileIds: [file.id],
+        name: 'Bundle',
+        format: 'zip',
+        folderId: null,
+      })
+    state.objects.set(file.path, bytes.subarray(0, 3))
+    const refused = await build()
+    expect(refused.status).toBe(409)
+    expect((await refused.json()).error).toMatch(/source file changed/i)
+    expect([...state.objects.keys()]).toEqual([file.path])
+    expect(await prisma.file.count()).toBe(1)
+    expect(await prisma.storageDeletion.count()).toBe(0)
+    state.objects.set(file.path, bytes)
+    const retry = await build()
+    expect(retry.status).toBe(200)
+    const { file: output } = (await retry.json()).data
+    const member = await readEntry(output.id, 'notes.txt')
+    expect(Buffer.from(await member.arrayBuffer())).toEqual(bytes)
+  })
+
+  it('does not extract an otherwise valid ZIP whose size differs from the saved source', async () => {
+    const first = await archive()
+    const smaller = await archive([{ path: 'a.txt', data: 'a' }])
+    const replacement = state.objects.get(smaller.path)!
+    expect(replacement.length).toBeLessThan(
+      state.objects.get(first.path)!.length
+    )
+    state.objects.set(first.path, replacement)
+    const refused = await extract(first.id)
+    expect(refused.status).toBe(409)
+    expect((await refused.json()).error).toMatch(/source file changed/i)
+    expect(await prisma.vaultFolder.count()).toBe(0)
+    expect(await prisma.file.count()).toBe(2)
+    expect(state.objects.size).toBe(2)
+  })
+
+  it('discards the staged archive when a source is renamed before publication', async () => {
+    const file = await source('draft.txt', Buffer.from('one'))
+    state.onUpload = async () => {
+      state.onUpload = undefined
+      await prisma.file.update({
+        where: { id: file.id },
+        data: { name: 'final.txt' },
+      })
+    }
+    const refused = await create({
+      fileIds: [file.id],
+      name: 'Bundle',
+      format: 'zip',
+      folderId: null,
+    })
+    expect(refused.status).toBe(409)
+    expect((await refused.json()).error).toMatch(/source file changed/i)
+    expect(await prisma.file.count()).toBe(1)
+    expect(await prisma.event.count()).toBe(0)
+    const outputs = [...state.objects.keys()].filter(
+      (path) => path !== file.path
+    )
+    expect(outputs).toHaveLength(1)
+    expect(
+      await prisma.storageDeletion.findMany({
+        select: { path: true, ownerId: true, target: true },
+      })
+    ).toEqual([
+      { path: outputs[0], ownerId: file.userId, target: { provider: 'local' } },
+    ])
+  })
+
+  it('cleans up exactly the attempted extraction writes after a lost storage reply and allows retry', async () => {
+    const file = await archive()
+    let writes = 0
+    state.onUpload = async () => {
+      if (++writes === 2) throw new Error('Storage dropped the reply')
+    }
+    expect((await extract(file.id)).status).toBe(500)
+    state.onUpload = undefined
+    expect(await prisma.file.count()).toBe(1)
+    expect(await prisma.vaultFolder.count()).toBe(0)
+    expect(await prisma.event.count()).toBe(0)
+    const abandoned = [...state.objects.keys()]
+      .filter((path) => path !== file.path)
+      .sort()
+    expect(abandoned).toHaveLength(2)
+    const pending = await prisma.storageDeletion.findMany({
+      select: { path: true },
+    })
+    expect(pending.map(({ path }) => path).sort()).toEqual(abandoned)
+    expect((await extract(file.id)).status).toBe(200)
+    const published = await prisma.file.findMany({ select: { path: true } })
+    expect(published).toHaveLength(3)
+    expect(published.some(({ path }) => abandoned.includes(path))).toBe(false)
+  })
+
   it('creates an archive from owned files with unique member names and private defaults', async () => {
     const one = await source('Same.txt', Buffer.from('one'))
     const two = await source('same.txt', Buffer.from('two'))
@@ -1439,7 +1598,7 @@ suite('archive publication against disposable PostgreSQL', () => {
     expect(await prisma.file.count()).toBe(1)
     expect(await prisma.vaultFolder.count()).toBe(0)
   })
-  it.each(['role', 'session', 'source'] as const)(
+  it.each(['role', 'session', 'source', 'name', 'mimeType', 'size'] as const)(
     'rechecks %s after staging before returning archive contents',
     async (change) => {
       const file = await archive()
@@ -1457,10 +1616,28 @@ suite('archive publication against disposable PostgreSQL', () => {
           })
         if (change === 'source')
           await prisma.file.delete({ where: { id: file.id } })
+        if (change === 'name' || change === 'mimeType' || change === 'size') {
+          const next = {
+            name: 'renamed.zip',
+            mimeType: 'application/gzip',
+            size: file.size + 1,
+          }
+          await prisma.file.update({
+            where: { id: file.id },
+            data: { [change]: next[change] },
+          })
+        }
       }
       const response = await list(file.id)
       expect(response.status).toBe(
-        { role: 403, session: 401, source: 409 }[change]
+        {
+          role: 403,
+          session: 401,
+          source: 409,
+          name: 409,
+          mimeType: 409,
+          size: 409,
+        }[change]
       )
       expect(await prisma.vaultFolder.count()).toBe(0)
     }

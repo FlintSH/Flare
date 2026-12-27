@@ -19,6 +19,7 @@ import { rateLimit, requestLimit } from '@/lib/security/rate-limit'
 import { ArchiveError } from './errors'
 import { ARCHIVE_BODY_LIMIT } from './http'
 import { ARCHIVE_BROWSE_LIMITS } from './shared'
+import { sameArchiveSource, sharedSourceSelect } from './source'
 import {
   createArchiveUnlock,
   secureCookies,
@@ -86,17 +87,6 @@ export async function sharedArchiveGuard(
   await rateLimit(request, limiters[kind])
 }
 
-const sharedSourceSelect = {
-  id: true,
-  userId: true,
-  name: true,
-  path: true,
-  mimeType: true,
-  storageTarget: true,
-  visibility: true,
-  password: true,
-  uploadOptions: true,
-} satisfies Prisma.FileSelect
 type SharedSource = Prisma.FileGetPayload<{ select: typeof sharedSourceSelect }>
 type Viewer = {
   id: string
@@ -239,11 +229,7 @@ export async function confirmSharedArchive(
   )
   if (
     file.userId !== access.file.userId ||
-    file.name !== access.file.name ||
-    file.path !== access.file.path ||
-    file.mimeType !== access.file.mimeType ||
-    JSON.stringify(file.storageTarget) !==
-      JSON.stringify(access.file.storageTarget)
+    !sameArchiveSource(file, access.file)
   )
     throw new ArchiveError(
       'The source archive changed. Refresh and try again.',

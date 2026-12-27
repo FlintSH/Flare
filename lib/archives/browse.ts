@@ -1,4 +1,3 @@
-import type { Prisma } from '@prisma/client'
 import { Readable } from 'node:stream'
 import { createGunzip } from 'node:zlib'
 
@@ -21,19 +20,12 @@ import {
   type ArchiveListingProgress,
   detectArchiveFormat,
 } from './shared'
+import type { SourceFile } from './source'
 import { ARCHIVE_IDLE_MS, rejectOnAbort, storageStalled } from './stream-slice'
-
-type BrowseSource = {
-  id: string
-  name: string
-  path: string
-  mimeType: string
-  storageTarget: Prisma.JsonValue
-}
 
 const PROGRESS_WAIT_MS = 750
 
-export async function sourceStorage(file: Pick<BrowseSource, 'storageTarget'>) {
+export async function sourceStorage(file: Pick<SourceFile, 'storageTarget'>) {
   const target = parseStorageTarget(file.storageTarget)
   if (file.storageTarget !== null && !target)
     throw new ArchiveError(
@@ -46,7 +38,7 @@ export async function sourceStorage(file: Pick<BrowseSource, 'storageTarget'>) {
 }
 
 /** The file's archive format, and its name with an extension that says so. */
-export function archiveFormat(file: Pick<BrowseSource, 'name' | 'mimeType'>) {
+export function archiveFormat(file: Pick<SourceFile, 'name' | 'mimeType'>) {
   const format = detectArchiveFormat(file.name, file.mimeType)
   if (!format)
     throw new ArchiveError('This archive format is not supported.', 415)
@@ -57,14 +49,22 @@ export function archiveFormat(file: Pick<BrowseSource, 'name' | 'mimeType'>) {
 }
 
 export async function archiveSourceRef(
-  file: BrowseSource
+  file: SourceFile
 ): Promise<ArchiveSourceRef> {
   const { format, name } = archiveFormat(file)
+  const storage = await sourceStorage(file)
   return {
-    key: [file.id, file.path, JSON.stringify(file.storageTarget), name].join(
-      '\u0000'
-    ),
-    storage: await sourceStorage(file),
+    // A historical file follows the active provider, which can change while
+    // the database still has the same path and a null storage target.
+    key: JSON.stringify([
+      file.id,
+      file.path,
+      file.size,
+      file.mimeType,
+      name,
+      file.storageTarget ?? storage.target,
+    ]),
+    storage,
     path: file.path,
     name,
     format,
