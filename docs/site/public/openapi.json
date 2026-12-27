@@ -1161,7 +1161,7 @@
         "name": "search",
         "in": "query",
         "required": false,
-        "description": "Case-insensitive filename or OCR-text match.",
+        "description": "Matches filenames and stored image text without regard to case. Percent signs, underscores and backslashes are literal. With visual search enabled, descriptive queries can also match up to 200 images and videos by what they show.",
         "schema": { "type": "string" }
       },
       "FileSort": {
@@ -1196,14 +1196,14 @@
         "name": "dateFrom",
         "in": "query",
         "required": false,
-        "description": "Inclusive uploaded-at lower bound; use an ISO 8601 timestamp with timezone.",
+        "description": "Inclusive lower bound. A date alone starts at midnight UTC. Use an ISO 8601 timestamp with a timezone for an exact instant.",
         "schema": { "type": "string" }
       },
       "FileDateTo": {
         "name": "dateTo",
         "in": "query",
         "required": false,
-        "description": "Inclusive upper bound. A date-only value includes the final day in server-local time; explicit timestamps preserve their instant.",
+        "description": "Inclusive upper bound. A date alone includes that day through 23:59:59.999 in the server’s timezone. An explicit timestamp with a timezone keeps its instant.",
         "schema": { "type": "string" }
       },
       "FileVisibility": {
@@ -1217,14 +1217,14 @@
         "name": "folder",
         "in": "query",
         "required": false,
-        "description": "Owned folder ID or unfiled. Direct folder membership, without descendants.",
+        "description": "Owned folder ID or unfiled. Matches direct members only. A reference to another account’s folder counts as unfiled and the file returns a null folderId.",
         "schema": { "type": "string" }
       },
       "FileTag": {
         "name": "tag",
         "in": "query",
         "required": false,
-        "description": "Owned tag ID or untagged. Excluded tags do not count.",
+        "description": "Owned tag ID or untagged. Only active tags owned by your account count and appear in the results.",
         "schema": { "type": "string" }
       },
       "UploadProfileHeader": {

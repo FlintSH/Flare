@@ -8,25 +8,26 @@ import {
   librarySort,
 } from '@/lib/library/contract'
 
-export const fileListSelect = {
-  id: true,
-  name: true,
-  urlPath: true,
-  mimeType: true,
-  size: true,
-  uploadedAt: true,
-  visibility: true,
-  password: true,
-  views: true,
-  downloads: true,
-  folderId: true,
-  user: { select: { urlId: true } },
-  tags: {
-    where: { excluded: false },
-    select: { tag: { select: { id: true, name: true } } },
-    orderBy: { tag: { normalizedName: 'asc' } },
-  },
-} satisfies Prisma.FileSelect
+export const fileListSelect = (userId: string) =>
+  ({
+    id: true,
+    name: true,
+    urlPath: true,
+    mimeType: true,
+    size: true,
+    uploadedAt: true,
+    visibility: true,
+    password: true,
+    views: true,
+    downloads: true,
+    folder: { where: { userId }, select: { id: true } },
+    user: { select: { urlId: true } },
+    tags: {
+      where: { excluded: false, tag: { userId } },
+      select: { tag: { select: { id: true, name: true } } },
+      orderBy: { tag: { normalizedName: 'asc' } },
+    },
+  }) satisfies Prisma.FileSelect
 
 /**
  * A list row as the API sends it: tag names flat, the password reduced to a
@@ -35,13 +36,15 @@ export const fileListSelect = {
 export function fileListItem(
   {
     password,
+    folder,
     tags,
     ...file
-  }: Prisma.FileGetPayload<{ select: typeof fileListSelect }>,
+  }: Prisma.FileGetPayload<{ select: ReturnType<typeof fileListSelect> }>,
   expiry: FileExpiry | null
 ) {
   return {
     ...file,
+    folderId: folder?.id ?? null,
     tags: tags.map(({ tag }) => tag),
     hasPassword: Boolean(password),
     expiresAt: expiry?.expiresAt ?? null,
@@ -105,7 +108,7 @@ export function anchoredGalleryPage({
   direction,
   limit,
 }: {
-  where: Prisma.FileWhereInput
+  where: Prisma.FileWhereInput & { userId: string }
   sortBy: string
   anchorId: string
   direction: GalleryDirection
@@ -145,7 +148,7 @@ export function anchoredGalleryPage({
           },
           orderBy: fileOrderBy(sortBy, direction === 'previous'),
           take: limit,
-          select: fileListSelect,
+          select: fileListSelect(where.userId),
         }),
       ])
       const files = direction === 'previous' ? neighbors.reverse() : neighbors

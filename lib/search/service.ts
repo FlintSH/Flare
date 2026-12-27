@@ -1,3 +1,4 @@
+import { escapeLike } from '@/lib/database/like'
 import { prisma } from '@/lib/database/prisma'
 import { getFilesExpirationInfo } from '@/lib/files/expiry'
 import {
@@ -24,7 +25,7 @@ export async function findOwnContent(
   user: PermissionSubject & { id: string },
   query: string
 ) {
-  const contains = { contains: query, mode: 'insensitive' as const }
+  const contains = { contains: escapeLike(query), mode: 'insensitive' as const }
   const canFiles = hasPermission(user, 'files.read')
   const canLinks = hasPermission(user, 'links.read')
 
@@ -59,7 +60,8 @@ export async function findOwnContent(
  * that look like what the query describes, closest first, to fill the rest.
  */
 async function findOwnFiles(userId: string, query: string) {
-  const contains = { contains: query, mode: 'insensitive' as const }
+  const contains = { contains: escapeLike(query), mode: 'insensitive' as const }
+  const select = fileListSelect(userId)
   // The model starts while names and text are matched.
   const looks =
     query.length < FIND_OCR_MINIMUM
@@ -69,7 +71,7 @@ async function findOwnFiles(userId: string, query: string) {
     where: { userId, name: contains },
     orderBy: fileOrderBy('newest'),
     take: FIND_LIMIT,
-    select: fileListSelect,
+    select,
   })
   if (named.length === FIND_LIMIT || query.length < FIND_OCR_MINIMUM)
     return named
@@ -81,7 +83,7 @@ async function findOwnFiles(userId: string, query: string) {
     },
     orderBy: fileOrderBy('newest'),
     take: FIND_LIMIT - named.length,
-    select: fileListSelect,
+    select,
   })
   const found = [...named, ...read]
   if (found.length === FIND_LIMIT) return found
@@ -94,7 +96,7 @@ async function findOwnFiles(userId: string, query: string) {
   // Read back from the files table: only the account's files that still exist.
   const shown = await prisma.file.findMany({
     where: { userId, id: { in: candidates } },
-    select: fileListSelect,
+    select,
   })
   const byId = new Map(shown.map((file) => [file.id, file]))
   const alike = candidates.flatMap((id) => byId.get(id) ?? [])

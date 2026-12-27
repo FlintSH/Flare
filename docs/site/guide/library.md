@@ -71,9 +71,9 @@ Everything that narrows the library is in the search field at its top: the words
 
 ### Search
 
-Type in **Search files** to narrow the library as you type. You don’t need to press Enter. Searches find matches in filenames and extracted OCR text. Matching ignores capitalization. Search does not read the contents of every text file, PDF, or document: searchable content comes from image text that Flare has extracted.
+Type in **Search files** to narrow the library as you type. You don’t need to press Enter. Searches find matches in filenames and extracted OCR text. Matching ignores capitalization and treats punctuation such as `%`, `_` and `\` literally. For example, `IMG_4102` finds `img_4102.jpg` and leaves out `IMG-4102.jpg`. Search does not read the contents of every text file, PDF, or document. Searchable content comes from image text that Flare has extracted.
 
-When your administrator has turned on [visual search](../admin/#visual-search), searches also find images and videos by what they show. Describe the picture in a few English words, such as `lighthouse`, `coffee cup` or `city at night`, and the library includes the closest matches, even ones named `IMG_4102.jpg` with no text in them. A video matches when any part of it does. These matches are by resemblance, so the library shows only close ones, and a search for a file name or code, such as `IMG_4102`, matches names only. Files appear once Flare has indexed them, usually within 15 seconds of uploading; older files need an administrator to choose **Index existing files**.
+When your administrator has turned on [visual search](../admin/#visual-search), searches also find images and videos by what they show. Describe the picture in a few English words, such as `lighthouse`, `coffee cup` or `city at night`, and the library includes the closest matches, even ones named `IMG_4102.jpg` with no text in them. A video matches when any part of it does. A search for a file name or code, such as `IMG_4102`, skips visual matching and still checks filenames and extracted image text. Files appear in visual results once Flare has indexed them, usually within 15 seconds of uploading. Older files need an administrator to choose **Index existing files**.
 
 Inside a folder the field says **Search in** and the folder's name, and searches that folder. A screen reader announces the field by the same name (**Search unfiled files** in Unfiled), so what it searches is said as well as shown. When the folder or a filter keeps a match out of view, the list under the field offers **Search all files**, with what that changes under it; it also lists other folders your words name. See [The field in Files searches the library](./moving-around#the-field-in-files-searches-the-library). To search pages, settings and short links as well, press <kbd>Ctrl</kbd>+<kbd>K</kbd> (<kbd>⌘</kbd>+<kbd>K</kbd>) for [search over the page](./moving-around#search-everything).
 
@@ -109,7 +109,9 @@ When nothing matches, the empty library says so and has one button: **Clear sear
 
 ### Combine them
 
-The folder browser below the field chooses **All files**, **Unfiled**, or the direct contents of a folder; opening a folder does not merge its subfolders' contents into the results. Folder, words and filters combine. For example, a folder, the **Images** type, and a search phrase narrow results to matching images in that folder. Within **Type** and within **Access**, several choices include files matching any of them.
+The folder browser below the field chooses **All files**, **Unfiled**, or the direct contents of a folder. A file whose folder no longer belongs to your account appears in **Unfiled**. Opening a folder does not merge its subfolders' contents into the results. Folder, words and filters combine. For example, a folder, the **Images** type, and a search phrase narrow results to matching images in that folder. Within **Type** and within **Access**, several choices include files matching any of them.
+
+Cards, search results and the gallery show only active tags from your account. Choose **Untagged** to see files with no such tags, including files whose only automatic tags you removed.
 
 ### Sort
 
@@ -123,9 +125,9 @@ If you follow a file's link from the library, browser Back returns to the same f
 
 Open the Sort menu and, under **Group by upload date**, choose **Week**, **Month**, or **Year**; **None** turns it off. From a keyboard, the Left/Right arrow keys move along that row, as Up/Down do. Grouping works with **Newest first** and **Oldest first**. Choosing a size or activity sort turns date grouping off; enabling grouping from those sorts returns to newest first.
 
-To see only files from a period, use **Uploaded** in the [Filter panel](#filter). On a short screen the panel scrolls to **Choose dates** and its calendar, with **Clear filters** after them.
+To see only files from a period, use **Uploaded** in the [Filter panel](#filter). On a short screen the panel scrolls to **Choose dates** and its calendar, with **Clear filters** after them. The calendar includes the full last day in your browser’s time zone. If you [list files through the API](../api/files#list-and-search-files), a date without a time in `dateTo` includes the full last day in the server’s time zone.
 
-Grouping adds headings to the continuous list and adjusts the date rail to the same period. Upload dates use your browser's time zone; weeks begin on Monday. Flare keeps that zone in a `flare-timezone` cookie for a year, so the library opens with the right groups. Without grouping, the rail shows the upload month. Grouping changes presentation without moving files or changing their upload dates.
+Grouping adds headings to the continuous list and adjusts the date rail to the same period. Upload dates use your browser's time zone. Weeks begin on Monday. Each group ends exactly where the next period starts, even when the clocks skip midnight. Flare keeps that zone in a `flare-timezone` cookie for a year, so the library opens with the right groups. Without grouping, the rail shows the upload month. Grouping changes presentation without moving files or changing their upload dates.
 
 ## Inspect images
 

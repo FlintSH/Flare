@@ -253,8 +253,8 @@ describe('search_files', () => {
       expect(where).toEqual({
         userId: 'user-1',
         AND: [
-          { folderId: null },
-          { tags: { none: { excluded: false } } },
+          { folder: { isNot: { userId: 'user-1' } } },
+          { tags: { none: { excluded: false, tag: { userId: 'user-1' } } } },
           {
             OR: [
               { name: { contains: 'invoice', mode: 'insensitive' } },
@@ -530,7 +530,7 @@ const stored = (override: Record<string, unknown> = {}) => ({
   password: null,
   views: 0,
   downloads: 0,
-  folderId: null,
+  folder: null,
   user: { urlId: 'alex' },
   tags: [],
   userId: 'user-1',
@@ -559,7 +559,15 @@ describe('get_file', () => {
     store(stored())
     const { structured } = await run('get_file', { file: 'file-1' })
     expect(mocks.findFile).toHaveBeenCalledWith(
-      expect.objectContaining({ where: { id: 'file-1' } })
+      expect.objectContaining({
+        where: { id: 'file-1' },
+        select: expect.objectContaining({
+          folder: { where: { userId: 'user-1' }, select: { id: true } },
+          tags: expect.objectContaining({
+            where: { excluded: false, tag: { userId: 'user-1' } },
+          }),
+        }),
+      })
     )
     expect(structured).toEqual({
       file: {
@@ -691,7 +699,7 @@ describe('get_file', () => {
   it('adds the folder path, tags, password flag and pending expiry', async () => {
     store(
       stored({
-        folderId: 'folder-reports',
+        folder: { id: 'folder-reports' },
         password:
           '$2b$10$hashhashhashhashhashhashhashhashhashhashhashhashhashha',
         tags: [{ tag: { id: 'tag-invoice', name: 'Invoice' } }],

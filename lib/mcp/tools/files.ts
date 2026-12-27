@@ -278,7 +278,7 @@ const getFile = defineTool({
       }
     }
     const file = await ownFile(principal, args.file, {
-      ...fileListSelect,
+      ...fileListSelect(principal.user.id),
       userId: true,
       isPaste: true,
       isOcrProcessed: true,

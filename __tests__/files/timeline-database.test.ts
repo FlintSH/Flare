@@ -240,6 +240,89 @@ suite('file timeline against disposable PostgreSQL', () => {
     ).toBe(404)
   })
 
+  async function tagsForTwoAccounts() {
+    await prisma.vaultTag.createMany({
+      data: [
+        {
+          id: 'own',
+          name: 'Own',
+          normalizedName: 'own',
+          userId: 'timeline-owner',
+        },
+        {
+          id: 'other',
+          name: 'Other',
+          normalizedName: 'other',
+          userId: 'timeline-other',
+        },
+      ],
+    })
+  }
+
+  it('counts only active tags from the file owner when listing untagged files', async () => {
+    const newest = await file('2025-02-04T00:00:00.000Z')
+    const stale = await file('2025-02-03T00:00:00.000Z')
+    const tagged = await file('2025-02-02T00:00:00.000Z')
+    await tagsForTwoAccounts()
+    await prisma.vaultFileTag.createMany({
+      data: [
+        { fileId: stale.id, tagId: 'other' },
+        { fileId: stale.id, tagId: 'own', excluded: true },
+        { fileId: tagged.id, tagId: 'own' },
+      ],
+    })
+    const filters = { tag: 'untagged' }
+    const page = await getFiles(filters)
+    const monthly = await getTimeline(filters)
+    const bySize = await getTimeline({ ...filters, sortBy: 'largest' })
+    const next = await getFiles({
+      ...filters,
+      galleryAnchor: newest.id,
+      galleryDirection: 'next',
+    })
+    expect({
+      ids: page.data.map(({ id }: { id: string }) => id),
+      monthly: monthly.total,
+      bySize: bySize.total,
+      next: next.data.map(({ id }: { id: string }) => id),
+    }).toEqual({
+      ids: [newest.id, stale.id],
+      monthly: 2,
+      bySize: 2,
+      next: [stale.id],
+    })
+  })
+
+  it('lists only the owner’s tags on cards, gallery neighbors and Find results', async () => {
+    const { findOwnContent } = await import('@/lib/search/service')
+    const anchor = await file('2025-02-02T00:00:00.000Z')
+    const receipt = await file('2025-02-01T00:00:00.000Z', {
+      name: 'receipt.png',
+    })
+    await tagsForTwoAccounts()
+    await prisma.vaultFileTag.createMany({
+      data: [
+        { fileId: receipt.id, tagId: 'own' },
+        { fileId: receipt.id, tagId: 'other' },
+      ],
+    })
+    const page = await getFiles({ search: 'receipt' })
+    const next = await getFiles({
+      galleryAnchor: anchor.id,
+      galleryDirection: 'next',
+    })
+    const found = await findOwnContent(
+      { id: 'timeline-owner', permissions: ['files.read'] },
+      'receipt'
+    )
+    const tags = [{ id: 'own', name: 'Own' }]
+    expect([
+      page.data[0].tags,
+      next.data[0].tags,
+      found.files?.[0].tags,
+    ]).toEqual([tags, tags, tags])
+  })
+
   it('counts all owned files by month without leaking other accounts and preserves stable page ties', async () => {
     const uploadedAt = '2025-03-05T12:00:00.000Z'
     const rows = await Promise.all(
@@ -271,6 +354,63 @@ suite('file timeline against disposable PostgreSQL', () => {
     )
     expect(ids).toEqual(rows.map((row) => row.id).sort())
     expect((await getTimeline({ sortBy: 'oldest' })).buckets[0].count).toBe(1)
+  })
+
+  it('treats a stale folder from another account as Unfiled in lists, both timelines and Find', async () => {
+    const { findOwnContent } = await import('@/lib/search/service')
+    await prisma.vaultFolder.createMany({
+      data: ['owner', 'other'].map((id) => ({
+        id,
+        userId: `timeline-${id}`,
+        name: id,
+        normalizedName: id,
+      })),
+    })
+    const name = 'receipt.png'
+    const plain = await file('2025-02-04T00:00:00.000Z', { name })
+    const stale = await file('2025-02-03T00:00:00.000Z', {
+      name,
+      folderId: 'other',
+    })
+    const filed = await file('2025-02-02T00:00:00.000Z', {
+      name,
+      folderId: 'owner',
+    })
+    const filters = { folder: 'unfiled' }
+    const unfiled = await getFiles(filters)
+    const monthly = await getTimeline(filters)
+    const bySize = await getTimeline({ ...filters, sortBy: 'largest' })
+    const next = await getFiles({
+      ...filters,
+      galleryAnchor: plain.id,
+      galleryDirection: 'next',
+    })
+    const page = await getFiles({ search: 'receipt' })
+    const found = await findOwnContent(
+      { id: 'timeline-owner', permissions: ['files.read'] },
+      'receipt'
+    )
+    const expected = [
+      { id: plain.id, folderId: null },
+      { id: stale.id, folderId: null },
+      { id: filed.id, folderId: 'owner' },
+    ]
+    expect({
+      all: page.data,
+      hits: found.files,
+      unfiled: unfiled.data,
+      monthly: monthly.total,
+      bySize: bySize.total,
+      next: next.data,
+    }).toMatchObject({
+      all: expected,
+      hits: expected,
+      unfiled: expected.slice(0, 2),
+      monthly: 2,
+      bySize: 2,
+      next: [expected[1]],
+    })
+    expect((await getFiles({ folder: 'other' })).data).toEqual([])
   })
 
   it('steps through images in both directions for every sort, breaking ties by ID', async () => {
@@ -377,6 +517,25 @@ suite('file timeline against disposable PostgreSQL', () => {
     })
   })
 
+  it('includes the last millisecond of a server-local date in lists and counts', async () => {
+    const previous = process.env.TZ
+    process.env.TZ = 'America/Los_Angeles'
+    try {
+      const last = await file('2026-03-09T06:59:59.999Z')
+      await file('2026-03-09T07:00:00.000Z')
+      const filters = { dateTo: '2026-03-08' }
+      const page = await getFiles(filters)
+      expect(page.data.map(({ id }: { id: string }) => id)).toEqual([last.id])
+      expect((await getTimeline(filters)).total).toBe(1)
+      expect((await getTimeline({ ...filters, sortBy: 'largest' })).total).toBe(
+        1
+      )
+    } finally {
+      if (previous === undefined) delete process.env.TZ
+      else process.env.TZ = previous
+    }
+  })
+
   it('counts a month that starts with a repeated hour by the range it gives', async () => {
     // Havana sets its clocks back from 1:00 to 0:00 on November 1, 2020: this
     // is the first 0:30, before the midnight November is counted from. The
@@ -395,6 +554,22 @@ suite('file timeline against disposable PostgreSQL', () => {
       })
       expect(page.pagination.total).toBe(count)
     }
+  })
+
+  it('ends a month that starts with a skipped midnight at the next local midnight', async () => {
+    // Asunción jumped from September 30 at 23:59 to October 1 at 01:00.
+    const october = await file('2017-10-01T04:30:00.000Z')
+    await file('2017-11-01T03:30:00.000Z')
+    const { buckets } = await getTimeline({ timezone: 'America/Asuncion' })
+    expect(buckets.map(({ from, to, count }) => [from, to, count])).toEqual([
+      ['2017-11-01T03:00:00.000Z', '2017-12-01T03:00:00.000Z', 1],
+      ['2017-10-01T04:00:00.000Z', '2017-11-01T03:00:00.000Z', 1],
+    ])
+    const page = await getFiles({
+      dateFrom: buckets[1].from!,
+      dateTo: new Date(Date.parse(buckets[1].to!) - 1).toISOString(),
+    })
+    expect(page.data.map(({ id }: { id: string }) => id)).toEqual([october.id])
   })
 
   it('keeps SQL aggregates and metadata pages equivalent for every filter, including excluded tags and foreign IDs', async () => {
@@ -503,6 +678,90 @@ suite('file timeline against disposable PostgreSQL', () => {
     ).toBe(1)
     expect((await getFiles({})).pagination.total).toBe(2)
   })
+
+  it('finds a file code in names and OCR text once per owned file', async () => {
+    const name = 'IMG_4102.png'
+    const ocrText = 'Photo reference img_4102'
+    const both = await file('2025-03-02T00:00:00.000Z', { name, ocrText })
+    const named = await file('2025-03-01T00:00:00.000Z', { name })
+    const read = await file('2025-02-28T00:00:00.000Z', { ocrText })
+    await file('2025-03-01T00:00:00.000Z', { name: 'IMG_4103.png' })
+    await file('2025-03-01T00:00:00.000Z', {
+      userId: 'timeline-other',
+      ocrText,
+    })
+
+    const search = 'IMG_4102'
+    const timeline = await getTimeline({ search })
+    expect(
+      timeline.buckets.map(({ count, offset }) => [count, offset])
+    ).toEqual([
+      [2, 0],
+      [1, 2],
+    ])
+    const query = { search, snapshot: timeline.snapshot, limit: '2' }
+    const pages = await Promise.all(
+      ['1', '2'].map((page) => getFiles({ ...query, page }))
+    )
+    expect(pages.map(({ pagination }) => pagination)).toEqual([
+      { total: 3, limit: 2, page: 1, pageCount: 2 },
+      { total: 3, limit: 2, page: 2, pageCount: 2 },
+    ])
+    const hits = pages.flatMap(({ data }) => data)
+    expect(hits.map(({ id }) => id)).toEqual([both.id, named.id, read.id])
+    for (const hit of hits) expect(hit).not.toHaveProperty('ocrText')
+  })
+
+  it.each([
+    ['a%b', 'axb'],
+    ['IMG_4102', 'IMGx4102'],
+    ['a\\b', 'ab'],
+  ])(
+    'searches for %j literally in lists, both timelines and Find',
+    async (search, near) => {
+      const { findOwnContent } = await import('@/lib/search/service')
+      const matched = await file('2025-01-03T00:00:00.000Z', {
+        name: `${search}.png`,
+      })
+      const read = await file('2025-01-02T00:00:00.000Z', {
+        ocrText: `Read ${search} here`,
+      })
+      await file('2025-01-01T00:00:00.000Z', { name: near, ocrText: near })
+      await prisma.vaultFolder.createMany({
+        data: [search, near].map((name) => ({
+          userId: 'timeline-owner',
+          name,
+          normalizedName: name.toLowerCase(),
+        })),
+      })
+      const page = await getFiles({ search })
+      const monthly = await getTimeline({ search })
+      const bySize = await getTimeline({ search, sortBy: 'largest' })
+      const found = await findOwnContent(
+        { id: 'timeline-owner', permissions: ['files.read'] },
+        search
+      )
+      expect({
+        ids: page.data.map(({ id }: { id: string }) => id),
+        monthly: monthly.total,
+        bySize: bySize.total,
+        files: found.files?.map(({ id }) => id),
+        folders: found.folders?.map(({ name }) => name),
+      }).toEqual({
+        ids: [matched.id, read.id],
+        monthly: 2,
+        bySize: 2,
+        files: [matched.id, read.id],
+        folders: [search],
+      })
+      const next = await getFiles({
+        search,
+        galleryAnchor: matched.id,
+        galleryDirection: 'next',
+      })
+      expect(next.data.map(({ id }: { id: string }) => id)).toEqual([read.id])
+    }
+  )
 
   it('returns empty buckets for an empty result and 400 for invalid input', async () => {
     expect((await getTimeline()).buckets).toEqual([])
