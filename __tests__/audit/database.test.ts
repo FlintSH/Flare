@@ -987,6 +987,40 @@ suite.sequential('audit against disposable PostgreSQL', () => {
     })
   })
 
+  it('returns empty audit and search results when filters contain a null byte', async () => {
+    const { findOwnContent } = await import('@/lib/search/service')
+    await base.auditEvent.create({
+      data: { category: 'files', action: 'file.create', outcome: 'success' },
+    })
+    for (const key of [
+      'q',
+      'category',
+      'action',
+      'actorId',
+      'targetId',
+      'requestId',
+    ]) {
+      expect(
+        await auditPage(auditQuerySchema.parse({ [key]: 'a\0b' })),
+        key
+      ).toMatchObject({
+        events: [],
+        total: 0,
+        pages: 1,
+        filters: { categories: ['files'], actions: ['file.create'] },
+      })
+    }
+    expect(
+      await findOwnContent(
+        { id: 'member', permissions: ['files.read', 'links.read'] },
+        'a\0b'
+      )
+    ).toEqual({ files: [], links: [], folders: [] })
+    expect(
+      await findOwnContent({ id: 'member', permissions: [] }, 'a\0b')
+    ).toEqual({ files: null, links: null, folders: null })
+  })
+
   it('skips zero-row worker polling and audit reads/writes do not recursively audit themselves', async () => {
     await prisma.mailOutbox.updateMany({
       where: { id: 'missing' },
