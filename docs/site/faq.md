@@ -26,7 +26,9 @@ Not unless you ask it to. Files and subfolders move up a level; top-level files 
 
 ## Why are screenshot uploads using unexpected settings?
 
-Each tool connection uploads with your Default unless you gave that connection its own settings, such as a profile, a folder or tags. Settings apply in order: your Default, then the connection's profile or settings, then anything the request may still choose. A connection with its own settings refuses an upload that asks for different ones. Check the connection under **Profile → Integrations → Connections**, your Default under **Profile → Uploads**, and the configuration file your tool actually uses. [Upload settings and their order](./guide/upload-profiles#understand-the-order-of-settings).
+Check **Profile → Integrations → Connections** and the file your tool uses. A selected profile replaces your Default. Unset profile options come from your account and the instance. The connection's own settings override the chosen profile or your Default. A saved folder is fixed only while it exists and your role can use it.
+
+[Older scripts](./guide/screenshot-tools#older-setups) using your account upload token have no connection row. Check the profile named in the script or your Default under **Profile → Uploads**. See [how Flare applies upload settings](./guide/upload-profiles#understand-the-order-of-settings).
 
 ## Can one API token administer the entire instance?
 
@@ -38,7 +40,9 @@ No. The event means the file has been finalized. Optional OCR can finish later. 
 
 ## Does an account export replace a server backup?
 
-No. It is an account download, not a full database snapshot. It can skip unavailable files and does not preserve all server configuration or newer organizational data. Keep coordinated database and storage backups, plus the secrets needed to decrypt credentials. [Backup and restore](./hosting/maintenance).
+No. The [account export](./guide/account#export-your-data) includes your files, their folder paths and tag names, and your short links. It leaves out empty folders, upload profiles, credentials and instance settings. If a file's bytes are missing, its record in `user-data.json` has `"entry": null` and the ZIP lists it in `skipped-files.txt`. Unreachable storage fails the export.
+
+To restore the server, keep [coordinated database and storage backups](./hosting/maintenance) and the secrets needed to decrypt credentials.
 
 ## Can I change from local storage to S3 later?
 

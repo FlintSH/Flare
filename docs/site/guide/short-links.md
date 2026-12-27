@@ -40,7 +40,7 @@ Coming back to **Links** shows your list as you left it while Flare reads it aga
 - **Copy** copies the complete short link. A checkmark on the row confirms the copy. If the browser refuses clipboard access, press and hold or right-click the short link and copy its address.
 - **⋯ → Open destination** opens where the link leads, without counting a click.
 - **⋯ → Delete** stops the redirect after you confirm (see below).
-- Choose the short link itself to open its [sheet](./moving-around#a-sheet-for-every-file-and-link), the same panel as a file's. Search and **Manage** after shortening open it too.
+- Choose the short address to open its [sheet](./moving-around#a-sheet-for-every-file-and-link). A new link appears at the top of **Links**. You can also open its sheet from Search.
 
 The sheet holds everything else about the link:
 

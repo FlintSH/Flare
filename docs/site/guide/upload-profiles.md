@@ -20,7 +20,7 @@ A chip with one choice, such as **Access**, **Expires** or **Folder**, closes as
 
 | Chip        | Values                                                                                                                                                                                                                                                                 | Needs                                                                                    |
 | ----------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------- |
-| **Access**  | **Public** lets anyone with the link open the file. **Private** limits access to you and accounts with `content.read`, including Administrator. You can password-protect public files on **Upload** and **Paste**.                                                     | `files.share`. Without it the chip is a plain **Private** label and uploads are private. |
+| **Access**  | **Public** lets anyone with the link open the file. To open a **Private** file you own, you need `files.read`. Accounts with `content.read`, including Administrator, can also open it. You can password-protect public files on **Upload** and **Paste**.             | `files.share`. Without it the chip is a plain **Private** label and uploads are private. |
 | **Expires** | **Never**, **After 1 hour** to **After 1 month**, then **Delete it** or **Make it private**. On **Upload** and **Paste**, **Pick a date…** sets a fixed date and time.                                                                                                 | `files.delete` for **Delete it**, `files.share` for **Make it private**                  |
 | **Folder**  | **Unfiled** or one of your folders. **New folder** in its list creates one and selects it; a name that is already a folder there selects that folder. With six or more folders, **Find a folder…** narrows the list, and a name it doesn't find offers **Create “…”**. | `folders.manage`                                                                         |
 | **Tags**    | Up to 20 of your tags. Type a name that doesn't exist yet and choose **Create “…”**, or press <kbd>Enter</kbd>, to make the tag and select it.                                                                                                                         | `tags.manage`                                                                            |
@@ -87,11 +87,13 @@ Each upload's settings are worked out in layers. A later layer wins for every se
 
 1. **Flare's starting values:** public, never expires, original names, unfiled, no tags, and the instance's share page style.
 2. **Your account's own settings:** the expiry and file naming saved by an earlier version of Flare, by an [AI agent](./agents), or with `PUT /api/profile`.
-3. **A profile:** the one a connection is set to, else the one the upload picks, else your Default.
+3. **One profile** applies. Flare uses the connection's profile if it has one. Otherwise, it uses the profile the upload selects or your Default if no profile was selected. A selected profile replaces your Default. Its unset options come from your account and the instance.
 4. **A connection's own settings:** the chips you changed on that connection.
 5. **What the upload asks for:** chips you changed on **Upload** or **Paste**, or fields an API request sends.
 
-A connection with settings of its own refuses a request that asks for different ones. See [connections](./screenshot-tools#what-a-connections-settings-do).
+A connection with a profile or its own settings refuses changes to those settings in the upload request. It fixes the folder only when the saved folder exists and your role can use it. Otherwise, with `folders.manage`, a request can [choose a folder before sending the file](../api/files#select-a-profile-and-folder-before-sending-bytes).
+
+Your role still applies. Without `files.share`, uploads are private. Flare ignores a saved folder without `folders.manage`. Applying tags needs `tags.manage`. An expiration needs `files.delete` for **Delete it** or `files.share` for **Make it private**, even when inherited.
 
 ::: details Example: make one upload public without changing your Default
 Suppose your Default is private and deletes files after a day. On **Upload**, open **Access** and choose **Public**. This upload is public, and still deleted after a day. Your Default stays private. The page keeps your one-off choice until you leave it, so choose **Use saved setting** under **Access** before the next private upload.
@@ -101,13 +103,17 @@ Suppose your Default is private and deletes files after a day. On **Upload**, op
 If your account's own settings expire uploads after one day, a profile whose **Expires** chip you left alone keeps that lifetime. Choose **Never** in the profile to override it. On **Upload** or **Paste**, **Never** turns it off for that upload only.
 :::
 
-[Creating or extracting an archive](./archives#choose-an-upload-profile-deliberately) has its own starting point: **Private** creates private files without expiration and skips your Default. You can pick a profile there; the dialog's **Folder** chip still decides the folder, even when the profile names one.
+When you [create or extract an archive](./archives#choose-an-upload-profile-deliberately) in the browser, **Private** skips your Default and creates private files without expiration. If you pick a profile, the dialog's **Folder** chip still decides the folder.
+
+[Agents](./agents#work-with-archives) start with the same private choice unless their token fixes upload settings. Such a token always uses its settings, which can make the new files public, set an expiration or fix the destination folder.
 
 Server limits, file restrictions and quotas apply whatever the settings say. A profile does not raise your allowed file size or storage quota.
 
 ## Use settings in tools and tokens
 
-Every screenshot tool, script and API token that uploads is a connection under **Profile → Integrations**, with its own **Upload settings**. Leave them alone and the connection follows your Default as it is when each file arrives. Pick a profile or change a chip and the connection always uploads with those settings. Changing a connection's settings never needs a new download. [Connect a screenshot tool](./screenshot-tools) or [create an API token](./screenshot-tools#api-tokens-for-your-own-scripts) to set one up.
+[Screenshot tools](./screenshot-tools) and [named API tokens](./screenshot-tools#api-tokens-for-your-own-scripts) appear under **Profile → Integrations → Connections**. Leave **Upload settings** alone to follow your Default, or choose a profile and change individual settings for that connection. Changes apply to the next upload without downloading a new file.
+
+[Older setups](./screenshot-tools#older-setups) that use the account upload token have no connection row. They use your Default or the profile the script names.
 
 An [AI agent you connected](./agents#before-you-allow-change-account-settings) with **Change account settings** can create, change and delete your profiles, choose the Default, and change your account's own upload settings. A token with upload settings of its own cannot, even with that action.
 

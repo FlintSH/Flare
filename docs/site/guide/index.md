@@ -28,13 +28,13 @@ If registration is closed, ask the administrator for access, or open an [invite 
 ## Upload and share your first file
 
 1. Open **Upload** in the navigation.
-2. Check the visibility button under the dashed area. **Public** shares the file with anyone who has the link; **Private** keeps it in your account, where accounts with `content.read` also retain access. Roles without sharing permission upload privately and see **Private** without a menu.
+2. Check visibility below **Choose files**. **Public** lets anyone with the link open the file unless you add a password. **Private** limits access to you with `files.read` and accounts with `content.read`. Without sharing permission you see **Private** without a menu.
 3. Optionally add a password from the same button, or an expiration from the button next to it.
-4. Drop a file onto the dashed area, click it to browse your device, or paste a copied file or screenshot with <kbd>Ctrl</kbd>+<kbd>V</kbd>. The upload starts at once.
-5. Wait for the link to appear in the file's row.
+4. Drop a file anywhere on **Upload**, select **Choose files**, or paste a file or screenshot with <kbd>Ctrl</kbd>+<kbd>V</kbd> (<kbd>⌘</kbd>+<kbd>V</kbd> on a Mac). The upload starts at once.
+5. When the upload finishes, select **Link** in the format menu beside **Copy link**.
 6. Choose **Copy link**, then send that link to your recipient.
 
-The copied link opens a Flare share page. A password or private setting still applies after copying. For a useful access check, open a public link in a signed-out browser window: your own signed-in session can access files that other people cannot.
+The copied link opens the share page. If you set a password, send it separately. Open the link in a signed-out window to check what your recipient can access.
 
 Continue with [uploading files](./uploading) and [sharing and privacy](./sharing).
 
@@ -56,6 +56,7 @@ You don't need to know where something lives. Press <kbd>Ctrl</kbd>+<kbd>K</kbd>
 | **Profile → Security**     | Manage sign-in security, your password, active sessions, and login history.                                                                        |
 | **Profile → Uploads**      | Set your Default upload settings and keep reusable upload profiles.                                                                                |
 | **Profile → Integrations** | Connect screenshot tools, API tokens, and [AI agents](./agents) under **Connections**, and send events to webhooks, where your instance allows it. |
+| **Profile → Embeds**       | Check how [file links appear in chat apps](./embeds) and customize the preview where allowed. Needs `files.share`.                                 |
 | **Profile → Invites**      | Create and track [invite links](./invites). If you can open **Users**, they are under **Users → Invites** instead.                                 |
 | **Profile → Your data**    | Check storage use, export data, or delete your account.                                                                                            |
 | **Admin → Users**          | Manage accounts and their roles. Needs `users.read`; the **Invites** tab needs `invites.create` or `invites.manage`.                               |
@@ -103,7 +104,7 @@ Set **Private** access in your [Default](./upload-profiles#account-upload-defaul
 :::
 
 ::: details I send temporary reviews or recordings
-Use a profile with public visibility, a relative expiration, and **Make it private** as its expiry action. The public link stops being accessible after the scheduled action runs, while the file remains in your library. Choose **Delete it** instead if you also want Flare to remove the stored copy.
+Use a profile with public visibility, a relative expiration, and **Make it private** as its expiry action. Public access ends at the scheduled time, even if the background job is still pending. The file stays in your library. Choose **Delete it** instead if you also want Flare to remove the stored copy.
 :::
 
 ::: details I want to automate uploads

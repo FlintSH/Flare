@@ -39,19 +39,23 @@ Connecting a screenshot tool needs `tokens.manage` and `files.upload`. Your acco
 
 Each download is named after your account name, for example `alex-morgan-sharex.sxcu`, `alex-morgan-flameshot.sh`, or `alex-morgan-spectacle-recording.sh`.
 
-Every download is a new connection with its own token. Set up ShareX on two computers and you have two connections, which you can change or delete one at a time. Connections count toward the 50 tokens an account can have; at the limit, Flare says **Delete a connection you no longer use before creating another (limit 50).** Delete one you no longer use first.
+Each tool you add with **New connection** gets its own token with no expiry. For two computers, connect the tool twice so you can change or delete each connection separately. **Download again** replaces the file and token on the same connection.
+
+An account can have **50 active tokens** across screenshot tools, scripts and agents using named tokens. Expired tokens and agents that sign in through the browser don't count towards that limit. At the limit, Flare says **Delete a connection you no longer use before creating another (limit 50).**
 
 ::: warning Downloads contain a credential
-The dialog says **The file includes this connection’s token. Keep it private.** Do not commit these files to a public repository or attach them to a support issue. Anyone with the file can upload as you until you delete its connection. Flare sends every download with `Cache-Control: private, no-store`, so browsers and proxies don't cache a copy. Delete downloaded files you no longer use.
+The dialog says **The file includes this connection’s token. Keep it private.** Do not commit these files to a public repository or attach them to a support issue. Anyone with the file can upload as you until you replace the file or delete the connection. Flare sends every download with `Cache-Control: private, no-store`, so browsers and proxies don't cache a copy. Delete downloaded files you no longer use.
 :::
 
 ## What a connection's settings do {#what-a-connections-settings-do}
 
 Each connection row ends with **Uploads:** and what its files get, such as **Uploads: Public · Never expires · Unfiled · Receipts, Work and 2 more** (tags are named in alphabetical order, two at most, then **and N more**).
 
-- **Left alone,** a connection follows your [Default](./upload-profiles#account-upload-defaults) as it is when each file arrives. Change your Default and the tool changes with it.
-- **With a profile picked or a chip changed,** the connection always uploads with those settings. A setting you didn't change comes from the profile you picked, or your Default when you picked none.
-- **A request that asks for different settings is refused.** Flare answers `403` with **This token cannot override its upload settings.**, or **This token cannot override its upload profile.** when a profile is picked. The files Flare generates never ask, so this matters for scripts you edit and for [API tokens](#api-tokens-for-your-own-scripts).
+- **Default** follows your [Default](./upload-profiles#account-upload-defaults) at the start of each upload. Change your Default and the tool changes with it.
+- **Choosing a profile** replaces your Default. Settings the selected profile leaves open come from your account and the instance. Chips you change on the connection override that profile, or your Default if you left it selected.
+- **A saved folder** is fixed only while it exists and your role has `folders.manage`. If no folder is fixed and your role has that permission, a script can name one of your folders when the upload starts.
+
+Picking a profile or changing a chip fixes the connection's settings. Flare refuses a conflicting request with `403`. The generated files leave these choices to Flare. For custom scripts, see the [request rules and error messages](../api/authentication#upload-settings-on-a-token).
 
 To change them, choose the connection's row. **Edit connection** says **The file you downloaded keeps working.** Change the chips and choose **Save**; **Connection saved** confirms it. The next upload uses the new settings without a new download.
 
@@ -145,10 +149,12 @@ For your own app or script, create a token instead of downloading a file:
 1. Open **Profile → Integrations**, choose **New connection**, and choose **API token**. Search finds it with `new token` or `create api key`.
 2. Enter a **Name**, such as **Backup script**.
 3. Under **Allowed actions**, tick only what the script needs. **Upload files** is ticked to start (when your role allows uploading), with **Upload settings** under it, which work as they do for a tool: left alone, uploads follow your Default; set, they are fixed. Untick **Upload files** for a token that doesn't upload.
-4. Choose when the token expires under **Token expires**: **In 30 days**, **In 90 days**, **In 1 year**, or **Never**.
+4. **Token expires** starts at **In 90 days**. You can also choose **In 30 days**, **In 1 year** or **Never**. Choosing an administration action disables **In 1 year** and **Never**.
 5. Choose **Create token**. **Save your API token** shows it once, with an **Upload a file** example for an uploading token. Copy it, then choose **Done**.
 
-Choose a token's row to rename it, change its **Allowed actions**, **Upload settings** and expiry, **Replace token** (which makes a new token and stops the old one; **Back** or <kbd>Esc</kbd> returns to the edit form from its confirmation), or **Delete** it. The [API authentication guide](../api/authentication) covers scopes, limits and requests.
+Choose the token's row to rename it, edit **Allowed actions**, **Upload settings** or expiry, or **Delete** it. **Replace token** stops the old token and gives you a new one with the same permissions and expiry. **Back** or <kbd>Esc</kbd> returns to the edit form without replacing it.
+
+You can't extend a token with administration permissions. When it expires, create a new token. The [API authentication guide](../api/authentication) covers scopes, limits and requests.
 
 ## Older setups
 
@@ -180,11 +186,13 @@ Ember's [getting started guide](https://github.com/FlintSH/Ember/blob/main/docs/
 
 | Symptom                                                                     | Check                                                                                                                                                                            |
 | --------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Capture succeeds but upload fails                                           | Test a browser upload; check the instance URL, quota, and file-size/type limits. Check that the connection is still listed and not **Expired**.                                  |
+| Capture succeeds but upload fails                                           | Test a browser upload and check the URL, quota and file limits. Check the connection still exists and your role has `files.upload`. Tool connections don't expire.               |
 | A tool stopped after **Download again**                                     | The file it used was replaced. Import or run the new file.                                                                                                                       |
 | Tools stopped after **Replace token** under **Older setups**                | They used the account upload token. Connect each tool again, or paste the new token into its script.                                                                             |
 | Link was created but clipboard is empty                                     | Check ShareX/iTake's copy action, or install the clipboard utility required by the script and desktop session.                                                                   |
-| `This token cannot override its upload settings.` or `…its upload profile.` | The connection has settings of its own and the request asked for others. Remove the setting from the request, or change the connection's **Upload settings**.                    |
+| `This token cannot override its upload settings.` or `…its upload profile.` | Remove the conflicting field from the request or change the connection's **Upload settings**.                                                                                    |
+| `This token is restricted to its upload profile.`                           | The request chose another profile or bypassed the bound one. Leave out the profile selection or change it on the connection.                                                     |
+| `This token cannot override its profile expiration.`                        | Remove `expiresAt` from the request, even if its value is `null`. Change the expiration on the profile or connection.                                                            |
 | A download fails with `Upload profile not found.`                           | The profile you picked was deleted, perhaps in another tab. Reload the page and pick another profile.                                                                            |
 | A screenshot tool connection has no **Download again** button               | The connection was made for a tool this version of Flare does not know, so it can't build a new file for it. Delete it and connect the tool again.                               |
 | An older setup fails with a profile error                                   | It names a profile that was deleted. Connect the tool again.                                                                                                                     |
