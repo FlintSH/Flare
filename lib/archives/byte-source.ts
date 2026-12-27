@@ -35,7 +35,10 @@ export async function openByteSource(
   const file = storage.openRandomAccess
     ? await storage.openRandomAccess(path)
     : null
-  const size = file?.size ?? options.size ?? (await storage.getFileSize(path))
+  const size =
+    file?.size ??
+    options.size ??
+    (await storage.getFileSize(path, options.signal))
   if (!Number.isSafeInteger(size) || size < 0)
     throw new ArchiveError('The archive size could not be read.', 500)
   return new StorageByteSource(storage, path, size, file, options.signal)

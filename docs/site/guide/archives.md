@@ -53,7 +53,7 @@ Flare file passwords and archive encryption are different. A normal Flare file p
 How quickly a listing appears depends on the format:
 
 - **ZIP** keeps its file list at the end of the archive. Flare reads that list and nothing else, so a ZIP of any size opens almost immediately. Opening an entry reads only that entry's bytes.
-- **TAR** has no file list. Flare reads each entry's small header and skips over its contents.
+- **TAR** has no file list. Flare reads each entry's small header and skips over its contents. In TAR and TAR.GZ archives with several sections separated by padding, the list includes files from each section.
 - **TAR.GZ/TGZ and GZIP** are compressed as one stream, which has to be read from the beginning. The first time you open one, a progress bar shows how much has been read. Files appear in the list as they are found, and you can open them before reading finishes. During that first read, Flare also records points it can resume from, so later previews start near the file you open instead of decompressing everything before it.
 
 Flare keeps recently read file lists in memory, so reopening an archive is immediate. Flare reads the list again if nobody opened the archive for 10 minutes, after a restart, or when other archives needed the memory.
@@ -85,6 +85,8 @@ Flare lists every entry it can read and marks the ones it can't open, instead of
 | Warning | A compression method Flare can't read (such as Deflate64, BZIP2, LZMA, XZ, or Zstandard inside a ZIP), a sparse TAR file, a special filesystem entry, a path that escapes the archive, or a GZIP file whose end Flare didn't reach within the listing limits. |
 
 Selecting a marked entry explains the problem. Other entries still open normally.
+
+If a TAR or TAR.GZ is missing either of its two end blocks, Flare marks the listing as incomplete. You can still open intact entries. **Extract all** stays unavailable.
 
 ZIP entries carry a checksum. Flare checks it whenever it reads a whole entry, which includes downloads, image previews, and text previews of files up to 256 KiB. A damaged text file or an entry of up to 8 MiB shows an integrity error, a damaged image doesn't display, and a larger damaged download stops before it completes; the rest of the archive is unaffected. Reads of part of an entry, such as seeking in a video or **Load more**, can't be checked until the whole entry is read.
 

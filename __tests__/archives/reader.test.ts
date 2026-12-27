@@ -32,6 +32,7 @@ import {
   ARCHIVE_INDEX_JOBS_PER_REQUESTER,
   buildArchiveIndex,
   clearArchiveIndexCache,
+  findArchiveEntry,
   getArchiveIndex,
 } from '@/lib/archives/index-cache'
 import {
@@ -42,6 +43,7 @@ import {
   ARCHIVE_IDLE_MS,
   SLICE_PROGRESS,
   readUpTo,
+  storageStalled,
 } from '@/lib/archives/stream-slice'
 import { createArchiveUnlock, verifyArchiveUnlock } from '@/lib/archives/unlock'
 import {
@@ -434,6 +436,48 @@ describe('ZIP index', () => {
 })
 
 describe('TAR index', () => {
+  it.each(['tar', 'tar.gz'] as const)(
+    'lists the same members as extraction across padded %s sections',
+    async (format) => {
+      const raw = Buffer.concat([
+        await tarBytes([{ name: 'first.txt', data: 'one' }]),
+        await tarBytes([{ name: 'second.txt', data: 'two' }]),
+      ])
+      const names = await tarStreamNames(raw)
+      expect(names).toEqual(['first.txt', 'second.txt'])
+      const bytes = format === 'tar' ? raw : gzipSync(raw)
+      const { index } = await indexOf(bytes, format)
+      expect(index.listing().entries.map((entry) => entry.path)).toEqual(names)
+      expect(index.listing().extraction.available).toBe(true)
+      expect((await read(bytes, format, 'second.txt')).toString()).toBe('two')
+    }
+  )
+
+  it.each(['tar', 'tar.gz'] as const)(
+    'withholds extraction when %s ends before both TAR end blocks',
+    async (format) => {
+      const listing = async (raw: Buffer) =>
+        (
+          await indexOf(format === 'tar' ? raw : gzipSync(raw), format)
+        ).index.listing()
+      const raw = await tarBytes([{ name: 'readable.txt', data: 'ok' }])
+      expect(await listing(raw.subarray(0, -512))).toMatchObject({
+        entries: [{ path: 'readable.txt', size: 2 }],
+        truncated: 'damaged',
+        extraction: { available: false },
+      })
+      expect(await listing(Buffer.alloc(0))).toMatchObject({
+        truncated: 'damaged',
+        extraction: { available: false },
+      })
+      expect(await listing(Buffer.alloc(1024))).toMatchObject({
+        entries: [],
+        truncated: null,
+        extraction: { available: true },
+      })
+    }
+  )
+
   it('hops over member data and reads byte ranges directly', async () => {
     const big = randomBytes(2 * 1024 * 1024)
     const longName = `deep/${'nested-folder/'.repeat(12)}file.txt`
@@ -1098,6 +1142,89 @@ describe('browse helpers', () => {
 })
 
 describe('index cache', () => {
+  it('waits for the last copy of a path while positions can open during indexing', async () => {
+    // The second header is beyond the storage read-ahead window.
+    const bytes = await tarBytes([
+      { name: 'report.txt', data: Buffer.alloc(512 * 1024) },
+      { name: 'report.txt', data: 'final' },
+    ])
+    const storage = remoteStorage(bytes)
+    const read = storage.getFileStream.bind(storage)
+    const paused = Promise.withResolvers<void>()
+    const resume = Promise.withResolvers<void>()
+    storage.getFileStream = async (...args) => {
+      if (args[1]?.start) {
+        paused.resolve()
+        await resume.promise
+      }
+      return read(...args)
+    }
+    const archive = ref('repeated-path', storage, 'tar')
+    const options = { signal: new AbortController().signal, requester: 'test' }
+    const indexing = wholeIndex(archive)
+    await paused.promise
+    const byPath = findArchiveEntry(archive, { path: 'report.txt' }, options)
+    try {
+      const first = await findArchiveEntry(archive, { position: 0 }, options)
+      expect(first.view.complete).toBe(false)
+      expect(first.entry.size).toBe(512 * 1024)
+    } finally {
+      resume.resolve()
+    }
+    const { entry } = await byPath
+    const { index } = await indexing
+    expect(entry).toBe(index!.entries[1])
+    expect(entry.size).toBe(5)
+    expect(index!.listing()).toMatchObject({
+      fileCount: 1,
+      totalBytes: 5,
+      extraction: { available: false },
+    })
+  })
+
+  it('reports a storage timeout after the first TAR header without caching a partial listing', async () => {
+    const bytes = await tarBytes([
+      { name: 'first', data: Buffer.alloc(512 * 1024) },
+      { name: 'second', data: 'second' },
+    ])
+    const storage = remoteStorage(bytes)
+    const read = storage.getFileStream.bind(storage)
+    let stalled = true
+    storage.getFileStream = async (...args) => {
+      if (stalled && args[1]?.start) throw storageStalled()
+      return read(...args)
+    }
+    const archive = ref('stalled-listing', storage, 'tar')
+    vi.useFakeTimers({ toFake: ['Date'] })
+    try {
+      await expect(wholeIndex(archive)).rejects.toMatchObject({ status: 504 })
+      stalled = false
+      vi.advanceTimersByTime(ARCHIVE_INDEX_FAILURE_MS + 1)
+      const { index, cached } = await wholeIndex(archive)
+      expect(cached).toBe(false)
+      expect(index!.entries.map(({ path }) => path)).toEqual([
+        'first',
+        'second',
+      ])
+      expect(index!.truncated).toBeNull()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('keeps the storage timeout status when reading a ZIP local header', async () => {
+    const bytes = rawZip([{ name: 'report.txt', data: Buffer.from('ok') }])
+    const { index, source } = await indexOf(bytes, 'zip')
+    source.read = async () => {
+      throw storageStalled()
+    }
+    await expect(
+      respond({ index, source }, 'report.txt')
+    ).rejects.toMatchObject({
+      status: 504,
+    })
+  })
+
   it('shares one indexing job and reuses the finished index', async () => {
     const bytes = await zipBytes([{ name: 'a.txt', data: 'a' }])
     const stats = { requests: 0, bytes: 0 }
@@ -1466,7 +1593,11 @@ describe('stalled storage', () => {
   it('stops an indexing job that stalls and frees its slot', async () => {
     const bytes = await zipBytes([{ name: 'a.txt', data: 'a' }])
     const stalled = remoteStorage(bytes)
-    stalled.getFileSize = () => new Promise(() => {})
+    const probes: (AbortSignal | undefined)[] = []
+    stalled.getFileSize = (_path, signal) => {
+      probes.push(signal)
+      return new Promise(() => {})
+    }
     vi.useFakeTimers({
       toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'],
     })
@@ -1481,6 +1612,8 @@ describe('stalled storage', () => {
         ARCHIVE_BROWSE_LIMITS.scanMs + ARCHIVE_IDLE_MS + 1
       )
       await Promise.all(outcomes)
+      expect(probes).toHaveLength(ARCHIVE_INDEX_CONCURRENCY)
+      for (const signal of probes) expect(signal?.aborted).toBe(true)
     } finally {
       vi.useRealTimers()
     }

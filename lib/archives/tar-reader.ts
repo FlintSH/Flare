@@ -125,7 +125,7 @@ export async function scanTar(
     sparse: boolean
   } | null = null
   let longName: string | null = null
-  let ended = false
+  let endBlocks = 0
   let current: { entry: { issue?: ArchiveEntryIssue } } | null = null
   try {
     while (true) {
@@ -134,9 +134,11 @@ export async function scanTar(
       const block = await input.read(512)
       if (!block) break
       if (block.every((byte) => byte === 0)) {
-        ended = true
-        break
+        // tar-stream skips padding and extracts later sections too.
+        endBlocks++
+        continue
       }
+      endBlocks = 0
       if (!checksumValid(block)) {
         if (!index.entries.length)
           throw damaged(
@@ -224,8 +226,8 @@ export async function scanTar(
       await input.skip(padded(dataLength))
       current = null
     }
-    // A cleanly ended stream without the zero-block end marker may be cut short.
-    if (!ended && index.entries.length) index.truncated = 'damaged'
+    // Extraction requires two zero blocks at the end, even for an empty TAR.
+    if (endBlocks < 2) index.truncated = 'damaged'
   } catch (error) {
     if (error instanceof ScanLimitReached) {
       index.truncated = error.reason
@@ -233,6 +235,7 @@ export async function scanTar(
     }
     if (
       error instanceof ArchiveError &&
+      error.status === 400 &&
       !context.signal.aborted &&
       index.entries.length
     ) {

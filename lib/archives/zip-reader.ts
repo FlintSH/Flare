@@ -287,7 +287,8 @@ export async function zipDataOffset(
   try {
     header = await source.read(entry.offset, 30)
   } catch (error) {
-    if (error instanceof ArchiveError) throw damagedEntry()
+    if (error instanceof ArchiveError && error.status === 400)
+      throw damagedEntry()
     throw error
   }
   if (
