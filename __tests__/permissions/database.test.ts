@@ -733,6 +733,63 @@ suite.sequential('roles against disposable PostgreSQL', () => {
     const { listAccountFiles } = await import('@/lib/files/manage')
     const { listAccountShortLinks } = await import('@/lib/links/service')
 
+    await prisma.file.create({
+      data: {
+        id: 'null-filter-file',
+        name: 'visible.txt',
+        urlPath: '/member/null-filter-file',
+        path: 'uploads/member/null-filter-file',
+        mimeType: 'text/plain',
+        size: 1,
+        userId: 'member',
+      },
+    })
+    await prisma.shortenedUrl.create({
+      data: {
+        id: 'null-filter-link',
+        shortCode: 'nullflt',
+        targetUrl: 'https://example.com',
+        userId: 'member',
+      },
+    })
+
+    expect(
+      (await fileListPage('member', new URLSearchParams())).files.map(
+        ({ id }) => id
+      )
+    ).toEqual(['null-filter-file'])
+    expect(
+      (
+        await fileTimeline(
+          'member',
+          new URLSearchParams({ groupBy: 'none', timezone: 'UTC' })
+        )
+      ).total
+    ).toBe(1)
+    expect(
+      (await listUsers({ search: '', page: 1, limit: 10 })).data.length
+    ).toBeGreaterThan(0)
+    expect(
+      (
+        await listAccountFiles('member', {
+          search: '',
+          visibility: '',
+          type: '',
+          page: 1,
+          limit: 10,
+        })
+      ).files.map(({ id }) => id)
+    ).toEqual(['null-filter-file'])
+    expect(
+      (
+        await listAccountShortLinks('member', {
+          search: '',
+          page: 1,
+          limit: 10,
+        })
+      ).urls.map(({ id }) => id)
+    ).toEqual(['null-filter-link'])
+
     expect(await ownFolder('member', 'a\0b')).toBeNull()
     for (const key of ['search', 'folder', 'tag', 'types']) {
       const page = await fileListPage(
