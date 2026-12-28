@@ -21,6 +21,31 @@ class FlareSequencer extends BaseSequencer {
 }
 
 export default defineConfig({
+  plugins: [
+    {
+      name: 'flare-test-workers',
+      configureVitest({ vitest: { config } }) {
+        // Respect an explicit shuffle or a custom sequencer.
+        if (config.sequence.sequencer === BaseSequencer)
+          config.sequence.sequencer = FlareSequencer
+
+        // Forks can reuse compiled dependencies without sharing module state.
+        // Keep V8 coverage precise when collecting it.
+        if (
+          config.cache &&
+          !process.versions.bun &&
+          !config.coverage.enabled &&
+          !process.env.NODE_V8_COVERAGE &&
+          !process.env.NODE_COMPILE_CACHE
+        ) {
+          config.env = {
+            ...config.env,
+            NODE_COMPILE_CACHE: path.join(config.cache.dir, 'node-compile'),
+          }
+        }
+      },
+    },
+  ],
   oxc: {
     jsx: { runtime: 'automatic' },
   },
@@ -43,7 +68,6 @@ export default defineConfig({
     include: ['**/*.test.ts'],
     exclude: ['node_modules', 'dist', 'coverage'],
     pool: 'forks',
-    sequence: { sequencer: FlareSequencer },
     // On a busy machine a test with real queries can pass the 5 s default.
     testTimeout: 30_000,
     setupFiles: ['__tests__/helpers/setup.ts'],
