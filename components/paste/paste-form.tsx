@@ -1,6 +1,5 @@
 import {
   type ComponentProps,
-  Suspense,
   lazy,
   useDeferredValue,
   useEffect,
@@ -68,16 +67,15 @@ const LazyPasteEditor = lazy(() =>
 )
 
 function PasteEditor(props: ComponentProps<typeof LazyPasteEditor>) {
-  return (
-    <Suspense
-      fallback={
-        <div className="animate-reveal" aria-hidden="true">
-          <div className="h-[14rem] animate-pulse bg-muted/20 sm:h-[18rem]" />
-        </div>
-      }
-    >
-      <LazyPasteEditor {...props} />
-    </Suspense>
+  // Keep the form usable while the editor loads. A nested Suspense
+  // fallback holds the placeholder for another 300 ms on a fast connection.
+  const showEditor = useDeferredValue(true, false)
+  return showEditor ? (
+    <LazyPasteEditor {...props} />
+  ) : (
+    <div className="animate-reveal" aria-hidden="true">
+      <div className="h-[14rem] animate-pulse bg-muted/20 sm:h-[18rem]" />
+    </div>
   )
 }
 

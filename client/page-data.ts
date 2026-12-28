@@ -13,7 +13,11 @@ import {
   routeDataSearch,
   sessionCacheIdentity,
 } from './bootstrap'
-import { isDashboardPathname, isKnownSpaRoute } from './pages/routes'
+import {
+  isDashboardPathname,
+  isKnownSpaRoute,
+  preloadRouteChunk,
+} from './pages/routes'
 
 /** What a visit shows: its page's data, or why there is none. */
 export interface PageResult {
@@ -294,6 +298,9 @@ export function createPageData(bootstrap: SpaBootstrapPayload) {
       }
     }
 
+    // Load code alongside the data, even on a click without hover. The
+    // route loader reuses any import already started by a prefetch.
+    void preloadRouteChunk(pathname, 'visit')
     const prefetch = readPrefetch(pathname, search, context.identity)
     if (prefetch?.data) {
       const result = { data: prefetch.data, error: null, at: prefetch.at }

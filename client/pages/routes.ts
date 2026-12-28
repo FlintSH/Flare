@@ -69,7 +69,10 @@ const CHUNK_LOADERS: Record<string, () => Promise<unknown>> = {
   '/setup': loadSetup,
 }
 
-export function preloadRouteChunk(pathname: string): Promise<void> {
+export function preloadRouteChunk(
+  pathname: string,
+  intent: 'prefetch' | 'visit'
+): Promise<void> {
   const normalized = normalizePathname(pathname)
   const tasks: Promise<unknown>[] = []
   if (isDashboardPathname(normalized)) {
@@ -78,6 +81,11 @@ export function preloadRouteChunk(pathname: string): Promise<void> {
   const loader = CHUNK_LOADERS[normalized]
   if (loader) {
     tasks.push(loader().catch(() => {}))
+  }
+  // Only a visit needs the editor. Start it alongside the form, but let
+  // the form appear while it downloads. React handles errors on render.
+  if (intent === 'visit' && normalized === '/dashboard/paste') {
+    void import('@/components/paste/paste-editor').catch(() => {})
   }
   return Promise.all(tasks).then(() => undefined)
 }

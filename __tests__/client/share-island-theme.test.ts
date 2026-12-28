@@ -66,23 +66,52 @@ afterEach(async () => {
 
 const mode = () => [...document.documentElement.classList].sort()
 
-describe('share island theme', { timeout: 20_000 }, () => {
+function spreadsheet() {
+  const props = {
+    file: {
+      id: 'f2',
+      name: 'data.csv',
+      urlPath: '/owner/data.csv',
+      visibility: 'PUBLIC',
+      mimeType: 'text/csv',
+      kind: 'csv',
+    },
+  }
+  document.body.innerHTML = `<div id="flare-share-island" data-props='${JSON.stringify(props)}'>
+    <div role="status">Loading spreadsheet…</div>
+  </div>`
+}
+
+describe('share island', { timeout: 20_000 }, () => {
+  it('leaves the server’s loading message in place until the viewer arrives', async () => {
+    spreadsheet()
+    const loading = document.querySelector('[role="status"]')
+    const viewer = Promise.withResolvers<void>()
+    vi.doMock('@/components/file/viewer/viewers/csv-viewer', async () => {
+      await viewer.promise
+      return { CsvViewer: () => 'Spreadsheet ready' }
+    })
+    try {
+      await act(async () => {
+        await import('@/client/share-island')
+      })
+      expect(document.querySelector('[role="status"]')).toBe(loading)
+    } finally {
+      await act(async () => {
+        viewer.resolve()
+        await vi.dynamicImportSettled()
+      })
+      vi.doUnmock('@/components/file/viewer/viewers/csv-viewer')
+    }
+    expect(document.body.textContent).toContain('Spreadsheet ready')
+  })
+
   it('keeps the instance’s mode when a viewer mounts', async () => {
-    document.body.innerHTML = `<div id="flare-share-island" data-props='${JSON.stringify(
-      {
-        file: {
-          id: 'f2',
-          name: 'data.csv',
-          urlPath: '/owner/data.csv',
-          visibility: 'PUBLIC',
-          mimeType: 'text/csv',
-          kind: 'csv',
-        },
-      }
-    )}'></div>`
+    spreadsheet()
     await act(async () => {
       await import('@/client/share-island')
     })
+    await act(() => vi.dynamicImportSettled())
     // The spreadsheet viewer loads lazily, so wait until it shows the file.
     await vi.waitFor(
       () =>
@@ -101,6 +130,7 @@ describe('share island theme', { timeout: 20_000 }, () => {
     await act(async () => {
       island.openOcrDialog({ url: '/api/files/f1/ocr', filename: 'note.png' })
     })
+    await act(() => vi.dynamicImportSettled())
     await vi.waitFor(
       () => expect(document.body.textContent).toContain('Launch checklist'),
       { timeout: 10_000 }

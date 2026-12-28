@@ -10,7 +10,6 @@ import type { ShareIslandProps } from '@/server/html/share-file'
 import { ThemeProvider } from 'next-themes'
 import { type Root, createRoot } from 'react-dom/client'
 
-import { LoadingState } from '@/components/file/viewer/components/loading-state'
 import { Toaster } from '@/components/ui/toaster'
 
 import { fileUrls } from '@/lib/files/urls'
@@ -97,9 +96,11 @@ function ShareViewerIsland({ file, verifiedPassword }: ShareIslandProps) {
       return null
   }
 
+  // The server already drew this viewer's loading message. Let the root
+  // wait for its code. A second fallback delays the viewer's file request.
   return (
     <IslandTheme>
-      <Suspense fallback={<LoadingState />}>{viewer}</Suspense>
+      {viewer}
       <Toaster />
     </IslandTheme>
   )

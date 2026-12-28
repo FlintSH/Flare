@@ -16,7 +16,7 @@ keepFirstAnswers(initialBootstrap)
 // usually about to arrive, so it gets a moment, and a transition draws loaded
 // code without a skeleton in between.
 void Promise.race([
-  preloadRouteChunk(window.location.pathname),
+  preloadRouteChunk(window.location.pathname, 'visit'),
   new Promise((resolve) => setTimeout(resolve, 100)),
 ]).then(() =>
   startTransition(() =>

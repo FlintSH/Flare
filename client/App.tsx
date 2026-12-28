@@ -443,7 +443,7 @@ export function App({
 
   const handlePrefetch = useCallback(
     (url: URL) => {
-      preloadRouteChunk(url.pathname)
+      void preloadRouteChunk(url.pathname, 'prefetch')
       prefetchPage(url.pathname, url.search, pages.identity())
     },
     [pages]
