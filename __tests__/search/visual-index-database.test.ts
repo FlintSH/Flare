@@ -337,19 +337,28 @@ suite('visual search indexing against disposable PostgreSQL', () => {
     expect(await failure()).toBeNull()
   })
 
-  it('tries again when storage is away, rather than calling the file unreadable', async () => {
-    await settings(true, false)
-    const { StorageUnavailable } = await import('@/lib/search/visual/frames')
-    mocks.frames.mockRejectedValue(new StorageUnavailable(new Error('timeout')))
-    await indexer.queueUpload({ id: 'photo-new', mimeType: 'image/jpeg' })
-    await indexer.indexPendingFiles()
-    expect(await failureOf('photo-new')).toMatchObject({
-      attempts: 1,
-      gaveUpAt: null,
-      error: 'The file could not be read from storage',
-    })
-    expect(await prisma.fileVisualIndex.count()).toBe(0)
-  })
+  it.each([
+    ['StorageUnavailable', 'The file could not be read from storage'],
+    [
+      'DecoderLost',
+      'The process decoding the image stopped before it finished',
+    ],
+  ] as const)(
+    'tries again after %s, rather than calling the file unreadable',
+    async (name, error) => {
+      await settings(true, false)
+      const frames = await import('@/lib/search/visual/frames')
+      mocks.frames.mockRejectedValue(new frames[name](new Error('timeout')))
+      await indexer.queueUpload({ id: 'photo-new', mimeType: 'image/jpeg' })
+      await indexer.indexPendingFiles()
+      expect(await failureOf('photo-new')).toMatchObject({
+        attempts: 1,
+        gaveUpAt: null,
+        error,
+      })
+      expect(await prisma.fileVisualIndex.count()).toBe(0)
+    }
+  )
 
   it('lists the accounts whose files are waiting or failed', async () => {
     await settings(true, false)

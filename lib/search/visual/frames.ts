@@ -2,8 +2,10 @@ import {
   MAX_INDEXED_IMAGE_PIXELS,
   readStoredImage,
 } from '@/lib/files/stored-image'
-import { loadSharp } from '@/lib/files/thumbnail'
 import { videoStills } from '@/lib/files/video-poster'
+import { loggers } from '@/lib/logger'
+import { childScriptPath } from '@/lib/runtime/child-scripts'
+import { AnsweredError, modelProcess } from '@/lib/runtime/model-process'
 
 export { StorageUnavailable } from '@/lib/files/stored-image'
 
@@ -21,31 +23,49 @@ export function visuallyIndexable(mimeType: string) {
 }
 
 /**
- * An image as the model sees it: scaled to cover the square and cut to its
- * middle, turned upright, transparency on white. Throws, saying why, when it
- * can't be read; the reason is shown in Settings.
+ * Decodes images apart from the web server: a file of a few kilobytes can take
+ * 2 GB, and when memory runs out this process ends, not Flare. Thumbnails have
+ * one of their own, so they go on meanwhile.
+ */
+const decoder = modelProcess({
+  name: 'Visual search image decoder',
+  script: () => childScriptPath('lib/files/thumbnail-worker.mjs'),
+  args: () => [],
+  env: { MALLOC_ARENA_MAX: '2' },
+  idleMs: 15_000,
+  requestMs: 60_000,
+  logger: loggers.visualSearch,
+})
+
+/**
+ * The decoding process ended or took too long, maybe over an earlier image, so
+ * the file is tried again later rather than recorded as unreadable.
+ */
+export class DecoderLost extends Error {
+  constructor(cause: unknown) {
+    super('The process decoding the image stopped before it finished', {
+      cause,
+    })
+  }
+}
+
+/**
+ * An image as the model sees it. Throws, saying why, when it can't be read;
+ * the reason is shown in Settings.
  */
 async function imageFrame(path: string): Promise<Buffer> {
-  const [source, sharp] = await Promise.all([
-    readStoredImage(path, 'visual search'),
-    loadSharp(),
-  ])
-  const pixels = await sharp(source, {
-    limitInputPixels: MAX_INDEXED_IMAGE_PIXELS,
-    // A GIF's first frame.
-    animated: false,
-  })
-    .rotate()
-    .flatten({ background: '#ffffff' })
-    .resize(FRAME_SIZE, FRAME_SIZE, { fit: 'cover', kernel: 'cubic' })
-    .removeAlpha()
-    .toColourspace('srgb')
-    .raw()
-    .toBuffer()
-    .catch(() => {
-      throw new Error('The image could not be decoded')
+  const source = await readStoredImage(path, 'visual search')
+  const pixels = await decoder
+    .request<Buffer>({
+      source,
+      square: FRAME_SIZE,
+      maxPixels: MAX_INDEXED_IMAGE_PIXELS,
     })
-  if (pixels.length !== FRAME_SIZE * FRAME_SIZE * 3)
+    .catch((error: unknown) => {
+      if (error instanceof AnsweredError) return null
+      throw new DecoderLost(error)
+    })
+  if (pixels?.length !== FRAME_SIZE * FRAME_SIZE * 3)
     throw new Error('The image could not be decoded')
   return pixels
 }

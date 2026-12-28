@@ -142,9 +142,9 @@ describe('library filters with visual matches', () => {
         ],
       },
     ])
-    expect(sql.sql).toContain('f.id IN')
+    expect(sql.sql).toContain('f.id = ANY')
     expect(sql.values).toEqual(
-      expect.arrayContaining(['%lighthouse%', 'a', 'b'])
+      expect.arrayContaining(['%lighthouse%', ['a', 'b']])
     )
   })
 
@@ -158,6 +158,6 @@ describe('library filters with visual matches', () => {
         ],
       },
     ])
-    expect(sql.sql).not.toContain('f.id IN')
+    expect(sql.sql).not.toContain('f.id = ANY')
   })
 })

@@ -20,7 +20,12 @@ import {
 import { showActivity, showProgress } from '@/lib/search/activity'
 
 import { embedFrames } from './embedder'
-import { StorageUnavailable, framesFor, visuallyIndexable } from './frames'
+import {
+  DecoderLost,
+  StorageUnavailable,
+  framesFor,
+  visuallyIndexable,
+} from './frames'
 import {
   VISUAL_MODEL,
   VISUAL_MODEL_BYTES,
@@ -145,7 +150,8 @@ async function indexVisually(file: Claimed): Promise<string | null> {
     if (!frames.length) unreadable = 'Nothing to read in the file'
   } catch (error) {
     // Storage that's away is tried again, like a model failure.
-    if (error instanceof StorageUnavailable) throw error
+    if (error instanceof StorageUnavailable || error instanceof DecoderLost)
+      throw error
     // Unreadable bytes or no ffmpeg: recorded as nothing to read, with the
     // reason.
     unreadable = message(error)
