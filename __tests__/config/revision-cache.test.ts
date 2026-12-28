@@ -1,10 +1,13 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { ZodError } from 'zod'
 
+import { withRequestScope } from '@/lib/runtime/request-scope'
+
 // One saved row served through both the model delegate and raw SQL, so the
 // assertions describe behavior rather than which query shape is used.
 const db = vi.hoisted(() => ({
   row: null as null | { id: string; xmin: string; value: unknown },
+  hasAccounts: false,
   fail: false,
   valueReads: 0,
   revisionReads: 0,
@@ -41,12 +44,18 @@ vi.mock('@/lib/database/prisma', () => {
           return { count: 1 }
         },
       },
+      user: { findFirst: async () => (db.hasAccounts ? { id: 'root' } : null) },
     },
   }
 })
 
-const { DEFAULT_CONFIG, configSchema, getConfig, getConfigOrDefaults } =
-  await import('@/lib/config')
+const {
+  DEFAULT_CONFIG,
+  configSchema,
+  getConfig,
+  getConfigOrDefaults,
+  noteRequestConfigRevision,
+} = await import('@/lib/config')
 const { loggers } = await import('@/lib/logger')
 const { getEmailConfig, getSavedEmailConfig } =
   await import('@/lib/email/config')
@@ -65,6 +74,7 @@ function saved(
 
 beforeEach(() => {
   vi.restoreAllMocks()
+  db.hasAccounts = false
   db.fail = false
   db.valueReads = 0
   db.revisionReads = 0
@@ -140,6 +150,16 @@ describe('configuration revision cache', () => {
     expect(db.row).toMatchObject({ id: 'created' })
   })
 
+  it('keeps registration closed when an instance with accounts has lost its settings', async () => {
+    db.row = null
+    db.hasAccounts = true
+    const closed = {
+      settings: { general: { registrations: { enabled: false } } },
+    }
+    expect(await getConfig()).toMatchObject(closed)
+    expect(db.row).toMatchObject({ id: 'created', value: closed })
+  })
+
   it('throws for an invalid saved configuration without re-parsing it on every call', async () => {
     db.row = { id: 'row-g', xmin: '1', value: { version: 1 } }
     const parse = vi.spyOn(configSchema, 'safeParse')
@@ -189,6 +209,53 @@ describe('configuration revision cache', () => {
 
     expect(db.revisionReads).toBe(1)
     expect(db.valueReads).toBe(0)
+  })
+
+  it('checks the revision once for all calls of one request', async () => {
+    saved(undefined, 'row-q')
+    await getConfig()
+    db.revisionReads = 0
+
+    await withRequestScope(async () => {
+      const first = await getConfig()
+      expect(await getConfig()).toBe(first)
+      await getSavedEmailConfig()
+    })
+
+    expect(db.revisionReads).toBe(1)
+  })
+
+  it('sees later changes in work a request left running', async () => {
+    vi.useFakeTimers({ toFake: ['Date', 'performance'] })
+    try {
+      saved(
+        (config) => (config.settings.appearance.theme = 'dark'),
+        'row-r',
+        '1'
+      )
+      const readTheme = async () =>
+        (await getConfig()).settings.appearance.theme
+      const { promise: answered, resolve: answer } =
+        Promise.withResolvers<void>()
+
+      // A queue or worker first woken by a request keeps running in its scope.
+      const { later } = await withRequestScope(async () => {
+        noteRequestConfigRevision({ id: 'row-r', xmin: '1' })
+        expect(await readTheme()).toBe('dark')
+        return { later: answered.then(readTheme) }
+      })
+      saved(
+        (config) => (config.settings.appearance.theme = 'light'),
+        'row-r',
+        '2'
+      )
+      vi.advanceTimersByTime(5_000)
+      answer()
+
+      expect(await later).toBe('light')
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('gives a call made after the shared query was sent its own read', async () => {
