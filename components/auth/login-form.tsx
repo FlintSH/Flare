@@ -3,13 +3,13 @@ import { useState } from 'react'
 import { ArrowLeft, Fingerprint, ShieldCheck } from 'lucide-react'
 
 import { AuthFooter, authLinkClassName } from '@/components/auth/auth-shell'
+import { AuthButton, AuthField } from '@/components/auth/form-controls'
 import {
   canUsePasskeys,
   signInWithPasskey,
 } from '@/components/auth/passkey-sign-in'
 import { passkeyError } from '@/components/auth/security-api'
 import { ErrorAlert } from '@/components/shared/error-alert'
-import { Icons } from '@/components/shared/icons'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
@@ -215,13 +215,17 @@ export function LoginForm({
         <ErrorAlert error={error} />
       </div>
       <div className="pt-6">
-        <Button type="submit" className="h-11 w-full" disabled={busy}>
-          <SubmitLabel
-            loading={loading === 'password'}
-            passkeyRecovery={passkeyRecovery}
-            twoFactorRequired={twoFactorRequired}
-          />
-        </Button>
+        <AuthButton
+          type="submit"
+          disabled={busy}
+          pending={loading === 'password' && 'Signing in…'}
+        >
+          {passkeyRecovery
+            ? 'Sign in with recovery code'
+            : twoFactorRequired
+              ? 'Verify and sign in'
+              : 'Sign in'}
+        </AuthButton>
       </div>
       {(twoFactorRequired || passkeyRecovery) && (
         <Button
@@ -238,15 +242,31 @@ export function LoginForm({
       {!twoFactorRequired &&
         !passkeyRecovery &&
         (passkeysSupported || oidcEnabled) && (
-          <OtherSignIns
-            busy={busy}
-            loading={loading}
-            passkeysSupported={passkeysSupported}
-            oidcEnabled={oidcEnabled}
-            oidcButtonText={oidcButtonText}
-            onPasskeySignIn={onPasskeySignIn}
-            onOidcSignIn={onOidcSignIn}
-          />
+          <OtherSignIns>
+            {passkeysSupported && (
+              <AuthButton
+                type="button"
+                variant="outline"
+                disabled={busy}
+                onClick={onPasskeySignIn}
+                pending={loading === 'passkey' && 'Waiting for your passkey…'}
+              >
+                <Fingerprint />
+                Sign in with a passkey
+              </AuthButton>
+            )}
+            {oidcEnabled && (
+              <AuthButton
+                type="button"
+                variant="outline"
+                disabled={busy}
+                onClick={onOidcSignIn}
+                pending={loading === 'oidc' && 'Redirecting…'}
+              >
+                {oidcButtonText}
+              </AuthButton>
+            )}
+          </OtherSignIns>
         )}
       {!passkeyRecovery && (
         // The link keeps a full-size touch target.
@@ -282,27 +302,6 @@ export function LoginForm({
   )
 }
 
-function SubmitLabel({
-  loading,
-  passkeyRecovery,
-  twoFactorRequired,
-}: {
-  loading: boolean
-  passkeyRecovery: boolean
-  twoFactorRequired: boolean
-}) {
-  if (loading)
-    return (
-      <>
-        <Icons.spinner className="animate-spin" />
-        Signing in…
-      </>
-    )
-  if (passkeyRecovery) return 'Sign in with recovery code'
-  if (twoFactorRequired) return 'Verify and sign in'
-  return 'Sign in'
-}
-
 function PasskeyRecoveryFields({ busy }: { busy: boolean }) {
   return (
     <>
@@ -314,34 +313,28 @@ function PasskeyRecoveryFields({ busy }: { busy: boolean }) {
           recovery codes won’t work here.
         </p>
       </div>
-      <div className="space-y-2">
-        <Label htmlFor="passkey-recovery-email">Email</Label>
-        <Input
-          id="passkey-recovery-email"
-          name="email"
-          type="email"
-          autoComplete="email"
-          required
-          disabled={busy}
-          className="h-11"
-          autoFocus
-        />
-      </div>
-      <div className="space-y-2">
-        <Label htmlFor="passkey-recovery-code">Passkey recovery code</Label>
-        <Input
-          id="passkey-recovery-code"
-          name="code"
-          autoComplete="one-time-code"
-          autoCapitalize="none"
-          spellCheck={false}
-          maxLength={SECURITY_CODE_MAX_LENGTH}
-          required
-          disabled={busy}
-          data-sensitive="true"
-          className="h-11 font-mono"
-        />
-      </div>
+      <AuthField
+        label="Email"
+        id="passkey-recovery-email"
+        name="email"
+        type="email"
+        autoComplete="email"
+        disabled={busy}
+        className="h-11"
+        autoFocus
+      />
+      <AuthField
+        label="Passkey recovery code"
+        id="passkey-recovery-code"
+        name="code"
+        autoComplete="one-time-code"
+        autoCapitalize="none"
+        spellCheck={false}
+        maxLength={SECURITY_CODE_MAX_LENGTH}
+        disabled={busy}
+        data-sensitive="true"
+        className="h-11 font-mono"
+      />
     </>
   )
 }
@@ -409,32 +402,23 @@ function PasswordFields({
 }) {
   return (
     <>
-      <div className="space-y-2">
-        <Label htmlFor="email">Email address</Label>
-        <Input
-          id="email"
-          name="email"
-          type="email"
-          placeholder="name@example.com"
-          required
-          disabled={busy}
-          className="h-11 bg-background/50 focus:bg-background transition-colors"
-          autoComplete="email"
-          autoFocus
-        />
-      </div>
-      <div className="space-y-2">
-        <Label htmlFor="password">Password</Label>
-        <Input
-          id="password"
-          name="password"
-          type="password"
-          required
-          disabled={busy}
-          className="h-11 bg-background/50 focus:bg-background transition-colors"
-          autoComplete="current-password"
-          data-sensitive="true"
-        />
+      <AuthField
+        label="Email address"
+        name="email"
+        type="email"
+        placeholder="name@example.com"
+        disabled={busy}
+        autoComplete="email"
+        autoFocus
+      />
+      <AuthField
+        label="Password"
+        name="password"
+        type="password"
+        disabled={busy}
+        autoComplete="current-password"
+        data-sensitive="true"
+      >
         {recoveryEnabled && (
           <p className="text-right text-sm">
             <Link href="/auth/forgot-password" className={authLinkClassName}>
@@ -442,29 +426,13 @@ function PasswordFields({
             </Link>
           </p>
         )}
-      </div>
+      </AuthField>
     </>
   )
 }
 
 /** Passkey and SSO, under a rule that reads Or. */
-function OtherSignIns({
-  busy,
-  loading,
-  passkeysSupported,
-  oidcEnabled,
-  oidcButtonText,
-  onPasskeySignIn,
-  onOidcSignIn,
-}: {
-  busy: boolean
-  loading: Loading
-  passkeysSupported: boolean
-  oidcEnabled: boolean
-  oidcButtonText: string
-  onPasskeySignIn: () => void
-  onOidcSignIn: () => void
-}) {
+function OtherSignIns({ children }: { children: React.ReactNode }) {
   return (
     <div className="space-y-3 pt-5">
       {/* The rules sit on the card itself, so the label needs no fill. */}
@@ -473,45 +441,7 @@ function OtherSignIns({
         Or
         <span className="h-px flex-1 bg-border" aria-hidden="true" />
       </div>
-      {passkeysSupported && (
-        <Button
-          type="button"
-          variant="outline"
-          className="h-11 w-full"
-          disabled={busy}
-          onClick={onPasskeySignIn}
-        >
-          {loading === 'passkey' ? (
-            <>
-              <Icons.spinner className="animate-spin" />
-              Waiting for your passkey…
-            </>
-          ) : (
-            <>
-              <Fingerprint />
-              Sign in with a passkey
-            </>
-          )}
-        </Button>
-      )}
-      {oidcEnabled && (
-        <Button
-          type="button"
-          variant="outline"
-          className="h-11 w-full"
-          disabled={busy}
-          onClick={onOidcSignIn}
-        >
-          {loading === 'oidc' ? (
-            <>
-              <Icons.spinner className="animate-spin" />
-              Redirecting…
-            </>
-          ) : (
-            oidcButtonText
-          )}
-        </Button>
-      )}
+      {children}
     </div>
   )
 }

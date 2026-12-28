@@ -3,13 +3,11 @@ import { useState } from 'react'
 import { Info, MailCheck, TriangleAlert } from 'lucide-react'
 
 import { AuthFooter, authLinkClassName } from '@/components/auth/auth-shell'
+import { AuthButton, AuthField } from '@/components/auth/form-controls'
 import { RoleBadges } from '@/components/roles/role-badges'
 import { ErrorAlert } from '@/components/shared/error-alert'
-import { Icons } from '@/components/shared/icons'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
-import { Input } from '@/components/ui/input'
-import { Label } from '@/components/ui/label'
 
 import { signInWith } from '@/lib/auth/client'
 import { LOCAL_SIGN_IN_PATH, SIGN_IN_PATH } from '@/lib/auth/sign-in'
@@ -143,76 +141,54 @@ export function RegisterForm({
         </Alert>
       )}
       <div className="space-y-4">
-        <div className="space-y-2">
-          <Label htmlFor="name">Username</Label>
-          <Input
-            id="name"
-            name="name"
-            required
-            disabled={isLoading}
-            className="h-11 bg-background/50 focus:bg-background transition-colors"
-            autoComplete="username"
-            autoFocus
-          />
-        </div>
-        <div className="space-y-2">
-          <Label htmlFor="email">Email address</Label>
-          <Input
-            id="email"
-            name="email"
-            type="email"
-            placeholder="name@example.com"
-            required
-            disabled={isLoading}
-            className="h-11 bg-background/50 focus:bg-background transition-colors"
-            autoComplete="email"
-          />
-        </div>
-        <div className="space-y-2">
-          <Label htmlFor="password">Password</Label>
-          <Input
-            id="password"
-            name="password"
-            type="password"
-            required
-            disabled={isLoading}
-            className="h-11 bg-background/50 focus:bg-background transition-colors"
-            autoComplete="new-password"
-            minLength={ACCOUNT_PASSWORD_MIN_LENGTH}
-            aria-describedby="password-hint"
-          />
+        <AuthField
+          label="Username"
+          name="name"
+          disabled={isLoading}
+          autoComplete="username"
+          autoFocus
+        />
+        <AuthField
+          label="Email address"
+          name="email"
+          type="email"
+          placeholder="name@example.com"
+          disabled={isLoading}
+          autoComplete="email"
+        />
+        <AuthField
+          label="Password"
+          name="password"
+          type="password"
+          disabled={isLoading}
+          autoComplete="new-password"
+          minLength={ACCOUNT_PASSWORD_MIN_LENGTH}
+          aria-describedby="password-hint"
+        >
           <p
             id="password-hint"
             className="text-xs leading-relaxed text-muted-foreground"
           >
             {`At least ${ACCOUNT_PASSWORD_MIN_LENGTH} characters.`}
           </p>
-        </div>
-        <div className="space-y-2">
-          <Label htmlFor="confirmPassword">Confirm password</Label>
-          <Input
-            id="confirmPassword"
-            name="confirmPassword"
-            type="password"
-            required
-            disabled={isLoading}
-            className="h-11 bg-background/50 focus:bg-background transition-colors"
-            autoComplete="new-password"
-          />
-        </div>
+        </AuthField>
+        <AuthField
+          label="Confirm password"
+          name="confirmPassword"
+          type="password"
+          disabled={isLoading}
+          autoComplete="new-password"
+        />
         <ErrorAlert error={error} />
       </div>
       <div className="pt-6">
-        <Button type="submit" className="h-11 w-full" disabled={isLoading}>
-          {isLoading ? (
-            <>
-              <Icons.spinner className="animate-spin" />
-              Creating account…
-            </>
-          ) : (
-            'Create account'
-          )}
-        </Button>
+        <AuthButton
+          type="submit"
+          disabled={isLoading}
+          pending={isLoading && 'Creating account…'}
+        >
+          Create account
+        </AuthButton>
       </div>
       <AuthFooter>
         Already have an account?{' '}
