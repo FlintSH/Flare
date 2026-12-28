@@ -12,6 +12,7 @@ import {
 import { buttonVariants } from '@/components/ui/button-variants'
 
 import { recordAudit, recordAuditRead } from '@/lib/audit'
+import { getAccessSession } from '@/lib/auth'
 import {
   getConfig,
   noteRequestConfigRevision,
@@ -288,7 +289,9 @@ function renderUploaderChip(uploader: {
   name: string
   image?: string
 }): string {
-  const initial = escapeHtml(uploader.name.charAt(0) || '?')
+  // Taken apart by character, where `charAt` returns half an emoji.
+  const [first = '?'] = uploader.name
+  const initial = escapeHtml(first)
   const initialClass =
     'h-full w-full items-center justify-center rounded-full bg-muted text-xs'
   // A display utility outranks the `hidden` attribute, so the initial behind
@@ -725,14 +728,19 @@ export async function renderFileSharePage(
     ? (new URL(request.url).searchParams.get('password') ?? undefined)
     : undefined
 
+  // HEAD asks for the headers alone, so nobody sees the file.
+  const counts = request.method !== 'HEAD'
   const { file, configRev, viewCounted } = await findShareFileWithViewCount(
     { userUrlId, filename },
-    sharedFileFields
+    sharedFileFields,
+    counts
   )
   if (configRev !== undefined) noteRequestConfigRevision(configRev)
   const config = await withConfigRevision(configRev, getConfig)
 
   if (!file) {
+    // A private file reads the session too, so this answer takes as long.
+    await getAccessSession()
     return renderNotFoundPage()
   }
 
@@ -748,7 +756,10 @@ export async function renderFileSharePage(
     request.headers
   )
 
-  await (access.allowed ? recordAuditRead : recordAudit)({
+  // A missing file writes no event, so waiting for a private one's would tell
+  // the two apart.
+  const hidden = !access.allowed && access.reason === 'private'
+  await (access.allowed || hidden ? recordAuditRead : recordAudit)({
     action: 'file.view',
     category: 'files',
     outcome: access.allowed ? 'success' : 'denied',
@@ -762,7 +773,7 @@ export async function renderFileSharePage(
     details: access.allowed ? {} : { reason: access.reason },
   })
 
-  if (!access.allowed && access.reason === 'private') {
+  if (hidden) {
     return renderNotFoundPage()
   }
 
@@ -807,9 +818,16 @@ export async function renderFileSharePage(
     return htmlResponse(html, { headers: { Vary: SHARE_PAGE_VARY } })
   }
 
+  // The page repeats a password only when it opened the file. One sent for a
+  // file without any, or by its owner, was never checked.
+  const password =
+    file.password && !access.isOwner && !access.canModerate
+      ? providedPassword
+      : undefined
+
   // Only a visitor who may see the file adds a view; refusals never count.
   // Start counting immediately if not already counted in the lookup query.
-  const counted = viewCounted ? null : countView(file.id)
+  const counted = viewCounted || !counts ? null : countView(file.id)
 
   const type = fileKind(file)
   const referer = request.headers.get('referer')
@@ -869,7 +887,7 @@ export async function renderFileSharePage(
     ownerId: userUrlId,
     personal,
     access,
-    password: providedPassword,
+    password,
     origin,
     appearance,
     signedStorage,
@@ -885,7 +903,7 @@ export async function renderFileSharePage(
   const viewerFile = buildShareViewerFile(file, appearance)
   const urls = fileUrls(
     { id: viewerFile.id, urlPath: viewerFile.urlPath },
-    { password: providedPassword }
+    { password }
   )
 
   const requiresIsland = needsShareIsland(type.kind)
@@ -905,7 +923,7 @@ export async function renderFileSharePage(
     viewerFile,
     urls,
     signedStorage,
-    providedPassword,
+    providedPassword: password,
     imageFit: appearance.sharing.imageFit,
   })
 
@@ -938,6 +956,8 @@ export async function renderFileSharePage(
 
   const html = renderZeroJsDocument({
     config,
+    // A private file has no preview to take its title from.
+    title: embedHead ? undefined : viewerFile.name,
     headExtra: embedHead,
     bodyHtml: `<div class="flex-1">${shareBody}</div>\n${actionsScript}`,
     extraStylesheets: islandAssets?.stylesheets,

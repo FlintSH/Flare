@@ -166,3 +166,46 @@ describe('paused file password checks over HTTP', () => {
     }
   )
 })
+
+describe('the password body of a download', () => {
+  const download = (id: string, body: BodyInit) =>
+    downloadPOST(
+      new Request(`https://flare.test/api/files/${id}/download`, {
+        method: 'POST',
+        headers: { ...address, 'content-type': 'application/json' },
+        body,
+        duplex: 'half',
+      } as RequestInit),
+      { params: Promise.resolve({ id }) }
+    )
+
+  it.each(['123', 'true', `["${password}"]`, '{}'])(
+    'refuses a password that is not text (%s)',
+    async (guess) => {
+      const id = protectedFile('text/plain')
+      const response = await download(id, `{"password":${guess}}`)
+      expect(response.status).toBe(401)
+    }
+  )
+
+  it('is given up after five seconds when it never ends', async () => {
+    const deadline = new AbortController()
+    const timeout = vi
+      .spyOn(AbortSignal, 'timeout')
+      .mockReturnValue(deadline.signal)
+    const cancelled = vi.fn()
+    const id = protectedFile('text/plain')
+    const response = download(
+      id,
+      new ReadableStream({
+        start: (body) => body.enqueue(new TextEncoder().encode('{"password":')),
+        cancel: cancelled,
+      })
+    )
+    await vi.waitFor(() => expect(timeout).toHaveBeenCalledWith(5000))
+    expect(cancelled).not.toHaveBeenCalled()
+    deadline.abort()
+    expect((await response).status).toBe(401)
+    expect(cancelled).toHaveBeenCalledOnce()
+  })
+})

@@ -35,6 +35,8 @@ type Bucket = {
   resetAt: number
   /** Counted passwords, each with how many checks of it still run. */
   failures: Map<string, number>
+  /** Comparisons of a file's counted passwords that run or found them wrong. */
+  comparisons: Map<string, Promise<boolean>>
 }
 
 const state = {
@@ -106,6 +108,7 @@ function ensureBucket(scope: Scope, now: number) {
     bucket = {
       resetAt: now + FILE_PASSWORD_ATTEMPTS.windowMs,
       failures: new Map(),
+      comparisons: new Map(),
     }
     scope.table.set(scope.key, bucket)
   }
@@ -161,14 +164,30 @@ export function filePasswordBlock(
   return resetAt ? retryAfter(resetAt, now) : null
 }
 
-/** Identifies one submitted password for one file, without keeping it. */
-export function filePasswordAttempt(fileId: string, password: string) {
-  return kdf(password, digest('attempt', fileId))
+/**
+ * Identifies one submitted password for one file, without keeping it. The
+ * stored hash is part of it, so a password that was wrong is compared again
+ * once the file has a new one.
+ */
+export function filePasswordAttempt(
+  fileId: string,
+  hash: string,
+  password: string
+) {
+  return kdf(`${password}\0${hash}`, digest('attempt', fileId))
 }
 
 export type FilePasswordAdmission =
   | { admitted: false; retryAfterSeconds: number }
-  | { admitted: true; settle(correct: boolean): void }
+  | {
+      admitted: true
+      /**
+       * Runs `check` once per wrong password and window. Repeats don't count as
+       * another attempt, so nothing else would limit the work they cause.
+       */
+      compare(check: () => Promise<boolean>): Promise<boolean>
+      settle(correct: boolean): void
+    }
 
 /**
  * Admit one password comparison. A full window pauses every new password, even
@@ -195,22 +214,30 @@ export function admitFilePasswordAttempt(
   }
   if (resetAt) return { admitted: false, ...retryAfter(resetAt, now) }
 
-  const counted: Bucket['failures'][] = []
+  const counted: Bucket[] = []
   for (const scope of limits) {
-    const failures = ensureBucket(scope, now)?.failures
-    if (!failures)
+    const bucket = ensureBucket(scope, now)
+    if (!bucket)
       return { admitted: false, ...retryAfter(fileTableRoomAt(now), now) }
+    const { failures } = bucket
     failures.set(attempt, (failures.get(attempt) ?? 0) + 1)
-    counted.push(failures)
+    counted.push(bucket)
   }
+  const [{ comparisons }] = counted
   return {
     admitted: true,
+    compare(check) {
+      const comparison = comparisons.get(attempt) ?? check()
+      comparisons.set(attempt, comparison)
+      return comparison
+    },
     settle(correct) {
-      for (const failures of counted) {
+      for (const { failures } of counted) {
         const running = failures.get(attempt)
         if (running) failures.set(attempt, running - 1)
       }
       if (!correct) return
+      comparisons.delete(attempt)
       state.files.get(fileId)?.failures.delete(attempt)
       clearFilePasswordFailures(fileId, requester)
     },

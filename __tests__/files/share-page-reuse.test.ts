@@ -256,10 +256,10 @@ describe('reusing a finished share page', () => {
     await visit({}, '?password=secret-1')
     await visit({}, '?password=secret-1')
     expect(drawn).toHaveBeenCalledTimes(4)
-    // The password is part of this page's links.
+    // One typed for a file that has none is part of no page.
     mocks.file = image
-    expect((await visit({}, '?password=other-2')).html).toContain('other-2')
-    expect((await visit()).html).not.toContain('other-2')
+    for (const query of ['?password=other-2', ''])
+      expect((await visit({}, query)).html).not.toContain('other-2')
   })
 
   it('drops the page unused for longest once 4 MB are kept', async () => {

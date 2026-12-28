@@ -28,7 +28,7 @@ export const GET = api(
         count: 'views',
         headers: RAW_HEADERS,
       })
-      if (fast) return fast
+      if (fast instanceof Response) return fast
       const grant = await authorizeFile(request, locator, 'content', {
         isPaste: true,
       })
@@ -43,7 +43,7 @@ export const GET = api(
       return serveFile(request, raw, {
         disposition: 'inline',
         sandbox: true,
-        count: 'views',
+        count: fast === 'counted' ? undefined : 'views',
         requester: fileRequester(request, grant.session?.user?.id),
         hintUrlPath: `/${locator.userUrlId}/${locator.filename}`,
         headers: RAW_HEADERS,

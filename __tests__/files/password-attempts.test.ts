@@ -204,6 +204,19 @@ describe('file password attempt limits', () => {
     })
   })
 
+  it('compares a repeated wrong password once, until the file has a new one', async () => {
+    const file = protectedFile()
+    const typo = (from?: string) =>
+      checkFileAccess(file, null, 'same-typo', visitor(from))
+    await Promise.all([typo(), typo(), typo('198.51.100.70')])
+    for (let attempt = 0; attempt < 5; attempt++)
+      expect(await typo()).toMatchObject({ reason: 'password_invalid' })
+    expect(bcrypt.compare).toHaveBeenCalledTimes(1)
+
+    file.password = hashSync('same-typo', 4)
+    expect(await typo()).toMatchObject({ allowed: true })
+  })
+
   it('accepts passwords again after the window', async () => {
     vi.useFakeTimers({ toFake: ['Date'] })
     vi.setSystemTime(new Date('2026-10-25T10:00:00Z'))

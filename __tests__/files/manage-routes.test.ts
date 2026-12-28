@@ -8,6 +8,7 @@ import {
   PATCH as updateModerated,
 } from '@/app/api/users/[id]/files/[fileId]/route'
 import { GET as listModerated } from '@/app/api/users/[id]/files/route'
+import { Prisma } from '@prisma/client'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { type AuditInput, configureAuditWriter } from '@/lib/audit'
@@ -279,6 +280,18 @@ describe('the moderation file routes', () => {
     })
   })
 
+  it('leaves the text read from the file out of the answer', async () => {
+    files.update.mockResolvedValue({ ...stored, ocrText: 'a door code' })
+    expect(await (await patch({})).text()).toBe(answered)
+
+    signIn('owner', 'files.share')
+    const response = await updateOwn(
+      request('/api/files/file-one', 'PATCH', {}),
+      own
+    )
+    expect(await response.text()).toBe(answered)
+  })
+
   it('refuses unknown fields and foreign origins', async () => {
     const extra = await patch({ visibility: 'PRIVATE', ignored: true })
     expect(extra.status).toBe(400)
@@ -320,6 +333,38 @@ describe('the moderation file routes', () => {
     expect(response.status).toBe(500)
     expect(await response.json()).toEqual({ error: 'Internal server error' })
   })
+})
+
+it('answers 404 for a file deleted between the lookup and the change', async () => {
+  const gone = new Prisma.PrismaClientKnownRequestError('No record was found', {
+    code: 'P2025',
+    clientVersion: 'test',
+  })
+  files.update.mockRejectedValue(gone)
+  mocks.tx.file.delete.mockRejectedValue(gone)
+  signIn(
+    'owner',
+    'files.share',
+    'files.delete',
+    'content.update',
+    'content.delete'
+  )
+  const patch = (path: string) =>
+    request(path, 'PATCH', { visibility: 'PRIVATE' })
+  const remove = (path: string) => request(path, 'DELETE')
+  const ownPath = '/api/files/file-one'
+  const moderatedPath = '/api/users/owner/files/file-one'
+  for (const response of [
+    await updateOwn(patch(ownPath), own),
+    await deleteOwn(remove(ownPath), own),
+    await updateModerated(patch(moderatedPath), moderated),
+    await deleteModerated(remove(moderatedPath), moderated),
+  ]) {
+    expect(response.status).toBe(404)
+    expect(await response.json()).toEqual({ error: 'File not found' })
+  }
+  expect(mocks.removeBytes).not.toHaveBeenCalled()
+  expect(mocks.tx.user.update).not.toHaveBeenCalled()
 })
 
 describe('deleting a file', () => {

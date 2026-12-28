@@ -11,7 +11,7 @@ import {
   noteRequestConfigRevision,
 } from '@/lib/config'
 import { countFile } from '@/lib/database/counts'
-import { type DirectQuery, viaDirectPool } from '@/lib/database/pg'
+import { type DirectQuery, neverSaved, viaDirectPool } from '@/lib/database/pg'
 import { prisma } from '@/lib/database/prisma'
 import { parseByteRange } from '@/lib/http/byte-range'
 import {
@@ -34,6 +34,7 @@ import {
   retryAfterMinutes,
 } from './access'
 import { contentDisposition } from './content-disposition'
+import { secondsToExpiry } from './expiry-notice'
 import { fileKind, isTextKind } from './file-kind'
 import {
   type LocalFileBody,
@@ -71,6 +72,14 @@ type Found<S extends Prisma.FileSelect> = Prisma.FileGetPayload<{ select: S }>
 function withDashes(name: string) {
   return name.includes(' ') ? [name, name.replace(/ /g, '-')] : [name]
 }
+
+/**
+ * A share link is looked up by its owner's URL ID and then, when that finds
+ * nothing, by their vanity ID. A private file takes both lookups too: it
+ * answers like a missing one, and must not do so sooner.
+ */
+const isPrivate = (file: object) =>
+  (file as { visibility?: string }).visibility === 'PRIVATE'
 
 const FILE_SCALAR_COLUMNS: Record<string, string> = {
   id: 'f."id"',
@@ -227,7 +236,7 @@ async function findFilePg<S extends Prisma.FileSelect>(
     columns,
     withConfig
   )
-  if (direct) return direct
+  if (direct && !isPrivate(direct)) return direct
 
   if (names.length === 1) {
     const rows = await query(
@@ -238,7 +247,7 @@ async function findFilePg<S extends Prisma.FileSelect>(
        LIMIT 1`,
       [userUrlId, names[0]]
     )
-    return stripConfigRev(rows[0] as Found<S> | undefined, withConfig)
+    return direct ?? stripConfigRev(rows[0] as Found<S> | undefined, withConfig)
   }
   const rows = await query(
     `SELECT ${columns}${cfgSelect}
@@ -253,7 +262,7 @@ async function findFilePg<S extends Prisma.FileSelect>(
      LIMIT 1`,
     [userUrlId, names[0], names[1]]
   )
-  return stripConfigRev(rows[0] as Found<S> | undefined, withConfig)
+  return direct ?? stripConfigRev(rows[0] as Found<S> | undefined, withConfig)
 }
 
 async function findByPath<S extends Prisma.FileSelect>(
@@ -293,11 +302,12 @@ export async function findFile<S extends Prisma.FileSelect>(
  * uncontended against a validated cached config revision, atomically records
  * the view in the same PostgreSQL round-trip. Falls back to `findFile` (with
  * `viewCounted: false`) for vanity IDs, spaces in filenames, locked rows, or
- * non-direct-pool environments.
+ * non-direct-pool environments. Without `counts` it only looks the file up.
  */
 export async function findShareFileWithViewCount<S extends Prisma.FileSelect>(
   locator: { userUrlId: string; filename: string },
-  select: S
+  select: S,
+  counts = true
 ): Promise<{
   file: Found<S> | null
   configRev: ConfigRevision | null | undefined
@@ -306,11 +316,17 @@ export async function findShareFileWithViewCount<S extends Prisma.FileSelect>(
   const columns = buildScalarSelectSql(select)
   const names = withDashes(locator.filename)
   if (!columns || names.length !== 1) {
-    const file = await findFileInternal(locator, select, true)
+    // Without the settings' revision, which a missing file has no row for.
+    const file = await findFile(locator, select)
     return { file, configRev: undefined, viewCounted: false }
   }
   const cached = cachedConfigRevision()
   const directPath = `/${locator.userUrlId}/${names[0]}`
+  const withPrisma = async (viewCounted: boolean) => ({
+    file: await findFileWithPrisma(locator, select),
+    configRev: undefined,
+    viewCounted,
+  })
   return viaDirectPool<{
     file: Found<S> | null
     configRev: ConfigRevision | null | undefined
@@ -367,12 +383,18 @@ export async function findShareFileWithViewCount<S extends Prisma.FileSelect>(
          FROM (SELECT 1) AS _
          LEFT JOIN cfg ON true
          LEFT JOIN found ON true`,
-        [directPath, cached?.id ?? '', cached?.xmin ?? '', Boolean(cached)]
+        [
+          directPath,
+          cached?.id ?? '',
+          cached?.xmin ?? '',
+          counts && Boolean(cached),
+        ]
       )
       const configRev =
         row?.__cfgId && row.__cfgXmin
           ? { id: row.__cfgId, xmin: row.__cfgXmin }
           : null
+      let direct: Found<S> | null = null
       if (row?.id) {
         const {
           __cfgId: _cfgId,
@@ -380,11 +402,13 @@ export async function findShareFileWithViewCount<S extends Prisma.FileSelect>(
           __viewCounted,
           ...file
         } = row
-        return {
-          file: file as unknown as Found<S>,
-          configRev,
-          viewCounted: Boolean(__viewCounted),
-        }
+        direct = file as unknown as Found<S>
+        if (!isPrivate(direct))
+          return {
+            file: direct,
+            configRev,
+            viewCounted: Boolean(__viewCounted),
+          }
       }
       // Vanity ID fallback: reuse the live config revision already read above.
       const rows = await query(
@@ -396,16 +420,13 @@ export async function findShareFileWithViewCount<S extends Prisma.FileSelect>(
         [locator.userUrlId, names[0]]
       )
       return {
-        file: (rows[0] as Found<S> | undefined) ?? null,
+        file: direct ?? (rows[0] as Found<S> | undefined) ?? null,
         configRev,
         viewCounted: false,
       }
     },
-    async () => ({
-      file: await findFileWithPrisma(locator, select),
-      configRev: undefined,
-      viewCounted: false,
-    })
+    () => withPrisma(false),
+    (error) => withPrisma(counts && Boolean(cached) && mayHaveCounted(error))
   )
 }
 
@@ -445,17 +466,17 @@ async function findFileWithPrisma<S extends Prisma.FileSelect>(
     names.map((name) => `/${userUrlId}/${name}`),
     select
   )
-  if (file) return file
+  if (file && !isPrivate(file)) return file
   const owner = await prisma.user.findUnique({
     where: { vanityId: userUrlId },
     select: { urlId: true },
   })
-  return owner
+  return owner && !file
     ? findByPath(
         names.map((name) => `/${owner.urlId}/${name}`),
         select
       )
-    : null
+    : file
 }
 
 /** What access checks and byte serving read from every file a route sends. */
@@ -547,9 +568,14 @@ const refusals = {
   },
 } satisfies Record<string, Refusal>
 
+// The request holds a file admission while its body is read, so a sender that
+// is slow or never finishes must not keep it.
+const PASSWORD_BODY_TIMEOUT_MS = 5_000
+
 /**
  * The file password a request carries: in the JSON body of a POST, otherwise
- * in the `password` query parameter. A POST body that isn't JSON carries none.
+ * in the `password` query parameter. A POST body that isn't JSON, or doesn't
+ * arrive in time, carries none.
  */
 async function requestPassword(request: Request): Promise<string | null> {
   if (request.method !== 'POST') {
@@ -557,8 +583,13 @@ async function requestPassword(request: Request): Promise<string | null> {
     return new URL(request.url).searchParams.get('password')
   }
   try {
-    const body = (await readJson(request)) as { password?: string }
-    return body.password || null
+    const { password } = (await readJson(request, {
+      signal: AbortSignal.any([
+        request.signal,
+        AbortSignal.timeout(PASSWORD_BODY_TIMEOUT_MS),
+      ]),
+    })) as { password?: unknown }
+    return typeof password === 'string' && password ? password : null
   } catch {
     return null
   }
@@ -643,6 +674,16 @@ async function count(
   await countFile(id, total)
 }
 
+/**
+ * Whether a lookup that counts a view may have saved it, though its answer
+ * never came. It isn't counted again then.
+ */
+function mayHaveCounted(error: unknown) {
+  if (neverSaved(error)) return false
+  loggers.db.warn('May have lost some views and downloads')
+  return true
+}
+
 /** A share page adds a view only when its visitor may see the file. */
 export function countView(id: string) {
   return countFile(id, 'views')
@@ -687,17 +728,25 @@ export type Delivery = {
 /**
  * `Cache-Control` for bytes of `file`: `publicCache` for a public file without
  * a password, and `private, no-store` for every other file, because shared
- * caches key on the URL alone.
+ * caches key on the URL alone. Nobody purges them when a file expires, so they
+ * are told to keep it no longer than that.
  */
 export function cacheHeaders(
-  file: Pick<DeliveredFile, 'visibility' | 'password'>,
+  file: Pick<DeliveredFile, 'visibility' | 'password' | 'uploadOptions'>,
   publicCache?: string
 ): Record<string, string> {
-  const cache =
-    file.visibility === 'PRIVATE' || file.password
-      ? 'private, no-store'
-      : publicCache
-  return cache ? { 'Cache-Control': cache } : {}
+  if (file.visibility === 'PRIVATE' || file.password)
+    return { 'Cache-Control': 'private, no-store' }
+  if (!publicCache) return {}
+  const left = secondsToExpiry(file.uploadOptions)
+  return {
+    'Cache-Control':
+      left === null
+        ? publicCache
+        : publicCache.replace(/\d+/g, (age) =>
+            String(Math.min(Number(age), left))
+          ),
+  }
 }
 
 /**
@@ -705,6 +754,17 @@ export function cacheHeaders(
  * alone, so none may keep it in place of the file.
  */
 const REFUSED_RANGE_CACHE = { 'Cache-Control': 'private, no-store' }
+
+/**
+ * The type to send. The stored one is what the uploader claimed, and one that
+ * can't be a header value would fail every answer.
+ */
+function sentType(file: DeliveredFile) {
+  const type = file.mimeType.trim()
+  return /[^\t\x20-\x7e\x80-\xff]/.test(type)
+    ? 'application/octet-stream'
+    : type
+}
 
 const ETAG_CACHE_MAX = 512
 const etagCache = new Map<string, string>()
@@ -762,13 +822,14 @@ type RawFastFile = Found<typeof rawFastSelect>
  * password, expiry, path, and `Config` revision while atomically incrementing
  * `views` (`SKIP LOCKED`, `synchronous_commit = off`) in a single PostgreSQL
  * round-trip. Returns `null` on any miss or condition change so the caller
- * runs the full standard path with zero views counted.
+ * runs the full standard path with zero views counted, or `'counted'` when the
+ * connection broke and that path must not count the view again.
  */
 export async function servePublicRawFast(
   request: Request,
   locator: { userUrlId: string; filename: string },
   delivery: Delivery
-): Promise<Response | null> {
+): Promise<Response | 'counted' | null> {
   if (
     request.method !== 'GET' ||
     request.signal.aborted ||
@@ -835,11 +896,15 @@ export async function servePublicRawFast(
       return null
     }
 
-    const lookup = await viaDirectPool<{
-      file: RawFastFile | null
-      configRev: ConfigRevision | null
-      viewCounted: boolean
-    } | null>(
+    const lookup = await viaDirectPool<
+      | {
+          file: RawFastFile | null
+          configRev: ConfigRevision | null
+          viewCounted: boolean
+        }
+      | 'counted'
+      | null
+    >(
       async (query) => {
         const [row] = await query<
           RawFastFile & {
@@ -910,10 +975,11 @@ export async function servePublicRawFast(
           viewCounted: Boolean(__viewCounted),
         }
       },
-      async () => null
+      async () => null,
+      async (error) => (mayHaveCounted(error) ? 'counted' : null)
     )
 
-    if (!lookup) return null
+    if (!lookup || lookup === 'counted') return lookup
     noteRequestConfigRevision(lookup.configRev)
     if (!lookup.file || !lookup.viewCounted) {
       localRawHints.delete(directPath)
@@ -959,7 +1025,7 @@ export async function servePublicRawFast(
             fallbackFile = rawFile
           } else {
             const headers = new Headers({
-              'Content-Type': rawFile.mimeType,
+              'Content-Type': sentType(rawFile),
               'Content-Disposition': contentDisposition(
                 rawFile.name,
                 delivery.disposition
@@ -978,7 +1044,7 @@ export async function servePublicRawFast(
           fallbackFile = rawFile
         } else {
           const headers = new Headers({
-            'Content-Type': rawFile.mimeType,
+            'Content-Type': sentType(rawFile),
             'Content-Disposition': contentDisposition(
               rawFile.name,
               delivery.disposition
@@ -1230,7 +1296,7 @@ export async function serveFile(
   try {
     const storage = await getStorageProvider()
     if (delivery.signedRedirect) {
-      const url = await storage.getDownloadUrl(file.path, name, file.mimeType)
+      const url = await storage.getDownloadUrl(file.path, name, sentType(file))
       if (url) {
         if (delivery.count === 'downloads' && request.method !== 'HEAD')
           await count(file.id, 'downloads', boundedSignal())
@@ -1241,7 +1307,7 @@ export async function serveFile(
       }
     }
     const contentHeaders = {
-      'Content-Type': file.mimeType,
+      'Content-Type': sentType(file),
       ...(delivery.disposition && {
         'Content-Disposition': contentDisposition(name, delivery.disposition),
       }),
