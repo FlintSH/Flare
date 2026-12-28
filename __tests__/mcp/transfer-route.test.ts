@@ -161,9 +161,13 @@ vi.mock('@/lib/archives/service', () => ({
 vi.mock('@/lib/users/export', () => ({
   exportAccountData: mocks.exportData,
 }))
-vi.mock('@/lib/email/config', () => ({
-  getEmailConfig: vi.fn(async () => ({})),
-}))
+vi.mock('@/lib/email/config', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/lib/email/config')>()
+  return {
+    ...actual,
+    getEmailConfig: vi.fn(async () => ({})),
+  }
+})
 vi.mock('@/lib/email/policy', () => ({
   requiresEmailVerification: mocks.verifyEmail,
 }))
