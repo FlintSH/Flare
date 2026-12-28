@@ -126,7 +126,7 @@ export async function scanTar(
   } | null = null
   let longName: string | null = null
   let endBlocks = 0
-  let current: { entry: { issue?: ArchiveEntryIssue } } | null = null
+  let current: { issue?: ArchiveEntryIssue } | null = null
   try {
     while (true) {
       context.signal.throwIfAborted()
@@ -153,26 +153,23 @@ export async function scanTar(
       const magic = block.subarray(257, 263)
       const ustar = magic.equals(USTAR)
       if (!ustar && !magic.equals(GNU)) index.legacyTar = true
-      if (typeflag === 'x' || typeflag === 'g') {
+      if (['x', 'g', 'L', 'K', 'N'].includes(typeflag)) {
         if (size > MAX_METADATA) throw damaged()
         const data = await input.read(padded(size))
         if (!data) throw truncatedArchive()
-        const records = paxRecords(data.subarray(0, size))
-        const sparse = hasSparseKey(records)
-        if (typeflag === 'g') global = { records, sparse }
-        else
-          pax = {
-            records,
-            global: global?.records ?? null,
-            sparse: sparse || !!global?.sparse,
-          }
-        continue
-      }
-      if (typeflag === 'L' || typeflag === 'K' || typeflag === 'N') {
-        if (size > MAX_METADATA) throw damaged()
-        const data = await input.read(padded(size))
-        if (!data) throw truncatedArchive()
-        if (typeflag !== 'K') longName = text(data, 0, size)
+        if (typeflag === 'x' || typeflag === 'g') {
+          const records = paxRecords(data.subarray(0, size))
+          const sparse = hasSparseKey(records)
+          if (typeflag === 'g') global = { records, sparse }
+          else
+            pax = {
+              records,
+              global: global?.records ?? null,
+              sparse: sparse || !!global?.sparse,
+            }
+        } else if (typeflag !== 'K') {
+          longName = text(data, 0, size)
+        }
         continue
       }
       // tar-stream applies PAX values, including globals, only to a member
@@ -221,7 +218,7 @@ export async function scanTar(
           offset: input.position,
         }
         index.add(entry)
-        current = { entry }
+        current = entry
       }
       await input.skip(padded(dataLength))
       current = null
@@ -239,7 +236,7 @@ export async function scanTar(
       !context.signal.aborted &&
       index.entries.length
     ) {
-      if (current) current.entry.issue = 'damaged'
+      if (current) current.issue = 'damaged'
       index.truncated = 'damaged'
       return
     }
@@ -275,64 +272,38 @@ export class SourceTarInput implements TarInput {
 /** TAR input over decompressed chunks; skipping still has to decompress. */
 export class ChunkTarInput implements TarInput {
   position = 0
-  private chunks: Buffer[] = []
-  private buffered = 0
-  private finished = false
+  private pending: Buffer = Buffer.alloc(0)
 
   constructor(private readonly chunksIn: AsyncIterator<Buffer>) {}
 
-  private async fill(length: number) {
-    while (this.buffered < length && !this.finished) {
-      const next = await this.chunksIn.next()
-      if (next.done) this.finished = true
-      else if (next.value.length) {
-        this.chunks.push(next.value)
-        this.buffered += next.value.length
+  private async pull(length: number, collect?: Buffer[]) {
+    let remaining = length
+    while (remaining) {
+      if (!this.pending.length) {
+        const next = await this.chunksIn.next()
+        if (next.done) {
+          if (collect && remaining === length) return false
+          throw truncatedArchive()
+        }
+        this.pending = next.value
+        continue
       }
+      const take = Math.min(remaining, this.pending.length)
+      if (collect) collect.push(this.pending.subarray(0, take))
+      this.pending = this.pending.subarray(take)
+      this.position += take
+      remaining -= take
     }
+    return true
   }
 
   async read(length: number) {
-    await this.fill(length)
-    if (!this.buffered && this.finished) return null
-    if (this.buffered < length) throw truncatedArchive()
     const parts: Buffer[] = []
-    let needed = length
-    while (needed) {
-      const chunk = this.chunks[0]
-      if (chunk.length <= needed) {
-        parts.push(chunk)
-        this.chunks.shift()
-        needed -= chunk.length
-      } else {
-        parts.push(chunk.subarray(0, needed))
-        this.chunks[0] = chunk.subarray(needed)
-        needed = 0
-      }
-    }
-    this.buffered -= length
-    this.position += length
+    if (!(await this.pull(length, parts))) return null
     return parts.length === 1 ? parts[0] : Buffer.concat(parts, length)
   }
 
   async skip(length: number) {
-    let remaining = length
-    while (remaining) {
-      if (!this.buffered) {
-        await this.fill(1)
-        if (!this.buffered) throw truncatedArchive()
-      }
-      const chunk = this.chunks[0]
-      const take = Math.min(remaining, chunk.length)
-      if (take === chunk.length) this.chunks.shift()
-      else this.chunks[0] = chunk.subarray(take)
-      this.buffered -= take
-      this.position += take
-      remaining -= take
-    }
-  }
-
-  async close() {
-    await this.chunksIn.return?.()
+    await this.pull(length)
   }
 }

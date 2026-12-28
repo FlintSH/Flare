@@ -1,40 +1,29 @@
 import { getConfig } from '@/lib/config'
 import { appearanceCommandSchema } from '@/lib/customization/schema'
 import { saveAppearance } from '@/lib/customization/store'
-import { requireSession } from '@/lib/http/access'
 import { everyIssue } from '@/lib/http/errors'
-import { readJson } from '@/lib/http/request'
-import { routes } from '@/lib/http/route'
 import { ADMIN_PERMISSIONS } from '@/lib/permissions/admin-actions'
 import { hasPermission } from '@/lib/permissions/catalog'
+import { dataJson, sessionRoutes } from '@/lib/utils/route-helpers'
 
-const api = routes('/api/customization', {
+const api = sessionRoutes('/api/customization', {
   invalid: everyIssue,
+  respond: dataJson,
 })
 
-export const GET = api(async (request) => {
-  const { user } = await requireSession(request)
+export const GET = api(async ({ user }) => {
   const { customization } = (await getConfig()).settings
-  return {
-    data: hasPermission(user, 'appearance.manage')
-      ? customization
-      : { published: customization.published },
-  }
+  return hasPermission(user, 'appearance.manage')
+    ? customization
+    : { published: customization.published }
 })
 
-export const POST = api(
-  async (request) => {
-    await requireSession(request, ADMIN_PERMISSIONS.manageAppearance)
-    const command = await readJson(request, appearanceCommandSchema, {
-      limit: 1_000_000,
-    })
-    const state = await saveAppearance(command)
-    return { data: state }
+export const POST = api(({ body }) => saveAppearance(body), {
+  permission: ADMIN_PERMISSIONS.manageAppearance,
+  schema: appearanceCommandSchema,
+  limit: 1_000_000,
+  failure: {
+    message:
+      'Appearance could not be saved. Your live appearance is unchanged.',
   },
-  {
-    failure: {
-      message:
-        'Appearance could not be saved. Your live appearance is unchanged.',
-    },
-  }
-)
+})

@@ -1,19 +1,18 @@
 import { FAVICON_POLICY } from '@/lib/customization/favicon'
 import { removeFavicon, saveFavicon } from '@/lib/customization/favicon/server'
 import { readImageUpload } from '@/lib/customization/image-upload'
-import { requireSession } from '@/lib/http/access'
-import { routes } from '@/lib/http/route'
+import { sessionRoutes } from '@/lib/utils/route-helpers'
 
-const api = routes('/api/settings/favicon')
+const api = sessionRoutes('/api/settings/favicon', {
+  permission: 'appearance.manage',
+})
 
-export const POST = api(async (request) => {
-  await requireSession(request, 'appearance.manage')
+export const POST = api(async ({ request }) => {
   const { bytes } = await readImageUpload(request, FAVICON_POLICY)
   return { url: await saveFavicon(bytes) }
 })
 
-export const DELETE = api(async (request) => {
-  await requireSession(request, 'appearance.manage')
+export const DELETE = api(async () => {
   await removeFavicon()
   return { url: null }
 })

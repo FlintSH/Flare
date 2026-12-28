@@ -3,12 +3,12 @@ import { createWriteStream } from 'node:fs'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { Transform } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
 
 import { loggers } from '@/lib/logger'
 import type { StorageProvider } from '@/lib/storage'
 
+import { byteLimit } from './codec'
 import { ArchiveError } from './errors'
 import { ARCHIVE_LIMITS } from './shared'
 
@@ -75,20 +75,13 @@ export class ArchiveOperation {
     const diskPath = this.path()
     const stream = await storage.getFileStream(filePath, undefined, this.signal)
     let size = 0
-    const counter = new Transform({
-      transform(chunk, _encoding, callback) {
-        size += chunk.length
-        callback(
-          size > maxBytes
-            ? new ArchiveError('Archive input exceeds the size limit.', 413)
-            : null,
-          chunk
-        )
-      },
-    })
     await pipeline(
       stream,
-      counter,
+      byteLimit(
+        maxBytes,
+        'Archive input exceeds the size limit.',
+        (total) => (size = total)
+      ),
       createWriteStream(diskPath, { flags: 'wx', mode: 0o600 }),
       { signal: this.signal }
     )

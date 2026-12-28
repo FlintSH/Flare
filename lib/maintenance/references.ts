@@ -1,9 +1,16 @@
-import { readFile, readdir } from 'node:fs/promises'
+import { Prisma } from '@prisma/client'
+import { lstat, readdir } from 'node:fs/promises'
 import { join } from 'node:path'
 
 import { type FlareConfig, getConfig } from '@/lib/config'
 import { faviconVersion } from '@/lib/customization/favicon'
 import { prisma } from '@/lib/database/prisma'
+import { OCR_MODEL, ocrModelDirectory, ocrModelState } from '@/lib/ocr/model'
+import {
+  VISUAL_MODEL,
+  modelDirectory as visualModelDirectory,
+  modelState as visualModelState,
+} from '@/lib/search/visual/model'
 import { safeJoin, validateStoragePath } from '@/lib/security/paths'
 import {
   type StorageTarget,
@@ -11,22 +18,108 @@ import {
   s3StorageTarget,
   sameStorageTarget,
 } from '@/lib/storage/targets'
-import type { UploadMetadata } from '@/lib/uploads/chunks'
+import {
+  CHUNK_TEMP_DIR,
+  type UploadMetadata,
+  listMetadataFiles,
+  readUploadMetadataFile,
+} from '@/lib/uploads/chunks'
 
 import type { BlockedStorageDeletionItem, OrphanCategory } from './types'
 
-export const CHUNK_TEMP_DIR = join(process.cwd(), 'tmp', 'uploads')
 export const LOCAL_MULTIPART_DIR = join(process.cwd(), 'uploads', '.parts')
+const LOCAL_MULTIPART_DIR_PATTERN = /^local-[A-Za-z0-9-]+$/
+export const EXPIRY_EVENT_TYPES = [
+  'file.schedule-expiration',
+  'file.expired',
+] as const
+
+export async function listUnreferencedMultipartDirNames(
+  activeUploadIds: ReadonlySet<string>
+) {
+  return (await readdir(LOCAL_MULTIPART_DIR).catch(() => [])).filter(
+    (name) =>
+      LOCAL_MULTIPART_DIR_PATTERN.test(name) && !activeUploadIds.has(name)
+  )
+}
+
+export const DRIFTED_USERS_FROM = Prisma.sql`
+  FROM "User" u
+  LEFT JOIN (
+    SELECT "userId", SUM(size) AS actual_mb
+    FROM "File"
+    GROUP BY "userId"
+  ) f ON f."userId" = u.id
+  WHERE ABS(u."storageUsed" - COALESCE(f.actual_mb, 0)) > 0.01
+     OR u."storageUsed" < 0
+`
+
+export function matchesStorageTarget(
+  rawTarget: unknown,
+  expected: StorageTarget
+): boolean {
+  const parsed = parseStorageTarget(rawTarget)
+  return parsed !== null && sameStorageTarget(parsed, expected)
+}
+
+export function managedLocalModels(
+  general: FlareConfig['settings']['general']
+) {
+  return [
+    {
+      id: OCR_MODEL.id,
+      name: OCR_MODEL.name,
+      label: 'OCR',
+      purpose: 'OCR text recognition',
+      enabled: general.ocr.enabled,
+      dir: ocrModelDirectory(),
+      readState: ocrModelState,
+    },
+    {
+      id: VISUAL_MODEL.id,
+      name: VISUAL_MODEL.name,
+      label: 'Visual',
+      purpose: 'Visual search',
+      enabled: general.visualSearch.enabled,
+      dir: visualModelDirectory(),
+      readState: visualModelState,
+    },
+  ]
+}
+
+export async function inspectLocalMultipartDir(name: string) {
+  const fullDir = safeJoin(LOCAL_MULTIPART_DIR, name)
+  const info = await lstat(fullDir)
+  if (!info.isDirectory() || info.isSymbolicLink()) return null
+  const partNames = await readdir(fullDir)
+  const partInfos = await Promise.all(
+    partNames.map((part) => lstat(join(fullDir, part)).catch(() => null))
+  )
+  let size = 0
+  let newestMtimeMs = info.mtimeMs
+  for (const part of partInfos) {
+    if (!part || part.isSymbolicLink() || !part.isFile()) continue
+    size += part.size
+    if (part.mtimeMs > newestMtimeMs) newestMtimeMs = part.mtimeMs
+  }
+  return { fullDir, size, newestMtimeMs }
+}
+
+function protectedFaviconPaths(favicon: string | null | undefined): string[] {
+  if (!favicon) return []
+  const version = faviconVersion(favicon)
+  return version
+    ? ['uploads/favicon.png', `uploads/favicons/${version}.png`]
+    : ['uploads/favicon.png']
+}
 
 export function normalizeCanonicalPath(raw: string): string | null {
   try {
     const trimmed = raw.trim().replace(/^\/+/, '')
     if (!trimmed) return null
-    const prefixed = trimmed.startsWith('uploads/')
+    const prefixed = /^(?:uploads|public)\//.test(trimmed)
       ? trimmed
-      : trimmed.startsWith('public/')
-        ? trimmed
-        : `uploads/${trimmed}`
+      : `uploads/${trimmed}`
     return validateStoragePath(prefixed)
   } catch {
     return null
@@ -101,34 +194,19 @@ function extractUserStoragePrefix(
   return first
 }
 
-interface ChunkSessionInventory {
-  sessions: ActiveChunkSessionRef[]
-  unreadableCount: number
-}
-
 /**
  * Reads all chunked upload session metadata files currently in `tmp/uploads`,
  * reporting how many session files could not be read or parsed safely.
  */
-async function readChunkSessionInventory(): Promise<ChunkSessionInventory> {
-  let entries: string[]
-  try {
-    entries = await readdir(CHUNK_TEMP_DIR)
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
-      return { sessions: [], unreadableCount: 0 }
-    }
-    throw error
-  }
+async function readChunkSessionInventory() {
   const sessions: ActiveChunkSessionRef[] = []
   let unreadableCount = 0
-  for (const name of entries) {
-    if (!/^meta-[a-z0-9]+$/.test(name)) continue
+  for (const name of await listMetadataFiles()) {
     try {
-      const fullPath = safeJoin(CHUNK_TEMP_DIR, name)
-      const parsed = JSON.parse(
-        await readFile(fullPath, 'utf8')
-      ) as Partial<UploadMetadata>
+      const parsed = (await readUploadMetadataFile(
+        safeJoin(CHUNK_TEMP_DIR, name)
+      )) as Partial<UploadMetadata> | null
+      if (!parsed) continue
       if (
         typeof parsed.fileKey !== 'string' ||
         typeof parsed.s3UploadId !== 'string' ||
@@ -146,31 +224,11 @@ async function readChunkSessionInventory(): Promise<ChunkSessionInventory> {
         filename: typeof parsed.filename === 'string' ? parsed.filename : name,
         storageTarget: parsed.storageTarget ?? null,
       })
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
-        /* Session finished and was removed between readdir and readFile. */
-        continue
-      }
+    } catch {
       unreadableCount++
     }
   }
   return { sessions, unreadableCount }
-}
-
-export interface ProtectedReferenceSet {
-  /**
-   * Canonical `uploads/...` paths currently owned by config, active sessions,
-   * or DB rows other than files.
-   */
-  paths: Set<string>
-  /** Known user `urlId` values and historical file/deletion/session prefixes. */
-  knownUrlIds: Set<string>
-  /** Active chunk session `s3UploadId`s so multipart cleanup skips live uploads. */
-  activeUploadIds: Set<string>
-  /** Every local chunk session file discovered in `tmp/uploads`. */
-  chunkSessions: ActiveChunkSessionRef[]
-  /** Session files that could not be read, so what they own is unknown. */
-  unreadableSessions: number
 }
 
 /**
@@ -179,9 +237,7 @@ export interface ProtectedReferenceSet {
  * (including `writePending`), and active chunked uploads. Files are too many
  * to hold: only their folders are read, and a scan compares their paths itself.
  */
-export async function collectProtectedReferences(
-  activeTarget: StorageTarget
-): Promise<ProtectedReferenceSet> {
+export async function collectProtectedReferences(activeTarget: StorageTarget) {
   const [fileFolders, users, exportsRows, deletions, config, sessionInventory] =
     await Promise.all([
       prisma.$queryRaw<{ path: string; storageTarget: unknown }[]>`
@@ -208,10 +264,8 @@ export async function collectProtectedReferences(
   const knownUrlIds = new Set<string>()
   const activeUploadIds = new Set<string>()
 
-  const matchesActiveTarget = (rawTarget: unknown): boolean => {
-    const parsed = parseStorageTarget(rawTarget)
-    return parsed !== null && sameStorageTarget(parsed, activeTarget)
-  }
+  const matchesActiveTarget = (rawTarget: unknown) =>
+    matchesStorageTarget(rawTarget, activeTarget)
 
   const add = (
     candidate: string | null | undefined,
@@ -237,17 +291,12 @@ export async function collectProtectedReferences(
     add(user.avatarStoragePath)
     // Legacy avatar paths derived from `User.image` (e.g. `/api/avatars/<file>` or S3 URL).
     if (user.image) {
-      const apiMatch = /\/api\/avatars\/([\w\-.]+)$/.exec(user.image)
-      if (apiMatch?.[1]) add(`uploads/avatars/${apiMatch[1]}`)
-      else if (
-        user.image.startsWith('http://') ||
-        user.image.startsWith('https://')
-      ) {
-        const avatarMatch = /\/avatars\/([\w\-.]+)$/.exec(
-          URL.parse(user.image)?.pathname ?? ''
-        )
-        if (avatarMatch?.[1]) add(`uploads/avatars/${avatarMatch[1]}`)
-      }
+      const match =
+        /\/api\/avatars\/([\w\-.]+)$/.exec(user.image) ??
+        (/^https?:\/\//.test(user.image)
+          ? /\/avatars\/([\w\-.]+)$/.exec(URL.parse(user.image)?.pathname ?? '')
+          : null)
+      if (match?.[1]) add(`uploads/avatars/${match[1]}`)
     }
   }
 
@@ -256,12 +305,8 @@ export async function collectProtectedReferences(
     add(row.path, { recordPrefix: matchesActiveTarget(row.target) })
   }
 
-  const savedFavicon = config.settings.appearance.favicon
-  if (savedFavicon) {
-    add('uploads/favicon.png')
-    const version = faviconVersion(savedFavicon)
-    if (version) add(`uploads/favicons/${version}.png`)
-  }
+  for (const path of protectedFaviconPaths(config.settings.appearance.favicon))
+    add(path)
 
   for (const session of chunkSessions) {
     add(session.fileKey, {
@@ -287,10 +332,9 @@ export async function isPathReferencedNow(path: string): Promise<boolean> {
   const canonical = normalizeCanonicalPath(path)
   if (!canonical) return true
   if (
-    canonical === 'uploads/.models' ||
-    canonical.startsWith('uploads/.models/') ||
-    canonical === 'uploads/.flare-health' ||
-    canonical.startsWith('uploads/.flare-health/')
+    ['uploads/.models', 'uploads/.flare-health'].some(
+      (prefix) => canonical === prefix || canonical.startsWith(`${prefix}/`)
+    )
   ) {
     return true
   }
@@ -298,29 +342,23 @@ export async function isPathReferencedNow(path: string): Promise<boolean> {
   const withoutPrefix = canonical.slice('uploads/'.length)
   const pathVariants = [canonical, withoutPrefix]
 
+  const byPath = { where: { path: { in: pathVariants } }, select: { id: true } }
   const [fileHit, deletionHit, exportHit, config, { sessions }] =
     await Promise.all([
-      prisma.file.findFirst({
-        where: { path: { in: pathVariants } },
-        select: { id: true },
-      }),
-      prisma.storageDeletion.findFirst({
-        where: { path: { in: pathVariants } },
-        select: { id: true },
-      }),
-      prisma.dataExport.findFirst({
-        where: { path: { in: pathVariants } },
-        select: { id: true },
-      }),
+      prisma.file.findFirst(byPath),
+      prisma.storageDeletion.findFirst(byPath),
+      prisma.dataExport.findFirst(byPath),
       getConfig(),
       readChunkSessionInventory(),
     ])
 
-  if (fileHit || deletionHit || exportHit) return true
-
-  if (sessions.some((session) => session.fileKey === canonical)) {
+  if (
+    fileHit ||
+    deletionHit ||
+    exportHit ||
+    sessions.some((s) => s.fileKey === canonical)
+  )
     return true
-  }
 
   if (canonical.startsWith('uploads/avatars/')) {
     const filename = canonical.slice('uploads/avatars/'.length)
@@ -337,43 +375,10 @@ export async function isPathReferencedNow(path: string): Promise<boolean> {
     if (avatarHit) return true
   }
 
-  if (
-    canonical === 'uploads/favicon.png' ||
-    canonical.startsWith('uploads/favicons/')
-  ) {
-    const savedFavicon = config.settings.appearance.favicon
-    if (savedFavicon) {
-      if (canonical === 'uploads/favicon.png') return true
-      const version = faviconVersion(savedFavicon)
-      if (version && canonical === `uploads/favicons/${version}.png`) {
-        return true
-      }
-    }
-  }
-
-  return false
+  return protectedFaviconPaths(config.settings.appearance.favicon).includes(
+    canonical
+  )
 }
-
-type SavedStorageConfig = FlareConfig['settings']['general']['storage']
-
-/**
- * Matches `getStorageProviderForTarget` in `lib/storage/target-provider.ts`:
- * local targets remain reachable even when S3 is active, and S3 targets remain
- * reachable when saved S3 settings still name the same bucket/region/endpoint.
- */
-export function isTargetReachableByWorker(
-  target: StorageTarget,
-  savedStorage: SavedStorageConfig
-): boolean {
-  if (target.provider === 'local') return true
-  if (!savedStorage.s3.bucket.trim()) return false
-  return sameStorageTarget(s3StorageTarget(savedStorage.s3), target)
-}
-
-export type StorageDeletionDisposition =
-  | { kind: 'active_write_pending' }
-  | { kind: 'blocked'; reason: BlockedStorageDeletionItem['reason'] }
-  | { kind: 'reachable' }
 
 export function classifyStorageDeletionRow(
   row: {
@@ -383,9 +388,12 @@ export function classifyStorageDeletionRow(
     writePending: boolean
     createdAt: Date
   },
-  savedStorage: SavedStorageConfig,
+  savedStorage: FlareConfig['settings']['general']['storage'],
   staleWriteBefore: Date
-): StorageDeletionDisposition {
+):
+  | { kind: 'active_write_pending' }
+  | { kind: 'blocked'; reason: BlockedStorageDeletionItem['reason'] }
+  | { kind: 'reachable' } {
   if (row.writePending) {
     return row.createdAt.getTime() <= staleWriteBefore.getTime()
       ? { kind: 'blocked', reason: 'stale_write_pending' }
@@ -400,7 +408,12 @@ export function classifyStorageDeletionRow(
   ) {
     return { kind: 'blocked', reason: 'unknown_target' }
   }
-  if (!isTargetReachableByWorker(parsedTarget, savedStorage)) {
+  // Matches `getStorageProviderForTarget`: local targets stay reachable even when S3 is active.
+  if (
+    parsedTarget.provider !== 'local' &&
+    (!savedStorage.s3.bucket.trim() ||
+      !sameStorageTarget(s3StorageTarget(savedStorage.s3), parsedTarget))
+  ) {
     return { kind: 'blocked', reason: 'target_changed' }
   }
   return { kind: 'reachable' }

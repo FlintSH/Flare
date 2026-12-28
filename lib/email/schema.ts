@@ -15,91 +15,75 @@ const webUrl = z.union([
     .trim()
     .url()
     .refine((value) => {
-      const url = new URL(value)
+      const { protocol, username, password, hash, search } = new URL(value)
       return (
-        ['https:', 'http:'].includes(url.protocol) &&
-        !url.username &&
-        !url.password &&
-        !url.hash &&
-        !url.search
+        (protocol === 'https:' || protocol === 'http:') &&
+        !(username || password || hash || search)
       )
     }, 'Use an HTTP(S) URL without credentials, query, or fragment'),
 ])
 const date = z.string().datetime().nullable()
+const verificationMode = z
+  .enum(['off', 'optional', 'new_users', 'all_users'])
+  .default('off')
+const requiredSubject = line.refine(
+  (value) => value.length > 0,
+  'Subject is required'
+)
+const section = <T extends z.ZodRawShape>(shape: T) =>
+  z.object(shape).prefault({} as z.input<z.ZodObject<T>>)
 
 // Browser-safe schema.
 export const emailConfigSchema = z.object({
   enabled: z.boolean().default(false),
-  smtp: z
-    .object({
-      host: line.default(''),
-      port: z.number().int().min(1).max(65535).default(465),
-      security: z.enum(['tls', 'starttls', 'none']).default('tls'),
-      authentication: z.boolean().default(true),
-      username: line.default(''),
-      password: z.string().max(16384).default(''),
-      ca: z.string().max(65536).default(''),
-    })
-    .prefault({}),
+  smtp: section({
+    host: line.default(''),
+    port: z.number().int().min(1).max(65535).default(465),
+    security: z.enum(['tls', 'starttls', 'none']).default('tls'),
+    authentication: z.boolean().default(true),
+    username: line.default(''),
+    password: z.string().max(16384).default(''),
+    ca: z.string().max(65536).default(''),
+  }),
   fromName: line.default('Flare'),
   fromAddress: address.default(''),
   replyTo: address.default(''),
   publicUrl: webUrl.default(''),
-  recovery: z
-    .object({
-      enabled: z.boolean().default(false),
-      rotateUploadToken: z.boolean().default(false),
-    })
-    .prefault({}),
-  verification: z
-    .object({
-      mode: z
-        .enum(['off', 'optional', 'new_users', 'all_users'])
-        .default('off'),
-      appliedMode: z
-        .enum(['off', 'optional', 'new_users', 'all_users'])
-        .default('off'),
-      requiredSince: date.default(null),
-      graceDays: z.number().int().min(0).max(90).default(7),
-      graceEndsAt: date.default(null),
-      adminCreated: z.enum(['inherit', 'exempt']).default('inherit'),
-      trustOidc: z.boolean().default(false),
-    })
-    .prefault({}),
-  changes: z
-    .object({
-      enabled: z.boolean().default(true),
-      requireOldEmail: z.boolean().default(false),
-    })
-    .prefault({}),
-  limits: z
-    .object({
-      dailyLimit: z.number().int().min(1).max(100000).default(500),
-    })
-    .prefault({}),
-  branding: z
-    .object({
-      instanceName: line.default('Flare'),
-      logoUrl: webUrl.default(''),
-      accentColor: z
-        .string()
-        .regex(/^#[0-9a-fA-F]{6}$/)
-        .default('#6366f1'),
-      footer: z.string().max(2000).default(''),
-      supportAddress: address.default(''),
-      subjectPrefix: line.default(''),
-      verificationSubject: line
-        .refine((value) => value.length > 0, 'Subject is required')
-        .default('Verify your email address'),
-      resetSubject: line
-        .refine((value) => value.length > 0, 'Subject is required')
-        .default('Reset your password'),
-      changeSubject: line
-        .refine((value) => value.length > 0, 'Subject is required')
-        .default('Confirm your new email address'),
-      introText: z.string().max(2000).default(''),
-    })
-    .prefault({}),
+  recovery: section({
+    enabled: z.boolean().default(false),
+    rotateUploadToken: z.boolean().default(false),
+  }),
+  verification: section({
+    mode: verificationMode,
+    appliedMode: verificationMode,
+    requiredSince: date.default(null),
+    graceDays: z.number().int().min(0).max(90).default(7),
+    graceEndsAt: date.default(null),
+    adminCreated: z.enum(['inherit', 'exempt']).default('inherit'),
+    trustOidc: z.boolean().default(false),
+  }),
+  changes: section({
+    enabled: z.boolean().default(true),
+    requireOldEmail: z.boolean().default(false),
+  }),
+  limits: section({
+    dailyLimit: z.number().int().min(1).max(100000).default(500),
+  }),
+  branding: section({
+    instanceName: line.default('Flare'),
+    logoUrl: webUrl.default(''),
+    accentColor: z
+      .string()
+      .regex(/^#[0-9a-fA-F]{6}$/)
+      .default('#6366f1'),
+    footer: z.string().max(2000).default(''),
+    supportAddress: address.default(''),
+    subjectPrefix: line.default(''),
+    verificationSubject: requiredSubject.default('Verify your email address'),
+    resetSubject: requiredSubject.default('Reset your password'),
+    changeSubject: requiredSubject.default('Confirm your new email address'),
+    introText: z.string().max(2000).default(''),
+  }),
 })
 
 export type EmailConfig = z.infer<typeof emailConfigSchema>
@@ -107,31 +91,29 @@ export const DEFAULT_EMAIL_CONFIG: EmailConfig = emailConfigSchema.parse({})
 
 export function validateEnabledEmail(config: EmailConfig): void {
   if (!config.enabled) return
-  if (!config.smtp.host || !config.fromAddress || !config.publicUrl) {
+  if (!config.smtp.host || !config.fromAddress || !config.publicUrl)
     throw new EmailHttpError(
       'SMTP host, sender address, and public instance URL are required to enable email'
     )
-  }
   if (
     config.smtp.authentication &&
     (!config.smtp.username || !config.smtp.password)
-  ) {
+  )
     throw new EmailHttpError(
       'SMTP username and password are required when authentication is enabled'
     )
-  }
-  const url = new URL(config.publicUrl)
+  const { protocol, hostname } = new URL(config.publicUrl)
   if (
-    url.protocol !== 'https:' &&
-    !['localhost', '127.0.0.1', '[::1]'].includes(url.hostname)
-  ) {
+    protocol !== 'https:' &&
+    !['localhost', '127.0.0.1', '[::1]'].includes(hostname)
+  )
     throw new EmailHttpError(
       'Use HTTPS for account email links (HTTP is allowed on localhost for testing)'
     )
-  }
 }
 
 /** Never serialize the saved SMTP password into a dashboard response. */
-export function redactEmailConfig(config: EmailConfig): EmailConfig {
-  return { ...config, smtp: { ...config.smtp, password: '' } }
-}
+export const redactEmailConfig = (config: EmailConfig): EmailConfig => ({
+  ...config,
+  smtp: { ...config.smtp, password: '' },
+})

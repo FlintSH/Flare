@@ -1,28 +1,21 @@
 import { z } from 'zod'
 
-import { requireSession } from '@/lib/http/access'
 import { HttpError } from '@/lib/http/errors'
-import { readJson } from '@/lib/http/request'
-import { routes } from '@/lib/http/route'
 import { setEveryoneCanInvite } from '@/lib/invites/service'
 import { ADMIN_PERMISSIONS } from '@/lib/permissions/admin-actions'
+import { sessionRoutes } from '@/lib/utils/route-helpers'
 
-const policySchema = z.strictObject({ everyoneCanInvite: z.boolean() })
-
-const api = routes('/api/settings/invites')
+const api = sessionRoutes('/api/settings/invites', {
+  permission: ADMIN_PERMISSIONS.setEveryoneCanInvite,
+  failure: { message: 'Could not update invite settings' },
+  invalid: () =>
+    new HttpError(400, 'Provide everyoneCanInvite as true or false'),
+})
 
 export const PUT = api(
-  async (request) => {
-    const { user } = await requireSession(
-      request,
-      ADMIN_PERMISSIONS.setEveryoneCanInvite
-    )
-    const parsed = policySchema.safeParse(
-      await readJson(request, { limit: 32 * 1024 })
-    )
-    if (!parsed.success)
-      throw new HttpError(400, 'Provide everyoneCanInvite as true or false')
-    return setEveryoneCanInvite(user.id, parsed.data.everyoneCanInvite)
-  },
-  { failure: { message: 'Could not update invite settings' } }
+  ({ user, body }) => setEveryoneCanInvite(user.id, body.everyoneCanInvite),
+  {
+    schema: z.strictObject({ everyoneCanInvite: z.boolean() }),
+    limit: 32 * 1024,
+  }
 )

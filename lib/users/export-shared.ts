@@ -45,6 +45,5 @@ export type PreparedExport = {
   error: string | null
 }
 
-export const isActiveExport = (
-  value: Pick<PreparedExport, 'status'> | null | undefined
-) => value?.status === 'queued' || value?.status === 'running'
+export const isActiveExport = (value: { status: string } | null | undefined) =>
+  value?.status === 'queued' || value?.status === 'running'

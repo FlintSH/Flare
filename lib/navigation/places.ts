@@ -4,11 +4,17 @@
  * the page that holds it, so Find never offers a door that won't open.
  * Browser-safe.
  */
-import { allows } from '@/lib/permissions/actions'
 import {
+  ACTION_PERMISSIONS,
+  type Action,
+  allows,
+} from '@/lib/permissions/actions'
+import {
+  type Permission,
   type PermissionSubject,
   hasPermission,
 } from '@/lib/permissions/catalog'
+import { UPLOADER_CLIENT_IDS } from '@/lib/uploads/uploader-clients/catalog'
 
 import type { NewIntent } from '@/hooks/use-new-intent'
 
@@ -39,24 +45,32 @@ export interface Place {
 
 type Subject = PermissionSubject | null | undefined
 
+export type AccessRule<S extends Subject = Subject> =
+  Permission | Action | ((user: S) => boolean)
+
+export function satisfies<S extends Subject>(
+  user: S,
+  rule?: AccessRule<S>
+): boolean {
+  if (!rule) return true
+  if (typeof rule === 'function') return rule(user)
+  return Object.hasOwn(ACTION_PERMISSIONS, rule)
+    ? allows(user, rule as Action)
+    : hasPermission(user, rule as Permission)
+}
+
 interface PlaceRule extends Omit<Place, 'off'> {
-  allowed: (user: Subject) => boolean
+  allowed?: AccessRule
   /** When given and false, the feature is switched off for the instance. */
   feature?: keyof InstanceFeatures
   /** Where an administrator turns a switched-off feature on, and who may. */
-  turnOn?: { where: string; href: string; allowed: (user: Subject) => boolean }
+  turnOn?: { where: string; href: string; allowed: AccessRule }
   /**
    * The place that lists it. Its name and words find that place, which is the
    * only row; it gets one of its own only as a feature that is switched off.
    */
   partOf?: string
 }
-
-const can =
-  (...permissions: Parameters<typeof hasPermission>[1][]) =>
-  (user: Subject) =>
-    permissions.every((permission) => hasPermission(user, permission))
-const always = () => true
 
 /**
  * Whoever can open Users › Invites manages invites there, their own included,
@@ -67,273 +81,123 @@ const invitesInUsers = (user: Subject) =>
   (hasPermission(user, 'invites.create') ||
     hasPermission(user, 'invites.manage'))
 
-/** A card in a section of Profile. */
-const inProfile = (
-  name: string,
-  anchor: string,
-  section = name.toLowerCase()
-) => ({
-  where: `Profile › ${name}`,
-  href: `/dashboard/profile?section=${section}#${anchor}`,
-  group: 'Your settings' as const,
-})
+const words = (csv: string) => (csv ? csv.split(', ') : [])
 
-/** A section of Settings, or a card in it. */
-const inSettings = (name: string, anchor?: string) => ({
-  where: `Settings › ${name}`,
-  href: `/dashboard/settings?section=${name.toLowerCase()}${anchor ? `#${anchor}` : ''}`,
-  group: 'Instance settings' as const,
-  allowed: can('settings.read'),
-})
+const pageRow = (row: string): PlaceRule => {
+  const [id, title, href, kw, allowed, where = 'Admin'] = row.split('|')
+  return {
+    id,
+    title,
+    where,
+    href,
+    group: 'Pages',
+    keywords: words(kw),
+    ...(allowed && { allowed: allowed as AccessRule }),
+  }
+}
+
+const profileRow = (row: string, extra?: Partial<PlaceRule>): PlaceRule => {
+  const [id, title, name, kw, allowed, anchorSpec, section] = row.split('|')
+  const anchor = anchorSpec === '-' ? null : anchorSpec || id
+  return {
+    id,
+    title,
+    where: anchor ? `Profile › ${name}` : 'Profile',
+    href: `/dashboard/profile?section=${section || name.toLowerCase()}${anchor ? `#${anchor}` : ''}`,
+    group: 'Your settings',
+    keywords: words(kw),
+    ...(allowed && { allowed: allowed as AccessRule }),
+    ...extra,
+  }
+}
+
+const settingRow = (row: string): PlaceRule => {
+  const [id, title, name, kw, anchorSpec] = row.split('|')
+  const anchor = anchorSpec === '-' ? null : anchorSpec || id
+  return {
+    id,
+    title,
+    where: `Settings › ${name}`,
+    href: `/dashboard/settings?section=${name.toLowerCase()}${anchor ? `#${anchor}` : ''}`,
+    group: 'Instance settings',
+    allowed: 'settings.read',
+    keywords: words(kw),
+  }
+}
 
 export const PLACES: readonly PlaceRule[] = [
-  // Pages
-  {
-    id: 'files',
-    title: 'Files',
-    where: 'Your library',
-    href: '/dashboard',
-    group: 'Pages',
-    keywords: ['library', 'home', 'uploads', 'folders', 'browse'],
-    allowed: (user) => allows(user, 'viewFiles'),
-  },
-  {
-    id: 'upload',
-    title: 'Upload',
-    where: 'Send files',
-    href: '/dashboard/upload',
-    group: 'Pages',
-    keywords: ['send', 'add files', 'drop'],
-    allowed: (user) => allows(user, 'uploadFiles'),
-  },
-  {
-    id: 'paste',
-    title: 'Paste',
-    where: 'Share text or code',
-    href: '/dashboard/paste',
-    group: 'Pages',
-    keywords: ['pastebin', 'snippet', 'code', 'text', 'gist'],
-    allowed: (user) => allows(user, 'createPaste'),
-  },
-  {
-    id: 'links',
-    title: 'Links',
-    where: 'Short links',
-    href: '/dashboard/urls',
-    group: 'Pages',
-    keywords: ['shorten', 'short link', 'url', 'redirect', 'qr'],
-    allowed: (user) => allows(user, 'viewLinks'),
-  },
-  {
-    id: 'profile',
-    title: 'Profile',
-    where: 'Your account',
-    href: '/dashboard/profile?section=account',
-    group: 'Pages',
-    keywords: ['account', 'me', 'preferences'],
-    allowed: always,
-  },
-  {
-    id: 'users',
-    title: 'Users',
-    where: 'Admin',
-    href: '/dashboard/users',
-    group: 'Pages',
-    keywords: ['accounts', 'members', 'people'],
-    allowed: can('users.read'),
-  },
-  {
-    id: 'roles',
-    title: 'Roles',
-    where: 'Admin',
-    href: '/dashboard/roles',
-    group: 'Pages',
-    keywords: ['permissions', 'groups', 'access'],
-    allowed: can('roles.manage'),
-  },
-  {
-    id: 'audit',
-    title: 'Audit log',
-    where: 'Admin',
-    href: '/dashboard/audit',
-    group: 'Pages',
-    keywords: ['activity', 'history', 'logs', 'events'],
-    allowed: can('audit.read'),
-  },
-  {
-    id: 'settings',
-    title: 'Settings',
-    where: 'Admin',
-    href: '/dashboard/settings?section=general',
-    group: 'Pages',
-    keywords: ['instance', 'configuration', 'admin'],
-    allowed: can('settings.read'),
-  },
+  // Pages: id|title|href|keywords|allowed|where
+  ...[
+    'files|Files|/dashboard|library, home, uploads, folders, browse|viewFiles|Your library',
+    'upload|Upload|/dashboard/upload|send, add files, drop|uploadFiles|Send files',
+    'paste|Paste|/dashboard/paste|pastebin, snippet, code, text, gist|createPaste|Share text or code',
+    'links|Links|/dashboard/urls|shorten, short link, url, redirect, qr|viewLinks|Short links',
+    'profile|Profile|/dashboard/profile?section=account|account, me, preferences||Your account',
+    'users|Users|/dashboard/users|accounts, members, people|users.read',
+    'roles|Roles|/dashboard/roles|permissions, groups, access|roles.manage',
+    'audit|Audit log|/dashboard/audit|activity, history, logs, events|audit.read',
+    'settings|Settings|/dashboard/settings?section=general|instance, configuration, admin|settings.read',
+  ].map(pageRow),
 
-  // Your settings, in the order Profile lists its sections
-  {
-    id: 'identity',
-    title: 'Name, email and avatar',
-    ...inProfile('Account', 'profile-identity'),
-    keywords: ['username', 'name', 'email', 'avatar', 'photo', 'picture'],
-    allowed: can('profile.update'),
-  },
-  {
-    id: 'vanity-url',
-    title: 'Vanity URL',
-    ...inProfile('Account', 'vanity-url'),
-    keywords: ['custom url', 'link name', 'url id'],
-    allowed: can('profile.update'),
-  },
-  {
-    id: 'sign-in-security',
-    title: 'Two-factor and passkeys',
-    ...inProfile('Security', 'sign-in-security'),
-    keywords: [
-      '2fa',
-      'mfa',
-      'authenticator',
-      'totp',
-      'passkey',
-      'recovery codes',
-      'security',
-    ],
-    allowed: always,
-  },
-  {
-    id: 'password',
-    title: 'Password',
-    ...inProfile('Security', 'password'),
-    keywords: ['change password', 'credentials'],
-    allowed: can('profile.update'),
-  },
-  {
-    id: 'sessions',
-    title: 'Active sessions',
-    ...inProfile('Security', 'active-sessions'),
-    keywords: ['devices', 'sign out everywhere', 'revoke'],
-    allowed: always,
-  },
-  {
-    id: 'login-history',
-    title: 'Login history',
-    ...inProfile('Security', 'login-history'),
-    keywords: ['sign-ins', 'logins'],
-    allowed: always,
-  },
-  {
-    id: 'upload-profiles',
-    title: 'Upload profiles',
-    ...inProfile('Uploads', 'upload-profiles'),
-    keywords: ['presets', 'recipes', 'saved upload settings'],
-    allowed: can('uploadProfiles.manage'),
-  },
+  // Your settings (in Profile order): id|title|name|keywords|allowed|anchor|section
+  ...[
+    'identity|Name, email and avatar|Account|username, name, email, avatar, photo, picture|profile.update|profile-identity',
+    'vanity-url|Vanity URL|Account|custom url, link name, url id|profile.update',
+    'sign-in-security|Two-factor and passkeys|Security|2fa, mfa, authenticator, totp, passkey, recovery codes, security',
+    'password|Password|Security|change password, credentials|profile.update',
+    'sessions|Active sessions|Security|devices, sign out everywhere, revoke||active-sessions',
+    'login-history|Login history|Security|sign-ins, logins',
+    'upload-profiles|Upload profiles|Uploads|presets, recipes, saved upload settings|uploadProfiles.manage',
+  ].map((row) => profileRow(row)),
   // The Default is the first row of the profiles list: this opens its editor.
-  {
-    id: 'upload-defaults',
-    title: 'Default upload settings',
-    ...inProfile('Uploads', 'upload-profiles'),
-    intent: 'default',
-    keywords: [
-      'upload defaults',
-      'default profile',
-      'randomize',
-      'random names',
-      'default expiry',
-      'expiration',
-      'default access',
-      'default visibility',
-    ],
-    allowed: can('uploadProfiles.manage'),
-  },
-  // API tokens, screenshot tools and agents are one list, Connections, and
-  // that is the name search gives it. The two below are parts of it.
-  {
-    id: 'connections',
-    title: 'Connections',
-    ...inProfile('Integrations', 'connections'),
-    keywords: ['api tokens', 'token', 'api key', 'automation', 'scripts'],
-    allowed: can('tokens.manage'),
-  },
-  {
-    id: 'screenshot-tools',
-    partOf: 'connections',
-    title: 'Screenshot tools',
-    ...inProfile('Integrations', 'connections'),
-    keywords: [
-      'sharex',
-      'itake',
-      'flameshot',
-      'spectacle',
-      'bash',
-      'script',
-      'uploader',
-      'config',
-      'upload token',
-    ],
-    allowed: (user) => allows(user, 'uploaderTools'),
-  },
-  {
-    id: 'agents',
-    partOf: 'connections',
-    title: 'AI agents',
-    ...inProfile('Integrations', 'connections'),
-    keywords: ['mcp', 'claude', 'chatgpt', 'assistant', 'ai', 'connect'],
-    allowed: can('tokens.manage'),
-    feature: 'agents',
-    turnOn: {
-      where: 'Settings › Access',
-      href: '/dashboard/settings?section=access#mcp-server',
-      allowed: can('settings.security'),
-    },
-  },
-  {
-    id: 'webhooks',
-    title: 'Webhooks',
-    ...inProfile('Integrations', 'webhooks'),
-    keywords: ['notifications', 'events', 'callbacks'],
-    allowed: can('webhooks.manage'),
-  },
-  {
-    id: 'embeds',
-    title: 'Embeds',
-    where: 'Profile',
-    href: '/dashboard/profile?section=embeds',
-    group: 'Your settings',
-    keywords: ['discord', 'preview', 'open graph', 'og', 'unfurl', 'card'],
-    allowed: can('files.share'),
-  },
-  {
-    id: 'my-invites',
-    title: 'Invites',
-    where: 'Profile',
-    href: '/dashboard/profile?section=invites',
-    group: 'Your settings',
-    keywords: ['invite', 'invitation', 'join', 'friend'],
+  profileRow(
+    'upload-defaults|Default upload settings|Uploads|upload defaults, default profile, randomize, random names, default expiry, expiration, default access, default visibility|uploadProfiles.manage|upload-profiles',
+    { intent: 'default' }
+  ),
+  // API tokens, screenshot tools and agents are one list, Connections; the next two are parts of it.
+  profileRow(
+    'connections|Connections|Integrations|api tokens, token, api key, automation, scripts|tokens.manage'
+  ),
+  profileRow(
+    'screenshot-tools|Screenshot tools|Integrations||uploaderTools|connections',
+    {
+      partOf: 'connections',
+      keywords: [
+        ...UPLOADER_CLIENT_IDS,
+        'script',
+        'uploader',
+        'config',
+        'upload token',
+      ],
+    }
+  ),
+  profileRow(
+    'agents|AI agents|Integrations|mcp, claude, chatgpt, assistant, ai, connect|tokens.manage|connections',
+    {
+      partOf: 'connections',
+      feature: 'agents',
+      turnOn: {
+        where: 'Settings › Access',
+        href: '/dashboard/settings?section=access#mcp-server',
+        allowed: 'settings.security',
+      },
+    }
+  ),
+  profileRow(
+    'webhooks|Webhooks|Integrations|notifications, events, callbacks|webhooks.manage'
+  ),
+  profileRow(
+    'embeds|Embeds|Embeds|discord, preview, open graph, og, unfurl, card|files.share|-'
+  ),
+  profileRow('my-invites|Invites|Invites|invite, invitation, join, friend||-', {
     allowed: (user) =>
       hasPermission(user, 'invites.create') && !invitesInUsers(user),
-  },
-  {
-    id: 'storage-use',
-    title: 'Storage used',
-    ...inProfile('Your data', 'storage', 'data'),
-    keywords: ['quota', 'space', 'usage', 'disk'],
-    allowed: always,
-  },
-  {
-    id: 'export',
-    title: 'Export your data',
-    ...inProfile('Your data', 'export', 'data'),
-    keywords: ['download everything', 'backup', 'takeout', 'zip'],
-    allowed: (user) => allows(user, 'exportAccount'),
-  },
-  {
-    id: 'delete-account',
-    title: 'Delete your account',
-    ...inProfile('Your data', 'delete-account', 'data'),
-    keywords: ['remove account', 'close account'],
-    allowed: can('profile.update'),
-  },
+  }),
+  ...[
+    'storage-use|Storage used|Your data|quota, space, usage, disk||storage|data',
+    'export|Export your data|Your data|download everything, backup, takeout, zip|exportAccount||data',
+    'delete-account|Delete your account|Your data|remove account, close account|profile.update||data',
+  ].map((row) => profileRow(row)),
   {
     id: 'manage-tags',
     title: 'Tags',
@@ -341,102 +205,35 @@ export const PLACES: readonly PlaceRule[] = [
     href: '/dashboard',
     opens: 'tags',
     group: 'Your settings',
-    keywords: ['labels', 'auto tag', 'rules', 'tag rules'],
+    keywords: words('labels, auto tag, rules, tag rules'),
     allowed: (user) =>
       allows(user, 'viewFiles') && hasPermission(user, 'tags.manage'),
   },
 
-  // Instance settings
+  // Instance settings: id|title|section|keywords|anchor
   {
     id: 'invites',
     title: 'Invites',
     where: 'Users',
     href: '/dashboard/users?tab=invites',
     group: 'Instance settings',
-    keywords: ['invite', 'invitation', 'join', 'invite links'],
+    keywords: words('invite, invitation, join, invite links'),
     allowed: invitesInUsers,
   },
-  {
-    id: 'ocr',
-    title: 'Image search',
-    ...inSettings('General', 'image-search'),
-    keywords: ['ocr', 'text in images', 'extract text'],
-  },
-  {
-    id: 'credits',
-    title: 'Credits footer',
-    ...inSettings('General', 'credits'),
-    keywords: ['footer', 'github link'],
-  },
-  {
-    id: 'version',
-    title: 'Version and updates',
-    ...inSettings('General', 'instance-information'),
-    keywords: ['update', 'release', 'about', 'version'],
-  },
-  {
-    id: 'registration',
-    title: 'Registration',
-    ...inSettings('Access', 'registration'),
-    keywords: ['sign up', 'signups', 'open registration', 'new accounts'],
-  },
-  {
-    id: 'invite-rules',
-    title: 'Who can invite',
-    ...inSettings('Access', 'invites'),
-    keywords: ['invite limits', 'everyone can invite'],
-  },
-  {
-    id: 'sso',
-    title: 'Single sign-on',
-    ...inSettings('Access', 'single-sign-on'),
-    keywords: ['sso', 'oidc', 'oauth', 'openid', 'authentik', 'keycloak'],
-  },
-  {
-    id: 'mcp',
-    title: 'MCP server',
-    ...inSettings('Access', 'mcp-server'),
-    keywords: ['agents', 'ai', 'mcp', 'claude'],
-  },
-  {
-    id: 'file-storage',
-    title: 'File storage',
-    ...inSettings('Storage', 'file-storage'),
-    keywords: ['s3', 'bucket', 'local', 'max upload size', 'limit'],
-  },
-  {
-    id: 'quotas',
-    title: 'Storage quotas',
-    ...inSettings('Storage', 'storage-quotas'),
-    keywords: ['quota', 'limits', 'space'],
-  },
-  {
-    id: 'appearance',
-    title: 'Branding and themes',
-    ...inSettings('Appearance'),
-    keywords: [
-      'brand',
-      'logo',
-      'theme',
-      'colors',
-      'name',
-      'share page',
-      'embeds',
-      'studio',
-    ],
-  },
-  {
-    id: 'custom-css',
-    title: 'Custom CSS and head HTML',
-    ...inSettings('Appearance', 'advanced-styles'),
-    keywords: ['css', 'html', 'styles', 'analytics'],
-  },
-  {
-    id: 'email',
-    title: 'Email',
-    ...inSettings('Email'),
-    keywords: ['smtp', 'mail', 'password reset', 'verification', 'recovery'],
-  },
+  ...[
+    'ocr|Image search|General|ocr, text in images, extract text|image-search',
+    'credits|Credits footer|General|footer, github link',
+    'version|Version and updates|General|update, release, about, version|instance-information',
+    'registration|Registration|Access|sign up, signups, open registration, new accounts',
+    'invite-rules|Who can invite|Access|invite limits, everyone can invite|invites',
+    'sso|Single sign-on|Access|sso, oidc, oauth, openid, authentik, keycloak|single-sign-on',
+    'mcp|MCP server|Access|agents, ai, mcp, claude|mcp-server',
+    'file-storage|File storage|Storage|s3, bucket, local, max upload size, limit',
+    'quotas|Storage quotas|Storage|quota, limits, space|storage-quotas',
+    'appearance|Branding and themes|Appearance|brand, logo, theme, colors, name, share page, embeds, studio|-',
+    'custom-css|Custom CSS and head HTML|Appearance|css, html, styles, analytics|advanced-styles',
+    'email|Email|Email|smtp, mail, password reset, verification, recovery|-',
+  ].map(settingRow),
 ]
 
 /**
@@ -449,9 +246,9 @@ export function placesFor(user: Subject, features: InstanceFeatures): Place[] {
   const parts = new Map<string, string[]>()
   const places = PLACES.flatMap(
     ({ allowed, feature, turnOn, partOf, ...place }): Place[] => {
-      if (!allowed(user)) return []
+      if (!satisfies(user, allowed)) return []
       if (feature && !features[feature])
-        return turnOn?.allowed(user)
+        return turnOn && satisfies(user, turnOn.allowed)
           ? [{ ...place, href: turnOn.href, off: turnOn.where }]
           : []
       if (!partOf) return [place]
@@ -465,28 +262,19 @@ export function placesFor(user: Subject, features: InstanceFeatures): Place[] {
     }
   )
   return places.map((place) => {
-    const words = parts.get(place.id)
-    return words ? { ...place, keywords: [...place.keywords, ...words] } : place
+    const extra = parts.get(place.id)
+    return extra ? { ...place, keywords: [...place.keywords, ...extra] } : place
   })
 }
 
 /** Lowercased words without accents, for matching typed text. */
-export function normalizeQuery(text: string) {
-  return text
+export const normalizeQuery = (text: string) =>
+  text
     .normalize('NFKD')
     .replace(/[\u0300-\u036f]/g, '')
     .toLowerCase()
     .replace(/\s+/g, ' ')
     .trim()
-}
-
-/** The section a setting is in ("Profile › Security" is in Security). */
-function sectionOf(place: Place) {
-  const trail = place.where.split('›')
-  return place.group !== 'Pages' && trail.length > 1
-    ? normalizeQuery(trail[trail.length - 1])
-    : ''
-}
 
 /**
  * How well a place answers the query: 3 for its title starting with it, 2
@@ -498,26 +286,24 @@ function placeScore(place: Place, query: string) {
   const title = normalizeQuery(place.title)
   if (title.startsWith(query)) return 3
   const keywords = place.keywords.map(normalizeQuery)
-  const words = [
+  const starts = [
     ...title.split(' '),
     ...keywords,
     // A page says what it's for where a setting says where it is.
     ...(place.group === 'Pages' ? [normalizeQuery(place.where)] : []),
   ]
-  if (words.some((word) => word.startsWith(query))) return 2
-  if (
-    title.includes(query) ||
+  if (starts.some((word) => word.startsWith(query))) return 2
+  const trail = place.where.split('›')
+  const section =
+    place.group !== 'Pages' && trail.length > 1
+      ? normalizeQuery(trail.at(-1)!)
+      : ''
+  return title.includes(query) ||
     keywords.some((keyword) => keyword.includes(query)) ||
-    sectionOf(place)
-      .split(' ')
-      .some((word) => word && word.startsWith(query))
-  )
-    return 1
-  return 0
+    section.split(' ').some((word) => word && word.startsWith(query))
+    ? 1
+    : 0
 }
-
-/** Where a place leads: two names for one card are one answer. */
-const destination = (place: Place) => `${place.href}\n${place.opens ?? ''}`
 
 /**
  * The places that answer the query, best first, at most `limit`. Of several
@@ -528,11 +314,11 @@ export function matchPlaces(places: readonly Place[], text: string, limit = 6) {
   if (!query) return []
   const listed = new Set<string>()
   return places
-    .map((place, index) => ({ place, index, score: placeScore(place, query) }))
+    .map((place) => ({ place, score: placeScore(place, query) }))
     .filter(({ score }) => score > 0)
-    .sort((a, b) => b.score - a.score || a.index - b.index)
+    .sort((a, b) => b.score - a.score)
     .filter(({ place }) => {
-      const leadsTo = destination(place)
+      const leadsTo = `${place.href}\n${place.opens ?? ''}`
       if (listed.has(leadsTo)) return false
       listed.add(leadsTo)
       return true

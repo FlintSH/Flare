@@ -9,8 +9,7 @@ const api = routes('/api/users/[id]/files')
 export const GET = api(async (request, { params }: Context) => {
   await requireSession(request, 'content.read')
   const query = new URL(request.url).searchParams
-  const { id } = await params
-  return listAccountFiles(id, {
+  return listAccountFiles((await params).id, {
     page: Number(query.get('page')),
     limit: Number(query.get('limit')),
     search: query.get('search') || '',

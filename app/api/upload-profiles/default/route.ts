@@ -15,5 +15,5 @@ export const PUT = api(async (request) => {
     z.strictObject({ profileId: z.string().max(100).nullable() })
   )
   await setDefaultProfile(user.id, profileId)
-  return Response.json({ data: { defaultProfileId: profileId } })
+  return { defaultProfileId: profileId }
 })

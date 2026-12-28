@@ -3,6 +3,9 @@ import type { LibraryFilters } from './contract'
 /** The history state key holding the library's place. */
 export const HISTORY_POSITION = 'flareFileLibrary'
 
+const asRecord = (value: unknown) =>
+  value && typeof value === 'object' ? (value as Record<string, unknown>) : null
+
 /** Canonical filters, including legacy page links, identify this history entry. */
 export function libraryPositionKey(
   filters: LibraryFilters,
@@ -10,17 +13,11 @@ export function libraryPositionKey(
 ): string {
   return JSON.stringify({
     scope,
+    ...filters,
     folder: filters.folder ?? null,
     tag: filters.tag ?? null,
-    search: filters.search,
     types: [...filters.types].sort(),
     visibility: [...filters.visibility].sort(),
-    dateFrom: filters.dateFrom,
-    dateTo: filters.dateTo,
-    sortBy: filters.sortBy,
-    groupBy: filters.groupBy,
-    page: filters.page,
-    limit: filters.limit,
   })
 }
 
@@ -29,12 +26,9 @@ export function readLibraryPosition(
   key: string,
   fallback: number
 ): number {
-  const saved =
-    state && typeof state === 'object'
-      ? (state as Record<string, unknown>)[HISTORY_POSITION]
-      : null
-  if (!saved || typeof saved !== 'object') return fallback
-  const { filterKey, index } = saved as { filterKey?: unknown; index?: unknown }
+  const saved = asRecord(asRecord(state)?.[HISTORY_POSITION])
+  if (!saved) return fallback
+  const { filterKey, index } = saved
   return filterKey === key &&
     typeof index === 'number' &&
     Number.isSafeInteger(index) &&
@@ -49,8 +43,5 @@ export function withLibraryPosition(
   key: string,
   index: number
 ) {
-  return {
-    ...(state && typeof state === 'object' ? state : {}),
-    [HISTORY_POSITION]: { filterKey: key, index },
-  }
+  return { ...asRecord(state), [HISTORY_POSITION]: { filterKey: key, index } }
 }

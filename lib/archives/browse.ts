@@ -4,6 +4,7 @@ import { createGunzip } from 'node:zlib'
 import { getStorageProvider } from '@/lib/storage'
 import { getStorageProviderForTarget } from '@/lib/storage/target-provider'
 import { parseStorageTarget } from '@/lib/storage/targets'
+import { untilAborted } from '@/lib/storage/unanswered'
 
 import type { IndexedEntry } from './archive-index'
 import { openByteSource } from './byte-source'
@@ -21,7 +22,7 @@ import {
   detectArchiveFormat,
 } from './shared'
 import type { SourceFile } from './source'
-import { ARCHIVE_IDLE_MS, rejectOnAbort, storageStalled } from './stream-slice'
+import { ARCHIVE_IDLE_MS, storageStalled } from './stream-slice'
 
 const PROGRESS_WAIT_MS = 750
 
@@ -171,33 +172,39 @@ export async function archiveEntry(
   // stalled storage can't hold this request's stream slot.
   const reading = new AbortController()
   const stop = () => reading.abort(signal.reason)
+  const finish = () => {
+    signal.removeEventListener('abort', stop)
+    release()
+  }
   if (signal.aborted) stop()
   else signal.addEventListener('abort', stop, { once: true })
   const deadline = setTimeout(
     () => reading.abort(storageStalled()),
     ARCHIVE_IDLE_MS
   )
-  const prepare = async () =>
-    entryResponse({
-      source: await openByteSource(ref.storage, ref.path, {
-        size: index.archiveBytes,
-        signal: reading.signal,
-      }),
-      index,
-      entry,
-      range: options.request.headers.get('range'),
-      inline: options.inline,
-      head: options.request.method === 'HEAD',
-      release,
-      signal: reading.signal,
-      // A continuation range (seeking or resuming) is not a new read.
-      prepared: (start, length) =>
-        start === 0 ? options.audit(entry, length) : Promise.resolve(),
-    })
   try {
-    return await Promise.race([prepare(), rejectOnAbort(reading.signal)])
+    return await untilAborted(
+      (async () =>
+        entryResponse({
+          source: await openByteSource(ref.storage, ref.path, {
+            size: index.archiveBytes,
+            signal: reading.signal,
+          }),
+          index,
+          entry,
+          range: options.request.headers.get('range'),
+          inline: options.inline,
+          head: options.request.method === 'HEAD',
+          release: finish,
+          signal: reading.signal,
+          // A continuation range (seeking or resuming) is not a new read.
+          prepared: (start, length) =>
+            start === 0 ? options.audit(entry, length) : Promise.resolve(),
+        }))(),
+      reading.signal
+    )
   } catch (error) {
-    release()
+    finish()
     if (reading.signal.aborted && !signal.aborted) throw storageStalled()
     throw error
   } finally {

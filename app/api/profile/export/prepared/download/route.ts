@@ -1,14 +1,5 @@
 import { contentDisposition } from '@/lib/files/content-disposition'
-import { localFileBody } from '@/lib/files/sized-body'
-import {
-  acquireFileStreamSlot,
-  busyStreamResponse,
-  openGuardedStreamResponse,
-  openOrRelease,
-  prepareSignal,
-  withFileAdmission,
-} from '@/lib/files/stream-guard'
-import { parseByteRange } from '@/lib/http/byte-range'
+import { withFileAdmission } from '@/lib/files/stream-guard'
 import { HttpError } from '@/lib/http/errors'
 import { routes } from '@/lib/http/route'
 import { isMissingObject } from '@/lib/storage/missing'
@@ -20,6 +11,7 @@ import { parseStorageTarget } from '@/lib/storage/targets'
 import { exportFilename } from '@/lib/users/export'
 import { requireExportOwner } from '@/lib/users/export-access'
 import { readyExport, signedLifetimeSeconds } from '@/lib/users/export-jobs'
+import { serveStorageObject } from '@/lib/utils/stream-object'
 
 const api = routes('/api/profile/export/prepared/download', {
   failure: { message: 'The export could not be downloaded.' },
@@ -58,79 +50,20 @@ export const GET = api((request) =>
           headers: { Location: signed },
         })
 
-      const size = await storage.getFileSize(
-        prepared.path,
-        prepareSignal(request)
-      )
-      const headers: Record<string, string> = {
-        'Content-Type': 'application/zip',
-        'Content-Disposition': contentDisposition(filename, 'attachment'),
-        'Accept-Ranges': 'bytes',
-        'X-Content-Type-Options': 'nosniff',
-      }
-      const range = parseByteRange(request.headers.get('range'), size)
-      if (range === 'unsatisfiable')
-        return new Response(null, {
-          status: 416,
-          headers: { ...headers, 'Content-Range': `bytes */${size}` },
-        })
-      const length = range ? range.end - range.start + 1 : size
-      const responseHeaders = {
-        ...headers,
-        'Content-Length': String(length),
-        ...(range && {
-          'Content-Range': `bytes ${range.start}-${range.end}/${size}`,
-        }),
-      }
-      if (request.method === 'HEAD')
-        return new Response(null, {
-          status: range ? 206 : 200,
-          headers: responseHeaders,
-        })
-
-      const release = await acquireFileStreamSlot(
-        `user:${user.id}`,
-        request.signal
-      )
-      if (release === 'aborted') return new Response(null, { status: 204 })
-      if (release === 'busy') return busyStreamResponse()
-
-      // Bun.serve sends a stream without its length, so a local ZIP goes out
-      // as a file body Bun sends with it.
-      const local = localFileBody(
-        storage,
-        prepared.path,
-        range,
-        responseHeaders
-      )
-      if (local) {
-        try {
-          // Bun opens the file once this returns: a ZIP deleted meanwhile
-          // answers 404 rather than Bun's error.
-          await local.check(prepareSignal(request))
-          return new Response(local.body, {
-            status: range ? 206 : 200,
-            headers: responseHeaders,
-          })
-        } finally {
-          release()
-        }
-      }
-
-      const body = await openOrRelease(release, () =>
-        storage.getFileStream(prepared.path, range ?? undefined, request.signal)
-      )
-      // A ZIP deleted since its size was read answers 404, not a download
-      // that breaks after its headers were sent.
-      return await openGuardedStreamResponse(
+      return await serveStorageObject({
         request,
-        body,
-        {
-          status: range ? 206 : 200,
-          headers: responseHeaders,
+        storage,
+        path: prepared.path,
+        requester: `user:${user.id}`,
+        headers: {
+          'Content-Type': 'application/zip',
+          'Content-Disposition': contentDisposition(filename, 'attachment'),
+          'Accept-Ranges': 'bytes',
+          'X-Content-Type-Options': 'nosniff',
         },
-        release
-      )
+        ranges: true,
+        local: true,
+      })
     } catch (error) {
       if (request.signal.aborted) return new Response(null, { status: 204 })
       // The ZIP is gone, or the storage it was written to has been replaced.

@@ -9,10 +9,7 @@ const ROUTE = `(?:/(?:${FILE_ROUTES.join('|')}))?`
 
 // `/{urlId}/{name}`, optionally followed by one of its routes, where the
 // first segment can be a URL ID or vanity ID.
-const NAME_WITH_EXTENSION = new RegExp(
-  `^/${PUBLIC_ID_PATTERN}/[^/]+\\.[^/]+${ROUTE}$`
-)
-const ANY_NAME = new RegExp(`^/(${PUBLIC_ID_PATTERN})/[^/]+${ROUTE}$`)
+const FILE_PATH = new RegExp(`^/(${PUBLIC_ID_PATTERN})/([^/]+)${ROUTE}$`)
 
 /**
  * Whether a path is a file's share page or one of the routes under it, such
@@ -23,9 +20,10 @@ const ANY_NAME = new RegExp(`^/(${PUBLIC_ID_PATTERN})/[^/]+${ROUTE}$`)
  * needs a session.
  */
 export function isFileUrlPath(pathname: string): boolean {
-  if (NAME_WITH_EXTENSION.test(pathname)) return true
-  const id = ANY_NAME.exec(pathname)?.[1]
-  return id !== undefined && !isReservedPublicId(id)
+  const match = FILE_PATH.exec(pathname)
+  return Boolean(
+    match && (/.\../.test(match[2]) || !isReservedPublicId(match[1]))
+  )
 }
 
 /**
@@ -36,19 +34,7 @@ export function isSharePagePath(pathname: string): boolean {
   return isFileUrlPath(pathname) && pathname.split('/').length === 3
 }
 
-export const PUBLIC_PATHS = [
-  '/assets/',
-  '/fonts/',
-  '/logos/',
-  '/favicon.ico',
-  '/icon.svg',
-  '/video-poster.png',
-  '/auth/login',
-  '/auth/register',
-  '/auth/forgot-password',
-  '/auth/reset-password',
-  '/auth/verify-email',
-  '/s/folders/',
-  // The metadata documents an MCP client reads before anyone has signed in.
-  '/.well-known/',
-]
+export const PUBLIC_PATHS =
+  '/assets/ /fonts/ /logos/ /favicon.ico /icon.svg /video-poster.png /auth/login /auth/register /auth/forgot-password /auth/reset-password /auth/verify-email /s/folders/ /.well-known/'.split(
+    ' '
+  )

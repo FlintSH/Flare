@@ -3,7 +3,6 @@ import {
   type TransitionStartFunction,
   createContext,
   startTransition,
-  useCallback,
   useContext,
   useEffect,
   useInsertionEffect,
@@ -14,7 +13,6 @@ import {
 } from 'react'
 
 import { normalizePathname } from './address'
-import { RouteAnnouncer } from './announcer'
 
 export interface NavigateOptions {
   scroll?: boolean
@@ -87,93 +85,72 @@ export interface RouterProviderProps {
   children: ReactNode
 }
 
-const SPA_PREFIXES = ['/dashboard', '/auth', '/setup'] as const
-
 /**
  * Whether `pathname` belongs to the client-side SPA. Public share pages
  * (`/[user]/[file]`, `/s/folders/*`), short links (`/u/*`), and API endpoints
  * return `false` so navigation performs a native browser load.
  */
-export function isSpaPath(pathname: string): boolean {
-  return SPA_PREFIXES.some(
-    (prefix) => pathname === prefix || pathname.startsWith(`${prefix}/`)
-  )
-}
+export const isSpaPath = (pathname: string) =>
+  /^\/(?:dashboard|auth|setup)(?:\/|$)/.test(pathname)
 
 const VISIT_KEY = '__flareVisit'
-
 // Unique per page load, so entries left from an earlier load never match.
 const VISIT_PREFIX = Math.random().toString(36).slice(2, 10)
 let visitCount = 0
+const createVisitId = () => `${VISIT_PREFIX}.${++visitCount}`
 
-function createVisitId(): string {
-  visitCount += 1
-  return `${VISIT_PREFIX}.${visitCount}`
-}
-
-function readVisitId(state: unknown): string | null {
-  if (!state || typeof state !== 'object') return null
-  const id = (state as Record<string, unknown>)[VISIT_KEY]
+const readVisitId = (state: unknown) => {
+  const id = (state as Record<string, unknown> | null)?.[VISIT_KEY]
   return typeof id === 'string' ? id : null
 }
 
 /** `state` with the visit recorded in it, keeping whatever else it holds. */
-function withVisitId(state: unknown, id: string): unknown {
-  if (state === null || state === undefined) return { [VISIT_KEY]: id }
-  if (typeof state !== 'object' || Array.isArray(state)) return state
-  return { ...state, [VISIT_KEY]: id }
-}
+const withVisitId = (state: unknown, id: string): unknown =>
+  state == null
+    ? { [VISIT_KEY]: id }
+    : typeof state === 'object' && !Array.isArray(state)
+      ? { ...state, [VISIT_KEY]: id }
+      : state
 
 function readWindowLocation(): RouterLocation {
   // Some tests draw links to a string, without a window.
-  if (typeof window === 'undefined') {
+  if (typeof window === 'undefined')
     return { pathname: '/', search: '', hash: '' }
-  }
-  return {
-    pathname: window.location.pathname,
-    search: window.location.search,
-    hash: window.location.hash,
-  }
+  const { pathname, search, hash } = window.location
+  return { pathname, search, hash }
 }
 
-function hrefOf(location: RouterLocation): string {
-  return `${location.pathname}${location.search}${location.hash}`
-}
-
-function sameLocation(a: RouterLocation, b: RouterLocation): boolean {
-  return a.pathname === b.pathname && a.search === b.search && a.hash === b.hash
-}
-
-function samePage(a: RouterLocation, b: RouterLocation): boolean {
-  return normalizePathname(a.pathname) === normalizePathname(b.pathname)
-}
+const hrefOf = ({ pathname, search, hash }: RouterLocation) =>
+  `${pathname}${search}${hash}`
+const samePage = (a: RouterLocation, b: RouterLocation) =>
+  normalizePathname(a.pathname) === normalizePathname(b.pathname)
 
 export function resolveSpaUrl(href: string): URL | null {
   try {
     const parsed = new URL(href, window.location.href)
-    if (parsed.origin !== window.location.origin) return null
-    return isSpaPath(parsed.pathname) ? parsed : null
+    return parsed.origin === window.location.origin &&
+      isSpaPath(parsed.pathname)
+      ? parsed
+      : null
   } catch {
     return null
   }
 }
+
+const nativeNavigate = (href: string, replace = false) =>
+  replace ? window.location.replace(href) : window.location.assign(href)
 
 function applyScroll(target: RouterLocation, previousPathname: string | null) {
   if (target.hash) {
     try {
       const id = decodeURIComponent(target.hash.slice(1))
       const element = id ? document.getElementById(id) : null
-      if (element) {
-        element.scrollIntoView()
-        return
-      }
+      if (element) return element.scrollIntoView()
     } catch {
       // Ignore malformed hash encoding.
     }
   }
-  if (target.pathname !== previousPathname) {
-    window.scrollTo(0, 0)
-  }
+  if (target.pathname !== previousPathname) window.scrollTo(0, 0)
 }
 
 const FALLBACK_VISIT: RouterVisit = { id: 'none', kind: 'initial', data: null }
@@ -181,10 +158,8 @@ const FALLBACK_VISIT: RouterVisit = { id: 'none', kind: 'initial', data: null }
 /** Without a provider, as on share pages and in tests: full page loads. */
 function createFallbackRouter(): RouterContextValue {
   const location = readWindowLocation()
-  const navigate: RouterContextValue['navigate'] = (href, options) => {
-    if (options?.replace) window.location.replace(href)
-    else window.location.assign(href)
-  }
+  const navigate: RouterContextValue['navigate'] = (href, options) =>
+    nativeNavigate(href, options?.replace)
   const reload = () => window.location.reload()
   return {
     ...location,
@@ -216,12 +191,8 @@ export const ROUTER_NAVIGATE_EVENT = 'flare:navigate'
  * was clicked, so the address bar and the page shown never disagree while a
  * page loads.
  */
-interface HistoryWrite {
-  /** `navigate`: a link or router call. `record`: note the visit only. */
-  kind: 'navigate' | 'record'
-  replace: boolean
-  scroll: boolean
-}
+type HistoryWrite =
+  { kind: 'navigate'; replace: boolean; scroll: boolean } | { kind: 'record' }
 
 interface RouterState {
   location: RouterLocation
@@ -230,202 +201,39 @@ interface RouterState {
 }
 
 /** A fresh write each time: each one is written once, when it commits. */
-function recordVisit(): HistoryWrite {
-  return { kind: 'record', replace: true, scroll: false }
-}
+const recordVisit = (): HistoryWrite => ({ kind: 'record' })
 
-function observeHistoryWrites(
-  internalFlagRef: { current: boolean },
-  committedVisitId: () => string | null,
-  onExternalWrite: () => void
-): () => void {
-  const history = window.history
-  const originals = {
-    pushState: history.pushState,
-    replaceState: history.replaceState,
-  }
-  for (const method of ['pushState', 'replaceState'] as const) {
-    const original = originals[method]
-    history[method] = function patched(data, unused, url) {
-      if (internalFlagRef.current) {
-        return original.call(this, data, unused, url)
-      }
-      // The entry stays in the visit on screen, so Back to it finds its page.
-      const id = committedVisitId()
-      original.call(this, id ? withVisitId(data, id) : data, unused, url)
-      onExternalWrite()
-    }
-  }
-  return () => {
-    Object.assign(history, originals)
-  }
-}
+const buildState = (
+  kind: RouterVisitKind,
+  location: RouterLocation,
+  write: HistoryWrite | null,
+  previous: RouterVisit | null,
+  prepareVisit?: RouterProviderProps['prepareVisit'],
+  id = createVisitId()
+): RouterState => ({
+  location,
+  visit: {
+    id,
+    kind,
+    data: prepareVisit?.({ id, kind, location, previous }),
+  },
+  write,
+})
 
-/**
- * Writes the history entry of a state that just committed. The router's own
- * writes are flagged, so `observeHistoryWrites` lets them through.
- */
-function writeHistoryEntry(
-  state: RouterState,
-  write: HistoryWrite,
-  internalFlagRef: { current: boolean }
-) {
-  internalFlagRef.current = true
-  try {
-    if (write.kind === 'navigate') {
-      const url = hrefOf(state.location)
-      const entry = { [VISIT_KEY]: state.visit.id }
-      const current = `${window.location.pathname}${window.location.search}${window.location.hash}`
-      // A link to the address already shown replaces its entry, as the
-      // browser does, instead of adding one Back has to skip.
-      if (!write.replace && current !== url) {
-        window.history.pushState(entry, '', url)
-      } else {
-        window.history.replaceState(entry, '', url)
-      }
-    } else {
-      window.history.replaceState(
-        withVisitId(window.history.state, state.visit.id),
-        ''
-      )
-    }
-  } catch {
-    // History quotas (Safari limits writes) must not break the page.
-  } finally {
-    internalFlagRef.current = false
-  }
-}
-
-/**
- * Writes each state's history entry as it commits, before any effect of its
- * page runs, so the page reads its own address. Scrolls once the new page is
- * on screen, not while the old one still is.
- */
-function useHistoryWrites(state: RouterState) {
-  const committedRef = useRef<RouterState | null>(null)
-  const leftPathnameRef = useRef<string | null>(null)
-  const writtenRef = useRef(new WeakSet<HistoryWrite>())
-  const settledRef = useRef(new WeakSet<HistoryWrite>())
-  const internalWriteRef = useRef(false)
-
-  // A navigation that is still loading: its history write hasn't happened.
-  const isNavigating = useCallback((current: RouterState) => {
-    const write = current.write
-    return (
-      write !== null &&
-      write.kind === 'navigate' &&
-      !writtenRef.current.has(write)
-    )
-  }, [])
-
-  useInsertionEffect(() => {
-    leftPathnameRef.current = committedRef.current?.location.pathname ?? null
-    committedRef.current = state
-    const write = state.write
-    if (!write || writtenRef.current.has(write)) return
-    writtenRef.current.add(write)
-    writeHistoryEntry(state, write, internalWriteRef)
-  }, [state])
-
-  useLayoutEffect(() => {
-    const write = state.write
-    if (!write || write.kind !== 'navigate' || settledRef.current.has(write))
-      return
-    settledRef.current.add(write)
-    window.dispatchEvent(new Event(ROUTER_NAVIGATE_EVENT))
-    if (write.scroll) applyScroll(state.location, leftPathnameRef.current)
-  }, [state])
-
-  return { committedRef, internalWriteRef, isNavigating }
-}
-
-interface OutsideMovesInput {
-  stateRef: { current: RouterState }
-  committedRef: { current: RouterState | null }
-  internalWriteRef: { current: boolean }
-  beginVisit: (
-    id: string,
-    kind: RouterVisitKind,
-    location: RouterLocation,
-    previous: RouterVisit
-  ) => RouterVisit
-  isNavigating: (current: RouterState) => boolean
-  show: (next: RouterState) => void
-}
-
-/**
- * Follows the moves the router didn't make itself: Back and Forward, and
- * addresses a page writes straight to the history.
- */
-function useOutsideMoves({
-  stateRef,
-  committedRef,
-  internalWriteRef,
-  beginVisit,
-  isNavigating,
-  show,
-}: OutsideMovesInput) {
+function RouteAnnouncer({ visit }: { visit: string }) {
+  const region = useRef<HTMLDivElement>(null)
+  const previousTitle = useRef<string | undefined>(undefined)
   useEffect(() => {
-    const onPopState = () => {
-      const location = readWindowLocation()
-      const current = stateRef.current
-      const id = readVisitId(window.history.state)
-      // An entry of the visit shown (made by a direct history write), or a
-      // native jump to an anchor on this page: the same page, kept as it is.
-      if (
-        id === current.visit.id ||
-        (id === null && samePage(current.location, location))
-      ) {
-        if (sameLocation(current.location, location)) return
-        show({
-          location,
-          visit: current.visit,
-          write: id === null ? recordVisit() : null,
-        })
-        return
-      }
-      show({
-        location,
-        visit: beginVisit(
-          id ?? createVisitId(),
-          'traverse',
-          location,
-          current.visit
-        ),
-        write: id === null ? recordVisit() : null,
-      })
-    }
-
-    const onExternalWrite = () => {
-      const current = stateRef.current
-      // Written by the page being left while the next one loads: that
-      // page's own entry changed, and the navigation goes on from there.
-      if (isNavigating(current)) return
-      const location = readWindowLocation()
-      if (sameLocation(current.location, location)) return
-      if (samePage(current.location, location)) {
-        show({ ...current, location })
-        return
-      }
-      show({
-        location,
-        visit: beginVisit(createVisitId(), 'push', location, current.visit),
-        write: recordVisit(),
-      })
-    }
-
-    window.addEventListener('popstate', onPopState)
-    const restoreHistory = observeHistoryWrites(
-      internalWriteRef,
-      () => committedRef.current?.visit.id ?? null,
-      onExternalWrite
-    )
-
-    return () => {
-      window.removeEventListener('popstate', onPopState)
-      restoreHistory()
-    }
-  }, [beginVisit, committedRef, internalWriteRef, isNavigating, show, stateRef])
+    const heading = document.title ? null : document.querySelector('h1')
+    const title =
+      document.title || heading?.innerText || heading?.textContent || ''
+    if (previousTitle.current !== undefined && previousTitle.current !== title)
+      region.current!.textContent = title
+    previousTitle.current = title
+  }, [visit])
+  return (
+    <div ref={region} role="alert" aria-live="assertive" className="sr-only" />
+  )
 }
 
 export function RouterProvider({
@@ -434,166 +242,209 @@ export function RouterProvider({
   prepareVisit,
   children,
 }: RouterProviderProps) {
-  const [state, setState] = useState<RouterState>(() => {
-    const location = readWindowLocation()
-    const id = createVisitId()
-    return {
-      location,
-      visit: {
-        id,
-        kind: 'initial',
-        data: prepareVisit?.({ id, kind: 'initial', location, previous: null }),
-      },
-      write: recordVisit(),
-    }
-  })
-
-  // The newest state asked for, which may still be on its way to the screen.
-  const stateRef = useRef(state)
-  const onRefreshRef = useRef(onRefresh)
-  const onPrefetchRef = useRef(onPrefetch)
-  const prepareVisitRef = useRef(prepareVisit)
-
-  useEffect(() => {
-    onRefreshRef.current = onRefresh
-  }, [onRefresh])
-
-  useEffect(() => {
-    onPrefetchRef.current = onPrefetch
-  }, [onPrefetch])
-
-  useEffect(() => {
-    prepareVisitRef.current = prepareVisit
-  }, [prepareVisit])
-
-  const beginVisit = useCallback(
-    (
-      id: string,
-      kind: RouterVisitKind,
-      location: RouterLocation,
-      previous: RouterVisit
-    ): RouterVisit => ({
-      id,
-      kind,
-      data: prepareVisitRef.current?.({ id, kind, location, previous }),
-    }),
-    []
+  const [state, setState] = useState<RouterState>(() =>
+    buildState(
+      'initial',
+      readWindowLocation(),
+      recordVisit(),
+      null,
+      prepareVisit
+    )
   )
 
-  const show = useCallback(
-    (
+  const runtimeRef = useRef<{
+    state: RouterState
+    committed: RouterState | null
+    leftPathname: string | null
+    written: WeakSet<HistoryWrite>
+    settled: WeakSet<HistoryWrite>
+    internalWrite: boolean
+    callbacks: Pick<
+      RouterProviderProps,
+      'onRefresh' | 'onPrefetch' | 'prepareVisit'
+    >
+  }>({
+    state,
+    committed: null,
+    leftPathname: null,
+    written: new WeakSet(),
+    settled: new WeakSet(),
+    internalWrite: false,
+    callbacks: { onRefresh, onPrefetch, prepareVisit },
+  })
+
+  useEffect(() => {
+    runtimeRef.current.callbacks = { onRefresh, onPrefetch, prepareVisit }
+  }, [onRefresh, onPrefetch, prepareVisit])
+
+  const actions = useMemo(() => {
+    const show = (
       next: RouterState,
       transition: TransitionStartFunction = startTransition
     ) => {
-      stateRef.current = next
-      transition(() => {
-        setState(next)
-      })
-    },
-    []
-  )
-
-  const { committedRef, internalWriteRef, isNavigating } =
-    useHistoryWrites(state)
-  useOutsideMoves({
-    stateRef,
-    committedRef,
-    internalWriteRef,
-    beginVisit,
-    isNavigating,
-    show,
-  })
-
-  const navigate = useCallback<RouterContextValue['navigate']>(
-    (href, options) => {
-      const replace = options?.replace ?? false
-      const scroll = options?.scroll ?? true
-
-      const resolved = resolveSpaUrl(href)
-      if (!resolved) {
-        if (replace) window.location.replace(href)
-        else window.location.assign(href)
-        return
-      }
-
-      const location: RouterLocation = {
-        pathname: normalizePathname(resolved.pathname),
-        search: resolved.search,
-        hash: resolved.hash,
-      }
-      const current = stateRef.current
+      runtimeRef.current.state = next
+      transition(() => setState(next))
+    }
+    const showVisit = (
+      kind: RouterVisitKind,
+      location: RouterLocation,
+      write: HistoryWrite | null,
+      id?: string,
+      transition?: TransitionStartFunction
+    ) =>
       show(
-        {
+        buildState(
+          kind,
           location,
-          visit: beginVisit(
-            createVisitId(),
-            replace ? 'replace' : 'push',
-            location,
-            current.visit
-          ),
-          write: { kind: 'navigate', replace, scroll },
+          write,
+          runtimeRef.current.state.visit,
+          runtimeRef.current.callbacks.prepareVisit,
+          id
+        ),
+        transition
+      )
+    const isNavigating = ({ write }: RouterState) =>
+      write?.kind === 'navigate' && !runtimeRef.current.written.has(write)
+    const navigate: RouterContextValue['navigate'] = (href, options) => {
+      const replace = options?.replace ?? false
+      const resolved = resolveSpaUrl(href)
+      if (!resolved) return nativeNavigate(href, replace)
+      showVisit(
+        replace ? 'replace' : 'push',
+        {
+          pathname: normalizePathname(resolved.pathname),
+          search: resolved.search,
+          hash: resolved.hash,
         },
+        { kind: 'navigate', replace, scroll: options?.scroll ?? true },
+        undefined,
         options?.transition
       )
-    },
-    [beginVisit, show]
-  )
-
-  // The page stays on screen, with everything typed into it, until its data
-  // has been read again: `refresh()` runs in a transition that lasts until
-  // then.
-  const reload = useCallback(() => {
-    const current = stateRef.current
-    show({
-      location: current.location,
-      visit: beginVisit(
-        createVisitId(),
+    }
+    const reload = () => {
+      const current = runtimeRef.current.state
+      showVisit(
         'refresh',
         current.location,
-        current.visit
-      ),
-      // A navigation still on its way keeps its history write.
-      write: isNavigating(current) ? current.write : recordVisit(),
-    })
-  }, [beginVisit, isNavigating, show])
-
-  const refresh = useCallback(() => {
-    onRefreshRef.current?.()
-    reload()
-  }, [reload])
-
-  const prefetch = useCallback((href: string) => {
-    const url = resolveSpaUrl(href)
-    if (url) onPrefetchRef.current?.(url)
-  }, [])
-
-  const router = useMemo<AppRouterInstance>(
-    () => ({
+        isNavigating(current) ? current.write : recordVisit()
+      )
+    }
+    const router: AppRouterInstance = {
       push: (href, options) => navigate(href, { ...options, replace: false }),
       replace: (href, options) => navigate(href, { ...options, replace: true }),
-      refresh,
+      refresh: () => {
+        runtimeRef.current.callbacks.onRefresh?.()
+        reload()
+      },
       back: () => window.history.back(),
-      prefetch,
-    }),
-    [navigate, refresh, prefetch]
-  )
+      prefetch: (href) => {
+        const url = resolveSpaUrl(href)
+        if (url) runtimeRef.current.callbacks.onPrefetch?.(url)
+      },
+    }
+    return { show, showVisit, isNavigating, navigate, reload, router }
+  }, [])
+
+  useInsertionEffect(() => {
+    const rt = runtimeRef.current
+    rt.leftPathname = rt.committed?.location.pathname ?? null
+    rt.committed = state
+    const write = state.write
+    if (!write || rt.written.has(write)) return
+    rt.written.add(write)
+    rt.internalWrite = true
+    try {
+      if (write.kind === 'navigate') {
+        const url = hrefOf(state.location)
+        const entry = { [VISIT_KEY]: state.visit.id }
+        if (!write.replace && hrefOf(window.location) !== url)
+          window.history.pushState(entry, '', url)
+        else window.history.replaceState(entry, '', url)
+      } else {
+        window.history.replaceState(
+          withVisitId(window.history.state, state.visit.id),
+          ''
+        )
+      }
+    } catch {
+      // History quotas (Safari limits writes) must not break the page.
+    } finally {
+      rt.internalWrite = false
+    }
+  }, [state])
+
+  useLayoutEffect(() => {
+    const rt = runtimeRef.current
+    const write = state.write
+    if (!write || write.kind !== 'navigate' || rt.settled.has(write)) return
+    rt.settled.add(write)
+    window.dispatchEvent(new Event(ROUTER_NAVIGATE_EVENT))
+    if (write.scroll) applyScroll(state.location, rt.leftPathname)
+  }, [state])
+
+  // Follows moves the router didn't make: Back/Forward and direct history writes.
+  useEffect(() => {
+    const rt = runtimeRef.current
+    const onPopState = () => {
+      const location = readWindowLocation()
+      const current = rt.state
+      const id = readVisitId(window.history.state)
+      const write = id === null ? recordVisit() : null
+      if (
+        id === current.visit.id ||
+        (id === null && samePage(current.location, location))
+      ) {
+        if (hrefOf(current.location) !== hrefOf(location))
+          actions.show({ location, visit: current.visit, write })
+        return
+      }
+      actions.showVisit('traverse', location, write, id ?? createVisitId())
+    }
+    const onExternalWrite = () => {
+      const current = rt.state
+      if (actions.isNavigating(current)) return
+      const location = readWindowLocation()
+      if (hrefOf(current.location) === hrefOf(location)) return
+      if (samePage(current.location, location))
+        actions.show({ ...current, location })
+      else actions.showVisit('push', location, recordVisit())
+    }
+    window.addEventListener('popstate', onPopState)
+    const history = window.history
+    const originals = {
+      pushState: history.pushState,
+      replaceState: history.replaceState,
+    }
+    for (const method of ['pushState', 'replaceState'] as const) {
+      const original = originals[method]
+      history[method] = function patched(data, unused, url) {
+        if (rt.internalWrite) return original.call(this, data, unused, url)
+        const id = rt.committed?.visit.id ?? null
+        original.call(this, id ? withVisitId(data, id) : data, unused, url)
+        onExternalWrite()
+      }
+    }
+    return () => {
+      window.removeEventListener('popstate', onPopState)
+      Object.assign(history, originals)
+    }
+  }, [actions])
 
   const { location, visit } = state
   const searchParams = useMemo(
     () => new URLSearchParams(location.search),
     [location.search]
   )
-
   const value = useMemo<RouterContextValue>(
     () => ({
       ...location,
       searchParams,
       visit,
-      router,
-      navigate,
-      revalidate: reload,
+      router: actions.router,
+      navigate: actions.navigate,
+      revalidate: actions.reload,
     }),
-    [location, searchParams, visit, router, navigate, reload]
+    [location, searchParams, visit, actions]
   )
 
   return (
@@ -604,6 +455,5 @@ export function RouterProvider({
   )
 }
 
-export function useRouterContext(): RouterContextValue {
-  return useContext(RouterContext) ?? createFallbackRouter()
-}
+export const useRouterContext = (): RouterContextValue =>
+  useContext(RouterContext) ?? createFallbackRouter()

@@ -1,31 +1,21 @@
 /** Shared by the short-link API and tests. Browser components should use `./url`. */
 import { z } from 'zod'
 
-import {
-  SHORT_CODE_MAX_LENGTH,
-  SHORT_CODE_PATTERN,
-  SHORT_CODE_PATTERN_MESSAGE,
-  SHORT_LINK_SCHEME_MESSAGE,
-} from './url'
+import { validateShortCode, validateShortLinkDestination } from './url'
 
-const destination = z
-  .string()
-  .url()
-  .refine((u) => u.startsWith('https://') || u.startsWith('http://'), {
-    message: SHORT_LINK_SCHEME_MESSAGE,
+const checked = (validate: (value: string) => string | null) =>
+  z.string().superRefine((value, ctx) => {
+    const message = validate(value)
+    if (message) ctx.addIssue({ code: 'custom', message })
   })
+
+const destination = checked(validateShortLinkDestination)
 
 /**
  * A custom ending: what follows `/u/`. Letters, digits, `-` and `_`, the
  * characters generated codes use, so every code is safe in a path as typed.
  */
-export const shortCodeSchema = z
-  .string()
-  .max(
-    SHORT_CODE_MAX_LENGTH,
-    `Endings can be at most ${SHORT_CODE_MAX_LENGTH} characters.`
-  )
-  .regex(SHORT_CODE_PATTERN, SHORT_CODE_PATTERN_MESSAGE)
+export const shortCodeSchema = checked(validateShortCode)
 
 export const shortLinkInputSchema = z.object({
   url: destination,

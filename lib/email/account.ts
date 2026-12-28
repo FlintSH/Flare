@@ -16,7 +16,7 @@ import {
   emailChangesEnabled,
   passwordRecoveryAvailable,
 } from './eligibility'
-import { EmailHttpError } from './errors'
+import { EmailHttpError, invalidEmailLink } from './errors'
 import {
   EMAIL_CHANGE_PURPOSES,
   EMAIL_LINKS,
@@ -24,7 +24,11 @@ import {
   emailLinkAvailable,
 } from './links'
 import { MailLimitError, enqueueMail } from './outbox'
-import { canRecoverPassword, hasVerifiedEmail } from './policy'
+import {
+  EMAIL_POLICY_SELECT,
+  canRecoverPassword,
+  hasVerifiedEmail,
+} from './policy'
 import type { EmailConfig } from './schema'
 import { renderAccountEmail } from './templates'
 import {
@@ -37,7 +41,18 @@ import {
 export interface EmailAccount {
   user: User
   session: Session
-  config: EmailConfig
+}
+
+function withLockedEmailConfig<T>(
+  work: (tx: Prisma.TransactionClient, config: EmailConfig) => Promise<T>,
+  requireEnabled = true
+) {
+  return prisma.$transaction(async (tx) => {
+    const config = await getEmailConfigForUpdate(tx)
+    if (requireEnabled && !config.enabled)
+      throw new EmailHttpError('Email is disabled.')
+    return work(tx, config)
+  })
 }
 
 export async function lockEmailUser(tx: Prisma.TransactionClient, id: string) {
@@ -119,21 +134,16 @@ export async function requestPasswordReset(email: string, config: EmailConfig) {
   const match = await findAccountByEmail(prisma, email, {
     id: true,
     password: true,
-    email: true,
-    emailVerified: true,
-    emailVerifiedFor: true,
-    emailVerificationSource: true,
-    emailExempt: true,
     createdAt: true,
+    ...EMAIL_POLICY_SELECT,
   })
   if (!match || !canRecoverPassword(match, config)) return
-  await prisma.$transaction(async (tx) => {
-    config = await getEmailConfigForUpdate(tx)
-    if (!(await isPasswordRecoveryAvailable(config, tx))) return
+  await withLockedEmailConfig(async (tx, latest) => {
+    if (!(await isPasswordRecoveryAvailable(latest, tx))) return
     const user = await lockEmailUser(tx, match.id)
-    if (!canRecoverPassword(user, config)) return
-    await sendAccountToken(tx, user, 'reset', config)
-  })
+    if (canRecoverPassword(user, latest))
+      await sendAccountToken(tx, user, 'reset', latest)
+  }, false)
 }
 
 export async function resetPassword(
@@ -144,23 +154,22 @@ export async function resetPassword(
   if (!(await isPasswordRecoveryAvailable(config)))
     throw new EmailHttpError('Password recovery is disabled.')
   const passwordHash = await hashPassword(password)
-  await prisma.$transaction(async (tx) => {
-    config = await getEmailConfigForUpdate(tx)
-    if (!(await isPasswordRecoveryAvailable(config, tx)))
+  await withLockedEmailConfig(async (tx, latest) => {
+    if (!(await isPasswordRecoveryAvailable(latest, tx)))
       throw new EmailHttpError('Password recovery is disabled.')
     const record = await consumeEmailToken(tx, token, ['reset'])
     const user = await lockEmailUser(tx, record.userId)
-    if (!canRecoverPassword(user, config) || user.email !== record.email)
-      throw new EmailHttpError('This email link is invalid or expired.')
+    if (!canRecoverPassword(user, latest) || user.email !== record.email)
+      throw invalidEmailLink()
     await tx.user.update({
       where: { id: user.id },
       data: await changeCredentials(tx, user.id, {
         password: passwordHash,
-        rotateUploadToken: config.recovery.rotateUploadToken,
+        rotateUploadToken: latest.recovery.rotateUploadToken,
       }),
     })
-    await sendNotice(tx, user, 'password_changed', record.email, config)
-  })
+    await sendNotice(tx, user, 'password_changed', record.email, latest)
+  }, false)
 }
 
 export async function isPasswordRecoveryAvailable(
@@ -175,57 +184,48 @@ export async function isPasswordRecoveryAvailable(
 
 export async function confirmEmailToken(token: string, config: EmailConfig) {
   if (!config.enabled) throw new EmailHttpError('Email is disabled.')
-  return prisma.$transaction(async (tx) => {
-    // Policy changes and account mutations share a lock; never approve against
-    // a request snapshot captured before an administrator tightened the policy.
-    config = await getEmailConfigForUpdate(tx)
-    if (!config.enabled) throw new EmailHttpError('Email is disabled.')
+  // Policy changes and account mutations share a lock; never approve against
+  // a request snapshot captured before an administrator tightened the policy.
+  return withLockedEmailConfig(async (tx, latest) => {
     const record = await consumeEmailToken(tx, token, [
       'verify',
       ...EMAIL_CHANGE_PURPOSES,
     ])
     const user = await lockEmailUser(tx, record.userId)
+    const save = (data: Prisma.UserUpdateInput) =>
+      tx.user.update({ where: { id: user.id }, data })
     if (record.purpose === 'verify') {
-      if (user.email !== record.email)
-        throw new EmailHttpError('This email link is invalid or expired.')
-      await tx.user.update({
-        where: { id: user.id },
-        data: {
-          emailVerified: new Date(),
-          emailVerifiedFor: user.email,
-          emailVerificationSource: 'email',
-        },
+      if (user.email !== record.email) throw invalidEmailLink()
+      await save({
+        emailVerified: new Date(),
+        emailVerifiedFor: user.email,
+        emailVerificationSource: 'email',
       })
       return 'Your email address is verified.'
     }
-    if (!emailChangesEnabled(config) || !user.pendingEmail)
+    if (!emailChangesEnabled(latest) || !user.pendingEmail)
       throw new EmailHttpError('This email change is no longer available.')
+    const expected =
+      record.purpose === 'change_approval' ? user.email : user.pendingEmail
+    if (record.email !== expected) throw invalidEmailLink()
     if (record.purpose === 'change_approval') {
-      if (record.email !== user.email)
-        throw new EmailHttpError('This email link is invalid or expired.')
-      await tx.user.update({
-        where: { id: user.id },
-        data: { pendingEmailOldConfirmed: true },
-      })
+      await save({ pendingEmailOldConfirmed: true })
       return 'Email change approved. Confirm the link sent to your new address to finish.'
     }
-    if (record.email !== user.pendingEmail)
-      throw new EmailHttpError('This email link is invalid or expired.')
-    if (config.changes.requireOldEmail && !user.pendingEmailOldConfirmed)
+    if (latest.changes.requireOldEmail && !user.pendingEmailOldConfirmed)
       throw new EmailHttpError(
         'Approve the change with the link sent to your current address first. Start the email change again if you have no working link.'
       )
     if (!(await claimEmail(tx, record.email, user.id)))
       throw new EmailHttpError('This email address is unavailable.')
     const oldEmail = user.email
-    await tx.user.update({
-      where: { id: user.id },
-      data: await changeCredentials(tx, user.id, {
+    await save(
+      await changeCredentials(tx, user.id, {
         email: { address: record.email, verified: true },
-      }),
-    })
-    if (oldEmail && hasVerifiedEmail(user, config))
-      await sendNotice(tx, user, 'email_changed', oldEmail, config)
+      })
+    )
+    if (oldEmail && hasVerifiedEmail(user, latest))
+      await sendNotice(tx, user, 'email_changed', oldEmail, latest)
     return 'Your email address was changed. Sign in with your new address.'
   })
 }
@@ -241,66 +241,62 @@ export function assertEmailChangesEnabled(config: EmailConfig) {
     throw new EmailHttpError('Email changes are disabled.')
 }
 
+const confirmIdentity = (
+  user: User,
+  session: Session,
+  password: string | undefined
+) => assertFreshIdentity(user, { password }, session, { secondFactor: false })
+
 async function lockConfirmedUser(
   tx: Prisma.TransactionClient,
   { user, session }: EmailAccount,
   password: string | undefined
 ) {
   const fresh = await lockEmailUser(tx, user.id)
-  if (fresh.passkeyRequired)
-    await assertFreshIdentity(fresh, { password }, session, {
-      secondFactor: false,
-    })
-  return fresh
-}
-
-function assertAccountUnchanged(fresh: User, user: User) {
+  if (fresh.passkeyRequired) await confirmIdentity(fresh, session, password)
   if (
     fresh.email !== user.email ||
     fresh.password !== user.password ||
     fresh.sessionVersion !== user.sessionVersion
   )
     throw new EmailHttpError('Account changed. Sign in and try again.')
+  return fresh
 }
 
-/** Starts verifying the account's current address, after it proves its identity. */
-export async function enrollEmail(
+async function sendVerification(
   account: EmailAccount,
-  password: string | undefined
+  enroll?: { password: string | undefined }
 ) {
-  const { user, session } = account
-  await assertFreshIdentity(user, { password }, session, {
-    secondFactor: false,
-  })
-  await prisma.$transaction(async (tx) => {
-    const config = await getEmailConfigForUpdate(tx)
-    if (!config.enabled) throw new EmailHttpError('Email is disabled.')
-    const fresh = await lockConfirmedUser(tx, account, password)
+  if (enroll)
+    await confirmIdentity(account.user, account.session, enroll.password)
+  await withLockedEmailConfig(async (tx, config) => {
+    const fresh = enroll
+      ? await lockConfirmedUser(tx, account, enroll.password)
+      : await lockEmailUser(tx, account.user.id)
     if (hasVerifiedEmail(fresh, config)) return
-    assertAccountUnchanged(fresh, user)
-    await tx.user.update({
-      where: { id: user.id },
-      data: { emailVerificationSource: 'pending_local' },
-    })
-    await sendAccountToken(tx, fresh, 'verify', config)
-  })
-  return 'A verification link was sent to your email address.'
-}
-
-export async function resendVerification({ user }: EmailAccount) {
-  await prisma.$transaction(async (tx) => {
-    const config = await getEmailConfigForUpdate(tx)
-    if (!config.enabled) throw new EmailHttpError('Email is disabled.')
-    const fresh = await lockEmailUser(tx, user.id)
-    if (hasVerifiedEmail(fresh, config)) return
-    if (!canResendVerification(fresh, config))
+    if (enroll) {
+      await tx.user.update({
+        where: { id: account.user.id },
+        data: { emailVerificationSource: 'pending_local' },
+      })
+    } else if (!canResendVerification(fresh, config)) {
       throw new EmailHttpError(
         'Confirm your current password to enroll your recovery email first.'
       )
+    }
     await sendAccountToken(tx, fresh, 'verify', config)
   })
   return 'A verification link was sent to your email address.'
 }
+
+/** Starts verifying the account's current address, after it proves its identity. */
+export const enrollEmail = (
+  account: EmailAccount,
+  password: string | undefined
+) => sendVerification(account, { password })
+
+export const resendVerification = (account: EmailAccount) =>
+  sendVerification(account)
 
 /**
  * Asks to replace the account's address with `email`, after it proves its
@@ -313,14 +309,10 @@ export async function requestEmailChange(
   password: string | undefined
 ) {
   const { user, session } = account
-  await assertFreshIdentity(user, { password }, session, {
-    secondFactor: false,
-  })
-  const requiresOldEmail = await prisma.$transaction(async (tx) => {
-    const config = await getEmailConfigForUpdate(tx)
+  await confirmIdentity(user, session, password)
+  const requiresOldEmail = await withLockedEmailConfig(async (tx, config) => {
     assertEmailChangesEnabled(config)
     const fresh = await lockConfirmedUser(tx, account, password)
-    assertAccountUnchanged(fresh, user)
     if (email === fresh.email)
       throw new EmailHttpError('Choose a different email address.')
     if (currentAddressMustVerify(fresh, config))
@@ -342,7 +334,7 @@ export async function requestEmailChange(
     if (config.changes.requireOldEmail)
       await sendAccountToken(tx, pending, 'change_approval', config)
     return config.changes.requireOldEmail
-  })
+  }, false)
   return requiresOldEmail
     ? 'Approve the change from your current address, then confirm your new address.'
     : 'Confirm the link sent to your new address to finish.'
@@ -356,14 +348,7 @@ export async function cancelEmailChange(userId: string) {
       where: { id: userId },
       data: { pendingEmail: null, pendingEmailOldConfirmed: false },
     })
-    await tx.emailToken.updateMany({
-      where: {
-        userId,
-        purpose: { in: [...EMAIL_CHANGE_PURPOSES] },
-        consumedAt: null,
-      },
-      data: { consumedAt: new Date() },
-    })
+    await invalidateEmailTokens(tx, userId, EMAIL_CHANGE_PURPOSES)
   })
   return 'The pending email change was canceled.'
 }

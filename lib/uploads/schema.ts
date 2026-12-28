@@ -5,16 +5,13 @@ import { HttpError } from '@/lib/http/errors'
 import { isoDateTimeWithOffset } from '@/lib/utils/iso-datetime'
 
 import {
-  EXPIRATION_VALUES,
   PROFILE_NAME_MAX_LENGTH,
   PROFILE_TAG_LIMIT,
-  UPLOAD_DEFAULTS,
   type UploadProfileInput,
   type UploadProfileOptions,
   expirationDate,
+  mergeOptionLayers,
 } from './defaults'
-
-export const expirationSchema = z.enum(EXPIRATION_VALUES)
 
 /**
  * The settings an upload profile saves, and a token that carries its own.
@@ -23,7 +20,7 @@ export const expirationSchema = z.enum(EXPIRATION_VALUES)
  */
 export const uploadProfileOptionsSchema = z.object({
   visibility: z.enum(['PUBLIC', 'PRIVATE']).optional(),
-  expiration: expirationSchema.optional(),
+  expiration: z.enum(['DISABLED', 'HOUR', 'DAY', 'WEEK', 'MONTH']).optional(),
   expiryAction: z.enum(['DELETE', 'SET_PRIVATE']).optional(),
   randomizeFileUrls: z.boolean().optional(),
   shareStyle: z.enum(['minimal', 'framed', 'delivery']).optional(),
@@ -103,29 +100,13 @@ export type ResolvedUploadOptions = Required<
   password: string | null
 }
 
-/** The settings that are set: one present but undefined is inherited. */
-export function definedEntries<T extends Record<string, unknown>>(
-  value: T
-): Partial<T> {
-  const result: Record<string, unknown> = {}
-  for (const [key, entry] of Object.entries(value)) {
-    if (entry !== undefined) result[key] = entry
-  }
-  return result as Partial<T>
-}
-
 export function mergeUploadOptions(
   account: UploadProfileOptions,
   profile: UploadProfileOptions,
   request: UploadRequestOptions,
   now = new Date()
 ): ResolvedUploadOptions {
-  const merged = {
-    ...UPLOAD_DEFAULTS,
-    ...definedEntries(account),
-    ...definedEntries(profile),
-    ...definedEntries(request),
-  }
+  const merged = mergeOptionLayers(account, profile, request)
   const expiresAt =
     request.expiresAt !== undefined
       ? request.expiresAt

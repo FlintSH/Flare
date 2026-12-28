@@ -1,20 +1,12 @@
 import { folderRoutes } from '@/lib/folders/http'
 import { folderInputSchema } from '@/lib/folders/schema'
 import { createFolder, listFolders } from '@/lib/folders/service'
-import { requireAccount } from '@/lib/http/access'
-import { readJson } from '@/lib/http/request'
-import { apiResponse } from '@/lib/http/response'
-import { routes } from '@/lib/http/route'
+import { accountRoutes } from '@/lib/utils/route-helpers'
 
-const api = routes('/api/folders', folderRoutes)
+const api = accountRoutes('/api/folders', folderRoutes)
 
-export const GET = api(async (request) => {
-  const user = await requireAccount(request)
-  return apiResponse(await listFolders(user.id))
-})
+export const GET = api(({ user }) => listFolders(user.id))
 
-export const POST = api(async (request) => {
-  const user = await requireAccount(request)
-  const input = await readJson(request, folderInputSchema)
-  return apiResponse(await createFolder(user.id, input))
+export const POST = api(({ user, body }) => createFolder(user.id, body), {
+  schema: folderInputSchema,
 })

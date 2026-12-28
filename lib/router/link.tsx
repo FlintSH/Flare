@@ -1,17 +1,13 @@
 import {
   type ComponentProps,
-  type FocusEvent,
   type MouseEvent,
-  type PointerEvent,
-  type TouchEvent,
   useMemo,
   useTransition,
 } from 'react'
 
 import { LinkStatusContext, resolveSpaUrl, useRouterContext } from './context'
-import { useLinkStatus } from './navigation'
 
-export { useLinkStatus }
+export { useLinkStatus } from './navigation'
 
 export type LinkProps = Omit<ComponentProps<'a'>, 'href'> & {
   href: string
@@ -22,21 +18,9 @@ export type LinkProps = Omit<ComponentProps<'a'>, 'href'> & {
   prefetch?: boolean
 }
 
-function isModifiedClick(event: MouseEvent<HTMLAnchorElement>): boolean {
-  return (
-    event.button !== 0 ||
-    event.metaKey ||
-    event.ctrlKey ||
-    event.shiftKey ||
-    event.altKey
-  )
-}
-
 export default function Link({
   href,
   prefetch = false,
-  target,
-  download,
   onClick,
   onPointerEnter,
   onTouchStart,
@@ -50,45 +34,40 @@ export default function Link({
 
   // Each sign of intent asks again: a page fetched a while ago is fetched
   // afresh, one still fresh costs nothing.
-  const prefetchPage = () => {
-    if (prefetch) router.prefetch(href)
-  }
+  const onIntent = <E,>(handler?: (event: E) => void) =>
+    prefetch
+      ? (event: E) => {
+          handler?.(event)
+          router.prefetch(href)
+        }
+      : handler
 
   const handleClick = (event: MouseEvent<HTMLAnchorElement>) => {
     onClick?.(event)
     if (
       event.defaultPrevented ||
-      isModifiedClick(event) ||
-      download !== undefined ||
-      (target && target !== '_self')
-    ) {
+      event.button !== 0 ||
+      event.metaKey ||
+      event.ctrlKey ||
+      event.shiftKey ||
+      event.altKey ||
+      rest.download !== undefined ||
+      (rest.target && rest.target !== '_self') ||
+      !resolveSpaUrl(href)
+    )
       return
-    }
-    if (!resolveSpaUrl(href)) return
-
     event.preventDefault()
     navigate(href, { transition: startLinkTransition })
   }
 
   return (
     <a
-      href={href}
-      target={target}
-      download={download}
-      onClick={handleClick}
-      onPointerEnter={(event: PointerEvent<HTMLAnchorElement>) => {
-        onPointerEnter?.(event)
-        prefetchPage()
-      }}
-      onTouchStart={(event: TouchEvent<HTMLAnchorElement>) => {
-        onTouchStart?.(event)
-        prefetchPage()
-      }}
-      onFocus={(event: FocusEvent<HTMLAnchorElement>) => {
-        onFocus?.(event)
-        prefetchPage()
-      }}
       {...rest}
+      href={href}
+      onClick={handleClick}
+      onPointerEnter={onIntent(onPointerEnter)}
+      onTouchStart={onIntent(onTouchStart)}
+      onFocus={onIntent(onFocus)}
     >
       <LinkStatusContext.Provider value={status}>
         {children}

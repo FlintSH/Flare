@@ -71,9 +71,22 @@ async function saveConfigJson(
   })
 }
 
-export function readStoredScan(client: ConfigClient = prisma) {
-  return readConfigJson<StoredStorageScan>(client, KEY_LAST_SCAN)
+type Words<S extends string> = S extends `${infer W} ${infer R}`
+  ? W | Words<R>
+  : S
+
+export function pick<T extends object, const S extends string>(
+  source: T,
+  keys: Words<S> extends keyof T ? S : never
+): Pick<T, Words<S> & keyof T> {
+  const out = {} as Pick<T, Words<S> & keyof T>
+  for (const key of keys.split(' ') as (Words<S> & keyof T)[])
+    out[key] = source[key]
+  return out
 }
+
+export const readStoredScan = (client: ConfigClient = prisma) =>
+  readConfigJson<StoredStorageScan>(client, KEY_LAST_SCAN)
 
 export async function saveStoredScan(scan: StoredStorageScan): Promise<void> {
   await prisma.$transaction(async (tx) => {
@@ -82,25 +95,21 @@ export async function saveStoredScan(scan: StoredStorageScan): Promise<void> {
   })
 }
 
-/**
- * Changes the saved scan under `lockMaintenance`. `mutate` answers null when
- * a newer scan took its place.
- */
+/** Changes the saved scan under `lockMaintenance` if `scanId` is still current. */
 export async function updateStoredScan(
-  mutate: (current: StoredStorageScan) => StoredStorageScan | null
+  scanId: string,
+  mutate: (current: StoredStorageScan) => StoredStorageScan
 ): Promise<void> {
   await prisma.$transaction(async (tx) => {
     await lockMaintenance(tx)
     const current = await readStoredScan(tx)
-    const next = current && mutate(current)
-    if (next) await saveConfigJson(tx, KEY_LAST_SCAN, next)
+    if (current?.scanId === scanId)
+      await saveConfigJson(tx, KEY_LAST_SCAN, mutate(current))
   })
 }
 
-export function readLastProbe() {
-  return readConfigJson<StorageProbeResult>(prisma, KEY_LAST_PROBE)
-}
+export const readLastProbe = () =>
+  readConfigJson<StorageProbeResult>(prisma, KEY_LAST_PROBE)
 
-export async function saveLastProbe(probe: StorageProbeResult): Promise<void> {
-  await saveConfigJson(prisma, KEY_LAST_PROBE, probe)
-}
+export const saveLastProbe = (probe: StorageProbeResult) =>
+  saveConfigJson(prisma, KEY_LAST_PROBE, probe)

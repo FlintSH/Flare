@@ -5,7 +5,7 @@ import { open, stat } from 'node:fs/promises'
 import { join } from 'node:path'
 import { Readable, Transform, Writable } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
-import { crc32, createGunzip } from 'node:zlib'
+import { createGunzip } from 'node:zlib'
 import * as tar from 'tar-stream'
 
 import { FOLDER_NAME_MAX_LENGTH } from '@/lib/folders/constants'
@@ -153,11 +153,16 @@ export class ManifestBuilder {
   }
 }
 
-export function byteLimit(maximum: number, message: string) {
+export function byteLimit(
+  maximum: number,
+  message: string,
+  onBytes?: (total: number) => void
+) {
   let bytes = 0
   return new Transform({
     transform(chunk: Buffer, _encoding, callback) {
       bytes += chunk.length
+      onBytes?.(bytes)
       callback(bytes > maximum ? new ArchiveError(message, 413) : null, chunk)
     },
   })
@@ -167,30 +172,16 @@ async function consume(
   stream: Readable,
   entry: ArchiveEntry,
   options: { directory?: string; signal?: AbortSignal },
-  expectedCrc?: number,
   unknownSize = false
 ) {
   let bytes = 0
-  let checksum = 0
-  const measure = new Transform({
-    transform(chunk: Buffer, _encoding, callback) {
-      bytes += chunk.length
-      if (
-        bytes > ARCHIVE_LIMITS.fileBytes ||
-        (!unknownSize && bytes > entry.size)
-      ) {
-        callback(
-          new ArchiveError(
-            'An archive member exceeds its declared size or the 256 MiB limit.',
-            413
-          )
-        )
-        return
-      }
-      if (expectedCrc !== undefined) checksum = crc32(chunk, checksum)
-      callback(null, chunk)
-    },
-  })
+  const measure = byteLimit(
+    unknownSize
+      ? ARCHIVE_LIMITS.fileBytes
+      : Math.min(entry.size, ARCHIVE_LIMITS.fileBytes),
+    'An archive member exceeds its declared size or the 256 MiB limit.',
+    (total) => (bytes = total)
+  )
   const diskPath =
     options.directory && entry.type === 'file'
       ? join(options.directory, randomUUID())
@@ -203,15 +194,30 @@ async function consume(
         },
       })
   await pipeline(stream, measure, sink, { signal: options.signal })
-  if (
-    (!unknownSize && bytes !== entry.size) ||
-    (expectedCrc !== undefined && checksum !== expectedCrc)
-  )
+  if (!unknownSize && bytes !== entry.size)
     throw new ArchiveError(
       'Archive integrity verification failed. The file may be damaged.'
     )
   if (diskPath) entry.diskPath = diskPath
   if (unknownSize) entry.size = bytes
+}
+
+async function runPipeline(
+  streams: readonly NodeJS.ReadableStream[] | readonly unknown[],
+  signal: AbortSignal | undefined,
+  cleanup: () => void,
+  work: (done: Promise<void>) => Promise<void>
+) {
+  const done = (pipeline as (...args: unknown[]) => Promise<void>)(...streams, {
+    signal,
+  })
+  void done.catch(() => {})
+  try {
+    await work(done)
+  } finally {
+    cleanup()
+    await done.catch(() => {})
+  }
 }
 
 async function openStagedArchive(
@@ -233,26 +239,27 @@ async function openStagedArchive(
   }
 }
 
-function zipIssue(issue: ArchiveEntryIssue) {
-  if (issue === 'encrypted')
-    return new ArchiveError(
-      'Encrypted archives are not supported. Decrypt the archive before uploading it.',
-      415
-    )
-  if (issue === 'compression')
-    return new ArchiveError(
-      'This ZIP compression method is not supported. Use stored or deflated ZIP entries.',
-      415
-    )
-  if (issue === 'link' || issue === 'special')
-    return new ArchiveError(
-      'Archives containing symbolic links or special files are not supported.'
-    )
-  if (issue === 'unsafe-path')
-    return new ArchiveError(
-      'The archive contains an unsafe or excessively long path.'
-    )
-  return damagedEntry()
+const ZIP_ISSUES: Partial<Record<ArchiveEntryIssue, [string, number?]>> = {
+  encrypted: [
+    'Encrypted archives are not supported. Decrypt the archive before uploading it.',
+    415,
+  ],
+  compression: [
+    'This ZIP compression method is not supported. Use stored or deflated ZIP entries.',
+    415,
+  ],
+  link: [
+    'Archives containing symbolic links or special files are not supported.',
+  ],
+  special: [
+    'Archives containing symbolic links or special files are not supported.',
+  ],
+  'unsafe-path': ['The archive contains an unsafe or excessively long path.'],
+}
+
+const zipIssue = (issue: ArchiveEntryIssue) => {
+  const mapped = ZIP_ISSUES[issue]
+  return mapped ? new ArchiveError(...mapped) : damagedEntry()
 }
 
 /** Read sequentially and validate all content; never trust only the archive index. */
@@ -294,7 +301,7 @@ export async function readArchive(
           const entry = builder.add(item.path, item.type, item.size)
           if (entry?.type !== 'file') continue
           const stream = await openEntryRange(source, index, item, 0, item.size)
-          await consume(stream, entry, options, item.crc32)
+          await consume(stream, entry, options)
         }
       } finally {
         await source.close()
@@ -302,23 +309,20 @@ export async function readArchive(
     } else if (format === 'gzip') {
       const entry = builder.add(archiveBasename(name), 'file', 0)!
       const gunzip = createGunzip()
-      const feeding = pipeline(createReadStream(localPath), gunzip, {
-        signal: options.signal,
-      })
-      void feeding.catch(() => {})
-      try {
-        await consume(gunzip, entry, options, undefined, true)
-        await feeding
-        builder.totalBytes = entry.size
-      } finally {
-        gunzip.destroy()
-        await feeding.catch(() => {})
-      }
+      await runPipeline(
+        [createReadStream(localPath), gunzip],
+        options.signal,
+        () => gunzip.destroy(),
+        async (feeding) => {
+          await consume(gunzip, entry, options, true)
+          await feeding
+          builder.totalBytes = entry.size
+        }
+      )
     } else {
       if (format === 'tar' && inputSize < 512)
         throw new ArchiveError('The TAR archive is incomplete.')
       const extractor = tar.extract()
-      const source = createReadStream(localPath)
       let tail = Buffer.alloc(0)
       const trailer = new Transform({
         transform(chunk: Buffer, _encoding, callback) {
@@ -334,40 +338,45 @@ export async function readArchive(
         ARCHIVE_LIMITS.expandedBytes + 16 * 1024 ** 2,
         'Expanded TAR stream exceeds its processing limit.'
       )
-      const feeding =
-        format === 'tar.gz'
-          ? pipeline(source, createGunzip(), budget, trailer, extractor, {
-              signal: options.signal,
-            })
-          : pipeline(source, budget, trailer, extractor, {
-              signal: options.signal,
-            })
-      void feeding.catch(() => {})
-      try {
-        for await (const stream of extractor) {
-          const header = stream.header
-          if (header.type !== 'file' && header.type !== 'directory')
-            throw new ArchiveError(
-              'Archives containing links or special files are not supported.'
+      await runPipeline(
+        [
+          createReadStream(localPath),
+          ...(format === 'tar.gz' ? [createGunzip()] : []),
+          budget,
+          trailer,
+          extractor,
+        ],
+        options.signal,
+        () => extractor.destroy(),
+        async (feeding) => {
+          for await (const stream of extractor) {
+            const header = stream.header
+            if (header.type !== 'file' && header.type !== 'directory')
+              throw new ArchiveError(
+                'Archives containing links or special files are not supported.'
+              )
+            if (
+              Object.keys(header.pax ?? {}).some((key) => /sparse/i.test(key))
             )
-          if (Object.keys(header.pax ?? {}).some((key) => /sparse/i.test(key)))
-            throw new ArchiveError('Sparse TAR files are not supported.', 415)
-          const entry = builder.add(header.name, header.type, header.size ?? 0)
-          if (entry) await consume(Readable.from(stream), entry, options)
-          else
-            for await (const _chunk of stream) {
-              /* Drain the conventional root entry. */
-            }
+              throw new ArchiveError('Sparse TAR files are not supported.', 415)
+            const entry = builder.add(
+              header.name,
+              header.type,
+              header.size ?? 0
+            )
+            if (entry) await consume(Readable.from(stream), entry, options)
+            else
+              for await (const _chunk of stream) {
+                /* Drain the conventional root entry. */
+              }
+          }
+          await feeding
+          if (tail.length !== 1024 || tail.some((byte) => byte !== 0))
+            throw new ArchiveError(
+              'The TAR archive is incomplete: its end marker is missing.'
+            )
         }
-        await feeding
-        if (tail.length !== 1024 || tail.some((byte) => byte !== 0))
-          throw new ArchiveError(
-            'The TAR archive is incomplete: its end marker is missing.'
-          )
-      } finally {
-        extractor.destroy()
-        await feeding.catch(() => {})
-      }
+      )
     }
     options.signal?.throwIfAborted()
     return {
@@ -404,37 +413,37 @@ export async function createArchive(
           gzipOptions: { level: 6 },
           statConcurrency: 1,
         })
-  const sink = createWriteStream(outputPath, { flags: 'wx', mode: 0o600 })
-  const writing = pipeline(
-    archive,
-    byteLimit(
-      ARCHIVE_LIMITS.archiveBytes,
-      'The generated archive exceeds 256 MiB.'
-    ),
-    sink,
-    { signal }
-  )
-  void writing.catch(() => {})
   // Never silently omit a source whose staged file disappeared.
   archive.on('warning', (error) => archive.destroy(error))
-  try {
-    for (let index = 0; index < entries.length; index++) {
-      const item = entries[index]
-      if ((await stat(item.localPath)).size !== item.size)
-        throw new ArchiveError(
-          'A source file changed while the archive was being created.',
-          409
-        )
-      archive.file(item.localPath, {
-        name: builder.entries[index].path,
-        mode: 0o644,
-      })
+  await runPipeline(
+    [
+      archive,
+      byteLimit(
+        ARCHIVE_LIMITS.archiveBytes,
+        'The generated archive exceeds 256 MiB.'
+      ),
+      createWriteStream(outputPath, { flags: 'wx', mode: 0o600 }),
+    ],
+    signal,
+    () => {
+      archive.abort()
+      archive.destroy()
+    },
+    async (writing) => {
+      for (let index = 0; index < entries.length; index++) {
+        const item = entries[index]
+        if ((await stat(item.localPath)).size !== item.size)
+          throw new ArchiveError(
+            'A source file changed while the archive was being created.',
+            409
+          )
+        archive.file(item.localPath, {
+          name: builder.entries[index].path,
+          mode: 0o644,
+        })
+      }
+      await archive.finalize()
+      await writing
     }
-    await archive.finalize()
-    await writing
-  } finally {
-    archive.abort()
-    archive.destroy()
-    await writing.catch(() => {})
-  }
+  )
 }

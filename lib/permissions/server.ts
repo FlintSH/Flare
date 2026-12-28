@@ -5,6 +5,7 @@ import { oidcSubjectPrefix } from '@/lib/config/oidc'
 import { prisma } from '@/lib/database/prisma'
 import { getEmailConfig, getEmailConfigForUpdate } from '@/lib/email/config'
 import {
+  EMAIL_POLICY_SELECT,
   type EmailPolicyUser,
   hasDurableEmailAccess,
   requiresEmailVerification,
@@ -91,6 +92,13 @@ export function combineAccess(
   return { roles, permissions: resolvePermissions(roles) }
 }
 
+export function findEveryoneRole(tx: AccessClient = prisma) {
+  return tx.role.findUnique({
+    where: { systemKey: EVERYONE_ROLE },
+    select: roleSelect,
+  })
+}
+
 export async function getUserAccess(
   userId: string,
   tx: AccessClient = prisma
@@ -100,10 +108,7 @@ export async function getUserAccess(
       where: { id: userId },
       select: { roles: { select: roleSelect } },
     }),
-    tx.role.findUnique({
-      where: { systemKey: EVERYONE_ROLE },
-      select: roleSelect,
-    }),
+    findEveryoneRole(tx),
   ])
   if (!user) return { roles: [], permissions: [] }
   return combineAccess(user.roles, everyone)
@@ -120,10 +125,7 @@ export async function getUsersAccess(
       where: { id: { in: [...userIds] } },
       select: { id: true, roles: { select: roleSelect } },
     }),
-    tx.role.findUnique({
-      where: { systemKey: EVERYONE_ROLE },
-      select: roleSelect,
-    }),
+    findEveryoneRole(tx),
   ])
   return new Map(
     users.map((user) => [user.id, combineAccess(user.roles, everyone)])
@@ -164,29 +166,26 @@ export async function getActingAccess(
 ): Promise<Map<string, UserAccess | null>> {
   if (!userIds.length) return new Map()
   // A constant number of reads, however many accounts are asked about.
-  const [users, accessById, email] = await Promise.all([
+  const [users, everyone, email] = await Promise.all([
     prisma.user.findMany({
       where: { id: { in: [...userIds] } },
       select: {
         id: true,
-        email: true,
-        emailVerified: true,
-        emailVerifiedFor: true,
-        emailVerificationSource: true,
-        emailExempt: true,
+        ...EMAIL_POLICY_SELECT,
         createdAt: true,
+        roles: { select: roleSelect },
       },
     }),
-    getUsersAccess(userIds),
+    findEveryoneRole(),
     getEmailConfig(),
   ])
-  return new Map(
-    userIds.map((id) => {
-      const access = accessById.get(id)
-      const user = users.find((candidate) => candidate.id === id)
-      return [id, access && canAct(user, email) ? access : null]
-    })
+  const byId = new Map(
+    users.map((u) => [
+      u.id,
+      canAct(u, email) ? combineAccess(u.roles, everyone) : null,
+    ])
   )
+  return new Map(userIds.map((id) => [id, byId.get(id) ?? null]))
 }
 
 export async function assertCanManageUser(
@@ -205,7 +204,7 @@ export async function assertCanManageUser(
   if (refusal) throw new PermissionError(refusal)
 }
 
-export function assertCanManageRole(
+export function assertMayChangeRole(
   actor: UserAccess,
   role: Pick<RoleSummary, 'position' | 'permissions'>
 ) {
@@ -213,13 +212,7 @@ export function assertCanManageRole(
     throw new PermissionError(
       'You can only manage roles below your highest role'
     )
-}
-
-export function assertCanGrantPermissions(
-  actor: UserAccess,
-  permissions: readonly string[]
-) {
-  if (!canGrantPermissions(actor, permissions))
+  if (!canGrantPermissions(actor, role.permissions))
     throw new PermissionError('You can only grant permissions you already have')
 }
 
@@ -250,15 +243,11 @@ export async function validateRoleAssignment(
     : []
   const currentIds = new Set(current.map((role) => role.id))
   const chosenIds = new Set(roleIds)
-  const changed = [
+  for (const role of [
     ...roles.filter((role) => !currentIds.has(role.id)),
     ...current.filter((role) => !chosenIds.has(role.id)),
-  ]
-  for (const role of changed) {
-    assertCanManageRole(actor, role)
-    // Removing a role must not be a way to revoke permissions outside the actor's authority.
-    assertCanGrantPermissions(actor, role.permissions)
-  }
+  ])
+    assertMayChangeRole(actor, role)
   return roles
 }
 
@@ -271,10 +260,7 @@ export async function assertAccessibleAdministrator(
   const oidcPrefix = oidcSubjectPrefix(
     (await readConfig(tx)).settings.general.oidc
   )
-  const everyone = await tx.role.findUnique({
-    where: { systemKey: EVERYONE_ROLE },
-    select: { permissions: true },
-  })
+  const everyone = await findEveryoneRole(tx)
   // The role API never lets Everyone hold Administrator, but a direct database
   // edit can, and then every account is an administrator.
   const administrators = await tx.user.findMany({

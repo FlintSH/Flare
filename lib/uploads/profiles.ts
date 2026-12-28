@@ -21,6 +21,7 @@ import {
 import {
   accountUploadOptions,
   effectiveUploadRevision,
+  findAccountUploadSettings,
 } from './effective-settings'
 import { savedSettings } from './saved-references'
 import { mergeUploadOptions, uploadProfileOptionsSchema } from './schema'
@@ -66,35 +67,23 @@ export async function findOwnedProfile(
   return profile
 }
 
-/**
- * A token that still works: not revoked and not expired. Only these count as
- * using a profile.
- */
-export const liveToken = (now = new Date()) =>
-  ({
-    revokedAt: null,
-    OR: [{ expiresAt: null }, { expiresAt: { gt: now } }],
-  }) satisfies Prisma.ApiTokenWhereInput
-
 export async function listProfiles(user: PermissionSubject & { id: string }) {
+  const now = new Date()
   const [profiles, account, bound] = await Promise.all([
     prisma.uploadProfile.findMany({
       where: { userId: user.id },
       orderBy: { name: 'asc' },
     }),
-    prisma.user.findUnique({
-      where: { id: user.id },
-      select: {
-        defaultUploadProfileId: true,
-        randomizeFileUrls: true,
-        defaultFileExpiration: true,
-        defaultFileExpirationAction: true,
-      },
-    }),
+    findAccountUploadSettings(prisma, user.id),
     // What keeps a profile's settings when it is deleted, so the page can
     // say so first.
     prisma.apiToken.findMany({
-      where: { userId: user.id, profileId: { not: null }, ...liveToken() },
+      where: {
+        userId: user.id,
+        profileId: { not: null },
+        revokedAt: null,
+        OR: [{ expiresAt: null }, { expiresAt: { gt: now } }],
+      },
       select: { id: true, name: true, profileId: true },
       orderBy: [{ name: 'asc' }, { id: 'asc' }],
     }),
@@ -107,29 +96,27 @@ export async function listProfiles(user: PermissionSubject & { id: string }) {
   }
   const accountOptions = accountUploadOptions(account, await getConfig())
   const canShare = hasPermission(user, 'files.share')
-  const selected = profiles.find(
+  const views = profiles.map(profileView)
+  const selected = views.find(
     (profile) => profile.id === account.defaultUploadProfileId
   )
   const effective = mergeUploadOptions(
     accountOptions,
-    selected ? uploadProfileOptionsSchema.parse(selected.options) : {},
+    selected?.options ?? {},
     {}
   )
   return {
-    profiles: profiles.map((profile) => {
-      const view = profileView(profile)
-      return {
-        ...view,
-        effectiveRevision: effectiveUploadRevision(
-          user.id,
-          profile.id,
-          accountOptions,
-          view.options,
-          canShare
-        ),
-        usedBy: usedBy.get(profile.id) ?? [],
-      }
-    }),
+    profiles: views.map((view) => ({
+      ...view,
+      effectiveRevision: effectiveUploadRevision(
+        user.id,
+        view.id,
+        accountOptions,
+        view.options,
+        canShare
+      ),
+      usedBy: usedBy.get(view.id) ?? [],
+    })),
     defaultProfileId: account.defaultUploadProfileId,
     accountOptions,
     canShare,
@@ -170,46 +157,6 @@ export async function withOwnedReferences(
 
 type Tx = Prisma.TransactionClient
 
-/** The caller holds `lockUploadProfiles`. */
-async function createIn(
-  tx: Tx,
-  userId: string,
-  { name, options }: UploadProfileInput
-) {
-  return tx.uploadProfile.create({
-    data: {
-      userId,
-      name,
-      options: await withOwnedReferences(tx, userId, options),
-    },
-  })
-}
-
-/** The caller holds `lockUploadProfiles`; null when the profile left `revision`. */
-async function updateIn(
-  tx: Tx,
-  userId: string,
-  id: string,
-  revision: string,
-  { name, options }: UploadProfileInput
-) {
-  const result = await tx.uploadProfile.updateMany({
-    where: { id, userId, updatedAt: new Date(revision) },
-    data: { name, options: await withOwnedReferences(tx, userId, options) },
-  })
-  if (!result.count) return null
-  return tx.uploadProfile.findUniqueOrThrow({ where: { id } })
-}
-
-/** The caller holds `lockUploadProfiles`. */
-async function setDefaultIn(tx: Tx, userId: string, profileId: string | null) {
-  if (profileId) await findOwnedProfile(tx, userId, profileId)
-  await tx.user.update({
-    where: { id: userId },
-    data: { defaultUploadProfileId: profileId },
-  })
-}
-
 /** The caller holds `lockUploadProfiles`. Leaves another default alone. */
 async function clearDefaultIn(tx: Tx, userId: string, id: string) {
   await tx.user.updateMany({
@@ -246,13 +193,30 @@ export async function saveProfileAndDefault(
       if (current?.updatedAt.getTime() !== new Date(save.revision).getTime())
         throw staleProfile()
     }
-    const profile = !save.id
-      ? await createIn(tx, userId, save.input!)
-      : save.input
-        ? await updateIn(tx, userId, save.id, save.revision!, save.input)
-        : await findOwnedProfile(tx, userId, save.id)
-    if (!profile) throw staleProfile()
-    if (save.makeDefault) await setDefaultIn(tx, userId, profile.id)
+    const data = save.input && {
+      name: save.input.name,
+      options: await withOwnedReferences(tx, userId, save.input.options),
+    }
+    let profile
+    if (!save.id) {
+      profile = await tx.uploadProfile.create({ data: { userId, ...data! } })
+    } else if (data) {
+      const { count } = await tx.uploadProfile.updateMany({
+        where: { id: save.id, userId, updatedAt: new Date(save.revision!) },
+        data,
+      })
+      if (!count) throw staleProfile()
+      profile = await tx.uploadProfile.findUniqueOrThrow({
+        where: { id: save.id },
+      })
+    } else {
+      profile = await findOwnedProfile(tx, userId, save.id)
+    }
+    if (save.makeDefault)
+      await tx.user.update({
+        where: { id: userId },
+        data: { defaultUploadProfileId: profile.id },
+      })
     else if (save.id && save.makeDefault === false)
       await clearDefaultIn(tx, userId, profile.id)
     const { defaultUploadProfileId } = await tx.user.findUniqueOrThrow({
@@ -286,15 +250,7 @@ async function accountOverDefaultIn(
   tx: Tx,
   userId: string
 ): Promise<Prisma.JsonObject> {
-  const account = await tx.user.findUnique({
-    where: { id: userId },
-    select: {
-      defaultUploadProfileId: true,
-      randomizeFileUrls: true,
-      defaultFileExpiration: true,
-      defaultFileExpirationAction: true,
-    },
-  })
+  const account = await findAccountUploadSettings(tx, userId)
   const fallback = account?.defaultUploadProfileId
     ? await tx.uploadProfile.findFirst({
         where: { id: account.defaultUploadProfileId, userId },
@@ -372,7 +328,13 @@ export async function setDefaultProfile(
   userId: string,
   profileId: string | null
 ) {
-  await changeProfiles(userId, (tx) => setDefaultIn(tx, userId, profileId))
+  await changeProfiles(userId, async (tx) => {
+    if (profileId) await findOwnedProfile(tx, userId, profileId)
+    await tx.user.update({
+      where: { id: userId },
+      data: { defaultUploadProfileId: profileId },
+    })
+  })
 }
 
 export async function profileRecipe(userId: string, id: string) {

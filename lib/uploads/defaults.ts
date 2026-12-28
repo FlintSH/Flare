@@ -6,14 +6,6 @@ import type { z } from 'zod'
 
 import type { uploadProfileOptionsSchema, uploadRecipeSchema } from './schema'
 
-export const EXPIRATION_VALUES = [
-  'DISABLED',
-  'HOUR',
-  'DAY',
-  'WEEK',
-  'MONTH',
-] as const
-
 export const PROFILE_NAME_MAX_LENGTH = 80
 /** The most tags a profile, or one upload, can select. */
 export const PROFILE_TAG_LIMIT = 20
@@ -67,6 +59,32 @@ export function expirationDate(
       date.getTime() + { HOUR: 1, DAY: 24, WEEK: 168 }[expiration] * 3_600_000
     )
   return date.toISOString()
+}
+
+/** The settings that are set: one present but undefined is inherited. */
+export function definedEntries<T extends Record<string, unknown>>(
+  value: T
+): Partial<T> {
+  return Object.fromEntries(
+    Object.entries(value).filter(([, entry]) => entry !== undefined)
+  ) as Partial<T>
+}
+
+export function mergeOptionLayers(
+  ...layers: readonly UploadProfileOptions[]
+): Required<UploadProfileOptions> {
+  return Object.assign({}, UPLOAD_DEFAULTS, ...layers.map(definedEntries))
+}
+
+export function sameOption(left: unknown, right: unknown) {
+  if (Array.isArray(left) && Array.isArray(right)) {
+    const selected = new Set(left)
+    return (
+      selected.size === new Set(right).size &&
+      right.every((id) => selected.has(id))
+    )
+  }
+  return left === right
 }
 
 export function uploadRecipe({

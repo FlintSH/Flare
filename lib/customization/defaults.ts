@@ -1,11 +1,39 @@
 import { DEFAULT_EMBED_CARD } from '@/lib/embeds/defaults'
 
-import type { AppearanceDocument, Palette, ShareStyle } from './schema'
+import type { AppearanceDocument, ShareStyle } from './schema'
 
 /**
  * Flare's own appearance, apart from the schemas that validate one, so a
  * page that only needs the default doesn't carry the validator.
  */
+
+/**
+ * The first studio default, and Midnight until the contrast work, written out
+ * in full so it stays frozen when DARK_PALETTE changes.
+ */
+export const ORIGINAL_DARK_PALETTE = {
+  background: '#020817',
+  foreground: '#f8fafc',
+  card: '#020817',
+  cardForeground: '#f8fafc',
+  popover: '#020817',
+  popoverForeground: '#f8fafc',
+  primary: '#f8fafc',
+  primaryForeground: '#0f172a',
+  secondary: '#1e293b',
+  secondaryForeground: '#f8fafc',
+  muted: '#1e293b',
+  mutedForeground: '#94a3b8',
+  accent: '#1e293b',
+  accentForeground: '#f8fafc',
+  destructive: '#991b1b',
+  destructiveForeground: '#f8fafc',
+  border: '#1e293b',
+  input: '#1e293b',
+  ring: '#cbd5e1',
+} satisfies Record<string, string>
+
+export type Palette = Record<keyof typeof ORIGINAL_DARK_PALETTE, string>
 
 export const DARK_PALETTE: Palette = {
   background: '#010610',
@@ -25,32 +53,6 @@ export const DARK_PALETTE: Palette = {
   destructive: '#991b1b',
   destructiveForeground: '#f8fafc',
   border: '#222d40',
-  input: '#1e293b',
-  ring: '#cbd5e1',
-}
-
-/**
- * The first studio default, and Midnight until the contrast work, written out
- * in full so it stays frozen when DARK_PALETTE changes.
- */
-export const ORIGINAL_DARK_PALETTE: Palette = {
-  background: '#020817',
-  foreground: '#f8fafc',
-  card: '#020817',
-  cardForeground: '#f8fafc',
-  popover: '#020817',
-  popoverForeground: '#f8fafc',
-  primary: '#f8fafc',
-  primaryForeground: '#0f172a',
-  secondary: '#1e293b',
-  secondaryForeground: '#f8fafc',
-  muted: '#1e293b',
-  mutedForeground: '#94a3b8',
-  accent: '#1e293b',
-  accentForeground: '#f8fafc',
-  destructive: '#991b1b',
-  destructiveForeground: '#f8fafc',
-  border: '#1e293b',
   input: '#1e293b',
   ring: '#cbd5e1',
 }

@@ -6,20 +6,25 @@ const defaultLevel: LogLevel =
   (process.env.LOG_LEVEL as LogLevel) ||
   (process.env.NODE_ENV === 'development' ? 'debug' : 'info')
 
-const formatters = {
-  level: (label: string) => ({ level: label.toUpperCase() }),
-  bindings: (bindings: pino.Bindings) => {
-    return {
-      pid: bindings.pid,
-      host: bindings.hostname,
-      node: process.version,
-    }
-  },
-}
+const REDACTED_FIELDS = [
+  'password',
+  'token',
+  'authorization',
+  'sessionId',
+  'apiKey',
+  'secret',
+]
 
 const baseLogger = pino({
   level: defaultLevel,
-  formatters,
+  formatters: {
+    level: (label: string) => ({ level: label.toUpperCase() }),
+    bindings: ({ pid, hostname: host }: pino.Bindings) => ({
+      pid,
+      host,
+      node: process.version,
+    }),
+  },
   timestamp: pino.stdTimeFunctions.isoTime,
   serializers: {
     error: pino.stdSerializers.err,
@@ -27,19 +32,9 @@ const baseLogger = pino({
   },
   redact: {
     paths: [
-      'password',
-      'token',
-      'authorization',
+      ...REDACTED_FIELDS,
       'cookie',
-      'sessionId',
-      'apiKey',
-      'secret',
-      '*.password',
-      '*.token',
-      '*.authorization',
-      '*.sessionId',
-      '*.apiKey',
-      '*.secret',
+      ...REDACTED_FIELDS.map((field) => `*.${field}`),
       'headers.authorization',
       'headers.cookie',
       'headers["x-auth-token"]',
@@ -56,16 +51,13 @@ export class Logger {
   }
 
   error(message: string, error?: unknown, context?: Record<string, unknown>) {
-    if (error instanceof Error) {
-      this.logger.error({ error, ...context }, message)
-    } else if (error) {
-      this.logger.error(
-        { error: { message: String(error) }, ...context },
-        message
-      )
-    } else {
-      this.logger.error(context ?? {}, message)
-    }
+    const data = error
+      ? {
+          error: error instanceof Error ? error : { message: String(error) },
+          ...context,
+        }
+      : (context ?? {})
+    this.logger.error(data, message)
   }
 
   warn(message: string, context?: Record<string, unknown>) {

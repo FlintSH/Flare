@@ -27,14 +27,13 @@ export const SLICE_PROGRESS = 'progress'
 export async function readUpTo(stream: Readable, limit: number) {
   const chunks: Buffer[] = []
   let total = 0
-  let timer: ReturnType<typeof setTimeout> | undefined
-  const arm = () => {
-    clearTimeout(timer)
-    timer = setTimeout(() => stream.destroy(storageStalled()), ARCHIVE_IDLE_MS)
-  }
+  const timer = setTimeout(
+    () => stream.destroy(storageStalled()),
+    ARCHIVE_IDLE_MS
+  )
+  const arm = () => timer.refresh()
   stream.on(SLICE_PROGRESS, arm)
   try {
-    arm()
     for await (const chunk of stream) {
       const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk)
       chunks.push(buffer)

@@ -8,9 +8,8 @@ const api = routes('/api/users/[id]/urls')
 
 export const GET = api(async (request, { params }: Context) => {
   await requireSession(request, 'content.read')
-  const { id } = await params
   const query = new URL(request.url).searchParams
-  return listAccountShortLinks(id, {
+  return listAccountShortLinks((await params).id, {
     page: Number(query.get('page')),
     limit: Number(query.get('limit')),
     search: query.get('search') || '',

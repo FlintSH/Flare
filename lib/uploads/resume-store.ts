@@ -19,75 +19,65 @@ function toHex(bytes: Uint8Array): string {
 }
 
 const MD5_SHIFTS = [
-  7, 12, 17, 22, 7, 12, 17, 22, 7, 12, 17, 22, 7, 12, 17, 22, 5, 9, 14, 20, 5,
-  9, 14, 20, 5, 9, 14, 20, 5, 9, 14, 20, 4, 11, 16, 23, 4, 11, 16, 23, 4, 11,
-  16, 23, 4, 11, 16, 23, 6, 10, 15, 21, 6, 10, 15, 21, 6, 10, 15, 21, 6, 10, 15,
-  21,
-]
+  [7, 12, 17, 22],
+  [5, 9, 14, 20],
+  [4, 11, 16, 23],
+  [6, 10, 15, 21],
+] as const
 const MD5_K = Array.from(
   { length: 64 },
   (_, i) => Math.floor(Math.abs(Math.sin(i + 1)) * 0x100000000) >>> 0
 )
 
+function padBlocks(input: Uint8Array, littleEndian: boolean) {
+  const padded = new Uint8Array(Math.ceil((input.length + 9) / 64) * 64)
+  padded.set(input)
+  padded[input.length] = 0x80
+  const view = new DataView(padded.buffer)
+  view.setBigUint64(padded.length - 8, BigInt(input.length) * 8n, littleEndian)
+  return { padded, view }
+}
+
+function wordsToHex(words: number[], littleEndian: boolean): string {
+  const out = new Uint8Array(words.length * 4)
+  const view = new DataView(out.buffer)
+  words.forEach((word, i) => view.setUint32(i * 4, word, littleEndian))
+  return toHex(out)
+}
+
 /** Standard RFC 1321 MD5 hex digest for verifying S3 single-part ETags on resume. */
 export function md5Hex(input: Uint8Array): string {
-  const bitLen = input.length * 8
-  const paddedLen = (Math.floor((input.length + 8) / 64) + 1) * 64
-  const buf = new Uint8Array(paddedLen)
-  buf.set(input)
-  buf[input.length] = 0x80
-  const view = new DataView(buf.buffer)
-  view.setUint32(paddedLen - 8, bitLen >>> 0, true)
-  view.setUint32(paddedLen - 4, Math.floor(bitLen / 0x100000000) >>> 0, true)
+  const { padded, view } = padBlocks(input, true)
+  const state = [0x67452301, 0xefcdab89, 0x98badcfe, 0x10325476]
 
-  let a0 = 0x67452301
-  let b0 = 0xefcdab89
-  let c0 = 0x98badcfe
-  let d0 = 0x10325476
-
-  for (let offset = 0; offset < paddedLen; offset += 64) {
-    let a = a0
-    let b = b0
-    let c = c0
-    let d = d0
+  for (let offset = 0; offset < padded.length; offset += 64) {
+    let [a, b, c, d] = state
     for (let i = 0; i < 64; i++) {
-      let f: number
-      let g: number
-      if (i < 16) {
-        f = (b & c) | (~b & d)
-        g = i
-      } else if (i < 32) {
-        f = (d & b) | (~d & c)
-        g = (5 * i + 1) & 15
-      } else if (i < 48) {
-        f = b ^ c ^ d
-        g = (3 * i + 5) & 15
-      } else {
-        f = c ^ (b | ~d)
-        g = (7 * i) & 15
-      }
-      const m = view.getUint32(offset + g * 4, true)
-      const sum = (a + f + MD5_K[i] + m) >>> 0
-      const s = MD5_SHIFTS[i]
-      const rotated = ((sum << s) | (sum >>> (32 - s))) >>> 0
+      const round = i >> 4
+      const f =
+        round === 0
+          ? (b & c) | (~b & d)
+          : round === 1
+            ? (d & b) | (~d & c)
+            : round === 2
+              ? b ^ c ^ d
+              : c ^ (b | ~d)
+      const g = [i, 5 * i + 1, 3 * i + 5, 7 * i][round] & 15
+      const sum =
+        (a + f + MD5_K[i] + view.getUint32(offset + g * 4, true)) >>> 0
+      const s = MD5_SHIFTS[round][i & 3]
       a = d
       d = c
       c = b
-      b = (b + rotated) >>> 0
+      b = (b + (((sum << s) | (sum >>> (32 - s))) >>> 0)) >>> 0
     }
-    a0 = (a0 + a) >>> 0
-    b0 = (b0 + b) >>> 0
-    c0 = (c0 + c) >>> 0
-    d0 = (d0 + d) >>> 0
+    state[0] = (state[0] + a) >>> 0
+    state[1] = (state[1] + b) >>> 0
+    state[2] = (state[2] + c) >>> 0
+    state[3] = (state[3] + d) >>> 0
   }
 
-  const out = new Uint8Array(16)
-  const outView = new DataView(out.buffer)
-  outView.setUint32(0, a0, true)
-  outView.setUint32(4, b0, true)
-  outView.setUint32(8, c0, true)
-  outView.setUint32(12, d0, true)
-  return toHex(out)
+  return wordsToHex(state, true)
 }
 
 const PRIMES: number[] = []
@@ -95,15 +85,12 @@ for (let n = 2; PRIMES.length < 64; n++)
   if (PRIMES.every((prime) => n % prime)) PRIMES.push(n)
 const fraction = (value: number) => ((value % 1) * 0x100000000) | 0
 const SHA256_K = PRIMES.map((prime) => fraction(Math.cbrt(prime)))
+const rotr = (value: number, bits: number) =>
+  (value >>> bits) | (value << (32 - bits))
 
 /** FIPS 180-4 SHA-256, for plain HTTP, where browsers have no SubtleCrypto. */
-async function sha256(input: Uint8Array): Promise<Uint8Array> {
-  const padded = new Uint8Array(Math.ceil((input.length + 9) / 64) * 64)
-  padded.set(input)
-  padded[input.length] = 0x80
-  const view = new DataView(padded.buffer)
-  view.setBigUint64(padded.length - 8, BigInt(input.length) * 8n)
-
+async function sha256(input: Uint8Array): Promise<string> {
+  const { padded, view } = padBlocks(input, false)
   const hash = PRIMES.slice(0, 8).map((prime) => fraction(Math.sqrt(prime)))
   const w = new Int32Array(64)
   for (let offset = 0; offset < padded.length; offset += 64) {
@@ -119,17 +106,11 @@ async function sha256(input: Uint8Array): Promise<Uint8Array> {
         w[i] =
           w[i - 16] +
           w[i - 7] +
-          (((x >>> 7) | (x << 25)) ^ ((x >>> 18) | (x << 14)) ^ (x >>> 3)) +
-          (((y >>> 17) | (y << 15)) ^ ((y >>> 19) | (y << 13)) ^ (y >>> 10))
+          (rotr(x, 7) ^ rotr(x, 18) ^ (x >>> 3)) +
+          (rotr(y, 17) ^ rotr(y, 19) ^ (y >>> 10))
       }
-      const s1 =
-        ((e >>> 6) | (e << 26)) ^
-        ((e >>> 11) | (e << 21)) ^
-        ((e >>> 25) | (e << 7))
-      const s0 =
-        ((a >>> 2) | (a << 30)) ^
-        ((a >>> 13) | (a << 19)) ^
-        ((a >>> 22) | (a << 10))
+      const s1 = rotr(e, 6) ^ rotr(e, 11) ^ rotr(e, 25)
+      const s0 = rotr(a, 2) ^ rotr(a, 13) ^ rotr(a, 22)
       const t = (h + s1 + ((e & f) ^ (~e & g)) + SHA256_K[i] + w[i]) | 0
       h = g
       g = f
@@ -149,16 +130,14 @@ async function sha256(input: Uint8Array): Promise<Uint8Array> {
     hash[6] = (hash[6] + g) | 0
     hash[7] = (hash[7] + h) | 0
   }
-  const out = new DataView(new ArrayBuffer(32))
-  hash.forEach((word, i) => out.setInt32(i * 4, word))
-  return new Uint8Array(out.buffer)
+  return wordsToHex(hash, false)
 }
 
 export async function sha256Hex(bytes: Uint8Array): Promise<string> {
-  if (!crypto.subtle) return toHex(await sha256(bytes))
-  const buffer = new ArrayBuffer(bytes.byteLength)
-  new Uint8Array(buffer).set(bytes)
-  return toHex(new Uint8Array(await crypto.subtle.digest('SHA-256', buffer)))
+  if (!crypto.subtle) return sha256(bytes)
+  return toHex(
+    new Uint8Array(await crypto.subtle.digest('SHA-256', bytes.slice()))
+  )
 }
 
 /**
@@ -176,17 +155,14 @@ export async function verifyResumedPart(
 ): Promise<boolean> {
   if (chunk.size !== part.size) return false
   const bytes = new Uint8Array(await chunk.arrayBuffer())
-  if (part.sha256 && /^[a-f0-9]{64}$/i.test(part.sha256)) {
-    return (await sha256Hex(bytes)) === part.sha256.toLowerCase()
-  }
   const stripped = part.ETag.replace(/^"|"$/g, '')
-  if (/^[a-f0-9]{64}$/i.test(stripped)) {
-    return (await sha256Hex(bytes)) === stripped.toLowerCase()
-  }
-  if (/^[a-f0-9]{32}$/i.test(stripped)) {
-    return md5Hex(bytes) === stripped.toLowerCase()
-  }
-  return false
+  const sha = [part.sha256, stripped].find(
+    (v) => v && /^[a-f0-9]{64}$/i.test(v)
+  )
+  if (sha) return (await sha256Hex(bytes)) === sha.toLowerCase()
+  return /^[a-f0-9]{32}$/i.test(stripped)
+    ? md5Hex(bytes) === stripped.toLowerCase()
+    : false
 }
 
 /**
@@ -197,24 +173,18 @@ export async function verifyResumedPart(
  * `verifyResumedPart` before skipping any bytes or returning a completed file.
  */
 export async function fingerprintFile(file: File): Promise<string> {
-  const headSlice = file.slice(0, Math.min(SAMPLE_BYTES, file.size))
-  const tailStart = Math.max(SAMPLE_BYTES, file.size - SAMPLE_BYTES)
-  const tailSlice =
-    file.size > SAMPLE_BYTES ? file.slice(tailStart, file.size) : null
-
-  const [headBuf, tailBuf] = await Promise.all([
-    headSlice.arrayBuffer(),
-    tailSlice ? tailSlice.arrayBuffer() : Promise.resolve(new ArrayBuffer(0)),
-  ])
-  const meta = new TextEncoder().encode(
-    `${file.name}\0${file.size}\0${file.lastModified}\0`
-  )
+  const head = file.slice(0, Math.min(SAMPLE_BYTES, file.size))
+  const tail =
+    file.size > SAMPLE_BYTES
+      ? file.slice(Math.max(SAMPLE_BYTES, file.size - SAMPLE_BYTES), file.size)
+      : null
   const combined = new Uint8Array(
-    meta.byteLength + headBuf.byteLength + tailBuf.byteLength
+    await new Blob([
+      `${file.name}\0${file.size}\0${file.lastModified}\0`,
+      head,
+      ...(tail ? [tail] : []),
+    ]).arrayBuffer()
   )
-  combined.set(meta, 0)
-  combined.set(new Uint8Array(headBuf), meta.byteLength)
-  combined.set(new Uint8Array(tailBuf), meta.byteLength + headBuf.byteLength)
   return sha256Hex(combined)
 }
 
@@ -240,9 +210,17 @@ export function resumeOptionsDigest(options: UploadOptions): string | null {
   })
 }
 
+const storageKey = (accountId: string) => `${STORAGE_PREFIX}${accountId}`
+
+const matchesSession = (
+  entry: SavedResumeSession,
+  fingerprint: string,
+  optionsDigest: string
+) => entry.fingerprint === fingerprint && entry.optionsDigest === optionsDigest
+
 function readAll(accountId: string): SavedResumeSession[] {
   try {
-    const raw = window.localStorage.getItem(`${STORAGE_PREFIX}${accountId}`)
+    const raw = window.localStorage.getItem(storageKey(accountId))
     if (!raw) return []
     const parsed = JSON.parse(raw)
     if (!Array.isArray(parsed)) return []
@@ -267,13 +245,10 @@ function writeAll(accountId: string, entries: SavedResumeSession[]) {
   try {
     const bounded = entries.slice(-MAX_ENTRIES)
     if (!bounded.length) {
-      window.localStorage.removeItem(`${STORAGE_PREFIX}${accountId}`)
+      window.localStorage.removeItem(storageKey(accountId))
       return
     }
-    window.localStorage.setItem(
-      `${STORAGE_PREFIX}${accountId}`,
-      JSON.stringify(bounded)
-    )
+    window.localStorage.setItem(storageKey(accountId), JSON.stringify(bounded))
   } catch {
     /* Private windows or full storage simply skip cross-reload resume. */
   }
@@ -287,10 +262,7 @@ export function rememberResumeSession(
   const filtered = readAll(accountId).filter(
     (entry) =>
       entry.uploadId !== session.uploadId &&
-      !(
-        entry.fingerprint === session.fingerprint &&
-        entry.optionsDigest === session.optionsDigest
-      )
+      !matchesSession(entry, session.fingerprint, session.optionsDigest)
   )
   filtered.push(session)
   writeAll(accountId, filtered)
@@ -303,10 +275,8 @@ export function lookupResumeSession(
 ): SavedResumeSession | null {
   if (!accountId) return null
   return (
-    readAll(accountId).find(
-      (entry) =>
-        entry.fingerprint === fingerprint &&
-        entry.optionsDigest === optionsDigest
+    readAll(accountId).find((entry) =>
+      matchesSession(entry, fingerprint, optionsDigest)
     ) ?? null
   )
 }
@@ -324,10 +294,5 @@ export function forgetResumeSession(
 export function clearAccountResumeSessions(
   accountId: string | null | undefined
 ) {
-  if (!accountId) return
-  try {
-    window.localStorage.removeItem(`${STORAGE_PREFIX}${accountId}`)
-  } catch {
-    /* Ignore storage access denials. */
-  }
+  if (accountId) writeAll(accountId, [])
 }

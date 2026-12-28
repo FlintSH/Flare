@@ -14,19 +14,26 @@ import { recognizeStoredImage } from './recognizer'
 
 const logger = loggers.ocr
 
+const DELETED: OCRResult = {
+  success: false,
+  error: 'The file was deleted',
+  unreadable: true,
+}
+
 export async function processImageOCRTask({
   filePath,
   fileId,
   onLines,
   byIndexer,
 }: OCRTask): Promise<OCRResult> {
-  // Not a reading of the image: the file stays unread, and waits in the
-  // indexing queue to be read once the model is there. The indexer already
-  // has a request and keeps it unless Pause took it away.
-  if (!(await ocrModelUsable())) {
+  const wait = async (): Promise<OCRResult> => {
     if (!byIndexer) await askWorker(fileId)
     return { success: false, error: NO_MODEL, waiting: true }
   }
+  // Not a reading of the image: the file stays unread, and waits in the
+  // indexing queue to be read once the model is there. The indexer already
+  // has a request and keeps it unless Pause took it away.
+  if (!(await ocrModelUsable())) return wait()
   try {
     // The first image read on a new installation waits for the download.
     await ensureOcrModel()
@@ -35,15 +42,13 @@ export async function processImageOCRTask({
       fileId,
       error: error instanceof Error ? error.message : String(error),
     })
-    if (!byIndexer) await askWorker(fileId)
-    return { success: false, error: NO_MODEL, waiting: true }
+    return wait()
   }
   const file = await prisma.file.findUnique({
     where: { id: fileId },
     select: { name: true, userId: true },
   })
-  if (!file)
-    return { success: false, error: 'The file was deleted', unreadable: true }
+  if (!file) return DELETED
   const target = {
     category: 'ocr',
     targetType: 'file',
@@ -99,8 +104,7 @@ export async function processImageOCRTask({
       await sleep(1000)
       kept = await isKept(fileId)
     }
-    if (!kept)
-      return { success: false, error: 'The file was deleted', unreadable: true }
+    if (!kept) return DELETED
 
     await recordAudit({
       ...target,

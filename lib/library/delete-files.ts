@@ -9,17 +9,24 @@ import type { StorageTarget } from '@/lib/storage/targets'
 
 type Caller = Pick<AuthenticatedUser, 'credential' | 'permissions'>
 
+function parseCount(values: string[], allowZero: boolean, message: string) {
+  const valid =
+    values.length === 1 &&
+    (allowZero ? /^(0|[1-9]\d*)$/ : /^[1-9]\d*$/).test(values[0]) &&
+    Number.isSafeInteger(Number(values[0]))
+  if (!valid) throw new HttpError(400, message)
+  return Number(values[0])
+}
+
 export function confirmedFolderContents(request: Request, user: Caller) {
   const params = new URL(request.url).searchParams
   const values = params.getAll('deleteSubfolders')
   if (!values.length && !params.has('deleteFiles')) return undefined
-  if (
-    values.length !== 1 ||
-    !/^(0|[1-9]\d*)$/.test(values[0]) ||
-    !Number.isSafeInteger(Number(values[0]))
+  const subfolders = parseCount(
+    values,
+    true,
+    'Confirm the number of subfolders to delete.'
   )
-    throw new HttpError(400, 'Confirm the number of subfolders to delete.')
-  const subfolders = Number(values[0])
   const files = confirmedFileCount(request, user, subfolders > 0)
   if (files === undefined)
     throw new HttpError(400, 'Confirm the number of files to delete.')
@@ -38,13 +45,11 @@ export function confirmedFileCount(
       403,
       'You do not have permission to delete these files.'
     )
-  if (
-    values.length !== 1 ||
-    (!(allowEmpty && values[0] === '0') && !/^[1-9]\d*$/.test(values[0])) ||
-    !Number.isSafeInteger(Number(values[0]))
+  return parseCount(
+    values,
+    allowEmpty,
+    'Confirm the number of files to delete.'
   )
-    throw new HttpError(400, 'Confirm the number of files to delete.')
-  return Number(values[0])
 }
 
 /** Caller holds the owner row lock. Queue only the objects actually removed,

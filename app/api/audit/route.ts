@@ -1,18 +1,16 @@
-import type { AuditEvent } from '@prisma/client'
-
 import { AUDIT_UNAVAILABLE, auditPage } from '@/lib/audit/page'
 import { auditQuerySchema } from '@/lib/audit/query'
-import type { AuditPage } from '@/lib/audit/types'
-import { requireSession } from '@/lib/http/access'
 import { HttpError } from '@/lib/http/errors'
-import { routes } from '@/lib/http/route'
 import { ADMIN_PERMISSIONS } from '@/lib/permissions/admin-actions'
+import { sessionRoutes } from '@/lib/utils/route-helpers'
 
-const api = routes('/api/audit', { failure: { message: AUDIT_UNAVAILABLE } })
+const api = sessionRoutes('/api/audit', {
+  permission: ADMIN_PERMISSIONS.readAuditLog,
+  failure: { message: AUDIT_UNAVAILABLE },
+})
 
 export const GET = api(
-  async (request): Promise<AuditPage<AuditEvent>> => {
-    await requireSession(request, ADMIN_PERMISSIONS.readAuditLog)
+  async ({ request }) => {
     const parameters = new URL(request.url).searchParams
     const parsed = auditQuerySchema.safeParse(Object.fromEntries(parameters))
     if (

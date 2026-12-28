@@ -17,26 +17,19 @@ export const legacyAppearanceUpdateSchema = z.object({
   customColors: z
     .record(z.string(), z.string())
     .superRefine((colors, context) => {
+      const add = (message: string, path?: string[]) =>
+        context.addIssue({ code: 'custom', message, ...(path && { path }) })
       const entries = Object.entries(colors)
       if (entries.length > MAX_LEGACY_COLORS)
-        context.addIssue({
-          code: 'custom',
-          message: `Classic appearance supports at most ${MAX_LEGACY_COLORS} colors.`,
-        })
+        add(`Classic appearance supports at most ${MAX_LEGACY_COLORS} colors.`)
       for (const [key, color] of entries) {
         if (!isLegacyColorKey(key))
-          context.addIssue({
-            code: 'custom',
-            path: [key],
-            message:
-              'Classic color names start with a lowercase letter and use only letters and digits.',
-          })
+          add(
+            'Classic color names start with a lowercase letter and use only letters and digits.',
+            [key]
+          )
         else if (legacyColorValue(color) === null)
-          context.addIssue({
-            code: 'custom',
-            path: [key],
-            message: LEGACY_COLOR_MESSAGE,
-          })
+          add(LEGACY_COLOR_MESSAGE, [key])
       }
     })
     .optional(),

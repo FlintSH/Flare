@@ -7,31 +7,20 @@ import {
   userEmailAction,
   userEmailStatusFor,
 } from '@/lib/email/user-actions'
-import { requireSession } from '@/lib/http/access'
-import { readJson } from '@/lib/http/request'
-import { routes } from '@/lib/http/route'
 import { ADMIN_PERMISSIONS } from '@/lib/permissions/admin-actions'
+import { sessionRoutes } from '@/lib/utils/route-helpers'
 
-type Context = { params: Promise<{ id: string }> }
-
-const api = routes('/api/users/[id]/email', emailRoutes)
-
-export const GET = api(async (request, { params }: Context) => {
-  await requireSession(request, ADMIN_PERMISSIONS.manageUserEmail)
-  const { id } = await params
-  return userEmailStatusFor(id)
+const api = sessionRoutes<{ id: string }>('/api/users/[id]/email', {
+  ...emailRoutes,
+  permission: ADMIN_PERMISSIONS.manageUserEmail,
 })
 
-export const POST = api(async (request, { params }: Context) => {
-  const { user: actor } = await requireSession(
-    request,
-    ADMIN_PERMISSIONS.manageUserEmail
-  )
-  const [{ id }, { action }] = await Promise.all([
-    params,
-    readJson(request, z.object({ action: z.enum(USER_EMAIL_ACTIONS) })),
-  ])
-  return userEmailAction(actor.id, id, action, (recipient) =>
-    limitEmailRequest(request, recipient)
-  )
-})
+export const GET = api(({ params: { id } }) => userEmailStatusFor(id))
+
+export const POST = api(
+  ({ request, user: actor, params: { id }, body: { action } }) =>
+    userEmailAction(actor.id, id, action, (recipient) =>
+      limitEmailRequest(request, recipient)
+    ),
+  { schema: z.object({ action: z.enum(USER_EMAIL_ACTIONS) }) }
+)

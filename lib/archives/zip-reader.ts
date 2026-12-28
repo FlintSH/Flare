@@ -4,7 +4,7 @@ import { crc32 } from 'node:zlib'
 import { type ArchiveIndex, normalizeBrowsePath } from './archive-index'
 import type { ByteSource } from './byte-source'
 import { ArchiveError } from './errors'
-import type { ArchiveEntryIssue } from './shared'
+import type { ArchiveEntryIssue, ArchiveTruncation } from './shared'
 import { damagedEntry } from './stream-slice'
 
 const EOCD = 0x06054b50
@@ -80,7 +80,6 @@ async function locate(source: ByteSource): Promise<ZipLayout> {
   const tailStart = source.size - tailLength
   const tail = await source.read(tailStart, tailLength)
   let record = -1
-  let fallback = -1
   for (let index = tail.length - 22; index >= 0; index--) {
     if (tail.readUInt32LE(index) !== EOCD) continue
     const end = index + 22 + tail.readUInt16LE(index + 20)
@@ -89,9 +88,8 @@ async function locate(source: ByteSource): Promise<ZipLayout> {
       break
     }
     // Tolerate trailing bytes after the comment, as unzip does.
-    if (fallback < 0 && end <= tail.length) fallback = index
+    if (record < 0 && end <= tail.length) record = index
   }
-  if (record < 0) record = fallback
   if (record < 0)
     throw damaged(
       'Flare couldn’t find this ZIP archive’s file list. The file may be incomplete, damaged, or not a ZIP archive.'
@@ -159,6 +157,12 @@ export async function indexZip(
   const readable = Math.min(layout.directorySize, limits.directoryBytes)
   const directory = await source.read(layout.directoryStart, readable)
   index.bytesRead = readable
+  const stop = (truncated: ArchiveTruncation | null) => {
+    if (truncated) index.truncated = truncated
+    else if (index.entries.length) index.truncated = 'damaged'
+    else throw damaged()
+  }
+  const shortRead = () => stop(readable < layout.directorySize ? 'size' : null)
   let offset = 0
   for (let count = 0; count < layout.entryCount; count++) {
     // Parsing runs on the main thread; let other requests in now and then.
@@ -166,21 +170,9 @@ export async function indexZip(
       await nextTurn()
       limits.signal?.throwIfAborted()
     }
-    if (index.entries.length >= limits.entries) {
-      index.truncated = 'entries'
-      break
-    }
-    if (offset + 46 > directory.length) {
-      if (readable < layout.directorySize) index.truncated = 'size'
-      else if (index.entries.length) index.truncated = 'damaged'
-      else throw damaged()
-      break
-    }
-    if (directory.readUInt32LE(offset) !== CENTRAL_HEADER) {
-      if (!index.entries.length) throw damaged()
-      index.truncated = 'damaged'
-      break
-    }
+    if (index.entries.length >= limits.entries) return stop('entries')
+    if (offset + 46 > directory.length) return shortRead()
+    if (directory.readUInt32LE(offset) !== CENTRAL_HEADER) return stop(null)
     const flags = directory.readUInt16LE(offset + 8)
     const method = directory.readUInt16LE(offset + 10)
     const checksum = directory.readUInt32LE(offset + 16)
@@ -193,12 +185,7 @@ export async function indexZip(
     let headerOffset = directory.readUInt32LE(offset + 42)
     const nameStart = offset + 46
     const next = nameStart + nameLength + extraLength + commentLength
-    if (next > directory.length) {
-      if (readable < layout.directorySize) index.truncated = 'size'
-      else if (index.entries.length) index.truncated = 'damaged'
-      else throw damaged()
-      break
-    }
+    if (next > directory.length) return shortRead()
     const rawName = directory.subarray(nameStart, nameStart + nameLength)
     const extra = directory.subarray(
       nameStart + nameLength,
@@ -247,10 +234,7 @@ export async function indexZip(
     else if (!directoryEntry && !PREVIEW_ZIP_METHODS.has(method))
       issue ??= 'compression'
     if (normalized.unsafe) issue ??= 'unsafe-path'
-    if (!index.hasRoomFor(normalized.path)) {
-      index.truncated = 'size'
-      break
-    }
+    if (!index.hasRoomFor(normalized.path)) return stop('size')
     const localOffset = headerOffset + layout.shift
     if (
       directoryEntry

@@ -31,24 +31,16 @@ export function parseCookieHeader(header: string | null): Map<string, string> {
     const name = part.slice(0, eqIndex).trim()
     if (!name || cookies.has(name)) continue
 
-    let rawValue = part.slice(eqIndex + 1).trim()
-    if (
-      rawValue.length >= 2 &&
-      rawValue.startsWith('"') &&
-      rawValue.endsWith('"')
-    ) {
-      rawValue = rawValue.slice(1, -1)
-    }
-
-    let value = rawValue
-    if (rawValue.includes('%')) {
+    let value = part.slice(eqIndex + 1).trim()
+    if (value.length >= 2 && value.startsWith('"') && value.endsWith('"'))
+      value = value.slice(1, -1)
+    if (value.includes('%')) {
       try {
-        value = decodeURIComponent(rawValue)
+        value = decodeURIComponent(value)
       } catch {
-        value = rawValue
+        // Keep malformed percent-encoding as sent.
       }
     }
-
     cookies.set(name, value)
   }
 
@@ -64,13 +56,9 @@ export function withRequestContext<T>(
   responseSent: (() => boolean) | undefined,
   run: () => T
 ): T {
-  const context: RequestContext = {
-    request,
-    headers: request.headers,
-    responseSent,
-  }
-  return requestContextStore.run(context, () =>
-    handlerScope.run(new Map(), run)
+  return requestContextStore.run(
+    { request, headers: request.headers, responseSent },
+    () => withRequestScope(run)
   )
 }
 

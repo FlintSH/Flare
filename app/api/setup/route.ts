@@ -67,10 +67,6 @@ export const POST = api(async (request) => {
 
   return {
     success: true,
-    user: {
-      id: user.id,
-      name: user.name,
-      email: user.email,
-    },
+    user: { id: user.id, name: user.name, email: user.email },
   }
 })

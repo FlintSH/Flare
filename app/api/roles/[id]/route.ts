@@ -1,28 +1,19 @@
-import { requireSession } from '@/lib/http/access'
 import { readJson } from '@/lib/http/request'
-import { routes } from '@/lib/http/route'
 import { ADMIN_PERMISSIONS } from '@/lib/permissions/admin-actions'
 import { deleteRole, updateRole } from '@/lib/permissions/roles'
+import { sessionRoutes } from '@/lib/utils/route-helpers'
 
-type Context = { params: Promise<{ id: string }> }
-
-const api = routes('/api/roles/[id]', {
+const api = sessionRoutes<{ id: string }>('/api/roles/[id]', {
+  permission: ADMIN_PERMISSIONS.manageRoles,
   failure: { message: 'Failed to update role' },
 })
 
-export const PATCH = api(async (request, { params }: Context) => {
-  const { user } = await requireSession(request, ADMIN_PERMISSIONS.manageRoles)
-  const { id } = await params
-  return updateRole(user.id, id, await readJson(request, { limit: 32 * 1024 }))
-})
+export const PATCH = api(async ({ request, user, params: { id } }) =>
+  updateRole(user.id, id, await readJson(request, { limit: 32 * 1024 }))
+)
 
 export const DELETE = api(
-  async (request, { params }: Context) => {
-    const { user } = await requireSession(
-      request,
-      ADMIN_PERMISSIONS.manageRoles
-    )
-    const { id } = await params
+  async ({ user, params: { id } }) => {
     await deleteRole(user.id, id)
     return { success: true }
   },

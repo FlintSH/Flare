@@ -54,14 +54,19 @@ export function verifiesNewAccounts(config: EmailConfig) {
  */
 export async function createAccount(
   tx: Prisma.TransactionClient,
-  account: NewAccount,
+  {
+    roleIds: initialRoles,
+    inviteId,
+    firstAdministrator,
+    ...fields
+  }: NewAccount,
   verifyWith?: EmailConfig
 ): Promise<User | null> {
-  if (!(await claimEmail(tx, account.email))) return null
+  if (!(await claimEmail(tx, fields.email))) return null
 
-  const roleIds = [...new Set(account.roleIds ?? [])]
+  const roleIds = [...new Set(initialRoles ?? [])]
   if (!(await isSetupComplete(tx))) {
-    if (!account.firstAdministrator) throw new SetupIncompleteError()
+    if (!firstAdministrator) throw new SetupIncompleteError()
     const { administrator } = await ensureBuiltInRoles(tx)
     if (!roleIds.includes(administrator.id)) roleIds.push(administrator.id)
   }
@@ -69,22 +74,11 @@ export async function createAccount(
     verifyWith && verifiesNewAccounts(verifyWith) ? verifyWith : null
   const created = await tx.user.create({
     data: {
-      email: account.email,
-      name: account.name,
-      image: account.image,
-      password: account.password,
-      oidcSubject: account.oidcSubject,
-      emailVerified: account.emailVerified,
-      emailVerifiedFor: account.emailVerifiedFor,
-      emailVerificationSource: verify
-        ? 'pending_local'
-        : account.emailVerificationSource,
-      emailExempt: account.emailExempt,
+      ...fields,
+      ...(verify && { emailVerificationSource: 'pending_local' }),
       urlId: await newUrlId(tx),
       roles: { connect: roleIds.map((id) => ({ id })) },
-      ...(account.inviteId
-        ? { invite: { connect: { id: account.inviteId } } }
-        : {}),
+      ...(inviteId && { invite: { connect: { id: inviteId } } }),
       uploadToken: newUploadToken(),
     },
   })

@@ -45,25 +45,21 @@ export async function assertPublicIdsFree(
   const others = (await holders(tx, claimed)).filter(
     (holder) => holder.id !== account.id
   )
+  const otherUrlIds = new Set(others.map((holder) => holder.urlId))
+  const otherVanityIds = new Set(others.map((holder) => holder.vanityId))
   if (urlId) {
-    if (others.some((holder) => holder.urlId === urlId))
+    if (otherUrlIds.has(urlId))
       throw new HttpError(400, 'URL ID is already in use')
-    if (
-      account.vanityId === urlId ||
-      others.some((holder) => holder.vanityId === urlId)
-    )
+    if (account.vanityId === urlId || otherVanityIds.has(urlId))
       throw new HttpError(
         400,
         'This URL ID conflicts with an existing vanity URL'
       )
   }
   if (vanityId) {
-    if (others.some((holder) => holder.vanityId === vanityId))
+    if (otherVanityIds.has(vanityId))
       throw new HttpError(400, 'This vanity URL is already taken')
-    if (
-      account.urlId === vanityId ||
-      others.some((holder) => holder.urlId === vanityId)
-    )
+    if (account.urlId === vanityId || otherUrlIds.has(vanityId))
       throw new HttpError(
         400,
         'This vanity URL conflicts with an existing URL ID'

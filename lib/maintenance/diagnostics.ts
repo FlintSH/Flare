@@ -1,6 +1,11 @@
 import { getConfig } from '@/lib/config'
 
 import { getMaintenanceSnapshot } from './health'
+import { pick } from './store'
+
+const PROBE_FIELDS = 'ok checkedAt writeMs readMs deleteMs totalMs'
+const SCAN_FIELDS =
+  'scannedAt durationMs provider truncated objectsScanned referencedObjects skippedRecentCount skippedSymlinks otherTargetFileCount unknownTargetFileCount suspectedUnmount suspectedRestore orphansTotalCount orphansTotalBytes missingCheckSkipped missingTotalCount tempArtifactsTotalCount tempArtifactsTotalBytes unrecognizedS3PrefixCount'
 
 /**
  * Builds a strictly allowlisted, redacted diagnostic JSON bundle suitable for
@@ -9,29 +14,20 @@ import { getMaintenanceSnapshot } from './health'
  */
 export async function buildRedactedDiagnostics() {
   const [snapshot, config] = await Promise.all([
-    getMaintenanceSnapshot({
-      canRun: false,
-      accounts: false,
-      files: false,
-    }),
+    getMaintenanceSnapshot({ canRun: false, accounts: false, files: false }),
     getConfig(),
   ])
 
-  const general = config.settings.general
+  const { general } = config.settings
+  const { checks, database, disk, lastProbe, runtime } = snapshot.systems
+  const { lastScan } = snapshot
   return {
     generatedAt: new Date().toISOString(),
     flare: {
-      version: snapshot.systems.runtime.flareVersion,
-      commit: snapshot.systems.runtime.commit,
-      nodeVersion: snapshot.systems.runtime.nodeVersion,
-      uptimeSeconds: snapshot.systems.runtime.uptimeSeconds,
-      memory: {
-        rssBytes: snapshot.systems.runtime.rssBytes,
-        heapUsedBytes: snapshot.systems.runtime.heapUsedBytes,
-        heapTotalBytes: snapshot.systems.runtime.heapTotalBytes,
-      },
-      publicOriginConfigured: Boolean(snapshot.systems.runtime.publicOrigin),
-      auditRetentionDays: snapshot.systems.runtime.auditRetentionDays,
+      version: runtime.flareVersion,
+      ...pick(runtime, 'commit nodeVersion uptimeSeconds auditRetentionDays'),
+      memory: pick(runtime, 'rssBytes heapUsedBytes heapTotalBytes'),
+      publicOriginConfigured: Boolean(runtime.publicOrigin),
     },
     features: {
       storageProvider: general.storage.provider,
@@ -42,12 +38,12 @@ export async function buildRedactedDiagnostics() {
       visualSearchEnabled: general.visualSearch.enabled,
       quotasEnabled: general.storage.quotas.enabled,
     },
-    checks: snapshot.systems.checks.map((check) => ({
+    checks: checks.map((check) => ({
       id: check.id,
       status: check.status,
       summary:
         check.id === 'public-origin'
-          ? snapshot.systems.runtime.publicOrigin
+          ? runtime.publicOrigin
             ? 'Configured'
             : 'Not configured'
           : check.id === 'storage'
@@ -55,60 +51,13 @@ export async function buildRedactedDiagnostics() {
             : check.summary,
       latencyMs: check.latencyMs ?? null,
     })),
-    database: {
-      latencyMs: snapshot.systems.database.latencyMs,
-      version: snapshot.systems.database.version,
-      sizeBytes: snapshot.systems.database.sizeBytes,
-      largestTables: snapshot.systems.database.largestTables,
-    },
-    disk: snapshot.systems.disk,
-    lastProbe: snapshot.systems.lastProbe
-      ? {
-          ok: snapshot.systems.lastProbe.ok,
-          checkedAt: snapshot.systems.lastProbe.checkedAt,
-          writeMs: snapshot.systems.lastProbe.writeMs,
-          readMs: snapshot.systems.lastProbe.readMs,
-          deleteMs: snapshot.systems.lastProbe.deleteMs,
-          totalMs: snapshot.systems.lastProbe.totalMs,
-        }
-      : null,
-    queues: snapshot.queues.map((q) => ({
-      id: q.id,
-      pending: q.pending,
-      processing: q.processing,
-      failed: q.failed,
-      blocked: q.blocked,
-      oldestPendingAt: q.oldestPendingAt,
-      workerRegistered: q.workerRegistered,
-      workerRunning: q.workerRunning,
-      lastRunAt: q.lastRunAt,
-      lastSucceededAt: q.lastSucceededAt,
-      lastFailedAt: q.lastFailedAt,
-    })),
+    database,
+    disk,
+    lastProbe: lastProbe ? pick(lastProbe, PROBE_FIELDS) : null,
+    queues: snapshot.queues.map(
+      ({ label: _label, workerKey: _workerKey, note: _note, ...q }) => q
+    ),
     hygiene: snapshot.hygiene,
-    lastScan: snapshot.lastScan
-      ? {
-          scannedAt: snapshot.lastScan.scannedAt,
-          durationMs: snapshot.lastScan.durationMs,
-          provider: snapshot.lastScan.provider,
-          truncated: snapshot.lastScan.truncated,
-          objectsScanned: snapshot.lastScan.objectsScanned,
-          referencedObjects: snapshot.lastScan.referencedObjects,
-          skippedRecentCount: snapshot.lastScan.skippedRecentCount,
-          skippedSymlinks: snapshot.lastScan.skippedSymlinks,
-          otherTargetFileCount: snapshot.lastScan.otherTargetFileCount,
-          unknownTargetFileCount: snapshot.lastScan.unknownTargetFileCount,
-          suspectedUnmount: snapshot.lastScan.suspectedUnmount,
-          suspectedRestore: snapshot.lastScan.suspectedRestore,
-          orphansTotalCount: snapshot.lastScan.orphansTotalCount,
-          orphansTotalBytes: snapshot.lastScan.orphansTotalBytes,
-          missingCheckSkipped: snapshot.lastScan.missingCheckSkipped,
-          missingTotalCount: snapshot.lastScan.missingTotalCount,
-          tempArtifactsTotalCount: snapshot.lastScan.tempArtifactsTotalCount,
-          tempArtifactsTotalBytes: snapshot.lastScan.tempArtifactsTotalBytes,
-          unrecognizedS3PrefixCount:
-            snapshot.lastScan.unrecognizedS3PrefixCount,
-        }
-      : null,
+    lastScan: lastScan ? pick(lastScan, SCAN_FIELDS) : null,
   }
 }

@@ -21,8 +21,6 @@ export const GET = api((request) =>
     const { filename, body } = await exportAccountData(userId, {
       signal: request.signal,
     })
-    return new Response(body, {
-      headers: exportHeaders(filename),
-    })
+    return new Response(body, { headers: exportHeaders(filename) })
   })
 )

@@ -55,10 +55,7 @@ export interface InvitePolicyView {
   activeCount: number
 }
 
-export const INVITE_EXPIRY_OPTIONS: readonly {
-  hours: number | null
-  label: string
-}[] = [
+const INVITE_EXPIRY_OPTIONS: { hours: number | null; label: string }[] = [
   { hours: 1, label: '1 hour' },
   { hours: 24, label: '1 day' },
   { hours: 168, label: '7 days' },
@@ -67,15 +64,7 @@ export const INVITE_EXPIRY_OPTIONS: readonly {
   { hours: null, label: 'Never' },
 ]
 
-export const INVITE_USE_OPTIONS: readonly (number | null)[] = [
-  1,
-  5,
-  10,
-  25,
-  50,
-  100,
-  null,
-]
+const INVITE_USE_OPTIONS = [1, 5, 10, 25, 50, 100, null]
 
 /** Revoked and used-up links end permanently; paused links resume if access returns. */
 export function inviteStatus(

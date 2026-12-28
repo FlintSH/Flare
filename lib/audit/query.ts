@@ -3,6 +3,7 @@ import { z } from 'zod'
 
 import { isoDateTimeWithOffset } from '@/lib/utils/iso-datetime'
 
+import type { Words } from './models'
 import { AUDIT_OUTCOMES } from './types'
 
 const filter = z.string().trim().max(200).optional()
@@ -32,34 +33,25 @@ export const auditQuerySchema = z
 /** The filters `GET /api/audit` accepts; it rejects any other query key. */
 export type AuditQuery = z.infer<typeof auditQuerySchema>
 
+const EXACT_FILTERS =
+  'category action outcome actorId targetId requestId'.split(
+    ' '
+  ) as Words<'category action outcome actorId targetId requestId'>[]
+const SEARCH_FIELDS = 'action actorName targetName targetId requestId'.split(
+  ' '
+)
+
 export function auditWhere(filters: AuditQuery): Prisma.AuditEventWhereInput {
-  return {
-    ...(filters.q
-      ? {
-          OR: [
-            'action',
-            'actorName',
-            'targetName',
-            'targetId',
-            'requestId',
-          ].map((key) => ({
-            [key]: { contains: filters.q, mode: 'insensitive' },
-          })),
-        }
-      : {}),
-    ...(filters.category ? { category: filters.category } : {}),
-    ...(filters.action ? { action: filters.action } : {}),
-    ...(filters.outcome ? { outcome: filters.outcome } : {}),
-    ...(filters.actorId ? { actorId: filters.actorId } : {}),
-    ...(filters.targetId ? { targetId: filters.targetId } : {}),
-    ...(filters.requestId ? { requestId: filters.requestId } : {}),
-    ...(filters.from || filters.to
-      ? {
-          createdAt: {
-            gte: filters.from && new Date(filters.from),
-            lte: filters.to && new Date(filters.to),
-          },
-        }
-      : {}),
-  }
+  const where: Prisma.AuditEventWhereInput = {}
+  if (filters.q)
+    where.OR = SEARCH_FIELDS.map((key) => ({
+      [key]: { contains: filters.q, mode: 'insensitive' },
+    }))
+  for (const key of EXACT_FILTERS) if (filters[key]) where[key] = filters[key]
+  if (filters.from || filters.to)
+    where.createdAt = {
+      gte: filters.from && new Date(filters.from),
+      lte: filters.to && new Date(filters.to),
+    }
+  return where
 }

@@ -1,6 +1,4 @@
 import { randomUUID } from 'node:crypto'
-import { lstat, readdir } from 'node:fs/promises'
-import { join } from 'node:path'
 
 import { recordAudit } from '@/lib/audit'
 import { getConfig } from '@/lib/config'
@@ -15,15 +13,17 @@ import { CHUNK_SESSION_TTL_MS } from '@/lib/uploads/chunks'
 
 import { formatStorageTargetSummary } from './health'
 import {
-  LOCAL_MULTIPART_DIR,
   classifyStoragePath,
   collectProtectedReferences,
+  inspectLocalMultipartDir,
+  listUnreferencedMultipartDirNames,
   normalizeCanonicalPath,
 } from './references'
 import {
   type StoredMissingFile,
   type StoredOrphanCandidate,
   type StoredStorageScan,
+  pick,
   readStoredScan,
   saveStoredScan,
 } from './store'
@@ -33,30 +33,6 @@ const MAX_STORED_ORPHANS = 2000
 const MAX_STORED_MISSING = 500
 const MAX_STORED_TEMP = 500
 const FILE_PAGE = 5_000
-
-async function measureDirSummary(
-  dir: string
-): Promise<{ size: number; newestMtimeMs: number }> {
-  let size = 0
-  let newestMtimeMs = 0
-  let entries: string[]
-  try {
-    entries = await readdir(dir)
-  } catch {
-    return { size: 0, newestMtimeMs: 0 }
-  }
-  for (const name of entries) {
-    try {
-      const info = await lstat(join(dir, name))
-      if (info.isSymbolicLink() || !info.isFile()) continue
-      size += info.size
-      if (info.mtimeMs > newestMtimeMs) newestMtimeMs = info.mtimeMs
-    } catch {
-      /* Ignore concurrently removed part. */
-    }
-  }
-  return { size, newestMtimeMs }
-}
 
 /**
  * Compares every file record with the listed paths: which objects belong to a
@@ -186,11 +162,8 @@ export async function runStorageIntegrityScan(): Promise<StoredStorageScan> {
   const {
     referenced: referencedByFiles,
     total: fileCount,
-    otherTargetFileCount,
-    unknownTargetFileCount,
     activeTargetFileCount,
-    missingTotalCount,
-    missingFiles,
+    ...fileStats
   } = await compareFiles(
     new Set(listing.objects.map((obj) => obj.path)),
     target,
@@ -270,11 +243,9 @@ export async function runStorageIntegrityScan(): Promise<StoredStorageScan> {
     .sort((a, b) => b.bytes - a.bytes)
 
   // Inspect expired local chunk sessions & orphaned local multipart directories.
-  // Track every upload ID referenced by a session metadata file (active or expired)
+  // `refs.activeUploadIds` holds every session metadata upload ID (active or expired)
   // so an expired session is not double-counted alongside its multipart directory.
-  const trackedLocalUploadIds = new Set<string>()
   for (const session of refs.chunkSessions) {
-    trackedLocalUploadIds.add(session.s3UploadId)
     if (startedAt - session.lastActivity > CHUNK_SESSION_TTL_MS) {
       addTempArtifact({
         id: `session:${session.id}`,
@@ -287,26 +258,16 @@ export async function runStorageIntegrityScan(): Promise<StoredStorageScan> {
   }
 
   if (storage.kind === 'local') {
-    const mpDirs = await readdir(LOCAL_MULTIPART_DIR).catch(() => [])
-    for (const dirName of mpDirs) {
-      if (!/^local-[A-Za-z0-9-]+$/.test(dirName)) continue
-      if (trackedLocalUploadIds.has(dirName)) continue
-      const fullDir = join(LOCAL_MULTIPART_DIR, dirName)
-      let dirInfo: Awaited<ReturnType<typeof lstat>>
-      try {
-        dirInfo = await lstat(fullDir)
-      } catch {
-        continue
-      }
-      if (!dirInfo.isDirectory() || dirInfo.isSymbolicLink()) continue
-      const summary = await measureDirSummary(fullDir)
-      const newest = Math.max(dirInfo.mtimeMs, summary.newestMtimeMs)
-      if (newest > cutoffMs) continue
+    for (const dirName of await listUnreferencedMultipartDirNames(
+      refs.activeUploadIds
+    )) {
+      const summary = await inspectLocalMultipartDir(dirName).catch(() => null)
+      if (!summary || summary.newestMtimeMs > cutoffMs) continue
       addTempArtifact({
         id: `local-mp:${dirName}`,
         kind: 'orphaned_multipart_dir',
         size: summary.size,
-        modifiedAt: new Date(newest).toISOString(),
+        modifiedAt: new Date(summary.newestMtimeMs).toISOString(),
         label: `Abandoned local upload parts (${dirName})`,
       })
     }
@@ -343,7 +304,7 @@ export async function runStorageIntegrityScan(): Promise<StoredStorageScan> {
     !missingCheckSkipped &&
     activeTargetFileCount > 0 &&
     (listing.objects.length === 0 ||
-      missingTotalCount / activeTargetFileCount > 0.5)
+      fileStats.missingTotalCount / activeTargetFileCount > 0.5)
 
   const restoreReasons: string[] = []
   if (orphansTotalCount > 0 && fileCount === 0) {
@@ -398,8 +359,7 @@ export async function runStorageIntegrityScan(): Promise<StoredStorageScan> {
     referencedObjects,
     skippedRecentCount,
     skippedSymlinks: listing.skippedSymlinks,
-    otherTargetFileCount,
-    unknownTargetFileCount,
+    ...fileStats,
     suspectedUnmount,
     suspectedRestore,
     restoreReasons,
@@ -408,8 +368,6 @@ export async function runStorageIntegrityScan(): Promise<StoredStorageScan> {
     orphans,
     orphanPrefixes,
     missingCheckSkipped,
-    missingTotalCount,
-    missingFiles,
     tempArtifactsTotalCount,
     tempArtifactsTotalBytes,
     tempArtifacts,
@@ -425,19 +383,10 @@ export async function runStorageIntegrityScan(): Promise<StoredStorageScan> {
     action: 'maintenance.scan',
     targetType: 'setting',
     targetName: 'Maintenance',
-    details: {
-      scanId: scan.scanId,
-      provider: scan.provider,
-      objectsScanned: scan.objectsScanned,
-      orphansTotalCount: scan.orphansTotalCount,
-      orphansTotalBytes: scan.orphansTotalBytes,
-      missingTotalCount: scan.missingTotalCount,
-      unknownTargetFileCount: scan.unknownTargetFileCount,
-      tempArtifactsTotalCount: scan.tempArtifactsTotalCount,
-      truncated: scan.truncated,
-      suspectedUnmount: scan.suspectedUnmount,
-      suspectedRestore: scan.suspectedRestore,
-    },
+    details: pick(
+      scan,
+      'scanId provider objectsScanned orphansTotalCount orphansTotalBytes missingTotalCount unknownTargetFileCount tempArtifactsTotalCount truncated suspectedUnmount suspectedRestore'
+    ),
   })
   return scan
 }

@@ -3,7 +3,7 @@ import { createInflateRaw } from 'node:zlib'
 
 import type { ArchiveIndex, IndexedEntry } from './archive-index'
 import type { ByteSource } from './byte-source'
-import { gzipDiscard, openGzipRange } from './gzip-reader'
+import { openGzipRange } from './gzip-reader'
 import { sliceStream } from './stream-slice'
 import { zipDataOffset } from './zip-reader'
 
@@ -20,7 +20,8 @@ export function discardedBefore(
 ) {
   if (index.format === 'tar') return 0
   if (index.format === 'zip') return entry.method === 0 ? 0 : start
-  return gzipDiscard(index.gzip, entry.offset + start, entry.offset + end)
+  const from = entry.offset + start
+  return from - (index.gzip?.resumeFor(from, entry.offset + end)?.output ?? 0)
 }
 
 /**

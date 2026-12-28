@@ -18,42 +18,17 @@ import {
 } from './stream-slice'
 
 /** Media a browser may render inline from an archive; never active documents. */
-const INLINE_MEDIA: Record<string, string> = {
-  'image/png': 'image/png',
+const INLINE_ALIASES: Record<string, string> = {
   'image/apng': 'image/png',
-  'image/jpeg': 'image/jpeg',
-  'image/gif': 'image/gif',
-  'image/webp': 'image/webp',
-  'image/avif': 'image/avif',
-  'image/bmp': 'image/bmp',
-  'image/x-icon': 'image/x-icon',
-  'video/mp4': 'video/mp4',
   'video/x-m4v': 'video/mp4',
-  'video/quicktime': 'video/quicktime',
-  'video/webm': 'video/webm',
   'video/matroska': 'video/x-matroska',
-  'video/ogg': 'video/ogg',
-  'audio/mpeg': 'audio/mpeg',
-  'audio/mp4': 'audio/mp4',
   'audio/x-m4a': 'audio/mp4',
-  'audio/aac': 'audio/aac',
-  'audio/wav': 'audio/wav',
-  'audio/ogg': 'audio/ogg',
-  'audio/flac': 'audio/flac',
 }
-
-export function entryIssueError(entry: IndexedEntry) {
-  return entry.issue
-    ? new ArchiveError(ARCHIVE_ISSUE_MESSAGES[entry.issue], 415)
-    : null
-}
-
-function tooFarIn() {
-  return new ArchiveError(
-    'This file is too far into a compressed archive for Flare to read. Download the whole archive to open it.',
-    413
+const INLINE_MEDIA = new Set(
+  'image/png image/jpeg image/gif image/webp image/avif image/bmp image/x-icon video/mp4 video/quicktime video/webm video/ogg audio/mpeg audio/mp4 audio/aac audio/wav audio/ogg audio/flac'.split(
+    ' '
   )
-}
+)
 
 /** One satisfiable byte range with an exclusive end, or null to send the whole entry. */
 export function parseByteRange(
@@ -82,7 +57,10 @@ export async function entryMediaType(
         )
       )
     : undefined
-  entry.mediaType = (detected && INLINE_MEDIA[detected.mime]) || null
+  const mime = detected?.mime
+  entry.mediaType = mime
+    ? (INLINE_ALIASES[mime] ?? (INLINE_MEDIA.has(mime) ? mime : null))
+    : null
   return entry.mediaType
 }
 
@@ -144,11 +122,14 @@ export async function entryResponse(options: {
     void source.close().catch(() => {})
   }
   try {
-    const issue = entryIssueError(entry)
-    if (issue) throw issue
+    if (entry.issue)
+      throw new ArchiveError(ARCHIVE_ISSUE_MESSAGES[entry.issue], 415)
     const { discardBytes } = ARCHIVE_BROWSE_LIMITS
     if (discardedBefore(index, entry, 0, entry.size) > discardBytes)
-      throw tooFarIn()
+      throw new ArchiveError(
+        'This file is too far into a compressed archive for Flare to read. Download the whole archive to open it.',
+        413
+      )
     let range = parseByteRange(options.range, entry.size)
     const common = {
       'Accept-Ranges': 'bytes',
@@ -176,10 +157,12 @@ export async function entryResponse(options: {
       : null
     const start = range?.start ?? 0
     const end = range?.end ?? entry.size
+    const length = end - start
+    const status = range ? 206 : 200
     const headers = {
       ...common,
       'Content-Type': mediaType ?? 'application/octet-stream',
-      'Content-Length': String(end - start),
+      'Content-Length': String(length),
       'Content-Disposition': contentDisposition(
         entry.path,
         mediaType ? 'inline' : 'attachment'
@@ -190,18 +173,18 @@ export async function entryResponse(options: {
     }
     if (options.head) {
       finish()
-      return new Response(null, { status: range ? 206 : 200, headers })
+      return new Response(null, { status, headers })
     }
     const stream = await openEntryRange(source, index, entry, start, end)
     activeStream = stream
     // Reads of up to 8 MiB finish before any header is sent, while the
     // process has room for them, so damage becomes a clear error instead of
     // a cut-off body, and Bun sends their length.
-    const room = reserveSizedBody(end - start)
+    const room = reserveSizedBody(length)
     if (room) {
-      let held = false
+      let body: Awaited<ReturnType<typeof readSizedBody>>
       try {
-        const body = await readSizedBody(stream, end - start, {
+        body = await readSizedBody(stream, length, {
           idleMs: ARCHIVE_IDLE_MS,
           signal,
           stalled: storageStalled,
@@ -209,26 +192,20 @@ export async function entryResponse(options: {
         })
         if (body) {
           signal.throwIfAborted()
-          await options.prepared?.(start, end - start)
-          finish()
-          const response = new Response(body, {
-            status: range ? 206 : 200,
-            headers,
-          })
-          room.holdUntilSent()
-          held = true
-          return response
+          await options.prepared?.(start, length)
         }
-        // Storage or decompression is slow: stream it instead, from the
-        // bytes already read, which keep the room until it has been sent.
-        room.holdUntilSent()
-        held = true
-      } finally {
-        if (!held) room.release()
+      } catch (error) {
+        room.release()
+        throw error
+      }
+      room.holdUntilSent()
+      if (body) {
+        finish()
+        return new Response(body, { status, headers })
       }
     }
     signal.throwIfAborted()
-    await options.prepared?.(start, end - start)
+    await options.prepared?.(start, length)
     signal.throwIfAborted()
     if (stream.destroyed || stream.closed)
       throw new ArchiveError(
@@ -240,11 +217,8 @@ export async function entryResponse(options: {
     signal.addEventListener('abort', onAbort, { once: true })
     // Listen only after the web stream owns the reader, so this listener
     // never starts the flow itself.
-    let idle = setTimeout(onAbort, IDLE_ENTRY_STREAM_MS)
-    const active = () => {
-      clearTimeout(idle)
-      idle = setTimeout(onAbort, IDLE_ENTRY_STREAM_MS)
-    }
+    const idle = setTimeout(onAbort, IDLE_ENTRY_STREAM_MS)
+    const active = () => idle.refresh()
     stream.on('data', active)
     stream.on(SLICE_PROGRESS, active)
     const done = () => {
@@ -253,7 +227,7 @@ export async function entryResponse(options: {
       finish()
     }
     stream.once('close', done)
-    return new Response(body, { status: range ? 206 : 200, headers })
+    return new Response(body, { status, headers })
   } catch (error) {
     activeStream?.destroy()
     finish()

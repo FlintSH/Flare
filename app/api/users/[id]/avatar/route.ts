@@ -8,9 +8,6 @@ const api = routes('/api/users/[id]/avatar')
 
 export const DELETE = api(async (request, { params }: Context) => {
   const { user: actor } = await requireSession(request, 'users.update')
-  const { id } = await params
-
-  await removeAvatar(actor.id, id)
-
+  await removeAvatar(actor.id, (await params).id)
   return new Response(null, { status: 204 })
 })

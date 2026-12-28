@@ -1,5 +1,4 @@
 import { Prisma } from '@prisma/client'
-import { readFileSync } from 'node:fs'
 
 import {
   deepFreeze,
@@ -17,6 +16,7 @@ import {
   decryptSecret,
   encryptSecret,
   isEncryptedSecret,
+  readEnvOrFile,
 } from '@/lib/security/secret-box'
 
 import { emailCapabilities } from './eligibility'
@@ -50,16 +50,7 @@ export function resolveEmailConfig(
   const config = emailConfigSchema.parse(saved ?? {})
   const managedFields: string[] = []
   for (const { path, name, value: fallback } of emailOverrides(config)) {
-    let value = env[name]
-    if (env[`${name}_FILE`]) {
-      if (value !== undefined)
-        throw new Error(`Set only one of ${name} and ${name}_FILE`)
-      try {
-        value = readFileSync(env[`${name}_FILE`]!, 'utf8').trimEnd()
-      } catch (cause) {
-        throw new Error(`Could not read ${name}_FILE`, { cause })
-      }
-    }
+    const value = readEnvOrFile(name, env)
     if (value === undefined) continue
     let parsed: unknown = value
     if (typeof fallback === 'boolean') {
@@ -91,6 +82,12 @@ export function resolveEmailConfig(
   return { config: emailConfigSchema.parse(config), managedFields }
 }
 
+const parseSavedEmail = (value: unknown) =>
+  emailConfigSchema.parse(
+    (value as { settings?: { email?: unknown } } | null | undefined)?.settings
+      ?.email ?? {}
+  )
+
 export async function getSavedEmailConfig(
   client: Pick<Prisma.TransactionClient, 'config'> = prisma
 ): Promise<EmailConfig> {
@@ -100,14 +97,15 @@ export async function getSavedEmailConfig(
     client === prisma
       ? (await readSavedConfigRow())?.value
       : await readSavedConfigValue(client)
-  const settings = (value as { settings?: { email?: unknown } } | null)
-    ?.settings
   // Database errors deliberately propagate instead of relaxing a saved policy.
-  return emailConfigSchema.parse(settings?.email ?? {})
+  return parseSavedEmail(value)
 }
 
-function validateEffectiveConfig(saved: EmailConfig): EmailConfig {
-  const config = resolveEmailConfig(saved).config
+export function validateEffectiveConfig(
+  saved: EmailConfig,
+  options?: { testDelivery?: boolean }
+): EmailConfig {
+  const config = resolveEmailConfig(saved, process.env, options).config
   validateEnabledEmail(config)
   if (config.enabled) assertEmailEncryptionKey()
   return config
@@ -129,6 +127,18 @@ function effectiveConfig(saved: EmailConfig): EmailConfig {
   }
 }
 
+const copyPolicyState = (
+  target: EmailConfig['verification'],
+  {
+    requiredSince,
+    graceEndsAt,
+    appliedMode,
+  }: Pick<
+    EmailConfig['verification'],
+    'requiredSince' | 'graceEndsAt' | 'appliedMode'
+  >
+) => Object.assign(target, { requiredSince, graceEndsAt, appliedMode })
+
 /** Read policy under the same lock as settings writers, before taking user locks. */
 export async function getEmailConfigForUpdate(
   tx: Prisma.TransactionClient
@@ -137,11 +147,8 @@ export async function getEmailConfigForUpdate(
   const saved = await getSavedEmailConfig(tx)
   const config = effectiveConfig(saved)
   if (config.verification.appliedMode !== effectiveVerificationMode(config)) {
-    const transition = transitionEmailPolicy(saved, config)
     // Persist only server-owned transition state, never environment overrides.
-    saved.verification.requiredSince = transition.requiredSince
-    saved.verification.graceEndsAt = transition.graceEndsAt
-    saved.verification.appliedMode = transition.appliedMode
+    copyPolicyState(saved.verification, transitionEmailPolicy(saved, config))
     if (await replaceSavedConfigSection(tx, 'email', saved))
       return effectiveConfig(saved)
   }
@@ -160,10 +167,7 @@ export async function getEmailConfig(): Promise<EmailConfig> {
   const row = await readSavedConfigRow()
   const cached = row && effectiveConfigs.get(row)
   if (cached) return cached
-  const settings = (
-    row?.value as { settings?: { email?: unknown } } | null | undefined
-  )?.settings
-  const config = effectiveConfig(emailConfigSchema.parse(settings?.email ?? {}))
+  const config = effectiveConfig(parseSavedEmail(row?.value))
   // A mutation uses getEmailConfigForUpdate directly, keeping policy stable until
   // commit. Ordinary reads take the lock only to record an environment transition.
   if (config.verification.appliedMode !== effectiveVerificationMode(config))
@@ -233,28 +237,25 @@ export async function prepareEmailConfig(
       throw new EmailHttpError(
         'SMTP host, port, security, and username cannot be changed while the SMTP password is managed by the environment'
       )
-  } else {
-    if (clearPassword) candidate.smtp.password = ''
-    else if (!candidate.smtp.password) {
-      if (previous.smtp.password && smtpTargetChanged)
-        throw new EmailHttpError(
-          'Re-enter or clear the SMTP password when changing the SMTP host, port, security, or username'
-        )
-      candidate.smtp.password = previous.smtp.password
-    } else {
-      if (isEncryptedSecret(candidate.smtp.password))
-        throw new EmailHttpError(
-          'Enter a new SMTP password, not an encrypted value'
-        )
-      candidate.smtp.password = encryptSecret(
-        candidate.smtp.password,
-        SMTP_PURPOSE
+  } else if (clearPassword) {
+    candidate.smtp.password = ''
+  } else if (!candidate.smtp.password) {
+    if (previous.smtp.password && smtpTargetChanged)
+      throw new EmailHttpError(
+        'Re-enter or clear the SMTP password when changing the SMTP host, port, security, or username'
       )
-    }
+    candidate.smtp.password = previous.smtp.password
+  } else {
+    if (isEncryptedSecret(candidate.smtp.password))
+      throw new EmailHttpError(
+        'Enter a new SMTP password, not an encrypted value'
+      )
+    candidate.smtp.password = encryptSecret(
+      candidate.smtp.password,
+      SMTP_PURPOSE
+    )
   }
-  candidate.verification.requiredSince = previous.verification.requiredSince
-  candidate.verification.graceEndsAt = previous.verification.graceEndsAt
-  candidate.verification.appliedMode = previous.verification.appliedMode
+  copyPolicyState(candidate.verification, previous.verification)
   return {
     candidate,
     previous,
@@ -303,15 +304,14 @@ export async function saveEmailConfig(
     if (
       effective.enabled &&
       effective.verification.mode === 'all_users' &&
-      previous.verification.appliedMode !== 'all_users'
-    ) {
-      if (!options.applyToExisting)
-        throw new VerifyEveryoneUnconfirmed(redactEmailConfig(effective))
-    }
-    const transition = transitionEmailPolicy(previous, effective)
-    candidate.verification.requiredSince = transition.requiredSince
-    candidate.verification.graceEndsAt = transition.graceEndsAt
-    candidate.verification.appliedMode = transition.appliedMode
+      previous.verification.appliedMode !== 'all_users' &&
+      !options.applyToExisting
+    )
+      throw new VerifyEveryoneUnconfirmed(redactEmailConfig(effective))
+    copyPolicyState(
+      candidate.verification,
+      transitionEmailPolicy(previous, effective)
+    )
     const finalConfig = validateEffectiveConfig(candidate)
     if (finalConfig.enabled && finalConfig.verification.mode === 'all_users') {
       await assertAccessibleAdministrator(tx, finalConfig)

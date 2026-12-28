@@ -20,45 +20,37 @@ export function transitionAppearance(
     )
   }
   const next = { ...current, revision: current.revision + 1 }
+  const publish = (
+    published: AppearanceDocument,
+    draft: AppearanceDocument | null = null
+  ): CustomizationState => ({
+    ...next,
+    previous: current.published,
+    published,
+    draft,
+    publishedAt: now,
+  })
   switch (command.action) {
     case 'save':
       return { ...next, draft: command.document }
     case 'import':
-      return {
-        ...next,
-        draft: command.pack.appearance,
-      }
+      return { ...next, draft: command.pack.appearance }
     case 'discard':
       return { ...next, draft: null }
     case 'publish':
-      return {
-        ...next,
-        previous: current.published,
-        published: command.document,
-        draft: null,
-        publishedAt: now,
-      }
+      return publish(command.document)
     case 'reset-theme':
-      return {
-        ...next,
-        previous: current.published,
-        published: { ...current.published, theme: DEFAULT_APPEARANCE.theme },
-        // A saved draft keeps its identity and sharing edits.
-        draft: current.draft
+      // A saved draft keeps its identity and sharing edits.
+      return publish(
+        { ...current.published, theme: DEFAULT_APPEARANCE.theme },
+        current.draft
           ? { ...current.draft, theme: DEFAULT_APPEARANCE.theme }
-          : null,
-        publishedAt: now,
-      }
+          : null
+      )
     case 'restore':
       if (!current.previous)
         throw new HttpError(400, 'There is no previous appearance to restore.')
-      return {
-        ...next,
-        published: current.previous,
-        previous: current.published,
-        draft: null,
-        publishedAt: now,
-      }
+      return publish(current.previous)
   }
 }
 

@@ -166,20 +166,12 @@ export function normalizeBrowsePath(raw: string): {
   path: string
   unsafe: boolean
 } {
-  let value = raw.replace(/[\p{Cc}\p{Cf}]/gu, '\uFFFD')
-  let unsafe = false
-  if (value.includes('\\')) {
-    unsafe = true
-    value = value.replace(/\\/g, '/')
-  }
-  if (/^[a-z]:/i.test(value)) {
-    unsafe = true
-    value = value.slice(2)
-  }
-  if (value.startsWith('/')) {
-    unsafe = true
-    value = value.replace(/^\/+/, '')
-  }
+  const base = raw.replace(/[\p{Cc}\p{Cf}]/gu, '\uFFFD')
+  let value = base
+    .replace(/\\/g, '/')
+    .replace(/^[a-z]:/i, '')
+    .replace(/^\/+/, '')
+  let unsafe = value !== base
   while (value.startsWith('./')) value = value.slice(2)
   // One trailing slash marks a directory; anything else is an empty segment.
   value = value.replace(/\/$/, '')

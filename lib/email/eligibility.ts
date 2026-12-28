@@ -3,7 +3,6 @@ import { localSignInAllowed } from '@/lib/config/oidc'
 import { emailLinkAvailable } from './links'
 import {
   type EmailPolicyUser,
-  type VerificationMode,
   effectiveVerificationMode,
   hasVerifiedEmail,
   requiresEmailVerification,
@@ -25,130 +24,69 @@ export interface EmailStatusUser extends EmailPolicyUser {
   pendingEmail: string | null
 }
 
-/** `GET /api/auth/email/capabilities`, which anyone may ask. */
-export interface EmailCapabilities {
-  enabled: boolean
-  /** Password recovery by email, which enforced SSO turns off. */
-  recoveryEnabled: boolean
-  /** The mode in force: `off` while email is disabled. */
-  verificationMode: VerificationMode
-}
-
-/** `GET /api/users/{id}/email`: an account's email, for an administrator. */
-export interface UserEmailStatus {
-  verified: boolean
-  exempt: boolean
-  required: boolean
-  pendingEmail: string | null
-  canResend: boolean
-}
-
-/** `GET /api/auth/email/status`: the signed-in account's email and what it may do with it. */
-export interface AccountEmailStatus {
-  enabled: boolean
-  recoveryEnabled: boolean
-  /** The saved mode, also while email is disabled. */
-  verificationMode: VerificationMode
-  verified: boolean
-  exempt: boolean
-  required: boolean
-  pendingEmail: string | null
-  /** Address changes are on for this instance. */
-  canChangeEmail: boolean
-  canEnroll: boolean
-  canResend: boolean
-  requiresPassword: boolean
-  requiresOldEmail: boolean
-  resendSeconds: number
-  /** The instance's all-user grace end, whether or not it applies to this account. */
-  graceEndsAt: string | null
-  /** This account may ask for a new address now; see `canRequestEmailChange`. */
-  canRequestChange: boolean
-  /** When this account must verify its address to keep access, or null. */
-  verifyBy: string | null
-}
-
-export function emailChangesEnabled(config: EmailConfig) {
-  return emailLinkAvailable(config, 'change')
-}
+export const emailChangesEnabled = (config: EmailConfig) =>
+  emailLinkAvailable(config, 'change')
 
 /** The current address must approve a change, and it can't before it is verified. */
-export function currentAddressMustVerify(
+export const currentAddressMustVerify = (
   user: EmailPolicyUser,
   config: EmailConfig
-) {
-  return config.changes.requireOldEmail && !hasVerifiedEmail(user, config)
-}
-
-export function canRequestEmailChange(
-  user: EmailPolicyUser,
-  config: EmailConfig
-) {
-  return emailChangesEnabled(config) && !currentAddressMustVerify(user, config)
-}
+) => config.changes.requireOldEmail && !hasVerifiedEmail(user, config)
 
 /** Whether a verification link can be sent again: the account enrolled its address and hasn't verified it yet. */
-export function canResendVerification(
+export const canResendVerification = (
   user: EmailPolicyUser,
   config: EmailConfig
-) {
-  return (
-    config.enabled &&
-    !hasVerifiedEmail(user, config) &&
-    user.emailVerificationSource === 'pending_local'
-  )
-}
+) =>
+  config.enabled &&
+  !hasVerifiedEmail(user, config) &&
+  user.emailVerificationSource === 'pending_local'
 
-export function passwordRecoveryAvailable(
+export const passwordRecoveryAvailable = (
   config: EmailConfig,
   sso: SsoSettings
-) {
-  return emailLinkAvailable(config, 'reset') && localSignInAllowed(sso)
-}
+) => emailLinkAvailable(config, 'reset') && localSignInAllowed(sso)
 
-export function emailCapabilities(
-  config: EmailConfig,
-  sso: SsoSettings
-): EmailCapabilities {
-  return {
-    enabled: config.enabled,
-    recoveryEnabled: passwordRecoveryAvailable(config, sso),
-    verificationMode: effectiveVerificationMode(config),
-  }
-}
+export const emailCapabilities = (config: EmailConfig, sso: SsoSettings) => ({
+  enabled: config.enabled,
+  recoveryEnabled: passwordRecoveryAvailable(config, sso),
+  verificationMode: effectiveVerificationMode(config),
+})
 
-export function userEmailStatus(
+export const userEmailStatus = (
   user: Omit<EmailStatusUser, 'password'>,
   config: EmailConfig
-): UserEmailStatus {
-  return {
-    verified: hasVerifiedEmail(user, config),
-    exempt: user.emailExempt,
-    required: requiresEmailVerification(user, config),
-    pendingEmail: user.pendingEmail,
-    canResend: canResendVerification(user, config),
-  }
-}
+) => ({
+  verified: hasVerifiedEmail(user, config),
+  exempt: user.emailExempt,
+  required: requiresEmailVerification(user, config),
+  pendingEmail: user.pendingEmail,
+  canResend: canResendVerification(user, config),
+})
 
 export function accountEmailStatus(
   user: EmailStatusUser,
   config: EmailConfig,
   sso: SsoSettings
-): AccountEmailStatus {
-  const { canResend, ...state } = userEmailStatus(user, config)
+) {
+  const status = userEmailStatus(user, config)
+  const canChangeEmail = emailChangesEnabled(config)
   return {
-    enabled: config.enabled,
-    recoveryEnabled: passwordRecoveryAvailable(config, sso),
+    ...emailCapabilities(config, sso),
+    // The saved mode, also while email is disabled.
     verificationMode: config.verification.mode,
-    ...state,
-    canChangeEmail: emailChangesEnabled(config),
-    canEnroll: config.enabled && !state.verified,
-    canResend,
+    ...status,
+    canChangeEmail,
+    canEnroll: config.enabled && !status.verified,
     requiresPassword: Boolean(user.password),
     requiresOldEmail: config.changes.requireOldEmail,
     resendSeconds: RESEND_SECONDS,
     graceEndsAt: config.verification.graceEndsAt,
-    canRequestChange: canRequestEmailChange(user, config),
+    canRequestChange: canChangeEmail && !currentAddressMustVerify(user, config),
     verifyBy: verificationDeadline(user, config),
   }
 }
+
+export type EmailCapabilities = ReturnType<typeof emailCapabilities>
+export type UserEmailStatus = ReturnType<typeof userEmailStatus>
+export type AccountEmailStatus = ReturnType<typeof accountEmailStatus>

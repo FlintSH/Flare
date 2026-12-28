@@ -26,8 +26,7 @@ export function rememberTimeline(
   key: string,
   view: Omit<RememberedTimeline, 'at'>
 ) {
-  for (const [other, kept] of views)
-    if (kept.scope !== view.scope) views.delete(other)
+  forgetTimelines(view.scope)
   views.delete(key)
   views.set(key, { ...view, at: Date.now() })
   while (views.size > VIEWS) views.delete(views.keys().next().value!)

@@ -37,21 +37,6 @@ export interface SystemCheck {
   latencyMs?: number
 }
 
-export interface TableSizeStat {
-  name: string
-  totalBytes: number
-}
-
-export interface DiskBreakdown {
-  trackedFilesBytes: number
-  dataExportsBytes: number
-  modelsBytes: number
-  tempUploadsBytes: number
-  orphansBytes: number | null
-  localDiskTotalBytes: number | null
-  localDiskFreeBytes: number | null
-}
-
 export interface StorageProbeResult {
   ok: boolean
   checkedAt: string
@@ -96,13 +81,6 @@ export interface QueueStatus {
   note?: string
 }
 
-export interface UnusedModelInfo {
-  id: string
-  name: string
-  purpose: string
-  bytes: number
-}
-
 export interface HygieneSummary {
   videoFrames: {
     cachedCount: number
@@ -119,7 +97,12 @@ export interface HygieneSummary {
     driftedUsers: number
     totalDeltaMb: number
   }
-  unusedModels: UnusedModelInfo[]
+  unusedModels: {
+    id: string
+    name: string
+    purpose: string
+    bytes: number
+  }[]
 }
 
 export interface RuntimeInfo {
@@ -170,11 +153,6 @@ export interface TempUploadArtifact {
   label: string
 }
 
-export interface ScanDelta {
-  previousScannedAt: string
-  orphanCountDelta: number
-}
-
 export interface StorageScanReport {
   scanId: string
   scannedAt: string
@@ -206,7 +184,7 @@ export interface StorageScanReport {
   s3MultipartTruncated: boolean
   unrecognizedS3PrefixCount: number
   unrecognizedS3Prefixes: PrefixSummary[]
-  delta: ScanDelta | null
+  delta: { previousScannedAt: string; orphanCountDelta: number } | null
 }
 
 export interface MaintenanceSnapshot {
@@ -221,9 +199,17 @@ export interface MaintenanceSnapshot {
       latencyMs: number | null
       version: string | null
       sizeBytes: number | null
-      largestTables: TableSizeStat[]
+      largestTables: { name: string; totalBytes: number }[]
     }
-    disk: DiskBreakdown
+    disk: {
+      trackedFilesBytes: number
+      dataExportsBytes: number
+      modelsBytes: number
+      tempUploadsBytes: number
+      orphansBytes: number | null
+      localDiskTotalBytes: number | null
+      localDiskFreeBytes: number | null
+    }
     lastProbe: StorageProbeResult | null
     runtime: RuntimeInfo
   }

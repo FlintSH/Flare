@@ -39,17 +39,11 @@ export const OCR_REQUEST_WAIT_MS = 60_000
 export const OCR_FAILURE_COOLDOWN_MS = 5 * 60_000
 const REMEMBERED_FAILURES = 1_000
 
-export type OCRRequestOutcome =
+type OCRRequestOutcome =
   | { status: 'done'; result: OCRResult }
-  /** Still queued or running when the wait ended; it continues in the background. */
-  | { status: 'pending' }
-  /** Too many on-demand requests are already waiting. */
-  | { status: 'busy' }
-  /** The requester's budget for starting recognition is spent. */
+  | { status: 'pending' | 'busy' | 'ended' }
   | { status: 'limited'; retryAfterSeconds: number }
   | { status: 'failed-recently'; retryAfterMs: number }
-  /** With `joinOnly`: no reading of the file is queued or running. */
-  | { status: 'ended' }
 
 /** A spent budget point, or how long to wait when the budget is used up. */
 export type OCRAdmission =
@@ -180,8 +174,8 @@ class OCRQueue {
     const existing = this.inFlight.get(task.fileId)
     if (existing) return existing
 
-    let settle!: (result: OCRResult) => void
-    const done = new Promise<OCRResult>((resolve) => (settle = resolve))
+    const { promise: done, resolve: settle } =
+      Promise.withResolvers<OCRResult>()
     this.inFlight.set(task.fileId, done)
 
     const context = auditContext.getStore()
@@ -204,31 +198,27 @@ class OCRQueue {
 
   private rememberFailure(fileId: string) {
     this.failures.delete(fileId)
-    if (this.failures.size >= REMEMBERED_FAILURES) {
-      const oldest = this.failures.keys().next().value
-      if (oldest !== undefined) this.failures.delete(oldest)
-    }
+    if (this.failures.size >= REMEMBERED_FAILURES)
+      this.failures.delete(this.failures.keys().next().value!)
     this.failures.set(fileId, Date.now())
   }
 
   private async processQueue() {
     if (this.busy) return
     this.busy = true
-    for (;;) {
-      const task = this.queue.shift()
-      if (!task) break
-
-      let result: OCRResult
-      try {
-        result = await auditContext.run(task.audit, () =>
-          processImageOCRTask(task)
-        )
-      } catch (error) {
-        logger.error(`OCR processing failed for file ${task.filePath}`, error, {
-          fileId: task.fileId,
+    for (let task = this.queue.shift(); task; task = this.queue.shift()) {
+      const result = await auditContext
+        .run(task.audit, () => processImageOCRTask(task))
+        .catch((error): OCRResult => {
+          logger.error(
+            `OCR processing failed for file ${task.filePath}`,
+            error,
+            {
+              fileId: task.fileId,
+            }
+          )
+          return { success: false, error: 'OCR processing failed' }
         })
-        result = { success: false, error: 'OCR processing failed' }
-      }
 
       if (result.success) this.failures.delete(task.fileId)
       // Waiting for the model says nothing about the image.

@@ -2,7 +2,6 @@ import { z } from 'zod'
 
 import {
   ConfigValidationError,
-  FlareConfig,
   SETTINGS_NOT_SAVED,
   getConfig,
   isPlainObject,
@@ -20,6 +19,7 @@ const settingsPatch = z.object({ settings: z.unknown().optional() })
 
 const api = routes('/api/settings', {
   envelope: 'api',
+  respond: apiResponse,
   // A body these routes can't read is answered like settings the schema refuses.
   invalid: () => new ConfigValidationError(),
 })
@@ -33,13 +33,11 @@ export const GET = api(async (request) => {
     }),
     getConfig(),
   ])
-  if (
-    !user ||
+  return !user ||
     !hasPermission(user, 'settings.read') ||
     user.credential !== 'session'
-  )
-    return apiResponse(publicSettings(config))
-  return apiResponse<FlareConfig>(redactSettings(config))
+    ? publicSettings(config)
+    : redactSettings(config)
 })
 
 export const PATCH = api(
@@ -49,7 +47,7 @@ export const PATCH = api(
     if (!isPlainObject(settings))
       throw new HttpError(400, 'Choose settings to update')
     await patchSettings(user, settings as SettingsPatch)
-    return apiResponse({ message: 'Settings updated successfully' })
+    return { message: 'Settings updated successfully' }
   },
   { failure: { message: SETTINGS_NOT_SAVED } }
 )

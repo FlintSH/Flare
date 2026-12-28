@@ -9,18 +9,9 @@ import {
 
 export type { AppRouterInstance, NavigateOptions }
 
-export function useRouter(): AppRouterInstance {
-  return useRouterContext().router
-}
-
-export function usePathname(): string {
-  return useRouterContext().pathname
-}
-
-export function useSearchParams(): URLSearchParams {
-  return useRouterContext().searchParams
-}
-
-export function useLinkStatus(): { pending: boolean } {
-  return useContext(LinkStatusContext)
-}
+export const useRouter = (): AppRouterInstance => useRouterContext().router
+export const usePathname = (): string => useRouterContext().pathname
+export const useSearchParams = (): URLSearchParams =>
+  useRouterContext().searchParams
+export const useLinkStatus = (): { pending: boolean } =>
+  useContext(LinkStatusContext)

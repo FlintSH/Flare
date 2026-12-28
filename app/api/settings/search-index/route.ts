@@ -1,6 +1,4 @@
 import { recordAudit } from '@/lib/audit'
-import { requireSession } from '@/lib/http/access'
-import { routes } from '@/lib/http/route'
 import { ADMIN_PERMISSIONS } from '@/lib/permissions/admin-actions'
 import { namesVisibleTo } from '@/lib/permissions/catalog'
 import {
@@ -8,54 +6,47 @@ import {
   queueExistingFiles,
   searchIndexStatus,
 } from '@/lib/search/visual/indexer'
+import { sessionRoutes } from '@/lib/utils/route-helpers'
 
-const audit = (action: string, files: number) =>
-  recordAudit({
-    category: 'settings',
-    action,
-    targetType: 'setting',
-    targetName: 'Search indexing',
-    details: { files },
-  })
+const api = sessionRoutes('/api/settings/search-index')
 
-const api = routes('/api/settings/search-index')
+const mutate = (
+  key: 'queued' | 'cleared',
+  run: () => Promise<number>,
+  message: string
+) =>
+  api(
+    async ({ user }) => {
+      const files = await run()
+      await recordAudit({
+        category: 'settings',
+        action: `search_index.${key}`,
+        targetType: 'setting',
+        targetName: 'Search indexing',
+        details: { files },
+      })
+      return {
+        [key]: files,
+        status: await searchIndexStatus(namesVisibleTo(user)),
+      }
+    },
+    { permission: ADMIN_PERMISSIONS.manageSearchIndex, failure: { message } }
+  )
 
 /**
  * How far indexing for search has come, across every account's files. Counts
  * are for any settings reader, account and file names only for some.
  */
-export const GET = api(async (request) => {
-  const { user } = await requireSession(
-    request,
-    ADMIN_PERMISSIONS.readSearchIndex
-  )
-  return searchIndexStatus(namesVisibleTo(user))
+export const GET = api(({ user }) => searchIndexStatus(namesVisibleTo(user)), {
+  permission: ADMIN_PERMISSIONS.readSearchIndex,
 })
 
 /** Queues every existing file that search hasn't read yet. */
-export const POST = api(
-  async (request) => {
-    const { user } = await requireSession(
-      request,
-      ADMIN_PERMISSIONS.manageSearchIndex
-    )
-    const queued = await queueExistingFiles()
-    await audit('search_index.queued', queued)
-    return { queued, status: await searchIndexStatus(namesVisibleTo(user)) }
-  },
-  { failure: { message: 'Could not queue files for indexing' } }
+export const POST = mutate(
+  'queued',
+  queueExistingFiles,
+  'Could not queue files for indexing'
 )
 
 /** Takes every waiting file off the queue. */
-export const DELETE = api(
-  async (request) => {
-    const { user } = await requireSession(
-      request,
-      ADMIN_PERMISSIONS.manageSearchIndex
-    )
-    const cleared = await clearQueue()
-    await audit('search_index.cleared', cleared)
-    return { cleared, status: await searchIndexStatus(namesVisibleTo(user)) }
-  },
-  { failure: { message: 'Could not stop indexing' } }
-)
+export const DELETE = mutate('cleared', clearQueue, 'Could not stop indexing')

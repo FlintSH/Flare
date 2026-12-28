@@ -21,8 +21,7 @@ import { parseInput, readJson } from '@/lib/http/request'
 import { loggers } from '@/lib/logger'
 import { startIntervalWorker } from '@/lib/runtime/interval-worker'
 import { safeJoin, validatePathSegment } from '@/lib/security/paths'
-import { getStorageProvider } from '@/lib/storage'
-import type { StorageProvider } from '@/lib/storage'
+import { type StorageProvider, getStorageProvider } from '@/lib/storage'
 import { isMissingObject } from '@/lib/storage/missing'
 import {
   LocalStorageProvider,
@@ -30,11 +29,11 @@ import {
 } from '@/lib/storage/providers/local'
 import { getStorageProviderForTarget } from '@/lib/storage/target-provider'
 import {
+  type StorageTarget,
   parseStorageTarget,
   s3StorageTarget,
   sameStorageTarget,
 } from '@/lib/storage/targets'
-import type { StorageTarget } from '@/lib/storage/targets'
 
 import { assertFits, uploadCapacity } from './capacity'
 import { MAX_UPLOAD_PARTS, PROXY_MAX_PART_BYTES } from './defaults'
@@ -43,28 +42,34 @@ import { uploadLinks } from './links'
 import {
   UploadError,
   applyUploadOverrides,
+  hasConflictingSetting,
   requestUploadOptions,
   resolveUploadOptions,
-  sameOption,
-  tokenFixesUploads,
   tokenUploadOptions,
 } from './options'
-import {
-  type ResolvedUploadOptions,
-  UPLOAD_SETTING_KEYS,
-  uploadRequestOptionFields,
-} from './schema'
+import { type ResolvedUploadOptions, uploadRequestOptionFields } from './schema'
 
 /** Every start loads this file for its cleanup, and publishing takes large packages. */
 const loadPublishing = () => import('./finalize')
 
-const TEMP_DIR = join(process.cwd(), 'tmp', 'uploads')
+export const CHUNK_TEMP_DIR = join(process.cwd(), 'tmp', 'uploads')
 /** Keep paused or interrupted chunk sessions resumable for 24 hours of inactivity. */
 export const CHUNK_SESSION_TTL_MS = 24 * 60 * 60 * 1000
 /** Local part uploads stream directly to disk, so parts up to 1 GiB use negligible RAM. */
 export const LOCAL_MAX_PART_BYTES = 1024 * 1024 * 1024
 /** Browser direct-to-S3 presigned PUT part ceiling (10,000 parts easily covers 5 TiB). */
 export const S3_DIRECT_MAX_PART_BYTES = 1024 * 1024 * 1024
+
+const isNoSuchUpload = (error: unknown) =>
+  error instanceof Error && error.name === 'NoSuchUpload'
+
+export async function listMetadataFiles(ignoreErrors = false) {
+  const names = await readdir(CHUNK_TEMP_DIR).catch((error: unknown) => {
+    if (ignoreErrors || isMissingObject(error)) return []
+    throw error
+  })
+  return names.filter((name) => /^meta-[a-z0-9]+$/.test(name))
+}
 
 /**
  * Removes the sessions nobody touched for 24 hours and frees their parts. A
@@ -79,11 +84,10 @@ export async function sweepExpiredSessions(deadline = Infinity) {
       error,
     })
   // The directory is created on the first chunk upload.
-  for (const name of await readdir(TEMP_DIR).catch(() => [])) {
+  for (const name of await listMetadataFiles(true)) {
     if (Date.now() >= deadline) break
-    if (!/^meta-[a-z0-9]+$/.test(name)) continue
     const metadata = await readUploadMetadataFile(
-      safeJoin(TEMP_DIR, name)
+      safeJoin(CHUNK_TEMP_DIR, name)
     ).catch((error) => warn(name, error))
     if (!metadata || !expired(metadata)) continue
     const id = name.slice('meta-'.length)
@@ -102,16 +106,11 @@ export async function sweepExpiredSessions(deadline = Infinity) {
 /** Frees local parts whose session is gone, as after a container was replaced. */
 export async function sweepAbandonedParts() {
   const known = new Set<string>()
-  const names = await readdir(TEMP_DIR).catch(
-    (error: NodeJS.ErrnoException) => {
-      if (error.code === 'ENOENT') return []
-      throw error
-    }
-  )
-  for (const name of names) {
-    if (!/^meta-[a-z0-9]+$/.test(name)) continue
+  for (const name of await listMetadataFiles()) {
     // One that can't be read ends the sweep: nobody knows which parts it has.
-    const metadata = await readUploadMetadataFile(safeJoin(TEMP_DIR, name))
+    const metadata = await readUploadMetadataFile(
+      safeJoin(CHUNK_TEMP_DIR, name)
+    )
     if (!metadata) continue
     if (typeof metadata.s3UploadId !== 'string')
       throw new Error(`The upload session ${name} is damaged`)
@@ -139,18 +138,33 @@ const expired = ({ lastActivity }: UploadMetadata) =>
 
 function metadataPath(id: string): string {
   if (!/^[a-z0-9]{1,100}$/.test(id)) throw new UploadError('Invalid upload ID.')
-  return safeJoin(TEMP_DIR, `meta-${validatePathSegment(id)}`)
+  return safeJoin(CHUNK_TEMP_DIR, `meta-${validatePathSegment(id)}`)
 }
 
-async function readUploadMetadataFile(
+export async function readUploadMetadataFile(
   path: string
 ): Promise<UploadMetadata | null> {
   try {
     return JSON.parse(await readFile(path, 'utf8')) as UploadMetadata
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null
+    if (isMissingObject(error)) return null
     throw error
   }
+}
+
+type PartRef = { ETag: string; PartNumber: number }
+
+async function hasCommittedFile(
+  db: Pick<Prisma.TransactionClient, 'file'>,
+  { userId, fileKey: path }: Pick<UploadMetadata, 'userId' | 'fileKey'>,
+  id?: string
+) {
+  return Boolean(
+    await db.file.findFirst({
+      where: { ...(id && { id }), userId, path },
+      select: { id: true },
+    })
+  )
 }
 
 /**
@@ -168,7 +182,7 @@ async function discardAbandonedUpload(path: string, metadata: UploadMetadata) {
       ])
       if (object.status === 'rejected' && !isMissingObject(object.reason))
         throw object.reason
-      if (parts.status === 'rejected' && parts.reason?.name !== 'NoSuchUpload')
+      if (parts.status === 'rejected' && !isNoSuchUpload(parts.reason))
         throw parts.reason
     }
   } catch (error) {
@@ -179,8 +193,8 @@ async function discardAbandonedUpload(path: string, metadata: UploadMetadata) {
   }
   // Another sweep may have finished it too. Old sessions without a target
   // cannot be retried against a known location.
-  await unlink(path).catch((error: NodeJS.ErrnoException) => {
-    if (error.code !== 'ENOENT') throw error
+  await unlink(path).catch((error: unknown) => {
+    if (!isMissingObject(error)) throw error
   })
   return target !== null
 }
@@ -196,10 +210,7 @@ async function forgetExpiredSession(id: string) {
     const fresh = await readUploadMetadataFile(path)
     if (!fresh) return { active: false }
     if (!expired(fresh)) return { active: true }
-    const finished = await tx.file.findFirst({
-      where: { userId: fresh.userId, path: fresh.fileKey },
-      select: { id: true },
-    })
+    const finished = await hasCommittedFile(tx, fresh)
     if (finished) await unlink(path)
     return { active: false, abandoned: finished ? undefined : fresh }
   })
@@ -256,19 +267,52 @@ export async function getUploadStorage(metadata: UploadMetadata) {
   return storage
 }
 
+function matchingRecordedParts(
+  stored: Record<string, RecordedPart> | undefined,
+  parts: readonly PartRef[]
+): Record<string, RecordedPart> {
+  const matched: Record<string, RecordedPart> = {}
+  for (const { PartNumber: number, ETag } of parts) {
+    const part = stored?.[number]
+    if (part?.etag === ETag) matched[number] = { ...part }
+  }
+  return matched
+}
+
+function finishAssembly(
+  metadata: UploadMetadata,
+  parts: Record<string, RecordedPart>
+) {
+  metadata.assembly = 'joined'
+  metadata.parts = parts
+  delete metadata.joiningPartVersions
+  delete metadata.joiningParts
+}
+
+function storageSessionFields(
+  kind: StorageProvider['kind'],
+  lastActivity: number
+) {
+  return {
+    storageProvider: kind,
+    maxPartSize: kind === 'local' ? LOCAL_MAX_PART_BYTES : PROXY_MAX_PART_BYTES,
+    ...(kind === 's3' && { directMaxPartSize: S3_DIRECT_MAX_PART_BYTES }),
+    expiresAt: new Date(lastActivity + CHUNK_SESSION_TTL_MS).toISOString(),
+  }
+}
+
 function verifiedLocalParts(
   metadata: UploadMetadata,
+  requested?: PartRef[],
   snapshotParts = metadata.joiningParts,
-  snapshotVersions = metadata.joiningPartVersions,
-  requested?: { ETag: string; PartNumber: number }[]
+  snapshotVersions = metadata.joiningPartVersions
 ): Record<string, RecordedPart> {
   if (!snapshotParts || !snapshotVersions) return {}
-  const requestedEtags = requested
-    ? new Map(requested.map(({ PartNumber: n, ETag }) => [String(n), ETag]))
-    : null
+  const candidates = requested
+    ? matchingRecordedParts(snapshotParts, requested)
+    : snapshotParts
   const verified: Record<string, RecordedPart> = {}
-  for (const [part, joined] of Object.entries(snapshotParts)) {
-    if (requestedEtags && requestedEtags.get(part) !== joined.etag) continue
+  for (const [part, joined] of Object.entries(candidates)) {
     const current = metadata.parts?.[part]
     if (
       current &&
@@ -297,26 +341,37 @@ export async function getUploadMetadata(
       metadata.fileKey
     )
     if (object && !object.isSymlink) {
-      metadata.assembly = 'joined'
       // Assembly stopped before `recordAssembly` could run. Keep only parts
       // from the pre-join snapshot whose version, ETag, and digest stayed
       // unchanged while storage was copying bytes.
-      metadata.parts = verifiedLocalParts(metadata)
-      delete metadata.joiningPartVersions
-      delete metadata.joiningParts
+      finishAssembly(metadata, verifiedLocalParts(metadata))
     }
   }
   return metadata
 }
 
 export async function saveUploadMetadata(id: string, metadata: UploadMetadata) {
-  if (!/^[a-z0-9]{1,100}$/.test(id)) throw new UploadError('Invalid upload ID.')
-  const filename = `meta-${validatePathSegment(id)}`
-  const path = safeJoin(TEMP_DIR, filename)
-  const temporary = safeJoin(TEMP_DIR, `${filename}.${randomUUID()}.tmp`)
-  await mkdir(TEMP_DIR, { recursive: true, mode: 0o700 })
+  const path = metadataPath(id)
+  const temporary = `${path}.${randomUUID()}.tmp`
+  await mkdir(CHUNK_TEMP_DIR, { recursive: true, mode: 0o700 })
   await writeFile(temporary, JSON.stringify(metadata), { mode: 0o600 })
   await rename(temporary, path)
+}
+
+async function saveActiveMetadata(id: string, metadata: UploadMetadata) {
+  metadata.lastActivity = Date.now()
+  await saveUploadMetadata(id, metadata)
+  return metadata
+}
+
+function withLockedMetadata<T>(
+  user: AuthenticatedUser,
+  id: string,
+  action: (metadata: UploadMetadata, tx: Prisma.TransactionClient) => Promise<T>
+) {
+  return withUploadLock(id, async (tx) =>
+    action(await requireUploadMetadata(user, id, tx), tx)
+  )
 }
 
 export async function requireUploadMetadata(
@@ -325,18 +380,11 @@ export async function requireUploadMetadata(
   db: Pick<Prisma.TransactionClient, 'file'> = prisma
 ) {
   const metadata = await getUploadMetadata(id)
-  if (!metadata || metadata.userId !== user.id)
-    throw new UploadError('Upload not found.', 404)
   if (
-    metadata.publishedFileId &&
-    !(await db.file.findFirst({
-      where: {
-        id: metadata.publishedFileId,
-        userId: user.id,
-        path: metadata.fileKey,
-      },
-      select: { id: true },
-    }))
+    !metadata ||
+    metadata.userId !== user.id ||
+    (metadata.publishedFileId &&
+      !(await hasCommittedFile(db, metadata, metadata.publishedFileId)))
   )
     throw new UploadError('Upload not found.', 404)
   if (
@@ -344,24 +392,13 @@ export async function requireUploadMetadata(
     metadata.options?.profileId !== user.apiToken.profileId
   )
     throw new UploadError('This token cannot access this upload profile.', 403)
-  if (
-    user.apiToken &&
-    !user.apiToken.profileId &&
-    tokenFixesUploads(user.apiToken)
-  ) {
+  if (user.apiToken && !user.apiToken.profileId) {
     const tokenOptions = tokenUploadOptions(user.apiToken)
-    if (tokenOptions) {
-      for (const key of UPLOAD_SETTING_KEYS) {
-        if (
-          tokenOptions[key] !== undefined &&
-          !sameOption(tokenOptions[key], metadata.options?.[key])
-        )
-          throw new UploadError(
-            'This token cannot access this upload session.',
-            403
-          )
-      }
-    }
+    if (tokenOptions && hasConflictingSetting(tokenOptions, metadata.options))
+      throw new UploadError(
+        'This token cannot access this upload session.',
+        403
+      )
   }
   return metadata
 }
@@ -388,19 +425,7 @@ export async function initializeChunkUpload(
   // A path in `filename` names the file, never a storage location.
   const filename = uploadDisplayName(requestedName)
   if (!filename) throw new UploadError('Invalid filename.')
-  const selection = requestUploadOptions(req)
-  if (
-    selection.profileId !== undefined &&
-    bodyOptions.profileId !== undefined &&
-    selection.profileId !== bodyOptions.profileId
-  )
-    throw new UploadError('Conflicting profile selections.')
-  if (
-    selection.folderId !== undefined &&
-    bodyOptions.folderId !== undefined &&
-    selection.folderId !== bodyOptions.folderId
-  )
-    throw new UploadError('Conflicting upload folder selections.')
+  const selection = requestUploadOptions(req, bodyOptions)
   const options = await resolveUploadOptions(user, {
     ...bodyOptions,
     ...selection,
@@ -458,27 +483,18 @@ export async function initializeChunkUpload(
   return {
     uploadId,
     fileKey: destination.filePath,
-    storageProvider: storage.kind,
-    maxPartSize:
-      storage.kind === 'local' ? LOCAL_MAX_PART_BYTES : PROXY_MAX_PART_BYTES,
-    ...(storage.kind === 's3' && {
-      directMaxPartSize: S3_DIRECT_MAX_PART_BYTES,
-    }),
-    expiresAt: new Date(now + CHUNK_SESSION_TTL_MS).toISOString(),
+    ...storageSessionFields(storage.kind, now),
   }
 }
 
 /** Bumps session activity under the session lock without clobbering concurrent part updates. */
-export async function touchUploadSession(
+export function touchUploadSession(
   user: AuthenticatedUser,
   id: string
 ): Promise<UploadMetadata> {
-  return withUploadLock(id, async (tx) => {
-    const metadata = await requireUploadMetadata(user, id, tx)
-    metadata.lastActivity = Date.now()
-    await saveUploadMetadata(id, metadata)
-    return metadata
-  })
+  return withLockedMetadata(user, id, (metadata) =>
+    saveActiveMetadata(id, metadata)
+  )
 }
 
 /**
@@ -486,38 +502,22 @@ export async function touchUploadSession(
  * starts copying bytes. A concurrent join never overwrites an existing
  * snapshot with newer replacement versions.
  */
-async function beginLocalJoin(
+function beginLocalJoin(
   user: AuthenticatedUser,
   id: string,
-  parts: { ETag: string; PartNumber: number }[]
+  parts: PartRef[]
 ): Promise<UploadMetadata> {
-  return withUploadLock(id, async (tx) => {
-    const metadata = await requireUploadMetadata(user, id, tx)
-    if (metadata.assembly === 'joined') {
-      metadata.lastActivity = Date.now()
-      await saveUploadMetadata(id, metadata)
-      return metadata
-    }
-    if (metadata.assembly !== 'joining') {
-      metadata.assembly = 'joining'
-      metadata.joiningPartVersions = { ...metadata.localPartVersions }
-      const snapshot: Record<string, RecordedPart> = {}
-      for (const { PartNumber: number, ETag } of parts) {
-        const part = metadata.parts?.[number]
-        if (part?.etag === ETag) snapshot[number] = { ...part }
+  return withLockedMetadata(user, id, (metadata) => {
+    if (metadata.assembly !== 'joined') {
+      if (metadata.assembly !== 'joining') {
+        metadata.assembly = 'joining'
+        metadata.joiningPartVersions = { ...metadata.localPartVersions }
+        metadata.joiningParts = matchingRecordedParts(metadata.parts, parts)
+      } else {
+        metadata.joiningParts = verifiedLocalParts(metadata, parts)
       }
-      metadata.joiningParts = snapshot
-    } else {
-      metadata.joiningParts = verifiedLocalParts(
-        metadata,
-        metadata.joiningParts,
-        metadata.joiningPartVersions,
-        parts
-      )
     }
-    metadata.lastActivity = Date.now()
-    await saveUploadMetadata(id, metadata)
-    return metadata
+    return saveActiveMetadata(id, metadata)
   })
 }
 
@@ -598,8 +598,7 @@ export function recordUploadedPart(
       ...fresh.parts,
       [partNumber]: { etag, size, ...(sha256 && { sha256 }) },
     }
-    fresh.lastActivity = Date.now()
-    await saveUploadMetadata(id, fresh)
+    await saveActiveMetadata(id, fresh)
   })
 }
 
@@ -614,31 +613,19 @@ async function updatePartRecord(
   initialMetadata: UploadMetadata,
   update: (fresh: UploadMetadata) => Promise<void>
 ): Promise<void> {
-  let alreadyComplete = false
   try {
-    await withUploadLock(id, async (transaction) => {
-      const fresh = await requireUploadMetadata(user, id, transaction)
-      if (fresh.assembly === 'joined' || fresh.publishedFileId) {
-        alreadyComplete = true
-        assertAcceptsParts(fresh)
-      }
-      if (
-        await transaction.file.findFirst({
-          where: { userId: user.id, path: fresh.fileKey },
-          select: { id: true },
-        })
-      ) {
-        alreadyComplete = true
+    await withLockedMetadata(user, id, async (fresh, transaction) => {
+      assertAcceptsParts(fresh)
+      if (await hasCommittedFile(transaction, fresh))
         throw new UploadError('This upload is already complete.', 409)
-      }
       await update(fresh)
     })
   } catch (error) {
     // If the upload was cancelled or completed while this part was streaming to
     // local disk, clean up the recreated part directory rather than leaving an orphan.
     if (
-      alreadyComplete ||
-      (error instanceof UploadError && error.status === 404)
+      error instanceof UploadError &&
+      (error.status === 404 || error.status === 409)
     ) {
       const storage = await getUploadStorage(initialMetadata).catch(() => null)
       if (storage?.kind === 'local')
@@ -655,17 +642,10 @@ async function updatePartRecord(
 
 function effectiveOptionsSummary(metadata: UploadMetadata) {
   const opts = metadata.options
-  const rawExpires: unknown = opts?.expiresAt
-  const expiresAt =
-    rawExpires instanceof Date
-      ? rawExpires.toISOString()
-      : typeof rawExpires === 'string'
-        ? rawExpires
-        : null
   return {
     visibility: opts?.visibility ?? metadata.visibility,
     expiration: opts?.expiration ?? 'DISABLED',
-    expiresAt,
+    expiresAt: typeof opts?.expiresAt === 'string' ? opts.expiresAt : null,
     expiryAction: opts?.expiryAction ?? 'DELETE',
     profileId: opts?.profileId ?? null,
     folderId: opts?.folderId ?? null,
@@ -697,8 +677,7 @@ export async function getChunkUploadStatus(
       : await storage
           .listUploadedParts(initial.fileKey, initial.s3UploadId)
           .catch((error: unknown) => {
-            if (error instanceof Error && error.name === 'NoSuchUpload')
-              return null
+            if (isNoSuchUpload(error)) return null
             loggers.files.warn(
               'Could not list multipart parts from storage; falling back to session metadata',
               { error }
@@ -710,14 +689,12 @@ export async function getChunkUploadStatus(
   // and take the final part hashes from the same session it finished.
   const { metadata, file } = committed
     ? { metadata: await requireUploadMetadata(user, id), file: committed }
-    : await withUploadLock(id, async (tx) => {
-        const metadata = await requireUploadMetadata(user, id, tx)
+    : await withLockedMetadata(user, id, async (metadata, tx) => {
         const file = await tx.file.findFirst({ where })
         if (file) return { metadata, file }
         if (listed === null && metadata.assembly !== 'joined')
           throw new UploadError('Upload not found.', 404)
-        metadata.lastActivity = Date.now()
-        await saveUploadMetadata(id, metadata)
+        await saveActiveMetadata(id, metadata)
         return { metadata, file: null }
       })
 
@@ -737,15 +714,7 @@ export async function getChunkUploadStatus(
     filename: metadata.filename,
     size: metadata.totalSize,
     ...(metadata.partSize !== undefined && { partSize: metadata.partSize }),
-    storageProvider: storage.kind,
-    maxPartSize:
-      storage.kind === 'local' ? LOCAL_MAX_PART_BYTES : PROXY_MAX_PART_BYTES,
-    ...(storage.kind === 's3' && {
-      directMaxPartSize: S3_DIRECT_MAX_PART_BYTES,
-    }),
-    expiresAt: new Date(
-      metadata.lastActivity + CHUNK_SESSION_TTL_MS
-    ).toISOString(),
+    ...storageSessionFields(storage.kind, metadata.lastActivity),
     effectiveOptions: effectiveOptionsSummary(metadata),
   }
   if (file)
@@ -764,9 +733,7 @@ export async function getChunkUploadStatus(
         const rec = recorded[part.PartNumber]
         return {
           ...part,
-          ...(rec?.sha256 && rec.etag === part.ETag
-            ? { sha256: rec.sha256 }
-            : {}),
+          ...(rec?.sha256 && rec.etag === part.ETag && { sha256: rec.sha256 }),
         }
       }) ?? recordedParts(),
   }
@@ -794,17 +761,16 @@ export async function abandonChunkUpload(user: AuthenticatedUser, id: string) {
   await requireUploadMetadata(user, id)
   const path = metadataPath(id)
   // Under the session lock, so a completion can't publish alongside.
-  const metadata = await withUploadLock(id, async (transaction) => {
-    const fresh = await requireUploadMetadata(user, id, transaction)
-    const committed = await transaction.file.findFirst({
-      where: { userId: user.id, path: fresh.fileKey },
-      select: { id: true },
-    })
-    if (committed)
-      throw new UploadError('This upload has already finished.', 409)
-    await saveUploadMetadata(id, { ...fresh, lastActivity: 0 })
-    return fresh
-  })
+  const metadata = await withLockedMetadata(
+    user,
+    id,
+    async (fresh, transaction) => {
+      if (await hasCommittedFile(transaction, fresh))
+        throw new UploadError('This upload has already finished.', 409)
+      await saveUploadMetadata(id, { ...fresh, lastActivity: 0 })
+      return fresh
+    }
+  )
   await discardAbandonedUpload(path, metadata)
 }
 
@@ -896,7 +862,7 @@ async function requireAllParts(
     .catch((error: unknown) => {
       // S3 forgets the parts when it joins them, even if publishing failed.
       // Any other failure leaves the list unchecked. Joining could lose parts.
-      if (error instanceof Error && error.name === 'NoSuchUpload') return null
+      if (isNoSuchUpload(error)) return null
       throw error
     })
   if (!stored) return
@@ -922,28 +888,20 @@ async function recordAssembly(
   id: string,
   initial: UploadMetadata,
   fresh: UploadMetadata,
-  parts: { ETag: string; PartNumber: number }[]
+  parts: PartRef[]
 ) {
-  if (fresh.storageTarget?.provider === 'local') {
-    fresh.parts = verifiedLocalParts(
-      fresh,
-      initial.joiningParts ?? initial.parts,
-      initial.joiningPartVersions ?? initial.localPartVersions ?? {},
-      parts
-    )
-  } else {
-    const recorded: Record<string, RecordedPart> = {}
-    for (const { PartNumber: number, ETag } of parts) {
-      const part = fresh.parts?.[number]
-      // A direct S3 PUT can supersede an earlier proxied part.
-      if (part?.etag !== ETag) continue
-      recorded[number] = part
-    }
-    fresh.parts = recorded
-  }
-  fresh.assembly = 'joined'
-  delete fresh.joiningPartVersions
-  delete fresh.joiningParts
+  finishAssembly(
+    fresh,
+    fresh.storageTarget?.provider === 'local'
+      ? verifiedLocalParts(
+          fresh,
+          parts,
+          initial.joiningParts ?? initial.parts,
+          initial.joiningPartVersions ?? initial.localPartVersions ?? {}
+        )
+      : // A direct S3 PUT can supersede an earlier proxied part.
+        matchingRecordedParts(fresh.parts, parts)
+  )
   await saveUploadMetadata(id, fresh)
 }
 
@@ -952,7 +910,7 @@ async function joinAndPublish(
   id: string,
   metadata: UploadMetadata,
   storage: StorageProvider,
-  parts: { ETag: string; PartNumber: number }[],
+  parts: PartRef[],
   settings: {
     options: ResolvedUploadOptions
     passwordHash: string | null | undefined

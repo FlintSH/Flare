@@ -4,9 +4,7 @@ import { randomUUID } from 'node:crypto'
 import { sessionRevocation } from '@/lib/auth/security/service'
 import { invalidateEmailTokens } from '@/lib/email/tokens'
 
-export function newUploadToken() {
-  return randomUUID()
-}
+export const newUploadToken = () => randomUUID()
 
 interface CredentialChange {
   /** A new password, as `hashPassword` stores it. */

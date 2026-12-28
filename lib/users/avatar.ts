@@ -19,13 +19,8 @@ import { assertFits, uploadCapacity } from '@/lib/uploads/capacity'
 
 const logger = loggers.users
 
-function avatarPath(filename: string) {
-  return `uploads/avatars/${filename}`
-}
-
-function avatarAddress(filename: string) {
-  return `/api/avatars/${filename}`
-}
+const avatarPath = (filename: string) => `uploads/avatars/${filename}`
+const avatarAddress = (filename: string) => `/api/avatars/${filename}`
 
 /**
  * The stored avatar `/api/avatars/{filename}` names, when an account uses it:
@@ -67,10 +62,12 @@ export async function queueAvatarDeletion(
   const legacyLocal = user.image === `/avatars/${ownAvatar}`
   const legacyCurrent =
     user.image === avatarAddress(ownAvatar) ||
-    ((user.image?.startsWith('https://') ||
-      user.image?.startsWith('http://')) &&
+    Boolean(
+      user.image &&
+      /^https?:\/\//.test(user.image) &&
       URL.canParse(user.image) &&
-      new URL(user.image).pathname.endsWith(`/avatars/${ownAvatar}`))
+      new URL(user.image).pathname.endsWith(`/avatars/${ownAvatar}`)
+    )
   const path =
     user.avatarStoragePath ??
     (legacyLocal
@@ -191,19 +188,17 @@ async function clearAvatar(tx: Prisma.TransactionClient, userId: string) {
 }
 
 /** An administrator clears an account's avatar; its bytes are queued for deletion. */
-export async function removeAvatar(actorId: string, userId: string) {
-  await mutateAccount(actorId, userId, 'users.update', (tx) =>
+export const removeAvatar = (actorId: string, userId: string) =>
+  mutateAccount(actorId, userId, 'users.update', (tx) =>
     clearAvatar(tx, userId)
   )
-}
 
 /** An account clears its own avatar, which needs what uploading one needs. */
-export async function removeOwnAvatar(userId: string) {
-  await mutateAccount(
+export const removeOwnAvatar = (userId: string) =>
+  mutateAccount(
     userId,
     userId,
     'profile.update',
     (tx) => clearAvatar(tx, userId),
     true
   )
-}

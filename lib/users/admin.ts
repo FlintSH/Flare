@@ -22,6 +22,7 @@ import {
 import { hashPassword } from '@/lib/security/password-hash'
 
 import { createAccount } from './create-account'
+import { accountToEdit } from './profile'
 import { updateAccount } from './update-account'
 
 // User administration for the Users page's routes and the MCP tools. Callers
@@ -57,18 +58,23 @@ export async function listUsers(
     .slice(0, 200)
     .join('')
   const { roleId } = query
-  if (rawSearch.includes('\0') || roleId?.includes('\0')) {
-    const { page, pages, limit } = pageWindow(
-      0,
+  const pageOf = (total: number) => {
+    const {
+      page,
+      pages: pageCount,
+      limit,
+      skip,
+    } = pageWindow(
+      total,
       { page: query.page ?? 0, limit: query.limit ?? 0 },
       { defaultLimit: 25, maxLimit: 100 }
     )
-    return {
-      data: [],
-      pagination: { total: 0, pageCount: pages, page, limit },
-    }
+    return { skip, pagination: { total, pageCount, page, limit } }
   }
+  if (rawSearch.includes('\0') || roleId?.includes('\0'))
+    return { data: [], pagination: pageOf(0).pagination }
   const search = escapeLike(rawSearch)
+  const match = { contains: search, mode: 'insensitive' as const }
   return readSnapshot(async (tx) => {
     const everyone = await tx.role.findUnique({
       where: { systemKey: EVERYONE_ROLE },
@@ -77,52 +83,38 @@ export async function listUsers(
       ...(roleId && roleId !== everyone?.id
         ? { roles: { some: { id: roleId } } }
         : {}),
-      ...(search
-        ? {
-            OR: [
-              { name: { contains: search, mode: 'insensitive' as const } },
-              { email: { contains: search, mode: 'insensitive' as const } },
-            ],
-          }
-        : {}),
+      ...(search ? { OR: [{ name: match }, { email: match }] } : {}),
     }
-    const total = await tx.user.count({ where })
-    const { page, pages, limit, skip } = pageWindow(
-      total,
-      { page: query.page ?? 0, limit: query.limit ?? 0 },
-      { defaultLimit: 25, maxLimit: 100 }
-    )
-
+    const { skip, pagination } = pageOf(await tx.user.count({ where }))
     const users = await tx.user.findMany({
       where,
       select: userRowSelect,
       orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
       skip,
-      take: limit,
+      take: pagination.limit,
     })
-
     return {
       data: users.map((user) => userRow(user, everyone)),
-      pagination: { total, pageCount: pages, page, limit },
+      pagination,
     }
   })
 }
 
-const accountRowSelect = {
+/** What a lookup of one account answers. */
+export const userSummarySelect = {
   id: true,
   name: true,
   email: true,
   image: true,
   roles: true,
+} as const satisfies Prisma.UserSelect
+
+const accountRowSelect = {
+  ...userSummarySelect,
   urlId: true,
   vanityId: true,
   storageUsed: true,
-  _count: {
-    select: {
-      files: true,
-      shortenedUrls: true,
-    },
-  },
+  _count: { select: { files: true, shortenedUrls: true } },
 } as const satisfies Prisma.UserSelect
 
 const userRowSelect = {
@@ -153,15 +145,6 @@ export async function findUserRow(id: string): Promise<UserResponse | null> {
   return user && userRow(user, everyone)
 }
 
-/** What a lookup of one account answers. */
-export const userSummarySelect = {
-  id: true,
-  name: true,
-  email: true,
-  image: true,
-  roles: true,
-} as const satisfies Prisma.UserSelect
-
 export function findUserSummary(where: Prisma.UserWhereUniqueInput) {
   return prisma.user.findUnique({ where, select: userSummarySelect })
 }
@@ -185,15 +168,16 @@ export interface NewUser {
  */
 export type UserAdminCheck = (tx: Prisma.TransactionClient) => Promise<void>
 
+const maybeHash = (password?: string) =>
+  password ? hashPassword(password) : undefined
+
 /** Creates an account as an administrator, with the email settings' rule for admin-created addresses. */
 export async function createUser(
   actorId: string,
   input: NewUser,
   check?: UserAdminCheck
 ): Promise<UserResponse> {
-  const hashedPassword = input.password
-    ? await hashPassword(input.password)
-    : undefined
+  const hashedPassword = await maybeHash(input.password)
 
   const user = await prisma.$transaction(async (tx) => {
     await lockRoleChanges(tx)
@@ -250,12 +234,9 @@ export interface UserEdit {
   removeRoleIds?: string[]
 }
 
-const ROLE_ONLY_FIELDS = new Set([
-  'id',
-  'roleIds',
-  'addRoleIds',
-  'removeRoleIds',
-])
+const ROLE_ONLY_FIELDS = new Set(
+  'id roleIds addRoleIds removeRoleIds'.split(' ')
+)
 
 /**
  * What a user edit needs: `users.update` when it names any field besides
@@ -278,17 +259,16 @@ export async function updateUser(
       .filter(([, value]) => value !== undefined)
       .map(([field]) => field)
   )
-  const existingUser = await prisma.user.findUnique({
-    where: { id: input.id },
-  })
-
-  if (!existingUser) {
-    throw new HttpError(404, 'User not found')
-  }
-
-  const passwordHash = input.password
-    ? await hashPassword(input.password)
-    : undefined
+  const existingUser = await accountToEdit(input.id)
+  const {
+    id: _id,
+    password,
+    roleIds,
+    addRoleIds,
+    removeRoleIds,
+    ...fields
+  } = input
+  const passwordHash = await maybeHash(password)
 
   const user = await prisma.$transaction(async (tx) => {
     await lockRoleChanges(tx)
@@ -296,7 +276,6 @@ export async function updateUser(
     await assertCanManageUser(tx, actorId, existingUser.id)
     await check?.(tx)
     const latestConfig = await getEmailConfigForUpdate(tx)
-    const { roleIds, addRoleIds, removeRoleIds } = input
     const hasRoleMutation =
       roleIds !== undefined ||
       addRoleIds !== undefined ||
@@ -305,11 +284,8 @@ export async function updateUser(
       tx,
       existingUser,
       {
-        name: input.name,
-        email: input.email,
+        ...fields,
         password: passwordHash,
-        urlId: input.urlId,
-        vanityId: input.vanityId,
         settings: { updatedAt: new Date() },
       },
       {
@@ -322,19 +298,16 @@ export async function updateUser(
                 where: { id: account.id },
                 select: { roles: { select: { id: true } } },
               })
-              const currentIds = current.roles.map((r) => r.id)
-              let nextIds: string[]
-              if (roleIds !== undefined) {
-                nextIds = [...new Set(roleIds)]
-              } else {
-                const updatedSet = new Set(currentIds)
-                for (const id of addRoleIds ?? []) updatedSet.add(id)
-                for (const id of removeRoleIds ?? []) updatedSet.delete(id)
-                nextIds = [...updatedSet]
+              const currentSet = new Set(current.roles.map((r) => r.id))
+              const nextSet = new Set(roleIds ?? currentSet)
+              if (roleIds === undefined) {
+                addRoleIds?.forEach((id) => nextSet.add(id))
+                removeRoleIds?.forEach((id) => nextSet.delete(id))
               }
+              const nextIds = [...nextSet]
               if (
-                JSON.stringify([...currentIds].sort()) ===
-                JSON.stringify([...nextIds].sort())
+                currentSet.size === nextIds.length &&
+                nextIds.every((id) => currentSet.has(id))
               )
                 return undefined
               await requireActorPermission(tx, actorId, 'users.roles')
@@ -349,8 +322,5 @@ export async function updateUser(
     return updated
   })
 
-  return {
-    ...user,
-    roles: (await getUserAccess(user.id)).roles,
-  }
+  return { ...user, roles: (await getUserAccess(user.id)).roles }
 }

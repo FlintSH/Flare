@@ -32,17 +32,6 @@ async function distinctValues(name: 'category' | 'action', limit: number) {
   return rows.map((row) => row.val)
 }
 
-function hasNullByte(filters: AuditQuery) {
-  return [
-    filters.q,
-    filters.category,
-    filters.action,
-    filters.actorId,
-    filters.targetId,
-    filters.requestId,
-  ].some((value) => value?.includes('\0'))
-}
-
 /**
  * One page of audit events matching the filters, newest first, with every
  * category and action there is to filter by.
@@ -51,7 +40,9 @@ export async function auditPage(
   filters: AuditQuery
 ): Promise<AuditPage<AuditEvent>> {
   const { page, limit } = filters
-  const impossible = hasNullByte(filters)
+  const impossible = Object.values(filters).some(
+    (value) => typeof value === 'string' && value.includes('\0')
+  )
   const where = impossible ? undefined : auditWhere(filters)
   const [events, total, categories, actions] = await Promise.all([
     impossible
