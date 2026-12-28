@@ -1,6 +1,6 @@
 import type { Prisma } from '@prisma/client'
 import { randomBytes, randomUUID } from 'node:crypto'
-import { lstat, readdir, rm } from 'node:fs/promises'
+import { lstat, rm } from 'node:fs/promises'
 import { join } from 'node:path'
 
 import { type AuditInput, recordAudit } from '@/lib/audit'
@@ -29,13 +29,12 @@ import {
 import {
   DRIFTED_USERS_FROM,
   EXPIRY_EVENT_TYPES,
-  LOCAL_MULTIPART_DIR,
-  LOCAL_MULTIPART_DIR_PATTERN,
   TEMP_ASSEMBLY_PATTERN,
   classifyStorageDeletionRow,
   collectProtectedReferences,
   inspectLocalMultipartDir,
   isPathReferencedNow,
+  listUnreferencedMultipartDirNames,
   managedLocalModels,
   matchesStorageTarget,
 } from './references'
@@ -374,11 +373,10 @@ async function runCleanTempUploads(): Promise<ActionOutcome> {
 
   // 2. Clean orphaned local multipart directories (> 24h & unreferenced).
   if (storage.kind === 'local' && unreadableSessions === 0) {
-    const dirs = await readdir(LOCAL_MULTIPART_DIR).catch(() => [])
-    for (const name of dirs) {
+    for (const name of await listUnreferencedMultipartDirNames(
+      activeUploadIds
+    )) {
       if (batch.pastDeadline()) break
-      if (!LOCAL_MULTIPART_DIR_PATTERN.test(name) || activeUploadIds.has(name))
-        continue
       try {
         const dir = await inspectLocalMultipartDir(name)
         if (!dir) continue

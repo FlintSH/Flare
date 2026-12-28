@@ -1,15 +1,22 @@
+import type { Prisma } from '@prisma/client'
 import { createHash } from 'node:crypto'
 
 import type { FlareConfig } from '@/lib/config'
 
 import { type UploadProfileOptions, mergeOptionLayers } from './defaults'
 
-export const ACCOUNT_UPLOAD_SELECT = {
+const ACCOUNT_UPLOAD_SELECT = {
   defaultUploadProfileId: true,
   randomizeFileUrls: true,
   defaultFileExpiration: true,
   defaultFileExpirationAction: true,
 } as const
+
+export const findAccountUploadSettings = (
+  db: Pick<Prisma.TransactionClient, 'user'>,
+  userId: string
+) =>
+  db.user.findUnique({ where: { id: userId }, select: ACCOUNT_UPLOAD_SELECT })
 
 export function accountUploadOptions(
   account: {

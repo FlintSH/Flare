@@ -19,9 +19,9 @@ import {
   uploadRecipe,
 } from './defaults'
 import {
-  ACCOUNT_UPLOAD_SELECT,
   accountUploadOptions,
   effectiveUploadRevision,
+  findAccountUploadSettings,
 } from './effective-settings'
 import { savedSettings } from './saved-references'
 import { mergeUploadOptions, uploadProfileOptionsSchema } from './schema'
@@ -67,23 +67,8 @@ export async function findOwnedProfile(
   return profile
 }
 
-/**
- * A token that still works: not revoked and not expired. Only these count as
- * using a profile.
- */
-export const liveToken = (now = new Date()) =>
-  ({
-    revokedAt: null,
-    OR: [{ expiresAt: null }, { expiresAt: { gt: now } }],
-  }) satisfies Prisma.ApiTokenWhereInput
-
-const findAccountUploadSettings = (
-  db: Pick<Prisma.TransactionClient, 'user'>,
-  userId: string
-) =>
-  db.user.findUnique({ where: { id: userId }, select: ACCOUNT_UPLOAD_SELECT })
-
 export async function listProfiles(user: PermissionSubject & { id: string }) {
+  const now = new Date()
   const [profiles, account, bound] = await Promise.all([
     prisma.uploadProfile.findMany({
       where: { userId: user.id },
@@ -93,7 +78,12 @@ export async function listProfiles(user: PermissionSubject & { id: string }) {
     // What keeps a profile's settings when it is deleted, so the page can
     // say so first.
     prisma.apiToken.findMany({
-      where: { userId: user.id, profileId: { not: null }, ...liveToken() },
+      where: {
+        userId: user.id,
+        profileId: { not: null },
+        revokedAt: null,
+        OR: [{ expiresAt: null }, { expiresAt: { gt: now } }],
+      },
       select: { id: true, name: true, profileId: true },
       orderBy: [{ name: 'asc' }, { id: 'asc' }],
     }),

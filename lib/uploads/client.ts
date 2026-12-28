@@ -442,7 +442,7 @@ export function abandonUploadSession(
   accountId?: string | null
 ) {
   forgetResumeSession(accountId, uploadId)
-  void fetch(`/api/files/chunks/${encodeURIComponent(uploadId)}`, {
+  void fetch(chunkPath(encodeURIComponent(uploadId)), {
     method: 'DELETE',
     keepalive: true,
   }).catch(() => {})
@@ -455,7 +455,6 @@ async function uploadWhole(
   signal?: AbortSignal,
   transfer: UploadTransferOptions = {}
 ) {
-  const maxRetries = transfer.maxRetries ?? 0
   let sentAllBytes = false
   const uploaded = await withRetry(
     async () => {
@@ -482,8 +481,8 @@ async function uploadWhole(
       return uploaded
     },
     {
-      maxRetries,
-      retryBaseMs: transfer.retryBaseMs ?? 500,
+      maxRetries: transfer.maxRetries,
+      retryBaseMs: transfer.retryBaseMs,
       onBackoff: (waiting) => {
         if (waiting) onProgress?.(0)
         transfer.onBackoff?.(waiting)
@@ -623,21 +622,20 @@ async function inspectChunkSession(
         const etag = rec?.ETag
         const size = rec?.size
         if (
-          typeof partNumber !== 'number' ||
           !Number.isInteger(partNumber) ||
-          partNumber < 1 ||
-          partNumber > totalParts ||
+          (partNumber as number) < 1 ||
+          (partNumber as number) > totalParts ||
           typeof etag !== 'string' ||
           !etag ||
           typeof size !== 'number' ||
           size <= 0
         )
           return null
-        const chunk = partSlice(file, partNumber, partSize)
+        const num = partNumber as number
+        const chunk = partSlice(file, num, partSize)
         // Any mismatched or unverifiable part aborts reuse so two different
         // files can never be spliced together or confused across a reload.
         if (
-          chunk.size !== size ||
           !(await verifyResumedPart(chunk, {
             ETag: etag,
             size,
@@ -645,7 +643,7 @@ async function inspectChunkSession(
           }))
         )
           return null
-        parts.set(partNumber, { ETag: etag, size })
+        parts.set(num, { ETag: etag, size })
       }
     }
 
@@ -692,16 +690,13 @@ async function tryDirectS3Part(
       withCredentials: false,
     })
     if (succeeded(put) && put.etag) return put.etag
-    // Missing exposed ETag header (CORS ExposeHeaders missing) or non-2xx from S3:
-    // disable direct S3 for this tab and fall back to Flare's proxy route.
-    directS3Blocked = true
-    return null
   } catch (error) {
     if (isUploadStopped(error)) throw error
-    // Network/CORS rejection on cross-origin S3 PUT: remember and fall back.
-    directS3Blocked = true
-    return null
   }
+  // Missing exposed ETag header, non-2xx, or CORS/network rejection on S3 PUT:
+  // disable direct S3 for this tab and fall back to Flare's proxy route.
+  directS3Blocked = true
+  return null
 }
 
 async function uploadSinglePart(
@@ -760,8 +755,8 @@ async function uploadInParts(
   transfer: UploadTransferOptions = {}
 ): Promise<UploadResponse> {
   const retryOpts: RetryOptions = {
-    maxRetries: transfer.maxRetries ?? 0,
-    retryBaseMs: transfer.retryBaseMs ?? 500,
+    maxRetries: transfer.maxRetries,
+    retryBaseMs: transfer.retryBaseMs,
     signal,
     onBackoff: transfer.onBackoff,
   }
@@ -854,24 +849,18 @@ async function uploadInParts(
       if (isUploadCancelled(error))
         abandonUploadSession(session.uploadId, accountId)
       if (isUploadStopped(error) || restart > 0) throw error
-      if (error === S3_FALLBACK_SMALLER_PARTS) {
-        abandonUploadSession(session.uploadId, accountId)
-        await startFresh(
-          choosePartSize(
-            file.size,
-            session.maxPartSize ?? PROXY_MAX_PART_BYTES
-          ),
-          true
-        )
-      } else if (
+      const proxyTooLarge =
         error instanceof UploadFailure &&
         error.status === 413 &&
         error.message === REQUEST_TOO_LARGE &&
         session.partSize > MIN_PART_BYTES
-      ) {
+      if (error === S3_FALLBACK_SMALLER_PARTS || proxyTooLarge) {
         abandonUploadSession(session.uploadId, accountId)
-        proxyPartCeiling = MIN_PART_BYTES
-        await startFresh(choosePartSize(file.size, MIN_PART_BYTES), true)
+        if (proxyTooLarge) proxyPartCeiling = MIN_PART_BYTES
+        const cap = proxyTooLarge
+          ? MIN_PART_BYTES
+          : (session.maxPartSize ?? PROXY_MAX_PART_BYTES)
+        await startFresh(choosePartSize(file.size, cap), true)
       } else if (
         resumed &&
         error instanceof UploadFailure &&

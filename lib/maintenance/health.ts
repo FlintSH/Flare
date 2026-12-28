@@ -20,10 +20,10 @@ import { publicOrigin } from '@/lib/security/public-origin'
 import { sessionSecretWarnings } from '@/lib/startup/secrets'
 import { StorageSettingsError, getStorageProvider } from '@/lib/storage'
 import { type StorageTarget, sameStorageTarget } from '@/lib/storage/targets'
+import { CHUNK_TEMP_DIR } from '@/lib/uploads/chunks'
 import { mbToBytes } from '@/lib/utils/size'
 
 import {
-  CHUNK_TEMP_DIR,
   DRIFTED_USERS_FROM,
   LOCAL_MULTIPART_DIR,
   classifyStorageDeletionRow,

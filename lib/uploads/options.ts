@@ -8,18 +8,21 @@ import { allows } from '@/lib/permissions/actions'
 import { hasPermission } from '@/lib/permissions/catalog'
 import { validateOwnedTagIds } from '@/lib/tags/service'
 
-import { type UploadProfileOptions, sameOption } from './defaults'
 import {
-  ACCOUNT_UPLOAD_SELECT,
+  type UploadProfileOptions,
+  definedEntries,
+  sameOption,
+} from './defaults'
+import {
   accountUploadOptions,
   effectiveUploadRevision,
+  findAccountUploadSettings,
 } from './effective-settings'
 import { findOwnedProfile, missingUploadProfile } from './profiles'
 import {
   type ResolvedUploadOptions,
   UPLOAD_SETTING_KEYS,
   type UploadRequestOptions,
-  definedEntries,
   mergeUploadOptions,
   uploadProfileOptionsSchema,
   uploadRequestOptionFields,
@@ -179,10 +182,7 @@ export async function resolveUploadOptions(
   settings?: FlareConfig
 ): Promise<ResolvedUploadOptions> {
   const request = parseInput(uploadRequestOptionsSchema, input)
-  const account = await prisma.user.findUnique({
-    where: { id: user.id },
-    select: ACCOUNT_UPLOAD_SELECT,
-  })
+  const account = await findAccountUploadSettings(prisma, user.id)
   if (!account) throw new UploadError('Account no longer exists.', 401)
   const token = user.apiToken
   const fixes = tokenFixesUploads(token)

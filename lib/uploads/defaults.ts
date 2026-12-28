@@ -6,14 +6,6 @@ import type { z } from 'zod'
 
 import type { uploadProfileOptionsSchema, uploadRecipeSchema } from './schema'
 
-export const EXPIRATION_VALUES = [
-  'DISABLED',
-  'HOUR',
-  'DAY',
-  'WEEK',
-  'MONTH',
-] as const
-
 export const PROFILE_NAME_MAX_LENGTH = 80
 /** The most tags a profile, or one upload, can select. */
 export const PROFILE_TAG_LIMIT = 20

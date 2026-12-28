@@ -1,5 +1,4 @@
 import { randomUUID } from 'node:crypto'
-import { readdir } from 'node:fs/promises'
 
 import { recordAudit } from '@/lib/audit'
 import { getConfig } from '@/lib/config'
@@ -14,11 +13,10 @@ import { CHUNK_SESSION_TTL_MS } from '@/lib/uploads/chunks'
 
 import { formatStorageTargetSummary } from './health'
 import {
-  LOCAL_MULTIPART_DIR,
-  LOCAL_MULTIPART_DIR_PATTERN,
   classifyStoragePath,
   collectProtectedReferences,
   inspectLocalMultipartDir,
+  listUnreferencedMultipartDirNames,
   normalizeCanonicalPath,
 } from './references'
 import {
@@ -260,13 +258,9 @@ export async function runStorageIntegrityScan(): Promise<StoredStorageScan> {
   }
 
   if (storage.kind === 'local') {
-    const mpDirs = await readdir(LOCAL_MULTIPART_DIR).catch(() => [])
-    for (const dirName of mpDirs) {
-      if (
-        !LOCAL_MULTIPART_DIR_PATTERN.test(dirName) ||
-        refs.activeUploadIds.has(dirName)
-      )
-        continue
+    for (const dirName of await listUnreferencedMultipartDirNames(
+      refs.activeUploadIds
+    )) {
       const summary = await inspectLocalMultipartDir(dirName).catch(() => null)
       if (!summary || summary.newestMtimeMs > cutoffMs) continue
       addTempArtifact({

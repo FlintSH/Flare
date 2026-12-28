@@ -273,14 +273,11 @@ export function sameSettings(
   a: UploadSettingsOptions,
   b: UploadSettingsOptions
 ) {
-  const left = inheritSettings(a)
-  const right = inheritSettings(b)
-  return [...new Set([...Object.keys(left), ...Object.keys(right)])].every(
-    (key) =>
-      sameOption(
-        left[key as keyof UploadSettingsOptions],
-        right[key as keyof UploadSettingsOptions]
-      )
+  return Object.keys({ ...a, ...b }).every((key) =>
+    sameOption(
+      a[key as keyof UploadSettingsOptions],
+      b[key as keyof UploadSettingsOptions]
+    )
   )
 }
 

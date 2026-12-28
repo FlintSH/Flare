@@ -452,13 +452,12 @@ export function createUploadTray(
         active.delete(key)
         const stopped: unknown = controller.signal.reason ?? error
         const preservedBytes = sentBytes(entry.resume)
+        const wasErrorSibling = autoPausedKeys.delete(key)
         if (isUploadCancelled(stopped)) {
-          autoPausedKeys.delete(key)
           offlinePausedKeys.delete(key)
           entry.resume = null
           dropFile(key)
         } else if (isUploadPaused(stopped)) {
-          const wasErrorSibling = autoPausedKeys.delete(key)
           const offlineReconnected =
             pause.kind === 'none' && offlinePausedKeys.delete(key)
           mutateFile(key, {
@@ -467,7 +466,6 @@ export function createUploadTray(
             ...progressOf(file.size, preservedBytes),
           })
         } else {
-          autoPausedKeys.delete(key)
           offlinePausedKeys.delete(key)
           const reason =
             error instanceof Error ? error.message : 'Upload failed'
@@ -528,22 +526,16 @@ export function createUploadTray(
     const { fitting, tooLarge } = partitionBySize(sized, maxSize)
     if (!fitting.length) return tooLarge.map((item) => item.file)
 
-    if (!inFlightBatch()) {
-      advanceBatch('options' in settings ? (settings.rootFolder ?? null) : null)
-    } else if (
-      'options' in settings &&
-      settings.rootFolder &&
-      !batchRootFolder
-    ) {
-      batchRootFolder = settings.rootFolder
-    }
+    const ready = 'options' in settings ? settings : null
+    if (!inFlightBatch()) advanceBatch(ready?.rootFolder ?? null)
+    else if (ready?.rootFolder && !batchRootFolder)
+      batchRootFolder = ready.rootFolder
 
     for (const item of fitting) {
       const key = ++keys
       entries.set(key, {
         file: item.file,
-        options:
-          'options' in settings ? (item.options ?? settings.options) : null,
+        options: ready ? (item.options ?? ready.options) : null,
         resume: null,
       })
       const segments = folderSegmentsOf(item.relativePath)
@@ -556,12 +548,9 @@ export function createUploadTray(
         ...(segments.length > 0 && { folderPath: segments.join('/') }),
         size: item.file.size,
         type: item.file.type,
-        status: 'held' in settings ? 'held' : 'waiting',
+        status: ready ? 'waiting' : 'held',
         reason: 'held' in settings ? settings.held : undefined,
-        outcome:
-          'options' in settings
-            ? (item.outcome ?? settings.outcome)
-            : undefined,
+        outcome: ready ? (item.outcome ?? ready.outcome) : undefined,
         uploaded: 0,
         progress: 0,
         speed: null,
@@ -759,17 +748,10 @@ export function createUploadTray(
 
     /** Stops a file that is waiting, paused, held, or sending, and frees its server parts. */
     cancel(key: number) {
-      offlinePausedKeys.delete(key)
       const runningItem = active.get(key)
-      if (runningItem) {
-        if (!finishing(key)) runningItem.controller.abort(uploadCancelled())
-        return
-      }
-      dropFile(key, true)
-      if (pause.kind === 'error' && pause.key === key) {
-        pause = NO_PAUSE
-        kick(false)
-      }
+      if (!runningItem) return this.remove(key)
+      offlinePausedKeys.delete(key)
+      if (!finishing(key)) runningItem.controller.abort(uploadCancelled())
     },
 
     /** Cancels all pending, paused, held, and active files while keeping finished links. */
@@ -811,6 +793,7 @@ export function createUploadTray(
 
     /** Forgets a file that isn't being sent; a removed failure frees the line. */
     remove(key: number) {
+      offlinePausedKeys.delete(key)
       const item = fileAt(key)
       if (!item || item.status === 'sending') return
       const wasErrorPause = pause.kind === 'error' && pause.key === key

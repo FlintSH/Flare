@@ -1,5 +1,5 @@
 import { Prisma } from '@prisma/client'
-import { lstat, readFile, readdir } from 'node:fs/promises'
+import { lstat, readdir } from 'node:fs/promises'
 import { join } from 'node:path'
 
 import { type FlareConfig, getConfig } from '@/lib/config'
@@ -18,17 +18,30 @@ import {
   s3StorageTarget,
   sameStorageTarget,
 } from '@/lib/storage/targets'
-import type { UploadMetadata } from '@/lib/uploads/chunks'
+import {
+  CHUNK_TEMP_DIR,
+  type UploadMetadata,
+  listMetadataFiles,
+  readUploadMetadataFile,
+} from '@/lib/uploads/chunks'
 
 import type { BlockedStorageDeletionItem, OrphanCategory } from './types'
 
-export const CHUNK_TEMP_DIR = join(process.cwd(), 'tmp', 'uploads')
 export const LOCAL_MULTIPART_DIR = join(process.cwd(), 'uploads', '.parts')
-export const LOCAL_MULTIPART_DIR_PATTERN = /^local-[A-Za-z0-9-]+$/
+const LOCAL_MULTIPART_DIR_PATTERN = /^local-[A-Za-z0-9-]+$/
 export const EXPIRY_EVENT_TYPES = [
   'file.schedule-expiration',
   'file.expired',
 ] as const
+
+export async function listUnreferencedMultipartDirNames(
+  activeUploadIds: ReadonlySet<string>
+) {
+  return (await readdir(LOCAL_MULTIPART_DIR).catch(() => [])).filter(
+    (name) =>
+      LOCAL_MULTIPART_DIR_PATTERN.test(name) && !activeUploadIds.has(name)
+  )
+}
 
 export const DRIFTED_USERS_FROM = Prisma.sql`
   FROM "User" u
@@ -186,24 +199,14 @@ function extractUserStoragePrefix(
  * reporting how many session files could not be read or parsed safely.
  */
 async function readChunkSessionInventory() {
-  let entries: string[]
-  try {
-    entries = await readdir(CHUNK_TEMP_DIR)
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
-      return { sessions: [], unreadableCount: 0 }
-    }
-    throw error
-  }
   const sessions: ActiveChunkSessionRef[] = []
   let unreadableCount = 0
-  for (const name of entries) {
-    if (!/^meta-[a-z0-9]+$/.test(name)) continue
+  for (const name of await listMetadataFiles()) {
     try {
-      const fullPath = safeJoin(CHUNK_TEMP_DIR, name)
-      const parsed = JSON.parse(
-        await readFile(fullPath, 'utf8')
-      ) as Partial<UploadMetadata>
+      const parsed = (await readUploadMetadataFile(
+        safeJoin(CHUNK_TEMP_DIR, name)
+      )) as Partial<UploadMetadata> | null
+      if (!parsed) continue
       if (
         typeof parsed.fileKey !== 'string' ||
         typeof parsed.s3UploadId !== 'string' ||
@@ -221,11 +224,7 @@ async function readChunkSessionInventory() {
         filename: typeof parsed.filename === 'string' ? parsed.filename : name,
         storageTarget: parsed.storageTarget ?? null,
       })
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
-        /* Session finished and was removed between readdir and readFile. */
-        continue
-      }
+    } catch {
       unreadableCount++
     }
   }

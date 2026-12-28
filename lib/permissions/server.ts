@@ -5,6 +5,7 @@ import { oidcSubjectPrefix } from '@/lib/config/oidc'
 import { prisma } from '@/lib/database/prisma'
 import { getEmailConfig, getEmailConfigForUpdate } from '@/lib/email/config'
 import {
+  EMAIL_POLICY_SELECT,
   type EmailPolicyUser,
   hasDurableEmailAccess,
   requiresEmailVerification,
@@ -165,29 +166,26 @@ export async function getActingAccess(
 ): Promise<Map<string, UserAccess | null>> {
   if (!userIds.length) return new Map()
   // A constant number of reads, however many accounts are asked about.
-  const [users, accessById, email] = await Promise.all([
+  const [users, everyone, email] = await Promise.all([
     prisma.user.findMany({
       where: { id: { in: [...userIds] } },
       select: {
         id: true,
-        email: true,
-        emailVerified: true,
-        emailVerifiedFor: true,
-        emailVerificationSource: true,
-        emailExempt: true,
+        ...EMAIL_POLICY_SELECT,
         createdAt: true,
+        roles: { select: roleSelect },
       },
     }),
-    getUsersAccess(userIds),
+    findEveryoneRole(),
     getEmailConfig(),
   ])
-  const usersById = new Map(users.map((user) => [user.id, user]))
-  return new Map(
-    userIds.map((id) => {
-      const access = accessById.get(id)
-      return [id, access && canAct(usersById.get(id), email) ? access : null]
-    })
+  const byId = new Map(
+    users.map((u) => [
+      u.id,
+      canAct(u, email) ? combineAccess(u.roles, everyone) : null,
+    ])
   )
+  return new Map(userIds.map((id) => [id, byId.get(id) ?? null]))
 }
 
 export async function assertCanManageUser(

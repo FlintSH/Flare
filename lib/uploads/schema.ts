@@ -5,19 +5,13 @@ import { HttpError } from '@/lib/http/errors'
 import { isoDateTimeWithOffset } from '@/lib/utils/iso-datetime'
 
 import {
-  EXPIRATION_VALUES,
   PROFILE_NAME_MAX_LENGTH,
   PROFILE_TAG_LIMIT,
   type UploadProfileInput,
   type UploadProfileOptions,
-  definedEntries,
   expirationDate,
   mergeOptionLayers,
 } from './defaults'
-
-export { definedEntries }
-
-export const expirationSchema = z.enum(EXPIRATION_VALUES)
 
 /**
  * The settings an upload profile saves, and a token that carries its own.
@@ -26,7 +20,7 @@ export const expirationSchema = z.enum(EXPIRATION_VALUES)
  */
 export const uploadProfileOptionsSchema = z.object({
   visibility: z.enum(['PUBLIC', 'PRIVATE']).optional(),
-  expiration: expirationSchema.optional(),
+  expiration: z.enum(['DISABLED', 'HOUR', 'DAY', 'WEEK', 'MONTH']).optional(),
   expiryAction: z.enum(['DELETE', 'SET_PRIVATE']).optional(),
   randomizeFileUrls: z.boolean().optional(),
   shareStyle: z.enum(['minimal', 'framed', 'delivery']).optional(),

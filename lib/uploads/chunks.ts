@@ -52,7 +52,7 @@ import { type ResolvedUploadOptions, uploadRequestOptionFields } from './schema'
 /** Every start loads this file for its cleanup, and publishing takes large packages. */
 const loadPublishing = () => import('./finalize')
 
-const TEMP_DIR = join(process.cwd(), 'tmp', 'uploads')
+export const CHUNK_TEMP_DIR = join(process.cwd(), 'tmp', 'uploads')
 /** Keep paused or interrupted chunk sessions resumable for 24 hours of inactivity. */
 export const CHUNK_SESSION_TTL_MS = 24 * 60 * 60 * 1000
 /** Local part uploads stream directly to disk, so parts up to 1 GiB use negligible RAM. */
@@ -60,14 +60,12 @@ export const LOCAL_MAX_PART_BYTES = 1024 * 1024 * 1024
 /** Browser direct-to-S3 presigned PUT part ceiling (10,000 parts easily covers 5 TiB). */
 export const S3_DIRECT_MAX_PART_BYTES = 1024 * 1024 * 1024
 
-const isEnoent = (error: unknown) =>
-  (error as NodeJS.ErrnoException)?.code === 'ENOENT'
 const isNoSuchUpload = (error: unknown) =>
   error instanceof Error && error.name === 'NoSuchUpload'
 
-async function listMetadataFiles(ignoreErrors = false) {
-  const names = await readdir(TEMP_DIR).catch((error: unknown) => {
-    if (ignoreErrors || isEnoent(error)) return []
+export async function listMetadataFiles(ignoreErrors = false) {
+  const names = await readdir(CHUNK_TEMP_DIR).catch((error: unknown) => {
+    if (ignoreErrors || isMissingObject(error)) return []
     throw error
   })
   return names.filter((name) => /^meta-[a-z0-9]+$/.test(name))
@@ -89,7 +87,7 @@ export async function sweepExpiredSessions(deadline = Infinity) {
   for (const name of await listMetadataFiles(true)) {
     if (Date.now() >= deadline) break
     const metadata = await readUploadMetadataFile(
-      safeJoin(TEMP_DIR, name)
+      safeJoin(CHUNK_TEMP_DIR, name)
     ).catch((error) => warn(name, error))
     if (!metadata || !expired(metadata)) continue
     const id = name.slice('meta-'.length)
@@ -110,7 +108,9 @@ export async function sweepAbandonedParts() {
   const known = new Set<string>()
   for (const name of await listMetadataFiles()) {
     // One that can't be read ends the sweep: nobody knows which parts it has.
-    const metadata = await readUploadMetadataFile(safeJoin(TEMP_DIR, name))
+    const metadata = await readUploadMetadataFile(
+      safeJoin(CHUNK_TEMP_DIR, name)
+    )
     if (!metadata) continue
     if (typeof metadata.s3UploadId !== 'string')
       throw new Error(`The upload session ${name} is damaged`)
@@ -138,16 +138,16 @@ const expired = ({ lastActivity }: UploadMetadata) =>
 
 function metadataPath(id: string): string {
   if (!/^[a-z0-9]{1,100}$/.test(id)) throw new UploadError('Invalid upload ID.')
-  return safeJoin(TEMP_DIR, `meta-${validatePathSegment(id)}`)
+  return safeJoin(CHUNK_TEMP_DIR, `meta-${validatePathSegment(id)}`)
 }
 
-async function readUploadMetadataFile(
+export async function readUploadMetadataFile(
   path: string
 ): Promise<UploadMetadata | null> {
   try {
     return JSON.parse(await readFile(path, 'utf8')) as UploadMetadata
   } catch (error) {
-    if (isEnoent(error)) return null
+    if (isMissingObject(error)) return null
     throw error
   }
 }
@@ -194,7 +194,7 @@ async function discardAbandonedUpload(path: string, metadata: UploadMetadata) {
   // Another sweep may have finished it too. Old sessions without a target
   // cannot be retried against a known location.
   await unlink(path).catch((error: unknown) => {
-    if (!isEnoent(error)) throw error
+    if (!isMissingObject(error)) throw error
   })
   return target !== null
 }
@@ -353,7 +353,7 @@ export async function getUploadMetadata(
 export async function saveUploadMetadata(id: string, metadata: UploadMetadata) {
   const path = metadataPath(id)
   const temporary = `${path}.${randomUUID()}.tmp`
-  await mkdir(TEMP_DIR, { recursive: true, mode: 0o700 })
+  await mkdir(CHUNK_TEMP_DIR, { recursive: true, mode: 0o700 })
   await writeFile(temporary, JSON.stringify(metadata), { mode: 0o600 })
   await rename(temporary, path)
 }

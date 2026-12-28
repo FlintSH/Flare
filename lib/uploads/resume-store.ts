@@ -173,24 +173,18 @@ export async function verifyResumedPart(
  * `verifyResumedPart` before skipping any bytes or returning a completed file.
  */
 export async function fingerprintFile(file: File): Promise<string> {
-  const headSlice = file.slice(0, Math.min(SAMPLE_BYTES, file.size))
-  const tailStart = Math.max(SAMPLE_BYTES, file.size - SAMPLE_BYTES)
-  const tailSlice =
-    file.size > SAMPLE_BYTES ? file.slice(tailStart, file.size) : null
-
-  const [headBuf, tailBuf] = await Promise.all([
-    headSlice.arrayBuffer(),
-    tailSlice ? tailSlice.arrayBuffer() : Promise.resolve(new ArrayBuffer(0)),
-  ])
-  const meta = new TextEncoder().encode(
-    `${file.name}\0${file.size}\0${file.lastModified}\0`
-  )
+  const head = file.slice(0, Math.min(SAMPLE_BYTES, file.size))
+  const tail =
+    file.size > SAMPLE_BYTES
+      ? file.slice(Math.max(SAMPLE_BYTES, file.size - SAMPLE_BYTES), file.size)
+      : null
   const combined = new Uint8Array(
-    meta.byteLength + headBuf.byteLength + tailBuf.byteLength
+    await new Blob([
+      `${file.name}\0${file.size}\0${file.lastModified}\0`,
+      head,
+      ...(tail ? [tail] : []),
+    ]).arrayBuffer()
   )
-  combined.set(meta, 0)
-  combined.set(new Uint8Array(headBuf), meta.byteLength)
-  combined.set(new Uint8Array(tailBuf), meta.byteLength + headBuf.byteLength)
   return sha256Hex(combined)
 }
 

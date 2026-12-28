@@ -3,8 +3,8 @@ import { prisma } from '@/lib/database/prisma'
 
 import { UPLOAD_DEFAULTS, type UploadProfileOptions } from './defaults'
 import {
-  ACCOUNT_UPLOAD_SELECT,
   accountUploadOptions,
+  findAccountUploadSettings,
 } from './effective-settings'
 import { uploadProfileOptionsSchema } from './schema'
 
@@ -36,10 +36,7 @@ export type SavedUploadSettings = {
 export async function savedUploadSettings(
   userId: string
 ): Promise<SavedUploadSettings | null> {
-  const account = await prisma.user.findUnique({
-    where: { id: userId },
-    select: ACCOUNT_UPLOAD_SELECT,
-  })
+  const account = await findAccountUploadSettings(prisma, userId)
   if (!account) return null
   const own = {
     ...UPLOAD_DEFAULTS,
