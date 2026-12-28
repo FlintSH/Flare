@@ -1,5 +1,7 @@
 import babel from '@rolldown/plugin-babel'
 import react, { reactCompilerPreset } from '@vitejs/plugin-react'
+import { existsSync, globSync } from 'node:fs'
+import { availableParallelism } from 'node:os'
 import path from 'node:path'
 import { type Plugin, defineConfig, normalizePath } from 'vite'
 
@@ -9,6 +11,66 @@ import {
 } from './server/html/manifest'
 
 const rootDir = import.meta.dirname
+const cores = availableParallelism()
+const memory =
+  Math.min(process.availableMemory(), process.constrainedMemory() || Infinity) /
+  1024 ** 3
+// Leave space for Vite itself on small builders, even when CI skips tsc.
+const workers = Math.min(cores, 8, Math.floor((memory - 1.5) * 2))
+
+/**
+ * Start the package build with tsc. On larger builders Vite can transform
+ * modules during an incremental check. buildEnd runs before Vite empties
+ * dist/client, so a failed check still leaves the last build intact.
+ */
+export function checkTypes(
+  options: {
+    root?: string
+    cores?: number
+    memory?: number
+    env?: NodeJS.ProcessEnv
+  } = {}
+): Plugin | false {
+  const env = options.env ?? process.env
+  if (env.FLARE_PACKAGE_BUILD !== '1' || env.FLARE_SKIP_BUILD_TYPECHECK === '1')
+    return false
+
+  const dir = options.root ?? rootDir
+  const availableCores = options.cores ?? cores
+  const availableMemory = options.memory ?? memory
+  let checking: Promise<number>
+  async function finish(error?: Error) {
+    if ((await checking) !== 0 && !error)
+      throw new Error('Type checking failed')
+  }
+
+  return {
+    name: 'flare:check-types',
+    apply: 'build',
+    buildStart() {
+      const parallel =
+        availableCores > 1 &&
+        availableMemory >= 8 &&
+        existsSync(path.join(dir, 'tsconfig.tsbuildinfo'))
+      checking = Bun.spawn(['bun', '--bun', 'x', 'tsc', '--noEmit'], {
+        cwd: dir,
+        stdio: ['inherit', 'inherit', 'inherit'],
+      }).exited
+      if (!parallel) return finish()
+    },
+    buildEnd: finish,
+  }
+}
+
+async function reactCompiler() {
+  const plugin = await babel({
+    presets: [reactCompilerPreset()],
+    parallel: process.env.NODE_ENV === 'production' && workers > 1 && workers,
+  })
+  const hook = plugin.transform
+  if (hook && typeof hook !== 'function') hook.cache = true
+  return plugin
+}
 
 /** Match exact files. A prefix like ui/alert also catches ui/alert-dialog. */
 function sourceFiles(...files: string[]) {
@@ -80,11 +142,7 @@ function checkClientChunks(): Plugin {
 }
 
 export default defineConfig({
-  plugins: [
-    react(),
-    babel({ presets: [reactCompilerPreset()] }),
-    checkClientChunks(),
-  ],
+  plugins: [checkTypes(), react(), reactCompiler(), checkClientChunks()],
   resolve: {
     alias: {
       '@': rootDir,
@@ -97,6 +155,31 @@ export default defineConfig({
     copyPublicDir: false,
     manifest: true,
     rolldownOptions: {
+      experimental: {
+        cache: {
+          dir: 'node_modules/.cache/rolldown',
+          maxAge: 7 * 24 * 60 * 60 * 1000,
+          cacheKey: JSON.stringify([
+            process.versions,
+            process.env.NODE_ENV,
+            process.env.BABEL_ENV,
+            // A new file can take precedence over a previously resolved
+            // import without changing either of the original files.
+            globSync('{app,client,components,hooks,lib,server}/**/*', {
+              cwd: rootDir,
+            }).sort(),
+          ]),
+          buildDependencies: [
+            'bun.lock',
+            'package.json',
+            'tsconfig.json',
+            'vite.config.ts',
+            'server/html/manifest.ts',
+            'tailwind.config.ts',
+            'postcss.config.mjs',
+          ],
+        },
+      },
       input: {
         main: path.resolve(rootDir, 'client/main.tsx'),
         shareIsland: path.resolve(rootDir, SHARE_ISLAND_ENTRY),
