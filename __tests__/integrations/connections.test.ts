@@ -36,14 +36,18 @@ const db = vi.hoisted(() => ({
     user: { findUnique: vi.fn() },
     vaultFolder: { findFirst: vi.fn() },
     vaultTag: { count: vi.fn() },
-    webhook: { findFirst: vi.fn(), update: vi.fn() },
+    webhook: { count: vi.fn(), findFirst: vi.fn(), update: vi.fn() },
   },
 }))
 vi.mock('@/lib/database/prisma', () => ({
   prisma: {
     $transaction: db.transaction,
     apiToken: { findMany: db.tokens },
-    webhook: { findMany: db.list },
+    webhook: {
+      findMany: db.list,
+      count: db.tx.webhook.count,
+      findFirst: db.tx.webhook.findFirst,
+    },
     webhookDelivery: { findMany: db.list },
     uploadProfile: { findMany: db.list },
     agentConnection: { findMany: db.list },
@@ -242,6 +246,12 @@ describe('upload settings on a new token', () => {
       where: { id: 'marketing', userId: 'owner' },
       select: { id: true },
     })
+    // Prunes oldest expired tokens past the cap under the account row lock.
+    expect(
+      db.tx.$executeRaw.mock.calls.some(([statement]) =>
+        (statement as string[]).join('?').includes('DELETE FROM "ApiToken"')
+      )
+    ).toBe(true)
   })
 
   it('reads settings with nothing chosen as no settings', async () => {
@@ -314,7 +324,7 @@ describe('update-token', () => {
     saved()
     const result = await update({ name: '  Laptop  ' })
     expect(db.tx.apiToken.findFirst).toHaveBeenCalledWith({
-      where: { id: 'token', userId: 'owner' },
+      where: { id: 'token', userId: 'owner', revokedAt: null },
       select: expect.not.objectContaining({ hash: true }),
     })
     expect(written()).toEqual({
@@ -326,7 +336,7 @@ describe('update-token', () => {
     expect(result).toEqual({
       token: expect.objectContaining({ name: 'Laptop' }),
     })
-    expect(locks()).toEqual(['account'])
+    expect(locks()).toEqual(['settings', 'roles', 'account'])
   })
 
   it('refuses a token of another account and one that is not there', async () => {
@@ -449,7 +459,7 @@ describe('update-token', () => {
       db.tx.apiToken.update.mockClear()
       await update({ scopes: ['files:read'] }, administrator)
       expect(written().data).toEqual({ scopes: ['files:read'] })
-      expect(locks()).toEqual(['account'])
+      expect(locks()).toEqual(['settings', 'roles', 'account'])
     })
 
     it('cannot keep one while administration is off, when the switch already took it', async () => {
@@ -559,6 +569,7 @@ describe('update-token', () => {
       expect(db.tx.apiToken.count).toHaveBeenCalledWith({
         where: {
           userId: 'owner',
+          revokedAt: null,
           OR: [{ expiresAt: null }, { expiresAt: { gt: expect.any(Date) } }],
         },
       })
@@ -582,7 +593,7 @@ describe('update-token', () => {
         where: { id: 'screens', userId: 'owner' },
       })
       expect(written().data).toEqual({ profileId: 'screens' })
-      expect(locks()).toEqual(['account'])
+      expect(locks()).toEqual(['settings', 'roles', 'account'])
 
       db.tx.apiToken.update.mockClear()
       saved({ profileId: 'screens' })
@@ -605,7 +616,7 @@ describe('update-token', () => {
       const result = await update({ uploadOptions })
       expect(written().data).toEqual({ uploadOptions })
       expect(result).toMatchObject({ token: { uploadOptions } })
-      expect(locks()).toEqual(['account'])
+      expect(locks()).toEqual(['settings', 'roles', 'account'])
 
       db.tx.vaultFolder.findFirst.mockResolvedValue(null)
       expect(
@@ -683,7 +694,7 @@ describe('delete-token', () => {
       where: { id: 'token', userId: 'owner' },
     })
     expect(transferDeletes()).toEqual(['token:token'])
-    expect(locks()).toEqual(['account'])
+    expect(locks()).toEqual(['settings', 'roles', 'account'])
   })
 
   it('refuses a token that is not there or not the account’s, and touches nothing', async () => {
@@ -727,7 +738,7 @@ describe('rotate-token', () => {
     const error = await refusal(rotate())
     expect(error.message).toBe('Token not found.')
     expect(db.tx.apiToken.findFirst).toHaveBeenCalledWith({
-      where: { id: 'token', userId: 'owner' },
+      where: { id: 'token', userId: 'owner', revokedAt: null },
       select: { id: true, name: true, tool: true },
     })
     expect(db.tx.apiToken.update).not.toHaveBeenCalled()
@@ -863,7 +874,12 @@ describe('connect-tool', () => {
       uploadOptions: { tagIds: ['shots'], folderId: 'captures' },
       scopes: ['files:upload'],
     })
-    expect(locks()).toEqual(['account'])
+    expect(locks()).toEqual(['settings', 'roles', 'account'])
+    expect(
+      db.tx.$executeRaw.mock.calls.some(([statement]) =>
+        (statement as string[]).join('?').includes('DELETE FROM "ApiToken"')
+      )
+    ).toBe(true)
 
     db.tx.uploadProfile.findFirst.mockResolvedValue(null)
     expect((await refusal(connect({ profileId: 'theirs' }))).message).toBe(
@@ -946,7 +962,16 @@ describe('update-webhook', () => {
     expect(result).toEqual({
       webhook: { id: 'hook', url: 'https://hooks.example/new' },
     })
-    expect(locks()).toEqual(['account', 'webhooks'])
+    expect(locks()).toEqual(['settings', 'roles', 'account', 'webhooks'])
+  })
+
+  it('verifies ownership before resolving DNS for update-webhook', async () => {
+    db.tx.webhook.findFirst.mockResolvedValue(null)
+    const error = await refusal(update({ url: 'https://hooks.example/new' }))
+    expect(error).toBeInstanceOf(IntegrationError)
+    expect(error.message).toBe('Webhook not found.')
+    expect(db.resolve).not.toHaveBeenCalled()
+    expect(db.transaction).not.toHaveBeenCalled()
   })
 
   it('saves nothing when the address is refused', async () => {
@@ -1009,7 +1034,7 @@ describe('rotate-webhook-secret', () => {
     expect(db.tx.webhook.findFirst).toHaveBeenCalledWith({
       where: { id: 'hook', userId: 'owner' },
     })
-    expect(locks()).toEqual(['account', 'webhooks'])
+    expect(locks()).toEqual(['settings', 'roles', 'account', 'webhooks'])
   })
 
   it('refuses a webhook that is not the account’s', async () => {
@@ -1045,7 +1070,12 @@ describe('token rows on the integrations screen', () => {
       ['left', null, {}],
       ['unreadable', null, {}],
     ])
-    const { select } = db.tokens.mock.calls[0][0]
+    const { where, select, orderBy } = db.tokens.mock.calls[0][0]
+    expect(where).toEqual({ userId: 'owner', revokedAt: null })
+    expect(orderBy).toEqual([
+      { expiresAt: { sort: 'desc', nulls: 'first' } },
+      { createdAt: 'desc' },
+    ])
     expect(select).toMatchObject({ uploadOptions: true, tool: true })
     expect(select).not.toHaveProperty('hash')
   })

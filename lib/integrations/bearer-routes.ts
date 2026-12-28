@@ -322,10 +322,14 @@ const BEARER_ROUTES: readonly BearerRoute[] = [
 ]
 
 function bearerRoute(method: string, pathname: string) {
+  const normalized = method.toUpperCase()
   return BEARER_ROUTES.find(
     ({ methods, path }) =>
-      methods.some((candidate) => candidate === method) &&
-      (typeof path === 'string' ? path === pathname : path.test(pathname))
+      methods.some(
+        (candidate) =>
+          candidate === normalized ||
+          (normalized === 'HEAD' && candidate === 'GET')
+      ) && (typeof path === 'string' ? path === pathname : path.test(pathname))
   )
 }
 

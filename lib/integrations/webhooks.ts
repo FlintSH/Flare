@@ -20,7 +20,8 @@ const WEBHOOK_MAX_PENDING = 1000
 const WEBHOOK_MAX_PENDING_PER_USER = 5000
 /** Starts the event ID of every test delivery. */
 export const TEST_EVENT_PREFIX = 'test:'
-const CONCURRENCY = 4
+export const WEBHOOK_CONCURRENCY = 4
+export const WEBHOOK_PER_USER_CONCURRENCY = 2
 type ReadyFile = Pick<
   File,
   | 'id'
@@ -158,18 +159,41 @@ export async function claimWebhookDeliveries(): Promise<WebhookDelivery[]> {
     const active = await tx.webhookDelivery.count({
       where: { status: 'processing', leaseUntil: { gt: now } },
     })
-    const slots = Math.max(0, CONCURRENCY - active)
+    const slots = Math.max(0, WEBHOOK_CONCURRENCY - active)
     if (!slots) return []
     const leaseId = randomUUID()
     const leaseUntil = new Date(now.getTime() + 60_000)
     return tx.$queryRaw<WebhookDelivery[]>`
-      WITH candidates AS (
-        SELECT d.id FROM "WebhookDelivery" d JOIN "Webhook" w ON w.id = d."webhookId"
+      WITH active_per_user AS (
+        SELECT w."userId", COUNT(*)::int AS active_count
+        FROM "WebhookDelivery" d
+        JOIN "Webhook" w ON w.id = d."webhookId"
+        WHERE d.status = 'processing' AND d."leaseUntil" > ${utc(now)}
+        GROUP BY w."userId"
+      ),
+      ranked AS MATERIALIZED (
+        SELECT
+          d.id,
+          d."availableAt",
+          d."createdAt",
+          COALESCE(a.active_count, 0) + ROW_NUMBER() OVER (
+            PARTITION BY w."userId"
+            ORDER BY d."availableAt", d."createdAt", d.id
+          ) AS user_slot
+        FROM "WebhookDelivery" d
+        JOIN "Webhook" w ON w.id = d."webhookId"
+        LEFT JOIN active_per_user a ON a."userId" = w."userId"
         WHERE w.enabled = true AND d.attempts < ${WEBHOOK_MAX_ATTEMPTS}
           AND ((d.status = 'pending' AND d."availableAt" <= ${utc(now)})
             OR (d.status = 'processing' AND d."leaseUntil" <= ${utc(now)}))
-        ORDER BY d."availableAt", d."createdAt"
-        LIMIT ${slots} FOR UPDATE OF d SKIP LOCKED
+      ),
+      candidates AS (
+        SELECT d.id
+        FROM "WebhookDelivery" d
+        JOIN ranked r ON r.id = d.id
+        ORDER BY (r.user_slot > ${WEBHOOK_PER_USER_CONCURRENCY}), r.user_slot, r."availableAt", r."createdAt", d.id
+        LIMIT ${slots}
+        FOR UPDATE OF d SKIP LOCKED
       )
       UPDATE "WebhookDelivery" d SET status = 'processing', attempts = attempts + 1,
         "leaseId" = ${leaseId}, "leaseUntil" = ${utc(leaseUntil)}, "updatedAt" = ${utc(now)}
@@ -185,12 +209,26 @@ export async function sendWebhook(
   eventId: string,
   payload: Prisma.JsonValue
 ): Promise<number> {
-  const { url, address } = await resolveWebhookTarget(urlString)
+  const { url, address, addresses } = await resolveWebhookTarget(urlString)
   const body = JSON.stringify(payload)
   if (Buffer.byteLength(body) > 64 * 1024)
     throw new Error('Webhook payload exceeds 64 KiB.')
   const timestamp = Math.floor(Date.now() / 1000).toString()
   return new Promise((resolve, reject) => {
+    let settled = false
+    const finish = (status: number) => {
+      if (settled) return
+      settled = true
+      clearTimeout(timer)
+      resolve(status)
+    }
+    const fail = (error: Error) => {
+      if (settled) return
+      settled = true
+      clearTimeout(timer)
+      request.destroy()
+      reject(error)
+    }
     const requester = url.protocol === 'https:' ? httpsRequest : httpRequest
     const request = requester(
       url,
@@ -200,7 +238,7 @@ export async function sendWebhook(
         maxHeaderSize: 8192,
         lookup: (_hostname, options, callback) =>
           options.all
-            ? callback(null, [address])
+            ? callback(null, addresses)
             : callback(null, address.address, address.family),
         headers: {
           'content-type': 'application/json',
@@ -215,29 +253,24 @@ export async function sendWebhook(
         let received = 0
         response.on('data', (chunk: Buffer) => {
           received += chunk.length
-          if (received > 32 * 1024) {
-            const error = new Error('Webhook response exceeds 32 KiB.')
-            clearTimeout(timer)
-            reject(error)
-            request.destroy(error)
-          }
+          if (received > 32 * 1024)
+            fail(new Error('Webhook response exceeds 32 KiB.'))
         })
-        response.on('error', reject)
-        response.on('end', () => {
-          clearTimeout(timer)
-          resolve(response.statusCode ?? 500)
+        response.on('error', fail)
+        response.on('end', () => finish(response.statusCode ?? 500))
+        response.on('close', () => {
+          if (!response.complete)
+            fail(new Error('Webhook response closed prematurely.'))
         })
       }
     )
     const timer = setTimeout(() => {
-      const error = new Error('Webhook delivery timed out.')
-      reject(error)
-      request.destroy(error)
+      fail(new Error('Webhook delivery timed out.'))
     }, 10_000)
-    request.on('error', (error) => {
-      clearTimeout(timer)
-      reject(error)
-    })
+    request.on('error', fail)
+    request.on('close', () =>
+      fail(new Error('Webhook connection closed without a response.'))
+    )
     request.end(body)
   })
 }

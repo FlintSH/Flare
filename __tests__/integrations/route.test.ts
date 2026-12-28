@@ -8,6 +8,8 @@ const mocks = vi.hoisted(() => ({
   tx: {
     $executeRaw: vi.fn(),
     $queryRaw: vi.fn(),
+    user: { findUnique: vi.fn() },
+    role: { findUnique: vi.fn() },
     webhook: { delete: vi.fn(), findFirst: vi.fn() },
   },
 }))
@@ -22,11 +24,11 @@ vi.mock('@/lib/database/prisma', () => ({
   },
 }))
 
-const post = (body: unknown) =>
+const post = (body: unknown, headers: Record<string, string> = {}) =>
   POST(
     new Request('http://localhost/api/integrations', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: { 'Content-Type': 'application/json', ...headers },
       body: JSON.stringify(body),
     })
   )
@@ -36,6 +38,20 @@ beforeEach(() => {
   mocks.session.mockResolvedValue({
     user: { id: 'owner', permissions: ['webhooks.manage'] },
   })
+  mocks.tx.user.findUnique.mockResolvedValue({
+    roles: [
+      {
+        id: 'role-test',
+        name: 'Test Role',
+        description: null,
+        color: '#64748b',
+        position: 10,
+        systemKey: null,
+        permissions: ['webhooks.manage'],
+      },
+    ],
+  })
+  mocks.tx.role.findUnique.mockResolvedValue(null)
   mocks.list.mockResolvedValue([{ id: 'row' }])
   mocks.transaction.mockImplementation(
     (run: (tx: typeof mocks.tx) => Promise<unknown>) => run(mocks.tx)
@@ -82,5 +98,39 @@ describe('integrations route', () => {
       error: 'You do not have permission to perform this action.',
     })
     expect(mocks.transaction).not.toHaveBeenCalled()
+  })
+
+  it('refuses API credentials on GET and POST even beside a valid session cookie', async () => {
+    const getRes = await GET(
+      new Request('http://localhost/api/integrations', {
+        headers: { authorization: 'Bearer flr_some_token' },
+      })
+    )
+    expect(getRes.status).toBe(401)
+    expect(await getRes.json()).toEqual({
+      error: 'API credentials cannot authorize this request.',
+    })
+    expect(mocks.session).not.toHaveBeenCalled()
+
+    const postRes = await post(
+      { action: 'delete-webhook', id: 'hook' },
+      { authorization: 'Bearer flr_some_token' }
+    )
+    expect(postRes.status).toBe(401)
+    expect(await postRes.json()).toEqual({
+      error: 'API credentials cannot authorize this request.',
+    })
+    expect(mocks.transaction).not.toHaveBeenCalled()
+  })
+
+  it('rate limits excessive write bursts on POST with 429', async () => {
+    const burstIp = { 'x-forwarded-for': '198.51.100.77' }
+    for (let i = 0; i < 240; i++) {
+      const response = await post({ action: 'delete-webhook' }, burstIp)
+      expect(response.status).toBe(400)
+    }
+    const limited = await post({ action: 'delete-webhook' }, burstIp)
+    expect(limited.status).toBe(429)
+    expect(limited.headers.get('retry-after')).toBeTruthy()
   })
 })

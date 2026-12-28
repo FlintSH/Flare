@@ -50,15 +50,27 @@ export async function stripAdminScopes(
   })
   for (const { id } of ended) await revokeConnection(tx, { id }, 'expired')
   const within = await tx.agentConnection.findMany({
-    where: { scopes: { hasSome: scopes }, NOT: pastGrant(now) },
+    where: {
+      revokedAt: null,
+      scopes: { hasSome: scopes },
+      NOT: pastGrant(now),
+    },
     select: { id: true },
     orderBy: { id: 'asc' },
   })
   const withinIds = within.map(({ id }) => id)
   const connections = withinIds.length
     ? await tx.$executeRaw`
+        WITH locked AS MATERIALIZED (
+          SELECT "id" FROM "AgentConnection"
+          WHERE "id" = ANY(${withinIds}::text[])
+          ORDER BY "id" FOR UPDATE
+        )
         UPDATE "AgentConnection" SET "scopes" = ${others}
-        WHERE "id" = ANY(${withinIds}::text[]) AND "scopes" && ${scopes}::text[]
+        FROM locked
+        WHERE "AgentConnection"."id" = locked."id"
+          AND "AgentConnection"."revokedAt" IS NULL
+          AND "AgentConnection"."scopes" && ${scopes}::text[]
       `
     : 0
   const pairs = await tx.$executeRaw`

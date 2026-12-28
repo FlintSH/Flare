@@ -3,6 +3,8 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import {
   API_SCOPE_CATALOG,
+  requestPermissions,
+  requiredApiScope,
   scopeUsable,
 } from '@/lib/integrations/bearer-routes'
 import {
@@ -16,6 +18,7 @@ import {
   createRandomApiToken,
   createWebhookSecret,
   hashApiToken,
+  parseBearerToken,
   tokenAllowsRequest,
   tokenUsable,
 } from '@/lib/integrations/tokens'
@@ -47,6 +50,47 @@ describe('scoped API tokens', () => {
     expect(token(null, new Date(now + 60_000))).toBe(true)
     expect(token(null, new Date(now - 1))).toBe(false)
     expect(token(new Date(now - 60_000), null)).toBe(false)
+    expect(token(null, new Date('invalid'))).toBe(false)
+  })
+  it('parses RFC 6750 b68 bearer tokens and rejects oversized or malformed headers', () => {
+    expect(parseBearerToken('Bearer flr_test-123.abc~+/=')).toBe(
+      'flr_test-123.abc~+/='
+    )
+    expect(parseBearerToken('bearer   flr_MixedCase')).toBe('flr_MixedCase')
+    const max = 'a'.repeat(256)
+    expect(parseBearerToken(`Bearer ${max}`)).toBe(max)
+    for (const invalid of [
+      null,
+      '',
+      'Basic flr_test',
+      'Bearer',
+      'Bearer ',
+      'Bearer\tflr_test',
+      'Bearer flr_test trailing',
+      'Bearer flr_test\u0000more',
+      'Bearer flr_test\r\nX-Injected: 1',
+      'Bearer flr_test\u001f',
+      'Bearer ===',
+      `Bearer ${'a'.repeat(257)}`,
+      `Bearer ${' '.repeat(400)}flr_test`,
+    ])
+      expect(parseBearerToken(invalid), String(invalid)).toBeNull()
+  })
+  it('normalizes HTTP methods and lets HEAD match GET bearer routes', () => {
+    expect(requestPermissions('head', '/api/files')).toEqual(['files.read'])
+    expect(requiredApiScope('HEAD', '/api/files')).toBe('files:read')
+    expect(requiredApiScope('get', '/api/urls')).toBe('urls:read')
+    expect(requiredApiScope('HEAD', '/api/urls')).toBe('urls:read')
+    expect(
+      tokenAllowsRequest(['files:read'], {
+        method: 'HEAD',
+        url: 'https://flare.test/api/files',
+      })
+    ).toBe(true)
+    expect(requestPermissions('HEAD', '/api/files/folders')).toBeNull()
+    expect(
+      requiredApiScope('HEAD', '/api/files/chunks/abc/complete')
+    ).toBeNull()
   })
   it('mints high entropy webhook signing secrets', () => {
     const secret = createWebhookSecret()
@@ -125,6 +169,8 @@ describe('webhook destination and signing contracts', () => {
       '100.64.0.1',
       '169.254.169.254',
       '172.16.0.1',
+      '192.0.0.1',
+      '192.0.2.1',
       '192.168.1.1',
       '198.18.0.1',
       '224.0.0.1',
@@ -137,10 +183,29 @@ describe('webhook destination and signing contracts', () => {
       '2001::1',
       '2001:0db8::1',
       '2002:7f00:1::',
+      '3fff::1',
+      '3fff:0fff:ffff::1',
     ])
       expect(isPublicAddress(address), address).toBe(false)
     expect(isPublicAddress('8.8.8.8')).toBe(true)
+    expect(isPublicAddress('192.0.1.1')).toBe(true)
+    expect(isPublicAddress('192.0.64.1')).toBe(true)
     expect(isPublicAddress('2606:4700:4700::1111')).toBe(true)
+    expect(isPublicAddress('3fff:1000::1')).toBe(true)
+  })
+  it('returns all validated DNS addresses for dual-stack fallback', async () => {
+    vi.stubEnv('FLARE_WEBHOOK_ALLOW_PRIVATE_NETWORK', '')
+    const resolved = [
+      { address: '2606:4700:4700::1111', family: 6 },
+      { address: '1.1.1.1', family: 4 },
+    ]
+    dns.lookup.mockResolvedValue(resolved)
+    await expect(
+      resolveWebhookTarget('https://example.com/hook')
+    ).resolves.toMatchObject({
+      address: resolved[0],
+      addresses: resolved,
+    })
   })
   it('requires explicit operator opt-in for HTTP or internal DNS answers', async () => {
     vi.stubEnv('FLARE_WEBHOOK_ALLOW_PRIVATE_NETWORK', '')
