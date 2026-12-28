@@ -81,10 +81,9 @@ export function AccountEmail({
   const requiresPassword = status.requiresPassword && !passkeyRequired
   const canChange = status.canRequestChange && !status.pendingEmail
 
-  const passkeyConfirmation = (
-    <PasskeyStep
-      needsPasskey={passkeyDue(security)}
-      passkeyRequired={passkeyRequired}
+  // A passkey confirmation while one is due, or a note that a recent one counts.
+  const passkeyConfirmation = passkeyDue(security) ? (
+    <PasskeyConfirmation
       busy={busy}
       onBusyChange={setBusy}
       onConfirmed={async () => {
@@ -93,7 +92,12 @@ export function AccountEmail({
         setError('')
       }}
     />
-  )
+  ) : passkeyRequired ? (
+    <p className="text-sm text-muted-foreground">
+      Your recent passkey or passkey recovery sign-in confirms your identity for
+      this change.
+    </p>
+  ) : null
 
   useEffect(() => {
     if (!cooldown) return
@@ -136,6 +140,14 @@ export function AccountEmail({
   }
 
   if (!status.enabled) return null
+  const formProps = {
+    busy,
+    passkeyRequired,
+    requiresPassword,
+    password,
+    onPasswordChange: setPassword,
+    passkeyConfirmation,
+  }
   return (
     <div className="space-y-4 rounded-lg border p-4">
       <div className="space-y-1">
@@ -145,13 +157,8 @@ export function AccountEmail({
       </div>
       {status.verifyBy && <VerifyBy date={status.verifyBy} />}
       {!status.verified && status.canEnroll && !status.canResend && (
-        <EnrollForm
-          busy={busy}
-          passkeyRequired={passkeyRequired}
-          requiresPassword={requiresPassword}
-          password={password}
-          onPasswordChange={setPassword}
-          passkeyConfirmation={passkeyConfirmation}
+        <AddressForm
+          {...formProps}
           onSubmit={() => void action('enroll', { password })}
         />
       )}
@@ -190,15 +197,13 @@ export function AccountEmail({
         </Button>
       )}
       {changeOpen && canChange && (
-        <ChangeForm
-          busy={busy}
-          newEmail={newEmail}
-          onNewEmailChange={setNewEmail}
-          requiresPassword={requiresPassword}
-          requiresOldEmail={status.requiresOldEmail}
-          password={password}
-          onPasswordChange={setPassword}
-          passkeyConfirmation={passkeyConfirmation}
+        <AddressForm
+          {...formProps}
+          change={{
+            email: newEmail,
+            onEmailChange: setNewEmail,
+            requiresOldEmail: status.requiresOldEmail,
+          }}
           onSubmit={() => void action('change', { email: newEmail, password })}
         />
       )}
@@ -229,38 +234,6 @@ export function AccountEmail({
   )
 }
 
-/** A passkey confirmation while one is due, or a note that a recent one counts. */
-function PasskeyStep({
-  needsPasskey,
-  passkeyRequired,
-  busy,
-  onBusyChange,
-  onConfirmed,
-}: {
-  needsPasskey: boolean
-  passkeyRequired: boolean
-  busy: boolean
-  onBusyChange: (busy: boolean) => void
-  onConfirmed: () => Promise<void>
-}) {
-  if (needsPasskey)
-    return (
-      <PasskeyConfirmation
-        busy={busy}
-        onBusyChange={onBusyChange}
-        onConfirmed={onConfirmed}
-      />
-    )
-  if (passkeyRequired)
-    return (
-      <p className="text-sm text-muted-foreground">
-        Your recent passkey or passkey recovery sign-in confirms your identity
-        for this change.
-      </p>
-    )
-  return null
-}
-
 /** The deadline, in the reader's own time zone. */
 function VerifyBy({ date }: { date: string }) {
   return (
@@ -271,13 +244,18 @@ function VerifyBy({ date }: { date: string }) {
   )
 }
 
-function EnrollForm({
+/**
+ * Both forms can be visible at once. They share the password value, with
+ * separate inputs and passkey prompts.
+ */
+function AddressForm({
   busy,
   passkeyRequired,
   requiresPassword,
   password,
   onPasswordChange,
   passkeyConfirmation,
+  change,
   onSubmit,
 }: {
   busy: boolean
@@ -286,8 +264,28 @@ function EnrollForm({
   password: string
   onPasswordChange: (password: string) => void
   passkeyConfirmation: ReactNode
+  change?: {
+    email: string
+    onEmailChange: (email: string) => void
+    requiresOldEmail: boolean
+  }
   onSubmit: () => void
 }) {
+  const id = change ? 'email-change-password' : 'email-enroll-password'
+  const passwordInput = requiresPassword && (
+    <>
+      <Label htmlFor={id}>Current password</Label>
+      <Input
+        id={id}
+        type="password"
+        autoComplete="current-password"
+        value={password}
+        onChange={(event) => onPasswordChange(event.target.value)}
+        required
+        disabled={busy}
+      />
+    </>
+  )
   return (
     <form
       className="space-y-3"
@@ -296,30 +294,43 @@ function EnrollForm({
         onSubmit()
       }}
     >
-      <p className="text-sm text-muted-foreground">
-        {passkeyRequired
-          ? 'We’ll send a verification link to this address.'
-          : requiresPassword
-            ? 'Enter your current password to get a verification link by email.'
-            : 'Verify this address by email. You may need to sign in with SSO again.'}
-      </p>
-      {requiresPassword && (
-        <>
-          <Label htmlFor="email-enroll-password">Current password</Label>
+      {change ? (
+        <div className="space-y-2">
+          <Label htmlFor="email-new-address">New email address</Label>
           <Input
-            id="email-enroll-password"
-            type="password"
-            autoComplete="current-password"
-            value={password}
-            onChange={(event) => onPasswordChange(event.target.value)}
+            id="email-new-address"
+            type="email"
+            autoComplete="email"
+            value={change.email}
+            onChange={(event) => change.onEmailChange(event.target.value)}
             required
             disabled={busy}
           />
-        </>
+        </div>
+      ) : (
+        <p className="text-sm text-muted-foreground">
+          {passkeyRequired
+            ? 'We’ll send a verification link to this address.'
+            : requiresPassword
+              ? 'Enter your current password to get a verification link by email.'
+              : 'Verify this address by email. You may need to sign in with SSO again.'}
+        </p>
+      )}
+      {change && requiresPassword ? (
+        <div className="space-y-2">{passwordInput}</div>
+      ) : (
+        passwordInput
       )}
       {passkeyConfirmation}
+      {change && (
+        <p className="text-sm text-muted-foreground">
+          {change.requiresOldEmail
+            ? 'We will send approval links to your current and new addresses.'
+            : 'Your current email remains active until you confirm the new address.'}
+        </p>
+      )}
       <Button type="submit" disabled={busy}>
-        {busy ? 'Sending…' : 'Verify my email'}
+        {busy ? 'Sending…' : change ? 'Send confirmation' : 'Verify my email'}
       </Button>
     </form>
   )
@@ -388,73 +399,5 @@ function PendingChange({
         Cancel pending change
       </Button>
     </div>
-  )
-}
-
-function ChangeForm({
-  busy,
-  newEmail,
-  onNewEmailChange,
-  requiresPassword,
-  requiresOldEmail,
-  password,
-  onPasswordChange,
-  passkeyConfirmation,
-  onSubmit,
-}: {
-  busy: boolean
-  newEmail: string
-  onNewEmailChange: (email: string) => void
-  requiresPassword: boolean
-  requiresOldEmail: boolean
-  password: string
-  onPasswordChange: (password: string) => void
-  passkeyConfirmation: ReactNode
-  onSubmit: () => void
-}) {
-  return (
-    <form
-      className="space-y-3"
-      onSubmit={(event) => {
-        event.preventDefault()
-        onSubmit()
-      }}
-    >
-      <div className="space-y-2">
-        <Label htmlFor="email-new-address">New email address</Label>
-        <Input
-          id="email-new-address"
-          type="email"
-          autoComplete="email"
-          value={newEmail}
-          onChange={(event) => onNewEmailChange(event.target.value)}
-          required
-          disabled={busy}
-        />
-      </div>
-      {requiresPassword && (
-        <div className="space-y-2">
-          <Label htmlFor="email-change-password">Current password</Label>
-          <Input
-            id="email-change-password"
-            type="password"
-            autoComplete="current-password"
-            value={password}
-            onChange={(event) => onPasswordChange(event.target.value)}
-            required
-            disabled={busy}
-          />
-        </div>
-      )}
-      {passkeyConfirmation}
-      <p className="text-sm text-muted-foreground">
-        {requiresOldEmail
-          ? 'We will send approval links to your current and new addresses.'
-          : 'Your current email remains active until you confirm the new address.'}
-      </p>
-      <Button type="submit" disabled={busy}>
-        {busy ? 'Sending…' : 'Send confirmation'}
-      </Button>
-    </form>
   )
 }
