@@ -19,13 +19,8 @@ import { assertFits, uploadCapacity } from '@/lib/uploads/capacity'
 
 const logger = loggers.users
 
-function avatarPath(filename: string) {
-  return `uploads/avatars/${filename}`
-}
-
-function avatarAddress(filename: string) {
-  return `/api/avatars/${filename}`
-}
+const avatarPath = (filename: string) => `uploads/avatars/${filename}`
+const avatarAddress = (filename: string) => `/api/avatars/${filename}`
 
 /**
  * The stored avatar `/api/avatars/{filename}` names, when an account uses it:
@@ -67,10 +62,12 @@ export async function queueAvatarDeletion(
   const legacyLocal = user.image === `/avatars/${ownAvatar}`
   const legacyCurrent =
     user.image === avatarAddress(ownAvatar) ||
-    ((user.image?.startsWith('https://') ||
-      user.image?.startsWith('http://')) &&
+    Boolean(
+      user.image &&
+      /^https?:\/\//.test(user.image) &&
       URL.canParse(user.image) &&
-      new URL(user.image).pathname.endsWith(`/avatars/${ownAvatar}`))
+      new URL(user.image).pathname.endsWith(`/avatars/${ownAvatar}`)
+    )
   const path =
     user.avatarStoragePath ??
     (legacyLocal

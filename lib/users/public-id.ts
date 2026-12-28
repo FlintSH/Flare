@@ -11,16 +11,12 @@ const RESERVED_MESSAGE = 'This URL path is reserved and cannot be used'
 
 const urlIdMessage = `URL ID must be ${URL_ID_LENGTH} alphanumeric characters`
 
-const urlIdCharacters = z
+/** File URLs use an ID as written, so letter case counts. */
+export const urlIdSchema = z
   .string()
   .regex(/^[A-Za-z0-9]*$/, urlIdMessage)
   .length(URL_ID_LENGTH, urlIdMessage)
-
-/** File URLs use an ID as written, so letter case counts. */
-export const urlIdSchema = urlIdCharacters.refine(
-  (id) => !isReservedPublicId(id),
-  RESERVED_MESSAGE
-)
+  .refine((id) => !isReservedPublicId(id), RESERVED_MESSAGE)
 
 /** Like a URL ID, it is used as written, so letter case counts. */
 export const vanityIdSchema = z

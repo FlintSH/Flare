@@ -161,33 +161,18 @@ async function folderPaths(
   })
   const byId = new Map(folders.map((folder) => [folder.id, folder]))
   const paths = new Map<string, string>()
-  return (id) => {
+  const resolve = (id: string, seen = new Set<string>()): string | null => {
     const known = paths.get(id)
     if (known !== undefined) return known
     const folder = byId.get(id)
-    if (!folder) return null
-    const names: string[] = []
-    const seen = new Set<string>()
-    // Up to the top, or to the nearest folder whose path is already known.
-    let above: string | null = null
-    for (
-      let at: typeof folder | undefined = folder;
-      at && !seen.has(at.id);
-      at = at.parentId ? byId.get(at.parentId) : undefined
-    ) {
-      const known = at === folder ? undefined : paths.get(at.id)
-      if (known !== undefined) {
-        above = known
-        break
-      }
-      seen.add(at.id)
-      names.push(at.name)
-    }
-    const below = names.reverse().join('/')
-    const path = above === null ? below : `${above}/${below}`
+    if (!folder || seen.has(id)) return null
+    seen.add(id)
+    const above = folder.parentId ? resolve(folder.parentId, seen) : null
+    const path = above ? `${above}/${folder.name}` : folder.name
     paths.set(id, path)
     return path
   }
+  return (id) => resolve(id)
 }
 
 const indent = (json: string, spaces: number) =>
@@ -208,10 +193,13 @@ async function recordSpool() {
     join(tmpdir(), `${SPOOL_PREFIX}${process.pid}-`)
   )
   ownSpools.add(directory)
+  const drop = async () => {
+    await rm(directory, { recursive: true, force: true }).catch(() => {})
+    ownSpools.delete(directory)
+  }
   const path = join(directory, 'files.json')
   const handle = await open(path, 'w').catch(async (error: unknown) => {
-    ownSpools.delete(directory)
-    await rm(directory, { recursive: true, force: true }).catch(() => {})
+    await drop()
     throw error
   })
   let closed = false
@@ -243,8 +231,7 @@ async function recordSpool() {
     async remove() {
       if (!closed) await handle.close().catch(() => {})
       closed = true
-      await rm(directory, { recursive: true, force: true }).catch(() => {})
-      ownSpools.delete(directory)
+      await drop()
     },
   }
 }
@@ -333,15 +320,9 @@ async function localFilePath(
   return null
 }
 
-const stillExists = async (id: string) =>
-  (await prisma.file.count({ where: { id } })) > 0
-
-/**
- * A file whose bytes are gone, as opposed to storage that is failing. A file
- * on storage the settings no longer reach is not missing: the export fails,
- * rather than finish without it.
- */
-const missing = (error: unknown) => isMissingObject(error)
+const errorCode = (error: unknown) =>
+  (error as { code?: unknown })?.code ??
+  (error instanceof Error ? error.name : 'unknown')
 
 /**
  * The storage a file was written to, when its record says, so files from
@@ -496,15 +477,9 @@ export async function accountArchive(
       stream.destroy()
       return
     }
-    const written = new Promise<void>((resolve) => {
-      const done = () => {
-        archive.off('entry', done)
-        abort.signal.removeEventListener('abort', done)
-        resolve()
-      }
-      archive.on('entry', done)
-      abort.signal.addEventListener('abort', done)
-    })
+    const written = once(archive, 'entry', { signal: abort.signal }).catch(
+      () => {}
+    )
     archive.append(stream, entry)
     if (abort.signal.aborted) stream.destroy()
     await written
@@ -538,27 +513,21 @@ export async function accountArchive(
         )
       } catch (error) {
         if (abort.signal.aborted) return
+        // A code such as ENOENT or NoSuchKey, never a message with a path.
+        const details = { fileId: id, error: errorCode(error) }
         // Storage that is down or refusing fails the run, which is tried
         // again, rather than finishing an export with every file skipped.
-        if (!missing(error)) {
-          logger.warn('Storage failed reading a file for a data export', {
-            fileId: id,
-            error:
-              (error as { code?: unknown })?.code ??
-              (error instanceof Error ? error.name : 'unknown'),
-          })
+        if (!isMissingObject(error)) {
+          logger.warn(
+            'Storage failed reading a file for a data export',
+            details
+          )
           throw error
         }
         // Deleted since this page was read: it's gone, not missing, and
         // not counted among the files the export holds.
-        if (!(await stillExists(id))) continue
-        logger.warn('Skipping a file storage could not open', {
-          fileId: id,
-          // A code such as ENOENT or NoSuchKey, never a message with a path.
-          error:
-            (error as { code?: unknown })?.code ??
-            (error instanceof Error ? error.name : 'unknown'),
-        })
+        if (!(await prisma.file.count({ where: { id } }))) continue
+        logger.warn('Skipping a file storage could not open', details)
         skipped.push(name)
         progress.skipped++
       }
@@ -601,13 +570,13 @@ export async function accountArchive(
       })
     // An aborted archive never settles finalize(); stop waiting on it then,
     // so the spool is still removed.
-    await new Promise<void>((resolve, reject) => {
-      if (abort.signal.aborted) return resolve()
+    await untilAborted(
       archive.finalize().then(() => {
         if (!abort.signal.aborted) complete = true
-        resolve()
-      }, reject)
-      abort.signal.addEventListener('abort', () => resolve(), { once: true })
+      }),
+      abort.signal
+    ).catch((error) => {
+      if (!abort.signal.aborted) throw error
     })
   })()
     .catch((error) => {

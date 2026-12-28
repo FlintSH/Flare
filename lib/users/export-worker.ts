@@ -21,7 +21,17 @@ export const EXPORT_EXPIRY_WORKER = 'data-export-expiry'
  * worker of its own, so a long export never holds up deleting old ZIPs.
  */
 export function startDataExportWorker() {
-  const expiry = startDataExportExpiryWorker()
+  const expiry = startIntervalWorker({
+    key: EXPORT_EXPIRY_WORKER,
+    everyMs: 60_000,
+    firstRunAfterMs: 5_000,
+    logger,
+    failure: 'Expired data exports could not be removed; retrying later.',
+    run: async (worker) => {
+      // A full batch means more may be due.
+      if ((await expireExports()) === 50) worker.runAgainIn(0)
+    },
+  })
   void removeAbandonedSpools()
   const exports = startIntervalWorker({
     key: EXPORT_WORKER,
@@ -50,22 +60,4 @@ export function startDataExportWorker() {
       expiry.stop()
     },
   }
-}
-
-/**
- * Removes exports past their lifetime and queues their ZIPs for deletion,
- * every minute, even while a long export is being prepared.
- */
-function startDataExportExpiryWorker() {
-  return startIntervalWorker({
-    key: EXPORT_EXPIRY_WORKER,
-    everyMs: 60_000,
-    firstRunAfterMs: 5_000,
-    logger,
-    failure: 'Expired data exports could not be removed; retrying later.',
-    run: async (worker) => {
-      // A full batch means more may be due.
-      if ((await expireExports()) === 50) worker.runAgainIn(0)
-    },
-  })
 }

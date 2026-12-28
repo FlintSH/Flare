@@ -57,18 +57,18 @@ export async function listUsers(
     .slice(0, 200)
     .join('')
   const { roleId } = query
-  if (rawSearch.includes('\0') || roleId?.includes('\0')) {
-    const { page, pages, limit } = pageWindow(
-      0,
+  const paginate = (total: number) =>
+    pageWindow(
+      total,
       { page: query.page ?? 0, limit: query.limit ?? 0 },
       { defaultLimit: 25, maxLimit: 100 }
     )
-    return {
-      data: [],
-      pagination: { total: 0, pageCount: pages, page, limit },
-    }
+  if (rawSearch.includes('\0') || roleId?.includes('\0')) {
+    const { page, pages: pageCount, limit } = paginate(0)
+    return { data: [], pagination: { total: 0, pageCount, page, limit } }
   }
   const search = escapeLike(rawSearch)
+  const match = { contains: search, mode: 'insensitive' as const }
   return readSnapshot(async (tx) => {
     const everyone = await tx.role.findUnique({
       where: { systemKey: EVERYONE_ROLE },
@@ -77,22 +77,10 @@ export async function listUsers(
       ...(roleId && roleId !== everyone?.id
         ? { roles: { some: { id: roleId } } }
         : {}),
-      ...(search
-        ? {
-            OR: [
-              { name: { contains: search, mode: 'insensitive' as const } },
-              { email: { contains: search, mode: 'insensitive' as const } },
-            ],
-          }
-        : {}),
+      ...(search ? { OR: [{ name: match }, { email: match }] } : {}),
     }
     const total = await tx.user.count({ where })
-    const { page, pages, limit, skip } = pageWindow(
-      total,
-      { page: query.page ?? 0, limit: query.limit ?? 0 },
-      { defaultLimit: 25, maxLimit: 100 }
-    )
-
+    const { page, pages: pageCount, limit, skip } = paginate(total)
     const users = await tx.user.findMany({
       where,
       select: userRowSelect,
@@ -100,29 +88,28 @@ export async function listUsers(
       skip,
       take: limit,
     })
-
     return {
       data: users.map((user) => userRow(user, everyone)),
-      pagination: { total, pageCount: pages, page, limit },
+      pagination: { total, pageCount, page, limit },
     }
   })
 }
 
-const accountRowSelect = {
+/** What a lookup of one account answers. */
+export const userSummarySelect = {
   id: true,
   name: true,
   email: true,
   image: true,
   roles: true,
+} as const satisfies Prisma.UserSelect
+
+const accountRowSelect = {
+  ...userSummarySelect,
   urlId: true,
   vanityId: true,
   storageUsed: true,
-  _count: {
-    select: {
-      files: true,
-      shortenedUrls: true,
-    },
-  },
+  _count: { select: { files: true, shortenedUrls: true } },
 } as const satisfies Prisma.UserSelect
 
 const userRowSelect = {
@@ -152,15 +139,6 @@ export async function findUserRow(id: string): Promise<UserResponse | null> {
   ])
   return user && userRow(user, everyone)
 }
-
-/** What a lookup of one account answers. */
-export const userSummarySelect = {
-  id: true,
-  name: true,
-  email: true,
-  image: true,
-  roles: true,
-} as const satisfies Prisma.UserSelect
 
 export function findUserSummary(where: Prisma.UserWhereUniqueInput) {
   return prisma.user.findUnique({ where, select: userSummarySelect })
@@ -322,19 +300,17 @@ export async function updateUser(
                 where: { id: account.id },
                 select: { roles: { select: { id: true } } },
               })
-              const currentIds = current.roles.map((r) => r.id)
-              let nextIds: string[]
-              if (roleIds !== undefined) {
-                nextIds = [...new Set(roleIds)]
-              } else {
-                const updatedSet = new Set(currentIds)
-                for (const id of addRoleIds ?? []) updatedSet.add(id)
-                for (const id of removeRoleIds ?? []) updatedSet.delete(id)
-                nextIds = [...updatedSet]
+              const currentSet = new Set(current.roles.map((r) => r.id))
+              const nextSet =
+                roleIds !== undefined ? new Set(roleIds) : new Set(currentSet)
+              if (roleIds === undefined) {
+                for (const id of addRoleIds ?? []) nextSet.add(id)
+                for (const id of removeRoleIds ?? []) nextSet.delete(id)
               }
+              const nextIds = [...nextSet]
               if (
-                JSON.stringify([...currentIds].sort()) ===
-                JSON.stringify([...nextIds].sort())
+                currentSet.size === nextIds.length &&
+                nextIds.every((id) => currentSet.has(id))
               )
                 return undefined
               await requireActorPermission(tx, actorId, 'users.roles')
