@@ -55,15 +55,7 @@ export function Row({
 export const rowTextClassName =
   'flex min-h-8 items-center text-sm [@media(pointer:coarse)]:min-h-11'
 
-/** Two or more choices side by side, one of them on. */
-export function Segments<Value extends string>({
-  label,
-  value,
-  options,
-  onChange,
-  disabled,
-  describedBy,
-}: {
+interface SegmentProps<Value extends string> {
   label: string
   /** Null when none is on: unknown, or different for each file. */
   value: Value | null
@@ -77,7 +69,17 @@ export function Segments<Value extends string>({
   disabled?: boolean
   /** The id of the words that explain why none is on. */
   describedBy?: string
-}) {
+}
+
+/** Two or more choices side by side, one of them on. */
+export function Segments<Value extends string>({
+  label,
+  value,
+  options,
+  onChange,
+  disabled,
+  describedBy,
+}: SegmentProps<Value>) {
   const usable = options.filter((option) => !disabled && !option.disabled)
   // One stop on Tab, as a radio group: the chosen option (or the first).
   const stop = usable.some((option) => option.value === value)
@@ -152,28 +154,21 @@ const ACCESS_OPTIONS = [
 ] as const
 
 /** Public or Private, side by side: who can open a file. */
-export function AccessSegments({
-  value,
-  disabled,
-  describedBy,
-  onChange,
-}: {
-  /** Null when unknown, or when the files differ. */
-  value: Access | null
-  disabled?: boolean
-  describedBy?: string
-  onChange: (value: Access) => void
-}) {
+export function AccessSegments(
+  props: Omit<SegmentProps<Access>, 'label' | 'options'>
+) {
   return (
-    <Segments
-      label="Who can open it"
-      value={value}
-      options={ACCESS_OPTIONS}
-      disabled={disabled}
-      describedBy={describedBy}
-      onChange={onChange}
-    />
+    <Segments {...props} label="Who can open it" options={ACCESS_OPTIONS} />
   )
+}
+
+interface PasswordControlProps {
+  hasPassword: boolean
+  /** Any change is saving: the controls wait. */
+  locked: boolean
+  /** Answers true once the password is saved. */
+  onSet: (password: string) => Promise<boolean>
+  onRemove: () => void
 }
 
 /**
@@ -182,37 +177,23 @@ export function AccessSegments({
  */
 export function PasswordRow({
   visibility,
-  hasPassword,
   saving,
-  locked,
-  onSet,
-  onRemove,
   className,
-}: {
+  ...controls
+}: PasswordControlProps & {
   /** Null when unknown: a moderator's list doesn't say it for a file with a password. */
   visibility: Access | null
-  hasPassword: boolean
   saving: boolean
-  /** Any change is saving: the controls wait. */
-  locked: boolean
-  /** Answers true once the password is saved. */
-  onSet: (password: string) => Promise<boolean>
-  onRemove: () => void
   className?: string
 }) {
   return (
     <Row label="Password" busy={saving} className={className}>
-      {visibility === 'PRIVATE' && !hasPassword ? (
+      {visibility === 'PRIVATE' && !controls.hasPassword ? (
         <p className={cn(rowTextClassName, 'text-muted-foreground')}>
           Private files don’t need a password.
         </p>
       ) : (
-        <PasswordControls
-          hasPassword={hasPassword}
-          busy={locked}
-          onSet={onSet}
-          onRemove={onRemove}
-        />
+        <PasswordControls {...controls} />
       )}
     </Row>
   )
@@ -220,15 +201,10 @@ export function PasswordRow({
 
 function PasswordControls({
   hasPassword,
-  busy,
+  locked: busy,
   onSet,
   onRemove,
-}: {
-  hasPassword: boolean
-  busy: boolean
-  onSet: (password: string) => Promise<boolean>
-  onRemove: () => void
-}) {
+}: PasswordControlProps) {
   // Null while the field is closed.
   const [password, setPassword] = useState<string | null>(null)
   const [opener, returnFocus] = useReturnFocus(!busy)

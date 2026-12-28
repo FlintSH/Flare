@@ -46,6 +46,7 @@ import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group'
 
 import { filePasswordHint } from '@/lib/files/password-rules'
 import {
+  type EffectiveUploadSettings,
   type Expiry,
   RELATIVE_EXPIRATIONS,
   type RelativeExpiration,
@@ -53,10 +54,7 @@ import {
   expiryLabel,
   permittedAction,
 } from '@/lib/uploads/choices'
-import {
-  PROFILE_TAG_LIMIT,
-  type UploadProfileOptions,
-} from '@/lib/uploads/defaults'
+import { PROFILE_TAG_LIMIT } from '@/lib/uploads/defaults'
 import { cn } from '@/lib/utils'
 
 import { ChipWordingContext } from './chip-wording'
@@ -136,52 +134,43 @@ function Chip({
   )
 }
 
-/** Ends each menu whose value was set here: back to the one underneath. */
-function ResetItem({
+/** Restore the inherited value from a menu or a picker. */
+function ResetOption({
   saved,
-  onSelect,
+  onReset,
+  menu,
 }: {
   saved: string
-  onSelect: () => void
+  onReset: () => void
+  menu?: boolean
 }) {
-  const wording = use(ChipWordingContext)
-  if (wording.reset === null) return null
-  return (
+  const { reset } = use(ChipWordingContext)
+  if (reset === null) return null
+  const label = (
     <>
-      <DropdownMenuSeparator />
-      <DropdownMenuItem onSelect={onSelect}>
-        <span className="min-w-0">
-          {wording.reset}
-          <span className="block truncate text-xs text-muted-foreground">
-            {saved}
-          </span>
-        </span>
-      </DropdownMenuItem>
+      {reset}
+      <span className="block truncate text-xs text-muted-foreground">
+        {saved}
+      </span>
     </>
   )
-}
-
-/** The same row under a picker, which is not a menu. */
-function ResetButton({
-  saved,
-  onClick,
-}: {
-  saved: string
-  onClick: () => void
-}) {
-  const wording = use(ChipWordingContext)
-  if (wording.reset === null) return null
+  if (menu)
+    return (
+      <>
+        <DropdownMenuSeparator />
+        <DropdownMenuItem onSelect={onReset}>
+          <span className="min-w-0">{label}</span>
+        </DropdownMenuItem>
+      </>
+    )
   return (
     <div className="mt-1 border-t border-border/60 pt-1">
       <button
         type="button"
-        onClick={onClick}
+        onClick={onReset}
         className="block w-full rounded-lg px-3 py-2 text-left text-sm hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring [@media(pointer:coarse)]:min-h-11"
       >
-        {wording.reset}
-        <span className="block truncate text-xs text-muted-foreground">
-          {saved}
-        </span>
+        {label}
       </button>
     </div>
   )
@@ -565,27 +554,16 @@ export function ExpiryChip({
           {expiry.kind !== 'never' && (
             <>
               <DropdownMenuSeparator />
-              <DropdownMenuLabel>Then</DropdownMenuLabel>
-              <DropdownMenuRadioGroup
+              <MenuChoices
+                label="Then"
                 value={action}
-                onValueChange={(next) => onChange(expiry, next as ExpiryAction)}
-              >
-                <DropdownMenuRadioItem
-                  value="DELETE"
-                  disabled={!canAct('DELETE')}
-                >
-                  Delete it
-                </DropdownMenuRadioItem>
-                <DropdownMenuRadioItem
-                  value="SET_PRIVATE"
-                  disabled={!canAct('SET_PRIVATE')}
-                >
-                  Make it private
-                </DropdownMenuRadioItem>
-              </DropdownMenuRadioGroup>
+                choices={ACTION_CHOICES}
+                disabled={(choice) => !canAct(choice)}
+                onValueChange={(next) => onChange(expiry, next)}
+              />
             </>
           )}
-          {picked && <ResetItem saved={saved} onSelect={onReset} />}
+          {picked && <ResetOption menu saved={saved} onReset={onReset} />}
         </DropdownMenuContent>
       </DropdownMenu>
       {fixedDate && custom && allowed && (
@@ -673,9 +651,9 @@ export function FolderChip({
           }}
         />
         {picked && onReset && (
-          <ResetButton
+          <ResetOption
             saved={saved}
-            onClick={() => {
+            onReset={() => {
               onReset()
               saving.current = false
               setOpen(false)
@@ -736,12 +714,12 @@ export function TagsChip({
           limit={PROFILE_TAG_LIMIT}
         />
         {picked && (
-          <ResetButton
+          <ResetOption
             saved={
               saved.map(names).filter(Boolean).join(', ') ||
               (saved.length ? `${saved.length} tags` : 'No tags')
             }
-            onClick={onReset}
+            onReset={onReset}
           />
         )}
       </PopoverContent>
@@ -749,7 +727,7 @@ export function TagsChip({
   )
 }
 
-type ShareStyle = NonNullable<UploadProfileOptions['shareStyle']>
+type ShareStyle = EffectiveUploadSettings['shareStyle']
 
 const PAGE_LABELS: Record<ShareStyle, string> = {
   minimal: 'Minimal',
@@ -760,6 +738,10 @@ const namingLabel = (random: boolean) =>
   random ? 'Random names' : 'Original names'
 const pageLabel = (style: ShareStyle) => `${PAGE_LABELS[style]} page`
 
+const ACTION_CHOICES = [
+  ['DELETE', 'Delete it'],
+  ['SET_PRIVATE', 'Make it private'],
+] as const
 const NAMING_CHOICES = [
   ['original', namingLabel(false)],
   ['random', namingLabel(true)],
@@ -768,16 +750,20 @@ const PAGE_CHOICES = (Object.keys(PAGE_LABELS) as ShareStyle[]).map(
   (style) => [style, PAGE_LABELS[style]] as const
 )
 
-/** One setting in the More menu. Choosing leaves the menu open for the other. */
-function MoreChoices<Value extends string>({
+/** Choosing in More leaves the menu open to change the other setting. */
+function MenuChoices<Value extends string>({
   label,
   value,
   choices,
+  disabled,
+  keepOpen,
   onValueChange,
 }: {
   label: string
   value: Value
   choices: readonly (readonly [Value, string])[]
+  disabled?: (choice: Value) => boolean
+  keepOpen?: boolean
   onValueChange: (value: Value) => void
 }) {
   return (
@@ -791,7 +777,8 @@ function MoreChoices<Value extends string>({
           <DropdownMenuRadioItem
             key={choice}
             value={choice}
-            onSelect={(event) => event.preventDefault()}
+            disabled={disabled?.(choice)}
+            onSelect={keepOpen ? (event) => event.preventDefault() : undefined}
           >
             {text}
           </DropdownMenuRadioItem>
@@ -805,28 +792,29 @@ function MoreChoices<Value extends string>({
  * The settings changed least: how files are named and which share page they
  * get. Only saved settings choose them, so the upload bar has no such chip.
  */
+type MoreSettings = Pick<
+  EffectiveUploadSettings,
+  'randomizeFileUrls' | 'shareStyle'
+>
+
 export function MoreChip({
-  randomNames,
-  shareStyle,
+  effective: { randomizeFileUrls, shareStyle },
   set,
   saved,
   disabled,
-  onRandomNames,
-  onShareStyle,
+  onChange,
   onReset,
 }: {
-  randomNames: boolean
-  shareStyle: ShareStyle
+  effective: MoreSettings
   /** Which of the two were set here. */
   set: { naming: boolean; page: boolean }
   /** Both as they are underneath, which resetting goes back to. */
-  saved: { randomNames: boolean; shareStyle: ShareStyle }
+  saved: MoreSettings
   disabled?: boolean
-  onRandomNames: (random: boolean) => void
-  onShareStyle: (style: ShareStyle) => void
+  onChange: (change: Partial<MoreSettings>) => void
   onReset: () => void
 }) {
-  const naming = namingLabel(randomNames)
+  const naming = namingLabel(randomizeFileUrls)
   const page = pageLabel(shareStyle)
   const picked = set.naming || set.page
   // The chip shows what was set here; its name tells all of it.
@@ -849,23 +837,28 @@ export function MoreChip({
         />
       </DropdownMenuTrigger>
       <DropdownMenuContent align="start" className="w-64">
-        <MoreChoices
+        <MenuChoices
+          keepOpen
           label="File naming"
-          value={randomNames ? 'random' : 'original'}
+          value={randomizeFileUrls ? 'random' : 'original'}
           choices={NAMING_CHOICES}
-          onValueChange={(next) => onRandomNames(next === 'random')}
+          onValueChange={(next) =>
+            onChange({ randomizeFileUrls: next === 'random' })
+          }
         />
         <DropdownMenuSeparator />
-        <MoreChoices
+        <MenuChoices
+          keepOpen
           label="Share page"
           value={shareStyle}
           choices={PAGE_CHOICES}
-          onValueChange={onShareStyle}
+          onValueChange={(shareStyle) => onChange({ shareStyle })}
         />
         {picked && (
-          <ResetItem
-            saved={`${namingLabel(saved.randomNames)}, ${pageLabel(saved.shareStyle)}`}
-            onSelect={onReset}
+          <ResetOption
+            menu
+            saved={`${namingLabel(saved.randomizeFileUrls)}, ${pageLabel(saved.shareStyle)}`}
+            onReset={onReset}
           />
         )}
       </DropdownMenuContent>

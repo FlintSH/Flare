@@ -3,9 +3,8 @@ import { type Ref, useEffect, useImperativeHandle } from 'react'
 import type { LibraryFilters } from '@/lib/library/contract'
 import type { Narrowing } from '@/lib/library/narrowing'
 
-import { optionId, useChoice } from './find-choice'
+import { useFindChoice } from './find-choice'
 import { FindList } from './find-list'
-import { useFind } from './use-find'
 
 /** What the list tells the library's field about itself. */
 export interface SuggestionState {
@@ -30,14 +29,10 @@ export interface SuggestionControls {
  * a row to search every file shows when a folder or filter keeps some out.
  */
 export function LibrarySuggestions({
-  query,
-  filters,
   listId,
   controlsRef,
   onState,
-  close,
-  leaving,
-  narrow,
+  ...options
 }: {
   query: string
   filters: LibraryFilters
@@ -48,21 +43,14 @@ export function LibrarySuggestions({
   leaving: () => void
   narrow: (changes: Narrowing) => void
 }) {
-  const find = useFind({
-    query,
-    place: 'library',
-    close,
-    leaving,
-    narrow,
-    filters,
-  })
-  const choice = useChoice(find, false)
+  const choice = useFindChoice(listId, { ...options, place: 'library' })
+  const { find, reset } = choice
   const expanded =
     find.groups.length > 0 ||
     find.reason === 'secret' ||
     Boolean(find.linkNoted)
   const active = expanded ? choice.active : undefined
-  const activeId = optionId(listId, find, active?.value)
+  const activeId = expanded ? choice.activeId : undefined
   useImperativeHandle(controlsRef, () => ({
     move: (step) => {
       if (!expanded || !find.choosable.length) return false
@@ -83,18 +71,13 @@ export function LibrarySuggestions({
   )
   useEffect(() => () => onState({ expanded: false }), [onState])
   // New words start from the field again, not from a row among the old ones.
-  const { reset } = choice
-  useEffect(() => reset(), [query, reset])
+  useEffect(() => reset(), [options.query, reset])
 
   return (
     <>
       {expanded && (
         <FindList
-          find={find}
-          id={listId}
-          active={active?.value}
-          onPick={choice.pick}
-          nothingFound={false}
+          choice={choice}
           className="absolute left-0 top-[calc(100%+8px)] z-40 max-h-[min(24rem,calc(100dvh-16rem))] w-full rounded-2xl border border-border bg-overlay shadow-xl shadow-black/20 animate-in fade-in-0 slide-in-from-top-1 dark:shadow-black/60"
         />
       )}

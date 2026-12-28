@@ -20,40 +20,24 @@ import {
 } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '@/components/ui/select'
+import { SelectField, SelectItem } from '@/components/ui/select'
 
 import { ARCHIVE_LIMITS, type ArchiveOutputFormat } from '@/lib/archives/shared'
-import { apiRequest } from '@/lib/client/request'
 import { UNFILED, libraryHref } from '@/lib/library/contract'
 import { allows } from '@/lib/permissions/actions'
 import Link from '@/lib/router/link'
 import { formatBytes, formatFileSize } from '@/lib/utils'
 import { scrollFadeRef } from '@/lib/utils/scroll-fade'
 
-import { useFolders } from '@/hooks/use-folders'
 import { usePermissions } from '@/hooks/use-permissions'
-import { useRequestLifetime } from '@/hooks/use-request-lifetime'
 
-import {
-  archiveDestinationView,
-  isStaleArchiveProfile,
-} from './archive-form-state'
 import { ArchiveFormStatus, ArchiveOptionsRow } from './archive-options'
-import { useArchiveProfile, useProfileManager } from './archive-profile'
 import {
-  ARCHIVE_REQUEST_FAILED,
   type ArchiveFileRef,
-  archiveErrorMessage,
   archiveOutputName,
-  archiveProfileRequest,
   archiveSelectionSize,
 } from './archive-utils'
+import { useArchiveForm } from './use-archive-form'
 
 type CreateResult = { file: ArchiveFileRef; totalBytes: number }
 
@@ -70,74 +54,28 @@ export function CreateArchiveDialog({
 }) {
   const { user } = usePermissions()
   const canUseFolders = allows(user, 'fileIntoFolder')
-  const lifetime = useRequestLifetime()
-  const {
-    folders,
-    loading,
-    error: foldersError,
-    reload,
-    changed,
-  } = useFolders()
-  const [folderId, setFolderId] = useState<string | null>(() =>
-    canUseFolders ? initialFolderId : null
-  )
   const [format, setFormat] = useState<ArchiveOutputFormat>('zip')
   const [name, setName] = useState('Archive.zip')
-  const [profileId, setProfileId] = useState<string | null>(null)
-  const [profileRefreshKey, setProfileRefreshKey] = useState(0)
-  const profile = useArchiveProfile(profileId, profileRefreshKey)
-  const profiles = useProfileManager()
-  const [busy, setBusy] = useState(false)
-  const [error, setError] = useState('')
-  const [result, setResult] = useState<CreateResult | null>(null)
   const { totalBytes, overLimit } = archiveSelectionSize(files)
-  const destination = archiveDestinationView(canUseFolders ? folderId : null, {
-    folders,
-    loading,
-    error: foldersError,
+  const form = useArchiveForm<CreateResult>({
+    initialFolderId,
+    canUseFolders,
+    valid:
+      allows(user, 'createArchive') &&
+      !overLimit &&
+      !!name.trim() &&
+      !!files.length,
+    request: (folderId) => ({
+      path: '/api/files/archive',
+      body: {
+        fileIds: files.map((file) => file.id),
+        name: archiveOutputName(name, format),
+        format,
+        folderId,
+      },
+    }),
   })
-  const canSubmit =
-    !busy &&
-    allows(user, 'createArchive') &&
-    profile.ready &&
-    !overLimit &&
-    !destination.unavailable &&
-    !!name.trim() &&
-    !!files.length
-
-  async function create(event: React.FormEvent) {
-    event.preventDefault()
-    const { signal } = lifetime.current
-    if (signal.aborted || !canSubmit) return
-    setBusy(true)
-    setError('')
-    try {
-      const next = await apiRequest<CreateResult>('/api/files/archive', {
-        body: {
-          fileIds: files.map((file) => file.id),
-          name: archiveOutputName(name, format),
-          format,
-          folderId: destination.folderId,
-          ...archiveProfileRequest(profile.snapshot),
-        },
-        signal,
-        fallback: ARCHIVE_REQUEST_FAILED,
-      })
-      if (!signal.aborted) {
-        void changed()
-        setResult(next)
-      }
-    } catch (cause) {
-      if (!signal.aborted) {
-        setError(archiveErrorMessage(cause))
-        if (isStaleArchiveProfile(profile.selectedId, cause)) {
-          setProfileRefreshKey((value) => value + 1)
-        }
-        void reload()
-      }
-    }
-    if (!signal.aborted) setBusy(false)
-  }
+  const { busy, result, profile } = form
 
   return (
     <Dialog
@@ -168,7 +106,7 @@ export function CreateArchiveDialog({
             <DialogHeader>
               <DialogTitle>Create archive</DialogTitle>
             </DialogHeader>
-            <form onSubmit={create} className="space-y-5" aria-busy={busy}>
+            <form onSubmit={form.submit} className="space-y-5" aria-busy={busy}>
               <SelectedFiles files={files} totalBytes={totalBytes} />
               <NameAndFormat
                 name={name}
@@ -179,34 +117,21 @@ export function CreateArchiveDialog({
               />
               {(profile.canManage || canUseFolders) && (
                 <ArchiveOptionsRow
-                  profile={profile}
-                  canUseFolders={canUseFolders}
-                  destination={destination}
-                  disabled={busy}
+                  form={form}
+                  onChange={form.clearError}
                   publicNote={{
                     title: 'This archive will be public.',
                     text: 'Anyone with the link can open its contents, including private or password-protected files.',
                   }}
-                  onProfileChange={(next) => {
-                    setProfileId(next)
-                    setError('')
-                  }}
-                  onFolderChange={(next) => {
-                    setFolderId(next)
-                    setError('')
-                  }}
-                  onManageProfiles={profiles.manage}
                 />
               )}
               <ArchiveFormStatus
-                destination={destination}
-                profile={profile}
-                problems={[
+                form={form}
+                validationError={
                   overLimit &&
-                    `Choose up to ${ARCHIVE_LIMITS.selectedFiles} files, no larger than 256 MiB each and 512 MiB in total.`,
-                  error,
-                ]}
-                busy={busy && 'Creating archive…'}
+                  `Choose up to ${ARCHIVE_LIMITS.selectedFiles} files, no larger than 256 MiB each and 512 MiB in total.`
+                }
+                progress="Creating archive…"
               />
               <DialogFooter>
                 <Button
@@ -217,13 +142,13 @@ export function CreateArchiveDialog({
                 >
                   Cancel
                 </Button>
-                <Button type="submit" disabled={!canSubmit}>
+                <Button type="submit" disabled={!form.canSubmit}>
                   {busy && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
                   Create archive
                 </Button>
               </DialogFooter>
             </form>
-            {profiles.dialog}
+            {form.profiles.dialog}
           </>
         )}
       </DialogContent>
@@ -346,25 +271,19 @@ function NameAndFormat({
           disabled={busy}
         />
       </div>
-      <div className="space-y-2">
-        <Label htmlFor="archive-create-format">Format</Label>
-        <Select
-          value={format}
-          onValueChange={(value: ArchiveOutputFormat) => {
-            onFormatChange(value)
-            onNameChange((current) => archiveOutputName(current, value))
-          }}
-          disabled={busy}
-        >
-          <SelectTrigger id="archive-create-format">
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent>
-            <SelectItem value="zip">ZIP</SelectItem>
-            <SelectItem value="tar.gz">TAR.GZ</SelectItem>
-          </SelectContent>
-        </Select>
-      </div>
+      <SelectField
+        label="Format"
+        value={format}
+        onValueChange={(value: ArchiveOutputFormat) => {
+          onFormatChange(value)
+          onNameChange((current) => archiveOutputName(current, value))
+        }}
+        disabled={busy}
+        id="archive-create-format"
+      >
+        <SelectItem value="zip">ZIP</SelectItem>
+        <SelectItem value="tar.gz">TAR.GZ</SelectItem>
+      </SelectField>
     </div>
   )
 }

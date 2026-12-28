@@ -1,12 +1,5 @@
-import { cn } from '@/lib/utils'
+import { styled } from '@/components/ui/styled'
 
-function Skeleton({ className, ...props }: React.ComponentProps<'div'>) {
-  return (
-    <div
-      className={cn('animate-pulse rounded-md bg-muted', className)}
-      {...props}
-    />
-  )
-}
+const Skeleton = styled('div', 'animate-pulse rounded-md bg-muted')
 
 export { Skeleton }

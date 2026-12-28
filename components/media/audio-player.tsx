@@ -6,16 +6,14 @@ import { cn } from '@/lib/utils'
 
 import { mediaButtonClassName } from './media-button-style'
 import { MuteButton, SpeedButton } from './media-buttons'
-import { MediaSlider } from './media-slider'
+import { Timeline, VolumeSlider } from './media-slider'
 import {
   SEEK_JUMP,
-  SEEK_STEP,
   formatMediaTime,
   mediaKeyAction,
   mediaKeyTarget,
-  spokenMediaTime,
 } from './media-utils'
-import { useMedia, useMediaProgress } from './use-media'
+import { useMedia } from './use-media'
 
 interface AudioPlayerProps {
   /** Absent until the file's address is known; the player waits, idle. */
@@ -42,6 +40,7 @@ export function AudioPlayer({
   const media = useMedia(audio)
   const { state } = media
   const idle = !src
+  const controls = { media, tone: 'surface', disabled: idle } as const
   const playLabel = state.playing ? 'Pause' : 'Play'
 
   return (
@@ -89,7 +88,16 @@ export function AudioPlayer({
           )}
         </button>
         <div className="min-w-0 flex-1">
-          <Timeline audio={audio} media={media} disabled={idle} />
+          <Timeline {...controls}>
+            {(time, duration) => (
+              <div className="flex justify-between text-xs font-medium tabular-nums text-muted-foreground">
+                <span className="font-semibold text-foreground">
+                  {formatMediaTime(time, duration)}
+                </span>
+                <span>{duration ? formatMediaTime(duration) : '–:––'}</span>
+              </div>
+            )}
+          </Timeline>
         </div>
       </div>
       <div className="flex items-center gap-0.5 border-t border-border/60 px-1.5 py-1 sm:px-2.5">
@@ -113,58 +121,16 @@ export function AudioPlayer({
         >
           <FastForward className="h-[18px] w-[18px]" />
         </button>
-        <SpeedButton media={media} tone="surface" disabled={idle} />
+        <SpeedButton {...controls} />
         <div className="ml-auto flex min-w-0 items-center">
-          <MuteButton media={media} tone="surface" disabled={idle} />
+          <MuteButton {...controls} />
           {/* A phone sets the volume with its own buttons. */}
-          <MediaSlider
-            label="Volume"
-            tone="surface"
-            value={state.muted ? 0 : state.volume}
-            max={1}
-            step={0.05}
-            valueText={`${Math.round((state.muted ? 0 : state.volume) * 100)}%`}
-            onChange={media.setVolume}
-            disabled={idle}
+          <VolumeSlider
+            {...controls}
             className="ml-1 mr-1.5 hidden w-16 shrink-0 [@container(min-width:20rem)]:[@media(pointer:fine)]:flex"
           />
         </div>
       </div>
     </div>
-  )
-}
-
-function Timeline({
-  audio,
-  media,
-  disabled,
-}: {
-  audio: React.RefObject<HTMLAudioElement | null>
-  media: ReturnType<typeof useMedia>
-  disabled: boolean
-}) {
-  const { duration, playing } = media.state
-  const { time, buffered } = useMediaProgress(audio, playing)
-  return (
-    <>
-      <MediaSlider
-        label="Seek"
-        tone="surface"
-        value={time}
-        max={duration}
-        step={SEEK_STEP}
-        secondary={buffered}
-        valueText={`${spokenMediaTime(time)} of ${spokenMediaTime(duration)}`}
-        hint={(seconds) => formatMediaTime(seconds, duration)}
-        onChange={media.seekTo}
-        disabled={disabled || duration === 0}
-      />
-      <div className="flex justify-between text-xs font-medium tabular-nums text-muted-foreground">
-        <span className="font-semibold text-foreground">
-          {formatMediaTime(time, duration)}
-        </span>
-        <span>{duration ? formatMediaTime(duration) : '–:––'}</span>
-      </div>
-    </>
   )
 }

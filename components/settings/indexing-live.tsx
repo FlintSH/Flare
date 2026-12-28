@@ -36,17 +36,6 @@ export function Throughput({ spans }: { spans: number[] }) {
   )
 }
 
-function KindIcon({
-  kind,
-  className,
-}: {
-  kind: LiveFile['kind']
-  className?: string
-}) {
-  const Icon = kind === 'video' ? Film : kind === 'image' ? ImageIcon : FileText
-  return <Icon className={className} />
-}
-
 /** The file's kind, with a line sweeping over it while it is read. */
 function Kind({
   file,
@@ -57,6 +46,8 @@ function Kind({
   size: 'small' | 'large'
   scanning?: boolean
 }) {
+  const Icon =
+    file.kind === 'video' ? Film : file.kind === 'image' ? ImageIcon : FileText
   return (
     <div
       className={cn(
@@ -64,10 +55,7 @@ function Kind({
         size === 'large' ? 'h-12 w-12 rounded-md' : 'h-8 w-8 rounded-[5px]'
       )}
     >
-      <KindIcon
-        kind={file.kind}
-        className={size === 'large' ? 'h-5 w-5' : 'h-4 w-4'}
-      />
+      <Icon className={size === 'large' ? 'h-5 w-5' : 'h-4 w-4'} />
       {scanning && (
         <div className="pointer-events-none absolute inset-0 animate-scan motion-reduce:hidden">
           <div className="absolute inset-x-0 bottom-0 h-1/2 bg-gradient-to-b from-transparent to-primary/30" />

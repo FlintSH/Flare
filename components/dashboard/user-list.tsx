@@ -23,6 +23,7 @@ import { PermissionGate } from '@/components/roles/permission-gate'
 import { RoleBadges } from '@/components/roles/role-badges'
 import { RolePicker } from '@/components/roles/role-picker'
 import { ConfirmDialog } from '@/components/shared/confirm-dialog'
+import { FormError } from '@/components/shared/form-error'
 import {
   formDialogBodyClassName,
   formDialogClassName,
@@ -49,13 +50,7 @@ import {
 } from '@/components/ui/dropdown-menu'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '@/components/ui/select'
+import { Select, SelectItem } from '@/components/ui/select'
 import { Skeleton } from '@/components/ui/skeleton'
 import {
   Table,
@@ -86,10 +81,11 @@ import {
 import { countOf, formatFileSize } from '@/lib/utils'
 import { scrollFadeRef } from '@/lib/utils/scroll-fade'
 
+import { toastError } from '@/hooks/toast-error'
 import { useDebounced } from '@/hooks/use-debounced'
 import { useNewIntent } from '@/hooks/use-new-intent'
 import { usePermissions } from '@/hooks/use-permissions'
-import { useRoles } from '@/hooks/use-roles'
+import { type ListedRole, useRoles } from '@/hooks/use-roles'
 import { toast } from '@/hooks/use-toast'
 import {
   type User,
@@ -98,7 +94,6 @@ import {
 } from '@/hooks/use-user-management'
 
 type Can = (permission: Permission) => boolean
-type Role = NonNullable<ReturnType<typeof useRoles>['data']>['roles'][number]
 
 /** Give long addresses a natural break without changing the copied text. */
 function wrapEmail(email: string | null) {
@@ -180,7 +175,9 @@ function UserTableSkeleton() {
 export function UserList() {
   const { can, user: actor } = usePermissions()
   const roles = useRoles({ retry: false })
-  const availableRoles = roles.data?.roles ?? []
+  const availableRoles = (roles.data?.roles ?? []).filter(
+    (role) => !isEveryoneRole(role)
+  )
   const roleLoadError = roles.error?.message ?? ''
   const canManageUser = (target: User) =>
     !userManagementRefusal(actor, {
@@ -237,23 +234,18 @@ export function UserList() {
             className="pl-9"
           />
         </div>
-        <Select value={role} onValueChange={setRole}>
-          <SelectTrigger
-            aria-label="Filter users by role"
-            className="w-40 max-sm:min-w-0 max-sm:flex-1"
-          >
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent>
-            <SelectItem value="ALL">All roles</SelectItem>
-            {availableRoles
-              .filter((role) => !isEveryoneRole(role))
-              .map((role) => (
-                <SelectItem key={role.id} value={role.id}>
-                  {role.name}
-                </SelectItem>
-              ))}
-          </SelectContent>
+        <Select
+          value={role}
+          onValueChange={setRole}
+          aria-label="Filter users by role"
+          className="w-40 max-sm:min-w-0 max-sm:flex-1"
+        >
+          <SelectItem value="ALL">All roles</SelectItem>
+          {availableRoles.map((role) => (
+            <SelectItem key={role.id} value={role.id}>
+              {role.name}
+            </SelectItem>
+          ))}
         </Select>
         <PermissionGate permission="users.create">
           <Button onClick={startNewUser} className="ml-auto">
@@ -504,15 +496,8 @@ function UserIdentity({ user }: { user: User }) {
 }
 
 function UserRow({
-  user,
-  can,
-  canManage,
-  onMenuTrigger,
   onEdit,
-  onViewFiles,
-  onSignOut,
-  onRemoveAvatar,
-  onDelete,
+  ...menu
 }: {
   user: User
   can: Can
@@ -525,6 +510,7 @@ function UserRow({
   onRemoveAvatar: () => void
   onDelete: () => void
 }) {
+  const { user, can, canManage } = menu
   return (
     <TableRow>
       <TableCell className="py-3 pl-3 sm:pl-4">
@@ -576,16 +562,7 @@ function UserRow({
             <Edit2 className="h-3.5 w-3.5" />
             Edit
           </Button>
-          <UserRowMenu
-            user={user}
-            can={can}
-            canManage={canManage}
-            onMenuTrigger={onMenuTrigger}
-            onViewFiles={onViewFiles}
-            onSignOut={onSignOut}
-            onRemoveAvatar={onRemoveAvatar}
-            onDelete={onDelete}
-          />
+          <UserRowMenu {...menu} />
         </div>
       </TableCell>
     </TableRow>
@@ -709,7 +686,7 @@ function UserForm({
 }: {
   editingUser: User | null
   management: Management
-  availableRoles: Role[]
+  availableRoles: ListedRole[]
   roleLoadError: string
   onDone: () => void
 }) {
@@ -727,20 +704,18 @@ function UserForm({
     e.preventDefault()
     const { roleIds, ...identity } = formData
     try {
+      const changes = {
+        ...(!editingUser || can('users.update') ? identity : {}),
+        ...(can('users.roles') ? { roleIds } : {}),
+      }
       if (editingUser) {
-        await updateUser(editingUser.id, {
-          ...(can('users.update') ? identity : {}),
-          ...(can('users.roles') ? { roleIds } : {}),
-        })
+        await updateUser(editingUser.id, changes)
         if (editingUser.id === actor?.id) {
           await refreshSession()
           router.refresh()
         }
       } else {
-        await createUser({
-          ...identity,
-          ...(can('users.roles') ? { roleIds } : {}),
-        })
+        await createUser(changes)
       }
       onDone()
     } catch {
@@ -752,34 +727,37 @@ function UserForm({
     <form onSubmit={handleSubmit} className="flex min-h-0 flex-1 flex-col">
       <div ref={scrollFadeRef} className={formDialogBodyClassName}>
         <div className="grid grid-cols-1 gap-4">
-          <div className="space-y-2">
-            <Label htmlFor="name">Username</Label>
-            <Input
-              id="name"
-              disabled={locked}
-              value={formData.name}
-              onChange={(e) => edit({ name: e.target.value })}
-              placeholder="Their name or handle"
-              required
-            />
-          </div>
-          <div className="space-y-2">
-            <Label htmlFor="email">Email</Label>
-            <Input
-              id="email"
-              disabled={locked}
-              type="email"
-              value={formData.email}
-              onChange={(e) => edit({ email: e.target.value })}
-              placeholder="name@example.com"
-              required
-            />
-          </div>
-          <PasswordField
-            editing={Boolean(editingUser)}
-            locked={locked}
+          <UserField
+            label="Username"
+            id="name"
+            disabled={locked}
+            value={formData.name}
+            onChange={(e) => edit({ name: e.target.value })}
+            placeholder="Their name or handle"
+            required
+          />
+          <UserField
+            label="Email"
+            id="email"
+            disabled={locked}
+            type="email"
+            value={formData.email}
+            onChange={(e) => edit({ email: e.target.value })}
+            placeholder="name@example.com"
+            required
+          />
+          <UserField
+            id={editingUser ? 'newPassword' : 'password'}
+            label={editingUser ? 'New password' : 'Password'}
+            type="password"
+            disabled={locked}
             value={formData.password}
-            onChange={(password) => edit({ password })}
+            onChange={(e) => edit({ password: e.target.value })}
+            placeholder={`At least ${ACCOUNT_PASSWORD_MIN_LENGTH} characters`}
+            autoComplete="new-password"
+            optional={Boolean(editingUser)}
+            required={!editingUser}
+            help={editingUser && 'Leave blank to keep the current password.'}
           />
           <fieldset
             disabled={!can('users.roles')}
@@ -789,13 +767,9 @@ function UserForm({
             <p className="text-xs text-muted-foreground">
               Everyone applies to all accounts. Other roles add permissions.
             </p>
-            {roleLoadError && (
-              <p role="alert" className="text-sm text-destructive">
-                {roleLoadError}
-              </p>
-            )}
+            <FormError error={roleLoadError} />
             <RolePicker
-              roles={availableRoles.filter((role) => !isEveryoneRole(role))}
+              roles={availableRoles}
               selected={formData.roleIds ?? []}
               onChange={(roleIds) => edit({ roleIds })}
               isDisabled={(role) => !canGrantRole(actor, role)}
@@ -807,7 +781,37 @@ function UserForm({
             )}
           </fieldset>
           {editingUser && (
-            <PublicIdFields formData={formData} locked={locked} edit={edit} />
+            <>
+              <UserField
+                label="URL ID"
+                id="urlId"
+                spellCheck={false}
+                disabled={locked}
+                value={formData.urlId || ''}
+                onChange={(e) => {
+                  // File URLs use the ID as written, so case stays as typed.
+                  if (isUrlIdDraft(e.target.value))
+                    edit({ urlId: e.target.value })
+                }}
+                placeholder="e.g. ABC12"
+                maxLength={URL_ID_LENGTH}
+                help={`Exactly ${URL_ID_LENGTH} letters or numbers.`}
+              />
+              <UserField
+                label="Vanity URL"
+                id="vanityId"
+                optional
+                spellCheck={false}
+                disabled={locked}
+                value={formData.vanityId || ''}
+                onChange={(e) =>
+                  edit({ vanityId: vanityIdDraft(e.target.value) })
+                }
+                placeholder="e.g. my-custom-url"
+                maxLength={VANITY_ID_MAX_LENGTH}
+                help={`${VANITY_ID_MIN_LENGTH}–${VANITY_ID_MAX_LENGTH} letters or numbers. Hyphens are allowed between them.`}
+              />
+            </>
           )}
         </div>
         {editingUser && can('users.email') && (
@@ -820,12 +824,7 @@ function UserForm({
         </Button>
         <Button
           type="submit"
-          disabled={
-            isLoading ||
-            (Boolean(editingUser) &&
-              !can('users.update') &&
-              !can('users.roles'))
-          }
+          disabled={isLoading || (locked && !can('users.roles'))}
         >
           {isLoading ? 'Saving…' : editingUser ? 'Save changes' : 'Create user'}
         </Button>
@@ -834,108 +833,40 @@ function UserForm({
   )
 }
 
-/** A new account's password, or an optional new one for an account. */
-function PasswordField({
-  editing,
-  locked,
-  value,
-  onChange,
-}: {
-  editing: boolean
-  locked: boolean
-  value: string | undefined
-  onChange: (password: string) => void
+/** A field in the new and edit forms. Only fields with a hint reference it. */
+function UserField({
+  id,
+  label,
+  optional,
+  help,
+  ...input
+}: React.ComponentProps<typeof Input> & {
+  id: string
+  label: string
+  optional?: boolean
+  help?: string | null
 }) {
-  if (!editing)
-    return (
-      <div className="space-y-2">
-        <Label htmlFor="password">Password</Label>
-        <Input
-          id="password"
-          type="password"
-          value={value}
-          onChange={(e) => onChange(e.target.value)}
-          placeholder={`At least ${ACCOUNT_PASSWORD_MIN_LENGTH} characters`}
-          autoComplete="new-password"
-          required
-        />
-      </div>
-    )
+  const hintId = help ? `${id}-help` : undefined
   return (
     <div className="space-y-2">
-      <Label htmlFor="newPassword">
-        New password{' '}
-        <span className="font-normal text-muted-foreground">(optional)</span>
+      <Label htmlFor={id}>
+        {label}
+        {optional && (
+          <>
+            {' '}
+            <span className="font-normal text-muted-foreground">
+              (optional)
+            </span>
+          </>
+        )}
       </Label>
-      <Input
-        id="newPassword"
-        disabled={locked}
-        type="password"
-        value={value}
-        onChange={(e) => onChange(e.target.value)}
-        placeholder={`At least ${ACCOUNT_PASSWORD_MIN_LENGTH} characters`}
-        autoComplete="new-password"
-        aria-describedby="newPassword-help"
-      />
-      <p id="newPassword-help" className="text-xs text-muted-foreground">
-        Leave blank to keep the current password.
-      </p>
+      <Input id={id} aria-describedby={hintId} {...input} />
+      {help && (
+        <p id={hintId} className="text-xs text-muted-foreground">
+          {help}
+        </p>
+      )}
     </div>
-  )
-}
-
-/** The account's URL ID and vanity URL, which only editing shows. */
-function PublicIdFields({
-  formData,
-  locked,
-  edit,
-}: {
-  formData: UserFormData
-  locked: boolean
-  edit: (change: Partial<UserFormData>) => void
-}) {
-  return (
-    <>
-      <div className="space-y-2">
-        <Label htmlFor="urlId">URL ID</Label>
-        <Input
-          id="urlId"
-          spellCheck={false}
-          disabled={locked}
-          value={formData.urlId || ''}
-          onChange={(e) => {
-            // File URLs use the ID as written, so case stays as typed.
-            if (isUrlIdDraft(e.target.value)) edit({ urlId: e.target.value })
-          }}
-          placeholder="e.g. ABC12"
-          maxLength={URL_ID_LENGTH}
-          aria-describedby="urlId-help"
-        />
-        <p id="urlId-help" className="text-xs text-muted-foreground">
-          Exactly {URL_ID_LENGTH} letters or numbers.
-        </p>
-      </div>
-      <div className="space-y-2">
-        <Label htmlFor="vanityId">
-          Vanity URL{' '}
-          <span className="font-normal text-muted-foreground">(optional)</span>
-        </Label>
-        <Input
-          id="vanityId"
-          spellCheck={false}
-          disabled={locked}
-          value={formData.vanityId || ''}
-          onChange={(e) => edit({ vanityId: vanityIdDraft(e.target.value) })}
-          placeholder="e.g. my-custom-url"
-          maxLength={VANITY_ID_MAX_LENGTH}
-          aria-describedby="vanityId-help"
-        />
-        <p id="vanityId-help" className="text-xs text-muted-foreground">
-          {VANITY_ID_MIN_LENGTH}–{VANITY_ID_MAX_LENGTH} letters or numbers.
-          Hyphens are allowed between them.
-        </p>
-      </div>
-    </>
   )
 }
 
@@ -965,11 +896,10 @@ function SignOutDialog({
       })
       onDone()
     } catch (error) {
-      toast({
-        title: 'Couldn’t revoke sessions',
-        description: error instanceof Error ? error.message : 'Try again.',
-        variant: 'destructive',
-      })
+      toastError(
+        'Couldn’t revoke sessions',
+        error instanceof Error ? error.message : 'Try again.'
+      )
     }
     setSigningOut(false)
   }

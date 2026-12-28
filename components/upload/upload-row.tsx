@@ -15,24 +15,64 @@ import Image from '@/components/shared/image'
 import { Button } from '@/components/ui/button'
 
 import { LINK_FORMAT_NAMES, type LinkFormat } from '@/lib/uploads/link-formats'
-import type { TrayFile } from '@/lib/uploads/tray'
+import type { TrayFile, UploadTray } from '@/lib/uploads/tray'
 import { cn } from '@/lib/utils'
 
 import { fileExtension, progressOf } from './tray-display'
 import { useLazyPreview } from './use-lazy-preview'
 
-/** One listed file and what can be done with it. */
-export type UploadRowProps = {
-  file: TrayFile
-  liveFile: File | null
+/** Both the dock and the upload page act on the same live tray entries. */
+export function trayRow(tray: UploadTray, file: TrayFile) {
+  const { key } = file
+  return {
+    file,
+    liveFile: tray.fileFor(key),
+    onPause: () => tray.pause(key),
+    onResume: () => tray.resume(key),
+    onCancel: () => tray.cancel(key),
+    onRetry: () => tray.retry(key),
+    onRemove: () => tray.remove(key),
+  }
+}
+
+export type UploadRowProps = ReturnType<typeof trayRow> & {
   format: LinkFormat
   copied: boolean
   onCopy: (format: LinkFormat) => void
-  onPause: () => void
-  onResume: () => void
-  onCancel: () => void
-  onRetry: () => void
-  onRemove: () => void
+}
+
+/** The dock and the Upload list share the thumbnail, controls and progress. */
+export function UploadRow({
+  small,
+  children,
+  afterCopy,
+  ...props
+}: UploadRowProps & {
+  small?: boolean
+  children: ReactNode
+  afterCopy: ReactNode
+}) {
+  const { file, liveFile, copied } = props
+  const { sending, paused, failed } = progressOf(file)
+  const showBar = sending || (paused && file.uploaded > 0)
+  return (
+    <div
+      className={cn(
+        small
+          ? 'group relative flex h-[52px] items-center gap-2.5 px-3 py-1.5 transition-colors hover:bg-muted/30'
+          : 'relative flex min-h-[60px] items-center gap-3 px-3 py-2 transition-colors',
+        failed && 'bg-destructive/5',
+        copied && 'bg-primary/5'
+      )}
+    >
+      <FileThumb file={file} liveFile={liveFile} small={small} />
+      {children}
+      <RowActions {...props} small={small}>
+        {afterCopy}
+      </RowActions>
+      {showBar && <ProgressRail percent={file.progress} paused={paused} />}
+    </div>
+  )
 }
 
 /** The thin progress line along the bottom edge of a row or the dock. */
@@ -55,7 +95,7 @@ export function ProgressRail({
   )
 }
 
-export function FileThumb({
+function FileThumb({
   file,
   liveFile,
   small,
@@ -110,7 +150,7 @@ export function RetryButton({ onClick }: { onClick: () => void }) {
 }
 
 /** A row's buttons. `children` follow Copy once the file is in. */
-export function RowActions({
+function RowActions({
   file,
   format,
   copied,

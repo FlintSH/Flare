@@ -11,7 +11,6 @@ import { useQueryClient } from '@tanstack/react-query'
 import { formatDistanceToNowStrict } from 'date-fns'
 import { ArrowUpRight, Download, Trash2 } from 'lucide-react'
 
-import { fileActionAllowed } from '@/components/dashboard/file-card/actions'
 import { ArchiveBrowserDialog } from '@/components/dashboard/library-dialogs'
 import { useFileActions } from '@/components/file/actions/use-file-actions'
 import { saveAccess } from '@/components/file/sheet/row-helpers'
@@ -230,23 +229,24 @@ export function FileSheet({
  * what the toast says. With no `done` the caller says how it went itself:
  * nothing is toasted, and a failure is thrown to it.
  */
-export type Run = (
+type Run = (
   key: string,
   work: () => Promise<Partial<FileType> | void>,
   done: string | null
 ) => Promise<boolean | undefined>
 
-export type FileActions = ReturnType<typeof useFileActions>
-
-function FileSheetHeader({
-  file,
-  busy,
-  run,
-}: {
+export interface FileEditProps {
   file: FileType
   busy: string | null
   run: Run
-}) {
+}
+
+export interface SheetFileProps {
+  file: FileType
+  actions: ReturnType<typeof useFileActions>
+}
+
+function FileSheetHeader({ file, busy, run }: FileEditProps) {
   const { can: permitted } = usePermissions()
   const extension = renameExtension(file.name)
   const [draft, setDraft] = useState<string | null>(null)
@@ -365,14 +365,12 @@ function FileSheetBody({
   /** What a save changed, shown before the reload confirms it. */
   onSaved: (saved: Partial<FileType>) => void
 }) {
-  const { user } = usePermissions()
   const client = useQueryClient()
   const [busy, setBusy] = useState<string | null>(null)
   const [browsing, setBrowsing] = useState(false)
-  const can = (id: Parameters<typeof fileActionAllowed>[1]) =>
-    fileActionAllowed(user, id)
   const actions = useFileActions(file, {
     ocr: true,
+    onBrowseArchive: () => ArchiveBrowserDialog.show(() => setBrowsing(true)),
     onDelete: () => {
       onDeleted()
       // Upload's list no longer offers a link that's gone.
@@ -407,20 +405,17 @@ function FileSheetBody({
   const patch = (key: string, body: object, done: string) =>
     run(key, () => saveAccess(file.id, body), done)
 
+  const { permitted: can } = actions
+  const edit = { file, busy, run }
   const link = fileUrls(file, { origin: window.location.origin }).page
 
   return (
     <>
-      <FileSheetHeader file={file} busy={busy} run={run} />
+      <FileSheetHeader {...edit} />
 
       {/* The header and footer stay; what is between them scrolls. */}
       <div className="min-h-0 flex-1 overflow-y-auto">
-        <SheetPreview
-          file={file}
-          actions={actions}
-          canBrowseArchive={can('browseArchive')}
-          onBrowse={() => ArchiveBrowserDialog.show(() => setBrowsing(true))}
-        />
+        <SheetPreview file={file} actions={actions} />
 
         {can('copyLink') && <LinkBar file={file} link={link} />}
 
@@ -455,18 +450,11 @@ function FileSheetBody({
             />
           )}
 
-          {can('expiration') && (
-            <FileExpiryRow file={file} busy={busy} run={run} />
-          )}
+          {can('expiration') && <FileExpiryRow {...edit} />}
 
-          <FolderRow file={file} busy={busy} canMove={can('move')} run={run} />
+          <FolderRow {...edit} canMove={can('move')} />
 
-          <TagsRow
-            file={file}
-            busy={busy}
-            canEdit={can('editTags')}
-            run={run}
-          />
+          <TagsRow {...edit} canEdit={can('editTags')} />
 
           <Row label="Activity">
             <p
@@ -497,14 +485,9 @@ function FileSheetBody({
   )
 }
 
-function SheetFooter({
-  file,
-  actions,
-}: {
-  file: FileType
-  actions: FileActions
-}) {
-  const urls = fileUrls(file)
+function SheetFooter({ file, actions }: SheetFileProps) {
+  const { urls } = actions
+  const remove = actions.offered('delete')
   return (
     <footer className="flex shrink-0 flex-wrap items-center gap-2 border-t border-border/60 bg-overlay px-5 py-4">
       <Button variant="outline" size="sm" asChild>
@@ -519,12 +502,12 @@ function SheetFooter({
           Download
         </a>
       </Button>
-      {actions.offered('delete') && (
+      {remove && (
         <Button
           variant="ghost"
           size="sm"
           className="ml-auto text-destructive hover:bg-danger/10 hover:text-destructive"
-          onClick={actions.offered('delete')?.run}
+          onClick={remove.run}
         >
           <Trash2 className="h-4 w-4" />
           Delete

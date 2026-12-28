@@ -9,7 +9,6 @@ import {
 import { TOOL_COPY, toolName } from '@/components/profile/tools/tool-catalog'
 import { ToolOptions } from '@/components/profile/tools/tool-options'
 import { switchesFor } from '@/components/profile/tools/tool-switches'
-import { Button } from '@/components/ui/button'
 
 import { saveBlobAsFile } from '@/lib/client/save-file'
 import { holdsAdminScope } from '@/lib/integrations/bearer-routes'
@@ -36,6 +35,7 @@ import {
   settingsFields,
   startingDraft,
 } from './connection-model'
+import { SubmitActions } from './dialog-actions'
 import { DialogStep } from './dialog-step'
 import { offeredScopes } from './scope-catalog'
 import { ScopePicker } from './scope-picker'
@@ -46,6 +46,8 @@ import type { ConnectionsEnv, ToolDownload } from './types'
 
 /** What a new connection can be: a plain token, a screenshot tool, or an agent. */
 export type NewKind = 'token' | 'agent' | UploaderClientId
+
+type NewTokenSecret = { value: string; uploads: boolean }
 
 const CREATE_FAILED = 'Couldn’t create the token. Try again.'
 const CONNECT_FAILED = 'Couldn’t connect the tool. Try again.'
@@ -139,10 +141,7 @@ function NewConnection({
   const [opened] = useState(() => startingDraft(mayUpload(env)))
   const [draft, setDraft] = useState(opened)
   const [error, setError] = useState('')
-  const [secret, setSecret] = useState<{
-    value: string
-    uploads: boolean
-  } | null>(null)
+  const [secret, setSecret] = useState<NewTokenSecret | null>(null)
 
   if (secret)
     return (
@@ -227,7 +226,7 @@ function NewForm({
   error: string
   onError: (error: string) => void
   onChange: (next: Partial<ConnectionDraft>) => void
-  onSecret: (secret: { value: string; uploads: boolean }) => void
+  onSecret: (secret: NewTokenSecret) => void
 }) {
   const { busy } = dialog
   // "Upload files" was ticked by hand, so its settings open below the tick.
@@ -287,6 +286,17 @@ function NewForm({
     )
   }
 
+  const uploadSettings = (
+    <UploadSettingsField
+      value={settings}
+      onChange={(next) => onChange({ settings: next })}
+      base={env.uploadBase}
+      profiles={env.profiles}
+      disabled={busy}
+      revealed={!tool && revealed}
+    />
+  )
+
   return (
     <DialogStep
       title="New connection"
@@ -298,25 +308,15 @@ function NewForm({
       onSubmit={submit}
       error={error}
       footer={
-        <>
-          <Button
-            type="button"
-            variant="outline"
-            disabled={busy}
-            onClick={dialog.close}
-          >
-            Cancel
-          </Button>
-          <Button type="submit" disabled={busy}>
-            {tool
-              ? busy
-                ? 'Downloading…'
-                : TOOL_COPY[tool].download(switches)
-              : busy
-                ? 'Creating…'
-                : 'Create token'}
-          </Button>
-        </>
+        <SubmitActions dialog={dialog}>
+          {tool
+            ? busy
+              ? 'Downloading…'
+              : TOOL_COPY[tool].download(switches)
+            : busy
+              ? 'Creating…'
+              : 'Create token'}
+        </SubmitActions>
       }
     >
       {lead}
@@ -336,13 +336,7 @@ function NewForm({
             onSwitchesChange={(next) => onChange({ switches: next })}
             disabled={busy}
           />
-          <UploadSettingsField
-            value={settings}
-            onChange={(next) => onChange({ settings: next })}
-            base={env.uploadBase}
-            profiles={env.profiles}
-            disabled={busy}
-          />
+          {uploadSettings}
           <p className="text-pretty text-sm text-muted-foreground">
             The file includes this connection’s token. Keep it private.
           </p>
@@ -365,16 +359,7 @@ function NewForm({
               credential="token"
             />
           </fieldset>
-          {uploads && (
-            <UploadSettingsField
-              value={settings}
-              onChange={(next) => onChange({ settings: next })}
-              base={env.uploadBase}
-              profiles={env.profiles}
-              disabled={busy}
-              revealed={revealed}
-            />
-          )}
+          {uploads && uploadSettings}
           <ExpiryField
             value={draft.lifetime}
             onChange={(next) => onChange({ lifetime: next })}

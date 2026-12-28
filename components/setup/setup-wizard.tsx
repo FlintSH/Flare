@@ -581,36 +581,37 @@ function ReadyStep({
   )
 }
 
-type FieldOptions = {
-  type?: string
-  hint?: string
-  placeholder?: string
-  autoComplete?: string
-  optional?: boolean
-}
-
 function SetupField({
   path,
   label,
   value,
   onChange,
-  disabled,
-  invalid,
-  options,
+  errorField,
+  disabled = false,
+  optional,
+  hint,
+  type,
+  placeholder,
+  autoComplete,
 }: {
   path: string
   label: string
   value: string
   onChange: (value: string) => void
-  disabled: boolean
-  invalid: boolean
-  options: FieldOptions
+  errorField?: string
+  disabled?: boolean
+  optional?: boolean
+  hint?: string
+  type?: string
+  placeholder?: string
+  autoComplete?: string
 }) {
+  const id = `setup-${path}`
   return (
     <div className="space-y-2">
-      <Label htmlFor={`setup-${path}`}>
+      <Label htmlFor={id}>
         {label}
-        {options.optional && (
+        {optional && (
           <>
             {' '}
             <span className="font-normal text-muted-foreground">
@@ -620,48 +621,26 @@ function SetupField({
         )}
       </Label>
       <Input
-        id={`setup-${path}`}
-        type={options.type || 'text'}
+        id={id}
+        type={type || 'text'}
         value={value}
         onChange={(event) => onChange(event.target.value)}
-        placeholder={options.placeholder}
-        autoComplete={options.autoComplete}
+        placeholder={placeholder}
+        autoComplete={autoComplete}
         disabled={disabled}
-        aria-invalid={invalid}
-        aria-describedby={options.hint ? `setup-${path}-hint` : undefined}
+        aria-invalid={errorField === path}
+        aria-describedby={hint ? `${id}-hint` : undefined}
       />
-      {options.hint && (
+      {hint && (
         <p
-          id={`setup-${path}-hint`}
+          id={`${id}-hint`}
           className="text-pretty text-xs leading-relaxed text-muted-foreground"
         >
-          {options.hint}
+          {hint}
         </p>
       )}
     </div>
   )
-}
-
-function fieldRenderer(errorField: string | undefined, disabled = false) {
-  return function field(
-    path: string,
-    label: string,
-    value: string,
-    onChange: (value: string) => void,
-    options: FieldOptions = {}
-  ) {
-    return (
-      <SetupField
-        path={path}
-        label={label}
-        value={value}
-        onChange={onChange}
-        disabled={disabled}
-        invalid={errorField === path}
-        options={options}
-      />
-    )
-  }
 }
 
 function AccountStep({
@@ -673,43 +652,36 @@ function AccountStep({
   errorField?: string
   onChange: (key: keyof SetupData['admin'], value: string) => void
 }) {
-  const field = fieldRenderer(errorField)
+  const field = (key: keyof typeof admin) => ({
+    path: `admin.${key}`,
+    value: admin[key],
+    onChange: (value: string) => onChange(key, value),
+    errorField,
+  })
   return (
     <Card>
       <CardContent className="space-y-5 pt-4 sm:pt-6">
-        {field(
-          'admin.name',
-          'Username',
-          admin.name,
-          (value) => onChange('name', value),
-          {
-            placeholder: 'Your name or handle',
-            autoComplete: 'username',
-          }
-        )}
-        {field(
-          'admin.email',
-          'Email address',
-          admin.email,
-          (value) => onChange('email', value),
-          {
-            type: 'email',
-            placeholder: 'you@example.com',
-            autoComplete: 'email',
-            hint: 'Use an address you can access. You can enable recovery in the Email step.',
-          }
-        )}
-        {field(
-          'admin.password',
-          'Password',
-          admin.password,
-          (value) => onChange('password', value),
-          {
-            type: 'password',
-            autoComplete: 'new-password',
-            hint: `At least ${ACCOUNT_PASSWORD_MIN_LENGTH} characters.`,
-          }
-        )}
+        <SetupField
+          {...field('name')}
+          label="Username"
+          placeholder="Your name or handle"
+          autoComplete="username"
+        />
+        <SetupField
+          {...field('email')}
+          label="Email address"
+          type="email"
+          placeholder="you@example.com"
+          autoComplete="email"
+          hint="Use an address you can access. You can enable recovery in the Email step."
+        />
+        <SetupField
+          {...field('password')}
+          label="Password"
+          type="password"
+          autoComplete="new-password"
+          hint={`At least ${ACCOUNT_PASSWORD_MIN_LENGTH} characters.`}
+        />
       </CardContent>
     </Card>
   )
@@ -729,7 +701,12 @@ function StorageStep({
     value: string | boolean
   ) => void
 }) {
-  const field = fieldRenderer(errorField)
+  const field = (key: Exclude<keyof typeof storage.s3, 'forcePathStyle'>) => ({
+    path: `storage.s3.${key}`,
+    value: storage.s3[key] || '',
+    onChange: (value: string) => onS3Change(key, value),
+    errorField,
+  })
   return (
     <>
       <Card>
@@ -790,47 +767,36 @@ function StorageStep({
           </CardHeader>
           <CardContent className="space-y-5">
             <div className="grid gap-5 sm:grid-cols-2">
-              {field(
-                'storage.s3.bucket',
-                'Bucket name',
-                storage.s3.bucket,
-                (value) => onS3Change('bucket', value),
-                { placeholder: 'flare-uploads' }
-              )}
-              {field(
-                'storage.s3.region',
-                'Region',
-                storage.s3.region,
-                (value) => onS3Change('region', value),
-                { placeholder: 'us-east-1' }
-              )}
-              {field(
-                'storage.s3.accessKeyId',
-                'Access key ID',
-                storage.s3.accessKeyId,
-                (value) => onS3Change('accessKeyId', value),
-                { autoComplete: 'off' }
-              )}
-              {field(
-                'storage.s3.secretAccessKey',
-                'Secret access key',
-                storage.s3.secretAccessKey,
-                (value) => onS3Change('secretAccessKey', value),
-                { type: 'password', autoComplete: 'off' }
-              )}
+              <SetupField
+                {...field('bucket')}
+                label="Bucket name"
+                placeholder="flare-uploads"
+              />
+              <SetupField
+                {...field('region')}
+                label="Region"
+                placeholder="us-east-1"
+              />
+              <SetupField
+                {...field('accessKeyId')}
+                label="Access key ID"
+                autoComplete="off"
+              />
+              <SetupField
+                {...field('secretAccessKey')}
+                label="Secret access key"
+                type="password"
+                autoComplete="off"
+              />
             </div>
-            {field(
-              'storage.s3.endpoint',
-              'Custom endpoint',
-              storage.s3.endpoint || '',
-              (value) => onS3Change('endpoint', value),
-              {
-                type: 'url',
-                placeholder: 'https://storage.example.com',
-                hint: 'Leave blank for Amazon S3. Otherwise, enter your provider’s endpoint.',
-                optional: true,
-              }
-            )}
+            <SetupField
+              {...field('endpoint')}
+              label="Custom endpoint"
+              type="url"
+              placeholder="https://storage.example.com"
+              hint="Leave blank for Amazon S3. Otherwise, enter your provider’s endpoint."
+              optional
+            />
             {/* The switch row used across Settings. */}
             <div className="flex items-center justify-between gap-4">
               <div className="min-w-0 flex-1 space-y-0.5">
@@ -870,7 +836,6 @@ function AccessStep({
     registrations: Partial<SetupData['registrations']>
   ) => void
 }) {
-  const field = fieldRenderer(errorField, busy)
   return (
     <>
       <Card>
@@ -912,17 +877,20 @@ function AccessStep({
               description="Only people you invite or add can join."
             />
           </RadioGroup>
-          {!data.registrations.enabled &&
-            field(
-              'registrations.disabledMessage',
-              'Message for visitors',
-              data.registrations.disabledMessage || '',
-              (value) => onRegistrationsChange({ disabledMessage: value }),
-              {
-                placeholder: 'Ask me for an invite.',
-                optional: true,
+          {!data.registrations.enabled && (
+            <SetupField
+              path="registrations.disabledMessage"
+              label="Message for visitors"
+              value={data.registrations.disabledMessage || ''}
+              onChange={(value) =>
+                onRegistrationsChange({ disabledMessage: value })
               }
-            )}
+              errorField={errorField}
+              disabled={busy}
+              placeholder="Ask me for an invite."
+              optional
+            />
+          )}
         </CardContent>
       </Card>
       <Card>

@@ -106,17 +106,16 @@ export function FileGrid({
   )
 }
 
-function AccountFileGrid({
-  scope,
-  initialLibrary,
-}: {
+type AccountLibraryProps = {
   scope: string
   initialLibrary?: DashboardInitialLibrary
-}) {
+}
+
+function AccountFileGrid(props: AccountLibraryProps) {
   const lifetime = useRequestLifetime()
   return (
     <RequestLifetimeProvider lifetime={lifetime}>
-      <FileLibrary scope={scope} initialLibrary={initialLibrary} />
+      <FileLibrary {...props} />
     </RequestLifetimeProvider>
   )
 }
@@ -173,34 +172,6 @@ function useSelectedFiles(filters: LibraryFilters) {
   return { selectedFiles, setSelectedFiles, selectedIds, toggleFile }
 }
 
-/** Opens a selection action's dialog on the selected files, refreshed. */
-function useOpenSelection(
-  lifetime: ReturnType<typeof useRequestLifetime>,
-  selection: ReturnType<typeof useFreshFileSelection>,
-  setSelectedFiles: (files: FileType[]) => void,
-  setDialog: (dialog: LibraryDialog) => void
-) {
-  return async (action: BatchAction) => {
-    const { signal } = lifetime.current
-    if (signal.aborted) return
-    try {
-      const files = await selection.refresh()
-      if (!files || signal.aborted) return
-      setSelectedFiles(files)
-      // The dialog's code may still be on its way. It opens only if these
-      // are still the selected files: choosing Done, other files or another
-      // filter in the meantime withdraws the request.
-      BATCH_DIALOGS[action].show(
-        () => setDialog({ action, files }),
-        () => !signal.aborted && selection.isCurrent()
-      )
-    } catch (error) {
-      if (signal.aborted) return
-      toastError('Couldn’t open selected files', errorMessage(error))
-    }
-  }
-}
-
 /** The file sheet's view of the library: its order, and its images. */
 function useLibrarySheet(
   files: FileType[],
@@ -224,31 +195,18 @@ function useLibrarySheet(
 }
 
 /** Which of the library's states shows under its header. */
-function libraryView({
-  loading,
-  failed,
-  viewing,
-  total,
-}: {
-  loading: boolean
-  failed: boolean
+function libraryView(
+  { isLoading, error, timeline }: ReturnType<typeof useFileTimeline>,
   /** The image viewer is open over the files. */
   viewing: boolean
-  total: number | undefined
-}) {
-  if (loading && !viewing) return 'loading'
-  if (failed && !viewing) return 'error'
-  if (total === 0) return 'empty'
-  return total === undefined ? null : 'files'
+) {
+  if (isLoading && !viewing) return 'loading'
+  if (error && !viewing) return 'error'
+  if (timeline?.total === 0) return 'empty'
+  return timeline?.total === undefined ? null : 'files'
 }
 
-function FileLibrary({
-  scope,
-  initialLibrary,
-}: {
-  scope: string
-  initialLibrary?: DashboardInitialLibrary
-}) {
+function FileLibrary({ scope, initialLibrary }: AccountLibraryProps) {
   // Seed the server-prefetched timeline and initial page before `useFileTimeline`
   // runs its layout effect so visible cards and thumbnails start on frame 1.
   useLayoutEffect(() => {
@@ -329,7 +287,10 @@ function FileLibrary({
   } = useFileFilters()
   const { selectedFiles, setSelectedFiles, selectedIds, toggleFile } =
     useSelectedFiles(filters)
-  const clearSelection = () => setSelectedFiles([])
+  const changeSelectionMode = (next: boolean) => {
+    setSelecting(next)
+    setSelectedFiles([])
+  }
   const { position: anchorIndex, record: recordPosition } =
     useFileLibraryPosition(filters, pathname, urlQuery, refreshFiles, scope)
   const library = useFileTimeline(filters, refreshKey, scope)
@@ -343,12 +304,26 @@ function FileLibrary({
     const { signal } = lifetime.current
     return () => !signal.aborted
   }
-  const openSelection = useOpenSelection(
-    lifetime,
-    selection,
-    setSelectedFiles,
-    setDialog
-  )
+  /** Opens a selection action's dialog on the selected files, refreshed. */
+  const openSelection = async (action: BatchAction) => {
+    const current = sameLibrary()
+    if (!current()) return
+    try {
+      const files = await selection.refresh()
+      if (!files || !current()) return
+      setSelectedFiles(files)
+      // The dialog's code may still be on its way. It opens only if these
+      // are still the selected files: choosing Done, other files or another
+      // filter in the meantime withdraws the request.
+      BATCH_DIALOGS[action].show(
+        () => setDialog({ action, files }),
+        () => current() && selection.isCurrent()
+      )
+    } catch (error) {
+      if (!current()) return
+      toastError('Couldn’t open selected files', errorMessage(error))
+    }
+  }
   const { timeline, isLoading, error } = library
   const [files, onVisibleFiles] = useVisibleFiles(timeline, recordPosition)
   const { gallery, open, close, move, navigationPending, navigationStale } =
@@ -360,6 +335,7 @@ function FileLibrary({
   const narrowing = { tags, tagsLoading, fileTypes: knownTypes }
   // Every filter in effect, as the search field shows it.
   const tokens = filterTokens(filters, narrowing, new Date())
+  const filterControls = { filters, tokens, onNarrow: narrow }
   /** A control that went with its change hands the keys to the search field. */
   const focusSearch = () =>
     (window.matchMedia('(pointer: coarse)').matches
@@ -367,12 +343,7 @@ function FileLibrary({
         libraryHeading.current
       : searchInput.current
     )?.focus({ preventScroll: true })
-  const view = libraryView({
-    loading: isLoading,
-    failed: error,
-    viewing: Boolean(gallery),
-    total: timeline?.total,
-  })
+  const view = libraryView(library, Boolean(gallery))
 
   return (
     <div className="space-y-6">
@@ -392,20 +363,16 @@ function FileLibrary({
               <SearchField
                 boxRef={searchBox}
                 inputRef={searchInput}
-                filters={filters}
-                tokens={tokens}
+                {...filterControls}
                 onSearch={setSearch}
-                onNarrow={narrow}
                 placeholder={searchPrompt(filters.folder, openFolder?.name)}
               >
                 <FilterPanel
                   open={filtering}
                   onOpenChange={setFiltering}
                   anchor={searchBox}
-                  filters={filters}
+                  {...filterControls}
                   fileTypes={knownTypes}
-                  tokens={tokens}
-                  onNarrow={narrow}
                   onManageTags={() =>
                     TagManager.show(
                       () => setDialog({ action: 'manageTags' }),
@@ -431,10 +398,7 @@ function FileLibrary({
               loading={isLoading}
               failed={error}
               total={timeline?.total}
-              onToggleSelecting={() => {
-                setSelecting(!selecting)
-                clearSelection()
-              }}
+              onToggleSelecting={() => changeSelectionMode(!selecting)}
               onRefresh={refreshFiles}
             />
           }
@@ -459,10 +423,7 @@ function FileLibrary({
           libraryLoading={isLoading}
           refreshing={selection.loading}
           onAction={(action) => void openSelection(action)}
-          onDone={() => {
-            setSelecting(false)
-            clearSelection()
-          }}
+          onDone={() => changeSelectionMode(false)}
         />
       )}
 

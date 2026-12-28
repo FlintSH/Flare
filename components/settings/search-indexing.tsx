@@ -25,10 +25,7 @@ import { Skeleton } from '@/components/ui/skeleton'
 
 import { apiRequest, errorMessage } from '@/lib/client/request'
 import type { SearchIndexLive } from '@/lib/search/activity'
-import type {
-  SearchIndexAccount,
-  SearchIndexStatus,
-} from '@/lib/search/visual/indexer'
+import type { SearchIndexStatus } from '@/lib/search/visual/indexer'
 
 import { toastError } from '@/hooks/toast-error'
 import { usePermissions } from '@/hooks/use-permissions'
@@ -74,13 +71,8 @@ function ModelLine({
 }
 
 /** Which accounts' files are waiting or failed. */
-function Accounts({
-  accounts,
-  total,
-}: {
-  accounts: SearchIndexAccount[]
-  total: number
-}) {
+function Accounts({ status }: { status: SearchIndexStatus }) {
+  const { accounts, accountCount: total } = status
   if (accounts.length === 0) return null
   return (
     <div className="space-y-1.5">
@@ -118,14 +110,21 @@ function Accounts({
 }
 
 /** The latest files that failed, with the reason. */
-function Failures({ status }: { status: SearchIndexStatus }) {
+function FailedFiles({ status }: { status: SearchIndexStatus }) {
   const { failures, failed, maxAttempts } = status
+  if (!failures.length && failed === 0) return null
+  const summary = `${count(failed)} ${failed === 1 ? 'file' : 'files'} could not be indexed`
+  if (!failures.length)
+    return (
+      <p className="max-w-prose text-pretty text-sm leading-relaxed text-muted-foreground">
+        {summary}. <strong className="font-medium">Index existing files</strong>{' '}
+        tries them again.
+      </p>
+    )
   return (
     <div className="space-y-1.5">
       <h4 className="text-sm font-semibold">
-        {failed > 0
-          ? `${count(failed)} ${failed === 1 ? 'file' : 'files'} could not be indexed`
-          : 'Recent failures'}
+        {failed > 0 ? summary : 'Recent failures'}
       </h4>
       <ul className="divide-y rounded-md border text-sm">
         {failures.map((failure) => (
@@ -197,16 +196,19 @@ function Progress({
   )
 }
 
+function modelStates({ visualSearch, ocr }: SearchIndexStatus) {
+  return [visualSearch, ocr]
+    .filter((kind) => kind.enabled)
+    .map((kind) => kind.model.status)
+}
+
 // The counts follow less often than the live view; downloads closely.
 function statusInterval(
   current: SearchIndexStatus | undefined,
   running: boolean
 ) {
   if (!current) return false
-  const downloading = [current.visualSearch, current.ocr].some(
-    (kind) => kind.enabled && kind.model.status === 'downloading'
-  )
-  if (downloading) return 2000
+  if (modelStates(current).includes('downloading')) return 2000
   return current.queued > 0 || running ? 5000 : 30_000
 }
 
@@ -231,87 +233,15 @@ function missingFiles({ visualSearch, ocr }: SearchIndexStatus) {
   )
 }
 
-function waitingForModel({ visualSearch, ocr }: SearchIndexStatus) {
-  return [visualSearch, ocr].some(
-    (kind) => kind.enabled && kind.model.status !== 'ready'
-  )
-}
-
-function Models({ status }: { status: SearchIndexStatus }) {
-  const { visualSearch, ocr } = status
-  return (
-    <>
-      {visualSearch.enabled && (
-        <ModelLine model={visualSearch.model} purpose="visual search" />
-      )}
-      {ocr.enabled && <ModelLine model={ocr.model} purpose="OCR" />}
-    </>
-  )
-}
-
 function indexSummary(status: SearchIndexStatus) {
-  const models = [status.ocr, status.visualSearch].filter(
-    (kind) => kind.enabled
-  )
-  if (models.some((kind) => kind.model.status === 'failed'))
-    return 'Download failed'
+  const states = modelStates(status)
+  if (states.includes('failed')) return 'Download failed'
   const counts = []
   if (status.queued) counts.push(`${count(status.queued)} left`)
   if (status.failed) counts.push(`${count(status.failed)} failed`)
   if (counts.length) return counts.join(' · ')
-  if (waitingForModel(status)) return 'Preparing model'
+  if (states.some((state) => state !== 'ready')) return 'Preparing model'
   return missingFiles(status) ? 'Ready to index' : 'Up to date'
-}
-
-function Heading({
-  queued,
-  live,
-  waitingForModel,
-  missing,
-  disabled,
-  onPause,
-}: {
-  queued: number
-  live: SearchIndexLive | undefined
-  waitingForModel: boolean
-  missing: number
-  disabled: boolean
-  onPause: () => void
-}) {
-  if (queued === 0)
-    return missing > 0 ? (
-      <p className="max-w-prose text-pretty text-sm leading-relaxed text-muted-foreground">
-        New uploads are indexed automatically. Choose Index existing files to
-        include older uploads.
-      </p>
-    ) : null
-  return (
-    <div className="flex items-center gap-3">
-      <span className="relative flex h-2.5 w-2.5 shrink-0" aria-hidden>
-        <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-primary opacity-60 motion-reduce:hidden" />
-        <span className="relative inline-flex h-2.5 w-2.5 rounded-full bg-primary" />
-      </span>
-      <div className="min-w-0 flex-1">
-        {live ? (
-          <Progress live={live} waitingForModel={waitingForModel} />
-        ) : (
-          <span className="text-sm text-muted-foreground">
-            {count(queued)} left
-          </span>
-        )}
-      </div>
-      {live && <Throughput spans={live.throughput} />}
-      <Button
-        type="button"
-        variant="outline"
-        size="sm"
-        disabled={disabled}
-        onClick={onPause}
-      >
-        Pause
-      </Button>
-    </div>
-  )
 }
 
 function Meters({
@@ -352,47 +282,6 @@ function Meters({
         </Meter>
       )}
     </div>
-  )
-}
-
-function IndexAction({
-  missing,
-  disabled,
-  onIndex,
-}: {
-  missing: number
-  disabled: boolean
-  onIndex: () => void
-}) {
-  if (missing <= 0)
-    return (
-      <p className="flex items-center gap-2 text-sm text-muted-foreground">
-        <CircleCheck className="h-4 w-4 text-success" />
-        Every file is indexed.
-      </p>
-    )
-  return (
-    <Button
-      type="button"
-      variant="outline"
-      size="sm"
-      disabled={disabled}
-      onClick={onIndex}
-    >
-      Index existing files
-    </Button>
-  )
-}
-
-function FailedFiles({ status }: { status: SearchIndexStatus }) {
-  if (status.failures.length > 0) return <Failures status={status} />
-  if (status.failed === 0) return null
-  return (
-    <p className="max-w-prose text-pretty text-sm leading-relaxed text-muted-foreground">
-      {count(status.failed)} {status.failed === 1 ? 'file' : 'files'} could not
-      be indexed. <strong className="font-medium">Index existing files</strong>{' '}
-      tries them again.
-    </p>
   )
 }
 
@@ -511,8 +400,21 @@ export function SearchIndexing({
   if (!status || !(status.visualSearch.enabled || status.ocr.enabled))
     return null
   const queued = live?.queued ?? status.queued
-  const disabled = !canManage || busy
   const missing = missingFiles(status)
+  const { visualSearch, ocr } = status
+  const idle = queued === 0
+  const waitingForModel = modelStates(status).some((state) => state !== 'ready')
+  const indexButton = (
+    <Button
+      type="button"
+      variant="outline"
+      size="sm"
+      disabled={!canManage || busy}
+      onClick={() => void act(idle ? 'POST' : 'DELETE')}
+    >
+      {idle ? 'Index existing files' : 'Pause'}
+    </Button>
+  )
 
   return (
     <Collapsible
@@ -537,28 +439,48 @@ export function SearchIndexing({
         </CollapsibleTrigger>
       </h3>
       <CollapsibleContent className="space-y-4 pt-2">
-        <Models status={status} />
-        <Heading
-          queued={queued}
-          missing={missing}
-          live={live}
-          waitingForModel={waitingForModel(status)}
-          disabled={disabled}
-          onPause={() => void act('DELETE')}
-        />
+        {visualSearch.enabled && (
+          <ModelLine model={visualSearch.model} purpose="visual search" />
+        )}
+        {ocr.enabled && <ModelLine model={ocr.model} purpose="OCR" />}
+        {idle && missing > 0 && (
+          <p className="max-w-prose text-pretty text-sm leading-relaxed text-muted-foreground">
+            New uploads are indexed automatically. Choose Index existing files
+            to include older uploads.
+          </p>
+        )}
+        {!idle && (
+          <div className="flex items-center gap-3">
+            <span className="relative flex h-2.5 w-2.5 shrink-0" aria-hidden>
+              <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-primary opacity-60 motion-reduce:hidden" />
+              <span className="relative inline-flex h-2.5 w-2.5 rounded-full bg-primary" />
+            </span>
+            <div className="min-w-0 flex-1">
+              {live ? (
+                <Progress live={live} waitingForModel={waitingForModel} />
+              ) : (
+                <span className="text-sm text-muted-foreground">
+                  {count(queued)} left
+                </span>
+              )}
+            </div>
+            {live && <Throughput spans={live.throughput} />}
+            {indexButton}
+          </div>
+        )}
         {running && <NowIndexing work={live?.now ?? []} />}
         <Meters status={status} running={running} />
-        {queued === 0 && (
-          <IndexAction
-            missing={missing}
-            disabled={disabled}
-            onIndex={() => void act('POST')}
-          />
-        )}
+        {idle &&
+          (missing <= 0 ? (
+            <p className="flex items-center gap-2 text-sm text-muted-foreground">
+              <CircleCheck className="h-4 w-4 text-success" />
+              Every file is indexed.
+            </p>
+          ) : (
+            indexButton
+          ))}
         <JustFinished recent={live?.recent ?? []} />
-        {queued > 0 && (
-          <Accounts accounts={status.accounts} total={status.accountCount} />
-        )}
+        {queued > 0 && <Accounts status={status} />}
         <FailedFiles status={status} />
       </CollapsibleContent>
     </Collapsible>

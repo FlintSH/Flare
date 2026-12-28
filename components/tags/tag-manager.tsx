@@ -16,13 +16,7 @@ import {
 } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '@/components/ui/select'
+import { Select, SelectItem } from '@/components/ui/select'
 import { Switch } from '@/components/ui/switch'
 
 import { apiRequest, errorMessage } from '@/lib/client/request'
@@ -40,66 +34,49 @@ import { useUsedBy } from '@/hooks/use-saved-uses'
 import { TAG_REQUEST_FAILED, useTags } from '@/hooks/use-tags'
 import { toast } from '@/hooks/use-toast'
 
-type RequestLifetime = ReturnType<typeof useRequestLifetime>
-
-function draftFor(tag: TagView | null) {
-  return {
-    name: tag?.name ?? '',
-    automatic: !!tag?.ruleSource,
-    source: (tag?.ruleSource || 'filename') as RuleSource,
-    phrase: tag?.ruleText || '',
-  }
+/** The dialog stays busy across the form and the offer. Each keeps its own error. */
+type TagRequest = {
+  lifetime: ReturnType<typeof useRequestLifetime>
+  busy: boolean
+  setBusy: (busy: boolean) => void
+  changed: ReturnType<typeof useTags>['changed']
 }
 
-// Busy and error handling shared by save, delete and apply.
-async function runTagRequest(
-  lifetime: RequestLifetime,
-  setBusy: (busy: boolean) => void,
-  setError: (error: string) => void,
-  fallback: string,
-  work: (signal: AbortSignal) => Promise<void>
-) {
-  const { signal } = lifetime.current
-  if (signal.aborted) return
-  setBusy(true)
-  setError('')
-  try {
-    await work(signal)
-  } catch (error) {
-    if (!signal.aborted) {
-      setError(errorMessage(error, fallback))
+function useTagRequest({ lifetime, busy, setBusy, changed }: TagRequest) {
+  const [error, setError] = useState('')
+  const run = async (
+    fallback: string,
+    work: (signal: AbortSignal) => Promise<void>
+  ) => {
+    const { signal } = lifetime.current
+    if (signal.aborted) return
+    setBusy(true)
+    setError('')
+    try {
+      await work(signal)
+    } catch (failure) {
+      if (!signal.aborted) setError(errorMessage(failure, fallback))
     }
+    if (!signal.aborted) setBusy(false)
   }
-  if (!signal.aborted) setBusy(false)
-}
 
-function saveTag(
-  existing: TagView | null,
-  draft: ReturnType<typeof draftFor>,
-  signal: AbortSignal
-) {
-  return apiRequest<TagView>(
-    existing ? `/api/tags/${existing.id}` : '/api/tags',
-    {
-      method: existing ? 'PATCH' : 'POST',
-      body: {
-        name: draft.name.trim(),
-        ruleSource: draft.automatic ? draft.source : null,
-        ruleText: draft.automatic ? draft.phrase.trim() : null,
-      },
-      signal,
-      fallback: TAG_REQUEST_FAILED,
-    }
-  )
-}
+  /** Tags the files already uploaded that match the tag's rule. */
+  const applyRule = (tag: TagView, onApplied: (count: number) => void) =>
+    run('Couldn’t apply this rule. Try again.', async (signal) => {
+      const result = await apiRequest<{ count: number }>(
+        `/api/tags/${tag.id}/apply`,
+        {
+          method: 'POST',
+          signal,
+          fallback: TAG_REQUEST_FAILED,
+        }
+      )
+      if (signal.aborted) return
+      void changed()
+      onApplied(result.count)
+    })
 
-/** Tags the files already uploaded that match the tag's rule. */
-function applyRule(tag: TagView, signal: AbortSignal) {
-  return apiRequest<{ count: number }>(`/api/tags/${tag.id}/apply`, {
-    method: 'POST',
-    signal,
-    fallback: TAG_REQUEST_FAILED,
-  })
+  return { busy, error, setError, run, changed, applyRule }
 }
 
 /** A tag whose rule was just saved, offered to the files already uploaded. */
@@ -142,6 +119,7 @@ export function TagManager({
       setSearch('')
     }
   }
+  const request = { lifetime, busy, setBusy, changed }
   /** The form or the offer is finished with: back to the list, or closed. */
   const leave = () => {
     if (startNew) return onOpenChange(false)
@@ -163,22 +141,12 @@ export function TagManager({
       >
         <ManagerHeading offer={offer} editing={editing} />
         {offer ? (
-          <RuleOfferActions
-            offer={offer}
-            lifetime={lifetime}
-            busy={busy}
-            setBusy={setBusy}
-            changed={changed}
-            onDone={leave}
-          />
+          <RuleOfferActions offer={offer} request={request} onDone={leave} />
         ) : editing ? (
           <TagEditor
             key={editing === 'new' ? 'new' : editing.id}
             existing={editing === 'new' ? null : editing}
-            lifetime={lifetime}
-            busy={busy}
-            setBusy={setBusy}
-            changed={changed}
+            request={request}
             onDeleted={onDeleted}
             onOffer={setOffer}
             leaveLabel={startNew ? 'Cancel' : 'Back'}
@@ -236,34 +204,19 @@ function ManagerHeading({
  */
 function RuleOfferActions({
   offer,
-  lifetime,
-  busy,
-  setBusy,
-  changed,
+  request,
   onDone,
 }: {
   offer: RuleOffer
-  lifetime: RequestLifetime
-  busy: boolean
-  setBusy: (busy: boolean) => void
-  changed: () => unknown
+  request: TagRequest
   onDone: () => void
 }) {
-  const [error, setError] = useState('')
+  const { busy, error, applyRule } = useTagRequest(request)
   const apply = () =>
-    runTagRequest(
-      lifetime,
-      setBusy,
-      setError,
-      'Couldn’t apply this rule. Try again.',
-      async (signal) => {
-        const result = await applyRule(offer.tag, signal)
-        if (signal.aborted) return
-        void changed()
-        toast(ruleAppliedToast(result.count, offer.created))
-        onDone()
-      }
-    )
+    applyRule(offer.tag, (count) => {
+      toast(ruleAppliedToast(count, offer.created))
+      onDone()
+    })
   return (
     <>
       <FormError error={error} />
@@ -284,20 +237,14 @@ function RuleOfferActions({
 /** Mounted fresh for each tag, so the fields start from that tag. */
 function TagEditor({
   existing,
-  lifetime,
-  busy,
-  setBusy,
-  changed,
+  request,
   onDeleted,
   onOffer,
   leaveLabel,
   onLeave,
 }: {
   existing: TagView | null
-  lifetime: RequestLifetime
-  busy: boolean
-  setBusy: (busy: boolean) => void
-  changed: () => unknown
+  request: TagRequest
   onDeleted: (id: string) => void
   /** The tag was saved with a rule it didn't have, which can be applied. */
   onOffer: (offer: RuleOffer) => void
@@ -310,29 +257,38 @@ function TagEditor({
   const canApply = allows(user, 'applyTagRule')
   // Asked for as the form opens, so the confirm is whole when it shows.
   const usedBy = useUsedBy(existing && { tagId: existing.id })
-  const [initial] = useState(() => draftFor(existing))
-  const [name, setName] = useState(initial.name)
-  const [automatic, setAutomatic] = useState(initial.automatic)
-  const [source, setSource] = useState<RuleSource>(initial.source)
-  const [phrase, setPhrase] = useState(initial.phrase)
-  const [error, setError] = useState('')
+  const [name, setName] = useState(existing?.name ?? '')
+  const [automatic, setAutomatic] = useState(!!existing?.ruleSource)
+  const [source, setSource] = useState<RuleSource>(
+    existing?.ruleSource || 'filename'
+  )
+  const [phrase, setPhrase] = useState(existing?.ruleText || '')
+  const newRule = savesNewRule(existing, { automatic, source, phrase })
+  const { busy, error, setError, run, changed, applyRule } =
+    useTagRequest(request)
   // Only return focus to Delete after cancelling, never on first open.
   const [confirmDelete, setConfirmDelete] = useState<boolean | null>(null)
   const [confirmApply, setConfirmApply] = useState(false)
-  const run = (
-    fallback: string,
-    work: (signal: AbortSignal) => Promise<void>
-  ) => runTagRequest(lifetime, setBusy, setError, fallback, work)
   const save = () =>
     run('Couldn’t save this tag. Try again.', async (signal) => {
-      const draft = { name, automatic, source, phrase }
-      const saved = await saveTag(existing, draft, signal)
+      const saved = await apiRequest<TagView>(
+        existing ? `/api/tags/${existing.id}` : '/api/tags',
+        {
+          method: existing ? 'PATCH' : 'POST',
+          body: {
+            name: name.trim(),
+            ruleSource: automatic ? source : null,
+            ruleText: automatic ? phrase.trim() : null,
+          },
+          signal,
+          fallback: TAG_REQUEST_FAILED,
+        }
+      )
       if (signal.aborted) return
       void changed()
       // Offered once, as the rule is saved. It stays in the tag's form
       // afterwards.
-      if (canApply && savesNewRule(existing, draft))
-        onOffer({ tag: saved, created: !existing })
+      if (canApply && newRule) onOffer({ tag: saved, created: !existing })
       else onLeave()
       toast({ title: existing ? 'Tag saved' : 'Tag created' })
     })
@@ -350,12 +306,9 @@ function TagEditor({
       toast({ title: query ? 'Tag and files deleted' : 'Tag deleted' })
     })
   const apply = (tag: TagView) =>
-    run('Couldn’t apply this rule. Try again.', async (signal) => {
-      const result = await applyRule(tag, signal)
-      if (signal.aborted) return
-      void changed()
+    applyRule(tag, (count) => {
       setConfirmApply(false)
-      toast(ruleAppliedToast(result.count))
+      toast(ruleAppliedToast(count))
     })
   return (
     <form
@@ -406,12 +359,9 @@ function TagEditor({
           />
         )}
       </div>
-      {existing && !confirmDelete && (
+      {existing && !confirmDelete && automatic && (
         <SavedRuleActions
-          existing={existing}
-          automatic={automatic}
-          source={source}
-          phrase={phrase}
+          needsSave={newRule}
           canApply={canApply}
           confirming={confirmApply}
           onConfirmingChange={setConfirmApply}
@@ -471,30 +421,21 @@ function TagEditor({
 }
 
 function SavedRuleActions({
-  existing,
-  automatic,
-  source,
-  phrase,
+  needsSave,
   canApply,
   confirming,
   onConfirmingChange,
   onApply,
   busy,
 }: {
-  existing: TagView
-  automatic: boolean
-  source: RuleSource
-  phrase: string
+  needsSave: boolean
   canApply: boolean
   confirming: boolean
   onConfirmingChange: (confirming: boolean) => void
   onApply: () => void
   busy: boolean
 }) {
-  if (!automatic) return null
-  const ruleUnchanged =
-    source === existing.ruleSource && phrase.trim() === existing.ruleText
-  if (!ruleUnchanged) {
+  if (needsSave) {
     return (
       <p className="text-xs text-muted-foreground">
         Save the rule before applying it to existing files.
@@ -558,16 +499,13 @@ function TagRuleFields({
       <div className="flex items-center gap-3">
         <Select
           value={source}
-          onValueChange={(value: RuleSource) => onSourceChange(value)}
+          onValueChange={onSourceChange}
           disabled={busy}
+          aria-label="Match against"
+          className="w-44"
         >
-          <SelectTrigger aria-label="Match against" className="w-44">
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent>
-            <SelectItem value="filename">File name</SelectItem>
-            <SelectItem value="ocr">Extracted text</SelectItem>
-          </SelectContent>
+          <SelectItem value="filename">File name</SelectItem>
+          <SelectItem value="ocr">Extracted text</SelectItem>
         </Select>
         <span className="text-sm text-muted-foreground">contains</span>
       </div>

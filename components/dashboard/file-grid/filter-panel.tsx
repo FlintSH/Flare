@@ -12,7 +12,6 @@ import { endOfDay } from 'date-fns'
 import { ChevronDown, ListFilter, Settings2 } from 'lucide-react'
 
 import { Calendar } from '@/components/dashboard/library-dialogs'
-import { PermissionGate } from '@/components/roles/permission-gate'
 import {
   Popover,
   PopoverAnchor,
@@ -115,117 +114,109 @@ function Section({
 const quietButtonClassName =
   'inline-flex items-center gap-1 rounded text-xs text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring'
 
+type FilterControls = {
+  filters: LibraryFilters
+  /** `replace`: the change completes the one before it (a range's end). */
+  onNarrow: (changes: Narrowing, replace?: boolean) => void
+}
+
 function TypeSection({
   filters,
   fileTypes,
   onNarrow,
-}: {
-  filters: LibraryFilters
-  fileTypes: readonly string[]
-  onNarrow: (changes: Narrowing) => void
-}) {
+}: FilterControls & { fileTypes: readonly string[] }) {
   const kinds = useRef(new Map<string, HTMLButtonElement>())
-  const groups = typeGroups(fileTypes)
   const chosenTypes = new Set(filters.types)
-  const chosen = (types: readonly string[]) =>
-    types.filter((type) => chosenTypes.has(type)).length
+  const groups = typeGroups(fileTypes).map(({ group, types }) => {
+    const count = types.filter((type) => chosenTypes.has(type)).length
+    return { group, types, count, whole: count === types.length }
+  })
   // The kinds with a line of their types under them.
   const lines = groups.filter(
-    ({ types }) => types.length > 1 && chosen(types) > 0
+    ({ types, count }) => types.length > 1 && count > 0
   )
-  const toggleTypes = (types: readonly string[]) => {
-    const removing = new Set(types)
+  const toggleTypes = (types: readonly string[], remove: boolean) => {
+    const members = new Set(types)
     onNarrow({
-      types:
-        chosen(types) === types.length
-          ? filters.types.filter((type) => !removing.has(type))
-          : [...new Set([...filters.types, ...types])],
+      types: remove
+        ? filters.types.filter((type) => !members.has(type))
+        : [...new Set([...filters.types, ...types])],
     })
   }
   // An account with no files has no types to choose from.
   if (!groups.length) return null
   return (
     <Section title="Type">
-      {groups.map(({ group, types }) => {
-        const some = chosen(types)
-        return (
-          <Choice
-            key={group}
-            ref={(button) => {
-              if (button) kinds.current.set(group, button)
-              else kinds.current.delete(group)
-            }}
-            pressed={some === types.length ? true : some ? 'mixed' : false}
-            onClick={() => toggleTypes(types)}
-            title={types.length === 1 ? types[0] : undefined}
-          >
-            {group}
-          </Choice>
-        )
-      })}
+      {groups.map(({ group, types, count, whole }) => (
+        <Choice
+          key={group}
+          ref={(button) => {
+            if (button) kinds.current.set(group, button)
+            else kinds.current.delete(group)
+          }}
+          pressed={whole ? true : count ? 'mixed' : false}
+          onClick={() => toggleTypes(types, whole)}
+          title={types.length === 1 ? types[0] : undefined}
+        >
+          {group}
+        </Choice>
+      ))}
       {/* A chosen kind lists its types under it, to come down to some
-                of them: PNG, not every image. While it's the whole kind,
-                they're all in the results and none is the one chosen. */}
-      {lines.map(({ group, types }) => {
-        const some = chosen(types)
-        const whole = some === types.length
-        return (
-          <div
-            key={group}
-            role="group"
-            aria-label={`${group.replace(/s$/, '')} types`}
-            className="flex w-full flex-wrap items-center gap-1.5 border-l border-border pl-2.5"
-          >
-            {types.map((type) => {
-              const on = !whole && chosenTypes.has(type)
-              return (
-                <Choice
-                  key={type}
-                  small
-                  pressed={on}
-                  covered={whole}
-                  onClick={() => {
-                    // From the whole kind, a type is that type alone.
-                    if (whole)
-                      return onNarrow({
-                        types: withType(filters.types, type, types),
-                      })
-                    toggleTypes([type])
-                    // Its line goes with the last of them: the keys
-                    // go back to the kind.
-                    if (on && some === 1) kinds.current.get(group)?.focus()
-                  }}
-                  title={type}
-                >
-                  {fileTypeLabel(type)}
-                </Choice>
-              )
-            })}
-          </div>
-        )
-      })}
+          of them: PNG, not every image. While it's the whole kind,
+          they're all in the results and none is the one chosen. */}
+      {lines.map(({ group, types, count, whole }) => (
+        <div
+          key={group}
+          role="group"
+          aria-label={`${group.replace(/s$/, '')} types`}
+          className="flex w-full flex-wrap items-center gap-1.5 border-l border-border pl-2.5"
+        >
+          {types.map((type) => {
+            const on = !whole && chosenTypes.has(type)
+            return (
+              <Choice
+                key={type}
+                small
+                pressed={on}
+                covered={whole}
+                onClick={() => {
+                  // From the whole kind, a type is that type alone.
+                  if (whole)
+                    return onNarrow({
+                      types: withType(filters.types, type, types),
+                    })
+                  toggleTypes([type], on)
+                  // Its line goes with the last of them: the keys
+                  // go back to the kind.
+                  if (on && count === 1) kinds.current.get(group)?.focus()
+                }}
+                title={type}
+              >
+                {fileTypeLabel(type)}
+              </Choice>
+            )
+          })}
+        </div>
+      ))}
     </Section>
   )
 }
 
 function VisibilitySection({
-  filters,
+  filters: { visibility },
   onNarrow,
-}: {
-  filters: LibraryFilters
-  onNarrow: (changes: Narrowing) => void
-}) {
+}: FilterControls) {
   return (
     <Section title="Access">
       {VISIBILITY_FILTERS.map(({ value, label }) => (
         <Choice
           key={value}
-          pressed={filters.visibility.includes(value)}
+          pressed={visibility.includes(value)}
           onClick={() =>
             onNarrow({
-              visibility: filters.visibility.includes(value)
-                ? filters.visibility.filter((entry) => entry !== value)
-                : [...filters.visibility, value],
+              visibility: visibility.includes(value)
+                ? visibility.filter((entry) => entry !== value)
+                : [...visibility, value],
             })
           }
         >
@@ -242,9 +233,7 @@ function TagSection({
   onManageTags,
   allTags,
   onShowAll,
-}: {
-  filters: LibraryFilters
-  onNarrow: (changes: Narrowing) => void
+}: FilterControls & {
   onManageTags: () => void
   allTags: boolean
   onShowAll: () => void
@@ -258,18 +247,22 @@ function TagSection({
   }, [revealed])
   const { tags, loading: tagsLoading, error: tagsError, reload } = useTags()
   const { can } = usePermissions()
+  const canManage = can('tags.manage')
+  const tagChoice = (id: string) => ({
+    pressed: filters.tag === id,
+    onClick: () => onNarrow({ tag: filters.tag === id ? null : id }),
+  })
   // The chosen tag is always among the ones shown.
   const shownTags = allTags
     ? tags
     : tags.filter((tag, index) => index < TAGS_SHOWN || tag.id === filters.tag)
   // With no tags yet, the section is its way to make one.
-  if (!tagsLoading && !tagsError && !tags.length && !can('tags.manage'))
-    return null
+  if (!tagsLoading && !tagsError && !tags.length && !canManage) return null
   return (
     <Section
       title="Tag"
       action={
-        <PermissionGate permission="tags.manage">
+        canManage && (
           <button
             type="button"
             onClick={onManageTags}
@@ -278,36 +271,20 @@ function TagSection({
             <Settings2 className="h-3 w-3" />
             {tags.length ? 'Manage tags' : 'Create a tag'}
           </button>
-        </PermissionGate>
+        )
       }
     >
       {shownTags.map((tag) => (
         <Choice
           key={tag.id}
           ref={tag.id === revealed ? firstRevealed : undefined}
-          pressed={filters.tag === tag.id}
-          onClick={() =>
-            onNarrow({
-              tag: filters.tag === tag.id ? null : tag.id,
-            })
-          }
+          {...tagChoice(tag.id)}
           title={`${tag.name} · ${tag.fileCount} ${tag.fileCount === 1 ? 'file' : 'files'}`}
         >
           {tag.name}
         </Choice>
       ))}
-      {tags.length > 0 && (
-        <Choice
-          pressed={filters.tag === UNTAGGED}
-          onClick={() =>
-            onNarrow({
-              tag: filters.tag === UNTAGGED ? null : UNTAGGED,
-            })
-          }
-        >
-          Untagged
-        </Choice>
-      )}
+      {tags.length > 0 && <Choice {...tagChoice(UNTAGGED)}>Untagged</Choice>}
       {tags.length > shownTags.length && (
         <button
           type="button"
@@ -345,10 +322,8 @@ function DateSection({
   onNarrow,
   calendar,
   onCalendarChange,
-}: {
-  filters: LibraryFilters
+}: FilterControls & {
   tokens: readonly FilterToken[]
-  onNarrow: (changes: Narrowing, replace?: boolean) => void
   calendar: boolean
   onCalendarChange: (open: boolean) => void
 }) {
@@ -452,22 +427,18 @@ function DateSection({
 export function FilterPanel({
   open,
   onOpenChange,
-  filters,
   fileTypes,
   tokens,
-  onNarrow,
   onManageTags,
   anchor,
-}: {
+  ...controls
+}: FilterControls & {
   open: boolean
   onOpenChange: (open: boolean) => void
-  filters: LibraryFilters
   /** The MIME types a filter can be: the account's, and any chosen. */
   fileTypes: readonly string[]
   /** The filters in effect, as the field shows them. */
   tokens: readonly FilterToken[]
-  /** `replace`: the change completes the one before it (a range's end). */
-  onNarrow: (changes: Narrowing, replace?: boolean) => void
   onManageTags: () => void
   /** The search field, which the panel opens under. */
   anchor: RefObject<HTMLElement | null>
@@ -520,15 +491,10 @@ export function FilterPanel({
           className="scroll-fade scroll-fade-tall min-h-0 flex-1 overflow-y-auto overscroll-contain"
         >
           <div className="space-y-4 p-4">
-            <TypeSection
-              filters={filters}
-              fileTypes={fileTypes}
-              onNarrow={onNarrow}
-            />
-            <VisibilitySection filters={filters} onNarrow={onNarrow} />
+            <TypeSection {...controls} fileTypes={fileTypes} />
+            <VisibilitySection {...controls} />
             <TagSection
-              filters={filters}
-              onNarrow={onNarrow}
+              {...controls}
               onManageTags={() => {
                 show(false)
                 onManageTags()
@@ -537,9 +503,8 @@ export function FilterPanel({
               onShowAll={() => setAllTags(true)}
             />
             <DateSection
-              filters={filters}
+              {...controls}
               tokens={tokens}
-              onNarrow={onNarrow}
               calendar={calendar}
               onCalendarChange={setCalendar}
             />
@@ -552,7 +517,7 @@ export function FilterPanel({
                 type="button"
                 data-flare-control=""
                 onClick={() => {
-                  onNarrow(NO_FILTERS)
+                  controls.onNarrow(NO_FILTERS)
                   // The button goes with the filters; the keys stay here.
                   panel.current?.focus()
                 }}

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { type ChangeEvent, useEffect, useRef, useState } from 'react'
 
 import type { UploadPageData } from '@/client/bootstrap'
 
@@ -132,31 +132,22 @@ export function UploadForm({
   }
 
   const empty = trayFiles.length === 0
-  const chooseFiles = () => fileInput.current?.click()
-  const chooseFolder = () => folderInput.current?.click()
+  const chooser = {
+    dragging,
+    scanning: ingestion.scanning,
+    onCancelScan: ingestion.cancelScan,
+    onChooseFiles: () => fileInput.current?.click(),
+    onChooseFolder: () => folderInput.current?.click(),
+  }
+  const pick = (event: ChangeEvent<HTMLInputElement>) => {
+    ingestion.addFiles(Array.from(event.target.files ?? []))
+    event.target.value = ''
+  }
 
   return (
     <div className="space-y-6">
-      <input
-        ref={fileInput}
-        type="file"
-        multiple
-        hidden
-        onChange={(event) => {
-          ingestion.addFiles(Array.from(event.target.files ?? []))
-          event.target.value = ''
-        }}
-      />
-      <input
-        ref={folderInput}
-        type="file"
-        multiple
-        hidden
-        onChange={(event) => {
-          ingestion.addFiles(Array.from(event.target.files ?? []))
-          event.target.value = ''
-        }}
-      />
+      <input ref={fileInput} type="file" multiple hidden onChange={pick} />
+      <input ref={folderInput} type="file" multiple hidden onChange={pick} />
       <div
         className={cn(
           'overflow-hidden rounded-xl border bg-background/40 transition-[border-color,box-shadow]',
@@ -166,25 +157,15 @@ export function UploadForm({
       >
         {empty ? (
           <EmptyDropZone
-            dragging={dragging}
+            {...chooser}
             maxSize={maxSize}
-            scanning={ingestion.scanning}
-            onCancelScan={ingestion.cancelScan}
-            onChooseFiles={chooseFiles}
-            onChooseFolder={chooseFolder}
             tips={
               tips &&
               !tipsHidden && <UploadTips shown={tips} onHide={hideTips} />
             }
           />
         ) : (
-          <ChooseMore
-            dragging={dragging}
-            scanning={ingestion.scanning}
-            onCancelScan={ingestion.cancelScan}
-            onChooseFiles={chooseFiles}
-            onChooseFolder={chooseFolder}
-          />
+          <ChooseMore {...chooser} />
         )}
         <div className="border-t border-border/60 bg-muted/20 p-2.5 sm:p-3">
           <UploadOptionsBar state={options} passwordId="upload-password" />

@@ -1,7 +1,5 @@
 import { useState } from 'react'
 
-import { FileType } from '@/types/components/file'
-
 import { ExpiryRow } from '@/components/file/sheet/expiry-row'
 import { expirySummary, saveExpiry } from '@/components/file/sheet/row-helpers'
 import { Row, rowTextClassName } from '@/components/file/sheet/rows'
@@ -22,17 +20,9 @@ import { cn } from '@/lib/utils'
 
 import { useFolders } from '@/hooks/use-folders'
 
-import type { Run } from './file-sheet'
+import type { FileEditProps } from './file-sheet'
 
-export function FileExpiryRow({
-  file,
-  busy,
-  run,
-}: {
-  file: FileType
-  busy: string | null
-  run: Run
-}) {
+export function FileExpiryRow({ file, busy, run }: FileEditProps) {
   const expires = file.expiresAt ? new Date(file.expiresAt) : null
   const outcome = file.expiryAction ?? 'DELETE'
   return (
@@ -59,12 +49,7 @@ export function FolderRow({
   busy,
   canMove,
   run,
-}: {
-  file: FileType
-  busy: string | null
-  canMove: boolean
-  run: Run
-}) {
+}: FileEditProps & { canMove: boolean }) {
   const folders = useFolders()
   const [choosing, setChoosing] = useState(false)
   const move = (folderId: string | null) => {
@@ -135,12 +120,7 @@ export function TagsRow({
   busy,
   canEdit,
   run,
-}: {
-  file: FileType
-  busy: string | null
-  canEdit: boolean
-  run: Run
-}) {
+}: FileEditProps & { canEdit: boolean }) {
   const fileTags = file.tags ?? []
   const retag = async (
     tag: { id: string; name: string },

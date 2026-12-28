@@ -14,14 +14,8 @@ import { cn } from '@/lib/utils'
 
 import { mediaButtonClassName } from './media-button-style'
 import { MuteButton, SpeedButton } from './media-buttons'
-import { MediaSlider } from './media-slider'
-import {
-  SEEK_STEP,
-  formatMediaTime,
-  mediaKeyAction,
-  mediaKeyTarget,
-  spokenMediaTime,
-} from './media-utils'
+import { Timeline, VolumeSlider } from './media-slider'
+import { formatMediaTime, mediaKeyAction, mediaKeyTarget } from './media-utils'
 import { type MediaControls, useMedia, useMediaProgress } from './use-media'
 
 /** How long the controls stay up over a playing video once the pointer rests. */
@@ -234,7 +228,6 @@ export function VideoPlayer({
       </div>
 
       <ControlBar
-        video={video}
         media={media}
         screen={screen}
         controlsShown={controlsShown}
@@ -291,19 +284,17 @@ function CenterButton({
 }
 
 function ControlBar({
-  video,
   media,
   screen,
   controlsShown,
   onDragChange,
 }: {
-  video: RefObject<HTMLVideoElement | null>
   media: MediaControls
   screen: ScreenModes
   controlsShown: boolean
   onDragChange: (dragging: boolean) => void
 }) {
-  const { state } = media
+  const controls = { media, tone: 'media' } as const
   const { fullscreen, inPicture, support } = screen
   return (
     <div
@@ -321,36 +312,20 @@ function ControlBar({
         aria-hidden="true"
         className="pointer-events-none absolute inset-x-0 -top-10 bottom-0 -z-10 bg-gradient-to-t from-black/85 via-black/45 to-transparent"
       />
-      <Timeline
-        video={video}
-        playing={state.playing}
-        duration={state.duration}
-        onSeek={media.seekTo}
-        onDragChange={onDragChange}
-      />
+      <Timeline {...controls} onDragChange={onDragChange} className="mx-1.5" />
       {/* Leave room for an hour-long clock even beside the widest speed, 1.25×. */}
       <div className="flex items-center gap-0.5 [@container(max-width:16rem)]:gap-0 [@container(max-width:16rem)]:[&>button]:min-w-9 [@container(max-width:16rem)]:[&>button]:px-0">
         <PlayButton media={media} />
-        <MuteButton media={media} tone="media" />
+        <MuteButton {...controls} />
         {/* A phone sets the volume with its own buttons. */}
-        <MediaSlider
-          label="Volume"
-          tone="media"
-          value={state.muted ? 0 : state.volume}
-          max={1}
-          step={0.05}
-          valueText={`${Math.round((state.muted ? 0 : state.volume) * 100)}%`}
-          onChange={media.setVolume}
+        <VolumeSlider
+          {...controls}
           onDragChange={onDragChange}
           className="mx-1 hidden w-16 shrink-0 [@container(min-width:30rem)]:[@media(pointer:fine)]:flex"
         />
-        <TimeLabel
-          video={video}
-          playing={state.playing}
-          duration={state.duration}
-        />
+        <TimeLabel media={media} />
         <span className="flex-1" />
-        <SpeedButton media={media} tone="media" />
+        <SpeedButton {...controls} />
         {support.picture && (
           <button
             type="button"
@@ -415,48 +390,9 @@ function PlayButton({ media }: { media: MediaControls }) {
   )
 }
 
-function Timeline({
-  video,
-  playing,
-  duration,
-  onSeek,
-  onDragChange,
-}: {
-  video: React.RefObject<HTMLVideoElement | null>
-  playing: boolean
-  duration: number
-  onSeek: (seconds: number) => void
-  onDragChange: (dragging: boolean) => void
-}) {
-  const { time, buffered } = useMediaProgress(video, playing)
-  return (
-    <MediaSlider
-      label="Seek"
-      tone="media"
-      value={time}
-      max={duration}
-      step={SEEK_STEP}
-      secondary={buffered}
-      valueText={`${spokenMediaTime(time)} of ${spokenMediaTime(duration)}`}
-      hint={(seconds) => formatMediaTime(seconds, duration)}
-      onChange={onSeek}
-      onDragChange={onDragChange}
-      disabled={duration === 0}
-      className="mx-1.5"
-    />
-  )
-}
-
-function TimeLabel({
-  video,
-  playing,
-  duration,
-}: {
-  video: React.RefObject<HTMLVideoElement | null>
-  playing: boolean
-  duration: number
-}) {
-  const { time } = useMediaProgress(video, playing)
+function TimeLabel({ media }: { media: MediaControls }) {
+  const { duration } = media.state
+  const { time } = useMediaProgress(media)
   return (
     <span className="ml-1.5 flex flex-wrap gap-x-2.5 overflow-hidden whitespace-nowrap text-xs font-medium tabular-nums text-white/90 [@container(max-width:16rem)]:ml-0">
       {formatMediaTime(time, duration)}

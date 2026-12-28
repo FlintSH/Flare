@@ -28,11 +28,25 @@ class LibraryMoved extends Error {
   }
 }
 
+type TimelinePage = ReturnType<typeof timelinePage>
+
+/** One request per page, in screen order. A newer timeline may be shorter. */
+function pagesFor(timeline: FileTimeline, indices: readonly number[]) {
+  const pages = new Map<string, TimelinePage>()
+  for (const index of indices) {
+    if (index < timeline.total) {
+      const page = timelinePage(timeline.buckets, index)
+      pages.set(page.key, page)
+    }
+  }
+  return pages
+}
+
 /** One page of a timeline's files, or `LibraryMoved` if the library moved under it. */
 async function readPage(
   filters: LibraryFilters,
   timeline: FileTimeline,
-  { bucket, page }: ReturnType<typeof timelinePage>,
+  { bucket, page }: TimelinePage,
   signal: AbortSignal
 ) {
   const request = timelineWindow(
@@ -106,6 +120,7 @@ export function useFileTimeline(
   // frame of loading cards.
   useLayoutEffect(() => {
     const controller = new AbortController()
+    const { signal } = controller
     const activeRequests = pending.current
     const cachedPages = pages.current
     const failedPages = failures.current
@@ -133,13 +148,11 @@ export function useFileTimeline(
       pageJustLoaded() &&
       kept.data.timezone === params.get('timezone')
     if (scope && !current)
-      void apiRequest<FileTimeline>(`/api/files/timeline?${params}`, {
-        signal: controller.signal,
-      })
+      void apiRequest<FileTimeline>(`/api/files/timeline?${params}`, { signal })
         .then((data) => {
-          if (controller.signal.aborted) return
+          if (signal.aborted) return
           const adopt = (fresh?: Map<string, FileType[]>) => {
-            if (controller.signal.aborted) return
+            if (signal.aborted) return
             // Even with identical counts, old requests, failures and delayed
             // viewport callbacks belong to the previous snapshot.
             activeRequests.forEach((request) => request.abort())
@@ -162,15 +175,6 @@ export function useFileTimeline(
           if (sameTimeline(kept.data, data)) return adopt()
           // The library moved since the kept view: it stays until the files
           // on screen have loaded in their new places, then both swap at once.
-          const pagesOnScreen = () =>
-            new Map(
-              (onScreen.current ?? [])
-                .filter((index) => index < data.total)
-                .map((index) => {
-                  const page = timelinePage(data.buckets, index)
-                  return [page.key, page] as const
-                })
-            )
           const known = onScreen.current
             ? Promise.resolve()
             : new Promise<void>((resolve) => {
@@ -179,18 +183,16 @@ export function useFileTimeline(
                 setTimeout(resolve, 400)
               })
           void known
-            .then(() =>
-              Promise.all(
-                [...pagesOnScreen().values()].map((page) =>
-                  readPage(
-                    currentFilters.current,
-                    data,
-                    page,
-                    controller.signal
-                  ).then((files) => [page.key, files] as const)
+            .then(() => {
+              const visible = pagesFor(data, onScreen.current ?? [])
+              return Promise.all(
+                [...visible.values()].map((page) =>
+                  readPage(currentFilters.current, data, page, signal).then(
+                    (files) => [page.key, files] as const
+                  )
                 )
               )
-            )
+            })
             .then(
               (pages) => adopt(new Map(pages)),
               // Without them, the new view loads its pages as usual.
@@ -199,7 +201,7 @@ export function useFileTimeline(
         })
         .catch(() => {
           // A kept view stays on screen when it can't be checked.
-          if (!controller.signal.aborted && !kept) setErrorKey(resultKey)
+          if (!signal.aborted && !kept) setErrorKey(resultKey)
         })
     return () => {
       if (scope && shown.current)
@@ -226,18 +228,9 @@ export function useFileTimeline(
   const ensureRange = useCallback(
     (indices: number[]) => {
       if (!timeline || generation.current !== result?.generation) return
-      const required = new Map(
-        indices
-          .filter(
-            (index) =>
-              Number.isSafeInteger(index) &&
-              index >= 0 &&
-              index < timeline.total
-          )
-          .map((index) => {
-            const request = timelinePage(timeline.buckets, index)
-            return [request.key, request] as const
-          })
+      const required = pagesFor(
+        timeline,
+        indices.filter((index) => Number.isSafeInteger(index) && index >= 0)
       )
       requiredKeys.current = new Set(required.keys())
       onScreen.current = indices
@@ -250,7 +243,7 @@ export function useFileTimeline(
           pending.current.delete(key)
         }
       })
-      required.forEach(({ key, bucket, page }) => {
+      required.forEach((page, key) => {
         const cached = pages.current.get(key)
         if (cached) {
           pages.current.delete(key)
@@ -265,12 +258,7 @@ export function useFileTimeline(
           return
         const controller = new AbortController()
         pending.current.set(key, controller)
-        void readPage(
-          filters,
-          timeline,
-          { key, bucket, page },
-          controller.signal
-        )
+        void readPage(filters, timeline, page, controller.signal)
           .then((files) => {
             if (controller.signal.aborted) return
             stalePages.current.delete(key)

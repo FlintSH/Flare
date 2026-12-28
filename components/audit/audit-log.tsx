@@ -82,6 +82,17 @@ const OUTCOME_LABELS: Record<AuditOutcome, string> = {
   denied: 'Denied',
 }
 
+const ID_FILTERS = [
+  ['actorId', 'Actor ID'],
+  ['targetId', 'Target ID'],
+  ['requestId', 'Request ID'],
+] as const
+type IdField = (typeof ID_FILTERS)[number][0]
+type EventRowProps = {
+  event: AuditEventView
+  apply: (field: IdField, value: string) => void
+}
+
 const ACRONYMS = new Set([
   'api',
   'csv',
@@ -131,37 +142,31 @@ function wrapAfterSlashes(text: string) {
 
 function FilterSelect({
   label,
-  value,
-  onChange,
-  children,
+  ...props
 }: {
   label: string
   value: string
-  onChange: (value: string) => void
+  onChange: React.ChangeEventHandler<HTMLSelectElement>
   children: React.ReactNode
 }) {
   const id = `audit-${label.toLowerCase().replaceAll(' ', '-')}`
   return (
     <div className="space-y-2">
       <Label htmlFor={id}>{label}</Label>
-      <NativeSelect
-        id={id}
-        value={value}
-        onChange={(event) => onChange(event.target.value)}
-      >
-        {children}
-      </NativeSelect>
+      <NativeSelect id={id} {...props} />
     </div>
   )
 }
 
-function EventRow({
-  event,
-  apply,
-}: {
-  event: AuditEventView
-  apply: (field: 'actorId' | 'targetId' | 'requestId', value: string) => void
-}) {
+function option(value: string, label = value) {
+  return (
+    <option key={value} value={value}>
+      {label}
+    </option>
+  )
+}
+
+function EventRow({ event, apply }: EventRowProps) {
   const request = event.category === 'requests'
   const actor =
     event.actorName ?? (event.actorId ? 'Deleted account' : 'System')
@@ -351,13 +356,7 @@ function EventSummary({
   )
 }
 
-function EventDetails({
-  event,
-  apply,
-}: {
-  event: AuditEventView
-  apply: (field: 'actorId' | 'targetId' | 'requestId', value: string) => void
-}) {
+function EventDetails({ event, apply }: EventRowProps) {
   return (
     <div className="space-y-4 border-t bg-muted/20 px-6 py-5">
       <dl className="grid gap-4 text-sm sm:grid-cols-2 lg:grid-cols-3">
@@ -392,13 +391,7 @@ function EventDetails({
             </dd>
           </div>
         )}
-        {(
-          [
-            ['actorId', 'Actor ID'],
-            ['targetId', 'Target ID'],
-            ['requestId', 'Request ID'],
-          ] as const
-        ).map(
+        {ID_FILTERS.map(
           ([field, label]) =>
             event[field] && (
               <div key={field}>
@@ -524,7 +517,7 @@ function AccountAuditLog({
       query ? `${AUDIT_PATH}?${query}` : AUDIT_PATH
     )
   }
-  function apply(field: 'actorId' | 'targetId' | 'requestId', value: string) {
+  function apply(field: IdField, value: string) {
     applyFilters({ ...active, [field]: value })
   }
 
@@ -568,17 +561,6 @@ function AccountAuditLog({
   )
 }
 
-function matchesPreset(
-  active: Filters,
-  preset: (typeof INVESTIGATIONS)[number]
-) {
-  return (
-    active.category === preset.category &&
-    active.action === preset.action &&
-    active.outcome === preset.outcome
-  )
-}
-
 /** The choices the API offers, plus the current one so it stays selectable. */
 function choices(values: string[] | undefined, current: string) {
   return [...new Set([...(values ?? []), current].filter(Boolean))].sort()
@@ -606,73 +588,54 @@ function describeCriteria(
   ].filter(Boolean)
 }
 
+type FilterFields = {
+  draft: Filters
+  result: AuditPage | null
+  update: (field: keyof Filters, value: string) => void
+  personName: (id: string) => string | null
+  onPersonPicked: (person: AuditPerson) => void
+}
+
 function AdvancedFilters({
   draft,
   result,
   update,
   personName,
   onPersonPicked,
-}: {
-  draft: Filters
-  result: AuditPage | null
-  update: (field: keyof Filters, value: string) => void
-  personName: (id: string) => string | null
-  onPersonPicked: (person: AuditPerson) => void
-}) {
+}: FilterFields) {
   const { can } = usePermissions()
   // Finding a person by name lists accounts, which needs its own permission.
   // Without it the exact ID field stays, as before.
   const canFindPeople = can('users.read')
-  const idFilters = [
-    ...(canFindPeople ? [] : ([['actorId', 'Actor ID']] as const)),
-    ['targetId', 'Target ID'],
-    ['requestId', 'Request ID'],
-  ] as const
+  const idFilters = canFindPeople
+    ? ID_FILTERS.filter(([field]) => field !== 'actorId')
+    : ID_FILTERS
   const categories = choices(result?.filters.categories, draft.category)
   const actions = choices(result?.filters.actions, draft.action)
+  function bind(field: keyof Filters) {
+    return {
+      value: draft[field],
+      onChange: (
+        event: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>
+      ) => update(field, event.target.value),
+    }
+  }
+
   return (
     <>
-      <FilterSelect
-        label="Category"
-        value={draft.category}
-        onChange={(value) => update('category', value)}
-      >
+      <FilterSelect label="Category" {...bind('category')}>
         <option value="">All categories</option>
-        {categories.map((value) => (
-          <option key={value} value={value}>
-            {value}
-          </option>
-        ))}
+        {categories.map((value) => option(value))}
       </FilterSelect>
-      <FilterSelect
-        label="Outcome"
-        value={draft.outcome}
-        onChange={(value) => update('outcome', value)}
-      >
+      <FilterSelect label="Outcome" {...bind('outcome')}>
         <option value="">All outcomes</option>
-        {AUDIT_OUTCOMES.map((outcome) => (
-          <option key={outcome} value={outcome}>
-            {OUTCOME_LABELS[outcome]}
-          </option>
-        ))}
+        {AUDIT_OUTCOMES.map((value) => option(value, OUTCOME_LABELS[value]))}
       </FilterSelect>
-      <FilterSelect
-        label="Action"
-        value={draft.action}
-        onChange={(value) => update('action', value)}
-      >
+      <FilterSelect label="Action" {...bind('action')}>
         <option value="">All actions</option>
-        {actions.map((value) => (
-          <option key={value} value={value}>
-            {describeAction(value)}
-          </option>
-        ))}
+        {actions.map((value) => option(value, describeAction(value)))}
       </FilterSelect>
-      <FilterSelect
-        label="Time range"
-        value={draft.range}
-        onChange={(value) => update('range', value)}
-      >
+      <FilterSelect label="Time range" {...bind('range')}>
         <option value="all">All time</option>
         <option value="1">Last 24 hours</option>
         <option value="7">Last 7 days</option>
@@ -698,8 +661,7 @@ function AdvancedFilters({
             <Input
               id={`audit-${field}`}
               type="datetime-local"
-              value={draft[field]}
-              onChange={(event) => update(field, event.target.value)}
+              {...bind(field)}
             />
           </div>
         ))}
@@ -721,9 +683,8 @@ function AdvancedFilters({
               <Label htmlFor={`filter-${field}`}>{label}</Label>
               <Input
                 id={`filter-${field}`}
-                value={draft[field]}
+                {...bind(field)}
                 maxLength={200}
-                onChange={(event) => update(field, event.target.value)}
                 placeholder="Exact ID"
               />
             </div>
@@ -735,24 +696,16 @@ function AdvancedFilters({
 }
 
 function FilterForm({
-  draft,
   active,
-  result,
   loading,
-  update,
   onApply,
-  personName,
-  onPersonPicked,
-}: {
-  draft: Filters
+  ...fields
+}: FilterFields & {
   active: Filters
-  result: AuditPage | null
   loading: boolean
-  update: (field: keyof Filters, value: string) => void
   onApply: (next: Filters) => void
-  personName: (id: string) => string | null
-  onPersonPicked: (person: AuditPerson) => void
 }) {
+  const { draft, update } = fields
   const pendingFilters = JSON.stringify(draft) !== JSON.stringify(active)
   const activeCount = countActive(active)
   const [expanded, setExpanded] = useState(false)
@@ -774,26 +727,25 @@ function FilterForm({
         aria-label="Investigation presets"
         className="flex flex-wrap gap-2"
       >
-        {INVESTIGATIONS.map((preset) => (
-          <Button
-            key={preset.label}
-            type="button"
-            variant={matchesPreset(active, preset) ? 'secondary' : 'outline'}
-            aria-pressed={matchesPreset(active, preset)}
-            disabled={loading}
-            onClick={() =>
-              onApply({
-                ...draft,
-                category: preset.category,
-                action: preset.action,
-                outcome: preset.outcome,
-              })
-            }
-            className="rounded-lg"
-          >
-            {preset.label}
-          </Button>
-        ))}
+        {INVESTIGATIONS.map(({ label, ...preset }) => {
+          const selected =
+            active.category === preset.category &&
+            active.action === preset.action &&
+            active.outcome === preset.outcome
+          return (
+            <Button
+              key={label}
+              type="button"
+              variant={selected ? 'secondary' : 'outline'}
+              aria-pressed={selected}
+              disabled={loading}
+              onClick={() => onApply({ ...draft, ...preset })}
+              className="rounded-lg"
+            >
+              {label}
+            </Button>
+          )
+        })}
       </div>
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
         <div className="min-w-0 flex-1">
@@ -827,13 +779,7 @@ function FilterForm({
       </div>
       <div id="audit-advanced" hidden={!expanded}>
         <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-          <AdvancedFilters
-            draft={draft}
-            result={result}
-            update={update}
-            personName={personName}
-            onPersonPicked={onPersonPicked}
-          />
+          <AdvancedFilters {...fields} />
         </div>
         <p className="mt-2 text-xs leading-relaxed text-muted-foreground">
           For access refusals, choose Denied under Outcome.
@@ -980,7 +926,7 @@ function ActivitySection({
   error: string | null
   active: Filters
   page: number
-  apply: (field: 'actorId' | 'targetId' | 'requestId', value: string) => void
+  apply: EventRowProps['apply']
   onPage: (page: number) => void
   personName: (id: string) => string | null
 }) {

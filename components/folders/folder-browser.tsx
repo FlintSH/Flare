@@ -1,4 +1,4 @@
-import { type RefObject, useId, useLayoutEffect, useRef, useState } from 'react'
+import { useId, useLayoutEffect, useRef, useState } from 'react'
 
 import {
   ChevronDown,
@@ -38,8 +38,29 @@ import { useNewIntent } from '@/hooks/use-new-intent'
 import { usePermissions } from '@/hooks/use-permissions'
 import { useRememberedExpansion } from '@/hooks/use-remembered-expansion'
 
-/** Opens a folder dialog. `from` opened it, and gets the focus back. */
-type OpenAction = (action: FolderAction, from?: HTMLElement | null) => void
+type FolderBrowserProps = {
+  folders: FolderView[]
+  value: string | null
+  onChange: (id: string | null) => void
+  loading: boolean
+  error: boolean
+  onRetry: () => void
+}
+
+/** The toolbar and every folder's menu act on the same dialog. */
+type FolderActions = {
+  canManage: boolean
+  canShare: boolean
+  /** `from` opened the dialog and gets focus back when it closes. */
+  onAction: (action: FolderAction, from?: HTMLElement | null) => void
+}
+
+type FolderList = {
+  id: string
+  label: string
+  expanded: boolean
+  items: FolderView[]
+}
 
 /**
  * The folders directly inside the one shown, by name: the top level's for
@@ -60,20 +81,13 @@ function foldersInside(
  * The folder dialog: opening it, and where the library and the focus go
  * when it closes.
  */
-function useFolderDialog({
-  root,
-  value,
-  onChange,
-}: {
-  /** Takes the focus when what opened the dialog has gone. */
-  root: RefObject<HTMLDivElement | null>
-  value: string | null
-  onChange: (id: string | null) => void
-}) {
+function useFolderDialog({ value, onChange }: FolderBrowserProps) {
+  // Takes focus when what opened the dialog has gone.
+  const root = useRef<HTMLDivElement>(null)
   const [action, setAction] = useState<FolderAction | null>(null)
   // What opened the dialog, for as long as it will still be on the page.
   const opener = useRef<HTMLElement | null>(null)
-  const open: OpenAction = (next, from = null) => {
+  const open: FolderActions['onAction'] = (next, from = null) => {
     opener.current = from
     setAction(next)
   }
@@ -99,38 +113,33 @@ function useFolderDialog({
       }}
     />
   )
-  return { open, dialog }
+  return { root, open, dialog }
 }
 
-export function FolderBrowser({
-  folders,
-  value,
-  onChange,
-  loading,
-  error,
-  onRetry,
-}: {
-  folders: FolderView[]
-  value: string | null
-  onChange: (id: string | null) => void
-  loading: boolean
-  error: boolean
-  onRetry: () => void
-}) {
+export function FolderBrowser(props: FolderBrowserProps) {
+  const { folders, value, onChange, loading, error } = props
   const { user } = usePermissions()
-  const canManage = allows(user, 'manageFolders')
-  const canShare = allows(user, 'shareFolders')
-  const root = useRef<HTMLDivElement>(null)
-  const { open, dialog } = useFolderDialog({ root, value, onChange })
+  const { root, open, dialog } = useFolderDialog(props)
+  const actions = {
+    canManage: allows(user, 'manageFolders'),
+    canShare: allows(user, 'shareFolders'),
+    onAction: open,
+  }
   const [expanded, toggleExpanded] = useRememberedExpansion(
     `flare:folders:${user?.id ?? 'anonymous'}:${value ?? 'all'}`
   )
 
-  const foldersId = useId()
   const current = folders.find((folder) => folder.id === value)
-  const children = foldersInside(folders, value, current)
+  const list = {
+    id: useId(),
+    label: current ? 'Subfolders' : 'Folders',
+    expanded,
+    items: foldersInside(folders, value, current),
+  }
+  // An id in the address that the list no longer has.
+  const missing = !!value && value !== UNFILED && !current
   // New folder waits for the list, which says which folder is shown.
-  const createDisabled = loading || error || folderMissing(value, current)
+  const createDisabled = loading || error || missing
   // `?new=folder`, as search sends it: New folder, in the folder shown.
   useNewIntent(
     'folder',
@@ -139,7 +148,7 @@ export function FolderBrowser({
         { kind: 'create', parentId: current?.id ?? null },
         root.current?.querySelector<HTMLElement>('button[title="New folder"]')
       ),
-    canManage && !createDisabled
+    actions.canManage && !createDisabled
   )
   return (
     <div
@@ -153,10 +162,8 @@ export function FolderBrowser({
           <LibraryNav
             value={value}
             onChange={onChange}
-            folderCount={children.length}
+            list={list}
             inFolder={!!current}
-            expanded={expanded}
-            foldersId={foldersId}
             onToggle={toggleExpanded}
           />
         ) : (
@@ -164,12 +171,10 @@ export function FolderBrowser({
         )}
         <FolderToolbar
           current={current}
-          canManage={canManage}
-          canShare={canShare}
+          {...actions}
           // Beside the three library buttons a phone has room for the icon.
-          compactCreate={children.length > 0 && !current}
+          compactCreate={list.items.length > 0 && !current}
           createDisabled={createDisabled}
-          onAction={open}
         />
         {current && !loading && !error && (
           <FolderTrail
@@ -180,28 +185,12 @@ export function FolderBrowser({
           />
         )}
       </div>
-      <FolderStatus
-        error={error}
-        loading={loading}
-        value={value}
-        missing={folderMissing(value, current)}
-        onRetry={onRetry}
-        onChange={onChange}
-      >
-        {children.length > 0 && (
-          <SubfolderGrid
-            id={foldersId}
-            label={current ? 'Subfolders' : 'Folders'}
-            expanded={expanded}
-            folders={folders}
-            subfolders={children}
-            canManage={canManage}
-            canShare={canShare}
-            onAction={open}
-            onChange={onChange}
-          />
-        )}
-      </FolderStatus>
+      <SubfolderGrid
+        {...props}
+        list={list}
+        missing={missing}
+        actions={actions}
+      />
       {dialog}
     </div>
   )
@@ -209,19 +198,15 @@ export function FolderBrowser({
 
 function FolderToolbar({
   current,
-  canManage,
-  canShare,
   compactCreate,
   createDisabled,
-  onAction,
-}: {
+  ...actions
+}: FolderActions & {
   current: FolderView | undefined
-  canManage: boolean
-  canShare: boolean
   compactCreate: boolean
   createDisabled: boolean
-  onAction: OpenAction
 }) {
+  const { canManage, canShare, onAction } = actions
   return (
     <div className="flex items-center gap-1">
       {current && canShare && (
@@ -265,91 +250,42 @@ function FolderToolbar({
           </span>
         </Button>
       )}
-      {current && (
-        <FolderMenu
-          folder={current}
-          canManage={canManage}
-          canShare={canShare}
-          onAction={onAction}
-        />
-      )}
+      {current && <FolderMenu folder={current} {...actions} />}
     </div>
   )
-}
-
-function SubfolderGrid({
-  id,
-  label,
-  expanded,
-  folders,
-  subfolders,
-  canManage,
-  canShare,
-  onAction,
-  onChange,
-}: {
-  id: string
-  label: string
-  expanded: boolean
-  folders: FolderView[]
-  subfolders: FolderView[]
-  canManage: boolean
-  canShare: boolean
-  onAction: OpenAction
-  onChange: (id: string | null) => void
-}) {
-  return (
-    <section
-      id={id}
-      aria-label={label}
-      hidden={!expanded}
-      className={cn(
-        'mt-3 -mx-1 -mb-1 max-h-64 gap-2 overflow-y-auto rounded-lg p-1 sm:grid-cols-2 lg:grid-cols-3',
-        expanded && 'grid'
-      )}
-    >
-      {subfolders.map((folder) => (
-        <SubfolderCard
-          key={folder.id}
-          folder={folder}
-          hasSubfolders={folders.some((child) => child.parentId === folder.id)}
-          onOpen={() => onChange(folder.id)}
-          menu={
-            <FolderMenu
-              folder={folder}
-              canManage={canManage}
-              canShare={canShare}
-              onAction={onAction}
-            />
-          }
-        />
-      ))}
-    </section>
-  )
-}
-
-/** A folder id in the address that the list no longer has. */
-function folderMissing(value: string | null, current: FolderView | undefined) {
-  return !!value && value !== UNFILED && !current
 }
 
 function LibraryNav({
   value,
   onChange,
-  folderCount,
+  list,
   inFolder,
-  expanded,
-  foldersId,
   onToggle,
 }: {
   value: string | null
   onChange: (id: string | null) => void
-  folderCount: number
+  list: FolderList
   inFolder: boolean
-  expanded: boolean
-  foldersId: string
   onToggle: () => void
 }) {
+  const { expanded, id, label, items } = list
+  const scope = (folder: string | null, title: string) => {
+    const active = folder === value
+    return (
+      <Button
+        variant={active ? 'secondary' : 'ghost'}
+        size="sm"
+        className={cn(
+          'px-2 text-sm sm:px-3',
+          !active && 'text-muted-foreground'
+        )}
+        aria-current={active ? 'page' : undefined}
+        onClick={() => onChange(folder)}
+      >
+        {title}
+      </Button>
+    )
+  }
   return (
     <nav
       aria-label="File library"
@@ -358,28 +294,21 @@ function LibraryNav({
         inFolder && 'max-sm:basis-full'
       )}
     >
-      <LibraryNavButton active={value === null} onClick={() => onChange(null)}>
-        All files
-      </LibraryNavButton>
-      <LibraryNavButton
-        active={value === UNFILED}
-        onClick={() => onChange(UNFILED)}
-      >
-        Unfiled
-      </LibraryNavButton>
-      {folderCount > 0 && (
+      {scope(null, 'All files')}
+      {scope(UNFILED, 'Unfiled')}
+      {items.length > 0 && (
         <Button
           variant="ghost"
           size="sm"
           aria-expanded={expanded}
-          aria-controls={foldersId}
+          aria-controls={id}
           onClick={onToggle}
           className="gap-1.5 px-2 text-sm text-muted-foreground sm:px-3"
         >
           {/* A phone gives the icon's room to New folder, beside it. */}
           <Folder className="hidden h-4 w-4 sm:block" />
-          {inFolder ? 'Subfolders' : 'Folders'}
-          <span className="tabular-nums">{folderCount}</span>
+          {label}
+          <span className="tabular-nums">{items.length}</span>
           <ChevronDown
             className={cn(
               'h-3.5 w-3.5 transition-transform',
@@ -389,28 +318,6 @@ function LibraryNav({
         </Button>
       )}
     </nav>
-  )
-}
-
-function LibraryNavButton({
-  active,
-  onClick,
-  children,
-}: {
-  active: boolean
-  onClick: () => void
-  children: React.ReactNode
-}) {
-  return (
-    <Button
-      variant={active ? 'secondary' : 'ghost'}
-      size="sm"
-      className={cn('px-2 text-sm sm:px-3', !active && 'text-muted-foreground')}
-      aria-current={active ? 'page' : undefined}
-      onClick={onClick}
-    >
-      {children}
-    </Button>
   )
 }
 
@@ -425,16 +332,25 @@ function FolderMenu({
   canManage,
   canShare,
   onAction,
-}: {
-  folder: FolderView
-  canManage: boolean
-  canShare: boolean
-  onAction: OpenAction
-}) {
+}: FolderActions & { folder: FolderView }) {
   const trigger = useRef<HTMLButtonElement>(null)
   if (!canManage && !canShare) return null
   // The menu's items go as it closes; its button is what a dialog returns to.
-  const start = (action: FolderAction) => onAction(action, trigger.current)
+  const start = (kind: FolderAction['kind']) =>
+    onAction(
+      kind === 'create' ? { kind, parentId: folder.id } : { kind, folder },
+      trigger.current
+    )
+  const item = (
+    kind: FolderAction['kind'],
+    icon: React.ReactNode,
+    label: string
+  ) => (
+    <DropdownMenuItem onSelect={() => start(kind)}>
+      {icon}
+      {label}
+    </DropdownMenuItem>
+  )
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
@@ -450,38 +366,16 @@ function FolderMenu({
       </DropdownMenuTrigger>
       {/* Sized like the file card's menu. */}
       <DropdownMenuContent align="end" className="w-56">
-        {canManage && (
-          <DropdownMenuItem onSelect={() => start({ kind: 'rename', folder })}>
-            <Pencil />
-            Rename folder
-          </DropdownMenuItem>
-        )}
-        {canManage && (
-          <DropdownMenuItem onSelect={() => start({ kind: 'move', folder })}>
-            <FolderInput />
-            Move to…
-          </DropdownMenuItem>
-        )}
-        {canShare && (
-          <DropdownMenuItem onSelect={() => start({ kind: 'share', folder })}>
-            <Share2 />
-            Share folder
-          </DropdownMenuItem>
-        )}
-        {canManage && (
-          <DropdownMenuItem
-            onSelect={() => start({ kind: 'create', parentId: folder.id })}
-          >
-            <FolderPlus />
-            New subfolder
-          </DropdownMenuItem>
-        )}
+        {canManage && item('rename', <Pencil />, 'Rename folder')}
+        {canManage && item('move', <FolderInput />, 'Move to…')}
+        {canShare && item('share', <Share2 />, 'Share folder')}
         {canManage && (
           <>
+            {item('create', <FolderPlus />, 'New subfolder')}
             <DropdownMenuSeparator />
             <DropdownMenuItem
               className="text-destructive focus:bg-danger/10 focus:text-destructive"
-              onSelect={() => start({ kind: 'delete', folder })}
+              onSelect={() => start('delete')}
             >
               <Trash2 />
               Remove folder
@@ -494,58 +388,73 @@ function FolderMenu({
 }
 
 /** Shows the folder contents unless loading failed or the folder is gone. */
-function FolderStatus({
-  error,
-  loading,
+function SubfolderGrid({
+  folders,
   value,
-  missing,
+  loading,
+  error,
   onRetry,
   onChange,
-  children,
-}: {
-  error: boolean
-  loading: boolean
-  value: string | null
+  missing,
+  list,
+  actions,
+}: FolderBrowserProps & {
   missing: boolean
-  onRetry: () => void
-  onChange: (id: string | null) => void
-  children: React.ReactNode
+  list: FolderList
+  actions: FolderActions
 }) {
-  if (error)
-    return (
-      <p role="alert" className="mt-3 text-sm text-destructive">
-        Couldn’t load folders.{' '}
-        <button
-          data-flare-control
-          type="button"
-          className="underline"
-          onClick={onRetry}
-        >
-          Try again
-        </button>
-      </p>
-    )
-  if (loading && value)
+  if (!error && loading && value)
     return (
       <p className="mt-3 text-sm text-muted-foreground" role="status">
         Loading folders…
       </p>
     )
-  if (missing)
+  if (error || missing)
     return (
-      <p role="alert" className="mt-3 text-sm text-muted-foreground">
-        This folder is no longer available.{' '}
+      <p
+        role="alert"
+        className={cn(
+          'mt-3 text-sm',
+          error ? 'text-destructive' : 'text-muted-foreground'
+        )}
+      >
+        {error
+          ? 'Couldn’t load folders.'
+          : 'This folder is no longer available.'}{' '}
         <button
           data-flare-control
           type="button"
           className="underline"
-          onClick={() => onChange(null)}
+          onClick={error ? onRetry : () => onChange(null)}
         >
-          Go to all files
+          {error ? 'Try again' : 'Go to all files'}
         </button>
       </p>
     )
-  return children
+  const { id, label, expanded, items } = list
+  if (!items.length) return null
+  const parents = new Set(folders.map((folder) => folder.parentId))
+  return (
+    <section
+      id={id}
+      aria-label={label}
+      hidden={!expanded}
+      className={cn(
+        'mt-3 -mx-1 -mb-1 max-h-64 gap-2 overflow-y-auto rounded-lg p-1 sm:grid-cols-2 lg:grid-cols-3',
+        expanded && 'grid'
+      )}
+    >
+      {items.map((folder) => (
+        <SubfolderCard
+          key={folder.id}
+          folder={folder}
+          hasSubfolders={parents.has(folder.id)}
+          onOpen={() => onChange(folder.id)}
+          menu={<FolderMenu folder={folder} {...actions} />}
+        />
+      ))}
+    </section>
+  )
 }
 
 function FolderTrail({

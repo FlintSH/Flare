@@ -1,9 +1,7 @@
-import { type FormEvent, type ReactNode, useState } from 'react'
+import { type FormEvent, useState } from 'react'
 
 import type { Serialized } from '@/types/dto/api-responses'
 
-import { ConfirmDialog } from '@/components/shared/confirm-dialog'
-import { Button } from '@/components/ui/button'
 import { DialogTrigger } from '@/components/ui/dialog'
 
 import { isAdminScope } from '@/lib/integrations/bearer-routes'
@@ -19,6 +17,7 @@ import { toast } from '@/hooks/use-toast'
 
 import { runInDialog, sendCommand } from './commands'
 import { permissionSummary } from './connection-model'
+import { EditActions } from './dialog-actions'
 import { DialogStep } from './dialog-step'
 import { RowButton, RowText, rowClassName } from './row-parts'
 import { offeredScopes } from './scope-catalog'
@@ -43,20 +42,20 @@ const connectionEnds = (connection: AgentConnection): string | null =>
     ? adminConnectionEnd(connection.createdAt, 'list')
     : null
 
-/** An agent that signed in. Agents that use a token are token rows instead. */
-export function AgentRow({
-  connection,
-  administration,
-  disabled,
-  onChanged,
-  onDisconnected,
-}: {
+type AgentProps = {
   connection: AgentConnection
   administration: boolean
-  disabled?: boolean
   onChanged: () => void
   onDisconnected: () => void
-}) {
+}
+
+/** An agent that signed in. Agents that use a token are token rows instead. */
+export function AgentRow({
+  disabled,
+  ...props
+}: AgentProps & { disabled?: boolean }) {
+  const { connection, administration } = props
+  const [open, setOpen] = useState(false)
   const { can } = usePermissions()
   const destination = returnDestination(connection.returnsTo)
   // Like a token's: only what the role can still use.
@@ -67,71 +66,37 @@ export function AgentRow({
     available.has(scope)
   )
   const ends = connectionEnds(connection)
+  const meta = [{ key: 'kind', text: 'Agent' }]
+  if (destination)
+    meta.push({ key: 'where', text: destinationLabel(destination, false) })
+  if (permissions) meta.push({ key: 'may', text: permissions })
+  meta.push({
+    key: 'use',
+    text: connection.lastUsedAt
+      ? `Used ${shortDate(connection.lastUsedAt)}`
+      : 'Not used yet',
+  })
+  if (ends) meta.push({ key: 'ends', text: `Ends ${ends}` })
+
   return (
     <li className={rowClassName}>
-      <EditPermissionsDialog
-        connection={connection}
-        administration={administration}
-        onChanged={onChanged}
-        onDisconnected={onDisconnected}
+      <SecretDialog
+        open={open}
+        onOpenChange={setOpen}
+        trigger={
+          <DialogTrigger asChild>
+            <RowButton disabled={disabled}>
+              <RowText
+                name={shownClientName(connection.clientName)}
+                meta={meta}
+              />
+            </RowButton>
+          </DialogTrigger>
+        }
       >
-        <DialogTrigger asChild>
-          <RowButton disabled={disabled}>
-            <RowText
-              name={shownClientName(connection.clientName)}
-              meta={[
-                { key: 'kind', text: 'Agent' },
-                ...(destination
-                  ? [
-                      {
-                        key: 'where',
-                        text: destinationLabel(destination, false),
-                      },
-                    ]
-                  : []),
-                ...(permissions ? [{ key: 'may', text: permissions }] : []),
-                {
-                  key: 'use',
-                  text: connection.lastUsedAt
-                    ? `Used ${shortDate(connection.lastUsedAt)}`
-                    : 'Not used yet',
-                },
-                ...(ends ? [{ key: 'ends', text: `Ends ${ends}` }] : []),
-              ]}
-            />
-          </RowButton>
-        </DialogTrigger>
-      </EditPermissionsDialog>
+        {(dialog) => <EditPermissions {...props} dialog={dialog} />}
+      </SecretDialog>
     </li>
-  )
-}
-
-function EditPermissionsDialog({
-  connection,
-  administration,
-  onChanged,
-  onDisconnected,
-  children,
-}: {
-  connection: AgentConnection
-  administration: boolean
-  onChanged: () => void
-  onDisconnected: () => void
-  children: ReactNode
-}) {
-  const [open, setOpen] = useState(false)
-  return (
-    <SecretDialog open={open} onOpenChange={setOpen} trigger={children}>
-      {(dialog) => (
-        <EditPermissions
-          connection={connection}
-          administration={administration}
-          dialog={dialog}
-          onChanged={onChanged}
-          onDisconnected={onDisconnected}
-        />
-      )}
-    </SecretDialog>
   )
 }
 
@@ -141,13 +106,7 @@ function EditPermissions({
   dialog,
   onChanged,
   onDisconnected,
-}: {
-  connection: AgentConnection
-  administration: boolean
-  dialog: DialogState
-  onChanged: () => void
-  onDisconnected: () => void
-}) {
+}: AgentProps & { dialog: DialogState }) {
   const { busy } = dialog
   const { can } = usePermissions()
   const name = shownClientName(connection.clientName)
@@ -197,39 +156,14 @@ function EditPermissions({
       error={error}
       footerClassName="sm:justify-between"
       footer={
-        <>
-          <ConfirmDialog
-            trigger={
-              <Button
-                type="button"
-                variant="ghost"
-                className="text-destructive hover:bg-danger/10 hover:text-destructive"
-                disabled={busy}
-              >
-                Disconnect
-              </Button>
-            }
-            confirmLabel="Disconnect"
-            destructive
-            title={`Disconnect ${name}?`}
-            description="The agent loses access until it signs in again."
-            onConfirm={disconnect}
-          />
-          <div className="grid grid-cols-2 gap-2 sm:flex">
-            <Button
-              type="button"
-              variant="outline"
-              disabled={busy}
-              onClick={dialog.close}
-            >
-              Cancel
-            </Button>
-            {/* A connection holds at least one permission. */}
-            <Button type="submit" disabled={busy || !picker.scopes.length}>
-              {busy ? 'Saving…' : 'Save'}
-            </Button>
-          </div>
-        </>
+        <EditActions
+          dialog={dialog}
+          // A connection holds at least one permission.
+          canSave={picker.scopes.length > 0}
+          name={name}
+          removalDescription="The agent loses access until it signs in again."
+          onDisconnect={disconnect}
+        />
       }
     >
       <AgentScopes picker={picker} locked={locked} disabled={busy} />

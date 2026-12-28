@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { type ReactNode, useState } from 'react'
 
 import { ArrowRight, CheckCircle2, Loader2 } from 'lucide-react'
 
@@ -32,6 +32,33 @@ function Feedback({ error, message }: { error: string; message: string }) {
         </Alert>
       )}
     </div>
+  )
+}
+
+function SignInFooter({ children }: { children?: ReactNode }) {
+  return (
+    <AuthFooter>
+      {children && (
+        <>
+          {children}
+          <span aria-hidden="true"> · </span>
+        </>
+      )}
+      <Link href={LOCAL_SIGN_IN_PATH} className={authLinkClassName}>
+        Back to sign in
+      </Link>
+    </AuthFooter>
+  )
+}
+
+function FilesButton() {
+  return (
+    <Button asChild className="h-11 w-full">
+      <Link href="/dashboard">
+        Go to your files
+        <ArrowRight className="ml-2 h-4 w-4" />
+      </Link>
+    </Button>
   )
 }
 
@@ -69,11 +96,7 @@ export function ForgotPasswordForm() {
         </Button>
       </form>
       <Feedback error={error} message={message} />
-      <AuthFooter>
-        <Link href={LOCAL_SIGN_IN_PATH} className={authLinkClassName}>
-          Back to sign in
-        </Link>
-      </AuthFooter>
+      <SignInFooter />
     </div>
   )
 }
@@ -81,6 +104,15 @@ export function ForgotPasswordForm() {
 export function ResetPasswordForm({ token }: { token: string }) {
   const [complete, setComplete] = useState(false)
   const { busy, error, setError, message, setMessage, run } = useFormRequest()
+  const passwordProps = {
+    className: 'h-11',
+    type: 'password',
+    autoComplete: 'new-password',
+    minLength: ACCOUNT_PASSWORD_MIN_LENGTH,
+    maxLength: PASSWORD_MAX_BYTES,
+    required: true,
+    disabled: busy,
+  } as const
   const submit = (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault()
     const data = new FormData(event.currentTarget)
@@ -106,17 +138,7 @@ export function ResetPasswordForm({ token }: { token: string }) {
         <form className="space-y-4" onSubmit={submit} aria-busy={busy}>
           <div className="space-y-2">
             <Label htmlFor="reset-password">New password</Label>
-            <Input
-              className="h-11"
-              id="reset-password"
-              name="password"
-              type="password"
-              autoComplete="new-password"
-              minLength={ACCOUNT_PASSWORD_MIN_LENGTH}
-              maxLength={PASSWORD_MAX_BYTES}
-              required
-              disabled={busy}
-            />
+            <Input id="reset-password" name="password" {...passwordProps} />
             <p className="text-sm text-muted-foreground">
               Use at least {ACCOUNT_PASSWORD_MIN_LENGTH} characters.
             </p>
@@ -124,15 +146,9 @@ export function ResetPasswordForm({ token }: { token: string }) {
           <div className="space-y-2">
             <Label htmlFor="reset-confirm">Confirm new password</Label>
             <Input
-              className="h-11"
               id="reset-confirm"
               name="confirmPassword"
-              type="password"
-              autoComplete="new-password"
-              minLength={ACCOUNT_PASSWORD_MIN_LENGTH}
-              maxLength={PASSWORD_MAX_BYTES}
-              required
-              disabled={busy}
+              {...passwordProps}
             />
           </div>
           <Button className="h-11 w-full" type="submit" disabled={busy}>
@@ -146,15 +162,11 @@ export function ResetPasswordForm({ token }: { token: string }) {
           <Link href={LOCAL_SIGN_IN_PATH}>Sign in with your new password</Link>
         </Button>
       ) : (
-        <AuthFooter>
+        <SignInFooter>
           <Link href="/auth/forgot-password" className={authLinkClassName}>
             Request a new reset link
           </Link>
-          <span aria-hidden="true"> · </span>
-          <Link href={LOCAL_SIGN_IN_PATH} className={authLinkClassName}>
-            Back to sign in
-          </Link>
-        </AuthFooter>
+        </SignInFooter>
       )}
     </div>
   )
@@ -191,27 +203,14 @@ export function VerifyEmailForm({ token }: { token: string }) {
         </>
       )}
       <Feedback error={error} message={message} />
-      {complete ? (
-        <Button asChild className="h-11 w-full">
-          <Link href="/dashboard">
-            Go to your files
-            <ArrowRight className="ml-2 h-4 w-4" />
-          </Link>
-        </Button>
-      ) : null}
-      <AuthFooter>
+      {complete && <FilesButton />}
+      <SignInFooter>
         {!complete && (
-          <>
-            <Link href="/auth/verify-email" className={authLinkClassName}>
-              Check status or request another email
-            </Link>
-            <span aria-hidden="true"> · </span>
-          </>
+          <Link href="/auth/verify-email" className={authLinkClassName}>
+            Check status or request another email
+          </Link>
         )}
-        <Link href={LOCAL_SIGN_IN_PATH} className={authLinkClassName}>
-          Back to sign in
-        </Link>
-      </AuthFooter>
+      </SignInFooter>
     </div>
   )
 }
@@ -247,28 +246,15 @@ function VerificationStatus() {
         Checking your email status…
       </p>
     )
-  if (!status.enabled)
+  if (!status.enabled || status.verified)
     return (
       <div className="space-y-3">
-        <p className="text-sm">Email verification is off.</p>
-        <Button asChild className="h-11 w-full">
-          <Link href="/dashboard">
-            Go to your files
-            <ArrowRight className="ml-2 h-4 w-4" />
-          </Link>
-        </Button>
-      </div>
-    )
-  if (status.verified)
-    return (
-      <div className="space-y-3">
-        <Feedback error="" message="Your email address is verified." />
-        <Button asChild className="h-11 w-full">
-          <Link href="/dashboard">
-            Go to your files
-            <ArrowRight className="ml-2 h-4 w-4" />
-          </Link>
-        </Button>
+        {status.enabled ? (
+          <Feedback error="" message="Your email address is verified." />
+        ) : (
+          <p className="text-sm">Email verification is off.</p>
+        )}
+        <FilesButton />
       </div>
     )
   return <AccountEmail status={status} refresh={refresh} restricted />

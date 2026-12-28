@@ -3,21 +3,16 @@ import * as React from 'react'
 import * as RadioGroupPrimitive from '@radix-ui/react-radio-group'
 import { Circle } from 'lucide-react'
 
+import { styled } from '@/components/ui/styled'
+
 import { cn } from '@/lib/utils'
 
 import './touch-controls.css'
 
-function RadioGroup({
-  className,
-  ...props
-}: React.ComponentProps<typeof RadioGroupPrimitive.Root>) {
-  return (
-    <RadioGroupPrimitive.Root
-      className={cn('flare-radio-group grid gap-2', className)}
-      {...props}
-    />
-  )
-}
+const RadioGroup = styled(
+  RadioGroupPrimitive.Root,
+  'flare-radio-group grid gap-2'
+)
 
 function RadioGroupItem({
   className,

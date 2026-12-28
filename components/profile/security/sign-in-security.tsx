@@ -43,20 +43,10 @@ import { checkIdentityProof } from './identity-proof'
 import { RecoveryCodes } from './recovery-codes'
 import { SecurityProof } from './security-proof'
 
-type Action =
-  | 'setup'
-  | 'disable'
-  | 'codes'
-  | 'add-passkey'
-  | 'rename-passkey'
-  | 'remove-passkey'
-  | 'require-passkey'
-  | 'allow-other-methods'
-  | 'passkey-codes'
 type Setup = { secret: string; uri: string; challengeId: string; qr?: string }
 type Proof = { password?: string; code?: string }
 
-const titles: Record<Action, string> = {
+const titles = {
   setup: 'Set up your authenticator',
   disable: 'Turn off two-factor authentication?',
   codes: 'Replace your recovery codes?',
@@ -66,6 +56,14 @@ const titles: Record<Action, string> = {
   'require-passkey': 'Require passkey to sign in',
   'allow-other-methods': 'Allow other sign-in methods',
   'passkey-codes': 'Replace passkey recovery codes',
+} satisfies Record<string, string>
+
+type Action = keyof typeof titles
+
+type ActiveAction = {
+  action: Action
+  setup: Setup | null
+  selectedPasskey: AccountPasskey | null
 }
 
 /** The submit button's label, except once the authenticator setup has started. */
@@ -83,12 +81,10 @@ const submitLabels: Record<Action, string> = {
 
 /** What a dialog's description says before anything is done. */
 function actionDescription(
-  action: Action | null,
-  setup: Setup | null,
-  status: SecurityStatus | undefined,
-  selectedPasskey: AccountPasskey | null
+  active: ActiveAction | null,
+  status: SecurityStatus | undefined
 ) {
-  switch (action) {
+  switch (active?.action) {
     case 'require-passkey':
       return 'Confirm a registered passkey, then save ten emergency passkey recovery codes. Password, authenticator, and SSO sign-in will stop. Your existing credentials stay saved, and all browser sessions will end.'
     case 'allow-other-methods':
@@ -96,7 +92,7 @@ function actionDescription(
     case 'passkey-codes':
       return 'Old passkey recovery codes stop working immediately. Save the new codes before signing in again. Each grants full access with just your email address.'
     case 'setup':
-      return setup
+      return active.setup
         ? 'Scan the QR code with your authenticator app, then enter the code it generates.'
         : 'Confirm your identity before connecting your app.'
     case 'codes':
@@ -108,38 +104,10 @@ function actionDescription(
     case 'add-passkey':
       return 'Name this passkey, then follow your browser’s instructions.'
     case 'remove-passkey':
-      return `“${selectedPasskey?.name}” will no longer sign you in. This does not delete it from your device or password manager.`
+      return `“${active.selectedPasskey?.name}” will no longer sign you in. This does not delete it from your device or password manager.`
     default:
       return 'Choose a name that helps you recognize this device or password manager.'
   }
-}
-
-function dialogTitle(
-  action: Action | null,
-  codes: string[] | null,
-  passkeyCodes: boolean,
-  complete: boolean
-) {
-  if (codes)
-    return passkeyCodes
-      ? 'Save your passkey recovery codes'
-      : 'Save your recovery codes'
-  if (complete) return 'Your security settings are updated'
-  return action ? titles[action] : 'Sign-in security'
-}
-
-function dialogDescription(
-  action: Action | null,
-  codes: string[] | null,
-  complete: boolean,
-  setup: Setup | null,
-  status: SecurityStatus | undefined,
-  selectedPasskey: AccountPasskey | null
-) {
-  if (codes) return 'Save these codes now. You won’t see them again.'
-  if (complete)
-    return 'All previous sessions have ended. Sign in again to continue.'
-  return actionDescription(action, setup, status, selectedPasskey)
 }
 
 /** What a finished action leaves the dialog showing. */
@@ -200,40 +168,27 @@ async function addPasskey(
  * when the page has gone away meanwhile.
  */
 async function performAction(
-  action: Action,
-  {
-    setup,
-    proof,
-    data,
-    selectedPasskey,
-    signal,
-  }: {
-    setup: Setup | null
-    proof: Proof
-    data: FormData
-    selectedPasskey: AccountPasskey | null
-    signal: AbortSignal
-  }
+  { action, setup, selectedPasskey }: ActiveAction,
+  proof: Proof,
+  data: FormData,
+  signal: AbortSignal
 ): Promise<Outcome | null> {
+  const requestCodes = (path: string, body: object) =>
+    apiRequest<{ recoveryCodes: string[] }>(path, { body, signal })
+
   switch (action) {
     case 'setup': {
       if (!setup) return startTotpSetup(proof, signal)
-      const result = await apiRequest<{ recoveryCodes: string[] }>(
-        '/api/auth/security/totp/enable',
-        {
-          body: {
-            code: data.get('setup-code'),
-            challengeId: setup.challengeId,
-          },
-          signal,
-        }
-      )
+      const result = await requestCodes('/api/auth/security/totp/enable', {
+        code: data.get('setup-code'),
+        challengeId: setup.challengeId,
+      })
       return { codes: result.recoveryCodes }
     }
     case 'codes': {
-      const result = await apiRequest<{ recoveryCodes: string[] }>(
+      const result = await requestCodes(
         '/api/auth/security/recovery-codes',
-        { body: proof, signal }
+        proof
       )
       return { codes: result.recoveryCodes }
     }
@@ -245,15 +200,12 @@ async function performAction(
       return { complete: true }
     case 'require-passkey':
     case 'passkey-codes': {
-      const result = await apiRequest<{ recoveryCodes: string[] }>(
+      const result =
         action === 'require-passkey'
-          ? '/api/auth/security/passkeys/require'
-          : '/api/auth/security/passkeys/recovery-codes',
-        {
-          body: action === 'require-passkey' ? { required: true } : {},
-          signal,
-        }
-      )
+          ? await requestCodes('/api/auth/security/passkeys/require', {
+              required: true,
+            })
+          : await requestCodes('/api/auth/security/passkeys/recovery-codes', {})
       return { codes: result.recoveryCodes }
     }
     case 'allow-other-methods':
@@ -306,6 +258,7 @@ function AccountSignInSecurity() {
     null
   )
   const [setup, setSetup] = useState<Setup | null>(null)
+  const active = action && { action, setup, selectedPasskey }
   const [codes, setCodes] = useState<string[] | null>(null)
   const passkeyCodes =
     action === 'require-passkey' || action === 'passkey-codes'
@@ -369,17 +322,17 @@ function AccountSignInSecurity() {
     await signOut()
   }
 
-  /** Checks the proof is still fresh, then performs `action`. */
+  /** Checks the proof is still fresh, then performs the submitted action. */
   async function apply(
-    action: Action,
+    submitted: ActiveAction,
     proof: Proof,
     data: FormData,
     signal: AbortSignal
   ) {
     // Proof can expire while a dialog remains open. Restore its controls before sending a mutation.
-    if (!setup) {
+    if (!submitted.setup) {
       const requirement = await checkIdentityProof(refetch, proof, {
-        requirePasskey: action === 'require-passkey',
+        requirePasskey: submitted.action === 'require-passkey',
       })
       if (signal.aborted) return
       if (requirement) {
@@ -387,13 +340,7 @@ function AccountSignInSecurity() {
         return
       }
     }
-    const outcome = await performAction(action, {
-      setup,
-      proof,
-      data,
-      selectedPasskey,
-      signal,
-    })
+    const outcome = await performAction(submitted, proof, data, signal)
     if (!outcome) return
     if ('setup' in outcome) {
       setSetup(outcome.setup)
@@ -412,7 +359,7 @@ function AccountSignInSecurity() {
   async function submit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault()
     const { signal } = lifetime.current
-    if (!action || busy || signal.aborted) return
+    if (!active || busy || signal.aborted) return
     const data = new FormData(event.currentTarget)
     const proof = {
       password: (data.get('proof-password') as string) || undefined,
@@ -421,7 +368,7 @@ function AccountSignInSecurity() {
     setBusy(true)
     setError(null)
     try {
-      await apply(action, proof, data, signal)
+      await apply(active, proof, data, signal)
     } catch (cause) {
       if (!signal.aborted) {
         setError(passkeyError(cause))
@@ -432,8 +379,21 @@ function AccountSignInSecurity() {
     if (!signal.aborted) setBusy(false)
   }
 
-  // A password is asked for in the form itself; the others come first.
-  const due = !setup && status && proofDue(status, action === 'require-passkey')
+  function dialogTitle() {
+    if (codes)
+      return passkeyCodes
+        ? 'Save your passkey recovery codes'
+        : 'Save your recovery codes'
+    if (complete) return 'Your security settings are updated'
+    return action ? titles[action] : 'Sign-in security'
+  }
+
+  function dialogDescription() {
+    if (codes) return 'Save these codes now. You won’t see them again.'
+    if (complete)
+      return 'All previous sessions have ended. Sign in again to continue.'
+    return actionDescription(active, status)
+  }
 
   return (
     <Card id="sign-in-security" className="scroll-mt-28 outline-none">
@@ -485,23 +445,14 @@ function AccountSignInSecurity() {
       >
         <DialogContent showCloseButton={!codes && !complete && !busy}>
           <DialogHeader>
-            <DialogTitle>
-              {dialogTitle(action, codes, passkeyCodes, complete)}
-            </DialogTitle>
+            <DialogTitle>{dialogTitle()}</DialogTitle>
             <DialogDescription
               className={
                 // The field says what renaming does.
                 action === 'rename-passkey' ? 'sr-only' : undefined
               }
             >
-              {dialogDescription(
-                action,
-                codes,
-                complete,
-                setup,
-                status,
-                selectedPasskey
-              )}
+              {dialogDescription()}
             </DialogDescription>
           </DialogHeader>
           {error && (
@@ -532,14 +483,11 @@ function AccountSignInSecurity() {
             </Button>
           ) : (
             status &&
-            action && (
+            active && (
               <ActionForm
-                action={action}
+                {...active}
                 status={status}
-                setup={setup}
-                selectedPasskey={selectedPasskey}
                 busy={busy}
-                blocked={due === 'passkey' || due === 'sso'}
                 onSubmit={submit}
                 onCancel={closeDialog}
                 onBusyChange={setBusy}
@@ -560,13 +508,12 @@ function AccountSignInSecurity() {
   )
 }
 
-function AuthenticatorSection({
-  status,
-  onAction,
-}: {
+type SectionProps = {
   status: SecurityStatus
-  onAction: (action: Action) => void
-}) {
+  onAction: (action: Action, passkey?: AccountPasskey) => void
+}
+
+function AuthenticatorSection({ status, onAction }: SectionProps) {
   return (
     <section aria-labelledby="authenticator-heading" className="space-y-4">
       <div>
@@ -606,13 +553,7 @@ function AuthenticatorSection({
   )
 }
 
-function AuthenticatorEnabled({
-  status,
-  onAction,
-}: {
-  status: SecurityStatus
-  onAction: (action: Action) => void
-}) {
+function AuthenticatorEnabled({ status, onAction }: SectionProps) {
   return (
     <div className="space-y-3 rounded-xl border bg-muted/30 p-4">
       {status.passkeyRequired && (
@@ -633,24 +574,41 @@ function AuthenticatorEnabled({
             : 'Replace your codes soon to keep a way back in.'}
         </p>
       )}
-      <div className="flex flex-wrap gap-2">
-        <Button
-          type="button"
-          variant="outline"
-          size="sm"
-          onClick={() => onAction('codes')}
-        >
-          Replace recovery codes
-        </Button>
-        <Button
-          type="button"
-          variant="ghost"
-          size="sm"
-          onClick={() => onAction('disable')}
-        >
-          Turn off
-        </Button>
-      </div>
+      <RecoveryActions onAction={onAction} />
+    </div>
+  )
+}
+
+function RecoveryActions({
+  passkey = false,
+  onAction,
+}: {
+  passkey?: boolean
+  onAction: SectionProps['onAction']
+}) {
+  const className = passkey
+    ? 'h-auto min-h-9 whitespace-normal py-1.5'
+    : undefined
+  return (
+    <div className="flex flex-wrap gap-2">
+      <Button
+        type="button"
+        variant="outline"
+        size="sm"
+        className={className}
+        onClick={() => onAction(passkey ? 'passkey-codes' : 'codes')}
+      >
+        {passkey ? titles['passkey-codes'] : submitLabels.codes}
+      </Button>
+      <Button
+        type="button"
+        variant="ghost"
+        size="sm"
+        className={className}
+        onClick={() => onAction(passkey ? 'allow-other-methods' : 'disable')}
+      >
+        {passkey ? titles['allow-other-methods'] : 'Turn off'}
+      </Button>
     </div>
   )
 }
@@ -660,12 +618,7 @@ function PasskeysSection({
   supported,
   hasEmail,
   onAction,
-}: {
-  status: SecurityStatus
-  supported: boolean
-  hasEmail: boolean
-  onAction: (action: Action, passkey?: AccountPasskey) => void
-}) {
+}: SectionProps & { supported: boolean; hasEmail: boolean }) {
   const atLimit = status.passkeys.length >= MAX_PASSKEYS
   const available = supported && status.passkeysAvailable
   const lastRequired = status.passkeyRequired && status.passkeys.length === 1
@@ -746,7 +699,7 @@ function PasskeyItem({
 }: {
   passkey: AccountPasskey
   removable: boolean
-  onAction: (action: Action, passkey?: AccountPasskey) => void
+  onAction: SectionProps['onAction']
 }) {
   return (
     <li className="flex flex-wrap items-center justify-between gap-3 p-4">
@@ -798,12 +751,7 @@ function RequirePasskeyPanel({
   canRequire,
   hasEmail,
   onAction,
-}: {
-  status: SecurityStatus
-  canRequire: boolean
-  hasEmail: boolean
-  onAction: (action: Action) => void
-}) {
+}: SectionProps & { canRequire: boolean; hasEmail: boolean }) {
   return (
     <div className="space-y-4 rounded-xl border bg-muted/30 p-4">
       <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
@@ -830,26 +778,7 @@ function RequirePasskeyPanel({
               back in.
             </p>
           )}
-          <div className="flex flex-wrap gap-2">
-            <Button
-              type="button"
-              size="sm"
-              variant="outline"
-              className="h-auto min-h-9 whitespace-normal py-1.5"
-              onClick={() => onAction('passkey-codes')}
-            >
-              Replace passkey recovery codes
-            </Button>
-            <Button
-              type="button"
-              size="sm"
-              variant="ghost"
-              className="h-auto min-h-9 whitespace-normal py-1.5"
-              onClick={() => onAction('allow-other-methods')}
-            >
-              Allow other sign-in methods
-            </Button>
-          </div>
+          <RecoveryActions passkey onAction={onAction} />
         </>
       ) : (
         <>
@@ -880,24 +809,22 @@ function ActionForm({
   setup,
   selectedPasskey,
   busy,
-  blocked,
   onSubmit,
   onCancel,
-  onBusyChange,
-  onConfirmed,
-}: {
-  action: Action
+  ...confirmation
+}: ActiveAction & {
   status: SecurityStatus
-  setup: Setup | null
-  selectedPasskey: AccountPasskey | null
   busy: boolean
-  /** The proof the dialog asks for has not been given yet. */
-  blocked: boolean
   onSubmit: (event: React.FormEvent<HTMLFormElement>) => void
   onCancel: () => void
   onBusyChange: (busy: boolean) => void
   onConfirmed: () => Promise<void>
 }) {
+  // A password is asked for in the form itself. Other proofs must come first.
+  const requirePasskey = action === 'require-passkey'
+  const due = !setup && proofDue(status, requirePasskey)
+  // The proof the dialog asks for has not been given yet.
+  const blocked = due === 'passkey' || due === 'sso'
   return (
     <form onSubmit={onSubmit} className="space-y-5" aria-busy={busy}>
       {setup ? (
@@ -922,9 +849,8 @@ function ActionForm({
           <SecurityProof
             status={status}
             busy={busy}
-            requirePasskey={action === 'require-passkey'}
-            onBusyChange={onBusyChange}
-            onConfirmed={onConfirmed}
+            requirePasskey={requirePasskey}
+            {...confirmation}
           />
         </>
       )}

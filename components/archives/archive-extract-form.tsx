@@ -20,7 +20,6 @@ import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 
 import { type ArchiveManifest, archiveBasename } from '@/lib/archives/shared'
-import { apiRequest } from '@/lib/client/request'
 import { FOLDER_NAME_MAX_LENGTH } from '@/lib/folders/constants'
 import { folderPath } from '@/lib/folders/navigation'
 import { libraryHref } from '@/lib/library/contract'
@@ -29,22 +28,11 @@ import Link from '@/lib/router/link'
 import { formatBytes } from '@/lib/utils'
 import { scrollFadeRef } from '@/lib/utils/scroll-fade'
 
-import { useFolders } from '@/hooks/use-folders'
 import { usePermissions } from '@/hooks/use-permissions'
-import { useRequestLifetime } from '@/hooks/use-request-lifetime'
 
-import {
-  archiveDestinationView,
-  isStaleArchiveProfile,
-} from './archive-form-state'
 import { ArchiveFormStatus, ArchiveOptionsRow } from './archive-options'
-import { useArchiveProfile, useProfileManager } from './archive-profile'
-import {
-  ARCHIVE_REQUEST_FAILED,
-  type ArchiveFileRef,
-  archiveErrorMessage,
-  archiveProfileRequest,
-} from './archive-utils'
+import type { ArchiveFileRef } from './archive-utils'
+import { useArchiveForm } from './use-archive-form'
 
 type ExtractResult = {
   folderId: string
@@ -66,78 +54,25 @@ export function ArchiveExtractForm({
   onBusyChange: (busy: boolean) => void
 }) {
   const { user } = usePermissions()
-  const lifetime = useRequestLifetime()
-  const {
-    folders,
-    loading,
-    error: foldersError,
-    reload,
-    changed,
-  } = useFolders()
-  const [folderId, setFolderId] = useState<string | null>(file.folderId ?? null)
   const [savingFolder, setSavingFolder] = useState(false)
   const [name, setName] = useState(() =>
     archiveBasename(file.name).slice(0, 80)
   )
-  const [profileId, setProfileId] = useState<string | null>(null)
-  const [profileRefreshKey, setProfileRefreshKey] = useState(0)
-  const profile = useArchiveProfile(profileId, profileRefreshKey)
-  const profiles = useProfileManager()
-  const [busy, setBusy] = useState(false)
-  const [error, setError] = useState('')
-  const [result, setResult] = useState<ExtractResult | null>(null)
-  const destination = archiveDestinationView(folderId, {
-    folders,
-    loading,
-    error: foldersError,
+  const form = useArchiveForm<ExtractResult>({
+    initialFolderId: file.folderId ?? null,
+    onBusyChange,
+    valid:
+      !savingFolder &&
+      allows(user, 'extractArchive') &&
+      !!name.trim() &&
+      !!manifest.entries.length,
+    request: (folderId) => ({
+      path: `/api/files/${encodeURIComponent(file.id)}/archive/extract`,
+      body: { folderId, name: name.trim() },
+    }),
   })
-  const canSubmit =
-    !busy &&
-    !savingFolder &&
-    allows(user, 'extractArchive') &&
-    profile.ready &&
-    !destination.unavailable &&
-    !!name.trim() &&
-    !!manifest.entries.length
-
-  async function extract(event: React.FormEvent) {
-    event.preventDefault()
-    const { signal } = lifetime.current
-    if (signal.aborted || !canSubmit) return
-    setBusy(true)
-    onBusyChange(true)
-    setError('')
-    try {
-      const next = await apiRequest<ExtractResult>(
-        `/api/files/${encodeURIComponent(file.id)}/archive/extract`,
-        {
-          body: {
-            folderId,
-            name: name.trim(),
-            ...archiveProfileRequest(profile.snapshot),
-          },
-          signal,
-          fallback: ARCHIVE_REQUEST_FAILED,
-        }
-      )
-      if (!signal.aborted) {
-        void changed()
-        setResult(next)
-      }
-    } catch (cause) {
-      if (!signal.aborted) {
-        setError(archiveErrorMessage(cause))
-        if (isStaleArchiveProfile(profile.selectedId, cause)) {
-          setProfileRefreshKey((value) => value + 1)
-        }
-        void reload()
-      }
-    }
-    if (!signal.aborted) {
-      setBusy(false)
-      onBusyChange(false)
-    }
-  }
+  const { busy, result, profile, folders } = form
+  const { folderId } = form.destination
 
   if (result)
     return (
@@ -160,7 +95,7 @@ export function ArchiveExtractForm({
       </DialogHeader>
       <form
         className="flex min-h-0 flex-1 flex-col"
-        onSubmit={extract}
+        onSubmit={form.submit}
         aria-busy={busy}
       >
         <div
@@ -184,18 +119,13 @@ export function ArchiveExtractForm({
             </p>
           </div>
           <ArchiveOptionsRow
-            profile={profile}
-            destination={destination}
+            form={form}
             nest
-            disabled={busy}
             publicNote={{
               title: 'The extracted files will be public.',
               text: 'Anyone with a link can open them, even if this archive is private or password-protected.',
             }}
-            onProfileChange={setProfileId}
-            onFolderChange={setFolderId}
             onFolderSaving={setSavingFolder}
-            onManageProfiles={profiles.manage}
           />
           <Alert variant="info" role="status">
             <Lock />
@@ -209,12 +139,7 @@ export function ArchiveExtractForm({
         {/* Outside the scrolling fields, so they show wherever the fields
             are scrolled to. */}
         <div className="mr-1 mt-4 shrink-0 empty:hidden">
-          <ArchiveFormStatus
-            destination={destination}
-            profile={profile}
-            problems={[error]}
-            busy={busy && 'Extracting files…'}
-          />
+          <ArchiveFormStatus form={form} progress="Extracting files…" />
         </div>
         {/* A margin, not padding, so the divider ends with the fields above
             it (the body keeps a 4px gutter on the right). */}
@@ -228,13 +153,13 @@ export function ArchiveExtractForm({
             <ArrowLeft className="mr-2 h-4 w-4" />
             Back to archive
           </Button>
-          <Button type="submit" disabled={!canSubmit}>
+          <Button type="submit" disabled={!form.canSubmit}>
             {busy && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
             Extract files
           </Button>
         </DialogFooter>
       </form>
-      {profiles.dialog}
+      {form.profiles.dialog}
     </>
   )
 }

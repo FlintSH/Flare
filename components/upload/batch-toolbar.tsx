@@ -35,40 +35,42 @@ import {
   type StatusFilter,
   type ViewMode,
   copyLabelFor,
+  type deriveBatchViewState,
   filesLabel,
   queueIsPaused,
 } from './batch-summary'
 import { LinkFormatMenu } from './link-format'
+import type { useTrayActions } from './use-upload-form'
 
-export function BatchActions({
-  summary,
-  tray,
-  pause,
-  settings,
-  format,
-  onFormat,
-  copyKey,
-  canShare,
-  canMakePrivate,
-  onReleaseHeld,
-  onCopy,
-  onShare,
-  onMakePrivate,
-}: {
+export type BatchActionProps = {
   summary: BatchSummary
   tray: UploadTray
   pause: PauseState
   settings: IngestSettings
   format: LinkFormat
   onFormat: (format: LinkFormat) => void
+  canShareOption: boolean
+  actions: ReturnType<typeof useTrayActions>
+  onReleaseHeld: () => void
+}
+
+type PlatformHints = {
   copyKey: string
   canShare: boolean
-  canMakePrivate: boolean
-  onReleaseHeld: () => void
-  onCopy: () => void
-  onShare: () => void
-  onMakePrivate: () => void
-}) {
+}
+
+export function BatchActions(props: BatchActionProps & PlatformHints) {
+  const {
+    summary,
+    tray,
+    pause,
+    settings,
+    format,
+    onFormat,
+    actions,
+    onReleaseHeld,
+    copyKey,
+  } = props
   const {
     batchFolder,
     done,
@@ -77,9 +79,15 @@ export function BatchActions({
     finished,
     canPause,
     retryableFailedCount,
-    hasPending,
   } = summary
   const queuePaused = queueIsPaused(summary, pause)
+
+  const control = (Icon: typeof Pause, label: string, onClick: () => void) => (
+    <Button type="button" variant="outline" className="px-3" onClick={onClick}>
+      <Icon className="h-4 w-4" />
+      {label}
+    </Button>
+  )
 
   return (
     <div className="flex w-full flex-wrap items-center gap-1.5 sm:w-auto">
@@ -91,42 +99,19 @@ export function BatchActions({
           </Link>
         </Button>
       )}
-      {canPause && pause.kind === 'none' && (
-        <Button
-          type="button"
-          variant="outline"
-          className="px-3"
-          onClick={() => tray.pauseAll()}
-        >
-          <Pause className="h-4 w-4" />
-          Pause
-        </Button>
-      )}
-      {queuePaused && (
-        <Button
-          type="button"
-          variant="outline"
-          className="px-3"
-          onClick={() => tray.resumeAll()}
-        >
-          <Play className="h-4 w-4" />
-          Resume
-        </Button>
-      )}
+      {canPause &&
+        pause.kind === 'none' &&
+        control(Pause, 'Pause', () => tray.pauseAll())}
+      {queuePaused && control(Play, 'Resume', () => tray.resumeAll())}
       {retryableFailedCount > 0 &&
-        summary.newest.length > 1 &&
-        pause.kind !== 'error' && (
-          <Button
-            type="button"
-            variant="outline"
-            className="px-3"
-            onClick={() => tray.retryFailed()}
-          >
-            <RotateCw className="h-4 w-4" />
-            {retryableFailedCount === 1
-              ? 'Retry failed'
-              : `Retry ${retryableFailedCount.toLocaleString('en-US')} failed`}
-          </Button>
+        newest.length > 1 &&
+        pause.kind !== 'error' &&
+        control(
+          RotateCw,
+          retryableFailedCount === 1
+            ? 'Retry failed'
+            : `Retry ${retryableFailedCount.toLocaleString('en-US')} failed`,
+          () => tray.retryFailed()
         )}
       {held.length > 0 ? (
         <Button
@@ -142,7 +127,7 @@ export function BatchActions({
           <div className="flex flex-1 items-center sm:flex-none">
             <Button
               className="flex-1 rounded-r-none px-3 focus-visible:z-10 sm:flex-none"
-              onClick={onCopy}
+              onClick={() => void actions.copy(done)}
             >
               <Copy className="h-4 w-4" />
               {copyLabelFor(done.length, newest.length)}
@@ -164,53 +149,45 @@ export function BatchActions({
           Clear list
         </Button>
       )}
-      <BatchMenu
-        summary={summary}
-        canShare={canShare}
-        canMakePrivate={canMakePrivate}
-        hasPending={hasPending}
-        onShare={onShare}
-        onMakePrivate={onMakePrivate}
-        onCancelPending={() => tray.cancelPending()}
-        onClear={() => tray.clear()}
-      />
+      <BatchMenu {...props} />
     </div>
   )
 }
 
+const filters = [
+  { id: 'all', label: 'All' },
+  { id: 'active', label: 'Active' },
+  { id: 'paused', label: 'Paused' },
+  { id: 'failed', label: 'Failed' },
+  { id: 'done', label: 'Done' },
+] as const
+
+const layouts = [
+  { id: 'grid', label: 'Card grid', icon: LayoutGrid },
+  { id: 'list', label: 'Compact list', icon: List },
+] as const
+
 export function BatchToolbar({
-  summary,
-  showFilterStrip,
-  showViewSwitch,
-  filter,
+  state,
   onFilter,
-  view,
   onView,
 }: {
-  summary: BatchSummary
-  showFilterStrip: boolean
-  showViewSwitch: boolean
-  filter: StatusFilter
+  state: ReturnType<typeof deriveBatchViewState>
   onFilter: (next: StatusFilter) => void
-  view: 'grid' | 'list'
   onView: (next: ViewMode) => void
 }) {
-  const activeCount = summary.sendingCount + summary.waiting
-  const pills: { id: StatusFilter; label: string; count: number }[] = [
-    { id: 'all', label: 'All', count: summary.newest.length },
-    ...(activeCount > 0
-      ? [{ id: 'active' as const, label: 'Active', count: activeCount }]
-      : []),
-    ...(summary.pausedCount > 0
-      ? [{ id: 'paused' as const, label: 'Paused', count: summary.pausedCount }]
-      : []),
-    ...(summary.failedCount > 0
-      ? [{ id: 'failed' as const, label: 'Failed', count: summary.failedCount }]
-      : []),
-    ...(summary.done.length > 0 && summary.done.length < summary.newest.length
-      ? [{ id: 'done' as const, label: 'Done', count: summary.done.length }]
-      : []),
-  ]
+  const {
+    counts,
+    activeFilter,
+    effectiveView,
+    showFilterStrip,
+    showViewSwitch,
+  } = state
+  const pills = filters.filter(
+    ({ id }) =>
+      id === 'all' ||
+      (counts[id] > 0 && (id !== 'done' || counts.done < counts.all))
+  )
 
   return (
     <div className="flex flex-wrap items-center justify-between gap-2">
@@ -221,7 +198,7 @@ export function BatchToolbar({
           className="flex flex-wrap items-center gap-1"
         >
           {pills.map((pill) => {
-            const selected = filter === pill.id
+            const selected = activeFilter === pill.id
             return (
               <button
                 key={pill.id}
@@ -237,7 +214,7 @@ export function BatchToolbar({
                 )}
               >
                 {pill.label}
-                <span>{pill.count.toLocaleString('en-US')}</span>
+                <span>{counts[pill.id].toLocaleString('en-US')}</span>
               </button>
             )
           })}
@@ -251,36 +228,24 @@ export function BatchToolbar({
           aria-label="Upload list layout"
           className="inline-flex items-center rounded-lg border border-border/60 p-0.5"
         >
-          <button
-            type="button"
-            aria-pressed={view === 'grid'}
-            aria-label="Card grid"
-            title="Card grid"
-            onClick={() => onView('grid')}
-            className={cn(
-              'flex h-7 w-7 items-center justify-center rounded-md outline-none focus-visible:ring-2 focus-visible:ring-ring',
-              view === 'grid'
-                ? 'bg-muted text-foreground'
-                : 'text-muted-foreground hover:text-foreground'
-            )}
-          >
-            <LayoutGrid className="h-3.5 w-3.5" />
-          </button>
-          <button
-            type="button"
-            aria-pressed={view === 'list'}
-            aria-label="Compact list"
-            title="Compact list"
-            onClick={() => onView('list')}
-            className={cn(
-              'flex h-7 w-7 items-center justify-center rounded-md outline-none focus-visible:ring-2 focus-visible:ring-ring',
-              view === 'list'
-                ? 'bg-muted text-foreground'
-                : 'text-muted-foreground hover:text-foreground'
-            )}
-          >
-            <List className="h-3.5 w-3.5" />
-          </button>
+          {layouts.map(({ id, label, icon: Icon }) => (
+            <button
+              key={id}
+              type="button"
+              aria-pressed={effectiveView === id}
+              aria-label={label}
+              title={label}
+              onClick={() => onView(id)}
+              className={cn(
+                'flex h-7 w-7 items-center justify-center rounded-md outline-none focus-visible:ring-2 focus-visible:ring-ring',
+                effectiveView === id
+                  ? 'bg-muted text-foreground'
+                  : 'text-muted-foreground hover:text-foreground'
+              )}
+            >
+              <Icon className="h-3.5 w-3.5" />
+            </button>
+          ))}
         </div>
       )}
     </div>
@@ -289,24 +254,12 @@ export function BatchToolbar({
 
 /** More for the batch; on phones Clear list moves in here, beside Copy. */
 function BatchMenu({
-  summary: { done, publicDone, finished },
+  summary: { done, publicDone, finished, hasPending },
+  tray,
+  actions,
+  canShareOption: canMakePrivate,
   canShare,
-  canMakePrivate,
-  hasPending,
-  onShare,
-  onMakePrivate,
-  onCancelPending,
-  onClear,
-}: {
-  summary: BatchSummary
-  canShare: boolean
-  canMakePrivate: boolean
-  hasPending: boolean
-  onShare: () => void
-  onMakePrivate: () => void
-  onCancelPending: () => void
-  onClear: () => void
-}) {
+}: BatchActionProps & PlatformHints) {
   const sharing = canShare && done.length > 0
   const privatising = canMakePrivate && publicDone.length > 0
   const batchMenu = sharing || privatising || hasPending
@@ -328,13 +281,15 @@ function BatchMenu({
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end" className="w-56">
         {sharing && (
-          <DropdownMenuItem onSelect={onShare}>
+          <DropdownMenuItem onSelect={() => void actions.share(done)}>
             <Share2 className="h-4 w-4" />
             Share…
           </DropdownMenuItem>
         )}
         {privatising && (
-          <DropdownMenuItem onSelect={onMakePrivate}>
+          <DropdownMenuItem
+            onSelect={() => void actions.makePrivate(publicDone)}
+          >
             <EyeOff className="h-4 w-4" />
             {publicDone.length === 1
               ? 'Make private'
@@ -345,7 +300,7 @@ function BatchMenu({
           <>
             {(sharing || privatising) && <DropdownMenuSeparator />}
             <DropdownMenuItem
-              onSelect={onCancelPending}
+              onSelect={() => tray.cancelPending()}
               className="text-destructive focus:text-destructive"
             >
               <Ban className="h-4 w-4" />
@@ -354,7 +309,7 @@ function BatchMenu({
           </>
         )}
         {finished && (
-          <DropdownMenuItem className="sm:hidden" onSelect={onClear}>
+          <DropdownMenuItem className="sm:hidden" onSelect={() => tray.clear()}>
             <ListX className="h-4 w-4" />
             Clear list
           </DropdownMenuItem>

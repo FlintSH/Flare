@@ -2,6 +2,7 @@ import * as React from 'react'
 
 import { ButtonProps } from '@/components/ui/button'
 import { buttonVariants } from '@/components/ui/button-variants'
+import { styled } from '@/components/ui/styled'
 
 import { cn } from '@/lib/utils'
 
@@ -15,17 +16,7 @@ function Pagination({ className, ...props }: React.ComponentProps<'nav'>) {
   )
 }
 
-function PaginationContent({
-  className,
-  ...props
-}: React.ComponentProps<'ul'>) {
-  return (
-    <ul
-      className={cn('flex flex-row items-center gap-1', className)}
-      {...props}
-    />
-  )
-}
+const PaginationContent = styled('ul', 'flex flex-row items-center gap-1')
 
 function PaginationItem(props: React.ComponentProps<'li'>) {
   return <li {...props} />

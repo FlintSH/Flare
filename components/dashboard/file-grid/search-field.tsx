@@ -75,27 +75,6 @@ function FilterTokens({
   ))
 }
 
-function ClearSearchButton({
-  buttonRef,
-  onClick,
-}: {
-  buttonRef: RefObject<HTMLButtonElement | null>
-  onClick: () => void
-}) {
-  return (
-    <button
-      ref={buttonRef}
-      type="button"
-      onClick={onClick}
-      aria-label="Clear search"
-      title="Clear search"
-      className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-    >
-      <X className="h-4 w-4" />
-    </button>
-  )
-}
-
 /**
  * The words in the field: a draft of the library's search that becomes the
  * search after a pause, unless it's a secret, a link or long text.
@@ -125,23 +104,26 @@ function useSearchDraft(
   // What's typed is a secret, a link or long text: never a search.
   const held = useRef(false)
 
+  const cancel = useCallback(() => {
+    clearTimeout(pending.current)
+    pending.current = undefined
+  }, [])
+
   // A search that changed somewhere else (Back, a reset, the overlay) shows
   // in the field; its own words coming back from the address don't retype it.
   useEffect(() => {
     if (search === applied.current) return
     applied.current = search
     starting.current = search
-    clearTimeout(pending.current)
-    pending.current = undefined
+    cancel()
     held.current = false
     write(search)
     setSuggesting(false)
-  }, [search, write])
-  useEffect(() => () => clearTimeout(pending.current), [])
+  }, [search, write, cancel])
+  useEffect(() => cancel, [cancel])
 
   const apply = (words: string) => {
-    clearTimeout(pending.current)
-    pending.current = undefined
+    cancel()
     if (words === applied.current) return
     applied.current = words
     onSearch(words)
@@ -149,8 +131,7 @@ function useSearchDraft(
   const type = (next: string) => {
     write(next)
     setSuggesting(true)
-    clearTimeout(pending.current)
-    pending.current = undefined
+    cancel()
     // A link, a secret or long text is for an action, not a search: it never
     // reaches the library's address, which keeps the search it had.
     const { reason } = searchHold(next)
@@ -177,8 +158,7 @@ function useSearchDraft(
   const replace = (changes: Narrowing) => {
     const words = changes.search ?? ''
     show(words)
-    clearTimeout(pending.current)
-    pending.current = undefined
+    cancel()
     applied.current = words
     starting.current = words
     onNarrow({ ...changes, search: words })
@@ -205,8 +185,7 @@ function useSearchDraft(
     changed: () => text !== starting.current,
     /** The words go; the filters have their own way out. */
     clear: () => {
-      clearTimeout(pending.current)
-      pending.current = undefined
+      cancel()
       if (applied.current) replace({ search: '' })
       else show('')
     },
@@ -254,17 +233,8 @@ export function SearchField({
   /** The input, for focus that comes back to the field. */
   inputRef: RefObject<HTMLInputElement | null>
 }) {
-  const {
-    text,
-    listable,
-    setSuggesting,
-    type,
-    flush,
-    show,
-    putBack,
-    replace,
-    ...draft
-  } = useSearchDraft(filters.search, onSearch, onNarrow)
+  const draft = useSearchDraft(filters.search, onSearch, onNarrow)
+  const { text } = draft
   const [focused, setFocused] = useState(false)
   const [list, setList] = useState<SuggestionState>({ expanded: false })
   const controls = useRef<SuggestionControls | null>(null)
@@ -272,12 +242,19 @@ export function SearchField({
   const clear = useRef<HTMLButtonElement>(null)
   const listId = useId()
 
-  const showList = focused && listable
+  const showList = focused && draft.listable
   const listed = showList && list.expanded
   // A phone's field has room for the words or for one token, not for both
   // and not for several: the Filter button counts the filters there instead
   // (it reads `data-crowded`), and its panel shows which they are.
   const crowded = tokens.length > 1 || (tokens.length > 0 && Boolean(text))
+
+  // A click on a bare part of either surface focuses the field.
+  const focusInput = (event: React.MouseEvent<HTMLDivElement>) => {
+    if (event.target !== event.currentTarget) return
+    event.preventDefault()
+    input.current?.focus()
+  }
 
   return (
     <div className="relative min-w-0 flex-1 sm:max-w-[32rem]">
@@ -287,12 +264,7 @@ export function SearchField({
         ref={boxRef}
         role="presentation"
         data-crowded={crowded ? '' : undefined}
-        // A click on the field's own surface is a click on its input.
-        onMouseDown={(event) => {
-          if (event.target !== event.currentTarget) return
-          event.preventDefault()
-          input.current?.focus()
-        }}
+        onMouseDown={focusInput}
         className={cn(
           'group/field flex min-h-11 cursor-text items-start gap-1 rounded-xl border border-control bg-background/70 py-[3px] pl-3.5 pr-1 shadow-sm transition-[border-color,box-shadow]',
           focused && 'border-ring ring-2 ring-ring/25'
@@ -306,11 +278,7 @@ export function SearchField({
         />
         <div
           role="presentation"
-          onMouseDown={(event) => {
-            if (event.target !== event.currentTarget) return
-            event.preventDefault()
-            input.current?.focus()
-          }}
+          onMouseDown={focusInput}
           className="flex min-w-0 flex-1 items-center gap-1.5 pl-1.5 sm:flex-wrap"
         >
           <FilterTokens
@@ -334,10 +302,10 @@ export function SearchField({
             // Tokens say what the field holds; the words go after them.
             placeholder={fieldPrompt(placeholder, tokens.length)}
             value={text}
-            onChange={(event) => type(event.target.value)}
+            onChange={(event) => draft.type(event.target.value)}
             onFocus={() => {
               setFocused(true)
-              setSuggesting(false)
+              draft.setSuggesting(false)
               draft.keep()
               LibrarySuggestions.preload()
             }}
@@ -345,8 +313,8 @@ export function SearchField({
               setFocused(false)
               // Words stay as the search. What was never one (a link, a
               // secret) leaves the field with the search the library has.
-              if (!draft.held()) return flush()
-              show(draft.applied())
+              if (!draft.held()) return draft.flush()
+              draft.show(draft.applied())
               // The clear button leaves with it when that search is empty:
               // Tab on its way there lands on the control after it.
               if (!draft.applied() && event.relatedTarget === clear.current)
@@ -362,7 +330,7 @@ export function SearchField({
               const pasted = event.clipboardData.getData('text/plain')
               if (!pasteIsWhole(pasted)) return
               event.preventDefault()
-              type(pasted)
+              draft.type(pasted)
             }}
             onKeyDown={(event) => {
               // Keys that end an IME composition aren't the field's.
@@ -381,17 +349,17 @@ export function SearchField({
                 // The row the keys are on runs; otherwise the words are the
                 // search, and the list is put away.
                 if (showList && controls.current?.run()) return
-                flush()
+                draft.flush()
                 draft.keep()
-                setSuggesting(false)
+                draft.setSuggesting(false)
                 return
               }
               if (event.key === 'Escape') {
                 // Esc puts the list away and keeps the words; then it undoes
                 // what was typed; then it leaves the field.
                 event.preventDefault()
-                if (listed) setSuggesting(false)
-                else if (draft.changed()) putBack()
+                if (listed) draft.setSuggesting(false)
+                else if (draft.changed()) draft.putBack()
                 else input.current?.blur()
                 return
               }
@@ -419,13 +387,19 @@ export function SearchField({
         </div>
         <div ref={trailing} className="flex h-9 shrink-0 items-center gap-1">
           {text && (
-            <ClearSearchButton
-              buttonRef={clear}
+            <button
+              ref={clear}
+              type="button"
               onClick={() => {
                 draft.clear()
                 input.current?.focus()
               }}
-            />
+              aria-label="Clear search"
+              title="Clear search"
+              className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            >
+              <X className="h-4 w-4" />
+            </button>
           )}
           <span aria-hidden="true" className="h-5 w-px bg-border" />
           {children}
@@ -439,7 +413,7 @@ export function SearchField({
           controlsRef={controls}
           onState={setList}
           close={(restoreFocus) => {
-            setSuggesting(false)
+            draft.setSuggesting(false)
             // A row that went somewhere took the keys with it. One that
             // didn't leaves them in the field, except on a touch screen,
             // where that would keep the keyboard up.
@@ -449,10 +423,10 @@ export function SearchField({
             )
               input.current?.blur()
           }}
-          leaving={putBack}
+          leaving={draft.putBack}
           // Words that became a filter come out of the field; words taken to
           // every file stay in it.
-          narrow={replace}
+          narrow={draft.replace}
         />
       )}
     </div>

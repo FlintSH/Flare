@@ -22,6 +22,15 @@ import { usePermissions } from '@/hooks/use-permissions'
 import { useRequestLifetime } from '@/hooks/use-request-lifetime'
 import { createTag, useTags } from '@/hooks/use-tags'
 
+/** Enter takes the name in this field, never the form around the picker. */
+export function onPickerEnter(submit: () => void) {
+  return (event: ReactKeyboardEvent<HTMLInputElement>) => {
+    if (event.key !== 'Enter' || event.nativeEvent.isComposing) return
+    event.preventDefault()
+    submit()
+  }
+}
+
 /**
  * Arrow keys for a picker, on the element that holds its field and rows: Down
  * and Up move through them, Home and End jump from a row, and a letter typed
@@ -104,6 +113,7 @@ export function PickerFrame({
 }
 
 type PickedTag = Pick<TagView, 'id' | 'name'>
+type TagCheck = boolean | 'mixed'
 
 export type TagPickerProps = {
   value: readonly string[]
@@ -147,14 +157,8 @@ export function TagPicker({
 }: TagPickerProps) {
   const lifetime = useRequestLifetime()
   const { can } = usePermissions()
-  const {
-    tags,
-    loading,
-    error: loadError,
-    reload,
-    changed,
-    add: addToList,
-  } = useTags()
+  const list = useTags()
+  const { tags, loading, error: loadError } = list
   const [search, setSearch] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
@@ -163,6 +167,9 @@ export function TagPicker({
   const field = canCreate ? 'Find or create a tag' : 'Find a tag'
   const ticked = new Set(value)
   const dashed = new Set(partial)
+  // Only a full tick can be removed. A dash adds the tag to the remaining files.
+  const checkState = (id: string): TagCheck =>
+    ticked.has(id) && (dashed.has(id) ? 'mixed' : true)
   const full = limit !== undefined && value.length >= limit
   const usable = ready && !loading && !loadError
   // Names compare as they are stored, so the list and Create agree.
@@ -196,18 +203,17 @@ export function TagPicker({
     action: 'add' | 'remove',
     signal: AbortSignal
   ) => {
-    onChange?.(
-      action === 'add'
-        ? [...value.filter((id) => id !== tag.id), tag.id]
-        : value.filter((id) => id !== tag.id)
-    )
+    if (onChange) {
+      const others = value.filter((id) => id !== tag.id)
+      onChange(action === 'add' ? [...others, tag.id] : others)
+    }
     await onToggle?.(tag, action)
     if (!signal.aborted)
       setAnnouncement(`${tag.name} ${action === 'add' ? 'added' : 'removed'}.`)
   }
 
   const toggle = (tag: TagView) => {
-    const on = ticked.has(tag.id) && !dashed.has(tag.id)
+    const on = checkState(tag.id) === true
     if (!on && full) return
     void run('Couldn’t update tags. Try again.', (signal) =>
       apply(tag, on ? 'remove' : 'add', signal)
@@ -217,7 +223,7 @@ export function TagPicker({
   /** Enter in the field, or the Create row: the named tag, made if needed. */
   const add = () => {
     if (!name) return
-    if (exact ? ticked.has(exact.id) && !dashed.has(exact.id) : !canCreate) {
+    if (exact ? checkState(exact.id) === true : !canCreate) {
       // Already ticked, or a name this role can't create: nothing to add.
       if (exact) setSearch('')
       return
@@ -229,8 +235,8 @@ export function TagPicker({
       // Listed from the answer before it is ticked, so its row and name are
       // there to show whether or not the lists load again.
       if (!exact) {
-        addToList(tag)
-        void changed()
+        list.add(tag)
+        void list.changed()
       }
       await apply(tag, 'add', signal)
       if (!signal.aborted) setSearch('')
@@ -250,12 +256,7 @@ export function TagPicker({
         enterKeyHint="done"
         value={search}
         onChange={(event) => setSearch(event.target.value)}
-        onKeyDown={(event) => {
-          if (event.key !== 'Enter' || event.nativeEvent.isComposing) return
-          // Never the form around the picker: Enter adds the tag.
-          event.preventDefault()
-          add()
-        }}
+        onKeyDown={onPickerEnter(add)}
         maxLength={TAG_NAME_MAX_LENGTH}
         // Read-only rather than disabled while saving, so focus stays here
         // for the next name.
@@ -272,21 +273,24 @@ export function TagPicker({
         {loading ? (
           <p className="p-3 text-sm text-muted-foreground">Loading tags…</p>
         ) : loadError ? (
-          <Button type="button" variant="outline" onClick={() => void reload()}>
+          <Button
+            type="button"
+            variant="outline"
+            onClick={() => void list.reload()}
+          >
             Retry loading tags
           </Button>
         ) : (
           ready && (
             <>
               {matching.map((tag) => {
-                const on = ticked.has(tag.id)
-                const mixed = on && dashed.has(tag.id)
+                const checked = checkState(tag.id)
                 return (
                   <TagRow
                     key={tag.id}
                     name={tag.name}
-                    checked={mixed ? 'mixed' : on}
-                    disabled={busy || ((!on || mixed) && full)}
+                    checked={checked}
+                    disabled={busy || (checked !== true && full)}
                     detail={detail?.(tag)}
                     onToggle={() => toggle(tag)}
                   />
@@ -330,7 +334,7 @@ function TagRow({
   onToggle,
 }: {
   name: string
-  checked: boolean | 'mixed'
+  checked: TagCheck
   disabled: boolean
   detail: ReactNode
   onToggle: () => void

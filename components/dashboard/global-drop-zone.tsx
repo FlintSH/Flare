@@ -26,7 +26,7 @@ import { toast } from '@/hooks/use-toast'
 
 import { dropFolder } from './drop-folder'
 
-interface GlobalDropZoneProps {
+export interface QuickUploadProps {
   maxSize: number | null
   /** What a plain upload gets, said before the drop. */
   saved: SavedUploadSettings | null
@@ -36,12 +36,11 @@ const scans = createDropScans((scan) =>
   setFolderScanActivity(scan && { ...scan, cancel: scans.cancel })
 )
 
-export function GlobalDropZone({ maxSize, saved }: GlobalDropZoneProps) {
+export function GlobalDropZone({ maxSize, saved }: QuickUploadProps) {
   const { user } = usePermissions()
   const queryClient = useQueryClient()
-  // Whether the overlay has shown at all on this page.
-  const [opened, setOpened] = useState(false)
-  const [folderId, setFolderId] = useState<string | null>(null)
+  // Undefined until the first drag, null when no folder was open.
+  const [folderId, setFolderId] = useState<string | null>()
   const { read: readDefaults, reading } = useFreshDefaults()
 
   useEffect(() => scans.cancel, [])
@@ -104,7 +103,6 @@ export function GlobalDropZone({ maxSize, saved }: GlobalDropZoneProps) {
     if (onUpload) return
     readDefaults()
     setFolderId(dropFolder(window.location, user))
-    setOpened(true)
   })
   const isDragging = dragging && !onUpload
 
@@ -126,7 +124,7 @@ export function GlobalDropZone({ maxSize, saved }: GlobalDropZoneProps) {
         <p className="mt-3 text-muted-foreground">
           {/* From the first drag on, so no page reads the folder list for an
               overlay nobody opened. */}
-          {opened && (
+          {folderId !== undefined && (
             <QuickUploadSummary
               // Claimed only once the defaults read on opening are in.
               saved={reading ? null : saved}
@@ -140,67 +138,49 @@ export function GlobalDropZone({ maxSize, saved }: GlobalDropZoneProps) {
   )
 }
 
+interface SummaryProps {
+  saved: SavedUploadSettings | null
+  canShare: boolean
+  /** The folder open in Files, when files sent from here go into it. */
+  folderId: string | null
+}
+
 /**
  * What files dropped or pasted here get, in the saved settings' words:
  * "Public · Never expires · into Receipts · blog, wip". `folderId` is the
  * folder open in Files, which they go into instead of the one the settings
  * name. Until the settings are in, only that folder is claimed.
  */
-export function QuickUploadSummary({
-  saved,
-  canShare,
-  folderId,
-}: {
-  saved: SavedUploadSettings | null
-  canShare: boolean
-  /** The folder open in Files, when files sent from here go into it. */
-  folderId: string | null
-}) {
+export function QuickUploadSummary(props: SummaryProps) {
+  const { folderId, saved, canShare } = props
   // The folder and tag lists are read only when there is one to name.
   if (folderId || saved?.effective.folderId || saved?.effective.tagIds.length)
-    return (
-      <NamedSummary saved={saved} canShare={canShare} folderId={folderId} />
-    )
+    return <NamedSummary {...props} />
   // An empty line keeps its height, so the card doesn't move as it fills.
   if (!saved) return '\u00a0'
   return summaryLine(saved, uploadSettingsParts(saved.effective, { canShare }))
 }
 
 /** The line with its folder and tags by name. */
-function NamedSummary({
-  saved,
-  canShare,
-  folderId,
-}: {
-  saved: SavedUploadSettings | null
-  canShare: boolean
-  folderId: string | null
-}) {
+function NamedSummary({ saved, canShare, folderId }: SummaryProps) {
   const { folders, loading, error } = useFolders()
   const { tags } = useTags()
-  const name = (id: string | null | undefined) =>
-    folders.find((folder) => folder.id === id)?.name
+  const destination = folderId || saved?.effective.folderId || null
+  const name = folders.find(({ id }) => id === destination)?.name
   // Only the open folder brings this here before the settings are in.
-  if (!saved) return `into ${name(folderId) ?? 'this folder'}`
-  const tagName = (id: string) => tags.find((tag) => tag.id === id)?.name
-  if (folderId)
-    return summaryLine(
-      saved,
-      uploadSettingsParts(
-        { ...saved.effective, folderId },
-        { canShare, folderName: name(folderId) ?? 'this folder', tagName }
-      )
-    )
-  // A saved folder that is gone is ignored, as uploads ignore it.
-  const savedFolderId = saved.effective.folderId
-  const gone = !loading && !error && !name(savedFolderId)
-  return summaryLine(
-    saved,
-    uploadSettingsParts(
-      { ...saved.effective, folderId: gone ? null : savedFolderId },
-      { canShare, folderName: name(savedFolderId), tagName }
-    )
+  if (!saved) return `into ${name ?? 'this folder'}`
+  // A saved folder that is gone is ignored. The open folder always wins,
+  // even before its name is known.
+  const gone = !folderId && !loading && !error && !name
+  const parts = uploadSettingsParts(
+    { ...saved.effective, folderId: gone ? null : destination },
+    {
+      canShare,
+      folderName: name ?? (folderId ? 'this folder' : undefined),
+      tagName: (id) => tags.find((tag) => tag.id === id)?.name,
+    }
   )
+  return summaryLine(saved, parts)
 }
 
 /**

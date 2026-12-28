@@ -1,3 +1,4 @@
+import { type LinkFormat, formatLink } from '@/lib/uploads/link-formats'
 import { formatTransfer } from '@/lib/uploads/speed'
 import type { TrayFile } from '@/lib/uploads/tray'
 import { formatBytes } from '@/lib/utils'
@@ -40,13 +41,27 @@ export function progressLine(file: TrayFile) {
   if (sending && file.retrying) return 'Retrying…'
   if (finishing) return 'Finishing…'
   if (sending) return formatTransfer(file.uploaded, file.size, null)
-  if (paused)
-    return file.uploaded > 0
-      ? `${formatBytes(file.uploaded)} / ${formatBytes(file.size)} · paused`
-      : `${formatBytes(file.size)} · paused`
-  if (file.status === 'waiting')
-    return file.uploaded > 0
-      ? `${formatBytes(file.uploaded)} / ${formatBytes(file.size)} · waiting`
-      : `${formatBytes(file.size)} · waiting`
+  if (paused || file.status === 'waiting') {
+    const size =
+      file.uploaded > 0
+        ? `${formatBytes(file.uploaded)} / ${formatBytes(file.size)}`
+        : formatBytes(file.size)
+    return `${size} · ${file.status}`
+  }
   return formatBytes(file.size)
+}
+
+export const textFileName = (file: TrayFile) => file.result?.name ?? file.name
+
+/** The links of completed uploads in tray order, one per line. */
+export function trayLinks(rows: readonly TrayFile[], format: LinkFormat) {
+  const links: string[] = []
+  for (const file of rows) {
+    if (!file.result) continue
+    const { link } = file.result
+    links.push(
+      formatLink(format, { link, name: textFileName(file), type: file.type })
+    )
+  }
+  return links.join('\n')
 }

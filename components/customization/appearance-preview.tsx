@@ -31,6 +31,11 @@ const previewToggleClassName =
 
 type Theme = AppearanceDocument['theme']
 type Sharing = AppearanceDocument['sharing']
+type Mode = 'light' | 'dark'
+export type PreviewModeProps = {
+  mode: Mode
+  onModeChange: (mode: Mode) => void
+}
 
 function backgroundStyle(background: Theme['background']): CSSProperties {
   return {
@@ -51,12 +56,10 @@ export function AppearancePreview({
   onModeChange,
   protectedPreview,
   onProtectedChange,
-}: {
+}: PreviewModeProps & {
   document: AppearanceDocument
   /** The instance's saved Show credits footer setting. */
   creditsFooter: boolean
-  mode: 'light' | 'dark'
-  onModeChange: (mode: 'light' | 'dark') => void
   protectedPreview: boolean
   onProtectedChange: (value: boolean) => void
 }) {
@@ -74,7 +77,7 @@ export function AppearancePreview({
       <div className="flex items-center justify-between gap-3">
         <h2 className="font-medium text-sm">Preview of your draft</h2>
         {/* The app's segmented style: no track, the selected mode filled. */}
-        <ModeToggle mode={mode} onModeChange={onModeChange} />
+        <ModeToggle mode={mode} onModeChange={onModeChange} iconOnly />
       </div>
       <div
         className="rounded-2xl border shadow-xl shadow-black/10 overflow-hidden"
@@ -172,37 +175,32 @@ export function AppearancePreview({
   )
 }
 
-function ModeToggle({
+export function ModeToggle({
   mode,
   onModeChange,
-}: {
-  mode: 'light' | 'dark'
-  onModeChange: (mode: 'light' | 'dark') => void
-}) {
+  iconOnly = false,
+}: PreviewModeProps & { iconOnly?: boolean }) {
+  const button = (value: Mode, label: string, Icon: typeof Sun) => (
+    <Button
+      type={iconOnly ? 'button' : undefined}
+      size={iconOnly ? 'icon' : 'sm'}
+      variant={mode === value ? 'secondary' : 'ghost'}
+      className={cn(
+        iconOnly && 'h-7 w-7',
+        mode !== value && 'text-muted-foreground'
+      )}
+      aria-label={iconOnly ? `Preview ${value} theme` : undefined}
+      aria-pressed={mode === value}
+      onClick={() => onModeChange(value)}
+    >
+      {iconOnly ? <Icon className="h-4 w-4" /> : label}
+    </Button>
+  )
+
   return (
     <div className="flex gap-1">
-      <Button
-        type="button"
-        size="icon"
-        variant={mode === 'light' ? 'secondary' : 'ghost'}
-        className={cn('h-7 w-7', mode !== 'light' && 'text-muted-foreground')}
-        aria-label="Preview light theme"
-        aria-pressed={mode === 'light'}
-        onClick={() => onModeChange('light')}
-      >
-        <Sun className="h-4 w-4" />
-      </Button>
-      <Button
-        type="button"
-        size="icon"
-        variant={mode === 'dark' ? 'secondary' : 'ghost'}
-        className={cn('h-7 w-7', mode !== 'dark' && 'text-muted-foreground')}
-        aria-label="Preview dark theme"
-        aria-pressed={mode === 'dark'}
-        onClick={() => onModeChange('dark')}
-      >
-        <Moon className="h-4 w-4" />
-      </Button>
+      {button('light', 'Light', Sun)}
+      {button('dark', 'Dark', Moon)}
     </div>
   )
 }

@@ -6,13 +6,14 @@ import { useRouter } from '@/lib/router/navigation'
 import { expiryLabel, pinnedUploadOptions } from '@/lib/uploads/choices'
 import { namePastedFile, pasteBelongsElsewhere } from '@/lib/uploads/clipboard'
 import type { IngestSettings } from '@/lib/uploads/ingest'
-import { type LinkFormat, formatLink } from '@/lib/uploads/link-formats'
+import type { LinkFormat } from '@/lib/uploads/link-formats'
 import type { TrayFile, UploadTray } from '@/lib/uploads/tray'
 
 import { toastError } from '@/hooks/toast-error'
 import { toast } from '@/hooks/use-toast'
 
 import { filesLabel, linksLabel } from './batch-summary'
+import { textFileName, trayLinks } from './tray-display'
 import { useUploadOptions } from './use-upload-options'
 
 /** Where a field, a selection or an open dialog or menu owns a copy. */
@@ -28,21 +29,6 @@ function copyBelongsElsewhere(event: ClipboardEvent) {
   const selection = window.getSelection()
   return !!selection && !selection.isCollapsed && !!selection.toString()
 }
-
-export const textFileName = (file: TrayFile) => file.result?.name ?? file.name
-
-/** The links of these files in a format, one per line. */
-const textFor = (rows: readonly TrayFile[], format: LinkFormat) =>
-  rows
-    .filter((row) => row.result)
-    .map((row) =>
-      formatLink(format, {
-        link: row.result!.link,
-        name: textFileName(row),
-        type: row.type,
-      })
-    )
-    .join('\n')
 
 type UploadOptions = ReturnType<typeof useUploadOptions>
 
@@ -130,7 +116,7 @@ export function useTrayActions(tray: UploadTray, format: LinkFormat) {
   const copy = async (rows: readonly TrayFile[], as: LinkFormat = format) => {
     const ready = rows.filter((row) => row.result)
     if (!ready.length) return
-    if (await copyText(textFor(ready, as))) {
+    if (await copyText(trayLinks(ready, as))) {
       flash(ready.length <= 50 ? ready.map((row) => row.key) : [])
       toast({
         title:
@@ -217,7 +203,7 @@ export function useCopyShortcut(
     )
     if (!ready.length) return
     event.preventDefault()
-    event.clipboardData.setData('text/plain', textFor(ready, format))
+    event.clipboardData.setData('text/plain', trayLinks(ready, format))
     if (ready.length <= 50) flash(ready.map((row) => row.key))
     toast({
       title:

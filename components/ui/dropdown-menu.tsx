@@ -3,6 +3,8 @@ import * as React from 'react'
 import * as DropdownMenuPrimitive from '@radix-ui/react-dropdown-menu'
 import { Check, Circle } from 'lucide-react'
 
+import { styled } from '@/components/ui/styled'
+
 import { cn } from '@/lib/utils'
 
 const DropdownMenu = DropdownMenuPrimitive.Root
@@ -119,29 +121,15 @@ function DropdownMenuLabel({
   )
 }
 
-function DropdownMenuSeparator({
-  className,
-  ...props
-}: React.ComponentProps<typeof DropdownMenuPrimitive.Separator>) {
-  return (
-    <DropdownMenuPrimitive.Separator
-      className={cn('-mx-1 my-1 h-px bg-muted dark:bg-border', className)}
-      {...props}
-    />
-  )
-}
+const DropdownMenuSeparator = styled(
+  DropdownMenuPrimitive.Separator,
+  '-mx-1 my-1 h-px bg-muted dark:bg-border'
+)
 
-function DropdownMenuShortcut({
-  className,
-  ...props
-}: React.ComponentProps<'span'>) {
-  return (
-    <span
-      className={cn('ml-auto text-xs tracking-wide opacity-80', className)}
-      {...props}
-    />
-  )
-}
+const DropdownMenuShortcut = styled(
+  'span',
+  'ml-auto text-xs tracking-wide opacity-80'
+)
 
 export {
   DropdownMenu,

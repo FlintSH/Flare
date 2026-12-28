@@ -2,6 +2,7 @@ import { useId, useRef, useState } from 'react'
 
 import { Upload } from 'lucide-react'
 
+import { FormError } from '@/components/shared/form-error'
 import { Button } from '@/components/ui/button'
 import {
   Dialog,
@@ -13,10 +14,7 @@ import {
 } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
-import {
-  UploadSettingsEditor,
-  type UploadSettingsValue,
-} from '@/components/upload/upload-settings-editor'
+import { UploadSettingsEditor } from '@/components/upload/upload-settings-editor'
 
 import { errorMessage } from '@/lib/client/request'
 import { DEFAULT_PROFILE_NAME, DEFAULT_USE } from '@/lib/client/upload-settings'
@@ -41,6 +39,7 @@ export type EditorTarget =
   | { kind: 'default'; profile: UploadProfileView | null }
 
 export type EditorDraft = { name: string; options: UploadSettingsOptions }
+type SaveProfile = (target: EditorTarget, draft: EditorDraft) => Promise<void>
 
 /**
  * The one editor every row of the list opens: the name, for a profile, and
@@ -58,17 +57,19 @@ export function ProfileEditor({
   /** Kept while the dialog closes, so it leaves as it was. */
   target: EditorTarget | null
   onOpenChange: (open: boolean) => void
-  onSave: (target: EditorTarget, draft: EditorDraft) => Promise<void>
+  onSave: SaveProfile
   onCloseAutoFocus?: (event: Event) => void
 }) {
   const [busy, setBusy] = useState(false)
-  const described = target && editorDescription(target)
+  const isDefault =
+    target?.kind === 'default' ||
+    (target?.kind === 'profile' && target.isDefault)
   return (
     <Dialog open={open} onOpenChange={(next) => !busy && onOpenChange(next)}>
       {target && (
         <DialogContent
           showCloseButton={!busy}
-          {...(!described && { 'aria-describedby': undefined })}
+          {...(!isDefault && { 'aria-describedby': undefined })}
           onOpenAutoFocus={(event) => {
             // A new profile starts at its name. Anything else starts at the
             // dialog, so a phone doesn't open its keyboard over the chips.
@@ -80,6 +81,7 @@ export function ProfileEditor({
         >
           <EditorBody
             target={target}
+            isDefault={isDefault}
             busy={busy}
             onBusyChange={setBusy}
             onSave={onSave}
@@ -97,13 +99,6 @@ function editorTitle(target: EditorTarget) {
   return target.kind === 'profile' ? 'Edit profile' : DEFAULT_PROFILE_NAME
 }
 
-function editorDescription(target: EditorTarget) {
-  if (target.kind === 'new') return null
-  if (target.kind === 'profile')
-    return target.isDefault ? `Your Default. ${DEFAULT_USE}` : null
-  return DEFAULT_USE
-}
-
 function savedDraft(target: EditorTarget): EditorDraft {
   if (target.kind === 'new') return { name: '', options: target.copy ?? {} }
   return {
@@ -114,38 +109,39 @@ function savedDraft(target: EditorTarget): EditorDraft {
 
 function EditorBody({
   target,
+  isDefault,
   busy,
   onBusyChange,
   onSave,
   onCancel,
 }: {
   target: EditorTarget
+  isDefault: boolean
   busy: boolean
   onBusyChange: (busy: boolean) => void
-  onSave: (target: EditorTarget, draft: EditorDraft) => Promise<void>
+  onSave: SaveProfile
   onCancel: () => void
 }) {
   const [saved] = useState(() => savedDraft(target))
+  const nameId = useId()
   const [name, setName] = useState(saved.name)
-  const [value, setValue] = useState<UploadSettingsValue>({
-    options: saved.options,
-  })
+  const [options, setOptions] = useState(saved.options)
   const [message, setMessage] = useState('')
   // What an imported file held that this account doesn't have.
   const [leftOut, setLeftOut] = useState('')
-  const named = target.kind === 'new' || target.kind === 'profile'
+  const named = target.kind !== 'default'
+  const usedBy = target.kind === 'profile' ? (target.profile.usedBy ?? []) : []
+  const trimmed = name.trim()
   const changed =
-    name.trim() !== saved.name || !sameSettings(value.options, saved.options)
-  const canSave =
-    (!named || !!name.trim()) && (target.kind === 'new' || changed)
-  const description = editorDescription(target)
+    trimmed !== saved.name || !sameSettings(options, saved.options)
+  const canSave = (!named || !!trimmed) && (target.kind === 'new' || changed)
 
   const save = async () => {
     if (!canSave || busy) return
     onBusyChange(true)
     setMessage('')
     try {
-      await onSave(target, { name: name.trim(), options: value.options })
+      await onSave(target, { name: trimmed, options })
     } catch (failure) {
       setMessage(errorMessage(failure, 'Couldn’t save the profile. Try again.'))
     }
@@ -156,33 +152,50 @@ function EditorBody({
     <>
       <DialogHeader>
         <DialogTitle>{editorTitle(target)}</DialogTitle>
-        {description && <DialogDescription>{description}</DialogDescription>}
+        {isDefault && (
+          <DialogDescription>
+            {named ? `Your Default. ${DEFAULT_USE}` : DEFAULT_USE}
+          </DialogDescription>
+        )}
       </DialogHeader>
       {named && (
-        <NameField
-          value={name}
-          onChange={setName}
-          onEnter={() => void save()}
-          readOnly={busy}
-        />
+        <div className="space-y-2">
+          <Label htmlFor={nameId}>Name</Label>
+          <Input
+            id={nameId}
+            value={name}
+            onChange={(event) => setName(event.target.value)}
+            onKeyDown={(event) => {
+              if (event.key !== 'Enter' || event.nativeEvent.isComposing) return
+              event.preventDefault()
+              void save()
+            }}
+            maxLength={PROFILE_NAME_MAX_LENGTH}
+            autoComplete="off"
+            enterKeyHint="done"
+            readOnly={busy}
+          />
+        </div>
       )}
       <div className="space-y-2">
         <UploadSettingsEditor
-          value={value}
-          onChange={setValue}
+          value={{ options }}
+          onChange={(next) => setOptions(next.options)}
           disabled={busy}
-          inherits={
-            target.kind === 'new' ||
-            (target.kind === 'profile' && !target.isDefault)
-          }
+          inherits={!isDefault}
         />
-        <EditorNotes target={target} leftOut={leftOut} />
+        {leftOut && (
+          <p role="status" className="text-sm text-muted-foreground">
+            {leftOut}
+          </p>
+        )}
+        {usedBy.length > 0 && (
+          <p className="text-pretty text-sm text-muted-foreground">
+            Used by {namesInWords(usedBy.map((use) => use.name))}.
+          </p>
+        )}
       </div>
-      {message && (
-        <p role="alert" className="text-sm text-destructive">
-          {message}
-        </p>
-      )}
+      <FormError error={message} />
       <DialogFooter className="sm:items-center">
         {target.kind === 'new' && !target.copy && (
           <ImportFromFile
@@ -190,7 +203,7 @@ function EditorBody({
             onRead={(read) => {
               setMessage('')
               setName(read.name)
-              setValue({ options: read.options })
+              setOptions(read.options)
               setLeftOut(read.left ?? '')
             }}
             onUnreadable={() => {
@@ -208,65 +221,6 @@ function EditorBody({
           {busy ? 'Saving…' : 'Save'}
         </Button>
       </DialogFooter>
-    </>
-  )
-}
-
-/** A profile's name. Enter saves. */
-function NameField({
-  value,
-  onChange,
-  onEnter,
-  readOnly,
-}: {
-  value: string
-  onChange: (name: string) => void
-  onEnter: () => void
-  readOnly: boolean
-}) {
-  const id = useId()
-  return (
-    <div className="space-y-2">
-      <Label htmlFor={id}>Name</Label>
-      <Input
-        id={id}
-        value={value}
-        onChange={(event) => onChange(event.target.value)}
-        onKeyDown={(event) => {
-          if (event.key !== 'Enter' || event.nativeEvent.isComposing) return
-          event.preventDefault()
-          onEnter()
-        }}
-        maxLength={PROFILE_NAME_MAX_LENGTH}
-        autoComplete="off"
-        enterKeyHint="done"
-        readOnly={readOnly}
-      />
-    </div>
-  )
-}
-
-function EditorNotes({
-  target,
-  leftOut,
-}: {
-  target: EditorTarget
-  /** What an imported file held that this account doesn't have. */
-  leftOut: string
-}) {
-  const usedBy = target.kind === 'profile' ? (target.profile.usedBy ?? []) : []
-  return (
-    <>
-      {leftOut && (
-        <p role="status" className="text-sm text-muted-foreground">
-          {leftOut}
-        </p>
-      )}
-      {usedBy.length > 0 && (
-        <p className="text-pretty text-sm text-muted-foreground">
-          Used by {namesInWords(usedBy.map((use) => use.name))}.
-        </p>
-      )}
     </>
   )
 }

@@ -6,7 +6,7 @@ import { CardTitle } from '@/components/ui/card'
 import type { HygieneSummary } from '@/lib/maintenance/types'
 import { formatBytes } from '@/lib/utils'
 
-import { ActionButton, type Controls, SearchLink } from './shared'
+import { ActionButton, type Controls, SearchLink, TaskButton } from './shared'
 
 function Row({
   title,
@@ -50,14 +50,7 @@ export function Hygiene({
           detail={`${video.cachedCount} cached · ${formatBytes(video.cachedBytes)} in database · ${video.failedCount} failed · ${video.stalePathCount} stale`}
         >
           {video.failedCount + video.stalePathCount > 0 && (
-            <ActionButton
-              disabled={disabled}
-              onClick={() =>
-                run({ action: 'clear_video_frames', mode: 'failed_only' })
-              }
-            >
-              Retry failed videos
-            </ActionButton>
+            <TaskButton controls={controls} task="retry-video-frames" />
           )}
           {video.cachedCount > 0 && (
             <ConfirmDialog

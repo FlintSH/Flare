@@ -1,5 +1,6 @@
 import { type ReactNode, useRef, useState } from 'react'
 
+import { FormError } from '@/components/shared/form-error'
 import { Button } from '@/components/ui/button'
 import {
   DropdownMenuItem,
@@ -190,11 +191,7 @@ export function UploadOptionsBar({
       {folders.selected?.shareToken && effective.visibility === 'PUBLIC' && (
         <SharedFolderNote name={folders.selected.name} />
       )}
-      {state.problem && (
-        <p role="alert" className="text-sm text-destructive">
-          {state.problem}
-        </p>
-      )}
+      <FormError error={state.problem} />
     </div>
   )
 }
@@ -442,11 +439,7 @@ function ProfileNameForm({
           Save
         </Button>
       </div>
-      {error && (
-        <p role="alert" className="text-sm text-destructive">
-          {error}
-        </p>
-      )}
+      <FormError error={error} />
     </div>
   )
 }
