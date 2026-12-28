@@ -1,5 +1,4 @@
 import { Prisma } from '@prisma/client'
-import { readFileSync } from 'node:fs'
 
 import {
   deepFreeze,
@@ -17,6 +16,7 @@ import {
   decryptSecret,
   encryptSecret,
   isEncryptedSecret,
+  readEnvOrFile,
 } from '@/lib/security/secret-box'
 
 import { emailCapabilities } from './eligibility'
@@ -50,16 +50,7 @@ export function resolveEmailConfig(
   const config = emailConfigSchema.parse(saved ?? {})
   const managedFields: string[] = []
   for (const { path, name, value: fallback } of emailOverrides(config)) {
-    let value = env[name]
-    if (env[`${name}_FILE`]) {
-      if (value !== undefined)
-        throw new Error(`Set only one of ${name} and ${name}_FILE`)
-      try {
-        value = readFileSync(env[`${name}_FILE`]!, 'utf8').trimEnd()
-      } catch (cause) {
-        throw new Error(`Could not read ${name}_FILE`, { cause })
-      }
-    }
+    const value = readEnvOrFile(name, env)
     if (value === undefined) continue
     let parsed: unknown = value
     if (typeof fallback === 'boolean') {

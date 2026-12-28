@@ -1,6 +1,5 @@
 import { contentDisposition } from '@/lib/files/content-disposition'
-import { prepareSignal, withFileAdmission } from '@/lib/files/stream-guard'
-import { parseByteRange } from '@/lib/http/byte-range'
+import { withFileAdmission } from '@/lib/files/stream-guard'
 import { HttpError } from '@/lib/http/errors'
 import { routes } from '@/lib/http/route'
 import { isMissingObject } from '@/lib/storage/missing'
@@ -12,7 +11,7 @@ import { parseStorageTarget } from '@/lib/storage/targets'
 import { exportFilename } from '@/lib/users/export'
 import { requireExportOwner } from '@/lib/users/export-access'
 import { readyExport, signedLifetimeSeconds } from '@/lib/users/export-jobs'
-import { streamStorageObject } from '@/lib/utils/stream-object'
+import { serveStorageObject } from '@/lib/utils/stream-object'
 
 const api = routes('/api/profile/export/prepared/download', {
   failure: { message: 'The export could not be downloaded.' },
@@ -51,41 +50,18 @@ export const GET = api((request) =>
           headers: { Location: signed },
         })
 
-      const size = await storage.getFileSize(
-        prepared.path,
-        prepareSignal(request)
-      )
-      const headers: Record<string, string> = {
-        'Content-Type': 'application/zip',
-        'Content-Disposition': contentDisposition(filename, 'attachment'),
-        'Accept-Ranges': 'bytes',
-        'X-Content-Type-Options': 'nosniff',
-      }
-      const range = parseByteRange(request.headers.get('range'), size)
-      if (range === 'unsatisfiable')
-        return new Response(null, {
-          status: 416,
-          headers: { ...headers, 'Content-Range': `bytes */${size}` },
-        })
-      const status = range ? 206 : 200
-      const responseHeaders = {
-        ...headers,
-        'Content-Length': String(range ? range.end - range.start + 1 : size),
-        ...(range && {
-          'Content-Range': `bytes ${range.start}-${range.end}/${size}`,
-        }),
-      }
-      if (request.method === 'HEAD')
-        return new Response(null, { status, headers: responseHeaders })
-
-      return await streamStorageObject({
+      return await serveStorageObject({
         request,
         storage,
         path: prepared.path,
         requester: `user:${user.id}`,
-        headers: responseHeaders,
-        status,
-        range,
+        headers: {
+          'Content-Type': 'application/zip',
+          'Content-Disposition': contentDisposition(filename, 'attachment'),
+          'Accept-Ranges': 'bytes',
+          'X-Content-Type-Options': 'nosniff',
+        },
+        ranges: true,
         local: true,
       })
     } catch (error) {

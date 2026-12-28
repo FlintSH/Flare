@@ -3,6 +3,8 @@ import type { z } from 'zod'
 import type { AuthenticatedUser } from '@/lib/auth/api-auth'
 import type { Session } from '@/lib/auth/server'
 import * as access from '@/lib/http/access'
+import { HttpError } from '@/lib/http/errors'
+import { prismaAnswers } from '@/lib/http/prisma'
 import { readJson } from '@/lib/http/request'
 import { apiResponse } from '@/lib/http/response'
 import { type RouteContract, routes } from '@/lib/http/route'
@@ -26,6 +28,27 @@ type HandlerOpts<B> = Partial<RouteContract> & {
 export const noContent = () => new Response(null, { status: 204 })
 export const dataJson = (data: unknown) => Response.json({ data })
 export const created = (body: unknown) => Response.json(body, { status: 201 })
+export const firstIssue = (fallback: string) => (error: z.ZodError) =>
+  new HttpError(400, error.issues[0]?.message || fallback)
+
+export const resourceContract = (
+  duplicate: string,
+  missing: string,
+  invalidFallback: string,
+  failure: string
+): RouteContract => {
+  const gone = new HttpError(404, missing)
+  return {
+    envelope: 'api',
+    translate: prismaAnswers({
+      P2002: new HttpError(409, duplicate),
+      P2025: gone,
+      P2003: gone,
+    }),
+    invalid: firstIssue(invalidFallback),
+    failure: { message: failure },
+  }
+}
 
 function makeRoutes<P, Auth, Extra extends object = object>(
   template: string,

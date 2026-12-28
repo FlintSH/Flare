@@ -12,7 +12,7 @@ import { loggers } from '@/lib/logger'
 import { getStorageProvider } from '@/lib/storage'
 import { queueStorageDeletion } from '@/lib/storage/deletion'
 import { isMissingObject } from '@/lib/storage/missing'
-import { streamStorageObject } from '@/lib/utils/stream-object'
+import { serveStorageObject } from '@/lib/utils/stream-object'
 
 import {
   FAVICON_MAX_BYTES,
@@ -137,7 +137,7 @@ export async function faviconResponse(request: Request): Promise<Response> {
   }
   if (head) return new Response(null, { headers })
   if (!icon.bytes)
-    return streamStorageObject({
+    return serveStorageObject({
       request,
       storage: await getStorageProvider(),
       path: LEGACY_KEY,

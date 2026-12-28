@@ -1,14 +1,12 @@
 import type { Prisma } from '@prisma/client'
-import { createHash } from 'node:crypto'
 
 import { lockUserRow } from '@/lib/database/locks'
-import { isLinkToken, newLinkToken } from '@/lib/security/link-token'
+import { isLinkToken, newLinkToken, sha256Hex } from '@/lib/security/link-token'
 
 import { invalidEmailLink } from './errors'
 import type { EmailTokenPurpose } from './links'
 
-export const hashEmailToken = (token: string) =>
-  createHash('sha256').update(token).digest('hex')
+export const hashEmailToken = sha256Hex
 
 export async function issueEmailToken(
   tx: Prisma.TransactionClient,

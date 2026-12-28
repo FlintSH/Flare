@@ -1,8 +1,4 @@
-import {
-  fileRequester,
-  prepareSignal,
-  withFileAdmission,
-} from '@/lib/files/stream-guard'
+import { fileRequester, withFileAdmission } from '@/lib/files/stream-guard'
 import { sanitizeFilename } from '@/lib/security/paths'
 import { getStorageProvider } from '@/lib/storage'
 import { isMissingObject } from '@/lib/storage/missing'
@@ -11,7 +7,7 @@ import {
   getStorageProviderForTarget,
 } from '@/lib/storage/target-provider'
 import { findAvatar } from '@/lib/users/avatar'
-import { streamStorageObject } from '@/lib/utils/stream-object'
+import { serveStorageObject } from '@/lib/utils/stream-object'
 
 const avatarHeaders = {
   'Content-Type': 'image/jpeg',
@@ -43,17 +39,7 @@ export async function GET(
         ? await getStorageProviderForTarget(avatar.target)
         : await getStorageProvider()
 
-      if (request.method === 'HEAD') {
-        const size = await storage.getFileSize(
-          avatar.path,
-          prepareSignal(request)
-        )
-        return new Response(null, {
-          headers: { ...avatarHeaders, 'Content-Length': String(size) },
-        })
-      }
-
-      return await streamStorageObject({
+      return await serveStorageObject({
         request,
         storage,
         path: avatar.path,

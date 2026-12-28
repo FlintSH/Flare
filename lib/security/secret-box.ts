@@ -8,23 +8,26 @@ import { readFileSync } from 'node:fs'
 
 const PREFIX = 'flare-email:v1:'
 
-function keySecret(): string {
-  let dedicated = process.env.FLARE_EMAIL_ENCRYPTION_KEY
-  if (process.env.FLARE_EMAIL_ENCRYPTION_KEY_FILE) {
-    if (dedicated !== undefined)
-      throw new Error(
-        'Set only one of FLARE_EMAIL_ENCRYPTION_KEY and FLARE_EMAIL_ENCRYPTION_KEY_FILE.'
-      )
-    try {
-      dedicated = readFileSync(
-        process.env.FLARE_EMAIL_ENCRYPTION_KEY_FILE,
-        'utf8'
-      ).trimEnd()
-    } catch {
-      throw new Error('Could not read FLARE_EMAIL_ENCRYPTION_KEY_FILE.')
-    }
+/** Reads an environment variable or its `*_FILE` companion, refusing when both are set. */
+export function readEnvOrFile(
+  name: string,
+  env: Record<string, string | undefined> = process.env
+): string | undefined {
+  const value = env[name]
+  const file = env[`${name}_FILE`]
+  if (!file) return value
+  if (value !== undefined)
+    throw new Error(`Set only one of ${name} and ${name}_FILE.`)
+  try {
+    return readFileSync(file, 'utf8').trimEnd()
+  } catch (cause) {
+    throw new Error(`Could not read ${name}_FILE.`, { cause })
   }
-  const secret = dedicated || process.env.NEXTAUTH_SECRET
+}
+
+function keySecret(): string {
+  const secret =
+    readEnvOrFile('FLARE_EMAIL_ENCRYPTION_KEY') || process.env.NEXTAUTH_SECRET
   if (!secret || secret.length < 32) {
     throw new Error(
       'Email encryption requires FLARE_EMAIL_ENCRYPTION_KEY or NEXTAUTH_SECRET with at least 32 characters.'
@@ -33,19 +36,14 @@ function keySecret(): string {
   return secret
 }
 
-function encryptionKey(purpose: string): Buffer {
-  return Buffer.from(
+const encryptionKey = (purpose: string) =>
+  Buffer.from(
     hkdfSync('sha256', keySecret(), 'flare-email-encryption-v1', purpose, 32)
   )
-}
 
-export function assertEmailEncryptionKey(): void {
-  keySecret()
-}
+export const assertEmailEncryptionKey = (): void => void keySecret()
 
-export function isEncryptedSecret(value: string): boolean {
-  return value.startsWith(PREFIX)
-}
+export const isEncryptedSecret = (value: string) => value.startsWith(PREFIX)
 
 /** Random nonces and purpose-specific keys keep a value from decrypting under another purpose. */
 export function encryptSecret(value: string, purpose: string): string {

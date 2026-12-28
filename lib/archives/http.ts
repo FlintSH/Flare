@@ -13,6 +13,7 @@ import { type Permission, hasPermission } from '@/lib/permissions/catalog'
 import { getUserAccess } from '@/lib/permissions/server'
 import { StorageTargetChangedError } from '@/lib/storage/target-provider'
 import { isoDateTimeWithOffset } from '@/lib/utils/iso-datetime'
+import { firstIssue } from '@/lib/utils/route-helpers'
 
 import { ArchiveError } from './errors'
 import type { ArchiveEntrySelector } from './index-cache'
@@ -177,7 +178,6 @@ export const archiveRoutes: RouteContract = {
       )
     return prismaConflicts(error)
   },
-  invalid: (error) =>
-    new HttpError(400, error.issues[0]?.message || 'Invalid archive request.'),
+  invalid: firstIssue('Invalid archive request.'),
   failure: { message: 'Archive operation could not be completed.' },
 }

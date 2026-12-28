@@ -34,19 +34,7 @@ export function isSharePagePath(pathname: string): boolean {
   return isFileUrlPath(pathname) && pathname.split('/').length === 3
 }
 
-export const PUBLIC_PATHS = [
-  '/assets/',
-  '/fonts/',
-  '/logos/',
-  '/favicon.ico',
-  '/icon.svg',
-  '/video-poster.png',
-  '/auth/login',
-  '/auth/register',
-  '/auth/forgot-password',
-  '/auth/reset-password',
-  '/auth/verify-email',
-  '/s/folders/',
-  // The metadata documents an MCP client reads before anyone has signed in.
-  '/.well-known/',
-]
+export const PUBLIC_PATHS =
+  '/assets/ /fonts/ /logos/ /favicon.ico /icon.svg /video-poster.png /auth/login /auth/register /auth/forgot-password /auth/reset-password /auth/verify-email /s/folders/ /.well-known/'.split(
+    ' '
+  )
