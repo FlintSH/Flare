@@ -1,11 +1,4 @@
-import {
-  type ReactNode,
-  type RefObject,
-  useCallback,
-  useEffect,
-  useRef,
-  useState,
-} from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 
 import { Folder, Inbox, Plus, X } from 'lucide-react'
 
@@ -13,7 +6,7 @@ import {
   FolderOption,
   folderListClassName,
 } from '@/components/folders/folder-option'
-import { PickerFrame } from '@/components/tags/tag-picker'
+import { PickerFrame, onPickerEnter } from '@/components/tags/tag-picker'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 
@@ -59,27 +52,13 @@ export type FolderPickerProps = {
   className?: string
 }
 
-type Creating = 'idle' | 'naming' | 'saving'
-
 /** What the picker shows for the folders listed and what is typed. */
 function pickerView(
   list: Pick<ReturnType<typeof useFolders>, 'folders' | 'loading' | 'error'>,
-  {
-    exclude,
-    search,
-    noFolder,
-    nest,
-    value,
-    mayCreate,
-  }: {
-    exclude: readonly string[] | undefined
-    search: string
-    noFolder: string | false
-    nest: boolean
-    value: string | null | undefined
-    /** The role may make folders. */
-    mayCreate: boolean
-  }
+  { exclude, noFolder = 'Unfiled', nest = false, value }: FolderPickerProps,
+  search: string,
+  /** The role may make folders. */
+  mayCreate: boolean
 ) {
   const { folders } = list
   const choosable = choosableFolders(folders, exclude)
@@ -98,7 +77,7 @@ function pickerView(
     : list.error
       ? ('failed' as const)
       : ('ready' as const)
-  // The folder a new one goes inside, when the caller nests them.
+  // The folder a new one goes inside, or null for the top level.
   const parent = nest && typeof value === 'string' ? value : null
   const inside = parent && folderPath(folders, parent)
   const canCreate = mayCreate && state === 'ready'
@@ -140,35 +119,29 @@ function pickerView(
   }
 }
 
+type PickerView = ReturnType<typeof pickerView>
+
 /** Naming and making a new folder in the picker's list. */
-function useNewFolder({
-  parent,
-  disabled,
-  named,
-  add,
-  changed,
-  onCreating,
-  onChosen,
-}: {
-  /** The folder it goes inside, or null for the top level. */
-  parent: string | null
-  disabled: boolean
-  /** The folder that already has a name there, if one does. */
-  named: (name: string) => FolderView | undefined
-  add: (folder: FolderView) => void
-  changed: () => Promise<unknown>
-  onCreating?: (state: Creating) => void
+function useNewFolder(
+  { parent, named }: PickerView,
+  { add, changed }: ReturnType<typeof useFolders>,
+  { disabled, onCreating }: FolderPickerProps,
   /** The folder named was made, or was there already. */
   onChosen: (folderId: string) => void
-}) {
+) {
   const lifetime = useRequestLifetime()
   const [naming, setNaming] = useState(false)
   const [name, setName] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
+  const locked = disabled || busy
   // Leaving the name field puts the focus back on New folder.
   const refocus = useRef(false)
-  const locked = disabled || busy
+  const restoreFocus = (node: HTMLButtonElement | null) => {
+    if (!node || !refocus.current) return
+    refocus.current = false
+    node.focus()
+  }
 
   const start = (suggested: string) => {
     setName(suggested)
@@ -229,12 +202,14 @@ function useNewFolder({
     busy,
     locked,
     error,
-    refocus,
+    restoreFocus,
     start,
     stop,
     create,
   }
 }
+
+type FolderCreation = ReturnType<typeof useNewFolder>
 
 /**
  * One folder to choose, with New folder in the list: type a name, press
@@ -242,42 +217,24 @@ function useNewFolder({
  * folder there chooses that folder. Sits in a popover, a dialog or a page as
  * it is, and keeps Escape to itself while a name is being typed.
  */
-export function FolderPicker({
-  value,
-  onChange,
-  noFolder = 'Unfiled',
-  exclude,
-  nest = false,
-  disabled = false,
-  label = 'Folder',
-  framed = false,
-  onCreating,
-  className,
-}: FolderPickerProps) {
+export function FolderPicker(props: FolderPickerProps) {
+  const {
+    value,
+    onChange,
+    disabled = false,
+    label = 'Folder',
+    framed = false,
+    className,
+  } = props
   const { user } = usePermissions()
   const list = useFolders()
   const [search, setSearch] = useState('')
-  const view = pickerView(list, {
-    exclude,
-    search,
-    noFolder,
-    nest,
-    value,
-    mayCreate: allows(user, 'manageFolders'),
-  })
+  const view = pickerView(list, props, search, allows(user, 'manageFolders'))
   const choose = (folderId: string) => {
     setSearch('')
     onChange(folderId)
   }
-  const creating = useNewFolder({
-    parent: view.parent,
-    disabled,
-    named: view.named,
-    add: list.add,
-    changed: list.changed,
-    onCreating,
-    onChosen: choose,
-  })
+  const creating = useNewFolder(view, list, props, choose)
 
   /** Enter in the search: the folder of that name, made if nothing matches. */
   const submitSearch = () => {
@@ -310,12 +267,7 @@ export function FolderPicker({
           placeholder="Find a folder…"
           value={search}
           onChange={(event) => setSearch(event.target.value)}
-          onKeyDown={(event) => {
-            if (event.key !== 'Enter' || event.nativeEvent.isComposing) return
-            // Never the form around the picker.
-            event.preventDefault()
-            submitSearch()
-          }}
+          onKeyDown={onPickerEnter(submitSearch)}
           // Read-only rather than disabled while saving, so focus stays here.
           readOnly={creating.busy}
           disabled={disabled}
@@ -324,18 +276,12 @@ export function FolderPicker({
       <div className={cn(framed && 'rounded-xl border p-1')}>
         <FolderList
           label={label}
-          state={view.state}
-          chosen={value}
-          busy={creating.busy}
+          view={view}
+          value={value}
+          onChange={onChange}
+          creating={creating}
           onRetry={() => void list.reload()}
-        >
-          <FolderRows
-            view={view}
-            value={value}
-            disabled={creating.locked}
-            onChange={onChange}
-          />
-        </FolderList>
+        />
         {/* The list scrolls above; this stays in view under it. */}
         {view.canCreate && (
           <NewFolder creating={creating} view={view} disabled={disabled} />
@@ -368,20 +314,19 @@ function showChosenRow(list: HTMLElement) {
 /** The scrolling list: its rows once the folders are known, or why not. */
 function FolderList({
   label,
-  state,
-  chosen,
-  busy,
+  view,
+  value,
+  onChange,
+  creating,
   onRetry,
-  children,
-}: {
+}: Pick<FolderPickerProps, 'value' | 'onChange'> & {
   label: string
-  state: 'loading' | 'failed' | 'ready'
-  /** The chosen folder, whose row the list keeps in view. */
-  chosen: string | null | undefined
-  busy: boolean
+  view: PickerView
+  creating: FolderCreation
   onRetry: () => void
-  children: ReactNode
 }) {
+  const { state, none, matching, noMatches } = view
+  const { busy, locked } = creating
   const list = useRef<HTMLDivElement | null>(null)
   const attach = useCallback((node: HTMLDivElement | null) => {
     list.current = node
@@ -391,7 +336,7 @@ function FolderList({
   // on where things are now, and a folder just made is seen to be chosen.
   useEffect(() => {
     if (state === 'ready' && list.current) showChosenRow(list.current)
-  }, [state, chosen])
+  }, [state, value])
   return (
     <div
       ref={attach}
@@ -408,49 +353,35 @@ function FolderList({
           Retry loading folders
         </Button>
       )}
-      {state === 'ready' && children}
+      {state === 'ready' && (
+        <>
+          {none && (
+            <FolderOption
+              icon={<Inbox />}
+              label={none}
+              selected={value === null}
+              disabled={locked}
+              onSelect={() => onChange(null)}
+            />
+          )}
+          {matching.map((folder) => (
+            <FolderOption
+              key={folder.id}
+              icon={<Folder />}
+              label={folder.path}
+              selected={value === folder.id}
+              disabled={locked}
+              onSelect={() => onChange(folder.id)}
+            />
+          ))}
+          {noMatches && (
+            <p className="p-3 text-sm text-muted-foreground">
+              No matching folders.
+            </p>
+          )}
+        </>
+      )}
     </div>
-  )
-}
-
-function FolderRows({
-  view,
-  value,
-  disabled,
-  onChange,
-}: {
-  view: ReturnType<typeof pickerView>
-  value: string | null | undefined
-  disabled: boolean
-  onChange: (folderId: string | null) => void
-}) {
-  return (
-    <>
-      {view.none && (
-        <FolderOption
-          icon={<Inbox />}
-          label={view.none}
-          selected={value === null}
-          disabled={disabled}
-          onSelect={() => onChange(null)}
-        />
-      )}
-      {view.matching.map((folder) => (
-        <FolderOption
-          key={folder.id}
-          icon={<Folder />}
-          label={folder.path}
-          selected={value === folder.id}
-          disabled={disabled}
-          onSelect={() => onChange(folder.id)}
-        />
-      ))}
-      {view.noMatches && (
-        <p className="p-3 text-sm text-muted-foreground">
-          No matching folders.
-        </p>
-      )}
-    </>
   )
 }
 
@@ -466,23 +397,15 @@ function NewFolder({
   view,
   disabled,
 }: {
-  creating: ReturnType<typeof useNewFolder>
-  view: ReturnType<typeof pickerView>
+  creating: FolderCreation
+  view: PickerView
   disabled: boolean
 }) {
-  const { refocus } = creating
   const { quick, inside } = view
   return (
     <div className={cn(view.divided && 'mt-1 border-t border-border/60 pt-1')}>
       {creating.naming ? (
-        <NewFolderRow
-          name={creating.name}
-          onNameChange={creating.setName}
-          inside={inside}
-          busy={creating.busy}
-          onSubmit={() => void creating.create()}
-          onCancel={creating.stop}
-        />
+        <NewFolderRow creating={creating} inside={inside} />
       ) : quick ? (
         <button
           type="button"
@@ -495,37 +418,26 @@ function NewFolder({
           <span className="min-w-0 break-words">Create “{quick}”</span>
         </button>
       ) : (
-        <NewFolderButton
-          refocusRef={refocus}
-          disabled={creating.locked}
-          // A search that found nothing is the name to start from.
-          onClick={() => creating.start(view.unmatched)}
-        />
+        <NewFolderButton creating={creating} suggested={view.unmatched} />
       )}
     </div>
   )
 }
 
 function NewFolderButton({
-  refocusRef,
-  disabled,
-  onClick,
+  creating: { restoreFocus, locked, start },
+  suggested,
 }: {
-  /** Set when the name field just closed: the button takes the focus. */
-  refocusRef: RefObject<boolean>
-  disabled: boolean
-  onClick: () => void
+  creating: FolderCreation
+  /** A search that found nothing is the name to start from. */
+  suggested: string
 }) {
   return (
     <button
       type="button"
-      ref={(node) => {
-        if (!node || !refocusRef.current) return
-        refocusRef.current = false
-        node.focus()
-      }}
-      disabled={disabled}
-      onClick={onClick}
+      ref={restoreFocus}
+      disabled={locked}
+      onClick={() => start(suggested)}
       className={underListClassName}
     >
       <Plus className="h-4 w-4 shrink-0" />
@@ -536,21 +448,14 @@ function NewFolderButton({
 
 /** New folder, being named in the list: Enter makes it. */
 function NewFolderRow({
-  name,
-  onNameChange,
+  creating: { name, setName, busy, create, stop },
   inside,
-  busy,
-  onSubmit,
-  onCancel,
 }: {
-  name: string
-  onNameChange: (name: string) => void
+  creating: FolderCreation
   /** The path of the folder it goes inside, when not the top level. */
   inside: string | null
-  busy: boolean
-  onSubmit: () => void
-  onCancel: () => void
 }) {
+  const submit = () => void create()
   return (
     // Escape leaves the naming: the picker's frame sees to it.
     <div className="space-y-1.5 p-1">
@@ -561,13 +466,8 @@ function NewFolderRow({
           placeholder="Folder name"
           enterKeyHint="done"
           value={name}
-          onChange={(event) => onNameChange(event.target.value)}
-          onKeyDown={(event) => {
-            if (event.key !== 'Enter' || event.nativeEvent.isComposing) return
-            // Never the form around the picker: Enter makes the folder.
-            event.preventDefault()
-            onSubmit()
-          }}
+          onChange={(event) => setName(event.target.value)}
+          onKeyDown={onPickerEnter(submit)}
           maxLength={FOLDER_NAME_MAX_LENGTH}
           readOnly={busy}
           className="min-w-0 flex-1"
@@ -577,7 +477,7 @@ function NewFolderRow({
           size="sm"
           className="h-9 shrink-0"
           disabled={busy || !name.trim()}
-          onClick={onSubmit}
+          onClick={submit}
         >
           Create
         </Button>
@@ -588,7 +488,7 @@ function NewFolderRow({
           className="h-9 w-9 shrink-0"
           aria-label="Cancel new folder"
           disabled={busy}
-          onClick={onCancel}
+          onClick={stop}
         >
           <X className="h-4 w-4" />
         </Button>
