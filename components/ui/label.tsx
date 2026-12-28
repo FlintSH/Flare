@@ -1,22 +1,10 @@
-import * as React from 'react'
-
 import * as LabelPrimitive from '@radix-ui/react-label'
 
-import { cn } from '@/lib/utils'
+import { styled } from '@/components/ui/styled'
 
-function Label({
-  className,
-  ...props
-}: React.ComponentProps<typeof LabelPrimitive.Root>) {
-  return (
-    <LabelPrimitive.Root
-      className={cn(
-        'text-sm font-medium leading-snug peer-disabled:cursor-not-allowed peer-disabled:opacity-70',
-        className
-      )}
-      {...props}
-    />
-  )
-}
+const Label = styled(
+  LabelPrimitive.Root,
+  'text-sm font-medium leading-snug peer-disabled:cursor-not-allowed peer-disabled:opacity-70'
+)
 
 export { Label }

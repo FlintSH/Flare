@@ -2,6 +2,8 @@ import * as React from 'react'
 
 import { type VariantProps, cva } from 'class-variance-authority'
 
+import { styled } from '@/components/ui/styled'
+
 import { cn } from '@/lib/utils'
 
 // One callout for messages in forms, pages and dialogs. The text stays in the
@@ -38,31 +40,14 @@ function Alert({
   )
 }
 
-function AlertTitle({ className, ...props }: React.ComponentProps<'p'>) {
-  return (
-    <p
-      className={cn(
-        'mb-1 font-semibold leading-5 [overflow-wrap:anywhere]',
-        className
-      )}
-      {...props}
-    />
-  )
-}
+const AlertTitle = styled(
+  'p',
+  'mb-1 font-semibold leading-5 [overflow-wrap:anywhere]'
+)
 
-function AlertDescription({
-  className,
-  ...props
-}: React.ComponentProps<'div'>) {
-  return (
-    <div
-      className={cn(
-        'text-pretty text-sm leading-relaxed [overflow-wrap:anywhere]',
-        className
-      )}
-      {...props}
-    />
-  )
-}
+const AlertDescription = styled(
+  'div',
+  'text-pretty text-sm leading-relaxed [overflow-wrap:anywhere]'
+)
 
 export { Alert, AlertTitle, AlertDescription }
