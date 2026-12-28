@@ -19,31 +19,13 @@ import {
 } from '@/lib/customization/legacy-palette'
 import { cn } from '@/lib/utils'
 
-interface ColorConfig {
-  background: string
-  foreground: string
-  card: string
-  cardForeground: string
-  popover: string
-  popoverForeground: string
-  primary: string
-  primaryForeground: string
-  secondary: string
-  secondaryForeground: string
-  muted: string
-  mutedForeground: string
-  accent: string
-  accentForeground: string
-  destructive: string
-  destructiveForeground: string
-  border: string
-  input: string
-  ring: string
-}
+type ClassicColors = Partial<typeof CLASSIC_PALETTE>
+type ColorKey = keyof typeof CLASSIC_PALETTE
+const COLOR_KEYS = Object.keys(CLASSIC_PALETTE) as ColorKey[]
 
 interface ThemeCustomizerProps {
-  onColorChange: (colors: Partial<ColorConfig>) => void
-  initialColors?: Partial<ColorConfig>
+  onColorChange: (colors: ClassicColors) => void
+  initialColors?: ClassicColors
 }
 
 function hslToHex(h: number, s: number, l: number): string {
@@ -82,8 +64,6 @@ function parseColor(color: string): string {
   return '#000000'
 }
 
-const DEFAULT_COLORS: ColorConfig = CLASSIC_PALETTE
-
 const PRESET_HUES = [
   { hue: 222.2, name: 'Midnight blue', saturation: 84, lightness: 45 },
   { hue: 260, name: 'Royal', saturation: 80, lightness: 45 },
@@ -118,7 +98,7 @@ function swatchLabelColor(hue: number, saturation: number, lightness: number) {
 }
 
 /** The hue a palette is built on, read from its background. */
-function hueOf(colors: Partial<ColorConfig> | undefined) {
+function hueOf(colors: ClassicColors | undefined) {
   if (!colors) return undefined
   const hue = parseFloat(colors.background?.split(' ')[0] || '222.2')
   return isNaN(hue) ? undefined : hue
@@ -133,31 +113,12 @@ export function ThemeCustomizer({
   // stored HSL form never replaces it mid-edit. `left` marks a draft whose
   // field has lost focus, so errors wait until someone finishes typing.
   const [drafts, setDrafts] = useState<
-    Partial<Record<keyof ColorConfig, { text: string; left: boolean }>>
+    Partial<Record<ColorKey, { text: string; left: boolean }>>
   >({})
   // Set while this component's own change comes back as initialColors. Any
   // other new palette, such as Discard, replaces text still being edited.
   const [ownChange, setOwnChange] = useState(false)
-  const [colors, setColors] = useState<ColorConfig>(() => ({
-    background: '',
-    foreground: '',
-    card: '',
-    cardForeground: '',
-    popover: '',
-    popoverForeground: '',
-    primary: '',
-    primaryForeground: '',
-    secondary: '',
-    secondaryForeground: '',
-    muted: '',
-    mutedForeground: '',
-    accent: '',
-    accentForeground: '',
-    destructive: '',
-    destructiveForeground: '',
-    border: '',
-    input: '',
-    ring: '',
+  const [colors, setColors] = useState<ClassicColors>(() => ({
     ...initialColors,
   }))
 
@@ -180,15 +141,12 @@ export function ThemeCustomizer({
   const handleHueChange = (newHue: number) => {
     setBaseHue(newHue)
 
-    const newColors: Partial<ColorConfig> = {}
-    Object.entries(DEFAULT_COLORS).forEach(([key, value]) => {
-      if (key === 'destructive' || key === 'destructiveForeground') {
-        newColors[key as keyof ColorConfig] = value
-        return
-      }
-      const [, s, l] = value.split(' ')
-      newColors[key as keyof ColorConfig] = `${newHue} ${s} ${l}`
-    })
+    const newColors = { ...CLASSIC_PALETTE }
+    for (const key of COLOR_KEYS) {
+      if (key === 'destructive' || key === 'destructiveForeground') continue
+      const [, s, l] = CLASSIC_PALETTE[key].split(' ')
+      newColors[key] = `${newHue} ${s} ${l}`
+    }
 
     setDrafts({})
     setOwnChange(true)
@@ -197,15 +155,15 @@ export function ThemeCustomizer({
 
   const handleReset = () => {
     setBaseHue(222.2)
-    setColors(DEFAULT_COLORS)
+    setColors(CLASSIC_PALETTE)
     setDrafts({})
     setOwnChange(true)
-    onColorChange(DEFAULT_COLORS)
+    onColorChange(CLASSIC_PALETTE)
   }
 
   // Save only values the server accepts, stored as an HSL triplet even when
   // entered as hex.
-  const applyColor = (key: keyof ColorConfig, value: string) => {
+  const applyColor = (key: ColorKey, value: string) => {
     const cssValue = legacyColorValue(value)
     if (!cssValue) return
     setColors((prev) => ({ ...prev, [key]: cssValue }))
@@ -213,19 +171,19 @@ export function ThemeCustomizer({
     onColorChange({ [key]: cssValue })
   }
 
-  const clearDraft = (key: keyof ColorConfig) =>
+  const clearDraft = (key: ColorKey) =>
     setDrafts((prev) => {
       const rest = { ...prev }
       delete rest[key]
       return rest
     })
 
-  const handlePickerChange = (key: keyof ColorConfig, value: string) => {
+  const handlePickerChange = (key: ColorKey, value: string) => {
     clearDraft(key)
     applyColor(key, value)
   }
 
-  const handleTextChange = (key: keyof ColorConfig, text: string) => {
+  const handleTextChange = (key: ColorKey, text: string) => {
     setDrafts((prev) => ({
       ...prev,
       [key]: { text, left: prev[key]?.left ?? false },
@@ -235,14 +193,18 @@ export function ThemeCustomizer({
 
   // A finished valid entry shows its saved form. Invalid text stays, with
   // its error, until it is fixed or replaced.
-  const handleTextBlur = (key: keyof ColorConfig) => {
+  const handleTextBlur = (key: ColorKey) => {
     const draft = drafts[key]
     if (!draft) return
     if (legacyColorValue(draft.text)) clearDraft(key)
     else setDrafts((prev) => ({ ...prev, [key]: { ...draft, left: true } }))
   }
 
-  const renderColorInput = (key: keyof ColorConfig, label: string) => {
+  const renderColorInput = (key: ColorKey) => {
+    const label =
+      key[0].toUpperCase() +
+      key.slice(1).replace(/[A-Z]/g, (letter) => ` ${letter.toLowerCase()}`)
+    const value = colors[key] || CLASSIC_PALETTE[key]
     const draft = drafts[key]
     const invalid = !!draft?.left && !legacyColorValue(draft.text)
     return (
@@ -252,7 +214,7 @@ export function ThemeCustomizer({
           <Input
             id={key}
             type="color"
-            value={parseColor(colors[key] || DEFAULT_COLORS[key])}
+            value={parseColor(value)}
             className={cn(
               'h-9 w-12 shrink-0 cursor-pointer p-1.5',
               colorSwatchClassName
@@ -260,7 +222,7 @@ export function ThemeCustomizer({
             onChange={(e) => handlePickerChange(key, e.target.value)}
           />
           <Input
-            value={draft?.text ?? (colors[key] || DEFAULT_COLORS[key])}
+            value={draft?.text ?? value}
             onChange={(e) => handleTextChange(key, e.target.value)}
             onBlur={() => handleTextBlur(key)}
             aria-label={`${label} value`}
@@ -322,28 +284,7 @@ export function ThemeCustomizer({
 
         <CollapsibleContent className="space-y-4 pt-4">
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-            {renderColorInput('background', 'Background')}
-            {renderColorInput('foreground', 'Foreground')}
-            {renderColorInput('card', 'Card')}
-            {renderColorInput('cardForeground', 'Card foreground')}
-            {renderColorInput('popover', 'Popover')}
-            {renderColorInput('popoverForeground', 'Popover foreground')}
-            {renderColorInput('primary', 'Primary')}
-            {renderColorInput('primaryForeground', 'Primary foreground')}
-            {renderColorInput('secondary', 'Secondary')}
-            {renderColorInput('secondaryForeground', 'Secondary foreground')}
-            {renderColorInput('muted', 'Muted')}
-            {renderColorInput('mutedForeground', 'Muted foreground')}
-            {renderColorInput('accent', 'Accent')}
-            {renderColorInput('accentForeground', 'Accent foreground')}
-            {renderColorInput('destructive', 'Destructive')}
-            {renderColorInput(
-              'destructiveForeground',
-              'Destructive foreground'
-            )}
-            {renderColorInput('border', 'Border')}
-            {renderColorInput('input', 'Input')}
-            {renderColorInput('ring', 'Ring')}
+            {COLOR_KEYS.map(renderColorInput)}
           </div>
         </CollapsibleContent>
       </Collapsible>
