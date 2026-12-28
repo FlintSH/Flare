@@ -78,14 +78,6 @@ export function knownFileTypes(
   return [...new Set([...types, ...chosen])]
 }
 
-const GROUP_ORDER: readonly FileTypeGroup[] = [
-  'Images',
-  'Videos',
-  'Audio',
-  'Documents',
-  'Other files',
-]
-
 const GROUP_WORDS: Record<FileTypeGroup, readonly string[]> = {
   Images: ['image', 'pictures', 'photos'],
   Videos: ['video', 'movies', 'clips'],
@@ -94,57 +86,45 @@ const GROUP_WORDS: Record<FileTypeGroup, readonly string[]> = {
   'Other files': ['archives'],
 }
 
-const VISIBILITY_WORDS: Record<VisibilityFilter, readonly string[]> = {
-  public: [],
-  private: [],
+const VISIBILITY_WORDS: Partial<Record<VisibilityFilter, readonly string[]>> = {
   hasPassword: ['locked', 'protected'],
 }
 
-export interface TypeGroup {
-  group: FileTypeGroup
-  types: string[]
-}
-
 /** The account's types under the headings the library uses, in its order. */
-export function typeGroups(fileTypes: readonly string[]): TypeGroup[] {
+export function typeGroups(
+  fileTypes: readonly string[]
+): { group: FileTypeGroup; types: string[] }[] {
   const byGroup = new Map<FileTypeGroup, string[]>()
   for (const type of [...new Set(fileTypes)].sort()) {
     const group = fileTypeGroup(type)
     byGroup.set(group, [...(byGroup.get(group) ?? []), type])
   }
-  return GROUP_ORDER.flatMap((group) => {
+  return (Object.keys(GROUP_WORDS) as FileTypeGroup[]).flatMap((group) => {
     const types = byGroup.get(group)
     return types ? [{ group, types }] : []
   })
 }
 
-const startOfDay = (date: Date) =>
-  new Date(date.getFullYear(), date.getMonth(), date.getDate())
+const daysAgo = (days: number) => (now: Date) =>
+  new Date(now.getFullYear(), now.getMonth(), now.getDate() - days)
 
 /**
  * Upload dates most people mean. Each starts at the reader's midnight and
  * has no end, so it stays the same choice all day.
  */
 export const DATE_PRESETS = [
-  {
-    id: 'today',
-    label: 'Today',
-    words: [],
-    from: (now: Date) => startOfDay(now),
-  },
+  { id: 'today', label: 'Today', words: [], from: daysAgo(0) },
   {
     id: 'week',
     label: 'Past 7 days',
     words: ['week', 'last week', 'this week', '7 days'],
-    from: (now: Date) =>
-      new Date(now.getFullYear(), now.getMonth(), now.getDate() - 6),
+    from: daysAgo(6),
   },
   {
     id: 'month',
     label: 'Past 30 days',
     words: ['month', 'last month', 'this month', '30 days'],
-    from: (now: Date) =>
-      new Date(now.getFullYear(), now.getMonth(), now.getDate() - 29),
+    from: daysAgo(29),
   },
   {
     id: 'year',
@@ -217,6 +197,12 @@ export function filterTokens(
   now: Date | null
 ): FilterToken[] {
   const tokens: FilterToken[] = []
+  const push = (
+    id: string,
+    kind: NarrowKind,
+    label: string,
+    without: Narrowing
+  ) => tokens.push({ id, kind, label, without })
   const chosenTypes = new Set(filters.types)
   const without = (types: readonly string[]) => {
     const removed = new Set(types)
@@ -227,61 +213,47 @@ export function filterTokens(
   for (const { group, types } of typeGroups(context.fileTypes)) {
     if (!types.every((type) => chosenTypes.has(type))) continue
     for (const type of types) grouped.add(type)
-    tokens.push({
-      id: `type:${group}`,
-      kind: 'type',
-      label: group,
-      without: without(types),
-    })
+    push(`type:${group}`, 'type', group, without(types))
   }
   for (const type of filters.types)
     if (!grouped.has(type))
-      tokens.push({
-        id: `type:${type}`,
-        kind: 'type',
-        label: fileTypeLabel(type),
-        without: without([type]),
-      })
+      push(`type:${type}`, 'type', fileTypeLabel(type), without([type]))
 
   for (const value of filters.visibility)
-    tokens.push({
-      id: `visibility:${value}`,
-      kind: 'visibility',
-      label:
-        VISIBILITY_FILTERS.find((filter) => filter.value === value)?.label ??
+    push(
+      `visibility:${value}`,
+      'visibility',
+      VISIBILITY_FILTERS.find((filter) => filter.value === value)?.label ??
         value,
-      without: {
-        visibility: filters.visibility.filter((entry) => entry !== value),
-      },
-    })
+      { visibility: filters.visibility.filter((entry) => entry !== value) }
+    )
 
   if (filters.tag)
-    tokens.push({
-      id: 'tag',
-      kind: 'tag',
-      label:
-        filters.tag === UNTAGGED
-          ? 'Untagged'
-          : (context.tags.find((tag) => tag.id === filters.tag)?.name ??
+    push(
+      'tag',
+      'tag',
+      filters.tag === UNTAGGED
+        ? 'Untagged'
+        : (context.tags.find((tag) => tag.id === filters.tag)?.name ??
             // Not known by name: the tags are on their way, or it's gone.
             (context.tagsLoading ? 'Tag' : 'Selected tag')),
-      without: { tag: null },
-    })
+      { tag: null }
+    )
 
   if (filters.dateFrom || filters.dateTo)
-    tokens.push({
-      id: 'date',
-      kind: 'date',
-      label: !now
+    push(
+      'date',
+      'date',
+      !now
         ? 'Upload date'
         : (activePreset(filters, now)?.label ??
-          dateRangeLabel(
-            filters.dateFrom ? new Date(filters.dateFrom) : null,
-            filters.dateTo ? new Date(filters.dateTo) : null,
-            now
-          )),
-      without: { dateFrom: null, dateTo: null },
-    })
+            dateRangeLabel(
+              filters.dateFrom ? new Date(filters.dateFrom) : null,
+              filters.dateTo ? new Date(filters.dateTo) : null,
+              now
+            )),
+      { dateFrom: null, dateTo: null }
+    )
   return tokens
 }
 
@@ -338,17 +310,21 @@ export function suggestFilters(
   const query = fold(text)
   if (query.length < SUGGEST_MINIMUM) return []
   const found: FilterSuggestion[] = []
-  const add = (
-    suggestion: Omit<FilterSuggestion, 'exact'>,
-    /** What the filter is called. */
-    names: readonly string[],
+  const offer = (
+    id: string,
+    kind: NarrowKind,
+    label: string,
+    apply: Narrowing,
     active: boolean,
-    /** Other words that bring it up. */
+    names: readonly string[] = [label],
     words: readonly string[] = []
   ) => {
     if (active || !named(query, [...names, ...words])) return
     found.push({
-      ...suggestion,
+      id,
+      kind,
+      label,
+      apply,
       exact: names.some((name) => fold(name) === query),
     })
   }
@@ -356,16 +332,14 @@ export function suggestFilters(
   const groups = typeGroups(context.fileTypes)
   const chosenTypes = new Set(filters.types)
   for (const { group, types } of groups)
-    add(
-      {
-        id: `type:${group}`,
-        kind: 'type',
-        label: group,
-        apply: { types: union(filters.types, types) },
-      },
+    offer(
+      `type:${group}`,
+      'type',
+      group,
+      { types: union(filters.types, types) },
+      types.every((type) => chosenTypes.has(type)),
       // The only type of its group goes by the group's name.
       [group, ...(types.length === 1 ? typeNames(types[0]) : [])],
-      types.every((type) => chosenTypes.has(type)),
       GROUP_WORDS[group]
     )
   for (const { types } of groups)
@@ -374,66 +348,55 @@ export function suggestFilters(
       // chosen: naming it narrows the kind to it, as the Filter panel does.
       const whole = types.every((type) => chosenTypes.has(type))
       for (const type of types)
-        add(
-          {
-            id: `type:${type}`,
-            kind: 'type',
-            label: fileTypeLabel(type),
-            apply: { types: withType(filters.types, type, types) },
-          },
-          typeNames(type),
-          !whole && chosenTypes.has(type)
+        offer(
+          `type:${type}`,
+          'type',
+          fileTypeLabel(type),
+          { types: withType(filters.types, type, types) },
+          !whole && chosenTypes.has(type),
+          typeNames(type)
         )
     }
 
   for (const { value, label } of VISIBILITY_FILTERS)
-    add(
-      {
-        id: `visibility:${value}`,
-        kind: 'visibility',
-        label,
-        apply: { visibility: union(filters.visibility, [value]) },
-      },
-      [label],
+    offer(
+      `visibility:${value}`,
+      'visibility',
+      label,
+      { visibility: union(filters.visibility, [value]) },
       filters.visibility.includes(value),
+      [label],
       VISIBILITY_WORDS[value]
     )
 
   for (const tag of context.tags)
-    add(
-      {
-        id: `tag:${tag.id}`,
-        kind: 'tag',
-        label: tag.name,
-        apply: { tag: tag.id },
-      },
-      [tag.name],
+    offer(
+      `tag:${tag.id}`,
+      'tag',
+      tag.name,
+      { tag: tag.id },
       filters.tag === tag.id
     )
   if (context.tags.length)
-    add(
-      {
-        id: 'tag:untagged',
-        kind: 'tag',
-        label: 'Untagged',
-        apply: { tag: UNTAGGED },
-      },
-      ['Untagged'],
+    offer(
+      'tag:untagged',
+      'tag',
+      'Untagged',
+      { tag: UNTAGGED },
       filters.tag === UNTAGGED,
+      ['Untagged'],
       ['no tag']
     )
 
   const preset = activePreset(filters, now)
   for (const choice of DATE_PRESETS)
-    add(
-      {
-        id: `date:${choice.id}`,
-        kind: 'date',
-        label: choice.label,
-        apply: presetRange(choice, now),
-      },
-      [choice.label],
+    offer(
+      `date:${choice.id}`,
+      'date',
+      choice.label,
+      presetRange(choice, now),
       preset?.id === choice.id,
+      [choice.label],
       choice.words
     )
 

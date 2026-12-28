@@ -14,18 +14,26 @@ export function timelineWindowStart(row: number, totalRows: number) {
   )
 }
 
+function floorBy<T>(
+  items: readonly T[],
+  target: number,
+  key: (item: T) => number
+) {
+  let low = 0
+  let high = items.length - 1
+  while (low < high) {
+    const mid = Math.ceil((low + high) / 2)
+    if (key(items[mid]) <= target) low = mid
+    else high = mid - 1
+  }
+  return items[low]
+}
+
 export function bucketAt(
   buckets: FileTimelineBucket[],
   index: number
 ): FileTimelineBucket {
-  let low = 0
-  let high = buckets.length - 1
-  while (low < high) {
-    const mid = Math.ceil((low + high) / 2)
-    if (buckets[mid].offset <= index) low = mid
-    else high = mid - 1
-  }
-  return buckets[low]
+  return floorBy(buckets, index, (bucket) => bucket.offset)
 }
 
 const merged = new WeakMap<FileTimelineBucket[], FileTimelineBucket[]>()
@@ -79,31 +87,24 @@ export function timelineLayout(
   const groups = timeline.buckets.map((bucket) => {
     const start = rowCount
     rowCount += 1 + Math.ceil(bucket.count / columns)
-    return { bucket, start, end: rowCount }
+    return { bucket, start }
   })
   if (!grouped) rowCount = Math.ceil(timeline.total / columns)
-  function groupAt(row: number) {
-    if (!groups.length) return undefined
-    let low = 0
-    let high = groups.length - 1
-    while (low < high) {
-      const mid = Math.ceil((low + high) / 2)
-      if (groups[mid].start <= row) low = mid
-      else high = mid - 1
-    }
-    return groups[low]
-  }
   return {
     rowCount,
     rowAt(index: number) {
       if (!grouped) return Math.floor(index / columns)
-      if (!timeline.buckets.length) return 0
-      const bucket = bucketAt(timeline.buckets, index)
-      const group = groups.find((entry) => entry.bucket === bucket)!
-      return group.start + 1 + Math.floor((index - bucket.offset) / columns)
+      if (!groups.length) return 0
+      const group = floorBy(groups, index, (entry) => entry.bucket.offset)
+      return (
+        group.start + 1 + Math.floor((index - group.bucket.offset) / columns)
+      )
     },
     row(row: number) {
-      const group = grouped ? groupAt(row) : null
+      const group =
+        grouped && groups.length
+          ? floorBy(groups, row, (entry) => entry.start)
+          : null
       if (grouped && !group) return { heading: null, indices: [] as number[] }
       if (group && row === group.start)
         return { heading: group.bucket, indices: [] as number[] }
@@ -126,30 +127,23 @@ export function timelineLayout(
 
 const bucketFormatters = new Map<string, Intl.DateTimeFormat>()
 
-function bucketFormatter(
-  grouping: FileGrouping,
-  timezone: string
-): Intl.DateTimeFormat {
-  const key = `${grouping}:${timezone}`
-  const cached = bucketFormatters.get(key)
-  if (cached) return cached
-  const formatter = new Intl.DateTimeFormat(undefined, {
-    timeZone: timezone,
-    year: 'numeric',
-    ...(grouping !== 'year' && { month: 'long' }),
-    ...(grouping === 'week' && { day: 'numeric' }),
-  })
-  bucketFormatters.set(key, formatter)
-  return formatter
-}
-
 export function bucketLabel(
   bucket: FileTimelineBucket,
   grouping: FileGrouping,
   timezone: string
 ) {
   if (!bucket?.from) return 'All files'
-  const date = new Date(bucket.from)
-  const label = bucketFormatter(grouping, timezone).format(date)
+  const key = `${grouping}:${timezone}`
+  let formatter = bucketFormatters.get(key)
+  if (!formatter) {
+    formatter = new Intl.DateTimeFormat(undefined, {
+      timeZone: timezone,
+      year: 'numeric',
+      ...(grouping !== 'year' && { month: 'long' }),
+      ...(grouping === 'week' && { day: 'numeric' }),
+    })
+    bucketFormatters.set(key, formatter)
+  }
+  const label = formatter.format(new Date(bucket.from))
   return grouping === 'week' ? `Week of ${label}` : label
 }
