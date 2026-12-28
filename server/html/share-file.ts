@@ -635,7 +635,7 @@ export async function renderFileSharePage(
     return renderNotFoundPage()
   }
 
-  const storage = await getStorageProvider().catch(() => null)
+  const storage = await getStorageProvider(config).catch(() => null)
   const signedStorage = storage?.kind === 's3'
   const type = fileKind(file)
 

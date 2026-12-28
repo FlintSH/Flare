@@ -45,7 +45,7 @@ export function createStorageProvider(storage: SavedStorage): StorageProvider {
     : new LocalStorageProvider()
 }
 
-type ProviderSlot = { settings: string } & (
+type ProviderSlot = { settings: string; ref?: SavedStorage } & (
   { provider: StorageProvider } | { error: unknown }
 )
 
@@ -82,7 +82,12 @@ export function savedS3Provider(storage: SavedStorage): StorageProvider {
  * that can't be used throw on every call and are logged once.
  */
 export function savedStorageProvider(storage: SavedStorage): StorageProvider {
+  if (activeSlot?.ref === storage) {
+    if ('error' in activeSlot) throw activeSlot.error
+    return activeSlot.provider
+  }
   const settings = JSON.stringify([storage.provider, storage.s3])
+  const ref = Object.isFrozen(storage) ? storage : undefined
   let slot = activeSlot
   if (slot?.settings !== settings) {
     const previous = slot && 'provider' in slot ? slot.provider : undefined
@@ -91,7 +96,7 @@ export function savedStorageProvider(storage: SavedStorage): StorageProvider {
         storage.provider === 's3'
           ? savedS3Provider(storage)
           : createStorageProvider(storage)
-      slot = { settings, provider }
+      slot = { settings, ref, provider }
       logger.info(`Using ${storage.provider} storage`, {
         ...(storage.provider === 's3' && {
           bucket: storage.s3.bucket,
@@ -105,16 +110,20 @@ export function savedStorageProvider(storage: SavedStorage): StorageProvider {
       }
     } catch (error) {
       logger.error('Storage is unavailable until its settings are fixed', error)
-      slot = { settings, error }
+      slot = { settings, ref, error }
     }
     activeSlot = slot
+  } else if (ref && !slot.ref) {
+    slot.ref = ref
   }
   if ('error' in slot) throw slot.error
   return slot.provider
 }
 
-export async function getStorageProvider(): Promise<StorageProvider> {
-  const { storage } = (await getConfig()).settings.general
+export async function getStorageProvider(
+  config?: FlareConfig
+): Promise<StorageProvider> {
+  const { storage } = (config ?? (await getConfig())).settings.general
   if (storage.provider === 's3') await loadS3Provider()
   return savedStorageProvider(storage)
 }

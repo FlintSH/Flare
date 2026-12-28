@@ -4,6 +4,7 @@ import type { Readable } from 'node:stream'
 
 import { setAuditOutcome, setAuditTarget } from '@/lib/audit'
 import { getAccessSession } from '@/lib/auth'
+import { noteRequestConfigRevision } from '@/lib/config'
 import { countFile } from '@/lib/database/counts'
 import { type DirectQuery, viaDirectPool } from '@/lib/database/pg'
 import { prisma } from '@/lib/database/prisma'
@@ -117,91 +118,124 @@ function buildScalarSelectSql(select: Prisma.FileSelect): string | null {
   return columns.length > 0 ? columns.join(', ') : null
 }
 
+function stripConfigRev<T>(row: T | undefined, withConfig: boolean): T | null {
+  if (!row) return null
+  if (!withConfig) return row
+  const { __cfgId, __cfgXmin, ...rest } = row as T & {
+    __cfgId?: string | null
+    __cfgXmin?: string | null
+  }
+  noteRequestConfigRevision(
+    __cfgId && __cfgXmin ? { id: __cfgId, xmin: __cfgXmin } : null
+  )
+  return rest as T
+}
+
 async function findByPathPg<S extends Prisma.FileSelect>(
   query: DirectQuery,
   urlPaths: string[],
-  columns: string
+  columns: string,
+  withConfig = false
 ): Promise<Found<S> | null> {
+  const cfgSelect = withConfig
+    ? ', c."id" AS "__cfgId", c.xmin::text AS "__cfgXmin"'
+    : ''
+  const cfgJoin = withConfig
+    ? ` LEFT JOIN "Config" c ON c."key" = 'flare_config'`
+    : ''
   if (urlPaths.length === 1) {
     const rows = await query(
-      `SELECT ${columns} FROM "File" f WHERE f."urlPath" = $1 LIMIT 1`,
+      `SELECT ${columns}${cfgSelect} FROM "File" f${cfgJoin} WHERE f."urlPath" = $1 LIMIT 1`,
       [urlPaths[0]]
     )
-    return (rows[0] as Found<S> | undefined) ?? null
+    return stripConfigRev(rows[0] as Found<S> | undefined, withConfig)
   }
   const rows = await query(
-    `SELECT ${columns}
-     FROM "File" f
+    `SELECT ${columns}${cfgSelect}
+     FROM "File" f${cfgJoin}
      WHERE f."urlPath" IN ($1, $2)
      ORDER BY CASE WHEN f."urlPath" = $1 THEN 0 ELSE 1 END
      LIMIT 1`,
     [urlPaths[0], urlPaths[1]]
   )
-  return (rows[0] as Found<S> | undefined) ?? null
+  return stripConfigRev(rows[0] as Found<S> | undefined, withConfig)
 }
 
 async function findFilePg<S extends Prisma.FileSelect>(
   query: DirectQuery,
   locator: FileLocator,
-  columns: string
+  columns: string,
+  withConfig = false
 ): Promise<Found<S> | null> {
+  const cfgSelect = withConfig
+    ? ', c."id" AS "__cfgId", c.xmin::text AS "__cfgXmin"'
+    : ''
+  const cfgJoin = withConfig
+    ? ` LEFT JOIN "Config" c ON c."key" = 'flare_config'`
+    : ''
   if ('sharedFolder' in locator) {
     const rows = await query(
-      `SELECT ${columns}
+      `SELECT ${columns}${cfgSelect}
        FROM "File" f
-       INNER JOIN "VaultFolder" vf ON vf."id" = f."vaultFolderId" AND vf."userId" = f."userId"
+       INNER JOIN "VaultFolder" vf ON vf."id" = f."vaultFolderId" AND vf."userId" = f."userId"${cfgJoin}
        WHERE f."id" = $1
          AND f."visibility" = 'PUBLIC'
          AND vf."shareToken" = $2
        LIMIT 1`,
       [locator.id, locator.sharedFolder]
     )
-    return (rows[0] as Found<S> | undefined) ?? null
+    return stripConfigRev(rows[0] as Found<S> | undefined, withConfig)
   }
   if ('id' in locator) {
     const rows = await query(
-      `SELECT ${columns} FROM "File" f WHERE f."id" = $1 LIMIT 1`,
+      `SELECT ${columns}${cfgSelect} FROM "File" f${cfgJoin} WHERE f."id" = $1 LIMIT 1`,
       [locator.id]
     )
-    return (rows[0] as Found<S> | undefined) ?? null
+    return stripConfigRev(rows[0] as Found<S> | undefined, withConfig)
   }
   if ('urlPath' in locator) {
-    return findByPathPg<S>(query, withDashes(locator.urlPath), columns)
+    return findByPathPg<S>(
+      query,
+      withDashes(locator.urlPath),
+      columns,
+      withConfig
+    )
   }
   const { userUrlId, filename } = locator
   const names = withDashes(filename)
   const direct = await findByPathPg<S>(
     query,
     names.map((name) => `/${userUrlId}/${name}`),
-    columns
+    columns,
+    withConfig
   )
   if (direct) return direct
 
   if (names.length === 1) {
     const rows = await query(
-      `SELECT ${columns}
+      `SELECT ${columns}${cfgSelect}
        FROM "User" u
-       INNER JOIN "File" f ON f."urlPath" = '/' || u."urlId" || '/' || $2
+       INNER JOIN "File" f ON f."urlPath" = '/' || u."urlId" || '/' || $2${cfgJoin}
        WHERE u."vanityId" = $1
        LIMIT 1`,
       [userUrlId, names[0]]
     )
-    return (rows[0] as Found<S> | undefined) ?? null
+    return stripConfigRev(rows[0] as Found<S> | undefined, withConfig)
   }
   const rows = await query(
-    `SELECT ${columns}
+    `SELECT ${columns}${cfgSelect}
      FROM "User" u
      INNER JOIN "File" f
        ON f."urlPath" IN (
          '/' || u."urlId" || '/' || $2,
          '/' || u."urlId" || '/' || $3
-       )
+       )${cfgJoin}
      WHERE u."vanityId" = $1
      ORDER BY CASE WHEN f."urlPath" = '/' || u."urlId" || '/' || $2 THEN 0 ELSE 1 END
      LIMIT 1`,
     [userUrlId, names[0], names[1]]
   )
-  return (rows[0] as Found<S> | undefined) ?? null
+  return stripConfigRev(rows[0] as Found<S> | undefined, withConfig)
 }
 
 async function findByPath<S extends Prisma.FileSelect>(
@@ -215,16 +249,24 @@ async function findByPath<S extends Prisma.FileSelect>(
   return null
 }
 
-export async function findFile<S extends Prisma.FileSelect>(
+function findFileInternal<S extends Prisma.FileSelect>(
   locator: FileLocator,
-  select: S
+  select: S,
+  withConfig: boolean
 ): Promise<Found<S> | null> {
   const columns = buildScalarSelectSql(select)
   if (!columns) return findFileWithPrisma(locator, select)
   return viaDirectPool(
-    (query) => findFilePg<S>(query, locator, columns),
+    (query) => findFilePg<S>(query, locator, columns, withConfig),
     () => findFileWithPrisma(locator, select)
   )
+}
+
+export async function findFile<S extends Prisma.FileSelect>(
+  locator: FileLocator,
+  select: S
+): Promise<Found<S> | null> {
+  return findFileInternal(locator, select, false)
 }
 
 async function findFileWithPrisma<S extends Prisma.FileSelect>(
@@ -397,10 +439,14 @@ export async function authorizeFile<S extends Prisma.FileSelect = object>(
   // even when no file matches.
   const [session, found, password] = await Promise.all([
     getAccessSession(),
-    findFile(locator, {
-      ...deliveredFields,
-      ...select,
-    } as typeof deliveredFields & S),
+    findFileInternal(
+      locator,
+      {
+        ...deliveredFields,
+        ...select,
+      } as typeof deliveredFields & S,
+      true
+    ),
     requestPassword(request),
   ])
   const answer: Refusal = refusals[refusal]

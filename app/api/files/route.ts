@@ -1,7 +1,7 @@
-import { fileListPage } from '@/lib/files/list'
+import { fileListPageJson } from '@/lib/files/list'
 import { requireAccount } from '@/lib/http/access'
 import { preflight } from '@/lib/http/cors'
-import { apiResponse, paginatedResponse } from '@/lib/http/response'
+import { apiResponse, rawJsonResponse } from '@/lib/http/response'
 import { routes } from '@/lib/http/route'
 import { directUpload } from '@/lib/uploads/direct'
 import { uploadRoutes } from '@/lib/uploads/http'
@@ -17,11 +17,12 @@ export const POST = api(async (request) => {
 export const GET = api(
   async (request) => {
     const user = await requireAccount(request)
-    const { files, pagination } = await fileListPage(
+    const json = await fileListPageJson(
       user.id,
-      new URL(request.url).searchParams
+      new URL(request.url).searchParams,
+      user.urlId
     )
-    return paginatedResponse(files, pagination)
+    return rawJsonResponse(json)
   },
   {
     envelope: 'api',
