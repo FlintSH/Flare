@@ -57,31 +57,26 @@ export function presetPalettes(preset: PalettePreset): {
   dark: Palette
 } {
   // A flag, not identity: the studio and setup spread presets into new objects.
-  if (preset.defaultDark) {
-    return {
-      light: { ...LIGHT_PALETTE, ring: LIGHT_PALETTE.primary },
-      dark: { ...DARK_PALETTE, ring: DARK_PALETTE.primary },
-    }
-  }
+  const lightPrimary = preset.defaultDark
+    ? LIGHT_PALETTE.primary
+    : preset.lightAccent
   return {
-    light: {
-      ...LIGHT_PALETTE,
-      primary: preset.lightAccent,
-      ring: preset.lightAccent,
-    },
-    dark: {
-      ...DARK_PALETTE,
-      background: preset.background,
-      card: preset.background,
-      popover: preset.background,
-      secondary: preset.line,
-      muted: preset.line,
-      mutedForeground: preset.mutedForeground,
-      accent: preset.line,
-      border: preset.line,
-      input: preset.line,
-      primary: preset.accent,
-      ring: preset.accent,
-    },
+    light: { ...LIGHT_PALETTE, primary: lightPrimary, ring: lightPrimary },
+    dark: preset.defaultDark
+      ? { ...DARK_PALETTE, ring: DARK_PALETTE.primary }
+      : {
+          ...DARK_PALETTE,
+          background: preset.background,
+          card: preset.background,
+          popover: preset.background,
+          secondary: preset.line,
+          muted: preset.line,
+          mutedForeground: preset.mutedForeground,
+          accent: preset.line,
+          border: preset.line,
+          input: preset.line,
+          primary: preset.accent,
+          ring: preset.accent,
+        },
   }
 }

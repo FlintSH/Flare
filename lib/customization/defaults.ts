@@ -1,39 +1,17 @@
 import { DEFAULT_EMBED_CARD } from '@/lib/embeds/defaults'
 
-import type { AppearanceDocument, Palette, ShareStyle } from './schema'
+import type { AppearanceDocument, ShareStyle } from './schema'
 
 /**
  * Flare's own appearance, apart from the schemas that validate one, so a
  * page that only needs the default doesn't carry the validator.
  */
 
-export const DARK_PALETTE: Palette = {
-  background: '#010610',
-  foreground: '#f8fafc',
-  card: '#040c1b',
-  cardForeground: '#f8fafc',
-  popover: '#071022',
-  popoverForeground: '#f8fafc',
-  primary: '#f8fafc',
-  primaryForeground: '#0f172a',
-  secondary: '#2d3b55',
-  secondaryForeground: '#f8fafc',
-  muted: '#1e293b',
-  mutedForeground: '#9aa8bc',
-  accent: '#26334b',
-  accentForeground: '#f8fafc',
-  destructive: '#991b1b',
-  destructiveForeground: '#f8fafc',
-  border: '#222d40',
-  input: '#1e293b',
-  ring: '#cbd5e1',
-}
-
 /**
  * The first studio default, and Midnight until the contrast work, written out
  * in full so it stays frozen when DARK_PALETTE changes.
  */
-export const ORIGINAL_DARK_PALETTE: Palette = {
+export const ORIGINAL_DARK_PALETTE = {
   background: '#020817',
   foreground: '#f8fafc',
   card: '#020817',
@@ -53,6 +31,19 @@ export const ORIGINAL_DARK_PALETTE: Palette = {
   border: '#1e293b',
   input: '#1e293b',
   ring: '#cbd5e1',
+} satisfies Record<string, string>
+
+export type Palette = Record<keyof typeof ORIGINAL_DARK_PALETTE, string>
+
+export const DARK_PALETTE: Palette = {
+  ...ORIGINAL_DARK_PALETTE,
+  background: '#010610',
+  card: '#040c1b',
+  popover: '#071022',
+  secondary: '#2d3b55',
+  mutedForeground: '#9aa8bc',
+  accent: '#26334b',
+  border: '#222d40',
 }
 
 /**

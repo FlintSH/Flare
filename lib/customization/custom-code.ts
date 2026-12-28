@@ -6,30 +6,16 @@
 // Rules whose blocks hold rules, so their style rules are rewritten too.
 // Any other at-rule, such as @font-face or @keyframes, holds descriptors or
 // keyframes, where `!important` is invalid or ignored: it is kept as written.
-const GROUP_RULES = new Set([
-  'container',
-  'document',
-  '-moz-document',
-  'layer',
-  'media',
-  'scope',
-  'starting-style',
-  'supports',
-])
+const words = (list: string) => new Set(list.split(' '))
+const GROUP_RULES = words(
+  'container document -moz-document layer media scope starting-style supports'
+)
 // Deeper nesting than any real stylesheet is kept as written.
 const MAX_DEPTH = 32
 const OPENERS: Record<string, string> = { '(': ')', '[': ']', '{': '}' }
 const AT_RULE = /@([\w-]+)/y
-
-function isSpace(char: string | undefined) {
-  return (
-    char === ' ' ||
-    char === '\t' ||
-    char === '\n' ||
-    char === '\r' ||
-    char === '\f'
-  )
-}
+const isSpace = (char: string | undefined) =>
+  char !== undefined && /[ \t\n\r\f]/.test(char)
 
 function isComment(css: string, i: number) {
   return css[i] === '/' && css[i + 1] === '*'
@@ -158,26 +144,12 @@ export function customStylesheet(css: string): string {
   return rewrite(css, 0, css.length, false, 0)
 }
 
-const VOID_TAGS = new Set(['base', 'link', 'meta'])
+const VOID_TAGS = words('base link meta')
 // Head elements taken whole, up to their end tag.
-const CONTENT_TAGS = new Set([
-  'noscript',
-  'script',
-  'style',
-  'template',
-  'title',
-])
+const CONTENT_TAGS = words('noscript script style template title')
 // Left out whole: what these hold isn't the page's own, such as a script in
 // an SVG or an iframe.
-const FOREIGN_TAGS = new Set([
-  'iframe',
-  'math',
-  'noembed',
-  'noframes',
-  'svg',
-  'textarea',
-  'xmp',
-])
+const FOREIGN_TAGS = words('iframe math noembed noframes svg textarea xmp')
 
 /** Where the tag whose name ends at `i` ends, or -1 without a closing quote or `>`. */
 function tagEnd(html: string, i: number) {

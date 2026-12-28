@@ -11,38 +11,26 @@ import {
   DARK_PALETTE,
   DEFAULT_APPEARANCE,
   LIGHT_PALETTE,
+  type Palette,
   defaultDarkPalette,
   resolveShareStyle,
 } from './defaults'
 import { LOGO_DATA_URL_MAX_LENGTH, isLogoDataUrl } from './logo'
 
-export { DARK_PALETTE, DEFAULT_APPEARANCE, LIGHT_PALETTE, resolveShareStyle }
-
-const color = z.string().regex(/^#[0-9a-fA-F]{6}$/, 'Use a six-digit hex color')
-const paletteShape = {
-  background: color,
-  foreground: color,
-  card: color,
-  cardForeground: color,
-  popover: color,
-  popoverForeground: color,
-  primary: color,
-  primaryForeground: color,
-  secondary: color,
-  secondaryForeground: color,
-  muted: color,
-  mutedForeground: color,
-  accent: color,
-  accentForeground: color,
-  destructive: color,
-  destructiveForeground: color,
-  border: color,
-  input: color,
-  ring: color,
+export {
+  DARK_PALETTE,
+  DEFAULT_APPEARANCE,
+  LIGHT_PALETTE,
+  type Palette,
+  resolveShareStyle,
 }
 
-export const paletteSchema = z.strictObject(paletteShape)
-export type Palette = z.infer<typeof paletteSchema>
+const color = z.string().regex(/^#[0-9a-fA-F]{6}$/, 'Use a six-digit hex color')
+export const paletteSchema = z.strictObject(
+  Object.fromEntries(
+    (Object.keys(DARK_PALETTE) as (keyof Palette)[]).map((key) => [key, color])
+  ) as Record<keyof Palette, typeof color>
+)
 
 // Packs cannot cause external requests or introduce executable image formats.
 // Uploaded raster assets are embedded, so a pack remains portable.
@@ -72,6 +60,10 @@ function withEmbedText(sharing: unknown): unknown {
       saved.descriptionTemplate || DEFAULT_EMBED_CARD.description,
   }
 }
+
+const embedField = (field: keyof typeof EMBED_LIMITS) =>
+  embedTemplateSchema(EMBED_LIMITS[field]).default(DEFAULT_EMBED_CARD[field])
+const revision = z.number().int().nonnegative()
 
 export const appearanceDocumentSchema = z.strictObject({
   brand: z.strictObject({
@@ -105,18 +97,10 @@ export const appearanceDocumentSchema = z.strictObject({
       embedMode: z.enum(EMBED_MODES).default('direct'),
       /** Whether accounts may choose their own embed mode and card. */
       personalEmbeds: z.boolean().default(true),
-      siteNameTemplate: embedTemplateSchema(EMBED_LIMITS.siteName).default(
-        DEFAULT_EMBED_CARD.siteName
-      ),
-      authorTemplate: embedTemplateSchema(EMBED_LIMITS.author).default(
-        DEFAULT_EMBED_CARD.author
-      ),
-      titleTemplate: embedTemplateSchema(EMBED_LIMITS.title).default(
-        DEFAULT_EMBED_CARD.title
-      ),
-      descriptionTemplate: embedTemplateSchema(
-        EMBED_LIMITS.description
-      ).default(DEFAULT_EMBED_CARD.description),
+      siteNameTemplate: embedField('siteName'),
+      authorTemplate: embedField('author'),
+      titleTemplate: embedField('title'),
+      descriptionTemplate: embedField('description'),
       embedColor: embedColorSchema.default(DEFAULT_EMBED_CARD.color),
     })
   ),
@@ -127,7 +111,7 @@ export type ShareStyle = AppearanceDocument['sharing']['defaultStyle']
 
 export const customizationSchema = z.strictObject({
   version: z.literal(1).default(1),
-  revision: z.number().int().nonnegative().default(0),
+  revision: revision.default(0),
   published: appearanceDocumentSchema.prefault(DEFAULT_APPEARANCE),
   draft: appearanceDocumentSchema.nullable().default(null),
   previous: appearanceDocumentSchema.nullable().default(null),
@@ -146,32 +130,19 @@ export const appearancePackSchema = z.strictObject({
 
 export const appearanceCommandSchema = z.discriminatedUnion('action', [
   z.strictObject({
-    action: z.literal('save'),
-    revision: z.number().int().nonnegative(),
+    action: z.enum(['save', 'publish']),
+    revision,
     document: appearanceDocumentSchema,
   }),
+  // `reset-theme` puts the studio theme and classic colors back to Flare's
+  // defaults and publishes that at once. Identity and sharing choices are kept.
   z.strictObject({
-    action: z.literal('publish'),
-    revision: z.number().int().nonnegative(),
-    document: appearanceDocumentSchema,
-  }),
-  z.strictObject({
-    action: z.literal('restore'),
-    revision: z.number().int().nonnegative(),
-  }),
-  // Puts the studio theme and classic colors back to Flare's defaults and
-  // publishes that at once. Identity and sharing choices are kept.
-  z.strictObject({
-    action: z.literal('reset-theme'),
-    revision: z.number().int().nonnegative(),
-  }),
-  z.strictObject({
-    action: z.literal('discard'),
-    revision: z.number().int().nonnegative(),
+    action: z.enum(['restore', 'reset-theme', 'discard']),
+    revision,
   }),
   z.strictObject({
     action: z.literal('import'),
-    revision: z.number().int().nonnegative(),
+    revision,
     pack: appearancePackSchema,
   }),
 ])
@@ -185,10 +156,10 @@ export type PersonalAppearance = z.infer<typeof personalAppearanceSchema>
 export function readPersonalAppearance(
   preferences: unknown
 ): PersonalAppearance {
-  const record =
+  const saved =
     preferences && typeof preferences === 'object'
-      ? (preferences as Record<string, unknown>)
-      : {}
-  const result = personalAppearanceSchema.safeParse(record.customization || {})
+      ? (preferences as Record<string, unknown>).customization
+      : undefined
+  const result = personalAppearanceSchema.safeParse(saved || {})
   return result.success ? result.data : { themeMode: 'inherit' }
 }

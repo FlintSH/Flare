@@ -86,13 +86,7 @@ export function legacyColorValue(value: unknown): string | null {
   if (!HEX_COLOR.test(trimmed)) return null
   const digits = trimmed.slice(1)
   return hexToHsl(
-    '#' +
-      (digits.length === 3
-        ? digits
-            .split('')
-            .map((digit) => digit + digit)
-            .join('')
-        : digits)
+    `#${digits.length === 3 ? digits.replace(/./g, '$&$&') : digits}`
   )
 }
 
