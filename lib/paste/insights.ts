@@ -40,15 +40,8 @@ const SECRETS: readonly [RegExp, string][] = [
  * or a quoted key after { or , in compact JSON. Quoted values may contain
  * spaces, commas and # characters. Keep every run bounded for large pastes.
  */
-const KEY_START =
-  /(?:^\uFEFF?[ \t]{0,32}(?:export[ \t]{1,8})?["']?|([,{])[ \t]{0,32}")/
-const CREDENTIAL_KEY =
-  /[A-Za-z0-9_.-]{0,48}(?:password|passwd|pwd|secret|token|api[_-]?key|private[_-]?key|access[_-]?key|credentials?)["']?[ \t]{0,8}[:=][ \t]{0,8}/
-const VALUE = /(?:"([^"\r\n]{6,256})|'([^'\r\n]{6,256})|([^\s"'#,]{6,256}))/
-const ASSIGNMENT = new RegExp(
-  KEY_START.source + CREDENTIAL_KEY.source + VALUE.source,
-  'gim'
-)
+const ASSIGNMENT =
+  /(?:^\uFEFF?[ \t]{0,32}(?:export[ \t]{1,8})?["']?|([,{])[ \t]{0,32}")[A-Za-z0-9_.-]{0,48}(?:password|passwd|pwd|secret|token|api[_-]?key|private[_-]?key|access[_-]?key|credentials?)["']?[ \t]{0,8}[:=][ \t]{0,8}(?:"([^"\r\n]{6,256})|'([^'\r\n]{6,256})|([^\s"'#,]{6,256}))/gim
 
 /** Values that stand for a secret rather than being one. */
 const STAND_IN =

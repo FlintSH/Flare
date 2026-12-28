@@ -75,8 +75,10 @@ function view(row: DataExport, waiting = false): PreparedExport {
 const expired = (row: Pick<DataExport, 'expiresAt'>, now = new Date()) =>
   row.expiresAt !== null && row.expiresAt <= now
 
-const exportExpiry = (now: Date, hours: number) =>
-  new Date(now.getTime() + hours * 3_600_000)
+async function exportExpiry(now: Date) {
+  const { exportLifetimeHours } = (await getConfig()).settings.general.storage
+  return new Date(now.getTime() + exportLifetimeHours * 3_600_000)
+}
 
 const RELEASED_LEASE = { stage: null, current: null, leaseId: null } as const
 
@@ -125,6 +127,17 @@ async function lockExport(
   return row ?? null
 }
 
+async function withLockedExport<T>(
+  userId: string,
+  where: { userId: string } | { id: string },
+  work: (tx: Prisma.TransactionClient, row: DataExport | null) => Promise<T>
+) {
+  return prisma.$transaction(async (tx) => {
+    await lockUserRow(tx, userId)
+    return work(tx, await lockExport(tx, where))
+  })
+}
+
 /** Not before the run writing `row`'s ZIP has stopped, when one may be. */
 function afterWriter(row: Pick<DataExport, 'status' | 'leaseUntil'>) {
   if (!isActiveExport(row) || !row.leaseUntil) return undefined
@@ -135,17 +148,15 @@ function afterWriter(row: Pick<DataExport, 'status' | 'leaseUntil'>) {
 
 async function queueZipDeletion(
   tx: Prisma.TransactionClient,
-  userId: string,
-  path: string | null,
-  target: unknown,
+  row: { userId: string; path: string | null; storageTarget: unknown },
   availableAt?: Date
 ) {
-  if (path)
+  if (row.path)
     await queueStorageDeletion(
       tx,
-      userId,
-      path,
-      parseStorageTarget(target),
+      row.userId,
+      row.path,
+      parseStorageTarget(row.storageTarget),
       availableAt
     )
 }
@@ -153,13 +164,7 @@ async function queueZipDeletion(
 /** Removes the export and queues its ZIP for deletion. */
 async function discard(tx: Prisma.TransactionClient, row: DataExport) {
   await tx.dataExport.delete({ where: { id: row.id } })
-  await queueZipDeletion(
-    tx,
-    row.userId,
-    row.path,
-    row.storageTarget,
-    afterWriter(row)
-  )
+  await queueZipDeletion(tx, row, afterWriter(row))
 }
 
 /**
@@ -173,20 +178,24 @@ export async function startExport(
   userId: string,
   replaces: string | null
 ): Promise<{ export: PreparedExport; started: boolean }> {
-  const result = await prisma.$transaction(async (tx) => {
-    await lockUserRow(tx, userId)
-    const existing = await lockExport(tx, { userId })
-    if (existing && current(existing)) {
-      if (isActiveExport(existing) || existing.id !== replaces)
+  const result = await withLockedExport(
+    userId,
+    { userId },
+    async (tx, existing) => {
+      if (
+        existing &&
+        current(existing) &&
+        (isActiveExport(existing) || existing.id !== replaces)
+      )
         return { row: existing, started: false }
+      if (existing) await discard(tx, existing)
+      // The worker counts the files; this answers at once for any library.
+      const row = await tx.dataExport.create({
+        data: { userId, snapshotAt: new Date() },
+      })
+      return { row, started: true }
     }
-    if (existing) await discard(tx, existing)
-    // The worker counts the files; this answers at once for any library.
-    const row = await tx.dataExport.create({
-      data: { userId, snapshotAt: new Date() },
-    })
-    return { row, started: true }
-  })
+  )
   if (result.started) wakeIntervalWorker(EXPORT_WORKER)
   return { export: view(result.row), started: result.started }
 }
@@ -196,13 +205,11 @@ export async function startExport(
  * the account's export afterwards: null, or a newer one `id` doesn't name,
  * which is left alone.
  */
-export async function discardExport(
+export function discardExport(
   userId: string,
   id: string | null
 ): Promise<PreparedExport | null> {
-  return prisma.$transaction(async (tx) => {
-    await lockUserRow(tx, userId)
-    const row = await lockExport(tx, { userId })
+  return withLockedExport(userId, { userId }, async (tx, row) => {
     if (!row) return null
     if (row.id !== id) return current(row)
     await discard(tx, row)
@@ -279,9 +286,11 @@ export async function claimExport(
     // ran out, and the claim has run out.
     await queueZipDeletion(
       tx,
-      claimed.userId,
-      previousPath,
-      previousTarget,
+      {
+        userId: claimed.userId,
+        path: previousPath,
+        storageTarget: previousTarget,
+      },
       new Date(now.getTime() + LEASE_MARGIN_MS)
     )
     return claimed
@@ -294,15 +303,10 @@ const held = (row: DataExport) => ({
   leaseId: row.leaseId,
 })
 
-function progressData(progress: ArchiveProgress) {
-  return {
-    stage: progress.stage,
-    filesDone: progress.filesDone,
-    bytesDone: BigInt(progress.bytesDone),
-    current: progress.current,
-    skipped: progress.skipped,
-  }
-}
+const progressData = (progress: ArchiveProgress) => ({
+  ...progress,
+  bytesDone: BigInt(progress.bytesDone),
+})
 
 /**
  * Ends a run that failed: queued again after a pause, or failed for good.
@@ -311,18 +315,11 @@ function progressData(progress: ArchiveProgress) {
 async function failRun(row: DataExport) {
   const final = row.attempts >= EXPORT_ATTEMPTS
   const now = new Date()
-  const lifetimeHours = final
-    ? (await getConfig()).settings.general.storage.exportLifetimeHours
-    : 0
+  const expiresAt = final ? await exportExpiry(now) : undefined
   await prisma.$transaction(async (tx) => {
     const current = await lockExport(tx, { id: row.id })
     if (!current || current.leaseId !== row.leaseId) return
-    await queueZipDeletion(
-      tx,
-      current.userId,
-      current.path,
-      current.storageTarget
-    )
+    await queueZipDeletion(tx, current)
     await tx.dataExport.update({
       where: { id: row.id },
       data: {
@@ -334,7 +331,7 @@ async function failRun(row: DataExport) {
               error: FAILED_MESSAGE,
               leaseUntil: null,
               finishedAt: now,
-              expiresAt: exportExpiry(now, lifetimeHours),
+              expiresAt,
             }
           : {
               status: 'queued',
@@ -378,17 +375,16 @@ export async function runExport(
   let progress: ArchiveProgress | null = null
   /** Bytes the ZIP has sent to storage, which move while the last parts go. */
   let sent = () => 0
+  const updateHeld = (data: Prisma.DataExportUpdateManyMutationInput) =>
+    prisma.dataExport.updateMany({ where: held(row), data })
   let renewedAt = Date.now()
   let saving = false
   const save = async () => {
     const asked = Date.now()
     try {
-      const { count } = await prisma.dataExport.updateMany({
-        where: held(row),
-        data: {
-          ...(progress && progressData(progress)),
-          leaseUntil: new Date(asked + EXPORT_LEASE_MS),
-        },
+      const { count } = await updateHeld({
+        ...(progress && progressData(progress)),
+        leaseUntil: new Date(asked + EXPORT_LEASE_MS),
       })
       if (!count) return stop.abort(new RunStopped('The export was cancelled'))
       renewedAt = asked
@@ -433,13 +429,10 @@ export async function runExport(
     // Counting a large library can take a while; the claim is renewed meanwhile.
     const totals = await race(archiveTotals(row.userId, row.snapshotAt))
     const counted = await race(
-      prisma.dataExport.updateMany({
-        where: held(row),
-        data: {
-          stage: 'files',
-          files: totals.files,
-          bytes: BigInt(totals.bytes),
-        },
+      updateHeld({
+        stage: 'files',
+        files: totals.files,
+        bytes: BigInt(totals.bytes),
       })
     )
     if (!counted.count) return
@@ -464,20 +457,16 @@ export async function runExport(
       throw new Error('The ZIP ended before it was complete')
     clearInterval(ticker)
 
-    const { exportLifetimeHours } = (await getConfig()).settings.general.storage
     const now = new Date()
-    const { count } = await prisma.dataExport.updateMany({
-      where: held(row),
-      data: {
-        ...progressData(built.progress),
-        ...RELEASED_LEASE,
-        status: 'ready',
-        size: BigInt(size),
-        error: null,
-        leaseUntil: null,
-        finishedAt: now,
-        expiresAt: exportExpiry(now, exportLifetimeHours),
-      },
+    const { count } = await updateHeld({
+      ...progressData(built.progress),
+      ...RELEASED_LEASE,
+      status: 'ready',
+      size: BigInt(size),
+      error: null,
+      leaseUntil: null,
+      finishedAt: now,
+      expiresAt: await exportExpiry(now),
     })
     // Otherwise it was cancelled or taken over as it finished, which queued
     // the ZIP's deletion.
@@ -511,9 +500,7 @@ export async function expireExports(limit = 50): Promise<number> {
   })
   let removed = 0
   for (const { id, userId } of due)
-    removed += await prisma.$transaction(async (tx) => {
-      await lockUserRow(tx, userId)
-      const current = await lockExport(tx, { id })
+    removed += await withLockedExport(userId, { id }, async (tx, current) => {
       if (!current || !expired(current, now)) return 0
       await discard(tx, current)
       return 1
@@ -524,6 +511,7 @@ export async function expireExports(limit = 50): Promise<number> {
 /** For the download route: how long a signed URL may last. */
 export function signedLifetimeSeconds(expiresAt: Date, now = Date.now()) {
   const remaining = Math.floor((expiresAt.getTime() - now) / 1000)
-  if (Number.isNaN(remaining)) return 1
-  return Math.max(1, Math.min(21_600, remaining))
+  return Number.isFinite(remaining)
+    ? Math.max(1, Math.min(21_600, remaining))
+    : 1
 }

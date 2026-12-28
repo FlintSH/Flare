@@ -188,19 +188,17 @@ async function clearAvatar(tx: Prisma.TransactionClient, userId: string) {
 }
 
 /** An administrator clears an account's avatar; its bytes are queued for deletion. */
-export async function removeAvatar(actorId: string, userId: string) {
-  await mutateAccount(actorId, userId, 'users.update', (tx) =>
+export const removeAvatar = (actorId: string, userId: string) =>
+  mutateAccount(actorId, userId, 'users.update', (tx) =>
     clearAvatar(tx, userId)
   )
-}
 
 /** An account clears its own avatar, which needs what uploading one needs. */
-export async function removeOwnAvatar(userId: string) {
-  await mutateAccount(
+export const removeOwnAvatar = (userId: string) =>
+  mutateAccount(
     userId,
     userId,
     'profile.update',
     (tx) => clearAvatar(tx, userId),
     true
   )
-}

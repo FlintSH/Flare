@@ -1,4 +1,4 @@
-import type { Archiver, EntryData } from 'archiver'
+import type { EntryData } from 'archiver'
 import { once } from 'node:events'
 import { ReadStream, createReadStream } from 'node:fs'
 import { mkdtemp, open, readdir, rm, stat } from 'node:fs/promises'
@@ -33,16 +33,6 @@ export type ArchiveProgress = {
   skipped: number
 }
 
-export type ArchiveTotals = { files: number; bytes: number }
-
-const accountSelect = {
-  id: true,
-  name: true,
-  email: true,
-  createdAt: true,
-  updatedAt: true,
-} as const
-
 export type ExportedAccount = NonNullable<
   Awaited<ReturnType<typeof findExportedAccount>>
 >
@@ -50,7 +40,13 @@ export type ExportedAccount = NonNullable<
 export function findExportedAccount(userId: string) {
   return prisma.user.findUnique({
     where: { id: userId },
-    select: accountSelect,
+    select: {
+      id: true,
+      name: true,
+      email: true,
+      createdAt: true,
+      updatedAt: true,
+    },
   })
 }
 
@@ -59,10 +55,7 @@ const filesUpTo = (userId: string, snapshotAt: Date) => ({
   uploadedAt: { lte: snapshotAt },
 })
 
-export async function archiveTotals(
-  userId: string,
-  snapshotAt: Date
-): Promise<ArchiveTotals> {
+export async function archiveTotals(userId: string, snapshotAt: Date) {
   const { _count, _sum } = await prisma.file.aggregate({
     where: filesUpTo(userId, snapshotAt),
     _count: true,
@@ -88,9 +81,6 @@ async function* paged<T>(
   }
 }
 
-// Oldest first, so the oldest copy of a repeated name keeps the plain name.
-const fileOrder = [{ uploadedAt: 'asc' as const }, { id: 'asc' as const }]
-
 function exportedFiles(userId: string, snapshotAt: Date) {
   return paged((after: { id: string; uploadedAt: Date } | undefined) =>
     prisma.file.findMany({
@@ -106,7 +96,8 @@ function exportedFiles(userId: string, snapshotAt: Date) {
           ],
         }),
       },
-      orderBy: fileOrder,
+      // Oldest first, so the oldest copy of a repeated name keeps the plain name.
+      orderBy: [{ uploadedAt: 'asc' }, { id: 'asc' }],
       take: PAGE,
       select: {
         id: true,
@@ -175,12 +166,12 @@ async function folderPaths(
   return (id) => resolve(id)
 }
 
-const indent = (json: string, spaces: number) =>
-  json.replaceAll('\n', `\n${' '.repeat(spaces)}`)
-
 /** One array item, laid out as `JSON.stringify(value, null, 2)` would. */
 const jsonItem = (item: unknown, first: boolean) =>
-  `${first ? '' : ',\n'}    ${indent(JSON.stringify(item, null, 2), 4)}`
+  `${first ? '' : ',\n'}    ${JSON.stringify(item, null, 2).replaceAll('\n', '\n    ')}`
+
+const removeDir = (dir: string) =>
+  rm(dir, { recursive: true, force: true }).catch(() => {})
 
 /**
  * Where the files pass writes each file's record for `user-data.json`, so
@@ -194,7 +185,7 @@ async function recordSpool() {
   )
   ownSpools.add(directory)
   const drop = async () => {
-    await rm(directory, { recursive: true, force: true }).catch(() => {})
+    await removeDir(directory)
     ownSpools.delete(directory)
   }
   const path = join(directory, 'files.json')
@@ -252,9 +243,7 @@ export async function removeAbandonedSpools(): Promise<void> {
     // A container restarted in place can give this process the PID of the
     // one that crashed, so a spool under this PID that isn't ours is stale.
     if (pid !== process.pid && running(pid)) continue
-    await rm(join(tmpdir(), name), { recursive: true, force: true }).catch(
-      () => {}
-    )
+    await removeDir(join(tmpdir(), name))
   }
 }
 
@@ -281,12 +270,12 @@ async function* accountJson(
   yield `{\n`
   for (const [key, value] of Object.entries(account))
     yield `  ${JSON.stringify(key)}: ${JSON.stringify(value)},\n`
-  if (!files.count) yield `  "files": [],\n`
-  else {
-    yield `  "files": [\n`
+  yield `  "files": [${files.count ? '\n' : ''}`
+  if (files.count) {
     yield* files.read()
-    yield `\n  ],\n`
+    yield `\n  `
   }
+  yield `],\n`
   let first = true
   for await (const { id: _id, ...link } of exportedLinks(account.id)) {
     yield `${first ? `  "shortenedUrls": [\n` : ''}${jsonItem(link, first)}`
@@ -380,29 +369,6 @@ const COMPRESSIBLE =
 const SKIPPED_NOTE =
   'These files were missing from storage, so they are not in this export:\n\n'
 
-export type AccountArchive = {
-  /** The ZIP. Reading it drives the export. */
-  archive: Archiver
-  progress: ArchiveProgress
-  /**
-   * Whether every entry and the ZIP's closing directory were written. A
-   * stream that ended without it is a cut-off ZIP, whatever its reader saw.
-   */
-  complete: () => boolean
-}
-
-/**
- * The account's data export as one ZIP stream: the stored files uploaded up
- * to `snapshotAt`, then `user-data.json`, then `skipped-files.txt` when
- * storage could not open some. Files are opened one at a time as the archive
- * reaches them, so a slow reader slows storage reads instead of filling memory.
- * `user-data.json` comes last so it describes exactly the entries written, even
- * as the account changes.
- *
- * A file missing from storage is skipped; any other failure to open or read one
- * destroys the archive with that error rather than ending with a cut-off file.
- * Aborting `signal` stops reading and ends the archive unfinished.
- */
 export async function accountArchive(
   account: ExportedAccount,
   {
@@ -410,7 +376,7 @@ export async function accountArchive(
     snapshotAt,
     signal,
   }: { storage: StorageProvider; snapshotAt: Date; signal: AbortSignal }
-): Promise<AccountArchive> {
+) {
   const { default: archiver } = await import('archiver')
   const archive = archiver('zip', { zlib: { level: 6 } })
   const progress: ArchiveProgress = {
@@ -421,6 +387,7 @@ export async function accountArchive(
     skipped: 0,
   }
   const abort = new AbortController()
+  const runSignal = abort.signal
   let source: Readable | null = null
   let settled = false
   let complete = false
@@ -470,18 +437,12 @@ export async function accountArchive(
     stream.on('error', (error) => {
       if (source === stream) settle(error)
     })
-    // Entries are written one at a time, so the next one written is this.
-    // Both listeners go once it is, so none build up over a large library.
-    // An archive already stopped will never write it.
-    if (abort.signal.aborted) {
-      stream.destroy()
-      return
-    }
-    const written = once(archive, 'entry', { signal: abort.signal }).catch(
+    if (runSignal.aborted) return void stream.destroy()
+    const written = once(archive, 'entry', { signal: runSignal }).catch(
       () => {}
     )
     archive.append(stream, entry)
-    if (abort.signal.aborted) stream.destroy()
+    if (runSignal.aborted) stream.destroy()
     await written
     source = null
   }
@@ -489,18 +450,18 @@ export async function accountArchive(
   let spool: RecordSpool | null = null
   // A stopped archive removes its spool at once, even if a read it was
   // waiting on never answers: it holds file names and OCR text.
-  abort.signal.addEventListener('abort', () => void spool?.remove(), {
+  runSignal.addEventListener('abort', () => void spool?.remove(), {
     once: true,
   })
   void (async () => {
     const folderPath = await folderPaths(account.id)
     spool = await recordSpool()
-    if (abort.signal.aborted) return
+    if (runSignal.aborted) return
     const skipped: string[] = []
     const entryName = exportEntryNamer()
     const storageOf = storageFor(storage)
     for await (const file of exportedFiles(account.id, snapshotAt)) {
-      if (abort.signal.aborted) return
+      if (runSignal.aborted) return
       const { id, storageTarget, folderId, tags, ...fields } = file
       const name = entryName(file)
       progress.current = name
@@ -509,10 +470,10 @@ export async function accountArchive(
         opened = await openFile(
           await storageOf(storageTarget),
           file.path,
-          abort.signal
+          runSignal
         )
       } catch (error) {
-        if (abort.signal.aborted) return
+        if (runSignal.aborted) return
         // A code such as ENOENT or NoSuchKey, never a message with a path.
         const details = { fileId: id, error: errorCode(error) }
         // Storage that is down or refusing fails the run, which is tried
@@ -531,10 +492,7 @@ export async function accountArchive(
         skipped.push(name)
         progress.skipped++
       }
-      if (abort.signal.aborted) {
-        opened?.destroy()
-        return
-      }
+      if (runSignal.aborted) return void opened?.destroy()
       if (opened) {
         opened.on('data', (chunk: Buffer) => {
           progress.bytesDone += chunk.length
@@ -544,7 +502,7 @@ export async function accountArchive(
           date: file.uploadedAt,
           store: !COMPRESSIBLE.test(file.mimeType),
         })
-        if (abort.signal.aborted) return
+        if (runSignal.aborted) return
       }
       // A skipped file keeps its record, with no entry to point to.
       await spool.add({
@@ -555,15 +513,15 @@ export async function accountArchive(
       })
       progress.filesDone++
     }
-    if (abort.signal.aborted) return
+    if (runSignal.aborted) return
     progress.current = null
     progress.stage = 'finishing'
     await spool.close()
-    if (abort.signal.aborted) return
+    if (runSignal.aborted) return
     await write(Readable.from(accountJson(account, spool)), {
       name: 'user-data.json',
     })
-    if (abort.signal.aborted) return
+    if (runSignal.aborted) return
     if (skipped.length)
       archive.append(`${SKIPPED_NOTE}${skipped.join('\n')}\n`, {
         name: 'skipped-files.txt',
@@ -572,15 +530,13 @@ export async function accountArchive(
     // so the spool is still removed.
     await untilAborted(
       archive.finalize().then(() => {
-        if (!abort.signal.aborted) complete = true
+        if (!runSignal.aborted) complete = true
       }),
-      abort.signal
-    ).catch((error) => {
-      if (!abort.signal.aborted) throw error
-    })
+      runSignal
+    )
   })()
     .catch((error) => {
-      if (!abort.signal.aborted) settle(error)
+      if (!runSignal.aborted) settle(error)
     })
     .finally(() => spool?.remove())
 
