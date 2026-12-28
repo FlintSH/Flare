@@ -1,9 +1,6 @@
 import {
   type ComponentProps,
-  type FocusEvent,
   type MouseEvent,
-  type PointerEvent,
-  type TouchEvent,
   useMemo,
   useTransition,
 } from 'react'
@@ -50,9 +47,13 @@ export default function Link({
 
   // Each sign of intent asks again: a page fetched a while ago is fetched
   // afresh, one still fresh costs nothing.
-  const prefetchPage = () => {
-    if (prefetch) router.prefetch(href)
-  }
+  const onIntent = <E,>(handler?: (event: E) => void) =>
+    prefetch
+      ? (event: E) => {
+          handler?.(event)
+          router.prefetch(href)
+        }
+      : handler
 
   const handleClick = (event: MouseEvent<HTMLAnchorElement>) => {
     onClick?.(event)
@@ -60,12 +61,11 @@ export default function Link({
       event.defaultPrevented ||
       isModifiedClick(event) ||
       download !== undefined ||
-      (target && target !== '_self')
+      (target && target !== '_self') ||
+      !resolveSpaUrl(href)
     ) {
       return
     }
-    if (!resolveSpaUrl(href)) return
-
     event.preventDefault()
     navigate(href, { transition: startLinkTransition })
   }
@@ -76,18 +76,9 @@ export default function Link({
       target={target}
       download={download}
       onClick={handleClick}
-      onPointerEnter={(event: PointerEvent<HTMLAnchorElement>) => {
-        onPointerEnter?.(event)
-        prefetchPage()
-      }}
-      onTouchStart={(event: TouchEvent<HTMLAnchorElement>) => {
-        onTouchStart?.(event)
-        prefetchPage()
-      }}
-      onFocus={(event: FocusEvent<HTMLAnchorElement>) => {
-        onFocus?.(event)
-        prefetchPage()
-      }}
+      onPointerEnter={onIntent(onPointerEnter)}
+      onTouchStart={onIntent(onTouchStart)}
+      onFocus={onIntent(onFocus)}
       {...rest}
     >
       <LinkStatusContext.Provider value={status}>

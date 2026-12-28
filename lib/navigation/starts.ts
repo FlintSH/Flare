@@ -4,11 +4,7 @@
  * that place is, plus whatever making the thing needs, so Find never starts
  * a form that won't open. Browser-safe.
  */
-import { allows } from '@/lib/permissions/actions'
-import {
-  type PermissionSubject,
-  hasPermission,
-} from '@/lib/permissions/catalog'
+import type { PermissionSubject } from '@/lib/permissions/catalog'
 import {
   type Access,
   ROLE_DEFAULTS,
@@ -22,10 +18,12 @@ import {
 import { type NewIntent, newIntentHref } from '@/hooks/use-new-intent'
 
 import {
+  type AccessRule,
   type InstanceFeatures,
   type Place,
   matchPlaces,
   normalizeQuery,
+  satisfies,
 } from './places'
 
 export interface Start {
@@ -47,66 +45,64 @@ export interface Start {
 /** Roles count too: a new role has to rank below one of yours. */
 type Subject = (PermissionSubject & Partial<Access>) | null | undefined
 
-interface StartRule extends Omit<Start, 'place' | 'where' | 'href'> {
+interface StartRule extends Omit<
+  Start,
+  'id' | 'place' | 'where' | 'href' | 'verbs'
+> {
   /** The places it can belong to: the first this person has. */
   places?: readonly string[]
   /** The form the place opens. Without one, the start only opens its page. */
   intent?: NewIntent
+  verbs?: readonly string[]
   /** What making it needs on top of opening its place. */
-  allowed?: (user: Subject) => boolean
+  allowed?: AccessRule<Subject>
   /** A feature of the instance it needs switched on. */
   feature?: keyof InstanceFeatures
 }
 
 const MAKE = ['new', 'create', 'add', 'make'] as const
+const TOOL_NAMES = UPLOADER_CLIENT_IDS.map((id) =>
+  uploaderClientCatalog[id].label.toLowerCase()
+)
 
 /** A role as the editor starts one, which is what creating one is judged by. */
 const NEW_ROLE = { position: ROLE_DEFAULTS.position, permissions: [] }
 
-const STARTS: readonly StartRule[] = [
-  {
-    id: 'upload',
+const STARTS: Record<string, StartRule> = {
+  upload: {
     title: 'Upload files',
     places: ['upload'],
     verbs: ['upload', ...MAKE],
     keywords: ['files', 'upload'],
   },
-  {
-    id: 'paste',
+  paste: {
     title: 'New paste',
     places: ['paste'],
-    verbs: MAKE,
     keywords: ['paste', 'snippet', 'text', 'code', 'gist'],
   },
-  {
-    id: 'shorten',
+  shorten: {
     title: 'Shorten a link',
     places: ['links'],
     verbs: ['shorten', ...MAKE],
     keywords: ['link', 'short link', 'url', 'short url', 'redirect'],
-    allowed: (user) => hasPermission(user, 'links.create'),
+    allowed: 'links.create',
   },
-  {
-    id: 'new-folder',
+  'new-folder': {
     title: 'New folder',
     places: ['files'],
     intent: 'folder',
-    verbs: MAKE,
     keywords: ['folder', 'directory'],
-    allowed: (user) => allows(user, 'manageFolders'),
+    allowed: 'manageFolders',
   },
-  {
-    id: 'new-tag',
+  'new-tag': {
     title: 'New tag',
     places: ['manage-tags'],
     opens: 'tags',
-    verbs: MAKE,
     keywords: ['tag', 'label', 'tag rule', 'auto tag'],
   },
   // The three kinds of connection, which one dialog on the Connections card
   // starts: "new connection" asks for all of them.
-  {
-    id: 'new-token',
+  'new-token': {
     title: 'New API token',
     places: ['connections'],
     intent: 'token',
@@ -120,8 +116,7 @@ const STARTS: readonly StartRule[] = [
       'connection',
     ],
   },
-  {
-    id: 'connect-tool',
+  'connect-tool': {
     title: 'Connect a screenshot tool',
     places: ['connections'],
     intent: 'tool',
@@ -129,18 +124,13 @@ const STARTS: readonly StartRule[] = [
     keywords: [
       'screenshot tool',
       'tool',
-      'sharex',
-      'itake',
-      'flameshot',
-      'spectacle',
-      'bash script',
+      ...TOOL_NAMES,
       'uploader',
       'connection',
     ],
-    allowed: (user) => allows(user, 'uploaderTools'),
+    allowed: 'uploaderTools',
   },
-  {
-    id: 'connect-agent',
+  'connect-agent': {
     title: 'Connect an AI agent',
     places: ['connections'],
     intent: 'agent',
@@ -156,24 +146,19 @@ const STARTS: readonly StartRule[] = [
       'connection',
     ],
   },
-  {
-    id: 'new-profile',
+  'new-profile': {
     title: 'New upload profile',
     places: ['upload-profiles'],
     intent: 'profile',
-    verbs: MAKE,
     keywords: ['upload profile', 'profile', 'preset', 'upload preset'],
   },
-  {
-    id: 'new-webhook',
+  'new-webhook': {
     title: 'New webhook',
     places: ['webhooks'],
     intent: 'webhook',
-    verbs: MAKE,
     keywords: ['webhook', 'hook', 'callback'],
   },
-  {
-    id: 'invite',
+  invite: {
     title: 'Invite someone',
     // Users › Invites for whoever manages invites there, Profile otherwise.
     places: ['invites', 'my-invites'],
@@ -188,23 +173,19 @@ const STARTS: readonly StartRule[] = [
       'person',
       'people',
     ],
-    allowed: (user) => hasPermission(user, 'invites.create'),
+    allowed: 'invites.create',
   },
-  {
-    id: 'new-user',
+  'new-user': {
     title: 'New user',
     places: ['users'],
     intent: 'user',
-    verbs: MAKE,
     keywords: ['user', 'account', 'member'],
-    allowed: (user) => hasPermission(user, 'users.create'),
+    allowed: 'users.create',
   },
-  {
-    id: 'new-role',
+  'new-role': {
     title: 'New role',
     places: ['roles'],
     intent: 'role',
-    verbs: MAKE,
     keywords: ['role', 'permission group', 'group'],
     allowed: (user) =>
       canManageRole(
@@ -213,8 +194,7 @@ const STARTS: readonly StartRule[] = [
       ),
   },
   // Find saves the other theme itself and names the row for it.
-  {
-    id: 'theme',
+  theme: {
     title: 'Switch theme',
     verbs: ['switch to', 'switch', 'change'],
     keywords: [
@@ -226,9 +206,9 @@ const STARTS: readonly StartRule[] = [
       'appearance',
       'colors',
     ],
-    allowed: (user) => hasPermission(user, 'appearance.personal'),
+    allowed: 'appearance.personal',
   },
-]
+}
 
 /** The page and section a place's form opens in. */
 function trailOf(place: Place) {
@@ -251,12 +231,16 @@ export function startsFor(
   const open = new Map(
     places.filter((place) => !place.off).map((place) => [place.id, place])
   )
-  return STARTS.flatMap(
-    ({ allowed, feature, places: owners, intent, ...start }): Start[] => {
-      if (allowed && !allowed(user)) return []
-      if (feature && !features[feature]) return []
+  return Object.entries(STARTS).flatMap(
+    ([
+      id,
+      { allowed, feature, places: owners, intent, verbs = MAKE, ...rest },
+    ]): Start[] => {
+      if (!satisfies(user, allowed) || (feature && !features[feature]))
+        return []
+      const start: Start = { id, verbs, ...rest }
       if (!owners) return [start]
-      const place = owners.flatMap((id) => open.get(id) ?? [])[0]
+      const place = owners.flatMap((ownerId) => open.get(ownerId) ?? [])[0]
       if (!place) return []
       const opensForm = Boolean(intent ?? start.opens)
       return [
@@ -326,7 +310,7 @@ export function matchStarts(
   const query = normalizeQuery(text)
   if (!query) return []
   return starts
-    .flatMap((start, index) => {
+    .flatMap((start) => {
       // "tokens" names a token too.
       const named = (words: string) =>
         start.keywords.some(
@@ -340,11 +324,9 @@ export function matchStarts(
       const matched =
         start.id === 'connect-tool' ? toolStart(start, rest ?? query) : start
       const titled = normalizeQuery(matched.title).startsWith(query)
-      return [
-        { start: matched, asked, index, rank: asked ? (titled ? 2 : 1) : 0 },
-      ]
+      return [{ start: matched, asked, rank: asked ? (titled ? 2 : 1) : 0 }]
     })
-    .sort((a, b) => b.rank - a.rank || a.index - b.index)
+    .sort((a, b) => b.rank - a.rank)
     .map(({ start, asked }) => ({ start, asked }))
 }
 

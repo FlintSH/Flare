@@ -4,11 +4,17 @@
  * the page that holds it, so Find never offers a door that won't open.
  * Browser-safe.
  */
-import { allows } from '@/lib/permissions/actions'
 import {
+  ACTION_PERMISSIONS,
+  type Action,
+  allows,
+} from '@/lib/permissions/actions'
+import {
+  type Permission,
   type PermissionSubject,
   hasPermission,
 } from '@/lib/permissions/catalog'
+import { UPLOADER_CLIENT_IDS } from '@/lib/uploads/uploader-clients/catalog'
 
 import type { NewIntent } from '@/hooks/use-new-intent'
 
@@ -52,11 +58,26 @@ interface PlaceRule extends Omit<Place, 'off'> {
   partOf?: string
 }
 
-const can =
-  (...permissions: Parameters<typeof hasPermission>[1][]) =>
-  (user: Subject) =>
-    permissions.every((permission) => hasPermission(user, permission))
-const always = () => true
+export type AccessRule<S extends Subject = Subject> =
+  Permission | Action | ((user: S) => boolean)
+
+export function satisfies<S extends Subject>(
+  user: S,
+  rule?: AccessRule<S>
+): boolean {
+  if (!rule) return true
+  if (typeof rule === 'function') return rule(user)
+  return Object.hasOwn(ACTION_PERMISSIONS, rule)
+    ? allows(user, rule as Action)
+    : hasPermission(user, rule as Permission)
+}
+
+interface PlaceSpec extends Omit<Place, 'id' | 'off'> {
+  allowed?: AccessRule
+  feature?: keyof InstanceFeatures
+  turnOn?: { where: string; href: string; allowed: AccessRule }
+  partOf?: string
+}
 
 /**
  * Whoever can open Users › Invites manages invites there, their own included,
@@ -67,14 +88,20 @@ const invitesInUsers = (user: Subject) =>
   (hasPermission(user, 'invites.create') ||
     hasPermission(user, 'invites.manage'))
 
-/** A card in a section of Profile. */
+const page = (href: string, where = 'Admin') => ({
+  where,
+  href,
+  group: 'Pages' as const,
+})
+
+/** A section or card in Profile. */
 const inProfile = (
   name: string,
-  anchor: string,
+  anchor?: string,
   section = name.toLowerCase()
 ) => ({
-  where: `Profile › ${name}`,
-  href: `/dashboard/profile?section=${section}#${anchor}`,
+  where: anchor ? `Profile › ${name}` : 'Profile',
+  href: `/dashboard/profile?section=${section}${anchor ? `#${anchor}` : ''}`,
   group: 'Your settings' as const,
 })
 
@@ -83,110 +110,79 @@ const inSettings = (name: string, anchor?: string) => ({
   where: `Settings › ${name}`,
   href: `/dashboard/settings?section=${name.toLowerCase()}${anchor ? `#${anchor}` : ''}`,
   group: 'Instance settings' as const,
-  allowed: can('settings.read'),
+  allowed: 'settings.read' as const,
 })
 
-export const PLACES: readonly PlaceRule[] = [
+const PLACE_SPECS: Record<string, PlaceSpec> = {
   // Pages
-  {
-    id: 'files',
+  files: {
     title: 'Files',
-    where: 'Your library',
-    href: '/dashboard',
-    group: 'Pages',
+    ...page('/dashboard', 'Your library'),
     keywords: ['library', 'home', 'uploads', 'folders', 'browse'],
-    allowed: (user) => allows(user, 'viewFiles'),
+    allowed: 'viewFiles',
   },
-  {
-    id: 'upload',
+  upload: {
     title: 'Upload',
-    where: 'Send files',
-    href: '/dashboard/upload',
-    group: 'Pages',
+    ...page('/dashboard/upload', 'Send files'),
     keywords: ['send', 'add files', 'drop'],
-    allowed: (user) => allows(user, 'uploadFiles'),
+    allowed: 'uploadFiles',
   },
-  {
-    id: 'paste',
+  paste: {
     title: 'Paste',
-    where: 'Share text or code',
-    href: '/dashboard/paste',
-    group: 'Pages',
+    ...page('/dashboard/paste', 'Share text or code'),
     keywords: ['pastebin', 'snippet', 'code', 'text', 'gist'],
-    allowed: (user) => allows(user, 'createPaste'),
+    allowed: 'createPaste',
   },
-  {
-    id: 'links',
+  links: {
     title: 'Links',
-    where: 'Short links',
-    href: '/dashboard/urls',
-    group: 'Pages',
+    ...page('/dashboard/urls', 'Short links'),
     keywords: ['shorten', 'short link', 'url', 'redirect', 'qr'],
-    allowed: (user) => allows(user, 'viewLinks'),
+    allowed: 'viewLinks',
   },
-  {
-    id: 'profile',
+  profile: {
     title: 'Profile',
-    where: 'Your account',
-    href: '/dashboard/profile?section=account',
-    group: 'Pages',
+    ...page('/dashboard/profile?section=account', 'Your account'),
     keywords: ['account', 'me', 'preferences'],
-    allowed: always,
   },
-  {
-    id: 'users',
+  users: {
     title: 'Users',
-    where: 'Admin',
-    href: '/dashboard/users',
-    group: 'Pages',
+    ...page('/dashboard/users'),
     keywords: ['accounts', 'members', 'people'],
-    allowed: can('users.read'),
+    allowed: 'users.read',
   },
-  {
-    id: 'roles',
+  roles: {
     title: 'Roles',
-    where: 'Admin',
-    href: '/dashboard/roles',
-    group: 'Pages',
+    ...page('/dashboard/roles'),
     keywords: ['permissions', 'groups', 'access'],
-    allowed: can('roles.manage'),
+    allowed: 'roles.manage',
   },
-  {
-    id: 'audit',
+  audit: {
     title: 'Audit log',
-    where: 'Admin',
-    href: '/dashboard/audit',
-    group: 'Pages',
+    ...page('/dashboard/audit'),
     keywords: ['activity', 'history', 'logs', 'events'],
-    allowed: can('audit.read'),
+    allowed: 'audit.read',
   },
-  {
-    id: 'settings',
+  settings: {
     title: 'Settings',
-    where: 'Admin',
-    href: '/dashboard/settings?section=general',
-    group: 'Pages',
+    ...page('/dashboard/settings?section=general'),
     keywords: ['instance', 'configuration', 'admin'],
-    allowed: can('settings.read'),
+    allowed: 'settings.read',
   },
 
   // Your settings, in the order Profile lists its sections
-  {
-    id: 'identity',
+  identity: {
     title: 'Name, email and avatar',
     ...inProfile('Account', 'profile-identity'),
     keywords: ['username', 'name', 'email', 'avatar', 'photo', 'picture'],
-    allowed: can('profile.update'),
+    allowed: 'profile.update',
   },
-  {
-    id: 'vanity-url',
+  'vanity-url': {
     title: 'Vanity URL',
     ...inProfile('Account', 'vanity-url'),
     keywords: ['custom url', 'link name', 'url id'],
-    allowed: can('profile.update'),
+    allowed: 'profile.update',
   },
-  {
-    id: 'sign-in-security',
+  'sign-in-security': {
     title: 'Two-factor and passkeys',
     ...inProfile('Security', 'sign-in-security'),
     keywords: [
@@ -198,39 +194,31 @@ export const PLACES: readonly PlaceRule[] = [
       'recovery codes',
       'security',
     ],
-    allowed: always,
   },
-  {
-    id: 'password',
+  password: {
     title: 'Password',
     ...inProfile('Security', 'password'),
     keywords: ['change password', 'credentials'],
-    allowed: can('profile.update'),
+    allowed: 'profile.update',
   },
-  {
-    id: 'sessions',
+  sessions: {
     title: 'Active sessions',
     ...inProfile('Security', 'active-sessions'),
     keywords: ['devices', 'sign out everywhere', 'revoke'],
-    allowed: always,
   },
-  {
-    id: 'login-history',
+  'login-history': {
     title: 'Login history',
     ...inProfile('Security', 'login-history'),
     keywords: ['sign-ins', 'logins'],
-    allowed: always,
   },
-  {
-    id: 'upload-profiles',
+  'upload-profiles': {
     title: 'Upload profiles',
     ...inProfile('Uploads', 'upload-profiles'),
     keywords: ['presets', 'recipes', 'saved upload settings'],
-    allowed: can('uploadProfiles.manage'),
+    allowed: 'uploadProfiles.manage',
   },
   // The Default is the first row of the profiles list: this opens its editor.
-  {
-    id: 'upload-defaults',
+  'upload-defaults': {
     title: 'Default upload settings',
     ...inProfile('Uploads', 'upload-profiles'),
     intent: 'default',
@@ -244,98 +232,79 @@ export const PLACES: readonly PlaceRule[] = [
       'default access',
       'default visibility',
     ],
-    allowed: can('uploadProfiles.manage'),
+    allowed: 'uploadProfiles.manage',
   },
   // API tokens, screenshot tools and agents are one list, Connections, and
   // that is the name search gives it. The two below are parts of it.
-  {
-    id: 'connections',
+  connections: {
     title: 'Connections',
     ...inProfile('Integrations', 'connections'),
     keywords: ['api tokens', 'token', 'api key', 'automation', 'scripts'],
-    allowed: can('tokens.manage'),
+    allowed: 'tokens.manage',
   },
-  {
-    id: 'screenshot-tools',
+  'screenshot-tools': {
     partOf: 'connections',
     title: 'Screenshot tools',
     ...inProfile('Integrations', 'connections'),
     keywords: [
-      'sharex',
-      'itake',
-      'flameshot',
-      'spectacle',
-      'bash',
+      ...UPLOADER_CLIENT_IDS,
       'script',
       'uploader',
       'config',
       'upload token',
     ],
-    allowed: (user) => allows(user, 'uploaderTools'),
+    allowed: 'uploaderTools',
   },
-  {
-    id: 'agents',
+  agents: {
     partOf: 'connections',
     title: 'AI agents',
     ...inProfile('Integrations', 'connections'),
     keywords: ['mcp', 'claude', 'chatgpt', 'assistant', 'ai', 'connect'],
-    allowed: can('tokens.manage'),
+    allowed: 'tokens.manage',
     feature: 'agents',
     turnOn: {
       where: 'Settings › Access',
       href: '/dashboard/settings?section=access#mcp-server',
-      allowed: can('settings.security'),
+      allowed: 'settings.security',
     },
   },
-  {
-    id: 'webhooks',
+  webhooks: {
     title: 'Webhooks',
     ...inProfile('Integrations', 'webhooks'),
     keywords: ['notifications', 'events', 'callbacks'],
-    allowed: can('webhooks.manage'),
+    allowed: 'webhooks.manage',
   },
-  {
-    id: 'embeds',
+  embeds: {
     title: 'Embeds',
-    where: 'Profile',
-    href: '/dashboard/profile?section=embeds',
-    group: 'Your settings',
+    ...inProfile('Embeds'),
     keywords: ['discord', 'preview', 'open graph', 'og', 'unfurl', 'card'],
-    allowed: can('files.share'),
+    allowed: 'files.share',
   },
-  {
-    id: 'my-invites',
+  'my-invites': {
     title: 'Invites',
-    where: 'Profile',
-    href: '/dashboard/profile?section=invites',
-    group: 'Your settings',
+    ...inProfile('Invites'),
     keywords: ['invite', 'invitation', 'join', 'friend'],
     allowed: (user) =>
       hasPermission(user, 'invites.create') && !invitesInUsers(user),
   },
-  {
-    id: 'storage-use',
+  'storage-use': {
     title: 'Storage used',
     ...inProfile('Your data', 'storage', 'data'),
     keywords: ['quota', 'space', 'usage', 'disk'],
-    allowed: always,
   },
-  {
-    id: 'export',
+  export: {
     title: 'Export your data',
     ...inProfile('Your data', 'export', 'data'),
     keywords: ['download everything', 'backup', 'takeout', 'zip'],
-    allowed: (user) => allows(user, 'exportAccount'),
+    allowed: 'exportAccount',
   },
-  {
-    id: 'delete-account',
+  'delete-account': {
     title: 'Delete your account',
     ...inProfile('Your data', 'delete-account', 'data'),
     keywords: ['remove account', 'close account'],
-    allowed: can('profile.update'),
+    allowed: 'profile.update',
   },
-  {
-    id: 'manage-tags',
+  'manage-tags': {
     title: 'Tags',
     where: 'Files › Tags',
     href: '/dashboard',
@@ -347,8 +316,7 @@ export const PLACES: readonly PlaceRule[] = [
   },
 
   // Instance settings
-  {
-    id: 'invites',
+  invites: {
     title: 'Invites',
     where: 'Users',
     href: '/dashboard/users?tab=invites',
@@ -356,62 +324,52 @@ export const PLACES: readonly PlaceRule[] = [
     keywords: ['invite', 'invitation', 'join', 'invite links'],
     allowed: invitesInUsers,
   },
-  {
-    id: 'ocr',
+  ocr: {
     title: 'Image search',
     ...inSettings('General', 'image-search'),
     keywords: ['ocr', 'text in images', 'extract text'],
   },
-  {
-    id: 'credits',
+  credits: {
     title: 'Credits footer',
     ...inSettings('General', 'credits'),
     keywords: ['footer', 'github link'],
   },
-  {
-    id: 'version',
+  version: {
     title: 'Version and updates',
     ...inSettings('General', 'instance-information'),
     keywords: ['update', 'release', 'about', 'version'],
   },
-  {
-    id: 'registration',
+  registration: {
     title: 'Registration',
     ...inSettings('Access', 'registration'),
     keywords: ['sign up', 'signups', 'open registration', 'new accounts'],
   },
-  {
-    id: 'invite-rules',
+  'invite-rules': {
     title: 'Who can invite',
     ...inSettings('Access', 'invites'),
     keywords: ['invite limits', 'everyone can invite'],
   },
-  {
-    id: 'sso',
+  sso: {
     title: 'Single sign-on',
     ...inSettings('Access', 'single-sign-on'),
     keywords: ['sso', 'oidc', 'oauth', 'openid', 'authentik', 'keycloak'],
   },
-  {
-    id: 'mcp',
+  mcp: {
     title: 'MCP server',
     ...inSettings('Access', 'mcp-server'),
     keywords: ['agents', 'ai', 'mcp', 'claude'],
   },
-  {
-    id: 'file-storage',
+  'file-storage': {
     title: 'File storage',
     ...inSettings('Storage', 'file-storage'),
     keywords: ['s3', 'bucket', 'local', 'max upload size', 'limit'],
   },
-  {
-    id: 'quotas',
+  quotas: {
     title: 'Storage quotas',
     ...inSettings('Storage', 'storage-quotas'),
     keywords: ['quota', 'limits', 'space'],
   },
-  {
-    id: 'appearance',
+  appearance: {
     title: 'Branding and themes',
     ...inSettings('Appearance'),
     keywords: [
@@ -425,19 +383,28 @@ export const PLACES: readonly PlaceRule[] = [
       'studio',
     ],
   },
-  {
-    id: 'custom-css',
+  'custom-css': {
     title: 'Custom CSS and head HTML',
     ...inSettings('Appearance', 'advanced-styles'),
     keywords: ['css', 'html', 'styles', 'analytics'],
   },
-  {
-    id: 'email',
+  email: {
     title: 'Email',
     ...inSettings('Email'),
     keywords: ['smtp', 'mail', 'password reset', 'verification', 'recovery'],
   },
-]
+}
+
+export const PLACES: readonly PlaceRule[] = Object.entries(PLACE_SPECS).map(
+  ([id, { allowed, turnOn, ...spec }]) => ({
+    id,
+    ...spec,
+    allowed: (user) => satisfies(user, allowed),
+    ...(turnOn && {
+      turnOn: { ...turnOn, allowed: (user) => satisfies(user, turnOn.allowed) },
+    }),
+  })
+)
 
 /**
  * The places this person can open. A place whose feature the instance has
@@ -528,9 +495,9 @@ export function matchPlaces(places: readonly Place[], text: string, limit = 6) {
   if (!query) return []
   const listed = new Set<string>()
   return places
-    .map((place, index) => ({ place, index, score: placeScore(place, query) }))
+    .map((place) => ({ place, score: placeScore(place, query) }))
     .filter(({ score }) => score > 0)
-    .sort((a, b) => b.score - a.score || a.index - b.index)
+    .sort((a, b) => b.score - a.score)
     .filter(({ place }) => {
       const leadsTo = destination(place)
       if (listed.has(leadsTo)) return false
