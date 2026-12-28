@@ -69,12 +69,13 @@ export function responseSentCheck(
  * each client that connects directly as itself. A header the request carries
  * wins: a proxy's, or one a client that reaches the port directly sends.
  */
-function addSocketAddress(
-  headers: Headers,
-  address: string | null | undefined
+function setSocketAddressIfMissing(
+  request: Request,
+  server: ConnectionControl
 ) {
-  if (address && !headers.has('x-forwarded-for'))
-    headers.set('x-forwarded-for', address)
+  if (request.headers.has('x-forwarded-for')) return
+  const address = server.requestIP(request)?.address
+  if (address) request.headers.set('x-forwarded-for', address)
 }
 
 function hasBody(request: Request) {
@@ -178,7 +179,7 @@ export function createRequestHandler(
   limits: ConnectionLimits = CONNECTION_LIMITS
 ): (request: Request, server: ConnectionControl) => Promise<Response> {
   return async (request, server) => {
-    addSocketAddress(request.headers, server.requestIP(request)?.address)
+    setSocketAddressIfMissing(request, server)
     server.timeout(request, 0)
     let answered = false
     let late: ReturnType<typeof setTimeout> | undefined

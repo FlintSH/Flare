@@ -6,7 +6,8 @@ import { loggers } from '@/lib/logger'
 import { type CorsKind, applyCors } from './cors'
 import { AccessError, HttpError, InvalidInput } from './errors'
 import { failureAnswer } from './prisma'
-import { mediaType } from './request'
+import { hasNullByteInPath, mediaType } from './request'
+import { rawJsonResponse } from './response'
 
 /** How one family of routes answers errors; the handlers only throw. */
 export interface RouteContract {
@@ -62,20 +63,29 @@ export function routes(template: string, contract: RouteContract = {}) {
   ): RouteHandler<Context> {
     const settings = { ...contract, ...overrides }
     const { action, ...audit } = settings.audit ?? {}
+    const defaultHeaders = settings.headers
+      ? Object.entries(settings.headers)
+      : []
+    const corsKind = settings.cors ?? 'token'
+    const dynamicAction = typeof action === 'function' ? action : null
+    const staticAuditOptions =
+      typeof action === 'function'
+        ? null
+        : { route: template, ...audit, action }
     return ((request: Request, context: Context) =>
       auditRequest(
         request,
-        {
+        staticAuditOptions ?? {
           route: template,
           ...audit,
-          action: typeof action === 'function' ? action(request) : action,
+          action: dynamicAction!(request),
         },
         async () => {
           let response: Response
           try {
             // PostgreSQL can't store a null byte, so no name or ID has one.
             // Looking one up would fail instead of finding nothing.
-            if (request.url.split('?', 1)[0].includes('%00'))
+            if (hasNullByteInPath(request.url))
               throw new HttpError(404, 'Not found')
             const value = await handle(request, context)
             response =
@@ -83,7 +93,7 @@ export function routes(template: string, contract: RouteContract = {}) {
                 ? value
                 : settings.respond
                   ? settings.respond(value)
-                  : Response.json(value)
+                  : rawJsonResponse(JSON.stringify(value))
           } catch (error) {
             response = errorResponse(
               error,
@@ -91,8 +101,10 @@ export function routes(template: string, contract: RouteContract = {}) {
               `${request.method} ${template}`
             )
           }
-          for (const [name, value] of Object.entries(settings.headers ?? {}))
+          for (let i = 0; i < defaultHeaders.length; i++) {
+            const [name, value] = defaultHeaders[i]
             if (!response.headers.has(name)) response.headers.set(name, value)
+          }
           // JSON answers are private unless a handler says otherwise. File
           // bytes, which carry Content-Disposition, keep what their route
           // chose, even none: a public JSON file is still a file.
@@ -102,7 +114,7 @@ export function routes(template: string, contract: RouteContract = {}) {
             mediaType(response) === 'application/json'
           )
             response.headers.set('Cache-Control', 'private, no-store')
-          return applyCors(request, response, settings.cors ?? 'token')
+          return applyCors(request, response, corsKind)
         }
       )) as RouteHandler<Context>
   }

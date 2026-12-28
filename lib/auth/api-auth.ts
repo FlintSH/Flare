@@ -10,10 +10,11 @@ import {
 import { viaDirectPool } from '@/lib/database/pg'
 import { prisma } from '@/lib/database/prisma'
 import { getEmailConfig } from '@/lib/email/config'
+import { requestPathname } from '@/lib/http/request'
+import { requiredApiScope } from '@/lib/integrations/bearer-routes'
 import {
   TOKEN_PREFIX,
   hashApiToken,
-  tokenAllowsRequest,
   tokenUsable,
 } from '@/lib/integrations/tokens'
 import type { RoleSummary } from '@/lib/permissions/catalog'
@@ -28,6 +29,7 @@ import {
   loadAccount,
   sessionAccount,
 } from './account'
+import { accountForSession } from './server'
 
 export type AuthenticatedUser = {
   id: string
@@ -143,15 +145,18 @@ export async function getAuthenticatedUser(
   req: Request
 ): Promise<AuthenticatedUser | null> {
   // HTTP authentication schemes are case-insensitive; token values are not.
-  const suppliedToken = /^Bearer +(.+)$/i.exec(
-    req.headers.get('authorization') ?? ''
-  )?.[1]
+  const authHeader = req.headers.get('authorization')
+  const suppliedToken = authHeader
+    ? /^Bearer +(.+)$/i.exec(authHeader)?.[1]
+    : undefined
   // A named bearer token always uses its own authority, even if cookies coexist.
   if (suppliedToken?.startsWith(TOKEN_PREFIX)) {
+    const requiredScope = requiredApiScope(req.method, requestPathname(req))
+    if (!requiredScope) return null
     const result = await findToken(hashApiToken(suppliedToken))
     const found = result.found
     const token = found?.token
-    if (!token || !tokenUsable(token) || !tokenAllowsRequest(token.scopes, req))
+    if (!token || !tokenUsable(token) || !token.scopes.includes(requiredScope))
       return null
     const emailConfig = result.direct
       ? (noteRequestConfigRevision(result.configRev),
@@ -168,9 +173,21 @@ export async function getAuthenticatedUser(
       !token.lastUsedAt ||
       now.getTime() - token.lastUsedAt.getTime() >= LAST_USED_TOUCH_INTERVAL_MS
     ) {
-      await prisma.apiToken
-        .update({ where: { id: token.id }, data: { lastUsedAt: now } })
-        .catch(() => {})
+      const cutoff = new Date(now.getTime() - LAST_USED_TOUCH_INTERVAL_MS)
+      await viaDirectPool<unknown>(
+        (query) =>
+          query(
+            `UPDATE "ApiToken" SET "lastUsedAt" = $2::text::timestamptz AT TIME ZONE 'UTC'
+             WHERE "id" = $1 AND ("lastUsedAt" IS NULL OR "lastUsedAt" < $3::text::timestamptz AT TIME ZONE 'UTC')`,
+            [token.id, now.toISOString(), cutoff.toISOString()],
+            'write'
+          ),
+        () =>
+          prisma.apiToken.update({
+            where: { id: token.id },
+            data: { lastUsedAt: now },
+          })
+      ).catch(() => {})
     }
     return {
       ...authenticated(account, 'token'),
@@ -183,8 +200,11 @@ export async function getAuthenticatedUser(
     }
   }
   const session = await getAccessSession(req)
-  if (session?.user)
+  if (session?.user) {
+    const cached = accountForSession(session)
+    if (cached) return authenticated(cached, 'session')
     return accountUser(await sessionAccount(session.user.id), 'session')
+  }
   if (suppliedToken)
     return accountUser(
       await loadAccount({ uploadToken: suppliedToken }),

@@ -1,15 +1,84 @@
 import { Hono } from 'hono'
+import type { Params, Result, Router } from 'hono/router'
 import { TrieRouter } from 'hono/router/trie-router'
 
 import { canonicalPathRedirect } from '@/lib/http/canonical-path'
 import { compressResponse } from '@/lib/http/compression'
 import { headResponse } from '@/lib/http/head'
 import { failureAnswer } from '@/lib/http/prisma'
+import { requestPathname } from '@/lib/http/request'
 import { loggers } from '@/lib/logger'
+import { withRequestContext } from '@/lib/runtime/request-scope'
 
+import { responseSentCheck } from './connections'
 import { renderServerErrorPage } from './html/error-page'
-import { applySecurityHeaders, createServerMiddleware } from './middleware'
+import {
+  applySecurityHeaders,
+  evaluatePageMiddleware,
+  shouldRunPageMiddleware,
+} from './middleware'
 import { registerRoutes } from './routes'
+import { serveStaticAsset } from './static'
+
+const EMPTY_PARAMS: Params = Object.freeze(Object.create(null))
+
+/**
+ * O(1) lookup for unguarded static `ALL` routes (which in Flare always answer
+ * every HTTP method without calling `next()`), falling back to `TrieRouter`
+ * for parameterized, wildcard, or multi-handler routes.
+ */
+class HybridRouter<T> implements Router<T> {
+  name = 'HybridRouter'
+  private readonly fallback = new TrieRouter<T>()
+  private readonly globalHandlers: [T, Params][] = []
+  private readonly staticResults = new Map<string, Result<T>>()
+  private readonly seenStaticPaths = new Set<string>()
+  private hasNonGlobal = false
+
+  add(method: string, path: string, handler: T): void {
+    const isGlobalWildcard = method === 'ALL' && (path === '*' || path === '/*')
+    if (isGlobalWildcard) {
+      this.fallback.add(method, path, handler)
+      if (!this.hasNonGlobal) {
+        this.globalHandlers.push([handler, EMPTY_PARAMS])
+      } else {
+        this.staticResults.clear()
+      }
+      return
+    }
+
+    const isStatic =
+      !path.includes(':') &&
+      !path.includes('*') &&
+      !path.includes('?') &&
+      !path.includes('{')
+    const canFastPath =
+      method === 'ALL' &&
+      isStatic &&
+      !this.seenStaticPaths.has(path) &&
+      this.fallback.match('GET', path)[0].length === this.globalHandlers.length
+
+    this.fallback.add(method, path, handler)
+    this.hasNonGlobal = true
+
+    if (isStatic) {
+      this.seenStaticPaths.add(path)
+      if (canFastPath) {
+        this.staticResults.set(path, [
+          [...this.globalHandlers, [handler, EMPTY_PARAMS]],
+        ])
+      } else {
+        this.staticResults.delete(path)
+      }
+    }
+  }
+
+  match(method: string, path: string): Result<T> {
+    const hit = this.staticResults.get(path)
+    if (hit) return hit
+    return this.fallback.match(method, path)
+  }
+}
 
 function isApiPath(pathname: string) {
   return pathname.startsWith('/api/') || pathname.startsWith('/_flare/')
@@ -17,39 +86,76 @@ function isApiPath(pathname: string) {
 
 export function createApp(): Hono {
   // Hono's default first tries a router that can't hold Flare's routes, then
-  // ends up with this one.
-  const app = new Hono({ router: new TrieRouter() })
+  // ends up with TrieRouter; HybridRouter keeps TrieRouter as fallback while
+  // resolving static routes in O(1).
+  const app = new Hono({ router: new HybridRouter() })
 
-  // Before anything else reads the path: `/dashboard/` and `/api/files//x`
-  // move to the one address each route has.
+  // Unified root middleware: canonicalize path, serve static assets, enforce
+  // page auth redirects, run routes in RequestContext, stamp security headers
+  // in place, compress eligible responses, and finalize HEAD responses.
   app.use('*', async (c, next) => {
-    const redirect = canonicalPathRedirect(c.req.raw)
-    if (redirect) {
-      c.res = applySecurityHeaders(new URL(c.req.raw.url).pathname, redirect)
+    const rawRequest = c.req.raw
+    const pathname = requestPathname(rawRequest)
+
+    // Before anything else reads the path: `/dashboard/` and `/api/files//x`
+    // move to the one address each route has.
+    const canonicalRedirect = canonicalPathRedirect(rawRequest, pathname)
+    if (canonicalRedirect) {
+      applySecurityHeaders(pathname, canonicalRedirect)
+      c.res = canonicalRedirect
       return
     }
-    await next()
-    // Hono answers HEAD with the GET response's headers and drops its body.
-    // Declare the length GET sends, and stop a stream behind the body.
-    if (c.req.raw.method === 'HEAD') c.res = await headResponse(c.res)
-  })
 
-  // Every answer leaves through here: pages and JSON go out gzipped to a
-  // client that accepts it.
-  app.use('*', async (c, next) => {
-    await next()
-    const response = await compressResponse(c.req.raw, c.res)
-    if (response === c.res) return
-    // Hono copies the previous answer's headers onto a new one, which would
-    // put back the uncompressed Content-Length.
-    c.res = undefined
-    c.res = response
-  })
+    // Serve built Vite assets and public files before page middleware.
+    if (rawRequest.method === 'GET' || rawRequest.method === 'HEAD') {
+      const staticPending = serveStaticAsset(rawRequest, pathname)
+      if (staticPending !== null) {
+        const staticResponse = await staticPending
+        if (staticResponse) {
+          applySecurityHeaders(pathname, staticResponse)
+          let finalRes = await compressResponse(rawRequest, staticResponse)
+          if (rawRequest.method === 'HEAD')
+            finalRes = await headResponse(finalRes)
+          c.res = finalRes
+          return
+        }
+      }
+    }
 
-  app.use('*', createServerMiddleware())
+    if (shouldRunPageMiddleware(pathname)) {
+      const authRedirect = await evaluatePageMiddleware(rawRequest, pathname)
+      if (authRedirect) {
+        applySecurityHeaders(pathname, authRedirect)
+        let finalRes = await compressResponse(rawRequest, authRedirect)
+        if (rawRequest.method === 'HEAD')
+          finalRes = await headResponse(finalRes)
+        c.res = finalRes
+        return
+      }
+    }
+
+    // `c.env` is the Bun server, which knows the request it was handed.
+    const responseSent = responseSentCheck(c.env, rawRequest)
+    await withRequestContext(rawRequest, responseSent, next)
+
+    const original = c.res
+    if (original) {
+      applySecurityHeaders(pathname, original)
+      let finalRes = await compressResponse(rawRequest, original)
+      // Hono answers HEAD with the GET response's headers and drops its body.
+      // Declare the length GET sends, and stop a stream behind the body.
+      if (rawRequest.method === 'HEAD') finalRes = await headResponse(finalRes)
+      if (finalRes !== original) {
+        // Hono copies the previous answer's headers onto a new one, which would
+        // put back the uncompressed Content-Length.
+        c.res = undefined
+        c.res = finalRes
+      }
+    }
+  })
 
   app.onError(async (error, c) => {
-    const pathname = new URL(c.req.raw.url).pathname
+    const pathname = requestPathname(c.req.raw)
     loggers.api.error(
       `Unhandled server error on ${c.req.method} ${pathname}`,
       error

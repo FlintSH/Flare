@@ -1,14 +1,14 @@
 import type { PaginationMeta } from '@/types/dto/api-responses'
 
 export function apiResponse<T>(data: T): Response {
-  return Response.json({ data, success: true })
+  return rawJsonResponse(JSON.stringify({ data, success: true }))
 }
 
 export function paginatedResponse<T>(
   data: T,
   pagination: PaginationMeta
 ): Response {
-  return Response.json({ data, pagination, success: true })
+  return rawJsonResponse(JSON.stringify({ data, pagination, success: true }))
 }
 
 /** Sends pre-serialized JSON with its exact UTF-8 Content-Length. */

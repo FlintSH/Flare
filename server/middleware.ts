@@ -1,13 +1,8 @@
-import type { MiddlewareHandler } from 'hono'
-
+import { requestPathname } from '@/lib/http/request'
 import { checkAuthentication } from '@/lib/middleware/auth-checker'
 import { PUBLIC_PATHS, isFileUrlPath } from '@/lib/middleware/constants'
 import { CONSENT_PATH } from '@/lib/oauth/constants'
-import { withRequestContext } from '@/lib/runtime/request-scope'
 import { isSetupPath } from '@/lib/setup/navigation'
-
-import { responseSentCheck } from './connections'
-import { serveStaticAsset } from './static'
 
 const GLOBAL_SECURITY_HEADERS: ReadonlyArray<readonly [string, string]> = [
   ['X-Content-Type-Options', 'nosniff'],
@@ -36,9 +31,9 @@ export function shouldRunPageMiddleware(pathname: string): boolean {
  * waiting agent sign-in; null when the request may go on to its route.
  */
 export async function evaluatePageMiddleware(
-  request: Request
+  request: Request,
+  pathname = requestPathname(request)
 ): Promise<Response | null> {
-  const { pathname } = new URL(request.url)
   if (
     !shouldRunPageMiddleware(pathname) ||
     pathname.startsWith('/u/') ||
@@ -55,75 +50,41 @@ export function applySecurityHeaders(
   pathname: string,
   response: Response
 ): Response {
-  const headersToSet: Array<readonly [string, string]> = [
-    ...GLOBAL_SECURITY_HEADERS,
-  ]
+  const { headers } = response
+  for (let i = 0; i < GLOBAL_SECURITY_HEADERS.length; i++) {
+    const [name, value] = GLOBAL_SECURITY_HEADERS[i]
+    headers.set(name, value)
+  }
 
   if (pathname === '/auth' || pathname.startsWith('/auth/')) {
-    headersToSet.push(['Referrer-Policy', 'no-referrer'])
-    headersToSet.push(['Cache-Control', 'no-store'])
+    headers.set('Referrer-Policy', 'no-referrer')
+    headers.set('Cache-Control', 'no-store')
   }
 
   // The consent screen is never shown inside another page, Flare's own
   // included: a frame could cover it and borrow the click that approves.
   if (pathname === CONSENT_PATH) {
-    headersToSet.push(['X-Frame-Options', 'DENY'])
-    headersToSet.push(['Content-Security-Policy', "frame-ancestors 'none'"])
+    headers.set('X-Frame-Options', 'DENY')
+    headers.set('Content-Security-Policy', "frame-ancestors 'none'")
   }
 
   if (
     pathname === '/api/oauth/authorize' ||
     pathname.startsWith('/api/oauth/authorize/')
   ) {
-    headersToSet.push(['X-Frame-Options', 'DENY'])
-    headersToSet.push(['Referrer-Policy', 'no-referrer'])
-    headersToSet.push(['Cache-Control', 'no-store'])
+    headers.set('X-Frame-Options', 'DENY')
+    headers.set('Referrer-Policy', 'no-referrer')
+    headers.set('Cache-Control', 'no-store')
   }
 
   if (pathname.startsWith('/api/mcp/transfer/')) {
-    headersToSet.push(['Referrer-Policy', 'no-referrer'])
-    headersToSet.push(['Cache-Control', 'no-store'])
+    headers.set('Referrer-Policy', 'no-referrer')
+    headers.set('Cache-Control', 'no-store')
   }
 
   if (pathname.startsWith('/api/auth/email/')) {
-    headersToSet.push(['Cache-Control', 'no-store'])
+    headers.set('Cache-Control', 'no-store')
   }
 
-  for (const [name, value] of headersToSet) response.headers.set(name, value)
   return response
-}
-
-/**
- * Root Hono middleware: serves static assets, sends signed-out visitors of app
- * pages to sign in, runs everything else inside the request's context and
- * stamps security headers onto every response.
- */
-export function createServerMiddleware(): MiddlewareHandler {
-  return async (c, next) => {
-    const rawRequest = c.req.raw
-    const { pathname } = new URL(rawRequest.url)
-
-    // Serve built Vite assets and public files before page middleware.
-    if (rawRequest.method === 'GET' || rawRequest.method === 'HEAD') {
-      const staticResponse = await serveStaticAsset(rawRequest, pathname)
-      if (staticResponse) {
-        c.res = applySecurityHeaders(pathname, staticResponse)
-        return
-      }
-    }
-
-    const redirect = await evaluatePageMiddleware(rawRequest)
-    if (redirect) {
-      c.res = applySecurityHeaders(pathname, redirect)
-      return
-    }
-
-    // `c.env` is the Bun server, which knows the request it was handed.
-    const responseSent = responseSentCheck(c.env, rawRequest)
-    await withRequestContext(rawRequest, responseSent, next)
-
-    if (c.res) {
-      c.res = applySecurityHeaders(pathname, c.res)
-    }
-  }
 }

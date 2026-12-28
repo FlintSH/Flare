@@ -2,7 +2,7 @@ import { setAuditActor } from '@/lib/audit'
 import type { Permission, RoleSummary } from '@/lib/permissions/catalog'
 import { getRequestContext, oncePerRequest } from '@/lib/runtime/request-scope'
 
-import { findSignIn } from './account'
+import { type Account, findSignIn } from './account'
 import { type AuthJWT, getToken } from './jwt'
 import { noteSessionActivity } from './sessions'
 
@@ -25,6 +25,15 @@ export interface Session {
   expires: string
 }
 
+const sessionAccounts = new WeakMap<Session, Account>()
+
+/**
+ * The live account loaded alongside `session` by `sessionFor`, when available.
+ */
+export function accountForSession(session: Session): Account | undefined {
+  return sessionAccounts.get(session)
+}
+
 /**
  * The session a sign-in cookie's token stands for, from the live account row
  * and browser session record, or null once it has ended. Records the audit actor.
@@ -42,7 +51,7 @@ export async function sessionFor(token: AuthJWT): Promise<Session | null> {
 
   await noteSessionActivity(browserSession)
   setAuditActor({ id: account.id, name: account.name })
-  return {
+  const session: Session = {
     expires: browserSession.expiresAt.toISOString(),
     user: {
       id: account.id,
@@ -58,6 +67,8 @@ export async function sessionFor(token: AuthJWT): Promise<Session | null> {
       sessionId: browserSession.id,
     },
   }
+  sessionAccounts.set(session, account)
+  return session
 }
 
 async function resolveSessionForRequest(
@@ -77,7 +88,7 @@ export async function getServerSession(
 ): Promise<Session | null> {
   const activeContext = getRequestContext()
   const req = request ?? activeContext?.request
-  if (!req) return null
+  if (!req || !req.headers.get('cookie')) return null
 
   if (!request || request === activeContext?.request) {
     return oncePerRequest('auth:session', () => resolveSessionForRequest(req))
