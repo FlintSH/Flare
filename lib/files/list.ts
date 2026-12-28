@@ -155,40 +155,43 @@ function getUnfilteredListWithSignInSql(sortBy: string): string {
       SELECT si.*,
         (SELECT COUNT(*)::int FROM "File" f WHERE si."id" IS NOT NULL AND f."userId" = $2) AS "__total",
         COALESCE((
-          SELECT json_agg(json_build_object(
-            'id', f.id, 'name', f.name, 'urlPath', f."urlPath",
-            'mimeType', f."mimeType", 'size', f.size,
-            'uploadedAt', to_char(f."uploadedAt", 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),
-            'visibility', f.visibility, 'views', f.views, 'downloads', f.downloads,
-            'folderId', folder.id,
-            'user', json_build_object('urlId', si."urlId"),
-            'tags', COALESCE((
-              SELECT json_agg(json_build_object('id', tag.id, 'name', tag.name)
-                ORDER BY tag."normalizedName")
-              FROM "VaultFileTag" ft JOIN "VaultTag" tag ON tag.id = ft."tagId"
-              WHERE ft."fileId" = f.id AND ft.excluded = false
-                AND tag."userId" = f."userId"), '[]'::json),
-            'hasPassword', COALESCE(f.password, '') <> '',
-            'expiresAt', to_char(exp."scheduledAt", 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),
-            'expiryAction', CASE
-              WHEN exp."scheduledAt" IS NULL THEN NULL
-              WHEN exp.action IN ('DELETE', 'SET_PRIVATE') THEN exp.action
-              ELSE 'DELETE'
-            END
-          ) ORDER BY ${place} ${direction}, f.id)
-          FROM ids JOIN "File" f ON f.id = ids.id
-          LEFT JOIN "VaultFolder" folder
-            ON folder.id = f."vaultFolderId" AND folder."userId" = f."userId"
-          LEFT JOIN LATERAL (
-            SELECT job."scheduledAt", job.payload ->> 'action' AS action
-            FROM "Event" job
-            WHERE job.payload ->> 'fileId' = f.id
-              AND jsonb_typeof(job.payload -> 'fileId') = 'string'
-              AND job.type IN ('file.schedule-expiration', 'file.expired')
-              AND job.status IN ('SCHEDULED', 'PENDING', 'PROCESSING')
-              AND job."scheduledAt" IS NOT NULL
-            ORDER BY job."scheduledAt" ASC LIMIT 1
-          ) exp ON true
+          SELECT json_agg(row_data)
+          FROM (
+            SELECT f.id, f.name, f."urlPath", f."mimeType", f.size,
+              to_char(f."uploadedAt", 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS "uploadedAt",
+              f.visibility, f.views, f.downloads, folder.id AS "folderId",
+              ('{"urlId":' || to_json(si."urlId")::text || '}')::json AS "user",
+              COALESCE((
+                SELECT json_agg(t) FROM (
+                  SELECT tag.id, tag.name
+                  FROM "VaultFileTag" ft JOIN "VaultTag" tag ON tag.id = ft."tagId"
+                  WHERE ft."fileId" = f.id AND ft.excluded = false
+                    AND tag."userId" = f."userId"
+                  ORDER BY tag."normalizedName"
+                ) t
+              ), '[]'::json) AS tags,
+              COALESCE(f.password, '') <> '' AS "hasPassword",
+              to_char(exp."scheduledAt", 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS "expiresAt",
+              CASE
+                WHEN exp."scheduledAt" IS NULL THEN NULL
+                WHEN exp.action IN ('DELETE', 'SET_PRIVATE') THEN exp.action
+                ELSE 'DELETE'
+              END AS "expiryAction"
+            FROM ids JOIN "File" f ON f.id = ids.id
+            LEFT JOIN "VaultFolder" folder
+              ON folder.id = f."vaultFolderId" AND folder."userId" = f."userId"
+            LEFT JOIN LATERAL (
+              SELECT job."scheduledAt", job.payload ->> 'action' AS action
+              FROM "Event" job
+              WHERE job.payload ->> 'fileId' = f.id
+                AND jsonb_typeof(job.payload -> 'fileId') = 'string'
+                AND job.type IN ('file.schedule-expiration', 'file.expired')
+                AND job.status IN ('SCHEDULED', 'PENDING', 'PROCESSING')
+                AND job."scheduledAt" IS NOT NULL
+              ORDER BY job."scheduledAt" ASC LIMIT 1
+            ) exp ON true
+            ORDER BY ${place} ${direction}, f.id
+          ) row_data
         ), '[]')::text AS "__files"
       FROM (SELECT 1) AS _
       LEFT JOIN signin si ON true`
@@ -287,7 +290,7 @@ function getUnfilteredListSql(sortBy: string, hasOwner: boolean): string {
     const direction = sort.direction
     const ownerExpr = hasOwner
       ? '$5::json'
-      : `(SELECT json_build_object('urlId', "urlId") FROM "User" WHERE id = $2)`
+      : `(SELECT ('{"urlId":' || to_json("urlId")::text || '}')::json FROM "User" WHERE id = $2)`
     sql = `
       WITH ids AS MATERIALIZED (
         SELECT f.id FROM "File" f
@@ -296,40 +299,43 @@ function getUnfilteredListSql(sortBy: string, hasOwner: boolean): string {
         ORDER BY ${place} ${direction}, f.id LIMIT $3::int OFFSET $4::bigint
       )
       SELECT (SELECT COUNT(*)::int FROM "File" f WHERE f."userId" = $2) AS total,
-        COALESCE(json_agg(json_build_object(
-          'id', f.id, 'name', f.name, 'urlPath', f."urlPath",
-          'mimeType', f."mimeType", 'size', f.size,
-          'uploadedAt', to_char(f."uploadedAt", 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),
-          'visibility', f.visibility, 'views', f.views, 'downloads', f.downloads,
-          'folderId', folder.id,
-          'user', ${ownerExpr},
-          'tags', COALESCE((
-            SELECT json_agg(json_build_object('id', tag.id, 'name', tag.name)
-              ORDER BY tag."normalizedName")
-            FROM "VaultFileTag" ft JOIN "VaultTag" tag ON tag.id = ft."tagId"
-            WHERE ft."fileId" = f.id AND ft.excluded = false
-              AND tag."userId" = f."userId"), '[]'::json),
-          'hasPassword', COALESCE(f.password, '') <> '',
-          'expiresAt', to_char(exp."scheduledAt", 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),
-          'expiryAction', CASE
+        COALESCE(json_agg(row_data), '[]')::text AS files
+      FROM (
+        SELECT f.id, f.name, f."urlPath", f."mimeType", f.size,
+          to_char(f."uploadedAt", 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS "uploadedAt",
+          f.visibility, f.views, f.downloads, folder.id AS "folderId",
+          ${ownerExpr} AS "user",
+          COALESCE((
+            SELECT json_agg(t) FROM (
+              SELECT tag.id, tag.name
+              FROM "VaultFileTag" ft JOIN "VaultTag" tag ON tag.id = ft."tagId"
+              WHERE ft."fileId" = f.id AND ft.excluded = false
+                AND tag."userId" = f."userId"
+              ORDER BY tag."normalizedName"
+            ) t
+          ), '[]'::json) AS tags,
+          COALESCE(f.password, '') <> '' AS "hasPassword",
+          to_char(exp."scheduledAt", 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS "expiresAt",
+          CASE
             WHEN exp."scheduledAt" IS NULL THEN NULL
             WHEN exp.action IN ('DELETE', 'SET_PRIVATE') THEN exp.action
             ELSE 'DELETE'
-          END
-        ) ORDER BY ${place} ${direction}, f.id), '[]')::text AS files
-      FROM ids JOIN "File" f ON f.id = ids.id
-      LEFT JOIN "VaultFolder" folder
-        ON folder.id = f."vaultFolderId" AND folder."userId" = f."userId"
-      LEFT JOIN LATERAL (
-        SELECT job."scheduledAt", job.payload ->> 'action' AS action
-        FROM "Event" job
-        WHERE job.payload ->> 'fileId' = f.id
-          AND jsonb_typeof(job.payload -> 'fileId') = 'string'
-          AND job.type IN ('file.schedule-expiration', 'file.expired')
-          AND job.status IN ('SCHEDULED', 'PENDING', 'PROCESSING')
-          AND job."scheduledAt" IS NOT NULL
-        ORDER BY job."scheduledAt" ASC LIMIT 1
-      ) exp ON true`
+          END AS "expiryAction"
+        FROM ids JOIN "File" f ON f.id = ids.id
+        LEFT JOIN "VaultFolder" folder
+          ON folder.id = f."vaultFolderId" AND folder."userId" = f."userId"
+        LEFT JOIN LATERAL (
+          SELECT job."scheduledAt", job.payload ->> 'action' AS action
+          FROM "Event" job
+          WHERE job.payload ->> 'fileId' = f.id
+            AND jsonb_typeof(job.payload -> 'fileId') = 'string'
+            AND job.type IN ('file.schedule-expiration', 'file.expired')
+            AND job.status IN ('SCHEDULED', 'PENDING', 'PROCESSING')
+            AND job."scheduledAt" IS NOT NULL
+          ORDER BY job."scheduledAt" ASC LIMIT 1
+        ) exp ON true
+        ORDER BY ${place} ${direction}, f.id
+      ) row_data`
     unfilteredListSqlCache.set(key, sql)
   }
   return sql
@@ -548,44 +554,47 @@ async function readFilePageRaw(
   const ownerJson =
     typeof ownerUrlId === 'string'
       ? Prisma.sql`${JSON.stringify({ urlId: ownerUrlId })}::json`
-      : Prisma.sql`(SELECT json_build_object('urlId', "urlId") FROM "User" WHERE id = ${userId})`
+      : Prisma.sql`(SELECT ('{"urlId":' || to_json("urlId")::text || '}')::json FROM "User" WHERE id = ${userId})`
   const statement = Prisma.sql`
     WITH ${ids}
     SELECT (SELECT COUNT(*)::int ${total}) AS total,
-      COALESCE(json_agg(json_build_object(
-        'id', f.id, 'name', f.name, 'urlPath', f."urlPath",
-        'mimeType', f."mimeType", 'size', f.size,
-        'uploadedAt', ${isoUtc(Prisma.sql`f."uploadedAt"`)},
-        'visibility', f.visibility, 'views', f.views, 'downloads', f.downloads,
-        'folderId', folder.id,
-        'user', ${ownerJson},
-        'tags', COALESCE((
-          SELECT json_agg(json_build_object('id', tag.id, 'name', tag.name)
-            ORDER BY tag."normalizedName")
-          FROM "VaultFileTag" ft JOIN "VaultTag" tag ON tag.id = ft."tagId"
-          WHERE ft."fileId" = f.id AND ft.excluded = false
-            AND tag."userId" = f."userId"), '[]'::json),
-        'hasPassword', COALESCE(f.password, '') <> '',
-        'expiresAt', ${isoUtc(Prisma.sql`exp."scheduledAt"`)},
-        'expiryAction', CASE
+      COALESCE(json_agg(row_data), '[]')::text AS files
+    FROM (
+      SELECT f.id, f.name, f."urlPath", f."mimeType", f.size,
+        ${isoUtc(Prisma.sql`f."uploadedAt"`)} AS "uploadedAt",
+        f.visibility, f.views, f.downloads, folder.id AS "folderId",
+        ${ownerJson} AS "user",
+        COALESCE((
+          SELECT json_agg(t) FROM (
+            SELECT tag.id, tag.name
+            FROM "VaultFileTag" ft JOIN "VaultTag" tag ON tag.id = ft."tagId"
+            WHERE ft."fileId" = f.id AND ft.excluded = false
+              AND tag."userId" = f."userId"
+            ORDER BY tag."normalizedName"
+          ) t
+        ), '[]'::json) AS tags,
+        COALESCE(f.password, '') <> '' AS "hasPassword",
+        ${isoUtc(Prisma.sql`exp."scheduledAt"`)} AS "expiresAt",
+        CASE
           WHEN exp."scheduledAt" IS NULL THEN NULL
           WHEN exp.action IN ('DELETE', 'SET_PRIVATE') THEN exp.action
           ELSE 'DELETE'
-        END
-      ) ORDER BY ${place} ${direction}, f.id), '[]')::text AS files
-    FROM ids JOIN "File" f ON f.id = ids.id
-    LEFT JOIN "VaultFolder" folder
-      ON folder.id = f."vaultFolderId" AND folder."userId" = f."userId"
-    LEFT JOIN LATERAL (
-      SELECT job."scheduledAt", job.payload ->> 'action' AS action
-      FROM "Event" job
-      WHERE job.payload ->> 'fileId' = f.id
-        AND jsonb_typeof(job.payload -> 'fileId') = 'string'
-        AND job.type IN ('file.schedule-expiration', 'file.expired')
-        AND job.status IN ('SCHEDULED', 'PENDING', 'PROCESSING')
-        AND job."scheduledAt" IS NOT NULL
-      ORDER BY job."scheduledAt" ASC LIMIT 1
-    ) exp ON true`
+        END AS "expiryAction"
+      FROM ids JOIN "File" f ON f.id = ids.id
+      LEFT JOIN "VaultFolder" folder
+        ON folder.id = f."vaultFolderId" AND folder."userId" = f."userId"
+      LEFT JOIN LATERAL (
+        SELECT job."scheduledAt", job.payload ->> 'action' AS action
+        FROM "Event" job
+        WHERE job.payload ->> 'fileId' = f.id
+          AND jsonb_typeof(job.payload -> 'fileId') = 'string'
+          AND job.type IN ('file.schedule-expiration', 'file.expired')
+          AND job.status IN ('SCHEDULED', 'PENDING', 'PROCESSING')
+          AND job."scheduledAt" IS NOT NULL
+        ORDER BY job."scheduledAt" ASC LIMIT 1
+      ) exp ON true
+      ORDER BY ${place} ${direction}, f.id
+    ) row_data`
   const [row] = await viaListPool<{ total: number; files: string }>(statement)
   return { total: row.total, filesJson: row.files }
 }

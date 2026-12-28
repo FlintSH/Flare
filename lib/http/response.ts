@@ -10,14 +10,14 @@ export function preEncodedBody(
 }
 
 export function apiResponse<T>(data: T): Response {
-  return rawJsonResponse(JSON.stringify({ data, success: true }))
+  return Response.json({ data, success: true })
 }
 
 export function paginatedResponse<T>(
   data: T,
   pagination: PaginationMeta
 ): Response {
-  return rawJsonResponse(JSON.stringify({ data, pagination, success: true }))
+  return Response.json({ data, pagination, success: true })
 }
 
 /** Sends pre-serialized JSON with its exact UTF-8 Content-Length. */

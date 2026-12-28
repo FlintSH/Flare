@@ -66,6 +66,18 @@ export type Account = Omit<AccountRow, 'roles'> & {
   emailAccessRequired: boolean
 }
 
+const sessionAccounts = new WeakMap<object, Account>()
+
+/** Associates a loaded `Account` with the `Session` built from it. */
+export function rememberSessionAccount(session: object, account: Account) {
+  sessionAccounts.set(session, account)
+}
+
+/** The live account loaded alongside `session` by `sessionFor`, when available. */
+export function accountForSession(session: object): Account | undefined {
+  return sessionAccounts.get(session)
+}
+
 /**
  * The role everyone holds. Deduplicated per request so role revocations take
  * effect immediately across all replicas.

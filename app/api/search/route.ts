@@ -1,5 +1,5 @@
+import { accountForSession } from '@/lib/auth/account'
 import { getToken } from '@/lib/auth/jwt'
-import { accountForSession } from '@/lib/auth/server'
 import { requireSession } from '@/lib/http/access'
 import { HttpError } from '@/lib/http/errors'
 import { mediaType, readBody, readJson } from '@/lib/http/request'

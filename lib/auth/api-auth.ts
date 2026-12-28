@@ -23,13 +23,13 @@ import {
   ACCOUNT_COLUMNS,
   type Account,
   type AccountRead,
+  accountForSession,
   accountFrom,
   accountSelect,
   everyoneRole,
   loadAccount,
   sessionAccount,
 } from './account'
-import { accountForSession } from './server'
 
 export type AuthenticatedUser = {
   id: string

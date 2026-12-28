@@ -2,7 +2,7 @@ import { setAuditActor } from '@/lib/audit'
 import type { Permission, RoleSummary } from '@/lib/permissions/catalog'
 import { getRequestContext, oncePerRequest } from '@/lib/runtime/request-scope'
 
-import { type Account, findSignIn } from './account'
+import { type Account, findSignIn, rememberSessionAccount } from './account'
 import { type AuthJWT, getToken } from './jwt'
 import { noteSessionActivity } from './sessions'
 
@@ -25,14 +25,7 @@ export interface Session {
   expires: string
 }
 
-const sessionAccounts = new WeakMap<Session, Account>()
-
-/**
- * The live account loaded alongside `session` by `sessionFor`, when available.
- */
-export function accountForSession(session: Session): Account | undefined {
-  return sessionAccounts.get(session)
-}
+export { accountForSession } from './account'
 
 /**
  * Validates `signIn` against `token`, notes session activity, records the
@@ -76,7 +69,7 @@ export async function sessionFromSignIn(
       sessionId: browserSession.id,
     },
   }
-  sessionAccounts.set(session, account)
+  rememberSessionAccount(session, account)
   return session
 }
 
