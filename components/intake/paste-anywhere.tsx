@@ -3,8 +3,12 @@ import { useEffect, useRef, useState } from 'react'
 import { FileText, Files, ShieldAlert, X } from 'lucide-react'
 
 import { dropFolder } from '@/components/dashboard/drop-folder'
-import { QuickUploadSummary } from '@/components/dashboard/global-drop-zone'
+import {
+  type QuickUploadProps,
+  QuickUploadSummary,
+} from '@/components/dashboard/global-drop-zone'
 import { Button } from '@/components/ui/button'
+import { useLazyPreview } from '@/components/upload/use-lazy-preview'
 
 import { type Gift, readGift } from '@/lib/client/give'
 import { handOff } from '@/lib/client/handoff'
@@ -13,7 +17,6 @@ import { detectLanguage, suggestPasteName } from '@/lib/files/detect-language'
 import { allows } from '@/lib/permissions/actions'
 import { usePathname, useRouter } from '@/lib/router/navigation'
 import { quickUploadOptions } from '@/lib/uploads/choices'
-import type { SavedUploadSettings } from '@/lib/uploads/saved-settings'
 import { uploadTray } from '@/lib/uploads/tray'
 import { cn, countOf, formatBytes } from '@/lib/utils'
 
@@ -36,16 +39,19 @@ function somethingOpen() {
   )
 }
 
+const isImage = (file: File) => file.type.startsWith('image/')
+
 function giftTitle(gift: Gift) {
   if (gift.kind === 'files') {
-    const images = gift.files.every((file) => file.type.startsWith('image/'))
+    const images = gift.files.every(isImage)
     const size = gift.files.reduce((sum, file) => sum + file.size, 0)
     return `${countOf(gift.files.length, images ? 'image' : 'file')} · ${formatBytes(size)}`
   }
   // A name made from text holding a secret could show the secret.
+  const lines = countOf(gift.lines, 'line')
   return gift.secret
-    ? countOf(gift.lines, 'line')
-    : `${countOf(gift.lines, 'line')} · ${suggestPasteName(gift.text, detectLanguage(gift.text))}`
+    ? lines
+    : `${lines} · ${suggestPasteName(gift.text, detectLanguage(gift.text))}`
 }
 
 function textDetail(secret: string | null) {
@@ -54,43 +60,8 @@ function textDetail(secret: string | null) {
     : 'Review the text before sharing.'
 }
 
-function GiftIcon({ gift, warn }: { gift: Gift; warn: boolean }) {
-  if (warn) return <ShieldAlert className="h-4 w-4" />
-  if (gift.kind === 'files') return <Files className="h-4 w-4" />
-  return <FileText className="h-4 w-4" />
-}
-
-/** A pasted image shows itself; its address is let go with the card. */
-function usePastedImage(gift: Gift | null) {
-  const image =
-    gift?.kind === 'files'
-      ? gift.files.find((file) => file.type.startsWith('image/'))
-      : undefined
-  const [shown, setShown] = useState<{ image: File; url: string } | null>(null)
-  useEffect(() => {
-    if (!image) return
-    const url = URL.createObjectURL(image)
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- the object URL is a browser resource made after mount and revoked by this cleanup
-    setShown({ image, url })
-    return () => URL.revokeObjectURL(url)
-  }, [image])
-  return shown && shown.image === image ? shown.url : undefined
-}
-
-/**
- * Paste anywhere: on any dashboard page without its own paste handling,
- * something pasted while no field has focus gets a card under the bar that
- * says what it is and offers the one thing to do with it. Files upload,
- * text opens in Paste. Nothing pasted leaves the page
- * until the action is chosen.
- */
-export function PasteAnywhere({
-  maxSize,
-  saved,
-}: {
-  maxSize: number | null
-  saved: SavedUploadSettings | null
-}) {
+/** Captures the paste and keeps its focus, keyboard and confirmation state. */
+function usePasteCard(maxSize: number | null) {
   const { user } = usePermissions()
   const router = useRouter()
   const { read: readDefaults, reading } = useFreshDefaults()
@@ -98,7 +69,6 @@ export function PasteAnywhere({
   const [gift, setGift] = useState<Gift | null>(null)
   const shownAt = useRef(0)
   const returnFocus = useRef<HTMLElement | null>(null)
-  const action = useRef<HTMLButtonElement>(null)
 
   const dismiss = () => {
     setGift(null)
@@ -153,26 +123,21 @@ export function PasteAnywhere({
     setGift(null)
   }
 
-  useEffect(() => {
-    if (gift) action.current?.focus({ preventScroll: true })
-  }, [gift])
-
-  const preview = usePastedImage(gift)
-
+  // The upload preview owns the object URL until the pasted image changes.
+  const image = gift?.kind === 'files' ? gift.files.find(isImage) : undefined
+  const [preview] = useLazyPreview({ type: image?.type ?? '' }, image ?? null)
   if (!gift) return null
 
   const folderId = dropFolder(window.location, user)
-  // Claimed only once the defaults read on opening are in.
-  const current = reading ? null : saved
+  const confirm = () => {
+    if (gift.kind === 'text') {
+      handOff({ kind: 'text', text: gift.text, private: Boolean(gift.secret) })
+      setGift(null)
+      router.push('/dashboard/paste')
+      return
+    }
 
-  const openPaste = (text: string, isPrivate: boolean) => {
-    handOff({ kind: 'text', text, private: isPrivate })
-    setGift(null)
-    router.push('/dashboard/paste')
-  }
-
-  const upload = (files: File[]) => {
-    const tooLarge = uploadTray().add(files, maxSize, {
+    const tooLarge = uploadTray().add(gift.files, maxSize, {
       options: quickUploadOptions(folderId),
     })
     if (tooLarge.length && maxSize !== null)
@@ -183,70 +148,55 @@ export function PasteAnywhere({
     dismiss()
   }
 
-  const confirm = () => {
-    if (gift.kind === 'files') upload(gift.files)
-    else openPaste(gift.text, Boolean(gift.secret))
+  const onKeyDown = (event: React.KeyboardEvent) => {
+    if (event.key === 'Escape') {
+      event.preventDefault()
+      dismiss()
+    }
+    // Enter can't confirm a moment after the card appears.
+    if (
+      event.key === 'Enter' &&
+      performance.now() - shownAt.current < SETTLE_MS
+    )
+      event.preventDefault()
   }
 
-  return (
-    <PasteCard
-      gift={gift}
-      preview={preview}
-      detail={
-        gift.kind === 'files' ? (
-          // Where pasted files go, as far as the saved settings say.
-          <QuickUploadSummary
-            saved={current}
-            canShare={allows(user, 'shareFiles')}
-            folderId={folderId}
-          />
-        ) : (
-          textDetail(gift.secret)
-        )
-      }
-      actionRef={action}
-      onKeyDown={(event) => {
-        if (event.key === 'Escape') {
-          event.preventDefault()
-          dismiss()
-        }
-        // Enter can't confirm a moment after the card appears.
-        if (
-          event.key === 'Enter' &&
-          performance.now() - shownAt.current < SETTLE_MS
-        )
-          event.preventDefault()
-      }}
-      onDismiss={dismiss}
-      onConfirm={confirm}
-    />
-  )
+  return {
+    gift,
+    preview,
+    user,
+    folderId,
+    reading,
+    onKeyDown,
+    dismiss,
+    confirm,
+  }
 }
 
-function PasteCard({
-  gift,
-  preview,
-  detail,
-  actionRef,
-  onKeyDown,
-  onDismiss,
-  onConfirm,
-}: {
-  gift: Gift
-  preview: string | undefined
-  detail: React.ReactNode
-  actionRef: React.RefObject<HTMLButtonElement | null>
-  onKeyDown: (event: React.KeyboardEvent) => void
-  onDismiss: () => void
-  onConfirm: () => void
-}) {
+/**
+ * Paste anywhere: on any dashboard page without its own paste handling,
+ * something pasted while no field has focus gets a card under the bar that
+ * says what it is and offers the one thing to do with it. Files upload,
+ * text opens in Paste. Nothing pasted leaves the page
+ * until the action is chosen.
+ */
+export function PasteAnywhere({ maxSize, saved }: QuickUploadProps) {
+  const card = usePasteCard(maxSize)
+  const action = useRef<HTMLButtonElement>(null)
+  const gift = card?.gift
+  useEffect(() => {
+    if (gift) action.current?.focus({ preventScroll: true })
+  }, [gift])
+  if (!gift) return null
+  const { preview } = card
   const warn = gift.kind === 'text' && Boolean(gift.secret)
+  const Icon = warn ? ShieldAlert : gift.kind === 'files' ? Files : FileText
   const title = giftTitle(gift)
   return (
     <div className="pointer-events-none fixed inset-x-0 top-[5.5rem] z-40 flex justify-center px-4">
       <section
         aria-label="Pasted"
-        onKeyDown={onKeyDown}
+        onKeyDown={card.onKeyDown}
         className="pointer-events-auto w-full max-w-xl rounded-2xl border border-border bg-overlay p-3 shadow-xl shadow-black/20 animate-in fade-in-0 slide-in-from-top-2 dark:shadow-black/60 sm:p-4"
       >
         <div className="flex items-start gap-3">
@@ -263,7 +213,7 @@ function PasteCard({
                 className="h-full w-full object-cover"
               />
             ) : (
-              <GiftIcon gift={gift} warn={warn} />
+              <Icon className="h-4 w-4" />
             )}
           </span>
           <div className="min-w-0 flex-1">
@@ -271,7 +221,16 @@ function PasteCard({
               {title}
             </p>
             <p className="mt-0.5 text-pretty text-xs text-muted-foreground">
-              {detail}
+              {gift.kind === 'files' ? (
+                // Claimed only once the defaults read on opening are in.
+                <QuickUploadSummary
+                  saved={card.reading ? null : saved}
+                  canShare={allows(card.user, 'shareFiles')}
+                  folderId={card.folderId}
+                />
+              ) : (
+                textDetail(gift.secret)
+              )}
             </p>
             {/* Text that seems to hold a secret isn't previewed at all: it may
                 hold more than the one the card names. */}
@@ -287,13 +246,13 @@ function PasteCard({
             className="-mr-1 -mt-1 h-8 w-8 shrink-0 text-muted-foreground"
             aria-label="Dismiss"
             title="Dismiss (Esc)"
-            onClick={onDismiss}
+            onClick={card.dismiss}
           >
             <X className="h-4 w-4" />
           </Button>
         </div>
         <div className="mt-3 flex justify-end">
-          <Button ref={actionRef} size="sm" onClick={onConfirm}>
+          <Button ref={action} size="sm" onClick={card.confirm}>
             {gift.kind === 'files' ? 'Upload' : 'Open in Paste'}
             <kbd className="opacity-80 ml-1 hidden rounded border border-current px-1 font-sans text-xs sm:inline">
               ↵
