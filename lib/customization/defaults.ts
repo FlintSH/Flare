@@ -36,14 +36,25 @@ export const ORIGINAL_DARK_PALETTE = {
 export type Palette = Record<keyof typeof ORIGINAL_DARK_PALETTE, string>
 
 export const DARK_PALETTE: Palette = {
-  ...ORIGINAL_DARK_PALETTE,
   background: '#010610',
+  foreground: '#f8fafc',
   card: '#040c1b',
+  cardForeground: '#f8fafc',
   popover: '#071022',
+  popoverForeground: '#f8fafc',
+  primary: '#f8fafc',
+  primaryForeground: '#0f172a',
   secondary: '#2d3b55',
+  secondaryForeground: '#f8fafc',
+  muted: '#1e293b',
   mutedForeground: '#9aa8bc',
   accent: '#26334b',
+  accentForeground: '#f8fafc',
+  destructive: '#991b1b',
+  destructiveForeground: '#f8fafc',
   border: '#222d40',
+  input: '#1e293b',
+  ring: '#cbd5e1',
 }
 
 /**
