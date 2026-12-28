@@ -15,7 +15,6 @@ type ContextOf<P> =
   P extends Record<string, string> ? { params: Promise<P> } : unknown
 type SessionAuth = {
   permission?: Permission | readonly Permission[]
-  pendingEmail?: boolean
   refuseApiCredentials?: boolean
   fresh?: boolean
 }
@@ -72,16 +71,8 @@ function makeRoutes<P, Auth, Extra extends object = object>(
       await before?.(request)
       const auth = await authenticate(request, options)
       const [params, body] = await Promise.all([
-        context && typeof context === 'object' && 'params' in context
-          ? (context as { params: Promise<P> }).params
-          : undefined,
-        schema
-          ? readJson(
-              request,
-              schema,
-              limit !== undefined ? { limit } : undefined
-            )
-          : undefined,
+        (context as { params?: Promise<P> } | undefined)?.params,
+        schema ? readJson(request, schema, { limit }) : undefined,
       ])
       return run({
         ...auth,
@@ -109,7 +100,6 @@ export function sessionRoutes<P = undefined>(
 ) {
   const {
     permission: basePerm,
-    pendingEmail: basePending,
     refuseApiCredentials: baseRefuse,
     fresh: baseFresh,
     ...contract
@@ -120,21 +110,15 @@ export function sessionRoutes<P = undefined>(
     SessionAuth
   >(template, contract, (request, opts) => {
     const permission = opts.permission ?? basePerm
-    const pendingEmail = opts.pendingEmail ?? basePending
     const refuseApiCredentials = opts.refuseApiCredentials ?? baseRefuse
-    const fresh = opts.fresh ?? baseFresh
-    if (fresh)
-      return access.requireSession(request, permission, {
-        pendingEmail,
-        refuseApiCredentials,
-        fresh: true,
-      })
-    return pendingEmail || refuseApiCredentials
+    return (opts.fresh ?? baseFresh)
       ? access.requireSession(request, permission, {
-          pendingEmail,
+          refuseApiCredentials,
+          fresh: true,
+        })
+      : access.requireSession(request, permission, {
           refuseApiCredentials,
           fresh: false,
         })
-      : access.requireSession(request, permission)
   })
 }

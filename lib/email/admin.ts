@@ -4,6 +4,7 @@ import { prisma } from '@/lib/database/prisma'
 import { HttpError, everyIssue } from '@/lib/http/errors'
 import { parseInput, readJson } from '@/lib/http/request'
 import type { RouteContract } from '@/lib/http/route'
+import { dataJson } from '@/lib/utils/route-helpers'
 
 import { getSavedEmailConfig, validateEffectiveConfig } from './config'
 import { deliverTestEmail } from './outbox'
@@ -17,6 +18,7 @@ import { describeMailError, verifySmtp } from './transport'
 
 export const emailSettingsRoutes: RouteContract = {
   invalid: everyIssue,
+  respond: dataJson,
   failure: { message: 'Could not update email settings' },
 }
 

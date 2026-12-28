@@ -8,8 +8,9 @@ import { requireSession } from '@/lib/http/access'
 import { HttpError } from '@/lib/http/errors'
 import { readJson } from '@/lib/http/request'
 import { routes } from '@/lib/http/route'
+import { dataJson } from '@/lib/utils/route-helpers'
 
-const api = routes('/api/customization/preferences')
+const api = routes('/api/customization/preferences', { respond: dataJson })
 
 export const GET = api(async (request) => {
   const { session } = await requireSession(request)
@@ -17,7 +18,7 @@ export const GET = api(async (request) => {
     where: { id: session.user.id },
     select: { preferences: true },
   })
-  return { data: readPersonalAppearance(user?.preferences) }
+  return readPersonalAppearance(user?.preferences)
 })
 
 export const PATCH = api(
@@ -26,9 +27,7 @@ export const PATCH = api(
     const preference = await readJson(request, personalAppearanceSchema, {
       limit: 1024,
     })
-    return {
-      data: await savePersonalAppearance(session.user.id, preference),
-    }
+    return savePersonalAppearance(session.user.id, preference)
   },
   {
     invalid: () =>

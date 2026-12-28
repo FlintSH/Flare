@@ -6,12 +6,8 @@ import {
 import { getEmailSettingsView, saveEmailConfig } from '@/lib/email/config'
 import { requireSession } from '@/lib/http/access'
 import { routes } from '@/lib/http/route'
-import { dataJson } from '@/lib/utils/route-helpers'
 
-const api = routes('/api/settings/email', {
-  ...emailSettingsRoutes,
-  respond: dataJson,
-})
+const api = routes('/api/settings/email', emailSettingsRoutes)
 
 const withDiagnostics = async (
   view: Awaited<ReturnType<typeof getEmailSettingsView>>

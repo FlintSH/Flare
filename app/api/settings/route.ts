@@ -2,7 +2,6 @@ import { z } from 'zod'
 
 import {
   ConfigValidationError,
-  FlareConfig,
   SETTINGS_NOT_SAVED,
   getConfig,
   isPlainObject,
@@ -25,23 +24,21 @@ const api = routes('/api/settings', {
   invalid: () => new ConfigValidationError(),
 })
 
-export const GET = api(
-  async (request): Promise<FlareConfig | ReturnType<typeof publicSettings>> => {
-    // Anyone may read the public projection, so a refused account is no error.
-    const [user, config] = await Promise.all([
-      requireAccount(request).catch((error: unknown) => {
-        if (error instanceof HttpError) return null
-        throw error
-      }),
-      getConfig(),
-    ])
-    return !user ||
-      !hasPermission(user, 'settings.read') ||
-      user.credential !== 'session'
-      ? publicSettings(config)
-      : redactSettings(config)
-  }
-)
+export const GET = api(async (request) => {
+  // Anyone may read the public projection, so a refused account is no error.
+  const [user, config] = await Promise.all([
+    requireAccount(request).catch((error: unknown) => {
+      if (error instanceof HttpError) return null
+      throw error
+    }),
+    getConfig(),
+  ])
+  return !user ||
+    !hasPermission(user, 'settings.read') ||
+    user.credential !== 'session'
+    ? publicSettings(config)
+    : redactSettings(config)
+})
 
 export const PATCH = api(
   async (request) => {

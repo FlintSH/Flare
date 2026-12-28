@@ -26,7 +26,7 @@ export async function serveStorageObject({
   ranges?: boolean
   local?: boolean
 }): Promise<Response> {
-  let status: number | undefined
+  let status = 200
   let range: ByteRange | null = null
   let responseHeaders = headers
   if (ranges || request.method === 'HEAD') {
@@ -39,7 +39,7 @@ export async function serveStorageObject({
           headers: { ...headers, 'Content-Range': `bytes */${size}` },
         })
       range = parsed
-      status = range ? 206 : 200
+      if (range) status = 206
     }
     responseHeaders = {
       ...headers,
@@ -48,23 +48,14 @@ export async function serveStorageObject({
         'Content-Range': `bytes ${range.start}-${range.end}/${size}`,
       }),
     }
-    if (request.method === 'HEAD')
-      return new Response(
-        null,
-        status !== undefined
-          ? { status, headers: responseHeaders }
-          : { headers: responseHeaders }
-      )
   }
+
+  const init = { status, headers: responseHeaders }
+  if (request.method === 'HEAD') return new Response(null, init)
 
   const release = await acquireFileStreamSlot(requester, request.signal)
   if (release === 'aborted') return new Response(null, { status: 204 })
   if (release === 'busy') return busyStreamResponse()
-
-  const init =
-    status !== undefined
-      ? { status, headers: responseHeaders }
-      : { headers: responseHeaders }
   if (local) {
     const file = localFileBody(storage, path, range, responseHeaders)
     if (file) {

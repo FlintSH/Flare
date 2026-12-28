@@ -8,11 +8,7 @@ import { runExclusively } from '@/lib/maintenance/store'
 
 import { maintenanceRoutes } from '../_helpers'
 
-const api = maintenanceRoutes(
-  '/api/settings/maintenance/scan',
-  'run',
-  'Storage integrity scan failed'
-)
+const api = maintenanceRoutes('/scan', 'run', 'Storage integrity scan failed')
 
 /** Runs a bounded, dry-run storage integrity scan across the active storage target. */
 export const POST = api(async () => ({
