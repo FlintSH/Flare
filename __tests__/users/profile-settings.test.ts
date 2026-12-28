@@ -205,6 +205,13 @@ describe('PUT /api/profile', () => {
     expect(await response.json()).toMatchObject({ error: 'User not found' })
     expect(mocks.updateAccount).not.toHaveBeenCalled()
   })
+
+  it('rejects a name containing a null byte before loading the account', async () => {
+    const response = await put({ name: 'Mira\0Bad' })
+    expect(response.status).toBe(400)
+    expect(mocks.findUser).not.toHaveBeenCalled()
+    expect(mocks.updateAccount).not.toHaveBeenCalled()
+  })
 })
 
 describe('saving profile settings without the route', () => {

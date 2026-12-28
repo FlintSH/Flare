@@ -25,6 +25,7 @@ export async function findAccountByEmail<Select extends Prisma.UserSelect>(
   email: string,
   select: Select
 ) {
+  if (email.includes('\0')) return null
   const matches = await db.user.findMany({
     where: { email: sameAddress(email) },
     select,
@@ -42,6 +43,7 @@ export async function findSignInAccount<Select extends Prisma.UserSelect>(
   email: string,
   select: Select
 ) {
+  if (email.includes('\0')) return null
   return (
     (await db.user.findUnique({ where: { email }, select })) ??
     (await findAccountByEmail(db, email, select))
@@ -58,6 +60,7 @@ export async function claimEmail(
   email: string,
   accountId?: string
 ) {
+  if (email.includes('\0')) return false
   await lockEmailAddress(tx, email)
   const holder = await tx.user.findFirst({
     where: {
