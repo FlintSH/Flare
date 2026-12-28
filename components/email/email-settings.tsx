@@ -35,7 +35,7 @@ import { Textarea } from '@/components/ui/textarea'
 import { apiRequest, errorMessage } from '@/lib/client/request'
 import type { EmailConfig } from '@/lib/email/schema'
 import { cn } from '@/lib/utils'
-import { readPath, withValue } from '@/lib/utils/path'
+import { type PathTo, readPath, withValue } from '@/lib/utils/path'
 import { countOf } from '@/lib/utils/text'
 
 import { useFormRequest } from '@/hooks/use-form-request'
@@ -83,6 +83,7 @@ function fieldLabel(label: string) {
 
 type Impact = { unverifiedUsers: number; affectedUsers: number }
 type FieldValue = string | number | boolean
+type FieldPath<Value = FieldValue> = PathTo<EmailConfig, Value>
 
 type SettingsRead = { settings: SettingsResponse } | { error: string }
 
@@ -193,143 +194,111 @@ function usePolicyImpact(config: EmailConfig | null) {
   }
 }
 
-/** What every setting control needs from the form. */
-interface FormKit {
-  id: string
-  config: EmailConfig
-  managed: (path: string) => boolean
-  disabled: (path: string) => boolean
-  change: (path: string, value: FieldValue) => void
-}
-
-function FieldNote({
-  kit,
-  path,
-  hint,
-}: {
-  kit: FormKit
-  path: string
-  hint?: string
-}) {
-  return (
-    <>
-      {hint && (
-        <p className="text-pretty text-xs text-muted-foreground">{hint}</p>
-      )}
-      {kit.managed(path) && (
-        <p className="text-xs text-muted-foreground">Managed by environment</p>
-      )}
-    </>
-  )
-}
-
-function Field({
-  kit,
-  path,
-  label,
-  type = 'text',
-  hint,
-  min,
-  max,
-}: {
-  kit: FormKit
-  path: string
-  label: string
-  type?: string
+interface FieldOptions {
+  type?: 'text' | 'url' | 'email' | 'number' | 'color' | 'password'
   hint?: string
   min?: number
   max?: number
-}) {
-  return (
-    <div className="space-y-2">
-      <Label htmlFor={`${kit.id}-${path}`}>{fieldLabel(label)}</Label>
-      <Input
-        id={`${kit.id}-${path}`}
-        type={type}
-        value={String(readPath(kit.config, path) ?? '')}
-        onChange={(event) =>
-          kit.change(
-            path,
-            type === 'number' ? Number(event.target.value) : event.target.value
-          )
-        }
-        disabled={kit.disabled(path)}
-        min={min}
-        max={max}
-        inputMode={type === 'number' ? 'numeric' : undefined}
-        autoComplete={type === 'password' ? 'new-password' : undefined}
-        // Short numbers, and the colour swatch, take one compact width.
-        className={cn(
-          type === 'number' && numberFieldClassName,
-          type === 'color' &&
-            cn(
-              numberFieldClassName,
-              'cursor-pointer p-1.5',
-              colorSwatchClassName
-            )
+  choices?: [string, string][]
+}
+
+interface FormState {
+  id: string
+  config: EmailConfig
+  setup: boolean
+  busy: string | null
+  managed: (path: string) => boolean
+  change: (path: FieldPath, value: FieldValue) => void
+}
+
+type FormKit = ReturnType<typeof formKit>
+
+/** Bind the controls to this draft once, including environment-managed fields. */
+function formKit(form: FormState) {
+  const { id, config, busy, managed, change } = form
+  const disabled = (path: FieldPath) => Boolean(busy) || managed(path)
+
+  function note(path: FieldPath, hint?: string) {
+    return (
+      <>
+        {hint && (
+          <p className="text-pretty text-xs text-muted-foreground">{hint}</p>
         )}
-      />
-      <FieldNote kit={kit} path={path} hint={hint} />
-    </div>
-  )
-}
+        {managed(path) && (
+          <p className="text-xs text-muted-foreground">
+            Managed by environment
+          </p>
+        )}
+      </>
+    )
+  }
 
-function Toggle({
-  kit,
-  path,
-  label,
-  hint,
-}: {
-  kit: FormKit
-  path: string
-  label: string
-  hint?: string
-}) {
-  return (
-    <SwitchRow
-      id={`${kit.id}-${path}`}
-      label={label}
-      hint={hint}
-      checked={Boolean(readPath(kit.config, path))}
-      onCheckedChange={(value) => kit.change(path, value)}
-      disabled={kit.disabled(path)}
-    >
-      <FieldNote kit={kit} path={path} />
-    </SwitchRow>
-  )
-}
+  function field(
+    path: FieldPath<string | number>,
+    label: string,
+    { type = 'text', hint, min, max, choices }: FieldOptions = {}
+  ) {
+    const fieldId = `${id}-${path}`
+    const value = readPath(config, path)
+    return (
+      <div className="space-y-2">
+        <Label htmlFor={fieldId}>{fieldLabel(label)}</Label>
+        {choices ? (
+          <NativeSelect
+            id={fieldId}
+            value={String(value)}
+            disabled={disabled(path)}
+            onChange={(event) => change(path, event.target.value)}
+          >
+            {choices.map(([value, title]) => (
+              <option key={value} value={value}>
+                {title}
+              </option>
+            ))}
+          </NativeSelect>
+        ) : (
+          <Input
+            id={fieldId}
+            type={type}
+            value={String(value ?? '')}
+            onChange={(event) => {
+              const next = event.target.value
+              change(path, type === 'number' ? Number(next) : next)
+            }}
+            disabled={disabled(path)}
+            min={min}
+            max={max}
+            inputMode={type === 'number' ? 'numeric' : undefined}
+            autoComplete={type === 'password' ? 'new-password' : undefined}
+            // Short numbers, and the colour swatch, take one compact width.
+            className={cn(
+              (type === 'number' || type === 'color') && numberFieldClassName,
+              type === 'color' && 'cursor-pointer p-1.5',
+              type === 'color' && colorSwatchClassName
+            )}
+          />
+        )}
+        {note(path, hint)}
+      </div>
+    )
+  }
 
-function Choice({
-  kit,
-  path,
-  label,
-  options,
-  hint,
-}: {
-  kit: FormKit
-  path: string
-  label: string
-  options: [string, string][]
-  hint?: string
-}) {
-  return (
-    <div className="space-y-2">
-      <Label htmlFor={`${kit.id}-${path}`}>{label}</Label>
-      <NativeSelect
-        id={`${kit.id}-${path}`}
-        value={String(readPath(kit.config, path))}
-        disabled={kit.disabled(path)}
-        onChange={(event) => kit.change(path, event.target.value)}
+  function toggle(path: FieldPath<boolean>, label: string, hint?: string) {
+    return (
+      <SwitchRow
+        id={`${id}-${path}`}
+        label={label}
+        hint={hint}
+        checked={Boolean(readPath(config, path))}
+        onCheckedChange={(value) => change(path, value)}
+        disabled={disabled(path)}
       >
-        {options.map(([value, title]) => (
-          <option key={value} value={value}>
-            {title}
-          </option>
-        ))}
-      </NativeSelect>
-      <FieldNote kit={kit} path={path} hint={hint} />
-    </div>
-  )
+        {note(path)}
+      </SwitchRow>
+    )
+  }
+
+  return { ...form, disabled, field, toggle, note }
 }
 
 /** Loading, or why the settings could not be loaded. */
@@ -432,17 +401,18 @@ export function EmailSettings({
     settings.managedFields.some(
       (field) => field === path || path.startsWith(`${field}.`)
     )
-  const kit: FormKit = {
+  const kit = formKit({
     id,
     config,
+    setup,
+    busy,
     managed,
-    disabled: (path) => Boolean(busy) || managed(path),
     change: (path, value) => {
       if (path === 'smtp.password' && value) setClearPassword(false)
       setConfig(withValue(config, path, value))
       setMessage('')
     },
-  }
+  })
   const preset = (verification: boolean) => {
     setConfig(withPreset(config, managed, verification))
     setMessage('')
@@ -517,22 +487,15 @@ export function EmailSettings({
           <ArrowRight />
         </Button>
       )}
-      <FeaturesCard
-        kit={kit}
-        setup={setup}
-        busy={Boolean(busy)}
-        onPreset={preset}
-      />
+      <FeaturesCard kit={kit} onPreset={preset} />
       <ProviderCard
         kit={kit}
-        setup={setup}
         passwordConfigured={settings.passwordConfigured}
         clearPassword={clearPassword}
         onClearPasswordChange={(checked) => {
           setClearPassword(checked)
           if (checked) kit.change('smtp.password', '')
         }}
-        busy={busy}
         recipient={recipient}
         onRecipientChange={setRecipient}
         onTest={(action) => void test(action)}
@@ -546,7 +509,6 @@ export function EmailSettings({
       {(!setup || enablingAll) && (
         <AccountFeaturesCard
           kit={kit}
-          busy={Boolean(busy)}
           impact={impact}
           onRefreshImpact={() => void refreshImpact()}
           enablingAll={enablingAll}
@@ -703,16 +665,12 @@ function SetupFooter({
 
 function FeaturesCard({
   kit,
-  setup,
-  busy,
   onPreset,
 }: {
   kit: FormKit
-  setup: boolean
-  busy: boolean
   onPreset: (verification: boolean) => void
 }) {
-  const { id, config } = kit
+  const { id, config, setup, busy, toggle } = kit
   const activePreset = presetFor(config)
   return (
     <Card>
@@ -729,7 +687,7 @@ function FeaturesCard({
           <RadioGroup
             value={activePreset}
             onValueChange={(value) => onPreset(value === 'verify')}
-            disabled={busy}
+            disabled={Boolean(busy)}
             aria-label="Email features"
             className="gap-3 sm:grid-cols-2"
           >
@@ -749,16 +707,13 @@ function FeaturesCard({
             />
           </RadioGroup>
         )}
-        <Toggle
-          kit={kit}
-          path="enabled"
-          label="Enable email"
-          hint={
-            !setup && config.verification.mode === 'off'
-              ? 'Email verification stays off.'
-              : undefined
-          }
-        />
+        {toggle(
+          'enabled',
+          'Enable email',
+          !setup && config.verification.mode === 'off'
+            ? 'Email verification stays off.'
+            : undefined
+        )}
         {!config.enabled && (
           <p className="max-w-prose text-pretty text-sm leading-relaxed text-muted-foreground">
             You can test these settings before enabling email.
@@ -779,27 +734,24 @@ function FeaturesCard({
 
 function ProviderCard({
   kit,
-  setup,
   passwordConfigured,
   clearPassword,
   onClearPasswordChange,
-  busy,
   recipient,
   onRecipientChange,
   onTest,
   feedback,
 }: {
   kit: FormKit
-  setup: boolean
   passwordConfigured: boolean
   clearPassword: boolean
   onClearPasswordChange: (checked: boolean) => void
-  busy: string | null
   recipient: string
   onRecipientChange: (recipient: string) => void
   onTest: (action: 'connection' | 'send') => void
   feedback: ReactNode
 }) {
+  const { setup, busy, field, toggle } = kit
   return (
     <Card>
       <CardHeader>
@@ -807,62 +759,46 @@ function ProviderCard({
       </CardHeader>
       <CardContent className="space-y-5">
         <div className="grid gap-4 sm:grid-cols-2">
-          <Field
-            kit={kit}
-            path="smtp.host"
-            label="SMTP host"
-            hint="For example, smtp.example.com"
-          />
-          <Field
-            kit={kit}
-            path="smtp.port"
-            label="Port"
-            type="number"
-            hint="Usually 587 for STARTTLS or 465 for TLS."
-            min={1}
-            max={65535}
-          />
-          <Choice
-            kit={kit}
-            path="smtp.security"
-            label="Connection security"
-            options={[
+          {field('smtp.host', 'SMTP host', {
+            hint: 'For example, smtp.example.com',
+          })}
+          {field('smtp.port', 'Port', {
+            type: 'number',
+            hint: 'Usually 587 for STARTTLS or 465 for TLS.',
+            min: 1,
+            max: 65535,
+          })}
+          {field('smtp.security', 'Connection security', {
+            choices: [
               ['starttls', 'STARTTLS (required)'],
               ['tls', 'TLS'],
               ['none', 'Unencrypted local relay'],
-            ]}
-            hint="Use an encrypted connection for an external mail provider."
-          />
-          <Field
-            kit={kit}
-            path="publicUrl"
-            label="Public Flare URL"
-            type="url"
-            hint="Email links use this address, e.g. https://files.example.com."
-          />
+            ],
+            hint: 'Use an encrypted connection for an external mail provider.',
+          })}
+          {field('publicUrl', 'Public Flare URL', {
+            type: 'url',
+            hint: 'Email links use this address, e.g. https://files.example.com.',
+          })}
         </div>
-        <Toggle
-          kit={kit}
-          path="smtp.authentication"
-          label="SMTP authentication"
-          hint="Turn off only if Flare can send mail without signing in."
-        />
+        {toggle(
+          'smtp.authentication',
+          'SMTP authentication',
+          'Turn off only if Flare can send mail without signing in.'
+        )}
         {kit.config.smtp.authentication && (
           <div className="grid gap-4 sm:grid-cols-2">
-            <Field kit={kit} path="smtp.username" label="SMTP username" />
-            <Field
-              kit={kit}
-              path="smtp.password"
-              label={
-                passwordConfigured ? 'Replace SMTP password' : 'SMTP password'
-              }
-              type="password"
-              hint={
-                passwordConfigured
+            {field('smtp.username', 'SMTP username')}
+            {field(
+              'smtp.password',
+              passwordConfigured ? 'Replace SMTP password' : 'SMTP password',
+              {
+                type: 'password',
+                hint: passwordConfigured
                   ? 'A password is saved. Leave blank to keep it.'
-                  : 'Some providers need an app password here.'
+                  : 'Some providers need an app password here.',
               }
-            />
+            )}
           </div>
         )}
         {passwordConfigured && !kit.managed('smtp.password') && (
@@ -877,20 +813,12 @@ function ProviderCard({
           </label>
         )}
         <div className="grid gap-4 sm:grid-cols-2">
-          <Field kit={kit} path="fromName" label="Sender name" />
-          <Field
-            kit={kit}
-            path="fromAddress"
-            label="Sender email address"
-            type="email"
-            hint="Use a sender address your provider allows."
-          />
-          <Field
-            kit={kit}
-            path="replyTo"
-            label="Reply-to address (optional)"
-            type="email"
-          />
+          {field('fromName', 'Sender name')}
+          {field('fromAddress', 'Sender email address', {
+            type: 'email',
+            hint: 'Use a sender address your provider allows.',
+          })}
+          {field('replyTo', 'Reply-to address (optional)', { type: 'email' })}
         </div>
         <div className="space-y-4 rounded-xl border bg-muted/30 p-4">
           <div className="space-y-1">
@@ -935,7 +863,6 @@ function ProviderCard({
 
 function AccountFeaturesCard({
   kit,
-  busy,
   impact,
   onRefreshImpact,
   enablingAll,
@@ -943,14 +870,14 @@ function AccountFeaturesCard({
   onApplyToExistingChange,
 }: {
   kit: FormKit
-  busy: boolean
   impact: Impact | null | undefined
   onRefreshImpact: () => void
   enablingAll: boolean
   applyToExisting: boolean
   onApplyToExistingChange: (checked: boolean) => void
 }) {
-  const { config } = kit
+  const { config, field, toggle } = kit
+  const busy = Boolean(kit.busy)
   return (
     <Card>
       <CardHeader>
@@ -960,23 +887,19 @@ function AccountFeaturesCard({
         </CardDescription>
       </CardHeader>
       <CardContent className="space-y-5">
-        <Toggle
-          kit={kit}
-          path="recovery.enabled"
-          label="Email password recovery"
-          hint="Requires a confirmed address. Users can confirm theirs in Profile."
-        />
-        <Choice
-          kit={kit}
-          path="verification.mode"
-          label="Require email verification"
-          options={[
+        {toggle(
+          'recovery.enabled',
+          'Email password recovery',
+          'Requires a confirmed address. Users can confirm theirs in Profile.'
+        )}
+        {field('verification.mode', 'Require email verification', {
+          choices: [
             ['off', 'Off'],
             ['optional', 'Optional'],
             ['new_users', 'Required for new users only'],
             ['all_users', 'Required for all users'],
-          ]}
-        />
+          ],
+        })}
         {config.verification.mode === 'new_users' && (
           <p className="max-w-prose text-pretty text-sm leading-relaxed text-muted-foreground">
             Accounts created before this policy is enabled keep access. They can
@@ -998,15 +921,16 @@ function AccountFeaturesCard({
                   ? 'Count unavailable. Choose Refresh affected-user count to try again.'
                   : `Unverified accounts: ${impact.unverifiedUsers.toLocaleString('en-US')} · Affected by this policy: ${impact.affectedUsers.toLocaleString('en-US')}`}
             </p>
-            <Field
-              kit={kit}
-              path="verification.graceDays"
-              label="Grace period for existing users (days)"
-              type="number"
-              hint="Users keep access during the grace period while they verify."
-              min={0}
-              max={90}
-            />
+            {field(
+              'verification.graceDays',
+              'Grace period for existing users (days)',
+              {
+                type: 'number',
+                hint: 'Users keep access during the grace period while they verify.',
+                min: 0,
+                max: 90,
+              }
+            )}
             <Button
               type="button"
               variant="outline"
@@ -1033,24 +957,22 @@ function AccountFeaturesCard({
             )}
           </div>
         )}
-        <Toggle
-          kit={kit}
-          path="changes.enabled"
-          label="Allow email address changes"
-          hint="The address changes only after confirmation."
-        />
-        <Toggle
-          kit={kit}
-          path="changes.requireOldEmail"
-          label="Confirm email changes from the old address"
-        />
+        {toggle(
+          'changes.enabled',
+          'Allow email address changes',
+          'The address changes only after confirmation.'
+        )}
+        {toggle(
+          'changes.requireOldEmail',
+          'Confirm email changes from the old address'
+        )}
       </CardContent>
     </Card>
   )
 }
 
 function AdvancedSettings({ kit }: { kit: FormKit }) {
-  const { id, config } = kit
+  const { id, config, field, toggle, note } = kit
   return (
     <details className="rounded-xl border bg-card">
       <summary className="cursor-pointer rounded-xl px-6 py-5 text-lg font-semibold tracking-tight">
@@ -1060,41 +982,37 @@ function AdvancedSettings({ kit }: { kit: FormKit }) {
         <section className="space-y-4">
           <h3 className="font-medium">Security and account policy</h3>
           <div className="grid gap-4 sm:grid-cols-2">
-            <Choice
-              kit={kit}
-              path="verification.adminCreated"
-              label="Accounts created by administrators"
-              options={[
-                ['inherit', 'Follow the instance verification policy'],
-                ['exempt', 'Exempt from required verification'],
-              ]}
-              hint="Exempt users keep access. Their email stays unverified."
-            />
+            {field(
+              'verification.adminCreated',
+              'Accounts created by administrators',
+              {
+                choices: [
+                  ['inherit', 'Follow the instance verification policy'],
+                  ['exempt', 'Exempt from required verification'],
+                ],
+                hint: 'Exempt users keep access. Their email stays unverified.',
+              }
+            )}
           </div>
-          <Toggle
-            kit={kit}
-            path="verification.trustOidc"
-            label="Accept verified addresses from SSO"
-            hint="Trust addresses the provider confirms. Matching addresses never link accounts."
-          />
-          <Toggle
-            kit={kit}
-            path="recovery.rotateUploadToken"
-            label="Rotate upload tokens after a password reset"
-            hint="Replaces the account upload token that older setups use. Connections keep working."
-          />
+          {toggle(
+            'verification.trustOidc',
+            'Accept verified addresses from SSO',
+            'Trust addresses the provider confirms. Matching addresses never link accounts.'
+          )}
+          {toggle(
+            'recovery.rotateUploadToken',
+            'Rotate upload tokens after a password reset',
+            'Replaces the account upload token that older setups use. Connections keep working.'
+          )}
         </section>
         <section className="space-y-4">
           <h3 className="font-medium">Delivery</h3>
           <div className="grid gap-4 sm:grid-cols-2">
-            <Field
-              kit={kit}
-              path="limits.dailyLimit"
-              label="Maximum messages per day"
-              type="number"
-              min={1}
-              max={100000}
-            />
+            {field('limits.dailyLimit', 'Maximum messages per day', {
+              type: 'number',
+              min: 1,
+              max: 100000,
+            })}
           </div>
           <div className="space-y-2">
             <Label htmlFor={`${id}-ca`}>
@@ -1108,11 +1026,10 @@ function AdvancedSettings({ kit }: { kit: FormKit }) {
               onChange={(event) => kit.change('smtp.ca', event.target.value)}
               placeholder="PEM certificate for your internal mail server"
             />
-            <FieldNote
-              kit={kit}
-              path="smtp.ca"
-              hint="Certificate validation stays enabled. Leave blank to use system certificates."
-            />
+            {note(
+              'smtp.ca',
+              'Certificate validation stays enabled. Leave blank to use system certificates.'
+            )}
           </div>
         </section>
         <section className="space-y-4">
@@ -1121,59 +1038,18 @@ function AdvancedSettings({ kit }: { kit: FormKit }) {
             Text is escaped, and Flare adds the security links.
           </p>
           <div className="grid gap-4 sm:grid-cols-2">
-            <Field
-              kit={kit}
-              path="branding.instanceName"
-              label="Instance name"
-            />
-            <Field
-              kit={kit}
-              path="branding.logoUrl"
-              label="Logo URL (optional)"
-              type="url"
-            />
-            <Field
-              kit={kit}
-              path="branding.accentColor"
-              label="Accent color"
-              type="color"
-            />
-            <Field
-              kit={kit}
-              path="branding.supportAddress"
-              label="Support email (optional)"
-              type="email"
-            />
-            <Field
-              kit={kit}
-              path="branding.subjectPrefix"
-              label="Subject prefix (optional)"
-            />
-            <Field
-              kit={kit}
-              path="branding.verificationSubject"
-              label="Verification subject"
-            />
-            <Field
-              kit={kit}
-              path="branding.resetSubject"
-              label="Password reset subject"
-            />
-            <Field
-              kit={kit}
-              path="branding.changeSubject"
-              label="Email change subject"
-            />
-            <Field
-              kit={kit}
-              path="branding.introText"
-              label="Introduction (optional)"
-            />
-            <Field
-              kit={kit}
-              path="branding.footer"
-              label="Footer text (optional)"
-            />
+            {field('branding.instanceName', 'Instance name')}
+            {field('branding.logoUrl', 'Logo URL (optional)', { type: 'url' })}
+            {field('branding.accentColor', 'Accent color', { type: 'color' })}
+            {field('branding.supportAddress', 'Support email (optional)', {
+              type: 'email',
+            })}
+            {field('branding.subjectPrefix', 'Subject prefix (optional)')}
+            {field('branding.verificationSubject', 'Verification subject')}
+            {field('branding.resetSubject', 'Password reset subject')}
+            {field('branding.changeSubject', 'Email change subject')}
+            {field('branding.introText', 'Introduction (optional)')}
+            {field('branding.footer', 'Footer text (optional)')}
           </div>
         </section>
       </div>
