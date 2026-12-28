@@ -1,6 +1,5 @@
-import { type FormEvent, useRef, useState } from 'react'
+import { type FormEvent, type ReactNode, useRef, useState } from 'react'
 
-import { type UseQueryResult } from '@tanstack/react-query'
 import { formatDistanceToNow } from 'date-fns'
 import {
   AlertCircle,
@@ -24,7 +23,7 @@ import {
   formDialogClassName,
   formDialogFooterClassName,
 } from '@/components/shared/form-styles'
-import { MetaLine } from '@/components/shared/meta-line'
+import { type MetaItem, MetaLine } from '@/components/shared/meta-line'
 import { Pager } from '@/components/shared/pager'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
@@ -83,24 +82,13 @@ type StatusFilter = 'active' | 'ended' | 'all'
 
 const CREATE_FAILED = 'Couldn’t create the invite. Try again.'
 
-const statusVariants = {
-  active: 'success',
-  paused: 'warning',
-  used: 'neutral',
-  expired: 'neutral',
-  revoked: 'danger',
-} as const satisfies Record<InviteStatus, string>
-const statusLabels: Record<InviteStatus, string> = {
-  active: 'Active',
-  paused: 'Paused',
-  used: 'Used up',
-  expired: 'Expired',
-  revoked: 'Revoked',
-}
-
-function StatusPill({ status }: { status: InviteStatus }) {
-  return <Badge variant={statusVariants[status]}>{statusLabels[status]}</Badge>
-}
+const statusBadges = {
+  active: { variant: 'success', label: 'Active' },
+  paused: { variant: 'warning', label: 'Paused' },
+  used: { variant: 'neutral', label: 'Used up' },
+  expired: { variant: 'neutral', label: 'Expired' },
+  revoked: { variant: 'danger', label: 'Revoked' },
+} as const satisfies Record<InviteStatus, { variant: string; label: string }>
 
 function lifetime(invite: InviteView) {
   if (invite.revokedAt)
@@ -154,7 +142,10 @@ function InviteWorkspace({
       refetchOnWindowFocus: true,
     }
   )
+  const invites = list.data?.invites ?? []
+  const pagination = list.data?.pagination
   const policy = list.data?.policy
+  const canCreate = !!policy?.canCreate
   const limits = policy?.limits ?? null
   const atLimit = Boolean(
     limits && policy && policy.activeCount >= limits.activeInvites
@@ -165,10 +156,16 @@ function InviteWorkspace({
   useNewIntent(
     'invite',
     () => {
-      if (policy?.canCreate && !atLimit) setCreating(true)
+      if (canCreate && !atLimit) setCreating(true)
     },
     !!policy
   )
+
+  const refresh = () => void list.refetch()
+  function showStatus(value: StatusFilter) {
+    setStatus(value)
+    setPage(1)
+  }
 
   async function revoke() {
     if (!revoking || busy) return
@@ -187,59 +184,115 @@ function InviteWorkspace({
     setBusy(false)
   }
 
-  function copy(invite: InviteView) {
-    if (!invite.token) return
-    void copyAndSay(inviteUrl(window.location.origin, invite.token), {
-      done: 'Invite link copied',
-      failed: 'Couldn’t copy the link',
-      hint: 'Your browser blocked clipboard access.',
-    })
-  }
-
   return (
     <div className="space-y-5">
       {/* The card header used on the other tabs: a plain title, the card
           description below it, actions at the top right (after the
           description on phones), and 24px to the content. */}
-      <InviteHeader
-        context={context}
-        canCreate={!!policy?.canCreate}
-        atLimit={atLimit}
-        fetching={list.isFetching}
-        onCreate={() => setCreating(true)}
-        onRefresh={() => void list.refetch()}
-      />
+      <div className="flex flex-col gap-3 pb-1 sm:flex-row sm:items-start sm:justify-between">
+        <div className="min-w-0 space-y-1.5">
+          <CardTitle as={context === 'profile' ? 'h3' : 'h2'}>
+            Invite links
+          </CardTitle>
+          <CardDescription className="max-w-xl">
+            Anyone with an active link can join, even when registration is
+            closed. Links end when used up, expired or revoked.
+          </CardDescription>
+        </div>
+        <div className="flex shrink-0 flex-wrap gap-2 self-start">
+          {canCreate && (
+            <Button onClick={() => setCreating(true)} disabled={atLimit}>
+              <Plus />
+              New invite
+            </Button>
+          )}
+          <Button
+            variant="outline"
+            onClick={refresh}
+            disabled={list.isFetching}
+            aria-label="Refresh invites"
+          >
+            <RefreshCw className={cn(list.isFetching && 'animate-spin')} />
+            Refresh
+          </Button>
+        </div>
+      </div>
 
       {limits && policy && (
         <InviteLimits policy={policy} limits={limits} atLimit={atLimit} />
       )}
 
-      <InviteFilters
-        manageAll={manageAll}
-        scope={scope}
-        status={status}
-        onScopeChange={(value) => {
-          setScope(value)
-          setPage(1)
-        }}
-        onStatusChange={(value) => {
-          setStatus(value)
-          setPage(1)
-        }}
-      />
+      <div className="flex flex-wrap items-end gap-3">
+        {manageAll && (
+          <InviteSelect
+            filter
+            id="invite-scope"
+            label="Created by"
+            value={scope}
+            onValueChange={(value) => {
+              setScope(value as Scope)
+              setPage(1)
+            }}
+          >
+            <SelectItem value="all">Anyone</SelectItem>
+            <SelectItem value="mine">Me</SelectItem>
+          </InviteSelect>
+        )}
+        <InviteSelect
+          filter
+          id="invite-status"
+          label="Show"
+          value={status}
+          onValueChange={(value) => showStatus(value as StatusFilter)}
+        >
+          <SelectItem value="active">Active invites</SelectItem>
+          <SelectItem value="ended">Ended invites</SelectItem>
+          <SelectItem value="all">All invites</SelectItem>
+        </InviteSelect>
+      </div>
 
-      <InviteList
-        list={list}
-        status={status}
-        canCreate={!!policy?.canCreate}
-        scope={scope}
-        userId={userId}
-        busy={busy}
-        onRetry={() => void list.refetch()}
-        onCopy={copy}
-        onRevoke={setRevoking}
-        onPage={setPage}
-      />
+      {list.isPending && (
+        <p role="status" className="text-sm text-muted-foreground">
+          Loading invites…
+        </p>
+      )}
+      {list.isError && (
+        <Alert variant="destructive">
+          <AlertCircle />
+          <AlertDescription className="flex flex-wrap items-center justify-between gap-3">
+            <span>{list.error.message}</span>
+            <Button variant="outline" size="sm" onClick={refresh}>
+              Try again
+            </Button>
+          </AlertDescription>
+        </Alert>
+      )}
+      {list.isSuccess && invites.length === 0 && (
+        <EmptyInvites status={status} canCreate={canCreate} />
+      )}
+      {invites.length > 0 && (
+        <ul className="space-y-3" aria-label="Invites">
+          {invites.map((invite) => (
+            <InviteRow
+              key={invite.id}
+              invite={invite}
+              scope={scope}
+              userId={userId}
+              busy={busy}
+              onRevoke={() => setRevoking(invite)}
+            />
+          ))}
+        </ul>
+      )}
+      {pagination && pagination.pageCount > 1 && (
+        <Pager
+          label="Invite pages"
+          page={pagination.page}
+          pages={pagination.pageCount}
+          busy={list.isFetching}
+          onPage={setPage}
+        />
+      )}
 
       {policy?.canCreate && (
         <CreateInviteDialog
@@ -247,9 +300,8 @@ function InviteWorkspace({
           onOpenChange={setCreating}
           policy={policy}
           onCreated={() => {
-            setStatus('active')
-            setPage(1)
-            void list.refetch()
+            showStatus('active')
+            refresh()
           }}
         />
       )}
@@ -326,53 +378,6 @@ function CreateInviteDialog({
   )
 }
 
-function InviteHeader({
-  context,
-  canCreate,
-  atLimit,
-  fetching,
-  onCreate,
-  onRefresh,
-}: {
-  context: 'profile' | 'users'
-  canCreate: boolean
-  atLimit: boolean
-  fetching: boolean
-  onCreate: () => void
-  onRefresh: () => void
-}) {
-  return (
-    <div className="flex flex-col gap-3 pb-1 sm:flex-row sm:items-start sm:justify-between">
-      <div className="min-w-0 space-y-1.5">
-        <CardTitle as={context === 'profile' ? 'h3' : 'h2'}>
-          Invite links
-        </CardTitle>
-        <CardDescription className="max-w-xl">
-          Anyone with an active link can join, even when registration is closed.
-          Links end when used up, expired or revoked.
-        </CardDescription>
-      </div>
-      <div className="flex shrink-0 flex-wrap gap-2 self-start">
-        {canCreate && (
-          <Button onClick={onCreate} disabled={atLimit}>
-            <Plus />
-            New invite
-          </Button>
-        )}
-        <Button
-          variant="outline"
-          onClick={onRefresh}
-          disabled={fetching}
-          aria-label="Refresh invites"
-        >
-          <RefreshCw className={cn(fetching && 'animate-spin')} />
-          Refresh
-        </Button>
-      </div>
-    </div>
-  )
-}
-
 function InviteLimits({
   policy,
   limits,
@@ -400,54 +405,29 @@ function InviteLimits({
   )
 }
 
-function InviteFilters({
-  manageAll,
-  scope,
-  status,
-  onScopeChange,
-  onStatusChange,
+function InviteSelect({
+  id,
+  label,
+  filter,
+  children,
+  ...select
 }: {
-  manageAll: boolean
-  scope: Scope
-  status: StatusFilter
-  onScopeChange: (scope: Scope) => void
-  onStatusChange: (status: StatusFilter) => void
+  id: string
+  label: string
+  filter?: boolean
+  children: ReactNode
+  value: string
+  onValueChange: (value: string) => void
 }) {
   return (
-    <div className="flex flex-wrap items-end gap-3">
-      {manageAll && (
-        <div className="w-full space-y-2 sm:w-44">
-          <Label htmlFor="invite-scope">Created by</Label>
-          <Select
-            value={scope}
-            onValueChange={(value) => onScopeChange(value as Scope)}
-          >
-            <SelectTrigger id="invite-scope">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="all">Anyone</SelectItem>
-              <SelectItem value="mine">Me</SelectItem>
-            </SelectContent>
-          </Select>
-        </div>
-      )}
-      <div className="w-full space-y-2 sm:w-44">
-        <Label htmlFor="invite-status">Show</Label>
-        <Select
-          value={status}
-          onValueChange={(value) => onStatusChange(value as StatusFilter)}
-        >
-          <SelectTrigger id="invite-status">
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent>
-            <SelectItem value="active">Active invites</SelectItem>
-            <SelectItem value="ended">Ended invites</SelectItem>
-            <SelectItem value="all">All invites</SelectItem>
-          </SelectContent>
-        </Select>
-      </div>
+    <div className={filter ? 'w-full space-y-2 sm:w-44' : 'space-y-2'}>
+      <Label htmlFor={id}>{label}</Label>
+      <Select {...select}>
+        <SelectTrigger id={id}>
+          <SelectValue />
+        </SelectTrigger>
+        <SelectContent>{children}</SelectContent>
+      </Select>
     </div>
   )
 }
@@ -478,6 +458,7 @@ function EmptyInvites({
 
 /** How much the invite was used and when it ends. */
 function usageItems(invite: InviteView) {
+  const end = invite.revokedAt || invite.expiresAt
   return [
     ...usage(invite).map((text, index) => ({
       key: `usage-${index}`,
@@ -486,11 +467,7 @@ function usageItems(invite: InviteView) {
     {
       key: 'lifetime',
       text: lifetime(invite),
-      title: invite.revokedAt
-        ? shortDateTime(invite.revokedAt)
-        : invite.expiresAt
-          ? shortDateTime(invite.expiresAt)
-          : undefined,
+      title: end ? shortDateTime(end) : undefined,
     },
   ]
 }
@@ -500,24 +477,20 @@ function creationItems(
   showCreator: boolean,
   userId: string
 ) {
-  return [
-    ...(showCreator
-      ? [
-          {
-            key: 'creator',
-            text: `Created by ${invite.creator.id === userId ? 'you' : invite.creator.name || 'a deleted account'}`,
-            wrap: true,
-          },
-        ]
-      : []),
-    {
-      key: 'created',
-      text: `Created ${formatDistanceToNow(new Date(invite.createdAt), {
-        addSuffix: true,
-      })}`,
-      title: shortDateTime(invite.createdAt),
-    },
-  ]
+  const items: MetaItem[] = []
+  if (showCreator) {
+    const { id, name } = invite.creator
+    const creator = id === userId ? 'you' : name || 'a deleted account'
+    items.push({ key: 'creator', text: `Created by ${creator}`, wrap: true })
+  }
+  items.push({
+    key: 'created',
+    text: `Created ${formatDistanceToNow(new Date(invite.createdAt), {
+      addSuffix: true,
+    })}`,
+    title: shortDateTime(invite.createdAt),
+  })
+  return items
 }
 
 function JoinedMembers({ invite }: { invite: InviteView }) {
@@ -538,16 +511,25 @@ function InviteRow({
   scope,
   userId,
   busy,
-  onCopy,
   onRevoke,
 }: {
   invite: InviteView
   scope: Scope
   userId: string
   busy: boolean
-  onCopy: () => void
   onRevoke: () => void
 }) {
+  const badge = statusBadges[invite.status]
+
+  function copy() {
+    if (!invite.token) return
+    void copyAndSay(inviteUrl(window.location.origin, invite.token), {
+      done: 'Invite link copied',
+      failed: 'Couldn’t copy the link',
+      hint: 'Your browser blocked clipboard access.',
+    })
+  }
+
   return (
     <li className="flex flex-col gap-4 rounded-xl border bg-muted/30 p-4 sm:flex-row sm:items-start sm:justify-between">
       <div className="min-w-0 space-y-2">
@@ -555,7 +537,7 @@ function InviteRow({
           <span className="min-w-0 break-words text-sm font-semibold">
             {invite.note || 'Invite link'}
           </span>
-          <StatusPill status={invite.status} />
+          <Badge variant={badge?.variant}>{badge?.label}</Badge>
         </div>
         <MetaLine
           className="text-xs tabular-nums text-muted-foreground"
@@ -585,7 +567,7 @@ function InviteRow({
           <Button
             variant="outline"
             size="sm"
-            onClick={onCopy}
+            onClick={copy}
             aria-label={`Copy link for ${invite.note || 'invite'}`}
           >
             <Copy />
@@ -633,6 +615,23 @@ function CreatedInvite({
     toast({ title: 'Invite link copied' })
   }
 
+  const details: MetaItem[] = [
+    { key: 'uses', text: describeUses(created.maxUses) },
+    {
+      key: 'expires',
+      text: created.expiresAt
+        ? `Expires ${shortDateTime(created.expiresAt)}`
+        : 'Never expires',
+    },
+  ]
+  if (created.roles.length > 0) {
+    details.push({
+      key: 'roles',
+      text: `Grants ${created.roles.map((role) => role.name).join(', ')}`,
+      wrap: true,
+    })
+  }
+
   return (
     <>
       <DialogHeader>
@@ -651,27 +650,7 @@ function CreatedInvite({
           onFocus={(event) => event.currentTarget.select()}
           className="font-mono text-xs"
         />
-        <MetaLine
-          className="text-sm text-muted-foreground"
-          items={[
-            { key: 'uses', text: describeUses(created.maxUses) },
-            {
-              key: 'expires',
-              text: created.expiresAt
-                ? `Expires ${shortDateTime(created.expiresAt)}`
-                : 'Never expires',
-            },
-            ...(created.roles.length > 0
-              ? [
-                  {
-                    key: 'roles',
-                    text: `Grants ${created.roles.map((role) => role.name).join(', ')}`,
-                    wrap: true,
-                  },
-                ]
-              : []),
-          ]}
-        />
+        <MetaLine className="text-sm text-muted-foreground" items={details} />
         <FormError error={error} />
       </div>
       <DialogFooter>
@@ -781,48 +760,40 @@ function InviteForm({
             </p>
           </div>
           <div className="grid gap-4 sm:grid-cols-2">
-            <div className="space-y-2">
-              <Label htmlFor="invite-uses">Uses</Label>
-              <Select value={uses} onValueChange={setUses}>
-                <SelectTrigger id="invite-uses">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  {usesOptions.map((option) => (
-                    <SelectItem
-                      key={String(option)}
-                      value={option === null ? 'unlimited' : String(option)}
-                    >
-                      {option === null
-                        ? 'No limit'
-                        : option === 1
-                          ? '1 person'
-                          : `${option} people`}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </div>
-            <div className="space-y-2">
-              <Label htmlFor="invite-expiry">Expires after</Label>
-              <Select value={expiry} onValueChange={setExpiry}>
-                <SelectTrigger id="invite-expiry">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  {expiryOptions.map((option) => (
-                    <SelectItem
-                      key={String(option.hours)}
-                      value={
-                        option.hours === null ? 'never' : String(option.hours)
-                      }
-                    >
-                      {option.label}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </div>
+            <InviteSelect
+              id="invite-uses"
+              label="Uses"
+              value={uses}
+              onValueChange={setUses}
+            >
+              {usesOptions.map((option) => (
+                <SelectItem
+                  key={String(option)}
+                  value={option === null ? 'unlimited' : String(option)}
+                >
+                  {option === null
+                    ? 'No limit'
+                    : option === 1
+                      ? '1 person'
+                      : `${option} people`}
+                </SelectItem>
+              ))}
+            </InviteSelect>
+            <InviteSelect
+              id="invite-expiry"
+              label="Expires after"
+              value={expiry}
+              onValueChange={setExpiry}
+            >
+              {expiryOptions.map(({ hours, label }) => (
+                <SelectItem
+                  key={String(hours)}
+                  value={hours === null ? 'never' : String(hours)}
+                >
+                  {label}
+                </SelectItem>
+              ))}
+            </InviteSelect>
           </div>
           {policy.canGrantRoles && (
             <fieldset className="space-y-2">
@@ -880,80 +851,6 @@ function InviteForm({
           </Button>
         </DialogFooter>
       </form>
-    </>
-  )
-}
-
-function InviteList({
-  list,
-  status,
-  canCreate,
-  scope,
-  userId,
-  busy,
-  onRetry,
-  onCopy,
-  onRevoke,
-  onPage,
-}: {
-  list: UseQueryResult<ListResponse>
-  status: StatusFilter
-  canCreate: boolean
-  scope: Scope
-  userId: string
-  busy: boolean
-  onRetry: () => void
-  onCopy: (invite: InviteView) => void
-  onRevoke: (invite: InviteView) => void
-  onPage: (page: number) => void
-}) {
-  const invites = list.data?.invites ?? []
-  const pagination = list.data?.pagination
-  return (
-    <>
-      {list.isPending && (
-        <p role="status" className="text-sm text-muted-foreground">
-          Loading invites…
-        </p>
-      )}
-      {list.isError && (
-        <Alert variant="destructive">
-          <AlertCircle />
-          <AlertDescription className="flex flex-wrap items-center justify-between gap-3">
-            <span>{list.error.message}</span>
-            <Button variant="outline" size="sm" onClick={onRetry}>
-              Try again
-            </Button>
-          </AlertDescription>
-        </Alert>
-      )}
-      {list.isSuccess && invites.length === 0 && (
-        <EmptyInvites status={status} canCreate={canCreate} />
-      )}
-      {invites.length > 0 && (
-        <ul className="space-y-3" aria-label="Invites">
-          {invites.map((invite) => (
-            <InviteRow
-              key={invite.id}
-              invite={invite}
-              scope={scope}
-              userId={userId}
-              busy={busy}
-              onCopy={() => onCopy(invite)}
-              onRevoke={() => onRevoke(invite)}
-            />
-          ))}
-        </ul>
-      )}
-      {pagination && pagination.pageCount > 1 && (
-        <Pager
-          label="Invite pages"
-          page={pagination.page}
-          pages={pagination.pageCount}
-          busy={list.isFetching}
-          onPage={onPage}
-        />
-      )}
     </>
   )
 }
