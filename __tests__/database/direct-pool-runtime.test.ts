@@ -5,8 +5,8 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { testDatabaseUrl } from '../helpers/database'
 
 // The direct pool runs only under Bun and outside test runs, so each case
-// starts __tests__/fixtures/direct-pool-child.ts in its own Bun process
-// against a disposable, migrated database.
+// starts __tests__/fixtures/direct-pool-child.ts, or the script it names, in
+// its own Bun process against a disposable, migrated database.
 const databaseUrl = testDatabaseUrl('direct_pool')
 const suite = databaseUrl ? describe : describe.skip
 
@@ -34,7 +34,7 @@ async function run(
   scenario: string,
   params: Record<string, string>,
   extraEnv: Record<string, string> = {},
-  fixture = 'direct-pool-child'
+  script = 'fixtures/direct-pool-child'
 ): Promise<Run> {
   const url = new URL(databaseUrl!)
   url.searchParams.set('schema', 'public')
@@ -53,7 +53,7 @@ async function run(
     ...extraEnv,
   })
 
-  const child = spawn('bun', [`__tests__/fixtures/${fixture}.ts`, scenario], {
+  const child = spawn('bun', [`__tests__/${script}.ts`, scenario], {
     cwd: repo,
     env,
     stdio: ['ignore', 'pipe', 'pipe'],
@@ -100,7 +100,7 @@ suite('direct PostgreSQL pool under Bun', () => {
       'counts',
       { connection_limit: '4' },
       {},
-      'counts-child'
+      'fixtures/counts-child'
     )
     expect(result.error).toBeUndefined()
     // A redirect reads on the pool's first connection. Its click opens one
@@ -137,6 +137,33 @@ suite('direct PostgreSQL pool under Bun', () => {
     // The count of a write that PostgreSQL ended is saved by the next one.
     expect(result.ended).toBe(1)
     expect(result.afterEnded).toEqual([31, 10])
+  })
+
+  it('answers visitors while writes to the file table are locked out, and other reads while it is locked altogether', async () => {
+    const child = (scenario: string) =>
+      run(
+        scenario,
+        { connection_limit: '4' },
+        {},
+        'database/locked-table-child'
+      )
+    const { result } = await child('locked-table')
+    expect(result).toMatchObject({
+      onPool: true,
+      countedInLookup: true,
+      views: 25,
+    })
+    type Waited = { readMs: number; visitsMs: number }
+    const { writesLocked, readsLocked } = result as Record<string, Waited>
+    expect(writesLocked.readMs).toBeLessThan(3000)
+    expect(writesLocked.visitsMs).toBeLessThan(5000)
+    expect(readsLocked.readMs).toBeLessThan(3000)
+    // A pooler that refuses the time limit for locks doesn't turn the pool off.
+    expect((await child('pooler')).result).toEqual({
+      onPool: true,
+      countedInLookup: true,
+      views: 1,
+    })
   })
 
   it('connects with sslmode=prefer to a server without TLS, and redirects with an encoded Location', async () => {
@@ -180,6 +207,19 @@ suite('direct PostgreSQL pool under Bun', () => {
     expect(single.result.plans).toEqual({ fresh: 0, kept: 0 })
   })
 
+  it('runs short queries on the connection that searches leave free', async () => {
+    const { result } = await run(
+      'searches',
+      {},
+      {},
+      'database/long-queries-child'
+    )
+    expect(result).toEqual({
+      ready: true,
+      searchesStillRunning: [3, 3, 3, 3, 3, 3],
+    })
+  })
+
   it('connects when the URL carries parameters Prisma ignores or maps', async () => {
     const { result, logs } = await run('ignored', {
       sslrootcert: '/nonexistent/root.pem',
@@ -207,6 +247,48 @@ suite('direct PostgreSQL pool under Bun', () => {
     expect(result.unreadable).toBeUndefined()
     expect(result.afterDelete).toBeUndefined()
     expect(result.rows).toBe(0)
+  })
+
+  it('adds a view for a share page it sends, and none for a HEAD request', async () => {
+    const { result } = await run(
+      'page-views',
+      { connection_limit: '2' },
+      {},
+      'database/share-page-views-child'
+    )
+    expect(result.error).toBeUndefined()
+    expect(result.first).toEqual([200, 1])
+    expect(result.get).toEqual([200, 1])
+    expect(result.head).toEqual([200, 0])
+  })
+
+  it('sends a file from disk and then from memory when no header can hold its type', async () => {
+    const { result } = await run(
+      'raw',
+      { connection_limit: '2' },
+      {},
+      'database/unsendable-type-child'
+    )
+    expect(result.error).toBeUndefined()
+    const answer = [200, 'application/octet-stream', 'hello']
+    expect(result.answers).toEqual([answer, answer, answer])
+    expect(result.fromMemory).toBe(true)
+  })
+
+  it('asks the database the same for a private file as for a missing one', async () => {
+    const { result } = await run(
+      'private-lookup',
+      { connection_limit: '4' },
+      {},
+      'database/private-lookup-child'
+    )
+    expect(result.error).toBeUndefined()
+    for (const [link, [hidden, missing]] of Object.entries(
+      result.links as Record<string, [{ status: number }, { status: number }]>
+    )) {
+      expect(hidden.status, link).toBe(404)
+      expect(hidden, link).toEqual(missing)
+    }
   })
 
   it('stays off with one warning for a parameter it cannot read, and Prisma serves', async () => {
@@ -262,6 +344,20 @@ suite('direct PostgreSQL pool under Bun', () => {
     ).toHaveLength(1)
   })
 
+  it('does not run a list or search again that PostgreSQL cancelled at its timeout', async () => {
+    const { result } = await run(
+      'cancelled',
+      { connection_limit: '2', options: '-c statement_timeout=500' },
+      {},
+      'database/cancelled-query-child'
+    )
+    expect(result).toEqual({
+      ready: true,
+      answer: '57014',
+      poolAfterwards: true,
+    })
+  })
+
   it('does not run a write again after the connection breaks once the write may have committed', async () => {
     const { result } = await run('lost-write', { connection_limit: '2' })
     expect(result.error).toBeUndefined()
@@ -270,6 +366,24 @@ suite('direct PostgreSQL pool under Bun', () => {
     expect(result.clicksAdded).toBe(1)
     expect(result.poolAfterLostConnection).toBe(false)
   })
+
+  it.each(['page', 'raw'])(
+    'counts a view once when the connection breaks after its lookup saved it (%s)',
+    async (address) => {
+      const { result, logs } = await run(
+        address,
+        { connection_limit: '2' },
+        {},
+        'database/lost-view-child'
+      )
+      expect(result).toEqual({
+        ordinary: [200, 1],
+        unanswered: [200, 1],
+        broken: 1,
+      })
+      expect(logs).toContain('May have lost some views and downloads')
+    }
+  )
 
   it('reads who is signed in as Prisma does, and refuses a right taken away on the next request', async () => {
     const { result } = await run(
@@ -320,6 +434,59 @@ suite('direct PostgreSQL pool under Bun', () => {
     )
   })
 
+  it('answers lists and searches in one query as Prisma does, and refuses who may no longer ask', async () => {
+    const answers = (url: Record<string, string>) =>
+      run(
+        'answers',
+        url,
+        {
+          NEXTAUTH_SECRET: 'an answer the same either way',
+          NEXTAUTH_URL: 'http://localhost',
+          TZ: 'America/New_York',
+        },
+        'database/direct-answers-child'
+      )
+    const [pool, prisma] = await Promise.all([
+      answers({}),
+      // A parameter the pool can't read turns it off.
+      answers({ target_session_attrs: 'read-write' }),
+    ])
+    expect(pool.result.error).toBeUndefined()
+    expect(prisma.result.error).toBeUndefined()
+    expect([pool.result.onPool, prisma.result.onPool]).toEqual([true, false])
+
+    expect(prisma.result.answers).toMatchObject({
+      'session, list': {
+        status: 200,
+        body: { data: [{ user: { urlId: 'OWNER' } }, {}, {}] },
+      },
+      'session, search': { status: 200, body: { data: { links: [{}] } } },
+    })
+    expect(pool.result.answers).toEqual(prisma.result.answers)
+
+    const both = [401, 401, 200]
+    const again = [200, 200, 200]
+    expect(prisma.result.refused).toEqual({
+      'session revoked': [both, again],
+      'session expired': [both, again],
+      'signed out everywhere': [both, again],
+      'passkey required': [both, again],
+      'token expired': [[200, 200, 401], again],
+    })
+    expect(pool.result.refused).toEqual(prisma.result.refused)
+  })
+
+  it('notes activity without waiting for sessions and tokens somebody else has locked', async () => {
+    const child = 'database/activity-child'
+    const { result } = await run('activity', {}, {}, child)
+    expect(result.error).toBeUndefined()
+    // Two sessions and a token with locked rows, and a session beside them.
+    expect(result.answeredWhileLocked).toEqual([true, true])
+    expect(result.notedWhileLocked).toEqual({ sessions: 1, tokens: 0 })
+    // The next requests note what was locked.
+    expect(result.notedAfterwards).toEqual({ sessions: 3, tokens: 1 })
+  })
+
   it('opens connections as requests need them, up to FLARE_PG_POOL_MAX, and closes idle ones', async () => {
     const { result } = await run(
       'lazy',
@@ -333,6 +500,17 @@ suite('direct PostgreSQL pool under Bun', () => {
     expect(result.connectionsAfterBurst).toBe(4)
     expect(result.connectionsAfterIdle).toBe(1)
     expect(result.sameConnection).toBe(false)
+  })
+
+  it('replaces a connection that holds many different statements, and answers what waits on it', async () => {
+    const { result } = await run(
+      'statements',
+      {},
+      { FLARE_PG_POOL_MAX: '1' },
+      'database/prepared-statements-child'
+    )
+    expect(result).toMatchObject({ wrong: 0, connections: 1 })
+    expect(result.most).toBeLessThan(150)
   })
 
   it('keeps its first connection open and closes the others after 30 seconds', async () => {
