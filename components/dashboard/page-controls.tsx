@@ -25,51 +25,39 @@ export function PageControls({
   busy?: boolean
   onPage: (page: number) => void
 }) {
+  const goTo = (target: number) => (event: React.MouseEvent) => {
+    event.preventDefault()
+    onPage(target)
+  }
+  const arrow = (direction: 'Previous' | 'Next') => {
+    const previous = direction === 'Previous'
+    const Icon = previous ? ChevronLeft : ChevronRight
+    return (
+      <PaginationItem>
+        <Button
+          variant="outline"
+          size="icon"
+          aria-label={`${direction} ${noun} page`}
+          onClick={goTo(previous ? page - 1 : page + 1)}
+          disabled={page === (previous ? 1 : pages) || busy}
+        >
+          <Icon className="h-4 w-4" />
+        </Button>
+      </PaginationItem>
+    )
+  }
   return (
     <Pagination>
       <PaginationContent>
-        <PaginationItem>
-          <Button
-            variant="outline"
-            size="icon"
-            aria-label={`Previous ${noun} page`}
-            onClick={(e: React.MouseEvent<HTMLButtonElement>) => {
-              e.preventDefault()
-              onPage(page - 1)
-            }}
-            disabled={page === 1 || busy}
-          >
-            <ChevronLeft className="h-4 w-4" />
-          </Button>
-        </PaginationItem>
+        {arrow('Previous')}
         {getPaginationRange(page, pages).map((p) => (
           <PaginationItem key={p}>
-            <PaginationLink
-              href="#"
-              onClick={(e: React.MouseEvent<HTMLAnchorElement>) => {
-                e.preventDefault()
-                onPage(p)
-              }}
-              isActive={p === page}
-            >
+            <PaginationLink href="#" onClick={goTo(p)} isActive={p === page}>
               {p}
             </PaginationLink>
           </PaginationItem>
         ))}
-        <PaginationItem>
-          <Button
-            variant="outline"
-            size="icon"
-            aria-label={`Next ${noun} page`}
-            onClick={(e: React.MouseEvent<HTMLButtonElement>) => {
-              e.preventDefault()
-              onPage(page + 1)
-            }}
-            disabled={page === pages || busy}
-          >
-            <ChevronRight className="h-4 w-4" />
-          </Button>
-        </PaginationItem>
+        {arrow('Next')}
       </PaginationContent>
     </Pagination>
   )

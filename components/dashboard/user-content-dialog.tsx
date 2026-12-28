@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { type ReactNode, useState } from 'react'
 
 import {
   Globe,
@@ -180,23 +180,40 @@ function UserContent({ user, can }: { user: User; can: Can }) {
           </TabsList>
 
           <TabsContent value="files" tabIndex={-1}>
-            <UserFilesTab
-              owner={accountName(user)}
-              files={files}
-              can={can}
-              onSettings={(file) => {
-                setSelectedFile(file)
-                setIsFileSettingsOpen(true)
-              }}
-              onDelete={(file) => {
-                setSelectedFile(file)
-                setIsFileDeleteDialogOpen(true)
-              }}
-            />
+            <ContentTab owner={accountName(user)} list={files}>
+              {() =>
+                files.page?.files.map((file) => (
+                  <UserFileRow
+                    key={file.id}
+                    file={file}
+                    can={can}
+                    onSettings={() => {
+                      setSelectedFile(file)
+                      setIsFileSettingsOpen(true)
+                    }}
+                    onDelete={() => {
+                      setSelectedFile(file)
+                      setIsFileDeleteDialogOpen(true)
+                    }}
+                  />
+                ))
+              }
+            </ContentTab>
           </TabsContent>
 
           <TabsContent value="urls" tabIndex={-1}>
-            <UserUrlsTab owner={accountName(user)} urls={urls} can={can} />
+            <ContentTab owner={accountName(user)} list={urls}>
+              {() =>
+                urls.page?.urls.map((url) => (
+                  <UserUrlRow
+                    key={url.id}
+                    url={url}
+                    canDelete={can('content.delete')}
+                    onDelete={() => void urls.remove(url.id)}
+                  />
+                ))
+              }
+            </ContentTab>
           </TabsContent>
         </Tabs>
       </div>
@@ -239,172 +256,239 @@ function UserContent({ user, can }: { user: User; can: Can }) {
 const totalOf = ({ page, loading }: UserFiles | UserUrls) =>
   page && !loading ? ` (${page.pagination.total.toLocaleString('en-US')})` : ''
 
-function ContentFailure({
-  kind,
-  onRetry,
-}: {
-  kind: 'files' | 'links'
-  onRetry: () => void
-}) {
-  return (
-    <div className="flex min-h-28 flex-col items-center justify-center gap-2 px-4 text-center text-sm">
-      <p role="status" className="font-medium">
-        Couldn’t load {kind}.
-      </p>
-      <Button type="button" size="sm" variant="outline" onClick={onRetry}>
-        Try again
-      </Button>
-    </div>
-  )
-}
+const fileColumns = [
+  ['Name', undefined],
+  ['Type', 'hidden w-32 lg:table-cell'],
+  ['Access', 'hidden w-[6.5rem] sm:table-cell'],
+  ['Size', 'hidden w-24 text-right sm:table-cell'],
+  ['Uploaded', 'hidden w-24 text-right md:table-cell'],
+] as const
 
-function UserFilesTab({
+const linkColumns = [
+  ['Short link', 'pl-4 sm:w-40'],
+  ['Destination', 'hidden sm:table-cell'],
+  ['Clicks', 'hidden w-20 text-right sm:table-cell'],
+  ['Created', 'hidden w-28 text-right md:table-cell'],
+] as const
+
+/** Both tabs keep their own filters above a fixed-width table. */
+function ContentTab({
   owner,
-  files,
-  can,
-  onSettings,
-  onDelete,
+  list,
+  children,
 }: {
   owner: string
-  files: UserFiles
-  can: Can
-  onSettings: (file: AccountFile) => void
-  onDelete: (file: AccountFile) => void
+  list: UserFiles | UserUrls
+  /** Build rows only while the matching page is on screen. */
+  children: () => ReactNode[] | undefined
 }) {
-  const { filters, page, loading } = files
+  const showingFiles = 'filters' in list
+  const kind = showingFiles ? 'files' : 'links'
+  const { page, loading } = list
+  const search = (
+    <div
+      className={
+        showingFiles
+          ? 'relative min-w-0 basis-full sm:flex-1 sm:basis-auto'
+          : 'relative'
+      }
+    >
+      <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
+      <Input
+        aria-label={`Search this user’s ${kind}`}
+        placeholder={`Search ${kind}…`}
+        value={showingFiles ? list.filters.search : list.search}
+        onChange={(e) =>
+          showingFiles
+            ? list.filter({ search: e.target.value })
+            : list.setSearch(e.target.value)
+        }
+        className="pl-9"
+      />
+    </div>
+  )
+  const rows = loading ? undefined : children()
   return (
     <div className="space-y-4">
-      <div className="flex flex-wrap gap-3">
-        <div className="relative min-w-0 basis-full sm:flex-1 sm:basis-auto">
-          <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
-          <Input
-            aria-label="Search this user’s files"
-            placeholder="Search files…"
-            value={filters.search}
-            onChange={(e) => files.filter({ search: e.target.value })}
-            className="pl-9"
-          />
+      {showingFiles ? (
+        <div className="flex flex-wrap gap-3">
+          {search}
+          <FileFilters files={list} />
         </div>
-        <Select
-          value={filters.visibility || 'all'}
-          onValueChange={(value) =>
-            files.filter({
-              visibility:
-                value === 'all' ? '' : (value as 'PUBLIC' | 'PRIVATE'),
-            })
-          }
-        >
-          <SelectTrigger
-            aria-label="Filter user files by access"
-            className="min-w-0 flex-1 sm:w-40 sm:flex-none"
-          >
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent>
-            <SelectItem value="all">Any access</SelectItem>
-            <SelectItem value="PUBLIC">Public</SelectItem>
-            <SelectItem value="PRIVATE">Private</SelectItem>
-          </SelectContent>
-        </Select>
-        <Select
-          value={filters.type || 'all'}
-          onValueChange={(value) =>
-            files.filter({ type: value === 'all' ? '' : value })
-          }
-        >
-          <SelectTrigger
-            aria-label="Filter user files by type"
-            className="min-w-0 flex-1 sm:w-40 sm:flex-none"
-          >
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent>
-            <SelectItem value="all">All file types</SelectItem>
-            <SelectItem value="image/">Images</SelectItem>
-            <SelectItem value="video/">Videos</SelectItem>
-            <SelectItem value="audio/">Audio</SelectItem>
-            <SelectItem value="text/">Text</SelectItem>
-            <SelectItem value="application/">Other files</SelectItem>
-          </SelectContent>
-        </Select>
-      </div>
-
+      ) : (
+        search
+      )}
       <div className="overflow-hidden rounded-xl border">
         {/* Columns drop away on narrow screens; their details move
-          under the name and the menu stays on the right. */}
+            under the name and the menu stays on the right. */}
         <Table
           className="table-fixed"
-          aria-label={`Files uploaded by ${owner}`}
+          aria-label={
+            showingFiles
+              ? `Files uploaded by ${owner}`
+              : `Short links created by ${owner}`
+          }
         >
           {/* The screen-reader-only header cannot size mobile columns. */}
           <colgroup className="sm:hidden">
-            <col className="w-14" />
+            {showingFiles && <col className="w-14" />}
             <col />
             <col className="w-12" />
           </colgroup>
           <TableHeader className="sr-only bg-muted/30 sm:not-sr-only sm:table-header-group">
             <TableRow>
-              <TableHead className="w-14">
-                <span className="sr-only">Preview</span>
-              </TableHead>
-              <TableHead>Name</TableHead>
-              <TableHead className="hidden w-32 lg:table-cell">Type</TableHead>
-              <TableHead className="hidden w-[6.5rem] sm:table-cell">
-                Access
-              </TableHead>
-              <TableHead className="hidden w-24 text-right sm:table-cell">
-                Size
-              </TableHead>
-              <TableHead className="hidden w-24 text-right md:table-cell">
-                Uploaded
-              </TableHead>
+              {showingFiles && (
+                <TableHead className="w-14">
+                  <span className="sr-only">Preview</span>
+                </TableHead>
+              )}
+              {(showingFiles ? fileColumns : linkColumns).map(
+                ([name, className]) => (
+                  <TableHead key={name} className={className}>
+                    {name}
+                  </TableHead>
+                )
+              )}
               <TableHead className="w-12 px-2 text-center sm:w-20">
                 <span className="sr-only sm:not-sr-only">Actions</span>
               </TableHead>
             </TableRow>
           </TableHeader>
-          <TableBody>
-            {!loading &&
-              page?.files.map((file) => (
-                <UserFileRow
-                  key={file.id}
-                  file={file}
-                  can={can}
-                  onSettings={() => onSettings(file)}
-                  onDelete={() => onDelete(file)}
-                />
-              ))}
-          </TableBody>
+          <TableBody>{rows}</TableBody>
         </Table>
         {/* Outside the table: a spanning cell would upset the
-          fixed column widths when columns are hidden. */}
-        {files.failed ? (
-          <ContentFailure kind="files" onRetry={files.retry} />
+            fixed column widths when columns are hidden. */}
+        {list.failed ? (
+          <div className="flex min-h-28 flex-col items-center justify-center gap-2 px-4 text-center text-sm">
+            <p role="status" className="font-medium">
+              Couldn’t load {kind}.
+            </p>
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              onClick={list.retry}
+            >
+              Try again
+            </Button>
+          </div>
         ) : (
-          (loading || !page?.files.length) && (
+          !rows?.length && (
             <p
               role="status"
               className="grid h-28 place-items-center px-4 text-center text-sm text-muted-foreground"
             >
-              {loading
-                ? 'Loading files…'
-                : filters.search || filters.visibility || filters.type
-                  ? 'No files match these filters.'
-                  : 'No files yet.'}
+              {loading ? `Loading ${kind}…` : emptyMessage(list)}
             </p>
           )
         )}
       </div>
-
       {page && page.pagination.pages > 1 && (
         <PageControls
           page={page.pagination.page}
           pages={page.pagination.pages}
-          noun="files"
-          onPage={files.showPage}
+          noun={kind}
+          onPage={list.showPage}
         />
       )}
     </div>
+  )
+}
+
+function emptyMessage(list: UserFiles | UserUrls) {
+  if ('filters' in list) {
+    const { search, visibility, type } = list.filters
+    return search || visibility || type
+      ? 'No files match these filters.'
+      : 'No files yet.'
+  }
+  return list.search ? 'No matching links.' : 'No links yet.'
+}
+
+function FileFilters({ files }: { files: UserFiles }) {
+  const { filters } = files
+  return (
+    <>
+      <Select
+        value={filters.visibility || 'all'}
+        onValueChange={(value) =>
+          files.filter({
+            visibility: value === 'all' ? '' : (value as 'PUBLIC' | 'PRIVATE'),
+          })
+        }
+      >
+        <SelectTrigger
+          aria-label="Filter user files by access"
+          className="min-w-0 flex-1 sm:w-40 sm:flex-none"
+        >
+          <SelectValue />
+        </SelectTrigger>
+        <SelectContent>
+          <SelectItem value="all">Any access</SelectItem>
+          <SelectItem value="PUBLIC">Public</SelectItem>
+          <SelectItem value="PRIVATE">Private</SelectItem>
+        </SelectContent>
+      </Select>
+      <Select
+        value={filters.type || 'all'}
+        onValueChange={(value) =>
+          files.filter({ type: value === 'all' ? '' : value })
+        }
+      >
+        <SelectTrigger
+          aria-label="Filter user files by type"
+          className="min-w-0 flex-1 sm:w-40 sm:flex-none"
+        >
+          <SelectValue />
+        </SelectTrigger>
+        <SelectContent>
+          <SelectItem value="all">All file types</SelectItem>
+          <SelectItem value="image/">Images</SelectItem>
+          <SelectItem value="video/">Videos</SelectItem>
+          <SelectItem value="audio/">Audio</SelectItem>
+          <SelectItem value="text/">Text</SelectItem>
+          <SelectItem value="application/">Other files</SelectItem>
+        </SelectContent>
+      </Select>
+    </>
+  )
+}
+
+function ContentActions({
+  name,
+  canDelete,
+  onDelete,
+  children,
+}: {
+  name: string
+  canDelete: boolean
+  onDelete: () => void
+  children?: ReactNode
+}) {
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <Button
+          variant="ghost"
+          size="icon"
+          className="h-8 w-8"
+          aria-label={`Actions for ${name}`}
+        >
+          <MoreVertical className="h-4 w-4" />
+        </Button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="end">
+        {children}
+        <DropdownMenuItem
+          disabled={!canDelete}
+          className="text-destructive focus:text-destructive"
+          onClick={onDelete}
+        >
+          <Trash2 className="h-4 w-4" />
+          Delete
+        </DropdownMenuItem>
+      </DropdownMenuContent>
+    </DropdownMenu>
   )
 }
 
@@ -458,128 +542,21 @@ function UserFileRow({
         {uploaded}
       </TableCell>
       <TableCell className="px-2 text-center">
-        <DropdownMenu>
-          <DropdownMenuTrigger asChild>
-            <Button
-              variant="ghost"
-              size="icon"
-              className="h-8 w-8"
-              aria-label={`Actions for ${file.name}`}
-            >
-              <MoreVertical className="h-4 w-4" />
-            </Button>
-          </DropdownMenuTrigger>
-          <DropdownMenuContent align="end">
-            <DropdownMenuItem
-              disabled={!can('content.update')}
-              onClick={onSettings}
-            >
-              <Lock className="h-4 w-4" />
-              Settings
-            </DropdownMenuItem>
-            <DropdownMenuItem
-              disabled={!can('content.delete')}
-              className="text-destructive focus:text-destructive"
-              onClick={onDelete}
-            >
-              <Trash2 className="h-4 w-4" />
-              Delete
-            </DropdownMenuItem>
-          </DropdownMenuContent>
-        </DropdownMenu>
+        <ContentActions
+          name={file.name}
+          canDelete={can('content.delete')}
+          onDelete={onDelete}
+        >
+          <DropdownMenuItem
+            disabled={!can('content.update')}
+            onClick={onSettings}
+          >
+            <Lock className="h-4 w-4" />
+            Settings
+          </DropdownMenuItem>
+        </ContentActions>
       </TableCell>
     </TableRow>
-  )
-}
-
-function UserUrlsTab({
-  owner,
-  urls,
-  can,
-}: {
-  owner: string
-  urls: UserUrls
-  can: Can
-}) {
-  const { page, loading } = urls
-  return (
-    <div className="space-y-4">
-      <div className="relative">
-        <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
-        <Input
-          aria-label="Search this user’s links"
-          placeholder="Search links…"
-          value={urls.search}
-          onChange={(e) => urls.setSearch(e.target.value)}
-          className="pl-9"
-        />
-      </div>
-
-      <div className="overflow-hidden rounded-xl border">
-        <Table
-          className="table-fixed"
-          aria-label={`Short links created by ${owner}`}
-        >
-          <colgroup className="sm:hidden">
-            <col />
-            <col className="w-12" />
-          </colgroup>
-          <TableHeader className="sr-only bg-muted/30 sm:not-sr-only sm:table-header-group">
-            <TableRow>
-              <TableHead className="pl-4 sm:w-40">Short link</TableHead>
-              <TableHead className="hidden sm:table-cell">
-                Destination
-              </TableHead>
-              <TableHead className="hidden w-20 text-right sm:table-cell">
-                Clicks
-              </TableHead>
-              <TableHead className="hidden w-28 text-right md:table-cell">
-                Created
-              </TableHead>
-              <TableHead className="w-12 px-2 text-center sm:w-20">
-                <span className="sr-only sm:not-sr-only">Actions</span>
-              </TableHead>
-            </TableRow>
-          </TableHeader>
-          <TableBody>
-            {!loading &&
-              page?.urls.map((url) => (
-                <UserUrlRow
-                  key={url.id}
-                  url={url}
-                  canDelete={can('content.delete')}
-                  onDelete={() => void urls.remove(url.id)}
-                />
-              ))}
-          </TableBody>
-        </Table>
-        {urls.failed ? (
-          <ContentFailure kind="links" onRetry={urls.retry} />
-        ) : (
-          (loading || !page?.urls.length) && (
-            <p
-              role="status"
-              className="grid h-28 place-items-center px-4 text-center text-sm text-muted-foreground"
-            >
-              {loading
-                ? 'Loading links…'
-                : urls.search
-                  ? 'No matching links.'
-                  : 'No links yet.'}
-            </p>
-          )
-        )}
-      </div>
-
-      {page && page.pagination.pages > 1 && (
-        <PageControls
-          page={page.pagination.page}
-          pages={page.pagination.pages}
-          noun="links"
-          onPage={urls.showPage}
-        />
-      )}
-    </div>
   )
 }
 
@@ -594,6 +571,20 @@ function UserUrlRow({
 }) {
   const created = new Date(url.createdAt).toLocaleDateString()
   const [confirming, setConfirming] = useState(false)
+  const destination = (className?: string) => (
+    <a
+      href={url.targetUrl}
+      target="_blank"
+      rel="noopener noreferrer"
+      title={url.targetUrl}
+      className={cn(
+        'block truncate rounded-sm underline-offset-4 outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring',
+        className
+      )}
+    >
+      {url.targetUrl}
+    </a>
+  )
   return (
     <TableRow>
       <TableCell className="py-3 pl-4">
@@ -607,15 +598,7 @@ function UserUrlRow({
           <span className="truncate">{url.shortCode}</span>
         </a>
         <div className="mt-1 space-y-0.5 text-xs text-muted-foreground md:hidden">
-          <a
-            href={url.targetUrl}
-            target="_blank"
-            rel="noopener noreferrer"
-            title={url.targetUrl}
-            className="block truncate rounded-sm underline-offset-4 outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring sm:hidden"
-          >
-            {url.targetUrl}
-          </a>
+          {destination('sm:hidden')}
           {/* Breaks only between the two facts. */}
           <p>
             <span className="whitespace-nowrap tabular-nums sm:hidden">
@@ -625,17 +608,7 @@ function UserUrlRow({
           </p>
         </div>
       </TableCell>
-      <TableCell className="hidden sm:table-cell">
-        <a
-          href={url.targetUrl}
-          target="_blank"
-          rel="noopener noreferrer"
-          title={url.targetUrl}
-          className="block truncate rounded-sm underline-offset-4 outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring"
-        >
-          {url.targetUrl}
-        </a>
-      </TableCell>
+      <TableCell className="hidden sm:table-cell">{destination()}</TableCell>
       <TableCell className="hidden text-right tabular-nums sm:table-cell">
         {url.clicks.toLocaleString('en-US')}
       </TableCell>
@@ -643,28 +616,11 @@ function UserUrlRow({
         {created}
       </TableCell>
       <TableCell className="px-2 text-center">
-        <DropdownMenu>
-          <DropdownMenuTrigger asChild>
-            <Button
-              variant="ghost"
-              size="icon"
-              className="h-8 w-8"
-              aria-label={`Actions for ${url.shortCode}`}
-            >
-              <MoreVertical className="h-4 w-4" />
-            </Button>
-          </DropdownMenuTrigger>
-          <DropdownMenuContent align="end">
-            <DropdownMenuItem
-              disabled={!canDelete}
-              className="text-destructive focus:text-destructive"
-              onClick={() => setConfirming(true)}
-            >
-              <Trash2 className="h-4 w-4" />
-              Delete
-            </DropdownMenuItem>
-          </DropdownMenuContent>
-        </DropdownMenu>
+        <ContentActions
+          name={url.shortCode}
+          canDelete={canDelete}
+          onDelete={() => setConfirming(true)}
+        />
         <ConfirmDialog
           open={confirming}
           onOpenChange={setConfirming}
