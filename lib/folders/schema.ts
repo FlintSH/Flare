@@ -39,10 +39,7 @@ export const folderUpdateSchema = z
     parentId: folderIdSchema.nullable().optional(),
   })
   .refine(
-    (input) =>
-      input.name !== undefined ||
-      input.sharing !== undefined ||
-      input.parentId !== undefined,
+    (input) => Object.values(input).some((value) => value !== undefined),
     'Choose a name, a parent folder or a sharing setting to update.'
   )
 

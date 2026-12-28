@@ -3,41 +3,22 @@ import type { Prisma } from '@prisma/client'
 import { recordAuditMany } from '@/lib/audit'
 import { lockUserRow } from '@/lib/database/locks'
 import { prisma } from '@/lib/database/prisma'
-import {
-  FOLDER_NAME_MAX_LENGTH,
-  type FolderView,
-} from '@/lib/folders/constants'
-import type {
-  EnsureFoldersInput,
-  FolderInput,
-  FolderUpdate,
-} from '@/lib/folders/schema'
-import { folderTreeIds } from '@/lib/folders/tree'
 import { HttpError } from '@/lib/http/errors'
 import { deleteAssociatedFiles } from '@/lib/library/delete-files'
 import { nameKey } from '@/lib/library/names'
 import { newLinkToken } from '@/lib/security/link-token'
 import { removeFolderFromSavedSettings } from '@/lib/uploads/saved-references'
 
-export const folderViewSelect = {
+import { FOLDER_NAME_MAX_LENGTH, type FolderView } from './constants'
+import type { EnsureFoldersInput, FolderInput, FolderUpdate } from './schema'
+import { folderTreeIds } from './tree'
+
+const folderFields = {
   id: true,
   name: true,
   parentId: true,
   shareToken: true,
-  _count: { select: { files: true } },
 } satisfies Prisma.VaultFolderSelect
-
-export function folderView(
-  folder: Prisma.VaultFolderGetPayload<{ select: typeof folderViewSelect }>
-): FolderView {
-  return {
-    id: folder.id,
-    name: folder.name,
-    parentId: folder.parentId,
-    shareToken: folder.shareToken,
-    fileCount: folder._count.files,
-  }
-}
 
 export async function listFolders(userId: string) {
   // Keep the folder and count on one snapshot. Group only this account's
@@ -87,11 +68,17 @@ export function insertFolder<Select extends Prisma.VaultFolderSelect>(
   })
 }
 
-export async function createFolder(userId: string, input: FolderInput) {
+export async function createFolder(
+  userId: string,
+  input: FolderInput
+): Promise<FolderView> {
   return prisma.$transaction(async (tx) => {
     await lockUserRow(tx, userId)
     await validateOwnedFolderId(userId, input.parentId, tx)
-    return folderView(await insertFolder(tx, userId, input, folderViewSelect))
+    return {
+      ...(await insertFolder(tx, userId, input, folderFields)),
+      fileCount: 0,
+    }
   })
 }
 
@@ -145,8 +132,8 @@ export async function ensureFolderPaths(
       const keyOf = (parentId: string | null, normalized: string) =>
         `${parentId ?? ''}\0${normalized}`
       const lookup = new Map<string, EnsuredFolder>(
-        existing.map((folder) => [
-          keyOf(folder.parentId, folder.normalizedName),
+        existing.map(({ normalizedName, ...folder }) => [
+          keyOf(folder.parentId, normalizedName),
           folder,
         ])
       )
@@ -170,11 +157,7 @@ export async function ensureFolderPaths(
             lookup.set(key, found)
           }
           parentId = found.id
-          resolved[prefix.join('/')] = {
-            id: found.id,
-            name: found.name,
-            parentId: found.parentId,
-          }
+          resolved[prefix.join('/')] = found
         }
       }
 
@@ -184,26 +167,16 @@ export async function ensureFolderPaths(
   )
 }
 
-/**
- * Refuses a move that would put a folder inside itself: into itself, or into
- * a folder below it. The caller holds the owner's row lock, so the tree read
- * here is the tree the move changes.
- */
-async function assertNotInside(
+async function subtreeIds(
   tx: Prisma.TransactionClient,
   userId: string,
-  id: string,
-  parentId: string
+  id: string
 ) {
   const folders = await tx.vaultFolder.findMany({
     where: { userId },
     select: { id: true, parentId: true },
   })
-  if (folderTreeIds(id, folders).has(parentId))
-    throw new HttpError(
-      400,
-      'A folder cannot be moved into itself or one of its subfolders.'
-    )
+  return folderTreeIds(id, folders)
 }
 
 /**
@@ -216,7 +189,7 @@ export async function updateFolder(
   userId: string,
   id: string,
   input: FolderUpdate
-) {
+): Promise<FolderView> {
   return prisma.$transaction(async (tx) => {
     await lockUserRow(tx, userId)
     const current = await tx.vaultFolder.findFirst({
@@ -228,9 +201,13 @@ export async function updateFolder(
       input.parentId !== undefined && input.parentId !== current.parentId
     if (moves && input.parentId) {
       await validateOwnedFolderId(userId, input.parentId, tx)
-      await assertNotInside(tx, userId, id, input.parentId)
+      if ((await subtreeIds(tx, userId, id)).has(input.parentId))
+        throw new HttpError(
+          400,
+          'A folder cannot be moved into itself or one of its subfolders.'
+        )
     }
-    const folder = await tx.vaultFolder.update({
+    const { _count, ...folder } = await tx.vaultFolder.update({
       where: { id, userId },
       data: {
         ...(input.name !== undefined
@@ -246,11 +223,11 @@ export async function updateFolder(
           : {}),
       },
       select: {
-        ...folderViewSelect,
+        ...folderFields,
         _count: { select: { files: { where: { userId } } } },
       },
     })
-    return folderView(folder)
+    return { ...folder, fileCount: _count.files }
   })
 }
 
@@ -270,11 +247,7 @@ export async function deleteFolder(
     })
     if (!folder) throw new HttpError(404, 'Folder not found.')
     if (contents) {
-      const folders = await tx.vaultFolder.findMany({
-        where: { userId },
-        select: { id: true, parentId: true },
-      })
-      const ids = folderTreeIds(id, folders)
+      const ids = await subtreeIds(tx, userId, id)
       if (ids.size !== contents.subfolders + 1)
         throw new HttpError(
           409,

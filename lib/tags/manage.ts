@@ -41,18 +41,15 @@ export async function listTags(userId: string): Promise<TagView[]> {
   // Count each of this account's tags through the (tagId, excluded) index.
   // Selecting `_count` with the list made PostgreSQL count the files of every
   // tag on the instance before joining this account's.
-  const tags = await prisma.$queryRaw<
-    (Omit<TagView, 'fileCount'> & { fileCount: bigint })[]
-  >`
+  return prisma.$queryRaw<TagView[]>`
     SELECT tag.id, tag.name, tag."ruleSource", tag."ruleText",
-      (SELECT COUNT(*) FROM "VaultFileTag" link
+      (SELECT COUNT(*)::int FROM "VaultFileTag" link
         JOIN "File" f ON f.id = link."fileId" AND f."userId" = tag."userId"
         WHERE link."tagId" = tag.id AND link.excluded = false) AS "fileCount"
     FROM "VaultTag" tag
     WHERE tag."userId" = ${userId}
     ORDER BY tag."normalizedName" ASC
   `
-  return tags.map((tag) => ({ ...tag, fileCount: Number(tag.fileCount) }))
 }
 
 export async function createTag(userId: string, input: TagInput) {

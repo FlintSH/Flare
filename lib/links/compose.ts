@@ -5,6 +5,21 @@
  */
 /** Long enough to say what it is, short enough to type. */
 const MAX_SUGGESTED = 32
+const words = (list: string) => new Set(list.split(' '))
+const parseUrl = (address: string) => {
+  try {
+    return new URL(address)
+  } catch {
+    return null
+  }
+}
+const safeDecode = (value: string) => {
+  try {
+    return decodeURIComponent(value)
+  } catch {
+    return value
+  }
+}
 
 /**
  * The address typed, with `https://` added when it plainly names a site
@@ -23,43 +38,24 @@ export function withScheme(typed: string) {
     )
   )
     return value
-  try {
-    new URL(`https://${value}`)
-    return `https://${value}`
-  } catch {
-    return value
-  }
+  return parseUrl(`https://${value}`) ? `https://${value}` : value
 }
 
 /** Parameters that only say where a click came from, on any site. */
-const TRACKING = new Set([
-  'fbclid',
-  'gclid',
-  'gclsrc',
-  'dclid',
-  'gbraid',
-  'wbraid',
-  'msclkid',
-  'yclid',
-  'twclid',
-  'ttclid',
-  'li_fat_id',
-  'mc_cid',
-  'mc_eid',
-  'igshid',
-  'igsh',
-  '_hsenc',
-  '_hsmi',
-  'mkt_tok',
-])
+const TRACKING = words(
+  'fbclid gclid gclsrc dclid gbraid wbraid msclkid yclid twclid ttclid li_fat_id mc_cid mc_eid igshid igsh _hsenc _hsmi mkt_tok'
+)
 
 /** `si` only tracks on these sites; elsewhere it may matter. */
 const SHARE_TAG_SITES = /(^|\.)(youtube\.com|youtu\.be|spotify\.com)$/i
 
 function tracks(name: string, host: string) {
   const key = name.toLowerCase()
-  if (key.startsWith('utm_') || TRACKING.has(key)) return true
-  return key === 'si' && SHARE_TAG_SITES.test(host)
+  return (
+    key.startsWith('utm_') ||
+    TRACKING.has(key) ||
+    (key === 'si' && SHARE_TAG_SITES.test(host))
+  )
 }
 
 /**
@@ -71,31 +67,17 @@ function tracks(name: string, host: string) {
 export function trackingParameters(
   address: string
 ): { names: string[]; cleaned: string } | null {
-  let host: string
-  try {
-    const url = new URL(address)
-    if (url.protocol !== 'https:' && url.protocol !== 'http:') return null
-    host = url.hostname
-  } catch {
+  const url = parseUrl(address)
+  if (!url || (url.protocol !== 'https:' && url.protocol !== 'http:'))
     return null
-  }
-  const hash = address.indexOf('#')
-  const beforeHash = hash < 0 ? address : address.slice(0, hash)
-  const fragment = hash < 0 ? '' : address.slice(hash)
-  const question = beforeHash.indexOf('?')
-  if (question < 0) return null
-  const base = beforeHash.slice(0, question)
+  const match = /^([^?#]*)\?([^#]*)([\s\S]*)$/.exec(address)
+  if (!match) return null
+  const [, base, rawQuery, fragment] = match
   const names: string[] = []
   const kept: string[] = []
-  for (const pair of beforeHash.slice(question + 1).split('&')) {
-    const raw = pair.split('=', 1)[0] ?? ''
-    let name = raw
-    try {
-      name = decodeURIComponent(raw.replace(/\+/g, ' '))
-    } catch {
-      /* A malformed name is kept as it is. */
-    }
-    if (pair && tracks(name, host)) names.push(name)
+  for (const pair of rawQuery.split('&')) {
+    const name = safeDecode((pair.split('=', 1)[0] ?? '').replace(/\+/g, ' '))
+    if (pair && tracks(name, url.hostname)) names.push(name)
     else kept.push(pair)
   }
   if (!names.length) return null
@@ -103,23 +85,20 @@ export function trackingParameters(
   return { names: [...new Set(names)], cleaned: `${base}${query}${fragment}` }
 }
 
+const OPAQUE_ID =
+  /^(?:\d+|[0-9a-f]{8}-?[0-9a-f]{4}-?[0-9a-f]{4}-?[0-9a-f]{4}-?[0-9a-f]{12}|[0-9a-f]{12,})$/i
+
 /** Path segments that identify rather than describe: IDs, hashes, dates as numbers. */
 function opaque(segment: string) {
-  if (/^\d+$/.test(segment)) return true
-  if (
-    /^[0-9a-f]{8}-?[0-9a-f]{4}-?[0-9a-f]{4}-?[0-9a-f]{4}-?[0-9a-f]{12}$/i.test(
-      segment
-    )
-  )
-    return true
-  if (/^[0-9a-f]{12,}$/i.test(segment)) return true
-  if (/[-_.]/.test(segment)) return false
+  if (OPAQUE_ID.test(segment)) return true
+  if (/[-_.]/.test(segment) || !/\d/.test(segment)) return false
   // Letters and digits run together: `1x9Fq0bL4rN2T8vYp3wZ`, `7Hq2xK`.
-  const digits = /\d/.test(segment)
   const lower = /[a-z]/.test(segment)
   const upper = /[A-Z]/.test(segment)
-  if (segment.length >= 5 && digits && lower && upper) return true
-  return segment.length >= 10 && digits && (lower || upper)
+  return (
+    (segment.length >= 5 && lower && upper) ||
+    (segment.length >= 10 && (lower || upper))
+  )
 }
 
 /** A slugged title, such as `flare-brand-kit`: it says enough on its own. */
@@ -129,58 +108,14 @@ const titled = (word: string) =>
 /** At most `max` characters, cut between words. */
 function shorten(word: string, max: number) {
   if (word.length <= max) return word
-  const cut = word.slice(0, max + 1)
-  const end = cut.lastIndexOf('-')
-  return (end > 0 ? cut.slice(0, end) : word.slice(0, max)).replace(/-+$/, '')
+  const end = word.slice(0, max + 1).lastIndexOf('-')
+  return (end > 0 ? word.slice(0, end) : word.slice(0, max)).replace(/-+$/, '')
 }
 
 /** Words in a URL that say where you are, not what it is. */
-const FILLER = new Set([
-  'www',
-  'm',
-  'en',
-  'en-us',
-  'index',
-  'html',
-  'htm',
-  'php',
-  'aspx',
-  'edit',
-  'view',
-  'watch',
-  'tag',
-  'tags',
-  'blob',
-  'tree',
-  'main',
-  'master',
-  'd',
-  'u',
-  'p',
-  's',
-  'c',
-  'document',
-  'spreadsheets',
-  'presentation',
-  'file',
-  'share',
-  'status',
-  'posts',
-  'post',
-  'article',
-  'articles',
-  'wiki',
-  'pages',
-  'page',
-  'docs',
-  'doc',
-  'com',
-  'org',
-  'net',
-  'io',
-  'dev',
-  'app',
-])
+const FILLER = words(
+  'www m en en-us index html htm php aspx edit view watch tag tags blob tree main master d u p s c document spreadsheets presentation file share status posts post article articles wiki pages page docs doc com org net io dev app'
+)
 
 const slug = (text: string) =>
   text
@@ -197,41 +132,29 @@ const slug = (text: string) =>
  * a suggestion; whether it is free is checked when the link is made.
  */
 export function suggestEnding(address: string): string | null {
-  let url: URL
-  try {
-    url = new URL(address)
-  } catch {
-    return null
-  }
-  const words: string[] = []
+  const url = parseUrl(address)
+  if (!url) return null
+  const found: string[] = []
   const segments = url.pathname.split('/').filter(Boolean)
   for (const raw of segments) {
-    let segment = raw
-    try {
-      segment = decodeURIComponent(raw)
-    } catch {
-      /* Keep it encoded. */
-    }
     // `report.pdf` reads as `report`; a version's dots stay as words.
-    segment = segment.replace(/\.(html?|php|aspx?|jsp)$/i, '')
+    const segment = safeDecode(raw).replace(/\.(html?|php|aspx?|jsp)$/i, '')
     if (!segment || opaque(segment)) continue
     const part = slug(segment)
-    if (!part || FILLER.has(part)) continue
-    words.push(part)
+    if (part && !FILLER.has(part)) found.push(part)
   }
-  if (!words.length) {
+  if (!found.length) {
     // A site's home page is named by its site; a page of IDs gets nothing.
     if (segments.length) return null
     const host = url.hostname.replace(/^www\./i, '').split('.')
-    const name = host.length > 1 ? host[host.length - 2] : host[0]
-    const part = name ? slug(name) : ''
+    const part = slug(host.at(host.length > 1 ? -2 : 0) ?? '')
     return part && !FILLER.has(part) ? part : null
   }
-  const last = words[words.length - 1]
+  const last = found.at(-1)!
   if (titled(last)) return shorten(last, MAX_SUGGESTED)
   // Otherwise the last few words: the repository and its release.
   const kept: string[] = []
-  for (const word of [...words].reverse()) {
+  for (const word of [...found].reverse()) {
     const next = [word, ...kept].join('-')
     if (kept.length === 3 || (kept.length && next.length > MAX_SUGGESTED)) break
     kept.unshift(word)
