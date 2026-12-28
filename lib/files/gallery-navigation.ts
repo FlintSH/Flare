@@ -101,7 +101,7 @@ function galleryBoundary(
 }
 
 /** Resolve neighbors from the current image, even after rows shift pages. */
-export function anchoredGalleryPage({
+export async function anchoredGalleryPage({
   where,
   sortBy,
   anchorId,
@@ -114,6 +114,8 @@ export function anchoredGalleryPage({
   direction: GalleryDirection
   limit: number
 }) {
+  // PostgreSQL refuses text with a null byte, so no image has such an ID.
+  if (anchorId.includes('\0')) return null
   const imagesWhere: Prisma.FileWhereInput = {
     AND: [where, { mimeType: { startsWith: 'image/' } }],
   }

@@ -101,11 +101,15 @@ describe('file library filtering and gallery order', () => {
     // Counted and listed with the same filters.
     expect(
       text.match(
-        /f\."userId" = \$\d+ AND f\.id IN \(\$\d+,\$\d+\) AND NOT EXISTS \(SELECT 1 FROM "VaultFolder" folder\s+WHERE folder\.id = f\."vaultFolderId" AND folder\."userId" = \$\d+\)/g
+        /f\."userId" = \$\d+ AND f\.id = ANY\(\$\d+::text\[\]\) AND NOT EXISTS \(SELECT 1 FROM "VaultFolder" folder\s+WHERE folder\.id = f\."vaultFolderId" AND folder\."userId" = \$\d+\)/g
       )
     ).toHaveLength(2)
     expect(values).toEqual(
-      expect.arrayContaining(['library-owner', 'selected-a', 'selected-b', 100])
+      expect.arrayContaining([
+        'library-owner',
+        ['selected-a', 'selected-b'],
+        100,
+      ])
     )
   })
 
@@ -149,7 +153,7 @@ describe('file library filtering and gallery order', () => {
       )
     )
     expect(response.status).toBe(200)
-    expect(statement().values).toEqual(expect.arrayContaining([...ids, 100]))
+    expect(statement().values).toEqual(expect.arrayContaining([ids, 100]))
   })
 
   it('combines MIME type with search, dates, and visibility in a stable page order', async () => {
@@ -174,7 +178,7 @@ describe('file library filtering and gallery order', () => {
       true,
       '%holiday%',
       '%holiday%',
-      'image/jpeg',
+      ['image/jpeg'],
       new Date('2026-01-01T00:00:00.000Z'),
       'PRIVATE',
       24,

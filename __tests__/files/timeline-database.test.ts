@@ -517,6 +517,27 @@ suite('file timeline against disposable PostgreSQL', () => {
     })
   })
 
+  it('counts in UTC when PostgreSQL does not know the name of the time zone', async () => {
+    await file('2025-03-01T07:30:00.000Z') // February in Los Angeles
+    // An old name of Los Angeles: JavaScript knows it, PostgreSQL doesn't.
+    const timezone = 'US/Pacific-New'
+    for (const search of ['', 'png'])
+      expect(
+        await getTimeline({ timezone, search, groupBy: 'month' })
+      ).toMatchObject({
+        total: 1,
+        timezone: 'UTC',
+        groupBy: 'month',
+        buckets: [
+          {
+            from: '2025-03-01T00:00:00.000Z',
+            to: '2025-04-01T00:00:00.000Z',
+            count: 1,
+          },
+        ],
+      })
+  })
+
   it('includes the last millisecond of a server-local date in lists and counts', async () => {
     const previous = process.env.TZ
     process.env.TZ = 'America/Los_Angeles'
@@ -778,6 +799,26 @@ suite('file timeline against disposable PostgreSQL', () => {
     expect(
       (await files.GET(request('', { snapshot: 'not-a-date' }))).status
     ).toBe(400)
+  })
+
+  it('takes dates further away than PostgreSQL or Prisma can store', async () => {
+    const photo = await file('2025-01-01T00:00:00.000Z')
+    const [first, last] = [
+      '-271821-04-20T00:00:00.000Z',
+      '+275760-09-13T00:00:00.000Z',
+    ]
+    const gallery = { galleryAnchor: photo.id, galleryDirection: 'next' }
+    for (const [range, total] of [
+      [{ dateFrom: first, dateTo: last, snapshot: last }, 1],
+      [{ dateFrom: last }, 0],
+      [{ dateTo: first }, 0],
+    ] as const) {
+      for (const sortBy of ['newest', 'largest'])
+        expect((await getTimeline({ ...range, sortBy })).total).toBe(total)
+      expect((await getFiles(range)).pagination.total).toBe(total)
+      const neighbors = await files.GET(request('', { ...range, ...gallery }))
+      expect(neighbors.status).toBe(total ? 200 : 404)
+    }
   })
 
   it('uses the upload database clock even when the application clock is behind', async () => {

@@ -8,6 +8,7 @@ import { type Session, sessionFromSignIn } from '@/lib/auth/server'
 import { escapeLike } from '@/lib/database/like'
 import { type DirectQuery, viaDirectPool } from '@/lib/database/pg'
 import { prisma } from '@/lib/database/prisma'
+import { viaSpareConnection } from '@/lib/database/spare-connection'
 import { getFilesExpirationInfo, isExpiryAction } from '@/lib/files/expiry'
 import {
   fileListItem,
@@ -87,9 +88,10 @@ function buildSearchSql(useTrgm: boolean, hasOwner: boolean): string {
   const ocrCond = useTrgm
     ? 'lower(f."ocrText") LIKE lower($2)'
     : 'f."ocrText" ILIKE $2'
+  // As text first: Bun.SQL encodes a string for a json parameter once more.
   const rowSelect = fileRowSelect(
     hasOwner
-      ? '$7::json'
+      ? '$7::text::json'
       : `(SELECT json_build_object('urlId', "urlId") FROM "User" WHERE id = $1)`
   )
   return `
@@ -263,7 +265,7 @@ export async function findOwnContentJsonWithSignIn(
     __links: string
     __folders: string
   }
-  const row = await viaDirectPool<CombinedRow | null>(
+  const row = await viaSpareConnection<CombinedRow | null>(
     async (directQuery) => {
       const [first] = await directQuery<CombinedRow>(
         useTrgm ? SEARCH_WITH_SIGNIN_TRGM : SEARCH_WITH_SIGNIN_ILIKE,
@@ -336,7 +338,7 @@ export async function findOwnContentJsonWithSignIn(
 }
 
 const VISUAL_FILE_ROW_SELECT = fileRowSelect(
-  `COALESCE($3::json, (SELECT json_build_object('urlId', "urlId") FROM "User" WHERE id = $1))`
+  `COALESCE($3::text::json, (SELECT json_build_object('urlId', "urlId") FROM "User" WHERE id = $1))`
 )
 
 const VISUAL_FILES_SQL = `
@@ -449,7 +451,7 @@ export async function findOwnContentJson(
     return `{"data":{"files":${canFiles ? '[]' : 'null'},"links":${canLinks ? '[]' : 'null'},"folders":${canFiles ? '[]' : 'null'}}}`
   }
 
-  const row = await viaDirectPool<DirectSearchRow | null>(
+  const row = await viaSpareConnection<DirectSearchRow | null>(
     (directQuery) =>
       runDirectSearch(
         directQuery,
@@ -516,7 +518,7 @@ export async function findOwnContent(
     }
   }
 
-  const row = await viaDirectPool<DirectSearchRow | null>(
+  const row = await viaSpareConnection<DirectSearchRow | null>(
     (directQuery) =>
       runDirectSearch(directQuery, user.id, query, canFiles, canLinks),
     async () => null

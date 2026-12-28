@@ -7,8 +7,8 @@ import {
 } from '@/lib/auth/account'
 import { getToken } from '@/lib/auth/jwt'
 import { sessionFromSignIn } from '@/lib/auth/server'
-import { planDirectPool, viaDirectPool } from '@/lib/database/pg'
 import { prisma } from '@/lib/database/prisma'
+import { viaSpareConnection } from '@/lib/database/spare-connection'
 import { AccessError, HttpError } from '@/lib/http/errors'
 import { requestPermissions } from '@/lib/integrations/bearer-routes'
 import { DEFAULT_PAGE_SIZE, MAX_PAGE_SIZE } from '@/lib/library/contract'
@@ -216,8 +216,7 @@ export async function fileListPageJsonWithSession(
     !request.headers.get('cookie') ||
     query.has('galleryAnchor') ||
     query.has('galleryDirection') ||
-    hasAnyFilterParam(query) ||
-    poolLists >= POOL_LISTS
+    hasAnyFilterParam(query)
   ) {
     return null
   }
@@ -230,31 +229,25 @@ export async function fileListPageJsonWithSession(
   const token = await getToken(request)
   if (!token?.id || !token.sessionId) return null
 
-  poolLists++
   type CombinedRow = Partial<DirectSignInRow> & {
     __total: number
     __files: string
   }
-  let row: CombinedRow | null
-  try {
-    const sql = getUnfilteredListWithSignInSql(parsed.sortBy)
-    row = await viaDirectPool<CombinedRow | null>(
-      async (directQuery) => {
-        const [first] = await directQuery<CombinedRow>(sql, [
-          true,
-          token.id,
-          parsed.limit,
-          parsed.offset,
-          token.sessionId,
-          token.sessionVersion,
-        ])
-        return first ?? null
-      },
-      async () => null
-    )
-  } finally {
-    poolLists--
-  }
+  const sql = getUnfilteredListWithSignInSql(parsed.sortBy)
+  const row = await viaSpareConnection<CombinedRow | null>(
+    async (directQuery) => {
+      const [first] = await directQuery<CombinedRow>(sql, [
+        true,
+        token.id,
+        parsed.limit,
+        parsed.offset,
+        token.sessionId,
+        token.sessionVersion,
+      ])
+      return first ?? null
+    },
+    async () => null
+  )
   if (!row) return null
   if (!row.id || !row.sessionId) throw new AccessError(401, 'Unauthorized')
 
@@ -288,8 +281,9 @@ function getUnfilteredListSql(sortBy: string, hasOwner: boolean): string {
   if (!sql) {
     const place = `f."${sort.field}"`
     const direction = sort.direction
+    // As text first: Bun.SQL encodes a string for a json parameter once more.
     const ownerExpr = hasOwner
-      ? '$5::json'
+      ? '$5::text::json'
       : `(SELECT ('{"urlId":' || to_json("urlId")::text || '}')::json FROM "User" WHERE id = $2)`
     sql = `
       WITH ids AS MATERIALIZED (
@@ -348,24 +342,18 @@ async function readUnfilteredFilePageDirect(
   offset: number,
   ownerUrlId?: string
 ): Promise<{ total: number; filesJson: string } | null> {
-  if (poolLists >= POOL_LISTS) return null
-  poolLists++
-  try {
-    const hasOwner = typeof ownerUrlId === 'string'
-    const sql = getUnfilteredListSql(sortBy, hasOwner)
-    const params: unknown[] = hasOwner
-      ? [true, userId, limit, offset, JSON.stringify({ urlId: ownerUrlId })]
-      : [true, userId, limit, offset]
-    return await viaDirectPool<{ total: number; filesJson: string } | null>(
-      async (query) => {
-        const [row] = await query<{ total: number; files: string }>(sql, params)
-        return { total: row.total, filesJson: row.files }
-      },
-      async () => null
-    )
-  } finally {
-    poolLists--
-  }
+  const hasOwner = typeof ownerUrlId === 'string'
+  const sql = getUnfilteredListSql(sortBy, hasOwner)
+  const params: unknown[] = hasOwner
+    ? [true, userId, limit, offset, JSON.stringify({ urlId: ownerUrlId })]
+    : [true, userId, limit, offset]
+  return viaSpareConnection<{ total: number; filesJson: string } | null>(
+    async (query) => {
+      const [row] = await query<{ total: number; files: string }>(sql, params)
+      return { total: row.total, filesJson: row.files }
+    },
+    async () => null
+  )
 }
 
 /**
@@ -480,29 +468,6 @@ function hydrateFileRows(filesJson: string): FileListItem[] {
   )
 }
 
-const directPool = planDirectPool(
-  process.env.DATABASE_URL ?? '',
-  process.env.FLARE_PG_POOL_MAX
-)
-// A list can take long in a large library. Never take the last connection, so
-// files and short links don't wait for one.
-const POOL_LISTS = directPool.ok ? Math.max(0, directPool.plan.max - 1) : 0
-let poolLists = 0
-
-async function viaListPool<T>(statement: Prisma.Sql): Promise<T[]> {
-  const viaPrisma = () => prisma.$queryRaw<T[]>(statement)
-  if (poolLists >= POOL_LISTS) return viaPrisma()
-  poolLists++
-  try {
-    return await viaDirectPool(
-      (query) => query<T>(statement.text, statement.values),
-      viaPrisma
-    )
-  } finally {
-    poolLists--
-  }
-}
-
 // PostgreSQL may keep one plan for every account, which sorts a whole library
 // for one page of it. This makes that plan look far too expensive to keep.
 // Planning for the values at hand drops it, and nothing ever runs it.
@@ -553,7 +518,7 @@ async function readFilePageRaw(
       ]
   const ownerJson =
     typeof ownerUrlId === 'string'
-      ? Prisma.sql`${JSON.stringify({ urlId: ownerUrlId })}::json`
+      ? Prisma.sql`${JSON.stringify({ urlId: ownerUrlId })}::text::json`
       : Prisma.sql`(SELECT ('{"urlId":' || to_json("urlId")::text || '}')::json FROM "User" WHERE id = ${userId})`
   const statement = Prisma.sql`
     WITH ${ids}
@@ -595,7 +560,11 @@ async function readFilePageRaw(
       ) exp ON true
       ORDER BY ${place} ${direction}, f.id
     ) row_data`
-  const [row] = await viaListPool<{ total: number; files: string }>(statement)
+  type Row = { total: number; files: string }
+  const [row] = await viaSpareConnection<Row[]>(
+    (query) => query<Row>(statement.text, statement.values),
+    () => prisma.$queryRaw<Row[]>(statement)
+  )
   return { total: row.total, filesJson: row.files }
 }
 

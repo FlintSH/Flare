@@ -1,5 +1,5 @@
 import { accountForSession } from '@/lib/auth/account'
-import { getToken } from '@/lib/auth/jwt'
+import { type AuthJWT, getToken } from '@/lib/auth/jwt'
 import { requireSession } from '@/lib/http/access'
 import { HttpError } from '@/lib/http/errors'
 import { mediaType, readBody, readJson } from '@/lib/http/request'
@@ -40,6 +40,31 @@ function parseFindQuery(body: unknown): string {
   return q
 }
 
+/** Searches under way that aren't counted yet, by account. */
+const uncounted = new Map<string, number>()
+
+/**
+ * A search that reads its own sign-in, and so is counted only after it ran.
+ * Null once those counted and those under way use up the account's limit: the
+ * standard path counts the request before it searches.
+ */
+async function searchWithSignIn(token: AuthJWT, q: string) {
+  const { id } = token
+  const counted = (await findLimiter.get(`user:${id}`))?.consumedPoints ?? 0
+  const underWay = uncounted.get(id) ?? 0
+  if (counted + underWay >= findLimiter.points) return null
+  uncounted.set(id, underWay + 1)
+  try {
+    return await findOwnContentJsonWithSignIn(token, q, async (session) => {
+      await spendLimit(findLimiter, `user:${session.user.id}`)
+    })
+  } finally {
+    const left = uncounted.get(id)! - 1
+    if (left) uncounted.set(id, left)
+    else uncounted.delete(id)
+  }
+}
+
 /**
  * Find: the signed-in account's own files, links and folders matching a few
  * typed words. The words travel in the body, so they stay out of request
@@ -53,7 +78,7 @@ export const POST = api(async (request) => {
   ) {
     const token = await getToken(request)
     if (token?.id && token.sessionId) {
-      let bodyError: unknown
+      let failure: unknown
       let parsedBody: unknown
       let parsedQuery: string | null = null
       try {
@@ -65,21 +90,22 @@ export const POST = api(async (request) => {
         }
         parsedQuery = parseFindQuery(parsedBody)
       } catch (error) {
-        bodyError = error
+        failure = error
       }
       if (parsedQuery !== null) {
-        const fast = await findOwnContentJsonWithSignIn(
-          token,
-          parsedQuery,
-          async (session) => {
-            await spendLimit(findLimiter, `user:${session.user.id}`)
-          }
-        )
-        if (fast !== null) return rawJsonResponse(fast)
+        try {
+          const fast = await searchWithSignIn(token, parsedQuery)
+          if (fast !== null) return rawJsonResponse(fast)
+        } catch (error) {
+          // PostgreSQL cancelled this one before it was counted.
+          if ((error as { errno?: unknown } | null)?.errno !== '57014')
+            throw error
+          failure = error
+        }
       }
       const { session, user } = await requireSession(request)
       await spendLimit(findLimiter, `user:${user.id}`)
-      if (bodyError !== undefined) throw bodyError
+      if (failure !== undefined) throw failure
       return rawJsonResponse(
         await findOwnContentJson(
           user,
