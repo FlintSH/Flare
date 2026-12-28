@@ -172,6 +172,10 @@ export async function archiveEntry(
   // stalled storage can't hold this request's stream slot.
   const reading = new AbortController()
   const stop = () => reading.abort(signal.reason)
+  const finish = () => {
+    signal.removeEventListener('abort', stop)
+    release()
+  }
   if (signal.aborted) stop()
   else signal.addEventListener('abort', stop, { once: true })
   const deadline = setTimeout(
@@ -191,7 +195,7 @@ export async function archiveEntry(
           range: options.request.headers.get('range'),
           inline: options.inline,
           head: options.request.method === 'HEAD',
-          release,
+          release: finish,
           signal: reading.signal,
           // A continuation range (seeking or resuming) is not a new read.
           prepared: (start, length) =>
@@ -200,11 +204,10 @@ export async function archiveEntry(
       reading.signal
     )
   } catch (error) {
-    release()
+    finish()
     if (reading.signal.aborted && !signal.aborted) throw storageStalled()
     throw error
   } finally {
     clearTimeout(deadline)
-    signal.removeEventListener('abort', stop)
   }
 }
