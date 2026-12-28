@@ -51,7 +51,7 @@ You can't suspend an account. Only deleting it shuts somebody out completely:
 | Set a new password or **Revoke sessions** | Browser sessions and agents that signed in                                              | Passkeys, single sign-on, API tokens and screenshot tools. If [password recovery](./email#password-recovery) is on, they can change the new password by email. After **Revoke sessions**, their password still works. |
 | Delete the account                        | Its files, links, folders, tags, invites, API tokens and webhooks                       | Accounts they created or invited, and their entries in the audit log                                                                                                                                                  |
 
-You can't see or delete somebody else's API tokens. To stop them and keep the account, you have to take away all its permissions, even those from **Everyone**:
+You can't see or delete somebody else's API tokens. To make them useless without deleting the account, take away all its permissions, even those from **Everyone**:
 
 1. Give your other users a role with what they need.
 2. Clear every permission in **Everyone**. From then on, new accounts can't do anything until you give them the role from step 1.
