@@ -1,3 +1,4 @@
+import * as mcpRoute from '@/app/api/mcp/route'
 import { DELETE, GET, OPTIONS, POST } from '@/app/api/mcp/route'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -14,6 +15,7 @@ import { HttpError } from '@/lib/http/errors'
 import { hashApiToken } from '@/lib/integrations/tokens'
 import { loggers } from '@/lib/logger'
 import { DEFAULT_PERMISSIONS } from '@/lib/permissions/catalog'
+import { requestLimit } from '@/lib/security/rate-limit'
 
 const mocks = vi.hoisted(() => ({
   config: vi.fn(),
@@ -196,8 +198,14 @@ const PAIRS = new Map([
 const events: Partial<AuditInput>[] = []
 let enabled = true
 
-beforeEach(() => {
+beforeEach(async () => {
   vi.clearAllMocks()
+  await Promise.all([
+    requestLimit('mcp-ip', 300, 60).delete('127.0.0.1'),
+    requestLimit('mcp-rpc', 300, 60).delete('token:token-read'),
+    requestLimit('mcp-rpc', 300, 60).delete('token:token-links'),
+    requestLimit('mcp-rpc', 300, 60).delete('connection:connection-read'),
+  ])
   handler.fetch = undefined
   events.length = 0
   enabled = true
@@ -1651,5 +1659,143 @@ describe('an agent that signed in through the browser', () => {
       }),
     ])
     expect(JSON.stringify(events)).not.toContain('fla_SignedIn')
+  })
+})
+
+describe('MCP route hardening', () => {
+  it('never audits a JSON-RPC tools/call notification (missing id) as mcp.<tool> success', async () => {
+    const response = await POST(
+      request({
+        jsonrpc: '2.0',
+        method: 'tools/call',
+        params: { name: 'search_files', arguments: {} },
+      })
+    )
+    await response.text()
+    expect(mocks.fileListPage).not.toHaveBeenCalled()
+    const toolEvents = (await recorded()).filter(
+      (event) => event.action === 'mcp.search_files'
+    )
+    expect(toolEvents).toEqual([])
+  })
+
+  it.each([
+    ['an empty 200 stream', () => new Response('', { status: 200 })],
+    [
+      'a 200 response lacking a result object',
+      () =>
+        new Response(JSON.stringify({ jsonrpc: '2.0', id: 1 }), {
+          status: 200,
+        }),
+    ],
+    ['a non-200 status (202)', () => new Response(null, { status: 202 })],
+  ])(
+    'fails closed and audits %s for a tools/call as failure',
+    async (_what, makeResponse) => {
+      handler.fetch = async () => makeResponse()
+      const response = await POST(request(toolCall('search_files')))
+      await response.text()
+      expect(await recorded()).toEqual([
+        expect.objectContaining({
+          action: 'mcp.search_files',
+          outcome: 'failure',
+        }),
+      ])
+    }
+  )
+
+  it('applies CORS headers to 413 and 400 batch responses for allowed origins', async () => {
+    vi.stubEnv(CORS_ENV, SITE)
+    const tooLarge = await POST(
+      request(toolCall('search_files'), {
+        origin: SITE,
+        headers: { 'content-length': String(1024 * 1024 + 1) },
+      })
+    )
+    expect(tooLarge.status).toBe(413)
+    expect(tooLarge.headers.get('access-control-allow-origin')).toBe(SITE)
+
+    const batch = await POST(
+      request([toolCall('search_files')], { origin: SITE })
+    )
+    expect(batch.status).toBe(400)
+    expect(batch.headers.get('access-control-allow-origin')).toBe(SITE)
+  })
+
+  it('sets Cache-Control: no-store on responses returned from mcpHandler', async () => {
+    const listResponse = await POST(request(rpc('tools/list')))
+    expect(listResponse.status).toBe(200)
+    expect(listResponse.headers.get('cache-control')).toMatch(/\bno-store\b/)
+
+    const callResponse = await POST(callAs('2026-07-28', 'search_files'))
+    expect(callResponse.status).toBe(200)
+    expect(callResponse.headers.get('cache-control')).toBe('no-store')
+  })
+
+  it('exports PUT and PATCH returning 404 when disabled and 405 when enabled', async () => {
+    const handlers = mcpRoute as unknown as Record<
+      string,
+      ((req: Request) => Promise<Response>) | undefined
+    >
+    expect(typeof handlers.PUT).toBe('function')
+    expect(typeof handlers.PATCH).toBe('function')
+
+    enabled = false
+    for (const method of ['PUT', 'PATCH'] as const) {
+      const off = await handlers[method]!(request(undefined, { method }))
+      expect(off.status).toBe(404)
+      expect(await off.json()).toEqual({ error: 'Not found' })
+    }
+
+    enabled = true
+    for (const method of ['PUT', 'PATCH'] as const) {
+      const on = await handlers[method]!(request(undefined, { method }))
+      expect(on.status).toBe(405)
+      expect(on.headers.get('allow')).toBe('POST')
+    }
+  })
+
+  it('enforces a per-credential RPC rate limit on authenticated calls like tools/list', async () => {
+    const key = 'token:token-links'
+    await requestLimit('mcp-rpc', 300, 60).delete(key)
+    for (let i = 0; i < 300; i++) {
+      const res = await POST(
+        request(rpc('tools/list'), {
+          token: 'flr_Links',
+          headers: { 'x-real-ip': `198.51.100.${(i % 200) + 1}` },
+        })
+      )
+      expect(res.status).toBe(200)
+    }
+    const blocked = await POST(
+      request(rpc('tools/list'), {
+        token: 'flr_Links',
+        headers: { 'x-real-ip': '198.51.100.250' },
+      })
+    )
+    expect(blocked.status).toBe(429)
+    expect(blocked.headers.get('retry-after')).toBeTruthy()
+  })
+
+  it('enforces an IP rate limit on /api/mcp before buffering request bodies', async () => {
+    const ip = '203.0.113.42'
+    await requestLimit('mcp-ip', 300, 60).delete(ip)
+    for (let i = 0; i < 300; i++) {
+      const res = await POST(
+        request(rpc('tools/list'), {
+          token: null,
+          headers: { 'x-real-ip': ip },
+        })
+      )
+      expect(res.status).toBe(401)
+    }
+    const blocked = await POST(
+      request(rpc('tools/list'), {
+        token: null,
+        headers: { 'x-real-ip': ip },
+      })
+    )
+    expect(blocked.status).toBe(429)
+    expect(blocked.headers.get('retry-after')).toBeTruthy()
   })
 })

@@ -12,6 +12,7 @@ import {
 import {
   TOKEN_PREFIX,
   hashApiToken,
+  parseBearerToken,
   tokenUsable,
 } from '@/lib/integrations/tokens'
 import {
@@ -25,6 +26,8 @@ import { type Permission, hasPermission } from '@/lib/permissions/catalog'
 import type { ToolSubject } from './catalog'
 import { administrationOn } from './settings'
 
+const LAST_USED_TOUCH_INTERVAL_MS = 60_000
+
 /**
  * The account an agent acts as, and what its credential lets it do. The
  * scopes leave out the `mcp` marker, which only says the token may be used
@@ -37,6 +40,8 @@ export type AgentPrincipal = {
   scopes: readonly string[]
   /** What identifies the credential in rate limits and transfer URLs. */
   credentialKey: string
+  /** Digest of the named token secret presented on this request, when authenticated directly. */
+  tokenHash?: string
 } & ToolSubject
 
 type Policy = Awaited<ReturnType<typeof accountPolicy>>
@@ -135,11 +140,22 @@ async function authenticateToken(
     accountPolicy(),
   ])
   const principal = await tokenPrincipal(token, policy)
-  if (principal && token)
-    // Best-effort activity metadata must not make an otherwise valid request fail.
-    await prisma.apiToken
-      .update({ where: { id: token.id }, data: { lastUsedAt: new Date() } })
-      .catch(() => {})
+  if (principal && token) {
+    // Kept non-enumerable so serializing a principal never leaks the token digest.
+    Object.defineProperty(principal, 'tokenHash', {
+      value: token.hash,
+      enumerable: false,
+    })
+    const now = new Date()
+    if (
+      !token.lastUsedAt ||
+      now.getTime() - token.lastUsedAt.getTime() >= LAST_USED_TOUCH_INTERVAL_MS
+    )
+      // Best-effort activity metadata must not make an otherwise valid request fail.
+      await prisma.apiToken
+        .update({ where: { id: token.id }, data: { lastUsedAt: now } })
+        .catch(() => {})
+  }
   return principal
 }
 
@@ -155,14 +171,21 @@ async function authenticateAccessToken(
   ])
   if (!pair || pair.accessExpiresAt <= new Date()) return null
   const principal = await connectionPrincipal(pair.connection, policy, pair)
-  if (principal)
-    // Best-effort, as for a token.
-    await prisma.agentConnection
-      .update({
-        where: { id: pair.connectionId },
-        data: { lastUsedAt: new Date() },
-      })
-      .catch(() => {})
+  if (principal && pair.connection) {
+    const now = new Date()
+    if (
+      !pair.connection.lastUsedAt ||
+      now.getTime() - pair.connection.lastUsedAt.getTime() >=
+        LAST_USED_TOUCH_INTERVAL_MS
+    )
+      // Best-effort, as for a token.
+      await prisma.agentConnection
+        .update({
+          where: { id: pair.connectionId },
+          data: { lastUsedAt: now },
+        })
+        .catch(() => {})
+  }
   return principal
 }
 
@@ -175,12 +198,10 @@ async function authenticateAccessToken(
 export async function authenticateAgent(
   request: Request
 ): Promise<AgentPrincipal | null> {
-  // HTTP authentication schemes are case-insensitive; token values are not.
-  const supplied = /^Bearer +(.+)$/i.exec(
-    request.headers.get('authorization') ?? ''
-  )?.[1]
-  if (supplied?.startsWith(TOKEN_PREFIX)) return authenticateToken(supplied)
-  if (supplied?.startsWith(ACCESS_TOKEN_PREFIX))
+  const supplied = parseBearerToken(request.headers.get('authorization'))
+  if (!supplied) return null
+  if (supplied.startsWith(TOKEN_PREFIX)) return authenticateToken(supplied)
+  if (supplied.startsWith(ACCESS_TOKEN_PREFIX))
     return authenticateAccessToken(supplied)
   return null
 }
@@ -205,7 +226,10 @@ export async function credentialPrincipal(
   if (kind === 'connection') {
     const [connection, policy] = await Promise.all([
       prisma.agentConnection.findUnique({
-        where: { id },
+        where: {
+          id,
+          tokens: { some: { refreshExpiresAt: { gt: new Date() } } },
+        },
         include: withAccount,
       }),
       accountPolicy(),

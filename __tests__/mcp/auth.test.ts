@@ -87,7 +87,7 @@ const stored = {
   uploadOptions: null as Record<string, unknown> | null,
   revokedAt: null as Date | null,
   expiresAt: null as Date | null,
-  lastUsedAt: null,
+  lastUsedAt: null as Date | null,
   user: account,
 }
 /** Like the database, a lookup finds a row only by its exact key. */
@@ -102,7 +102,7 @@ const signedIn = {
   redirectUri: 'http://localhost:53124/callback',
   scopes: ['files:read', 'files:content', 'urls:read'],
   createdAt: new Date(),
-  lastUsedAt: null,
+  lastUsedAt: null as Date | null,
   revokedAt: null as Date | null,
   revokedReason: null as string | null,
   user: account,
@@ -145,7 +145,27 @@ beforeEach(() => {
     }
   )
   mocks.connection.mockImplementation(
-    async ({ where }: { where: { id: string } }) => connectionOf(where.id)
+    async ({
+      where,
+    }: {
+      where: {
+        id: string
+        tokens?: { some?: { refreshExpiresAt?: { gt?: Date } } }
+      }
+    }) => {
+      const connection = connectionOf(where.id)
+      if (!connection) return null
+      const minRefresh = where.tokens?.some?.refreshExpiresAt?.gt
+      if (minRefresh) {
+        const hasLivePair = pairs.some(
+          (row) =>
+            row.connectionId === connection.id &&
+            row.refreshExpiresAt > minRefresh
+        )
+        if (!hasLivePair) return null
+      }
+      return connection
+    }
   )
   mocks.connectionUpdate.mockResolvedValue({})
   mocks.user.mockResolvedValue({
@@ -708,7 +728,12 @@ describe('credentialPrincipal for a connection', () => {
     withPair({ narrowed: true, scopes: ['files:read'] })
     const principal = await credentialPrincipal('connection:connection-1')
     expect(mocks.connection).toHaveBeenCalledWith(
-      expect.objectContaining({ where: { id: 'connection-1' } })
+      expect.objectContaining({
+        where: {
+          id: 'connection-1',
+          tokens: { some: { refreshExpiresAt: { gt: expect.any(Date) } } },
+        },
+      })
     )
     expect(principal).toMatchObject({
       name: 'Alex',
@@ -727,9 +752,20 @@ describe('credentialPrincipal for a connection', () => {
     expectNoOtherCredentialTried()
   })
 
-  it('outlives a refresh: it does not depend on any one pair', async () => {
-    pairs = []
+  it('outlives a refresh: it works as long as the connection still has an unexpired pair', async () => {
+    withPair({
+      id: 'pair-rotated',
+      accessHash: hashApiToken('fla_RotatedAccessToken'),
+      refreshExpiresAt: new Date(Date.now() + 30 * 86_400_000),
+    })
     expect(await credentialPrincipal('connection:connection-1')).not.toBeNull()
+  })
+
+  it('answers null when the connection has no unexpired refresh tokens left', async () => {
+    withPair({ refreshExpiresAt: new Date(Date.now() - 1000) })
+    expect(await credentialPrincipal('connection:connection-1')).toBeNull()
+    pairs = []
+    expect(await credentialPrincipal('connection:connection-1')).toBeNull()
   })
 
   it('answers null once the connection is disconnected', async () => {
@@ -946,5 +982,63 @@ describe('administration scopes', () => {
         await authenticateAgent(request(`Bearer ${ACCESS_TOKEN}`))
       ).not.toBeNull()
     })
+  })
+})
+
+describe('auth hardening', () => {
+  it.each([
+    ['over-long token (>256 chars)', `flr_${'a'.repeat(253)}`],
+    ['token containing a space', 'flr_Agent Token'],
+    ['token with trailing whitespace', 'flr_AgentToken '],
+    ['token containing a NUL byte', 'flr_Agent\x00Token'],
+    ['token containing control chars', 'flr_Agent\x01Token'],
+    ['token containing non-b68 chars', 'flr_Agent$Token'],
+  ])('rejects %s before querying the database', async (_what, bad) => {
+    const rawRequest = {
+      headers: {
+        get: (name: string) =>
+          name.toLowerCase() === 'authorization' ? `Bearer ${bad}` : null,
+      },
+    } as unknown as Request
+    expect(await authenticateAgent(rawRequest)).toBeNull()
+    expect(mocks.token).not.toHaveBeenCalled()
+    expect(mocks.pair).not.toHaveBeenCalled()
+  })
+
+  it('debounces lastUsedAt updates on ApiToken and AgentConnection to 60 seconds', async () => {
+    withToken({ lastUsedAt: new Date(Date.now() - 30_000) })
+    expect(
+      await authenticateAgent(request('Bearer flr_AgentToken'))
+    ).not.toBeNull()
+    expect(mocks.update).not.toHaveBeenCalled()
+
+    withToken({ lastUsedAt: new Date(Date.now() - 61_000) })
+    expect(
+      await authenticateAgent(request('Bearer flr_AgentToken'))
+    ).not.toBeNull()
+    expect(mocks.update).toHaveBeenCalledTimes(1)
+
+    withConnection({ lastUsedAt: new Date(Date.now() - 30_000) })
+    expect(
+      await authenticateAgent(request(`Bearer ${ACCESS_TOKEN}`))
+    ).not.toBeNull()
+    expect(mocks.connectionUpdate).not.toHaveBeenCalled()
+
+    withConnection({ lastUsedAt: new Date(Date.now() - 61_000) })
+    expect(
+      await authenticateAgent(request(`Bearer ${ACCESS_TOKEN}`))
+    ).not.toBeNull()
+    expect(mocks.connectionUpdate).toHaveBeenCalledTimes(1)
+  })
+
+  it('attaches non-enumerable tokenHash in authenticateToken and omits it in credentialPrincipal', async () => {
+    const authPrincipal = await authenticateAgent(
+      request('Bearer flr_AgentToken')
+    )
+    expect(authPrincipal?.tokenHash).toBe(stored.hash)
+    expect(JSON.stringify(authPrincipal)).not.toContain(stored.hash)
+
+    const transferPrincipal = await credentialPrincipal('token:token-1')
+    expect(transferPrincipal?.tokenHash).toBeUndefined()
   })
 })

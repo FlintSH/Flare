@@ -1,3 +1,4 @@
+import * as transferRoute from '@/app/api/mcp/transfer/[ticket]/route'
 import { GET, POST } from '@/app/api/mcp/transfer/[ticket]/route'
 import { applySecurityHeaders } from '@/server/middleware'
 import type { Prisma, AgentTransfer as TransferRow } from '@prisma/client'
@@ -8,10 +9,13 @@ import { ArchiveError } from '@/lib/archives/errors'
 import { auditSettled, configureAuditWriter } from '@/lib/audit'
 import { HttpError } from '@/lib/http/errors'
 import { hashApiToken } from '@/lib/integrations/tokens'
+import type { AgentPrincipal } from '@/lib/mcp/auth'
+import { credentialHolds } from '@/lib/mcp/publish-check'
 import { ToolError } from '@/lib/mcp/tool'
 import { DEFAULT_PERMISSIONS } from '@/lib/permissions/catalog'
 import { PermissionError } from '@/lib/permissions/server'
 import { newLinkToken } from '@/lib/security/link-token'
+import { requestLimit } from '@/lib/security/rate-limit'
 import type { FixedUpload } from '@/lib/uploads/direct'
 
 type FileRow = {
@@ -422,8 +426,12 @@ function exportOf(chunks: string[]) {
   return { filename: 'flare-data-export-1.zip', body, cancelled }
 }
 
-beforeEach(() => {
+beforeEach(async () => {
   vi.clearAllMocks()
+  await Promise.all([
+    requestLimit('mcp-transfer-get', 60, 60).delete('127.0.0.1'),
+    requestLimit('mcp-transfer-ip', 120, 60).delete('127.0.0.1'),
+  ])
   state.transfers = []
   state.files = [{ ...file }]
   state.tokens = [{ ...token }]
@@ -742,7 +750,9 @@ describe.each(KINDS)('a %s URL', (kind) => {
     expect(await audited()).toEqual([])
     // Turned back on, the same URL works again.
     state.enabled = true
-    expect((await send(secret)).status).toBe(200)
+    const reopened = await send(secret)
+    expect(reopened.status).toBe(200)
+    await reopened.body?.cancel()
   })
 
   it.each(refusals.filter(({ kinds = KINDS }) => kinds.includes(kind)))(
@@ -808,6 +818,7 @@ describe.each(KINDS)('a %s URL', (kind) => {
     expect(response.status).toBe(200)
     expect(response.headers.get('access-control-allow-origin')).toBeNull()
     expect(response.headers.get('vary')).toBeNull()
+    await response.body?.cancel()
   })
 })
 
@@ -1829,7 +1840,10 @@ describe('a transfer URL made for an agent that signed in', () => {
       mocks.queries.mockClear()
       await expect(authorize(tx)).resolves.toBeUndefined()
       expect(findCredential).toHaveBeenCalledExactlyOnceWith({
-        where: { id: 'connection-1' },
+        where: {
+          id: 'connection-1',
+          tokens: { some: { refreshExpiresAt: { gt: expect.any(Date) } } },
+        },
         select: { revokedAt: true, scopes: true, createdAt: true },
       })
       expect(findConfig).toHaveBeenCalledOnce()
@@ -2079,5 +2093,264 @@ describe('a download link made in moderator mode', () => {
       expect(mocks.readEntry).not.toHaveBeenCalled()
       expect(mocks.readSharedEntry).not.toHaveBeenCalled()
     })
+  })
+})
+
+describe('transfer route and publish-check hardening', () => {
+  it('wraps GET in withFileAdmission so an already-aborted request exits before DB lookup', async () => {
+    const { secret } = transfer('download')
+    const controller = new AbortController()
+    controller.abort()
+    const response = await download(secret, { signal: controller.signal })
+    expect(response.status).toBe(204)
+    expect(mocks.queries).not.toHaveBeenCalled()
+  })
+
+  it('caps concurrent account exports at 1 per user and 2 globally with Retry-After', async () => {
+    const { secret: ownerSecret } = transfer('export')
+    const user2Token = {
+      ...token,
+      id: 'token-u2',
+      userId: 'user-2',
+      user: { ...account, id: 'user-2', name: 'Two' },
+    }
+    const user3Token = {
+      ...token,
+      id: 'token-u3',
+      userId: 'user-3',
+      user: { ...account, id: 'user-3', name: 'Three' },
+    }
+    state.tokens.push(user2Token, user3Token)
+    const { secret: user2Secret } = transfer('export', {
+      userId: 'user-2',
+      credential: 'token:token-u2',
+    })
+    const { secret: user3Secret } = transfer('export', {
+      userId: 'user-3',
+      credential: 'token:token-u3',
+    })
+
+    const holdStream = () => {
+      let close!: () => void
+      const body = new ReadableStream<Uint8Array>({
+        start(controller) {
+          close = () => controller.close()
+        },
+      })
+      return { filename: 'export.zip', body, close }
+    }
+
+    const firstStream = holdStream()
+    const secondStream = holdStream()
+    const thirdStream = holdStream()
+    const fourthStream = holdStream()
+    mocks.exportData
+      .mockResolvedValueOnce(firstStream)
+      .mockResolvedValueOnce(secondStream)
+      .mockResolvedValueOnce(thirdStream)
+      .mockResolvedValueOnce(fourthStream)
+
+    const first = await download(ownerSecret)
+    expect(first.status).toBe(200)
+
+    const secondSameUser = await download(ownerSecret)
+    expect(secondSameUser.status).toBe(200)
+
+    // Same user third concurrent export -> 429 with Retry-After.
+    const sameUserBlocked = await download(ownerSecret)
+    expect(sameUserBlocked.status).toBe(429)
+    expect(sameUserBlocked.headers.get('retry-after')).toBeTruthy()
+
+    // Second user takes slots 3 and 4 (reaching the global cap of 4).
+    const third = await download(user2Secret)
+    expect(third.status).toBe(200)
+    const fourth = await download(user2Secret)
+    expect(fourth.status).toBe(200)
+
+    // Third user hits the global cap of 4 -> 503 with Retry-After.
+    const fifthBlocked = await download(user3Secret)
+    expect(fifthBlocked.status).toBe(503)
+    expect(fifthBlocked.headers.get('retry-after')).toBeTruthy()
+
+    // Releasing active exports frees both per-user and global slots.
+    await first.body!.cancel()
+    await secondSameUser.body!.cancel()
+    await third.body!.cancel()
+    await fourth.body!.cancel()
+
+    const retry = await download(user3Secret)
+    expect(retry.status).toBe(200)
+    expect(await retry.text()).toBe('PKzip')
+  })
+
+  it('rate limits GET and POST transfer lookups per client IP', async () => {
+    const getIp = '198.51.100.51'
+    await requestLimit('mcp-transfer-get', 60, 60).delete(getIp)
+    for (let i = 0; i < 60; i++) {
+      const res = await download(newLinkToken(), {
+        headers: { 'x-real-ip': getIp },
+      })
+      expect(res.status).toBe(404)
+    }
+    const getBlocked = await download(newLinkToken(), {
+      headers: { 'x-real-ip': getIp },
+    })
+    expect(getBlocked.status).toBe(429)
+    expect(getBlocked.headers.get('retry-after')).toBeTruthy()
+
+    const postIp = '198.51.100.52'
+    await requestLimit('mcp-transfer-ip', 120, 60).delete(postIp)
+    for (let i = 0; i < 120; i++) {
+      const res = await POST(
+        new Request(url(newLinkToken()), {
+          method: 'POST',
+          headers: { 'x-real-ip': postIp },
+        }),
+        at(newLinkToken())
+      )
+      expect(res.status).toBe(404)
+    }
+    const postBlocked = await POST(
+      new Request(url(newLinkToken()), {
+        method: 'POST',
+        headers: { 'x-real-ip': postIp },
+      }),
+      at(newLinkToken())
+    )
+    expect(postBlocked.status).toBe(429)
+    expect(postBlocked.headers.get('retry-after')).toBeTruthy()
+  })
+
+  it.each([
+    ['missing Content-Type', {}],
+    ['non-multipart Content-Type', { 'Content-Type': 'application/json' }],
+    ['multipart without boundary', { 'Content-Type': 'multipart/form-data' }],
+    [
+      'multipart with empty boundary',
+      { 'Content-Type': 'multipart/form-data; boundary=' },
+    ],
+  ])(
+    'returns 400 on POST upload with %s before calling directUpload',
+    async (_what, headers) => {
+      const { secret, row } = transfer('upload')
+      const response = await POST(
+        new Request(url(secret), { method: 'POST', headers, body: 'abc' }),
+        at(secret)
+      )
+      expect(response.status).toBe(400)
+      expect(mocks.directUpload).not.toHaveBeenCalled()
+      expect(row.claimedAt).toBeNull()
+    }
+  )
+
+  it('exports OPTIONS, PUT, PATCH and DELETE returning 404 when disabled and 204/405 with Allow when enabled', async () => {
+    const handlers = transferRoute as unknown as Record<
+      string,
+      | ((
+          req: Request,
+          ctx: { params: Promise<{ ticket: string }> }
+        ) => Promise<Response>)
+      | undefined
+    >
+    for (const method of ['OPTIONS', 'PUT', 'PATCH', 'DELETE'] as const)
+      expect(typeof handlers[method]).toBe('function')
+
+    const secret = newLinkToken()
+    state.enabled = false
+    for (const method of ['OPTIONS', 'PUT', 'PATCH', 'DELETE'] as const) {
+      const res = await handlers[method]!(
+        new Request(url(secret), { method }),
+        at(secret)
+      )
+      expect(res.status).toBe(404)
+      expect(await res.json()).toEqual(NOT_FOUND)
+    }
+
+    state.enabled = true
+    const opt = await handlers.OPTIONS!(
+      new Request(url(secret), { method: 'OPTIONS' }),
+      at(secret)
+    )
+    expect(opt.status).toBe(204)
+    expect(opt.headers.get('allow')).toBe('GET, HEAD, POST')
+
+    for (const method of ['PUT', 'PATCH', 'DELETE'] as const) {
+      const res = await handlers[method]!(
+        new Request(url(secret), { method }),
+        at(secret)
+      )
+      expect(res.status).toBe(405)
+      expect(res.headers.get('allow')).toBe('GET, HEAD, POST')
+    }
+  })
+
+  it('credentialHolds rejects when the token secret was rotated (tokenHash mismatch)', async () => {
+    const principal = {
+      user: {
+        id: 'owner',
+        credential: 'token',
+        apiToken: { id: 'token-1', scopes: token.scopes, profileId: null },
+      },
+      name: 'Alex',
+      scopes: ['files:upload'],
+      credentialKey: 'token:token-1',
+      tokenHash: hashApiToken('flr_OldRotatedSecret'),
+      can: () => true,
+    } as unknown as AgentPrincipal
+
+    const { tx } = transaction('apiToken')
+    expect(await credentialHolds(tx, principal, ['files:upload'])).toBe(false)
+
+    // Matching hash passes.
+    const current = { ...principal, tokenHash: token.hash }
+    expect(await credentialHolds(tx, current, ['files:upload'])).toBe(true)
+  })
+
+  it('credentialHolds rechecks email verification atomically inside tx', async () => {
+    const principal = {
+      user: {
+        id: 'owner',
+        credential: 'token',
+        apiToken: { id: 'token-1', scopes: token.scopes, profileId: null },
+      },
+      name: 'Alex',
+      scopes: ['files:upload'],
+      credentialKey: 'token:token-1',
+      can: () => true,
+    } as unknown as AgentPrincipal
+
+    const emailPolicy = {
+      enabled: true,
+      verification: { mode: 'all_users', graceDays: 7, trustOidc: false },
+    }
+    const tx = {
+      $queryRaw: async () => [],
+      apiToken: { findUnique: async () => token },
+      config: {
+        findUnique: async () => ({
+          value: {
+            general: { mcp: { enabled: true, administration: false } },
+            email: emailPolicy,
+          },
+        }),
+      },
+      user: {
+        findUnique: vi.fn(async () => ({
+          email: account.email,
+          emailVerified: null,
+          emailVerifiedFor: null,
+          emailVerificationSource: null,
+          emailExempt: false,
+          createdAt: account.createdAt,
+        })),
+      },
+    } as unknown as Prisma.TransactionClient
+
+    mocks.verifyEmail.mockReturnValueOnce(true)
+    expect(await credentialHolds(tx, principal, ['files:upload'])).toBe(false)
+    expect(tx.user.findUnique).toHaveBeenCalledOnce()
+
+    mocks.verifyEmail.mockReturnValueOnce(false)
+    expect(await credentialHolds(tx, principal, ['files:upload'])).toBe(true)
   })
 })

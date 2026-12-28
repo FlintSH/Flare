@@ -1,5 +1,6 @@
 import * as z from 'zod'
 
+import { escapeLike } from '@/lib/database/like'
 import { prisma } from '@/lib/database/prisma'
 import { findUserSummary, userSummarySelect } from '@/lib/users/admin'
 
@@ -52,12 +53,15 @@ export async function resolveAccount(
   reference: string
 ): Promise<AccountSummary> {
   const value = reference.trim()
-  if (!value) throw notFound()
+  if (!value || value.includes('\0')) throw notFound()
   const byId = await findUserSummary({ id: value })
   if (byId) return byId
+  const byEmail = await findUserSummary({ email: value })
+  if (byEmail) return byEmail
+  const literal = escapeLike(value)
   for (const field of ['email', 'name'] as const) {
     const matches = await prisma.user.findMany({
-      where: { [field]: { equals: value, mode: 'insensitive' } },
+      where: { [field]: { equals: literal, mode: 'insensitive' } },
       select: userSummarySelect,
       take: 2,
     })
