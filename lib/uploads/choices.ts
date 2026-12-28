@@ -78,16 +78,12 @@ export const RELATIVE_EXPIRATIONS: readonly {
   { value: 'MONTH', label: '1 month' },
 ]
 
-const afterLabel = (after: RelativeExpiration) =>
-  RELATIVE_EXPIRATIONS.find((option) => option.value === after)?.label ?? after
-
-export function savedExpiry(
+export const savedExpiry = (
   expiration: Required<UploadProfileOptions>['expiration']
-): Expiry {
-  return expiration === 'DISABLED'
+): Expiry =>
+  expiration === 'DISABLED'
     ? { kind: 'never' }
     : { kind: 'after', after: expiration }
-}
 
 /**
  * `saved` is the profile's settings over the account's, as the server merges
@@ -171,9 +167,11 @@ export function quickUploadOptions(openFolderId: string | null): UploadOptions {
 export function expiryLabel(expiry: Expiry, action: ExpiryAction) {
   if (expiry.kind === 'never') return 'Never expires'
   const verb = action === 'SET_PRIVATE' ? 'Private' : 'Deleted'
-  return expiry.kind === 'after'
-    ? `${verb} after ${afterLabel(expiry.after)}`
-    : `${verb} ${format(expiry.at, 'MMM d, p')}`
+  if (expiry.kind === 'at') return `${verb} ${format(expiry.at, 'MMM d, p')}`
+  const label =
+    RELATIVE_EXPIRATIONS.find((o) => o.value === expiry.after)?.label ??
+    expiry.after
+  return `${verb} after ${label}`
 }
 
 export function effectiveSettings(
@@ -277,10 +275,13 @@ export function sameSettings(
 ) {
   const left = inheritSettings(a)
   const right = inheritSettings(b)
-  const keys = new Set([...Object.keys(left), ...Object.keys(right)]) as Set<
-    keyof UploadSettingsOptions
-  >
-  return [...keys].every((key) => sameOption(left[key], right[key]))
+  return [...new Set([...Object.keys(left), ...Object.keys(right)])].every(
+    (key) =>
+      sameOption(
+        left[key as keyof UploadSettingsOptions],
+        right[key as keyof UploadSettingsOptions]
+      )
+  )
 }
 
 /** What a summary of saved settings knows beyond the settings themselves. */
@@ -296,23 +297,20 @@ export type UploadSummaryContext = {
   tagName?: (id: string) => string | undefined
 }
 
-/** "blog", "blog, wip", "blog, wip and 2 more": two names, then how many more. */
-function tagsInWords(names: readonly string[]) {
-  const rest = names.length - 2
-  const shown = names.slice(0, 2).join(', ')
-  return rest > 0 ? `${shown} and ${rest} more` : shown
-}
-
 /** The tags uploads get, by name where the names are known, else counted. */
 function tagsPart(
   tagIds: readonly string[],
   tagName: UploadSummaryContext['tagName']
 ) {
-  const names = tagName ? tagIds.map(tagName) : []
-  const known = names.filter((name) => name !== undefined)
+  const known = (tagName ? tagIds.map(tagName) : []).filter(
+    (name) => name !== undefined
+  )
   // In one order wherever they show, whichever was ticked first.
-  if (known.length && known.length === tagIds.length)
-    return tagsInWords(known.sort((a, b) => a.localeCompare(b)))
+  if (known.length && known.length === tagIds.length) {
+    known.sort((a, b) => a.localeCompare(b))
+    const shown = known.slice(0, 2).join(', ')
+    return known.length > 2 ? `${shown} and ${known.length - 2} more` : shown
+  }
   return `${tagIds.length} ${tagIds.length === 1 ? 'tag' : 'tags'}`
 }
 

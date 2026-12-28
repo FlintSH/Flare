@@ -18,7 +18,10 @@ import { folderSegmentsOf } from './drop-entries'
 import { clearAccountResumeSessions } from './resume-store'
 import { createSpeedMeter } from './speed'
 
-type FolderRef = { readonly id: string; readonly name: string }
+export type FolderRef = { readonly id: string; readonly name: string }
+
+export type TraySettings =
+  { options: UploadOptions; outcome?: TrayOutcome } | { held: string }
 
 /**
  * What a file was uploaded as, shown beside it: the settings in force when it
@@ -30,7 +33,7 @@ export type TrayOutcome = {
   expires: string | null
   password: boolean
   /** The folder it goes into, or null for none. */
-  folder: { id: string; name: string } | null
+  folder: FolderRef | null
 }
 
 export type TrayStatus =
@@ -124,8 +127,24 @@ const isOpen = (status: TrayStatus) => status !== 'done' && status !== 'failed'
 const sentBytes = (resume: ChunkResumeState | null) =>
   resume ? [...resume.parts.values()].reduce((sum, p) => sum + p.size, 0) : 0
 
-const percent = (size: number, uploaded: number) =>
-  size > 0 ? Math.min(100, Math.round((uploaded / size) * 100)) : 100
+const progressOf = (
+  size: number,
+  uploaded: number,
+  speed: number | null = null
+) => ({
+  uploaded,
+  progress: size > 0 ? Math.min(100, Math.round((uploaded / size) * 100)) : 100,
+  speed,
+})
+
+const listen =
+  <T>(set: Set<T>) =>
+  (watch: T) => {
+    set.add(watch)
+    return () => {
+      set.delete(watch)
+    }
+  }
 
 /**
  * The Upload page's high-throughput transfer engine for the lifetime of the tab:
@@ -294,6 +313,9 @@ export function createUploadTray(
     emit()
   }
 
+  const dropFile = (key: number, abandonSessions = false) =>
+    dropKeys(new Set([key]), abandonSessions)
+
   const dropWhere = (
     match: (item: TrayFile) => boolean,
     abandonSessions = false
@@ -302,6 +324,12 @@ export function createUploadTray(
       new Set(files.filter(match).map(({ key }) => key)),
       abandonSessions
     )
+
+  const kick = (bump = true) => {
+    if (bump) activityId += 1
+    emit()
+    pump()
+  }
 
   const inFlightBatch = () =>
     files.some((item) => item.batch === batch && isOpen(item.status))
@@ -360,19 +388,13 @@ export function createUploadTray(
     const measure = createSpeedMeter()
     const initialBytes = sentBytes(entry.resume)
 
-    mutateFile(
-      key,
-      {
-        status: 'sending',
-        retrying: false,
-        uploaded: initialBytes,
-        progress: percent(file.size, initialBytes),
-        speed: measure(initialBytes),
-        reason: undefined,
-        final: undefined,
-      },
-      true
-    )
+    mutateFile(key, {
+      status: 'sending',
+      retrying: false,
+      ...progressOf(file.size, initialBytes, measure(initialBytes)),
+      reason: undefined,
+      final: undefined,
+    })
 
     let backoffs = 0
     const transferOptions: UploadTransferOptions = {
@@ -396,19 +418,12 @@ export function createUploadTray(
 
     const onProgress = (bytes: number) => {
       if (epoch !== ownerEpoch || controller.signal.aborted) return
-      const speed = measure(bytes)
       mutateFile(
         key,
-        {
-          status: 'sending',
-          uploaded: bytes,
-          progress: percent(file.size, bytes),
-          speed,
-        },
+        { status: 'sending', ...progressOf(file.size, bytes, measure(bytes)) },
         false
       )
       measureAggregateSpeed()
-      scheduleProgressEmit()
     }
 
     void send(file, options, onProgress, controller.signal, transferOptions)
@@ -420,21 +435,15 @@ export function createUploadTray(
         entry.file = null
         entry.options = null
         entry.resume = null
-        mutateFile(
-          key,
-          {
-            status: 'done',
-            uploaded: file.size,
-            progress: 100,
-            speed: null,
-            result: {
-              id: response.id,
-              link: response.pageUrl,
-              name: response.name,
-            },
+        mutateFile(key, {
+          status: 'done',
+          ...progressOf(file.size, file.size),
+          result: {
+            id: response.id,
+            link: response.pageUrl,
+            name: response.name,
           },
-          true
-        )
+        })
         measureAggregateSpeed()
         pump()
       })
@@ -447,40 +456,27 @@ export function createUploadTray(
           autoPausedKeys.delete(key)
           offlinePausedKeys.delete(key)
           entry.resume = null
-          dropKeys(new Set([key]))
+          dropFile(key)
         } else if (isUploadPaused(stopped)) {
           const wasErrorSibling = autoPausedKeys.delete(key)
           const offlineReconnected =
             pause.kind === 'none' && offlinePausedKeys.delete(key)
-          mutateFile(
-            key,
-            {
-              status:
-                wasErrorSibling || offlineReconnected ? 'waiting' : 'paused',
-              uploaded: preservedBytes,
-              progress: percent(file.size, preservedBytes),
-              speed: null,
-            },
-            true
-          )
-          if (offlineReconnected) pump()
+          mutateFile(key, {
+            status:
+              wasErrorSibling || offlineReconnected ? 'waiting' : 'paused',
+            ...progressOf(file.size, preservedBytes),
+          })
         } else {
           autoPausedKeys.delete(key)
           offlinePausedKeys.delete(key)
           const reason =
             error instanceof Error ? error.message : 'Upload failed'
-          mutateFile(
-            key,
-            {
-              status: 'failed',
-              uploaded: preservedBytes,
-              progress: percent(file.size, preservedBytes),
-              speed: null,
-              reason,
-              final: refusedForGood(error),
-            },
-            true
-          )
+          mutateFile(key, {
+            status: 'failed',
+            ...progressOf(file.size, preservedBytes),
+            reason,
+            final: refusedForGood(error),
+          })
           if (stopsEveryUpload(error) && pause.kind === 'none') {
             pause = { kind: 'error', key, reason }
             // Pause any sibling in-flight transfers cleanly so they return to
@@ -526,13 +522,7 @@ export function createUploadTray(
   const addItemsInternal = (
     items: readonly TrayItemInput[],
     maxSize: number | null,
-    settings:
-      | {
-          options: UploadOptions
-          outcome?: TrayOutcome
-          rootFolder?: FolderRef | null
-        }
-      | { held: string }
+    settings: TraySettings & { rootFolder?: FolderRef | null }
   ) => {
     const sized = items.map((item) => ({ ...item, size: item.file.size }))
     const { fitting, tooLarge } = partitionBySize(sized, maxSize)
@@ -548,19 +538,17 @@ export function createUploadTray(
       batchRootFolder = settings.rootFolder
     }
 
-    const added: TrayFile[] = fitting.map((item) => {
+    for (const item of fitting) {
       const key = ++keys
-      const itemOptions =
-        'options' in settings ? (item.options ?? settings.options) : null
-      const itemOutcome =
-        'options' in settings ? (item.outcome ?? settings.outcome) : undefined
       entries.set(key, {
         file: item.file,
-        options: itemOptions,
+        options:
+          'options' in settings ? (item.options ?? settings.options) : null,
         resume: null,
       })
       const segments = folderSegmentsOf(item.relativePath)
-      return {
+      indexByKey.set(key, files.length)
+      files.push({
         key,
         batch,
         name: item.file.name,
@@ -570,20 +558,16 @@ export function createUploadTray(
         type: item.file.type,
         status: 'held' in settings ? 'held' : 'waiting',
         reason: 'held' in settings ? settings.held : undefined,
-        outcome: itemOutcome,
+        outcome:
+          'options' in settings
+            ? (item.outcome ?? settings.outcome)
+            : undefined,
         uploaded: 0,
         progress: 0,
         speed: null,
-      }
-    })
-
-    for (const row of added) {
-      indexByKey.set(row.key, files.length)
-      files.push(row)
+      })
     }
-    activityId += 1
-    emit()
-    pump()
+    kick()
     return tooLarge.map((item) => item.file)
   }
 
@@ -591,9 +575,7 @@ export function createUploadTray(
     getState: () => state,
 
     /** Returns the live File handle while the file has not finished yet (for lazy previews). */
-    fileFor(key: number): File | null {
-      return entries.get(key)?.file ?? null
-    },
+    fileFor: (key: number): File | null => entries.get(key)?.file ?? null,
 
     /**
      * Makes the tray the signed-in account's: another account's files,
@@ -626,24 +608,14 @@ export function createUploadTray(
     /** Records a change made to a sent file since, such as making it private. */
     amend(key: number, outcome: Partial<TrayOutcome>) {
       const item = fileAt(key)
-      if (!item?.outcome) return
-      mutateFile(key, { outcome: { ...item.outcome, ...outcome } })
+      if (item?.outcome)
+        mutateFile(key, { outcome: { ...item.outcome, ...outcome } })
     },
 
-    subscribe(watch: () => void) {
-      watchers.add(watch)
-      return () => {
-        watchers.delete(watch)
-      }
-    },
+    subscribe: listen(watchers),
 
     /** Hears each run end that brought files, with what arrived. */
-    onSettled(watch: (settled: TraySettled) => void) {
-      settledWatchers.add(watch)
-      return () => {
-        settledWatchers.delete(watch)
-      }
-    },
+    onSettled: listen(settledWatchers),
 
     /**
      * Adds flat files within the size limit and starts them. Without options they
@@ -653,13 +625,7 @@ export function createUploadTray(
     add(
       selected: readonly File[],
       maxSize: number | null,
-      settings:
-        | {
-            options: UploadOptions
-            /** Unknown for a drop elsewhere, which the server settles. */
-            outcome?: TrayOutcome
-          }
-        | { held: string }
+      settings: TraySettings
     ) {
       return addItemsInternal(
         selected.map((file) => ({ file })),
@@ -676,8 +642,7 @@ export function createUploadTray(
 
     /** Gives held files settings, or a new reason to wait. */
     release(
-      settings:
-        { options: UploadOptions; outcome?: TrayOutcome } | { held: string },
+      settings: TraySettings,
       overrides?: {
         folderByKey?: ReadonlyMap<number, FolderRef>
         rootFolder?: FolderRef | null
@@ -713,9 +678,7 @@ export function createUploadTray(
               : settings.outcome,
         }
       })
-      activityId += 1
-      emit()
-      pump()
+      kick()
     },
 
     /** Pauses one active or waiting file while keeping its uploaded parts alive. */
@@ -725,7 +688,7 @@ export function createUploadTray(
       if (item?.status === 'sending') {
         if (!finishing(key)) active.get(key)?.controller.abort(uploadPaused())
       } else if (item?.status === 'waiting') {
-        mutateFile(key, { status: 'paused', speed: null }, true)
+        mutateFile(key, { status: 'paused', speed: null })
       }
     },
 
@@ -735,7 +698,7 @@ export function createUploadTray(
       if (fileAt(key)?.status !== 'paused') return
       if (pause.kind === 'user') pause = NO_PAUSE
       activityId += 1
-      mutateFile(key, REQUEUE_WAITING, true)
+      mutateFile(key, REQUEUE_WAITING)
       pump()
     },
 
@@ -766,9 +729,7 @@ export function createUploadTray(
             ? requeueFailed()
             : null
       )
-      if (changed || errorKey !== null) activityId += 1
-      emit()
-      pump()
+      kick(changed || errorKey !== null)
     },
 
     /**
@@ -793,8 +754,7 @@ export function createUploadTray(
           ? REQUEUE_WAITING
           : null
       )
-      emit()
-      pump()
+      kick(false)
     },
 
     /** Stops a file that is waiting, paused, held, or sending, and frees its server parts. */
@@ -805,11 +765,10 @@ export function createUploadTray(
         if (!finishing(key)) runningItem.controller.abort(uploadCancelled())
         return
       }
-      dropKeys(new Set([key]), true)
+      dropFile(key, true)
       if (pause.kind === 'error' && pause.key === key) {
         pause = NO_PAUSE
-        emit()
-        pump()
+        kick(false)
       }
     },
 
@@ -830,7 +789,7 @@ export function createUploadTray(
       if (item.batch !== batch && !inFlightBatch())
         advanceBatch(item.outcome?.folder ?? null)
       activityId += 1
-      mutateFile(key, requeueFailed(), true)
+      mutateFile(key, requeueFailed())
       pump()
     },
 
@@ -845,15 +804,9 @@ export function createUploadTray(
         !inFlightBatch()
       )
         advanceBatch()
-      let changed = pause.kind === 'error'
-      if (changed) pause = NO_PAUSE
-      changed =
-        updateFiles((item) => (retryable(item) ? requeueFailed() : null)) ||
-        changed
-      if (!changed) return
-      activityId += 1
-      emit()
-      pump()
+      if (pause.kind === 'error') pause = NO_PAUSE
+      updateFiles((item) => (retryable(item) ? requeueFailed() : null))
+      kick()
     },
 
     /** Forgets a file that isn't being sent; a removed failure frees the line. */
@@ -862,7 +815,7 @@ export function createUploadTray(
       if (!item || item.status === 'sending') return
       const wasErrorPause = pause.kind === 'error' && pause.key === key
       if (wasErrorPause) pause = NO_PAUSE
-      dropKeys(new Set([key]), true)
+      dropFile(key, true)
       if (wasErrorPause) pump()
     },
 

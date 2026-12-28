@@ -2,8 +2,7 @@ import { createHash } from 'node:crypto'
 
 import type { FlareConfig } from '@/lib/config'
 
-import { UPLOAD_DEFAULTS, type UploadProfileOptions } from './defaults'
-import { definedEntries } from './schema'
+import { type UploadProfileOptions, mergeOptionLayers } from './defaults'
 
 export const ACCOUNT_UPLOAD_SELECT = {
   defaultUploadProfileId: true,
@@ -42,11 +41,7 @@ export function effectiveUploadRevision(
   profile: UploadProfileOptions,
   canShare: boolean
 ) {
-  const effective = {
-    ...UPLOAD_DEFAULTS,
-    ...definedEntries(account),
-    ...definedEntries(profile),
-  }
+  const effective = mergeOptionLayers(account, profile)
   return createHash('sha256')
     .update(
       JSON.stringify({

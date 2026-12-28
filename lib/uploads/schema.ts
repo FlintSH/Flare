@@ -8,11 +8,14 @@ import {
   EXPIRATION_VALUES,
   PROFILE_NAME_MAX_LENGTH,
   PROFILE_TAG_LIMIT,
-  UPLOAD_DEFAULTS,
   type UploadProfileInput,
   type UploadProfileOptions,
+  definedEntries,
   expirationDate,
+  mergeOptionLayers,
 } from './defaults'
+
+export { definedEntries }
 
 export const expirationSchema = z.enum(EXPIRATION_VALUES)
 
@@ -103,29 +106,13 @@ export type ResolvedUploadOptions = Required<
   password: string | null
 }
 
-/** The settings that are set: one present but undefined is inherited. */
-export function definedEntries<T extends Record<string, unknown>>(
-  value: T
-): Partial<T> {
-  const result: Record<string, unknown> = {}
-  for (const [key, entry] of Object.entries(value)) {
-    if (entry !== undefined) result[key] = entry
-  }
-  return result as Partial<T>
-}
-
 export function mergeUploadOptions(
   account: UploadProfileOptions,
   profile: UploadProfileOptions,
   request: UploadRequestOptions,
   now = new Date()
 ): ResolvedUploadOptions {
-  const merged = {
-    ...UPLOAD_DEFAULTS,
-    ...definedEntries(account),
-    ...definedEntries(profile),
-    ...definedEntries(request),
-  }
+  const merged = mergeOptionLayers(account, profile, request)
   const expiresAt =
     request.expiresAt !== undefined
       ? request.expiresAt

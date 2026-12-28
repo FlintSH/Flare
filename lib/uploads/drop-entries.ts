@@ -57,28 +57,18 @@ function readAllDirectoryEntries(
     const all: FileSystemEntry[] = []
     // Chromium's FileSystemDirectoryReader returns at most 100 entries per
     // readEntries() call, so we must loop until it yields an empty batch.
-    const next = () => {
-      reader.readEntries(
-        (batch) => {
-          if (!batch.length) {
-            resolve(all)
-            return
-          }
-          all.push(...batch)
-          next()
-        },
-        (error) => reject(error)
-      )
-    }
+    const next = () =>
+      reader.readEntries((batch) => {
+        if (!batch.length) return resolve(all)
+        all.push(...batch)
+        next()
+      }, reject)
     next()
   })
 }
 
-function readFileEntry(entry: FileSystemFileEntry): Promise<File> {
-  return new Promise((resolve, reject) => {
-    entry.file(resolve, reject)
-  })
-}
+const readFileEntry = (entry: FileSystemFileEntry) =>
+  new Promise<File>((resolve, reject) => entry.file(resolve, reject))
 
 const yieldToMain = () => new Promise<void>((resolve) => setTimeout(resolve, 0))
 
@@ -217,15 +207,13 @@ export function createDropScans(
 }
 
 /** Normalizes a FileList or File[] (including `<input webkitdirectory>`). */
-export function itemsFromFileList(
+export const itemsFromFileList = (
   files: FileList | readonly File[]
-): DroppedUploadItem[] {
-  const list = Array.from(files)
-  return list.map((file) => ({
+): DroppedUploadItem[] =>
+  Array.from(files, (file) => ({
     file,
     relativePath: normalizeRelativePath(file.webkitRelativePath),
   }))
-}
 
 /**
  * Folder segments for a file's relative path, or empty when the file is flat.
@@ -234,10 +222,8 @@ export function itemsFromFileList(
 export function folderSegmentsOf(
   relativePath: string | null | undefined
 ): string[] {
-  if (!relativePath) return []
-  const parts = relativePath.split('/').filter(Boolean)
-  if (parts.length <= 1) return []
-  return parts.slice(0, -1)
+  const parts = relativePath?.split('/').filter(Boolean) ?? []
+  return parts.length > 1 ? parts.slice(0, -1) : []
 }
 
 /** Deduplicated folder paths present in `items`, sorted shallowest first. */

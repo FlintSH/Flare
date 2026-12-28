@@ -135,9 +135,9 @@ async function sha256(input: Uint8Array): Promise<string> {
 
 export async function sha256Hex(bytes: Uint8Array): Promise<string> {
   if (!crypto.subtle) return sha256(bytes)
-  const buffer = new ArrayBuffer(bytes.byteLength)
-  new Uint8Array(buffer).set(bytes)
-  return toHex(new Uint8Array(await crypto.subtle.digest('SHA-256', buffer)))
+  return toHex(
+    new Uint8Array(await crypto.subtle.digest('SHA-256', bytes.slice()))
+  )
 }
 
 /**
@@ -155,17 +155,14 @@ export async function verifyResumedPart(
 ): Promise<boolean> {
   if (chunk.size !== part.size) return false
   const bytes = new Uint8Array(await chunk.arrayBuffer())
-  if (part.sha256 && /^[a-f0-9]{64}$/i.test(part.sha256)) {
-    return (await sha256Hex(bytes)) === part.sha256.toLowerCase()
-  }
   const stripped = part.ETag.replace(/^"|"$/g, '')
-  if (/^[a-f0-9]{64}$/i.test(stripped)) {
-    return (await sha256Hex(bytes)) === stripped.toLowerCase()
-  }
-  if (/^[a-f0-9]{32}$/i.test(stripped)) {
-    return md5Hex(bytes) === stripped.toLowerCase()
-  }
-  return false
+  const sha = [part.sha256, stripped].find(
+    (v) => v && /^[a-f0-9]{64}$/i.test(v)
+  )
+  if (sha) return (await sha256Hex(bytes)) === sha.toLowerCase()
+  return /^[a-f0-9]{32}$/i.test(stripped)
+    ? md5Hex(bytes) === stripped.toLowerCase()
+    : false
 }
 
 /**

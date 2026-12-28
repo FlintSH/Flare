@@ -77,16 +77,19 @@ export const liveToken = (now = new Date()) =>
     OR: [{ expiresAt: null }, { expiresAt: { gt: now } }],
   }) satisfies Prisma.ApiTokenWhereInput
 
+const findAccountUploadSettings = (
+  db: Pick<Prisma.TransactionClient, 'user'>,
+  userId: string
+) =>
+  db.user.findUnique({ where: { id: userId }, select: ACCOUNT_UPLOAD_SELECT })
+
 export async function listProfiles(user: PermissionSubject & { id: string }) {
   const [profiles, account, bound] = await Promise.all([
     prisma.uploadProfile.findMany({
       where: { userId: user.id },
       orderBy: { name: 'asc' },
     }),
-    prisma.user.findUnique({
-      where: { id: user.id },
-      select: ACCOUNT_UPLOAD_SELECT,
-    }),
+    findAccountUploadSettings(prisma, user.id),
     // What keeps a profile's settings when it is deleted, so the page can
     // say so first.
     prisma.apiToken.findMany({
@@ -163,15 +166,6 @@ export async function withOwnedReferences(
 }
 
 type Tx = Prisma.TransactionClient
-
-/** The caller holds `lockUploadProfiles`. */
-async function setDefaultIn(tx: Tx, userId: string, profileId: string | null) {
-  if (profileId) await findOwnedProfile(tx, userId, profileId)
-  await tx.user.update({
-    where: { id: userId },
-    data: { defaultUploadProfileId: profileId },
-  })
-}
 
 /** The caller holds `lockUploadProfiles`. Leaves another default alone. */
 async function clearDefaultIn(tx: Tx, userId: string, id: string) {
@@ -266,10 +260,7 @@ async function accountOverDefaultIn(
   tx: Tx,
   userId: string
 ): Promise<Prisma.JsonObject> {
-  const account = await tx.user.findUnique({
-    where: { id: userId },
-    select: ACCOUNT_UPLOAD_SELECT,
-  })
+  const account = await findAccountUploadSettings(tx, userId)
   const fallback = account?.defaultUploadProfileId
     ? await tx.uploadProfile.findFirst({
         where: { id: account.defaultUploadProfileId, userId },
@@ -347,7 +338,13 @@ export async function setDefaultProfile(
   userId: string,
   profileId: string | null
 ) {
-  await changeProfiles(userId, (tx) => setDefaultIn(tx, userId, profileId))
+  await changeProfiles(userId, async (tx) => {
+    if (profileId) await findOwnedProfile(tx, userId, profileId)
+    await tx.user.update({
+      where: { id: userId },
+      data: { defaultUploadProfileId: profileId },
+    })
+  })
 }
 
 export async function profileRecipe(userId: string, id: string) {

@@ -69,6 +69,21 @@ export function expirationDate(
   return date.toISOString()
 }
 
+/** The settings that are set: one present but undefined is inherited. */
+export function definedEntries<T extends Record<string, unknown>>(
+  value: T
+): Partial<T> {
+  return Object.fromEntries(
+    Object.entries(value).filter(([, entry]) => entry !== undefined)
+  ) as Partial<T>
+}
+
+export function mergeOptionLayers(
+  ...layers: readonly UploadProfileOptions[]
+): Required<UploadProfileOptions> {
+  return Object.assign({}, UPLOAD_DEFAULTS, ...layers.map(definedEntries))
+}
+
 export function sameOption(left: unknown, right: unknown) {
   if (Array.isArray(left) && Array.isArray(right)) {
     const selected = new Set(left)

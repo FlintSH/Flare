@@ -46,13 +46,6 @@ if [ ! -f "$TEMP_FILE" ]; then
 fi`
 }
 
-const requireCapture = `# Check if screenshot was captured
-if [ ! -s "$TEMP_FILE" ]; then
-  echo "No screenshot taken or file is empty"
-  rm -f "$TEMP_FILE"
-  exit 1
-fi`
-
 /**
  * Uploads `file` and leaves the share link in `$URL`, or exits with the
  * reason. curl's status is read before anything else runs.
@@ -181,13 +174,6 @@ echo "URL has been copied to clipboard (if a clipboard tool was available)"
 exit 0`
 }
 
-const uploadScreenshot = upload({
-  file: '$TEMP_FILE',
-  type: 'image/png',
-  removeFile: true,
-  notice: 'Screenshot',
-})
-
 const header = (title: string, about: string, key: string) =>
   `# Flare Upload Script for ${title}
 # ${about}
@@ -251,11 +237,16 @@ if ! ${captureCmd}; then
   exit 1
 fi
 
-${requireCapture}
+# Check if screenshot was captured
+if [ ! -s "$TEMP_FILE" ]; then
+  echo "No screenshot taken or file is empty"
+  rm -f "$TEMP_FILE"
+  exit 1
+fi
 
 # Upload the screenshot
 echo "Uploading screenshot to $API_URL..."
-${uploadScreenshot}
+${upload({ file: '$TEMP_FILE', type: 'image/png', removeFile: true, notice: 'Screenshot' })}
 
 ${shareLink(useWayland, 'Screenshot')}
 exit 0`
