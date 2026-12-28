@@ -34,6 +34,8 @@ const mocks = vi.hoisted(() => ({
   embedsAllowed: vi.fn(),
   findFile: vi.fn(),
   stream: vi.fn(),
+  targetStorage: vi.fn(),
+  acquireSlot: vi.fn(),
   user: vi.fn(),
   profiles: vi.fn(),
   profileNow: vi.fn(),
@@ -66,6 +68,14 @@ vi.mock('@/lib/folders/service', () => ({ listFolders: mocks.folders }))
 vi.mock('@/lib/tags/manage', () => ({ listTags: mocks.tags }))
 vi.mock('@/lib/storage', () => ({
   getStorageProvider: async () => ({ getFileStream: mocks.stream }),
+}))
+vi.mock('@/lib/storage/target-provider', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/storage/target-provider')>()),
+  getStorageProviderForTarget: mocks.targetStorage,
+}))
+vi.mock('@/lib/files/stream-guard', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/files/stream-guard')>()),
+  acquireFileStreamSlot: mocks.acquireSlot,
 }))
 // The real schemas read the arguments, as they read each route's body.
 vi.mock('@/lib/users/profile', async (importOriginal) => ({
@@ -286,6 +296,10 @@ beforeEach(() => {
     id === image.id ? image : null
   )
   mocks.stream.mockImplementation(async () => Readable.from([PNG]))
+  mocks.targetStorage.mockImplementation(async () => ({
+    getFileStream: mocks.stream,
+  }))
+  mocks.acquireSlot.mockImplementation(async () => vi.fn())
   mocks.profiles.mockImplementation(async () => profiles)
   // One of the account's profiles by ID, as the database would find it.
   mocks.profileNow.mockImplementation(
@@ -1052,6 +1066,52 @@ describe('update_profile', () => {
         expect.anything()
       )
       expect(mocks.uploadAvatar).toHaveBeenCalledOnce()
+    })
+
+    it('acquires and releases a file stream slot and resolves recorded storageTarget', async () => {
+      const release = vi.fn()
+      mocks.acquireSlot.mockResolvedValue(release)
+      const targetStream = vi.fn(async () => Readable.from([PNG]))
+      mocks.targetStorage.mockResolvedValue({ getFileStream: targetStream })
+      const s3Target = {
+        provider: 's3' as const,
+        bucket: 'media',
+        region: 'us-east-1',
+        endpoint: '',
+        forcePathStyle: false,
+      }
+      mocks.findFile.mockResolvedValue({ ...image, storageTarget: s3Target })
+
+      await choose()
+
+      expect(mocks.targetStorage).toHaveBeenCalledExactlyOnceWith(s3Target)
+      expect(targetStream).toHaveBeenCalledOnce()
+      expect(mocks.stream).not.toHaveBeenCalled()
+      expect(mocks.acquireSlot).toHaveBeenCalledExactlyOnceWith(
+        'user:owner',
+        expect.any(AbortSignal)
+      )
+      expect(release).toHaveBeenCalledOnce()
+    })
+
+    it('releases the stream slot on read failure and refuses when busy or provenance is invalid', async () => {
+      const release = vi.fn()
+      mocks.acquireSlot.mockResolvedValueOnce(release)
+      mocks.stream.mockRejectedValueOnce(new Error('disk error'))
+      await expect(choose()).rejects.toThrow('disk error')
+      expect(release).toHaveBeenCalledOnce()
+
+      mocks.stream.mockClear()
+      mocks.acquireSlot.mockResolvedValueOnce('busy')
+      expect((await refused()).message).toMatch(/Too many files/)
+      expect(mocks.stream).not.toHaveBeenCalled()
+
+      mocks.findFile.mockResolvedValue({
+        ...image,
+        storageTarget: { provider: 'unknown' },
+      })
+      expect((await refused()).message).toMatch(/storage provenance/)
+      expect(mocks.targetStorage).not.toHaveBeenCalled()
     })
   })
 

@@ -123,6 +123,14 @@ const uploadSize = z.strictObject({
 })
 
 const keyText = z.string().trim().min(1).max(1024)
+const secretKeyText = z
+  .string()
+  .min(1)
+  .max(1024)
+  .refine(
+    (value) => value.trim().length > 0,
+    'Secret access key cannot be blank'
+  )
 
 const settingsInput = z.strictObject({
   registrations: z
@@ -173,7 +181,7 @@ const settingsInput = z.strictObject({
             ),
           force_path_style: z.boolean().optional(),
           access_key_id: keyText.optional(),
-          secret_access_key: keyText.optional(),
+          secret_access_key: secretKeyText.optional(),
         })
         .optional()
         .describe(
@@ -184,12 +192,13 @@ const settingsInput = z.strictObject({
         .optional()
         .describe('Storage each account may use while quotas are on'),
       max_upload_size: uploadSize
-        .refine(
-          (value) =>
-            value.unlimited !== undefined ||
-            (value.value !== undefined && value.unit !== undefined),
-          'Provide value and unit, or set unlimited.'
-        )
+        .refine((value) => {
+          const hasValue = value.value !== undefined
+          const hasUnit = value.unit !== undefined
+          if (hasValue !== hasUnit) return false
+          if (value.unlimited === true && (hasValue || hasUnit)) return false
+          return value.unlimited !== undefined || (hasValue && hasUnit)
+        }, 'Provide both value and unit, or set unlimited: true without value/unit.')
         .optional(),
       export_lifetime_hours: z
         .number()
@@ -270,6 +279,13 @@ function prune<T>(value: T): T | undefined {
 /** The settings patch the arguments ask for. */
 function settingsPatchFor(args: SettingsInput): SettingsPatch {
   const { registrations, storage, theme } = args
+  const maxUploadSize = storage?.max_upload_size
+    ? storage.max_upload_size.value !== undefined &&
+      storage.max_upload_size.unit !== undefined &&
+      storage.max_upload_size.unlimited === undefined
+      ? { ...storage.max_upload_size, unlimited: false }
+      : storage.max_upload_size
+    : undefined
   return (
     prune({
       general: {
@@ -281,7 +297,7 @@ function settingsPatchFor(args: SettingsInput): SettingsPatch {
             enabled: storage.quotas_enabled,
             default: storage.default_quota,
           },
-          maxUploadSize: storage.max_upload_size,
+          maxUploadSize,
           exportLifetimeHours: storage.export_lifetime_hours,
         },
         credits: camelKeys(args.credits),

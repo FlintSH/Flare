@@ -1,3 +1,4 @@
+import type { Prisma } from '@prisma/client'
 import * as z from 'zod'
 
 import { setAuditTarget } from '@/lib/audit'
@@ -5,6 +6,7 @@ import {
   cancelFileExpiration,
   scheduleFileExpiration,
 } from '@/lib/files/expiry'
+import { expiryPassed } from '@/lib/files/expiry-notice'
 import {
   type FileAuthority,
   deleteFile,
@@ -87,6 +89,7 @@ function auditFiles(files: readonly NamedFile[]) {
 
 /** Why one file of a batch failed, worded for the agent. */
 function failureText(error: unknown): string {
+  if (error instanceof ToolError) return error.message
   // The services word these for the person calling them.
   if (error instanceof HttpError) {
     if (error.status >= 500)
@@ -102,7 +105,11 @@ function failureText(error: unknown): string {
  * error and the audit log a failure, where a list of refusals would be
  * recorded as a success.
  */
-function settled<Row extends FileResult>(results: Row[], nothing: string) {
+function settled<Row extends FileResult>(
+  results: Row[],
+  nothing: string,
+  outcome: 'failure' | 'denied' = 'failure'
+) {
   if (results.some((result) => result.ok)) return results
   const reasons = new Map<string, string[]>()
   for (const { id, error = '' } of results)
@@ -110,7 +117,8 @@ function settled<Row extends FileResult>(results: Row[], nothing: string) {
   throw new ToolError(
     `${nothing} ${[...reasons]
       .map(([error, ids]) => `${ids.join(', ')}: ${error}`)
-      .join(' ')}`
+      .join(' ')}`,
+    outcome
   )
 }
 
@@ -120,17 +128,24 @@ function settled<Row extends FileResult>(results: Row[], nothing: string) {
  * still run. IDs that are not files of the account acted on (the caller's,
  * or the moderated one's) never reach the service.
  */
-async function eachFile<Extra extends object = object>(
+async function eachFile<
+  Extra extends object = object,
+  Select extends Prisma.FileSelect = Record<never, never>,
+>(
   owner: AgentPrincipal | { userId: string; missing: string },
   ids: readonly string[],
   nothing: string,
-  change: (file: NamedFile) => Promise<Extra | void>
+  change: (
+    file: NamedFile & Prisma.FileGetPayload<{ select: Select }>
+  ) => Promise<Extra | void>,
+  select?: Select
 ) {
   type Row = FileResult & Partial<Extra>
   const { userId, missing } =
     'user' in owner ? { userId: owner.user.id, missing: NOT_OWN } : owner
-  const { unique, found } = await filesById(userId, ids)
+  const { unique, found } = await filesById(userId, ids, select)
   const results: Row[] = []
+  let denied = false
   for (const id of unique) {
     const file = found.get(id)
     if (!file) {
@@ -141,6 +156,8 @@ async function eachFile<Extra extends object = object>(
       const extra = await change(file)
       results.push({ id, name: file.name, ok: true, ...extra } as Row)
     } catch (error) {
+      if (error instanceof ToolError && error.outcome === 'denied')
+        denied = true
       results.push({
         id,
         name: file.name,
@@ -152,14 +169,14 @@ async function eachFile<Extra extends object = object>(
   // Set after the changes, because the delete service names each file it
   // deletes as the target and a batch is not about its last file.
   auditFiles([...found.values()])
-  return settled(results, nothing)
+  return settled(results, nothing, denied ? 'denied' : 'failure')
 }
 
 const moveFiles = defineTool({
   name: 'move_files',
   description:
     'Move up to 50 files into a folder, or out of folders with `folder: "none"`. All or nothing: if one ID is not a file of this account, no file moves. A file is in one folder at a time, so this replaces the folder it was in. Links and visibility do not change, but a public file directly in a folder that has a public link appears on that folder\'s page.',
-  input: z.object({
+  input: z.strictObject({
     files: fileIds,
     folder: z
       .string()
@@ -212,7 +229,7 @@ async function distinctTags(userId: string, values: readonly string[] = []) {
 const tagFiles = defineTool({
   name: 'tag_files',
   description: `Put tags on up to 50 files, take tags off them, or both: give \`add\`, \`remove\` or both, up to ${TAGS_PER_CALL} tags each. The tags must exist; see them with list_tags and create one with save_tag. A file that already has a tag being added, or lacks one being removed, stays as it is. Taking a tag off by hand also keeps that tag's rule from putting it back on the file. Answers per file with the tags it has afterwards.`,
-  input: z.object({
+  input: z.strictObject({
     files: fileIds,
     add: tagList.optional().describe('Tags to put on the files: names or IDs'),
     remove: tagList
@@ -306,7 +323,7 @@ const setFileExpiry = defineTool({
   name: 'set_file_expiry',
   description:
     'Schedule what happens to up to 50 files at a time you choose, or cancel that. With `action: "delete"` the files are deleted permanently at `expires_at`; with `action: "make_private"` they become private then and are kept. A new schedule replaces the one a file has, and `expires_at: null` cancels it. Scheduling a deletion needs a connection that may delete files, and "make_private" one that may change sharing; cancelling needs neither. Answers per file.',
-  input: z.object({
+  input: z.strictObject({
     files: fileIds,
     expires_at: z
       .string()
@@ -346,9 +363,12 @@ const setFileExpiry = defineTool({
         principal,
         args.files,
         'No expiry was cancelled.',
-        async (file) => ({
-          cancelled: await cancelFileExpiration(user.id, file.id),
-        })
+        async (file) => {
+          if (file.visibility === 'PUBLIC' && expiryPassed(file.uploadOptions))
+            throw new ToolError('This file has already expired.', 'denied')
+          return { cancelled: await cancelFileExpiration(user.id, file.id) }
+        },
+        { visibility: true, uploadOptions: true }
       )
       return { structured: { results } }
     }
@@ -387,11 +407,15 @@ const setFileSharing = defineTool({
   name: 'set_file_sharing',
   description:
     'Change who can open up to 50 files. `visibility` "public" lets anyone with the link open a file; "private" lets only the signed-in owner. `password` makes visitors enter one, and `password: null` removes it. Give either or both. Making a file public or removing its password exposes it to everyone who has the link, and making it private cuts off everyone using the link. Answers per file with the new state and the share URL; a password is never returned. With `account`, the files are that account\'s, changed as a moderator.',
-  input: z.object({
+  input: z.strictObject({
     files: fileIds,
     visibility: visibility.optional(),
     password: z
       .string()
+      .min(
+        1,
+        `Use null to remove a password, or provide at least ${FILE_PASSWORD_MIN_LENGTH} characters.`
+      )
       .max(1000)
       .nullable()
       .optional()
@@ -445,7 +469,7 @@ const deleteFiles = defineTool({
   name: 'delete_files',
   description:
     "Permanently delete up to 50 files. Flare has no trash: a deleted file, its contents and its link cannot be recovered, so check the IDs with get_file or search_files first. To remove files later instead, use set_file_expiry. Answers per file. With `account`, the files are that account's, deleted as a moderator.",
-  input: z.object({ files: fileIds }),
+  input: z.strictObject({ files: fileIds }),
   output: z.object({ results: z.array(fileResult) }),
   async run(args, context) {
     const { authority, ...owner } = await batchAuthority(context)

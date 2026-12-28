@@ -139,6 +139,15 @@ describe('create_short_link', () => {
     await expect(
       call('create_short_link', { url: 'not a url' })
     ).rejects.toThrow()
+    for (const bad of [
+      'https://example.com/\u0000',
+      'https://example.com/\r\nX-Inject: 1',
+      'https://example.com/\u001f',
+      'https://example.com/\u007f',
+    ])
+      await expect(
+        call('create_short_link', { url: bad })
+      ).rejects.toMatchObject({ name: 'ZodError' })
     expect(mocks.create).not.toHaveBeenCalled()
   })
 })
@@ -232,6 +241,23 @@ describe('update_short_link', () => {
         url: 'javascript:alert(1)',
       })
     ).rejects.toMatchObject({ name: 'ZodError' })
+    await expect(
+      call('update_short_link', {
+        link: 'cm_first',
+        url: 'https://example.com/\u0000',
+      })
+    ).rejects.toMatchObject({ name: 'ZodError' })
+    expect(mocks.find).not.toHaveBeenCalled()
+    expect(mocks.update).not.toHaveBeenCalled()
+  })
+
+  it('rejects NUL bytes in link reference without querying the database', async () => {
+    await expect(
+      call('update_short_link', {
+        link: 'bad\0link',
+        url: 'https://example.com',
+      })
+    ).rejects.toMatchObject({ name: 'ToolError' })
     expect(mocks.find).not.toHaveBeenCalled()
     expect(mocks.update).not.toHaveBeenCalled()
   })
@@ -290,6 +316,14 @@ describe('delete_short_link', () => {
         name: 'ToolError',
         message: expect.stringContaining('list_short_links'),
       })
+    expect(mocks.remove).not.toHaveBeenCalled()
+  })
+
+  it('rejects NUL bytes in delete_short_link without querying the database', async () => {
+    await expect(
+      call('delete_short_link', { link: 'bad\0code' })
+    ).rejects.toMatchObject({ name: 'ToolError' })
+    expect(mocks.find).not.toHaveBeenCalled()
     expect(mocks.remove).not.toHaveBeenCalled()
   })
 })

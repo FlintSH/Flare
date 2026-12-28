@@ -2,10 +2,15 @@ import type { AuditEvent, Prisma } from '@prisma/client'
 import * as z from 'zod'
 
 import { AUDIT_UNAVAILABLE, auditPage } from '@/lib/audit/page'
-import { auditQuerySchema, auditWhere } from '@/lib/audit/query'
+import {
+  type AuditQuery,
+  auditQuerySchema,
+  auditWhere,
+} from '@/lib/audit/query'
 import { AUDIT_OUTCOMES } from '@/lib/audit/types'
 import { prisma } from '@/lib/database/prisma'
 import { unavailable } from '@/lib/http/errors'
+import { isoDateTimeWithOffset } from '@/lib/utils/iso-datetime'
 
 import { compact } from '../results'
 import { ToolError, defineTool } from '../tool'
@@ -76,14 +81,40 @@ const auditCursor = (event: AuditEvent) =>
     JSON.stringify({ t: event.createdAt.toISOString(), i: event.id })
   ).toString('base64url')
 
+function hasNullByte(filters: AuditQuery) {
+  return [
+    filters.q,
+    filters.category,
+    filters.action,
+    filters.actorId,
+    filters.targetId,
+    filters.requestId,
+  ].some((value) => value?.includes('\0'))
+}
+
 function afterCursor(cursor: string): Prisma.AuditEventWhereInput {
   try {
-    const { t, i } = JSON.parse(Buffer.from(cursor, 'base64url').toString())
-    const at = new Date(t)
-    if (typeof i === 'string' && typeof t === 'string' && !isNaN(+at))
-      return {
-        OR: [{ createdAt: { lt: at } }, { createdAt: at, id: { lt: i } }],
+    const parsed: unknown = JSON.parse(
+      Buffer.from(cursor, 'base64url').toString()
+    )
+    if (parsed && typeof parsed === 'object') {
+      const { t, i } = parsed as { t?: unknown; i?: unknown }
+      if (
+        typeof i === 'string' &&
+        i.length > 0 &&
+        i.length <= 200 &&
+        !i.includes('\0') &&
+        typeof t === 'string' &&
+        isoDateTimeWithOffset.safeParse(t).success
+      ) {
+        const at = new Date(t)
+        const year = at.getUTCFullYear()
+        if (!Number.isNaN(at.getTime()) && year >= 1 && year <= 9999)
+          return {
+            OR: [{ createdAt: { lt: at } }, { createdAt: at, id: { lt: i } }],
+          }
       }
+    }
   } catch {
     // Reported below with every other malformed cursor.
   }
@@ -182,15 +213,21 @@ export const searchAuditLogTool = defineTool({
       ;({ events, total } = page)
       categories = page.filters.categories
     } else {
-      const where = auditWhere(parsed.data)
-      ;[events, total] = await Promise.all([
-        prisma.auditEvent.findMany({
-          where: { AND: [where, afterCursor(args.cursor)] },
-          orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
-          take: limit,
-        }),
-        prisma.auditEvent.count({ where }),
-      ]).catch(unavailable(AUDIT_UNAVAILABLE))
+      const cursorWhere = afterCursor(args.cursor)
+      if (hasNullByte(parsed.data)) {
+        events = []
+        total = 0
+      } else {
+        const where = auditWhere(parsed.data)
+        ;[events, total] = await Promise.all([
+          prisma.auditEvent.findMany({
+            where: { AND: [where, cursorWhere] },
+            orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+            take: limit,
+          }),
+          prisma.auditEvent.count({ where }),
+        ]).catch(unavailable(AUDIT_UNAVAILABLE))
+      }
     }
     const last = events.at(-1)
     return {

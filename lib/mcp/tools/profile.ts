@@ -17,11 +17,19 @@ import { personalEmbedsAllowed, savePersonalEmbed } from '@/lib/embeds/personal'
 import { personalEmbedSchema, readPersonalEmbed } from '@/lib/embeds/schema'
 import { EMBED_PLACEHOLDERS } from '@/lib/embeds/template'
 import { expiryPassed } from '@/lib/files/expiry-notice'
-import { readBoundedStream } from '@/lib/files/stream-guard'
+import {
+  acquireFileStreamSlot,
+  readBoundedStream,
+} from '@/lib/files/stream-guard'
 import { HttpError } from '@/lib/http/errors'
 import { loggers } from '@/lib/logger'
 import { getStorageProvider } from '@/lib/storage'
 import { AVATAR_POLICY } from '@/lib/storage/avatar-policy'
+import {
+  StorageTargetChangedError,
+  getStorageProviderForTarget,
+} from '@/lib/storage/target-provider'
+import { parseStorageTarget } from '@/lib/storage/targets'
 import { tokenFixesUploads } from '@/lib/uploads/options'
 import { removeOwnAvatar, uploadAvatar } from '@/lib/users/avatar'
 import {
@@ -205,6 +213,7 @@ async function avatarImage(
     mimeType: true,
     size: true,
     path: true,
+    storageTarget: true,
     visibility: true,
     password: true,
     uploadOptions: true,
@@ -240,18 +249,53 @@ async function avatarImage(
         'denied'
       )
     }
-  const storage = await getStorageProvider()
-  // One byte past the limit shows a file larger than its recorded size.
-  const stream = await storage.getFileStream(
-    file.path,
-    { start: 0, end: maxBytes },
+  let storage
+  if (file.storageTarget !== null && file.storageTarget !== undefined) {
+    const target = parseStorageTarget(file.storageTarget)
+    if (!target)
+      throw new ToolError(
+        'This file has invalid storage provenance and cannot be read. Ask an administrator to reconcile it.'
+      )
+    try {
+      storage = await getStorageProviderForTarget(target)
+    } catch (error) {
+      if (error instanceof StorageTargetChangedError)
+        throw new ToolError(
+          'The storage backend that holds this file is no longer configured.'
+        )
+      throw error
+    }
+  } else {
+    storage = await getStorageProvider()
+  }
+  const release = await acquireFileStreamSlot(
+    `user:${principal.user.id}`,
     request.signal
   )
-  const bytes = await readBoundedStream(stream, {
-    idleMs: 30_000,
-    maxBytes,
-    signal: request.signal,
-  })
+  if (release === 'aborted') {
+    request.signal.throwIfAborted()
+    throw new ToolError('The request was cancelled while reading the avatar.')
+  }
+  if (release === 'busy')
+    throw new ToolError(
+      'Too many files are being read right now. Try again shortly.'
+    )
+  let bytes: Buffer | null
+  try {
+    // One byte past the limit shows a file larger than its recorded size.
+    const stream = await storage.getFileStream(
+      file.path,
+      { start: 0, end: maxBytes },
+      request.signal
+    )
+    bytes = await readBoundedStream(stream, {
+      idleMs: 30_000,
+      maxBytes,
+      signal: request.signal,
+    })
+  } finally {
+    release()
+  }
   if (!bytes) throw tooLarge(`over ${maxBytes} bytes in storage`)
   // The recorded type is what the uploader said; the bytes decide.
   const type = imageType(bytes)

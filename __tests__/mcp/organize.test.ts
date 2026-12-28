@@ -190,6 +190,24 @@ describe('move_files', () => {
     expect(mocks.move).not.toHaveBeenCalled()
     expect(tool('move_files').description).toMatch(/All or nothing/)
   })
+
+  it('rejects unknown arguments and filters NUL bytes out of file IDs before querying', async () => {
+    expect(
+      tool('move_files').input.safeParse({
+        files: ['f1'],
+        folder: 'Work',
+        folderId: 'f-work',
+      }).success
+    ).toBe(false)
+    await expect(
+      call('move_files', { files: ['f1', 'bad\0id'], folder: 'Work' })
+    ).rejects.toThrow(/Nothing was moved.*bad\0id/)
+    expect(mocks.files).toHaveBeenCalledWith({
+      where: { id: { in: ['f1'] }, userId: 'owner' },
+      select: { id: true, name: true },
+    })
+    expect(mocks.move).not.toHaveBeenCalled()
+  })
 })
 
 describe('tag_files', () => {
@@ -308,6 +326,16 @@ describe('tag_files', () => {
     expect(structured.results).toEqual([
       { id: 'f1', name: 'one.png', ok: true },
     ])
+  })
+
+  it('rejects unknown arguments', () => {
+    expect(
+      tool('tag_files').input.safeParse({
+        files: ['f1'],
+        add: ['Work'],
+        tag: 'Work',
+      }).success
+    ).toBe(false)
   })
 })
 
@@ -466,6 +494,84 @@ describe('set_file_expiry', () => {
     expect(mocks.schedule).not.toHaveBeenCalled()
     expect(mocks.cancel).not.toHaveBeenCalled()
   })
+
+  it('refuses to cancel an already-expired public file so files:organize alone cannot re-publish it', async () => {
+    mocks.files.mockResolvedValue([
+      {
+        id: 'f1',
+        name: 'one.png',
+        visibility: 'PUBLIC',
+        uploadOptions: { expiresAt: '2020-01-01T00:00:00.000Z' },
+      },
+    ])
+    const refusal = call(
+      'set_file_expiry',
+      { files: ['f1'], expires_at: null },
+      organize
+    )
+    await expect(refusal).rejects.toBeInstanceOf(ToolError)
+    await expect(refusal).rejects.toMatchObject({
+      outcome: 'denied',
+      message: expect.stringContaining('This file has already expired.'),
+    })
+    expect(mocks.files).toHaveBeenCalledWith({
+      where: { id: { in: ['f1'] }, userId: 'owner' },
+      select: { id: true, name: true, visibility: true, uploadOptions: true },
+    })
+    expect(mocks.cancel).not.toHaveBeenCalled()
+  })
+
+  it('refuses expired public files in a batch while still cancelling active or private ones', async () => {
+    mocks.files.mockResolvedValue([
+      {
+        id: 'f1',
+        name: 'one.png',
+        visibility: 'PUBLIC',
+        uploadOptions: { expiresAt: '2020-01-01T00:00:00.000Z' },
+      },
+      {
+        id: 'f2',
+        name: 'two.txt',
+        visibility: 'PRIVATE',
+        uploadOptions: { expiresAt: '2020-01-01T00:00:00.000Z' },
+      },
+      {
+        id: 'f3',
+        name: 'three.pdf',
+        visibility: 'PUBLIC',
+        uploadOptions: { expiresAt: '2099-01-01T00:00:00.000Z' },
+      },
+    ])
+    const { structured } = await call(
+      'set_file_expiry',
+      { files: ['f1', 'f2', 'f3'], expires_at: null },
+      organize
+    )
+    expect(mocks.cancel.mock.calls).toEqual([
+      ['owner', 'f2'],
+      ['owner', 'f3'],
+    ])
+    expect(structured.results).toEqual([
+      {
+        id: 'f1',
+        name: 'one.png',
+        ok: false,
+        error: 'This file has already expired.',
+      },
+      { id: 'f2', name: 'two.txt', ok: true, cancelled: true },
+      { id: 'f3', name: 'three.pdf', ok: true, cancelled: true },
+    ])
+  })
+
+  it('rejects unknown arguments', () => {
+    expect(
+      tool('set_file_expiry').input.safeParse({
+        files: ['f1'],
+        expires_at: null,
+        expiresAt: WHEN,
+      }).success
+    ).toBe(false)
+  })
 })
 
 describe('set_file_sharing', () => {
@@ -561,9 +667,31 @@ describe('set_file_sharing', () => {
       issues: [{ message: 'File passwords must be at least 8 characters.' }],
     })
     await expect(
+      call('set_file_sharing', { files: ['f1'], password: '' })
+    ).rejects.toMatchObject({
+      name: 'ZodError',
+      issues: [
+        {
+          message:
+            'Use null to remove a password, or provide at least 8 characters.',
+        },
+      ],
+    })
+    await expect(
       call('set_file_sharing', { files: ['f1'] })
     ).rejects.toBeInstanceOf(ToolError)
     expect(mocks.settings).not.toHaveBeenCalled()
+  })
+
+  it('rejects unknown arguments', () => {
+    for (const extra of [{ is_private: true }, { remove_password: true }])
+      expect(
+        tool('set_file_sharing').input.safeParse({
+          files: ['f1'],
+          visibility: 'private',
+          ...extra,
+        }).success
+      ).toBe(false)
   })
 
   it('reports the file that failed and still changes the others', async () => {
@@ -680,5 +808,14 @@ describe('delete_files', () => {
   it('says in its description that deleting is permanent and Flare has no trash', () => {
     expect(tool('delete_files').description).toMatch(/Permanently delete/)
     expect(tool('delete_files').description).toMatch(/Flare has no trash/)
+  })
+
+  it('rejects unknown arguments', () => {
+    expect(
+      tool('delete_files').input.safeParse({
+        files: ['f1'],
+        fileIds: ['f2'],
+      }).success
+    ).toBe(false)
   })
 })

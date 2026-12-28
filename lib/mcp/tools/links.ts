@@ -77,12 +77,20 @@ const listShortLinks = defineTool({
   },
 })
 
+const linkTargetUrl = z
+  .string()
+  .max(2048)
+  .refine(
+    (value) => !/[\u0000-\u001f\u007f]/.test(value),
+    'URLs cannot contain control characters.'
+  )
+
 const createShortLinkTool = defineTool({
   name: 'create_short_link',
   description:
     'Shorten an http or https URL. Returns a short URL on this Flare instance that redirects anyone who opens it to the target and counts the visit. A code another link uses in any letter case is refused. The code never changes later; update_short_link changes where the link leads.',
   input: z.object({
-    url: z.string().max(2048).describe('The http or https URL to shorten'),
+    url: linkTargetUrl.describe('The http or https URL to shorten'),
     code: z
       .string()
       .trim()
@@ -122,14 +130,16 @@ function shortCodeOf(value: string) {
  */
 async function pickLink(userId: string, named: string, moderating = false) {
   const value = named.trim()
+  const missing = () =>
+    new ToolError(
+      `No short link of ${moderating ? 'that' : 'this'} account matches "${named}". Call list_short_links${moderating ? ' with the same `account`' : ''} to see them.`
+    )
+  if (value.includes('\0')) throw missing()
   const link = await findAccountShortLink(userId, {
     id: value,
     shortCode: shortCodeOf(value),
   })
-  if (!link)
-    throw new ToolError(
-      `No short link of ${moderating ? 'that' : 'this'} account matches "${named}". Call list_short_links${moderating ? ' with the same `account`' : ''} to see them.`
-    )
+  if (!link) throw missing()
   return link
 }
 
@@ -143,7 +153,7 @@ const updateShortLink = defineTool({
       .min(1)
       .max(2048)
       .describe('The link ID, its short code, or its short URL'),
-    url: z.string().max(2048).describe('The new http or https target'),
+    url: linkTargetUrl.describe('The new http or https target'),
   }),
   output: z.object({
     link: linkRowSchema,

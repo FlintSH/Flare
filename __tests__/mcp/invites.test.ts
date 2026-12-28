@@ -488,6 +488,11 @@ describe('create_invite', () => {
       false
     )
   })
+
+  it('rejects NUL bytes in note before calling the service', async () => {
+    await expect(call('create_invite', { note: 'for\0sam' })).rejects.toThrow()
+    expect(mocks.create).not.toHaveBeenCalled()
+  })
 })
 
 describe('revoke_invite', () => {
@@ -518,6 +523,19 @@ describe('revoke_invite', () => {
     await expect(call('revoke_invite', { invite: 'nope' })).rejects.toThrow(
       'No invite this account may revoke has that ID'
     )
+  })
+
+  it('rejects NUL bytes in invite ID with a clean not-found error before raw SQL', async () => {
+    await expect(
+      call('revoke_invite', { invite: 'invite-\u00001' })
+    ).rejects.toMatchObject({
+      name: 'ToolError',
+      outcome: 'failure',
+      message: expect.stringContaining(
+        'No invite this account may revoke has that ID'
+      ),
+    })
+    expect(mocks.revoke).not.toHaveBeenCalled()
   })
 
   it('passes on any other refusal of the service', async () => {

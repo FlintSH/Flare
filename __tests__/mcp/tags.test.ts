@@ -258,6 +258,23 @@ describe('save_tag', () => {
     expect(mocks.update).not.toHaveBeenCalled()
   })
 
+  it('rejects NUL and control characters in rule_text', async () => {
+    for (const rule_text of [
+      'inv\0ice',
+      'inv\nice',
+      'inv\u001fice',
+      'inv\u007fice',
+    ])
+      await expect(
+        call('save_tag', {
+          name: 'Receipts',
+          rule_source: 'filename',
+          rule_text,
+        })
+      ).rejects.toMatchObject({ name: 'ZodError' })
+    expect(mocks.create).not.toHaveBeenCalled()
+  })
+
   it('words a taken name as the tag routes do', async () => {
     mocks.create.mockRejectedValue(conflict())
     await expect(call('save_tag', { name: 'Work' })).rejects.toMatchObject({
@@ -396,6 +413,25 @@ describe('save_tag', () => {
       expect(mocks.create).not.toHaveBeenCalled()
       expect(mocks.update).not.toHaveBeenCalled()
       expect(mocks.apply).not.toHaveBeenCalled()
+    })
+
+    it('translates Prisma P2003 from applyTagToExistingFiles to a 404 HttpError', async () => {
+      mocks.apply.mockRejectedValue(
+        new Prisma.PrismaClientKnownRequestError('Foreign key failed', {
+          code: 'P2003',
+          clientVersion: 'test',
+        })
+      )
+      await expect(
+        call(
+          'save_tag',
+          { tag: 't-work', apply_rule_to_existing_files: true },
+          applyTagRule
+        )
+      ).rejects.toMatchObject({
+        status: 404,
+        message: 'The tag or file is no longer available.',
+      })
     })
   })
 })

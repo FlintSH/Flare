@@ -99,6 +99,10 @@ const saveTag = defineTool({
     rule_text: z
       .string()
       .max(1000)
+      .refine(
+        (value) => !/[\u0000-\u001f\u007f]/.test(value),
+        'Rule text cannot contain control characters.'
+      )
       .optional()
       .describe(
         `The text the rule looks for, up to ${TAG_RULE_MAX_LENGTH} characters`
@@ -164,7 +168,7 @@ const saveTag = defineTool({
         : current
     setAuditTarget({ type: 'tag', id: tag.id, name: tag.name })
     const tagged = apply
-      ? await applyTagToExistingFiles(userId, tag.id)
+      ? await tagChange(() => applyTagToExistingFiles(userId, tag.id))
       : undefined
     return {
       structured: compact({

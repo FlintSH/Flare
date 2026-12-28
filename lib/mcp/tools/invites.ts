@@ -234,6 +234,7 @@ const createInviteTool = defineTool({
     note: z
       .string()
       .max(INVITE_NOTE_MAX)
+      .refine((value) => !value.includes('\0'), 'Must not contain NUL bytes')
       .optional()
       .describe(
         `Up to ${INVITE_NOTE_MAX} characters, shown in the invite list, such as who it is for`
@@ -297,6 +298,11 @@ const createInviteTool = defineTool({
   },
 })
 
+const inviteNotFound = () =>
+  new ToolError(
+    'No invite this account may revoke has that ID. Call list_invites (with `scope: "all"` for everyone\'s) to find it.'
+  )
+
 const revokeInviteTool = defineTool({
   name: 'revoke_invite',
   description:
@@ -307,14 +313,14 @@ const revokeInviteTool = defineTool({
   output: z.object({ invite: inviteRowSchema }),
   async run(args, { principal }) {
     await limitInviteChanges(principal)
+    const inviteId = args.invite.trim()
+    if (!inviteId || inviteId.includes('\0')) throw inviteNotFound()
     let invite: InviteView
     try {
-      invite = await revokeInvite(principal.user.id, args.invite.trim())
+      invite = await revokeInvite(principal.user.id, inviteId)
     } catch (error) {
       if (error instanceof HttpError && error.status === 404)
-        throw new ToolError(
-          'No invite this account may revoke has that ID. Call list_invites (with `scope: "all"` for everyone\'s) to find it.'
-        )
+        throw inviteNotFound()
       throw error
     }
     setAuditTarget({

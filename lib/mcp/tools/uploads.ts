@@ -2,15 +2,28 @@ import { fileTypeFromBuffer } from 'file-type'
 import * as z from 'zod'
 
 import { getConfig } from '@/lib/config'
+import { prisma } from '@/lib/database/prisma'
 import { hashFilePassword } from '@/lib/files/password-hash'
 import { FILE_PASSWORD_MIN_LENGTH } from '@/lib/files/password-rules'
+import { EXPIRY_EFFECTS, allows } from '@/lib/permissions/actions'
+import { hasPermission } from '@/lib/permissions/catalog'
 import { uploadLimiter } from '@/lib/security/rate-limit'
+import { listTags } from '@/lib/tags/manage'
 import { uploadCapacity } from '@/lib/uploads/capacity'
 import { PROFILE_TAG_LIMIT, TYPE_CHECK_BYTES } from '@/lib/uploads/defaults'
 import { directUpload } from '@/lib/uploads/direct'
 import { uploadDisplayName } from '@/lib/uploads/display-name'
-import { resolveUploadOptions, tokenFixesUploads } from '@/lib/uploads/options'
-import type { UploadRequestOptions } from '@/lib/uploads/schema'
+import {
+  UploadError,
+  resolveUploadOptions,
+  tokenFixesUploads,
+  tokenUploadOptions,
+} from '@/lib/uploads/options'
+import {
+  type UploadRequestOptions,
+  definedEntries,
+  uploadProfileOptionsSchema,
+} from '@/lib/uploads/schema'
 import { isoDateTimeWithOffset } from '@/lib/utils/iso-datetime'
 import { formatBytes } from '@/lib/utils/size'
 
@@ -23,8 +36,11 @@ import { UPLOAD_MINUTES, createUploadUrl } from '../transfer'
 import { EXPIRY, EXPIRY_ACTION, expiry, expiryAction } from './profile'
 import {
   VISIBILITY,
+  accountFolders,
+  isNone,
   namedFolder,
   newFileSchema,
+  pickFolder,
   pickProfile,
   pickTags,
   visibility,
@@ -100,6 +116,148 @@ type OptionArgs = z.infer<z.ZodObject<typeof optionFields>>
 const DEFAULTS_NOTE =
   'Options left out follow the account defaults and its upload profile.'
 
+const sameText = (a: string, b: string) =>
+  a.localeCompare(b, undefined, { sensitivity: 'accent' }) === 0
+
+/**
+ * Resolves `profile`, `folder` and `tags` for a token whose upload settings
+ * are fixed, checking only against what the token fixes so unknown names
+ * never enumerate the account's profiles, folders or tags.
+ */
+async function fixedResourceOptions(
+  principal: AgentPrincipal,
+  args: Pick<OptionArgs, 'profile' | 'folder' | 'tags'>
+): Promise<Pick<UploadRequestOptions, 'profileId' | 'folderId' | 'tagIds'>> {
+  const token = principal.user.apiToken!
+  const userId = principal.user.id
+  const bound = token.profileId
+  const profileRefusal = bound
+    ? 'This token is restricted to its upload profile.'
+    : 'This token cannot override its upload settings.'
+  const settingRefusal = bound
+    ? 'This token cannot override its upload profile.'
+    : 'This token cannot override its upload settings.'
+
+  const result: Pick<
+    UploadRequestOptions,
+    'profileId' | 'folderId' | 'tagIds'
+  > = {}
+
+  let activeProfileId: string | null | undefined
+  const getActiveProfileId = async () => {
+    if (activeProfileId !== undefined) return activeProfileId
+    if (bound) {
+      activeProfileId = bound
+      return activeProfileId
+    }
+    const account = await prisma.user.findUnique({
+      where: { id: userId },
+      select: { defaultUploadProfileId: true },
+    })
+    activeProfileId = account?.defaultUploadProfileId ?? null
+    return activeProfileId
+  }
+
+  let activeProfile:
+    { id: string; name: string; options: unknown } | null | undefined
+  const getActiveProfile = async () => {
+    if (activeProfile !== undefined) return activeProfile
+    const id = await getActiveProfileId()
+    activeProfile = id
+      ? await prisma.uploadProfile.findFirst({
+          where: { id, userId },
+          select: { id: true, name: true, options: true },
+        })
+      : null
+    return activeProfile
+  }
+
+  if (args.profile) {
+    const wanted = args.profile.trim()
+    const allowedId = await getActiveProfileId()
+    if (isNone(wanted)) {
+      if (allowedId !== null) throw new UploadError(profileRefusal, 403)
+      result.profileId = null
+    } else if (!allowedId) {
+      throw new UploadError(profileRefusal, 403)
+    } else if (wanted === allowedId) {
+      result.profileId = allowedId
+    } else {
+      const profile = await getActiveProfile()
+      if (
+        !profile ||
+        (profile.name !== wanted && !sameText(profile.name, wanted))
+      )
+        throw new UploadError(profileRefusal, 403)
+      result.profileId = allowedId
+    }
+  }
+
+  if (args.folder || args.tags?.length) {
+    const profile = await getActiveProfile()
+    const profileOptions = profile
+      ? uploadProfileOptionsSchema.parse(profile.options)
+      : {}
+    const saved = {
+      ...definedEntries(profileOptions),
+      ...definedEntries(tokenUploadOptions(token) ?? {}),
+    }
+
+    if (args.folder) {
+      const named = saved.folderId
+      const pinned =
+        named && allows(principal.user, 'fileIntoFolder')
+          ? ((
+              await prisma.vaultFolder.findFirst({
+                where: { id: named, userId },
+                select: { id: true },
+              })
+            )?.id ?? null)
+          : null
+      if (pinned) {
+        if (isNone(args.folder)) throw new UploadError(settingRefusal, 403)
+        if (args.folder.trim() === pinned) {
+          result.folderId = pinned
+        } else {
+          let picked: { id: string } | null = null
+          try {
+            picked = pickFolder(await accountFolders(userId), args.folder)
+          } catch {
+            throw new UploadError(settingRefusal, 403)
+          }
+          if (picked.id !== pinned) throw new UploadError(settingRefusal, 403)
+          result.folderId = pinned
+        }
+      } else {
+        result.folderId = (await namedFolder(userId, args.folder))?.id ?? null
+      }
+    }
+
+    if (args.tags?.length) {
+      const pinnedTagIds = saved.tagIds ?? []
+      if (!pinnedTagIds.length) throw new UploadError(settingRefusal, 403)
+      const pinnedSet = new Set(pinnedTagIds)
+      const pinnedTags = (await listTags(userId)).filter((tag) =>
+        pinnedSet.has(tag.id)
+      )
+      const chosen = new Set<string>()
+      for (const value of args.tags) {
+        const wanted = value.trim()
+        const match =
+          pinnedTags.find((tag) => tag.id === wanted) ??
+          pinnedTags.find((tag) => sameText(tag.name, wanted))
+        if (!match) throw new UploadError(settingRefusal, 403)
+        chosen.add(match.id)
+      }
+      if (chosen.size !== pinnedSet.size)
+        throw new UploadError(settingRefusal, 403)
+      result.tagIds = [...chosen]
+    }
+  }
+
+  return result
+}
+
 /**
  * The REST upload options a tool's arguments ask for. An option the caller
  * left out stays unset, so the account's defaults and the profile apply to it
@@ -127,6 +285,13 @@ async function uploadOptions(
   if (args.expires_in) options.expiration = EXPIRY[args.expires_in]
   if (args.expiry_action)
     options.expiryAction = EXPIRY_ACTION[args.expiry_action]
+  if (
+    tokenFixesUploads(principal.user.apiToken) &&
+    (args.profile || args.folder || args.tags?.length)
+  ) {
+    Object.assign(options, await fixedResourceOptions(principal, args))
+    return options
+  }
   // An upload profile can name a folder, so "none" asks for no folder.
   if (args.folder)
     options.folderId = (await namedFolder(userId, args.folder))?.id ?? null
@@ -272,7 +437,7 @@ async function publishInline(
 const uploadFile = defineTool({
   name: 'upload_file',
   description: `Upload a small file whose contents are in this conversation: \`text\` up to ${formatBytes(MAX_TEXT_BYTES)}, or \`base64\` up to ${formatBytes(MAX_BASE64_BYTES)} for binary data. Returns the new file's ID and links. ${DEFAULTS_NOTE} For a file on disk, or anything larger, call create_upload_url instead, so the bytes do not pass through this conversation.`,
-  input: z.object({
+  input: z.strictObject({
     filename,
     text: z.string().optional().describe('The contents as UTF-8 text'),
     base64: z
@@ -315,7 +480,7 @@ const uploadFile = defineTool({
 const createPaste = defineTool({
   name: 'create_paste',
   description: `Share text or code as a paste, up to ${formatBytes(MAX_TEXT_BYTES)}. The extension of \`filename\` picks the syntax highlighting, such as snippet.py. Returns the paste's ID and links. ${DEFAULTS_NOTE}`,
-  input: z.object({
+  input: z.strictObject({
     content: z.string().min(1).describe('The text or code to share'),
     filename: filename.optional().describe('Default paste.txt'),
     ...optionFields,
@@ -340,7 +505,7 @@ const createPaste = defineTool({
 const createUploadUrlTool = defineTool({
   name: 'create_upload_url',
   description: `Get a one-time URL that uploads a file from disk, of any size the account allows, without its bytes passing through this conversation. The options are fixed now and the upload cannot change them. ${DEFAULTS_NOTE} Replace /path/to/file in the returned \`curl\` command with the file's path and run it once: the URL takes one upload and expires in ${UPLOAD_MINUTES} minutes. The command prints JSON with the new file's ID and links; an upload that fails can be retried with the same command until the URL expires. Flare works out the file's type from its bytes; pass \`mime_type\` only to state it yourself.`,
-  input: z.object({
+  input: z.strictObject({
     filename: filename
       .optional()
       .describe('The name the file gets, in place of its name on disk'),
@@ -368,6 +533,21 @@ const createUploadUrlTool = defineTool({
     // Refused now, not when the file arrives: a folder, tag or profile that is
     // not the account's, a password the policy rejects, an expiry in the past.
     const resolved = await resolveUploadOptions(principal.user, requested)
+    if (resolved.folderId && !allows(principal.user, 'fileIntoFolder'))
+      throw new ToolError(
+        'Your role cannot organize uploads into folders.',
+        'denied'
+      )
+    if (resolved.tagIds.length && !hasPermission(principal.user, 'tags.manage'))
+      throw new ToolError('Your role cannot apply tags.', 'denied')
+    if (
+      resolved.expiresAt &&
+      !allows(principal.user, EXPIRY_EFFECTS[resolved.expiryAction])
+    )
+      throw new ToolError(
+        'Your role does not allow the selected expiration action. Disable expiration or ask for the required permission.',
+        'denied'
+      )
     // What the URL fixes is everything the upload will use, the account's
     // defaults and its profile's settings included, as they stand now. A
     // profile made public a minute later cannot publish a file this URL was

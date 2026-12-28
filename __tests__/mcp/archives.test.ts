@@ -599,7 +599,7 @@ describe.each([
         }
       )
 
-      it.each([['Docs'], ['profile-docs'], ['none']])(
+      it.each([['Docs'], ['profile-docs'], ['none'], ['NonExistent']])(
         'refuses %s, which is not the profile it is bound to',
         async (profile) => {
           const error = await refused(call(name, { ...args, profile }, bound()))
@@ -612,6 +612,26 @@ describe.each([
           expect(mocks.account).not.toHaveBeenCalled()
         }
       )
+
+      it('refuses folder "none" when the bound profile pins a folder', async () => {
+        mocks.profiles.mockResolvedValue([
+          {
+            id: 'profile-shots',
+            name: 'Screenshots',
+            options: { folderId: 'folder-work' },
+            updatedAt: new Date('2026-11-01T00:00:00.000Z'),
+          },
+        ])
+        const folderArg =
+          name === 'extract_archive'
+            ? { parent_folder: 'none' }
+            : { folder: 'none' }
+        const error = await refused(
+          call(name, { ...args, ...folderArg }, bound())
+        )
+        expect(error).toMatchObject({ outcome: 'denied' })
+        expect(mocks[service]).not.toHaveBeenCalled()
+      })
 
       it('leaves an agent that signed in, which is bound to nothing, as it is', async () => {
         await call(
@@ -629,6 +649,55 @@ describe.each([
           })
         )
         expect(input().profileId).toBeNull()
+      })
+    })
+
+    describe('for a token with fixed upload settings of its own', () => {
+      const fixedToken = (uploadOptions: Record<string, string>) =>
+        context({
+          user: {
+            apiToken: {
+              id: 't1',
+              scopes: ['mcp', 'files:read', 'files:content', 'files:upload'],
+              profileId: null,
+              uploadOptions,
+            },
+          },
+        })
+
+      it.each([['Docs'], ['none'], ['NonExistent']])(
+        'immediately refuses profile %s before looking up profiles',
+        async (profile) => {
+          const error = await refused(
+            call(
+              name,
+              { ...args, profile },
+              fixedToken({ visibility: 'PRIVATE' })
+            )
+          )
+          expect(error).toMatchObject({
+            outcome: 'denied',
+            message: 'This token cannot override its upload settings.',
+          })
+          expect(mocks.profiles).not.toHaveBeenCalled()
+          expect(mocks[service]).not.toHaveBeenCalled()
+        }
+      )
+
+      it('refuses folder "none" when its fixed settings pin a folder', async () => {
+        const folderArg =
+          name === 'extract_archive'
+            ? { parent_folder: 'none' }
+            : { folder: 'none' }
+        const error = await refused(
+          call(
+            name,
+            { ...args, ...folderArg },
+            fixedToken({ folderId: 'folder-work' })
+          )
+        )
+        expect(error).toMatchObject({ outcome: 'denied' })
+        expect(mocks[service]).not.toHaveBeenCalled()
       })
     })
   })
@@ -1001,7 +1070,10 @@ describe('the last check on an archive call', () => {
     expect(id).toBe('connection-1')
     expect(raw.$queryRaw).toHaveBeenCalledOnce()
     expect(raw.agentConnection.findUnique).toHaveBeenCalledExactlyOnceWith({
-      where: { id: 'connection-1' },
+      where: {
+        id: 'connection-1',
+        tokens: { some: { refreshExpiresAt: { gt: expect.any(Date) } } },
+      },
       select: { revokedAt: true, scopes: true, createdAt: true },
     })
     expect(order(raw.$queryRaw)).toBeLessThan(
