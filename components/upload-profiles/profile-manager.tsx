@@ -1,16 +1,10 @@
-import {
-  type ReactNode,
-  type RefObject,
-  useEffect,
-  useRef,
-  useState,
-} from 'react'
+import { useEffect, useRef, useState } from 'react'
 
-import { AlertCircle, MoreHorizontal, Plus } from 'lucide-react'
+import { MoreHorizontal, Plus } from 'lucide-react'
 
 import { ConfirmDialog } from '@/components/shared/confirm-dialog'
+import { ErrorAlert } from '@/components/shared/error-alert'
 import { MetaLine } from '@/components/shared/meta-line'
-import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { cardTitleClassName } from '@/components/ui/card'
@@ -36,10 +30,8 @@ import {
   saveDefaultUploadSettings,
   saveUploadProfile,
 } from '@/lib/client/upload-settings'
-import {
-  type EffectiveUploadSettings,
-  accountSettings,
-} from '@/lib/uploads/choices'
+import { accountSettings } from '@/lib/uploads/choices'
+import type { UploadProfileView } from '@/lib/uploads/defaults'
 
 import { toastError } from '@/hooks/toast-error'
 import { useAccountRefresh } from '@/hooks/use-account-query'
@@ -275,49 +267,40 @@ export function ProfileManager() {
           New profile
         </Button>
       </div>
-      {error && (
-        <Alert variant="destructive">
-          <AlertCircle />
-          <AlertDescription>{error}</AlertDescription>
-        </Alert>
-      )}
+      <ErrorAlert error={error} />
       {!data && !error && (
         <p role="status" className="text-sm text-muted-foreground">
           Loading upload profiles…
         </p>
       )}
       {data && (
-        <SettingsList
-          listRef={list}
-          rows={rows}
-          summary={summary}
-          onOpen={(row, from) => editor.show(editorTarget(row), from)}
-          menu={(row) =>
-            // The plain Default is only edited: nothing to export or delete.
-            row.profile &&
-            !isPlainDefault(row) && (
-              <RowMenu
-                row={row}
-                profileId={row.profile.id}
-                disabled={busy}
-                swaps={!plain}
-                onDefault={(on) => void makeDefault(row, on)}
-                onDuplicate={() => {
-                  if (row.profile)
-                    editor.show(
-                      { kind: 'new', copy: row.profile.options },
-                      menuButton(row.profile.id)
-                    )
-                }}
-                onDelete={() => {
-                  setDeleteError('')
-                  setDeleting(row)
-                  setConfirming(true)
-                }}
-              />
-            )
-          }
-        />
+        <ul
+          ref={list}
+          className="divide-y overflow-hidden rounded-xl border bg-muted/30"
+        >
+          {rows.map((row) => (
+            <ProfileRow
+              key={row.key}
+              row={row}
+              summary={summary(row.settings)}
+              disabled={busy}
+              swaps={!plain}
+              onOpen={(from) => editor.show(editorTarget(row), from)}
+              onDefault={(on) => void makeDefault(row, on)}
+              onDuplicate={(profile) =>
+                editor.show(
+                  { kind: 'new', copy: profile.options },
+                  menuButton(profile.id)
+                )
+              }
+              onDelete={() => {
+                setDeleteError('')
+                setDeleting(row)
+                setConfirming(true)
+              }}
+            />
+          ))}
+        </ul>
       )}
       <ProfileEditor
         open={editor.open}
@@ -355,70 +338,21 @@ export function ProfileManager() {
 }
 
 /**
- * The rows. Each is a button that opens the editor and says, under the
- * name, what uploads with these settings get; `menu` adds what else can be
- * done with a row.
+ * Each row opens the editor and says, under the name, what uploads get.
+ * The plain Default can only be edited, so it has no menu.
  */
-function SettingsList({
-  listRef,
-  rows,
-  summary,
-  onOpen,
-  menu,
-}: {
-  listRef: RefObject<HTMLUListElement | null>
-  rows: readonly SettingsRow[]
-  summary: (settings: EffectiveUploadSettings) => string[]
-  onOpen: (row: SettingsRow, from: HTMLElement) => void
-  menu: (row: SettingsRow) => ReactNode
-}) {
-  return (
-    <ul
-      ref={listRef}
-      className="divide-y overflow-hidden rounded-xl border bg-muted/30"
-    >
-      {rows.map((row) => (
-        <li
-          key={row.key}
-          className="flex items-center transition-colors hover:bg-muted/60"
-        >
-          <button
-            type="button"
-            onClick={(event) => onOpen(row, event.currentTarget)}
-            className="min-w-0 flex-1 px-4 py-3 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
-          >
-            <span className="flex items-center gap-2 text-sm font-semibold">
-              <span className="min-w-0 break-words">{row.name}</span>
-              {row.isDefault && row.name !== DEFAULT_PROFILE_NAME && (
-                <Badge variant="outline" className="shrink-0">
-                  Default
-                </Badge>
-              )}
-            </span>
-            <MetaLine
-              className="mt-1 text-xs leading-relaxed text-muted-foreground"
-              items={summary(row.settings).map((text) => ({ key: text, text }))}
-            />
-          </button>
-          {menu(row)}
-        </li>
-      ))}
-    </ul>
-  )
-}
-
-/** What else a profile's row offers: being the default, a file, deleting. */
-function RowMenu({
+function ProfileRow({
   row,
-  profileId,
+  summary,
   disabled,
   swaps,
+  onOpen,
   onDefault,
   onDuplicate,
   onDelete,
 }: {
   row: SettingsRow
-  profileId: string
+  summary: readonly string[]
   disabled: boolean
   /**
    * The default is a profile with a name of its own, so one profile is
@@ -426,58 +360,85 @@ function RowMenu({
    * as the default copies it, and nothing stays ticked.
    */
   swaps: boolean
+  onOpen: (from: HTMLElement) => void
   onDefault: (on: boolean) => void
-  onDuplicate: () => void
+  onDuplicate: (profile: UploadProfileView) => void
   onDelete: () => void
 }) {
+  const { profile } = row
   return (
-    <DropdownMenu>
-      <DropdownMenuTrigger asChild>
-        <Button
-          variant="ghost"
-          size="icon"
-          className="mr-2 shrink-0"
-          aria-label={`More for ${row.name}`}
-          data-profile={profileId}
-          disabled={disabled}
-        >
-          <MoreHorizontal />
-        </Button>
-      </DropdownMenuTrigger>
-      <DropdownMenuContent align="end">
-        {swaps ? (
-          <DropdownMenuCheckboxItem
-            checked={row.isDefault}
-            onCheckedChange={onDefault}
-          >
-            Use as default
-          </DropdownMenuCheckboxItem>
-        ) : (
-          <DropdownMenuItem onSelect={() => onDefault(true)}>
-            Use as default
-          </DropdownMenuItem>
-        )}
-        {/* Inset only beside a tick, so the labels line up. */}
-        <DropdownMenuItem inset={swaps} onSelect={onDuplicate}>
-          Duplicate
-        </DropdownMenuItem>
-        <DropdownMenuItem inset={swaps} asChild>
-          <a
-            href={`/api/upload-profiles/${encodeURIComponent(profileId)}/export`}
-            download
-          >
-            Export to file
-          </a>
-        </DropdownMenuItem>
-        <DropdownMenuSeparator />
-        <DropdownMenuItem
-          inset={swaps}
-          className="text-destructive focus:bg-danger/10 focus:text-destructive"
-          onSelect={onDelete}
-        >
-          Delete
-        </DropdownMenuItem>
-      </DropdownMenuContent>
-    </DropdownMenu>
+    <li className="flex items-center transition-colors hover:bg-muted/60">
+      <button
+        type="button"
+        onClick={(event) => onOpen(event.currentTarget)}
+        className="min-w-0 flex-1 px-4 py-3 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+      >
+        <span className="flex items-center gap-2 text-sm font-semibold">
+          <span className="min-w-0 break-words">{row.name}</span>
+          {row.isDefault && row.name !== DEFAULT_PROFILE_NAME && (
+            <Badge variant="outline" className="shrink-0">
+              Default
+            </Badge>
+          )}
+        </span>
+        <MetaLine
+          className="mt-1 text-xs leading-relaxed text-muted-foreground"
+          items={summary.map((text) => ({ key: text, text }))}
+        />
+      </button>
+      {profile && !isPlainDefault(row) && (
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <Button
+              variant="ghost"
+              size="icon"
+              className="mr-2 shrink-0"
+              aria-label={`More for ${row.name}`}
+              data-profile={profile.id}
+              disabled={disabled}
+            >
+              <MoreHorizontal />
+            </Button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="end">
+            {swaps ? (
+              <DropdownMenuCheckboxItem
+                checked={row.isDefault}
+                onCheckedChange={onDefault}
+              >
+                Use as default
+              </DropdownMenuCheckboxItem>
+            ) : (
+              <DropdownMenuItem onSelect={() => onDefault(true)}>
+                Use as default
+              </DropdownMenuItem>
+            )}
+            {/* Inset only beside a tick, so the labels line up. */}
+            <DropdownMenuItem
+              inset={swaps}
+              onSelect={() => onDuplicate(profile)}
+            >
+              Duplicate
+            </DropdownMenuItem>
+            <DropdownMenuItem inset={swaps} asChild>
+              <a
+                href={`/api/upload-profiles/${encodeURIComponent(profile.id)}/export`}
+                download
+              >
+                Export to file
+              </a>
+            </DropdownMenuItem>
+            <DropdownMenuSeparator />
+            <DropdownMenuItem
+              inset={swaps}
+              className="text-destructive focus:bg-danger/10 focus:text-destructive"
+              onSelect={onDelete}
+            >
+              Delete
+            </DropdownMenuItem>
+          </DropdownMenuContent>
+        </DropdownMenu>
+      )}
+    </li>
   )
 }

@@ -1,4 +1,6 @@
-import { useId } from 'react'
+import { type ComponentProps, useId } from 'react'
+
+import { FormError } from '@/components/shared/form-error'
 
 import { DEFAULT_PROFILE_NAME, DEFAULT_ROW } from '@/lib/client/upload-settings'
 import { folderValue } from '@/lib/folders/navigation'
@@ -36,7 +38,6 @@ import {
   TagsChip,
 } from './option-chips'
 import {
-  type UploadAbilities,
   useSettingsSummary,
   useUploadAbilities,
   withoutMissingFolder,
@@ -54,56 +55,7 @@ export type UploadSettingsValue = {
 }
 
 type ProfilesData = NonNullable<ReturnType<typeof useUploadProfiles>['data']>
-type Folders = ReturnType<typeof useFolders>
 type Setting = keyof UploadSettingsOptions
-
-/** What the chips share: the settings, what they sit over, and changing them. */
-type Editing = {
-  /** The settings in effect: what is set here over `under`. */
-  effective: EffectiveUploadSettings
-  /** What a setting left out is inherited from. */
-  under: EffectiveUploadSettings
-  /** Which chips set something here. */
-  set: ReturnType<typeof settingsSetHere>
-  disabled: boolean
-  /** Sets these settings here, after returning `drop` to inherited. */
-  change: (setting: UploadSettingsOptions, ...drop: Setting[]) => void
-  /** Returns these settings to inherited. */
-  inherit: (...settings: Setting[]) => void
-}
-
-/**
- * What the settings are inherited from, and the profile they start from. A
- * profile that is gone is no choice (the Default applies), and an inherited
- * folder that is gone is ignored, as uploads ignore it.
- */
-function inheritance({
-  base,
-  data,
-  withProfile,
-  value,
-  folders,
-}: {
-  base: EffectiveUploadSettings | undefined
-  data: ProfilesData | null | undefined
-  withProfile: boolean
-  value: UploadSettingsValue
-  folders: Folders
-}) {
-  const profileGone =
-    !!value.profileId &&
-    !!data &&
-    !data.profiles.some((profile) => profile.id === value.profileId)
-  const profileId = withProfile && !profileGone ? value.profileId : null
-  const fromAccount = (list: ProfilesData) =>
-    withProfile ? settingsBase(list, profileId) : accountSettings(list)
-  const inherited = base ?? (data ? fromAccount(data) : UPLOAD_DEFAULTS)
-  return {
-    profileGone,
-    profileId,
-    under: withoutMissingFolder(inherited, folders),
-  }
-}
 
 /**
  * The Upload page's chips as an editor for saved settings. Without `base`, a
@@ -133,15 +85,23 @@ export function UploadSettingsEditor({
   const { data, error } = useUploadProfiles()
   const folders = useFolders()
   const { options } = value
-  const { profileGone, profileId, under } = inheritance({
-    base,
-    data,
-    withProfile,
-    value,
-    folders,
-  })
+
+  // A deleted profile means the Default. A deleted inherited folder is
+  // ignored, just as it is when uploading.
+  const profileGone =
+    !!value.profileId &&
+    !!data &&
+    !data.profiles.some((profile) => profile.id === value.profileId)
+  const profileId = withProfile && !profileGone ? value.profileId : null
+  const fromAccount = (list: ProfilesData) =>
+    withProfile ? settingsBase(list, profileId) : accountSettings(list)
+  const inherited = base ?? (data ? fromAccount(data) : UPLOAD_DEFAULTS)
+  const under = withoutMissingFolder(inherited, folders)
+  const effective = effectiveSettings(under, options)
+  const picked = settingsSetHere(options)
   // Which profiles exist is still unknown: wait rather than show a guess.
-  const waiting = waitingForProfiles(base, can, data, error)
+  const waiting = !base && can.chooseProfile && !data && !error
+  const locked = disabled || waiting
 
   const emit = (next: UploadSettingsOptions, profile?: string | null) =>
     onChange({
@@ -151,16 +111,20 @@ export function UploadSettingsEditor({
         : profileGone && { profileId: null }),
       options: next,
     })
-  const editing: Editing = {
-    effective: effectiveSettings(under, options),
-    under,
-    set: settingsSetHere(options),
-    disabled: disabled || waiting,
-    change: (setting, ...drop) =>
-      emit({ ...inheritSettings(options, ...drop), ...setting }),
-    inherit: (...settings) => emit(inheritSettings(options, ...settings)),
-  }
-  const sharedFolder = sharedFolderName(editing.effective, can, folders)
+  const change = (setting: UploadSettingsOptions, ...drop: Setting[]) =>
+    emit({ ...inheritSettings(options, ...drop), ...setting })
+  const inherit = (...settings: Setting[]) =>
+    emit(inheritSettings(options, ...settings))
+
+  const folderId = effective.folderId ?? null
+  const folder = folders.folders.find((entry) => entry.id === folderId)
+  const missing =
+    !!folderId && !folders.loading && !folders.error && !folder?.name
+  const sharedFolder =
+    can.share &&
+    effective.visibility === 'PUBLIC' &&
+    folder?.shareToken &&
+    folder.name
 
   return (
     <ChipWordingContext value={inherits ? SETTINGS_WORDING : DEFAULT_WORDING}>
@@ -175,48 +139,94 @@ export function UploadSettingsEditor({
             <EditorProfile
               data={data}
               profileId={profileId}
-              disabled={editing.disabled}
+              disabled={locked}
               canShare={can.share}
               onChange={(profile) => emit(options, profile)}
             />
           )}
-          <EditorAccess id={id} editing={editing} canShare={can.share} />
-          <EditorExpiry editing={editing} canAct={can.act} />
-          {can.chooseFolder && (
-            <EditorFolder editing={editing} folders={folders} />
+          {can.share ? (
+            <AccessChip
+              id={id}
+              visibility={effective.visibility}
+              savedVisibility={under.visibility}
+              picked={picked.visibility}
+              disabled={locked}
+              onVisibility={(visibility) =>
+                visibility ? change({ visibility }) : inherit('visibility')
+              }
+            />
+          ) : (
+            <PrivateOnly />
           )}
-          {can.tag && <EditorTags editing={editing} />}
-          <EditorMore editing={editing} />
+          <ExpiryChip
+            expiry={savedExpiry(effective.expiration)}
+            action={effective.expiryAction}
+            picked={picked.expiry}
+            saved={expiryLabel(
+              savedExpiry(under.expiration),
+              under.expiryAction
+            )}
+            disabled={locked}
+            canAct={can.act}
+            // A timed expiry saves what happens then too; Never saves it alone.
+            onChange={(expiry, action) =>
+              change(
+                expirySettings(expiry, action),
+                'expiration',
+                'expiryAction'
+              )
+            }
+            onReset={() => inherit('expiration', 'expiryAction')}
+          />
+          {can.chooseFolder && (
+            <FolderChip
+              folderId={folderId}
+              value={
+                missing ? 'Folder unavailable' : folderValue(folderId, folders)
+              }
+              picked={picked.folder}
+              invalid={missing}
+              disabled={locked}
+              saved={folderValue(under.folderId, folders)}
+              onChange={(next) => change({ folderId: next })}
+              onReset={() => inherit('folderId')}
+            />
+          )}
+          {can.tag && (
+            <EditorTags
+              tagIds={effective.tagIds}
+              picked={picked.tags}
+              disabled={locked}
+              saved={under.tagIds}
+              onChange={(tagIds) => change({ tagIds })}
+              onReset={() => inherit('tagIds')}
+            />
+          )}
+          <MoreChip
+            effective={effective}
+            set={picked}
+            saved={under}
+            disabled={locked}
+            onChange={change}
+            onReset={() => inherit('randomizeFileUrls', 'shareStyle')}
+          />
         </div>
         {sharedFolder && <SharedFolderNote name={sharedFolder} />}
-        {error && !base && (
-          <p role="alert" className="text-sm text-destructive">
-            {error}
-          </p>
-        )}
+        {!base && <FormError error={error} />}
       </div>
     </ChipWordingContext>
   )
 }
 
-function waitingForProfiles(
-  base: EffectiveUploadSettings | undefined,
-  can: UploadAbilities,
-  data: ProfilesData | null | undefined,
-  error: string
-) {
-  return !base && can.chooseProfile && !data && !error
-}
-
-/** The shared folder public uploads would also appear in, if any. */
-function sharedFolderName(
-  effective: EffectiveUploadSettings,
-  can: UploadAbilities,
-  folders: Folders
-) {
-  if (!can.share || effective.visibility !== 'PUBLIC') return null
-  const folder = folders.folders.find(({ id }) => id === effective.folderId)
-  return folder?.shareToken ? folder.name : null
+/** Only subscribe to the tag list while this chip is available. */
+function EditorTags(props: Omit<ComponentProps<typeof TagsChip>, 'names'>) {
+  const { tags } = useTags()
+  return (
+    <TagsChip
+      {...props}
+      names={(id) => tags.find((tag) => tag.id === id)?.name}
+    />
+  )
 }
 
 /**
@@ -264,123 +274,6 @@ function EditorProfile({
       chipValue={chosen?.name ?? DEFAULT_PROFILE_NAME}
       empty={!chosen}
       disabled={disabled}
-    />
-  )
-}
-
-function EditorAccess({
-  id,
-  editing,
-  canShare,
-}: {
-  id: string
-  editing: Editing
-  canShare: boolean
-}) {
-  if (!canShare) return <PrivateOnly />
-  return (
-    <AccessChip
-      id={id}
-      visibility={editing.effective.visibility}
-      savedVisibility={editing.under.visibility}
-      picked={editing.set.visibility}
-      disabled={editing.disabled}
-      onVisibility={(next) =>
-        next
-          ? editing.change({ visibility: next })
-          : editing.inherit('visibility')
-      }
-    />
-  )
-}
-
-function EditorExpiry({
-  editing,
-  canAct,
-}: {
-  editing: Editing
-  canAct: UploadAbilities['act']
-}) {
-  const { effective, under } = editing
-  return (
-    <ExpiryChip
-      expiry={savedExpiry(effective.expiration)}
-      action={effective.expiryAction}
-      picked={editing.set.expiry}
-      saved={expiryLabel(savedExpiry(under.expiration), under.expiryAction)}
-      disabled={editing.disabled}
-      canAct={canAct}
-      // A timed expiry saves what happens then too; Never saves it alone.
-      onChange={(expiry, action) =>
-        editing.change(
-          expirySettings(expiry, action),
-          'expiration',
-          'expiryAction'
-        )
-      }
-      onReset={() => editing.inherit('expiration', 'expiryAction')}
-    />
-  )
-}
-
-function EditorFolder({
-  editing,
-  folders,
-}: {
-  editing: Editing
-  folders: Folders
-}) {
-  const folderId = editing.effective.folderId ?? null
-  const name = (id: string | null | undefined) =>
-    folders.folders.find((folder) => folder.id === id)?.name
-  const known = !folders.loading && !folders.error
-  const gone = !!folderId && known && !name(folderId)
-  return (
-    <FolderChip
-      folderId={folderId}
-      value={gone ? 'Folder unavailable' : folderValue(folderId, folders)}
-      picked={editing.set.folder}
-      invalid={gone}
-      disabled={editing.disabled}
-      saved={folderValue(editing.under.folderId, folders)}
-      onChange={(next) => editing.change({ folderId: next })}
-      onReset={() => editing.inherit('folderId')}
-    />
-  )
-}
-
-function EditorTags({ editing }: { editing: Editing }) {
-  const { tags } = useTags()
-  return (
-    <TagsChip
-      tagIds={editing.effective.tagIds}
-      names={(id) => tags.find((tag) => tag.id === id)?.name}
-      picked={editing.set.tags}
-      disabled={editing.disabled}
-      saved={editing.under.tagIds}
-      onChange={(tagIds) => editing.change({ tagIds })}
-      onReset={() => editing.inherit('tagIds')}
-    />
-  )
-}
-
-function EditorMore({ editing }: { editing: Editing }) {
-  const { effective, under } = editing
-  return (
-    <MoreChip
-      randomNames={effective.randomizeFileUrls}
-      shareStyle={effective.shareStyle}
-      set={{ naming: editing.set.naming, page: editing.set.page }}
-      saved={{
-        randomNames: under.randomizeFileUrls,
-        shareStyle: under.shareStyle,
-      }}
-      disabled={editing.disabled}
-      onRandomNames={(randomizeFileUrls) =>
-        editing.change({ randomizeFileUrls })
-      }
-      onShareStyle={(shareStyle) => editing.change({ shareStyle })}
-      onReset={() => editing.inherit('randomizeFileUrls', 'shareStyle')}
     />
   )
 }

@@ -6,6 +6,7 @@ import { DEFAULT_PROFILE_NAME, DEFAULT_ROW } from '@/lib/client/upload-settings'
 import { filePasswordHint } from '@/lib/files/password-rules'
 import { EXPIRY_EFFECTS, allows } from '@/lib/permissions/actions'
 import {
+  type EffectiveUpload,
   type EffectiveUploadSettings,
   NO_CHOICES,
   type UploadChoices,
@@ -38,34 +39,26 @@ export function useUploadAbilities() {
   }
 }
 
-export type UploadAbilities = ReturnType<typeof useUploadAbilities>
+type UploadAbilities = ReturnType<typeof useUploadAbilities>
 
 /** Why sending would fail, in words the person can act on, if it would. */
-function sendProblem({
-  passwordProblem,
-  folderMissing,
-  foldersFailed,
-  untaggable,
-  canChooseProfile,
-  expiry,
-}: {
-  passwordProblem: string | null
-  folderMissing: boolean
-  foldersFailed: boolean
-  untaggable: boolean
-  canChooseProfile: boolean
-  expiry: () => ReturnType<typeof expiryProblem>
-}) {
+function sendProblem(
+  passwordProblem: string | null,
+  folder: ReturnType<typeof folderInEffect>,
+  foldersFailed: boolean,
+  effective: EffectiveUpload,
+  can: UploadAbilities
+) {
   if (passwordProblem) return 'Check the password.'
-  if (folderMissing)
+  if (folder.missing)
     return foldersFailed
       ? 'Couldn’t load folders. Refresh the page and try again.'
       : 'That folder is no longer available. Choose another.'
-  if (untaggable)
-    return canChooseProfile
+  if (effective.tagIds.length && !can.tag)
+    return can.chooseProfile
       ? 'Your role can’t add tags. Choose a profile without tags.'
       : 'Your Default adds tags your role can’t apply. Ask an administrator to change your role or default profile.'
-  return expiry()
+  return expiryProblem(effective, can.act)
 }
 
 type ProfilesData = NonNullable<ReturnType<typeof useUploadProfiles>['data']>
@@ -287,14 +280,13 @@ export function useUploadOptions(
     passwordSet: !!password,
     options: uploadOptionsFor({ ...choices, password }),
     /** Why sending would fail, in words the person can act on. */
-    problem: sendProblem({
+    problem: sendProblem(
       passwordProblem,
-      folderMissing: folder.missing,
-      foldersFailed: folders.error,
-      untaggable: !!effective.tagIds.length && !can.tag,
-      canChooseProfile: can.chooseProfile,
-      expiry: () => expiryProblem(effective, can.act),
-    }),
+      folder,
+      folders.error,
+      effective,
+      can
+    ),
     passwordProblem,
     /** Still finding out whether the chosen folder exists. */
     pending: folder.pending,
