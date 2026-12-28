@@ -410,7 +410,7 @@ export function SearchField({
             // Beside a phone's token the input gives up its room first,
             // down to a caret's worth: no placeholder there to cut short.
             className={cn(
-              'h-9 min-w-8 flex-[1_1_5rem] bg-transparent text-base outline-none placeholder:text-muted-foreground md:text-sm',
+              'h-9 min-w-8 flex-[1_1_5rem] bg-transparent text-base outline-none placeholder-shown:text-ellipsis placeholder:text-muted-foreground md:text-sm',
               tokens.length > 0 &&
                 !crowded &&
                 'max-sm:placeholder:text-transparent'

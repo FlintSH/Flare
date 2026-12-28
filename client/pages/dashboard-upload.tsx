@@ -9,7 +9,11 @@ export default function DashboardUploadPage({
   data: UploadPageData
 }) {
   return (
-    <section aria-labelledby="upload-heading" className={pagePanelClassName}>
+    <section
+      data-upload-page
+      aria-labelledby="upload-heading"
+      className={pagePanelClassName}
+    >
       <PageHeader
         className="mb-5 border-0 pb-0"
         actionsBesideTitle

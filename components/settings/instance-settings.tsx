@@ -34,7 +34,6 @@ import {
   XCircle,
 } from 'lucide-react'
 import { useTheme } from 'next-themes'
-import { createPortal } from 'react-dom'
 
 import { CustomizationStudio } from '@/components/customization/customization-studio'
 import { EmailSettings } from '@/components/email/email-settings'
@@ -563,7 +562,7 @@ function AppearancePanel({
 }) {
   return (
     <div>
-      <div className="space-y-6">
+      <div className="space-y-6" data-appearance-settings>
         <CustomizationStudio
           initialState={initialCustomization}
           creditsFooter={form.savedConfig.settings.general.credits.showFooter}
@@ -1096,7 +1095,7 @@ function McpServerCard({
             )}
           </div>
         )}
-        <div className="flex flex-wrap items-center gap-x-5 gap-y-2">
+        <div className="flex flex-wrap items-center gap-x-5 gap-y-2 [@media(pointer:coarse)]:[&>a]:py-1.5">
           {/* Connections live in Integrations, which needs its own permission. */}
           {savedConfig.settings.general.mcp.enabled && can('tokens.manage') && (
             <Link
@@ -1358,7 +1357,13 @@ function StorageQuotasCard({ form }: { form: SettingsForm }) {
             {form.can('roles.manage') && (
               <>
                 {' '}
-                <Link href="/dashboard/roles" className={textLinkClassName}>
+                <Link
+                  href="/dashboard/roles"
+                  className={cn(
+                    textLinkClassName,
+                    '[@media(pointer:coarse)]:inline-block [@media(pointer:coarse)]:leading-6'
+                  )}
+                >
                   Manage roles
                 </Link>
               </>
@@ -1673,7 +1678,7 @@ function NoAccessNote({ area }: { area: 'appearance' | 'email' }) {
   )
 }
 
-/** Floats over the page while there are unsaved settings. */
+/** Keep the actions in reach without covering the end of the form or footer. */
 function UnsavedSettingsBar({
   description,
   busy,
@@ -1687,13 +1692,14 @@ function UnsavedSettingsBar({
   onDiscard: () => void
   onSave: () => void
 }) {
-  return createPortal(
+  return (
     <SaveBar
+      sticky
       role="status"
       tone="unsaved"
       title="Unsaved changes"
       description={description}
-      className="fixed inset-x-4 bottom-4 z-40 mx-auto max-w-3xl bg-overlay shadow-xl shadow-black/20 dark:shadow-black/60"
+      className="editor-save-bar mx-auto max-w-3xl"
     >
       <Button variant="outline" onClick={onDiscard} disabled={busy}>
         <XCircle />
@@ -1703,7 +1709,6 @@ function UnsavedSettingsBar({
         {isSaving ? <Icons.spinner className="animate-spin" /> : <Save />}
         {isSaving ? 'Saving…' : 'Save settings'}
       </Button>
-    </SaveBar>,
-    document.body
+    </SaveBar>
   )
 }

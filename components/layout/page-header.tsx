@@ -60,7 +60,7 @@ export function PageHeader({
           className={cn(
             'flex flex-wrap items-center justify-between gap-x-5 gap-y-3',
             // Controls can grow by a line; the title stays on their first.
-            toolbar && 'lg:flex-nowrap lg:items-start'
+            toolbar && 'max-sm:gap-x-2 lg:flex-nowrap lg:items-start'
           )}
         >
           <h1

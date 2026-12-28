@@ -315,7 +315,7 @@ export function ThemeCustomizer({
       </div>
 
       <Collapsible>
-        <CollapsibleTrigger className="flex items-center gap-2 text-sm text-muted-foreground hover:text-foreground">
+        <CollapsibleTrigger className="flex items-center gap-2 text-sm text-muted-foreground hover:text-foreground [@media(pointer:coarse)]:min-h-8">
           <ChevronDown className="h-4 w-4" />
           Advanced color options
         </CollapsibleTrigger>

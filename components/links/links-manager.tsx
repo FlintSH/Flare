@@ -146,7 +146,8 @@ function AccountLinks() {
         >
           Links
         </h1>
-        {links.length > 0 && (
+        {/* Reserve the search row while the first page loads on a phone. */}
+        {(list.isPending || links.length > 0) && (
           <div className="relative order-3 w-full sm:order-2 sm:-my-0.5 sm:w-64">
             <Search
               className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground"
@@ -156,6 +157,7 @@ function AccountLinks() {
               type="search"
               aria-label="Search links"
               placeholder="Search links"
+              disabled={list.isPending}
               value={query}
               onChange={(event) => setQuery(event.target.value)}
               className="h-9 pl-9"
@@ -194,6 +196,7 @@ function AccountLinks() {
       <div className="mt-6">
         {list.isPending ? (
           <div
+            data-page-loading
             role="status"
             aria-label="Loading links"
             className="animate-reveal divide-y divide-border/70 rounded-xl border"
@@ -627,7 +630,7 @@ function EndingField({
           onClick={() => onCodeChange(suggestion)}
           aria-label={`Use ${suggestion}`}
           title={`Use ${suggestion}`}
-          className="mr-1.5 shrink-0 rounded border border-border/80 px-1.5 py-0.5 font-sans text-xs text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+          className="mr-1.5 shrink-0 rounded border border-border/80 px-1.5 py-0.5 font-sans text-xs text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring [@media(pointer:coarse)]:h-8 [@media(pointer:coarse)]:min-w-11"
         >
           <span className="[@media(pointer:coarse)]:hidden">Tab</span>
           <span className="hidden [@media(pointer:coarse)]:inline">Use</span>
@@ -664,7 +667,7 @@ function LinkRow({
   return (
     <li
       className={cn(
-        'flex items-center gap-3 px-4 py-3 transition-colors duration-700',
+        'flex items-center gap-3 px-4 py-3 transition-colors duration-700 [@media(pointer:coarse)]:py-1.5',
         fresh && 'bg-primary/10'
       )}
     >
@@ -688,7 +691,7 @@ function LinkRow({
             openLinkSheet(link.id)
           }}
           data-sheet-opener={link.id}
-          className="block truncate rounded-sm font-mono text-sm outline-none underline-offset-4 hover:underline focus-visible:ring-2 focus-visible:ring-ring"
+          className="block truncate rounded-sm font-mono text-sm outline-none underline-offset-4 hover:underline focus-visible:ring-2 focus-visible:ring-ring [@media(pointer:coarse)]:leading-6"
         >
           <span className="hidden text-muted-foreground sm:inline">{host}</span>
           <span className="font-semibold">/u/{link.shortCode}</span>
@@ -698,7 +701,7 @@ function LinkRow({
           target="_blank"
           rel="noopener noreferrer"
           title={link.targetUrl}
-          className="mt-0.5 block truncate rounded-sm text-xs text-muted-foreground outline-none underline-offset-4 hover:text-foreground hover:underline focus-visible:ring-2 focus-visible:ring-ring"
+          className="mt-0.5 block truncate rounded-sm text-xs text-muted-foreground outline-none underline-offset-4 hover:text-foreground hover:underline focus-visible:ring-2 focus-visible:ring-ring [@media(pointer:coarse)]:leading-6"
         >
           <span className="sr-only">Leads to </span>
           {readable(link.targetUrl)}

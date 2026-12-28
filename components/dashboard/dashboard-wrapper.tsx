@@ -25,12 +25,14 @@ export function DashboardWrapper({
     <FindHost features={features}>
       {/* The footer comes with the page: under its placeholder it would be in
           view, then jump off screen. */}
-      <div className="relative flex flex-col flex-1 min-h-screen [&:has([data-page-loading])>footer]:hidden">
+      <div className="relative flex flex-col flex-1 min-h-screen pb-[var(--upload-dock-offset,0px)] [&:has([data-page-loading])>footer]:hidden">
         <DynamicBackground />
         <PermissionGate permission="files.upload">
           <GlobalDropZone maxSize={maxUploadSize} saved={saved} />
           <UploadTraySync />
-          <UploadDock />
+          <div className="contents" data-upload-dock>
+            <UploadDock />
+          </div>
         </PermissionGate>
         <PasteAnywhere maxSize={maxUploadSize} saved={saved} />
         <Suspense>

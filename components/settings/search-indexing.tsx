@@ -21,6 +21,7 @@ import {
   CollapsibleContent,
   CollapsibleTrigger,
 } from '@/components/ui/collapsible'
+import { Skeleton } from '@/components/ui/skeleton'
 
 import { apiRequest, errorMessage } from '@/lib/client/request'
 import type { SearchIndexLive } from '@/lib/search/activity'
@@ -420,7 +421,11 @@ function useSearchIndex(
       (query.state.data?.queued ?? 0) > 0 ? 1000 : 15_000,
   })
 
-  const { data: status, dataUpdatedAt: statusUpdatedAt } = useQuery({
+  const {
+    data: status,
+    dataUpdatedAt: statusUpdatedAt,
+    isLoading,
+  } = useQuery({
     queryKey: STATUS_KEY,
     queryFn: () => apiRequest<SearchIndexStatus>('/api/settings/search-index'),
     enabled,
@@ -461,7 +466,14 @@ function useSearchIndex(
     setBusy(false)
   }
 
-  return { status: enabled ? status : undefined, live, running, busy, act }
+  return {
+    status: enabled ? status : undefined,
+    isLoading,
+    live,
+    running,
+    busy,
+    act,
+  }
 }
 
 /**
@@ -482,7 +494,20 @@ export function SearchIndexing({
   const [expanded, toggle] = useRememberedExpansion(
     `flare:search-index:${user?.id ?? 'anonymous'}`
   )
-  const { status, live, running, busy, act } = useSearchIndex(saved, expanded)
+  const { status, isLoading, live, running, busy, act } = useSearchIndex(
+    saved,
+    expanded
+  )
+  // Hold the space for the collapsed row so the next switch stays put.
+  if (isLoading)
+    return (
+      <div className="border-t pt-2" aria-busy="true">
+        <div className="flex min-h-11 items-center justify-between">
+          <Skeleton className="h-4 w-24" />
+          <Skeleton className="h-4 w-20" />
+        </div>
+      </div>
+    )
   if (!status || !(status.visualSearch.enabled || status.ocr.enabled))
     return null
   const queued = live?.queued ?? status.queued

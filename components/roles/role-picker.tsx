@@ -88,7 +88,9 @@ export function RolePicker<Role extends RoleChip>({
                   }
                 />
                 <RoleDot color={role.color} />
-                <span className="min-w-0 truncate">{role.name}</span>
+                <span className="min-w-0 [overflow-wrap:anywhere]">
+                  {role.name}
+                </span>
               </label>
             ))}
           </div>

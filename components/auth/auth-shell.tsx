@@ -12,7 +12,7 @@ export { authLinkClassName } from '@/components/shared/public-classes'
 /** The centred closing line of a card, such as "New here? Create an account". */
 export function AuthFooter({ children }: { children: ReactNode }) {
   return (
-    <div className="mt-6 border-t border-border pt-5 text-center text-sm leading-relaxed text-muted-foreground">
+    <div className="mt-6 border-t border-border pt-5 text-center text-sm leading-relaxed text-muted-foreground [&_a]:-my-2 [&_a]:inline-block [&_a]:py-2">
       {children}
     </div>
   )

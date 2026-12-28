@@ -40,7 +40,7 @@ import { cn, formatFileSize, getRelativeTime } from '@/lib/utils'
 // long label cannot crowd out a short one in narrow cards, and counts from
 // 1,000 are abbreviated (1.4K) so large numbers leave room for the labels.
 const labelClassName =
-  'inline-flex h-5 min-w-0 items-center gap-1 overflow-hidden rounded-md border border-border/60 bg-muted/70 px-1.5 text-xs text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none'
+  'inline-flex h-5 min-w-0 items-center gap-1 overflow-hidden rounded-md border border-border/60 bg-muted/70 px-1.5 text-xs text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none [@media(pointer:coarse)]:h-6'
 const compactCount = new Intl.NumberFormat('en-US', { notation: 'compact' })
 
 const graphemes = new Intl.Segmenter()
@@ -195,7 +195,7 @@ export function FileCard({
             aria-label={file.name}
             aria-haspopup="dialog"
             onClick={openSheet}
-            className="flex min-w-0 max-w-full basis-full whitespace-pre rounded-sm text-sm font-semibold sm:basis-auto hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            className="flex min-w-0 max-w-full basis-full whitespace-pre rounded-sm text-sm font-semibold sm:basis-auto hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring [@media(pointer:coarse)]:-my-0.5 [@media(pointer:coarse)]:py-0.5"
           >
             <CardName name={file.name} />
           </Link>
@@ -364,7 +364,7 @@ function CardLabels({
             type="button"
             onClick={onEditTags}
             aria-label={`View all ${tags.length} tags`}
-            className="shrink-0 rounded px-1 text-xs text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            className="shrink-0 rounded px-1 text-xs text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring [@media(pointer:coarse)]:h-6 [@media(pointer:coarse)]:min-w-6"
           >
             +{hidden}
           </button>

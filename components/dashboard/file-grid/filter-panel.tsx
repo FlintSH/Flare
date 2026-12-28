@@ -101,7 +101,7 @@ function Section({
 }) {
   return (
     <section aria-label={title} className="space-y-2">
-      <div className="flex h-5 items-center justify-between gap-3">
+      <div className="flex min-h-5 items-center justify-between gap-3">
         <h3 className="text-xs font-semibold uppercase tracking-[0.1em] text-muted-foreground">
           {title}
         </h3>
@@ -273,7 +273,7 @@ function TagSection({
           <button
             type="button"
             onClick={onManageTags}
-            className={quietButtonClassName}
+            className={cn(quietButtonClassName, '[@media(pointer:coarse)]:h-8')}
           >
             <Settings2 className="h-3 w-3" />
             {tags.length ? 'Manage tags' : 'Create a tag'}
