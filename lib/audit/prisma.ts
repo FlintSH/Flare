@@ -94,17 +94,8 @@ type Delegate = {
   createManyAndReturn(args: Row): Promise<Row[]>
   updateManyAndReturn(args: Row): Promise<Row[]>
 }
-const writes = new Set([
-  'create',
-  'createMany',
-  'createManyAndReturn',
-  'update',
-  'updateMany',
-  'updateManyAndReturn',
-  'upsert',
-  'delete',
-  'deleteMany',
-])
+const WRITE_OP =
+  /^(?:(?:create|update)(?:Many(?:AndReturn)?)?|upsert|delete(?:Many)?)$/
 const noisyFields = new Set([
   'updatedAt',
   'lastUsedAt',
@@ -125,37 +116,21 @@ function snapshot(row: Row | null | undefined, fields: readonly string[]): Row {
 
 /** Add audit fields to the mutation itself, so a later reader cannot replace its result. */
 function withAuditSelection(input: Row, required: Row): Row {
-  const output = { ...input }
-  if (input.select) {
-    const selected = { ...(input.select as Row) }
-    for (const [key, value] of Object.entries(required)) {
-      selected[key] =
-        value === true || !selected[key]
-          ? value
-          : selected[key] === true
-            ? true
-            : withAuditSelection(
-                selected[key] as Row,
-                (value as Row).select as Row
-              )
-    }
-    output.select = selected
-  } else {
-    const include = { ...(input.include as Row | undefined) }
-    for (const [key, value] of Object.entries(required)) {
-      if (value === true) continue
-      include[key] = !include[key]
+  const mode = input.select ? 'select' : 'include'
+  const target = { ...(input[mode] as Row | undefined) }
+  for (const [key, value] of Object.entries(required)) {
+    if (mode === 'include' && value === true) continue
+    const current = target[key]
+    target[key] =
+      value === true || !current
         ? value
-        : include[key] === true
+        : current === true
           ? true
-          : withAuditSelection(
-              include[key] as Row,
-              (value as Row).select as Row
-            )
-    }
-    if (Object.keys(include).length) output.include = include
+          : withAuditSelection(current as Row, (value as Row).select as Row)
   }
-  return output
+  return mode === 'select' || Object.keys(target).length
+    ? { ...input, [mode]: target }
+    : { ...input }
 }
 
 /** Return exactly the caller's projection, removing fields fetched only for auditing. */
@@ -200,6 +175,167 @@ export type AuditedClient = Omit<PrismaClient, '$transaction'> & {
   ): Promise<R>
 }
 
+async function auditOperation(
+  base: PrismaClient,
+  {
+    model,
+    operation,
+    args,
+    query,
+  }: {
+    model: Prisma.ModelName
+    operation: string
+    args: unknown
+    query: (args: unknown) => Promise<unknown>
+  }
+) {
+  const definition = auditedModels[model]
+  if (
+    !definition ||
+    !WRITE_OP.test(operation) ||
+    auditContext.getStore()?.prismaAuditDisabled
+  )
+    return query(args)
+  const input = args as Row
+  const data = (input.data ?? input.update ?? input.create ?? {}) as Row
+  const changedFields = [
+    ...new Set(
+      (Array.isArray(data) ? data : [data]).flatMap((row) =>
+        Object.keys(row as Row)
+      )
+    ),
+  ].filter((field) => !noisyFields.has(field))
+  const counters = new Set(definition.counters)
+  if (
+    operation.startsWith('update') &&
+    changedFields.every((field) => counters.has(field))
+  )
+    return query(args)
+  const snapshotClient = auditContext.getStore()?.transactionClient ?? base
+  const delegate = (snapshotClient as Record<string, Delegate>)[
+    model[0].toLowerCase() + model.slice(1)
+  ]
+  const select: Row = {
+    ...Object.fromEntries(definition.fields.map((field) => [field, true])),
+    ...definition.select,
+    ...(definition.roles && !operation.includes('Many')
+      ? { roles: { select: { id: true } } }
+      : {}),
+  }
+  const keys = definition.keys ?? ['id']
+  const identity = (row: Row) => keys.map((key) => String(row[key])).join(':')
+  const ids = operation === 'deleteMany' ? listedIds(input.where) : undefined
+  let before: Row[] = []
+  if (!operation.startsWith('create') && (operation !== 'deleteMany' || ids)) {
+    try {
+      const found = operation.includes('Many')
+        ? await delegate.findMany({ where: input.where, select })
+        : [await delegate.findUnique({ where: input.where, select })]
+      before = found.filter((row): row is Row => Boolean(row))
+    } catch {
+      // Snapshot lookup must not change application behavior.
+    }
+  }
+  // Built-in role initialization runs on ordinary reads and is not a change.
+  if (
+    operation === 'upsert' &&
+    Object.keys((input.update as Row) ?? {}).length === 0 &&
+    before.length
+  )
+    return query(args)
+  const baseEvent = {
+    action: `${definition.target}.${operation}`,
+    category: definition.category,
+    targetType: definition.target,
+  }
+  let result: unknown
+  let returned: Row[] = []
+  // PostgreSQL RETURNING identifies exactly the rows this bulk write changed,
+  // including skipDuplicates and predicates that no longer match afterwards.
+  const returningOp =
+    operation === 'createMany'
+      ? 'createManyAndReturn'
+      : operation === 'updateMany'
+        ? 'updateManyAndReturn'
+        : null
+  try {
+    if (returningOp) {
+      // Await inside run() because PrismaPromise is lazy and only starts on .then().
+      returned = await auditContext.run(
+        { ...auditContext.getStore(), prismaAuditDisabled: true },
+        async () => await delegate[returningOp]({ ...input, select })
+      )
+      result = { count: returned.length }
+    } else if (operation === 'deleteMany') {
+      const { count } = (await query(args)) as { count: number }
+      result = { count }
+      // Every listed row was read and is gone. Otherwise one event gives only the count.
+      if (count === ids?.length && count === before.length) returned = before
+    } else {
+      const rows = await query(withAuditSelection(input, select))
+      returned = (Array.isArray(rows) ? rows : [rows]) as Row[]
+      result = callerProjection(rows, input, select)
+    }
+  } catch (error) {
+    await recordAudit({
+      ...baseEvent,
+      outcome: 'failure',
+      targetId: typeof before[0]?.id === 'string' ? before[0].id : undefined,
+      targetName:
+        typeof before[0]?.name === 'string' ? before[0].name : undefined,
+      details: { operation, changedFields, reason: 'Database mutation failed' },
+    })
+    throw error
+  }
+  const affected =
+    result && typeof result === 'object' && 'count' in result
+      ? result.count
+      : undefined
+  if (affected === 0 || (Array.isArray(result) && !result.length)) return result
+  const count = affected ?? returned.length
+  const previousById = new Map(before.map((row) => [identity(row), row]))
+  const isDelete = operation.startsWith('delete')
+  const isCreate = operation.startsWith('create')
+  const outcome = definition.failed?.(data) ? 'failure' : 'success'
+  await recordAuditMany(
+    (returned.length ? returned : [{}]).map((row) => {
+      const old = isDelete
+        ? row
+        : isCreate
+          ? undefined
+          : previousById.get(identity(row))
+      const details: Row = {
+        operation,
+        changedFields,
+        count,
+        before: snapshot(old, definition.fields),
+        ...(old && !isDelete ? { beforeObserved: true } : {}),
+      }
+      if (!isDelete) {
+        details.after = snapshot(row, definition.fields)
+        if (definition.roles && data.roles && typeof data.roles === 'object') {
+          const roles = data.roles as Row
+          // Capture requested assignment IDs even when select omits roles.
+          const assigned = roles.set ?? roles.connect
+          if (Array.isArray(assigned))
+            details.roleIds = assigned.map((role) => (role as Row).id)
+        }
+      }
+      Object.assign(details, definition.details?.(row, old, operation))
+      const name = definition.name ? definition.name(row) : row.name
+      const target = row[keys[0]] ?? (input.where as Row | undefined)?.id
+      return {
+        ...baseEvent,
+        outcome,
+        targetId: typeof target === 'string' && target ? target : undefined,
+        targetName: typeof name === 'string' ? name : undefined,
+        details,
+      }
+    })
+  )
+  return result
+}
+
 /**
  * Records writes to the models in `auditedModels`. Audit events themselves
  * are written through `base`, so this extension never sees them.
@@ -210,198 +346,14 @@ export function withPrismaAudit(base: PrismaClient): AuditedClient {
     (data) => base.auditEvent.createMany({ data }),
     (data) => insertReads(base, data)
   )
-  const extended = base.$extends(
-    Prisma.defineExtension({
-      name: 'instance-audit',
-      query: {
-        $allModels: {
-          async $allOperations({ model, operation, args, query }) {
-            const definition = auditedModels[model]
-            if (
-              !definition ||
-              !writes.has(operation) ||
-              auditContext.getStore()?.prismaAuditDisabled
-            )
-              return query(args)
-            const input = args as Row
-            const data = (input.data ??
-              input.update ??
-              input.create ??
-              {}) as Row
-            const changedFields = [
-              ...new Set(
-                (Array.isArray(data) ? data : [data]).flatMap((row) =>
-                  Object.keys(row as Row)
-                )
-              ),
-            ].filter((field) => !noisyFields.has(field))
-            const counters = new Set(definition.counters)
-            if (
-              operation.startsWith('update') &&
-              changedFields.every((field) => counters.has(field))
-            )
-              return query(args)
-            const snapshotClient =
-              auditContext.getStore()?.transactionClient ?? base
-            const delegate = (snapshotClient as Record<string, Delegate>)[
-              model[0].toLowerCase() + model.slice(1)
-            ]
-            const select: Row = {
-              ...Object.fromEntries(
-                definition.fields.map((field) => [field, true])
-              ),
-              ...definition.select,
-            }
-            if (definition.roles && !operation.includes('Many'))
-              select.roles = { select: { id: true } }
-            const keys = definition.keys ?? ['id']
-            const identity = (row: Row) =>
-              keys.map((key) => String(row[key])).join(':')
-            const ids =
-              operation === 'deleteMany' ? listedIds(input.where) : undefined
-            let before: Row[] = []
-            if (
-              !operation.startsWith('create') &&
-              (operation !== 'deleteMany' || ids)
-            ) {
-              try {
-                if (operation.includes('Many'))
-                  before = await delegate.findMany({
-                    where: input.where,
-                    select,
-                  })
-                else {
-                  const row = await delegate.findUnique({
-                    where: input.where,
-                    select,
-                  })
-                  if (row) before = [row]
-                }
-              } catch {
-                // Snapshot lookup must not change application behavior.
-              }
-            }
-            // Built-in role initialization runs on ordinary reads and is not a change.
-            if (
-              operation === 'upsert' &&
-              Object.keys((input.update as Row) ?? {}).length === 0 &&
-              before.length
-            )
-              return query(args)
-            let result: unknown
-            let returned: Row[] = []
-            // PostgreSQL RETURNING identifies exactly the rows this bulk write changed,
-            // including skipDuplicates and predicates that no longer match afterwards.
-            const returningOperation =
-              operation === 'createMany'
-                ? 'createManyAndReturn'
-                : operation === 'updateMany'
-                  ? 'updateManyAndReturn'
-                  : null
-            try {
-              if (returningOperation) {
-                returned = await auditContext.run(
-                  { ...auditContext.getStore(), prismaAuditDisabled: true },
-                  async () =>
-                    await delegate[returningOperation]({ ...input, select })
-                )
-                result = { count: returned.length }
-              } else if (operation === 'deleteMany') {
-                const { count } = (await query(args)) as { count: number }
-                result = { count }
-                // Every listed row was read and is gone. Otherwise one event
-                // gives only the count.
-                if (count === ids?.length && count === before.length)
-                  returned = before
-              } else {
-                const rows = await query(
-                  withAuditSelection(input, select) as typeof args
-                )
-                returned = (Array.isArray(rows) ? rows : [rows]) as Row[]
-                result = callerProjection(rows, input, select)
-              }
-            } catch (error) {
-              await recordAudit({
-                action: `${definition.target}.${operation}`,
-                category: definition.category,
-                outcome: 'failure',
-                targetType: definition.target,
-                targetId:
-                  typeof before[0]?.id === 'string' ? before[0].id : undefined,
-                targetName:
-                  typeof before[0]?.name === 'string'
-                    ? before[0].name
-                    : undefined,
-                details: {
-                  operation,
-                  changedFields,
-                  reason: 'Database mutation failed',
-                },
-              })
-              throw error
-            }
-            const affected =
-              result && typeof result === 'object' && 'count' in result
-                ? result.count
-                : undefined
-            if (affected === 0) return result
-            if (Array.isArray(result) && !result.length) return result
-            const count = affected ?? returned.length
-            const previousByIdentity = new Map(
-              before.map((row) => [identity(row), row])
-            )
-            const events: AuditInput[] = []
-            for (const row of returned.length ? returned : [{}]) {
-              const old = operation.startsWith('delete')
-                ? row
-                : operation.startsWith('create')
-                  ? undefined
-                  : previousByIdentity.get(identity(row))
-              const details: Row = {
-                operation,
-                changedFields,
-                count,
-                before: snapshot(old, definition.fields),
-                ...(old && !operation.startsWith('delete')
-                  ? { beforeObserved: true }
-                  : {}),
-              }
-              if (!operation.startsWith('delete')) {
-                details.after = snapshot(row, definition.fields)
-                if (
-                  definition.roles &&
-                  data.roles &&
-                  typeof data.roles === 'object'
-                ) {
-                  const roles = data.roles as Row
-                  // Capture requested assignment IDs even when select omits roles.
-                  const assigned = roles.set ?? roles.connect
-                  if (Array.isArray(assigned))
-                    details.roleIds = assigned.map((role) => (role as Row).id)
-                }
-              }
-              Object.assign(details, definition.details?.(row, old, operation))
-              const name = definition.name ? definition.name(row) : row.name
-              const target =
-                row[keys[0]] ?? (input.where as Row | undefined)?.id
-              events.push({
-                action: `${definition.target}.${operation}`,
-                category: definition.category,
-                outcome: definition.failed?.(data) ? 'failure' : 'success',
-                targetType: definition.target,
-                targetId:
-                  typeof target === 'string' && target ? target : undefined,
-                targetName: typeof name === 'string' ? name : undefined,
-                details,
-              })
-            }
-            await recordAuditMany(events)
-            return result
-          },
-        },
+  const extended = base.$extends({
+    name: 'instance-audit',
+    query: {
+      $allModels: {
+        $allOperations: (params) => auditOperation(base, params),
       },
-    })
-  ) as unknown as PrismaClient
+    },
+  }) as unknown as PrismaClient
 
   // Audit writes use a separate connection after commit. Writing before commit
   // would record rolled-back successes and could deadlock a busy connection pool.

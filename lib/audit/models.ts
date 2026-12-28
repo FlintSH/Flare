@@ -64,44 +64,27 @@ function deliveryFailed(data: Row) {
   )
 }
 
+const model = (
+  category: string,
+  target: string,
+  fields: string,
+  extra?: Omit<AuditedModel, 'category' | 'target' | 'fields'>
+): AuditedModel => ({ category, target, fields: fields.split(' '), ...extra })
+
 /**
  * Every model, and whether and how its writes are audited. A model added to
  * the schema doesn't compile until it has an entry here.
  */
 export const auditedModels: Record<Prisma.ModelName, AuditedModel | null> = {
-  File: {
-    category: 'files',
-    target: 'file',
-    fields: [
-      'id',
-      'name',
-      'userId',
-      'mimeType',
-      'size',
-      'visibility',
-      'folderId',
-      'isPaste',
-      'isOcrProcessed',
-      'ocrConfidence',
-      'views',
-      'downloads',
-    ],
-    counters: ['views', 'downloads'],
-  },
-  VaultFolder: {
-    category: 'folders',
-    target: 'folder',
-    fields: ['id', 'name', 'userId', 'parentId'],
-  },
-  VaultTag: {
-    category: 'tags',
-    target: 'tag',
-    fields: ['id', 'name', 'userId'],
-  },
-  VaultFileTag: {
-    category: 'tags',
-    target: 'file_tag',
-    fields: ['fileId', 'tagId', 'excluded'],
+  File: model(
+    'files',
+    'file',
+    'id name userId mimeType size visibility folderId isPaste isOcrProcessed ocrConfidence views downloads',
+    { counters: ['views', 'downloads'] }
+  ),
+  VaultFolder: model('folders', 'folder', 'id name userId parentId'),
+  VaultTag: model('tags', 'tag', 'id name userId'),
+  VaultFileTag: model('tags', 'file_tag', 'fileId tagId excluded', {
     keys: ['fileId', 'tagId'],
     select: {
       file: { select: { name: true } },
@@ -112,22 +95,10 @@ export const auditedModels: Record<Prisma.ModelName, AuditedModel | null> = {
       typeof (row.tag as Row | undefined)?.name === 'string'
         ? { tagName: (row.tag as Row).name }
         : {},
-  },
-  User: {
-    category: 'accounts',
-    target: 'user',
-    fields: ['id', 'name'],
-    roles: true,
-  },
-  Role: {
-    category: 'roles',
-    target: 'role',
-    fields: ['id', 'name', 'permissions', 'position', 'systemKey'],
-  },
-  Config: {
-    category: 'settings',
-    target: 'setting',
-    fields: ['id', 'key'],
+  }),
+  User: model('accounts', 'user', 'id name', { roles: true }),
+  Role: model('roles', 'role', 'id name permissions position systemKey'),
+  Config: model('settings', 'setting', 'id key', {
     // Used only to find the changed key paths, never copied into details.
     select: { value: true },
     name: (row) => row.key,
@@ -135,76 +106,39 @@ export const auditedModels: Record<Prisma.ModelName, AuditedModel | null> = {
       operation.startsWith('delete')
         ? {}
         : { settingsKeys: changedSettings(before?.value, row.value) },
-  },
+  }),
   // Token values and their digests never enter audit details.
-  Invite: {
-    category: 'invites',
-    target: 'invite',
-    fields: [
-      'id',
-      'note',
-      'creatorId',
-      'maxUses',
-      'uses',
-      'expiresAt',
-      'revokedAt',
-    ],
-    name: (row) => row.note || undefined,
-  },
-  ApiToken: {
-    category: 'tokens',
-    target: 'token',
-    fields: ['id', 'name', 'userId', 'scopes', 'expiresAt', 'revokedAt'],
-  },
-  UploadProfile: {
-    category: 'profiles',
-    target: 'upload_profile',
-    fields: ['id', 'name', 'userId'],
-  },
-  Webhook: {
-    category: 'webhooks',
-    target: 'webhook',
-    fields: ['id', 'name', 'userId', 'enabled'],
-  },
-  WebhookDelivery: {
-    category: 'webhooks',
-    target: 'delivery',
-    fields: ['id', 'eventId', 'status', 'attempts'],
+  Invite: model(
+    'invites',
+    'invite',
+    'id note creatorId maxUses uses expiresAt revokedAt',
+    { name: (row) => row.note || undefined }
+  ),
+  ApiToken: model(
+    'tokens',
+    'token',
+    'id name userId scopes expiresAt revokedAt'
+  ),
+  UploadProfile: model('profiles', 'upload_profile', 'id name userId'),
+  Webhook: model('webhooks', 'webhook', 'id name userId enabled'),
+  WebhookDelivery: model('webhooks', 'delivery', 'id eventId status attempts', {
     failed: deliveryFailed,
-  },
-  MailOutbox: {
-    category: 'email',
-    target: 'mail',
-    fields: ['id', 'userId', 'purpose', 'status', 'attempts'],
+  }),
+  MailOutbox: model('email', 'mail', 'id userId purpose status attempts', {
     failed: deliveryFailed,
-  },
-  ShortenedUrl: {
-    category: 'links',
-    target: 'link',
-    fields: ['id', 'userId', 'clicks'],
+  }),
+  ShortenedUrl: model('links', 'link', 'id userId clicks', {
     counters: ['clicks'],
-  },
-  Passkey: {
-    category: 'authentication',
-    target: 'passkey',
-    fields: ['id', 'name', 'userId'],
-  },
+  }),
+  Passkey: model('authentication', 'passkey', 'id name userId'),
   // An agent signed in through the browser: connected, permissions edited,
   // disconnected or revoked. Its tokens never enter the log.
-  AgentConnection: {
-    category: 'authentication',
-    target: 'agent_connection',
-    fields: [
-      'id',
-      'clientName',
-      'clientId',
-      'userId',
-      'scopes',
-      'revokedAt',
-      'revokedReason',
-    ],
-    name: (row) => row.clientName,
-  },
+  AgentConnection: model(
+    'authentication',
+    'agent_connection',
+    'id clientName clientId userId scopes revokedAt revokedReason',
+    { name: (row) => row.clientName }
+  ),
   // Not audited. Credentials and sign-in challenges stay out of the log, and
   // rate limits are counters. Sign-ins, sessions, storage cleanup and file
   // expiry jobs record their own events. The log doesn't record writes to

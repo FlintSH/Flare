@@ -61,13 +61,10 @@ function reportAuditFailure(error: unknown) {
     error instanceof Error && /^[A-Za-z0-9_]{1,80}$/.test(error.name)
       ? error.name
       : 'UnknownError'
+  const rawCode = (error as { code?: unknown } | null)?.code
   const code =
-    error &&
-    typeof error === 'object' &&
-    'code' in error &&
-    typeof error.code === 'string' &&
-    /^[A-Z0-9_]{1,20}$/.test(error.code)
-      ? error.code
+    typeof rawCode === 'string' && /^[A-Z0-9_]{1,20}$/.test(rawCode)
+      ? rawCode
       : 'unknown'
   console.error(
     `[audit] Failed to persist an audit event (${kind}, ${code}); check database availability and migrations`
@@ -199,23 +196,13 @@ async function drainDeferred() {
 }
 
 /**
- * Records an event without waiting for the write. Events queued while a write
- * is in progress go out together in the next one, so a burst of requests
- * costs a few inserts rather than one each. The event keeps the request,
- * actor and time it was queued under; the write runs outside that request.
- */
-function recordAuditLater(input: AuditInput) {
-  deferred.events.push({ ...inRequest(input), createdAt: new Date() })
-  deferred.draining ??= auditContext.exit(drainDeferred)
-}
-
-/**
  * Records a read that succeeded without making its answer wait, unless too
  * many events already do. Changes, refusals and failures use `recordAudit`.
  */
 export async function recordAuditRead(input: AuditInput): Promise<void> {
-  if (deferred.events.length < AUDIT_QUEUE_LIMIT) recordAuditLater(input)
-  else await recordAudit(input)
+  if (deferred.events.length >= AUDIT_QUEUE_LIMIT) return recordAudit(input)
+  deferred.events.push({ ...inRequest(input), createdAt: new Date() })
+  deferred.draining ??= auditContext.exit(drainDeferred)
 }
 
 /**
@@ -324,6 +311,63 @@ export async function auditRequest(
   const action = options.action ?? `http.${method.toLowerCase()}`
   const category = options.category ?? 'requests'
   const changes = options.joinChanges ? ([] as AuditInput[]) : undefined
+  const run = async () => {
+    try {
+      const response = await handle()
+      const context = auditContext.getStore()
+      if (context?.overloaded) {
+        loggers.api.warn('Too busy to answer a request', { action })
+        return response
+      }
+      const outcome =
+        context?.outcome ??
+        (response.status === 401 || response.status === 403
+          ? 'denied'
+          : response.status >= 400
+            ? 'failure'
+            : 'success')
+      if (
+        (context?.skipSuccess ?? options.skipSuccess) &&
+        outcome === 'success'
+      )
+        return response
+      const event = {
+        action: context?.action ?? action,
+        category,
+        outcome,
+        status: response.status,
+        details: { durationMs: Date.now() - started },
+      }
+      // A read that succeeded answers without waiting for its own log
+      // entry, unless too many already wait. Changes, refusals and
+      // failures are recorded first.
+      if (
+        outcome === 'success' &&
+        (options.read ?? (method === 'GET' || method === 'HEAD')) &&
+        deferred.events.length < AUDIT_QUEUE_LIMIT
+      )
+        await recordAuditRead(event)
+      else await recordAuditMany([...(changes?.splice(0) ?? []), event])
+      return response
+    } catch (error) {
+      await recordAudit({
+        action,
+        category,
+        outcome: 'failure',
+        status: 500,
+        details: {
+          durationMs: Date.now() - started,
+          reason: 'Unhandled request error',
+        },
+      })
+      throw error
+    } finally {
+      // Later work of this request records its own changes.
+      const context = auditContext.getStore()
+      if (context) context.committed = undefined
+      await recordAuditMany(changes ?? [])
+    }
+  }
   return auditContext.run(
     {
       requestId: randomUUID(),
@@ -331,63 +375,6 @@ export async function auditRequest(
       route: options.route,
       committed: changes,
     },
-    () =>
-      withRequestScope(async () => {
-        try {
-          const response = await handle()
-          const context = auditContext.getStore()
-          if (context?.overloaded) {
-            loggers.api.warn('Too busy to answer a request', { action })
-            return response
-          }
-          const outcome =
-            context?.outcome ??
-            (response.status === 401 || response.status === 403
-              ? 'denied'
-              : response.status >= 400
-                ? 'failure'
-                : 'success')
-          if (
-            (context?.skipSuccess ?? options.skipSuccess) &&
-            outcome === 'success'
-          )
-            return response
-          const event = {
-            action: context?.action ?? action,
-            category,
-            outcome,
-            status: response.status,
-            details: { durationMs: Date.now() - started },
-          }
-          // A read that succeeded answers without waiting for its own log
-          // entry, unless too many already wait. Changes, refusals and
-          // failures are recorded first.
-          if (
-            outcome === 'success' &&
-            (options.read ?? (method === 'GET' || method === 'HEAD')) &&
-            deferred.events.length < AUDIT_QUEUE_LIMIT
-          )
-            recordAuditLater(event)
-          else await recordAuditMany([...(changes?.splice(0) ?? []), event])
-          return response
-        } catch (error) {
-          await recordAudit({
-            action,
-            category,
-            outcome: 'failure',
-            status: 500,
-            details: {
-              durationMs: Date.now() - started,
-              reason: 'Unhandled request error',
-            },
-          })
-          throw error
-        } finally {
-          // Later work of this request records its own changes.
-          const context = auditContext.getStore()
-          if (context) context.committed = undefined
-          await recordAuditMany(changes ?? [])
-        }
-      })
+    () => withRequestScope(run)
   )
 }

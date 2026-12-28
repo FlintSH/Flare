@@ -26,53 +26,43 @@ export interface AuditContext {
 
 export const auditContext = new AsyncLocalStorage<AuditContext>()
 
+function updateContext(patch: Partial<AuditContext>) {
+  const context = auditContext.getStore()
+  if (context) Object.assign(context, patch)
+}
+
 /** Called only after authenticating the identity, never from request parameters. */
-export function setAuditActor(actor: {
+export const setAuditActor = (actor: {
   id: string
   name?: string | null
   tokenId?: string
-}) {
-  const context = auditContext.getStore()
-  if (context) {
-    context.actorId = actor.id
-    context.actorName = actor.name ?? actor.id
-    context.tokenId = actor.tokenId
-  }
-}
+}) =>
+  updateContext({
+    actorId: actor.id,
+    actorName: actor.name ?? actor.id,
+    tokenId: actor.tokenId,
+  })
 
-export function setAuditTarget(target: {
+export const setAuditTarget = (target: {
   type: string
   id?: string
   name?: string
-}) {
-  const context = auditContext.getStore()
-  if (context) {
-    context.targetType = target.type
-    context.targetId = target.id
-    context.targetName = target.name
-  }
-}
+}) =>
+  updateContext({
+    targetType: target.type,
+    targetId: target.id,
+    targetName: target.name,
+  })
 
 /** Preserve a security denial even when the HTTP response deliberately masks it as 404. */
-export function setAuditOutcome(outcome: AuditOutcome) {
-  const context = auditContext.getStore()
-  if (context) context.outcome = outcome
-}
+export const setAuditOutcome = (outcome: AuditOutcome) =>
+  updateContext({ outcome })
 
 /** Name the request by what it turned out to ask for. */
-export function setAuditAction(action: string) {
-  const context = auditContext.getStore()
-  if (context) context.action = action
-}
+export const setAuditAction = (action: string) => updateContext({ action })
 
 /** Record this request only if it is refused or fails. */
-export function skipAuditSuccess() {
-  const context = auditContext.getStore()
-  if (context) context.skipSuccess = true
-}
+export const skipAuditSuccess = () => updateContext({ skipSuccess: true })
 
 /** Leave a `503` sent because Flare is too busy out of the audit log. */
-export function markAuditOverload() {
-  const context = auditContext.getStore()
-  if (context) context.overloaded = true
-}
+export const markAuditOverload = () => updateContext({ overloaded: true })
