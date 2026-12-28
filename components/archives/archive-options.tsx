@@ -10,41 +10,28 @@ import {
 } from '@/components/upload/chip-wording'
 import { FolderChip, ProfileChip } from '@/components/upload/option-chips'
 
-import {
-  ARCHIVE_PRIVATE_VALUE,
-  type archiveDestinationView,
-} from './archive-form-state'
-import type { useArchiveProfile } from './archive-profile'
+import { ARCHIVE_PRIVATE_VALUE } from './archive-form-state'
+import type { useArchiveForm } from './use-archive-form'
 
-type Profile = ReturnType<typeof useArchiveProfile>
-type Destination = ReturnType<typeof archiveDestinationView>
+type ArchiveForm = ReturnType<typeof useArchiveForm>
 
 /** The profile and folder for what Create or Extract archive makes. */
 export function ArchiveOptionsRow({
-  profile,
-  destination,
-  canUseFolders = true,
+  form,
   nest,
-  disabled,
   publicNote,
-  onProfileChange,
-  onFolderChange,
+  onChange,
   onFolderSaving,
-  onManageProfiles,
 }: {
-  profile: Profile
-  destination: Destination
-  canUseFolders?: boolean
+  form: ArchiveForm
   /** New folders go inside the chosen one, so a path can be built. */
   nest?: boolean
-  disabled: boolean
   /** Shown when the chosen profile makes the output public. */
   publicNote: { title: string; text: string }
-  onProfileChange: (value: string | null) => void
-  onFolderChange: (value: string | null) => void
+  onChange?: () => void
   onFolderSaving?: (saving: boolean) => void
-  onManageProfiles: (from: HTMLElement | null) => void
 }) {
+  const { profile, destination, busy } = form
   const profileChip = useRef<HTMLButtonElement>(null)
   // Opening Manage profiles hands focus to that dialog; the closing menu
   // must not pull it back to the chip.
@@ -62,12 +49,13 @@ export function ArchiveOptionsRow({
               chipRef={profileChip}
               rows={profile.rows}
               value={profile.selectedId ?? ARCHIVE_PRIVATE_VALUE}
-              onValueChange={(next) =>
-                onProfileChange(next === ARCHIVE_PRIVATE_VALUE ? null : next)
-              }
+              onValueChange={(next) => {
+                form.setProfileId(next === ARCHIVE_PRIVATE_VALUE ? null : next)
+                onChange?.()
+              }}
               chipValue={profile.chipValue}
               empty={!profile.selectedId}
-              disabled={disabled}
+              disabled={busy}
               onCloseAutoFocus={(event) => {
                 if (!handingOff.current) return
                 handingOff.current = false
@@ -80,7 +68,7 @@ export function ArchiveOptionsRow({
                   <DropdownMenuItem
                     onSelect={() => {
                       handingOff.current = true
-                      onManageProfiles(profileChip.current)
+                      form.profiles.manage(profileChip.current)
                     }}
                   >
                     Manage profiles
@@ -89,16 +77,19 @@ export function ArchiveOptionsRow({
               )}
             </ProfileChip>
           )}
-          {canUseFolders && (
+          {form.canUseFolders && (
             <FolderChip
               folderId={destination.folderId}
               value={destination.label}
               picked={false}
               invalid={destination.unavailable}
               nest={nest}
-              disabled={disabled}
+              disabled={busy}
               saved="Unfiled"
-              onChange={onFolderChange}
+              onChange={(next) => {
+                form.setFolderId(next)
+                onChange?.()
+              }}
               onSaving={onFolderSaving}
             />
           )}
@@ -116,25 +107,25 @@ export function ArchiveOptionsRow({
 
 /** What stops the form, and what it is doing. */
 export function ArchiveFormStatus({
-  destination,
-  profile,
-  problems,
-  busy,
+  form,
+  validationError,
+  progress,
 }: {
-  destination: Destination
-  profile: Profile
-  /** The form's own, empty ones left out. */
-  problems: (string | false)[]
+  form: ArchiveForm
+  /** A validation problem alongside any request error. */
+  validationError?: string | false
   /** What to say while the archive is worked on. */
-  busy: string | false
+  progress: string
 }) {
+  const { destination, profile, busy } = form
   const shown = [
     destination.missing &&
       'This folder is no longer available. Choose another destination.',
     profile.missing &&
       'Profile unavailable. Choose another profile or Private.',
     profile.error,
-    ...problems,
+    validationError,
+    form.error,
   ].filter(Boolean)
   if (!shown.length && !busy) return null
   return (
@@ -150,7 +141,7 @@ export function ArchiveFormStatus({
       ))}
       {busy && (
         <p role="status" className="text-sm text-muted-foreground">
-          {busy} Keep this dialog open. This can take up to two minutes.
+          {progress} Keep this dialog open. This can take up to two minutes.
         </p>
       )}
     </div>

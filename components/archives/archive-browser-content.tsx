@@ -16,6 +16,7 @@ import {
   Link2,
   Loader2,
   Lock,
+  type LucideIcon,
   Search,
   X,
 } from 'lucide-react'
@@ -30,8 +31,8 @@ import { Progress } from '@/components/ui/progress'
 import {
   ARCHIVE_BROWSE_LIMITS,
   ARCHIVE_UNLOCK_SECONDS,
-  type ArchiveEntry,
   type ArchiveListing,
+  type ArchiveListingProgress,
   type ArchiveManifest,
   detectArchiveFormat,
 } from '@/lib/archives/shared'
@@ -43,6 +44,7 @@ import { ArchiveEntryPreview } from './archive-entry-preview'
 import {
   type ArchiveFileRef,
   type ArchiveLoadUpdate,
+  type ArchivePreviewKind,
   type ArchiveRow,
   type ArchiveSource,
   OWNER_ARCHIVE_SOURCE,
@@ -62,43 +64,31 @@ const ROW_HEIGHT = 44
 const UNLOCK_RENEW_MS = (ARCHIVE_UNLOCK_SECONDS * 1000 * 3) / 4
 
 type LoadState =
-  | { status: 'loading' | 'busy' }
-  | {
-      status: 'indexing'
-      update: Extract<ArchiveLoadUpdate, { status: 'indexing' }>
-    }
+  | { status: 'loading' }
+  | ArchiveLoadUpdate
   | { status: 'ready'; listing: ArchiveListing }
   | { status: 'error'; message: string; retryable: boolean }
 
-function IssueIcon({ issue }: { issue: NonNullable<ArchiveRow['issue']> }) {
-  const className = 'h-4 w-4 shrink-0 text-muted-foreground'
-  if (issue === 'encrypted') return <Lock className={className} />
-  if (issue === 'link') return <Link2 className={className} />
-  return <AlertTriangle className="h-4 w-4 shrink-0 text-warning" />
-}
-
-function FileKindIcon({ path }: { path: string }) {
-  const className = 'h-4 w-4 shrink-0 text-muted-foreground'
-  if (detectArchiveFormat(path)) return <FileArchive className={className} />
-  switch (archivePreviewKind(path)) {
-    case 'image':
-      return <FileImage className={className} />
-    case 'video':
-      return <FileVideo className={className} />
-    case 'audio':
-      return <FileAudio className={className} />
-    case 'text':
-      return <FileText className={className} />
-    default:
-      return <File className={className} />
-  }
+const PREVIEW_ICONS: Record<ArchivePreviewKind, LucideIcon> = {
+  image: FileImage,
+  video: FileVideo,
+  audio: FileAudio,
+  text: FileText,
 }
 
 function RowIcon({ row }: { row: ArchiveRow }) {
+  const className = 'h-4 w-4 shrink-0 text-muted-foreground'
   if (row.type === 'directory')
     return <Folder className="h-4 w-4 shrink-0 text-primary" />
-  if (row.issue) return <IssueIcon issue={row.issue} />
-  return <FileKindIcon path={row.path} />
+  if (row.issue === 'encrypted') return <Lock className={className} />
+  if (row.issue === 'link') return <Link2 className={className} />
+  if (row.issue)
+    return <AlertTriangle className="h-4 w-4 shrink-0 text-warning" />
+  if (detectArchiveFormat(row.path))
+    return <FileArchive className={className} />
+  const kind = archivePreviewKind(row.path)
+  const Icon = kind ? PREVIEW_ICONS[kind] : File
+  return <Icon className={className} />
 }
 
 function truncationNotice(listing: ArchiveListing) {
@@ -137,19 +127,21 @@ export function ArchiveBrowserContent({
   const [gallery, setGallery] = useState<Gallery | null>(null)
   const scrollRef = useRef<HTMLDivElement>(null)
   const previewRef = useRef<HTMLDivElement>(null)
-  const sourceKind = source.kind
-  const password = source.kind === 'share' ? source.password : undefined
+  const owner = source.kind === 'owner'
+  const listing = state.status === 'ready' ? state.listing : null
+  const indexing = state.status === 'indexing' ? state : null
 
   useArchiveLoad(file.id, source, attempt, setState)
-
   useUnlockRenewal(
     file.id,
-    password,
-    state.status === 'ready' ? state.listing.entries.length : null
+    source.kind === 'share' ? source.password : undefined,
+    listing?.entries.length ?? null
   )
 
-  const tree = buildArchiveTree(loadedEntries(state))
-  const rows = visibleRows(tree, search, directory)
+  const tree = buildArchiveTree(listing?.entries ?? indexing?.entries ?? [])
+  const rows = search.trim()
+    ? searchArchiveRows(tree, search)
+    : archiveFolderRows(tree, directory)
   const images = previewableImages(rows)
 
   function openDirectory(path: string) {
@@ -165,25 +157,21 @@ export function ArchiveBrowserContent({
     requestAnimationFrame(() => revealBelowFold(previewRef.current))
   }
 
-  const listing = state.status === 'ready' ? state.listing : null
-  const indexing = state.status === 'indexing' ? state.update.progress : null
-  const selectedEntry = asPreviewable(selected)
+  const selectedEntry = active && hasPosition(selected) ? selected : null
 
   return (
     <div className="min-w-0 space-y-5">
       <ArchiveHeader
         file={file}
-        source={source}
+        owner={owner}
         state={state}
-        listing={listing}
-        indexing={indexing}
         folderCount={tree.folderCount}
         onExtract={onExtract}
       />
       {state.status === 'error' ? (
         <ArchiveLoadError
           message={state.message}
-          owner={sourceKind === 'owner'}
+          owner={owner}
           retryable={state.retryable}
           onRetry={() => {
             setState({ status: 'loading' })
@@ -197,7 +185,7 @@ export function ArchiveBrowserContent({
         <ArchiveReading busy={state.status === 'busy'} />
       ) : (
         <>
-          {indexing && <IndexingProgress progress={indexing} />}
+          {indexing && <IndexingProgress progress={indexing.progress} />}
           <TruncationNotice listing={listing} />
           <ArchiveSearch
             search={search}
@@ -235,17 +223,16 @@ export function ArchiveBrowserContent({
               panelRef={previewRef}
               file={file}
               source={source}
-              entry={active ? selectedEntry : null}
+              entry={selectedEntry}
               onExpandImage={(entry) => setGallery(galleryFor(images, entry))}
             />
           </div>
         </>
       )}
       {gallery && (
-        <ArchiveGallery
-          file={file}
-          source={source}
-          gallery={gallery}
+        <ImageLightbox
+          images={lightboxImages(file.id, source, gallery.images)}
+          index={gallery.index}
           onMove={(step) => {
             const index = gallery.index + step
             setGallery({ ...gallery, index })
@@ -259,13 +246,13 @@ export function ArchiveBrowserContent({
 }
 
 type PreviewableEntry = ArchiveRow & { position: number }
+type Gallery = { images: PreviewableEntry[]; index: number }
 
 /** On a phone the preview sits below the list; bring it into view. */
 function revealBelowFold(preview: HTMLElement | null) {
   if (preview && preview.getBoundingClientRect().top > window.innerHeight)
     preview.scrollIntoView({ block: 'nearest', behavior: 'smooth' })
 }
-type Gallery = { images: PreviewableEntry[]; index: number }
 
 /** A search or folder change can hide the selected image. */
 function galleryFor(images: PreviewableEntry[], entry: PreviewableEntry) {
@@ -273,50 +260,33 @@ function galleryFor(images: PreviewableEntry[], entry: PreviewableEntry) {
   return index >= 0 ? { images, index } : { images: [entry], index: 0 }
 }
 
-function ArchiveGallery({
-  file,
-  source,
-  gallery,
-  onMove,
-  onClose,
-}: {
-  file: ArchiveFileRef
-  source: ArchiveSource
-  gallery: Gallery
-  onMove: (step: -1 | 1) => void
-  onClose: () => void
-}) {
-  return (
-    <ImageLightbox
-      images={gallery.images.map((image) => ({
-        id: `${image.position}`,
-        name: archiveEntryName(image.path),
-        subtitle: image.path,
-        src: archiveEntryHref(file.id, source, image.position, {
-          inline: true,
-        }),
-        downloadUrl: archiveEntryHref(file.id, source, image.position),
-      }))}
-      index={gallery.index}
-      onMove={onMove}
-      onClose={onClose}
-    />
-  )
+function lightboxImages(
+  fileId: string,
+  source: ArchiveSource,
+  images: PreviewableEntry[]
+) {
+  return images.map(({ path, position }) => ({
+    id: String(position),
+    name: archiveEntryName(path),
+    subtitle: path,
+    src: archiveEntryHref(fileId, source, position, { inline: true }),
+    downloadUrl: archiveEntryHref(fileId, source, position),
+  }))
 }
 
-function ArchiveRowsPane({
-  scrollRef,
-  rows,
-  selectedPath,
-  search,
-  onChoose,
-  emptyMessage,
-}: {
-  scrollRef: React.RefObject<HTMLDivElement | null>
+type ArchiveRowsProps = {
   rows: ArchiveRow[]
   selectedPath: string | undefined
   search: string
   onChoose: (row: ArchiveRow) => void
+}
+
+function ArchiveRowsPane({
+  scrollRef,
+  emptyMessage,
+  ...list
+}: ArchiveRowsProps & {
+  scrollRef: React.RefObject<HTMLDivElement | null>
   emptyMessage: string
 }) {
   // The list virtualizes against this element. A child's first layout pass
@@ -337,14 +307,8 @@ function ArchiveRowsPane({
       ref={attachScroll}
       className="max-h-72 min-w-0 overflow-y-auto rounded-xl border md:max-h-[26rem]"
     >
-      {rows.length ? (
-        <ArchiveRowList
-          rows={rows}
-          scrollElement={scrollElement}
-          selectedPath={selectedPath}
-          search={search}
-          onChoose={onChoose}
-        />
+      {list.rows.length ? (
+        <ArchiveRowList {...list} scrollElement={scrollElement} />
       ) : (
         <p className="p-6 text-center text-sm text-muted-foreground">
           {emptyMessage}
@@ -372,12 +336,7 @@ function useArchiveLoad(
         : OWNER_ARCHIVE_SOURCE,
       {
         signal: controller.signal,
-        onUpdate: (update) =>
-          setState(
-            update.status === 'busy'
-              ? { status: 'busy' }
-              : { status: 'indexing', update }
-          ),
+        onUpdate: setState,
       }
     )
       .then((listing) => {
@@ -396,34 +355,18 @@ function useArchiveLoad(
   }, [fileId, sourceKind, password, attempt, setState])
 }
 
-function visibleRows(
-  tree: ReturnType<typeof buildArchiveTree>,
-  search: string,
-  directory: string
-) {
-  return search.trim()
-    ? searchArchiveRows(tree, search)
-    : archiveFolderRows(tree, directory)
-}
-
-function asPreviewable(row: ArchiveRow | null) {
-  return row?.position !== undefined ? (row as PreviewableEntry) : null
-}
-
-function loadedEntries(state: LoadState): ArchiveEntry[] {
-  if (state.status === 'ready') return state.listing.entries
-  if (state.status === 'indexing') return state.update.entries
-  return []
+function hasPosition(row: ArchiveRow | null): row is PreviewableEntry {
+  return row?.position !== undefined
 }
 
 function previewableImages(rows: ArchiveRow[]) {
   return rows.filter(
-    (row) =>
+    (row): row is PreviewableEntry =>
       row.type === 'file' &&
       !row.issue &&
-      row.position !== undefined &&
+      hasPosition(row) &&
       archivePreviewKind(row.path) === 'image'
-  ) as PreviewableEntry[]
+  )
 }
 
 /** Protected previews use a short-lived unlock cookie; renew it while open. */
@@ -509,46 +452,35 @@ function emptyRowsMessage(
   return 'This archive is empty.'
 }
 
-function summaryText(
-  state: LoadState,
-  listing: ArchiveListing | null,
-  indexing: IndexingProgressValue | null,
-  folderCount: number,
-  sourceKind: ArchiveSource['kind']
-) {
-  if (listing)
+function summaryText(state: LoadState, folderCount: number, owner: boolean) {
+  if (state.status === 'ready') {
+    const { listing } = state
     return `${listing.format.toUpperCase()} · ${countOf(listing.fileCount, 'file')} · ${countOf(folderCount, 'folder')} · ${formatBytes(listing.totalBytes)} unpacked`
-  if (indexing)
-    return `Reading ${indexing.format.toUpperCase()}… ${countOf(indexing.entriesFound, 'entry', 'entries')} found`
+  }
+  if (state.status === 'indexing') {
+    const { progress } = state
+    return `Reading ${progress.format.toUpperCase()}… ${countOf(progress.entriesFound, 'entry', 'entries')} found`
+  }
   if (state.status === 'busy')
     return 'Other archives are still loading. Retrying shortly…'
-  if (sourceKind === 'share') return 'Loading file and folder details…'
+  if (!owner) return 'Loading file and folder details…'
   return 'Preview files without adding them to your library.'
 }
 
-type IndexingProgressValue = Extract<
-  LoadState,
-  { status: 'indexing' }
->['update']['progress']
-
 function ArchiveHeader({
   file,
-  source,
+  owner,
   state,
-  listing,
-  indexing,
   folderCount,
   onExtract,
 }: {
   file: ArchiveFileRef
-  source: ArchiveSource
+  owner: boolean
   state: LoadState
-  listing: ArchiveListing | null
-  indexing: IndexingProgressValue | null
   folderCount: number
   onExtract?: (manifest: ArchiveManifest) => void
 }) {
-  const owner = source.kind === 'owner'
+  const listing = state.status === 'ready' ? state.listing : null
   const extract = owner ? onExtract : undefined
   // The alert replaces the progress message on failure. Owners still need
   // the Download archive action. Share pages already have their own.
@@ -562,7 +494,7 @@ function ArchiveHeader({
               className="text-xs leading-relaxed tabular-nums text-muted-foreground"
               aria-live="polite"
             >
-              {summaryText(state, listing, indexing, folderCount, source.kind)}
+              {summaryText(state, folderCount, owner)}
             </p>
           </div>
         )}
@@ -635,7 +567,7 @@ function ArchiveLoadError({
   )
 }
 
-function IndexingProgress({ progress }: { progress: IndexingProgressValue }) {
+function IndexingProgress({ progress }: { progress: ArchiveListingProgress }) {
   return (
     <div className="space-y-2" role="status">
       <Progress
@@ -785,13 +717,7 @@ function ArchiveRowList({
   selectedPath,
   search,
   onChoose,
-}: {
-  rows: ArchiveRow[]
-  scrollElement: HTMLDivElement | null
-  selectedPath: string | undefined
-  search: string
-  onChoose: (row: ArchiveRow) => void
-}) {
+}: ArchiveRowsProps & { scrollElement: HTMLDivElement | null }) {
   // eslint-disable-next-line react-hooks/incompatible-library -- TanStack Virtual returns a mutable instance the compiler can't memoize; only this list opts out
   const virtualizer = useVirtualizer({
     count: rows.length,
