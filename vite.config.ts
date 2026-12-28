@@ -1,7 +1,7 @@
 import babel from '@rolldown/plugin-babel'
 import react, { reactCompilerPreset } from '@vitejs/plugin-react'
 import path from 'node:path'
-import { type Plugin, defineConfig } from 'vite'
+import { type Plugin, defineConfig, normalizePath } from 'vite'
 
 import {
   SHARE_ISLAND_ENTRY,
@@ -10,14 +10,22 @@ import {
 
 const rootDir = import.meta.dirname
 
+/** Match exact files. A prefix like ui/alert also catches ui/alert-dialog. */
+function sourceFiles(...files: string[]) {
+  const paths = new Set(
+    files.map((file) => normalizePath(path.resolve(rootDir, file)))
+  )
+  return (id: string) => paths.has(normalizePath(id))
+}
+
 /**
- * Share pages import the island's entry on demand and call its exports, so
- * the build fails when the built entry no longer exports one of them.
+ * Share pages call the island's exports and load a viewer on demand.
+ * Check the exports and what each public page has to download.
  */
-function requireShareIslandExports(): Plugin {
+function checkClientChunks(): Plugin {
   const entryId = path.resolve(rootDir, SHARE_ISLAND_ENTRY)
   return {
-    name: 'flare:share-island-exports',
+    name: 'flare:client-chunks',
     apply: 'build',
     generateBundle(_options, bundle) {
       const entry = Object.values(bundle).find(
@@ -37,19 +45,10 @@ function requireShareIslandExports(): Plugin {
           `${entry.fileName} doesn't export ${missing.join(', ')}, which share pages call after importing ${SHARE_ISLAND_ENTRY}. It exports: ${entry.exports.join(', ') || 'nothing'}.`
         )
       }
-    },
-  }
-}
 
-/**
- * One small module in the wrong chunk makes sign-in, sign-up and password
- * pages download the dashboard's code, so the build fails when one would.
- */
-function keepDashboardOutOfAuthPages(): Plugin {
-  return {
-    name: 'flare:auth-pages',
-    apply: 'build',
-    generateBundle(_options, bundle) {
+      // The OCR import can resolve to a common chunk. Check the actual
+      // targets of the island's imports, whatever the bundler names them.
+      const viewers = new Set([entry.fileName, ...entry.dynamicImports])
       const loads = (fileName: string, seen = new Set<string>()) => {
         const output = bundle[fileName]
         if (output?.type !== 'chunk' || seen.has(fileName)) return seen
@@ -58,12 +57,20 @@ function keepDashboardOutOfAuthPages(): Plugin {
         return seen
       }
       for (const page of Object.values(bundle)) {
-        if (page.type !== 'chunk' || !page.name.startsWith('auth-')) continue
+        if (page.type !== 'chunk') continue
+        const viewer = viewers.has(page.fileName)
+        if (!viewer && !page.name.startsWith('auth-')) continue
         for (const fileName of loads(page.fileName)) {
           const chunk = bundle[fileName]
-          if (chunk.type === 'chunk' && chunk.name === 'dashboard-shared') {
+          if (
+            chunk.type === 'chunk' &&
+            (chunk.name === 'dashboard-shared' ||
+              (viewer &&
+                (chunk.name === 'spa-core' ||
+                  chunk.name === 'vendor-dashboard')))
+          ) {
             this.error(
-              `${page.name} loads ${fileName}. Move what it needs from the dashboard-shared group to spa-core in vite.config.ts.`
+              `${page.name} loads ${fileName}. Keep dashboard code out of public pages in vite.config.ts.`
             )
           }
         }
@@ -76,8 +83,7 @@ export default defineConfig({
   plugins: [
     react(),
     babel({ presets: [reactCompilerPreset()] }),
-    requireShareIslandExports(),
-    keepDashboardOutOfAuthPages(),
+    checkClientChunks(),
   ],
   resolve: {
     alias: {
@@ -109,48 +115,108 @@ export default defineConfig({
             },
             {
               name: 'vendor-core',
+              // Keep icons used only by lazy pages out of the first download.
+              tags: ['$initial'],
               test: (id: string) =>
                 id.includes('vite/preload-helper') ||
                 /node_modules[\\/](?:next-themes|@radix-ui[\\/]react-toast|lucide-react|clsx|tailwind-merge|class-variance-authority)[\\/]/.test(
                   id
                 ) ||
-                /[\\/](?:components[\\/](?:ui[\\/]toast(?:er)?|file[\\/]viewer[\\/]components[\\/]loading-state)|hooks[\\/](?:use-toast|use-ocr|use-request-lifetime)|lib[\\/](?:client[\\/]request|files[\\/]urls))\.[tj]sx?$/.test(
+                /[\\/](?:components[\\/]ui[\\/]toast(?:er)?|hooks[\\/](?:use-toast|use-ocr|use-request-lifetime)|lib[\\/](?:client[\\/]request|files[\\/]urls))\.[tj]sx?$/.test(
                   id
                 ),
               priority: 45,
             },
             {
+              name: 'previews',
+              test: sourceFiles(
+                'components/file/viewer/components/loading-state.tsx',
+                'components/file/viewer/components/preview-placeholder.tsx',
+                'components/file/viewer/components/error-state.tsx',
+                'components/file/viewer/preview-text.ts'
+              ),
+              priority: 44,
+            },
+            {
+              name: 'common-controls',
+              // The router and archive browser share the library contract.
+              // Group it before the dialogs so sign-in can skip those.
+              test: /[\\/](?:components[\\/](?:ui[\\/](?:button|alert|input)|shared[\\/]icons)\.|lib[\\/]library[\\/]contract\.|node_modules[\\/]lucide-react[\\/])/,
+              minShareCount: 2,
+              priority: 44,
+            },
+            {
+              name: 'file-dialogs',
+              // These also open on public shares, without the dashboard.
+              test: sourceFiles(
+                'components/shared/ocr-dialog.tsx',
+                'components/archives/archive-utils.ts',
+                'components/ui/progress.tsx'
+              ),
+              priority: 43,
+            },
+            {
+              // A group includes the static imports of its roots. Match the
+              // app shell here and the dashboard wrapper separately below.
               name: 'spa-core',
-              test: (id: string) =>
-                /node_modules[\\/](?:@tanstack[\\/]react-query|@radix-ui[\\/](?:react-slot|react-label|react-avatar))[\\/]/.test(
-                  id
-                ) ||
-                (!id.includes('node_modules') &&
-                  !/\.css(?:\?|$)/.test(id) &&
-                  /[\\/](?:client[\\/]chunk-recovery|components[\\/](?:ui[\\/](?:button|input|label|alert|skeleton|card|avatar|badge)|shared[\\/](?:icons|public-classes)|providers[\\/]appearance-context|dashboard[\\/]navigation|auth[\\/](?:passkey-sign-in|security-api))|hooks[\\/](?:use-account-query|use-sign-out)|lib[\\/](?:oauth[\\/]constants|library[\\/]timeline-memory|files[\\/](?:file-kind|expiry-notice)|customization[\\/](?:defaults|sharing)|auth[\\/](?:client|sign-in|security[\\/]policy)|router[\\/]|permissions[\\/](?:catalog|actions)|setup[\\/]navigation|navigation[\\/]|middleware[\\/]constants))/.test(
-                    id
-                  )),
+              test: sourceFiles(
+                'client/App.tsx',
+                'components/auth/passkey-sign-in.ts',
+                'components/auth/security-api.ts',
+                'components/shared/error-alert.tsx',
+                'components/shared/form-error.tsx',
+                'components/ui/badge.tsx',
+                'components/ui/label.tsx',
+                'components/ui/card.tsx',
+                'hooks/use-sign-out.ts',
+                'lib/oauth/constants.ts',
+                'lib/setup/navigation.ts',
+                'lib/users/account-rules.ts'
+              ),
               priority: 40,
             },
             {
+              name: 'code-editor',
+              // Paste and text previews share the editor. Its dynamic
+              // grammar imports stay separate until a language is chosen.
+              test: sourceFiles(
+                'components/file/viewer/components/code-grammar.ts',
+                'components/file/viewer/components/code-theme.ts'
+              ),
+              minShareCount: 2,
+              priority: 39,
+            },
+            {
               name: 'vendor-dashboard',
-              test: (id: string) =>
-                !/\.css(?:\?|$)/.test(id) &&
-                /node_modules[\\/](?:@radix-ui|@floating-ui|react-remove-scroll|use-sidecar|use-callback-ref|react-style-singleton|get-nonce|detect-node-es|@tanstack[\\/]react-virtual|date-fns)[\\/]/.test(
-                  id
-                ),
+              test: /node_modules[\\/](?:@radix-ui[\\/]react-(?:dropdown-menu|popover|avatar|radio-group)|date-fns)[\\/]/,
               priority: 35,
             },
             {
+              name: 'radio-group',
+              // The account connection page needs this without the upload form.
+              test: sourceFiles('components/ui/radio-group.tsx'),
+              priority: 30,
+            },
+            {
               name: 'dashboard-shared',
-              test: (id: string) =>
-                !id.includes('node_modules') &&
-                !/\.css(?:\?|$)/.test(id) &&
-                /[\\/](?:components[\\/](?:delete-files-option|ui[\\/](?:dialog|select|popover|dropdown-menu|tabs|alert-dialog|badge|textarea|progress|table|sheet)|file[\\/](?:actions|sheet[\\/]file-sheet-code)|folders[\\/](?:folder-picker|folder-browser)|tags[\\/]tag-picker|archives[\\/]archive-utils|upload[\\/](?:tray-display\.|upload-filename\.|use-lazy-preview)|intake|dashboard[\\/]file-card[\\/]actions|find[\\/]find-host|shared[\\/](?:image|intent-link|move-along-row))|hooks[\\/](?:use-match-count|use-saved-uses|use-new-intent|use-remembered-expansion|use-folders|use-tags|use-library-list|use-permissions|use-sign-out)|lib[\\/](?:library|folders|tags|uploads|client[\\/](?:clipboard|give|paste-claim|file-sheet|handoff|upload-settings|profile)|files[\\/]detect-language|oauth[\\/]constants))/.test(
-                  id
-                ),
-              minShareCount: 2,
+              test: sourceFiles(
+                'components/dashboard/dashboard-wrapper.tsx',
+                'components/delete-files-option.tsx',
+                'components/file/actions/use-file-actions.tsx',
+                'components/folders/folder-picker.tsx',
+                'components/ui/popover.tsx',
+                'hooks/use-new-intent.ts',
+                'hooks/use-remembered-expansion.ts',
+                'hooks/use-saved-uses.ts',
+                'lib/library/narrowing.ts'
+              ),
               priority: 25,
+            },
+            {
+              // Upload and Paste show the same options bar.
+              name: 'upload-form',
+              test: sourceFiles('components/upload/options-bar.tsx'),
+              priority: 23,
             },
           ],
         },

@@ -53,6 +53,9 @@ const fixtures = vi.hoisted(() => {
 const probes = vi.hoisted(() => ({
   mounts: {} as Record<string, number>,
   unmounts: {} as Record<string, number>,
+  preload: vi
+    .fn<typeof import('@/client/pages/routes').preloadRouteChunk>()
+    .mockResolvedValue(),
   /** The app's query client, as the pages see it. */
   client: null as QueryClient | null,
 }))
@@ -133,6 +136,7 @@ vi.mock('@/client/pages/routes', async (importOriginal) => {
 
   return {
     ...actual,
+    preloadRouteChunk: probes.preload,
     DashboardShell: ({ children }: { children: React.ReactNode }) =>
       h('div', { 'data-testid': 'shell' }, children),
     DashboardFilesPage: probe('files'),
@@ -204,6 +208,7 @@ beforeEach(() => {
   server.version = 1
   server.delay = 40
   server.calls = []
+  probes.preload.mockClear()
   clock = 0
   for (const key of Object.keys(probes.mounts)) delete probes.mounts[key]
   for (const key of Object.keys(probes.unmounts)) delete probes.unmounts[key]
@@ -341,9 +346,12 @@ describe('addresses written by the page', () => {
 })
 
 describe('links', () => {
-  it('keep the page on screen until the next one has its data', async () => {
+  it('start loading code and data together on a click without a prefetch', async () => {
     await renderAt('/dashboard')
+    expect(probes.preload).not.toHaveBeenCalled()
     await click('to settings')
+    expect(server.calls).toEqual(['/dashboard/settings'])
+    expect(probes.preload).toHaveBeenCalledWith('/dashboard/settings', 'visit')
     expect(shows('files')).toBe(true)
     expect(skeletons()).toBe(0)
     // The address changes with the page.
@@ -394,6 +402,10 @@ describe('links', () => {
     await click('intent to settings')
     await loaded()
     expect(shows('settings')).toBe(true)
+    expect(probes.preload).toHaveBeenCalledWith(
+      '/dashboard/settings',
+      'prefetch'
+    )
     expect(server.calls).toEqual(['/dashboard/settings'])
   })
 
