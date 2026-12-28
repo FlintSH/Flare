@@ -257,7 +257,9 @@ suite('Flare server entry under Bun', () => {
   })
 })
 
-suite('Flare server entry on SIGTERM', () => {
+// Each shutdown case owns its server, port and files. Let the real request
+// and download deadlines run side by side.
+suite.concurrent('Flare server entry on SIGTERM', () => {
   let flare: Flare | undefined
 
   afterAll(() => stopFlare(flare))
@@ -356,7 +358,7 @@ function slowDownload(
   }
 }
 
-suite('Flare server entry on SIGTERM during a download', () => {
+suite.concurrent('Flare server entry on SIGTERM during a download', () => {
   const started: Flare[] = []
 
   afterAll(() => Promise.all(started.map(stopFlare)))
