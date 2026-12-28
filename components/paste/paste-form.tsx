@@ -228,8 +228,7 @@ export function PasteForm({
     })
 
   const detected = useDetectedLanguage(draft.content)
-  const { language, named, fileName, suffix } = settle(draft, detected)
-  const auto = !named && !draft.language
+  const format = settle(draft, detected)
 
   const empty = !draft.content.trim()
   const blocked = submitting || empty || !!options.problem || options.pending
@@ -252,11 +251,8 @@ export function PasteForm({
     const submitted = draft
     // What was typed a moment ago is read now, not after the pause the
     // page waits for while typing.
-    const final = settle(draft, detectLanguage(draft.content))
-    const language = final.language
-    const file = new File([draft.content], final.fileName, {
-      type: 'text/plain',
-    })
+    const { language, fileName } = settle(draft, detectLanguage(draft.content))
+    const file = new File([draft.content], fileName, { type: 'text/plain' })
     const summary = pasteSummary(language, options)
     const making = uploadPaste(file, options.options)
     // Asked for within the click or key press, written once the link exists.
@@ -335,45 +331,20 @@ export function PasteForm({
             toast(uploadInstead(files, router))
           }}
         >
-          <div className="flex items-center gap-2 border-b border-border/60 py-1.5 pl-3 pr-1.5">
-            <FileCode2 className="h-4 w-4 shrink-0 text-muted-foreground" />
-            <FileNameField
-              name={draft.name}
-              placeholder={fileName}
-              suffix={suffix}
-              disabled={submitting}
-              onChange={(name) => update({ name })}
-            />
-            <LanguageMenu
-              language={language}
-              detected={detected}
-              auto={auto}
-              named={named}
-              empty={empty}
-              disabled={submitting}
-              onChoose={(next) => {
-                if (next === 'auto') {
-                  update({ language: undefined })
-                  return
-                }
-                // A typed name follows the language; otherwise the choice
-                // is kept apart, and the name is suggested from it.
-                if (draft.name.trim())
-                  update({
-                    name: renameForLanguage(draft.name, next),
-                    language: undefined,
-                  })
-                else update({ language: next })
-              }}
-            />
-          </div>
+          <PasteHeader
+            name={draft.name}
+            format={format}
+            empty={empty}
+            disabled={submitting}
+            onChange={update}
+          />
           <PasteEditor
             value={draft.content}
             onChange={(content) => {
               if (error) setError('')
               update({ content })
             }}
-            language={language}
+            language={format.language}
             onSubmit={create}
             disabled={submitting}
             describedBy={hintId}
@@ -564,112 +535,104 @@ function PasteNotes({
   )
 }
 
-function FileNameField({
+function PasteHeader({
   name,
-  placeholder,
-  suffix,
+  format,
+  empty,
   disabled,
   onChange,
 }: {
   name: string
-  placeholder: string
-  suffix: string
-  disabled: boolean
-  onChange: (name: string) => void
-}) {
-  return (
-    <div className="relative min-w-0 flex-1">
-      <input
-        aria-label="Filename"
-        placeholder={placeholder}
-        value={name}
-        onChange={(event) => onChange(event.target.value)}
-        disabled={disabled}
-        spellCheck={false}
-        autoComplete="off"
-        className="h-8 w-full min-w-0 bg-transparent px-1 font-mono text-sm outline-none placeholder:text-muted-foreground"
-      />
-      {/* The extension that will be added, after what was typed. */}
-      {suffix && (
-        <span
-          aria-hidden="true"
-          className="pointer-events-none absolute inset-y-0 left-1 flex items-center overflow-hidden whitespace-pre font-mono text-sm"
-        >
-          <span className="invisible">{name}</span>
-          <span className="text-muted-foreground">{suffix}</span>
-        </span>
-      )}
-    </div>
-  )
-}
-
-function LanguageMenu({
-  language,
-  detected,
-  auto,
-  named,
-  empty,
-  disabled,
-  onChoose,
-}: {
-  language: Language
-  detected: Language
-  auto: boolean
-  named: boolean
+  format: ReturnType<typeof settle>
   empty: boolean
   disabled: boolean
-  onChoose: (next: Language | 'auto') => void
+  onChange: (change: Partial<Pick<PasteDraft, 'name' | 'language'>>) => void
 }) {
+  const { language, detected, named, auto, fileName, suffix } = format
+  const choose = (next: Language | 'auto') => {
+    if (next === 'auto') return onChange({ language: undefined })
+    // A typed name follows the language. Without a name, keep the
+    // choice separately and suggest a name from it.
+    if (name.trim())
+      onChange({ name: renameForLanguage(name, next), language: undefined })
+    else onChange({ language: next })
+  }
+
   return (
-    <DropdownMenu modal={false}>
-      <DropdownMenuTrigger asChild disabled={disabled}>
-        <Button
-          type="button"
-          variant="ghost"
-          size="sm"
-          aria-label={`Language: ${languageName(language)}${auto ? ', detected' : ''}`}
-          className="h-8 shrink-0 gap-1.5 px-2 font-normal text-muted-foreground hover:text-foreground data-[state=open]:bg-accent"
+    <div className="flex items-center gap-2 border-b border-border/60 py-1.5 pl-3 pr-1.5">
+      <FileCode2 className="h-4 w-4 shrink-0 text-muted-foreground" />
+      <div className="relative min-w-0 flex-1">
+        <input
+          aria-label="Filename"
+          placeholder={fileName}
+          value={name}
+          onChange={(event) => onChange({ name: event.target.value })}
+          disabled={disabled}
+          spellCheck={false}
+          autoComplete="off"
+          className="h-8 w-full min-w-0 bg-transparent px-1 font-mono text-sm outline-none placeholder:text-muted-foreground"
+        />
+        {/* The extension that will be added, after what was typed. */}
+        {suffix && (
+          <span
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-y-0 left-1 flex items-center overflow-hidden whitespace-pre font-mono text-sm"
+          >
+            <span className="invisible">{name}</span>
+            <span className="text-muted-foreground">{suffix}</span>
+          </span>
+        )}
+      </div>
+      <DropdownMenu modal={false}>
+        <DropdownMenuTrigger asChild disabled={disabled}>
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            aria-label={`Language: ${languageName(language)}${auto ? ', detected' : ''}`}
+            className="h-8 shrink-0 gap-1.5 px-2 font-normal text-muted-foreground hover:text-foreground data-[state=open]:bg-accent"
+          >
+            {languageName(language)}
+            {auto && !empty && (
+              <span className="rounded border border-border/80 px-1 text-xs text-muted-foreground">
+                Auto
+              </span>
+            )}
+            <ChevronDown className="h-3.5 w-3.5" />
+          </Button>
+        </DropdownMenuTrigger>
+        <DropdownMenuContent
+          align="end"
+          className="max-h-[min(24rem,var(--radix-dropdown-menu-content-available-height))] w-56 overflow-y-auto"
         >
-          {languageName(language)}
-          {auto && !empty && (
-            <span className="rounded border border-border/80 px-1 text-xs text-muted-foreground">
-              Auto
-            </span>
-          )}
-          <ChevronDown className="h-3.5 w-3.5" />
-        </Button>
-      </DropdownMenuTrigger>
-      <DropdownMenuContent
-        align="end"
-        className="max-h-[min(24rem,var(--radix-dropdown-menu-content-available-height))] w-56 overflow-y-auto"
-      >
-        <DropdownMenuRadioGroup
-          value={auto ? 'auto' : language}
-          onValueChange={(next) => onChoose(next as Language | 'auto')}
-        >
-          {!named && (
-            <>
-              <DropdownMenuRadioItem value="auto">
-                <span>
-                  <span className="block">Detect automatically</span>
-                  {!empty && (
-                    <span className="block text-xs text-muted-foreground">
-                      {languageName(detected)}
-                    </span>
-                  )}
-                </span>
+          <DropdownMenuRadioGroup
+            value={auto ? 'auto' : language}
+            onValueChange={(next) => choose(next as Language | 'auto')}
+          >
+            {!named && (
+              <>
+                <DropdownMenuRadioItem value="auto">
+                  <span>
+                    <span className="block">Detect automatically</span>
+                    {!empty && (
+                      <span className="block text-xs text-muted-foreground">
+                        {languageName(detected)}
+                      </span>
+                    )}
+                  </span>
+                </DropdownMenuRadioItem>
+                <DropdownMenuSeparator />
+              </>
+            )}
+            {LANGUAGE_CHOICES.map((choice) => (
+              <DropdownMenuRadioItem key={choice} value={choice}>
+                {languageName(choice)}
               </DropdownMenuRadioItem>
-              <DropdownMenuSeparator />
-            </>
-          )}
-          {LANGUAGE_CHOICES.map((choice) => (
-            <DropdownMenuRadioItem key={choice} value={choice}>
-              {languageName(choice)}
-            </DropdownMenuRadioItem>
-          ))}
-        </DropdownMenuRadioGroup>
-      </DropdownMenuContent>
-    </DropdownMenu>
+            ))}
+          </DropdownMenuRadioGroup>
+        </DropdownMenuContent>
+      </DropdownMenu>
+    </div>
   )
 }
 
@@ -711,10 +674,9 @@ function settle(draft: PasteDraft, detected: Language) {
     typed && !named && language !== 'text'
       ? `.${languageExtension(language)}`
       : ''
-  const fileName = named
-    ? typed
-    : typed
-      ? `${typed}${suffix}`
-      : suggestPasteName(draft.content, language)
-  return { language, named, fileName, suffix }
+  const fileName = typed
+    ? `${typed}${suffix}`
+    : suggestPasteName(draft.content, language)
+  const auto = !named && !draft.language
+  return { language, detected, named, auto, fileName, suffix }
 }
