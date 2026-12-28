@@ -9,7 +9,7 @@ import type {
 import { formatBytes, shortDateTime } from '@/lib/utils'
 
 import { duration } from './format'
-import { ActionButton, type Controls, Disclosure, Dot } from './shared'
+import { type Controls, Disclosure, Dot, TaskButton } from './shared'
 
 type SystemData = MaintenanceSnapshot['systems']
 
@@ -124,12 +124,7 @@ export function Systems({
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <CheckLabel check={check} />
                 {check.id === 'storage' && (
-                  <ActionButton
-                    disabled={controls.storageDisabled}
-                    onClick={() => controls.run({ action: 'probe_storage' })}
-                  >
-                    Test storage
-                  </ActionButton>
+                  <TaskButton controls={controls} task="probe-storage" />
                 )}
               </div>
               {check.id === 'storage' && systems.lastProbe && (

@@ -16,11 +16,28 @@ import { formatBytes, shortDateTime } from '@/lib/utils'
 import { usePermissions } from '@/hooks/use-permissions'
 
 import { MountWarning, type ReviewKind } from './review'
-import { ActionButton, type Controls } from './shared'
+import { ActionButton, type Controls, TaskButton } from './shared'
 
 export type StorageActions = Controls & {
   cleanupDisabled: boolean
   review: (kind: ReviewKind) => void
+}
+
+export function ReviewObjects({
+  actions,
+  kind,
+}: {
+  actions: StorageActions
+  kind: ReviewKind
+}) {
+  return (
+    <ActionButton
+      aria-label={`Review ${kind === 'orphans' ? 'orphaned' : 'missing'} objects`}
+      onClick={() => actions.review(kind)}
+    >
+      Review
+    </ActionButton>
+  )
 }
 
 export function CleanUploads({ actions }: { actions: StorageActions }) {
@@ -195,12 +212,7 @@ function OrphanFinding({
       metric={`${report.orphansTotalCount} · ${formatBytes(report.orphansTotalBytes)}`}
       action={
         report.orphans.length > 0 && (
-          <ActionButton
-            aria-label="Review orphaned objects"
-            onClick={() => actions.review('orphans')}
-          >
-            Review
-          </ActionButton>
+          <ReviewObjects actions={actions} kind="orphans" />
         )
       }
     >
@@ -246,12 +258,7 @@ function ScanRows({
         action={
           !report.missingCheckSkipped &&
           report.missingFiles.length > 0 && (
-            <ActionButton
-              aria-label="Review missing objects"
-              onClick={() => actions.review('missing')}
-            >
-              Review
-            </ActionButton>
+            <ReviewObjects actions={actions} kind="missing" />
           )
         }
       >
@@ -346,12 +353,7 @@ export function Storage({
             metric={`${drift.driftedUsers} ${drift.driftedUsers === 1 ? 'account' : 'accounts'} · ${drift.totalDeltaMb} MB`}
             action={
               drift.driftedUsers > 0 && (
-                <ActionButton
-                  disabled={actions.storageDisabled}
-                  onClick={() => actions.run({ action: 'recalculate_quotas' })}
-                >
-                  Recalculate quotas
-                </ActionButton>
+                <TaskButton controls={actions} task="recalculate-quotas" />
               )
             }
           />

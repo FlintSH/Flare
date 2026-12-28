@@ -19,8 +19,8 @@ import { cn } from '@/lib/utils'
 import { toastError } from '@/hooks/toast-error'
 import { toast } from '@/hooks/use-toast'
 
-import { ActionButton, Dot } from './shared'
-import { CleanUploads, type StorageActions } from './storage'
+import { ActionButton, Dot, TaskButton } from './shared'
+import { CleanUploads, ReviewObjects, type StorageActions } from './storage'
 
 const diagnostics = '/api/settings/maintenance/diagnostics'
 
@@ -35,46 +35,34 @@ function summarizeStatus(snapshot: MaintenanceSnapshot): {
   severity: 'ok' | 'warning' | 'error'
   headline: string
 } {
-  const count = snapshot.attention.length
-  const checkErrors = snapshot.systems.checks.filter(
-    (c) => c.status === 'error'
-  ).length
-  const checkWarnings = snapshot.systems.checks.filter(
-    (c) => c.status === 'warning'
-  ).length
-  const hasAttentionError = snapshot.attention.some(
-    (item) => item.severity === 'error'
-  )
-
-  const severity =
-    hasAttentionError || checkErrors > 0
-      ? 'error'
-      : count > 0 || checkWarnings > 0
-        ? 'warning'
-        : 'ok'
-
-  if (count > 0) {
+  const {
+    attention,
+    systems: { checks },
+  } = snapshot
+  const errors = checks.filter((check) => check.status === 'error').length
+  if (attention.length) {
+    const critical =
+      errors > 0 || attention.some((item) => item.severity === 'error')
     return {
-      severity,
+      severity: critical ? 'error' : 'warning',
       headline:
-        count === 1
+        attention.length === 1
           ? '1 issue needs attention'
-          : `${count} issues need attention`,
+          : `${attention.length} issues need attention`,
     }
   }
-  if (checkErrors > 0) {
+  if (errors)
     return {
-      severity,
-      headline: `${checkErrors} ${checkErrors === 1 ? 'system check' : 'system checks'} failing`,
+      severity: 'error',
+      headline: `${errors} ${errors === 1 ? 'system check' : 'system checks'} failing`,
     }
-  }
-  if (checkWarnings > 0) {
+  const warnings = checks.filter((check) => check.status === 'warning').length
+  if (warnings)
     return {
-      severity,
-      headline: `${checkWarnings} ${checkWarnings === 1 ? 'system check warning' : 'system check warnings'}`,
+      severity: 'warning',
+      headline: `${warnings} ${warnings === 1 ? 'system check warning' : 'system check warnings'}`,
     }
-  }
-  return { severity, headline: 'Everything looks healthy' }
+  return { severity: 'ok', headline: 'Everything looks healthy' }
 }
 
 export function StatusStrip({
@@ -141,53 +129,17 @@ function NextStep({
   item: AttentionItem
   actions: StorageActions
 }) {
-  const { run, disabled, review, storageDisabled } = actions
   switch (item.quickAction) {
     case 'review-orphans':
+      return <ReviewObjects actions={actions} kind="orphans" />
     case 'review-missing':
-      return (
-        <ActionButton
-          aria-label={`Review ${item.quickAction === 'review-orphans' ? 'orphaned' : 'missing'} objects`}
-          onClick={() =>
-            review(
-              item.quickAction === 'review-orphans' ? 'orphans' : 'missing'
-            )
-          }
-        >
-          Review
-        </ActionButton>
-      )
+      return <ReviewObjects actions={actions} kind="missing" />
     case 'clean-temp':
       return <CleanUploads actions={actions} />
     case 'recalculate-quotas':
-      return (
-        <ActionButton
-          disabled={storageDisabled}
-          onClick={() => run({ action: 'recalculate_quotas' })}
-        >
-          Recalculate quotas
-        </ActionButton>
-      )
     case 'retry-video-frames':
-      return (
-        <ActionButton
-          disabled={disabled}
-          onClick={() =>
-            run({ action: 'clear_video_frames', mode: 'failed_only' })
-          }
-        >
-          Retry failed videos
-        </ActionButton>
-      )
     case 'probe-storage':
-      return (
-        <ActionButton
-          disabled={storageDisabled}
-          onClick={() => run({ action: 'probe_storage' })}
-        >
-          Test storage
-        </ActionButton>
-      )
+      return <TaskButton controls={actions} task={item.quickAction} />
   }
   return (
     <ActionButton asChild>

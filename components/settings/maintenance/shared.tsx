@@ -32,6 +32,44 @@ export function ActionButton({ className, ...props }: ButtonProps) {
   )
 }
 
+// The same operation must be available under the same conditions in
+// Needs attention and in the area that owns it.
+const tasks = {
+  'probe-storage': {
+    label: 'Test storage',
+    disabledBy: 'storageDisabled',
+    input: { action: 'probe_storage' },
+  },
+  'retry-video-frames': {
+    label: 'Retry failed videos',
+    disabledBy: 'disabled',
+    input: { action: 'clear_video_frames', mode: 'failed_only' },
+  },
+  'recalculate-quotas': {
+    label: 'Recalculate quotas',
+    disabledBy: 'storageDisabled',
+    input: { action: 'recalculate_quotas' },
+  },
+} as const
+
+export function TaskButton({
+  controls,
+  task,
+}: {
+  controls: Controls
+  task: keyof typeof tasks
+}) {
+  const { label, disabledBy, input } = tasks[task]
+  return (
+    <ActionButton
+      disabled={controls[disabledBy]}
+      onClick={() => controls.run(input)}
+    >
+      {label}
+    </ActionButton>
+  )
+}
+
 const tones = {
   ok: 'bg-success',
   warning: 'bg-warning',
