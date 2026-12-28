@@ -1,10 +1,10 @@
 import {
   type ComponentProps,
-  type Dispatch,
   type ReactNode,
-  type SetStateAction,
   Suspense,
+  createContext,
   lazy,
+  useContext,
   useEffect,
   useId,
   useState,
@@ -103,31 +103,11 @@ import { usePermissions } from '@/hooks/use-permissions'
 import { usePreferenceSection } from '@/hooks/use-preference-section'
 import { toast } from '@/hooks/use-toast'
 
-interface ColorConfig {
-  background: string
-  foreground: string
-  card: string
-  cardForeground: string
-  popover: string
-  popoverForeground: string
-  primary: string
-  primaryForeground: string
-  secondary: string
-  secondaryForeground: string
-  muted: string
-  mutedForeground: string
-  accent: string
-  accentForeground: string
-  destructive: string
-  destructiveForeground: string
-  border: string
-  input: string
-  ring: string
-}
+type Settings = FlareConfig['settings']
 
 /** A setting's dotted path; with `Value`, only settings of that type. */
 type SettingPath<Value = unknown> = PathTo<
-  Omit<FlareConfig['settings'], 'customization' | 'email'>,
+  Omit<Settings, 'customization' | 'email'>,
   Value
 >
 
@@ -173,10 +153,23 @@ function changedFields(previous: unknown, next: unknown): unknown {
 /** What every settings card reads and changes. */
 type SettingsForm = {
   can: ReturnType<typeof usePermissions>['can']
-  workingConfig: FlareConfig
-  savedConfig: FlareConfig
+  values: Settings
+  saved: Settings
+  inviteAccess: Pick<
+    ComponentProps<typeof SwitchRow>,
+    'checked' | 'changed' | 'onCheckedChange'
+  >
   change: (path: SettingPath, value: unknown) => void
   isChanged: (path: SettingPath) => boolean
+}
+
+const SettingsContext = createContext<SettingsForm | null>(null)
+
+function useSettingsForm() {
+  const form = useContext(SettingsContext)
+  if (!form)
+    throw new Error('Settings fields require an instance settings form')
+  return form
 }
 
 /** The settings sections, each marked when it has unsaved changes. */
@@ -184,7 +177,7 @@ function settingsSections(
   isChanged: SettingsForm['isChanged'],
   changes: { inviteAccessChanged: boolean; appearanceDirty: boolean }
 ) {
-  const changed = (...keys: (keyof FlareConfig['settings']['general'])[]) =>
+  const changed = (...keys: (keyof Settings['general'])[]) =>
     keys.some((key) => isChanged(`general.${key}`))
   return [
     {
@@ -233,37 +226,6 @@ function settingsSections(
   ] as const
 }
 
-function withCustomization(customization: CustomizationState) {
-  return (config: FlareConfig): FlareConfig => ({
-    ...config,
-    settings: { ...config.settings, customization },
-  })
-}
-
-function resetClassicTheme(config: FlareConfig): FlareConfig {
-  return {
-    ...config,
-    settings: {
-      ...config.settings,
-      appearance: {
-        ...config.settings.appearance,
-        theme: 'dark',
-        customColors: { ...CLASSIC_PALETTE },
-      },
-    },
-  }
-}
-
-function withFavicon(favicon: string | null) {
-  return (config: FlareConfig): FlareConfig => ({
-    ...config,
-    settings: {
-      ...config.settings,
-      appearance: { ...config.settings.appearance, favicon },
-    },
-  })
-}
-
 /** Uploads the chosen favicon, or removes the saved one, and returns its address. */
 async function saveFavicon(file: File | null): Promise<string | null> {
   if (!file) {
@@ -296,23 +258,31 @@ export function InstanceSettings({
   const [activeSection, setSection] = usePreferenceSection(SETTINGS_SECTIONS)
   const [studioDirty, setStudioDirty] = useState(false)
   // A save finishing after a reset would put the old classic colors back in
-  // savedConfig, so the two never run at once.
+  // saved settings, so the two never run at once.
   const [themeResetting, setThemeResetting] = useState(false)
   const router = useRouter()
-  const [savedConfig, setSavedConfig] = useState<FlareConfig>(initialConfig)
-  const [workingConfig, setWorkingConfig] = useState<FlareConfig>(() =>
-    structuredClone(initialConfig)
+  const [saved, setSaved] = useState(initialConfig.settings)
+  const [values, setValues] = useState(() =>
+    structuredClone(initialConfig.settings)
   )
-  const handleStudioStateChange = (customization: CustomizationState) => {
-    setSavedConfig(withCustomization(customization))
-    setWorkingConfig(withCustomization(customization))
+  // Saves outside the general PATCH update both copies, keeping unrelated edits.
+  const applySaved = (update: (current: Settings) => Settings) => {
+    setSaved(update)
+    setValues(update)
   }
+  const handleStudioStateChange = (customization: CustomizationState) =>
+    applySaved((current) => ({ ...current, customization }))
   // The studio's theme reset also returns the classic colors to Flare's
-  // defaults on the server; show that here without a reload.
-  const handleThemeReset = () => {
-    setSavedConfig(resetClassicTheme)
-    setWorkingConfig(resetClassicTheme)
-  }
+  // defaults on the server. Show that here without a reload.
+  const handleThemeReset = () =>
+    applySaved((current) => ({
+      ...current,
+      appearance: {
+        ...current.appearance,
+        theme: 'dark',
+        customColors: { ...CLASSIC_PALETTE },
+      },
+    }))
   const favicon = useFaviconDraft()
   const [isSaving, setIsSaving] = useState(false)
   // Stored on the Everyone role, not in the config document.
@@ -325,13 +295,11 @@ export function InstanceSettings({
   const inviteAccessChanged = everyoneCanInvite !== savedEveryoneCanInvite
 
   const hasChanges =
-    !deepEqual(savedConfig, workingConfig) ||
-    favicon.draft !== null ||
-    inviteAccessChanged
+    !deepEqual(saved, values) || favicon.draft !== null || inviteAccessChanged
 
   const saveChanges = async () => {
-    const snapshot = structuredClone(workingConfig)
-    let saved = savedConfig
+    const snapshot = structuredClone(values)
+    let before = saved
     try {
       setIsSaving(true)
       if (favicon.draft) {
@@ -340,13 +308,14 @@ export function InstanceSettings({
         const address = await saveFavicon(
           favicon.draft === 'removed' ? null : favicon.draft.file
         )
-        snapshot.settings.appearance.favicon = address
-        saved = withFavicon(address)(saved)
-        setSavedConfig(withFavicon(address))
-        setWorkingConfig(withFavicon(address))
+        const withFavicon = (current: Settings) =>
+          withValue(current, 'appearance.favicon', address)
+        snapshot.appearance.favicon = address
+        before = withFavicon(before)
+        applySaved(withFavicon)
         favicon.setDraft(null)
       }
-      const settings = changedFields(saved.settings, snapshot.settings)
+      const settings = changedFields(before, snapshot)
       if (settings !== undefined) {
         await apiRequest('/api/settings', {
           method: 'PATCH',
@@ -355,13 +324,10 @@ export function InstanceSettings({
         })
         // Appearance publication and email own their own saves. Preserve any
         // changes they completed while the general settings request was running.
-        setSavedConfig((previous) => ({
+        setSaved((previous) => ({
           ...snapshot,
-          settings: {
-            ...snapshot.settings,
-            customization: previous.settings.customization,
-            email: previous.settings.email,
-          },
+          customization: previous.customization,
+          email: previous.email,
         }))
       }
       if (inviteAccessChanged) {
@@ -385,27 +351,26 @@ export function InstanceSettings({
 
   const discardChanges = () => {
     favicon.setDraft(null)
-    setWorkingConfig(structuredClone(savedConfig))
+    setValues(structuredClone(saved))
     setEveryoneCanInvite(savedEveryoneCanInvite)
 
     toast({ title: 'Changes discarded' })
   }
 
   const isChanged = (path: SettingPath) =>
-    !deepEqual(
-      readPath(savedConfig.settings, path),
-      readPath(workingConfig.settings, path)
-    )
+    !deepEqual(readPath(saved, path), readPath(values, path))
   const form: SettingsForm = {
     can,
-    workingConfig,
-    savedConfig,
+    values,
+    saved,
     change: (path, value) =>
-      setWorkingConfig((previous) => ({
-        ...previous,
-        settings: withValue(previous.settings, path, value),
-      })),
+      setValues((current) => withValue(current, path, value)),
     isChanged,
+    inviteAccess: {
+      checked: everyoneCanInvite,
+      changed: inviteAccessChanged,
+      onCheckedChange: setEveryoneCanInvite,
+    },
   }
 
   const appearanceChanged =
@@ -418,89 +383,108 @@ export function InstanceSettings({
   const changedSections = sections.filter(
     ({ id, dirty }) => dirty && (id !== 'appearance' || appearanceChanged)
   )
+  const busy = isSaving || themeResetting
   return (
-    <PreferencesShell
-      title="Settings"
-      sections={sections}
-      activeSection={activeSection}
-      onSectionChange={setSection}
-      actions={<DocumentationLink buildInfo={buildInfo} />}
-      asideNote="Settings apply to everyone. For personal preferences, open Profile."
-    >
-      {recovery && activeSection !== 'appearance' && <RecoveryNotice />}
-      <EditablePanel
-        active={activeSection === 'general'}
-        editable={can('settings.general')}
+    <SettingsContext value={form}>
+      <PreferencesShell
+        title="Settings"
+        sections={sections}
+        activeSection={activeSection}
+        onSectionChange={setSection}
+        actions={<DocumentationLink buildInfo={buildInfo} />}
+        asideNote="Settings apply to everyone. For personal preferences, open Profile."
       >
-        <InstanceInfoCard buildInfo={buildInfo} />
-        <SearchCard form={form} />
-        <CreditsCard form={form} />
-      </EditablePanel>
-      <EditablePanel
-        active={activeSection === 'access'}
-        editable={can('settings.security')}
-      >
-        <RegistrationCard form={form} />
-        <InvitesCard
-          form={form}
-          everyoneCanInvite={everyoneCanInvite}
-          setEveryoneCanInvite={setEveryoneCanInvite}
-          inviteAccessChanged={inviteAccessChanged}
-        />
-        <SingleSignOnCard form={form} />
-        <McpServerCard form={form} buildInfo={buildInfo} mcpUrl={mcpUrl} />
-      </EditablePanel>
-      <EditablePanel
-        active={activeSection === 'storage'}
-        editable={can('settings.storage')}
-      >
-        <FileStorageCard form={form} buildInfo={buildInfo} />
-        <StorageQuotasCard form={form} />
-      </EditablePanel>
-      <PreferencesPanel active={activeSection === 'appearance'}>
-        {can('appearance.manage') ? (
-          <AppearancePanel
-            form={form}
-            initialCustomization={initialConfig.settings.customization}
-            recovery={recovery}
-            onStateChange={handleStudioStateChange}
-            onDirtyChange={setStudioDirty}
-            onThemeReset={handleThemeReset}
-            onThemeResetPending={setThemeResetting}
-            isSaving={isSaving}
-            favicon={favicon}
+        {recovery && activeSection !== 'appearance' && <RecoveryNotice />}
+        <EditablePanel
+          active={activeSection === 'general'}
+          editable={can('settings.general')}
+        >
+          <InstanceInfoCard buildInfo={buildInfo} />
+          <SearchCard />
+          <CreditsCard />
+        </EditablePanel>
+        <EditablePanel
+          active={activeSection === 'access'}
+          editable={can('settings.security')}
+        >
+          <RegistrationCard />
+          <InvitesCard />
+          <SingleSignOnCard />
+          <McpServerCard buildInfo={buildInfo} mcpUrl={mcpUrl} />
+        </EditablePanel>
+        <EditablePanel
+          active={activeSection === 'storage'}
+          editable={can('settings.storage')}
+        >
+          <FileStorageCard buildInfo={buildInfo} />
+          <StorageQuotasCard />
+        </EditablePanel>
+        <PreferencesPanel active={activeSection === 'appearance'}>
+          {can('appearance.manage') ? (
+            <div>
+              <div className="space-y-6" data-appearance-settings>
+                <CustomizationStudio
+                  initialState={initialConfig.settings.customization}
+                  creditsFooter={saved.general.credits.showFooter}
+                  recovery={recovery}
+                  onStateChange={handleStudioStateChange}
+                  onDirtyChange={setStudioDirty}
+                  onThemeReset={handleThemeReset}
+                  onThemeResetPending={setThemeResetting}
+                  themeResetBlocked={isSaving}
+                />
+                <FaviconCard
+                  favicon={favicon}
+                  saved={values.appearance.favicon}
+                  isSaving={isSaving}
+                />
+                <ClassicColors />
+                <CustomStyles />
+              </div>
+            </div>
+          ) : (
+            <NoAccessNote area="appearance" />
+          )}
+        </PreferencesPanel>
+        <PreferencesPanel active={activeSection === 'email'}>
+          {can('settings.email') ? (
+            <div>
+              <EmailSettings />
+            </div>
+          ) : (
+            <NoAccessNote area="email" />
+          )}
+        </PreferencesPanel>
+
+        <PreferencesPanel active={activeSection === 'maintenance'}>
+          <Maintenance
+            active={activeSection === 'maintenance'}
+            storageDirty={isChanged('general.storage')}
           />
-        ) : (
-          <NoAccessNote area="appearance" />
-        )}
-      </PreferencesPanel>
-      <PreferencesPanel active={activeSection === 'email'}>
-        {can('settings.email') ? (
-          <div>
-            <EmailSettings />
-          </div>
-        ) : (
-          <NoAccessNote area="email" />
-        )}
-      </PreferencesPanel>
+        </PreferencesPanel>
 
-      <PreferencesPanel active={activeSection === 'maintenance'}>
-        <Maintenance
-          active={activeSection === 'maintenance'}
-          storageDirty={isChanged('general.storage')}
-        />
-      </PreferencesPanel>
-
-      {hasChanges && (
-        <UnsavedSettingsBar
-          description={changedSections.map(({ title }) => title).join(', ')}
-          busy={isSaving || themeResetting}
-          isSaving={isSaving}
-          onDiscard={discardChanges}
-          onSave={saveChanges}
-        />
-      )}
-    </PreferencesShell>
+        {/* Keep the actions in reach without covering the end of the form or footer. */}
+        {hasChanges && (
+          <SaveBar
+            sticky
+            role="status"
+            tone="unsaved"
+            title="Unsaved changes"
+            description={changedSections.map(({ title }) => title).join(', ')}
+            className="editor-save-bar mx-auto max-w-3xl"
+          >
+            <Button variant="outline" onClick={discardChanges} disabled={busy}>
+              <XCircle />
+              Discard
+            </Button>
+            <Button onClick={saveChanges} disabled={busy}>
+              {isSaving ? <Icons.spinner className="animate-spin" /> : <Save />}
+              {isSaving ? 'Saving…' : 'Save settings'}
+            </Button>
+          </SaveBar>
+        )}
+      </PreferencesShell>
+    </SettingsContext>
   )
 }
 
@@ -539,86 +523,38 @@ function DocumentationLink({ buildInfo }: { buildInfo: BuildInfo }) {
   )
 }
 
-function AppearancePanel({
-  form,
-  initialCustomization,
-  recovery,
-  onStateChange,
-  onDirtyChange,
-  onThemeReset,
-  onThemeResetPending,
-  isSaving,
-  favicon,
-}: {
-  form: SettingsForm
-  initialCustomization: FlareConfig['settings']['customization']
-  recovery: boolean
-  onStateChange: (customization: CustomizationState) => void
-  onDirtyChange: (dirty: boolean) => void
-  onThemeReset: () => void
-  onThemeResetPending: (pending: boolean) => void
-  isSaving: boolean
-  favicon: FaviconDraft
-}) {
-  return (
-    <div>
-      <div className="space-y-6" data-appearance-settings>
-        <CustomizationStudio
-          initialState={initialCustomization}
-          creditsFooter={form.savedConfig.settings.general.credits.showFooter}
-          recovery={recovery}
-          onStateChange={onStateChange}
-          onDirtyChange={onDirtyChange}
-          onThemeReset={onThemeReset}
-          onThemeResetPending={onThemeResetPending}
-          themeResetBlocked={isSaving}
-        />
-        <FaviconCard
-          favicon={favicon}
-          saved={form.workingConfig.settings.appearance.favicon}
-          isSaving={isSaving}
-        />
-        <ClassicColors form={form} />
-        <CustomStyles form={form} />
-      </div>
-    </div>
-  )
-}
-
 /** A switch for the setting at `path`. */
 function SettingSwitch({
-  form,
   path,
   ...row
 }: {
-  form: SettingsForm
   path: SettingPath<boolean>
 } & Pick<ComponentProps<typeof SwitchRow>, 'label' | 'hint'>) {
+  const { values, isChanged, change } = useSettingsForm()
   return (
     <SwitchRow
       {...row}
-      changed={form.isChanged(path)}
-      checked={Boolean(readPath(form.workingConfig.settings, path))}
-      onCheckedChange={(checked) => form.change(path, checked)}
+      changed={isChanged(path)}
+      checked={Boolean(readPath(values, path))}
+      onCheckedChange={(checked) => change(path, checked)}
     />
   )
 }
 
 /** A text field for the setting at `path`. */
 function SettingInput({
-  form,
   path,
   label,
   hint,
   ...input
 }: {
-  form: SettingsForm
   path: SettingPath<string>
   label: ReactNode
   hint?: ReactNode
 } & Pick<ComponentProps<typeof Input>, 'type' | 'placeholder'>) {
   const id = useId()
-  const changed = form.isChanged(path)
+  const { values, isChanged, change } = useSettingsForm()
+  const changed = isChanged(path)
   return (
     <div className="space-y-2">
       <Label htmlFor={id}>{label}</Label>
@@ -626,8 +562,8 @@ function SettingInput({
         <Input
           {...input}
           id={id}
-          value={String(readPath(form.workingConfig.settings, path) ?? '')}
-          onChange={(event) => form.change(path, event.target.value)}
+          value={String(readPath(values, path) ?? '')}
+          onChange={(event) => change(path, event.target.value)}
           className={cn(changed && changedFieldClassName)}
         />
         {changed && <ChangeIndicator />}
@@ -641,27 +577,69 @@ function SettingInput({
   )
 }
 
+function SettingSelect({
+  path,
+  options,
+  disabled,
+  placeholder,
+  className,
+  ...trigger
+}: {
+  path: SettingPath<string | number>
+  options: { value: string | number; label: string }[]
+  disabled?: boolean
+  placeholder?: string
+} & Pick<
+  ComponentProps<typeof SelectTrigger>,
+  'className' | 'aria-label' | 'aria-describedby' | 'id'
+>) {
+  const { values, isChanged, change } = useSettingsForm()
+  const changed = isChanged(path)
+  const value = readPath(values, path)
+  return (
+    <div className="flex shrink-0 items-center gap-2">
+      <Select
+        disabled={disabled}
+        value={String(value)}
+        onValueChange={(next) =>
+          change(path, typeof value === 'number' ? Number(next) : next)
+        }
+      >
+        <SelectTrigger
+          {...trigger}
+          className={cn(className, changed && changedFieldClassName)}
+        >
+          <SelectValue placeholder={placeholder} />
+        </SelectTrigger>
+        <SelectContent>
+          {options.map(({ value, label }) => (
+            <SelectItem key={value} value={String(value)}>
+              {label}
+            </SelectItem>
+          ))}
+        </SelectContent>
+      </Select>
+      {changed && <ChangeIndicator />}
+    </div>
+  )
+}
+
 /** A number with its unit, for the size at `path`. */
 function SettingSize({
-  form,
   path,
   label,
   units,
   disabled,
   ...input
 }: {
-  form: SettingsForm
   path: 'general.storage.maxUploadSize' | 'general.storage.quotas.default'
   label: string
   units: string[]
   disabled?: boolean
 } & Pick<ComponentProps<typeof Input>, 'min' | 'placeholder'>) {
-  const { value, unit } = readPath(form.workingConfig.settings, path) as {
-    value: number
-    unit: string
-  }
-  const valueChanged = form.isChanged(`${path}.value`)
-  const unitChanged = form.isChanged(`${path}.unit`)
+  const { values, isChanged, change } = useSettingsForm()
+  const { value } = readPath(values, path) as { value: number }
+  const valueChanged = isChanged(`${path}.value`)
   return (
     <div className="flex min-w-0 flex-wrap items-center gap-2">
       <div className="flex items-center gap-2">
@@ -674,7 +652,7 @@ function SettingSize({
           value={value}
           onChange={(event) => {
             const next = Number.parseInt(event.target.value, 10)
-            if (!Number.isNaN(next)) form.change(`${path}.value`, next)
+            if (!Number.isNaN(next)) change(`${path}.value`, next)
           }}
           className={cn(
             numberFieldClassName,
@@ -683,538 +661,453 @@ function SettingSize({
         />
         {valueChanged && <ChangeIndicator />}
       </div>
-      <div className="flex shrink-0 items-center gap-2">
-        <Select
-          disabled={disabled}
-          value={unit}
-          onValueChange={(next) => form.change(`${path}.unit`, next)}
-        >
-          <SelectTrigger
-            aria-label={`${label} unit`}
-            className={cn(
-              numberFieldClassName,
-              unitChanged && changedFieldClassName
-            )}
-          >
-            <SelectValue placeholder="Unit" />
-          </SelectTrigger>
-          <SelectContent>
-            {units.map((option) => (
-              <SelectItem key={option} value={option}>
-                {option}
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
-        {unitChanged && <ChangeIndicator />}
-      </div>
+      <SettingSelect
+        path={`${path}.unit`}
+        disabled={disabled}
+        aria-label={`${label} unit`}
+        className={numberFieldClassName}
+        placeholder="Unit"
+        options={units.map((unit) => ({ value: unit, label: unit }))}
+      />
     </div>
   )
 }
 
-function SearchCard({ form }: { form: SettingsForm }) {
-  const { ocr, visualSearch } = form.savedConfig.settings.general
+function SettingsCard({
+  id,
+  title,
+  description,
+  compact,
+  children,
+}: {
+  id: string
+  title: string
+  description?: string
+  compact?: boolean
+  children: ReactNode
+}) {
   return (
-    <Card id="image-search" className="scroll-mt-28">
+    <Card id={id} className="scroll-mt-28">
       <CardHeader>
-        <CardTitle>Search</CardTitle>
+        <CardTitle>{title}</CardTitle>
+        {description && (
+          <CardDescription className="text-pretty">
+            {description}
+          </CardDescription>
+        )}
       </CardHeader>
-      <CardContent className="space-y-6">
-        <SettingSwitch
-          form={form}
-          path="general.ocr.enabled"
-          label="Read text in images"
-          hint="Use text in uploaded images for search and tag rules."
-        />
-        <SettingSwitch
-          form={form}
-          path="general.visualSearch.enabled"
-          label="Visual search"
-          hint="Search images and videos by description, like “dog on a beach”. Runs on this server after a one-time 156 MB download."
-        />
-        <SearchIndexing
-          canManage={form.can('settings.general')}
-          saved={{ visualSearch: visualSearch.enabled, ocr: ocr.enabled }}
-        />
+      <CardContent className={compact ? 'space-y-4' : 'space-y-6'}>
+        {children}
       </CardContent>
     </Card>
   )
 }
 
-function CreditsCard({ form }: { form: SettingsForm }) {
+function SearchCard() {
+  const { can, saved } = useSettingsForm()
+  const { ocr, visualSearch } = saved.general
   return (
-    <Card id="credits" className="scroll-mt-28">
-      <CardHeader>
-        <CardTitle>Credits</CardTitle>
-      </CardHeader>
-      <CardContent className="space-y-4">
-        <SettingSwitch
-          form={form}
-          path="general.credits.showFooter"
-          label="Show credits footer"
-        />
-        <Alert variant="info" role="status">
-          <InfoIcon />
-          <AlertDescription>
-            If you hide credits, consider sponsoring Flare.
-          </AlertDescription>
-        </Alert>
-      </CardContent>
-    </Card>
+    <SettingsCard id="image-search" title="Search">
+      <SettingSwitch
+        path="general.ocr.enabled"
+        label="Read text in images"
+        hint="Use text in uploaded images for search and tag rules."
+      />
+      <SettingSwitch
+        path="general.visualSearch.enabled"
+        label="Visual search"
+        hint="Search images and videos by description, like “dog on a beach”. Runs on this server after a one-time 156 MB download."
+      />
+      <SearchIndexing
+        canManage={can('settings.general')}
+        saved={{ visualSearch: visualSearch.enabled, ocr: ocr.enabled }}
+      />
+    </SettingsCard>
+  )
+}
+
+function CreditsCard() {
+  return (
+    <SettingsCard id="credits" title="Credits" compact>
+      <SettingSwitch
+        path="general.credits.showFooter"
+        label="Show credits footer"
+      />
+      <Alert variant="info" role="status">
+        <InfoIcon />
+        <AlertDescription>
+          If you hide credits, consider sponsoring Flare.
+        </AlertDescription>
+      </Alert>
+    </SettingsCard>
   )
 }
 
 function InstanceInfoCard({ buildInfo }: { buildInfo: BuildInfo }) {
   return (
-    <Card id="instance-information" className="scroll-mt-28">
-      <CardHeader>
-        <CardTitle>Version</CardTitle>
-      </CardHeader>
-      <CardContent className="space-y-4">
-        <InstanceVersion buildInfo={buildInfo} />
+    <SettingsCard id="instance-information" title="Version" compact>
+      <InstanceVersion buildInfo={buildInfo} />
 
-        <div className="flex flex-wrap items-center gap-2">
-          <Button variant="outline" size="sm" asChild>
-            <a
-              href="https://github.com/FlintSH/flare"
-              target="_blank"
-              rel="noopener noreferrer"
-            >
-              <Github />
-              View on GitHub
-            </a>
-          </Button>
-          <Button variant="outline" size="sm" asChild>
-            <a
-              href="https://ko-fi.com/FlintSH"
-              target="_blank"
-              rel="noopener noreferrer"
-            >
-              <Heart />
-              Sponsor
-            </a>
-          </Button>
-        </div>
-      </CardContent>
-    </Card>
+      <div className="flex flex-wrap items-center gap-2">
+        <Button variant="outline" size="sm" asChild>
+          <a
+            href="https://github.com/FlintSH/flare"
+            target="_blank"
+            rel="noopener noreferrer"
+          >
+            <Github />
+            View on GitHub
+          </a>
+        </Button>
+        <Button variant="outline" size="sm" asChild>
+          <a
+            href="https://ko-fi.com/FlintSH"
+            target="_blank"
+            rel="noopener noreferrer"
+          >
+            <Heart />
+            Sponsor
+          </a>
+        </Button>
+      </div>
+    </SettingsCard>
   )
 }
 
-function RegistrationCard({ form }: { form: SettingsForm }) {
+function RegistrationCard() {
+  const { values } = useSettingsForm()
   return (
-    <Card id="registration" className="scroll-mt-28">
-      <CardHeader>
-        <CardTitle>Registration</CardTitle>
-      </CardHeader>
-      <CardContent className="space-y-6">
-        <SettingSwitch
-          form={form}
-          path="general.registrations.enabled"
-          label="Allow registrations"
-        />
-        {!form.workingConfig.settings.general.registrations.enabled && (
-          <>
-            <SettingInput
-              form={form}
-              path="general.registrations.disabledMessage"
-              label="Registration disabled message"
-              placeholder="Registrations are currently disabled"
-              hint="Shown on the sign-in page."
-            />
-            <p className="max-w-prose text-pretty text-sm leading-relaxed text-muted-foreground">
-              People with an active invite link can still create an account.
-            </p>
-          </>
-        )}
-      </CardContent>
-    </Card>
-  )
-}
-
-function InvitesCard({
-  form,
-  everyoneCanInvite,
-  setEveryoneCanInvite,
-  inviteAccessChanged,
-}: {
-  form: SettingsForm
-  everyoneCanInvite: boolean
-  setEveryoneCanInvite: Dispatch<SetStateAction<boolean>>
-  inviteAccessChanged: boolean
-}) {
-  const { can, change, isChanged, workingConfig } = form
-  return (
-    <Card id="invites" className="scroll-mt-28">
-      <CardHeader>
-        <CardTitle>Invites</CardTitle>
-      </CardHeader>
-      <CardContent className="space-y-6">
-        <SwitchRow
-          label="Let everyone create invites"
-          hint="Grants Create invites to Everyone. For specific groups, use Roles. Administrators can always invite."
-          changed={inviteAccessChanged}
-          checked={everyoneCanInvite}
-          onCheckedChange={setEveryoneCanInvite}
-          disabled={!can('invites.create')}
-        />
-        {!can('invites.create') && (
-          <p className="text-xs text-muted-foreground">
-            You can change this only if your roles let you create invites
-            yourself.
+    <SettingsCard id="registration" title="Registration">
+      <SettingSwitch
+        path="general.registrations.enabled"
+        label="Allow registrations"
+      />
+      {!values.general.registrations.enabled && (
+        <>
+          <SettingInput
+            path="general.registrations.disabledMessage"
+            label="Registration disabled message"
+            placeholder="Registrations are currently disabled"
+            hint="Shown on the sign-in page."
+          />
+          <p className="max-w-prose text-pretty text-sm leading-relaxed text-muted-foreground">
+            People with an active invite link can still create an account.
           </p>
-        )}
-        <div className="space-y-4 rounded-xl border bg-muted/30 p-4">
-          <div className="space-y-1">
-            <p className="text-sm font-medium">Limits for members</p>
-            <p className="max-w-prose text-pretty text-sm leading-relaxed text-muted-foreground">
-              These limits apply to new invites from members without permission
-              to create accounts.
-            </p>
-          </div>
-          <div className="grid gap-4 sm:grid-cols-3">
-            {(
-              [
-                ['activeInvites', 'Active invites per person', 1, 100],
-                ['usesPerInvite', 'Uses per invite', 1, 100],
-                ['lifetimeDays', 'Longest expiry (days)', 1, 365],
-              ] as const
-            ).map(([field, label, min, max]) => {
-              const path =
-                `general.registrations.inviteLimits.${field}` as const
-              return (
-                <div key={field} className="space-y-2">
-                  <Label htmlFor={`invite-limit-${field}`}>{label}</Label>
-                  <div className="flex shrink-0 items-center gap-2">
-                    <Input
-                      id={`invite-limit-${field}`}
-                      type="number"
-                      inputMode="numeric"
-                      min={min}
-                      max={max}
-                      value={
-                        workingConfig.settings.general.registrations
-                          .inviteLimits[field]
-                      }
-                      onChange={(event) => {
-                        const value = Number.parseInt(event.target.value, 10)
-                        if (Number.isNaN(value)) return
-                        change(path, Math.min(max, Math.max(min, value)))
-                      }}
-                      className={cn(
-                        numberFieldClassName,
-                        isChanged(path) && changedFieldClassName
-                      )}
-                    />
-                    {isChanged(path) && <ChangeIndicator />}
-                  </div>
-                </div>
-              )
-            })}
-          </div>
+        </>
+      )}
+    </SettingsCard>
+  )
+}
+
+function InvitesCard() {
+  const { can, change, isChanged, values, inviteAccess } = useSettingsForm()
+  return (
+    <SettingsCard id="invites" title="Invites">
+      <SwitchRow
+        label="Let everyone create invites"
+        hint="Grants Create invites to Everyone. For specific groups, use Roles. Administrators can always invite."
+        {...inviteAccess}
+        disabled={!can('invites.create')}
+      />
+      {!can('invites.create') && (
+        <p className="text-xs text-muted-foreground">
+          You can change this only if your roles let you create invites
+          yourself.
+        </p>
+      )}
+      <div className="space-y-4 rounded-xl border bg-muted/30 p-4">
+        <div className="space-y-1">
+          <p className="text-sm font-medium">Limits for members</p>
+          <p className="max-w-prose text-pretty text-sm leading-relaxed text-muted-foreground">
+            These limits apply to new invites from members without permission to
+            create accounts.
+          </p>
         </div>
-        {(can('users.read') || can('roles.manage')) && (
-          <div className="flex flex-wrap gap-2">
-            {can('users.read') &&
-              (can('invites.create') || can('invites.manage')) && (
-                <Button variant="outline" size="sm" asChild>
-                  <Link href="/dashboard/users?tab=invites">
-                    Review invites
-                  </Link>
-                </Button>
-              )}
-            {can('roles.manage') && (
+        <div className="grid gap-4 sm:grid-cols-3">
+          {(
+            [
+              ['activeInvites', 'Active invites per person', 1, 100],
+              ['usesPerInvite', 'Uses per invite', 1, 100],
+              ['lifetimeDays', 'Longest expiry (days)', 1, 365],
+            ] as const
+          ).map(([field, label, min, max]) => {
+            const path = `general.registrations.inviteLimits.${field}` as const
+            return (
+              <div key={field} className="space-y-2">
+                <Label htmlFor={`invite-limit-${field}`}>{label}</Label>
+                <div className="flex shrink-0 items-center gap-2">
+                  <Input
+                    id={`invite-limit-${field}`}
+                    type="number"
+                    inputMode="numeric"
+                    min={min}
+                    max={max}
+                    value={values.general.registrations.inviteLimits[field]}
+                    onChange={(event) => {
+                      const value = Number.parseInt(event.target.value, 10)
+                      if (Number.isNaN(value)) return
+                      change(path, Math.min(max, Math.max(min, value)))
+                    }}
+                    className={cn(
+                      numberFieldClassName,
+                      isChanged(path) && changedFieldClassName
+                    )}
+                  />
+                  {isChanged(path) && <ChangeIndicator />}
+                </div>
+              </div>
+            )
+          })}
+        </div>
+      </div>
+      {(can('users.read') || can('roles.manage')) && (
+        <div className="flex flex-wrap gap-2">
+          {can('users.read') &&
+            (can('invites.create') || can('invites.manage')) && (
               <Button variant="outline" size="sm" asChild>
-                <Link href="/dashboard/roles">Manage roles</Link>
+                <Link href="/dashboard/users?tab=invites">Review invites</Link>
               </Button>
             )}
-          </div>
-        )}
-      </CardContent>
-    </Card>
+          {can('roles.manage') && (
+            <Button variant="outline" size="sm" asChild>
+              <Link href="/dashboard/roles">Manage roles</Link>
+            </Button>
+          )}
+        </div>
+      )}
+    </SettingsCard>
   )
 }
 
-function SingleSignOnCard({ form }: { form: SettingsForm }) {
+function SingleSignOnCard() {
+  const { values } = useSettingsForm()
   return (
-    <Card id="single-sign-on" className="scroll-mt-28">
-      <CardHeader>
-        <CardTitle>Single sign-on (OIDC)</CardTitle>
-      </CardHeader>
-      <CardContent className="space-y-6">
-        <SettingSwitch
-          form={form}
-          path="general.oidc.enabled"
-          label="Enable OIDC sign-in"
-        />
-        {form.workingConfig.settings.general.oidc.enabled && (
-          <div className="space-y-4 rounded-xl border bg-muted/30 p-4">
-            <SettingInput
-              form={form}
-              path="general.oidc.issuer"
-              label="Issuer URL"
-              placeholder="https://idp.example.com"
-              hint={
-                <>
-                  Flare discovers the provider&apos;s endpoints from{' '}
-                  <code>{'{issuer}'}/.well-known/openid-configuration</code>.
-                </>
-              }
-            />
-            <SettingInput
-              form={form}
-              path="general.oidc.clientId"
-              label="Client ID"
-            />
-            <SettingInput
-              form={form}
-              path="general.oidc.clientSecret"
-              label="Client secret"
-              type="password"
-            />
-            <SettingInput
-              form={form}
-              path="general.oidc.buttonText"
-              label="Sign-in button text"
-              placeholder="Sign in with SSO"
-            />
-            <SettingSwitch
-              form={form}
-              path="general.oidc.autoProvision"
-              label="Auto-provision users"
-              hint="Create an account on the first SSO sign-in."
-            />
-            <p className="max-w-prose text-pretty text-sm leading-relaxed text-muted-foreground">
-              Matching email addresses won’t link accounts. Existing users must
-              sign in locally or use their linked SSO account.
-            </p>
-            <SettingSwitch
-              form={form}
-              path="general.oidc.requireEmailVerified"
-              label="Require verified email"
-              hint="The provider must confirm the address first. Turn off only if you trust every account your provider can create."
-            />
-            <SettingSwitch
-              form={form}
-              path="general.oidc.enforceSso"
-              label="OIDC auto-login"
-              hint={
-                <>
-                  Go straight to the provider. For password sign-in, visit{' '}
-                  <code className="break-all">{LOCAL_SIGN_IN_PATH}</code>.
-                </>
-              }
-            />
-          </div>
-        )}
-      </CardContent>
-    </Card>
+    <SettingsCard id="single-sign-on" title="Single sign-on (OIDC)">
+      <SettingSwitch path="general.oidc.enabled" label="Enable OIDC sign-in" />
+      {values.general.oidc.enabled && (
+        <div className="space-y-4 rounded-xl border bg-muted/30 p-4">
+          <SettingInput
+            path="general.oidc.issuer"
+            label="Issuer URL"
+            placeholder="https://idp.example.com"
+            hint={
+              <>
+                Flare discovers the provider&apos;s endpoints from{' '}
+                <code>{'{issuer}'}/.well-known/openid-configuration</code>.
+              </>
+            }
+          />
+          <SettingInput path="general.oidc.clientId" label="Client ID" />
+          <SettingInput
+            path="general.oidc.clientSecret"
+            label="Client secret"
+            type="password"
+          />
+          <SettingInput
+            path="general.oidc.buttonText"
+            label="Sign-in button text"
+            placeholder="Sign in with SSO"
+          />
+          <SettingSwitch
+            path="general.oidc.autoProvision"
+            label="Auto-provision users"
+            hint="Create an account on the first SSO sign-in."
+          />
+          <p className="max-w-prose text-pretty text-sm leading-relaxed text-muted-foreground">
+            Matching email addresses won’t link accounts. Existing users must
+            sign in locally or use their linked SSO account.
+          </p>
+          <SettingSwitch
+            path="general.oidc.requireEmailVerified"
+            label="Require verified email"
+            hint="The provider must confirm the address first. Turn off only if you trust every account your provider can create."
+          />
+          <SettingSwitch
+            path="general.oidc.enforceSso"
+            label="OIDC auto-login"
+            hint={
+              <>
+                Go straight to the provider. For password sign-in, visit{' '}
+                <code className="break-all">{LOCAL_SIGN_IN_PATH}</code>.
+              </>
+            }
+          />
+        </div>
+      )}
+    </SettingsCard>
   )
 }
 
 function McpServerCard({
-  form,
   buildInfo,
   mcpUrl,
 }: {
-  form: SettingsForm
   buildInfo: BuildInfo
   mcpUrl: string
 }) {
-  const { can, change, isChanged, savedConfig, workingConfig } = form
-  const { mcp } = workingConfig.settings.general
+  const { can, change, isChanged, saved, values } = useSettingsForm()
+  const { mcp } = values.general
   // Turning administration through MCP off takes its permissions from every
   // agent for good, so that waits for a confirmation.
   const [confirmingAdministrationOff, setConfirmingAdministrationOff] =
     useState(false)
 
   return (
-    <Card id="mcp-server" className="scroll-mt-28">
-      <CardHeader>
-        <CardTitle>MCP server</CardTitle>
-        <CardDescription className="text-pretty">
-          Connect AI agents like Claude Code, Cursor and Codex to Flare.
-        </CardDescription>
-      </CardHeader>
-      <CardContent className="space-y-6">
-        <SettingSwitch
-          form={form}
-          path="general.mcp.enabled"
-          label="Enable the MCP server"
-          hint="Users sign in or provide a token. Agents can only do what both the connection and the user’s role allow."
-        />
-        {mcp.enabled && (
-          <>
-            <SwitchRow
-              label="Allow administration through MCP"
-              hint={`Agents can manage users, roles, other users’ content and settings only with permission from both the connection and the account’s role.${can('administrator') ? '' : ' Only an administrator can change this.'}`}
-              changed={isChanged('general.mcp.administration')}
-              checked={mcp.administration}
-              disabled={!can('administrator')}
-              onCheckedChange={(checked) => {
-                // Only a saved grant has anything to take away.
-                if (!checked && savedConfig.settings.general.mcp.administration)
-                  setConfirmingAdministrationOff(true)
-                else change('general.mcp.administration', checked)
-              }}
-            />
-            <ConfirmDialog
-              open={confirmingAdministrationOff}
-              onOpenChange={setConfirmingAdministrationOff}
-              title="Turn off administration through MCP?"
-              description="Saving removes admin permissions from all agent connections and tokens. Turning this back on won’t restore them."
-              confirmLabel="Turn off"
-              destructive
-              onConfirm={() => change('general.mcp.administration', false)}
-            />
-          </>
-        )}
-        {mcp.enabled && (
-          <div className="space-y-2">
-            <Label htmlFor="mcp-server-url">Server URL</Label>
-            <div className="flex max-w-xl flex-col gap-2 sm:flex-row">
-              <Input
-                id="mcp-server-url"
-                readOnly
-                value={mcpUrl}
-                onFocus={(event) => event.currentTarget.select()}
-                className="font-mono text-xs"
-              />
-              <CopyButton
-                value={mcpUrl}
-                name="server URL"
-                label="Copy URL"
-                className="shrink-0"
-              />
-            </div>
-            {!reachableFromCloud(mcpUrl) && (
-              <p className="max-w-prose text-pretty text-sm leading-relaxed text-muted-foreground">
-                Claude and ChatGPT on the web need a public HTTPS address. Local
-                clients such as Claude Code, Cursor and VS Code can use this
-                one. Links that Flare gives agents use it too.
-              </p>
-            )}
-          </div>
-        )}
-        <div className="flex flex-wrap items-center gap-x-5 gap-y-2 [@media(pointer:coarse)]:[&>a]:py-1.5">
-          {/* Connections live in Integrations, which needs its own permission. */}
-          {savedConfig.settings.general.mcp.enabled && can('tokens.manage') && (
-            <Link
-              href={newIntentHref(
-                '/dashboard/profile?section=integrations#connections',
-                'agent'
-              )}
-              className={cn('text-sm', textLinkClassName)}
-            >
-              Connect an agent
-            </Link>
-          )}
-          <HandbookLink
-            href={getDocumentationUrl(buildInfo, 'guide/agents.html')}
-          >
-            Read the agents guide
-          </HandbookLink>
-        </div>
-      </CardContent>
-    </Card>
-  )
-}
-
-function FileStorageCard({
-  form,
-  buildInfo,
-}: {
-  form: SettingsForm
-  buildInfo: BuildInfo
-}) {
-  const { provider } = form.workingConfig.settings.general.storage
-  const providerChanged = form.isChanged('general.storage.provider')
-  return (
-    <Card id="file-storage" className="scroll-mt-28">
-      <CardHeader>
-        <CardTitle>File storage</CardTitle>
-      </CardHeader>
-      <CardContent className="space-y-6">
+    <SettingsCard
+      id="mcp-server"
+      title="MCP server"
+      description="Connect AI agents like Claude Code, Cursor and Codex to Flare."
+    >
+      <SettingSwitch
+        path="general.mcp.enabled"
+        label="Enable the MCP server"
+        hint="Users sign in or provide a token. Agents can only do what both the connection and the user’s role allow."
+      />
+      {mcp.enabled && (
+        <>
+          <SwitchRow
+            label="Allow administration through MCP"
+            hint={`Agents can manage users, roles, other users’ content and settings only with permission from both the connection and the account’s role.${can('administrator') ? '' : ' Only an administrator can change this.'}`}
+            changed={isChanged('general.mcp.administration')}
+            checked={mcp.administration}
+            disabled={!can('administrator')}
+            onCheckedChange={(checked) => {
+              // Only a saved grant has anything to take away.
+              if (!checked && saved.general.mcp.administration)
+                setConfirmingAdministrationOff(true)
+              else change('general.mcp.administration', checked)
+            }}
+          />
+          <ConfirmDialog
+            open={confirmingAdministrationOff}
+            onOpenChange={setConfirmingAdministrationOff}
+            title="Turn off administration through MCP?"
+            description="Saving removes admin permissions from all agent connections and tokens. Turning this back on won’t restore them."
+            confirmLabel="Turn off"
+            destructive
+            onConfirm={() => change('general.mcp.administration', false)}
+          />
+        </>
+      )}
+      {mcp.enabled && (
         <div className="space-y-2">
-          <Label>Storage provider</Label>
-          <div className="flex shrink-0 items-center gap-2">
-            <Select
-              value={provider}
-              onValueChange={(value) =>
-                form.change('general.storage.provider', value)
-              }
-            >
-              <SelectTrigger
-                aria-label="Storage provider"
-                aria-describedby={
-                  providerChanged ? 'storage-provider-change' : undefined
-                }
-                className={cn(providerChanged && changedFieldClassName)}
-              >
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="local">Local storage</SelectItem>
-                <SelectItem value="s3">S3 storage</SelectItem>
-              </SelectContent>
-            </Select>
-            {providerChanged && <ChangeIndicator />}
+          <Label htmlFor="mcp-server-url">Server URL</Label>
+          <div className="flex max-w-xl flex-col gap-2 sm:flex-row">
+            <Input
+              id="mcp-server-url"
+              readOnly
+              value={mcpUrl}
+              onFocus={(event) => event.currentTarget.select()}
+              className="font-mono text-xs"
+            />
+            <CopyButton
+              value={mcpUrl}
+              name="server URL"
+              label="Copy URL"
+              className="shrink-0"
+            />
           </div>
-          {providerChanged && (
-            <p
-              id="storage-provider-change"
-              className="max-w-prose text-pretty text-sm leading-relaxed text-muted-foreground"
-            >
-              Files already uploaded are not moved. Copy them to the new storage
-              first, or they stop opening.{' '}
-              <HandbookLink
-                href={getDocumentationUrl(
-                  buildInfo,
-                  'hosting/storage.html#changing-backend-or-bucket'
-                )}
-              >
-                How to move files
-              </HandbookLink>
+          {!reachableFromCloud(mcpUrl) && (
+            <p className="max-w-prose text-pretty text-sm leading-relaxed text-muted-foreground">
+              Claude and ChatGPT on the web need a public HTTPS address. Local
+              clients such as Claude Code, Cursor and VS Code can use this one.
+              Links that Flare gives agents use it too.
             </p>
           )}
         </div>
-        {provider === 's3' && <S3Settings form={form} />}
-        <MaxUploadSize form={form} />
-        <ExportLifetime form={form} />
-      </CardContent>
-    </Card>
+      )}
+      <div className="flex flex-wrap items-center gap-x-5 gap-y-2 [@media(pointer:coarse)]:[&>a]:py-1.5">
+        {/* Connections live in Integrations, which needs its own permission. */}
+        {saved.general.mcp.enabled && can('tokens.manage') && (
+          <Link
+            href={newIntentHref(
+              '/dashboard/profile?section=integrations#connections',
+              'agent'
+            )}
+            className={cn('text-sm', textLinkClassName)}
+          >
+            Connect an agent
+          </Link>
+        )}
+        <HandbookLink
+          href={getDocumentationUrl(buildInfo, 'guide/agents.html')}
+        >
+          Read the agents guide
+        </HandbookLink>
+      </div>
+    </SettingsCard>
   )
 }
 
-function S3Settings({ form }: { form: SettingsForm }) {
+function FileStorageCard({ buildInfo }: { buildInfo: BuildInfo }) {
+  const { values, isChanged } = useSettingsForm()
+  const { provider } = values.general.storage
+  const providerChanged = isChanged('general.storage.provider')
+  return (
+    <SettingsCard id="file-storage" title="File storage">
+      <div className="space-y-2">
+        <Label>Storage provider</Label>
+        <SettingSelect
+          path="general.storage.provider"
+          aria-label="Storage provider"
+          aria-describedby={
+            providerChanged ? 'storage-provider-change' : undefined
+          }
+          options={[
+            { value: 'local', label: 'Local storage' },
+            { value: 's3', label: 'S3 storage' },
+          ]}
+        />
+        {providerChanged && (
+          <p
+            id="storage-provider-change"
+            className="max-w-prose text-pretty text-sm leading-relaxed text-muted-foreground"
+          >
+            Files already uploaded are not moved. Copy them to the new storage
+            first, or they stop opening.{' '}
+            <HandbookLink
+              href={getDocumentationUrl(
+                buildInfo,
+                'hosting/storage.html#changing-backend-or-bucket'
+              )}
+            >
+              How to move files
+            </HandbookLink>
+          </p>
+        )}
+      </div>
+      {provider === 's3' && <S3Settings />}
+      <MaxUploadSize />
+      <ExportLifetime />
+    </SettingsCard>
+  )
+}
+
+function S3Settings() {
   return (
     <div className="space-y-4 rounded-xl border bg-muted/30 p-4">
       <SettingInput
-        form={form}
         path="general.storage.s3.bucket"
         label="S3 bucket"
         placeholder="my-bucket"
       />
       <SettingInput
-        form={form}
         path="general.storage.s3.region"
         label="Region"
         placeholder="us-east-1"
       />
       <SettingInput
-        form={form}
         path="general.storage.s3.accessKeyId"
         label="Access key ID"
         type="password"
         placeholder="AKIAXXXXXXXXXXXXXXXX"
       />
       <SettingInput
-        form={form}
         path="general.storage.s3.secretAccessKey"
         label="Secret access key"
         type="password"
       />
       <SettingInput
-        form={form}
         path="general.storage.s3.endpoint"
         label={
           <>
@@ -1228,7 +1121,6 @@ function S3Settings({ form }: { form: SettingsForm }) {
         hint="For S3-compatible services like MinIO or DigitalOcean Spaces."
       />
       <SettingSwitch
-        form={form}
         path="general.storage.s3.forcePathStyle"
         label="Force path style"
         hint="For services that expect endpoint/bucket/key URLs instead of a bucket subdomain."
@@ -1237,12 +1129,11 @@ function S3Settings({ form }: { form: SettingsForm }) {
   )
 }
 
-function MaxUploadSize({ form }: { form: SettingsForm }) {
-  const unlimited = Boolean(
-    form.workingConfig.settings.general.storage.maxUploadSize.unlimited
-  )
+function MaxUploadSize() {
+  const { values, isChanged, change } = useSettingsForm()
+  const unlimited = Boolean(values.general.storage.maxUploadSize.unlimited)
   const unlimitedPath = 'general.storage.maxUploadSize.unlimited'
-  const unlimitedChanged = form.isChanged(unlimitedPath)
+  const unlimitedChanged = isChanged(unlimitedPath)
   return (
     <div className="space-y-3">
       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -1257,7 +1148,7 @@ function MaxUploadSize({ form }: { form: SettingsForm }) {
           <Switch
             id="max-upload-size-unlimited"
             checked={unlimited}
-            onCheckedChange={(checked) => form.change(unlimitedPath, checked)}
+            onCheckedChange={(checked) => change(unlimitedPath, checked)}
             className={cn(unlimitedChanged && changedFieldClassName)}
           />
           {unlimitedChanged && <ChangeIndicator />}
@@ -1265,7 +1156,6 @@ function MaxUploadSize({ form }: { form: SettingsForm }) {
       </div>
       {!unlimited && (
         <SettingSize
-          form={form}
           path="general.storage.maxUploadSize"
           label="Maximum upload size"
           units={['MB', 'GB', 'TB']}
@@ -1278,48 +1168,30 @@ function MaxUploadSize({ form }: { form: SettingsForm }) {
 }
 
 /** A lifetime saved through the API need not be one of the choices. */
-function lifetimeLabel(hours: number) {
-  const choice = EXPORT_LIFETIME_CHOICES.find((item) => item.hours === hours)
-  if (choice) return choice.label
+function customLifetimeLabel(hours: number) {
   return hours % 24 === 0
     ? `${hours / 24} days`
     : `${hours} ${hours === 1 ? 'hour' : 'hours'}`
 }
 
-function ExportLifetime({ form }: { form: SettingsForm }) {
-  const hours = form.workingConfig.settings.general.storage.exportLifetimeHours
-  const changed = form.isChanged('general.storage.exportLifetimeHours')
+function ExportLifetime() {
+  const { values } = useSettingsForm()
+  const hours = values.general.storage.exportLifetimeHours
   const choices = EXPORT_LIFETIME_CHOICES.some((item) => item.hours === hours)
     ? EXPORT_LIFETIME_CHOICES
-    : [...EXPORT_LIFETIME_CHOICES, { hours, label: lifetimeLabel(hours) }].sort(
-        (a, b) => a.hours - b.hours
-      )
+    : [
+        ...EXPORT_LIFETIME_CHOICES,
+        { hours, label: customLifetimeLabel(hours) },
+      ].sort((a, b) => a.hours - b.hours)
   return (
     <div className="space-y-2">
       <Label htmlFor="export-lifetime">Keep finished data exports for</Label>
-      <div className="flex shrink-0 items-center gap-2">
-        <Select
-          value={String(hours)}
-          onValueChange={(value) =>
-            form.change('general.storage.exportLifetimeHours', Number(value))
-          }
-        >
-          <SelectTrigger
-            id="export-lifetime"
-            className={cn('w-40', changed && changedFieldClassName)}
-          >
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent>
-            {choices.map((choice) => (
-              <SelectItem key={choice.hours} value={String(choice.hours)}>
-                {choice.label}
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
-        {changed && <ChangeIndicator />}
-      </div>
+      <SettingSelect
+        id="export-lifetime"
+        className="w-40"
+        path="general.storage.exportLifetimeHours"
+        options={choices.map(({ hours, label }) => ({ value: hours, label }))}
+      />
       <p className="max-w-prose text-pretty text-sm leading-relaxed text-muted-foreground">
         Exports use storage until deleted and don’t count toward quotas.
       </p>
@@ -1327,51 +1199,45 @@ function ExportLifetime({ form }: { form: SettingsForm }) {
   )
 }
 
-function StorageQuotasCard({ form }: { form: SettingsForm }) {
-  const quotasOn = form.workingConfig.settings.general.storage.quotas.enabled
+function StorageQuotasCard() {
+  const { values, can } = useSettingsForm()
+  const quotasOn = values.general.storage.quotas.enabled
   return (
-    <Card id="storage-quotas" className="scroll-mt-28">
-      <CardHeader>
-        <CardTitle>Storage quotas</CardTitle>
-      </CardHeader>
-      <CardContent className="space-y-6">
-        <SettingSwitch
-          form={form}
-          path="general.storage.quotas.enabled"
-          label="User quotas"
+    <SettingsCard id="storage-quotas" title="Storage quotas">
+      <SettingSwitch
+        path="general.storage.quotas.enabled"
+        label="User quotas"
+      />
+      <div className="space-y-2">
+        <Label className={cn(!quotasOn && 'text-muted-foreground')}>
+          Data quota per user
+        </Label>
+        <SettingSize
+          path="general.storage.quotas.default"
+          label="Data quota per user"
+          units={['MB', 'GB']}
+          disabled={!quotasOn}
+          placeholder="500"
         />
-        <div className="space-y-2">
-          <Label className={cn(!quotasOn && 'text-muted-foreground')}>
-            Data quota per user
-          </Label>
-          <SettingSize
-            form={form}
-            path="general.storage.quotas.default"
-            label="Data quota per user"
-            units={['MB', 'GB']}
-            disabled={!quotasOn}
-            placeholder="500"
-          />
-          <p className="max-w-prose text-pretty text-sm leading-relaxed text-muted-foreground">
-            Applies to everyone except users with “Bypass storage quota”.
-            {form.can('roles.manage') && (
-              <>
-                {' '}
-                <Link
-                  href="/dashboard/roles"
-                  className={cn(
-                    textLinkClassName,
-                    '[@media(pointer:coarse)]:inline-block [@media(pointer:coarse)]:leading-6'
-                  )}
-                >
-                  Manage roles
-                </Link>
-              </>
-            )}
-          </p>
-        </div>
-      </CardContent>
-    </Card>
+        <p className="max-w-prose text-pretty text-sm leading-relaxed text-muted-foreground">
+          Applies to everyone except users with “Bypass storage quota”.
+          {can('roles.manage') && (
+            <>
+              {' '}
+              <Link
+                href="/dashboard/roles"
+                className={cn(
+                  textLinkClassName,
+                  '[@media(pointer:coarse)]:inline-block [@media(pointer:coarse)]:leading-6'
+                )}
+              >
+                Manage roles
+              </Link>
+            </>
+          )}
+        </p>
+      </div>
+    </SettingsCard>
   )
 }
 
@@ -1467,32 +1333,30 @@ function FaviconCard({
   )
 }
 
-function ClassicColors({ form }: { form: SettingsForm }) {
-  const { change, workingConfig } = form
-  const handleCustomColorsChange = (colors: Partial<ColorConfig>) => {
-    change('appearance.customColors', {
-      ...workingConfig.settings.appearance.customColors,
-      ...colors,
-    })
-  }
-
+function ClassicColors() {
+  const { change, values } = useSettingsForm()
   return (
     <details className="rounded-xl border bg-card p-5" id="classic-colors">
       <summary className="cursor-pointer text-lg font-semibold tracking-tight">
         Classic color controls
       </summary>
       <p className="my-4 text-sm text-muted-foreground">
-        {workingConfig.settings.customization.published.theme.enabled
+        {values.customization.published.theme.enabled
           ? 'The published studio theme sets the colors. To use these, turn off Use studio theme and publish.'
           : 'Classic colors use one palette. Use the studio theme for separate light and dark palettes.'}
       </p>
       <fieldset
-        disabled={workingConfig.settings.customization.published.theme.enabled}
+        disabled={values.customization.published.theme.enabled}
         className="min-w-0 disabled:opacity-50"
       >
         <ThemeCustomizer
-          onColorChange={handleCustomColorsChange}
-          initialColors={workingConfig.settings.appearance.customColors}
+          onColorChange={(colors) =>
+            change('appearance.customColors', {
+              ...values.appearance.customColors,
+              ...colors,
+            })
+          }
+          initialColors={values.appearance.customColors}
         />
       </fieldset>
       <p className="mt-4 text-sm leading-relaxed text-muted-foreground">
@@ -1503,8 +1367,9 @@ function ClassicColors({ form }: { form: SettingsForm }) {
   )
 }
 
-function CustomStyles({ form }: { form: SettingsForm }) {
-  if (!form.can(CUSTOM_STYLES_PERMISSION)) return null
+function CustomStyles() {
+  const { can } = useSettingsForm()
+  if (!can(CUSTOM_STYLES_PERMISSION)) return null
   return (
     <details
       id="advanced-styles"
@@ -1518,14 +1383,12 @@ function CustomStyles({ form }: { form: SettingsForm }) {
       </p>
       <div className="mt-5 space-y-6">
         <CodeCard
-          form={form}
           path="advanced.customCSS"
           title="Custom CSS"
           icon={Code}
           language="css"
         />
         <CodeCard
-          form={form}
           path="advanced.customHead"
           title="Head HTML"
           description="Inserted in the page head before custom CSS."
@@ -1561,14 +1424,12 @@ function PlainCodeField({ label, value, onChange, className }: CodeFieldProps) {
 }
 
 function CodeCard({
-  form,
   path,
   title,
   description,
   icon: Icon,
   language,
 }: {
-  form: SettingsForm
   path: 'advanced.customCSS' | 'advanced.customHead'
   title: string
   description?: string
@@ -1577,7 +1438,8 @@ function CodeCard({
 }) {
   const { resolvedTheme } = useTheme()
   const [open, setOpen] = useState(false)
-  const changed = form.isChanged(path)
+  const { values, isChanged, change } = useSettingsForm()
+  const changed = isChanged(path)
   return (
     <Card>
       <CardHeader className="items-start gap-3 space-y-0 sm:flex-row sm:justify-between">
@@ -1608,9 +1470,9 @@ function CodeCard({
           <Suspense fallback={<div className="h-[202px]" />}>
             <CodeField
               label={title}
-              value={String(readPath(form.workingConfig.settings, path))}
+              value={String(readPath(values, path))}
               language={language}
-              onChange={(value) => form.change(path, value)}
+              onChange={(value) => change(path, value)}
               theme={resolvedTheme === 'light' ? 'light' : 'dark'}
               className={cn(
                 'overflow-hidden rounded-md border text-sm',
@@ -1675,40 +1537,5 @@ function NoAccessNote({ area }: { area: 'appearance' | 'email' }) {
     <p className="rounded-xl border bg-card p-5 text-sm text-muted-foreground">
       Your roles don’t include {area} settings. Ask an administrator for access.
     </p>
-  )
-}
-
-/** Keep the actions in reach without covering the end of the form or footer. */
-function UnsavedSettingsBar({
-  description,
-  busy,
-  isSaving,
-  onDiscard,
-  onSave,
-}: {
-  description: string
-  busy: boolean
-  isSaving: boolean
-  onDiscard: () => void
-  onSave: () => void
-}) {
-  return (
-    <SaveBar
-      sticky
-      role="status"
-      tone="unsaved"
-      title="Unsaved changes"
-      description={description}
-      className="editor-save-bar mx-auto max-w-3xl"
-    >
-      <Button variant="outline" onClick={onDiscard} disabled={busy}>
-        <XCircle />
-        Discard
-      </Button>
-      <Button onClick={onSave} disabled={busy}>
-        {isSaving ? <Icons.spinner className="animate-spin" /> : <Save />}
-        {isSaving ? 'Saving…' : 'Save settings'}
-      </Button>
-    </SaveBar>
   )
 }
