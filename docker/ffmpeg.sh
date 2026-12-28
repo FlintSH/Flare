@@ -105,7 +105,7 @@ demuxers=mov,matroska,avi,ogg,mpegts,flv,dv,$(
   --enable-protocol=file,pipe,http,https \
   --enable-filter=scale,setsar,crop \
   --enable-encoder=png,rawvideo --enable-muxer=image2pipe,rawvideo \
-  --optflags=-O2 \
+  --optflags=-Os \
   --extra-cflags="${flags[*]} -ffunction-sections -fdata-sections -fno-unwind-tables -fno-asynchronous-unwind-tables" \
   --extra-ldflags='-Wl,--gc-sections -Wl,-z,pack-relative-relocs' \
   "${configure[@]}" > "$work/configure.log" || {
