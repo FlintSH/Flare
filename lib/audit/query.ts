@@ -3,6 +3,7 @@ import { z } from 'zod'
 
 import { isoDateTimeWithOffset } from '@/lib/utils/iso-datetime'
 
+import type { Words } from './models'
 import { AUDIT_OUTCOMES } from './types'
 
 const filter = z.string().trim().max(200).optional()
@@ -32,25 +33,20 @@ export const auditQuerySchema = z
 /** The filters `GET /api/audit` accepts; it rejects any other query key. */
 export type AuditQuery = z.infer<typeof auditQuerySchema>
 
-const EXACT_FILTERS = [
-  'category',
-  'action',
-  'outcome',
-  'actorId',
-  'targetId',
-  'requestId',
-] as const
+const EXACT_FILTERS =
+  'category action outcome actorId targetId requestId'.split(
+    ' '
+  ) as Words<'category action outcome actorId targetId requestId'>[]
+const SEARCH_FIELDS = 'action actorName targetName targetId requestId'.split(
+  ' '
+)
 
 export function auditWhere(filters: AuditQuery): Prisma.AuditEventWhereInput {
   const where: Prisma.AuditEventWhereInput = {}
   if (filters.q)
-    where.OR = [
-      'action',
-      'actorName',
-      'targetName',
-      'targetId',
-      'requestId',
-    ].map((key) => ({ [key]: { contains: filters.q, mode: 'insensitive' } }))
+    where.OR = SEARCH_FIELDS.map((key) => ({
+      [key]: { contains: filters.q, mode: 'insensitive' },
+    }))
   for (const key of EXACT_FILTERS) if (filters[key]) where[key] = filters[key]
   if (filters.from || filters.to)
     where.createdAt = {

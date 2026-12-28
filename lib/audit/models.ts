@@ -1,6 +1,10 @@
 import type { Prisma } from '@prisma/client'
 
 type Row = Record<string, unknown>
+export type Words<
+  S extends string,
+  Acc extends string = never,
+> = S extends `${infer W} ${infer R}` ? Words<R, Acc | W> : Acc | S
 
 export interface AuditedModel {
   category: string
@@ -71,6 +75,17 @@ const model = (
   extra?: Omit<AuditedModel, 'category' | 'target' | 'fields'>
 ): AuditedModel => ({ category, target, fields: fields.split(' '), ...extra })
 
+const unauditedGroups = [
+  'RecoveryCode PasskeyRecoveryCode EmailToken AuthChallenge AuthRateLimit EmailRateLimit LoginAttempt BrowserSession StorageDeletion Event AuditEvent VideoFrame Thumbnail',
+  'FileVisualIndex SearchIndexFailure SearchIndexActivity AgentTransfer DataExport OAuthClient OAuthCode AgentToken',
+] as const
+type CheckModels<T extends Prisma.ModelName> = T
+const unaudited = Object.fromEntries(
+  unauditedGroups.flatMap((group) =>
+    group.split(' ').map((name) => [name, null])
+  )
+) as Record<CheckModels<Words<(typeof unauditedGroups)[number]>>, null>
+
 /**
  * Every model, and whether and how its writes are audited. A model added to
  * the schema doesn't compile until it has an entry here.
@@ -139,38 +154,7 @@ export const auditedModels: Record<Prisma.ModelName, AuditedModel | null> = {
     'id clientName clientId userId scopes revokedAt revokedReason',
     { name: (row) => row.clientName }
   ),
-  // Not audited. Credentials and sign-in challenges stay out of the log, and
-  // rate limits are counters. Sign-ins, sessions, storage cleanup and file
-  // expiry jobs record their own events. The log doesn't record writes to
-  // itself. Video frames and thumbnails are made from a file when its preview is
-  // asked for, which that request records.
-  RecoveryCode: null,
-  PasskeyRecoveryCode: null,
-  EmailToken: null,
-  AuthChallenge: null,
-  AuthRateLimit: null,
-  EmailRateLimit: null,
-  LoginAttempt: null,
-  BrowserSession: null,
-  StorageDeletion: null,
-  Event: null,
-  AuditEvent: null,
-  VideoFrame: null,
-  Thumbnail: null,
-  // Derived from the file's bytes; the file's own events cover it.
-  FileVisualIndex: null,
-  SearchIndexFailure: null,
-  // What indexing is doing this second, for Settings.
-  SearchIndexActivity: null,
-  // Short-lived transfer URLs; the request that makes or uses one is audited.
-  AgentTransfer: null,
-  // A worker saves an export's progress every second; the requests that
-  // start, cancel and download one are audited.
-  DataExport: null,
-  // Agent sign-in. A registration is recorded by the request that made it,
-  // and codes and token pairs are credentials: only their connection is
-  // audited, above.
-  OAuthClient: null,
-  OAuthCode: null,
-  AgentToken: null,
+  // Not audited: credentials, challenges, counters, derived media, and OAuth
+  // tokens (their connection is audited above).
+  ...unaudited,
 }

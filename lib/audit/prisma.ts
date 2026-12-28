@@ -7,29 +7,23 @@ import { loggers } from '@/lib/logger'
 
 import { auditContext } from './context'
 import { configureAuditWriter, recordAudit, recordAuditMany } from './index'
-import { auditedModels } from './models'
+import { type Words, auditedModels } from './models'
 import type { AuditInput } from './types'
 
 /** How long events of reads wait when the database can't be reached. */
 const RETRY_MS = 500
 
-const eventColumns = Object.entries({
-  id: 'text',
-  createdAt: 'timestamp(3)',
-  action: 'text',
-  category: 'text',
-  outcome: 'text',
-  actorId: 'text',
-  actorName: 'text',
-  targetType: 'text',
-  targetId: 'text',
-  targetName: 'text',
-  requestId: 'text',
-  method: 'text',
-  route: 'text',
-  status: 'int',
-  details: 'jsonb',
-} satisfies Record<keyof Prisma.AuditEventCreateManyInput, string>)
+type ColName<S extends string> = S extends `${infer K}:${string}` ? K : S
+const EVENT_COLS =
+  'id createdAt:timestamp(3) action category outcome actorId actorName targetType targetId targetName requestId method route status:int details:jsonb' as const
+const eventColumns = EVENT_COLS.split(' ').map((col) => {
+  const [name, type = 'text'] = col.split(':')
+  return [name, type] as const
+})
+void (null as unknown as Record<
+  ColName<Words<typeof EVENT_COLS>>,
+  true
+> satisfies Record<keyof Prisma.AuditEventCreateManyInput, true>)
 const eventNames = eventColumns.map(([name]) => `"${name}"`).join(', ')
 
 /**
@@ -96,13 +90,9 @@ type Delegate = {
 }
 const WRITE_OP =
   /^(?:(?:create|update)(?:Many(?:AndReturn)?)?|upsert|delete(?:Many)?)$/
-const noisyFields = new Set([
-  'updatedAt',
-  'lastUsedAt',
-  'storageUsed',
-  'totpLastCounter',
-  'counter',
-])
+const noisyFields = new Set(
+  'updatedAt lastUsedAt storageUsed totpLastCounter counter'.split(' ')
+)
 
 function snapshot(row: Row | null | undefined, fields: readonly string[]): Row {
   if (!row) return {}
@@ -205,10 +195,9 @@ async function auditOperation(
       )
     ),
   ].filter((field) => !noisyFields.has(field))
-  const counters = new Set(definition.counters)
   if (
     operation.startsWith('update') &&
-    changedFields.every((field) => counters.has(field))
+    changedFields.every((field) => definition.counters?.includes(field))
   )
     return query(args)
   const snapshotClient = auditContext.getStore()?.transactionClient ?? base
@@ -287,12 +276,11 @@ async function auditOperation(
     })
     throw error
   }
-  const affected =
+  const count =
     result && typeof result === 'object' && 'count' in result
-      ? result.count
-      : undefined
-  if (affected === 0 || (Array.isArray(result) && !result.length)) return result
-  const count = affected ?? returned.length
+      ? (result.count as number)
+      : returned.length
+  if (!count) return result
   const previousById = new Map(before.map((row) => [identity(row), row]))
   const isDelete = operation.startsWith('delete')
   const isCreate = operation.startsWith('create')

@@ -1,4 +1,4 @@
-import type { Prisma } from '@prisma/client'
+import { Prisma } from '@prisma/client'
 import { z } from 'zod'
 
 import { readConfig } from '@/lib/config'
@@ -91,17 +91,15 @@ function invitePermission(access: UserAccess, own: boolean) {
   return null
 }
 
-function lockInvite(
+async function lockInvite(
   tx: Prisma.TransactionClient,
-  where: { id: string } | { tokenHash: string }
+  column: 'id' | 'tokenHash',
+  value: string
 ) {
-  return 'id' in where
-    ? tx.$queryRaw<
-        { id: string }[]
-      >`SELECT "id" FROM "Invite" WHERE "id" = ${where.id} FOR UPDATE`
-    : tx.$queryRaw<
-        { id: string }[]
-      >`SELECT "id" FROM "Invite" WHERE "tokenHash" = ${where.tokenHash} FOR UPDATE`
+  const [row] = await tx.$queryRaw<
+    { id: string }[]
+  >`SELECT "id" FROM "Invite" WHERE ${Prisma.raw(`"${column}"`)} = ${value} FOR UPDATE`
+  return row?.id
 }
 
 const presentRoles = (
@@ -303,17 +301,8 @@ export async function revokeInvite(actorId: string, id: string) {
   const { record, access } = await prisma.$transaction(async (tx) => {
     // Same lock order as registration: global role lock first, then the row.
     await lockRoleChanges(tx)
-    const invite = (await lockInvite(tx, { id })).length
-      ? await tx.invite.findUnique({
-          where: { id },
-          select: {
-            creatorId: true,
-            revokedAt: true,
-            expiresAt: true,
-            maxUses: true,
-            uses: true,
-          },
-        })
+    const invite = (await lockInvite(tx, 'id', id))
+      ? await tx.invite.findUnique({ where: { id }, select: inviteSelect })
       : null
     const permission =
       invite &&
@@ -327,10 +316,7 @@ export async function revokeInvite(actorId: string, id: string) {
     // paused links still report inviteStatus === 'active' and can be revoked.
     const record =
       inviteStatus(invite) !== 'active'
-        ? await tx.invite.findUniqueOrThrow({
-            where: { id },
-            select: inviteSelect,
-          })
+        ? invite
         : await tx.invite.update({
             where: { id },
             data: { revokedAt: new Date() },
@@ -342,25 +328,18 @@ export async function revokeInvite(actorId: string, id: string) {
 }
 
 /** Read-only preview for the registration page; registration rechecks under lock. */
-export async function inspectInvite(token: unknown): Promise<
-  | {
-      status: 'active'
-      inviterName: string | null
-      roles: { id: string; name: string; color: string }[]
-    }
-  | { status: Exclude<InviteLinkStatus, 'active'> }
-> {
-  if (!isLinkToken(token)) return { status: 'invalid' }
+export async function inspectInvite(token: unknown) {
+  if (!isLinkToken(token)) return { status: 'invalid' as const }
   const record = await prisma.invite.findUnique({
     where: { tokenHash: hashInviteToken(token) },
     select: inviteSelect,
   })
-  if (!record) return { status: 'invalid' }
+  if (!record) return { status: 'invalid' as const }
   const status = inviteStatus(record)
   if (status !== 'active') return { status }
   const creators = await getActingAccess([record.creatorId])
   if (!canStillInvite(creators.get(record.creatorId), record.roles))
-    return { status: 'paused' }
+    return { status: 'paused' as const }
   return {
     status,
     inviterName: record.creator.name,
@@ -377,10 +356,10 @@ export async function redeemInvite(
   token: unknown
 ) {
   if (!isLinkToken(token)) throw new InviteError('invalid')
-  const locked = await lockInvite(tx, { tokenHash: hashInviteToken(token) })
-  if (!locked.length) throw new InviteError('invalid')
+  const id = await lockInvite(tx, 'tokenHash', hashInviteToken(token))
+  if (!id) throw new InviteError('invalid')
   const invite = await tx.invite.findUniqueOrThrow({
-    where: { id: locked[0].id },
+    where: { id },
     select: {
       id: true,
       note: true,

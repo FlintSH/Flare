@@ -6,20 +6,51 @@ import { utc } from '@/lib/database/utc'
 import { loggers } from '@/lib/logger'
 import { withRequestScope } from '@/lib/runtime/request-scope'
 
-import { auditContext } from './context'
+import { type AuditContext, auditContext } from './context'
 import { auditedModels } from './models'
 import { auditText, sanitizeAuditDetails } from './sanitize'
-import type { AuditInput } from './types'
+import type { AuditInput, AuditOutcome } from './types'
 
-export {
-  markAuditOverload,
-  setAuditAction,
-  setAuditActor,
-  setAuditOutcome,
-  setAuditTarget,
-  skipAuditSuccess,
-} from './context'
 export type { AuditInput, AuditOutcome } from './types'
+
+function updateContext(patch: Partial<AuditContext>) {
+  const context = auditContext.getStore()
+  if (context) Object.assign(context, patch)
+}
+
+/** Called only after authenticating the identity, never from request parameters. */
+export const setAuditActor = ({
+  id,
+  name,
+  tokenId,
+}: {
+  id: string
+  name?: string | null
+  tokenId?: string
+}) => updateContext({ actorId: id, actorName: name ?? id, tokenId })
+
+export const setAuditTarget = ({
+  type,
+  id,
+  name,
+}: {
+  type: string
+  id?: string
+  name?: string
+}) => updateContext({ targetType: type, targetId: id, targetName: name })
+
+/** Preserve a security denial even when the HTTP response deliberately masks it as 404. */
+export const setAuditOutcome = (outcome: AuditOutcome) =>
+  updateContext({ outcome })
+
+/** Name the request by what it turned out to ask for. */
+export const setAuditAction = (action: string) => updateContext({ action })
+
+/** Record this request only if it is refused or fails. */
+export const skipAuditSuccess = () => updateContext({ skipSuccess: true })
+
+/** Leave a `503` sent because Flare is too busy out of the audit log. */
+export const markAuditOverload = () => updateContext({ overloaded: true })
 
 /** An event, and when it happened if it is written later than that. */
 type QueuedEvent = AuditInput & { createdAt?: Date }
