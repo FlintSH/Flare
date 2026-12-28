@@ -129,9 +129,9 @@ async function compileIntoBun(folder: string) {
       folder,
       ...serverEntries,
       '--bytecode',
-      // Compiling deeper functions too would save another 30 ms a start and add
-      // 2.5 MB to every update.
-      '--bytecode-depth=1',
+      // Cache each module. Parsing nested functions on first use instead of
+      // compiling them here saves 7 MB in the amd64 image.
+      '--bytecode-depth=0',
       '--format=esm',
       '--splitting',
       '--sourcemap=linked',
