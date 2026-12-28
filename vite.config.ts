@@ -82,7 +82,10 @@ function checkClientChunks(): Plugin {
 export default defineConfig({
   plugins: [
     react(),
-    babel({ presets: [reactCompilerPreset()] }),
+    babel({
+      presets: [reactCompilerPreset()],
+      parallel: process.env.NODE_ENV === 'production',
+    }),
     checkClientChunks(),
   ],
   resolve: {
