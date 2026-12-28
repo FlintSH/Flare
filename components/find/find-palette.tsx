@@ -9,10 +9,9 @@ import type { InstanceFeatures } from '@/lib/navigation/places'
 
 import { usePermissions } from '@/hooks/use-permissions'
 
-import { optionId, useChoice } from './find-choice'
+import { useFindChoice } from './find-choice'
 import { FindList } from './find-list'
 import { forgetLastFind, ownKeys, peekLastFind } from './find-memory'
-import { useFind } from './use-find'
 
 /**
  * What has focus, or, inside a panel that closes when search opens over it
@@ -40,8 +39,7 @@ function focusedOrItsButton() {
  */
 export function FindPalette({
   onClose,
-  features,
-  onManageTags,
+  ...options
 }: {
   /** `false` when it closes because you went somewhere: focus stays there. */
   onClose: (restoreFocus?: boolean) => void
@@ -74,16 +72,12 @@ export function FindPalette({
   const selectedOnFocus = useRef(false)
   const listId = useId()
 
-  const find = useFind({
-    query,
-    place: 'overlay',
-    features,
-    close,
-    leaving: () => {},
-    onManageTags,
-  })
-  const choice = useChoice(find, true, opened.row)
-  const { active } = choice
+  const choice = useFindChoice(
+    listId,
+    { ...options, query, place: 'overlay', close, leaving: () => {} },
+    opened.row
+  )
+  const { find, active } = choice
   const runActive = useEffectEvent(() => void active?.run())
   useEffect(() => {
     if (!enterWaiting.current || find.searching) return
@@ -172,7 +166,7 @@ export function FindPalette({
               aria-expanded
               aria-controls={listId}
               aria-autocomplete="list"
-              aria-activedescendant={optionId(listId, find, active?.value)}
+              aria-activedescendant={choice.activeId}
               autoComplete="off"
               autoCorrect="off"
               spellCheck={false}
@@ -217,9 +211,7 @@ export function FindPalette({
             </button>
           </div>
           <FindList
-            find={find}
-            id={listId}
-            active={active?.value}
+            choice={choice}
             onPick={(value) => {
               enterWaiting.current = false
               choice.pick(value)

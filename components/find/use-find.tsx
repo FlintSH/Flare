@@ -1,11 +1,4 @@
-import {
-  type Dispatch,
-  type ReactNode,
-  type SetStateAction,
-  useEffect,
-  useMemo,
-  useState,
-} from 'react'
+import { type ReactNode, useEffect, useMemo, useState } from 'react'
 
 import { FileType } from '@/types/components/file'
 import { useTheme } from 'next-themes'
@@ -13,16 +6,16 @@ import { useTheme } from 'next-themes'
 import { PERSONAL_APPEARANCE } from '@/components/customization/personal-appearance'
 import { copyAndSay } from '@/components/shared/copy-and-say'
 
-import { openFileSheet } from '@/lib/client/file-sheet'
+import { openFileSheet, openLinkSheet } from '@/lib/client/file-sheet'
 import { asLink, linkCarriesCredential, searchHold } from '@/lib/client/give'
 import { apiRequest, errorMessage } from '@/lib/client/request'
 import { LIBRARY_LISTS } from '@/lib/library/changes'
 import { type LibraryFilters, libraryHref } from '@/lib/library/contract'
 import {
   type Narrowing,
+  type NarrowingContext,
   isNarrowed,
   knownFileTypes,
-  suggestFilters,
 } from '@/lib/library/narrowing'
 import { type InstanceFeatures, placesFor } from '@/lib/navigation/places'
 import { startsFor } from '@/lib/navigation/starts'
@@ -41,16 +34,16 @@ import { useDebounced } from '@/hooks/use-debounced'
 import { useMatchCount } from '@/hooks/use-match-count'
 import { usePermissions } from '@/hooks/use-permissions'
 
-import { fileRow, typedGroups } from './find-groups'
+import { findGroups } from './find-groups'
 import { rememberFind } from './find-memory'
 
 const DEBOUNCE_MS = 150
 
-export type Lookup =
-  | { state: 'idle' }
-  | { state: 'loading'; previous: FindResults | null }
+type Lookup =
+  | { state: 'idle' | 'failed'; results: null }
+  /** The previous answer stays visible while the next one loads. */
+  | { state: 'loading'; results: FindResults | null }
   | { state: 'done'; query: string; results: FindResults }
-  | { state: 'failed' }
 
 export interface FindRow {
   value: string
@@ -97,70 +90,67 @@ export interface FindOptions {
   filters?: LibraryFilters
 }
 
-type Permissions = ReturnType<typeof usePermissions>
 type HoldReason = ReturnType<typeof searchHold>['reason']
-export type SuggestionContext = Parameters<typeof suggestFilters>[2]
-
-/** Whatever a row needs from the field it's listed under. */
-export interface RowContext {
-  user: Permissions['user']
-  query: string
-  trimmed: string
-  reason: HoldReason
-  inLibrary: boolean
-  onFiles: boolean
-  pathname: string
-  params: ReturnType<typeof useSearchParams>
-  filters?: LibraryFilters
-  narrow?: (changes: Narrowing) => void
-  /** `handsBack`: another address of this page returns the keys to the opener. */
-  go: (href: string, handsBack?: boolean) => void
-  close: (restoreFocus?: boolean) => void
-  leaving: () => void
-  onManageTags?: (start?: 'new') => void
-  openFile: (file: FileType) => void
-}
 
 /**
  * Every page and setting, and your files, links, folders and filters, for the
  * words in a search field. Typed words are searched once they could mean
  * something; pasted secrets, links and long text never are.
  */
-export function useFind({
-  query,
-  place,
-  features,
-  close,
-  leaving,
-  onManageTags,
-  narrow,
-  filters,
-}: FindOptions) {
+export function useFind(options: FindOptions) {
+  const ctx = useRowContext(options)
+  const { trimmed, reason, inLibrary, lookup } = ctx
+  const groups = findGroups(ctx)
+  const rows = groups.flatMap((group) => group.rows)
+  return {
+    groups,
+    rows,
+    choosable: rows.filter((row) => !row.stale),
+    /** Why the words aren't searched, if they aren't. */
+    reason,
+    linkNoted: ctx.linkNoted,
+    // Typed words that found nothing (and whose search didn't fail, which
+    // its group says): never shown for a secret, a link or long text.
+    nothingFound:
+      !!trimmed &&
+      (!reason || reason === 'short') &&
+      !rows.length &&
+      lookup.state !== 'loading' &&
+      lookup.state !== 'failed',
+    announcement: announce(trimmed, lookup.state, inLibrary, rows.length),
+    searching: lookup.state === 'loading',
+    answered: lookup.state === 'done',
+    busy: ctx.busy,
+    trimmed,
+    copy: copyLink,
+  }
+}
+
+/** Whatever a row needs from the field it's listed under. */
+export type RowContext = ReturnType<typeof useRowContext>
+
+function useRowContext(options: FindOptions) {
+  const { query, place, features, filters, close } = options
   const { user } = usePermissions()
   const { resolvedTheme } = useTheme()
   const inLibrary = place === 'library'
   const trimmed = query.trim()
-  const { go, openFile, onFiles, pathname, params } = useRowNavigation({
-    query,
-    remember: !!trimmed && !inLibrary,
-    close,
-    leaving,
-  })
+  const navigation = useRowNavigation(options, !!trimmed && !inLibrary)
   const [busy, setBusy] = useState(false)
   const places = features ? placesFor(user, features) : []
   const starts = features ? startsFor(user, places, features) : []
   // The compiler doesn't memoize this one: a long paste is scanned once here.
   const { reason, secret } = useMemo(() => searchHold(query), [query])
-  const carried =
+  const linkNoted =
     reason === 'link' ? linkCarriesCredential(asLink(trimmed) ?? '') : null
 
   // The filters words could mean come from the account's tags and file types.
   const canFiles = allows(user, 'viewFiles')
-  const context = useSuggestionContext(canFiles, filters?.types)
+  const suggestions = useSuggestionContext(canFiles, filters?.types)
 
   // Nothing to search when the role can list none of what's searched.
   const canSearch = canFiles || allows(user, 'viewLinks')
-  const { lookup, retry } = useLookup(trimmed, !!reason || !canSearch)
+  const search = useLookup(trimmed, !!reason || !canSearch)
   // A folder or filter hides the rest of the library from the grid, so the
   // library's field offers the matches from everywhere as well.
   const keptOut = useKeptOut(
@@ -173,115 +163,32 @@ export function useFind({
 
   // With nothing typed the overlay lists the newest files; the library's
   // field has the library right below it.
-  const recentRows = useRecentRows(openFile, inLibrary || Boolean(trimmed))
-
-  const ctx: RowContext = {
-    user,
-    query,
-    trimmed,
-    reason,
-    inLibrary,
-    onFiles,
-    pathname,
-    params,
-    filters,
-    narrow,
-    go,
-    close,
-    leaving,
-    onManageTags,
-    openFile,
-  }
+  const recentFiles = useRecentFiles(inLibrary || Boolean(trimmed))
   const saveTheme = useSaveTheme(setBusy, close)
 
-  const groups = trimmed
-    ? typedGroups(ctx, {
-        lookup,
-        canFiles,
-        context,
-        keptOut,
-        retry,
-        secret,
-        places,
-        // The theme row names the theme it switches to, once that's known.
-        starts: resolvedTheme
-          ? starts
-          : starts.filter((start) => start.id !== 'theme'),
-        theme: { resolved: resolvedTheme, save: saveTheme },
-      })
-    : recentGroups(recentRows)
-  const shown = lookup.state === 'loading' ? markStale(groups) : groups
-  const rows = shown.flatMap((group) => group.rows)
-  const choosable = rows.filter((row) => !row.stale)
-
   return {
-    groups: shown,
-    rows,
-    choosable,
-    /** Why the words aren't searched, if they aren't. */
-    reason,
-    ...listState({
-      trimmed,
-      reason,
-      rows,
-      lookup,
-      inLibrary,
-      carried,
-    }),
-    busy,
+    ...options,
+    ...navigation,
+    ...search,
+    user,
     trimmed,
-    copy: copyLink,
+    reason,
+    secret,
+    linkNoted,
+    inLibrary,
+    canFiles,
+    suggestions,
+    keptOut,
+    places,
+    // The theme row names the theme it switches to, once that's known.
+    starts: resolvedTheme
+      ? starts
+      : starts.filter((start) => start.id !== 'theme'),
+    resolvedTheme,
+    saveTheme,
+    recentFiles,
+    busy,
   }
-}
-
-/** With nothing typed the overlay lists the newest files. */
-const recentGroups = (rows: FindRow[]): FindGroup[] =>
-  rows.length ? [{ heading: 'Recent', rows }] : []
-
-/** What the list says about itself beside its rows. */
-function listState({
-  trimmed,
-  reason,
-  rows,
-  lookup,
-  inLibrary,
-  carried,
-}: {
-  trimmed: string
-  reason: HoldReason
-  rows: FindRow[]
-  lookup: Lookup
-  inLibrary: boolean
-  carried: string | null
-}) {
-  return {
-    linkNoted: carried,
-    // Typed words that found nothing (and whose search didn't fail, which
-    // its group says): never shown for a secret, a link or long text.
-    nothingFound:
-      !!trimmed &&
-      (!reason || reason === 'short') &&
-      !rows.length &&
-      lookup.state !== 'loading' &&
-      lookup.state !== 'failed',
-    announcement: announce(trimmed, lookup.state, inLibrary, rows.length),
-    searching: lookup.state === 'loading',
-    answered: lookup.state === 'done',
-  }
-}
-
-/** Results for earlier words can't be chosen while the new ones load. */
-function markStale(groups: FindGroup[]): FindGroup[] {
-  return groups.map((group) =>
-    RESULT_GROUPS.has(group.heading)
-      ? {
-          ...group,
-          rows: group.rows.map((row) =>
-            row.value.startsWith('do:') ? row : { ...row, stale: true }
-          ),
-        }
-      : group
-  )
 }
 
 /** Copies a link, and says whether it could. */
@@ -293,24 +200,18 @@ const copyLink = (link: string) =>
   })
 
 /** Where rows go: another page, or a file's sheet over this one. */
-function useRowNavigation({
-  query,
-  remember,
-  close,
-  leaving,
-}: {
-  query: string
+function useRowNavigation(
+  { query, close, leaving }: FindOptions,
   /** Whether a file opened from here is the search to come back to. */
   remember: boolean
-  close: (restoreFocus?: boolean) => void
-  leaving: () => void
-}) {
+) {
   const router = useRouter()
   const { user } = usePermissions()
   const pathname = usePathname()
   const params = useSearchParams()
   const onFiles = pathname === libraryHref()
 
+  /** `handsBack`: another address of this page returns the keys to the opener. */
   const go = (href: string, handsBack = onFiles) => {
     // The page you're on is already open, as it is: Files keeps its folder
     // and filters.
@@ -324,28 +225,26 @@ function useRowNavigation({
     router.push(href)
   }
 
-  const openFile = (file: FileType) => {
-    if (remember)
-      rememberFind({
-        query,
-        row: `file:${file.id}`,
-        at: Date.now(),
-        user: user?.id,
-      })
+  const beforeSheet = (row: string | null) => {
+    if (row) rememberFind({ query, row, at: Date.now(), user: user?.id })
     // Files stays as it was before typing, as for every other row.
     leaving()
     close(false)
+  }
+  const openFile = (file: FileType) => {
+    beforeSheet(remember ? `file:${file.id}` : null)
     openFileSheet(file.id)
   }
+  const openLink = (id: string) => {
+    beforeSheet(`link:${id}`)
+    openLinkSheet(id)
+  }
 
-  return { go, openFile, onFiles, pathname, params }
+  return { go, openFile, openLink, onFiles, pathname, params }
 }
 
 /** Saves the other theme as the account's own, then shows it. */
-function useSaveTheme(
-  setBusy: Dispatch<SetStateAction<boolean>>,
-  close: () => void
-) {
+function useSaveTheme(setBusy: (busy: boolean) => void, close: () => void) {
   const refreshAppearance = useAccountRefresh(PERSONAL_APPEARANCE)
   return async (themeMode: 'light' | 'dark') => {
     setBusy(true)
@@ -363,9 +262,6 @@ function useSaveTheme(
     setBusy(false)
   }
 }
-
-/** The groups a search answers, whose rows go stale when new words come. */
-const RESULT_GROUPS = new Set(['Files', 'Folders', 'Links'])
 
 /** What the status line says about the list. */
 function announce(
@@ -388,7 +284,7 @@ function announce(
 function useSuggestionContext(
   canFiles: boolean,
   chosenTypes: LibraryFilters['types'] | undefined
-): SuggestionContext {
+): NarrowingContext {
   // Suggestions are optional; search works without them.
   const tags = useAccountQuery<TagView[]>(LIBRARY_LISTS.tags, '/api/tags', {
     retry: false,
@@ -410,19 +306,11 @@ function useSuggestionContext(
 }
 
 /** The lookup a new set of words starts with. */
-function startLookup(current: Lookup, trimmed: string): Lookup {
-  // The last answer stays on screen while the next one comes.
-  return current.state === 'done' && current.query === trimmed
+function startLookup(trimmed: string, held: boolean, current?: Lookup): Lookup {
+  if (held) return { state: 'idle', results: null }
+  return current?.state === 'done' && current.query === trimmed
     ? current
-    : {
-        state: 'loading',
-        previous:
-          current.state === 'done'
-            ? current.results
-            : current.state === 'loading'
-              ? current.previous
-              : null,
-      }
+    : { state: 'loading', results: current?.results ?? null }
 }
 
 /**
@@ -435,15 +323,11 @@ function useLookup(trimmed: string, held: boolean) {
   // The words this lookup is for (and which try): none while they're held.
   const asked = held ? null : `${retry}\n${trimmed}`
   const [lookupFor, setLookupFor] = useState(asked)
-  const [lookup, setLookup] = useState<Lookup>(() =>
-    held ? { state: 'idle' } : startLookup({ state: 'idle' }, trimmed)
-  )
+  const [lookup, setLookup] = useState<Lookup>(() => startLookup(trimmed, held))
   // New words, or another try, start their lookup in the same render.
   if (lookupFor !== asked) {
     setLookupFor(asked)
-    setLookup((current) =>
-      held ? { state: 'idle' } : startLookup(current, trimmed)
-    )
+    setLookup((current) => startLookup(trimmed, held, current))
   }
 
   useEffect(() => {
@@ -457,7 +341,8 @@ function useLookup(trimmed: string, held: boolean) {
       }).then(
         (results) => setLookup({ state: 'done', query: trimmed, results }),
         () => {
-          if (!controller.signal.aborted) setLookup({ state: 'failed' })
+          if (!controller.signal.aborted)
+            setLookup({ state: 'failed', results: null })
         }
       )
     }, DEBOUNCE_MS)
@@ -499,15 +384,9 @@ function useKeptOut(
   )
 }
 
-export type Find = ReturnType<typeof useFind>
-
 /** The account's newest files, for the overlay before anything is typed. */
-function useRecentRows(
-  open: (file: FileType) => void,
-  /** Not shown (the library's field, or once there are words). */
-  skip: boolean
-): FindRow[] {
-  const { can, user } = usePermissions()
+function useRecentFiles(skip: boolean) {
+  const { can } = usePermissions()
   const [files, setFiles] = useState<FileType[]>([])
   const enabled = can('files.read') && !skip
   useEffect(() => {
@@ -521,6 +400,5 @@ function useRecentRows(
     )
     return () => controller.abort()
   }, [enabled])
-  const canCopy = allows(user, 'shareFiles')
-  return skip ? [] : files.map((file) => fileRow(file, open, canCopy))
+  return skip ? [] : files
 }

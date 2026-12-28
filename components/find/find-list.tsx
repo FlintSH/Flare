@@ -4,27 +4,23 @@ import { ShieldAlert } from 'lucide-react'
 
 import { cn } from '@/lib/utils'
 
-import type { Find, FindRow } from './use-find'
+import { type FindChoice, optionId } from './find-choice'
+import type { FindRow } from './use-find'
 
 /** The rows of a search, grouped, with the notes that explain an empty list. */
 export function FindList({
-  find,
-  id,
-  active,
-  onPick,
-  nothingFound = true,
+  choice,
+  onPick = choice.pick,
   className,
 }: {
-  find: Find
-  id: string
-  /** The row the keys are on. */
-  active: string | undefined
+  choice: FindChoice
   /** The pointer moved onto a row. */
-  onPick: (value: string) => void
-  /** Whether to say that nothing matched (the library's grid says so itself). */
-  nothingFound?: boolean
+  onPick?: (value: string) => void
   className?: string
 }) {
+  // Only the overlay says that nothing matched. The library's grid says so itself.
+  const { find, id, overlay } = choice
+  const active = choice.active?.value
   const list = useRef<HTMLDivElement>(null)
   // The row the keys are on stays in view.
   useEffect(() => {
@@ -32,7 +28,7 @@ export function FindList({
       ?.querySelector('[aria-selected="true"]')
       ?.scrollIntoView({ block: 'nearest' })
   }, [active])
-  // Options are numbered across groups, as `optionId` counts them.
+  // The first option in each group, counting across the entire list.
   const firsts: number[] = []
   let count = 0
   for (const group of find.groups) {
@@ -55,7 +51,7 @@ export function FindList({
           Possible secret. Nothing was searched.
         </p>
       )}
-      {nothingFound && find.reason === 'link' && !find.linkNoted && (
+      {overlay && find.reason === 'link' && !find.linkNoted && (
         <p className="px-3 py-6 text-center text-sm text-muted-foreground">
           Web addresses aren’t searched.
         </p>
@@ -67,7 +63,7 @@ export function FindList({
         </p>
       )}
       {/* Never echoes back a secret or a long text. */}
-      {nothingFound && find.nothingFound && (
+      {overlay && find.nothingFound && (
         <p className="px-3 py-6 text-center text-sm text-muted-foreground">
           No results for “{find.trimmed}”.
         </p>
@@ -92,7 +88,7 @@ export function FindList({
           {group.rows.map((row, index) => (
             <Option
               key={row.value}
-              id={`${id}-${firsts[at] + index}`}
+              id={optionId(id, firsts[at] + index)}
               row={row}
               selected={row.value === active}
               disabled={find.busy || Boolean(row.stale)}
