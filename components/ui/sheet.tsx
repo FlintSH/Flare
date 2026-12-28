@@ -4,29 +4,18 @@ import * as SheetPrimitive from '@radix-ui/react-dialog'
 import { type VariantProps, cva } from 'class-variance-authority'
 import { X } from 'lucide-react'
 
+import {
+  descriptionClassName,
+  overlayClassName as scrimClassName,
+  titleClassName,
+} from '@/components/ui/dialog-styles'
+import { styled } from '@/components/ui/styled'
+
 import { cn } from '@/lib/utils'
 
 const Sheet = SheetPrimitive.Root
 
 const SheetTrigger = SheetPrimitive.Trigger
-
-const SheetPortal = SheetPrimitive.Portal
-
-function SheetOverlay({
-  className,
-  ...props
-}: React.ComponentProps<typeof SheetPrimitive.Overlay>) {
-  return (
-    <SheetPrimitive.Overlay
-      data-flare-scrim=""
-      className={cn(
-        'fixed inset-0 z-50 bg-scrim backdrop-blur-sm data-[state=closed]:duration-150 data-[state=open]:duration-200 data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0',
-        className
-      )}
-      {...props}
-    />
-  )
-}
 
 const sheetVariants = cva(
   'fixed z-50 gap-4 border-border bg-overlay p-6 text-popover-foreground shadow-xl shadow-black/30 dark:shadow-black/70 data-[state=closed]:duration-150 data-[state=open]:duration-200 data-[state=open]:ease-out data-[state=closed]:ease-in data-[state=open]:animate-in data-[state=closed]:animate-out',
@@ -63,8 +52,11 @@ function SheetContent({
   ...props
 }: SheetContentProps) {
   return (
-    <SheetPortal>
-      <SheetOverlay className={overlayClassName} />
+    <SheetPrimitive.Portal>
+      <SheetPrimitive.Overlay
+        data-flare-scrim=""
+        className={cn(scrimClassName, overlayClassName)}
+      />
       <SheetPrimitive.Content
         className={cn(sheetVariants({ side }), className)}
         {...props}
@@ -78,38 +70,16 @@ function SheetContent({
         </SheetPrimitive.Close>
         {children}
       </SheetPrimitive.Content>
-    </SheetPortal>
+    </SheetPrimitive.Portal>
   )
 }
 
-function SheetTitle({
-  className,
-  ...props
-}: React.ComponentProps<typeof SheetPrimitive.Title>) {
-  return (
-    <SheetPrimitive.Title
-      className={cn(
-        'text-balance text-lg font-semibold tracking-tight text-foreground',
-        className
-      )}
-      {...props}
-    />
-  )
-}
-
-function SheetDescription({
-  className,
-  ...props
-}: React.ComponentProps<typeof SheetPrimitive.Description>) {
-  return (
-    <SheetPrimitive.Description
-      className={cn(
-        'text-pretty text-sm leading-relaxed text-muted-foreground',
-        className
-      )}
-      {...props}
-    />
-  )
-}
-
-export { Sheet, SheetTrigger, SheetContent, SheetTitle, SheetDescription }
+export const SheetTitle = styled(
+  SheetPrimitive.Title,
+  cn(titleClassName, 'text-foreground')
+)
+export const SheetDescription = styled(
+  SheetPrimitive.Description,
+  descriptionClassName
+)
+export { Sheet, SheetTrigger, SheetContent }
