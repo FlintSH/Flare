@@ -12,9 +12,18 @@ const api = routes('/[userUrlId]/[filename]/raw', {
 export const GET = api(
   (request, { params }: Context) =>
     withFileAdmission(request, async () => {
-      const grant = await authorizeFile(request, await params, 'content')
+      const grant = await authorizeFile(request, await params, 'content', {
+        isPaste: true,
+      })
       if (grant instanceof Response) return grant
-      return serveFile(request, grant.file, {
+      // Pastes are written as UTF-8. Include the charset in the type used
+      // for the ETag too, so browsers refresh copies cached without it.
+      const { file } = grant
+      const raw =
+        file.isPaste && file.mimeType === 'text/plain'
+          ? { ...file, mimeType: 'text/plain; charset=utf-8' }
+          : file
+      return serveFile(request, raw, {
         disposition: 'inline',
         sandbox: true,
         count: 'views',

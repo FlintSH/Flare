@@ -103,7 +103,9 @@ export function useMedia(ref: RefObject<HTMLMediaElement | null>) {
   const setVolume = (volume: number) => {
     const media = ref.current
     if (!media) return
-    const next = Math.min(Math.max(volume, 0), 1)
+    // Keep the same whole percentage the slider shows. Ten 0.1 steps down
+    // from full volume otherwise leave the player just above zero, unmuted.
+    const next = Math.round(Math.min(Math.max(volume, 0), 1) * 100) / 100
     media.volume = next
     media.muted = next === 0
   }

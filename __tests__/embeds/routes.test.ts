@@ -5,6 +5,7 @@ import {
   GET as readEmbed,
   PATCH as saveEmbed,
 } from '@/app/api/profile/embed/route'
+import { createApp } from '@/server/app'
 import { hashSync } from 'bcryptjs'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -72,6 +73,7 @@ vi.mock('@/lib/config', () => ({
 
 const DISCORD =
   'Mozilla/5.0 (compatible; Discordbot/2.0; +https://discordapp.com)'
+const app = createApp()
 const password = 'disposable-file-password'
 
 const image = {
@@ -128,6 +130,142 @@ beforeEach(() => {
 })
 
 describe('what a link-preview fetcher is sent', () => {
+  it.each([
+    [DISCORD, true],
+    ['Slackbot-LinkExpanding 1.0 (+https://api.slack.com/robots)', true],
+    ['TelegramBot (like TwitterBot)', true],
+    ['WhatsApp/2.23.20.0 A', false],
+    ['Twitterbot/1.0', false],
+  ] as const)(
+    'previews public shares for %s without forwarding unused passwords',
+    async (agent, bare) => {
+      const fetchShare = (name: string) =>
+        app.request(request(`/owner/${name}?password=unused`, agent))
+      const photo = await fetchShare('photo.png')
+      if (bare) {
+        expect(photo.status).toBe(307)
+        expect(photo.headers.get('location')).toBe('/owner/photo.png/raw')
+      } else {
+        const html = await photo.text()
+        expect(html).toContain(
+          '<meta name="twitter:image" content="https://flare.example/owner/photo.png/raw">'
+        )
+        expect(html).not.toContain('unused')
+      }
+
+      mocks.findFile.mockResolvedValue(video)
+      mocks.poster.mockResolvedValue({ width: 405, height: 720 })
+      const clip = await (await fetchShare('clip.mp4')).text()
+      expect(clip).toContain('<meta property="og:video:width" content="405">')
+      expect(clip).toContain('<meta property="og:video:height" content="720">')
+      expect(clip).not.toContain('unused')
+
+      mocks.findFile.mockResolvedValue({
+        ...image,
+        name: 'voice.ogg',
+        urlPath: '/owner/voice.ogg',
+        mimeType: 'audio/ogg',
+      })
+      const audio = await (await fetchShare('voice.ogg')).text()
+      expect(audio).toContain(
+        '<meta property="og:audio" content="https://flare.example/owner/voice.ogg/raw">'
+      )
+      expect(audio).not.toContain('unused')
+
+      mocks.findFile.mockResolvedValue({
+        ...image,
+        name: 'notes <a> & "b".txt',
+        urlPath: '/owner/notes.txt',
+        mimeType: 'text/plain',
+      })
+      const paste = await (await fetchShare('notes.txt')).text()
+      expect(paste).toContain(
+        '<meta property="og:title" content="notes &lt;a&gt; &amp; &quot;b&quot;.txt (2 MB)">'
+      )
+      expect(paste).not.toMatch(/unused|og:(image|video|audio)/)
+    }
+  )
+
+  it('does not disclose the stored address for a locked file found under a different spelling', async () => {
+    mocks.findFile.mockResolvedValueOnce(null).mockResolvedValue({
+      ...video,
+      name: 'private-clip.mp4',
+      urlPath: '/owner/private-clip.mp4',
+      password: hashSync(password, 4),
+    })
+    const response = await app.request(
+      request('/owner/private%20clip.mp4', DISCORD)
+    )
+    expect(response.status).toBe(200)
+    const html = await response.text()
+    expect(html).toContain('Protected file - Flare')
+    expect(html).not.toMatch(
+      /private-clip|Mira|og:(image|video)|thumbnail|oembed/i
+    )
+    expect(mocks.poster).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    { id: video.userId, permissions: ['files.read'] },
+    { id: 'moderator', permissions: ['content.read'] },
+  ])(
+    'never uses the session of $id to unlock a public preview',
+    async (user) => {
+      mocks.session.mockResolvedValue({ user })
+      const preview = (query = '') =>
+        app.request(request(`/owner/clip.mp4${query}`, 'Twitterbot/1.0'))
+      mocks.findFile.mockResolvedValue({
+        ...video,
+        password: hashSync(password, 4),
+      })
+      const locked = await (await preview()).text()
+      expect(locked).toContain('Protected file - Flare')
+      expect(locked).not.toMatch(/clip\.mp4|thumbnail|Mira|og:(video|image)/)
+      expect(mocks.poster).not.toHaveBeenCalled()
+      // An explicit password still has to be verified, even in this session.
+      const unlocked = await preview(`?password=${password}`)
+      expect(await unlocked.text()).toContain('property="og:video"')
+    }
+  )
+
+  it.each([
+    { visibility: 'PRIVATE' },
+    { uploadOptions: { expiresAt: '2000-01-01T00:00:00Z' } },
+  ])(
+    'hides restricted videos from the owner on /embed and crawler requests (%j)',
+    async (restriction) => {
+      mocks.session.mockResolvedValue({
+        user: { id: video.userId, permissions: ['files.read'] },
+      })
+      mocks.findFile.mockResolvedValue({ ...video, ...restriction })
+      for (const response of [
+        await embedOf('clip.mp4'),
+        await app.request(request('/owner/clip.mp4', DISCORD)),
+      ]) {
+        expect(response.status).toBe(404)
+        expect(await response.text()).toBe('')
+      }
+      expect(mocks.poster).not.toHaveBeenCalled()
+    }
+  )
+
+  it('withholds a video that expired while its frame was being prepared', async () => {
+    const now = Date.now()
+    const time = vi.spyOn(Date, 'now').mockReturnValue(now)
+    mocks.findFile.mockResolvedValue({
+      ...video,
+      uploadOptions: { expiresAt: new Date(now + 1000).toISOString() },
+    })
+    mocks.poster.mockImplementationOnce(async () => {
+      time.mockReturnValue(now + 1000)
+      return { width: 405, height: 720 }
+    })
+    const response = await embedOf('clip.mp4', DISCORD)
+    expect(mocks.poster).toHaveBeenCalledOnce()
+    expect(response.status).toBe(404)
+    expect(await response.text()).toBe('')
+  })
+
   it('redirects an app that shows images on their own to the image', async () => {
     const response = await embedOf('photo.png', DISCORD)
     expect(response.status).toBe(307)
@@ -329,6 +467,54 @@ describe('the media address', () => {
 describe('oEmbed', () => {
   const lookup = (url: string, format = 'json') =>
     oembed(request(`/api/oembed?${new URLSearchParams({ url, format })}`))
+
+  it('resolves a canonical share link under the configured base path', async () => {
+    vi.stubEnv('NEXTAUTH_URL', 'https://flare.example/files/')
+    const response = await lookup(
+      'https://FLARE.example:443/files/owner//photo.png/?v=2#link'
+    )
+    expect(response.status).toBe(200)
+    expect(mocks.findFile).toHaveBeenCalledWith(
+      expect.objectContaining({ where: { urlPath: '/owner/photo.png' } })
+    )
+  })
+
+  it('does not describe local files for other origins or non-share addresses', async () => {
+    for (const url of [
+      'https://elsewhere.example/owner/photo.png',
+      '//elsewhere.example/owner/photo.png',
+      'ftp://flare.example/owner/photo.png',
+      'https://someone@flare.example/owner/photo.png',
+      '/u/shortcode',
+      '/dashboard/files',
+      '/owner/photo%2Fraw',
+    ])
+      expect((await lookup(url)).status, url).toBe(404)
+    expect(mocks.findFile).not.toHaveBeenCalled()
+  })
+
+  it('withholds a file that expired while loading its card', async () => {
+    const now = Date.now()
+    const time = vi.spyOn(Date, 'now').mockReturnValue(now)
+    mocks.findFile.mockResolvedValue({
+      ...image,
+      uploadOptions: { expiresAt: new Date(now + 1000).toISOString() },
+      user: {
+        name: 'Mira',
+        preferences: { embed: { mode: 'rich' } },
+      },
+    })
+    vi.spyOn(
+      await import('@/lib/permissions/server'),
+      'getUserAccess'
+    ).mockImplementationOnce(async () => {
+      time.mockReturnValue(now + 1000)
+      return { roles: [], permissions: ['files.share'] }
+    })
+    const response = await lookup('/owner/photo.png')
+    expect(response.status).toBe(404)
+    expect(await response.json()).toEqual({ error: 'Not found' })
+  })
 
   it("describes a public file with the card's own lines", async () => {
     mocks.sharing = { authorTemplate: '{{uploader}}' }

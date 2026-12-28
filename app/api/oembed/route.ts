@@ -4,8 +4,10 @@ import { requestOrigin } from '@/lib/embeds/origin'
 import { ownerEmbed } from '@/lib/embeds/owner'
 import { findFile } from '@/lib/files/delivery'
 import { expiryPassed } from '@/lib/files/expiry-notice'
+import { canonicalPath } from '@/lib/http/canonical-path'
 import { HttpError } from '@/lib/http/errors'
 import { routes } from '@/lib/http/route'
+import { isSharePagePath } from '@/lib/middleware/constants'
 
 const api = routes('/api/oembed')
 
@@ -13,10 +15,19 @@ const api = routes('/api/oembed')
 function shareLink(url: string | null, origin: string) {
   if (!url) return null
   try {
-    const { pathname } = new URL(url, origin)
+    const base = new URL(`${origin}/`)
+    const link = new URL(url, base)
+    if (
+      link.origin !== base.origin ||
+      link.username ||
+      link.password ||
+      !link.pathname.startsWith(base.pathname)
+    )
+      return null
+    const path = `/${link.pathname.slice(base.pathname.length)}`
+    const pathname = canonicalPath(path) ?? path
+    if (!isSharePagePath(pathname) || /%00|%2f/i.test(pathname)) return null
     const segments = pathname.split('/')
-    if (segments.length !== 3 || !segments[1] || !segments[2]) return null
-    if (pathname.includes('%00')) return null
     return {
       userUrlId: decodeURIComponent(segments[1]),
       filename: decodeURIComponent(segments[2]),
@@ -48,11 +59,9 @@ export const GET = api(async (request) => {
   )
     throw new HttpError(404, 'Not found')
   const appearance = (await getConfig()).settings.customization.published
-  const { card } = fileEmbedCard(
-    file,
-    appearance,
-    await ownerEmbed(file, appearance.sharing)
-  )
+  const personal = await ownerEmbed(file, appearance.sharing)
+  if (expiryPassed(file.uploadOptions)) throw new HttpError(404, 'Not found')
+  const { card } = fileEmbedCard(file, appearance, personal)
   return {
     version: '1.0',
     type: 'link',

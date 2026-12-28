@@ -48,18 +48,18 @@ export const GET = api(
   async (request, { params }: Context) => {
     const { userUrlId, filename } = await params
     const password = new URL(request.url).searchParams.get('password')
-    const [session, file, config, storage] = await Promise.all([
-      getAccessSession(),
+    const [file, config, storage] = await Promise.all([
       findFile({ userUrlId, filename }, embedFileFields),
       getConfig(),
       getStorageProvider(),
+      // Attribute the audit event, but never grant a preview session privileges.
+      getAccessSession(),
     ])
     if (!file) return new Response(null, { status: 404, headers })
     setAuditTarget({ type: 'file', id: file.id, name: file.name })
-    const access = await checkFileAccess(file, session, password, {
+    const access = await checkFileAccess(file, null, password, {
       requester: clientNetwork(request.headers),
     })
-    if (!access.allowed) setAuditOutcome('denied')
     const appearance = config.settings.customization.published
     const videoFrame =
       access.allowed && fileKind(file).kind === 'video'
@@ -79,6 +79,7 @@ export const GET = api(
       videoFrame,
       crawler: identifyCrawler(request.headers.get('user-agent')),
     })
+    if (!access.allowed || embed.kind === 'missing') setAuditOutcome('denied')
     if (embed.kind === 'missing')
       return new Response(null, { status: 404, headers })
     if (embed.kind === 'redirect')

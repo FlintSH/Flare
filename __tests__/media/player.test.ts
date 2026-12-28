@@ -60,6 +60,16 @@ const button = (name: string | RegExp) => screen.getByRole('button', { name })
 const slider = (name: string) =>
   screen.getByRole('slider', { name }) as HTMLInputElement
 
+// jsdom doesn't lay out the track or implement pointer capture.
+function seekTrack() {
+  const track = slider('Seek').parentElement!
+  track.setPointerCapture = vi.fn()
+  vi.spyOn(track, 'getBoundingClientRect').mockReturnValue(
+    new DOMRect(0, 0, 100, 20)
+  )
+  return track
+}
+
 beforeEach(() => {
   // The timeline reads the position every frame while media plays.
   vi.stubGlobal('requestAnimationFrame', () => 0)
@@ -150,6 +160,36 @@ describe('AudioPlayer', () => {
     expect(audio.currentTime).toBe(0)
   })
 
+  it('only scrubs with the finger that started the drag', async () => {
+    const { audio, announce } = open()
+    await announce('loadedmetadata', { duration: 100 })
+    const track = seekTrack()
+    const finger = { pointerType: 'touch', pointerId: 1, isPrimary: true }
+    const other = { pointerType: 'touch', pointerId: 2, isPrimary: false }
+    fireEvent.pointerDown(track, { ...finger, button: 0, clientX: 20 })
+    expect(audio.currentTime).toBe(20)
+    fireEvent.pointerDown(track, { ...other, button: 0, clientX: 75 })
+    fireEvent.pointerMove(track, { ...other, clientX: 80 })
+    fireEvent.pointerUp(track, { ...other, clientX: 80 })
+    expect(audio.currentTime).toBe(20)
+    fireEvent.pointerMove(track, { ...finger, clientX: 40 })
+    expect(audio.currentTime).toBe(40)
+    fireEvent.pointerUp(track, { ...finger, clientX: 40 })
+    fireEvent.pointerMove(track, { ...finger, clientX: 60 })
+    expect(audio.currentTime).toBe(40)
+  })
+
+  it('stops scrubbing when the track loses pointer capture', async () => {
+    const { audio, announce } = open()
+    await announce('loadedmetadata', { duration: 100 })
+    const track = seekTrack()
+    const pointer = { pointerType: 'mouse', pointerId: 1, isPrimary: true }
+    fireEvent.pointerDown(track, { ...pointer, button: 0, clientX: 20 })
+    fireEvent.lostPointerCapture(track, pointer)
+    fireEvent.pointerMove(track, { ...pointer, clientX: 50 })
+    expect(audio.currentTime).toBe(20)
+  })
+
   it('mutes, and unmuting a silent player makes it audible', async () => {
     const { audio } = open()
     await act(async () => fireEvent.click(button('Mute')))
@@ -163,6 +203,19 @@ describe('AudioPlayer', () => {
     expect(button('Unmute')).toBeTruthy()
     await act(async () => fireEvent.click(button('Unmute')))
     expect(audio.volume).toBe(0.5)
+  })
+
+  it('reaches silence on the last keyboard volume step', () => {
+    const { audio } = open()
+    const player = screen.getByRole('group')
+    for (let press = 0; press < 10; press++)
+      fireEvent.keyDown(player, { key: 'ArrowDown' })
+    expect(slider('Volume').getAttribute('aria-valuetext')).toBe('0%')
+    expect(audio.volume).toBe(0)
+    expect(audio.muted).toBe(true)
+    fireEvent.click(button('Unmute'))
+    expect(audio.volume).toBe(0.5)
+    expect(audio.muted).toBe(false)
   })
 
   it('steps through the speeds and shows the current one', async () => {
@@ -260,6 +313,16 @@ describe('VideoPlayer', () => {
     expect(ratio()).toBeCloseTo(720 / 1280, 3)
   })
 
+  it('keeps both clocks intact when they need separate lines', async () => {
+    const { video, announce } = open()
+    await announce('loadedmetadata', { duration: 3725 })
+    await act(async () => {
+      video.currentTime = 65
+    })
+    expect(screen.getByText('0:01:05')).toBeTruthy()
+    expect(screen.getByText('1:02:05')).toBeTruthy()
+  })
+
   it('plays on Space and K from the player, and offers Replay at the end', async () => {
     const { video, frame, announce } = open()
     await act(async () => fireEvent.keyDown(frame, { key: ' ' }))
@@ -329,6 +392,15 @@ describe('VideoPlayer', () => {
     await act(async () => fireEvent.click(video))
     expect(video.play).toHaveBeenCalledTimes(1)
     expect(video.pause).not.toHaveBeenCalled()
+  })
+
+  // On a 290px-wide phone preview the fade reaches past the video center.
+  it('keeps the fade above the controls out of the play button’s hit area', () => {
+    const { frame } = open()
+    const fade = frame.querySelector('.bg-gradient-to-t')!
+    expect(fade.classList.contains('pointer-events-none')).toBe(true)
+    expect(fade.contains(button('Play'))).toBe(false)
+    expect(fade.contains(slider('Seek'))).toBe(false)
   })
 
   // Full screen holds the player, so Flare's controls stay with the video.
