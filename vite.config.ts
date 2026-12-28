@@ -23,13 +23,21 @@ const workers = Math.min(cores, 8, Math.floor((memory - 1.5) * 2))
  * modules during an incremental check. buildEnd runs before Vite empties
  * dist/client, so a failed check still leaves the last build intact.
  */
-function checkTypes(): Plugin | false {
-  if (
-    process.env.FLARE_PACKAGE_BUILD !== '1' ||
-    process.env.FLARE_SKIP_BUILD_TYPECHECK === '1'
-  )
+export function checkTypes(
+  options: {
+    root?: string
+    cores?: number
+    memory?: number
+    env?: NodeJS.ProcessEnv
+  } = {}
+): Plugin | false {
+  const env = options.env ?? process.env
+  if (env.FLARE_PACKAGE_BUILD !== '1' || env.FLARE_SKIP_BUILD_TYPECHECK === '1')
     return false
 
+  const dir = options.root ?? rootDir
+  const availableCores = options.cores ?? cores
+  const availableMemory = options.memory ?? memory
   let checking: Promise<number>
   async function finish(error?: Error) {
     if ((await checking) !== 0 && !error)
@@ -41,10 +49,11 @@ function checkTypes(): Plugin | false {
     apply: 'build',
     buildStart() {
       const parallel =
-        cores > 1 &&
-        memory >= 8 &&
-        existsSync(path.join(rootDir, 'tsconfig.tsbuildinfo'))
+        availableCores > 1 &&
+        availableMemory >= 8 &&
+        existsSync(path.join(dir, 'tsconfig.tsbuildinfo'))
       checking = Bun.spawn(['bun', '--bun', 'x', 'tsc', '--noEmit'], {
+        cwd: dir,
         stdio: ['inherit', 'inherit', 'inherit'],
       }).exited
       if (!parallel) return finish()
