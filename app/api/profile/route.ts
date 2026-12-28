@@ -4,84 +4,65 @@ import { securitySession } from '@/lib/auth/security/http'
 import { assertFreshIdentity } from '@/lib/auth/security/service'
 import { prisma } from '@/lib/database/prisma'
 import { getEmailConfigForUpdate } from '@/lib/email/config'
-import { requireAccount } from '@/lib/http/access'
 import { HttpError } from '@/lib/http/errors'
-import { readJson } from '@/lib/http/request'
-import { apiResponse } from '@/lib/http/response'
-import { routes } from '@/lib/http/route'
 import { hashPassword, verifyPassword } from '@/lib/security/password-hash'
 import { deleteAccount } from '@/lib/users/delete-account'
 import { accountToEdit, saveProfile } from '@/lib/users/profile'
+import { accountRoutes, noContent } from '@/lib/utils/route-helpers'
 
-const api = routes('/api/profile', {
-  envelope: 'api',
-})
+const api = accountRoutes('/api/profile', { envelope: 'api' })
 
-export const PUT = api(async (request) => {
-  const user = await requireAccount(request)
+export const PUT = api(
+  async ({ request, user, body }): Promise<ProfileResponse> => {
+    const account = await accountToEdit(user.id)
+    const emailChanged = Boolean(body.email && body.email !== account.email)
+    const security =
+      emailChanged || body.newPassword ? await securitySession(request) : null
 
-  const body = await readJson(request, UpdateProfileSchema)
-  const account = await accountToEdit(user.id)
-  const emailChanged = Boolean(body.email && body.email !== account.email)
-  const security =
-    emailChanged || body.newPassword ? await securitySession(request) : null
-
-  if (body.newPassword) {
-    if (!body.currentPassword) {
-      throw new HttpError(400, 'Current password is required')
+    if (body.newPassword) {
+      if (!body.currentPassword)
+        throw new HttpError(400, 'Current password is required')
+      if (
+        !account.password ||
+        !(await verifyPassword(body.currentPassword, account.password))
+      )
+        throw new HttpError(400, 'Invalid credentials')
     }
 
-    if (!account.password) {
-      throw new HttpError(400, 'Invalid credentials')
-    }
+    const passwordHash = body.newPassword
+      ? await hashPassword(body.newPassword)
+      : undefined
 
-    const isPasswordValid = await verifyPassword(
-      body.currentPassword,
-      account.password
-    )
-
-    if (!isPasswordValid) {
-      throw new HttpError(400, 'Invalid credentials')
-    }
-  }
-
-  const passwordHash = body.newPassword
-    ? await hashPassword(body.newPassword)
-    : undefined
-
-  const updatedUser = await prisma.$transaction(async (tx) => {
-    if (emailChanged || passwordHash) {
-      // Serialize the effective policy with this account mutation. An admin
-      // enabling email must commit either before this check or after our save.
-      const { enabled } = await getEmailConfigForUpdate(tx)
-      if (enabled && emailChanged)
-        throw new HttpError(
-          400,
-          'Use the verified email change form to change your email address.'
-        )
-    }
-    return saveProfile(tx, account, body, {
-      email: emailChanged ? body.email : undefined,
-      password: passwordHash,
-      prove: security
-        ? (fresh) =>
-            assertFreshIdentity(
-              fresh,
-              { password: body.currentPassword, code: body.securityCode },
-              security.session,
-              { secondFactor: true, tx }
-            )
-        : undefined,
+    return prisma.$transaction(async (tx) => {
+      if (emailChanged || passwordHash) {
+        // Serialize the effective policy with this account mutation. An admin
+        // enabling email must commit either before this check or after our save.
+        const { enabled } = await getEmailConfigForUpdate(tx)
+        if (enabled && emailChanged)
+          throw new HttpError(
+            400,
+            'Use the verified email change form to change your email address.'
+          )
+      }
+      return saveProfile(tx, account, body, {
+        email: emailChanged ? body.email : undefined,
+        password: passwordHash,
+        prove: security
+          ? (fresh) =>
+              assertFreshIdentity(
+                fresh,
+                { password: body.currentPassword, code: body.securityCode },
+                security.session,
+                { secondFactor: true, tx }
+              )
+          : undefined,
+      })
     })
-  })
+  },
+  { schema: UpdateProfileSchema }
+)
 
-  return apiResponse<ProfileResponse>(updatedUser)
-})
-
-export const DELETE = api(async (request) => {
-  const user = await requireAccount(request)
-
+export const DELETE = api(async ({ user }) => {
   await deleteAccount(user.id, user.id, 'profile.update', true)
-
-  return new Response(null, { status: 204 })
+  return noContent()
 })

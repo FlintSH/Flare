@@ -23,18 +23,13 @@ export const PUT = api(async (request, { params }: Context) => {
     params,
     readJson(request, updateSchema),
   ])
-  const { profile } = await saveProfileAndDefault(user.id, {
-    id,
-    revision,
-    input,
-    makeDefault,
-  })
-  return Response.json({ data: profile })
+  return (
+    await saveProfileAndDefault(user.id, { id, revision, input, makeDefault })
+  ).profile
 })
 
 export const DELETE = api(async (request, { params }: Context) => {
   const { user } = await requireSession(request, 'uploadProfiles.manage')
-  const { id } = await params
-  await deleteProfile(user.id, id)
-  return Response.json({ data: { deleted: true } })
+  await deleteProfile(user.id, (await params).id)
+  return { deleted: true }
 })

@@ -20,27 +20,28 @@ const settingsPatch = z.object({ settings: z.unknown().optional() })
 
 const api = routes('/api/settings', {
   envelope: 'api',
+  respond: apiResponse,
   // A body these routes can't read is answered like settings the schema refuses.
   invalid: () => new ConfigValidationError(),
 })
 
-export const GET = api(async (request) => {
-  // Anyone may read the public projection, so a refused account is no error.
-  const [user, config] = await Promise.all([
-    requireAccount(request).catch((error: unknown) => {
-      if (error instanceof HttpError) return null
-      throw error
-    }),
-    getConfig(),
-  ])
-  if (
-    !user ||
-    !hasPermission(user, 'settings.read') ||
-    user.credential !== 'session'
-  )
-    return apiResponse(publicSettings(config))
-  return apiResponse<FlareConfig>(redactSettings(config))
-})
+export const GET = api(
+  async (request): Promise<FlareConfig | ReturnType<typeof publicSettings>> => {
+    // Anyone may read the public projection, so a refused account is no error.
+    const [user, config] = await Promise.all([
+      requireAccount(request).catch((error: unknown) => {
+        if (error instanceof HttpError) return null
+        throw error
+      }),
+      getConfig(),
+    ])
+    return !user ||
+      !hasPermission(user, 'settings.read') ||
+      user.credential !== 'session'
+      ? publicSettings(config)
+      : redactSettings(config)
+  }
+)
 
 export const PATCH = api(
   async (request) => {
@@ -49,7 +50,7 @@ export const PATCH = api(
     if (!isPlainObject(settings))
       throw new HttpError(400, 'Choose settings to update')
     await patchSettings(user, settings as SettingsPatch)
-    return apiResponse({ message: 'Settings updated successfully' })
+    return { message: 'Settings updated successfully' }
   },
   { failure: { message: SETTINGS_NOT_SAVED } }
 )

@@ -13,10 +13,9 @@ const api = routes('/api/profile/export/prepared')
 
 /** The account's export: being prepared, ready, failed, or null for none. */
 export const GET = api(
-  async (request) => {
-    const user = await requireExportOwner(request)
-    return { export: await findPreparedExport(user.id) }
-  },
+  async (request) => ({
+    export: await findPreparedExport((await requireExportOwner(request)).id),
+  }),
   // The export page asks every second while it waits.
   { audit: { skipSuccess: true } }
 )
@@ -45,8 +44,9 @@ export const POST = api(async (request) => {
  * Cancels export `?id=` if it is being prepared, or deletes it, and answers
  * with the account's export afterwards: null, or a newer one left alone.
  */
-export const DELETE = api(async (request) => {
-  const user = await requireExportOwner(request)
-  const id = new URL(request.url).searchParams.get('id')
-  return { export: await discardExport(user.id, id) }
-})
+export const DELETE = api(async (request) => ({
+  export: await discardExport(
+    (await requireExportOwner(request)).id,
+    new URL(request.url).searchParams.get('id')
+  ),
+}))

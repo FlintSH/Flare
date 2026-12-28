@@ -10,7 +10,7 @@ const api = routes('/api/upload-profiles', uploadProfileRoutes)
 
 export const GET = api(async (request) => {
   const { user } = await requireSession(request, 'uploadProfiles.manage')
-  return Response.json({ data: await listProfiles(user) })
+  return listProfiles(user)
 })
 
 export const POST = api(async (request) => {

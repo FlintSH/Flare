@@ -1,9 +1,5 @@
 import {
-  acquireFileStreamSlot,
-  busyStreamResponse,
   fileRequester,
-  openGuardedStreamResponse,
-  openOrRelease,
   prepareSignal,
   withFileAdmission,
 } from '@/lib/files/stream-guard'
@@ -15,6 +11,7 @@ import {
   getStorageProviderForTarget,
 } from '@/lib/storage/target-provider'
 import { findAvatar } from '@/lib/users/avatar'
+import { streamStorageObject } from '@/lib/utils/stream-object'
 
 const avatarHeaders = {
   'Content-Type': 'image/jpeg',
@@ -29,7 +26,6 @@ export async function GET(
   return withFileAdmission(request, async () => {
     try {
       const { filename } = await params
-
       let safeFilename: string
       try {
         safeFilename = sanitizeFilename(filename)
@@ -43,12 +39,12 @@ export async function GET(
       // New uploads always resolve their captured target, never another backend.
       if (avatar.recorded && !avatar.target)
         return new Response(null, { status: 503 })
-      const storageProvider = avatar.target
+      const storage = avatar.target
         ? await getStorageProviderForTarget(avatar.target)
         : await getStorageProvider()
 
       if (request.method === 'HEAD') {
-        const size = await storageProvider.getFileSize(
+        const size = await storage.getFileSize(
           avatar.path,
           prepareSignal(request)
         )
@@ -57,23 +53,13 @@ export async function GET(
         })
       }
 
-      const release = await acquireFileStreamSlot(
-        fileRequester(request),
-        request.signal
-      )
-      if (release === 'aborted') return new Response(null, { status: 204 })
-      if (release === 'busy') return busyStreamResponse()
-
-      const stream = await openOrRelease(release, () =>
-        storageProvider.getFileStream(avatar.path, undefined, request.signal)
-      )
-
-      return await openGuardedStreamResponse(
+      return await streamStorageObject({
         request,
-        stream,
-        { headers: avatarHeaders },
-        release
-      )
+        storage,
+        path: avatar.path,
+        requester: fileRequester(request),
+        headers: avatarHeaders,
+      })
     } catch (error) {
       if (request.signal.aborted) return new Response(null, { status: 204 })
       if (error instanceof StorageTargetChangedError)

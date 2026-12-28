@@ -1,37 +1,26 @@
 import { prisma } from '@/lib/database/prisma'
-import { requireAccount } from '@/lib/http/access'
 import { HttpError } from '@/lib/http/errors'
-import { routes } from '@/lib/http/route'
 import { generalLimiter, rateLimit } from '@/lib/security/rate-limit'
 import { newUploadToken } from '@/lib/users/credentials'
+import { accountRoutes } from '@/lib/utils/route-helpers'
 
-const api = routes('/api/profile/upload-token')
+const api = accountRoutes('/api/profile/upload-token')
 
-export const GET = api(async (request) => {
-  const user = await requireAccount(request)
-
+export const GET = api(async ({ user }) => {
   const userData = await prisma.user.findUnique({
     where: { id: user.id },
     select: { uploadToken: true },
   })
-
-  if (!userData) {
-    throw new HttpError(404, 'User not found')
-  }
-
-  return Response.json({ uploadToken: userData.uploadToken })
+  if (!userData) throw new HttpError(404, 'User not found')
+  return { uploadToken: userData.uploadToken }
 })
 
-export const POST = api(async (request) => {
-  await rateLimit(request, generalLimiter)
-
-  const user = await requireAccount(request)
-
-  const userData = await prisma.user.update({
-    where: { id: user.id },
-    data: { uploadToken: newUploadToken() },
-    select: { uploadToken: true },
-  })
-
-  return Response.json({ uploadToken: userData.uploadToken })
-})
+export const POST = api(
+  ({ user }) =>
+    prisma.user.update({
+      where: { id: user.id },
+      data: { uploadToken: newUploadToken() },
+      select: { uploadToken: true },
+    }),
+  { before: (request) => rateLimit(request, generalLimiter) }
+)

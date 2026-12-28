@@ -8,7 +8,6 @@ const api = routes('/api/users/[id]')
 
 export const DELETE = api(async (request, { params }: Context) => {
   const { user } = await requireSession(request, 'users.delete')
-  const { id } = await params
-  await deleteAccount(user.id, id, 'users.delete')
+  await deleteAccount(user.id, (await params).id, 'users.delete')
   return new Response(null, { status: 204 })
 })

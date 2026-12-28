@@ -1,25 +1,20 @@
 import { z } from 'zod'
 
-import { emailSettingsRoutes } from '@/lib/email/admin'
 import { retryMail } from '@/lib/email/outbox'
-import { requireSession } from '@/lib/http/access'
 import { HttpError } from '@/lib/http/errors'
-import { readJson } from '@/lib/http/request'
-import { routes } from '@/lib/http/route'
 
-const api = routes('/api/settings/email/retry', emailSettingsRoutes)
+import { emailAdminRoutes } from '../_helpers'
 
-export const POST = api(async (request) => {
-  await requireSession(request, 'settings.email')
-  const { id } = await readJson(
-    request,
-    z.object({ id: z.string().min(1).max(100) })
-  )
-  const queued = await retryMail(id)
-  if (!queued)
-    throw new HttpError(
-      400,
-      'This message cannot be retried. Its account link may have expired or been replaced.'
-    )
-  return { data: { message: 'Message queued for retry' } }
-})
+const api = emailAdminRoutes('/api/settings/email/retry')
+
+export const POST = api(
+  async ({ body: { id } }) => {
+    if (!(await retryMail(id)))
+      throw new HttpError(
+        400,
+        'This message cannot be retried. Its account link may have expired or been replaced.'
+      )
+    return { message: 'Message queued for retry' }
+  },
+  { schema: z.object({ id: z.string().min(1).max(100) }) }
+)
