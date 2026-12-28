@@ -2,7 +2,10 @@ import { getConfig } from '@/lib/config'
 import { prisma } from '@/lib/database/prisma'
 
 import { UPLOAD_DEFAULTS, type UploadProfileOptions } from './defaults'
-import { accountUploadOptions } from './effective-settings'
+import {
+  ACCOUNT_UPLOAD_SELECT,
+  accountUploadOptions,
+} from './effective-settings'
 import { uploadProfileOptionsSchema } from './schema'
 
 /** A folder a link to Upload names, if it is the account's. */
@@ -35,12 +38,7 @@ export async function savedUploadSettings(
 ): Promise<SavedUploadSettings | null> {
   const account = await prisma.user.findUnique({
     where: { id: userId },
-    select: {
-      randomizeFileUrls: true,
-      defaultFileExpiration: true,
-      defaultFileExpirationAction: true,
-      defaultUploadProfileId: true,
-    },
+    select: ACCOUNT_UPLOAD_SELECT,
   })
   if (!account) return null
   const own = {

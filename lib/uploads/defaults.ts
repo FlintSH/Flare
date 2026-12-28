@@ -69,6 +69,17 @@ export function expirationDate(
   return date.toISOString()
 }
 
+export function sameOption(left: unknown, right: unknown) {
+  if (Array.isArray(left) && Array.isArray(right)) {
+    const selected = new Set(left)
+    return (
+      selected.size === new Set(right).size &&
+      right.every((id) => selected.has(id))
+    )
+  }
+  return left === right
+}
+
 export function uploadRecipe({
   name,
   options,

@@ -8,8 +8,9 @@ import { allows } from '@/lib/permissions/actions'
 import { hasPermission } from '@/lib/permissions/catalog'
 import { validateOwnedTagIds } from '@/lib/tags/service'
 
-import type { UploadProfileOptions } from './defaults'
+import { type UploadProfileOptions, sameOption } from './defaults'
 import {
+  ACCOUNT_UPLOAD_SELECT,
   accountUploadOptions,
   effectiveUploadRevision,
 } from './effective-settings'
@@ -32,22 +33,24 @@ export class UploadError extends HttpError {
   }
 }
 
+export { sameOption }
+
 /** Read controls before streaming; profile/naming cannot depend on multipart order. */
 export function requestUploadOptions(req: Request): UploadRequestOptions {
   const searchParams = new URL(req.url).searchParams
-  const header = req.headers.get('x-upload-profile')
-  const query = searchParams.get('profileId')
-  if (header && query && header !== query)
-    throw new UploadError('Conflicting upload profile selections.')
-  const value = header ?? query
-  const folderHeader = req.headers.get('x-upload-folder')
-  const folderQuery = searchParams.get('folderId')
-  if (folderHeader && folderQuery && folderHeader !== folderQuery)
-    throw new UploadError('Conflicting upload folder selections.')
-  const folder = folderHeader ?? folderQuery
+  const pick = (headerName: string, param: string, label: string) => {
+    const header = req.headers.get(headerName)
+    const query = searchParams.get(param)
+    if (header && query && header !== query)
+      throw new UploadError(`Conflicting upload ${label} selections.`)
+    const value = header ?? query
+    return value ? (value === 'none' ? null : value) : undefined
+  }
+  const profileId = pick('x-upload-profile', 'profileId', 'profile')
+  const folderId = pick('x-upload-folder', 'folderId', 'folder')
   return parseInput(uploadRequestOptionsSchema, {
-    ...(value ? { profileId: value === 'none' ? null : value } : {}),
-    ...(folder ? { folderId: folder === 'none' ? null : folder } : {}),
+    ...(profileId !== undefined && { profileId }),
+    ...(folderId !== undefined && { folderId }),
   })
 }
 
@@ -79,17 +82,6 @@ export function parseUploadFields(
           : fields[key]
   }
   return parseInput(uploadRequestOptionsSchema, values)
-}
-
-export function sameOption(left: unknown, right: unknown) {
-  if (Array.isArray(left) && Array.isArray(right)) {
-    const selected = new Set(left)
-    return (
-      selected.size === new Set(right).size &&
-      right.every((id) => selected.has(id))
-    )
-  }
-  return left === right
 }
 
 type ApiToken = NonNullable<AuthenticatedUser['apiToken']>
@@ -169,6 +161,19 @@ async function savedFolder(
  * is refused. The folder is fixed only when those settings name one the upload
  * can use: one that still exists, for a role that may file into folders.
  */
+function assertFixedOptions(
+  refusal: { setting: string; expiration: string },
+  request: UploadRequestOptions,
+  expected: ResolvedUploadOptions
+) {
+  for (const key of UPLOAD_SETTING_KEYS) {
+    if (request[key] !== undefined && !sameOption(request[key], expected[key]))
+      throw new UploadError(refusal.setting, 403)
+  }
+  if (request.expiresAt !== undefined)
+    throw new UploadError(refusal.expiration, 403)
+}
+
 export async function resolveUploadOptions(
   user: AuthenticatedUser,
   input: UploadRequestOptions = {},
@@ -179,12 +184,7 @@ export async function resolveUploadOptions(
   const request = parseInput(uploadRequestOptionsSchema, input)
   const account = await prisma.user.findUnique({
     where: { id: user.id },
-    select: {
-      randomizeFileUrls: true,
-      defaultFileExpiration: true,
-      defaultFileExpirationAction: true,
-      defaultUploadProfileId: true,
-    },
+    select: ACCOUNT_UPLOAD_SELECT,
   })
   if (!account) throw new UploadError('Account no longer exists.', 401)
   const token = user.apiToken
@@ -234,13 +234,11 @@ export async function resolveUploadOptions(
   const defaults = accountUploadOptions(account, config)
   if (token && fixes) {
     const refusal = fixedRefusals(token)
-    const fixed = mergeUploadOptions(defaults, saved, {}, now)
-    for (const key of UPLOAD_SETTING_KEYS) {
-      if (request[key] !== undefined && !sameOption(request[key], fixed[key]))
-        throw new UploadError(refusal.setting, 403)
-    }
-    if (request.expiresAt !== undefined)
-      throw new UploadError(refusal.expiration, 403)
+    assertFixedOptions(
+      refusal,
+      request,
+      mergeUploadOptions(defaults, saved, {}, now)
+    )
     if (folder && request.folderId !== undefined && request.folderId !== folder)
       throw new UploadError(refusal.setting, 403)
   }
@@ -307,17 +305,7 @@ export function applyUploadOverrides(
     throw new UploadError(
       'The naming strategy cannot change after upload starts.'
     )
-  if (fixed) {
-    for (const key of UPLOAD_SETTING_KEYS) {
-      if (
-        request[key] !== undefined &&
-        !sameOption(request[key], resolved[key])
-      )
-        throw new UploadError(fixed.setting, 403)
-    }
-    if (request.expiresAt !== undefined)
-      throw new UploadError(fixed.expiration, 403)
-  }
+  if (fixed) assertFixedOptions(fixed, request, resolved)
   const { folderId: _folder, ...requested } = request
   const merged = mergeUploadOptions({}, resolved, {
     ...requested,

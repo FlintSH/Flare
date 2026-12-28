@@ -7,7 +7,11 @@ import type { ExpiryAction } from '@/types/events'
 import { format } from 'date-fns'
 
 import type { UploadOptions } from './client'
-import { UPLOAD_DEFAULTS, type UploadProfileOptions } from './defaults'
+import {
+  UPLOAD_DEFAULTS,
+  type UploadProfileOptions,
+  sameOption,
+} from './defaults'
 
 export type Visibility = 'PUBLIC' | 'PRIVATE'
 export type RelativeExpiration = 'HOUR' | 'DAY' | 'WEEK' | 'MONTH'
@@ -176,11 +180,7 @@ export function effectiveSettings(
   base: EffectiveUploadSettings,
   options: UploadSettingsOptions
 ): EffectiveUploadSettings {
-  // A setting present but undefined is inherited too.
-  const set = Object.fromEntries(
-    Object.entries(options).filter(([, value]) => value !== undefined)
-  )
-  return { ...base, ...set }
+  return { ...base, ...inheritSettings(options) }
 }
 
 type ProfileSettings = {
@@ -280,16 +280,7 @@ export function sameSettings(
   const keys = new Set([...Object.keys(left), ...Object.keys(right)]) as Set<
     keyof UploadSettingsOptions
   >
-  return [...keys].every((key) => {
-    if (key !== 'tagIds') return left[key] === right[key]
-    if (!left.tagIds || !right.tagIds) return false
-    const leftSet = new Set(left.tagIds)
-    const rightSet = new Set(right.tagIds)
-    return (
-      leftSet.size === rightSet.size &&
-      [...leftSet].every((id) => rightSet.has(id))
-    )
-  })
+  return [...keys].every((key) => sameOption(left[key], right[key]))
 }
 
 /** What a summary of saved settings knows beyond the settings themselves. */
@@ -374,8 +365,7 @@ export function expiryProblem(
 ): string | null {
   if (effective.expiry.kind === 'never' || canAct(effective.expiryAction))
     return null
-  const other = effective.expiryAction === 'DELETE' ? 'SET_PRIVATE' : 'DELETE'
-  if (!canAct(other))
+  if (!permittedAction(effective.expiryAction, canAct))
     return 'Your role can’t schedule expirations. Choose Never under Expires.'
   return effective.expiryAction === 'DELETE'
     ? 'Your role can’t delete files when they expire. Choose Make it private or Never under Expires.'

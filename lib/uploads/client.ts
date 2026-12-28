@@ -19,6 +19,9 @@ export type { UploadResponse }
 export const WHOLE_FILE_MAX_BYTES = 10 * 1024 * 1024
 export const MIN_PART_BYTES = 5 * 1024 * 1024
 const DEFAULT_PART_CONCURRENCY = 6
+const DEFAULT_SESSION_TTL_MS = 24 * 60 * 60 * 1000
+const TRANSIENT_STATUSES = new Set([408, 429, 500, 502, 503, 504])
+const PRESIGN_FATAL_STATUSES = new Set([401, 403, 404, 409])
 const MULTIPART_LIMIT_ERROR =
   'This file is too large for the current upload part limit.'
 
@@ -121,6 +124,9 @@ export function uploadPaused() {
 export const isUploadPaused = (error: unknown) =>
   error instanceof DOMException && error.name === 'UploadPausedError'
 
+const isUploadStopped = (error: unknown) =>
+  isUploadCancelled(error) || isUploadPaused(error)
+
 /** A refusal from the server, with its status, as opposed to a lost connection. */
 export class UploadFailure extends Error {
   constructor(
@@ -165,17 +171,9 @@ export function refusedForGood(error: unknown) {
 
 /** Whether a failed request is safe and worthwhile to retry automatically. */
 function isTransientError(error: unknown): boolean {
-  if (isUploadCancelled(error) || isUploadPaused(error)) return false
+  if (isUploadStopped(error)) return false
   if (!(error instanceof UploadFailure)) return true
-  const { status } = error
-  return (
-    status === 408 ||
-    status === 429 ||
-    status === 500 ||
-    status === 502 ||
-    status === 503 ||
-    status === 504
-  )
+  return TRANSIENT_STATUSES.has(error.status)
 }
 
 /**
@@ -242,14 +240,22 @@ function readJson(text: string): unknown {
   }
 }
 
-function field(value: unknown, key: string): unknown {
+function asRecord(value: unknown): Record<string, unknown> | undefined {
   return typeof value === 'object' && value !== null
-    ? (value as Record<string, unknown>)[key]
+    ? (value as Record<string, unknown>)
     : undefined
 }
 
+const field = (value: unknown, key: string) => asRecord(value)?.[key]
+
 function abortReason(signal?: AbortSignal): Error {
   return isUploadPaused(signal?.reason) ? uploadPaused() : uploadCancelled()
+}
+
+function onAbort(signal: AbortSignal | undefined, fn: () => void) {
+  if (!signal) return () => {}
+  signal.addEventListener('abort', fn, { once: true })
+  return () => signal.removeEventListener('abort', fn)
 }
 
 function parseRetryAfter(request: XMLHttpRequest): number | undefined {
@@ -259,22 +265,30 @@ function parseRetryAfter(request: XMLHttpRequest): number | undefined {
   return Number.isFinite(seconds) && seconds > 0 ? seconds : undefined
 }
 
+type SendOptions = {
+  body?: XMLHttpRequestBodyInit | null
+  headers?: Record<string, string>
+  onProgress?: (loaded: number, total: number) => void
+  signal?: AbortSignal
+  withCredentials?: boolean
+}
+
 /** XMLHttpRequest, because fetch can't report upload progress. */
 function send(
   method: 'GET' | 'POST' | 'PUT',
   url: string,
-  body: XMLHttpRequestBodyInit | null,
-  headers: Record<string, string>,
-  onProgress?: (loaded: number, total: number) => void,
-  signal?: AbortSignal,
-  { withCredentials }: { withCredentials?: boolean } = {}
+  {
+    body = null,
+    headers,
+    onProgress,
+    signal,
+    withCredentials,
+  }: SendOptions = {}
 ) {
   return new Promise<Reply>((resolve, reject) => {
     if (signal?.aborted) return reject(abortReason(signal))
     const request = new XMLHttpRequest()
-    const cancel = () => request.abort()
-    signal?.addEventListener('abort', cancel, { once: true })
-    const settle = () => signal?.removeEventListener('abort', cancel)
+    const settle = onAbort(signal, () => request.abort())
     if (onProgress)
       request.upload.addEventListener('progress', (event) => {
         if (event.lengthComputable) onProgress(event.loaded, event.total)
@@ -299,11 +313,21 @@ function send(
     })
     request.open(method, url)
     if (withCredentials !== undefined) request.withCredentials = withCredentials
-    for (const [name, value] of Object.entries(headers))
+    for (const [name, value] of Object.entries(headers ?? {}))
       request.setRequestHeader(name, value)
     request.send(body)
   })
 }
+
+const chunkPath = (encodedId: string, suffix = '') =>
+  `/api/files/chunks/${encodedId}${suffix}`
+
+const sendJson = (url: string, payload: unknown, signal?: AbortSignal) =>
+  send('POST', url, {
+    body: JSON.stringify(payload),
+    headers: JSON_HEADERS,
+    signal,
+  })
 
 const succeeded = (reply: Reply) => reply.status >= 200 && reply.status < 300
 
@@ -328,16 +352,23 @@ function waitForBackoff(ms: number, signal?: AbortSignal): Promise<void> {
   if (ms <= 0) return Promise.resolve()
   return new Promise((resolve, reject) => {
     if (signal?.aborted) return reject(abortReason(signal))
-    const onAbort = () => {
+    const cleanup = onAbort(signal, () => {
       clearTimeout(timer)
       reject(abortReason(signal))
-    }
+    })
     const timer = setTimeout(() => {
-      signal?.removeEventListener('abort', onAbort)
+      cleanup()
       resolve()
     }, ms)
-    signal?.addEventListener('abort', onAbort, { once: true })
   })
+}
+
+type RetryOptions = {
+  maxRetries?: number
+  retryBaseMs?: number
+  signal?: AbortSignal
+  onBackoff?: UploadTransferOptions['onBackoff']
+  shouldRetry?: (error: unknown) => boolean
 }
 
 async function withRetry<T>(
@@ -348,13 +379,7 @@ async function withRetry<T>(
     signal,
     onBackoff,
     shouldRetry = isTransientError,
-  }: {
-    maxRetries?: number
-    retryBaseMs?: number
-    signal?: AbortSignal
-    onBackoff?: UploadTransferOptions['onBackoff']
-    shouldRetry?: (error: unknown) => boolean
-  }
+  }: RetryOptions
 ): Promise<T> {
   let attempt = 0
   for (;;) {
@@ -435,12 +460,10 @@ async function uploadWhole(
   const uploaded = await withRetry(
     async () => {
       sentAllBytes = false
-      const reply = await send(
-        'POST',
-        '/api/files',
-        multipartBody(file, options),
-        selectionHeaders(options),
-        (loaded, total) => {
+      const reply = await send('POST', '/api/files', {
+        body: multipartBody(file, options),
+        headers: selectionHeaders(options),
+        onProgress: (loaded, total) => {
           // XHR counts the multipart envelope. Scale its fraction to file bytes.
           if (loaded >= total) sentAllBytes = true
           if (total > 0)
@@ -448,8 +471,8 @@ async function uploadWhole(
               Math.min(file.size, Math.floor((loaded / total) * file.size))
             )
         },
-        signal
-      )
+        signal,
+      })
       if (isProxyPayloadTooLarge(reply) && file.size > MIN_PART_BYTES)
         return null
       if (!succeeded(reply))
@@ -490,20 +513,21 @@ async function uploadWhole(
 function sessionLimits(
   data: unknown
 ): Omit<ChunkResumeState, 'uploadId' | 'partSize' | 'parts'> {
-  const provider = field(data, 'storageProvider')
-  const bytes = (key: string) => {
-    const value = field(data, key)
-    return typeof value === 'number' ? value : undefined
-  }
-  const expiresAt = Date.parse(String(field(data, 'expiresAt')))
+  const rec = asRecord(data)
+  const provider = rec?.storageProvider
+  const expiresAt = Date.parse(String(rec?.expiresAt))
   return {
     storageProvider:
       provider === 's3' || provider === 'local' ? provider : undefined,
-    maxPartSize: bytes('maxPartSize'),
-    directMaxPartSize: bytes('directMaxPartSize'),
+    maxPartSize:
+      typeof rec?.maxPartSize === 'number' ? rec.maxPartSize : undefined,
+    directMaxPartSize:
+      typeof rec?.directMaxPartSize === 'number'
+        ? rec.directMaxPartSize
+        : undefined,
     expiresAt: Number.isFinite(expiresAt)
       ? expiresAt
-      : Date.now() + 24 * 60 * 60 * 1000,
+      : Date.now() + DEFAULT_SESSION_TTL_MS,
   }
 }
 
@@ -513,10 +537,9 @@ async function startChunkedUpload(
   partSize: number | undefined,
   signal?: AbortSignal
 ): Promise<ChunkResumeState> {
-  const reply = await send(
-    'POST',
+  const reply = await sendJson(
     '/api/files/chunks',
-    JSON.stringify({
+    {
       filename: file.name,
       mimeType: file.type || 'application/octet-stream',
       size: file.size,
@@ -532,15 +555,13 @@ async function startChunkedUpload(
           : (options.expiresAt?.toISOString() ?? null),
       expiryAction: options.expiryAction,
       tagIds: options.tagIds,
-    }),
-    JSON_HEADERS,
-    undefined,
+    },
     signal
   )
   if (!succeeded(reply)) throw failure(reply, 'Couldn’t start the upload.')
-  const session = field(reply.body, 'data')
-  const uploadId = field(session, 'uploadId')
-  if (typeof uploadId !== 'string' || !uploadId || !field(session, 'fileKey'))
+  const session = asRecord(field(reply.body, 'data'))
+  const uploadId = session?.uploadId
+  if (typeof uploadId !== 'string' || !uploadId || !session?.fileKey)
     throw new Error('Couldn’t start the upload.')
 
   const limits = sessionLimits(session)
@@ -573,41 +594,34 @@ async function inspectChunkSession(
 ): Promise<InspectedSession | null> {
   // A temporary failure says nothing about whether the original upload was
   // saved. Keep its pointer and retry the lookup before starting another.
-  const reply = await send(
-    'GET',
-    `/api/files/chunks/${encodeURIComponent(uploadId)}`,
-    null,
-    {},
-    undefined,
-    signal
-  )
+  const reply = await send('GET', chunkPath(encodeURIComponent(uploadId)), {
+    signal,
+  })
   if (!succeeded(reply)) {
     const error = failure(reply, 'Couldn’t check the upload.')
     if (isTransientError(error)) throw error
     return null
   }
   try {
-    const data = field(reply.body, 'data')
-    if (field(data, 'size') !== file.size) return null
+    const data = asRecord(field(reply.body, 'data'))
+    if (data?.size !== file.size) return null
 
-    const serverPartSize = field(data, 'partSize')
     const partSize =
-      typeof serverPartSize === 'number' && serverPartSize > 0
-        ? serverPartSize
+      typeof data.partSize === 'number' && data.partSize > 0
+        ? data.partSize
         : expectedPartSize
     if (partSize !== expectedPartSize) return null
     const totalParts = Math.ceil(file.size / partSize)
     if (totalParts > MAX_UPLOAD_PARTS) return null
 
-    const rawParts = field(data, 'parts')
     const parts = new Map<number, UploadedPartRecord>()
-    if (Array.isArray(rawParts)) {
-      for (const entry of rawParts) {
+    if (Array.isArray(data.parts)) {
+      for (const entry of data.parts) {
         if (signal?.aborted) throw abortReason(signal)
-        const partNumber = field(entry, 'PartNumber')
-        const etag = field(entry, 'ETag')
-        const size = field(entry, 'size')
-        const sha256 = field(entry, 'sha256')
+        const rec = asRecord(entry)
+        const partNumber = rec?.PartNumber
+        const etag = rec?.ETag
+        const size = rec?.size
         if (
           typeof partNumber !== 'number' ||
           !Number.isInteger(partNumber) ||
@@ -626,7 +640,7 @@ async function inspectChunkSession(
         const matches = await verifyResumedPart(file.slice(start, end), {
           ETag: etag,
           size,
-          sha256: typeof sha256 === 'string' ? sha256 : undefined,
+          sha256: typeof rec?.sha256 === 'string' ? rec.sha256 : undefined,
         })
         // Any mismatched or unverifiable part aborts reuse so two different
         // files can never be spliced together or confused across a reload.
@@ -635,17 +649,16 @@ async function inspectChunkSession(
       }
     }
 
-    if (field(data, 'completed') === true) {
-      const completedFile = field(data, 'file')
-      if (!completedFile || parts.size !== totalParts) return null
-      return { kind: 'completed', file: parseUploadResponse(completedFile) }
+    if (data.completed === true) {
+      if (!data.file || parts.size !== totalParts) return null
+      return { kind: 'completed', file: parseUploadResponse(data.file) }
     }
     return {
       kind: 'resumable',
       session: { ...sessionLimits(data), uploadId, partSize, parts },
     }
   } catch (error) {
-    if (isUploadCancelled(error) || isUploadPaused(error)) throw error
+    if (isUploadStopped(error)) throw error
     return null
   }
 }
@@ -659,40 +672,32 @@ async function tryDirectS3Part(
 ): Promise<string | null> {
   const presign = await send(
     'GET',
-    `/api/files/chunks/${encodedUploadId}/part/${partNumber}`,
-    null,
-    {},
-    undefined,
-    signal
+    chunkPath(encodedUploadId, `/part/${partNumber}`),
+    { signal }
   )
   if (!succeeded(presign)) {
     // 404/409/401/403 should propagate rather than silently trigger fallback.
-    if (
-      presign.status === 401 ||
-      presign.status === 403 ||
-      presign.status === 404 ||
-      presign.status === 409
-    ) {
+    if (PRESIGN_FATAL_STATUSES.has(presign.status))
       throw failure(presign, `Couldn’t upload the file. ${presign.statusText}`)
-    }
     return null
   }
   const url = field(field(presign.body, 'data'), 'url')
   if (typeof url !== 'string' || !/^https?:\/\//i.test(url)) return null
 
   try {
-    const put = await send('PUT', url, chunk, {}, onProgress, signal, {
+    const put = await send('PUT', url, {
+      body: chunk,
+      onProgress,
+      signal,
       withCredentials: false,
     })
-    if (succeeded(put) && put.etag) {
-      return put.etag
-    }
+    if (succeeded(put) && put.etag) return put.etag
     // Missing exposed ETag header (CORS ExposeHeaders missing) or non-2xx from S3:
     // disable direct S3 for this tab and fall back to Flare's proxy route.
     directS3Blocked = true
     return null
   } catch (error) {
-    if (isUploadCancelled(error) || isUploadPaused(error)) throw error
+    if (isUploadStopped(error)) throw error
     // Network/CORS rejection on cross-origin S3 PUT: remember and fall back.
     directS3Blocked = true
     return null
@@ -729,11 +734,8 @@ async function uploadSinglePart(
 
   const reply = await send(
     'PUT',
-    `/api/files/chunks/${encodedUploadId}/part/${partNumber}`,
-    chunk,
-    {},
-    onProgress,
-    signal
+    chunkPath(encodedUploadId, `/part/${partNumber}`),
+    { body: chunk, onProgress, signal }
   )
   if (!succeeded(reply))
     throw failure(reply, `Couldn’t upload the file. ${reply.statusText}`)
@@ -756,8 +758,12 @@ async function uploadInParts(
   signal?: AbortSignal,
   transfer: UploadTransferOptions = {}
 ): Promise<UploadResponse> {
-  const maxRetries = transfer.maxRetries ?? 0
-  const retryBaseMs = transfer.retryBaseMs ?? 500
+  const retryOpts: RetryOptions = {
+    maxRetries: transfer.maxRetries ?? 0,
+    retryBaseMs: transfer.retryBaseMs ?? 500,
+    signal,
+    onBackoff: transfer.onBackoff,
+  }
   const accountId = transfer.accountId ?? null
 
   const optDigest = accountId ? resumeOptionsDigest(options) : null
@@ -772,7 +778,7 @@ async function uploadInParts(
     if (saved) {
       const inspected = await withRetry(
         () => inspectChunkSession(file, saved.uploadId, saved.partSize, signal),
-        { maxRetries, retryBaseMs, signal, onBackoff: transfer.onBackoff }
+        retryOpts
       )
       if (inspected?.kind === 'completed') {
         forgetResumeSession(accountId, saved.uploadId)
@@ -808,7 +814,7 @@ async function uploadInParts(
         : undefined)
     const created = await withRetry(
       () => startChunkedUpload(file, options, desiredPartSize, signal),
-      { maxRetries, retryBaseMs, signal, onBackoff: transfer.onBackoff }
+      retryOpts
     )
     if (accountId && optDigest) {
       fingerprint ??= await fingerprintFile(file)
@@ -817,15 +823,13 @@ async function uploadInParts(
         optionsDigest: optDigest,
         uploadId: created.uploadId,
         partSize: created.partSize,
-        expiresAt: created.expiresAt ?? Date.now() + 24 * 60 * 60 * 1000,
+        expiresAt: created.expiresAt!,
       })
     }
     return created
   }
 
-  if (!session) {
-    session = await startFreshSession()
-  }
+  session ??= await startFreshSession()
   transfer.onSession?.(session)
 
   const restartFresh = async (partSize?: number) => {
@@ -837,36 +841,25 @@ async function uploadInParts(
 
   for (let restart = 0; restart < 2; restart++) {
     try {
-      const result = await sendParts(file, session, onProgress, signal, {
-        partConcurrency: transfer.partConcurrency ?? DEFAULT_PART_CONCURRENCY,
-        maxRetries,
-        retryBaseMs,
-        onBackoff: transfer.onBackoff,
-      })
+      const result = await sendParts(
+        file,
+        session,
+        onProgress,
+        transfer.partConcurrency ?? DEFAULT_PART_CONCURRENCY,
+        retryOpts
+      )
       forgetResumeSession(accountId, session.uploadId)
       return result
     } catch (error) {
-      if (isUploadCancelled(error)) {
+      if (isUploadCancelled(error))
         abandonUploadSession(session.uploadId, accountId)
-        throw error
-      }
-      if (isUploadPaused(error)) {
-        // Keep session & completed parts intact for instant resume.
-        throw error
-      }
-      // If direct-to-S3 fallback switched transports and the session's part size
-      // exceeds the Flare S3 proxy cap (64 MiB), restart with proxy-sized parts.
-      if (restart === 0 && error instanceof S3FallbackNeedsSmallerPartsError) {
+      if (isUploadStopped(error) || restart > 0) throw error
+      if (error instanceof S3FallbackNeedsSmallerPartsError) {
         abandonUploadSession(session.uploadId, accountId)
-        const proxyCap = session.maxPartSize ?? PROXY_MAX_PART_BYTES
-        await restartFresh(choosePartSize(file.size, proxyCap))
-        continue
-      }
-      // If a reverse proxy rejected a >5 MiB part with bare 413, abandon the
-      // session (even if a smaller tail part succeeded concurrently) and step
-      // down to 5 MiB parts once when the file fits within 10,000 parts.
-      if (
-        restart === 0 &&
+        await restartFresh(
+          choosePartSize(file.size, session.maxPartSize ?? PROXY_MAX_PART_BYTES)
+        )
+      } else if (
         error instanceof UploadFailure &&
         error.status === 413 &&
         error.message === REQUEST_TOO_LARGE &&
@@ -875,21 +868,16 @@ async function uploadInParts(
         abandonUploadSession(session.uploadId, accountId)
         proxyPartCeiling = MIN_PART_BYTES
         await restartFresh(choosePartSize(file.size, MIN_PART_BYTES))
-        continue
-      }
-      // If a resumed session expired or storage changed (404/409), clear the
-      // stale resume pointer and restart cleanly once when resuming.
-      if (
-        restart === 0 &&
+      } else if (
         resumed &&
         error instanceof UploadFailure &&
         (error.status === 404 || error.status === 409)
       ) {
         forgetResumeSession(accountId, session.uploadId)
         await restartFresh()
-        continue
+      } else {
+        throw error
       }
-      throw error
     }
   }
 
@@ -900,19 +888,10 @@ async function sendParts(
   file: File,
   session: ChunkResumeState,
   onProgress: Progress | undefined,
-  signal: AbortSignal | undefined,
-  {
-    partConcurrency,
-    maxRetries,
-    retryBaseMs,
-    onBackoff,
-  }: {
-    partConcurrency: number
-    maxRetries: number
-    retryBaseMs: number
-    onBackoff?: UploadTransferOptions['onBackoff']
-  }
+  partConcurrency: number,
+  retryOpts: RetryOptions
 ) {
+  const { signal } = retryOpts
   const encodedUploadId = encodeURIComponent(session.uploadId)
   const { partSize } = session
   const count = Math.ceil(file.size / partSize)
@@ -945,7 +924,7 @@ async function sendParts(
     const forwardAbort = () =>
       groupController.abort(signal?.reason ?? uploadCancelled())
     if (signal?.aborted) forwardAbort()
-    signal?.addEventListener('abort', forwardAbort, { once: true })
+    const cleanupAbort = onAbort(signal, forwardAbort)
 
     let cursor = 0
     let firstError: unknown = null
@@ -967,12 +946,7 @@ async function sendParts(
                 (bytes) => reportPart(part, bytes),
                 groupController.signal
               ),
-            {
-              maxRetries,
-              retryBaseMs,
-              onBackoff,
-              signal: groupController.signal,
-            }
+            { ...retryOpts, signal: groupController.signal }
           )
           session.parts.set(part, { ETag: etag, size: chunk.size })
           reportPart(part, chunk.size)
@@ -993,7 +967,7 @@ async function sendParts(
     try {
       await Promise.all(Array.from({ length: workers }, () => worker()))
     } finally {
-      signal?.removeEventListener('abort', forwardAbort)
+      cleanupAbort()
     }
 
     if (firstError !== null) {
@@ -1012,12 +986,9 @@ async function sendParts(
   // returns the committed file without creating duplicates.
   return withRetry(
     async () => {
-      const reply = await send(
-        'POST',
-        `/api/files/chunks/${encodedUploadId}/complete`,
-        JSON.stringify({ parts: orderedParts }),
-        JSON_HEADERS,
-        undefined,
+      const reply = await sendJson(
+        chunkPath(encodedUploadId, '/complete'),
+        { parts: orderedParts },
         signal
       )
       if (!succeeded(reply)) throw failure(reply, 'Couldn’t finish the upload.')
@@ -1026,7 +997,7 @@ async function sendParts(
     },
     // A lost completion reply can mean the file is already saved. Stay in
     // Finishing while we retrieve its link, without reopening Cancel.
-    { maxRetries, retryBaseMs, signal }
+    { ...retryOpts, onBackoff: undefined }
   )
 }
 
@@ -1047,9 +1018,9 @@ export async function uploadPaste(
   file: File,
   options: UploadOptions
 ): Promise<UploadResponse> {
-  const reply = await send('POST', '/api/files', multipartBody(file, options), {
-    'X-Flare-Paste': 'true',
-    ...selectionHeaders(options),
+  const reply = await send('POST', '/api/files', {
+    body: multipartBody(file, options),
+    headers: { 'X-Flare-Paste': 'true', ...selectionHeaders(options) },
   })
   if (!succeeded(reply))
     throw failure(reply, 'Couldn’t create the paste. Try again.')

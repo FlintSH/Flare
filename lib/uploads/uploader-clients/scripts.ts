@@ -69,46 +69,36 @@ function upload({
   removeFile?: boolean
   notice?: 'Screenshot' | 'Recording'
 }) {
-  const notify = (message: string) =>
-    notice !== undefined &&
-    `  notify-send "${notice} Upload Failed" "${message}"`
+  const failIf = (condition: string, body: string, notifyMsg: string) =>
+    lines(
+      `if [ ${condition} ]; then`,
+      indent(body),
+      notice !== undefined &&
+        `  notify-send "${notice} Upload Failed" "${notifyMsg}"`,
+      '  exit 1\nfi'
+    )
   return lines(
     `RESPONSE=$(curl -s -X POST \\
   -H "Authorization: Bearer $UPLOAD_TOKEN" \\
   -F "file=@${file}${type ? `;type=${type}` : ''}" \\
   "$API_URL")
 UPLOAD_STATUS=$?`,
-    removeFile &&
-      `
-# Clean up temporary file
-rm -f "${file}"`,
-    `
-# Check if curl command succeeded
-if [ $UPLOAD_STATUS -ne 0 ]; then
-  echo "Upload failed: Network error or invalid URL"`,
-    notify('Network error or invalid URL'),
-    `  exit 1
-fi
-
-# Parse the JSON response
-ERROR=$(echo "$RESPONSE" | jq -r '.error // empty')
-
-if [ ! -z "$ERROR" ]; then
-  echo "Upload failed: $ERROR"`,
-    notify('Error: $ERROR'),
-    `  exit 1
-fi
-
-# Read the share link from the response
-URL=$(echo "$RESPONSE" | jq -r '.${SHARE_LINK_PATH} // empty')
-
-if [ -z "$URL" ]; then
-  echo "Upload failed: Could not extract URL from response"
-  echo "Debug info:"
-  echo "$RESPONSE"`,
-    notify('Error: Could not extract URL from response'),
-    `  exit 1
-fi`
+    removeFile && `\n# Clean up temporary file\nrm -f "${file}"`,
+    `\n# Check if curl command succeeded\n${failIf(
+      '$UPLOAD_STATUS -ne 0',
+      'echo "Upload failed: Network error or invalid URL"',
+      'Network error or invalid URL'
+    )}`,
+    `\n# Parse the JSON response\nERROR=$(echo "$RESPONSE" | jq -r '.error // empty')\n\n${failIf(
+      '! -z "$ERROR"',
+      'echo "Upload failed: $ERROR"',
+      'Error: $ERROR'
+    )}`,
+    `\n# Read the share link from the response\nURL=$(echo "$RESPONSE" | jq -r '.${SHARE_LINK_PATH} // empty')\n\n${failIf(
+      '-z "$URL"',
+      'echo "Upload failed: Could not extract URL from response"\necho "Debug info:"\necho "$RESPONSE"',
+      'Error: Could not extract URL from response'
+    )}`
   )
 }
 
@@ -173,19 +163,15 @@ echo "Detected mimetype: $MIMETYPE"
 ${upload({ file: '$1', type: '$MIMETYPE' })}
 
 # Try to copy to clipboard using various clipboard tools
-if command -v wl-copy >/dev/null 2>&1; then
-  # Wayland
-  echo -n "$URL" | wl-copy
-elif command -v xsel >/dev/null 2>&1; then
-  # X11 with xsel
-  echo -n "$URL" | xsel -ib
-elif command -v xclip >/dev/null 2>&1; then
-  # X11 with xclip
-  echo -n "$URL" | xclip -selection clipboard
-elif command -v pbcopy >/dev/null 2>&1; then
-  # macOS
-  echo -n "$URL" | pbcopy
-else
+copied=0
+for clip in "wl-copy" "xsel -ib" "xclip -selection clipboard" "pbcopy"; do
+  if command -v \${clip%% *} >/dev/null 2>&1; then
+    echo -n "$URL" | $clip
+    copied=1
+    break
+  fi
+done
+if [ "$copied" -eq 0 ]; then
   echo "Note: No clipboard tool found. Install wl-copy, xsel, xclip, or pbcopy for automatic clipboard copy."
 fi
 
@@ -224,81 +210,43 @@ const header = (title: string, about: string, key: string) =>
 #   Add to your config (~/.config/i3/config or ~/.config/sway/config):
 #   bindsym $mod+Shift+${key.toLowerCase()} exec /path/to/this/script.sh`
 
-export function flameshotScript(
-  target: ScriptTarget,
-  options: UploaderOptions<'flameshot'>
-) {
+const spectacleArgs = (flag: string, includePointer: boolean) =>
+  `${flag} -b -n -o "$TEMP_FILE"${includePointer ? ' -p' : ''}`
+
+function screenshotScript({
+  target,
+  title,
+  about,
+  deps,
+  env,
+  tempPrefix,
+  tool,
+  captureCmd,
+  useWayland,
+}: {
+  target: ScriptTarget
+  title: string
+  about: string
+  deps: string[]
+  env?: string | false
+  tempPrefix: string
+  tool: string
+  captureCmd: string
+  useWayland: boolean
+}) {
   return `#!/bin/bash
 
-${header(
-  'Flameshot',
-  'This script captures a screenshot using Flameshot and uploads it to Flare.',
-  'S'
-)}
+${header(title, about, 'S')}
 
-${dependencyCheck(uploaderClientCatalog.flameshot.dependencies(options))}
+${dependencyCheck(deps)}
 
-${lines(
-  '# Environment setup',
-  options.useCompositor && 'export XDG_CURRENT_DESKTOP=sway',
-  credentials(target)
-)}
+${lines('# Environment setup', env ?? false, credentials(target))}
 
-${createTempFile('/tmp/flameshot-XXXXXX.png')}
+${createTempFile(`/tmp/${tempPrefix}-XXXXXX.png`)}
 
-# Capture screenshot with Flameshot
-if ! flameshot gui --raw > "$TEMP_FILE" 2>/dev/null; then
-  echo "Flameshot failed to capture screenshot"
-  rm -f "$TEMP_FILE"
-  exit 1
-fi
-
-${requireCapture}
-
-# Upload the screenshot
-echo "Uploading screenshot to $API_URL..."
-${uploadScreenshot}
-
-${shareLink(options.useWayland, 'Screenshot')}
-exit 0`
-}
-
-export function spectacleScript(
-  target: ScriptTarget,
-  options: UploaderOptions<'spectacle'>
-) {
-  return options.scriptType === 'screenshot'
-    ? spectacleScreenshotScript(target, options)
-    : spectacleRecordingScript(target, options)
-}
-
-function spectacleScreenshotScript(
-  target: ScriptTarget,
-  options: UploaderOptions<'spectacle'>
-) {
-  const { captureMode, includePointer, useWayland } = options
-  return `#!/bin/bash
-
-${header(
-  'Spectacle Screenshots',
-  "This script captures a screenshot using KDE's Spectacle and uploads it to Flare.",
-  'S'
-)}
-
-${dependencyCheck(uploaderClientCatalog.spectacle.dependencies(options))}
-
-${credentials(target)}
-
-${createTempFile('/tmp/spectacle-XXXXXX.png')}
-
-${lines(
-  '# Capture screenshot with Spectacle',
-  `SPECTACLE_ARGS="${SPECTACLE_CAPTURE_MODES[captureMode].flag} -b -n -o $TEMP_FILE"`,
-  includePointer && 'SPECTACLE_ARGS="$SPECTACLE_ARGS -p"'
-)}
-
-if ! spectacle $SPECTACLE_ARGS; then
-  echo "Spectacle failed to capture screenshot"
+# Capture screenshot with ${tool}
+if ! ${captureCmd}; then
+  echo "${tool} failed to capture screenshot"
   rm -f "$TEMP_FILE"
   exit 1
 fi
@@ -311,6 +259,43 @@ ${uploadScreenshot}
 
 ${shareLink(useWayland, 'Screenshot')}
 exit 0`
+}
+
+export function flameshotScript(
+  target: ScriptTarget,
+  options: UploaderOptions<'flameshot'>
+) {
+  return screenshotScript({
+    target,
+    title: 'Flameshot',
+    about:
+      'This script captures a screenshot using Flameshot and uploads it to Flare.',
+    deps: uploaderClientCatalog.flameshot.dependencies(options),
+    env: options.useCompositor && 'export XDG_CURRENT_DESKTOP=sway',
+    tempPrefix: 'flameshot',
+    tool: 'Flameshot',
+    captureCmd: 'flameshot gui --raw > "$TEMP_FILE" 2>/dev/null',
+    useWayland: options.useWayland,
+  })
+}
+
+export function spectacleScript(
+  target: ScriptTarget,
+  options: UploaderOptions<'spectacle'>
+) {
+  if (options.scriptType !== 'screenshot')
+    return spectacleRecordingScript(target, options)
+  return screenshotScript({
+    target,
+    title: 'Spectacle Screenshots',
+    about:
+      "This script captures a screenshot using KDE's Spectacle and uploads it to Flare.",
+    deps: uploaderClientCatalog.spectacle.dependencies(options),
+    tempPrefix: 'spectacle',
+    tool: 'Spectacle',
+    captureCmd: `spectacle ${spectacleArgs(SPECTACLE_CAPTURE_MODES[options.captureMode].flag, options.includePointer)}`,
+    useWayland: options.useWayland,
+  })
 }
 
 function spectacleRecordingScript(
@@ -385,25 +370,21 @@ upload_recording() {
   echo "File size: $(du -h "$RECORDING_FILE" | cut -f1)"
 
   # Detect MIME type for video files
-  get_video_mime_type() {
-    local file="$1"
-    local ext="\${file##*.}"
-    case "\${ext,,}" in
-      mp4) echo "video/mp4" ;;
-      mkv) echo "video/x-matroska" ;;
-      webm) echo "video/webm" ;;
-      avi) echo "video/x-msvideo" ;;
-      mov) echo "video/quicktime" ;;
-      wmv) echo "video/x-ms-wmv" ;;
-      flv) echo "video/x-flv" ;;
-      m4v) echo "video/x-m4v" ;;
-      *) echo "video/mp4" ;; # Default for recordings
-    esac
-  }
+  local ext="\${RECORDING_FILE##*.}"
+  case "\${ext,,}" in
+    mp4) MIME_TYPE="video/mp4" ;;
+    mkv) MIME_TYPE="video/x-matroska" ;;
+    webm) MIME_TYPE="video/webm" ;;
+    avi) MIME_TYPE="video/x-msvideo" ;;
+    mov) MIME_TYPE="video/quicktime" ;;
+    wmv) MIME_TYPE="video/x-ms-wmv" ;;
+    flv) MIME_TYPE="video/x-flv" ;;
+    m4v) MIME_TYPE="video/x-m4v" ;;
+    *) MIME_TYPE="video/mp4" ;;
+  esac
 
   # Upload the recording
   echo "Uploading recording to $API_URL..."
-  MIME_TYPE=$(get_video_mime_type "$RECORDING_FILE")
 ${indent(upload({ file: '$RECORDING_FILE', type: '$MIME_TYPE', notice: 'Recording' }))}
 
 ${indent(shareLink(useWayland, 'Recording'))}
@@ -438,17 +419,11 @@ ${createTempFile(
 # Set up trap to handle Ctrl+C and upload the recording
 trap 'echo ""; echo "Stopping recording..."; upload_recording "$TEMP_FILE"; exit 0' INT
 
-${lines(
-  '# Start recording with Spectacle CLI',
-  `RECORD_ARGS="-R ${SPECTACLE_RECORDING_MODES[recordingMode].flag} -b -n -o $TEMP_FILE"`,
-  includePointer && 'RECORD_ARGS="$RECORD_ARGS -p"'
-)}
-
 echo "Recording started. File will be saved as: $TEMP_FILE"
 echo "Press Ctrl+C when you want to stop recording and upload."
 
 # Run spectacle recording (this will block until stopped)
-if ! spectacle $RECORD_ARGS; then
+if ! spectacle ${spectacleArgs(`-R ${SPECTACLE_RECORDING_MODES[recordingMode].flag}`, includePointer)}; then
   echo "Spectacle recording failed"
   rm -f "$TEMP_FILE"
   exit 1

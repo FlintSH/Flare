@@ -5,6 +5,13 @@ import type { FlareConfig } from '@/lib/config'
 import { UPLOAD_DEFAULTS, type UploadProfileOptions } from './defaults'
 import { definedEntries } from './schema'
 
+export const ACCOUNT_UPLOAD_SELECT = {
+  defaultUploadProfileId: true,
+  randomizeFileUrls: true,
+  defaultFileExpiration: true,
+  defaultFileExpirationAction: true,
+} as const
+
 export function accountUploadOptions(
   account: {
     randomizeFileUrls: boolean

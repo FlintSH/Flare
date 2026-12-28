@@ -20,14 +20,25 @@ export interface IngestResult {
   readonly createdFolders: boolean
 }
 
+type FolderIngestArgs = {
+  tray: UploadTray
+  settings: IngestSettings
+  canCreateFolders: boolean
+  baseFolderId: string | null
+}
+
+const NO_FOLDERS = { folderError: null, createdFolders: false } as const
+
 /**
  * Creates or reuses the folders dropped items came in. When it can't, says
  * why, and the files upload flat.
  */
 async function droppedFolders(
   items: readonly { readonly relativePath?: string | null }[],
-  canCreateFolders: boolean,
-  baseFolderId: string | null
+  {
+    canCreateFolders,
+    baseFolderId,
+  }: Pick<FolderIngestArgs, 'canCreateFolders' | 'baseFolderId'>
 ) {
   const paths = canCreateFolders ? uniqueFolderPaths(items) : []
   let folders = new Map<string, ResolvedFolderRef>()
@@ -59,28 +70,20 @@ async function droppedFolders(
  */
 export async function ingestUploadItems({
   items,
-  tray,
   maxSize,
-  settings,
-  canCreateFolders,
-  baseFolderId,
-}: {
+  ...args
+}: FolderIngestArgs & {
   items: readonly DroppedUploadItem[]
-  tray: UploadTray
   maxSize: number | null
-  settings: IngestSettings
-  canCreateFolders: boolean
-  baseFolderId: string | null
 }): Promise<IngestResult> {
+  const { tray, settings } = args
   if ('held' in settings) {
-    const refused = tray.addItems(items, maxSize, settings).length
-    return { refused, folderError: null, createdFolders: false }
+    return {
+      refused: tray.addItems(items, maxSize, settings).length,
+      ...NO_FOLDERS,
+    }
   }
-  const { folderOf, rootFolder, result } = await droppedFolders(
-    items,
-    canCreateFolders,
-    baseFolderId
-  )
+  const { folderOf, rootFolder, result } = await droppedFolders(items, args)
   const mapped: TrayItemInput[] = items.map((item) => {
     const folder = folderOf(item.relativePath)
     if (!folder) return item
@@ -101,27 +104,16 @@ export async function ingestUploadItems({
  * Releases held items into the upload queue, ensuring any dropped folder trees
  * carried on held items are created/reused before uploads start.
  */
-export async function releaseHeldUploadItems({
-  tray,
-  settings,
-  canCreateFolders,
-  baseFolderId,
-}: {
-  tray: UploadTray
-  settings: IngestSettings
-  canCreateFolders: boolean
-  baseFolderId: string | null
-}): Promise<Omit<IngestResult, 'refused'>> {
+export async function releaseHeldUploadItems(
+  args: FolderIngestArgs
+): Promise<Omit<IngestResult, 'refused'>> {
+  const { tray, settings } = args
   if ('held' in settings) {
     tray.release(settings)
-    return { folderError: null, createdFolders: false }
+    return NO_FOLDERS
   }
   const held = tray.getState().files.filter((file) => file.status === 'held')
-  const { folderOf, rootFolder, result } = await droppedFolders(
-    held,
-    canCreateFolders,
-    baseFolderId
-  )
+  const { folderOf, rootFolder, result } = await droppedFolders(held, args)
   const folderByKey = new Map<number, ResolvedFolderRef>()
   for (const { key, relativePath } of held) {
     const folder = folderOf(relativePath)
