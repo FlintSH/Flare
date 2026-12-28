@@ -9,7 +9,7 @@ import {
   writeFile,
 } from 'node:fs/promises'
 import { availableParallelism } from 'node:os'
-import { basename, dirname, relative, resolve } from 'node:path'
+import { dirname, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import sharp from 'sharp'
 
@@ -45,7 +45,6 @@ const files = (await walk(root)).filter((file) =>
   /\.(md|vue|mjs|js)$/.test(file)
 )
 const images = new Set()
-const evidence = new Set()
 const pages = []
 for (const file of files) {
   const source = await readFile(file, 'utf8')
@@ -53,24 +52,16 @@ for (const file of files) {
     /\/screenshots\/([a-zA-Z0-9/_-]+\.(?:png|jpg|webp))/g
   ))
     images.add(match[1])
-  for (const match of source.matchAll(
-    /\/evidence\/([a-zA-Z0-9/_-]+\.(?:png|jpg|webp))/g
-  ))
-    evidence.add(match[1])
   if (file.endsWith('.md')) pages.push({ path: relative(root, file), source })
 }
 let sourceBytes = 0
 let outputBytes = 0
-for (const directory of ['screenshots', 'evidence', 'demos', 'landing']) {
+for (const directory of ['screenshots', 'landing']) {
   await rm(resolve(root, 'public', directory), { recursive: true, force: true })
 }
 const prepared = new Map()
-for (const [name, location, output] of [...images]
-  .map((name) => [name, '../images', 'screenshots'])
-  .concat(
-    [...evidence].map((name) => [name, '../../.github/assets', 'evidence'])
-  )) {
-  let source = resolve(root, location, name)
+for (const name of images) {
+  let source = resolve(root, '../images', name)
   // Vue can use the prepared .webp URL directly while the source stays PNG.
   try {
     await access(source)
@@ -82,8 +73,7 @@ for (const [name, location, output] of [...images]
   }
   const target = resolve(
     root,
-    'public',
-    output,
+    'public/screenshots',
     name.replace(/\.(png|jpg)$/, '.webp')
   )
   if (!prepared.has(target)) prepared.set(target, source)
@@ -124,32 +114,6 @@ await copyFile(
   resolve(root, '../../examples/integrations.mjs'),
   resolve(root, 'public/integrations.mjs')
 )
-await mkdir(resolve(root, 'public/demos'), { recursive: true })
-for (const recording of [
-  'vault-folders/organizing-demo.mp4',
-  'vault-folders/sharing-demo.mp4',
-  'vault-folders/protected-file-demo.mp4',
-  'roles/roles-demo.mp4',
-  'security/two-factor-demo.webm',
-  'security/passkey-demo.webm',
-  'security/passkey-required-demo.webm',
-  'timeline/timeline-scroll.mp4',
-  'timeline/timeline-mobile.mp4',
-  'audit/audit-investigation.webm',
-  'archives/archive-browse-extract.webm',
-  'archives/archive-share-browse.webm',
-  'archives/archive-large-preview.webm',
-  'archives/archive-large-tgz.webm',
-  'invites/admin-invite.webm',
-  'invites/join-with-invite.webm',
-  'invites/member-invites.webm',
-  'agents/connect-agent.webm',
-]) {
-  await copyFile(
-    resolve(root, '../../.github/assets', recording),
-    resolve(root, 'public/demos', basename(recording))
-  )
-}
 const index = [
   '# Flare documentation',
   '',

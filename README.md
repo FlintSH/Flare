@@ -8,7 +8,7 @@
 [![Discord](https://img.shields.io/discord/1006668059936829511?style=flat-square&color=5865F2&logo=discord&logoColor=white)](https://discord.gg/mwVAjKwPus)
 [![MIT license](https://img.shields.io/github/license/FlintSH/Flare?style=flat-square)](LICENSE)
 
-[**Website**](https://flintsh.github.io/Flare/) · [Documentation](https://flintsh.github.io/Flare/guide/) · [Install](#quick-start) · [Demos](https://flintsh.github.io/Flare/demos.html) · [API](https://flintsh.github.io/Flare/api/)
+[**Website**](https://flintsh.github.io/Flare/) · [Documentation](https://flintsh.github.io/Flare/guide/) · [Install](#quick-start) · [API](https://flintsh.github.io/Flare/api/)
 
 </div>
 
@@ -17,7 +17,7 @@ ShareX, Flameshot, Spectacle, iTake or a shell script, and share the link. All i
 needs is PostgreSQL and a container host.
 
 <p align="center">
-  <a href="https://flintsh.github.io/Flare/demos.html">
+  <a href="https://flintsh.github.io/Flare/">
     <picture>
       <source media="(prefers-color-scheme: light)" srcset="./.github/assets/readme/demo-light.webp" />
       <img src="./.github/assets/readme/demo-dark.webp" width="100%" alt="Recording of Flare: a screenshot is dropped onto the file library and uploads, the new file is opened, and Copy link on its share page confirms the link was copied." />
@@ -150,21 +150,19 @@ then run `docker compose pull flare && docker compose up -d flare`.
 </picture>
 <p align="center"><sub><b>Screenshot tools.</b> Download a config or script with your instance and upload token filled in.</sub></p>
 
-More screens and recorded walkthroughs are in the [demos](https://flintsh.github.io/Flare/demos.html).
-
 ## Documentation
 
 The [Flare handbook](https://flintsh.github.io/Flare/guide/) covers using, running and
 extending Flare, with docs archived for every stable release since 2.1.0.
 
-| I want to…               | Start with                                                                                                                                |
-| ------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------- |
-| Run Flare                | [Deployment](https://flintsh.github.io/Flare/hosting/) · [Backups and upgrades](https://flintsh.github.io/Flare/hosting/maintenance.html) |
-| Set up my screenshot app | [Screenshot tools](https://flintsh.github.io/Flare/guide/screenshot-tools.html)                                                           |
-| Share and organize files | [Sharing and privacy](https://flintsh.github.io/Flare/guide/sharing.html) · [Folders](https://flintsh.github.io/Flare/guide/folders.html) |
-| Run it for a group       | [First-run setup](https://flintsh.github.io/Flare/admin/setup.html) · [Roles](https://flintsh.github.io/Flare/admin/roles.html)           |
-| Build an integration     | [API](https://flintsh.github.io/Flare/api/) · [Webhooks](https://flintsh.github.io/Flare/api/webhooks.html)                               |
-| Fix a problem            | [Troubleshooting](https://flintsh.github.io/Flare/hosting/troubleshooting.html)                                                           |
+| I want to…               | Start with                                                                                                                                       |
+| ------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Run Flare                | [Docker](https://flintsh.github.io/Flare/hosting/docker.html) · [Backups and upgrades](https://flintsh.github.io/Flare/hosting/maintenance.html) |
+| Set up my screenshot app | [Screenshot tools](https://flintsh.github.io/Flare/guide/screenshot-tools.html)                                                                  |
+| Share and organize files | [Sharing and privacy](https://flintsh.github.io/Flare/guide/sharing.html) · [File library](https://flintsh.github.io/Flare/guide/library.html)   |
+| Run it for a group       | [Administration](https://flintsh.github.io/Flare/admin/) · [Roles](https://flintsh.github.io/Flare/admin/roles.html)                             |
+| Build an integration     | [API](https://flintsh.github.io/Flare/api/) · [Webhooks](https://flintsh.github.io/Flare/api/webhooks.html)                                      |
+| Fix a problem            | [Troubleshooting](https://flintsh.github.io/Flare/hosting/troubleshooting.html)                                                                  |
 
 ## Community
 

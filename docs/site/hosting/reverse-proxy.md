@@ -1,16 +1,15 @@
 ---
-description: Put Flare behind HTTPS with Caddy or nginx, preserving client identity, large uploads, and authenticated file access.
+title: HTTPS and reverse proxies
+description: Put Caddy, nginx or Cloudflare in front of Flare, and move Flare to another hostname.
 ---
 
 # HTTPS and reverse proxies
 
-Give Flare a dedicated hostname such as `files.example.com`. Set `NEXTAUTH_URL=https://files.example.com` and route the whole hostname to the application. Flare's routes and generated URLs assume it lives at the origin root; a `/flare` subdirectory deployment is not configured by this repository.
-
-These examples assume the [Docker guide](/hosting/docker) with the application reachable from the host at `127.0.0.1:3000`. Point the hostname's DNS records to your server and allow inbound TCP ports 80 and 443.
+Give Flare a hostname of its own, because it can't run under a path, and on `example.com` itself it makes browsers insist on HTTPS for all your other subdomains too, for two years. Set [`NEXTAUTH_URL`](./configuration#required) to exactly the address people open, such as `https://files.example.com`, or nobody can save or upload anything in the browser.
 
 ## Caddy
 
-For Caddy installed directly on the same server, add this to its Caddyfile:
+Add this to your Caddyfile. If Caddy runs in a container on Flare's Compose network, write `flare:3000` instead of `127.0.0.1:3000`, or you only get a `502`.
 
 ```text
 files.example.com {
@@ -20,18 +19,17 @@ files.example.com {
 }
 ```
 
-Validate and reload your configuration using your Caddy installation's service commands. Caddy's default reverse proxy preserves the request host and sets forwarding headers while ignoring untrusted incoming forwarding values. The explicit real-IP header also replaces a user-supplied value. If another CDN or load balancer sits before Caddy, configure trusted proxies for that actual upstream. [Caddy reverse-proxy documentation](https://caddyserver.com/docs/caddyfile/directives/reverse_proxy).
-
-When Caddy runs in Docker on the same Compose network, use `reverse_proxy flare:3000` and persist Caddy's certificate state. A container's loopback address does not reach the host or another container.
+Without the `X-Real-IP` line, visitors can send a false IP address and get around limits on password attempts.
 
 ## nginx
 
-This example assumes nginx runs on the host and TLS certificate files have already been provisioned at the shown paths. Replace the hostname and certificate paths with your own.
+The certificate paths are Certbot's.
 
 ```nginx
 server {
     listen 80;
     server_name files.example.com;
+    access_log off;
     return 308 https://$host$request_uri;
 }
 
@@ -42,189 +40,83 @@ server {
     ssl_certificate /etc/letsencrypt/live/files.example.com/fullchain.pem;
     ssl_certificate_key /etc/letsencrypt/live/files.example.com/privkey.pem;
 
-    # Example proxy ceiling: allow headroom for multipart request overhead.
+    access_log off;
     client_max_body_size 110m;
-    client_body_timeout 300s;
 
     location / {
         proxy_pass http://127.0.0.1:3000;
-        proxy_http_version 1.1;
         proxy_set_header Host $host;
-        proxy_set_header X-Forwarded-Host $host;
-        proxy_set_header X-Forwarded-Proto $scheme;
-        proxy_set_header X-Forwarded-For $remote_addr;
         proxy_set_header X-Real-IP $remote_addr;
         proxy_request_buffering off;
         proxy_buffering off;
         proxy_read_timeout 300s;
-        proxy_send_timeout 300s;
     }
 }
 ```
 
-Check and reload:
+Without the `X-Real-IP` line, everybody has the same IP address for Flare. One person's wrong passwords can then lock out all the others, and whoever sends a false address gets around the limit.
 
-```sh
-sudo nginx -t
-sudo systemctl reload nginx
+## Behind Cloudflare or another CDN
+
+Behind Cloudflare, Flare sees Cloudflare's IP address instead of the visitor's, also in the [audit log](../admin/audit#what-an-address-means). Strangers can lock your users out, because everyone who comes through the same Cloudflare server shares 100 password attempts every 15 minutes, and ten wrong ones for each [protected file](../guide/sharing#passwords).
+
+First make sure that nobody can reach your server past the CDN, otherwise visitors can put any address in its header. With Cloudflare, use a [Tunnel](https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/) to `http://127.0.0.1:3000`, which replaces Caddy or nginx, and close ports 80 and 443. A firewall that only lets in [Cloudflare's addresses](https://www.cloudflare.com/ips/) is weaker, because its other customers use them too, and ufw doesn't cover ports that Docker opens.
+
+Then add this under `environment:` of the `flare` service and run `docker compose up -d`:
+
+```yaml
+FLARE_CLIENT_IP_HEADER: CF-Connecting-IP
 ```
 
-The forwarding headers above assume nginx directly receives client requests. They intentionally replace incoming client-IP headers. If nginx is behind a trusted proxy, configure nginx's real-IP handling for that proxy before using `$remote_addr`. Request buffering and proxy timeout options are described in [nginx's proxy module documentation](https://nginx.org/en/docs/http/ngx_http_proxy_module.html).
+On Fly.io the header is `Fly-Client-IP`, and some CDNs call it `True-Client-IP`. Flare silently ignores names with underscores.
 
-## Align all upload limits
+A CDN can have a public video or thumbnail for up to a year, and browsers can have the thumbnail that long too. After a public file is deleted, expires, becomes private or gets a password, purge everything under `/api/files/` on the CDN. Never let a rule there cache everything or override Flare's `Cache-Control` header, or it may hand out private files.
 
-An upload crosses several independent limits: browser/tool behavior, CDN or tunnel, reverse proxy, Flare's maximum file size, the user's remaining quota, and available storage. Increasing the Flare setting does not change the others.
+## Upload size and time limits
 
-Flare defaults to a **100 MB** maximum file size, calculated in binary units, and supports limits in **TB** or **No limit** in **Settings → Storage**. The nginx example leaves extra room above that for a multipart request. If you increase the application limit, increase the proxy ceiling to fit the largest single request or chunk part you intend to accept. Flare's browser uploader adapts chunk part sizes automatically (from 5 MiB up to 1 GiB on local storage or direct-to-S3, and up to 64 MiB when proxying S3 parts through Flare) and automatically steps down part size or falls back to chunked transfers when a reverse proxy returns `413`. Direct single-request upload clients still send their whole file in one request. For S3 storage, enabling [bucket CORS](/hosting/storage#direct-browser-uploads-to-s3-cors) lets browser chunk parts bypass the reverse proxy altogether.
+nginx refuses requests over 1 MB with a `413` unless you raise `client_max_body_size`. For uploads in the browser 6 MB is enough, because Flare sends parts of 5 MB when more is refused. ShareX, agents and most scripts send a file whole, which means the limit has to be above the largest one. The `110m` above fits Flare's [default limit of 100 MB](./storage#limits-and-quotas). If you need more, raise both.
 
-## Time limits
+Cloudflare's limit is 100 MB on the Free and Pro plans. Larger files still go through in the browser, but not from ShareX, and scripts have to [send them in parts](../api/files#upload-a-large-file-in-parts).
 
-Flare doesn't limit how long it works on an answer: a slow one keeps its connection until it is ready, within Flare's own deadlines, such as 120 seconds for [archive work](/guide/archives), which then answers `408`. Your proxy's read timeout has to wait as long; the nginx example above sets 300 seconds.
+nginx also hangs up after 60 seconds without an answer, but making or unpacking an archive can take 120. Hanging up cancels it with a `504`, which is why the block above says 300. Caddy has none of these limits unless you set them.
 
-Flare closes a connection when:
+## What the proxy must leave alone
 
-- its request headers haven't all arrived after about 10 seconds;
-- its request body is still arriving after 5 minutes and then stops, or nearly stops, for 2 minutes. During the first 5 minutes a body can pause for any length of time;
-- the client reads nothing of an answer for 2 minutes;
-- it is kept alive and no new request comes for 2 minutes.
+The blocks above already do all this. With another proxy or rules of your own, pass everything that starts with `/.well-known/oauth-` to Flare, even if your proxy answers `/.well-known/` itself for certificates. Otherwise AI agents say there's no sign-in. With the [MCP server](../guide/agents#switch-it-on-for-your-instance) on, `https://files.example.com/.well-known/oauth-authorization-server` has to show your address as `issuer`.
 
-## Keep access decisions in Flare
+The proxy also shouldn't:
 
-Send file routes to the application. Do not publish the uploads directory as an unrestricted static directory; doing that would bypass the visibility and password checks on Flare's file routes. Similarly, do not add blanket shared caching for authenticated APIs, account pages, or protected file responses.
+- add trailing slashes, because Flare redirects to the address without one and the browser goes in circles
+- set a `Content-Security-Policy`, because it can break the theme and your [head HTML](../admin/appearance#head-html), and replacing Flare's own lets uploaded HTML and SVG files run scripts as your site
+- add `Access-Control-Allow-Origin`, because Flare sends it to the [web apps you allow](../api/#call-flare-from-a-web-app) and browsers refuse an answer with two
+- serve the uploads folder itself, because only Flare checks who may open a file
+- compress downloads, or browsers can't show their size or progress
+- block or challenge bots, or chat apps can't show previews
 
-Flare sends `Cache-Control: private, no-store` with content, downloads, signed-URL redirects, and access denials for private and password-protected files, so a CDN or caching proxy that follows origin headers does not store them. Do not add rules that cache `/api/files/` or `/raw` paths regardless of those headers.
+::: warning Access logs contain working secrets
+The password of a file is in the address as `?password=…` once somebody has entered it. Invites and password resets have their secret there too, and agents' links under `/api/mcp/transfer/` open a file or a whole account's export for 10 to 15 minutes without signing in. The nginx block turns the log off, and Caddy writes none unless you add `log`. If you need one, leave out those links, everything after a `?` and the `Referer` header. Both still log requests that fail, for example while Flare is stopped, so go through the error log before you post it.
+:::
 
-For public files without a password, video at `/api/files/{path}` uses `public, max-age=0, must-revalidate, s-maxage=31536000`, which lets a CDN keep it for a year while browsers ask each time. Thumbnails at `/api/files/{id}/thumbnail` use `public, max-age=31536000, immutable`. When someone makes a file private or adds a password, purge both paths from your CDN. Browsers can still keep a thumbnail until it expires or their cache is cleared.
+## Move to a new domain or hostname
 
-Pass `ETag`, `If-None-Match` and `If-Range` through unchanged. For public file content, a matching `If-None-Match` lets Flare answer `304`. Thumbnails have no `ETag`. A thumbnail `GET` that streams the original image also omits `Content-Length`. Resized WebP thumbnails and video frames include `Content-Length`.
+::: warning Passkeys stop working at the new address
+Everybody who has turned on **Require passkey to sign in** is locked out unless they have their [passkey recovery codes](../guide/account#you-lost-every-passkey) or choose **Allow other sign-in methods** before you move. Afterwards, only [the database](../admin/roles#get-back-in-through-the-database) lets them in.
+:::
 
-Flare's own scripts, stylesheets and fonts are served from `/assets/` with a content hash in each name and `public, max-age=31536000, immutable`, so a CDN can keep them; an update brings new names, so nothing needs purging. Custom CSS may load Inter by name from `/fonts/inter/`, which holds the two TTF files; those are sent `public, max-age=86400`. `Inter-latin.woff2` and `Inter-other.woff2`, which Flare 3.1 to 3.2.2 also answered there, are gone: point custom CSS that names them at a TTF file. Custom CSS that turns on Inter's optional alternates, such as `font-feature-settings: 'ss01'` or slashed zeros, also needs a TTF file, because the font Flare loads by itself leaves them out.
+Give your proxy the new hostname, change `NEXTAUTH_URL` and run `docker compose up -d`. Then:
 
-If you upgrade from a release before 3.0.1 with a CDN or shared cache in front of Flare, purge its cached `/api/files/` paths once: those releases let it keep private videos.
+- Redirect the old hostname, because shared links still use it. It needs its certificate for that. In Caddy, write this, and in nginx `return 308 https://files.example.com$request_uri;` in the `server` block of the old one.
 
-For S3, Flare can issue temporary signed object URLs after authorizing access. Those URLs are bearer links until they expire; see [S3 access behavior](/hosting/storage#private-files-and-signed-links).
+  ```text
+  old.example.com {
+      redir https://files.example.com{uri} 308
+  }
+  ```
 
-Every page Flare draws is sent with `Cache-Control: private, no-cache, no-store, max-age=0, must-revalidate`: share pages, password prompts, shared folder pages, their redirects, and every not-found page. A share address ends in the file's name, so a CDN that caches by file extension, as Cloudflare does by default for `.png`, `.mp4`, and similar, sees it as a static file; it still keeps no copy as long as no rule overrides origin headers. If a file stays **not found** after it is made public, a CDN rule overrides those headers; purge the address and exclude share addresses from the rule.
+- Add the new [redirect URI](../admin/sso#connect-a-provider) at your single sign-on provider.
+- Add the new address to your bucket's [CORS rule](./storage#let-browsers-upload-straight-to-the-bucket).
+- Change **Public Flare URL** in the email settings, which still has the old address if you've ever saved them, or `FLARE_EMAIL_PUBLIC_URL`.
 
-A share link answers by who asks: a browser gets the share page, and a link-preview fetcher such as Discord's gets the file's [embed](/guide/embeds), chosen from its `User-Agent`. Pass the `User-Agent` and `Host` headers through unchanged. Flare sends the fetcher's answer with `Cache-Control: private, no-store` and `Vary: User-Agent`, and the share page itself is never cacheable and also says `Vary: User-Agent`, with `Referer` added for a file in a shared folder, whose page links back to the folder a visitor came from; a rule that caches share links by address alone would serve one visitor's answer to everyone.
+Tell everybody to sign in again, add new passkeys, change the address in their scripts, use [**Download again**](../guide/screenshot-tools) for ShareX and other tools, and [connect their agents again](../guide/agents#connect-your-agent).
 
-Each page and route has one address. A path with a trailing slash or a doubled slash, such as `/dashboard/` or `//USER/FILE.png`, answers `308` with the same path without it, keeping the query string. A proxy rule that adds a trailing slash to Flare's addresses makes a redirect loop. A bot filter that challenges or blocks preview fetchers stops previews from appearing.
-
-Flare uses forwarded client addresses for request throttling and session history. Keep the app port private to the proxy and replace untrusted headers at the edge, as described in [client addresses and rate limits](#client-addresses-and-rate-limits).
-
-## Client addresses and rate limits
-
-Behind a proxy, every connection reaches Flare from the proxy itself, so Flare reads the client address from forwarding headers. Request rate limits, sign-in and email limits, shared-archive limits, login history, and active sessions all use the same address:
-
-1. `X-Real-IP`, when it holds an IPv4 or IPv6 address.
-2. Otherwise the first entry of `X-Forwarded-For`.
-
-A client that connects to Flare directly, with no proxy in between, sends no forwarding headers, so Flare gives its request the connection's address as `X-Forwarded-For`. A request that already carries `X-Forwarded-For` keeps it.
-
-Values that are not addresses are skipped. Brackets and ports are removed, so `[2001:db8::1]:443` counts as `2001:db8::1` and `203.0.113.9:51234` as `203.0.113.9`, and an IPv4-mapped address counts as its IPv4 address however it is written, so `::ffff:203.0.113.9`, `::ffff:cb00:7109`, and `0:0:0:0:0:ffff:203.0.113.9` all count as `203.0.113.9`. Other IPv6 addresses are compared in their standard shortest form, so `2001:0db8:0:0:0:0:0:1` and `2001:db8::1` are the same client. Every limit counts the addresses of one IPv6 `/64` network as one client, because a single device can use any of them. Sessions and login history show the full address. Requests that carry no usable address count as one client in each limit, except file password checks, which count them only toward the file's own limit, as [incorrect password attempts](/guide/sharing#incorrect-password-attempts) explains. The in-memory limits described below count them as `127.0.0.1`, together with any request from that address. Their sessions and login history show no address.
-
-Both headers contain whatever your proxy forwards, so configure the edge to **set or overwrite** them, as the Caddy and nginx examples above do. A widely copied nginx line, `proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;`, appends the real address to any `X-Forwarded-For` value the client sent, which leaves the client's own value first. Flare reads `X-Real-IP` before `X-Forwarded-For` for that reason: set `X-Real-IP` to `$remote_addr` and never pass a client-supplied one through. Clients that can reach the application port directly can send either header themselves.
-
-- **Railway:** the edge proxy sets `X-Real-IP` to the address that connected to it, which is the client when nothing sits in front of Railway. No setting is needed.
-- **A CDN or load balancer in front of your proxy or platform:** the connecting address is the CDN's, so everyone served by one CDN location would share each limit. Either restore the client address at your proxy so it arrives in `X-Real-IP` (for example with nginx's `real_ip` module and the CDN's published address ranges), or set `FLARE_CLIENT_IP_HEADER` to the header your CDN sends, such as `CF-Connecting-IP` for Cloudflare, `Fly-Client-IP` on Fly.io, or `True-Client-IP` where your CDN provides it.
-
-Flare trims [`FLARE_CLIENT_IP_HEADER`](/hosting/configuration#core-environment-variables) and accepts a name of 1 to 64 ASCII letters, digits or hyphens. A blank or invalid name keeps the default order above. With a valid name, Flare reads only the first entry in that header. If the header is missing or its first entry is invalid, the request has no usable address. Use this setting only when every request reaches Flare through an edge that overwrites the header. A client that bypasses the edge could otherwise choose its own address.
-
-Sign-in, email and [OAuth client registration](#agent-sign-in) limits use PostgreSQL and apply across replicas. Each Flare process tracks upload limits in memory and resets them on restart. Authenticated uploads (`POST /api/files` and `POST /api/files/chunks`) are uncapped by default. Set [`FLARE_UPLOAD_RATE_LIMIT`](/hosting/configuration#core-environment-variables) for a per-account cap. Unauthenticated uploads are limited to 30 requests per minute per client network. The [hosting overview](/hosting/#multiple-replicas-and-serverless-hosts) recommends one replica.
-
-## Client addresses in session history
-
-[Active sessions and login history](/guide/account#login-history-and-active-sessions) record client-address and browser information when it is available. The address follows the [rules above](#client-addresses-and-rate-limits); an IP value is not independent proof of identity. Keep the application port private and have the trusted edge replace incoming forwarding headers, as in the examples above. A user-agent string is supplied by the client and can be imitated. Do not infer an exact device or physical location from these fields.
-
-## Browser origin checks
-
-When a browser's session cookie authenticates a change, such as saving settings, uploading or deleting, Flare accepts it only from its own pages. The request's `Origin` must be the origin of `NEXTAUTH_URL`, or the address the app itself listens on: `http://localhost` and Flare's port, which is what you use when you open `http://localhost:3000` directly. With `X-Forwarded-Proto: https` it is `https://localhost:3000`, and an address [`FLARE_LISTEN_HOST`](./configuration#container-and-framework-variables) names, other than a loopback one, takes the place of `localhost`. Behind a proxy that ends TLS, only the first can match, so set `NEXTAUTH_URL` to the exact scheme, hostname and port people use; otherwise every change answers `403` with `Cross-origin requests are not allowed.` Flare never reads the origin from `Host` or `X-Forwarded-Host`. API tokens aren't checked. The [browser-session write rule](/api/authentication#browser-session-writes) has the details. The [MCP server](/api/mcp#browser-clients-and-cors) and the routes [`FLARE_CORS_ORIGINS`](./configuration#cross-origin-browser-access) opens to other sites count the same two origins as Flare's own.
-
-Flare reads `NEXTAUTH_URL` in one place. It must be an `http` or `https` URL without a username or password. Origin checks, sign-in addresses, the `Secure` flag of session cookies, passkeys, the default email link address, archive unlock cookies and upload links ignore any other value, and generated screenshot-tool configurations refuse it with `Invalid server URL configuration`.
-
-## CORS and proxies
-
-Configure cross-origin access to the named-token API, anonymous file reads and `POST /api/mcp` with [`FLARE_CORS_ORIGINS`](./configuration#cross-origin-browser-access). [Agent sign-in](#agent-sign-in) has separate rules. Flare answers preflight requests itself. Pass `OPTIONS` requests and the `Origin`, `Access-Control-Request-Method` and `Access-Control-Request-Headers` headers through unchanged. Avoid adding `Access-Control-Allow-Origin` at the proxy. A blanket rule would also apply to session-only routes, and browsers reject duplicate values.
-
-With a list of origins, file content answers vary by the requesting site and carry `Vary: Origin`. A CDN that caches public videos or thumbnails but ignores `Vary` can then serve one site's answer to another, and the browser refuses it. Either set `FLARE_CORS_ORIGINS=*`, whose answers are the same for every site, or include `Origin` in the CDN's cache key.
-
-## Agent sign-in
-
-While the [MCP server](/admin/agents) is on, AI agents sign in to Flare through the browser. The clients find out how at two addresses that are not under `/api`:
-
-| Path                                                                         | What it is                                           |
-| ---------------------------------------------------------------------------- | ---------------------------------------------------- |
-| `/.well-known/oauth-protected-resource`, and the same followed by `/api/mcp` | Says which server issues access to the MCP endpoint  |
-| `/.well-known/oauth-authorization-server`                                    | Lists the sign-in endpoints, all under `/api/oauth/` |
-
-**Pass both to Flare.** With the Caddy and nginx examples above the whole hostname goes to the application and nothing needs changing. A proxy or platform that answers `/.well-known/` itself, for certificate challenges under `/.well-known/acme-challenge/` or for files of its own, must limit that to the paths it needs and send `/.well-known/oauth-protected-resource` and `/.well-known/oauth-authorization-server` on. A client that gets the proxy's `404` there reports that the server offers no sign-in.
-
-**`NEXTAUTH_URL` is the issuer and must be the address clients use.** Both documents and every endpoint in them are built from it, and Flare issues access for `NEXTAUTH_URL` followed by `/api/mcp` only. A client that reaches Flare through another hostname, an IP address, or another port is sent to `NEXTAUTH_URL` for sign-in and refused, so give people one address and set it exactly: scheme, hostname, and port. Claude on desktop and the web and ChatGPT connect from their vendors' servers, so for them that address has to be reachable from the internet over HTTPS.
-
-Also:
-
-- **Do not cache these answers.** Both documents and every `/api/oauth/` answer carry `Cache-Control: no-store`. A CDN rule that caches them anyway can hand a client a stale address or another client's answer.
-- **Pass CORS headers through unchanged.** Only the two metadata documents, `/api/oauth/register`, `/api/oauth/token` and `/api/oauth/revoke` send `Access-Control-Allow-Origin: *` and answer their own `OPTIONS` preflights. The browser routes `/api/oauth/authorize` and `/api/oauth/authorize/resume` send no CORS headers.
-- **Forward the client address.** PostgreSQL tracks two hourly registration limits per [client network](#client-addresses-and-rate-limits) (one IPv4 address or IPv6 `/64`). Each network gets 10 registrations per redirect host and 100 in total. Flare uses the hostname of the first redirect URI, or its scheme for a custom app URI. Clients without a usable address share one network's limits.
-- **Allow the sign-in request line.** The browser opens `/api/oauth/authorize` with a query of up to 4,096 characters, and the consent screen's address is shorter than that. nginx's default of 8 KB for a request line, and Caddy's larger one, allow both; a proxy set lower cuts sign-ins off.
-- **Do not frame the sign-in pages.** The consent screen at `/auth/connect` and the pages `/api/oauth/authorize` answers with send `X-Frame-Options: DENY` and `Content-Security-Policy: frame-ancestors 'none'` in place of the `SAMEORIGIN` in [security headers](#security-headers), with `Referrer-Policy: no-referrer`. Pass them through.
-
-To check from outside, ask for the metadata and for the challenge the MCP endpoint sends a client without credentials:
-
-```sh
-curl -sS https://files.example.com/.well-known/oauth-authorization-server
-curl -sS -o /dev/null -D - -X POST https://files.example.com/api/mcp
-```
-
-The first answers JSON whose `issuer` is your public address. The second answers `401` with a `WWW-Authenticate` header that names `https://files.example.com/.well-known/oauth-protected-resource/api/mcp`. Both answer `404` with `{ "error": "Not found" }` while the MCP server is off. The [MCP server reference](/api/mcp#sign-in-with-oauth) has the whole flow.
-
-## Passkeys and hostname changes
-
-Passkey registration and sign-in verify the origin and relying-party hostname derived from `NEXTAUTH_URL`. Use the canonical HTTPS hostname in both the environment and the browser. Do not rely on a forwarded `Host` header to select a different passkey origin. Local HTTP localhost is for development; use HTTPS for a deployed instance.
-
-A passkey registered at one hostname cannot sign in at a different hostname. Before moving domains, users who require passkeys must preserve their dedicated passkey recovery codes, or explicitly choose **Allow other sign-in methods** while a passkey still works. Password plus authenticator/recovery code or SSO is a fallback only with that requirement off. After the move, sign in through an allowed method and register new passkeys. Dedicated passkey recovery works with the account's current email and a saved code, keeps the requirement on, and provides five minutes to enroll a replacement key. Keep the previous hostname available during a planned transition when possible, and communicate the cutover before relying on the new host. [Sign-in security](/guide/security) covers account recovery.
-
-## Compression
-
-Flare compresses its pages and JSON answers itself, with gzip, for any client whose `Accept-Encoding` accepts it: share pages, password prompts, shared folders, the app's pages, not-found and error pages, and API answers, each from 1 KiB to 1 MiB. A share page goes from about 15.7 KB to 4.4 KB, and a page of the file list from 8.1 KB to 1.1 KB. An archive's complete listing is compressed at any size, once for all its readers. Other answers over 1 MiB go out uncompressed. These answers keep a `Content-Length` and say `Vary: Accept-Encoding`. File content is never compressed: raw files, downloads, `/api/files/{path}`, thumbnails, avatars, exports, and archive entries go out as stored.
-
-The one exception is a text file that a page or browser shows. From `/raw` and `/api/files/{path}`, text, logs, CSV, JSON, Markdown, source code, HTML and SVG are gzipped within the same limits, unless the request asks for a `Range`. In a test, an 800 KB log full of random IDs went out as 258 KB, and a 115 KB JSON file as 24 KB.
-
-The app's scripts and styles are stored in the image as Brotli and gzip and go out that way. If your proxy drops `Accept-Encoding`, for example to compress answers itself, Flare sends them unpacked. It unpacks each one once and keeps it in memory; all of them together take less than 4 MB.
-
-Flare keeps up to 4 MB of finished, gzipped share pages of public files in memory, and sends one again while it would come out the same. Every visit still checks access and counts a view.
-
-Your proxy needs no compression setting for Flare. Caddy's `encode` and nginx's `gzip` leave an answer that already has a `Content-Encoding` as it is. If your proxy compresses file content, those files lose their `Content-Length`; see [downloads show no size or progress](./troubleshooting#downloads-show-no-size-or-progress).
-
-## Security headers
-
-Flare sends these headers on every response. Pass them through unchanged rather than overriding them at the proxy:
-
-| Header                       | Value                                          |
-| ---------------------------- | ---------------------------------------------- |
-| `X-Content-Type-Options`     | `nosniff`                                      |
-| `X-Frame-Options`            | `SAMEORIGIN`                                   |
-| `Referrer-Policy`            | `strict-origin-when-cross-origin`              |
-| `Permissions-Policy`         | `camera=(), microphone=(), geolocation=()`     |
-| `Strict-Transport-Security`  | `max-age=63072000; includeSubDomains; preload` |
-| `Cross-Origin-Opener-Policy` | `same-origin`                                  |
-
-Sign-in pages also send `Referrer-Policy: no-referrer` and `Cache-Control: no-store`. The two [agent sign-in](#agent-sign-in) pages, `/auth/connect` and `/api/oauth/authorize`, send `X-Frame-Options: DENY` in place of `SAMEORIGIN`, so not even a Flare page can frame them. File content routes add `Content-Security-Policy: sandbox`, so uploaded HTML, SVG, and other active documents can't run script as Flare; see [file content and access checks](/api/endpoint-inventory#file-content-and-access-checks). Flare doesn't send a site-wide `Content-Security-Policy`. Adding one at the proxy can break pages that rely on inline scripts and styles, including the theme and administrator custom head HTML, and a proxy policy that replaces the file routes' header would remove their sandbox.
-
-`Cross-Origin-Opener-Policy: same-origin` means a Flare page and a page on another site never get a window reference to each other, even when one opens the other. Links between them still work.
-
-## Verify the public origin
-
-After changing `NEXTAUTH_URL`, recreate the app container and use the final hostname in your browser. Verify:
-
-- Sign-in and sign-out stay on the HTTPS hostname.
-- Passkey registration and sign-in succeed on the canonical origin with a disposable account, and a signed-out private window still enforces the device prompt.
-- Saving Settings succeeds without an origin error.
-- A generated screenshot-tool configuration contains the public URL.
-- A large upload succeeds and a video can seek to a later position.
-- A private file stays unavailable in a signed-out browser.
-- A public image link pasted into a chat app shows its preview. The addresses inside a preview use `NEXTAUTH_URL` when the request names its host; [check what an app is given](/guide/embeds#check-what-an-app-is-given).
-- If configured, OIDC returns to `/api/auth/callback/oidc` on this hostname, and account email links use the same public origin.
-- If the MCP server is on, `/.well-known/oauth-authorization-server` on this hostname answers JSON whose `issuer` is this address; see [agent sign-in](#agent-sign-in).
-
-Flare's redirects to its own pages, such as a signed-out visitor's to `/auth/login`, send a relative `Location`, so the browser stays on the scheme, hostname and port it used, whatever `Host` the proxy passes.
+To check, sign in, save a setting, upload a large file and open a share link in a private window.

@@ -5,7 +5,7 @@ import { landingAssets, prepareLandingAssets } from './landing-assets.mjs'
 export const productNavigation = [
   { text: 'Features', link: '/features' },
   { text: 'Docs', link: '/guide/' },
-  { text: 'Self-host', link: '/hosting/' },
+  { text: 'Self-host', link: '/hosting/docker' },
   { text: 'API', link: '/api/' },
   { text: 'Versions', link: '/versions' },
 ]

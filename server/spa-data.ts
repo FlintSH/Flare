@@ -335,7 +335,7 @@ export async function loadSpaBootstrap(
   if (pathname === '/setup') {
     const documentationUrl = getDocumentationUrl(
       getBuildInfo(),
-      'admin/setup.html'
+      'hosting/docker.html#create-your-account'
     )
     if (!(await isSetupComplete())) {
       return {

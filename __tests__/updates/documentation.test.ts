@@ -9,8 +9,8 @@ describe('documentation links', () => {
     expect(getDocumentationUrl(build)).toBe(
       'https://flintsh.github.io/Flare/versions/v3.12.7/'
     )
-    expect(getDocumentationUrl(build, 'admin/setup.html')).toBe(
-      'https://flintsh.github.io/Flare/versions/v3.12.7/admin/setup.html'
+    expect(getDocumentationUrl(build, 'hosting/docker.html')).toBe(
+      'https://flintsh.github.io/Flare/versions/v3.12.7/hosting/docker.html'
     )
   })
 
@@ -20,8 +20,8 @@ describe('documentation links', () => {
     expect(getDocumentationUrl(build)).toBe(
       'https://flintsh.github.io/Flare/rolling/'
     )
-    expect(getDocumentationUrl(build, 'admin/setup.html')).toBe(
-      'https://flintsh.github.io/Flare/rolling/admin/setup.html'
+    expect(getDocumentationUrl(build, 'hosting/docker.html')).toBe(
+      'https://flintsh.github.io/Flare/rolling/hosting/docker.html'
     )
   })
 })

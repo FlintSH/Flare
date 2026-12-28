@@ -35,7 +35,7 @@ const features = [
     icon: 'image',
     title: 'Links that preview',
     text: 'Supported public images and videos can preview in Discord and Slack. PDFs and code open in the browser.',
-    link: '/guide/embeds.html',
+    link: '/guide/sharing.html',
   },
   {
     icon: 'link',
@@ -79,7 +79,7 @@ const installs = [
         Screenshots, files, pastes and short links on your server and domain.
       </p>
       <div class="product-actions">
-        <a class="button-primary" :href="withBase('/hosting/index.html')">
+        <a class="button-primary" :href="withBase('/hosting/docker.html')">
           Get Flare<DocIcon name="arrow" />
         </a>
         <a class="product-docs" :href="withBase('/guide/index.html')">

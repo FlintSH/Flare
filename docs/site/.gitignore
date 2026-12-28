@@ -10,6 +10,7 @@ public/landing/
 public/integrations.mjs
 public/llms.txt
 public/build-info.json
+# Left behind by builds of 3.3.0 and older
 public/demos/
 public/evidence/
 test-results/

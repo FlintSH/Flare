@@ -432,6 +432,28 @@ summary:focus-visible {
   padding: 10px 14px;
   border-color: var(--flare-line);
 }
+/* Names in the first column, such as scopes and variables, stay in one piece
+   where there is room for them. */
+.vp-doc td:first-child:has(> code:only-child) {
+  min-width: 145px;
+}
+.vp-doc td:first-child:has(> strong + code) {
+  min-width: 160px;
+}
+@media (min-width: 1200px) {
+  .vp-doc td:first-child > code {
+    overflow-wrap: break-word;
+  }
+}
+/* On a phone these tables scroll anyway, so the explanation gets lines long
+   enough to read. */
+@media (max-width: 640px) {
+  .vp-doc
+    tr:has(> td:first-child > code:only-child)
+    > td:last-child:nth-child(n + 3) {
+    min-width: 220px;
+  }
+}
 .vp-doc th {
   background: var(--muted);
   font-weight: 600;
@@ -614,14 +636,16 @@ summary:focus-visible {
 .screenshot-button {
   position: relative;
   display: block;
-  width: 100%;
+  width: fit-content;
+  max-width: 100%;
   overflow: hidden;
   border: 1px solid var(--flare-line);
   border-radius: 12px;
   cursor: zoom-in;
 }
+/* A tall picture, such as a dialog, gets narrower instead of filling the screen. */
 .screenshot-button img {
-  width: 100%;
+  max-height: 760px;
 }
 /* A picture that opens on click needs no sign on top of it. Archived releases
    still render the old hint, so it is hidden here for them too. */
@@ -679,7 +703,7 @@ summary:focus-visible {
   backdrop-filter: blur(4px);
 }
 .screenshot-dialog img {
-  width: 100%;
+  margin: 0 auto;
 }
 .screenshot-dialog p {
   font-size: 13px;

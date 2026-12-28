@@ -1,83 +1,155 @@
 ---
-title: API & integrations
-description: Connect your tools to Flare with scoped API tokens, uploads, short links, and signed webhooks.
+title: API
+description: What an API token can do, what a 401, 403 or 404 means, and how to call Flare from a web app.
 ---
 
-# Build with Flare
+<script setup>
+import { data as routes } from './routes.data.mjs'
+</script>
 
-Upload from a script, publish a build artifact, make a short link, or notify your own service when a file is ready. Flare's HTTP API uses your existing account, storage, and sharing settings. Named API tokens let each connection have its own permissions and lifetime.
+# API
 
-You need a running Flare instance and an account. Every example uses `https://files.example.com` as a placeholder for **your instance**, not a shared Flare service.
+Create a token under **Profile → Integrations** with **New connection → API token** and send it as `Authorization: Bearer flr_YOUR_TOKEN`. If you don't see that, your role lacks **Manage API tokens**.
 
-## Your first upload
+A new token expires after 90 days unless you choose another date. Choose it under **Connections** to extend it, even once it has expired, or to add scopes. The secret stays the same. Neither works with `admin:` scopes, which need a new token. If a token gets out, delete it there, because a new password doesn't stop it.
 
-1. Open **Profile → Integrations** on your Flare instance.
-2. Choose **New connection** and keep **API token**. **Upload files** is already ticked under **Allowed actions**. Give it a recognizable name, such as “Build artifacts,” and choose when the token expires.
-3. Copy the secret when it appears. Flare cannot show it again.
-4. Set `FLARE_URL` to your instance's HTTPS origin and provide `FLARE_TOKEN` through your shell environment or secret manager.
-5. Send one file:
+The commands on the API pages use these two variables:
+
+```sh
+export FLARE_URL=https://files.example.com
+export FLARE_TOKEN=flr_YOUR_TOKEN
+```
+
+## Refused with 401, 403 or 404
+
+A `403` is never about scopes, because a token that lacks one gets a `401`. Look at your role and at the token's **Upload settings** instead.
+
+| Answer                                                                                   | What it means                                                                                                                                                                                                                                                                                                                                                          |
+| ---------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `401` with `Unauthorized`                                                                | The token is wrong, expired or deleted, it lacks the scope [the route needs](#which-routes-take-a-token), or the route [takes no token](#what-a-token-can-t-do). Flare doesn't say which. A proxy that drops the `Authorization` header looks the same, and so does an email address you haven't verified if your Flare [requires it](../admin/email#who-must-verify). |
+| `401` with `Authentication required` or `API credentials cannot authorize this request.` | The route never takes a token. Most of these only work in a browser where you're signed in.                                                                                                                                                                                                                                                                            |
+| `403` starting with `You do not have permission` or `Your role`                          | Your role lacks a permission, which an administrator [can add](../admin/roles#permission-reference). In the [OpenAPI document](/openapi.json), `x-flare-permissions` names the ones a route needs.                                                                                                                                                                     |
+| `403` starting with `This token`                                                         | The request asks for something the token's **Upload settings** [don't allow](#bind-uploads-to-a-profile). Leave it out.                                                                                                                                                                                                                                                |
+| `403` with `Unauthorized`                                                                | The short link you want to change or delete is somebody else's.                                                                                                                                                                                                                                                                                                        |
+| `404` or `401` without any text                                                          | You asked for a file, and [tokens don't open files](./files#open-a-file). A private one is `404`, your own too, and one with a password is `401`.                                                                                                                                                                                                                      |
+
+## Scope reference
+
+The first four scopes work over REST and for agents. The others only work for agents on the [MCP server](./mcp), so a token with `files:delete` gets a `401` from `DELETE /api/files/{id}`. You see them in the form after you tick **Agent access**, if [agents are switched on](../guide/agents#switch-it-on-for-your-instance). The `admin:` ones have [a switch of their own](../guide/agents#administration).
+
+| Scope            | In the app                   | Allows                                                                           | Doesn't allow                                                                                 |
+| ---------------- | ---------------------------- | -------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------- |
+| `files:upload`   | **Upload files**             | Upload files and pastes                                                          | List files, not even its own uploads                                                          |
+| `files:read`     | **Read files**               | List and search your files, private ones and text in images included             | Open or download them                                                                         |
+| `urls:read`      | **Read short links**         | List your short links                                                            | Create, change or delete them                                                                 |
+| `urls:write`     | **Manage short links**       | Create, change and delete your short links                                       | List them                                                                                     |
+| `files:content`  | **Read file contents**       | Read and download your files, private ones too                                   | Find them without `files:read`                                                                |
+| `files:organize` | **Organize files**           | Move and tag files, create, change and delete folders and tags, cancel an expiry | Set an expiry without `files:delete`, or without `files:share` if it only makes files private |
+| `files:share`    | **Change sharing**           | Change who can open your files, set passwords, share folders                     | Set an expiry                                                                                 |
+| `files:delete`   | **Delete files**             | Delete files for good                                                            | Delete folders and tags                                                                       |
+| `account:write`  | **Change account settings**  | Change your profile, avatar, theme, embeds, upload settings and upload profiles  | Change your email address or how you sign in                                                  |
+| `invites:write`  | **Manage invites**           | List, create and revoke invites                                                  | Give invites roles without `admin:users`                                                      |
+| `admin:read`     | **View administration**      | See users, roles, instance settings and the audit log                            | See saved secrets                                                                             |
+| `admin:users`    | **Manage users and roles**   | Create, change and delete users and roles, sign users out                        | Set passwords or change email addresses                                                       |
+| `admin:content`  | **Moderate content**         | Read, share and delete other people's files, list and delete their short links   | Change where those links lead                                                                 |
+| `admin:settings` | **Change instance settings** | Change registration, storage, quotas, email policy and appearance                | Change sign-in settings, the mail server or custom code                                       |
+| `mcp`            | **Agent access**             | Use the token on the MCP server                                                  | More than `get_account` without other scopes                                                  |
+
+A scope never gives a token more than your role allows. Saving a paste also needs **Create pastes**, and changing where a short link leads needs both **Create links** and **Delete links**. Without **Share files**, Flare saves every upload as private and the answer doesn't tell you.
+
+## What a token can't do
+
+Over REST a token can upload, list your files and manage your short links. That's all, even if it belongs to an administrator. For these you have to be signed in to Flare in a browser:
+
+- users, roles, instance settings, the audit log and everything else for administrators
+- your password, email address, two-factor authentication, passkeys and sessions
+- tokens, webhooks and screenshot tools
+- folders, tags and upload profiles, and changing, sharing or deleting files
+
+Over the [MCP server](./mcp), a token with **Agent access** can do more, as far as its [scopes](#scope-reference) go. It can change, share and delete files, use folders, tags and upload profiles, and with `admin:` scopes manage users, roles and settings. It can't change passwords, email addresses or how somebody signs in.
+
+The old **Account upload token** under **Older setups** can do more, because it has no scopes. As far as your role allows, whoever has it can [download all your files and delete your account](../guide/screenshot-tools), so use an API token in your scripts.
+
+## Which routes take a token
+
+These are all of them, apart from `/api/mcp` for [agents](./mcp). What you send and get back is in the [OpenAPI document](/openapi.json). The addresses have no version in them, so take the document from [the handbook of the version you run](../versions).
+
+<table tabindex="0">
+  <thead>
+    <tr>
+      <th>Route</th>
+      <th>Scope</th>
+      <th>What it does</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr v-for="{ method, path, scope, summary } in routes" :key="method + path">
+      <td style="min-width: 200px"><code style="white-space: normal">{{ method }} <template v-for="part in path.split('/').slice(1)"><wbr />/{{ part }}</template></code></td>
+      <td><code style="white-space: nowrap">{{ scope }}</code></td>
+      <td>{{ summary }}</td>
+    </tr>
+  </tbody>
+</table>
+
+## Call Flare from a web app
+
+A browser doesn't let an app on another site read Flare's answers. The app only sees an error like `Failed to fetch`, although the token is fine and the same request works with `curl`. Whoever runs the instance has to add the app's exact origin, such as `https://app.example.com` or `http://localhost:5173`, to [`FLARE_CORS_ORIGINS`](../hosting/configuration#optional) and run `docker compose up -d`, because a restart isn't enough.
+
+```js
+const flare = 'https://files.example.com'
+const token = 'flr_YOUR_TOKEN' // from the person using the app, never hardcoded
+
+const response = await fetch(`${flare}/api/files?visibility=public`, {
+  headers: { Authorization: `Bearer ${token}` },
+})
+if (!response.ok) throw new Error((await response.json()).error)
+const { data } = await response.json()
+
+// Files need no token. Skip the ones with a password.
+const file = data.find((item) => !item.hasPassword)
+const bytes = await fetch(`${flare}/api/files${file.urlPath}`)
+```
+
+Private files can't be read this way, not even with the token. Get public ones from `/api/files` and their `urlPath`, as in the example. On S3, `/api/files/{id}/download` sends the browser on to the bucket, which only answers a web app if its CORS rule allows `*`.
+
+When you upload with `FormData`, don't set `Content-Type` yourself. Without the boundary that the browser adds to it, Flare answers `500` with `Upload could not be completed.`
+
+::: warning Don't put your own token in the app
+Every script on the page can read the token. Let each person paste their own, with only the scopes the app uses and an end date, and don't save it in the browser. Visitors without an account can't have one, so let the page send their files to a server of your own that keeps the token.
+:::
+
+## Bind uploads to a profile
+
+Choose a profile under **Upload settings** when you create or edit a token, and its uploads always follow that profile. If it makes files private, nobody can publish anything with a leaked token that only has `files:upload`.
+
+Flare refuses an upload with such a token that asks for another profile, or for a `visibility`, `expiration`, `expiryAction`, `shareStyle`, `tagIds` or `randomizeFileUrls` that differs from the profile. `expiresAt` is always refused, even as `null`. A `password` is allowed, and so is a folder if the profile doesn't name one. If you change a setting there without choosing a profile, all of them are fixed the same way.
+
+## Shorten a link
+
+With a token that has `urls:write`:
 
 ```sh
 curl --fail-with-body \
   -H "Authorization: Bearer $FLARE_TOKEN" \
-  -F 'file=@./screenshot.png' \
-  "$FLARE_URL/api/files"
+  -H 'Content-Type: application/json' \
+  --data '{"url":"https://example.com/a/long/path","code":"launch"}' \
+  "$FLARE_URL/api/urls"
 ```
 
-The response includes `data.pageUrl`, the share page to send to someone, alongside raw and download URLs. Let your HTTP client generate the multipart `Content-Type` boundary; do not set that header yourself.
+```json
+{
+  "success": true,
+  "data": {
+    "id": "cm_link",
+    "shortCode": "launch",
+    "targetUrl": "https://example.com/a/long/path",
+    "clicks": 0,
+    "createdAt": "2026-09-20T12:00:00.000Z",
+    "userId": "cm_account"
+  }
+}
+```
 
-<Screenshot src="/screenshots/handbook/integrations.webp" alt="Profile Integrations with the Connections card listing an API token and a screenshot tool with New connection, and the Webhooks card with New webhook and Delivery history" caption="Each account manages its own connections, webhook destinations, and delivery history in Profile → Integrations." />
+The short link itself isn't in the answer. It's your address, `/u/` and the `shortCode`, here `https://files.example.com/u/launch`.
 
-## Choose the right connection
-
-| What you want to do                                             | Start here                                                                |
-| --------------------------------------------------------------- | ------------------------------------------------------------------------- |
-| Give a script only the permissions it needs                     | [Authentication and scopes](./authentication)                             |
-| Upload, list, search, or filter files                           | [Files API](./files)                                                      |
-| Upload a large file in parts                                    | [Chunked uploads](./files#chunked-uploads)                                |
-| Browse a shared archive                                         | [Archive API](./archives)                                                 |
-| Create, list, edit or remove short links                        | [Short links API](./short-links)                                          |
-| Run your own automation after an upload                         | [Webhooks](./webhooks)                                                    |
-| Call Flare from a web app or PWA in the browser                 | [Call Flare from a web app](./authentication#call-flare-from-a-web-app)   |
-| Let an AI agent work with files, archives, and account settings | [Connect an agent](/guide/agents), then the [MCP server reference](./mcp) |
-| Start with working code                                         | [Recipes](./recipes)                                                      |
-| See every route an integration can call                         | [Endpoint inventory](./endpoint-inventory)                                |
-
-For ShareX, iTake, Flameshot, Spectacle, and Bash, choose the tool in **New connection** instead: Flare creates a named token for that tool alone and downloads its configuration with the token inside, so you can rotate or remove one tool without touching the others. An API token is for a custom connection: you choose its permissions and, for uploads, optional [upload settings](./authentication#upload-settings-on-a-token).
-
-## Machine-readable references
-
-- [Download the OpenAPI 3.1 document](/openapi.json) for all routes supported by named API tokens. Import it into an API client and replace the server URL with your instance.
-- [Download the `file.ready` JSON Schema](/file-ready-event.schema.json) for validating webhook payloads.
-- [Read the runnable Node.js example](https://github.com/FlintSH/Flare/blob/main/examples/integrations.mjs). It supports both uploading and receiving signed webhooks without extra packages.
-
-The OpenAPI security scheme is HTTP Bearer authentication. Flare's permission names are application scopes; this is not an OAuth authorization flow.
-
-The [MCP server](./mcp) is not in the OpenAPI document. It describes itself: `tools/list` returns the JSON Schema of every tool's arguments and answer for the connection that asks, and its [sign-in endpoints](./mcp#sign-in-with-oauth) are published in the two OAuth metadata documents under `/.well-known/`.
-
-## Response conventions
-
-The API has a few established response shapes. Check the HTTP status before reading the body, and use the reference for the endpoint you call.
-
-| Operation                                                  | Successful response                                     |
-| ---------------------------------------------------------- | ------------------------------------------------------- |
-| Upload, file types, timeline, create/list/edit short links | `{ "success": true, "data": ... }`                      |
-| List files                                                 | `{ "success": true, "data": [...], "pagination": ... }` |
-| Start, inspect or cancel upload, get part URL, send part   | `{ "data": ... }`                                       |
-| Complete with `PUT /api/files/chunks`                      | `{ "data": ... }`                                       |
-| Complete with `POST /api/files/chunks/{uploadId}/complete` | Upload links directly, with no `data` wrapper           |
-| Delete short link                                          | `204 No Content`, with no JSON body                     |
-
-Errors contain an `error` string. Some include `success: false`; others do not. Authentication failures are `401` with `{ "error": "Unauthorized" }`, including an expired token or a missing scope. A body that isn't valid JSON returns `400` with `Invalid JSON.`, and a JSON body over 1 MiB returns `413` with `Request body is too large.`; endpoints that document a smaller limit apply it instead. Authenticated requests without the required role permission return `403`. Do not depend on a `success` field being present on every response.
-
-JSON answers from 1 KiB to 1 MiB, and an archive's complete [listing](./archives) of any size, come gzipped when the request's `Accept-Encoding` accepts gzip, with `Content-Encoding: gzip` and the compressed `Content-Length`. HTTP libraries that send that header decode the answer for you; a request without it, such as plain `curl`, gets plain JSON.
-
-## Limits and compatibility
-
-Uploads follow the same maximum file size, storage quotas, file checks, upload profiles, and expiration rules as the dashboard. There is no separate API storage pool. A named token owned by an administrator still has only its selected API scopes. Every token request also requires the owner's current role permission; role revocation applies on the next request.
-
-The API paths currently have no version prefix. These references describe the implementation shipped with the documentation. Webhook payloads do carry an explicit `version: 1`; check that field when processing events. Use the documentation from your Flare release when maintaining an older instance.
-
-Over the REST API, named tokens currently cover file listing/uploads and short links. Account administration, token/webhook management, file deletion, changing an existing file's settings, and organization management are dashboard operations.
-
-The [MCP server](./mcp) is a second way in, built for AI agents and off until an administrator enables it. An agent signs in through its owner's browser (OAuth 2.1) or sends a token with **Agent access**, and can then read file contents, organize, change sharing, delete, work with archives, and change its owner's account settings and upload profiles through MCP tools when it holds the matching [scopes](./authentication#scope-reference). The access token of a sign-in works on the MCP endpoint only, never on the routes above. An agent can also manage its owner's invites, and, where an administrator allows [administration through MCP](/admin/agents#administration-through-mcp), administer users, roles, content, and some instance settings. Those scopes do nothing over REST, and MCP has no tools for tokens or webhooks, or for changing how an account signs in.
+Without a `code` you get a random one. [One of your own](../guide/pastes#short-links) can have up to 64 letters, numbers, `-` and `_`, and you get a `409` if a link on your Flare has it, even with other capitals.

@@ -50,26 +50,14 @@ test('visible version and source commit match the build metadata', async ({
   }
 })
 
-test('every recording loads when asked and never plays by itself', async ({
-  page,
-}) => {
-  await page.goto('./demos.html')
-  const videos = await page.locator('.demo-video').all()
-  expect(videos.length).toBeGreaterThan(0)
-  for (const video of videos) {
-    const label = await video.getAttribute('aria-label')
-    await expect(video, label).toHaveAttribute('preload', 'none')
-    expect(await video.getAttribute('autoplay'), label).toBeNull()
-    await video.evaluate((element) => element.play())
-    await expect
-      .poll(() => video.evaluate((element) => element.currentTime), label)
-      .toBeGreaterThan(0)
-    await video.evaluate((element) => element.pause())
-    expect(
-      await video.evaluate((element) => element.duration),
-      label
-    ).toBeGreaterThan(1)
-  }
+test('the address of a merged page leads to its content', async ({ page }) => {
+  await page.goto('./guide/tags.html')
+  await expect(page).toHaveURL(/guide\/library\.html#automatic-tags$/)
+  await expect(page.locator('h2#automatic-tags')).toBeInViewport()
+  // A heading that moved along is found by its old address.
+  await page.goto('./api/authentication.html#bind-uploads-to-a-profile')
+  await expect(page).toHaveURL(/api\/#bind-uploads-to-a-profile$/)
+  await expect(page.locator('h2#bind-uploads-to-a-profile')).toBeInViewport()
 })
 
 for (const [theme, width] of [

@@ -57,7 +57,7 @@ Follow the [verify skill](.agents/skills/verify/SKILL.md) to start Flare with
 disposable data, sign in and exercise it in a headless browser. `tb verify` runs
 the named checks in `.tinderbox/project.json`.
 Inspect screenshots and report the routes exercised and any coverage gaps.
-See the [contribution guide](docs/site/contributing.md) for the test databases.
+Its `flare test FILE` gives a test suite the databases it needs.
 
 ### Documentation checks
 
@@ -71,11 +71,12 @@ npx playwright install chromium
 npm test
 ```
 
-`check:coverage` compares named-token routes to the endpoint inventory and to
-OpenAPI operations/scopes, and supported environment variables to the
-configuration reference. `build` rejects broken internal links,
-anchors, missing assets, and invalid OpenAPI references. Use repository tests
-appropriate to the implementation change in addition to these docs checks.
+`check:coverage` compares `openapi.json` with the named-token routes, their scopes
+and permissions. Every `FLARE_` option, permission and scope has to be named on
+some handbook page, no matter which. Links into the handbook from the app and the
+README have to work. `build` rejects broken internal links, anchors, missing
+assets, and invalid OpenAPI references. Use repository tests appropriate to the
+implementation change in addition to these docs checks.
 
 ## Writing and examples
 
@@ -92,4 +93,4 @@ appropriate to the implementation change in addition to these docs checks.
 - Keep cross-links relative or base-aware. Use `withBase` for Vue-rendered links
   and assets. The site must work at `/` and under a repository subpath.
 - Follow [the docs contribution guide](docs/site/contributing.md) for publishing,
-  asset handling, testing, and the definition of complete coverage.
+  asset handling and testing.

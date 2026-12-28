@@ -74,7 +74,7 @@ Pick the rest from the diff:
 | Thumbnails, video, OCR, visual search, archives, exports, mail, webhooks, dependencies | `flare media` (24 checks on an instance of its own)                                                                   |
 | Setup, sign-in, sessions, roles                                                        | a new instance; end the session in a second browser; a member without the permission                                  |
 | Settings, saves, deletion                                                              | reload after saving; two tabs; a slow answer; nested folders                                                          |
-| Pastes, links, folders, tags                                                           | the rules in the handbook at their edges: a name that is taken, in other letter case, from a second account           |
+| Pastes, links, folders, tags                                                           | their rules in `lib/` at the edges: a name that is taken, in other letter case, from a second account                 |
 | Layout, theme                                                                          | both sizes and both themes, screenshots before and after                                                              |
 | `server/`, `lib/http/`, start and stop                                                 | group `tests` covers the server under Bun; `curl -v` real answers                                                     |
 | Migrations                                                                             | upgrade a database made by `main`, with data in it                                                                    |
